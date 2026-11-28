@@ -69,6 +69,8 @@ import { LinkHost, PROTOCOL, qrPath } from "./link/index.mjs";
 import { DEFAULT_RELAY_URL } from "./link/relay.mjs";
 import { env } from "./home.mjs";
 import { phonePage } from "./phonepage.mjs";
+import { downloadedFaces } from "./downloaded-faces.mjs";
+import { botkinRenderer } from "./link/botkin-svg.mjs";
 import { headCapabilities, LOOKS_CAPABILITY } from "./looks.mjs";
 import { SCRIPT_COMMANDS_CAPABILITY } from "./script-commands.mjs";
 import { ROUTINE_DELIVERY, ROUTINE_MODELS, ROUTINE_NOTIFY_TARGETS, ROUTINE_OWNER, ROUTINE_SCRIPTS, ROUTINE_SILENT } from "./routines.mjs";
@@ -1522,6 +1524,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
   const linkPort = validPort(linkOptions.port, 0) ? linkOptions.port : validPort(Number(env("LINK_PORT")), 1) ? Number(env("LINK_PORT")) : undefined;
   link = new LinkHost({
     dir: join(dataDir, "link"),
+    botkins: botkinRenderer(undefined, downloadedFaces(dataDir).source),
     credentialGrants,
     // A trial run finds the password managers' tools only in the folders BOTKINS_TOOL_PATH names
     // (a test's stand-ins), and none without it, so it never starts the person's own.

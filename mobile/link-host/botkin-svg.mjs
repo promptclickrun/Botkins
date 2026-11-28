@@ -6,6 +6,7 @@
 // The kit is found beside the link: the phone repo keeps it at design/botkins-kit next to
 // link-host/, the desktop app at design/botkins-kit two folders up from desktop/link/. Without it
 // there are no faces, and a gadget shows its own default Botkin.
+import { isFaceId } from "./face-market.mjs";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -33,7 +34,7 @@ const title = (word) => word.charAt(0).toUpperCase() + word.slice(1);
  * The renderer for the kit in `dir` (found beside the link when not given), or null when there is
  * no kit there. `svg(look, pose)` answers the SVG text; `lookId(look)` names a look's set of faces.
  */
-export function botkinRenderer(dir = PLACES.find((place) => existsSync(join(place, "motion/render.js")))) {
+export function botkinRenderer(dir = PLACES.find((place) => existsSync(join(place, "motion/render.js"))), installed = () => null) {
   if (!dir || !existsSync(join(dir, "motion/render.js"))) return null;
   // The kit's scripts are written for a page (each one a global the next one uses) and for CommonJS. A
   // package of ES modules can't require them, so they run as a page runs them, in a context of their own.
@@ -46,6 +47,7 @@ export function botkinRenderer(dir = PLACES.find((place) => existsSync(join(plac
   // The kit's own files go into the id, so a new kit gives every gadget its faces again.
   const version = createHash("sha256").update(readFileSync(join(dir, "motion/render.js"))).update(readFileSync(join(dir, "customize.js"))).digest("base64url").slice(0, 8);
   const head = (id) => {
+    if (isFaceId(id)) return installed(id);
     if (!heads.has(id)) {
       const file = join(dir, "avatars", id + ".svg");
       heads.set(id, /^[a-z]+$/.test(id) && existsSync(file) ? readFileSync(file, "utf8") : null);

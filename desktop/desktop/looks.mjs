@@ -1,3 +1,4 @@
+import { isFaceId } from "./link/face-market.mjs";
 // How a bot looks: one of the Botkins characters, in one of the design kit's palettes or in four
 // colors of the person's own, with one of the kit's eye styles.
 //
@@ -38,7 +39,7 @@ const HEX = /^#[0-9a-f]{6}$/i;
 /** A look as it may be saved, or the reason it can't be. */
 function checkLook(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return { error: "Choose a character for this bot." };
-  if (!HEADS.includes(value.head)) return { error: "Unknown character" };
+  if (!HEADS.includes(value.head) && !isFaceId(value.head)) return { error: "Unknown character" };
   if (value.palette !== CUSTOM && !PALETTES.includes(value.palette)) return { error: "Unknown palette" };
   const look = { head: value.head, palette: value.palette };
   // Left out or null is the character's own eyes, as on the phone.

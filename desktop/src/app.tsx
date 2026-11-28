@@ -1,3 +1,4 @@
+import { setFaces } from "./downloadedFaces";
 import { PendingSends } from "../desktop/link/pending-sends";
 import { CompletionScroll } from "./completionScroll";
 import { chatDisplayEvent, readChatDisplay, settleChatDisplay } from "./chatDisplay";
@@ -1468,4 +1469,6 @@ function App() {
     </AvatarAnimations>
   );
 }
+// Read local artwork at boot. The catalog is opened explicitly from Bot Studio.
+void window.botkins.installedFaces?.().then(setFaces).catch(console.warn);
 createRoot(document.getElementById("root")!).render(<App />);

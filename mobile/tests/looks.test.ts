@@ -187,3 +187,23 @@ test("a random look needs looks-v2 only when asked for one", () => {
     assert.ok(advanced.eyes === undefined || looks.EYES.some((eyes) => eyes.id === advanced.eyes));
   }
 });
+
+test("downloaded heads use local layers, retain their saved identity after purge, and respect older hosts", () => {
+  const {setFaces} = load("../src/data/downloadedFaces") as typeof import("../src/data/downloadedFaces");
+  const id = "face-" + "a".repeat(64);
+  const head = {...generated.HEAD_LIST[0],id,name:"Manta"};
+  const layers = {shell:{uri:"file:///shell.webp"}, accent:null,paper:null,shade:null,rest:null};
+  const image={uri:"file:///original.webp"};
+  const look={head:id,palette:"original"};
+  try {
+    setFaces([{head,layers,image}]);
+    assert.equal(looks.resolveLook(look).image,image);
+    assert.equal(looks.resolveLook({...look,palette:"fern"}).custom?.layers,layers);
+    assert.ok(looks.availableHeads(["downloadable-faces-v1"]).some(h => h.id===id));
+    assert.ok(!looks.availableHeads(["botkin-heads-v3"]).some(h => h.id===id));
+    setFaces([]);
+    assert.notEqual(looks.resolveLook(look).head.id,id);
+    assert.deepEqual(looks.lookOf({id:"bot",look}),look);
+    assert.equal(looks.lookForHost(look,"bot",{advanced:true,capabilities:["downloadable-faces-v1"]}).head,id);
+  } finally { setFaces([]); }
+});

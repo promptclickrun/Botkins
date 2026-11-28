@@ -1514,6 +1514,11 @@ declare global {
     /** The app, as its page reaches it (desktop/preload.cjs). */
     botkins: {
       snapshot(): Promise<State>;
+      installedFaces(): Promise<import("./downloadedFaces").InstalledFace[]>;
+      faceCatalog(): Promise<import("../desktop/link/face-market.mjs").MarketFace[]>;
+      installFace(id:string): Promise<import("./downloadedFaces").InstalledFace[]>;
+      removeFace(id:string): Promise<import("./downloadedFaces").InstalledFace[]>;
+      purgeFaces(): Promise<import("./downloadedFaces").InstalledFace[]>;
       profileStatus(): Promise<ProfileState>;
       /** Starts the HTTPS hosted profile page; only a short code and public URL are returned. */
       profileStart(label?: string): Promise<{ id: string; url: string; code: string; label: string }>;

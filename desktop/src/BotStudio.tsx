@@ -1,5 +1,7 @@
 import { useDeferredValue, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
+import { FaceMarket } from "./FaceMarket";
+import { useFaces } from "./downloadedFaces";
 import { Shuffle, X } from "lucide-react";
 import { BotAvatar, type AvatarState } from "./Avatar";
 import { CUSTOM, EYES, HEADS, PALETTES, TEMPLATES, colorsOf, eyesOf, headName, paletteName, randomLook, sameLook, type FourColors, type Head } from "./botkins";
@@ -51,7 +53,9 @@ function rove(e: KeyboardEvent<HTMLElement>) {
  * Chooses a bot's look: a character, a palette or template, its eyes and its own
  * colors, with a live preview.
  */
-export default function LookPicker({ value, onChange, previewSize = 132, characters = HEADS }: { value: BotLook; onChange: (look: BotLook) => void; previewSize?: number; characters?: Head[] }) {
+export default function LookPicker({ value, onChange, previewSize = 132, characters: bundled = HEADS, downloads = true }: { value: BotLook; onChange: (look: BotLook) => void; previewSize?: number; downloads?: boolean; characters?: Head[] }) {
+  const installed = useFaces();
+  const characters = downloads ? [...bundled, ...installed.values()] : bundled;
   const id = useId();
   // The preview follows every move of the color picker; the grids of small avatars catch up after.
   const settled = useDeferredValue(value);
@@ -113,6 +117,7 @@ export default function LookPicker({ value, onChange, previewSize = 132, charact
         })}
       </div>
 
+      <FaceMarket supported={downloads} select={head => onChange({ ...value, head })} />
       <span className="look-label" id={id + "palette"}>
         Palette
       </span>
@@ -252,7 +257,7 @@ function ColorSlots({ colors, onChange, labelledBy }: { colors: FourColors; onCh
  * Bot Studio: the look picker in its own sheet over whatever opened it.
  * Edits a draft; Save hands the look back and Cancel (or Escape) discards it.
  */
-export function BotStudio({ value, save, cancel, saving, characters }: { value: BotLook; save: (look: BotLook) => void; cancel: () => void; /** Disables Save while the caller stores the look. */ saving?: boolean; characters?: Head[] }) {
+export function BotStudio({ value, save, cancel, saving, characters, downloads }: { value: BotLook; save: (look: BotLook) => void; cancel: () => void; /** Disables Save while the caller stores the look. */ saving?: boolean; downloads?: boolean; characters?: Head[] }) {
   const [draft, setDraft] = useState(value);
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
@@ -279,7 +284,7 @@ export function BotStudio({ value, save, cancel, saving, characters }: { value: 
           <X size={17} />
         </button>
       </div>
-      <LookPicker value={draft} onChange={setDraft} characters={characters} />
+      <LookPicker value={draft} onChange={setDraft} characters={characters} downloads={downloads} />
       <footer className="studio-foot">
         <button type="button" className="set-button" onClick={cancel}>
           Cancel

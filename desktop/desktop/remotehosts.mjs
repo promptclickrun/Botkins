@@ -41,6 +41,7 @@ export function isSkippedMarkReadError(message) {
 
 /** Calls about this window and this computer: they run here whichever host is shown. */
 export const HERE = new Set([
+  "installedFaces", "faceCatalog", "installFace", "removeFace", "purgeFaces",
   "snapshot", "appInfo", "sendFeedback", "appUpdateStatus", "checkAppUpdate", "installAppUpdate", "setAppUpdateAuto", "openAppRelease",
   "viewing",
   "openLink",

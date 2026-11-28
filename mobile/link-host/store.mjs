@@ -1,3 +1,4 @@
+import { isFaceId } from "./face-market.mjs";
 // What the link keeps on disk: this computer's identity, the phones paired with it, and the
 // Botkin each bot is shown as on a phone (the desktop app has its own pictures for bots).
 // One JSON file, written whole and readable only by the person (0600).
@@ -71,7 +72,7 @@ export const LOOK_EYES = ["oval", "button", "smile", "sleepy", "wink", "curious"
  */
 export function cleanLook(look) {
   const id = (value) => (typeof value === "string" && /^[a-z0-9-]{1,40}$/.test(value) ? value : null);
-  const head = id(look?.head);
+  const head = isFaceId(look?.head) ? look.head : id(look?.head);
   const palette = id(look?.palette);
   if (!head || !palette) throw new Error("That look can't be saved.");
   const clean = { head, palette };

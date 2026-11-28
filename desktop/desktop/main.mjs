@@ -13,6 +13,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { chunk, fileDetails, publicFile } from "./artifact-files.mjs";
 import { ArtifactMedia } from "./artifact-media.mjs";
+import { downloadedFaces } from "./downloaded-faces.mjs";
 import { HERE, RemoteHosts, splitPreferences } from "./remotehosts.mjs";
 import {
   combineMergedDesktopSpaceContent,
@@ -559,8 +560,14 @@ else
       if (permission !== "media") return true;
       return !!contents && ownPage(contents, details?.requestingUrl ?? contents.getURL()) && details?.isMainFrame !== false && details?.mediaType !== "video";
     });
+    const faces = downloadedFaces(dataDir);
     const handlers = {
       ...runtime.handlers,
+      installedFaces: faces.installed,
+      faceCatalog: faces.browse,
+      installFace: faces.install,
+      removeFace: faces.remove,
+      purgeFaces: faces.purge,
       "link.pullRequests": (where, query) => runtime.link.prs.lookup(where, query),
       "link.pullRequest": (input) => runtime.link.prs.panel(input),
       "link.pullRequestDiff": (input) => runtime.link.prs.panel(input, true),

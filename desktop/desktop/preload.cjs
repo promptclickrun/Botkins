@@ -54,6 +54,7 @@ if (process.isMainFrame === false) {
 }
 const api = {};
 for (const name of [
+  "installedFaces", "faceCatalog", "installFace", "removeFace", "purgeFaces",
   "snapshot",
   "pickPluginFolder",
   "plugins.marketplaces",

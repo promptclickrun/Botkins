@@ -27,8 +27,8 @@ import { setPrefs, usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { BackdropLayer, BotAvatar, Dot, EmptyState, Glass, haptic, IconButton, LinkBanner, Loading, radius, space, T, Tap, useShape, useTheme } from "@/ui";
 import Home from "./Home";
-import { homeBots, homeChat, pickHomeBot } from "./homeBot";
-import { DRAG } from "./drag";
+import { carouselOrder, rememberCarousel, homeBots, homeChat, pickHomeBot } from "./homeBot";
+import { applyPlan, DRAG } from "./drag";
 import { centreFor, driftSpeed, landingSlot, placeOf, ROW_DRAG, rowPlan, slotAfterMove } from "./rowDrag";
 import { edgeRoom, faceScale, faceShown, indexAt, offsetOf, pillWords, STRIP, TUCK } from "./strip";
 import { useHeldOrder } from "./useHeldOrder";
@@ -539,7 +539,12 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
   const person = useApp((state) => (state.parts.meta?.you?.kind === "member" ? state.parts.meta.you.memberId : "owner"));
   const saved = usePrefs((prefs) => prefs.homeBot);
   // A bot moved in the row shows in its new place at once, while the computer is asked for it.
-  const held = useHeldOrder(bots);
+  const host = useApp(state => state.pairing?.serverId);
+  const unified = useApp(state => state.unified);
+  const scope = JSON.stringify([unified ? "unified" : host, person]);
+  const savedOrder = usePrefs(prefs => prefs.carouselOrders?.[scope]);
+  const ordered = useMemo(() => carouselOrder(bots, savedOrder), [bots, savedOrder]);
+  const held = useHeldOrder(ordered);
   const canArrange = useCanArrange();
   const shown = useMemo(() => homeBots(held.shown), [held.shown]);
   const unread = useMemo(() => unreadBotIds(chats), [chats]);
@@ -574,7 +579,12 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
 
   const move = (id: string, to: number) => {
     const plan = rowPlan(held.shown, id, to);
-    if (plan) held.carry(id, plan);
+    if (plan) {
+      const orders = usePrefs.getState().carouselOrders ?? {};
+      const ids = applyPlan(held.shown, id, plan).map(bot => bot.id);
+      setPrefs({ carouselOrders: { ...orders, [scope]: rememberCarousel(orders[scope] ?? [], ids) } });
+      held.carry(id, plan);
+    }
     return !!plan;
   };
   const row = (parts?: { menu: ReactNode; tucked?: boolean; onOpen?: () => void }) => (

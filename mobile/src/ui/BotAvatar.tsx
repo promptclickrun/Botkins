@@ -13,6 +13,7 @@ import { trackResource } from "@/state/ledger";
 import { useAppActive } from "@/state/useAppActive";
 import Svg, { Circle, Ellipse, G, Path } from "react-native-svg";
 import { BADGE_ICONS, type BotkinClip, type BotkinState, CLIPS, FILLED_BADGES, MOUTHS } from "@/data/botkinMotion";
+import { useFaces, type FaceImage } from "@/data/downloadedFaces";
 import { lookOf, type ResolvedLook, resolveLook } from "@/data/botLook";
 import type { BotkinLook } from "@/link/types";
 import type { AvatarState } from "@/state/hooks";
@@ -92,9 +93,9 @@ export type BotAvatarProps = {
 /** The head without eyes: the kit's picture for a palette, or the tinted layers for custom colors. */
 function Head({ look, size }: { look: ResolvedLook; size: number }) {
   const box = { width: size, height: size };
-  if (!look.custom) return <Image source={look.image} style={box} contentFit="contain" />;
+  if (!look.custom) return <Image source={look.image} cachePolicy={typeof look.image === "number" ? undefined : "none"} style={box} contentFit="contain" />;
   const { layers, colors } = look.custom;
-  const stack: [number | null, string | undefined][] = [
+  const stack: [FaceImage | null, string | undefined][] = [
     [layers.shell, colors[0]],
     [layers.accent, colors[1]],
     [layers.paper, colors[2]],
@@ -103,7 +104,7 @@ function Head({ look, size }: { look: ResolvedLook; size: number }) {
   ];
   return (
     <View style={box}>
-      {stack.map(([source, color], index) => (source == null ? null : <Image key={index} source={source} tintColor={color ?? null} style={[fill, box]} contentFit="contain" transition={null} />))}
+      {stack.map(([source, color], index) => (source == null ? null : <Image key={index} source={source} cachePolicy={typeof source === "number" ? undefined : "none"} tintColor={color ?? null} style={[fill, box]} contentFit="contain" transition={null} />))}
     </View>
   );
 }
@@ -111,9 +112,10 @@ function Head({ look, size }: { look: ResolvedLook; size: number }) {
 export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "idle", size = 52, animated: asked, badge, style }: BotAvatarProps) {
   const screenMoves = useAvatarMotion();
   const animations = usePrefs((prefs) => prefs.avatarAnimations);
+  const installed = useFaces();
   const spec = given ?? lookOf(bot ?? {});
   const colorKey = spec.colors?.join(",");
-  const look = useMemo(() => resolveLook(spec), [spec.head, spec.palette, spec.eyes, colorKey]);
+  const look = useMemo(() => resolveLook(spec), [spec.head, spec.palette, spec.eyes, colorKey, installed]);
   const { head, ink } = look;
   const clip: BotkinClip = CLIPS[CLIP_FOR[state] ?? "idle"];
   const eyes = clip.eyes === "oval" ? look.eyes : clip.eyes;

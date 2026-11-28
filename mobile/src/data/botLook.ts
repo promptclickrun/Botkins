@@ -3,16 +3,20 @@
 // The characters and palettes come from the design kit (design/botkins-kit) by way of
 // scripts/build-botkins.mjs. A bot's look is kept on the computer, beside the bot, so every
 // paired phone shows the same character.
+import { getFaces, type FaceImage, type FaceLayers } from "./downloadedFaces";
+import { FACE_CAP, isFaceId } from "../../link-host/face-market.mjs";
 import type { BotkinEyes, BotkinLook } from "@/link/types";
 import { makeHeadPicker, originalHeadIds } from "../../link-host/botkin-heads.mjs";
-import { type BotkinHead, type BotkinLayers, HEAD_IMAGES, HEAD_LAYERS, HEAD_LIST, PALETTE_LIST } from "./botkins.generated";
+import { type BotkinHead, HEAD_IMAGES, HEAD_LAYERS, HEAD_LIST, PALETTE_LIST } from "./botkins.generated";
 import { type FourColors, isFourColors, TEMPLATES } from "./lookTemplates";
 
 /** A character and its palette, by id: { head: "sprig", palette: "original" }. */
 export type { BotkinEyes, BotkinLook };
 
 export const HEADS: { id: string; name: string }[] = HEAD_LIST.map(({ id, name }) => ({ id, name }));
-export const availableHeads = makeHeadPicker(HEADS);
+const bundledHeads = makeHeadPicker(HEADS);
+export const availableHeads = (capabilities?: readonly string[], installed = getFaces()) => capabilities?.includes(FACE_CAP)
+  ? [...bundledHeads(capabilities), ...[...installed.values()].map(row => row.head)] : bundledHeads(capabilities);
 export type LookOptions = { advanced?: boolean; capabilities?: readonly string[] };
 /** The palettes on offer. `swatch` is the color to show for it; Original (the character's own colors) has none. */
 export const PALETTES: { id: string; name: string; swatch: string | null }[] = PALETTE_LIST.map(({ id, name, colors }) => ({ id, name, swatch: colors?.[0] ?? null }));
@@ -37,9 +41,9 @@ const eyeStyles = new Set<string>(EYES.map((eyes) => eyes.id));
 export type ResolvedLook = {
   head: BotkinHead;
   /** The picture to draw for a kit palette (for a custom look, the character in its own colors). */
-  image: number;
+  image: FaceImage;
   /** For a custom look: the layers and the four colors to tint them with. */
-  custom: { layers: BotkinLayers; colors: FourColors } | null;
+  custom: { layers: FaceLayers; colors: FourColors } | null;
   eyes: BotkinEyes;
   ink: string;
   shell: string;
@@ -47,17 +51,18 @@ export type ResolvedLook = {
 
 /** Everything the renderer needs to draw a look. Unknown ids fall back to the first of each. */
 export function resolveLook(look: BotkinLook): ResolvedLook {
-  const head = heads.get(look.head) ?? HEAD_LIST[0];
+  const installed = getFaces().get(look.head);
+  const head = installed?.head ?? heads.get(look.head) ?? HEAD_LIST[0];
   const eyes = look.eyes && eyeStyles.has(look.eyes) ? look.eyes : "oval";
   const colors = Array.isArray(look.colors) ? look.colors.map((color) => (typeof color === "string" ? color.toLowerCase() : color)) : undefined;
   if (look.palette === CUSTOM && isFourColors(colors)) {
-    return { head, image: HEAD_IMAGES[head.id][PALETTE_LIST[0].id], custom: { layers: HEAD_LAYERS[head.id], colors }, eyes, ink: colors[3], shell: colors[0] };
+    return { head, image: installed?.image ?? HEAD_IMAGES[head.id][PALETTE_LIST[0].id], custom: { layers: installed?.layers ?? HEAD_LAYERS[head.id], colors }, eyes, ink: colors[3], shell: colors[0] };
   }
   const palette = palettes.get(look.palette) ?? PALETTE_LIST[0];
   return {
     head,
-    image: HEAD_IMAGES[head.id][palette.id],
-    custom: null,
+    image: installed?.image ?? HEAD_IMAGES[head.id][palette.id],
+    custom: installed && palette.colors ? { layers: installed.layers, colors: palette.colors } : null,
     eyes,
     ink: palette.colors?.[3] ?? head.ink,
     shell: palette.colors?.[0] ?? head.shell,
@@ -97,7 +102,7 @@ export function defaultLook(botId: string): BotkinLook {
 }
 /** Preserve the supported parts of a look when a template travels to an older computer. */
 export function lookForHost(look: BotkinLook, id: string, options: LookOptions): BotkinLook {
-  const head = availableHeads(options.capabilities).some((head) => head.id === look.head) ? look.head : defaultLook(id).head;
+  const head = (options.capabilities?.includes(FACE_CAP) && isFaceId(look.head)) || availableHeads(options.capabilities).some((head) => head.id === look.head) ? look.head : defaultLook(id).head;
   if (!options.advanced && needsLooksV2(look)) return { head, palette: look.palette === CUSTOM ? "original" : look.palette };
   return head === look.head ? look : { ...look, head };
 }
@@ -118,10 +123,10 @@ export function randomLook(options: LookOptions = {}): BotkinLook {
 
 type Looked = { id?: string; look?: BotkinLook };
 /** A bot's look: the one saved for it, else its stable default. */
-export const lookOf = (bot: Looked): BotkinLook => (bot.look && heads.has(bot.look.head) ? bot.look : defaultLook(bot.id ?? ""));
+export const lookOf = (bot: Looked): BotkinLook => (bot.look && (heads.has(bot.look.head) || isFaceId(bot.look.head)) ? bot.look : defaultLook(bot.id ?? ""));
 /** A bot's own color, for tinting what belongs to it. For a custom look it is the shell color. */
 export const colorOf = (bot: Looked) => resolveLook(lookOf(bot)).shell;
 /** Does this character have accent parts? Some have only a shell and a faceplate. */
-export const hasAccent = (headId: string) => HEAD_LAYERS[headId]?.accent != null;
+export const hasAccent = (headId: string) => (getFaces().get(headId)?.layers ?? HEAD_LAYERS[headId])?.accent != null;
 /** A character's name, such as "Sprig". */
-export const headName = (id: string) => heads.get(id)?.name ?? id;
+export const headName = (id: string) => getFaces().get(id)?.head.name ?? heads.get(id)?.name ?? id;

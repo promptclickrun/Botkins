@@ -5,7 +5,7 @@
 // projects or tasks. Activity is a page of its own, opened by the icon beside the plus.
 import { type Href, router } from "expo-router";
 import { MenuView } from "@react-native-menu/menu";
-import { Activity as ActivityIcon, CircleDashed, FolderClosed, Plus, Trash2, Workflow as WorkflowIcon } from "lucide-react-native";
+import { Activity as ActivityIcon, ChevronDown, CircleDashed, FolderClosed, Plus, Trash2, Workflow as WorkflowIcon } from "lucide-react-native";
 import { memo, useCallback, useDeferredValue, useMemo, useState } from "react";
 import { Alert, ScrollView, Switch, View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
@@ -171,37 +171,17 @@ function WorkflowRow({ workflow, latestRun }: { workflow: Workflow; latestRun?: 
 
 export function Routines({ routines, chats, bots }: { routines: RoutineEntry[]; chats: ChatSummary[]; bots: Map<string, Bot> }) {
   const panels = usePart("panels");
-  const workflows = useWorkflows();
-  const workflowRuns = useWorkflowRuns();
   const canCreate = useCan("today", "create");
   const withRoutine = useMemo(() => (panels ?? []).filter((panel) => panel.routine), [panels]);
   // Schedules a bot made in a chat with /every or /after: every schedule that isn't a routine.
   const schedules = useMemo(() => chats.flatMap((chat) => (chat.schedules ?? []).filter((entry) => !entry.routine).map((entry) => ({ chat, entry }))), [chats]);
   return (
     <View style={{ gap: space.xl }}>
-      {workflows.length > 0 && (
-        <View>
-          <Label>{"Workflows · " + workflows.length}</Label>
-          <Group>
-            {workflows.map((wf) => (
-              <WorkflowRow key={wf.id} workflow={wf} latestRun={workflowRuns.find((r) => r.workflowId === wf.id)} />
-            ))}
-          </Group>
-          {canCreate && <Button title="New workflow" variant="ghost" size="sm" icon={Plus} style={{ alignSelf: "flex-start", marginTop: space.sm }} onPress={() => openWorkflow("new")} />}
-        </View>
+      {routines.length === 0 ? (
+        <EmptyState art={<Mascot size={104} state="planning" />} title="No routines yet" action={canCreate ? "New routine" : undefined} onAction={canCreate ? () => openRoutine("new") : undefined} />
+      ) : (
+        <Group>{routines.map((routine) => <RoutineRow key={routine.id} routine={routine} />)}</Group>
       )}
-      {routines.length === 0 && workflows.length === 0 ? (
-        <View style={{ gap: space.sm }}>
-          <EmptyState art={<Mascot size={104} state="planning" />} title="No routines yet" action={canCreate ? "New routine" : undefined} onAction={canCreate ? () => openRoutine("new") : undefined} />
-          {canCreate && <Button title="New workflow" variant="ghost" size="sm" icon={Plus} style={{ alignSelf: "center" }} onPress={() => openWorkflow("new")} />}
-        </View>
-      ) : routines.length > 0 ? (
-        <Group>
-          {routines.map((routine) => (
-            <RoutineRow key={routine.id} routine={routine} />
-          ))}
-        </Group>
-      ) : null}
       {withRoutine.length > 0 && (
         <View>
           <Label>{"Today panels · " + withRoutine.length}</Label>
@@ -500,7 +480,7 @@ function RoutinePart({ routines }: { routines: RoutineEntry[] }) {
   const next = useMemo(() => upNext(routines, 3), [routines]);
   return (
     <View>
-      <PartHead title="Routines · up next" more={routines.length ? "See all " + routines.length : undefined} onMore={() => router.push("/work/routines" as Href)} />
+      <PartHead title="Automations" more="See all" onMore={() => router.push("/work/routines" as Href)} />
       <Group inset={space.lg}>
         {next.length ? (
           next.map((routine) => <UpNextRow key={routine.id} routine={routine} />)
@@ -648,6 +628,10 @@ export default function Work() {
 
 /** Every routine, Today panels that refresh themselves, and schedules made in a chat (the route `/work/routines`). */
 export function RoutinesPage() {
+  const [focus, setFocus] = useState<"Routines" | "Workflows">("Routines");
+  const workflows = useWorkflows();
+  const runs = useWorkflowRuns();
+  const { colors } = useTheme();
   const synced = useApp((state) => state.synced);
   const allBots = useBots();
   const chats = useChats();
@@ -655,8 +639,27 @@ export function RoutinesPage() {
   const canCreate = useCan("today", "create");
   const bots = useMemo(() => new Map(allBots.map((bot) => [bot.id, bot])), [allBots]);
   return (
-    <Page title="Routines" actions={canCreate ? <IconButton icon={Plus} label="New routine" variant="accent" size={44} onPress={() => openRoutine("new")} /> : undefined}>
-      {!synced ? <Loading /> : <Routines routines={routines} chats={chats} bots={bots} />}
+    <Page title={
+      <MenuView title="Automations" actions={["Routines", "Workflows"].map(title => ({ id: title, title, state: focus === title ? "on" : "off" }))} onPressAction={({ nativeEvent }) => setFocus(nativeEvent.event === "Workflows" ? "Workflows" : "Routines")}>
+        <View accessible accessibilityRole="button" accessibilityLabel={focus + ", switch automation view"} style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+          <T variant="display">{focus}</T><ChevronDown size={20} color={colors.ink2} />
+        </View>
+      </MenuView>
+    } actions={
+      <MenuView title="New automation" actions={[
+        { id: "routine", title: "New routine", image: "clock.arrow.circlepath", attributes: { disabled: !canCreate } },
+        { id: "workflow", title: "New workflow", image: "point.3.connected.trianglepath.dotted", attributes: { disabled: !canCreate } },
+      ]} onPressAction={({ nativeEvent }) => {
+        if (!canCreate) return;
+        if (nativeEvent.event === "routine") openRoutine("new");
+        if (nativeEvent.event === "workflow") openWorkflow("new");
+      }}>
+        <View accessible accessibilityRole="button" accessibilityLabel="New automation"><Glass style={{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" }}><Plus size={22} color={colors.ink} /></Glass></View>
+      </MenuView>
+    }>
+      {!synced ? <Loading /> : focus === "Routines" ? <Routines routines={routines} chats={chats} bots={bots} /> : workflows.length ? (
+        <Group>{workflows.map(workflow => <WorkflowRow key={workflow.id} workflow={workflow} latestRun={runs.find(run => run.workflowId === workflow.id)} />)}</Group>
+      ) : <EmptyState art={<Mascot size={104} state="planning" />} title="No workflows yet" action={canCreate ? "New workflow" : undefined} onAction={canCreate ? () => openWorkflow("new") : undefined} />}
     </Page>
   );
 }
