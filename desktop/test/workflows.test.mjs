@@ -2599,3 +2599,74 @@ test("GitHub push then poll never double-fires on a full ledger when this comput
   await poll();
   assert.equal(ws.workflows.listRuns(wf.id).length, 1, "one issue, one run");
 });
+
+// The ledger shows 50 rows a trigger. The push/poll dedupe has to remember further back than that:
+// GitHub is polled every five minutes by default, and one poll of one repository brings up to 100
+// items. What the ledger lets go leaves its fingerprint behind (`workflowGithubSeen`).
+test("GitHub push then poll never double-fires when more than 50 events are recorded between them, also after a restart", async (t) => {
+  const issue = (number, login, updatedAt) => ({ number, title: `Issue ${number}`, body: "", url: `https://github.com/org/repo/issues/${number}`, state: "OPEN", author: { login }, updatedAt, labels: [] });
+  const issues = [issue(50, "alice", "2026-11-27T09:00:00Z")];
+  const poller = async () => ({ prs: [], issues, comments: [], viewerLogin: "colt" });
+  const { ws, providers } = setup(t, { workflows: { githubPoller: poller } });
+  const wf = ws.workflows.create({
+    name: "Push+Poll past the ledger",
+    nodes: [
+      { id: "t1", kind: "trigger", triggerKind: "github", label: "GH", config: { repos: ["org/repo"], events: ["issue.opened"] } },
+      { id: "o1", kind: "output", label: "Notify", config: { destination: "notification", template: "#{{number}}" } },
+    ],
+    edges: [{ id: "e1", from: "t1", to: "o1" }],
+  });
+  await ws.workflows.pollGithubTrigger(wf, wf.nodes[0], `${wf.id}:t1`);
+
+  const pushed = ws.workflows.receiveGithubDelivery({
+    type: "github-delivery",
+    version: 1,
+    deliveryId: "burst-push-51",
+    event: "issues",
+    action: "opened",
+    repository: "org/repo",
+    receivedAt: new Date().toISOString(),
+    payload: {
+      action: "opened",
+      repository: { full_name: "org/repo" },
+      sender: { login: "carol", type: "User" },
+      issue: { number: 51, title: "Issue 51", body: "", html_url: "https://github.com/org/repo/issues/51", state: "open", updated_at: "2026-11-27T11:00:00Z", user: { login: "carol", type: "User" }, labels: [] },
+    },
+  });
+  assert.equal(pushed[0]?.outcome, "started");
+  await ws.workflows.waitForRun(pushed[0].runId);
+
+  // The next poll brings 120 bot issues, each recorded as skipped, and the pushed issue after them.
+  for (let i = 0; i < 120; i++) issues.push(issue(100 + i, "dependabot[bot]", `2026-11-27T10:${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}Z`));
+  issues.push(issue(51, "carol", "2026-11-27T11:00:00Z"));
+  await ws.workflows.pollGithubTrigger(wf, wf.nodes[0], `${wf.id}:t1`);
+  assert.equal(ws.workflows.listRuns(wf.id).length, 1, "one issue, one run");
+  assert.equal(ws.workflows.listGithubDeliveries(wf.id, "t1", 100).length, 50, "the list people see is still 50 rows");
+
+  // A redelivery of the push after a restart: what was remembered is saved with the workspace.
+  ws.flushSave();
+  const ws2 = new Workspace(ws.dir, providers, () => {}, { workflows: { githubPoller: poller } });
+  const again = ws2.workflows.receiveGithubDelivery({
+    type: "github-delivery",
+    version: 1,
+    deliveryId: "burst-push-51-redelivered",
+    event: "issues",
+    action: "opened",
+    repository: "org/repo",
+    receivedAt: new Date().toISOString(),
+    payload: {
+      action: "opened",
+      repository: { full_name: "org/repo" },
+      sender: { login: "carol", type: "User" },
+      issue: { number: 51, title: "Issue 51", body: "", html_url: "https://github.com/org/repo/issues/51", state: "open", updated_at: "2026-11-27T11:00:00Z", user: { login: "carol", type: "User" }, labels: [] },
+    },
+  });
+  assert.equal(again.length, 0);
+  assert.equal(ws2.workflows.listRuns(wf.id).length, 1);
+
+  // What is remembered has an end too: the newest 200 fingerprints a trigger's ledger let go.
+  for (let i = 0; i < 300; i++) issues.push(issue(1000 + i, "dependabot[bot]", `2026-11-27T12:${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}Z`));
+  const wf2 = ws2.workflows.get(wf.id);
+  await ws2.workflows.pollGithubTrigger(wf2, wf2.nodes[0], `${wf2.id}:t1`);
+  assert.equal(ws2.state.workflowGithubSeen[`${wf.id}:t1`].length, 200);
+});

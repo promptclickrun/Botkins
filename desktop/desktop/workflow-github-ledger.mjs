@@ -3,6 +3,7 @@
 //
 // Builds directly on #352's flat `state.workflowGithubDeliveries` array so there is a single
 // delivery store shared by UI, CLI, replay, waiting queue, and push/poll deduplication.
+// Deduplication also reads `state.workflowGithubSeen`: the fingerprints of rows that array let go.
 
 import { isGithubBotActor, normalizeGithubRepos } from "./workflow-github-events.mjs";
 
@@ -76,6 +77,10 @@ export function ensureGithubWorkflowStores(state) {
   if (!Array.isArray(state.workflowGithubRuns)) {
     state.workflowGithubRuns = [];
   }
+  // Fingerprints of rows the ledger has let go, per trigger, oldest first (see rememberDropped).
+  if (!state.workflowGithubSeen || typeof state.workflowGithubSeen !== "object" || Array.isArray(state.workflowGithubSeen)) {
+    state.workflowGithubSeen = {};
+  }
 }
 
 /** Serializes an in-memory cursor `{ initialized, prs: Map, issues: Map, comments: Map, recentFingerprints }` into plain JSON. */
@@ -148,7 +153,10 @@ export function buildPushPollFingerprint(repo, event, number, updatedAt, extraId
   return `${r}|${ev}|${n}|${u}|${ex}`;
 }
 
-/** Checks if a deliveryId or push/poll fingerprint has already been recorded for `(workflowId, nodeId)`. */
+/**
+ * Checks if a deliveryId or push/poll fingerprint has already been recorded for `(workflowId, nodeId)`:
+ * in the ledger's rows, or among the fingerprints of the rows it has let go.
+ */
 export function isDuplicateDelivery(state, workflowId, nodeId, deliveryId, fingerprint = "") {
   ensureGithubWorkflowStores(state);
   const list = state.workflowGithubDeliveries;
@@ -157,7 +165,27 @@ export function isDuplicateDelivery(state, workflowId, nodeId, deliveryId, finge
     if (deliveryId && d.deliveryId === deliveryId) return true;
     if (fingerprint && d.fingerprint && d.fingerprint === fingerprint) return true;
   }
-  return false;
+  const seen = state.workflowGithubSeen[triggerKey(workflowId, nodeId)];
+  return Boolean(fingerprint) && Array.isArray(seen) && seen.includes(fingerprint);
+}
+
+/**
+ * Keeps the fingerprint of every row pruning dropped, the newest `GITHUB_RECENT_DEDUPE_LIMIT` per
+ * trigger. The ledger is the 50 rows people see; the dedupe has to reach further back. A push is
+ * followed by a poll up to `pollMinutes` later (5 by default), one poll of one repository brings up
+ * to 100 items, and each recorded item moves the pushed row one place nearer the end. With the rows
+ * alone, the 50th sent the pushed event round again as a new one.
+ */
+function rememberDropped(state, before, kept) {
+  if (before.length === kept.length) return;
+  const still = new Set(kept);
+  for (const row of before) {
+    if (!row || still.has(row) || !row.fingerprint) continue;
+    const key = triggerKey(row.workflowId, row.nodeId);
+    const seen = Array.isArray(state.workflowGithubSeen[key]) ? state.workflowGithubSeen[key] : (state.workflowGithubSeen[key] = []);
+    seen.push(row.fingerprint);
+    if (seen.length > GITHUB_RECENT_DEDUPE_LIMIT) seen.splice(0, seen.length - GITHUB_RECENT_DEDUPE_LIMIT);
+  }
 }
 
 /**
@@ -216,7 +244,9 @@ export function recordGithubDelivery(state, record) {
   const row = idx >= 0 ? { ...list[idx], ...record } : record;
   if (idx >= 0) list.splice(idx, 1);
   list.unshift(row);
-  state.workflowGithubDeliveries = pruneDeliveryLedger(list, GITHUB_DELIVERY_LEDGER_LIMIT);
+  const kept = pruneDeliveryLedger(list, GITHUB_DELIVERY_LEDGER_LIMIT);
+  rememberDropped(state, list, kept);
+  state.workflowGithubDeliveries = kept;
   return record;
 }
 
