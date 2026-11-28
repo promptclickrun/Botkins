@@ -172,8 +172,10 @@ try {
     ipcMain.removeHandler("link.pullRequest");
     ipcMain.handle("link.pullRequest", (_event, { url }) => ({ available: true, pull: {
       url, number: 42, title: "Review the rollout", state: "open", author: "mira", head: "release", base: "main",
-      createdAt: "2026-11-21T00:00:00Z", body: "Ready for **review**.", checks: [], summary: "No checks", review: "approved", files: [],
+      createdAt: "2026-11-21T00:00:00Z", body: "Ready for **review**.", checks: [{ name: "Unit tests", result: "failure" }], summary: "Failing", review: "approved", files: [{ path: "src/example.ts", additions: 1, deletions: 1 }],
     } }));
+    ipcMain.removeHandler("link.pullRequestDiff");
+    ipcMain.handle("link.pullRequestDiff", () => ({ available: true, text: "@@ -1 +1 @@\n-old\n+new" }));
     globalThis.__opened = [];
     ipcMain.removeHandler("openLink");
     ipcMain.handle("openLink", (_event, url) => void globalThis.__opened.push(url));
@@ -196,6 +198,14 @@ try {
   await reply.getByRole("link", { name: "Review PR" }).click();
   await expect(page.getByRole("region", { name: "Pull request" })).toContainText("Review the rollout");
   await expect(page.getByRole("button", { name: "Open on GitHub" })).toBeVisible();
+  const panel = page.getByRole("region", { name: "Pull request", exact: true });
+  await expect(panel.locator(".pr-line.add code")).toHaveText("+new");
+  await panel.getByRole("button", { name: /Checks/ }).click();
+  await expect(panel).toContainText("Unit tests");
+  await panel.getByRole("button", { name: "Summary" }).click();
+  await expect(panel).toContainText("Ready for review.");
+  await panel.getByRole("button", { name: /src\/example\.ts/ }).click();
+  await expect(panel.locator(".pr-line.del code")).toHaveText("-old");
   // The second table keeps its column alignment.
   const numbers = reply.getByRole("table");
   await expect(numbers.getByRole("columnheader")).toHaveText(["Metric", "Before", "After"]);
