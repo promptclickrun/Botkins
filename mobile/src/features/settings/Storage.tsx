@@ -1,5 +1,6 @@
 // Settings › Storage (owner-only): workspace.json size, run history pruning with preview,
 // gzip archive confirmation, automatic daily/startup pruning toggle, and browser cache.
+import { DownloadStorage } from "@/features/bots/FaceMarket";
 import { Archive, CalendarClock, Eraser, HardDrive, Layers, Sparkles, SquareSlash, Trash2 } from "lucide-react-native";
 import { useCallback, useEffect, useState } from "react";
 import { Alert, View } from "react-native";
@@ -90,6 +91,7 @@ export default function Storage() {
   if (!owner) {
     return (
       <Page title="Storage">
+        <DownloadStorage />
         <Group>
           <Row
             leading={<IconTile icon={HardDrive} color={colors.ink2} />}
@@ -189,6 +191,7 @@ export default function Storage() {
 
   return (
     <Page title="Storage" keyboard>
+      <DownloadStorage />
       <View>
         <Label>Workspace history</Label>
         <Group>

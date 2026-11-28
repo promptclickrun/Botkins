@@ -1,0 +1,9 @@
+[
+  {
+    "id": "bloubs",
+    "name": "Bloubs",
+    "description": "Fifteen new faces for Botkins, from a folded ginkgo leaf to a velvet-eared Echo.",
+    "version": 1,
+    "featured": ["furl", "manta", "ginkgo"]
+  }
+]

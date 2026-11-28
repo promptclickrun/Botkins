@@ -14,7 +14,7 @@ import { useApp } from "../src/state/store";
 import { USUAL_BAR } from "../src/state/tabs";
 import { mount, phoneModule } from "./render-phone";
 
-const START = { bar: USUAL_BAR, allOrder: [] as string[], allHidden: [] as string[], homeBot: null as string | null, nameTag: true, backdrop: "clean" };
+const START = { carouselOrders: {} as Record<string, string[]>, bar: USUAL_BAR, allOrder: [] as string[], allHidden: [] as string[], homeBot: null as string | null, nameTag: true, backdrop: "clean" };
 const usePrefs = create(() => ({ ...START }));
 const prefs = { usePrefs, setPrefs: (patch: object) => usePrefs.setState(patch) };
 const hooks = phoneModule("../src/state/hooks", { "@/ui/useOnShow": {}, "./useAppActive": {}, "./link": {}, "./sessionActivity": activity });
@@ -383,9 +383,12 @@ test("the first tab shows the bot's chat under the row of bots, and Home while t
   assert.equal(row.findAllByType("Detector").length, 2, "the primary bot's face is not one to carry");
   await act(async () => faces()[1].props.onAccessibilityAction({ nativeEvent: { actionName: "right" } }));
   assert.deepEqual(carried.splice(0), [["b", { order: ["a", "c", "b"] }]]);
+  assert.deepEqual(Object.values(usePrefs.getState().carouselOrders), [["a", "c", "b"]], "the phone saves the move before the host answers");
   await act(async () => faces()[2].props.onAccessibilityAction({ nativeEvent: { actionName: "right" } }));
   await act(async () => faces()[1].props.onAccessibilityAction({ nativeEvent: { actionName: "left" } }));
   assert.deepEqual(carried, [], "nothing past the end, and nothing before the primary bot");
+  row = await bar();
+  assert.deepEqual(faces().map((face) => face.props.accessibilityLabel), ["Pip", "Dot", "Patch"], "a fresh chat bar restores the saved order");
   // A role that may not arrange the bots, or no link to the computer: nothing to carry.
   await act(async () => useApp.setState({ link: "offline" } as never));
   row = await bar();

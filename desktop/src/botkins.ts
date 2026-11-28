@@ -1,5 +1,7 @@
 // Desktop and phone use the design kit's characters, palettes, eye styles and activity clips.
 // The kit draws the colored shell and expression. Avatar.tsx plays the catalog's poses.
+import { isFaceId } from "../desktop/link/face-market.mjs";
+import { getFaces } from "./downloadedFaces";
 import { Botkins, BotkinsMotion, BotkinsMotionCatalog } from "virtual:botkins-kit";
 import { makeHeadPicker, originalHeadIds } from "../desktop/link/botkin-heads.mjs";
 import { CUSTOM, type FourColors, isCustom, isFourColors, kitOptions } from "./lookRender";
@@ -20,6 +22,7 @@ export const HEADS: Head[] = Object.entries(sources)
   }))
   .sort((a, b) => a.id.localeCompare(b.id));
 const heads = new Map(HEADS.map((head) => [head.id, head]));
+const headFor = (id: string) => heads.get(id) ?? getFaces().get(id);
 const remoteHeads = makeHeadPicker(HEADS);
 export const availableHeads = (remote?: State["remote"]) => remote?.using ? remoteHeads(remote.using.capabilities) : HEADS;
 
@@ -115,13 +118,13 @@ type Looked = { id?: string; look?: BotLook };
 /** A bot's look: the one saved for it, else its stable default. Custom without its four colors is Original. */
 export function lookOf(bot: Looked): BotLook {
   const look = bot.look;
-  if (!look || !heads.has(look.head)) return defaultLook(bot.id ?? "");
+  if (!look || (!headFor(look.head) && !isFaceId(look.head))) return defaultLook(bot.id ?? "");
   if (palettes.has(look.palette) || isCustom(look)) return look;
   if (look.palette === CUSTOM) return { head: look.head, palette: "original", ...(look.eyes && { eyes: look.eyes }) };
   return defaultLook(bot.id ?? "");
 }
 /** A character's name, such as "Sprig". */
-export const headName = (id: string) => heads.get(id)?.name ?? id;
+export const headName = (id: string) => headFor(id)?.name ?? (isFaceId(id) ? "Face not downloaded" : id);
 export const paletteName = (id: string) => (id === CUSTOM ? "your own colors" : (palettes.get(id)?.name ?? id));
 /** The eyes a look has at rest: one of the kit's, else the character's own. */
 export const eyesOf = (look: BotLook): LookEyes => (look.eyes && eyeNames.has(look.eyes) ? look.eyes : "oval");
@@ -129,7 +132,7 @@ export const eyesOf = (look: BotLook): LookEyes => (look.eyes && eyeNames.has(lo
 export function colorsOf(look: BotLook): FourColors {
   if (isCustom(look)) return look.colors!.map((color) => color.toLowerCase()) as FourColors;
   const colors = palettes.get(look.palette)?.colors;
-  return [...(colors ?? OWN[look.head] ?? OWN[HEADS[0].id])];
+  return [...(colors ?? getFaces().get(look.head)?.own ?? OWN[look.head] ?? OWN[HEADS[0].id])];
 }
 /** The same look? Eyes left out are "oval", and colors count only for a custom look. */
 export function sameLook(a: BotLook, b: BotLook): boolean {
@@ -141,7 +144,7 @@ export function sameLook(a: BotLook, b: BotLook): boolean {
 export const colorOf = (bot: Looked) => {
   const look = lookOf(bot);
   if (isCustom(look)) return look.colors![0].toLowerCase();
-  return palettes.get(look.palette)?.swatch ?? heads.get(look.head)!.shell;
+  return palettes.get(look.palette)?.swatch ?? (headFor(look.head) ?? HEADS[0]).shell;
 };
 
 /**
@@ -182,10 +185,11 @@ const customArt = new Map<string, ImageRef>();
 
 /** Share just the colored shell, grain and shading across every expression and activity. */
 export function botkinArt(look: BotLook): ImageRef {
-  const head = heads.get(look.head) ?? HEADS[0];
+  const head = headFor(look.head) ?? HEADS[0];
   const custom = isCustom(look);
   const key = head.id + "|" + (custom ? look.colors!.slice(0, 3).join(",").toLowerCase() : look.palette);
-  const cache = custom ? customArt : kitArt;
+  const downloaded = getFaces().has(head.id);
+  const cache = custom || downloaded ? customArt : kitArt;
   let attach = cache.get(key);
   if (attach) {
     if (custom) {
@@ -202,7 +206,7 @@ export function botkinArt(look: BotLook): ImageRef {
   attach = (image) => {
     if (!image) return;
     image.src = url ??= URL.createObjectURL(blob);
-    if (custom) {
+    if (custom || downloaded) {
       users++;
       return () => {
         if (--users === 0) {
@@ -212,7 +216,7 @@ export function botkinArt(look: BotLook): ImageRef {
       };
     }
   };
-  cache.set(key, attach);
+  if (!downloaded) cache.set(key, attach);
   // The color picker can create many shells. A mounted image keeps its URL even after eviction.
   if (custom && cache.size > 80) cache.delete(cache.keys().next().value!);
   return attach;
@@ -222,12 +226,19 @@ export function botkinArt(look: BotLook): ImageRef {
 // placement and eye anchors that it reads from the original character.
 const faceTemplates = new Map<string, string>();
 function drawFace(look: BotLook, state: AvatarState) {
-  const head = heads.get(look.head) ?? HEADS[0];
+  const head = headFor(look.head) ?? HEADS[0];
   let template = faceTemplates.get(head.id);
   if (!template) {
-    const placement = /<g transform="[^"]+">/.exec(head.source)![0];
-    const anchors = /<g data-layer="eyes"[^>]*>/.exec(head.source)![0];
-    template = `<svg><title>${head.name}</title>${placement}${anchors}</g></g></svg>`;
+    const downloaded = getFaces().get(head.id);
+    const name = head.name.replace(/[<>&]/g, "");
+    if (downloaded) {
+      const g = downloaded.geometry;
+      template = `<svg><title>${name}</title><g transform="translate(${g.tx} ${g.ty}) scale(${g.scale})"><g data-layer="eyes" data-anchors="${g.left},${g.right},${g.y}" fill="${downloaded.ink}"></g></g></svg>`;
+    } else {
+      const placement = /<g transform="[^"]+">/.exec(head.source)![0];
+      const anchors = /<g data-layer="eyes"[^>]*>/.exec(head.source)![0];
+      template = `<svg><title>${name}</title>${placement}${anchors}</g></g></svg>`;
+    }
     faceTemplates.set(head.id, template);
   }
   const clip = CLIP[state];
@@ -248,7 +259,7 @@ function drawFace(look: BotLook, state: AvatarState) {
 // cache bounded for custom looks while mounted avatars continue to hold their own drawing.
 const faces = new Map<string, ReturnType<typeof drawFace>>();
 export function botkinFace(look: BotLook, state: AvatarState) {
-  const key = lookKey(look) + "|" + CLIP[state];
+  const key = lookKey(look) + "|" + (headFor(look.head)?.id ?? HEADS[0].id) + "|" + CLIP[state];
   const drawn = faces.get(key);
   if (drawn) return drawn;
   const face = drawFace(look, state);

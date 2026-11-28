@@ -15,6 +15,21 @@ export function homeBots<B extends Listed>(bots: readonly B[]): B[] {
   return [primary, ...others.filter((bot) => bot.pinned), ...others.filter((bot) => !bot.pinned)];
 }
 
+/** Reapply the phone's order to fresh bot objects. The computer still owns primary, pins and visibility. */
+export function carouselOrder<B extends Listed>(bots: B[], saved?: readonly string[]): B[] {
+  if (!saved?.length || bots.length < 2) return bots;
+  const rank = new Map(saved.map((id, index) => [id, index]));
+  const [primary, ...rest] = bots;
+  return [primary, ...rest.sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity))];
+}
+
+/** Replace the slots currently on this phone, preserving unavailable computers' places. */
+export function rememberCarousel(previous: readonly string[], visible: string[]): string[] {
+  const known = new Set(visible);
+  let index = 0;
+  return [...previous.map(id => known.has(id) ? visible[index++] : id), ...visible.slice(index)];
+}
+
 /** The bot the tab shows: the saved one while it is still offered, otherwise the first. */
 export function pickHomeBot<B extends Listed>(shown: readonly B[], saved: string | null | undefined): B | undefined {
   return shown.find((bot) => bot.id === saved) ?? shown[0];

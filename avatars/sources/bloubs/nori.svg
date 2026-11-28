@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256"><title>Nori</title><style data-layer="blink">@keyframes bk-blink{0%,92%,100%{transform:scaleY(1)}94%,94.6%{transform:scaleY(.09)}97%{transform:scaleY(1)}}.bk-blink-2434008{transform-box:fill-box;transform-origin:center;animation:bk-blink 4582ms ease-in-out -808ms infinite}@media(prefers-reduced-motion:reduce){.bk-blink-2434008{animation:none}}</style>
+<g transform="translate(0 0) scale(1)">
+  <path data-role="shell" fill="#d2c3a1" d="M28 166C37 144 66 97 86 63C99 42 110 28 128 27C146 25 158 41 169 58C186 84 214 130 226 160C234 179 238 198 225 210C210 224 180 223 137 223C99 222 61 228 40 215C23 206 19 186 28 166Z"/>
+  <path data-role="shell" fill="#e9dcc0" d="M34 163C50 132 73 95 94 61C107 41 117 32 131 33C140 33 147 38 151 44C141 38 134 38 128 40C116 44 108 54 97 70C77 102 51 140 34 163Z"/>
+  <path data-role="shell" fill="#a99b7b" d="M27 191C37 205 58 213 84 213L178 211C204 211 222 202 232 187C233 202 227 211 214 217C191 226 166 222 137 223C98 223 61 228 40 215C32 210 27 200 27 191Z"/>
+  <path data-role="shell" fill="#a99b7b" d="M90 80C93 75 98 72 100 74C103 77 98 83 95 85C91 88 87 85 90 80ZM153 60C157 59 162 63 163 67C164 71 161 72 158 70C155 68 150 62 153 60Z"/>
+  <path data-role="accent" fill="#667f6a" d="M55 170C74 164 91 171 110 171C136 172 175 159 191 164C198 168 195 186 190 201L184 220C157 225 123 220 90 224C76 225 67 221 63 219C58 207 51 182 55 170Z"/>
+  <path data-role="accent" fill="#889b7c" d="M61 175C68 171 74 173 79 173C71 177 68 182 65 194C64 185 64 180 61 175ZM177 175C181 171 186 170 191 170C189 177 185 183 181 187C183 180 182 177 177 175Z"/>
+  <path data-role="shell" fill="#a99b7b" d="M62 142C67 120 80 105 102 98C123 92 145 94 161 103C177 112 185 127 190 147C195 167 178 177 153 179C131 179 106 188 83 181C67 176 58 162 62 142Z"/>
+  <path data-role="paper" fill="#f9eacb" d="M62 138C67 116 80 101 102 94C123 88 145 90 161 99C177 108 185 123 190 143C195 163 178 173 153 175C131 175 106 184 83 177C67 172 58 158 62 138Z"/>
+  <path data-role="paper" fill="#fff4dd" d="M70 132C79 110 95 99 112 96C130 92 144 95 154 101C141 98 129 98 116 101C96 105 80 116 70 132Z"/>
+  <g data-layer="eyes" data-anchors="100,149,138" fill="#593515"><ellipse class="bk-blink-2434008" cx="100" cy="138" rx="8.5" ry="17"/><ellipse class="bk-blink-2434008" cx="149" cy="138" rx="8.5" ry="17"/></g>
+</g></svg>

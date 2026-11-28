@@ -71,7 +71,7 @@ export function LinkBanner() {
 
 export type PageProps = {
   /** A large title at the top of the content. */
-  title?: string;
+  title?: ReactNode;
   /** A line under the title. */
   caption?: string;
   /** Buttons at the right of the title. */
@@ -106,11 +106,11 @@ export function Page({ title, caption, actions, children, tab, scroll = true, on
   const head = (title || actions) && (
     <View style={{ flexDirection: "row", alignItems: "flex-end", gap: space.md, marginBottom: space.xs }}>
       <View style={{ flex: 1, gap: 2 }}>
-        {!!title && (
+        {typeof title === "string" ? (
           <T variant="display" accessibilityRole="header" numberOfLines={2}>
             {title}
           </T>
-        )}
+        ) : title}
         {!!caption && (
           <T variant="subhead" color="muted" numberOfLines={2}>
             {caption}

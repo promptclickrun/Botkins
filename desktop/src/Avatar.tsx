@@ -1,3 +1,4 @@
+import { useFaces } from "./downloadedFaces";
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { type AvatarState, botkinArt, botkinFace, clipDuration, lookKey, lookOf, motionOf } from "./botkins";
 import { observeVisibleAnimation } from "./visibleAnimation";
@@ -39,10 +40,11 @@ export type BotAvatarProps = {
 
 /** The kit's still shell and expression move together around its pivot. The badge stays put. */
 export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "idle", size = 52, animated, badge, label }: BotAvatarProps) {
+  const installed = useFaces();
   const look = given ?? lookOf(bot ?? {});
   const moving = useContext(AvatarAnimationSetting) && animated === true;
   const showBadge = badge ?? size >= 40;
-  const drawing = lookKey(look);
+  const drawing = lookKey(look) + (installed.has(look.head) ? "|installed" : "");
   const art = useMemo(() => botkinArt(look), [drawing]);
   const face = useMemo(() => botkinFace(look, state), [drawing, state]);
   const clip = motionOf(state);

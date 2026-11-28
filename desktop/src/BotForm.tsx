@@ -299,6 +299,7 @@ export default function BotForm({
       </footer>
       {studio && (
         <BotStudio
+                  downloads={!remote?.using || remote?.using.capabilities.includes("downloadable-faces-v1")}
           value={look}
           characters={characters}
           cancel={() => setStudio(false)}

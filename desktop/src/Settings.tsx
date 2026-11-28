@@ -126,7 +126,7 @@ const SECTIONS: { id: SectionId; label: string; icon: LucideIcon; about: string;
   { id: "phone", label: "Phone", icon: Smartphone, about: "Phones and computers paired with this one.", words: "pair devices mobile qr" },
   { id: "voice", label: "Voice", icon: Mic, about: "How bots listen and speak, in chats and live calls.", words: "speech live voice microphone tts transcription" },
   { id: "usage", label: "Usage", icon: ChartColumn, about: "What your bots used, by day, bot and model.", words: "tokens cost spend runs" },
-  { id: "storage", label: "Storage", icon: HardDrive, about: "Workspace size, run history pruning, and local cache.", words: "cache clear storage prune workspace trim runs archive" },
+  { id: "storage", label: "Storage", icon: HardDrive, about: "Downloaded faces, workspace history, and local cache.", words: "downloaded faces purge cache clear storage prune workspace trim runs archive" },
   // The id stays "account" so /login and older callers still land here.
   { id: "account", label: "Model providers", icon: Boxes, about: "Where your bots\u2019 models come from, and the keys and sign-ins for them.", words: "login sign in api key copilot claude openai providers limits" },
   { id: "experimental", label: "Experimental", icon: FlaskConical, about: "Early features you can try. They may change.", words: "proactive beta" },

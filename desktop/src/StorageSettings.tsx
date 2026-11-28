@@ -1,3 +1,4 @@
+import { PurgeFaces } from "./FaceMarket";
 import { useCallback, useEffect, useState } from "react";
 import { Input } from "glisse";
 import { GlassSegmented } from "./GlisseUI";
@@ -333,6 +334,7 @@ export default function StorageSettings({
         />
       </Group>
 
+      <PurgeFaces />
       {confirmOpen && preview && (
         <Sheet
           title={preview.mode === "delete" ? "Delete old runs?" : "Trim old tool output?"}

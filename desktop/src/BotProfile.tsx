@@ -254,6 +254,7 @@ export default function BotProfile({
               {editAvatar && (
                 // Bot Studio saves the look straight to the bot; the profile fields keep their own Save.
                 <BotStudio
+                  downloads={!state.remote?.using || state.remote?.using.capabilities.includes("downloadable-faces-v1")}
                   value={look}
                   characters={availableHeads(state.remote)}
                   saving={avatarSaving}

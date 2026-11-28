@@ -1,0 +1,21 @@
+export const MARKET: string;
+export const FACE_CAP: string;
+export function faceId(digest: string): string;
+export function isFaceId(value: unknown): boolean;
+export type FaceRef = { url: string; sha256: string; bytes: number };
+export type MarketFace = { key: string; slug: string; name: string; collection: string; preview: string; manifest: FaceRef };
+export type FaceColors = [string, string, string, string];
+export type FaceManifest = {
+  id: string;
+  name: string;
+  geometry: { tx: number; ty: number; scale: number; left: number; right: number; y: number };
+  colors: { shell: string; ink: string; own: FaceColors };
+  vector: string;
+  original: string;
+  layers: Partial<Record<"shell" | "accent" | "paper" | "shade" | "rest", string>>;
+  files: Record<string, { sha256: string; bytes: number }>;
+};
+export type Digest = (bytes: Uint8Array<ArrayBuffer>) => Promise<string>;
+export function listFaces(hash: Digest): Promise<MarketFace[]>;
+export function readFace(item: MarketFace, hash: Digest): Promise<FaceManifest>;
+export function faceFile(doc: FaceManifest, name: string, hash: Digest): Promise<Uint8Array<ArrayBuffer>>;

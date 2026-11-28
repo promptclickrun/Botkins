@@ -1,6 +1,8 @@
 // The controls of Bot Studio: which character, its eyes, and its colors. The preview is the caller's.
 // `advanced` is a computer with "looks-v2": only then are eyes, the templates and colors of the
 // person's own on offer, because an older computer refuses to save them.
+import { FaceMarket } from "./FaceMarket";
+import { useFaces } from "@/data/downloadedFaces";
 import { Check } from "lucide-react-native";
 import { type ReactNode, useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
@@ -31,6 +33,7 @@ export function LookEditor({ value, onChange, advanced, capabilities, onDragging
   const [slot, setSlot] = useState<number | null>(null);
   const [recent, setRecent] = useState<string[]>([]);
   const custom = value.palette === CUSTOM;
+  const installed = useFaces();
   const four = colorsOf(value);
   const template = custom ? templateOf(value.colors) : undefined;
 
@@ -47,7 +50,7 @@ export function LookEditor({ value, onChange, advanced, capabilities, onDragging
       <View>
         <Label>Character</Label>
         <View style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -space.xs }}>
-          {availableHeads(capabilities).map((head) => {
+          {availableHeads(capabilities, installed).map((head) => {
             const selected = head.id === value.head;
             return (
               <View key={head.id} style={{ width: "25%", padding: space.xs }}>
@@ -64,6 +67,8 @@ export function LookEditor({ value, onChange, advanced, capabilities, onDragging
           })}
         </View>
       </View>
+
+      <FaceMarket supported={!!capabilities?.includes("downloadable-faces-v1")} select={head => onChange({ ...value, head })} />
 
       {advanced && (
         <View>

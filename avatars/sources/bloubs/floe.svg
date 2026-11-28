@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256"><title>Floe</title><style data-layer="blink">@keyframes bk-blink{0%,92%,100%{transform:scaleY(1)}94%,94.6%{transform:scaleY(.09)}97%{transform:scaleY(1)}}.bk-blink-2192700{transform-box:fill-box;transform-origin:center;animation:bk-blink 4675ms ease-in-out -1500ms infinite}@media(prefers-reduced-motion:reduce){.bk-blink-2192700{animation:none}}</style>
+<g transform="translate(0 0) scale(1)">
+  <path data-role="shell" fill="#75a6aa" d="M25 146C26 139 41 122 49 108L69 72Q73 65 82 65L100 67L117 36Q120 30 127 30L148 33Q153 34 156 41L167 67L180 60Q187 57 191 65L204 99L218 107L233 157Q237 170 229 183L208 207Q204 213 192 214L72 220Q61 221 54 213L28 184Q23 178 23 169Z"/>
+  <path data-role="shell" fill="#a8c5bd" d="M35 142L73 75Q76 69 83 69L97 71L78 105Z"/>
+  <path data-role="shell" fill="#a8c5bd" d="M101 80L122 38Q125 35 130 36L145 39L127 80L109 104L114 81Z"/>
+  <path data-role="shell" fill="#55838e" d="M147 41L165 81L154 97L152 78L133 93Z"/>
+  <path data-role="shell" fill="#55838e" d="M185 66L200 106L191 133L181 118L187 93Z"/>
+  <path data-role="shell" fill="#55838e" d="M24 171L61 203Q66 209 78 208L184 201L208 185L232 160Q236 171 229 183L208 207Q204 213 192 214L72 220Q61 221 54 213L28 184Q24 179 24 171Z"/>
+  <path data-role="accent" fill="#d5b06c" d="M201 145L208 136Q210 134 211 138L209 148L203 155Q200 157 200 153ZM213 154L216 150Q219 148 218 152L217 159L214 163Q211 165 212 161Z"/>
+  <path data-role="shell" fill="#55838e" d="M69 147Q73 131 90 124Q114 115 151 116Q177 116 185 131Q191 144 186 164Q182 189 167 195Q147 202 107 203Q82 204 73 192Q61 178 69 147Z"/>
+  <path data-role="paper" fill="#eee5cf" d="M69 143Q73 127 90 120Q114 111 151 112Q177 112 185 127Q191 140 186 160Q182 185 167 191Q147 198 107 199Q82 200 73 188Q61 174 69 143Z"/>
+  <path data-role="paper" fill="#fbf0d9" d="M75 139Q83 123 102 120Q129 115 150 116Q167 116 176 122Q163 120 148 121Q124 120 103 125Q86 128 75 139Z"/>
+  <g data-layer="eyes" data-anchors="103,150,158" fill="#593515"><ellipse class="bk-blink-2192700" cx="103" cy="158" rx="8.5" ry="17"/><ellipse class="bk-blink-2192700" cx="150" cy="158" rx="8.5" ry="17"/></g>
+</g></svg>
