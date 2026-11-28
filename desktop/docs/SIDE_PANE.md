@@ -57,6 +57,14 @@ type PanePanel = {
 
 ## What each kind shows
 
+### Details: the bot's card
+
+**Details** is the card of the chat's bot (`src/ChatSide.tsx`): its face, name, role and what it is doing; **Talk** (live voice in this chat, started as the message box's own button starts it), **Thread** (a new thread with this bot) and **Bot page**; **Computer control**; then **This chat** (its model, the memory of the chat with **Compact** and **Reset context**, the Main chat's threads), its todos and people, **Coming up** (the bot's routines with when each runs next) and **Made in this chat** (the chat's three newest artifacts; one opens in Artifacts).
+
+### Computer
+
+**Computer control** on the card opens the **Computer** tab (`src/ComputerPanel.tsx`), a tab the window keeps for itself as it keeps Artifacts. It is the computer the bots work on, shown in the pane. While the window uses another computer that is online, the tab is that computer's screen, live, in the pane (`ComputerScreen` drawn `inline`): it starts in view mode, **Control** lets the person click, drag, scroll and type when the host permits it, and **Full size** opens the same viewer as a dialog, where the pane then leaves the screen to it so it is never streamed twice. The stream stops while the window is hidden. A team member is not offered the button. On the computer itself there is no second screen to show, so the tab holds what decides computer control there: whether bots may use this computer (Settings › Access's switch and its macOS permissions) and whether a paired phone may see or use its screen (Settings › Phone's rows).
+
 ### Artifacts
 
 Open **Artifacts** beside **Details** to see files the bot wrote, uploads to the chat, `MEDIA:` attachments it sent and exports. Group chats also have the Artifacts tab. Select **This chat** or **All of this bot’s chats** and filter by **All**, **Files** or **Media**. Files includes folders. Media includes images, video and audio. Select an item for a quick preview. **Open** or a double-click uses the local OS handler. **Show in folder** reveals it, and **Go to message** selects the source conversation and message when known.

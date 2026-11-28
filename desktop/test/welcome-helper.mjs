@@ -14,13 +14,11 @@ export async function skipWelcome(page) {
 }
 
 /**
- * A first launch opens on the choice of how Botkins is used here (src/SetupChoice.tsx). Chooses
- * Set up on this computer, which goes on to the provider welcome.
+ * A first launch opens on the first run's first step, Connect a model provider (src/FirstRun.tsx):
+ * setting up on this computer is the way in, and the other ways are links at its foot. Waits for it.
  */
 export async function setUpHere(page) {
-  await page.getByRole("list", { name: "Ways to use Botkins" }).waitFor({ timeout: 30000 });
-  await page.getByRole("button", { name: /^Set up on this computer/ }).click();
-  await page.getByRole("heading", { name: "Connect a model provider" }).or(page.getByRole("heading", { name: "Your model providers" })).first().waitFor({ timeout: 30000 });
+  await page.getByRole("heading", { name: /Connect a model provider/ }).waitFor({ timeout: 30000 });
   return page;
 }
 
@@ -87,13 +85,16 @@ export const opensOnBot = (page) =>
   });
 
 /**
- * From the primary bot's chat a set-up workspace opens on, to Home by the side menu. It waits for
- * the chat first, so the chat does not open over Home a moment later.
+ * A set-up workspace opens on Main: its primary bot's chat. This waits for that chat and shows the
+ * side column beside it, where the bots are listed ("Your bots"), so a smoke that works from the
+ * list of bots finds it. A workspace that is not set up yet opens on the bots page, and is left there.
  */
 export async function goHome(page) {
   await page.locator(".chathead").waitFor({ timeout: 15000 }).catch(() => {});
-  if (await page.locator(".chathead").count()) await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Home", exact: true }).click();
-  await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
+  if (!(await page.locator(".chathead").count())) return page;
+  const show = page.getByRole("button", { name: "Show your bots", exact: true });
+  if (await show.count()) await show.click();
+  await page.getByRole("complementary", { name: "Your bots" }).waitFor();
   return page;
 }
 
@@ -106,3 +107,16 @@ export const pinPlaces = (page, ...places) =>
     const { hidden = [] } = (await window.botkins.snapshot()).settings.sidebar;
     await window.botkins.setPreferences({ sidebar: { hidden: hidden.filter((place) => !places.includes(place)) } });
   }, places);
+
+/**
+ * The place a smoke starts from: the bots page ("Home") of a workspace that is not set up yet, or
+ * Main of one that is, which is its bot's chat with the bots in the side column or in the row across
+ * the top. Waits for whichever this window shows.
+ */
+export const atHome = (page) =>
+  page
+    .getByRole("heading", { name: "Home", exact: true })
+    .or(page.getByRole("complementary", { name: "Your bots" }))
+    .or(page.locator(".botrow"))
+    .first()
+    .waitFor({ timeout: 30000 });

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { _electron, expect } from "@playwright/test";
-import { home } from "./welcome-helper.mjs";
+import { atHome, home } from "./welcome-helper.mjs";
 import { CopilotClient, RuntimeConnection } from "@microsoft/copilot-sdk";
 import { seedApp } from "./starter.mjs";
 
@@ -32,7 +32,7 @@ async function start() {
   app = await launch();
   page = await home(app);
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
+  await atHome(page);
 }
 const button = (name) => page.getByRole("button", { name, exact: true });
 const entry = () =>

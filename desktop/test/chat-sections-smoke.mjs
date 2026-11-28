@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { home } from "./welcome-helper.mjs";
+import { atHome, home } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-chat-sections-"));
@@ -44,9 +44,9 @@ const launch = async () => {
   app = await _electron.launch({ args: process.env.BOTKINS_BINARY ? [] : ["."], executablePath: process.env.BOTKINS_BINARY, env });
   page = await home(app);
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
+  await atHome(page);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1190, 860));
-  await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Chats", exact: true }).click();
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Threads", exact: true }).click();
   await page.getByRole("heading", { name: "Chats", exact: true }).waitFor();
 };
 /** The groups of the list, each with the titles of its chats, in the order they are drawn. */
@@ -209,7 +209,7 @@ try {
   // Clicking a row still opens its chat.
   await row("Tax notes").locator(".chatrow").click();
   await expect(page.locator(".chathead h2")).toHaveText("Patch");
-  await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Chats", exact: true }).click();
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Threads", exact: true }).click();
   await page.getByRole("heading", { name: "Chats", exact: true }).waitFor();
   console.log("A chat is dragged into a section and back out; a click still opens it.");
 
@@ -218,8 +218,8 @@ try {
   await head.click();
   await expect(head).toHaveAttribute("aria-expanded", "false");
   await expect(section("Trips").locator(".chatrow")).toHaveCount(0);
-  await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Home", exact: true }).click();
-  await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Chats", exact: true }).click();
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Main", exact: true }).click();
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Threads", exact: true }).click();
   await expect(section("Trips").locator(".chatsection-head > button").first()).toHaveAttribute("aria-expanded", "false");
   await section("Trips").locator(".chatsection-head > button").first().click();
   await expect(section("Trips").locator(".chatrow")).toHaveCount(1);

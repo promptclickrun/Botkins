@@ -115,7 +115,7 @@ try {
     await computer.page.frameLocator(".space-page iframe").getByText("42 sales").waitFor({ timeout: 8000 }).catch(error => {
       throw new Error((computer === a ? "Local" : "Paired") + " Space panel did not render: " + error.message);
     });
-    await computer.page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Home", exact: true }).click();
+    await computer.page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Main", exact: true }).click();
   }
   // The app is closed and opened again on the same folder: it is back on Studio Mac by itself,
   // with nothing chosen anew and no pairing step.

@@ -1,6 +1,6 @@
 // Smoke for first launch: the welcome screen with its three main choices (ChatGPT, Claude, GitHub Copilot)
 // as equals: none connected, a failed sign-in for each, a sign-in in progress and cancelled, a tool that
-// isn't installed, one that was switched off, one connected, More providers, all connected, Get started; a second
+// isn't installed, one that was switched off, one connected, More providers, all connected, Continue; a second
 // launch that skips the welcome, every Settings section through the side menu, Settings › Model providers
 // (sign-out question, remove and add back, the last provider kept), and Create a bot with Bot Studio.
 // Uses an isolated data folder. Set WELCOME_SHOTS to a folder to save light and dark screenshots.
@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
 import { seedApp } from "./starter.mjs";
-import { setUpHere } from "./welcome-helper.mjs";
+import { atHome, setUpHere } from "./welcome-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-welcome-"));
 const shots = process.env.WELCOME_SHOTS;
@@ -169,13 +169,13 @@ const button = (name) => page.getByRole("button", { name, exact: true });
 const welcome = () => page.getByRole("heading", { name: /^Welcome/ });
 
 try {
-  // 1. First launch shows the welcome. With this Mac's real sign-ins it offers Get started or a sign-in.
+  // 1. First launch shows the welcome. With this Mac's real sign-ins it offers Continue or a sign-in.
   await start();
   await welcome().waitFor();
   await expect(page.getByRole("heading", { name: "Home", exact: true })).toHaveCount(0);
-  // The first question is how Botkins is used here: this smoke sets it up on this computer.
+  // The first run opens on its first step, Connect a model provider.
   await setUpHere(page);
-  await expect(button("Get started").or(page.getByRole("button", { name: /^Sign in /, disabled: false })).first()).toBeVisible({ timeout: 30000 });
+  await expect(button("Continue").or(page.getByRole("button", { name: /^Sign in /, disabled: false })).first()).toBeVisible({ timeout: 30000 });
 
   // 2. The three main choices: ChatGPT, Claude and GitHub Copilot, in that order and as equals,
   // whatever order the app's own list has them in. Every state below is made up, so no real account shows.
@@ -201,11 +201,11 @@ try {
   assert.deepEqual(boxes.map((box) => [Math.round(box.width), Math.round(box.height)]), Array(3).fill([Math.round(boxes[0].width), Math.round(boxes[0].height)]), "the three sign-in buttons are one size");
   assert.equal(new Set(await Promise.all(signIns.map((name) => button(name).getAttribute("class")))).size, 1, "and one style");
   assert.equal(new Set((await rows().evaluateAll((items) => items.map((item) => Math.round(item.getBoundingClientRect().height))))).size, 1, "the three rows are one height");
-  // None is chosen ahead: no button has the focus, nothing says recommended, and there is no Get started yet.
+  // None is chosen ahead: no button has the focus, nothing says recommended, and there is no Continue yet.
   await expect(welcome()).toBeFocused();
   for (const name of signIns) await expect(button(name)).not.toBeFocused();
   await expect(page.getByText(/recommended/i)).toHaveCount(0);
-  await expect(button("Get started")).toHaveCount(0);
+  await expect(button("Continue")).toHaveCount(0);
   // Everything else waits under More providers.
   await expect(row("opencode")).toBeHidden();
   await shootBoth("welcome-none-connected");
@@ -258,9 +258,10 @@ try {
   await row("claude").getByText("Connected", { exact: true }).waitFor();
   await row("claude").getByText("claude@example.com").waitFor();
   assert.deepEqual((await stubbed()).calls, [["enable", "claude", true], ["signIn", "claude"]]);
-  // One connected is enough to go on: Get started is the one main action, and has the focus.
-  await expect(button("Get started")).toBeFocused();
-  await expect(page.getByRole("heading", { name: "Your model providers" })).toBeVisible();
+  // One connected is enough to go on: Continue is the one main action, and has the focus.
+  await expect(button("Continue")).toBeFocused();
+  // On the first run the step keeps its own title; the welcome back names the list "Your model providers".
+  await expect(page.getByRole("heading", { name: "Connect a model provider" })).toBeVisible();
   await expect(button("Sign in to ChatGPT")).toBeEnabled();
   await expect(button("Sign in with GitHub")).toBeEnabled();
   await shootBoth("welcome-one-connected");
@@ -277,13 +278,13 @@ try {
   // All three connected.
   await stubSetup({ ...off, codex: { connected: true, account: "sam@example.com" }, claude: { connected: true, account: "claude@example.com" }, copilot: { connected: true, account: "octocat" } });
   await page.reload();
-  await button("Get started").waitFor();
+  await button("Continue").waitFor();
   await row("copilot").getByText("octocat").waitFor();
   await expect(page.getByText("Connected", { exact: true })).toHaveCount(3);
-  await expect(button("Get started")).toBeFocused();
+  await expect(button("Continue")).toBeFocused();
   await shootBoth("welcome-signed-in");
-  await button("Get started").click();
-  await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
+  await button("Continue").click();
+  await atHome(page);
   assert.equal((await page.evaluate(() => window.botkins.snapshot())).settings.onboarded, true);
   await app.close();
 
@@ -296,7 +297,7 @@ try {
   // Claude stays switched on from the welcome, as the saved setting would keep it.
   await app.evaluate(() => void (globalThis.__welcome.claude = true));
   await page.reload();
-  await page.getByRole("heading", { name: "Home", exact: true }).waitFor({ timeout: 30000 });
+  await atHome(page);
   await expect(welcome()).toHaveCount(0);
 
   // 4. Settings: the side menu reaches every section, by click and by arrow keys.

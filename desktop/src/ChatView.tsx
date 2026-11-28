@@ -321,6 +321,8 @@ function ChatViewBody({
     .map((id) => state.bots.find((b) => b.id === id))
     .filter((b): b is Bot => !!b);
   const group = (chat.botIds?.length ?? 0) >= 2;
+  // A one-bot thread with a name of its own ("New chat" is the name of one that has none yet).
+  const threadName = !group && !chat.main && !!chat.title && chat.title !== "New chat";
   const ownMain = chat.main && chat.createdBy === (state.team && "me" in state.team ? state.team.me.memberId : undefined);
   // The model this chat runs on: its own choice, else (a routine's chat) the routines default, else its bot's, else the global default.
   const { models } = useModelCatalog();
@@ -411,7 +413,7 @@ function ChatViewBody({
       return true;
     }
   });
-  const narrow = useNarrow();
+  const narrow = useNarrow(!!listShown);
   const [paneDrawer, setPaneDrawer] = useState(false);
   const [pull, setPull] = useState<{ url: string; chatId: string }>();
   const [preview, setPreview] = useState<(FilePreview & { chatId: string })>();
@@ -1114,13 +1116,14 @@ function ChatViewBody({
           <BotAvatar bot={bot} state={face} size={row ? 32 : 40} animated />
         )}
         {!row && <div className="chathead-title">
-          <h2>{group ? chat.title : bot.name}</h2>
+          {/* A thread that has a name is headed by it, with its bot under it; a main chat is the bot's own. */}
+          <h2>{group || threadName ? chat.title : bot.name}</h2>
           <small>
             {group
               ? chat.title === members.map((m) => m.name).join(", ")
                 ? "Group chat · " + members.length + " bots"
                 : members.map((m) => m.name).join(", ")
-              : [chat.main && "Main chat", modelLabel(model, models, defaultProvider)].filter(Boolean).join(" · ") || bot.role}
+              : [threadName ? bot.name : chat.main && "Main chat", modelLabel(model, models, defaultProvider)].filter(Boolean).join(" · ") || bot.role}
           </small>
         </div>}
         <div className="chathead-tools">

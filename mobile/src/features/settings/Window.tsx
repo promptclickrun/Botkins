@@ -172,7 +172,7 @@ export default function Window() {
           <View>
             <Label>Side menu</Label>
             <Group>
-              <Row leading={<IconTile icon={PanelLeft} color={brand.rose} />} title="Show icons only" toggled={sidebar.collapsed} disabled={!online} onToggle={(collapsed) => setSidebar({ collapsed })} />
+              <Row leading={<IconTile icon={PanelLeft} color={brand.rose} />} title="Hide the side column" subtitle="The list beside the menu: bots, threads, Work's pages" toggled={sidebar.collapsed} disabled={!online} onToggle={(collapsed) => setSidebar({ collapsed })} />
             </Group>
           </View>
           <View>

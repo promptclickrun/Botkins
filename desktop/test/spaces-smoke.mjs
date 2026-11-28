@@ -10,7 +10,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { signedInAs, skipWelcome } from "./welcome-helper.mjs";
+import { pinPlaces, signedInAs, skipWelcome } from "./welcome-helper.mjs";
+import { openSpaces } from "./spaces-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-spaces-"));
 const shots = process.env.SPACES_SHOTS;
@@ -283,27 +284,37 @@ try {
   await win.reload();
   win = await skipWelcome(win);
   await size(1040, 720);
-  // The side menu open, as in the mockups (the usual menu is icons only; collapsed is checked below).
-  await prefs({ appearance: { theme: "light" }, sidebar: { collapsed: false } });
+  await prefs({ appearance: { theme: "light" } });
   await win.locator('html[data-mode="light"]').waitFor();
-  await win.locator(".shell:not(.collapsed)").waitFor();
+  // Spaces is a place: pinned to the menu and opened, it lists the spaces in the side column.
+  await openSpaces(win);
+  await win.locator(".shell.with-side").waitFor();
 
-  // ---- The side menu: Spaces under their heading, and no Today place.
+  // ---- The side column: the spaces under their heading, and no Today place on the menu.
   const places = win.getByRole("navigation", { name: "Workspace" });
   const menu = win.getByRole("navigation", { name: "Spaces" });
   await menu.waitFor();
-  await expect(win.locator("aside .sidebarlabel .nav-label").first()).toHaveText("Spaces");
+  // The list of spaces is beside a space. From another place (a chat, say), Spaces on the menu brings it back.
+  const listSpaces = async () => {
+    if (!(await menu.count())) await places.getByRole("button", { name: "Spaces", exact: true }).click();
+    await menu.waitFor();
+  };
+  const toSpace = async (name) => {
+    await listSpaces();
+    await menu.getByRole("button", { name, exact: true }).click();
+  };
+  await expect(win.getByRole("complementary", { name: "Spaces" }).getByRole("heading", { name: "Spaces", exact: true })).toBeVisible();
   await expect(menu.getByRole("button")).toHaveText(["Today", "Feed", "Launch", "Money", "Ideas", "Goals", "All spaces"]);
   await expect(places.getByRole("button", { name: "Today", exact: true })).toHaveCount(0);
-  await expect(places.getByRole("button", { name: "Home", exact: true })).toHaveCount(1);
+  await expect(places.getByRole("button", { name: "Main", exact: true })).toHaveCount(1);
   const dot = (name) => menu.getByRole("button", { name, exact: true }).locator("i");
   await expect(dot("Feed")).toHaveCount(1);
   await expect(dot("Launch")).toHaveCount(1);
   await expect(dot("Money")).toHaveCount(0);
-  console.log("The side menu shows Spaces with their dots, and Today left the places.");
+  console.log("The side column lists the spaces with their dots, and Today left the places.");
 
   // ---- Launch: its header, the changed line, five panels, the App badges and the last line.
-  await menu.getByRole("button", { name: "Launch", exact: true }).click();
+  await toSpace("Launch");
   const head = win.locator(".space-head");
   await expect(head.getByRole("heading", { level: 1 })).toHaveText("Launch");
   await expect(head.locator(".space-tag").first()).toHaveText("Only you");
@@ -438,12 +449,13 @@ try {
   await askBox.fill("What is left before launch?");
   await askBox.press("Enter");
   await expect.poll(() => callsOf("spaces.ask")).toEqual([[{ spaceId: "s_launch", botId: "pip", text: "What is left before launch?" }]]);
-  await expect(win.locator(".chathead h2")).toHaveText("Pip");
+  // The chat is headed by its own name, with its bot's under it.
+  await expect(win.locator(".chathead-title")).toContainText("Pip");
   await expect.poll(() => callsOf("link.spaces.here")).toContainEqual([null]);
   console.log("The ask bar asks the first panel's bot and opens its chat; leaving the space says so.");
 
   // ---- An app panel opens large, with "Ask <bot> to change it" under it; every other panel can be opened too.
-  await menu.getByRole("button", { name: "Launch", exact: true }).click();
+  await toSpace("Launch");
   await expect(win.getByRole("button", { name: "Open Signups" })).toHaveCount(1);
   await win.getByRole("button", { name: "Open Launch checklist" }).click();
   const openedPanel = win.getByRole("dialog", { name: "Launch checklist" });
@@ -466,9 +478,9 @@ try {
   await askLuna.fill("Add a row for the press release");
   await askLuna.press("Enter");
   await expect.poll(() => callsOf("spaces.ask")).toEqual([[{ spaceId: "s_launch", botId: "luna", text: "Add a row for the press release", panelId: "p_check" }]]);
-  await expect(win.locator(".chathead h2")).toHaveText("Luna");
+  await expect(win.locator(".chathead-title")).toContainText("Luna");
   // A panel whose bot gave no asks shows no chips: none are made up.
-  await menu.getByRole("button", { name: "Launch", exact: true }).click();
+  await toSpace("Launch");
   await win.getByRole("button", { name: "Open Pricing calculator" }).click();
   const openedPrice = win.getByRole("dialog", { name: "Pricing calculator" });
   await expect(openedPrice.getByRole("textbox", { name: "Ask Pip to change it" })).toBeVisible();
@@ -477,7 +489,7 @@ try {
   console.log("An app panel opens large; asking there is about that panel and goes to its bot. Its asks fill the field and do not send.");
 
   // ---- Add panel: the sheet "New panel".
-  await menu.getByRole("button", { name: "Launch", exact: true }).click();
+  await toSpace("Launch");
   await head.getByRole("button", { name: "Add panel", exact: true }).click();
   const sheet = win.getByRole("dialog", { name: "New panel" });
   await expect(sheet.getByRole("heading", { name: "New panel" })).toBeVisible();
@@ -493,10 +505,10 @@ try {
   await expect(projectRow).toHaveValue("p_web");
   await sheet.getByRole("button", { name: "Create", exact: true }).click();
   await expect.poll(() => callsOf("spaces.newPanel")).toEqual([[{ spaceId: "s_launch", botId: "luna", prompt: "A countdown to launch day", start: "checklist", projectId: "p_web" }]]);
-  await expect(win.locator(".chathead h2")).toHaveText("Luna");
+  await expect(win.locator(".chathead-title")).toContainText("Luna");
   // With None chosen, the call has no project at all.
   await clearCalls();
-  await menu.getByRole("button", { name: "Launch", exact: true }).click();
+  await toSpace("Launch");
   await head.getByRole("button", { name: "Add panel", exact: true }).click();
   await sheet.getByLabel("What should it show?").fill("Notes for the team");
   await projectRow.selectOption({ label: "None" });
@@ -513,6 +525,7 @@ try {
   const pinnedNow = ["s_today", "s_feed", "s_money", "s_ideas", "s_goals", "s_launch"];
   const restOrder = ["s_reading", "s_trip", "s_maya_today"];
   // Dragging a pinned space in the side menu: a line shows where it lands; dropping sends the new order.
+  await listSpaces();
   await clearCalls();
   const spaceRow = (name) => menu.getByRole("button", { name, exact: true });
   await spaceRow("Launch").dragTo(spaceRow("Feed"), { targetPosition: { x: 30, y: 3 } });
@@ -526,6 +539,9 @@ try {
   await win.mouse.move(ideasBox.x + 30, ideasBox.y + ideasBox.height / 2);
   await win.mouse.down();
   await win.mouse.move(goalsBox.x + 30, goalsBox.y + goalsBox.height - 3, { steps: 6 });
+  // One more move on the same row: the test's drag sends "over" only for a move that stays on a target
+  // (a real drag sends it as soon as the pointer is there).
+  await win.mouse.move(goalsBox.x + 31, goalsBox.y + goalsBox.height - 4);
   await expect(spaceRow("Goals")).toHaveAttribute("data-drop", "after");
   await win.mouse.up();
   await expect.poll(async () => (await callsOf("link.spaces.arrange")).at(-1)?.[0].pinned).toEqual(["s_today", "s_launch", "s_feed", "s_money", "s_goals", "s_ideas"]);
@@ -545,7 +561,7 @@ try {
   // Dragging a panel by its header: the panel is the dashed slot where it lands, and dropping says in front of which.
   // Tall enough for every panel of Launch to be in view at once.
   await size(1040, 940);
-  await spaceRow("Launch").click();
+  await toSpace("Launch");
   await expect(panels).toHaveCount(5);
   await clearCalls();
   // By its title as text: a panel being dragged hides its content, so its heading is not a heading then.
@@ -659,7 +675,7 @@ try {
   console.log("New panel sends the chosen space and a refresh schedule.");
 
   // Notes: the count opens them; a note is added and removed.
-  await spaceRow("Launch").click();
+  await toSpace("Launch");
   await clearCalls();
   await card("Launch checklist").getByRole("button", { name: "2 notes" }).click();
   const notes = win.getByRole("dialog", { name: "Launch checklist" });
@@ -699,7 +715,8 @@ try {
     Object.assign(t.spaces.find((s) => s.id === "s_reading"), { projectId: "p_web", access: "private" });
   });
   await places.getByRole("button", { name: "Work", exact: true }).click();
-  await win.getByRole("tab", { name: "Projects", exact: true }).click();
+  // Work's pages are a list in the side column while it shows, and tabs when it is folded away.
+  await win.getByRole("navigation", { name: "Work" }).getByRole("button", { name: /^Projects/ }).or(win.getByRole("tab", { name: "Projects", exact: true })).first().click();
   await win.getByRole("button", { name: /Website relaunch/ }).click();
   const projectMenu = win.getByRole("navigation", { name: "Project sections" });
   await expect(projectMenu.getByRole("button", { name: /panels/i })).toHaveText(/^Spaces and panels/);
@@ -779,7 +796,7 @@ try {
   await size(1040, 720);
 
   // ---- All spaces.
-  await menu.getByRole("button", { name: "All spaces", exact: true }).click();
+  await toSpace("All spaces");
   await expect(win.getByRole("heading", { level: 1 })).toHaveText("All spaces");
   const section = (name) => win.getByRole("region", { name, exact: true });
   await expect(section("Pinned").locator(".space-row strong")).toHaveText(["Today", "Feed", "Money", "Ideas", "Goals", "Launch"]);
@@ -838,7 +855,7 @@ try {
   console.log("A view-only space offers no Add panel, no Share, no ask bar, no panel actions and nothing to drag or pull.");
 
   // ---- Feed draws its cards as Today's board does.
-  await menu.getByRole("button", { name: "Feed", exact: true }).click();
+  await toSpace("Feed");
   await expect(win.locator(".space-page .board-panel .board-item")).toHaveCount(2);
   await expect(win.locator(".space-page .board-tabs")).toHaveCount(0);
   await expect(win.locator(".space-page .board-item strong").first()).toHaveText("Signups passed 1,000");
@@ -858,7 +875,7 @@ try {
   await rename.getByLabel("Name").fill("Offsite 2027");
   await rename.getByRole("button", { name: "Rename", exact: true }).click();
   await expect(head.getByRole("heading", { level: 1 })).toHaveText("Offsite 2027");
-  await menu.getByRole("button", { name: "Launch", exact: true }).click();
+  await toSpace("Launch");
   await head.getByRole("button", { name: "Options for Launch" }).click();
   await win.getByRole("menuitem", { name: "Delete space" }).click();
   const remove = win.getByRole("dialog", { name: "Delete Launch and its 5 panels?" });
@@ -870,24 +887,28 @@ try {
   await expect(head.getByRole("button", { name: "Options for Today" })).toHaveCount(0);
   console.log("New space, Rename and Delete space work; a deleted space leads to the first pinned one.");
 
-  // ---- Collapsed to icons, each space is its icon with its name for screen readers.
-  await win.getByRole("button", { name: "Collapse side menu" }).click();
-  await win.locator(".shell.collapsed").waitFor();
-  await expect(menu.getByRole("button", { name: "Feed", exact: true })).toBeVisible();
-  const box = await menu.getByRole("button", { name: "Feed", exact: true }).boundingBox();
-  assert.ok(box && box.width <= 50, "a collapsed space is an icon button");
-  await expect(menu.getByRole("button", { name: "All spaces", exact: true }).locator("svg")).toBeVisible();
-  await menu.getByRole("button", { name: "Money", exact: true }).click();
+  // ---- The list of spaces folds away with the side column and comes back; the open space stays.
+  await toSpace("Money");
   await expect(head.getByRole("heading", { level: 1 })).toHaveText("Money");
-  await win.getByRole("button", { name: "Expand side menu" }).click();
-  await win.locator(".shell:not(.collapsed)").waitFor();
-  console.log("Collapsed, the spaces stay in the menu as icons.");
+  await win.getByRole("complementary", { name: "Spaces" }).getByRole("button", { name: /^Hide / }).click();
+  await win.locator(".shell:not(.with-side)").waitFor();
+  await expect(menu).toHaveCount(0);
+  await expect(head.getByRole("heading", { level: 1 })).toHaveText("Money");
+  await expect(places.getByRole("button", { name: "Spaces", exact: true })).toHaveAttribute("aria-current", "page");
+  // On a page that is not a chat, the menu's foot has the button that brings the column back.
+  await win.getByRole("button", { name: "Show the spaces", exact: true }).click();
+  await win.locator(".shell.with-side").waitFor();
+  await expect(win.getByRole("button", { name: "Show the spaces", exact: true })).toHaveCount(0);
+  await expect(menu.getByRole("button", { name: "Money", exact: true })).toBeVisible();
+  console.log("Folded away, the open space stays; the list of spaces comes back with the side column.");
 
   // ---- Without Spaces, the side menu and Today are as before.
   await change(() => {
     globalThis.__spaces.spaces = undefined;
   });
   await expect(menu).toHaveCount(0);
+  // Today is a place again: a tile on the All page of a new menu, on the menu once pinned.
+  await pinPlaces(win, "Today");
   await expect(places.getByRole("button", { name: "Today", exact: true })).toHaveCount(1);
   await places.getByRole("button", { name: "Today", exact: true }).click();
   await expect(win.getByRole("heading", { level: 1 })).toHaveText("Today");

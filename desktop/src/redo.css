@@ -73,6 +73,16 @@
 :root .shell.collapsed > aside > nav {
   gap: 4px;
   justify-items: center;
+  /* A menu with many places pinned scrolls by itself, so New chat and the foot stay in reach. */
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  padding: 3px 0;
+}
+:root .shell.collapsed > aside > nav::-webkit-scrollbar {
+  display: none;
 }
 /* A place: its icon over its name. The place you are in sits on a soft fill. */
 :root .shell.collapsed > aside > nav button {
@@ -516,6 +526,16 @@
   padding: 0 0 8px;
 }
 
+/* The thread that is open is raised off the ground, as the bot on show is. */
+.sidecol .chat-item.selected,
+.sidecol .chat-item.selected:hover {
+  background: var(--raised);
+  box-shadow: var(--shadow);
+}
+.sidecol .chat-item.selected > .menu-button {
+  background: var(--raised);
+}
+
 /* The spaces. */
 .sidecol .spacenav {
   display: grid;
@@ -545,8 +565,34 @@
   color: var(--ink);
   box-shadow: var(--shadow);
 }
-.sidecol .sidebarlabel {
-  display: none;
+/* The spaces' label row is the column's head: its name, New space and Mark all as read, and the fold. */
+.sidecol .sidebarlabel.side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  padding: 4px 4px 12px 10px;
+  min-height: 36px;
+}
+.sidecol .sidebarlabel.side-head .sidebarlabel-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 1;
+}
+.sidecol .sidebarlabel.side-head .sidebarlabel-actions > button {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  color: var(--muted);
+}
+.sidecol .sidebarlabel.side-head .sidebarlabel-actions > button:hover {
+  background: var(--hover);
+  color: var(--ink);
 }
 
 /* ---- The chat on the sheet ------------------------------------------------------------------ */
@@ -1078,5 +1124,27 @@
 @media (max-width: 900px) {
   :root .wf-template-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---- A smaller window: the column gives the chat some of its room ----------------------------- */
+@media (max-width: 1280px) {
+  :root .shell.collapsed.with-side {
+    grid-template-columns: 72px 264px minmax(0, 1fr);
+  }
+}
+@media (max-width: 900px) {
+  :root .shell.collapsed.with-side {
+    grid-template-columns: 72px 232px minmax(0, 1fr);
+  }
+}
+
+/* A short window: the places sit a little closer, so more of them show. */
+@media (max-height: 640px) {
+  :root .shell.collapsed > aside > nav button {
+    height: 48px;
+  }
+  :root .shell.collapsed > aside > .newchat {
+    margin-bottom: 4px;
   }
 }

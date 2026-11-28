@@ -11,7 +11,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { signedInAs, skipWelcome } from "./welcome-helper.mjs";
+import { atHome, signedInAs, skipWelcome } from "./welcome-helper.mjs";
 import { openToday, showsSpaces } from "./spaces-helper.mjs";
 import { starterBots } from "./starter.mjs";
 import { probeListeners, probePage } from "./webrtc-probe.mjs";
@@ -188,7 +188,7 @@ try {
   await signedInAs(app);
   await win.reload();
   win = await skipWelcome(win);
-  await win.getByRole("heading", { name: "Home", exact: true }).waitFor();
+  await atHome(win);
   await size(1190, 830);
   await openToday(win);
 
@@ -362,7 +362,7 @@ try {
   console.log("sendAnswer from the panel hands its text over without sending.");
 
   // ---- The chat card's page: same frame, inside the card.
-  await win.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Chats", exact: true }).click();
+  await win.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Threads", exact: true }).click();
   await win.getByRole("button", { name: /Card chat/ }).first().click();
   const card = win.getByRole("region", { name: "Contoso chart" });
   const cardIframe = card.locator("iframe");

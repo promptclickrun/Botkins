@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
 import { seedApp, starterBots } from "./starter.mjs";
-import { home } from "./welcome-helper.mjs";
+import { atHome, home } from "./welcome-helper.mjs";
 
 const data = mkdtempSync(join(tmpdir(), "botkins-parity-ui-"));
 const qa = process.env.BOTKINS_QA_DIR;
@@ -62,7 +62,7 @@ try {
   const page = await home(app);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await expect(page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
+  await atHome(page);
   await shot(page, "home-initial");
 
   const initial = await snap(page);
@@ -101,7 +101,7 @@ try {
   await app.close();
   app = await launch();
   const restarted = await home(app);
-  await expect(restarted.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
+  await atHome(restarted);
   const persisted = await snap(restarted);
   assert.equal(persisted.bots.find((bot) => bot.id === "scout")?.pinned, true);
   assert.equal(persisted.bots.find((bot) => bot.id === "patch")?.sectionId, emptySection);
@@ -143,7 +143,7 @@ try {
   await settings.getByRole("button", { name: "Close dialog" }).click();
 
   // Open the seeded chat and check the final reply and the interim text remain in the renderer.
-  await restarted.getByRole("button", { name: "Chats", exact: true }).click();
+  await restarted.getByRole("button", { name: "Threads", exact: true }).click();
   await restarted.getByRole("button", { name: /Folded turn fixture/ }).click();
   await expect(restarted.locator("main").getByText("The fixture is ready.", { exact: true })).toBeVisible();
   // Steps and Thinking are Open by default: the finished turn is a receipt under its answer.

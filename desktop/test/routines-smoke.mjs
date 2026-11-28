@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { home } from "./welcome-helper.mjs";
+import { atHome, home } from "./welcome-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-routines-ui-"));
 const env = { ...process.env, BOTKINS_DATA_DIR: dir };
@@ -102,7 +102,7 @@ try {
   app = await _electron.launch({ args: process.env.BOTKINS_BINARY ? [] : ["."], executablePath: process.env.BOTKINS_BINARY, env });
   page = await home(app);
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
+  await atHome(page);
 
   // Work opens on its first tab; Activity, at its top, has counts on the chips and the failed scheduled run under Needs you.
   await navTo("Work");

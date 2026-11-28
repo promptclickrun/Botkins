@@ -10,7 +10,6 @@ import {
   ChevronRight,
   CircleAlert,
   MailOpen,
-  PanelLeftClose,
   PanelLeftOpen,
   Plus,
   SquarePen,
@@ -33,7 +32,7 @@ import ChatView, { type SideAnswer } from "./ChatView";
 import { WindowState, type HotMessage } from "./hotState";
 import { BotsSection, ChatListColumn, ChatsPage, HomePage, type PageActions } from "./Pages";
 import { BotRow } from "./BotRow";
-import { FoldSide, SideColumn, SideHead, WorkColumn, type WorkPlace } from "./SideColumn";
+import { FoldSide, SideColumn, WorkColumn, type WorkPlace } from "./SideColumn";
 import LoadingGrid from "./LoadingGrid";
 import { ActivityPage } from "./Work";
 import { WORK_TABS, WorkBack, type WorkNav, type WorkTab } from "./WorkBar";
@@ -852,8 +851,13 @@ function App() {
     }
   }, [spaces, page, spaceId, !!openedSpace]);
   const migrationPrompt = useMigrationPrompt(state?.profile);
+  // A person in their first run was offered a profile on that very screen. The prompt for an
+  // installation that already has bots would otherwise take the window the moment the first bot is
+  // made, before its chat: it waits for another launch, and nothing about the profile is decided here.
+  const firstRunHere = useRef(false);
+  if (firstRun) firstRunHere.current = true;
   if (!state) return <main>{error ? error : <LoadingGrid label="Loading" caption="Opening Botkins…" />}</main>;
-  if (migrationPrompt.open) return <ProfileMigrationPrompt state={state} onDismiss={migrationPrompt.dismiss} />;
+  if (migrationPrompt.open && !firstRunHere.current) return <ProfileMigrationPrompt state={state} onDismiss={migrationPrompt.dismiss} />;
   // The first run is three steps on one screen (src/FirstRun.tsx): a model provider, the first bot,
   // then its chat. The other ways to use Botkins here are links at its foot, open until the
   // workspace has a bot.
@@ -891,9 +895,12 @@ function App() {
         remote={state.remote}
         saved={state.templates}
         created={async (id, after) => {
-          receiveSnapshot(await api.snapshot());
-          if (id && after?.setUp && proactiveTeam) botPage(id, true);
-          else if (id) await mainChat(id);
+          const next = await api.snapshot();
+          receiveSnapshot(next);
+          if (id && after?.setUp && proactiveTeam) return botPage(id, true);
+          // The third step: the new bot's chat, or the first of the agents brought in.
+          const first = id ?? next.bots[0]?.id;
+          if (first) await mainChat(first);
         }}
       />
     );
@@ -1005,10 +1012,12 @@ function App() {
   const foldSide = () => toggleSidebarRef.current();
   const mainLens = page === "Home";
   // The column between the menu and the page: what it lists follows the place (src/SideColumn.tsx).
-  const sideContent: { label: string; node: ReactNode } | null =
+  // `what` is how the buttons that fold it away and bring it back name it.
+  const sideContent: { label: string; what: string; node: ReactNode } | null =
     hostDown || profileBot ? null
     : chat && bot && mainLens && canViewAgents ? {
         label: "Your bots",
+        what: "your bots",
         node: (
           <BotsSection
             state={state}
@@ -1019,9 +1028,10 @@ function App() {
           />
         ),
       }
-    : chat && bot ? { label: "Threads", node: <ChatListColumn state={state} actions={actions} selectedChatId={chat.id} fold={<FoldSide fold={foldSide} what="threads" />} /> }
+    : chat && bot ? { label: "Threads", what: "threads", node: <ChatListColumn state={state} actions={actions} selectedChatId={chat.id} fold={<FoldSide fold={foldSide} what="threads" />} /> }
     : workAt ? {
         label: "Work",
+        what: "Work's list",
         node: (
           <WorkColumn
             work={work}
@@ -1041,12 +1051,13 @@ function App() {
       }
     : (page === "Space" || page === "AllSpaces") && placeAllowed("Spaces") ? {
         label: "Spaces",
+        what: "the spaces",
         node: (
           <>
-            <SideHead title="Spaces" fold={foldSide} what="the spaces" />
             <SidebarSpaces
               state={state}
               collapsed={false}
+              fold={<FoldSide fold={foldSide} what="the spaces" />}
               selected={page === "Space" ? spaceId : "all"}
               openSpace={openSpace}
               openAll={() => nav("AllSpaces")}
@@ -1108,6 +1119,12 @@ function App() {
         {/* At the foot: the computer in use (its menu switches computers and opens the model
             providers and Admin mode) and Settings. */}
         <div className="sidebar-foot">
+          {/* A folded side column comes back from here on a page that has no button of its own for it (a chat's header has one). */}
+          {sideContent && collapsed && !chat && (
+            <button type="button" className="settings-link side-unfold" aria-label={"Show " + sideContent.what} title={"Show " + sideContent.what + " (" + MOD + "B)"} onClick={foldSide}>
+              <PanelLeftOpen size={19} />
+            </button>
+          )}
           <HostSwitcher
             state={state}
             collapsed

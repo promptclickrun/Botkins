@@ -86,16 +86,21 @@ export function usePaneAsk(state: State, chat: Chat, react: (close: boolean) => 
   }, [chat.id, seq]);
 }
 
-/** True while the window is too narrow for the pane beside the chat: it opens as a drawer instead. */
-export function useNarrow() {
-  const query = "(max-width: 1079px)";
+/**
+ * True while the window is too narrow for the pane beside the chat: it opens as a drawer instead.
+ * With the side column showing (`beside`) the chat has that much less room, so the drawer starts sooner.
+ */
+export function useNarrow(beside = false) {
+  // The usual window (1190 wide) keeps all three beside each other.
+  const query = beside ? "(max-width: 1139px)" : "(max-width: 1079px)";
   const [narrow, setNarrow] = useState(() => matchMedia(query).matches);
   useEffect(() => {
     const list = matchMedia(query);
     const change = () => setNarrow(list.matches);
+    change();
     list.addEventListener("change", change);
     return () => list.removeEventListener("change", change);
-  }, []);
+  }, [query]);
   return narrow;
 }
 

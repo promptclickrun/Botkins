@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { skipWelcome, home } from "./welcome-helper.mjs";
+import { atHome, skipWelcome, home } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "botkins-market-apps-"));
@@ -34,7 +34,7 @@ try {
   page = await home(app);
   page.on("pageerror", (error) => errors.push(error.message));
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900));
-  await page.getByRole("heading", { name: "Home", exact: true }).waitFor({ timeout: 30000 });
+  await atHome(page);
 
   // Signed out: the way in, and the real app list with its logos.
   let dialog = await openApps();
@@ -70,7 +70,7 @@ try {
   });
   await page.reload();
   await skipWelcome(page);
-  await page.getByRole("heading", { name: "Home", exact: true }).waitFor({ timeout: 30000 });
+  await atHome(page);
   dialog = await openApps();
   await dialog.getByText("Your bots can use these apps").waitFor({ timeout: 30000 });
   await dialog.getByRole("heading", { name: "Your apps", exact: true }).waitFor();

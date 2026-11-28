@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { crc32, deflateSync } from "node:zlib";
 import { _electron, expect } from "@playwright/test";
 import { LinkHost } from "../desktop/link/index.mjs";
-import { home } from "./welcome-helper.mjs";
+import { atHome, home } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 /** A PNG of `width` by `height` whose color at each pixel `paint` gives as [r, g, b]. */
@@ -102,7 +102,9 @@ try {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1190, 860));
   await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "light" } }));
 
-  await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
+  await atHome(page);
+  // The side column folded away, so the chat has the window's width for the checks of what is left and right.
+  await page.evaluate(() => window.botkins.setPreferences({ sidebar: { collapsed: true } }));
   await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send("open-chat", id), chatId);
   const sam = page.locator("article.from-person", { hasText: "On it." });
   await expect(sam).toBeVisible();

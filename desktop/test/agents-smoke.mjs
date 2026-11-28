@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { home } from "./welcome-helper.mjs";
+import { atHome, home } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-agents-"));
@@ -45,7 +45,7 @@ try {
     await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "light" } }));
   }
 
-  await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
+  await atHome(page);
   // Every bot is a Botkin with a look of its own, drawn as a picture in its card.
   await page.locator(".botcard .bot-avatar").first().waitFor();
   const pipLook = (await snapshot()).bots[0].look;

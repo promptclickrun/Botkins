@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { _electron, expect } from "@playwright/test";
-import { home } from "./welcome-helper.mjs";
+import { atHome, home } from "./welcome-helper.mjs";
 import { probeListeners, probePage } from "./webrtc-probe.mjs";
 import { openBoard } from "./spaces-helper.mjs";
 import { seedApp } from "./starter.mjs";
@@ -24,7 +24,7 @@ const launch = () => _electron.launch({ args: process.env.BOTKINS_BINARY ? [] : 
 
 // First launch writes a fresh workspace; then seed board items, a chat and an app into it.
 let app = await launch();
-await (await home(app)).getByRole("heading", { name: "Home", exact: true }).waitFor();
+await atHome(await home(app));
 await app.close();
 const file = join(dir, "data", "workspace.json");
 const ws = JSON.parse(readFileSync(file, "utf8"));

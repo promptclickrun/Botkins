@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { _electron, expect } from "@playwright/test";
-import { home } from "./welcome-helper.mjs";
+import { atHome, home } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-canvas-ui-"));
@@ -65,7 +65,7 @@ try {
   page = await home(app);
   page.on("pageerror", (e) => errors.push(e.message));
   await page.setViewportSize({ width: 1190, height: 830 }).catch(() => {});
-  await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
+  await atHome(page);
   await page.evaluate(() => window.botkins.setPreferences({ approval: "all" }));
   // This smoke checks the working line and the folded turn: Steps and Thinking are Folded here,
   // since Open (the island, chat-timeline-smoke.mjs) is the default.

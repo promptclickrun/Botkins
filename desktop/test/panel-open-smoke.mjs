@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
 import { signedInAs, skipWelcome } from "./welcome-helper.mjs";
+import { openSpaces } from "./spaces-helper.mjs";
 
 const shotsDir = process.env.PANEL_OPEN_SHOTS;
 if (shotsDir) mkdirSync(shotsDir, { recursive: true });
@@ -184,7 +185,9 @@ try {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 900));
   await skipWelcome(win);
 
-  await win.locator("aside").getByRole("button", { name: /^Launch/ }).click();
+  // The spaces are listed in the side column once Spaces is open.
+  await openSpaces(win);
+  await win.getByRole("navigation", { name: "Spaces" }).getByRole("button", { name: /^Launch/ }).click();
   await expect(win.getByRole("button", { name: "Open Launch board" })).toBeVisible();
 
   const dialog = win.locator("dialog.space-opened");

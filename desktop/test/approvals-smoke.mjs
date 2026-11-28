@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, readFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { home } from "./welcome-helper.mjs";
+import { atHome, home } from "./welcome-helper.mjs";
 import { createSources } from "./fixtures/sources.mjs";
 import { seedApp } from "./starter.mjs";
 
@@ -22,7 +22,7 @@ let chatId;
 try {
   const page = await home(app);
   const button = (n) => page.getByRole("button", { name: n, exact: true });
-  await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
+  await atHome(page);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 560));
   // The sample MCP server is added once for every bot, as Settings › MCP servers › Import does.
   const imported = await page.evaluate((json) => window.botkins.importMcpServers(json), readFileSync(data.mcp, "utf8"));

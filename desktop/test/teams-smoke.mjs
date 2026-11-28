@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { qrPath } from "../desktop/link/qr.mjs";
 import { _electron, expect } from "@playwright/test";
 import { LinkHost } from "../desktop/link/index.mjs";
-import { home } from "./welcome-helper.mjs";
+import { atHome, home } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -65,7 +65,7 @@ try {
   const page = await home(app);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
+  await atHome(page);
   await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(size[0], size[1]), [1190, 830]);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });

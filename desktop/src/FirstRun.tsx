@@ -79,8 +79,8 @@ export function FirstRunFrame({
                     {state === "done" ? <Check size={15} strokeWidth={3} /> : n}
                   </span>
                   <div>
+                    <span className="visually-hidden">{"Step " + n + " of " + STEPS.length + (state === "done" ? ", done" : state === "open" ? ", now" : "") + "."}</span>
                     <h2 ref={state === "open" ? stepRef : undefined} tabIndex={state === "open" ? -1 : undefined}>
-                      <span className="visually-hidden">{"Step " + n + (state === "done" ? ", done" : "") + ": "}</span>
                       {s.title}
                     </h2>
                     <p>{state === "done" && n === 1 ? signedIn + s.line : s.line}</p>

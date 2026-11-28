@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron, expect } from "@playwright/test";
-import { home } from "./welcome-helper.mjs";
+import { atHome, home } from "./welcome-helper.mjs";
 import { starterBots } from "./starter.mjs";
 import { viewCsp } from "../desktop/mcp-apps.mjs";
 
@@ -64,8 +64,8 @@ try {
   const page = await home(app);
   page.on("pageerror", (error) => errors.push(error.message));
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1190, 900));
-  await page.getByRole("heading", { name: "Home", exact: true }).waitFor({ timeout: 30000 });
-  await page.getByRole("navigation").getByRole("button", { name: "Chats", exact: true }).click();
+  await atHome(page);
+  await page.getByRole("navigation").getByRole("button", { name: "Threads", exact: true }).click();
   await page.getByRole("button", { name: /Clock/ }).first().click();
 
   const card = page.locator("section.mcp-app-card");

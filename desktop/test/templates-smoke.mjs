@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { home } from "./welcome-helper.mjs";
+import { atHome, home } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-templates-"));
@@ -42,7 +42,7 @@ try {
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [open] });
     }, [save, open]);
 
-  await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
+  await atHome(page);
   // Save Scout as a template and export it from its bot page.
   await main.getByRole("button", { name: "Options for Scout", exact: true }).click();
   await page.getByRole("menuitem", { name: "Bot page", exact: true }).click();
@@ -64,7 +64,7 @@ try {
   // Someone else edits it and shares it back; import it in Create a bot and make a bot from it.
   const bundle = { skills: [{ name: "check-source", description: "Check a citation.", instructions: "Read the source before trusting the claim." }] };
   writeFileSync(shared, JSON.stringify({ ...file, version: 2, bundle, name: "Fact Finder", role: "Checks claims", summary: "Finds the source", instructions: "Check every claim against a primary source." }));
-  await page.getByRole("navigation").getByRole("button", { name: "Home", exact: true }).click();
+  await page.getByRole("navigation").getByRole("button", { name: "Main", exact: true }).click();
   await page.getByRole("button", { name: "Add bot", exact: true }).click();
   await stubTemplate(app);
   await dialog.getByRole("button", { name: "Start from template", exact: true }).click();

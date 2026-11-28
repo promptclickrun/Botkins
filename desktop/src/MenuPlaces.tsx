@@ -90,7 +90,7 @@ export function MenuPlaces({
             }
           >
             <PlaceIcon place={place} size={size} />
-            {/* With icons only, the name shows beside the icon on hover and on keyboard focus. */}
+            {/* The place's name sits under its icon (src/redo.css). */}
             <span className="nav-label">
               {placeLabel(place)}
               {note.label}
