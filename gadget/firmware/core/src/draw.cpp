@@ -55,19 +55,24 @@ inline uint16_t mix(uint16_t stored, Rgb c, int a) {
 // Pixels and shapes
 
 Canvas::Canvas(uint16_t* pixels, int width, int height, bool swap_bytes)
-    : pixels_(pixels), width_(width), height_(height), swap_(swap_bytes) {}
+    : pixels_(pixels), width_(width), height_(height), clip_x1_(width), clip_y1_(height), swap_(swap_bytes) {}
+
+void Canvas::set_clip(int x0, int y0, int x1, int y1) {
+  clip_x0_ = std::max(0, std::min(width_, x0)), clip_y0_ = std::max(0, std::min(height_, y0));
+  clip_x1_ = std::max(clip_x0_, std::min(width_, x1)), clip_y1_ = std::max(clip_y0_, std::min(height_, y1));
+}
 
 void Canvas::clear(Rgb color) { fill_rect(0, 0, width_, height_, color); }
 
 void Canvas::fill_rect(int x, int y, int w, int h, Rgb color) {
   uint16_t v = pack(color);
   if (swap_) v = swap16(v);
-  const int x0 = std::max(0, x), y0 = std::max(0, y), x1 = std::min(width_, x + w), y1 = std::min(height_, y + h);
+  const int x0 = std::max(clip_x0_, x), y0 = std::max(clip_y0_, y), x1 = std::min(clip_x1_, x + w), y1 = std::min(clip_y1_, y + h);
   for (int yy = y0; yy < y1; yy++) std::fill(pixels_ + (size_t)yy * width_ + x0, pixels_ + (size_t)yy * width_ + x1, v);
 }
 
 void Canvas::blend(int x, int y, Rgb color, int alpha) {
-  if (alpha <= 0 || x < 0 || y < 0 || x >= width_ || y >= height_) return;
+  if (alpha <= 0 || x < clip_x0_ || y < clip_y0_ || x >= clip_x1_ || y >= clip_y1_) return;
   uint16_t* p = pixels_ + (size_t)y * width_ + x;
   if (alpha >= 255) {
     *p = swap_ ? swap16(pack(color)) : pack(color);
@@ -84,8 +89,8 @@ namespace {
  * coverage. Pixels well inside get 1 without a square root; only the edges are measured.
  */
 template <typename Visit>
-void ring_pixels(int width, int height, float cx, float cy, float outer, float inner, Visit visit) {
-  const int y0 = std::max(0, (int)std::floor(cy - outer - 1)), y1 = std::min(height - 1, (int)std::ceil(cy + outer + 1));
+void ring_pixels(int left, int top, int width, int height, float cx, float cy, float outer, float inner, Visit visit) {
+  const int y0 = std::max(top, (int)std::floor(cy - outer - 1)), y1 = std::min(height - 1, (int)std::ceil(cy + outer + 1));
   for (int y = y0; y <= y1; y++) {
     const float dy = (float)y + 0.5f - cy, dy2 = dy * dy;
     const float reach2 = (outer + 1) * (outer + 1) - dy2;
@@ -101,7 +106,7 @@ void ring_pixels(int width, int height, float cx, float cy, float outer, float i
       const float hi = (inner - 1) * (inner - 1) - dy2;
       hole = inner > 1 && hi > 0 ? std::sqrt(hi) : -1.0f;
     }
-    const int x0 = std::max(0, (int)std::floor(cx - reach)), x1 = std::min(width - 1, (int)std::ceil(cx + reach));
+    const int x0 = std::max(left, (int)std::floor(cx - reach)), x1 = std::min(width - 1, (int)std::ceil(cx + reach));
     for (int x = x0; x <= x1; x++) {
       const float dx = (float)x + 0.5f - cx, ax = std::fabs(dx);
       if (ax < hole) {  // jump over the hole
@@ -123,11 +128,11 @@ void ring_pixels(int width, int height, float cx, float cy, float outer, float i
 }  // namespace
 
 void Canvas::fill_circle(float cx, float cy, float r, Rgb color, int alpha) {
-  ring_pixels(width_, height_, cx, cy, r, -1, [&](int x, int y, float, float, float cover) { blend(x, y, color, clamp255(cover * alpha / 255.0f)); });
+  ring_pixels(clip_x0_, clip_y0_, clip_x1_, clip_y1_, cx, cy, r, -1, [&](int x, int y, float, float, float cover) { blend(x, y, color, clamp255(cover * alpha / 255.0f)); });
 }
 
 void Canvas::annulus(float cx, float cy, float outer, float inner, Rgb color, int alpha) {
-  ring_pixels(width_, height_, cx, cy, outer, inner, [&](int x, int y, float, float, float cover) { blend(x, y, color, clamp255(cover * alpha / 255.0f)); });
+  ring_pixels(clip_x0_, clip_y0_, clip_x1_, clip_y1_, cx, cy, outer, inner, [&](int x, int y, float, float, float cover) { blend(x, y, color, clamp255(cover * alpha / 255.0f)); });
 }
 
 void Canvas::arc(float cx, float cy, float outer, float inner, float start, float turns, Rgb color, int alpha) {
@@ -138,7 +143,7 @@ void Canvas::arc(float cx, float cy, float outer, float inner, float start, floa
   const float a = start * 6.2831853f, b = (start + turns) * 6.2831853f;
   const float ca = std::cos(a), sa = std::sin(a), cb = std::cos(b), sb = std::sin(b);
   const bool small = turns <= 0.5f;
-  ring_pixels(width_, height_, cx, cy, outer, inner, [&](int x, int y, float dx, float dy, float cover) {
+  ring_pixels(clip_x0_, clip_y0_, clip_x1_, clip_y1_, cx, cy, outer, inner, [&](int x, int y, float dx, float dy, float cover) {
     const float past_start = clamp01(dx * ca + dy * sa + 0.5f);
     const float before_end = clamp01(0.5f - (dx * cb + dy * sb));
     // Under half a turn: inside both half-planes. Over: outside the wedge that is left.
@@ -148,28 +153,51 @@ void Canvas::arc(float cx, float cy, float outer, float inner, float start, floa
 }
 
 void Canvas::fill_round_rect(float x, float y, float w, float h, float r, Rgb color, int alpha) {
-  r = std::min(r, std::min(w, h) / 2);
+  if (w <= 0 || h <= 0 || alpha <= 0) return;
+  r = std::max(0.0f, std::min(r, std::min(w, h) / 2));
   const float hx = w / 2, hy = h / 2, cx = x + hx, cy = y + hy;
-  const int y0 = std::max(0, (int)std::floor(y)), y1 = std::min(height_ - 1, (int)std::ceil(y + h));
-  const int x0 = std::max(0, (int)std::floor(x)), x1 = std::min(width_ - 1, (int)std::ceil(x + w));
+  const int y0 = std::max(clip_y0_, (int)std::floor(y)), y1 = std::min(clip_y1_ - 1, (int)std::ceil(y + h));
+  const int x0 = std::max(clip_x0_, (int)std::floor(x)), x1 = std::min(clip_x1_ - 1, (int)std::ceil(x + w));
+  if (x0 > x1) return;
+  uint16_t solid = pack(color);
+  if (swap_) solid = swap16(solid);
+  // The exact coverage of one pixel: half a pixel either side of the edge of the rounded box.
+  auto edge = [&](int px, int py, float qy) {
+    const float qx = std::fabs((float)px + 0.5f - cx) - (hx - r);
+    const float outside = qx > 0 && qy > 0 ? std::sqrt(qx * qx + qy * qy) - r : std::max(qx, qy) - r;
+    const float cover = clamp01(0.5f - outside);
+    if (cover > 0) blend(px, py, color, clamp255(cover * alpha / 255.0f));
+  };
   for (int py = y0; py <= y1; py++) {
     const float qy = std::fabs((float)py + 0.5f - cy) - (hy - r);
-    for (int px = x0; px <= x1; px++) {
-      const float qx = std::fabs((float)px + 0.5f - cx) - (hx - r);
-      float outside;
-      if (qx > 0 && qy > 0) outside = std::sqrt(qx * qx + qy * qy) - r;
-      else outside = std::max(qx, qy) - r;
-      const float cover = clamp01(0.5f - outside);
-      if (cover > 0) blend(px, py, color, clamp255(cover * alpha / 255.0f));
+    // Pixels whose centre is at least half a pixel inside are wholly covered: a run filled at once,
+    // with no square root. Only the few at each end of the row (and the corners' arcs) are measured.
+    float half = -1;  // the covered run's half width about cx, from pixel centres
+    if (qy <= 0) half = hx - 0.5f;
+    else if (qy <= r - 0.5f) half = (hx - r) + std::sqrt((r - 0.5f) * (r - 0.5f) - qy * qy);
+    int s0 = x1 + 1, s1 = x1;  // the run [s0, s1], empty unless found
+    if (half > 0) {
+      s0 = std::max(x0, (int)std::ceil(cx - half - 0.5f));
+      s1 = std::min(x1, (int)std::floor(cx + half - 0.5f));
     }
+    if (s0 > s1) {
+      for (int px = x0; px <= x1; px++) edge(px, py, qy);
+      continue;
+    }
+    for (int px = x0; px < s0; px++) edge(px, py, qy);
+    uint16_t* row = pixels_ + (size_t)py * width_;
+    if (alpha >= 255) std::fill(row + s0, row + s1 + 1, solid);
+    else
+      for (int px = s0; px <= s1; px++) blend(px, py, color, alpha);
+    for (int px = s1 + 1; px <= x1; px++) edge(px, py, qy);
   }
 }
 
 void Canvas::blit_rgba(int x, int y, const uint8_t* rgba, int w, int h, int opacity) {
   if (!rgba) return;
-  for (int row = std::max(0, -y); row < h && y + row < height_; row++) {
+  for (int row = std::max(0, clip_y0_ - y); row < h && y + row < clip_y1_; row++) {
     const uint8_t* src = rgba + (size_t)row * w * 4;
-    for (int col = std::max(0, -x); col < w && x + col < width_; col++) {
+    for (int col = std::max(0, clip_x0_ - x); col < w && x + col < clip_x1_; col++) {
       const uint8_t* s = src + col * 4;
       const int a = opacity >= 255 ? s[3] : (s[3] * opacity + 127) / 255;
       if (a) blend(x + col, y + row, Rgb{s[0], s[1], s[2]}, a);
@@ -179,9 +207,9 @@ void Canvas::blit_rgba(int x, int y, const uint8_t* rgba, int w, int h, int opac
 
 void Canvas::blit_mask(int x, int y, const uint8_t* mask, int w, int h, int stride, Rgb color, int opacity) {
   if (!mask) return;
-  for (int row = std::max(0, -y); row < h && y + row < height_; row++) {
+  for (int row = std::max(0, clip_y0_ - y); row < h && y + row < clip_y1_; row++) {
     const uint8_t* src = mask + (size_t)row * stride;
-    for (int col = std::max(0, -x); col < w && x + col < width_; col++) {
+    for (int col = std::max(0, clip_x0_ - x); col < w && x + col < clip_x1_; col++) {
       const int a = opacity >= 255 ? src[col] : (src[col] * opacity + 127) / 255;
       if (a) blend(x + col, y + row, color, a);
     }

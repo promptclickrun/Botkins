@@ -129,3 +129,99 @@ test("the quick controls show a Wi-Fi button only on a board that asks for one",
   const rest = [0, 0, 466, 190];
   assert.equal(brightness(read("quick-wifi"), rest), brightness(read("quick"), rest), "the rest of the panel is the same panel");
 });
+
+// The battery row at the top of the quick controls, inside the volume dial's ends.
+const BATTERY_ROW = [170, 26, 296, 50];
+const nonBlack = (image, [x0, y0, x1, y1], tolerance = 8) => {
+  let n = 0;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (!near(image.at(x, y), [0, 0, 0], tolerance)) n++;
+  return n;
+};
+
+test("the quick controls show the battery on a board that has one", () => {
+  const CREAM = hex(0xfff8ea), HONEY = hex(0xe8a945), CLAY = hex(0xe07a55), MUTED = hex(0xb9ae9c);
+  assert.equal(nonBlack(read("quick"), BATTERY_ROW), 0, "no gauge without a battery");
+  const known = read("quick-battery"), charging = read("quick-battery-charging"), low = read("quick-battery-low"), unknown = read("quick-battery-unknown");
+  assert.ok(count(known, CREAM, BATTERY_ROW) > 80, "a reading: a cream level and its percent");
+  assert.equal(count(known, HONEY, BATTERY_ROW, 20), 0, "not charging: no honey bolt");
+  assert.ok(count(charging, HONEY, BATTERY_ROW) > 60, "charging: honey");
+  assert.ok(count(low, CLAY, BATTERY_ROW) > 20, "low: clay");
+  assert.ok(count(unknown, MUTED, BATTERY_ROW) > 40, "unknown: muted words");
+  assert.ok(count(unknown, CREAM, BATTERY_ROW, 6) < 10, "unknown: no level drawn");
+  assert.ok(nonBlack(read("quick-battery-240"), [88, 12, 152, 28]) > 20, "scaled to a 240 screen");
+  const rest = [0, 70, 466, 466];
+  assert.equal(brightness(known, rest), brightness(read("quick"), rest), "the buttons and the dial are unchanged");
+});
+
+// ── The menus (botkins/nav.hpp) ──
+const CREAM = hex(0xfff8ea), HONEY = hex(0xe8a945), CLAY = hex(0xe07a55), TIDE = hex(0x6fa596);
+const CARD = hex(0x1b1715), PRESSED = hex(0x2f2824), DOT_OFF = hex(0x46403b);
+const LIST_PAGES = ["nav-settings", "nav-settings-scrolled", "nav-settings-muted", "nav-sound", "nav-sound-muted", "nav-display", "nav-display-scrolled",
+  "nav-wifi", "nav-wifi-empty", "nav-battery", "nav-battery-unknown", "nav-battery-low", "nav-status", "nav-power", "nav-power-armed"];
+/** The two page dots' centres at 466 (8 px dots, 20 apart, at y 446). */
+const DOTS = [[223, 446], [243, 446]];
+
+test("page dots: Home and Settings only, the page on show in cream", () => {
+  const home = read("nav-home"), settings = read("nav-settings");
+  assert.ok(near(home.at(...DOTS[0]), CREAM, 10) && near(home.at(...DOTS[1]), DOT_OFF, 10), "Home: the first dot is lit");
+  assert.ok(near(settings.at(...DOTS[1]), CREAM, 10) && near(settings.at(...DOTS[0]), DOT_OFF, 10), "Settings: the second dot is lit");
+  for (const name of ["nav-sound", "nav-battery", "nav-power", "nav-wifi"]) {
+    const image = read(name);
+    assert.ok(!near(image.at(...DOTS[0]), CREAM, 10) && !near(image.at(...DOTS[1]), CREAM, 10), `no dots on ${name}`);
+  }
+  // The dots stay put while the pages slide, lit half way between.
+  const mid = read("nav-swipe-mid");
+  const lit = (p) => p.reduce((a, b) => a + b, 0);
+  assert.ok(Math.abs(lit(mid.at(...DOTS[0])) - lit(mid.at(...DOTS[1]))) < 40, "half way: both dots half lit");
+});
+
+test("menus: a honey title, cards in the Halo fill, nothing outside the column", () => {
+  for (const name of LIST_PAGES) {
+    const image = read(name);
+    assert.ok(count(image, HONEY, [100, 30, 366, 70]) > 60, `${name}: the title in honey`);
+    // The column is 330 wide at x 68; outside it, under the title, the screen is black.
+    assert.equal(nonBlack(image, [0, 76, 62, 466]), 0, `${name}: nothing left of the column`);
+    assert.equal(nonBlack(image, [404, 76, 466, 466]), 0, `${name}: nothing right of the column (values cut with "…")`);
+  }
+  assert.ok(count(read("nav-settings"), CARD, [68, 84, 398, 142], 3) > 8000, "the first card is #1B1715");
+  assert.ok(count(read("nav-settings-pressed"), PRESSED, [68, 152, 398, 210], 3) > 8000, "a pressed card is #2F2824");
+  assert.ok(count(read("nav-settings"), PRESSED, [68, 84, 398, 466], 3) < 50, "and only while pressed");
+  assert.ok(count(read("nav-back-pressed"), PRESSED, [120, 28, 346, 72], 3) > 1500, "the header lights while pressed");
+});
+
+test("menus: values that say the state", () => {
+  assert.ok(count(read("nav-settings"), TIDE, [300, 424, 400, 466]) > 20, "Status: Online in tide");
+  assert.ok(count(read("nav-settings"), HONEY, [300, 356, 400, 414]) > 30, "Battery: honey while charging");
+  assert.ok(count(read("nav-settings-muted"), CLAY, [300, 356, 400, 414]) > 6, "Battery: clay when low");
+  assert.ok(count(read("nav-sound"), TIDE, [320, 84, 400, 142]) > 300, "the microphone's switch on, in tide");
+  assert.equal(count(read("nav-sound-muted"), TIDE, [320, 84, 400, 142]), 0, "and off when muted");
+  assert.ok(count(read("nav-sound"), HONEY, [90, 214, 380, 230]) > 400, "the volume's track filled in honey");
+  assert.ok(count(read("nav-battery"), HONEY, [100, 100, 366, 170]) > 400, "the battery's percent in honey while charging");
+  assert.ok(count(read("nav-battery-low"), CLAY, [100, 100, 366, 170]) > 300, "and clay when low");
+  assert.ok(count(read("nav-power-armed"), CLAY, [100, 152, 400, 210]) > 150, "Restart asks for its second tap in clay");
+  assert.ok(count(read("nav-power"), CLAY, [100, 152, 400, 210]) < 20, "but only once tapped");
+});
+
+test("slides: two pages side by side", () => {
+  const mid = read("nav-swipe-mid");
+  assert.ok(count(mid, hex(0xe1b364), [0, 0, 233, 466]) > 150, "Home's Botkin on the left half");
+  assert.ok(count(mid, CARD, [233, 84, 466, 400], 3) > 8000, "Settings' cards on the right half");
+  const push = read("nav-push-mid");
+  assert.ok(count(push, HONEY, [340, 90, 420, 140]) > 30, "pushing Sound: its microphone card comes in from the right");
+  assert.ok(count(push, HONEY, [0, 30, 280, 70]) > 30, "while Settings' title leaves to the left");
+  const pop = read("nav-pop-mid");
+  assert.ok(count(pop, CARD, [0, 84, 140, 400], 3) > 3000, "popping: Settings comes back from the left");
+});
+
+test("scrolling: frames copied from the list drawn once are the same pixels as a still page", () => {
+  const same = (a, b) => {
+    const x = read(a), y = read(b);
+    for (let row = 0; row < 466; row += 1) for (let col = 0; col < 466; col += 3) assert.deepEqual(x.at(col, row), y.at(col, row), `${a} and ${b} at ${col},${row}`);
+  };
+  same("nav-settings-scrolled", "nav-settings-scrolling");
+  same("nav-display-still", "nav-display-gliding");
+  // Pulled past the top: the cards move down, the title stays.
+  const pulled = read("nav-settings-pulled");
+  assert.ok(count(pulled, HONEY, [100, 30, 366, 70]) > 60, "the title stays put");
+  assert.ok(nonBlack(pulled, [62, 84, 404, 120]) < nonBlack(read("nav-settings"), [62, 84, 404, 120]), "black above the first card");
+});

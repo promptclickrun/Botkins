@@ -3,25 +3,42 @@
 // microphone, an M5PM1 power manager and an M5IOE1 I/O expander, a blue, a yellow and a red key.
 //
 // Controls:
-// - Tap/hold the home screen OR hold the top blue key: push-to-talk voice mode (a press while
-//   speaking stops the speaking).
-// - Top yellow key (left): opens/closes quick controls (settings), or approves/denies an active
-//   permission request (short press = approve, hold >= 800 ms = deny).
+// - The menus are the core's (botkins/nav.hpp): Home and Settings side by side. On Home a touch held
+//   still (within 12 px) for 220 ms talks until it lifts; moved past 12 px first, it is a swipe, and a
+//   swipe left slides Settings in under the finger. Settings is a scrolling column of cards (New chat,
+//   Sound, Display, Wi-Fi, Battery, Status, Power); a card's page slides in from the right, and a swipe
+//   right or the "< TITLE" header slides back. Untouched for 30 s off Home, the menus go back Home.
+// - Blue key (top right): push-to-talk; a press while speaking stops it. From a menu: Home, then talk.
+// - Yellow key (top left): approves an on-screen permission request on Home (short press approves,
+//   hold >= 800 ms denies); otherwise Home -> Settings, a page -> Settings, Settings -> Home.
 // - Red power button:
 //   * Single press: toggles sleep mode (AMOLED off, M5PM1 green status LED off).
 //   * Hold (~800 ms): opens the "Slide to power off" screen; dragging the slider to the right
 //     powers the board off via M5PM1 (holding/pressing the red button boots it back up).
-// - Wi-Fi in the quick controls opens the touchscreen editor for saved and new networks.
+// - Settings > Wi-Fi lists the saved networks; "Add network" opens the touchscreen keyboard.
+//
+// Frames: a page is drawn whole into the PSRAM frame and sent in 8-row bands. While anything moves
+// (a finger, a slide, a list gliding) frames come every 16 ms or as fast as the panel takes them; a
+// slide's two pages are drawn once into PSRAM surfaces and each frame is copied from them; a slider
+// redraws and sends only its card. A reply streaming in on Home redraws at most every 150 ms.
+//
+// Battery: the key task reads the M5PM1 every 5 s (battery.hpp). A reading never lights or wakes the
+// screen; it redraws only a page that shows it.
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 #include <set>
 #include <string>
 
 #include "audio.hpp"
+#include "battery.hpp"
+#include "botkins/nav.hpp"
 #include "wifi_menu.hpp"
 #include "display.hpp"
+#include "esp_app_desc.h"
+#include "esp_system.h"
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
 #include "esp_heap_caps.h"
@@ -42,12 +59,13 @@ constexpr int kSda = 47, kScl = 48;
 constexpr int kBlue = 1, kYellow = 2;
 constexpr int kPollMs = 10, kDebouncePolls = 3;  // the Hermes firmware's key debounce: 3 polls of ~10 ms
 constexpr int kRedEvery = 10;                     // the red key is read every 10th poll: 100 ms
-constexpr int kTouchEvery = 2;                    // the touch controller every 2nd: 20 ms
+constexpr int kBatteryEvery = 500;                // the battery every 500th: 5 s (off the red key's polls)
 constexpr int64_t kShortestTalkMs = 300, kDenyHoldMs = 800;
-// Redraws come at most this often: a reply that streams in changes the view many times a second.
+// A reply streaming in on Home changes the view many times a second: it is redrawn at most this often.
+// A finger, a slide or a glide is never held back by it.
 constexpr int kRedrawMs = 150;
+constexpr int kMotionMs = 16;                // while something moves: the next frame this soon (or as fast as the panel takes them)
 constexpr int kSliderRedrawMs = 25;
-constexpr int64_t kPanelCloseMs = 8000;      // the quick controls close after this long without a touch
 constexpr int64_t kPowerOffCloseMs = 15000;  // the power-off slider closes after this long without a touch
 
 // Power-off slider geometry (466x466 screen coordinates, matching screen.cpp).
@@ -65,22 +83,67 @@ stopwatch::Screen g_screen;
 stopwatch::WifiMenu g_wifi;
 bool g_power_ok = false, g_display_ok = false, g_audio_ok = false, g_touch_ok = false;
 botkins::Gadget* g_gadget = nullptr;
+// The menus: touches and keys on the key task, frames on the draw task. Held only for a call or a copy.
+botkins::Nav* g_nav = nullptr;
+std::mutex g_nav_lock;
 TaskHandle_t g_draw_task = nullptr;
 // Held while the frame is drawn, and while the console copies it out.
 SemaphoreHandle_t g_frame_lock = nullptr;
 std::string g_kind = "boot";  // what the frame shows (under g_frame_lock)
+// The last frame was a slide or a scroll sent from the surfaces (under g_frame_lock): the frame holds only
+// its own rows (the title, the dots); the rest are put together as they are sent.
+botkins::NavRenderer::Result g_slide;
+
+/** Row y of a deferred frame: the frame's own rows, or the surfaces'. */
+void deferred_row(const botkins::NavRenderer::Result& r, const uint16_t* frame, int y, uint16_t* out) {
+  constexpr int W = stopwatch::Display::kWidth;
+  const bool own = (y >= r.y0 && y < r.y1) || (y >= r.y2 && y < r.y3);
+  if (own) memcpy(out, frame + (size_t)y * W, W * 2);
+  else if (r.kind == botkins::NavRenderer::Result::Kind::Scroll) botkins::NavRenderer::scroll_row(out, r, y, W);
+  else botkins::NavRenderer::slide_row(out, r.from + (size_t)y * W, r.to + (size_t)y * W, W, r.shift, r.dir);
+}
 
 int64_t now_ms() { return esp_timer_get_time() / 1000; }
 
 // ── What the person did lately ──────────────────────────────────────────────────────────────────
 std::atomic<int64_t> g_activity_at{0};     // a key or a touch: the screen lights up
 std::atomic<bool> g_manual_sleep{false};   // single-pressed power button: stay dark until woken
-std::atomic<bool> g_panel_open{false};     // the quick controls are on show
-std::atomic<int64_t> g_panel_at{0};        // when they opened, or were last touched
 std::atomic<bool> g_power_off_open{false}; // the slide-to-power-off overlay is on show
 std::atomic<int64_t> g_power_off_at{0};
 std::atomic<int> g_slider_permille{0};     // 0..1000
 std::atomic<bool> g_powering_off{false};
+
+// ── The battery ─────────────────────────────────────────────────────────────────────────────────
+// The gauge (battery::pack), written by the key task, read by the draw task. 0: no gauge (no PM1).
+std::atomic<uint32_t> g_battery{0};
+// The last raw reading, for the console's `battery` line and the Battery page.
+std::atomic<bool> g_battery_read_ok{false};
+std::atomic<uint32_t> g_battery_cell_mv{0}, g_battery_vin_mv{0}, g_battery_pins{0};
+std::atomic<int64_t> g_battery_at{0};
+
+// ── A finger from the console (`touch`, `drag`): read by the key task in place of the panel's ──
+std::atomic<bool> g_sim_active{false}, g_sim_down{false};
+std::atomic<int> g_sim_x{0}, g_sim_y{0};
+
+// ── Frame timings, for the log and the console's `perf` ─────────────────────────────────────────
+struct Timing {
+  uint32_t count = 0;
+  int64_t draw_us = 0, flush_us = 0, max_us = 0;
+  void add(int64_t draw, int64_t flush) {
+    count++, draw_us += draw, flush_us += flush;
+    if (draw + flush > max_us) max_us = draw + flush;
+  }
+};
+enum TimingKind { kTimeHome, kTimePage, kTimeScrollFirst, kTimeScroll, kTimeBand, kTimeSlideFirst, kTimeSlide, kTimings };
+const char* const kTimingNames[kTimings] = {"home", "page", "scrollFirst", "scroll", "band", "slideFirst", "slide"};
+Timing g_timing[kTimings];  // the draw task's; copied under g_frame_lock
+struct Burst {               // frames while something moved: how many, over how long
+  int64_t started = 0, last = 0;
+  uint32_t frames = 0;
+  const char* what = "";
+};
+float g_last_fps = 0;
+std::string g_last_burst;
 
 enum class Light { Bright, Dim, Dark };
 const char* const kLightNames[] = {"bright", "dim", "dark"};
@@ -94,17 +157,22 @@ void activity() {
   g_activity_at = now_ms();
   wake_draw();
 }
-void set_panel(bool open, const char* why) {
-  if (g_panel_open.exchange(open) == open) return;
-  g_panel_at = now_ms();
-  ESP_LOGI(TAG, "quick controls %s (%s)", open ? "open" : "closed", why);
+/** The menus back to Home at once (the talk key, sleep, the screen dimming). */
+void nav_home(const char* why) {
+  if (!g_nav) return;
+  bool moved;
+  {
+    std::lock_guard<std::mutex> lock(g_nav_lock);
+    moved = g_nav->page() != botkins::Page::Home;
+    g_nav->home_now();
+  }
+  if (moved) ESP_LOGI(TAG, "menus: home (%s)", why);
   wake_draw();
 }
 void set_power_off(bool open, const char* why) {
   if (open) {
     g_slider_permille = 0;
     g_powering_off = false;
-    set_panel(false, why);
   }
   if (g_power_off_open.exchange(open) == open) return;
   g_power_off_at = now_ms();
@@ -166,13 +234,35 @@ bool same(const botkins::View& a, const botkins::View& b) {
          s.volume == t.volume && s.mute == t.mute && s.brightness == t.brightness;
 }
 
+/** What only the board knows, for the menus' pages. The saved networks are read at most every 2 s. */
+botkins::NavModel nav_model(int64_t now) {
+  static botkins::NavModel model;
+  static int64_t networks_at = -100000;
+  static bool first = true;
+  if (first) {
+    first = false;
+    model.board = "M5Stack StopWatch";
+    model.firmware = esp_app_get_description()->version;
+  }
+  model.battery = stopwatch::battery::unpack(g_battery.load());
+  model.battery_read = g_battery_read_ok.load();
+  model.cell_mv = (int)g_battery_cell_mv.load();
+  model.vin_mv = (int)g_battery_vin_mv.load();
+  if (now - networks_at >= 2000) {
+    networks_at = now;
+    model.networks = g_gadget->saved_networks(&model.network_current);
+  }
+  return model;
+}
+
 /** A name for what is on screen, for the log's timings and the console's frame. */
-std::string kind_of(const botkins::View& view, stopwatch::Screen::Mode mode) {
+std::string kind_of(const botkins::View& view, stopwatch::Screen::Mode mode, const botkins::NavFrame& nav) {
   using Mode = stopwatch::Screen::Mode;
   if (mode == Mode::PowerOff) return g_powering_off.load() ? "powering-off" : "power-off";
-  if (mode == Mode::Wifi) return "wifi";
-  if (mode == Mode::Quick) return view.settings.mute ? "quick-muted" : "quick";
+  if (mode == Mode::Wifi) return "wifi-keyboard";
   if (mode == Mode::Dimmed) return "dimmed";
+  if (nav.sliding) return std::string("slide-") + botkins::page_name(nav.page) + "-" + botkins::page_name(nav.to);
+  if (nav.page != botkins::Page::Home) return botkins::page_name(nav.page);
   static const char* const stages[] = {"setup", "joining", "no-network", "connecting", "online", "removed"};
   if (view.stage != botkins::View::Stage::Online) return stages[(int)view.stage];
   const std::string pose = botkins::pose_for(view);
@@ -204,23 +294,47 @@ void draw_task(void*) {
   using Mode = stopwatch::Screen::Mode;
   botkins::View shown;
   botkins::View::Settings applied;
-  Mode shown_mode = Mode::Home;
+  Mode shown_mode = Mode::Nav;
   int shown_slider = -1;
   bool shown_powering_off = false;
   stopwatch::WifiMenu::Shown shown_wifi;
+  uint32_t shown_nav = 0, shown_nav_slider = 0, shown_motion = 0;
+  bool shown_moving = false;
+  float shown_progress = -1;
   bool drawn = false, settings_seen = false;
-  int64_t active_at = now_ms(), activity_seen = 0;
+  int64_t active_at = now_ms(), activity_seen = 0, view_drawn_at = 0;
+  std::string request_seen;
   std::set<std::string> timed;
   std::set<std::string> timed_again;
+  Burst burst;
   int wait_ms = 1000;
   for (;;) {
     ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait_ms));
     wait_ms = 1000;
+    // The copies below (the view, the menus' frame and model) in PSRAM, not internal RAM. A draw's own
+    // scope ends it (Screen), so it covers these copies only.
+    stopwatch::Screen::PsramScope psram;
     const botkins::View view = g_gadget->view();
-    const botkins::View::Settings& s = view.settings;
-    apply_settings(s, applied, !settings_seen);
-    settings_seen = true;
     const int64_t now = now_ms();
+    // The menus: what the view and the board say, then a copy of the frame to draw.
+    botkins::NavFrame nav;
+    bool nav_touching;
+    {
+      const botkins::NavModel model = nav_model(now);
+      std::lock_guard<std::mutex> lock(g_nav_lock);
+      g_nav->set_view(view, view.speaking || g_audio.playing());
+      g_nav->set_model(model);
+      // A new request comes to Home, where the yellow key answers it.
+      if (!view.request.id.empty() && view.request.id != request_seen && g_nav->page() != botkins::Page::Home) g_nav->go(botkins::Page::Home, now, true);
+      nav = g_nav->frame(now);
+      nav_touching = g_nav->touching();
+    }
+    request_seen = view.request.id;
+    // The settings as the menus have them: a brightness slider's value lights the panel as it moves.
+    botkins::View::Settings s = view.settings;
+    s.brightness = nav.settings.brightness;
+    apply_settings(view.settings, applied, !settings_seen);
+    settings_seen = true;
     const int64_t act = g_activity_at;
     if (act != activity_seen) {
       activity_seen = act;
@@ -228,17 +342,11 @@ void draw_task(void*) {
     }
     const bool changed = !drawn || !same(view, shown);
     if (!g_manual_sleep.load() && (changed || !idle(view))) active_at = now;
-    // Don't dim the screen while the user is entering Wi-Fi settings.
+    // The Wi-Fi keyboard (or a trial's result) over the menus' Wi-Fi page: no dimming while typing.
     const auto wifi = g_wifi.shown(*g_gadget);
     const bool wifi_open = wifi.page != stopwatch::WifiMenu::Page::Closed;
-    if (wifi_open) active_at = now;
+    if (wifi_open || nav_touching) active_at = now;
 
-    // The quick controls close by themselves.
-    if (g_panel_open) {
-      const int64_t left = kPanelCloseMs - (now - g_panel_at);
-      if (left <= 0) set_panel(false, "8 s without a touch");
-      else if (left < wait_ms) wait_ms = (int)left;
-    }
     // The power-off slider closes by itself if untouched (unless already powering off).
     if (g_power_off_open && !g_powering_off.load()) {
       const int64_t left = kPowerOffCloseMs - (now - g_power_off_at);
@@ -259,34 +367,86 @@ void draw_task(void*) {
       want = Light::Dim;
       why = "dimAfter";
     }
-    if (want != Light::Bright) {
-      set_panel(false, "the screen dims");
-      if (want == Light::Dark) set_power_off(false, "sleep");
+    if (want != Light::Bright && nav.page != botkins::Page::Home) {
+      nav_home("the screen dims");
+      std::lock_guard<std::mutex> lock(g_nav_lock);
+      nav = g_nav->frame(now);
     }
+    if (want == Light::Dark) set_power_off(false, "sleep");
 
     const Mode mode = wifi_open && want != Light::Dark ? Mode::Wifi
                       : g_power_off_open                ? Mode::PowerOff
-                      : g_panel_open                    ? Mode::Quick
                       : want == Light::Dim              ? Mode::Dimmed
-                                                        : Mode::Home;
+                                                        : Mode::Nav;
     const bool wifi_changed = mode == Mode::Wifi && wifi != shown_wifi;
     if (mode == Mode::Wifi && wait_ms > 250) wait_ms = 250;
     const int slider = g_slider_permille.load();
     const bool powering_off = g_powering_off.load();
     const bool overlay_changed = mode == Mode::PowerOff && (slider != shown_slider || powering_off != shown_powering_off);
+    // The menus: a change of theirs, or motion, is drawn now. A change of the view shows only on Home
+    // (or a slide from it) and, while a reply streams in, at most every 150 ms.
+    const bool home_shown = nav.page == botkins::Page::Home || (nav.sliding && nav.to == botkins::Page::Home);
+    const bool nav_changed = mode == Mode::Nav && (nav.revision != shown_nav || nav.slider_revision != shown_nav_slider || nav.motion != shown_motion || nav.moving || shown_moving ||
+                                                   (nav.sliding && nav.progress != shown_progress));
+    bool view_due = mode == Mode::Nav ? changed && home_shown : changed;
+    if (view_due && mode == Mode::Nav && drawn && shown_mode == Mode::Nav && !nav_changed && now - view_drawn_at < kRedrawMs) {
+      view_due = false;
+      wait_ms = std::min<int>(wait_ms, (int)(kRedrawMs - (now - view_drawn_at)));
+    }
 
-    if (want != Light::Dark && (changed || mode != shown_mode || overlay_changed || wifi_changed || !drawn)) {
-      const std::string kind = kind_of(view, mode);
+    if (want != Light::Dark && (view_due || nav_changed || mode != shown_mode || overlay_changed || wifi_changed || !drawn)) {
+      const std::string kind = mode == Mode::Nav ? kind_of(view, mode, nav) : kind_of(view, mode, nav);
       const size_t faces_before = g_screen.face_memory();
       xSemaphoreTake(g_frame_lock, portMAX_DELAY);
       const int64_t t0 = esp_timer_get_time();
-      g_screen.set_wifi(wifi);
-      g_screen.draw(view, mode, slider / 1000.0f, powering_off);
+      botkins::NavRenderer::Result result;
+      if (mode == Mode::Nav) {
+        result = g_screen.draw_nav(view, nav);
+      } else {
+        g_screen.set_wifi(wifi);
+        g_screen.draw(view, mode, slider / 1000.0f, powering_off);
+      }
       const int64_t t1 = esp_timer_get_time();
       g_kind = kind;
       xSemaphoreGive(g_frame_lock);
-      g_display.flush();
+      xSemaphoreTake(g_frame_lock, portMAX_DELAY);
+      g_slide = result.deferred ? result : botkins::NavRenderer::Result();
+      xSemaphoreGive(g_frame_lock);
+      if (result.deferred) {
+        // A slide or a scroll: each row from the surfaces straight into the DMA band, the title's and dots' from the frame.
+        const uint16_t* frame = g_display.frame();
+        g_display.flush_from([&](int y, uint16_t* out) { deferred_row(result, frame, y, out); });
+        if (result.pages_drawn && result.kind == botkins::NavRenderer::Result::Kind::Composite) {
+          std::lock_guard<std::mutex> lock(g_nav_lock);
+          g_nav->slide_shown(now_ms());
+        }
+      } else if (result.kind == botkins::NavRenderer::Result::Kind::Band) {
+        g_display.flush_rows(result.y0, result.y1);
+      } else {
+        g_display.flush();
+      }
       const int64_t t2 = esp_timer_get_time();
+      // Timings: by kind of frame; a burst of motion is logged once it ends, with its rate.
+      if (mode == Mode::Nav) {
+        using K = botkins::NavRenderer::Result::Kind;
+        TimingKind tk = result.kind == K::Composite ? (result.pages_drawn ? kTimeSlideFirst : kTimeSlide)
+                        : result.kind == K::Band    ? kTimeBand
+                        : result.kind == K::Scroll  ? (result.pages_drawn ? kTimeScrollFirst : kTimeScroll)
+                        : nav.page == botkins::Page::Home ? kTimeHome
+                                                          : kTimePage;
+        xSemaphoreTake(g_frame_lock, portMAX_DELAY);
+        g_timing[tk].add(t1 - t0, t2 - t1);
+        xSemaphoreGive(g_frame_lock);
+        const bool motion = nav.sliding || nav.moving || nav_touching;
+        if (motion) {
+          if (!burst.frames) burst.started = t0 / 1000, burst.what = "scroll";
+          // Named by what moved: a slide over a slider over a scroll.
+          if (result.kind == K::Composite) burst.what = "slide";
+          else if (result.kind == K::Band && strcmp(burst.what, "slide") != 0) burst.what = "slider";
+          burst.frames++;
+          burst.last = t2 / 1000;
+        }
+      }
       const size_t faces_after = g_screen.face_memory();
       const bool first = timed.insert(kind).second;
       if (first || timed_again.insert(kind).second || faces_after != faces_before) {
@@ -294,22 +454,40 @@ void draw_task(void*) {
                  first ? "first" : "again", faces_after != faces_before ? ", faces drawn" : "", (long long)((t2 - t1) / 1000), (unsigned)(faces_after / 1024),
                  (unsigned)uxTaskGetStackHighWaterMark(nullptr));
       }
+      if (view_due || !drawn) view_drawn_at = now;
       shown = view;
       shown_mode = mode;
       shown_slider = slider;
       shown_powering_off = powering_off;
       shown_wifi = wifi;
+      shown_nav = nav.revision, shown_nav_slider = nav.slider_revision, shown_motion = nav.motion, shown_moving = nav.moving;
+      shown_progress = nav.sliding ? nav.progress : -1;
       drawn = true;
       set_light(want, s, changed ? "the view changed" : why);
-      vTaskDelay(pdMS_TO_TICKS(mode == Mode::PowerOff ? kSliderRedrawMs : kRedrawMs));
-      if (mode == Mode::Wifi) wait_ms = 250;
+      if (mode == Mode::PowerOff) wait_ms = kSliderRedrawMs;
+      else if (mode == Mode::Wifi) wait_ms = 250;
+      else if (nav.moving || nav.sliding || nav_touching) wait_ms = kMotionMs;
+      else if (wait_ms > kRedrawMs && changed) wait_ms = kRedrawMs;  // a reply streaming in: look again soon
       continue;
     }
+    // Motion over: one line for the burst, with its frame rate.
+    if (burst.frames > 1 && !nav.moving && !nav.sliding && !nav_touching) {
+      const int64_t ms = std::max<int64_t>(1, burst.last - burst.started);
+      g_last_fps = burst.frames * 1000.0f / (float)ms;
+      char line[160];
+      snprintf(line, sizeof line, "%s: %u frames in %lld ms (%.1f fps)", burst.what, (unsigned)burst.frames, (long long)ms, g_last_fps);
+      g_last_burst = line;
+      ESP_LOGI(TAG, "frames %s", line);
+      burst = Burst();
+    } else if (!nav.moving && !nav.sliding && !nav_touching) {
+      burst = Burst();
+    }
     set_light(want, s, want == Light::Bright ? "brightness" : why);
-    if (drawn && want != Light::Dark && mode != Mode::PowerOff && idle(view) && ulTaskNotifyValueClear(nullptr, 0) == 0) {
+    if (drawn && want != Light::Dark && mode == Mode::Nav && nav.page == botkins::Page::Home && !nav.sliding && idle(view) && !nav_touching &&
+        ulTaskNotifyValueClear(nullptr, 0) == 0) {
       xSemaphoreTake(g_frame_lock, portMAX_DELAY);
       const int64_t t0 = esp_timer_get_time();
-      const bool did = g_screen.warm(shown, shown_mode);
+      const bool did = g_screen.warm(shown);
       const int64_t ms = (esp_timer_get_time() - t0) / 1000;
       xSemaphoreGive(g_frame_lock);
       if (did) {
@@ -318,6 +496,36 @@ void draw_task(void*) {
       }
     }
   }
+}
+
+/** One battery reading into the gauge. Logs and redraws (a page that shows it) when the gauge changes. */
+void sample_battery(stopwatch::battery::Meter& meter) {
+  stopwatch::battery::Sample sample;
+  const bool ok = g_power.read_battery(sample);
+  const botkins::BatteryGauge gauge = ok ? meter.update(sample) : meter.failed();
+  const bool raw_changed = ok != g_battery_read_ok.load() || (ok && (sample.cell_mv != g_battery_cell_mv.load() || sample.vin_mv != g_battery_vin_mv.load()));
+  g_battery_read_ok = ok;
+  if (ok) {
+    g_battery_cell_mv = sample.cell_mv;
+    g_battery_vin_mv = sample.vin_mv;
+    g_battery_pins = sample.gpio_in;
+  }
+  g_battery_at = now_ms();
+  const uint32_t packed = stopwatch::battery::pack(gauge);
+  const bool gauge_changed = g_battery.exchange(packed) != packed;
+  if (gauge_changed) {
+    if (!gauge.known)
+      ESP_LOGI(TAG, "battery unknown (%s)", ok ? "no cell reading in range" : "the M5PM1 didn't answer");
+    else
+      ESP_LOGI(TAG, "battery about %d%%%s (cell %u mV, VIN %u mV)", gauge.percent, gauge.charging ? ", charging" : "", (unsigned)sample.cell_mv, (unsigned)sample.vin_mv);
+  }
+  // Only a page that shows the battery is redrawn: the draw task finds the menus' model changed.
+  botkins::Page page;
+  {
+    std::lock_guard<std::mutex> lock(g_nav_lock);
+    page = g_nav ? g_nav->page() : botkins::Page::Home;
+  }
+  if ((gauge_changed || raw_changed) && (page == botkins::Page::Settings || page == botkins::Page::Battery)) wake_draw();
 }
 
 // ── The keys and the touch screen ───────────────────────────────────────────────────────────────
@@ -346,75 +554,49 @@ struct Key {
   }
 };
 
-/** Handles a tap inside the open quick-controls panel. */
-void quick_panel_tap(int x, int y) {
-  activity();
-  g_panel_at = now_ms();
-  botkins::QuickOptions options;
-  options.wifi = true;
-  const botkins::QuickAction action = botkins::quick_hit(x, y, stopwatch::Display::kWidth, stopwatch::Display::kHeight, options);
-  static const char* const names[] = {"none", "volume down", "volume up", "mute", "brightness", "new chat", "close", "wi-fi"};
-  ESP_LOGI(TAG, "quick tap at %d,%d: %s", x, y, names[(int)action]);
-  using A = botkins::QuickAction;
-  switch (action) {
-    case A::None:
-      return;
-    case A::Close:
-      set_panel(false, "Close");
-      return;
-    case A::NewChat:
-      g_gadget->new_chat();
-      set_panel(false, "New chat");
-      return;
-    case A::Wifi:
-      set_panel(false, "Wi-Fi");
-      g_wifi.open(*g_gadget);
-      wake_draw();
-      return;
-    default:
-      break;
-  }
-  const botkins::View::Settings before = g_gadget->view().settings;
-  const botkins::View::Settings after = botkins::quick_apply(action, before);
-  botkins::Json patch = botkins::Json::object();
-  if (after.volume != before.volume) patch.set("volume", after.volume);
-  if (after.mute != before.mute) patch.set("mute", after.mute);
-  if (after.brightness != before.brightness) patch.set("brightness", after.brightness);
-  if (after.mic != before.mic) patch.set("mic", after.mic);
-  if (patch.size() > 0) g_gadget->change_settings(patch);
-  if (action == A::VolumeDown || action == A::VolumeUp) {
-    g_audio.set_volume(after.volume);
-    g_audio.tick();
-  }
-}
-
 bool sleeping() { return (Light)g_light.load() == Light::Dark || g_manual_sleep.load(); }
 
+/** A tap on one of the board's own screens: the Wi-Fi keyboard, or the power-off screen's Cancel. */
 void tap(int x, int y) {
   if (g_wifi.is_open()) {
     g_wifi.tap(x, y, *g_gadget);
+    // Back to the saved networks: that is the menus' Wi-Fi page, under the keyboard.
+    if (g_wifi.page() == stopwatch::WifiMenu::Page::Networks) g_wifi.close();
     wake_draw();
-    return;
-  }
-  if (sleeping()) {
-    ESP_LOGI(TAG, "tap at %d,%d: ignored in sleep mode", x, y);
-    return;
-  }
-  if ((Light)g_light.load() != Light::Bright) {
-    ESP_LOGI(TAG, "tap at %d,%d: wakes the screen", x, y);
-    activity();
     return;
   }
   if (g_power_off_open) {
     const float dx = (float)x - kCancelCx, dy = (float)y - kCancelCy;
-    if (dx * dx + dy * dy <= kCancelHitR * kCancelHitR) {
-      set_power_off(false, "Cancel");
+    if (dx * dx + dy * dy <= kCancelHitR * kCancelHitR) set_power_off(false, "Cancel");
+  }
+}
+
+/** Reads the touch screen, or the console's finger while it has one. */
+stopwatch::Touch::Event touch_poll(int& x, int& y) {
+  using Event = stopwatch::Touch::Event;
+  static bool sim_was_down = false;
+  static int sim_x = 0, sim_y = 0;
+  if (g_sim_active.load() || sim_was_down) {
+    const bool down = g_sim_down.load();
+    x = g_sim_x.load(), y = g_sim_y.load();
+    if (down && !sim_was_down) {
+      sim_was_down = true, sim_x = x, sim_y = y;
+      return Event::Down;
     }
-    return;
+    if (!down && sim_was_down) {
+      sim_was_down = false;
+      x = sim_x, y = sim_y;
+      if (!g_sim_down.load()) g_sim_active = false;
+      return Event::Up;
+    }
+    if (down && (x != sim_x || y != sim_y)) {
+      sim_x = x, sim_y = y;
+      return Event::Move;
+    }
+    if (!down) g_sim_active = false;
+    return Event::None;
   }
-  if (g_panel_open) {
-    quick_panel_tap(x, y);
-  }
+  return g_touch_ok ? g_touch.poll(x, y) : Event::None;
 }
 
 void keys_task(void*) {
@@ -431,14 +613,15 @@ void keys_task(void*) {
 
   bool touch_ignored = false;
   bool touch_woke_screen = false;
-  bool panel_touch_active = false;
-  int panel_down_x = 0, panel_down_y = 0;
+  bool board_touch = false;  // a touch on the Wi-Fi keyboard: a tap where it came down, on lifting
+  bool nav_touch = false;    // a touch the menus have
+  int board_down_x = 0, board_down_y = 0;
   bool slider_dragging = false;
   float slider_drag_offset = 0.0f;
+  stopwatch::battery::Meter battery_meter;
 
   auto begin_talk = [&](TalkSource src, const char* why) {
     activity();
-    set_panel(false, why);
     set_power_off(false, why);
     const botkins::View view = g_gadget->view();
     if ((view.speaking || g_audio.playing()) && !view.live) {
@@ -474,22 +657,80 @@ void keys_task(void*) {
     }
   };
 
+  auto go_to_sleep = [&](const char* why) {
+    ESP_LOGI(TAG, "%s: entering sleep mode", why);
+    cancel_active_voice();
+    nav_home("sleep");
+    g_manual_sleep = true;
+    if (g_power_ok) g_power.set_status_led(false);
+    wake_draw();
+  };
+
+  // What the menus asked for.
+  auto run = [&](const botkins::NavAction& a) {
+    using K = botkins::NavAction::Kind;
+    switch (a.kind) {
+      case K::BeginTalk:
+        ESP_LOGI(TAG, "home held: voice mode");
+        begin_talk(TalkSource::Touch, "screen hold");
+        break;
+      case K::EndTalk: end_talk(TalkSource::Touch); break;
+      case K::StopSpeaking:
+        g_gadget->stop_speaking();
+        g_audio.cut();
+        break;
+      case K::NewChat:
+        ESP_LOGI(TAG, "menus: new chat");
+        g_gadget->new_chat();
+        break;
+      case K::Settings:
+        ESP_LOGI(TAG, "menus: settings %s", a.patch.dump().c_str());
+        g_gadget->change_settings(a.patch);
+        break;
+      case K::Volume: g_audio.set_volume(a.value); break;
+      case K::Tick: g_audio.tick(); break;
+      case K::Brightness: break;  // the draw task lights the panel from the menus' value
+      case K::Restart:
+        ESP_LOGI(TAG, "menus: restart");
+        vTaskDelay(pdMS_TO_TICKS(150));
+        esp_restart();
+        break;
+      case K::Sleep: go_to_sleep("menus: Sleep now"); break;
+      case K::PowerOff:
+        cancel_active_voice();
+        set_power_off(true, "menus: Power off");
+        break;
+      case K::WifiJoin: {
+        const std::string why = g_wifi.join(*g_gadget, a.text);
+        ESP_LOGI(TAG, "menus: try a saved Wi-Fi network%s%s", why.empty() ? "" : ": ", why.c_str());
+        if (g_wifi.page() == stopwatch::WifiMenu::Page::Networks) g_wifi.close();
+        break;
+      }
+      case K::WifiAdd:
+        ESP_LOGI(TAG, "menus: add a Wi-Fi network");
+        g_wifi.add(*g_gadget);
+        break;
+    }
+  };
+
   for (unsigned tick = 0;; tick++) {
     vTaskDelay(pdMS_TO_TICKS(kPollMs));
+    const int64_t now = now_ms();
 
-    // ── Blue key: push-to-talk ──
+    // ── Blue key: push-to-talk (from a menu: Home first) ──
     if (blue.poll()) {
       if (blue.down && g_wifi.is_open()) {
         g_wifi.close();
         activity();
       } else if (blue.down) {
+        nav_home("the blue key");
         begin_talk(TalkSource::Blue, "the blue key");
       } else {
         end_talk(TalkSource::Blue);
       }
     }
 
-    // ── Yellow key: settings (quick controls), or permission approve/deny ──
+    // ── Yellow key: a permission request on Home, or the menus ──
     if (yellow.poll()) {
       if (yellow.down) {
         if (g_wifi.is_open()) {
@@ -512,17 +753,26 @@ void keys_task(void*) {
             set_power_off(false, "the yellow key");
           } else {
             const botkins::View view = g_gadget->view();
-            if (view.stage == botkins::View::Stage::Online && !view.request.id.empty() && view.request.kind == "permission") {
+            bool home;
+            {
+              std::lock_guard<std::mutex> lock(g_nav_lock);
+              home = g_nav->page() == botkins::Page::Home;
+            }
+            if (home && view.stage == botkins::View::Stage::Online && !view.request.id.empty() && view.request.kind == "permission") {
               g_gadget->answer(held >= kDenyHoldMs ? "deny" : "approve");
             } else {
-              set_panel(!g_panel_open.load(), "the yellow key");
+              std::lock_guard<std::mutex> lock(g_nav_lock);
+              g_nav->yellow(now);
             }
+            wake_draw();
           }
         }
       }
     }
 
     if (tick % kRedEvery == 5) g_wifi.expire();
+    // ── Battery (M5PM1): a reading every 5 s, never on the same tick as the red key's ──
+    if (g_power_ok && tick % kBatteryEvery == 5) sample_battery(battery_meter);
 
     // ── Red power button (M5PM1): single-press = sleep/wake, hold = slide-to-power-off ──
     if (tick % kRedEvery == 0) {
@@ -560,20 +810,15 @@ void keys_task(void*) {
           ESP_LOGI(TAG, "the red key: wakes from sleep");
           activity();
         } else {
-          ESP_LOGI(TAG, "the red key: entering sleep mode");
-          cancel_active_voice();
-          set_panel(false, "sleep");
-          g_manual_sleep = true;
-          if (g_power_ok) g_power.set_status_led(false);
-          wake_draw();
+          go_to_sleep("the red key");
         }
       }
     }
 
-    // ── Touch screen (CST820, polled every 20 ms) ──
-    if (g_touch_ok && tick % kTouchEvery == 0) {
+    // ── Touch screen (CST820, polled every 10 ms) ──
+    {
       int x = 0, y = 0;
-      const auto ev = g_touch.poll(x, y);
+      const auto ev = touch_poll(x, y);
       if (ev == stopwatch::Touch::Event::Down) {
         if (sleeping()) {
           touch_ignored = true;
@@ -593,14 +838,18 @@ void keys_task(void*) {
           } else if (cdx * cdx + cdy * cdy <= kCancelHitR * kCancelHitR) {
             set_power_off(false, "Cancel");
           }
-        } else if (g_panel_open || g_wifi.is_open()) {
-          panel_touch_active = true;
-          panel_down_x = x;
-          panel_down_y = y;
+        } else if (g_wifi.is_open()) {
+          activity();
+          board_touch = true;
+          board_down_x = x;
+          board_down_y = y;
         } else {
-          ESP_LOGI(TAG, "home touch down at %d,%d: voice mode", x, y);
-          begin_talk(TalkSource::Touch, "screen touch");
+          activity();
+          nav_touch = true;
+          std::lock_guard<std::mutex> lock(g_nav_lock);
+          g_nav->down(x, y, now);
         }
+        wake_draw();
       } else if (ev == stopwatch::Touch::Event::Move) {
         if (!touch_ignored && slider_dragging && g_power_off_open) {
           g_power_off_at = now_ms();
@@ -610,6 +859,13 @@ void keys_task(void*) {
             g_slider_permille = permille;
             wake_draw();
           }
+        } else if (nav_touch) {
+          g_activity_at = now;
+          {
+            std::lock_guard<std::mutex> lock(g_nav_lock);
+            g_nav->move(x, y, now);
+          }
+          wake_draw();
         }
       } else if (ev == stopwatch::Touch::Event::Up) {
         if (touch_ignored) {
@@ -633,14 +889,32 @@ void keys_task(void*) {
             g_slider_permille = 0;
             wake_draw();
           }
-        } else if (panel_touch_active) {
-          panel_touch_active = false;
-          if (g_wifi.is_open() || g_panel_open) tap(panel_down_x, panel_down_y);
-        } else if (talk_source == TalkSource::Touch) {
-          end_talk(TalkSource::Touch);
+        } else if (board_touch) {
+          board_touch = false;
+          tap(board_down_x, board_down_y);
+        } else if (nav_touch) {
+          nav_touch = false;
+          {
+            std::lock_guard<std::mutex> lock(g_nav_lock);
+            g_nav->up(x, y, now);
+          }
+          wake_draw();
         }
       }
     }
+
+    // ── The menus: holds, the idle return, motion ending; then what they asked for ──
+    std::vector<botkins::NavAction> actions;
+    {
+      std::lock_guard<std::mutex> lock(g_nav_lock);
+      g_nav->set_keyboard(g_wifi.is_open(), now);
+      const uint32_t before = g_nav->revision();
+      g_nav->tick(now);
+      actions = g_nav->take_actions();
+      if (g_nav->revision() != before) wake_draw();
+    }
+    for (const botkins::NavAction& a : actions) run(a);
+    if (!actions.empty()) wake_draw();
   }
 }
 
@@ -673,6 +947,8 @@ void dump_frame(const std::function<void(const std::string&)>& print) {
   }
   xSemaphoreTake(g_frame_lock, portMAX_DELAY);
   memcpy(copy, g_display.frame(), bytes);
+  if (g_slide.deferred)  // a slide or a scroll on the panel: most of its rows are in the surfaces
+    for (int y = 0; y < H; y++) deferred_row(g_slide, g_display.frame(), y, (uint16_t*)copy + (size_t)y * W);
   const std::string kind = g_kind;
   xSemaphoreGive(g_frame_lock);
   const int64_t started = esp_timer_get_time();
@@ -744,10 +1020,13 @@ void run(botkins::Gadget& gadget) {
   g_gadget = &gadget;
   // The microphone always runs; the core keeps only what comes while it listens.
   if (g_audio_ok) g_audio.on_samples = [](const int16_t* samples, size_t count) { g_gadget->feed(samples, count); };
-  // The draw task parses SVG and rasterizes glyphs on its stack: at most about 5.7 KB measured
-  // (its log line says what is left).
-  if (g_display_ok) xTaskCreatePinnedToCore(draw_task, "draw", 9216, nullptr, 3, &g_draw_task, 0);
-  xTaskCreate(keys_task, "keys", 4096, nullptr, 5, nullptr);
+  g_nav = new botkins::Nav(stopwatch::Display::kWidth, stopwatch::Display::kHeight);
+  // The draw task parses SVG and rasterizes glyphs on its stack, and draws the menus: at most about
+  // 6.7 KB measured with them (its log line says what is left), so 10 KB.
+  if (g_display_ok) xTaskCreatePinnedToCore(draw_task, "draw", 10240, nullptr, 3, &g_draw_task, 0);
+  // The key task also runs the menus' gestures and their actions (settings, Wi-Fi, a log line each).
+  // Its deepest measured use was 3.2 KB.
+  xTaskCreate(keys_task, "keys", 5120, nullptr, 5, nullptr);
   redraw();
 }
 
@@ -782,14 +1061,132 @@ bool console(const std::string& line, const std::function<void(const std::string
     print("@botkins " + botkins::Json::object().set("wifiMenu", pages[(int)shown.page]).set("trial", shown.state).set("fallback", shown.fallback).dump());
     return true;
   }
+  if (what == "battery") {
+    // The gauge as the menus show it, and the last M5PM1 reading it came from.
+    const botkins::BatteryGauge g = stopwatch::battery::unpack(g_battery.load());
+    if (!g.shown) {
+      print("@botkins {\"battery\":{\"shown\":false}}");
+      return true;
+    }
+    const uint32_t pins = g_battery_pins.load();
+    const int64_t at = g_battery_at.load();
+    std::string out = "@botkins {\"battery\":{\"shown\":true,\"known\":" + std::string(g.known ? "true" : "false");
+    if (g.known) out += ",\"percent\":" + std::to_string(g.percent) + ",\"percentIs\":\"estimate\"";
+    out += ",\"charging\":" + std::string(g.charging ? "true" : "false");
+    out += ",\"readOk\":" + std::string(g_battery_read_ok.load() ? "true" : "false");
+    if (g_battery_read_ok.load()) {
+      out += ",\"cellMv\":" + std::to_string(g_battery_cell_mv.load()) + ",\"vinMv\":" + std::to_string(g_battery_vin_mv.load());
+      out += ",\"chargeStatusLow\":" + std::string(pins & stopwatch::battery::kChargeStatus ? "false" : "true");
+    }
+    out += ",\"ageMs\":" + std::to_string(at ? now_ms() - at : -1) + "}}";
+    print(out);
+    return true;
+  }
+  // A finger from the console, read by the key task as the touch screen's: a tap, a drag (held at
+  // its end with "release":false, to look at a slide half way), a release.
+  auto finger = [](bool down, int x, int y) {
+    g_sim_x = x, g_sim_y = y;
+    g_sim_down = down;
+    g_sim_active = true;
+  };
+  auto on_screen = [](int x, int y) { return x >= 0 && y >= 0 && x < stopwatch::Display::kWidth && y < stopwatch::Display::kHeight; };
   if (what == "touch") {
     const int x = (int)ask["x"].num(), y = (int)ask["y"].num();
-    if (x < 0 || y < 0 || x >= stopwatch::Display::kWidth || y >= stopwatch::Display::kHeight) {
+    if (!on_screen(x, y)) {
       print("@botkins {\"error\":\"That point is off the screen.\"}");
       return true;
     }
-    tap(x, y);
+    finger(true, x, y);
+    vTaskDelay(pdMS_TO_TICKS(ask.has("ms") ? std::max(30, std::min(5000, (int)ask["ms"].num())) : 60));
+    finger(false, x, y);
+    vTaskDelay(pdMS_TO_TICKS(40));
     print("@botkins {\"ok\":true}");
+    return true;
+  }
+  if (what == "drag") {
+    const botkins::Json& from = ask["from"];
+    const botkins::Json& to = ask["to"];
+    const int x0 = (int)from[(size_t)0].num(), y0 = (int)from[(size_t)1].num(), x1 = (int)to[(size_t)0].num(), y1 = (int)to[(size_t)1].num();
+    if (!from.is_array() || !to.is_array() || !on_screen(x0, y0) || !on_screen(x1, y1)) {
+      print("@botkins {\"error\":\"A drag goes from [x, y] to [x, y], on the screen.\"}");
+      return true;
+    }
+    const int ms = ask.has("ms") ? std::max(20, std::min(5000, (int)ask["ms"].num())) : 250;
+    const bool release = !ask.has("release") || ask["release"].truthy();
+    finger(true, x0, y0);
+    const int steps = std::max(1, ms / 10);
+    for (int i = 1; i <= steps; i++) {
+      vTaskDelay(pdMS_TO_TICKS(10));
+      finger(true, x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps);
+    }
+    if (release) {
+      vTaskDelay(pdMS_TO_TICKS(20));
+      finger(false, x1, y1);
+    }
+    print("@botkins {\"ok\":true}");
+    return true;
+  }
+  if (what == "release") {
+    finger(false, g_sim_x.load(), g_sim_y.load());
+    print("@botkins {\"ok\":true}");
+    return true;
+  }
+  if (what == "nav" || what == "scroll") {
+    // Where the menus are; "page" goes to one (at once, or "slide":true), "y" scrolls the page on show.
+    const int64_t now = now_ms();
+    std::string error;
+    botkins::NavFrame f;
+    {
+      std::lock_guard<std::mutex> lock(g_nav_lock);
+      if (what == "nav" && ask.has("page")) {
+        botkins::Page page;
+        if (!botkins::page_named(ask["page"].str(), page)) error = "The pages are home, settings, sound, display, wifi, battery, status and power.";
+        else g_nav->go(page, now, ask["slide"].truthy());
+      }
+      if (what == "scroll") g_nav->set_scroll((float)ask["y"].num());
+      f = g_nav->frame(now);
+    }
+    activity();
+    if (!error.empty()) {
+      print("@botkins " + botkins::Json::object().set("error", error).dump());
+      return true;
+    }
+    print("@botkins " + botkins::Json::object()
+                            .set("nav", botkins::Json::object()
+                                            .set("page", botkins::page_name(f.page))
+                                            .set("sliding", f.sliding)
+                                            .set("to", botkins::page_name(f.to))
+                                            .set("progress", (double)f.progress)
+                                            .set("scroll", (double)f.scroll[(int)f.page]))
+                            .dump());
+    return true;
+  }
+  if (what == "perf") {
+    // Frame timings by kind (mean draw and flush, slowest whole frame, in ms), the last burst of
+    // motion's rate, and the memory left.
+    botkins::Json kinds = botkins::Json::object();
+    xSemaphoreTake(g_frame_lock, portMAX_DELAY);
+    for (int i = 0; i < kTimings; i++) {
+      const Timing& t = g_timing[i];
+      if (!t.count) continue;
+      kinds.set(kTimingNames[i], botkins::Json::object()
+                                    .set("frames", (int)t.count)
+                                    .set("drawMs", std::round(t.draw_us / 100.0 / t.count) / 10.0)
+                                    .set("flushMs", std::round(t.flush_us / 100.0 / t.count) / 10.0)
+                                    .set("slowestMs", std::round(t.max_us / 100.0) / 10.0));
+    }
+    const std::string burst = g_last_burst;
+    if (ask["reset"].truthy())
+      for (Timing& t : g_timing) t = Timing();
+    xSemaphoreGive(g_frame_lock);
+    print("@botkins " + botkins::Json::object()
+                            .set("perf", botkins::Json::object()
+                                            .set("frames", kinds)
+                                            .set("lastBurst", burst)
+                                            .set("internalFree", (int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL))
+                                            .set("internalLeast", (int)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL))
+                                            .set("psramFree", (int)heap_caps_get_free_size(MALLOC_CAP_SPIRAM)))
+                            .dump());
     return true;
   }
   return false;

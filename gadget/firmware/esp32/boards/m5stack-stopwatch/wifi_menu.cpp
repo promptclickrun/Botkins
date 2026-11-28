@@ -5,6 +5,8 @@
 #include <string_view>
 #include <tuple>
 
+#include "botkins/nav.hpp"
+
 namespace stopwatch {
 namespace {
 using Page = WifiMenu::Page;
@@ -41,6 +43,29 @@ bool WifiMenu::Shown::operator!=(const Shown& b) const {
 bool WifiMenu::is_open() {
   std::lock_guard<std::mutex> lock(mutex_);
   return page_ != Page::Closed;
+}
+
+WifiMenu::Page WifiMenu::page() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return page_;
+}
+
+void WifiMenu::add(botkins::Gadget&) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  last_touch_ = std::chrono::steady_clock::now();
+  name_.clear();
+  erase_password(password_);
+  note_.clear();
+  keys_ = 0;
+  page_ = Page::Name;
+}
+
+std::string WifiMenu::join(botkins::Gadget& gadget, const std::string& ssid) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  last_touch_ = std::chrono::steady_clock::now();
+  note_.clear();
+  start(gadget, ssid, nullptr);
+  return note_;
 }
 
 void WifiMenu::list(botkins::Gadget& gadget) {
@@ -163,11 +188,11 @@ WifiMenu::Shown WifiMenu::shown(botkins::Gadget& gadget) {
   return view;
 }
 
-void WifiMenu::draw(botkins::Canvas& c, const Shown& view) {
+void WifiMenu::draw(botkins::Canvas& c, botkins::Faces& faces, const Shown& view) {
+  // The menus' Halo cards (botkins/nav.hpp): #1B1715 keys and fields, a tide-dark primary.
   const auto cream = botkins::hex(0xFFF8EA), muted = botkins::hex(0xB9AE9C), tide = botkins::hex(0x6FA596);
-  const auto fill = botkins::hex(0x2A2522), rim = botkins::hex(0x3A332E);
+  const auto fill = botkins::hex(0x1B1715);
   c.clear({});
-  c.annulus(233, 233, 233, 230, rim);
   auto text = [&](std::string value, Box b, int px, botkins::Rgb color) {
     botkins::Type type;
     type.px = px;
@@ -184,11 +209,11 @@ void WifiMenu::draw(botkins::Canvas& c, const Shown& view) {
     c.text(b.x + (b.w - width) / 2.0f, c.baseline(b.y, type, b.h), value.data(), value.size(), type, color);
   };
   auto button = [&](Box b, const std::string& words, bool primary = false, int px = 18) {
-    c.fill_round_rect(b.x, b.y, b.w, b.h, 9, primary ? botkins::hex(0x27483F) : fill);
+    c.fill_round_rect(b.x, b.y, b.w, b.h, std::min(12, b.h / 2), primary ? botkins::hex(0x27483F) : fill);
     text(words, b, px, cream);
   };
   if (view.page == Page::Networks) {
-    text("Wi-Fi", {75, 58, 316, 52}, 30, cream);
+    botkins::draw_nav_header(c, faces, "Wi-Fi", true);
     if (view.names.empty()) text("No saved networks", row(0), 19, muted);
     for (int i = 0; i < (int)view.names.size(); ++i) {
       const bool current = view.names[i] == view.current;
@@ -201,7 +226,7 @@ void WifiMenu::draw(botkins::Canvas& c, const Shown& view) {
     button(next, "Add", true);
   } else if (view.page == Page::Name || view.page == Page::Password) {
     const bool password = view.page == Page::Password;
-    text(password ? "Wi-Fi password" : "Network name", {78, 70, 310, 39}, 25, cream);
+    botkins::draw_nav_header(c, faces, password ? "Password" : "Network name", false);
     const Box field{59, 112, 348, 45};
     c.fill_round_rect(field.x, field.y, field.w, field.h, 10, fill);
     text(!view.note.empty() ? view.note : view.input.empty() ? (password ? "Empty for open Wi-Fi" : "Type the exact network name") : view.input,
@@ -216,7 +241,7 @@ void WifiMenu::draw(botkins::Canvas& c, const Shown& view) {
     button(back, "Back");
     button(next, password ? "Join" : "Next", true);
   } else if (view.page == Page::Result) {
-    text("Wi-Fi", {75, 68, 316, 52}, 30, cream);
+    botkins::draw_nav_header(c, faces, "Wi-Fi", false);
     text(view.input, {55, 134, 356, 40}, 20, muted);
     const char* heading = "Joining...";
     const char* detail = "The previous network stays saved";

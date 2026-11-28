@@ -131,13 +131,23 @@ bool Display::begin() {
   return true;
 }
 
-void Display::flush() {
+void Display::flush_rows(int y0, int y1) {
+  y0 = y0 < 0 ? 0 : y0 & ~1;
+  y1 = y1 > kHeight ? kHeight : (y1 + 1) & ~1;
+  if (y1 > kHeight) y1 = kHeight;
+  if (y1 <= y0) return;
+  send(y0, y1, nullptr);
+}
+
+void Display::flush_from(const std::function<void(int y, uint16_t* out)>& row) { send(0, kHeight, &row); }
+
+void Display::send(int y0, int y1, const std::function<void(int y, uint16_t* out)>* row) {
   if (!panel_) return;
   // Band n is copied into one buffer while band n - 1 goes out of the other; a buffer is filled
   // again only after its band has gone.
   int queued = 0;
   bool ok = true;
-  for (int y = 0, n = 0; y < kHeight; y += kBand, n++) {
+  for (int y = y0, n = 0; y < y1; y += kBand, n++) {
     if (queued == 2) {
       if (xSemaphoreTake(g_done, pdMS_TO_TICKS(200)) != pdTRUE) {
         ESP_LOGW(TAG, "band before row %d timed out", y);
@@ -147,8 +157,11 @@ void Display::flush() {
       queued--;
     }
     uint16_t* band = band_[n & 1];
-    const int rows = y + kBand <= kHeight ? kBand : kHeight - y;
-    memcpy(band, frame_ + (size_t)y * kWidth, (size_t)rows * kWidth * 2);
+    const int rows = y + kBand <= y1 ? kBand : y1 - y;
+    if (row)
+      for (int r = 0; r < rows; r++) (*row)(y + r, band + (size_t)r * kWidth);
+    else
+      memcpy(band, frame_ + (size_t)y * kWidth, (size_t)rows * kWidth * 2);
     if (esp_lcd_panel_draw_bitmap(panel_, 0, y, kWidth, y + rows, band) != ESP_OK) {
       ESP_LOGW(TAG, "band at row %d not sent", y);
       ok = false;

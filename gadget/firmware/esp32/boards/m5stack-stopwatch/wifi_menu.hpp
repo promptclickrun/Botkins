@@ -9,7 +9,9 @@
 
 namespace stopwatch {
 
-// Local touchscreen Wi-Fi editor. Rendering receives only masked password text.
+// Local touchscreen Wi-Fi editor. Rendering receives only masked password text. On the StopWatch the
+// saved networks are the menus' Wi-Fi page (botkins/nav.hpp); this draws the keyboard for a new
+// network and a trial's result over that page (add(), join()), and its own list for open().
 class WifiMenu {
  public:
   enum class Page { Closed, Networks, Name, Password, Result };
@@ -23,12 +25,17 @@ class WifiMenu {
   };
 
   bool is_open();
+  Page page();
   void open(botkins::Gadget& gadget);
+  /** The keyboard for a new network's name (from the menus' "Add network"). */
+  void add(botkins::Gadget& gadget);
+  /** Tries a saved network and shows how it goes. Returns why it couldn't start, or "". */
+  std::string join(botkins::Gadget& gadget, const std::string& ssid);
   void close();
   void expire();
   void tap(int x, int y, botkins::Gadget& gadget);
   Shown shown(botkins::Gadget& gadget);
-  static void draw(botkins::Canvas& canvas, const Shown& shown);
+  static void draw(botkins::Canvas& canvas, botkins::Faces& faces, const Shown& shown);
 
  private:
   void close_locked();

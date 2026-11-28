@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "botkins/draw.hpp"
+#include "botkins/nav.hpp"
 
 #if defined(__GNUC__)
 #pragma GCC diagnostic push
@@ -74,6 +75,8 @@ struct Case {
   bool quick = false;
   QuickOptions quick_options = {};
   int width = 466, height = 466;
+  bool nav = false;  // drawn by the menus' renderer from `frame`
+  NavFrame frame = {};
 };
 
 const char kLong[] =
@@ -183,8 +186,75 @@ int main(int argc, char** argv) {
   add("quick-wifi", [](View& v) { v.settings.volume = 60; v.settings.brightness = 70; });
   cases.back().quick = true;
   cases.back().quick_options.wifi = true;
+  // The quick controls on a board with a battery (the StopWatch's gauge at the top): a reading,
+  // charging, low, and none.
+  auto battery = [&](const char* name, BatteryGauge gauge) {
+    add(name, [](View& v) { v.settings.volume = 60; v.settings.brightness = 70; });
+    cases.back().quick = true;
+    cases.back().quick_options.battery = gauge;
+  };
+  battery("quick-battery", BatteryGauge{true, true, 82, false});
+  battery("quick-battery-charging", BatteryGauge{true, true, 57, true});
+  battery("quick-battery-low", BatteryGauge{true, true, 9, false});
+  battery("quick-battery-unknown", BatteryGauge{true, false, 0, false});
+
+  // The menus (botkins/nav.hpp): Home with its page dots, Settings and each of its pages, a slide
+  // between two pages, a pressed card, Restart's second tap, a long network name.
+  NavFrame menu;
+  menu.stage = View::Stage::Online;
+  menu.bot = base.bot, menu.computer = base.computer, menu.network = base.network;
+  menu.settings.volume = 60, menu.settings.brightness = 80, menu.settings.mic = "normal";
+  menu.model.battery = BatteryGauge{true, true, 84, true};
+  menu.model.battery_read = true, menu.model.cell_mv = 3996, menu.model.vin_mv = 5168;
+  menu.model.networks = {"Home network", "Cafe guest", "Office 5G"};
+  menu.model.network_current = "Home network";
+  menu.model.board = "M5Stack StopWatch", menu.model.firmware = "0.1.0";
+  auto screen = [&](const std::string& name, Page page, const std::function<void(NavFrame&)>& edit = nullptr) {
+    Case c;
+    c.name = name, c.view = base;
+    c.nav = true;
+    c.frame = menu;
+    c.frame.page = page;
+    c.frame.revision = (uint32_t)cases.size() + 1;
+    if (edit) edit(c.frame);
+    cases.push_back(c);
+  };
+  screen("nav-home", Page::Home);
+  screen("nav-settings", Page::Settings);
+  screen("nav-settings-scrolled", Page::Settings, [](NavFrame& f) { f.scroll[(int)Page::Settings] = 200.5f; });
+  screen("nav-settings-pressed", Page::Settings, [](NavFrame& f) { f.pressed = 1; });
+  // The same scroll while a finger moves it: copied from the list drawn once, the same pixels.
+  screen("nav-settings-scrolling", Page::Settings, [](NavFrame& f) { f.scroll[(int)Page::Settings] = 200.5f; f.scrolling = true; });
+  screen("nav-display-gliding", Page::Display, [](NavFrame& f) { f.scroll[(int)Page::Display] = 133.2f; f.moving = true; });
+  screen("nav-display-still", Page::Display, [](NavFrame& f) { f.scroll[(int)Page::Display] = 133.2f; });
+  screen("nav-settings-pulled", Page::Settings, [](NavFrame& f) { f.scroll[(int)Page::Settings] = -40; f.scrolling = true; });
+  screen("nav-settings-muted", Page::Settings, [](NavFrame& f) {
+    f.settings.volume = 0;
+    f.model.battery = BatteryGauge{true, true, 9, false};
+    f.network.clear();
+    f.model.network_current = "The Very Long Name Of A Neighbour's Wireless Network Upstairs";
+    f.stage = View::Stage::Connecting;
+  });
+  screen("nav-sound", Page::Sound);
+  screen("nav-sound-muted", Page::Sound, [](NavFrame& f) { f.settings.mute = true; f.settings.mic = "high"; f.settings.volume = 0; });
+  screen("nav-sound-dragging", Page::Sound, [](NavFrame& f) { f.slider = 1; f.settings.volume = 85; });
+  screen("nav-display", Page::Display);
+  screen("nav-display-scrolled", Page::Display, [](NavFrame& f) { f.scroll[(int)Page::Display] = nav_content_height(nav_rows(Page::Display, f)) - (466 - 84); });
+  screen("nav-wifi", Page::Wifi);
+  screen("nav-wifi-empty", Page::Wifi, [](NavFrame& f) { f.model.networks.clear(); f.model.network_current.clear(); f.network.clear(); });
+  screen("nav-battery", Page::Battery);
+  screen("nav-battery-unknown", Page::Battery, [](NavFrame& f) { f.model.battery = BatteryGauge{true, false, 0, false}; f.model.battery_read = false; });
+  screen("nav-battery-low", Page::Battery, [](NavFrame& f) { f.model.battery = BatteryGauge{true, true, 9, false}; f.model.vin_mv = 0; f.model.cell_mv = 3440; });
+  screen("nav-status", Page::Status);
+  screen("nav-power", Page::Power);
+  screen("nav-power-armed", Page::Power, [](NavFrame& f) { f.restart_armed = true; });
+  screen("nav-back-pressed", Page::Sound, [](NavFrame& f) { f.back_pressed = true; });
+  screen("nav-swipe-mid", Page::Home, [](NavFrame& f) { f.sliding = true; f.to = Page::Settings; f.progress = 0.5f; f.dir = 1; f.slide_id = 1; });
+  screen("nav-push-mid", Page::Settings, [](NavFrame& f) { f.sliding = true; f.to = Page::Sound; f.progress = 0.4f; f.dir = 1; f.slide_id = 2; });
+  screen("nav-pop-mid", Page::Sound, [](NavFrame& f) { f.sliding = true; f.to = Page::Settings; f.progress = 0.3f; f.dir = -1; f.slide_id = 3; });
+
   // Other screens: 240 round, 320 by 240.
-  for (const char* name : {"ready", "speaking", "needs-permission", "working", "quick", "quick-wifi"})
+  for (const char* name : {"ready", "speaking", "needs-permission", "working", "quick", "quick-wifi", "quick-battery", "nav-settings", "nav-sound", "nav-battery"})
     for (const Case& c : std::vector<Case>(cases))
       if (c.name == name) {
         Case small = c;
@@ -202,6 +272,9 @@ int main(int argc, char** argv) {
   Faces faces;
   std::map<std::pair<int, int>, std::unique_ptr<Canvas>> canvases;
   std::map<std::pair<int, int>, std::vector<uint16_t>> frames;
+  // The menus' renderer per size, with its two offscreen surfaces (a board's are in PSRAM).
+  std::map<std::pair<int, int>, std::unique_ptr<NavRenderer>> renderers;
+  std::map<std::pair<int, int>, std::vector<uint16_t>> surfaces, talls;
   int failed = 0;
   double slowest = 0;
   for (const Case& c : cases) {
@@ -215,10 +288,25 @@ int main(int argc, char** argv) {
       }
     }
     Canvas& canvas = *canvases[key];
+    if (!renderers.count(key)) {
+      surfaces[key].assign((size_t)c.width * c.height * 2, 0);
+      renderers[key].reset(new NavRenderer());
+      renderers[key]->set_surfaces(surfaces[key].data(), surfaces[key].data() + (size_t)c.width * c.height);
+      talls[key].assign((size_t)c.width * c.height * 3, 0);
+      renderers[key]->set_scroll_surface(talls[key].data(), c.height * 3);
+    }
     double ms[2];
     for (int round = 0; round < 2; round++) {  // the first draws faces and glyphs; the second is a redraw
       const auto start = std::chrono::steady_clock::now();
-      if (c.quick) draw_quick(canvas, c.view, faces, c.quick_options);
+      if (c.nav) {
+        NavFrame f = c.frame;
+        f.width = c.width, f.height = c.height;
+        f.revision += (uint32_t)round * 100000;  // a redraw, not the same frame again
+        if (round == 1 && f.sliding) f.progress = std::min(1.0f, f.progress + 0.0001f);  // the next frame of a slide: copied only
+        HomeOptions home;
+        home.stop_hint = "Tap or blue stops it";
+        renderers[key]->render(canvas, faces, f, c.view, home);
+      } else if (c.quick) draw_quick(canvas, c.view, faces, c.quick_options);
       else draw_home(canvas, c.view, faces, c.options);
       ms[round] = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     }

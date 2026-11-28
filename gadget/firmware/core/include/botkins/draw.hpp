@@ -48,6 +48,18 @@ class Canvas {
   int width() const { return width_; }
   int height() const { return height_; }
   uint16_t* pixels() const { return pixels_; }
+  /**
+   * Draws into another frame of the same size from now on (an offscreen surface, then the panel's
+   * frame again), keeping the fonts and their glyph cache. The canvas never owns `pixels`.
+   */
+  void set_pixels(uint16_t* pixels) { pixels_ = pixels; }
+
+  /**
+   * Only pixels in [x0, x1) x [y0, y1) are drawn until reset_clip(): every shape, image and glyph
+   * is cut to it (a scrolling list under a fixed header). Clamped to the canvas.
+   */
+  void set_clip(int x0, int y0, int x1, int y1);
+  void reset_clip() { set_clip(0, 0, width_, height_); }
 
   /**
    * The fonts' TrueType bytes, which must outlive the canvas (a port's embedded files). The glyph
@@ -87,6 +99,7 @@ class Canvas {
   const Glyph* glyph(const Type& type, uint32_t codepoint);
   uint16_t* pixels_;
   int width_, height_;
+  int clip_x0_ = 0, clip_y0_ = 0, clip_x1_, clip_y1_;  // the drawable rectangle, end exclusive
   bool swap_;
   std::unique_ptr<Fonts> fonts_;
 };
@@ -132,10 +145,21 @@ struct HomeOptions {
 /** The home screen for every stage and phase of `view`. */
 void draw_home(Canvas& canvas, const View& view, Faces& faces, const HomeOptions& options = {});
 
+/**
+ * The battery, as the quick controls and the settings' Battery page show it. The board measures
+ * it; the core only draws it. A board without a battery leaves `shown` false.
+ */
+struct BatteryGauge {
+  bool shown = false;     // the board has a battery to show
+  bool known = false;     // there is a reading; false shows "Unknown", with no level
+  int percent = 0;        // 0 to 100: an estimate from the cell's voltage, when known
+  bool charging = false;  // only when the charger reports charge current flowing
+};
 /** What a board adds to the quick controls. Left as it is, the panel is as it always was. */
 struct QuickOptions {
   /** A small round Wi-Fi button at the centre, between the four: the board has a Wi-Fi editor. */
   bool wifi = false;
+  BatteryGauge battery;
 };
 
 /** The quick-controls panel. */
