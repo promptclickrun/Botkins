@@ -64,6 +64,13 @@ def verify(read):
                         and z.read(item["file"]) == data, "Collection and single downloads differ")
                 require(manifest == {**internal, "package": head["download"], "thumbnail": head["preview"]}
                         and image == preview, "Incorrect installed art")
+                with ZipFile(BytesIO(data)) as single:
+                    for name in (internal["vector"], internal["original"], *internal["layers"].values()):
+                        info = internal["files"][name]
+                        basename = name.rsplit("/", 1)[-1]
+                        raw = read("/assets/" + info["sha256"] + "/" + basename,
+                                   "image/svg+xml" if name.endswith(".svg") else "image/webp")
+                        require(raw == single.read(name), "Client asset differs from its ZIP: " + name)
                 downloads.append(head["download"]["url"])
                 previews.add(head["preview"]["url"])
     require(sorted(page.downloads) == sorted(downloads) and set(page.images) == previews, "Storefront link mismatch")

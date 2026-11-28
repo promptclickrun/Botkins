@@ -27,7 +27,7 @@ Publish the output directory `dist/` as static assets, including `_headers` and 
 
 Resolve root-relative URLs against the catalog origin. Every downloadable descriptor carries its URL, byte length, MIME type and SHA-256. Clients can cache discovery for five minutes and revalidate using ETag. Assets and packages have immutable, hash-qualified URLs. A saved look can retain the stable head ID plus its package digest. The installed renderer supplies expressions, motion and blinking. Everything needed to render a downloaded head is inside its ZIP.
 
-A future app integration can fetch the catalog when someone opens **More faces**, download a selected head once, verify and install it atomically, and render from local files. Keep the installed-file inventory separately from discovery so removal and **Purge downloadable content** can reclaim space offline.
+Desktop and mobile fetch the catalog when **More faces** opens. Clients fetch a file listed in the head manifest at `/assets/{file.sha256}/{basename}`. Its bytes match the corresponding ZIP member. Desktop installs the vector, while mobile installs the original WebP and color layers. A saved head ID is `face-` followed by the complete package SHA-256. All its assets can be removed locally without losing the saved selection. The link advertises `downloadable-faces-v1` when its host can persist these IDs.
 
 ## Publish or retire artwork
 

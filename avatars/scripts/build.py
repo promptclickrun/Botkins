@@ -12,7 +12,7 @@ from xml.etree import ElementTree as ET
 from pack import ROOT, SLUG, archive, digest, json_bytes
 
 CONTENT_TYPES = {"zip": "application/zip", "json": "application/json", "webp": "image/webp",
-                 "css": "text/css"}
+                 "css": "text/css", "svg": "image/svg+xml"}
 LAYERS = {"shell", "accent", "paper", "shade", "rest"}
 
 
@@ -81,6 +81,11 @@ def build_release(out, directory):
         require(SLUG.fullmatch(slug) and slug not in bundles, "Invalid or duplicate id")
         data = (directory / (slug + ".zip")).read_bytes()
         head, preview = open_head(data, slug, item["sha256"])
+        # The apps fetch only the representation their renderer uses. Each member is
+        # already pinned in the head manifest; keep the v1 ZIP and manifest byte-identical.
+        with ZipFile(BytesIO(data)) as package:
+            for name in (head["vector"], head["original"], *head["layers"].values()):
+                write_asset(out, name.split("/")[-1], package.read(name))
         bundles[slug] = data
         summary = {key: head[key] for key in ("id", "name", "description", "renderer")}
         summary["preview"] = write_asset(out, slug + ".webp", preview)
