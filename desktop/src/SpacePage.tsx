@@ -107,9 +107,12 @@ export function SidebarSpaces({
   openSpace,
   openAll,
   fail,
+  fold,
 }: {
   state: State;
   collapsed: boolean;
+  /** The side column's fold button (src/SideColumn.tsx): with it, the label row is the column's head. */
+  fold?: ReactNode;
   /** The open space's id, "all" for All spaces, or "". */
   selected: string;
   openSpace: (id: string) => void;
@@ -133,8 +136,8 @@ export function SidebarSpaces({
   }
   return (
     <>
-      <div className="sidebarlabel">
-        <span className="nav-label">Spaces</span>
+      <div className={"sidebarlabel" + (fold ? " side-head" : "")}>
+        {fold ? <h2 className="board-title">Spaces</h2> : <span className="nav-label">Spaces</span>}
         <span className="sidebarlabel-actions">
           {!collapsed && unreadSpaces.length > 0 && (
             <button aria-label="Mark all spaces as read" title="Mark all as read" onClick={markAllSpacesRead}>
@@ -146,6 +149,7 @@ export function SidebarSpaces({
               <Plus size={15} />
             </button>
           )}
+          {fold}
         </span>
       </div>
       <nav aria-label="Spaces" className="spacenav">

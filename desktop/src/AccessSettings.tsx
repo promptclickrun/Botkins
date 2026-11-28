@@ -6,7 +6,7 @@ import type { ComputerUseStatus, State } from "./types";
 import "./records.css";
 import "./access.css";
 
-function ComputerUseSection({ enabled }: { enabled: boolean }) {
+export function ComputerUseSection({ enabled }: { enabled: boolean }) {
   const [status, setStatus] = useState<ComputerUseStatus | null>(null);
   const [busy, setBusy] = useState(false);
 

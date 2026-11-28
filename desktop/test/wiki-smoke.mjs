@@ -11,7 +11,7 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { signedInAs, skipWelcome } from "./welcome-helper.mjs";
+import { atHome, pinPlaces, signedInAs, skipWelcome } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-wiki-ui-"));
@@ -59,7 +59,7 @@ async function launch() {
   await signedInAs(app);
   await page.reload();
   page = await skipWelcome(page);
-  await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
+  await atHome(page);
   await size(1190, 830);
 }
 /** Opens a page from the Wiki side menu: its section, then its title. */
@@ -162,6 +162,8 @@ try {
   await save("playbooks/round-trip.md", ROUND);
 
   // ---- Home: sections, recent pages and the offer for records without a page.
+  // The Wiki is a tile on the All page of a new menu: pinned, it is a place on the side menu.
+  await pinPlaces(page, "Wiki");
   await sidebar("Wiki").click();
   await expect(page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Wiki", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(page.locator(".wiki-home h1")).toHaveText("Wiki");
@@ -300,7 +302,7 @@ try {
   const discard = page.getByRole("dialog", { name: "Discard your changes?" });
   await button("Cancel", discard).click();
   await expect(editorBox()).toContainText("Not kept.");
-  await wikiNav().getByRole("button", { name: "Home", exact: true }).click();
+  await wikiNav().getByRole("button", { name: "Main", exact: true }).click();
   await button("Discard", page.getByRole("dialog", { name: "Discard your changes?" })).click();
   await expect(page.locator(".wiki-home h1")).toHaveText("Wiki");
   assert.ok(!file("projects/acme-corp.md").includes("Not kept."));
@@ -538,7 +540,7 @@ try {
   await button("Done", exported()).click();
   console.log("Export as PDF: the file starts with %PDF.");
   // The whole wiki from Home, and One page with search.
-  await wikiNav().getByRole("button", { name: "Home", exact: true }).click();
+  await wikiNav().getByRole("button", { name: "Main", exact: true }).click();
   await button("Export…", page.locator(".wiki-home-head")).click();
   await expect(exportDialog().getByRole("radio", { name: "Whole wiki" })).toHaveAttribute("aria-checked", "true");
   await exportDialog().getByRole("radio", { name: "One page" }).click();

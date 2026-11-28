@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { home } from "./welcome-helper.mjs";
+import { atHome, home } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-groups-ui-"));
@@ -81,7 +81,7 @@ try {
   });
   page = await home(app);
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
+  await atHome(page);
   // The native folder dialog can't be driven, so "Add folder…" gets the temp repo.
   await app.evaluate(({ BrowserWindow, dialog }, folder) => {
     BrowserWindow.getAllWindows()[0].setSize(1190, 830);

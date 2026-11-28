@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { _electron, expect } from "@playwright/test";
-import { home } from "./welcome-helper.mjs";
+import { atHome, home } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 const dir = mkdtempSync(join(tmpdir(), "botkins-ui-"));
 const env = { ...process.env, BOTKINS_DATA_DIR: dir };
@@ -21,7 +21,7 @@ let app = await launch();
 try {
   let page = await home(app);
   page.on("pageerror", (e) => console.error(e.message));
-  await page.getByRole("heading", { name: "Home", exact: true }).waitFor({timeout:3000});
+  await atHome(page);
   await page.locator(".botcard .bot-avatar").first().waitFor();
   await page.getByRole("button", { name: "Add bot", exact: true }).click();
   await page.getByLabel("Name", { exact: true }).fill("Nova");
@@ -67,7 +67,7 @@ try {
     await app.close();
     app = await launch();
     page = await home(app);
-    await page.getByRole("button", { name: "Chats", exact: true }).click();
+    await page.getByRole("button", { name: "Threads", exact: true }).click();
     await page
       .getByRole("button", { name: new RegExp("Remember the code " + nonce) })
       .click();

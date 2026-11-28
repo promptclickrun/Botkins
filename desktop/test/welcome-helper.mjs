@@ -1,5 +1,6 @@
 // Fresh test workspaces open on the welcome screen. Smokes that start on Home mark the welcome done first.
-// The workspace keeps the setting, so a relaunch of the same data folder opens on Home too.
+// The workspace keeps the setting, and a workspace that is set up opens on its primary bot's Main
+// chat: after a relaunch of the same data folder, a smoke that wants Home goes there with goHome.
 export async function skipWelcome(page) {
   await page.waitForFunction(() => !!window.botkins);
   await page.evaluate(async () => {
@@ -13,13 +14,11 @@ export async function skipWelcome(page) {
 }
 
 /**
- * A first launch opens on the choice of how Botkins is used here (src/SetupChoice.tsx). Chooses
- * Set up on this computer, which goes on to the provider welcome.
+ * A first launch opens on the first run's first step, Connect a model provider (src/FirstRun.tsx):
+ * setting up on this computer is the way in, and the other ways are links at its foot. Waits for it.
  */
 export async function setUpHere(page) {
-  await page.getByRole("list", { name: "Ways to use Botkins" }).waitFor({ timeout: 30000 });
-  await page.getByRole("button", { name: /^Set up on this computer/ }).click();
-  await page.getByRole("heading", { name: "Connect a model provider" }).or(page.getByRole("heading", { name: "Your model providers" })).first().waitFor({ timeout: 30000 });
+  await page.getByRole("heading", { name: /Connect a model provider/ }).waitFor({ timeout: 30000 });
   return page;
 }
 
@@ -68,6 +67,56 @@ export async function home(app, login = "octocat") {
   const page = await app.firstWindow();
   await page.waitForFunction(() => !!window.botkins);
   await signedInAs(app, login);
+  const opens = await opensOnBot(page);
   await page.reload();
-  return skipWelcome(page);
+  await skipWelcome(page);
+  return opens ? goHome(page) : page;
 }
+
+/**
+ * Whether this workspace's window opens on its primary bot's Main chat: one that is set up and has
+ * a bot does (src/app.tsx). A new test workspace is not set up yet, so it opens on Home. Ask before
+ * skipWelcome, which marks the workspace set up for the launches after this one.
+ */
+export const opensOnBot = (page) =>
+  page.evaluate(async () => {
+    const state = await window.botkins.snapshot();
+    return !!state.settings.onboarded && state.bots.length > 0;
+  });
+
+/**
+ * A set-up workspace opens on Main: its primary bot's chat. This waits for that chat and shows the
+ * side column beside it, where the bots are listed ("Your bots"), so a smoke that works from the
+ * list of bots finds it. A workspace that is not set up yet opens on the bots page, and is left there.
+ */
+export async function goHome(page) {
+  await page.locator(".chathead").waitFor({ timeout: 15000 }).catch(() => {});
+  if (!(await page.locator(".chathead").count())) return page;
+  const show = page.getByRole("button", { name: "Show your bots", exact: true });
+  if (await show.count()) await show.click();
+  await page.getByRole("complementary", { name: "Your bots" }).waitFor();
+  return page;
+}
+
+/**
+ * Puts places on the side menu. A new menu keeps most places as tiles on the All page; a smoke
+ * that opens one of them from the menu pins it first.
+ */
+export const pinPlaces = (page, ...places) =>
+  page.evaluate(async (places) => {
+    const { hidden = [] } = (await window.botkins.snapshot()).settings.sidebar;
+    await window.botkins.setPreferences({ sidebar: { hidden: hidden.filter((place) => !places.includes(place)) } });
+  }, places);
+
+/**
+ * The place a smoke starts from: the bots page ("Home") of a workspace that is not set up yet, or
+ * Main of one that is, which is its bot's chat with the bots in the side column or in the row across
+ * the top. Waits for whichever this window shows.
+ */
+export const atHome = (page) =>
+  page
+    .getByRole("heading", { name: "Home", exact: true })
+    .or(page.getByRole("complementary", { name: "Your bots" }))
+    .or(page.locator(".botrow"))
+    .first()
+    .waitFor({ timeout: 30000 });

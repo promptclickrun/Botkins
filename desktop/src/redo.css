@@ -1,0 +1,1150 @@
+/*
+ * The window's shell, redone to match the phone (the owner's, 2026-11-28; mockups in the Botkins
+ * desktop redesign canvas). Three parts on one quiet ground:
+ *
+ *   the menu     a slim strip that is always there: New chat, the places the person keeps on it
+ *                (Main, Threads, Work, then All), and at its foot the computer and Settings.
+ *   the column   what the place lists: your bots on Main, the threads beside a thread, Work's
+ *                pages, the spaces. ⌘B folds it away (`.shell.with-side` while it shows).
+ *   the sheet    the page itself, on the theme's canvas with round corners and no hard line.
+ *
+ * `.shell` keeps the class `collapsed` always: the menu is the old side menu's icons-only form, with
+ * each place's name under its icon. Every rule starts at `:root .shell`, so it wins over the older
+ * rules in style.css and sidebar.css whatever order the files load in. Tokens only.
+ */
+
+/* ---- The ground and the three parts -------------------------------------------------------- */
+/* The ground under the menu and the column: the theme's quiet tint by day, its surface by night,
+   so the sheet (the canvas) stands off it in both. What is picked on the ground is raised. */
+:root {
+  --ground: var(--rail);
+}
+:root[data-mode="dark"] {
+  --ground: var(--surface);
+}
+:root .shell.collapsed {
+  grid-template-columns: 72px minmax(0, 1fr);
+  background: var(--ground);
+  transition: none;
+}
+:root .shell.collapsed.with-side {
+  grid-template-columns: 72px 300px minmax(0, 1fr);
+}
+:root[data-backdrop]:not([data-backdrop="clean"]) .shell.collapsed {
+  background: color-mix(in srgb, var(--ground) 68%, transparent);
+  -webkit-backdrop-filter: blur(22px) saturate(1.4);
+  backdrop-filter: blur(22px) saturate(1.4);
+}
+:root .shell > main {
+  margin: 8px 8px 8px 0;
+  border-radius: 18px;
+  background: var(--canvas);
+  box-shadow: var(--shadow);
+  position: relative;
+}
+:root[data-mode="dark"] .shell > main {
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+/* ---- The menu ---------------------------------------------------------------------------- */
+:root .shell.collapsed > aside {
+  background: transparent;
+  border-right: 0;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  padding: 12px 8px 10px;
+  align-items: center;
+  gap: 4px;
+  overflow: visible;
+}
+:root .shell > aside > .newchat {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  margin-bottom: 10px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+:root .shell > aside > .newchat:hover {
+  background: color-mix(in srgb, var(--accent) 86%, var(--canvas));
+}
+:root .shell.collapsed > aside > nav {
+  gap: 4px;
+  justify-items: center;
+  /* A menu with many places pinned scrolls by itself, so New chat and the foot stay in reach. */
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  padding: 3px 0;
+}
+:root .shell.collapsed > aside > nav::-webkit-scrollbar {
+  display: none;
+}
+/* A place: its icon over its name. The place you are in sits on a soft fill. */
+:root .shell.collapsed > aside > nav button {
+  width: 56px;
+  height: 54px;
+  min-height: 0;
+  padding: 0;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  border-radius: 14px;
+  color: var(--muted);
+  font-weight: 600;
+}
+:root .shell.collapsed > aside > nav button > svg {
+  width: 20px;
+  height: 20px;
+  color: inherit;
+}
+:root .shell.collapsed > aside > nav button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+:root .shell.collapsed > aside > nav button.selected {
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-weight: 600;
+}
+:root .shell.collapsed > aside > nav .nav-label {
+  position: static !important;
+  transform: none;
+  z-index: auto;
+  width: auto;
+  max-width: 54px;
+  height: auto;
+  padding: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  clip-path: none;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font-size: calc(11px * var(--text-scale));
+  font-weight: 600;
+  line-height: 1.2;
+  opacity: 1;
+  pointer-events: none;
+  transition: none;
+}
+:root .shell.collapsed > aside > nav .nav-note {
+  display: none;
+}
+/* What waits in a place sits on its icon's corner: unread threads, what needs you in Work. */
+:root .shell.collapsed > aside > nav button > .count-badge {
+  position: absolute;
+  top: 4px;
+  right: 7px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: calc(10px * var(--text-scale));
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  margin: 0;
+}
+:root .shell.collapsed > aside > nav button > .count-badge.waiting {
+  background: var(--warning);
+  color: var(--canvas);
+}
+:root .shell.collapsed > aside > nav button > i {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  margin: 0;
+  box-shadow: 0 0 0 2px var(--ground);
+}
+/* A tile dragged from All lands where the line shows. */
+:root .shell.collapsed > aside > nav button.drop-before::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  top: -3px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+:root .shell.collapsed > aside > nav.taking-place {
+  outline: 1.5px dashed var(--line-strong);
+  outline-offset: 4px;
+  border-radius: 14px;
+}
+:root .shell.collapsed > aside > .sidebar-foot {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+:root .shell.collapsed > aside .sidebar-foot .host-button,
+:root .shell.collapsed > aside .sidebar-foot .settings-link {
+  width: 40px;
+  height: 40px;
+  min-height: 0;
+  padding: 0;
+  justify-content: center;
+  border-radius: 12px;
+  color: var(--muted);
+}
+:root .shell.collapsed > aside .sidebar-foot .settings-link:hover,
+:root .shell.collapsed > aside .sidebar-foot .host-button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* ---- The side column ---------------------------------------------------------------------- */
+.sidecol {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 8px 8px 4px;
+  overflow: hidden;
+}
+.sidecol .board-title,
+.sidecol .chatlist-title h2 {
+  font-family: var(--font-body);
+  font-size: calc(20px * var(--text-scale));
+  font-weight: 700;
+  letter-spacing: -0.2px;
+  line-height: 1.3;
+  margin: 0;
+}
+.side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 4px 12px 10px;
+  min-height: 36px;
+}
+.sidecol .icon-btn,
+.sidecol .side-fold {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  color: var(--muted);
+  flex: none;
+}
+.sidecol .icon-btn:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.side-list {
+  display: grid;
+  gap: 2px;
+  align-content: start;
+  overflow: auto;
+}
+.side-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  height: 44px;
+  padding: 0 12px;
+  border-radius: 12px;
+  color: var(--ink-2);
+  font-weight: 600;
+  text-align: left;
+}
+.side-row > svg {
+  color: var(--muted);
+}
+.side-row.selected {
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+}
+.side-row.selected > svg {
+  color: var(--ink);
+}
+.side-row-name {
+  flex: 1;
+  min-width: 0;
+}
+.side-row-count {
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 600;
+}
+.side-label {
+  padding: 16px 12px 4px;
+}
+
+/* Your bots, as Main's column (Pages.tsx BotsSection with `column`). The bot whose chat is open is
+   drawn large on a raised card, as the phone draws the bot on show; the rest are quiet rows. */
+.sidecol .bots-col {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+}
+.sidecol .bots-col .board-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0;
+  padding: 0 0 6px 10px;
+  margin: 0;
+  min-height: 36px;
+}
+.sidecol .bots-col .board-head .board-title {
+  order: 0;
+}
+.sidecol .bots-col .board-head .spacer {
+  order: 1;
+  flex: 1;
+}
+.sidecol .bots-col .board-head .side-fold {
+  order: 2;
+}
+.sidecol .bots-col .board-head > .icon-btn:not(.side-fold) {
+  order: 3;
+}
+.sidecol .bots-col .board-head .link-button {
+  order: 4;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 10px;
+  color: var(--muted);
+}
+.sidecol .bots-col .board-head .link-button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.sidecol .bots-col .link-button-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.sidecol .bots-col .board-head .chip-row {
+  order: 5;
+  flex-basis: 100%;
+  padding: 6px 0 2px;
+}
+.sidecol .bots-col .bots-search {
+  margin: 0 4px 4px 6px;
+}
+.sidecol .bots-col .group.bots {
+  background: none;
+  border-radius: 0;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  display: grid;
+  gap: 2px;
+  overflow: visible;
+}
+.sidecol .bots-col .botcard-wrap {
+  border-radius: 14px;
+  background: none;
+  border: 0;
+  position: relative;
+}
+.sidecol .bots-col .botcard-wrap::before,
+.sidecol .bots-col .botcard-wrap::after {
+  display: none;
+}
+.sidecol .bots-col .botcard-wrap:hover {
+  background: var(--hover);
+}
+.sidecol .bots-col .botcard {
+  padding: 8px 10px;
+  gap: 10px;
+  min-height: 0;
+  border-radius: 14px;
+  background: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.sidecol .bots-col .botcard:hover {
+  background: none;
+}
+.sidecol .bots-col .botcard > .bot-avatar {
+  width: 40px !important;
+  height: 40px !important;
+}
+.sidecol .bots-col .botcard-top strong {
+  font-size: calc(14px * var(--text-scale));
+  font-weight: 600;
+}
+.sidecol .bots-col .botcard-wrap > .menu-button {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  opacity: 0;
+  background: var(--ground);
+}
+.sidecol .bots-col .botcard-wrap:hover > .menu-button,
+.sidecol .bots-col .botcard-wrap > .menu-button:focus-visible,
+.sidecol .bots-col .botcard-wrap > .menu-button[aria-expanded="true"] {
+  opacity: 1;
+}
+.sidecol .bots-col .botcard-wrap.selected {
+  background: var(--raised);
+  box-shadow: var(--shadow);
+}
+.sidecol .bots-col .botcard-wrap.selected > .menu-button {
+  background: var(--raised);
+}
+.sidecol .bots-col .botcard-wrap.selected .botcard {
+  padding: 12px;
+  gap: 12px;
+}
+.sidecol .bots-col .botcard-wrap.selected .botcard > .bot-avatar {
+  width: 60px !important;
+  height: 60px !important;
+}
+.sidecol .bots-col .botcard-wrap.selected .botcard-top strong {
+  font-size: calc(17px * var(--text-scale));
+  font-weight: 700;
+}
+.botcard-role,
+.botcard-state {
+  display: block;
+  font-size: calc(13px * var(--text-scale));
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.botcard-state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.botcard-state i {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+.botcard-state.ready {
+  color: var(--success);
+}
+.botcard-state.waiting {
+  color: var(--warning);
+}
+.sidecol .bots-col .botgroup {
+  margin-top: 8px;
+}
+.sidecol .bots-col .botgroup-head {
+  padding: 4px 4px 2px 12px;
+  margin: 0;
+  min-height: 28px;
+}
+.sidecol .bots-col .botgroup-head .menu-button {
+  opacity: 0;
+}
+.sidecol .bots-col .botgroup:hover .botgroup-head .menu-button,
+.sidecol .bots-col .botgroup-head .menu-button:focus-visible {
+  opacity: 1;
+}
+.sidecol .bots-col .bots-none {
+  padding: 4px 12px;
+  margin: 0;
+}
+.bots-add {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  color: var(--muted);
+  font-weight: 600;
+  flex: none;
+}
+.bots-add > span {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1.5px dashed var(--line-strong);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.bots-add:hover {
+  color: var(--ink);
+}
+
+/* The threads beside an open thread. */
+.sidecol .chatlist-column {
+  flex: 1;
+  width: auto;
+  min-height: 0;
+  border: 0;
+  background: none;
+  display: flex;
+  flex-direction: column;
+}
+.sidecol .chatlist-head {
+  padding: 0 4px 6px 10px;
+  border: 0;
+  background: none;
+}
+.sidecol .chatlist-title {
+  min-height: 36px;
+}
+.sidecol .chatlist-title .side-fold {
+  margin-left: auto;
+}
+.sidecol .chatlist-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 0 8px;
+}
+
+/* The thread that is open is raised off the ground, as the bot on show is. */
+.sidecol .chat-item.selected,
+.sidecol .chat-item.selected:hover {
+  background: var(--raised);
+  box-shadow: var(--shadow);
+}
+.sidecol .chat-item.selected > .menu-button {
+  background: var(--raised);
+}
+
+/* The spaces. */
+.sidecol .spacenav {
+  display: grid;
+  gap: 2px;
+  align-content: start;
+  overflow: auto;
+  padding: 0;
+  margin: 0;
+}
+.sidecol .spacenav button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 12px;
+  color: var(--ink-2);
+  font-weight: 600;
+  text-align: left;
+}
+.sidecol .spacenav button > svg {
+  color: var(--muted);
+}
+.sidecol .spacenav button.selected {
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+}
+/* The spaces' label row is the column's head: its name, New space and Mark all as read, and the fold. */
+.sidecol .sidebarlabel.side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  padding: 4px 4px 12px 10px;
+  min-height: 36px;
+}
+.sidecol .sidebarlabel.side-head .sidebarlabel-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 1;
+}
+.sidecol .sidebarlabel.side-head .sidebarlabel-actions > button {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  color: var(--muted);
+}
+.sidecol .sidebarlabel.side-head .sidebarlabel-actions > button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* ---- The chat on the sheet ------------------------------------------------------------------ */
+/* No bar and no line over a chat: its head is the page, and the messages fade out under it. */
+:root .conversation .chathead {
+  border-bottom: 0;
+  background: transparent;
+  min-height: 64px;
+  padding: 12px 14px 8px 18px;
+}
+:root .conversation .chathead .chathead-title h2 {
+  font-family: var(--font-body);
+  font-size: calc(17px * var(--text-scale));
+  font-weight: 700;
+}
+/* The row of bots in place of the title: the list button at one end, the chat's tools at the
+   other, and the row in the middle of the page whatever the two ends hold. */
+:root .conversation .chathead.with-row {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, 720px) minmax(max-content, 1fr);
+  align-items: start;
+  column-gap: 12px;
+  padding: 10px 14px 0 14px;
+  margin-bottom: -10px;
+  z-index: 3;
+}
+:root .conversation .chathead.with-row > .chathead-list {
+  justify-self: start;
+  margin-top: 26px;
+}
+:root .conversation .chathead.with-row > .chathead-tools {
+  justify-self: end;
+  margin: 26px 0 0;
+}
+:root .conversation .chathead.with-row > .chathead-icon,
+:root .conversation .chathead.with-row .chathead-tools .chathead-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+}
+
+/* ---- The bot's card: the pane beside a chat (SidePane.tsx, ChatSide.tsx) ----------------------- */
+/* A soft card set into the sheet, with no line between it and the chat. */
+:root .side-pane {
+  width: 316px;
+  margin: 10px 10px 10px 0;
+  border-left: 0;
+  border-radius: 16px;
+  background: var(--surface);
+  overflow: hidden;
+}
+:root .side-pane.wide {
+  width: clamp(380px, 40vw, 680px);
+}
+:root .side-pane.drawer,
+:root .side-pane.drawer.wide {
+  margin: 0;
+  border-radius: 16px 0 0 16px;
+  width: min(560px, calc(100% - 48px));
+}
+:root .side-pane .pane-head {
+  border-bottom: 0;
+  padding: 8px 8px 0 8px;
+}
+:root .side-pane .chat-side {
+  background: transparent;
+  padding: 12px 14px 18px;
+  gap: 20px;
+}
+.chat-side-card {
+  display: grid;
+  gap: 12px;
+}
+:root .chat-side-bot {
+  flex-direction: row;
+  align-items: center;
+  text-align: left;
+  gap: 14px;
+}
+:root .chat-side-bot .bot-avatar {
+  margin: 0;
+  flex: none;
+}
+.chat-side-who {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+:root .chat-side-name {
+  font-family: var(--font-body);
+  font-size: calc(19px * var(--text-scale));
+  font-weight: 700;
+  line-height: 1.25;
+}
+.chat-side-who small {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root .chat-side-who .chat-side-state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.chat-side-state i {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+:root .chat-side-who .chat-side-state.ready {
+  color: var(--success);
+}
+:root .chat-side-who .chat-side-state.waiting {
+  color: var(--warning);
+}
+:root .chat-side-actions {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+}
+:root .chat-side .chat-side-act {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0 6px;
+  border-radius: 12px;
+  background: var(--raised);
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: auto;
+  gap: 6px;
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 600;
+  white-space: nowrap;
+}
+:root .chat-side .chat-side-act:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--raised) 100%, transparent);
+  box-shadow: var(--shadow);
+}
+:root .chat-side .chat-side-act:disabled {
+  color: var(--faint);
+}
+/* Computer control: the computer the bots work on, opened here in the pane. */
+.chat-side-computer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: var(--raised);
+  color: var(--ink);
+  text-align: left;
+}
+.chat-side-computer:hover {
+  box-shadow: var(--shadow);
+}
+.chat-side-computer[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+.chat-side-computer {
+  min-height: 56px;
+}
+.chat-side-computer > svg {
+  flex: none;
+}
+.chat-side-computer > .row-chevron {
+  color: var(--muted);
+}
+.chat-side-computer-text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+.chat-side-computer-name {
+  font-weight: 600;
+  white-space: nowrap;
+}
+:root .chat-side-computer small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-side-computer small i {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.chat-side-computer small.ok i {
+  background: var(--success);
+}
+:root .side-pane .chat-side .group {
+  background: var(--raised);
+  box-shadow: none;
+  border-radius: 12px;
+}
+:root .side-pane .chat-side .group-label {
+  padding-left: 4px;
+}
+.chat-side-next {
+  flex: none;
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+  white-space: nowrap;
+}
+.chat-side-made ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.chat-side-made .group-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  text-align: left;
+}
+.chat-side-made .group-row > svg {
+  flex: none;
+  color: var(--muted);
+}
+.chat-side-made .row-title {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-side-more {
+  margin-top: 6px;
+  padding: 6px 4px;
+  color: var(--muted);
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 600;
+}
+.chat-side-more:hover {
+  color: var(--ink);
+}
+:root .chat-side-routines li > :is(button, div) {
+  align-items: center;
+  margin: 0;
+  width: 100%;
+  padding: 8px 12px;
+}
+:root .chat-side button.chat-side-none {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+}
+
+/* The Computer tab. From another computer: its screen, filling the pane. On the computer itself:
+   what decides computer control here. */
+.pane-body.computer {
+  overflow-y: auto;
+}
+.computer-view.inline {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.computer-view.inline > header {
+  padding: 8px 12px;
+}
+.computer-view.inline > header h2 {
+  font-size: calc(15px * var(--text-scale));
+}
+.computer-view.inline .computer-stage {
+  flex: 1;
+  height: auto;
+  min-height: 240px;
+  border-radius: 12px;
+  margin: 0 10px 10px;
+  width: auto;
+}
+.computer-here {
+  padding: 8px 16px 24px;
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+.computer-here-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 0 6px;
+}
+.computer-here-glyph {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 12px;
+  background: var(--raised);
+  display: grid;
+  place-items: center;
+}
+.computer-here-head strong {
+  font-size: calc(16px * var(--text-scale));
+}
+.computer-here-head small {
+  color: var(--muted);
+}
+.computer-here .group-label {
+  margin: 10px 0 0;
+  padding-left: 2px;
+}
+.computer-here .pane-screen {
+  padding: 0;
+}
+.computer-here .access-cua {
+  margin: 0;
+}
+
+/* ---- Settings: the same ground and sheet -------------------------------------------------------- */
+:root .settings-page {
+  grid-template-columns: 276px minmax(0, 1fr);
+  background: var(--ground);
+}
+:root:not([data-backdrop="clean"]) .settings-page {
+  background: color-mix(in srgb, var(--ground) 68%, transparent);
+}
+:root .set-sidebar {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  padding: 14px 8px 20px 12px;
+}
+:root .set-pane {
+  margin: 8px 8px 8px 0;
+  border-radius: 18px;
+  background: var(--canvas);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+:root[data-mode="dark"] .set-pane {
+  box-shadow: 0 0 0 1px var(--line);
+}
+:root .set-sidebar [role="tab"] {
+  min-height: 34px;
+  border-radius: 10px;
+}
+:root .set-sidebar [role="tab"][aria-selected="true"] {
+  background: var(--raised);
+  box-shadow: var(--shadow);
+}
+/* A section's header stands clear of the rows under it: the app's own type at a heading's size and
+   weight, in ink, where it was a small grey label (the owner's, 2026-11-28). */
+:root .set-page {
+  gap: 30px;
+}
+:root .set-group {
+  gap: 10px;
+}
+:root .set-group > h3 {
+  margin: 0 4px;
+  font-family: var(--font-body);
+  font-size: calc(17px * var(--text-scale));
+  line-height: 1.3;
+  font-weight: 700;
+  letter-spacing: -0.1px;
+  text-transform: none;
+  color: var(--ink);
+}
+/* The groups of the settings list are named the same way, a size down. */
+:root .set-group-label {
+  margin: 22px 8px 6px;
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink);
+}
+
+/* ---- Workflows: yours, then templates in plain words (src/Workflows.tsx) ------------------------- */
+.wf-heading {
+  margin: 0 2px 10px;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-family: var(--font-body);
+  font-size: calc(17px * var(--text-scale));
+  font-weight: 700;
+  letter-spacing: -0.1px;
+  color: var(--ink);
+}
+.wf-heading span {
+  color: var(--muted);
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 600;
+}
+:root .wf-empty-shell {
+  gap: 26px;
+}
+:root .wf-empty-actions {
+  margin-bottom: -14px;
+}
+.wf-yours-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.wf-yours-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  padding: 6px 16px 6px 14px;
+  border-radius: 16px;
+  background: var(--surface);
+}
+.wf-yours-row:hover {
+  background: var(--sunken);
+}
+.wf-yours-row .row-title {
+  font-size: calc(15px * var(--text-scale));
+  font-weight: 600;
+}
+.wf-yours-delete {
+  opacity: 0;
+}
+.wf-yours-row:hover .wf-yours-delete,
+.wf-yours-delete:focus-visible {
+  opacity: 1;
+}
+:root .wf-template-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+:root .wf-template-card {
+  gap: 8px;
+  padding: 18px 20px;
+  border: 2px solid transparent;
+  border-radius: 18px;
+  background: var(--surface);
+  justify-content: flex-start;
+  align-items: stretch;
+  min-height: 148px;
+}
+:root .wf-template-card:hover {
+  border-color: var(--ink);
+  background: var(--canvas);
+}
+:root .wf-template-card strong {
+  font-size: calc(17px * var(--text-scale));
+  font-weight: 700;
+}
+:root .wf-template-card .wf-template-line {
+  font-size: calc(14px * var(--text-scale));
+  color: var(--ink-2);
+  line-height: 1.45;
+}
+/* A template's steps in the order they run. */
+.wf-flow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 0;
+  margin-top: auto;
+  padding-top: 6px;
+}
+:root .wf-template-card .wf-flow-node {
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--raised);
+  color: var(--ink);
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.wf-flow-step {
+  display: inline-flex;
+  align-items: center;
+}
+.wf-flow-wire {
+  width: 14px;
+  height: 2px;
+  flex: none;
+  background: var(--line-strong);
+}
+:root .wf-template-card .wf-template-needs {
+  font-size: calc(12px * var(--text-scale));
+  color: var(--muted);
+}
+:root .wf-template-card.scratch {
+  border: 1.5px dashed var(--line-strong);
+  background: none;
+}
+:root .wf-template-card.scratch:hover {
+  border-style: solid;
+  border-color: var(--ink);
+}
+.wf-template-plus {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  display: grid;
+  place-items: center;
+  color: var(--ink);
+}
+@media (max-width: 900px) {
+  :root .wf-template-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---- A smaller window: the column gives the chat some of its room ----------------------------- */
+@media (max-width: 1280px) {
+  :root .shell.collapsed.with-side {
+    grid-template-columns: 72px 264px minmax(0, 1fr);
+  }
+}
+@media (max-width: 900px) {
+  :root .shell.collapsed.with-side {
+    grid-template-columns: 72px 232px minmax(0, 1fr);
+  }
+}
+
+/* A short window: the places sit a little closer, so more of them show. */
+@media (max-height: 640px) {
+  :root .shell.collapsed > aside > nav button {
+    height: 48px;
+  }
+  :root .shell.collapsed > aside > .newchat {
+    margin-bottom: 4px;
+  }
+}

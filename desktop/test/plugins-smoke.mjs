@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { skipWelcome, home } from "./welcome-helper.mjs";
+import { atHome, skipWelcome, home } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "botkins-plugin-ui-"));
@@ -88,7 +88,7 @@ const RUNS = "This plugin runs commands on this computer";
 try {
   page = await home(app);
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.getByRole("heading", { name: "Home", exact: true }).waitFor({ timeout: 30000 });
+  await atHome(page);
   assert.equal(await page.title(), "Botkins", "desktop renderer keeps the app page name");
 
   // Add a local marketplace through the real desktop bridge, then refresh the renderer so the

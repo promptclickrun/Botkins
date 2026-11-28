@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { Monitor, MousePointer2, X } from "lucide-react";
+import { Maximize2, Monitor, MousePointer2, X } from "lucide-react";
 import { Modal } from "./WikiDialogs";
 import { errorText } from "./SettingsRows";
 import { playComputerVideo, videoFormats } from "./computerVideo";
@@ -19,7 +19,12 @@ export function ComputerScreenGate({ host, open }: { host: Host; open: () => voi
 
 const namedKeys: Record<string, string> = { Enter: "enter", Tab: "tab", Escape: "escape", Backspace: "backspace", Delete: "delete", ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Home: "home", End: "end", PageUp: "pageup", PageDown: "pagedown", " ": "space" };
 
-export default function ComputerScreen({ host, close }: { host: Host; close: () => void }) {
+/**
+ * The screen of the computer this window is using, live, with Control. It opens as a dialog over
+ * the chat, or `inline` in the side pane's Computer tab (ComputerPanel.tsx), where `full` opens the
+ * dialog in its place.
+ */
+export default function ComputerScreen({ host, close, inline, full }: { host: Host; close: () => void; inline?: boolean; full?: () => void }) {
   const [info, setInfo] = useState<ComputerScreenInfo>();
   const [wanted, select] = useState("");
   const [retry, setRetry] = useState(0);
@@ -163,12 +168,14 @@ export default function ComputerScreen({ host, close }: { host: Host; close: () 
     if (e.shiftKey) modifiers.push("shift");
     send.current?.({ type: "key", key: name, modifiers });
   }
-  return <Modal title={host.name + " computer"} className="computer-view" close={close}>
+  const view = <>
     <header><Monitor size={19} /><h2>{host.name}</h2>
       {info && info.displays.length > 1 && <select aria-label="Display" value={display?.id} onChange={e => { release(); select(e.target.value); }}>{info.displays.map(d => <option key={d.id} value={d.id}>{d.label}</option>)}</select>}
       {control && <button className="set-button" aria-label="Send Escape to remote computer" onClick={() => { send.current?.({ type: "key", key: "escape" }); stage.current?.focus(); }}>Send Esc</button>}
       {info?.canControl && <button className="set-button" disabled={!ready} aria-label="Control" aria-pressed={control} onClick={() => { release(); setControl(!control); if (!control) stage.current?.focus(); }}><MousePointer2 size={15} /> {control ? "Controlling" : "Control"}</button>}
-      <button className="pane-tool" aria-label="Close computer" onClick={close}><X size={18} /></button></header>
+      {inline
+        ? full && <button className="pane-tool" aria-label="Full size" title="Full size" onClick={full}><Maximize2 size={16} /></button>
+        : <button className="pane-tool" aria-label="Close computer" onClick={close}><X size={18} /></button>}</header>
     <div className={"computer-stage" + (control ? " controlling" : "")} ref={stage} tabIndex={0} aria-label="Shared desktop"
       onPointerDown={e => {
         if (e.button !== 0 || drag.current) return;
@@ -184,5 +191,8 @@ export default function ComputerScreen({ host, close }: { host: Host; close: () 
       {!ready && !error && <p role="status">Connecting to the screen…</p>}
     </div>
     {error && <footer role="alert">{error} <button className="set-button" onClick={() => setRetry(n => n + 1)}>Try again</button></footer>}
-  </Modal>;
+  </>;
+  return inline
+    ? <section className="computer-view inline" aria-label={host.name + " computer"}>{view}</section>
+    : <Modal title={host.name + " computer"} className="computer-view" close={close}>{view}</Modal>;
 }

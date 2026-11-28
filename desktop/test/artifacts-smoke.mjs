@@ -7,7 +7,7 @@ import { crc32, deflateSync } from "node:zlib";
 import { join } from "node:path";
 import { fileDetails } from "../desktop/artifact-files.mjs";
 import { seedApp } from "./starter.mjs";
-import { home } from "./welcome-helper.mjs";
+import { atHome, home } from "./welcome-helper.mjs";
 
 /** A small picture of one colour, as a PNG file's bytes. */
 function png(width, height, [r, g, b]) {
@@ -37,7 +37,7 @@ let app;
 try {
   app = await launch();
   const first = await home(app);
-  await first.getByRole("heading", { name: "Home", exact: true }).waitFor();
+  await atHome(first);
   await app.close();
   const workspacePath = join(dir, "data", "workspace.json");
   const workspace = JSON.parse(readFileSync(workspacePath, "utf8"));
@@ -95,7 +95,7 @@ try {
 
   app = await launch();
   const page = await home(app);
-  await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
+  await atHome(page);
   await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send("open-chat", id), chat.id);
   await expect(page.locator("aside.side-pane")).toBeVisible();
   await page.getByRole("tab", { name: /^Artifacts/ }).click();

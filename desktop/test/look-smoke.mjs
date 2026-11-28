@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { signedInAs, skipWelcome } from "./welcome-helper.mjs";
+import { pinPlaces, signedInAs, skipWelcome } from "./welcome-helper.mjs";
 import { openToday } from "./spaces-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-look-"));
@@ -149,6 +149,8 @@ try {
 
   // ---- A tour of the places, for screenshots.
   const nav = page.getByRole("navigation", { name: "Workspace" });
+  // The Wiki is a tile on the All page of a new menu: the tour opens it from the menu.
+  await pinPlaces(page, "Wiki");
   const place = async (name) => {
     await nav.getByRole("button", { name, exact: true }).click();
     await page.waitForTimeout(250);
@@ -171,13 +173,18 @@ try {
     await api.saveTask({ title: "Shortlist three vendors", botId: "talent", status: "later" });
     await api.createProject({ name: "Brightside Health", description: "Pilot rollout" });
   }, at);
+  const workPage = async (name) => {
+    const begins = new RegExp("^" + name);
+    await page.getByRole("navigation", { name: "Work" }).getByRole("button", { name: begins }).or(page.getByRole("tab", { name: begins })).or(page.getByRole("button", { name, exact: true })).first().click();
+    await page.waitForTimeout(300);
+  };
   const stops = {
     chats: async () => {
-      await place("Chats");
-      await page.getByRole("heading", { name: "Chats", exact: true }).waitFor();
+      await place("Threads");
+      await page.getByRole("heading", { name: "Threads", exact: true }).first().waitFor();
     },
     chat: async () => {
-      await place("Chats");
+      await place("Threads");
       await page.getByText("Brightside Health", { exact: true }).first().click();
       await page.getByText("Slack integration and SSO").waitFor();
     },
@@ -196,39 +203,35 @@ try {
       assert.equal(await studio.getByRole("radiogroup", { name: "Eyes" }).getByRole("radio").count(), 6);
     },
     "new-chat": async () => {
-      await place("Home");
+      await place("Main");
       await page.getByRole("button", { name: "New chat", exact: true }).first().click();
       await page.getByRole("heading", { name: "New chat" }).waitFor();
     },
     "create-bot": async () => {
-      await place("Home");
-      await page.getByRole("button", { name: "Create bot", exact: true }).click();
+      await place("Main");
+      await page.getByRole("button", { name: "Add a bot", exact: true }).first().click();
       await page.getByRole("dialog", { name: "Create a bot" }).waitFor();
     },
     today: async () => {
       await openToday(page);
       await page.waitForTimeout(250);
     },
-    // Work's three tabs, and Activity, which opens from its top.
+    // Work's pages. With the side column showing they are its list; folded away, they are tabs, with Activity at the top.
     work: async () => {
       await place("Work");
-      await page.getByRole("button", { name: "Activity", exact: true }).click();
-      await page.waitForTimeout(300);
+      await workPage("Activity");
     },
     routines: async () => {
       await place("Work");
-      await page.getByRole("tab", { name: "Routines", exact: true }).click();
-      await page.waitForTimeout(300);
+      await workPage("Routines");
     },
     tasks: async () => {
       await place("Work");
-      await page.getByRole("tab", { name: /^Tasks/ }).click();
-      await page.waitForTimeout(300);
+      await workPage("Tasks");
     },
     projects: async () => {
       await place("Work");
-      await page.getByRole("tab", { name: "Projects", exact: true }).click();
-      await page.waitForTimeout(300);
+      await workPage("Projects");
     },
     wiki: async () => {
       await place("Wiki");

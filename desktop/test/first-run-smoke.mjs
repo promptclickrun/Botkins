@@ -1,5 +1,6 @@
-// Non-live smoke for a first launch with no bots. With agents in the person's Copilot home it offers
-// them as bots (choose, Create a new bot instead, Add); with none it opens on the Create a bot form.
+// Non-live smoke for a first launch with no bots: three steps on one screen (a model provider, the
+// first bot, then its chat). With agents in the person's Copilot home the second step offers them as
+// bots (choose, Create a new bot instead, Add); with none it is the starters over the Create a bot form.
 // Also covers the agents section of the Create a bot sheet and a second launch.
 // Uses isolated data folders and a made-up Copilot home; the real ~/.copilot is never read.
 // Set FIRSTRUN_SHOTS to a folder to save light and dark screenshots.
@@ -23,7 +24,7 @@ async function start(data, home) {
   app = await _electron.launch({ args: process.env.BOTKINS_BINARY ? [] : ["."], executablePath: process.env.BOTKINS_BINARY, env });
   page = await app.firstWindow();
   page.on("pageerror", (e) => errors.push(e.message));
-  // Signed in as a made-up account, so the welcome offers Get started whatever this computer's sign-in is.
+  // Signed in as a made-up account, so the first step offers Continue whatever this computer's sign-in is.
   await signedInAs(app);
   await page.reload();
   await page.waitForFunction(() => !!window.botkins);
@@ -65,8 +66,23 @@ try {
   writeFileSync(agentFile("huge.agent.md"), "---\nname: huge\ndescription: Too long to use.\n---\n" + "x".repeat(30001));
   writeFileSync(agentFile("README.md"), "# Notes\n\nNot an agent.");
 
-  await button("Get started").click();
+  // The whole way in is on the screen: the first step open, the other two waiting.
+  const steps = page.locator(".firstrun-step");
+  await expect(steps).toHaveCount(3);
+  await expect(steps.locator("h2")).toHaveText(["Connect a model provider", "Create your first bot", "Say hello"]);
+  assert.deepEqual(await steps.evaluateAll((els) => els.map((el) => el.className.replace("firstrun-step ", ""))), ["open", "next", "next"]);
+  // The other ways to use Botkins here are links at the foot.
+  for (const other of ["Connect to another computer", "Join a team", "Set up as a node host"]) await expect(button(other)).toBeVisible();
+  await button("Join a team").click();
+  await heading("Join a team").waitFor();
+  await button("Back").click();
+  await heading("Connect a model provider").waitFor();
+  await shoot("step-1");
+
+  await button("Continue").click();
   await heading("Bring in your agents").waitFor();
+  assert.deepEqual(await steps.evaluateAll((els) => els.map((el) => el.className.replace("firstrun-step ", ""))), ["done", "open", "next"]);
+  await expect(steps.first()).toContainText("Connected to GitHub Copilot as octocat.");
   await expect(heading("Home")).toHaveCount(0);
   await page.getByText("Botkins found 2 agents you already use with GitHub Copilot.", { exact: false }).waitFor();
   const list = page.getByRole("list", { name: "Your GitHub Copilot agents" });
@@ -112,12 +128,15 @@ try {
   await expect(page.getByRole("textbox", { name: "Instructions", exact: true })).toHaveValue("Review the diff. Report findings by severity.");
   await page.getByRole("note").getByText("Copied from your GitHub Copilot agent reviewer", { exact: false }).waitFor();
   await shoot("form-from-agent");
-  await button("Back to your agents").click();
+  await button("Bring in agents I already have").click();
   await heading("Bring in your agents").waitFor();
   assert.deepEqual((await snapshot()).bots, [], "nothing is made until the person asks");
 
   await button("Add 2 bots").click();
-  await heading("Home").waitFor();
+  // The third step is the chat itself: Main opens on the first of the bots, with the others in the row beside it.
+  const botrow = page.getByRole("group", { name: "Your bots" });
+  await expect(botrow.locator(".botrow-tag")).toContainText("Backend Development");
+  await expect(page.locator(".firstrun")).toHaveCount(0);
   let bots = (await snapshot()).bots;
   assert.deepEqual(bots.map((b) => [b.name, b.role]), [
     ["Backend Development", "Backend development specialist"],
@@ -128,12 +147,13 @@ try {
   assert.equal(bots[0].model?.model, model?.id, "the agent's model carries over when the account has it");
   assert.equal(bots[1].model, undefined);
   assert.ok(bots[0].look?.head && bots[0].look.head !== bots[1].look?.head, "each bot gets its own look");
-  // The first agent is the primary bot: Home's message box talks to it.
-  await page.getByPlaceholder("Ask Backend Development…").waitFor();
-  await shoot("home-after-import");
+  // The first agent is the primary bot: the message box talks to it, and the other is a face in the row.
+  await page.getByPlaceholder("Message Backend Development…").waitFor();
+  await expect(botrow.getByRole("button", { name: /^Reviewer/ })).toBeVisible();
+  await shoot("main-after-import");
 
   // Create a bot later: agents that are bots already say so, and can still be used as a start.
-  await button("Add bot").click();
+  await botrow.getByRole("button", { name: "Add a bot", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "Import", exact: true }).click();
   const menu = dialog.getByRole("group", { name: "Your GitHub Copilot agents" });
@@ -152,11 +172,17 @@ try {
   // Botkins only reads the agent files.
   assert.equal(readFileSync(agentFile("backend-development.agent.md"), "utf8"), backend);
   assert.equal(readFileSync(agentFile("reviewer.agent.md"), "utf8"), reviewer);
+  // The first run offered a profile on its own screen, so the prompt for an installation that has
+  // bots did not take the window in this launch. It is due at the next one: this smoke takes the
+  // documented local-only path first, as a person who chose Continue without a profile would have.
+  assert.equal((await snapshot()).profile?.migration?.needed, true, "the profile prompt is still owed");
+  await expect(page.getByText("Link your existing computers")).toHaveCount(0);
+  await page.evaluate(() => window.botkins.profileOptOut());
   await app.close();
 
-  // A second launch opens the workspace: the bots are there, so the first-run step is gone.
+  // A second launch opens the workspace on its primary bot's chat: the bots are there, so the first-run step is gone.
   await start("with-agents", "home");
-  await heading("Home").waitFor({ timeout: 30000 });
+  await page.locator(".chathead").waitFor({ timeout: 30000 });
   await expect(heading("Bring in your agents")).toHaveCount(0);
   assert.equal((await snapshot()).bots.length, 3);
   await app.close();
@@ -166,10 +192,17 @@ try {
   await start("no-agents", "empty-home");
   await heading("Welcome to Botkins").waitFor();
   await setUpHere(page);
-  await button("Get started").click();
+  await button("Continue").click();
   await heading("Create your first bot").waitFor();
   await expect(heading("Home")).toHaveCount(0);
-  await expect(button("Back to your agents")).toHaveCount(0);
+  await expect(button("Bring in agents I already have")).toHaveCount(0);
+  // The three starters, each one of the app's own characters with a line about what it does.
+  const starters = page.getByRole("group", { name: "Starters" }).getByRole("button");
+  await expect(starters.locator("strong")).toHaveText(["Chief of Staff", "Coding partner", "Money manager"]);
+  await starters.first().click();
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Chief of Staff");
+  await starters.first().click();
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
   await stubTemplate(app);
   await page.getByRole("button", { name: "Start from template" }).click();
   await page.getByRole("group", { name: "Marketplace templates" }).waitFor();
@@ -184,10 +217,12 @@ try {
   await page.getByLabel("Role", { exact: true }).fill("Everyday helper");
   await page.getByRole("textbox", { name: "Instructions", exact: true }).fill("Help me plan my day.");
   await button("Create bot").click();
-  await heading("Home").waitFor();
+  // Making the bot opens its chat, with a few things to try.
+  await expect(page.getByRole("group", { name: "Your bots" }).locator(".botrow-tag")).toContainText("Nova");
   bots = (await snapshot()).bots;
   assert.deepEqual(bots.map((b) => [b.name, b.role, b.instructions, b.origin]), [["Nova", "Everyday helper", "Help me plan my day.", undefined]]);
-  await page.getByPlaceholder("Ask Nova…").waitFor();
+  await page.getByPlaceholder("Message Nova…").waitFor();
+  await page.getByRole("button", { name: "Help me plan my week" }).waitFor();
   await app.close();
 
   assert.deepEqual(errors, [], "no page errors");

@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { home } from "./welcome-helper.mjs";
+import { atHome, home } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-select-"));
@@ -31,7 +31,7 @@ try {
   const page = await home(app);
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
+  await atHome(page);
   const snap = () => page.evaluate(() => window.botkins.snapshot());
   const chats = async (botId) => (await snap()).chats.filter((c) => c.botId === botId && !c.main);
   const select = (name) => page.locator("aside .botnav-item", { hasText: name }).getByRole("button").first().click();
@@ -97,7 +97,7 @@ try {
   // Typed text is not thrown away: this one is kept.
   await entry.fill("Half a thought");
   await place("Home");
-  await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
+  await atHome(page);
   await page.waitForTimeout(800);
   assert.equal(!!(await chats("scout")).find((c) => c.id === scout.id).archived, false, "a chat with typed text is kept");
   // Back in it, with the text taken out, leaving archives it.

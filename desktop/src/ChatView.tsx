@@ -260,8 +260,11 @@ function ChatViewBody({
   openToday,
   openRoutines,
   openBot,
+  newThread,
   listShown,
   toggleList,
+  listName = "threads",
+  row,
 }: {
   updates: WindowState;
   completions: CompletionScroll;
@@ -288,10 +291,16 @@ function ChatViewBody({
   openRoutines?: (target: { id?: string; botId?: string }) => void;
   /** Opens this bot's page. */
   openBot?: () => void;
+  /** Starts a new thread with this chat's bot: the card's Thread button. */
+  newThread?: () => void;
   /** Whether the chat list beside the chat is showing; given with toggleList. */
   listShown?: boolean;
-  /** Shows or hides the chat list beside the chat. Without it the header's left button goes back to Chats. */
+  /** Shows or hides the list beside the chat. Without it the header's left button goes back to Threads. */
   toggleList?: () => void;
+  /** What that list holds, for the button's name: "threads", or "your bots" on Main. */
+  listName?: string;
+  /** The row of bots (src/BotRow.tsx), drawn in place of the chat's face and title: Main with its side list collapsed. */
+  row?: ReactNode;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -312,6 +321,8 @@ function ChatViewBody({
     .map((id) => state.bots.find((b) => b.id === id))
     .filter((b): b is Bot => !!b);
   const group = (chat.botIds?.length ?? 0) >= 2;
+  // A one-bot thread with a name of its own ("New chat" is the name of one that has none yet).
+  const threadName = !group && !chat.main && !!chat.title && chat.title !== "New chat";
   const ownMain = chat.main && chat.createdBy === (state.team && "me" in state.team ? state.team.me.memberId : undefined);
   // The model this chat runs on: its own choice, else (a routine's chat) the routines default, else its bot's, else the global default.
   const { models } = useModelCatalog();
@@ -402,7 +413,7 @@ function ChatViewBody({
       return true;
     }
   });
-  const narrow = useNarrow();
+  const narrow = useNarrow(!!listShown);
   const [paneDrawer, setPaneDrawer] = useState(false);
   const [pull, setPull] = useState<{ url: string; chatId: string }>();
   const [preview, setPreview] = useState<(FilePreview & { chatId: string })>();
@@ -1078,41 +1089,43 @@ function ChatViewBody({
           this is with one line of status, the project, a context ring, the side pane and the ⋯
           menu. The model is in the message box and in Details; threads, Compact and Reset context
           are in the ring's popover and in Details; Invite and Bot settings are in ⋯ and Details. */}
-      <div className="chathead">
+      <div className={"chathead" + (row ? " with-row" : "")}>
         {toggleList ? (
-          <button
+          // While the column shows it has the button that folds it; this one brings it back.
+          !listShown && <button
             className="chathead-icon chathead-list"
-            aria-label={listShown ? "Hide chat list" : "Show chat list"}
-            title={listShown ? "Hide chat list" : "Show chat list"}
+            aria-label={(listShown ? "Hide " : "Show ") + listName}
+            title={(listShown ? "Hide " : "Show ") + listName}
             aria-pressed={!!listShown}
             onClick={toggleList}
           >
             <PanelLeft size={18} />
           </button>
         ) : (
-          <button className="chathead-back" aria-label="Back to chats" title="Back to chats" onClick={back}>
+          <button className="chathead-back" aria-label="Back to threads" title="Back to threads" onClick={back}>
             <ArrowLeft size={18} />
           </button>
         )}
-        {group ? (
+        {row ? row : group ? (
           <span className="group-avatars" aria-hidden="true">
             {members.map((m) => (
               <BotAvatar key={m.id} bot={m} state={botActivity(state, m.id)} size={28} animated />
             ))}
           </span>
         ) : (
-          <BotAvatar bot={bot} state={face} size={32} animated />
+          <BotAvatar bot={bot} state={face} size={row ? 32 : 40} animated />
         )}
-        <div className="chathead-title">
-          <h2>{group ? chat.title : bot.name}</h2>
+        {!row && <div className="chathead-title">
+          {/* A thread that has a name is headed by it, with its bot under it; a main chat is the bot's own. */}
+          <h2>{group || threadName ? chat.title : bot.name}</h2>
           <small>
             {group
               ? chat.title === members.map((m) => m.name).join(", ")
                 ? "Group chat · " + members.length + " bots"
                 : members.map((m) => m.name).join(", ")
-              : [chat.main && "Main chat", modelLabel(model, models, defaultProvider)].filter(Boolean).join(" · ") || bot.role}
+              : [threadName ? bot.name : chat.main && "Main chat", modelLabel(model, models, defaultProvider)].filter(Boolean).join(" · ") || bot.role}
           </small>
-        </div>
+        </div>}
         <div className="chathead-tools">
           {project && (
             <div className="project-tag">
@@ -1673,7 +1686,7 @@ function ChatViewBody({
       </div>
       {paneShown && narrow && <div className="pane-scrim" aria-hidden="true" onClick={closePane} />}
       {paneShown && (
-        <SidePane key={chat.id} inspect={inspect?.chatId === chat.id ? inspect : undefined} latestRunId={latest?.id} pull={pull?.chatId === chat.id ? pull : undefined} preview={preview?.chatId === chat.id ? preview : undefined} state={state} chat={chat} bot={bot} face={face} group={group} drawer={narrow} close={closePane} openComputer={openComputer} openRoutines={openRoutines} openBot={openBot} openChat={openChat} details={chatDetails} files={files} />
+        <SidePane key={chat.id} inspect={inspect?.chatId === chat.id ? inspect : undefined} latestRunId={latest?.id} pull={pull?.chatId === chat.id ? pull : undefined} preview={preview?.chatId === chat.id ? preview : undefined} state={state} chat={chat} bot={bot} face={face} group={group} drawer={narrow} close={closePane} openComputer={openComputer} openRoutines={openRoutines} openBot={openBot} openChat={openChat} details={chatDetails} files={files} newThread={newThread} canTalk={!!composer && !group} watching={!!watching} />
       )}
       {computer && !computer.member && computer.state === "online" && onScreen && watching?.hostId === computer.id && watching.chatId === chat.id &&
         <ComputerScreen key={computer.id + "/" + chat.id} host={computer} close={closeComputer} />}

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { _electron, expect } from "@playwright/test";
-import { home } from "./welcome-helper.mjs";
+import { atHome, home } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-timeline-ui-"));
@@ -81,9 +81,10 @@ let app;
 try {
   app = await _electron.launch({ args: ["."], env });
   const page = await home(app);
-  await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
+  await atHome(page);
   await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send("open-chat", id), chatId);
-  await expect(page.locator(".chathead-title h2")).toContainText(bot.name);
+  // A thread is headed by its own name, with its bot's under it.
+  await expect(page.locator(".chathead-title")).toContainText(bot.name);
   // Use the same viewer-local preference record and change event as Settings.
   const display = (steps, thinking, foldFinishedSteps) => page.evaluate((choices) => {
     localStorage.setItem("botkins.chatDisplay", JSON.stringify(choices));

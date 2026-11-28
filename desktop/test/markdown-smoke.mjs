@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { home } from "./welcome-helper.mjs";
+import { atHome, home } from "./welcome-helper.mjs";
 import { starterBots } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-markdown-"));
@@ -132,9 +132,9 @@ try {
     }
     await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "light" } }));
   }
-  await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
+  await atHome(page);
   await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "light" } }));
-  await page.getByRole("navigation").getByRole("button", { name: "Chats", exact: true }).click();
+  await page.getByRole("navigation").getByRole("button", { name: "Threads", exact: true }).click();
   await page.getByRole("button", { name: /Markdown/ }).first().click();
   const replies = page.locator("article.assistant");
   await expect(replies).toHaveCount(2);

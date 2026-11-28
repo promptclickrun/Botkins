@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { _electron, expect } from "@playwright/test";
-import { home } from "./welcome-helper.mjs";
+import { atHome, home } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-scroll-"));
@@ -25,7 +25,7 @@ const launch = () => _electron.launch({ args: process.env.BOTKINS_BINARY ? [] : 
 const long = { timeout: 120000 };
 
 let app = await launch();
-await (await home(app)).getByRole("heading", { name: "Home", exact: true }).waitFor(long);
+await atHome(await home(app));
 await app.close();
 
 // A chat long enough to scroll, in made-up words.
@@ -87,7 +87,7 @@ try {
   page = await home(app);
   page.on("pageerror", (e) => errors.push(e.message));
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1190, 830));
-  await page.getByRole("heading", { name: "Home", exact: true }).waitFor(long);
+  await atHome(page);
 
   // ---- No font picked: the system's face for text, the mono face for code.
   const appearance = (await page.evaluate(() => window.botkins.snapshot())).settings.appearance;
@@ -230,7 +230,7 @@ try {
   page = await home(app);
   page.on("pageerror", (e) => errors.push(e.message));
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1190, 830));
-  await page.getByRole("heading", { name: "Home", exact: true }).waitFor(long);
+  await atHome(page);
   const appearance = (await page.evaluate(() => window.botkins.snapshot())).settings.appearance;
   assert.deepEqual([appearance.font, appearance.fontPicked], ["georgia", true]);
   await page.locator('html[data-font="georgia"]').waitFor(long);

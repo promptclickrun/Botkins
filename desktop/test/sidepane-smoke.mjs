@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { _electron, expect } from "@playwright/test";
-import { home } from "./welcome-helper.mjs";
+import { atHome, home } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-sidepane-"));
@@ -23,7 +23,7 @@ const launch = () => _electron.launch({ args: ["."], env, timeout: 300000 });
 const long = { timeout: 120000 };
 
 let app = await launch();
-await (await home(app)).getByRole("heading", { name: "Home", exact: true }).waitFor(long);
+await atHome(await home(app));
 await app.close();
 
 // ---- The chats, in made-up words, and one stored page for a rich UI panel.
@@ -132,7 +132,7 @@ try {
   page = await home(app);
   page.on("pageerror", (e) => errors.push(e.message));
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900));
-  await page.getByRole("heading", { name: "Home", exact: true }).waitFor(long);
+  await atHome(page);
   // The main process's live state, the person's sidePane() calls watched, and made-up phone status.
   await app.evaluate(({ BrowserWindow, ipcMain }) => {
     const win = BrowserWindow.getAllWindows()[0];

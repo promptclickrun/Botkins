@@ -21,6 +21,14 @@ export type WorkNav = {
   usage: () => void;
   /** How many tasks wait for the person (to review, or blocked). */
   waiting: number;
+  /**
+   * Work's side list is showing (src/SideColumn.tsx): it has the tabs, Activity and Usage, so the
+   * page's own bar leaves them out and names the page instead.
+   */
+  side?: boolean;
+  /** Which of Routines' two views shows, when the app keeps it (the side list picks one). */
+  section?: "routines" | "workflows";
+  setSection?: (section: "routines" | "workflows") => void;
 };
 
 export function WorkBar({
@@ -29,9 +37,12 @@ export function WorkBar({
   add,
   filters,
   lede,
+  title,
 }: {
   work: WorkNav;
   tab: WorkTab;
+  /** The page's name beside Work's side list, when it is not the tab's own (Workflows). */
+  title?: string;
   add?: { label: string; run: () => void };
   /** The bot filter chips, at the right of the tabs. */
   filters?: ReactNode;
@@ -55,17 +66,21 @@ export function WorkBar({
     <header className="work-bar">
       <div className="page-head">
         <div className="page-heading">
-          <h1 className="page-title">Work</h1>
+          <h1 className="page-title">{work.side ? title ?? tab : "Work"}</h1>
         </div>
         <div className="page-actions">
-          <button type="button" className="btn quiet work-tool" title="Activity" onClick={work.activity}>
-            <Activity size={16} aria-hidden="true" />
-            Activity
-          </button>
-          <button type="button" className="btn quiet work-tool" title="Usage" onClick={work.usage}>
-            <BarChart3 size={16} aria-hidden="true" />
-            Usage
-          </button>
+          {!work.side && (
+            <>
+              <button type="button" className="btn quiet work-tool" title="Activity" onClick={work.activity}>
+                <Activity size={16} aria-hidden="true" />
+                Activity
+              </button>
+              <button type="button" className="btn quiet work-tool" title="Usage" onClick={work.usage}>
+                <BarChart3 size={16} aria-hidden="true" />
+                Usage
+              </button>
+            </>
+          )}
           {add && (
             <button type="button" className="btn primary" onClick={add.run}>
               <Plus size={16} aria-hidden="true" />
@@ -74,8 +89,8 @@ export function WorkBar({
           )}
         </div>
       </div>
-      <div className="work-controls">
-        <div role="tablist" aria-label="Work" className="work-tabs" style={{ gridTemplateColumns: `repeat(${work.tabs.length}, minmax(0, 1fr))` }} onKeyDown={onKey}>
+      {(!work.side || filters) && <div className="work-controls">
+        {!work.side && <div role="tablist" aria-label="Work" className="work-tabs" style={{ gridTemplateColumns: `repeat(${work.tabs.length}, minmax(0, 1fr))` }} onKeyDown={onKey}>
           {work.tabs.map((name) => (
             <button
               key={name}
@@ -89,16 +104,18 @@ export function WorkBar({
               {name === "Tasks" && work.waiting > 0 && <span className="count-badge waiting">{work.waiting}</span>}
             </button>
           ))}
-        </div>
+        </div>}
         {filters && <div className="work-filters">{filters}</div>}
-      </div>
+      </div>}
       {lede && <p className="work-lede">{lede}</p>}
     </header>
   );
 }
 
 /** The way back to Work from a page it opens (Activity, Usage). */
-export function WorkBack({ back }: { back: () => void }) {
+export function WorkBack({ back, side }: { back: () => void; side?: boolean }) {
+  // Beside Work's side list the list is the way back.
+  if (side) return null;
   return (
     <div className="work-back">
       <button type="button" className="link-button" onClick={back}>

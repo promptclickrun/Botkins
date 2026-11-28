@@ -187,7 +187,8 @@ try {
   });
   await expect.poll(async () => Math.abs(await offset())).toBeLessThan(2);
   const elsewhere = await nextTurn("another-page");
-  await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Home", exact: true }).click();
+  // Another page: All has no chat on it (Main is a chat now).
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "All", exact: true }).click();
   await expect(view).toHaveCount(0);
   await finish(elsewhere, reply);
   await page.emulateMedia({ reducedMotion: "no-preference" });

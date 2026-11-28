@@ -40,7 +40,7 @@ try {
     await button("Sign in with GitHub").waitFor({ timeout: 30000 });
     // The welcome lists GitHub Copilot with its own Sign in button and nothing connected.
     await expect(page.locator("[data-provider-row=copilot]")).toContainText("GitHub Copilot");
-    await expect(button("Get started")).toHaveCount(0);
+    await expect(button("Continue")).toHaveCount(0);
     await button("Sign in with GitHub").click();
     await page.getByText(/Your browser opened github.com/).waitFor({ timeout: 30000 });
     await expect(page.locator("[data-provider-row=copilot]")).toContainText("Waiting…");

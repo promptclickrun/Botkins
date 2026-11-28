@@ -108,7 +108,7 @@ export function ScreenRows({ status, busy, run }: { status: PhoneLink; busy: boo
  * The side pane's Screen panel: the same rows as Settings › Phone. Showing it reads the setting
  * and changes nothing; only the person's own choice here changes it.
  */
-export function ScreenPanel({ state }: { state: State }) {
+export function ScreenPanel({ state, note = "A bot opened this panel. Whether a phone may see or use this screen is your choice." }: { state: State; note?: string }) {
   const [status, setStatus] = useState<PhoneLink>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -150,7 +150,7 @@ export function ScreenPanel({ state }: { state: State }) {
   }
   return (
     <div className="int-section pane-screen">
-      <p className="pane-screen-note">A bot opened this panel. Whether a phone may see or use this screen is your choice.</p>
+      <p className="pane-screen-note">{note}</p>
       {!status ? (
         error ? (
           <p className="set-status error-text" role="alert">

@@ -63,7 +63,7 @@ try {
   const disk = () => JSON.parse(readFileSync(file)).runs[0];
   await expect.poll(() => disk()?.eventId).toBe("original-turn");
   const runId = disk().id;
-  await page.getByRole("button", { name: "Chats", exact: true }).click();
+  await page.getByRole("button", { name: "Threads", exact: true }).click();
   await page.getByRole("button", { name: /Finish the restart check/ }).click();
   const entry = page.getByRole("combobox", { name: "Message", exact: true });
   await entry.fill("Use the small example");
@@ -90,7 +90,7 @@ try {
   assert.deepEqual(requests.slice(0, 3), ["Finish the restart check", "Use the small example", "Use green"]);
   assert.equal(requests.length, 4);
   assert.match(requests[3], /Use the small example[\s\S]*Use green/);
-  await page.getByRole("button", { name: "Chats", exact: true }).click();
+  await page.getByRole("button", { name: "Threads", exact: true }).click();
   await page.getByRole("button", { name: /Finish the restart check/ }).click();
   await expect(page.locator("article.assistant")).toHaveText(/Finished after restart/);
   console.log("Killed Electron during a turn. The relaunched app completed the same run and chat.");

@@ -1,9 +1,11 @@
-import type { ReactNode } from "react";
-import { ChevronRight, CirclePause, Clock, ChevronsUpDown } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { AudioLines, ChevronRight, CirclePause, Clock, ChevronsUpDown, FileText, Monitor, Plus } from "lucide-react";
 import { BotAvatar, type AvatarState } from "./Avatar";
-import { cadenceSummary, routineItems } from "./Routines";
+import { activityLabel } from "./botkins";
+import { cadenceSummary, routineItems, whenLabel } from "./Routines";
 import { TodoItems } from "./ChatActivity";
-import type { Bot, State, Todo } from "./types";
+import { shortTime } from "./Pages";
+import type { Artifact, Bot, State, Todo } from "./types";
 import "./chatside.css";
 
 /**
@@ -29,51 +31,119 @@ export type ChatDetails = {
 
 const short = (v: number) => (v >= 1000 ? Math.round(v / 1000) + "K" : String(v));
 
-/** The quiet panel beside a one-bot chat: the bot, this chat, its todos, people and the bot's routines. */
+/** What the card's Computer control button says and does (SidePane.tsx opens the computer there). */
+export type CardComputer = { name: string; state: string; ok: boolean; open: () => void; shown: boolean };
+
+/** The newest things the bot made in this chat, for the card. The Artifacts tab has them all. */
+function useMade(botId: string, chatId: string, revision: number) {
+  const [items, setItems] = useState<Artifact[]>([]);
+  useEffect(() => {
+    let live = true;
+    const list = window.botkins?.["artifacts.list"];
+    if (!list) return;
+    list({ botId, chatId })
+      .then((page) => {
+        if (live) setItems(page.items.filter((i) => i.kind !== "folder").sort((a, b) => b.time - a.time).slice(0, 3));
+      })
+      .catch(() => {
+        if (live) setItems([]);
+      });
+    return () => {
+      live = false;
+    };
+  }, [botId, chatId, revision]);
+  return items;
+}
+
+/**
+ * The bot's card beside a one-bot chat: who it is and what it is doing, the ways to reach it (Talk,
+ * Thread, Bot page), the computer it works on, then this chat, its todos and people, what is coming
+ * up and what the bot made here.
+ */
 export default function ChatSide({
   state,
+  chatId,
   bot,
   face,
   openRoutines,
   openBot,
   details,
+  talk,
+  thread,
+  computer,
+  openMade,
 }: {
   state: State;
+  /** The chat the card is beside: what "Made in this chat" lists. */
+  chatId?: string;
   bot: Bot;
   /** What the bot is doing now, as the header's avatar shows it. */
   face: AvatarState;
   openRoutines?: (target: { id?: string; botId?: string }) => void;
   openBot?: () => void;
   details?: ChatDetails;
+  /** Starts live voice with the bot in this chat. */
+  talk?: { start: () => void; on: boolean };
+  /** Starts a new thread with the bot. */
+  thread?: () => void;
+  computer?: CardComputer;
+  /** Shows one of the chat's artifacts, or all of them, in the Artifacts tab. */
+  openMade?: (item?: Artifact) => void;
 }) {
   // Soonest first; paused and finished routines sink to the end.
   const items = routineItems(state, bot.id).sort((a, b) => (a.entry.nextAt ?? Infinity) - (b.entry.nextAt ?? Infinity));
   const d = details;
   const done = d?.todos.filter((t) => t.status === "done").length ?? 0;
   const showChat = d && (d.model || d.context || d.compact || d.reset || (d.forks && d.switchFork));
+  const made = useMade(bot.id, chatId ?? "", state.artifacts?.revision ?? 0);
+  const doing = activityLabel(face);
   return (
     <aside className="chat-side" aria-label="Details">
-      <div className="group chat-side-card">
+      <div className="chat-side-card">
         <div className="chat-side-bot">
-          <BotAvatar bot={bot} state={face} size={48} animated />
+          <BotAvatar bot={bot} state={face} size={76} animated />
           <span className="chat-side-who">
             <strong className="chat-side-name">{bot.name}</strong>
             {bot.role && <small>{bot.role}</small>}
+            <small className={"chat-side-state " + (doing ? face : "ready")}>
+              <i aria-hidden="true" />
+              {doing || "Ready"}
+            </small>
           </span>
         </div>
-        {(openBot || d?.botSettings) && (
+        {(talk || thread || openBot) && (
           <div className="chat-side-actions">
+            {talk && (
+              <button type="button" className="chat-side-act" disabled={talk.on} title={"Talk with " + bot.name + " out loud"} onClick={talk.start}>
+                <AudioLines size={15} aria-hidden="true" />
+                Talk
+              </button>
+            )}
+            {thread && (
+              <button type="button" className="chat-side-act" title={"Start a new thread with " + bot.name} onClick={thread}>
+                <Plus size={15} aria-hidden="true" />
+                Thread
+              </button>
+            )}
             {openBot && (
-              <button type="button" className="btn soft small chat-side-link" onClick={openBot}>
+              <button type="button" className="chat-side-act chat-side-link" onClick={openBot}>
                 Bot page
               </button>
             )}
-            {d?.botSettings && (
-              <button type="button" className="btn soft small" onClick={d.botSettings}>
-                Bot settings
-              </button>
-            )}
           </div>
+        )}
+        {computer && (
+          <button type="button" className="chat-side-computer" aria-pressed={computer.shown} title={"Show " + computer.name + " here"} onClick={computer.open}>
+            <Monitor size={18} aria-hidden="true" />
+            <span className="chat-side-computer-text">
+              <span className="chat-side-computer-name">Computer control</span>
+              <small className={computer.ok ? "ok" : undefined}>
+                <i aria-hidden="true" />
+                {computer.name} · {computer.state}
+              </small>
+            </span>
+            <ChevronRight size={16} className="row-chevron" aria-hidden="true" />
+          </button>
         )}
       </div>
 
@@ -99,7 +169,7 @@ export default function ChatSide({
                 {d.context && (
                   <>
                     <div className="chat-side-context-line">
-                      <span className="row-title">Context</span>
+                      <span className="row-title">Memory of this chat</span>
                       <span className="row-value">
                         {short(d.context.current)} of {short(d.context.limit)} · {d.context.percent}%
                       </span>
@@ -180,8 +250,8 @@ export default function ChatSide({
         </section>
       )}
 
-      <section className="page-section chat-side-routines" aria-label="Routines">
-        <h3 className="group-label">Routines</h3>
+      <section className="page-section chat-side-routines" aria-label="Coming up">
+        <h3 className="group-label">Coming up</h3>
         <div className="group">
           {items.length ? (
             <ul>
@@ -194,6 +264,7 @@ export default function ChatSide({
                       <strong className="row-title">{i.entry.name ?? i.entry.prompt}</strong>
                       <small className="row-sub">{paused ? "Paused" : cadenceSummary(i.entry.cadence)}</small>
                     </span>
+                    {!paused && i.entry.nextAt != null && <span className="row-value chat-side-next">{whenLabel(i.entry.nextAt)}</span>}
                   </>
                 );
                 return (
@@ -209,11 +280,44 @@ export default function ChatSide({
                 );
               })}
             </ul>
+          ) : openRoutines ? (
+            <button type="button" className="group-row chat-side-none" onClick={() => openRoutines({ botId: bot.id })}>
+              <Clock size={16} aria-hidden="true" />
+              <span className="row-main">
+                <span className="row-sub">Nothing scheduled. Add a routine</span>
+              </span>
+            </button>
           ) : (
-            <p className="group-row chat-side-none">No routines yet</p>
+            <p className="group-row chat-side-none">Nothing scheduled</p>
           )}
         </div>
       </section>
+
+      {made.length > 0 && (
+        <section className="page-section chat-side-made" aria-label="Made in this chat">
+          <h3 className="group-label">Made in this chat</h3>
+          <div className="group">
+            <ul>
+              {made.map((item) => (
+                <li key={item.id}>
+                  <button type="button" className="group-row" title={item.name} onClick={() => openMade?.(item)}>
+                    <FileText size={16} aria-hidden="true" />
+                    <span className="row-main">
+                      <span className="row-title">{item.name}</span>
+                    </span>
+                    <span className="row-value chat-side-next">{shortTime(item.time)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+          {openMade && (
+            <button type="button" className="chat-side-more" onClick={() => openMade()}>
+              See everything it made
+            </button>
+          )}
+        </section>
+      )}
     </aside>
   );
 }

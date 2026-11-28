@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { _electron, expect } from "@playwright/test";
 import { Workspace } from "./starter.mjs";
-import { home } from "./welcome-helper.mjs";
+import { atHome, home } from "./welcome-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-last-chat-"));
 const env = { ...process.env, BOTKINS_DATA_DIR: dir };
@@ -16,7 +16,7 @@ async function launch() {
   const executablePath = process.env.BOTKINS_BINARY;
   app = await _electron.launch({ args: executablePath ? [] : ["."], executablePath, env });
   const page = await home(app);
-  await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
+  await atHome(page);
   return page;
 }
 try {
@@ -30,7 +30,7 @@ try {
   ws.panels.routines.setEnabled(routine, null, false);
   ws.save();
   let page = await launch();
-  await page.locator("aside nav").getByRole("button", { name: "Chats", exact: true }).click();
+  await page.locator("aside nav").getByRole("button", { name: "Threads", exact: true }).click();
   await page.getByRole("button", { name: /My working chat/ }).first().click();
   await expect(page.getByText("Continue my draft here.", { exact: true }).first()).toBeVisible();
   await app.close();
@@ -47,11 +47,11 @@ try {
   await pip().click();
   await expect(page.locator("#message-" + working + "-0")).toBeVisible({ timeout: 4000 });
   // Explicitly opening the inbox changes the choice. The user can always navigate to a result.
-  await page.locator("aside nav").getByRole("button", { name: "Chats", exact: true }).click();
+  await page.locator("aside nav").getByRole("button", { name: "Threads", exact: true }).click();
   await page.getByRole("button", { name: /Routine inbox/ }).first().click();
   // The person sees the inbox open before they go on, and so does the test.
   await expect(page.locator("#message-" + inbox + "-0")).toBeVisible();
-  await page.locator("aside nav").getByRole("button", { name: "Home", exact: true }).click();
+  await page.locator("aside nav").getByRole("button", { name: "Main", exact: true }).click();
   await pip().click();
   await expect(page.locator("#message-" + inbox + "-0")).toBeVisible();
   await page.evaluate((id) => window.botkins.setChatFlags(id, { archived: true }), inbox);

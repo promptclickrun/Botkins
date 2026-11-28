@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowRight, CircleAlert, LoaderCircle } from "lucide-react";
 import BotForm from "./BotForm";
 import { BotAvatar } from "./Avatar";
 import { STARTERS } from "../desktop/starters.mjs";
-import { WelcomeFrame } from "./Welcome";
+import { FirstRunFrame, type OtherPath } from "./FirstRun";
 import ProviderIcon from "./ProviderIcon";
 import type { BotTemplate, ImportableAgent, State } from "./types";
 import "./settings.css";
@@ -11,16 +11,20 @@ import "./settings.css";
 const api = window.botkins;
 
 /**
- * The full-window first-run step, shown while the workspace has no bots. It offers the agents the
- * person already has (for GitHub Copilot, the ones in ~/.copilot/agents) as bots. With none, or
- * when the person prefers to start fresh, it shows the three starters (desktop/starters.mjs) over
- * the Create a bot form: one fills the form in, and the person can change anything before Create.
+ * The first run's second step (src/FirstRun.tsx), shown while the workspace has no bots. It offers
+ * the agents the person already has (for GitHub Copilot, the ones in ~/.copilot/agents) as bots.
+ * With none, or when the person prefers to start fresh, it shows the three starters
+ * (desktop/starters.mjs) over the Create a bot form: one fills the form in, and the person can
+ * change anything before Create.
  */
 export default function FirstBot({
   saved,
   remote,
   created,
+  other,
 }: {
+  /** Opens another way to use Botkins here (another computer, a team, a node host). */
+  other?: (path: OtherPath) => void;
   /** Templates the person saved or imported. */
   saved?: BotTemplate[];
   remote?: State["remote"];
@@ -54,27 +58,25 @@ export default function FirstBot({
 
   if (!agents)
     return (
-      <WelcomeFrame busy>
+      <FirstRunFrame step={2} label="firstrun-title" busy other={other}>
         <p className="welcome-signed" role="status">
           <LoaderCircle size={15} className="spin" />
           Looking for your agents…
         </p>
-      </WelcomeFrame>
+      </FirstRunFrame>
     );
 
   if (form)
     return (
-      <WelcomeFrame label="firstbot-title" className="firstbot">
-        <div className="welcome-card firstbot-card">
-          <h1 id="firstbot-title" ref={heading} tabIndex={-1}>
-            Create your first bot
-          </h1>
-          <p className="welcome-lede">Start with one of these, or write your own. You can add more later.</p>
+      <FirstRunFrame step={2} label="firstrun-title" stepRef={heading} other={other}>
+        <div className="firstbot firstbot-card">
           <div className="firstbot-starters" role="group" aria-label="Starters">
             {STARTERS.map((s) => (
               <button key={s.id} type="button" className="firstbot-starter" aria-pressed={starter === s.id} onClick={() => setStarter(starter === s.id ? undefined : s.id)}>
-                <BotAvatar look={s.look} size={56} badge={false} />
-                <strong>{s.name}</strong>
+                <span className="firstbot-starter-head">
+                  <BotAvatar look={s.look} size={56} badge={false} />
+                  <strong>{s.name}</strong>
+                </span>
                 <small>{s.summary}</small>
               </button>
             ))}
@@ -108,11 +110,11 @@ export default function FirstBot({
               }}
             >
               <ArrowLeft size={14} />
-              Back to your agents
+              Bring in agents I already have
             </button>
           )}
         </div>
-      </WelcomeFrame>
+      </FirstRunFrame>
     );
 
   const provider = usable[0].providerName;
@@ -130,11 +132,9 @@ export default function FirstBot({
     }
   }
   return (
-    <WelcomeFrame label="firstbot-title" className="firstbot">
-      <div className="welcome-card firstbot-card">
-        <h1 id="firstbot-title" ref={heading} tabIndex={-1}>
-          Bring in your agents
-        </h1>
+    <FirstRunFrame step={2} label="firstrun-title" stepRef={heading} other={other}>
+      <div className="firstbot firstbot-card">
+        <h3 className="firstbot-bring">Bring in your agents</h3>
         <p className="welcome-lede">
           Botkins found {usable.length === 1 ? "an agent" : usable.length + " agents"} you already use with {provider}. Each
           one you choose becomes a bot with the same instructions.
@@ -194,6 +194,6 @@ export default function FirstBot({
         )}
         <p className="welcome-foot">Botkins copies each agent. Your {provider} files stay as they are.</p>
       </div>
-    </WelcomeFrame>
+    </FirstRunFrame>
   );
 }
