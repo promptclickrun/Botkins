@@ -3,7 +3,7 @@
 // without a phone. How the row looks and feels is for a device.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { edgeRoom, faceScale, faceShown, indexAt, middleOf, offsetOf, pillWords, STRIP } from "../src/features/home/strip";
+import { edgeRoom, faceScale, faceShown, frostOf, frostUnder, indexAt, middleOf, offsetOf, pillWords, STRIP, TUCK, tucksAt } from "../src/features/home/strip";
 import { chatDockRoom } from "../src/ui/shape";
 
 test("the bot in the middle of the row is the one on show, whatever the row's width", () => {
@@ -25,16 +25,19 @@ test("the bot in the middle of the row is the one on show, whatever the row's wi
   assert.equal(edgeRoom(STRIP.slot - 10), 0);
 });
 
-test("the bot on show is drawn large and whole; the others small, dimmed and close together", () => {
+test("the bot on show is drawn large; the others small, whole and close together", () => {
   assert.equal(faceScale(0), 1);
   assert.equal(Math.round(faceScale(1) * STRIP.face), STRIP.small);
   assert.equal(Math.round(faceScale(-3) * STRIP.face), STRIP.small);
   assert.ok(STRIP.face >= STRIP.small * 2.5, "the difference is plain to see");
+  // Nothing is behind the row but the chat, so no face is seen through: size alone says which bot is on show.
   assert.equal(faceShown(0), 1);
-  assert.equal(faceShown(1), STRIP.dim);
-  assert.equal(faceShown(-1), STRIP.dim);
-  assert.equal(faceShown(3), STRIP.far);
-  assert.equal(faceShown(9), STRIP.far);
+  assert.equal(faceShown(1), 1);
+  assert.equal(faceShown(-2), 1);
+  // Only a face leaving at the row's end fades, over its last slot.
+  assert.equal(faceShown(2.5), 0.5);
+  assert.equal(faceShown(3), 0);
+  assert.equal(faceShown(9), 0);
   // Half way between two bots, both are on their way: neither is whole, neither is small.
   assert.ok(faceScale(0.5) > faceScale(1) && faceScale(0.5) < 1);
 
@@ -72,4 +75,29 @@ test("the message box leaves the tab bar's room once, and only the home indicato
   // On a page the box's own padding sits inside the home indicator's room: it rests 34 points up, not 42.
   assert.equal(chatDockRoom({ bottom: 34, tabRoom: 64, pane: false, ios: true, pad: 8 }) + 8, 34);
   assert.equal(chatDockRoom({ bottom: 0, tabRoom: 64, pane: false, ios: true, pad: 8 }), 0);
+});
+
+test("the row tucks away once the person has read back a little, and returns at the latest message", () => {
+  assert.equal(tucksAt(0, false), false);
+  assert.equal(tucksAt(TUCK.at, false), false);
+  assert.equal(tucksAt(TUCK.at + 1, false), true);
+  // Tucked, it stays so until the chat is back near its latest message: a small nudge does neither.
+  assert.equal(tucksAt(TUCK.at - 10, true), true);
+  assert.equal(tucksAt(TUCK.back + 1, true), true);
+  assert.equal(tucksAt(TUCK.back, true), false);
+  assert.equal(tucksAt(0, true), false);
+  assert.ok(TUCK.back < TUCK.at);
+});
+
+test("the frost is whole to the middle of the buttons and gone by the foot of the faces", () => {
+  const top = 66;
+  const frost = frostOf(top);
+  assert.equal(frost.whole, top + STRIP.face / 2, "the buttons are centered on the faces");
+  assert.equal(frost.end, top + STRIP.face, "the name tag, tucked over the foot of the face, stands on sharp text");
+  // Tucked away, it moves up to sit behind the small pill: whole in the pill's upper half, gone a little under it.
+  assert.ok(frost.whole - frost.tuck > top && frost.whole - frost.tuck < top + TUCK.pill / 2);
+  assert.ok(frost.end - frost.tuck > top + TUCK.pill && frost.end - frost.tuck < top + TUCK.pill + 24);
+  // Under the message box: whole under its lower part, gone just over its top, and never a negative reach.
+  assert.deepEqual(frostUnder(150), { whole: 120, end: 164 });
+  assert.equal(frostUnder(10).whole, 0);
 });

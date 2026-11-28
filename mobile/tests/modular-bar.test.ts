@@ -8,7 +8,7 @@ import { create } from "zustand";
 import { type GridMetrics, layoutOf, moved } from "../src/features/all/grid";
 import { allItems, CAPS, placesFor } from "../src/features/all/places";
 import { homeBots, homeChat, pickHomeBot } from "../src/features/home/homeBot";
-import { STRIP } from "../src/features/home/strip";
+import { STRIP, TUCK } from "../src/features/home/strip";
 import * as activity from "../src/state/sessionActivity";
 import { useApp } from "../src/state/store";
 import { USUAL_BAR } from "../src/state/tabs";
@@ -34,7 +34,10 @@ const animated = {
   // A wait that is not over yet, told apart from a value: { after, then }.
   withDelay: (after: number, then: unknown) => ({ after, then }),
 };
-const native = { ScrollView: "ScrollView", View: "View", useWindowDimensions: () => ({ height: 800, width: 390 }) };
+// React Native's own Animated, as far as the row's tuck uses it: a value, a timing, and views that take both.
+const still = { interpolate: () => 0 };
+const native = { ScrollView: "ScrollView", View: "View", useWindowDimensions: () => ({ height: 800, width: 390 }),
+  Animated: { View: "View", timing: () => ({ start() {}, stop() {} }) }, Easing: { out: (curve: unknown) => curve, cubic: () => 0 }, useAnimatedValue: () => still };
 const gestures = { GestureDetector: "Detector", GestureStateManager: {}, usePanGesture: (config: unknown) => config };
 const safeArea = { useSafeAreaInsets: () => insets };
 
@@ -60,14 +63,19 @@ test("the bar shows the bot, the person's tabs and All; what waits off the bar i
     name: node.props.name as string, hidden: !!node.props.hidden,
     label: node.findByType("Label").props.children as string, badge: node.findAllByType("Badge")[0]?.props.children as string | undefined,
   }));
-  assert.deepEqual(triggers().filter((tab) => !tab.hidden).map((tab) => tab.name), ["index", "home", "work", "all"]);
-  assert.deepEqual(triggers().filter((tab) => tab.hidden).map((tab) => tab.name).sort(), ["chats", "market", "spaces"]);
+  // The bar a phone starts with: Main, Threads, Work, All. Home is no tab: it is the first tab's other look.
+  assert.deepEqual(triggers().filter((tab) => !tab.hidden).map((tab) => tab.name), ["index", "chats", "work", "all"]);
+  assert.deepEqual(triggers().filter((tab) => tab.hidden).map((tab) => tab.name).sort(), ["market", "spaces"]);
+  assert.equal(triggers().find((tab) => tab.name === "chats")!.label, "Threads");
   assert.equal(triggers()[0].label, "Chief", "the first tab is named for the primary bot");
   assert.equal(triggers().find((tab) => tab.name === "work")!.badge, "1");
-  assert.equal(triggers().find((tab) => tab.name === "all")!.badge, "2", "unread chats, while Chats is off the bar");
-  await act(async () => usePrefs.setState({ bar: ["chats"], homeBot: "b" }));
-  assert.deepEqual(triggers().filter((tab) => !tab.hidden).map((tab) => tab.name), ["index", "chats", "all"]);
+  assert.equal(triggers().find((tab) => tab.name === "chats")!.badge, "2");
+  assert.equal(triggers().find((tab) => tab.name === "all")!.badge, undefined, "nothing waits off the bar");
+  await act(async () => usePrefs.setState({ bar: ["work"], homeBot: "b" }));
+  assert.deepEqual(triggers().filter((tab) => !tab.hidden).map((tab) => tab.name), ["index", "work", "all"]);
   assert.equal(triggers()[0].label, "Glory", "and for the bot the person chose there");
+  assert.equal(triggers().find((tab) => tab.name === "all")!.badge, "2", "unread chats, while Threads is off the bar");
+  await act(async () => usePrefs.setState({ bar: ["chats"] }));
   assert.equal(triggers().find((tab) => tab.name === "chats")!.badge, "2");
   assert.equal(triggers().find((tab) => tab.name === "all")!.badge, "1", "now what waits in Work");
   await act(async () => usePrefs.setState({ bar: ["chats", "work"] }));
@@ -108,7 +116,8 @@ async function showAll(t: { after: (fn: () => unknown) => void }) {
   const state = () => ({ bar: usePrefs.getState().bar, order: usePrefs.getState().allOrder, hidden: usePrefs.getState().allHidden });
   /** Hold `title`'s tile, move its middle to the middle of place `index` of `zone`, and let go. */
   const drag = async (title: string, zone: string, index: number) => {
-    const key = title.toLowerCase();
+    // A tile's key is its place's id: Threads is the place "chats".
+    const key = title === "Threads" ? "chats" : title.toLowerCase();
     const items = allItems(state(), OWNER, true);
     const from = layoutOf(allItems(state(), OWNER), WIDTH, M);
     const to = layoutOf(moved(items, key, zone, index, CAPS), WIDTH, M);
@@ -122,36 +131,36 @@ async function showAll(t: { after: (fn: () => unknown) => void }) {
 
 test("All shows every place as a tile with its line, and a tap opens it", async (t) => {
   const { menus, menu } = await showAll(t);
-  assert.deepEqual(menus().map((node) => node.props.title).slice(0, 5), ["Home", "Work", "Chats", "Spaces", "Market"]);
+  assert.deepEqual(menus().map((node) => node.props.title).slice(0, 5), ["Threads", "Work", "Spaces", "Market", "Projects"]);
   assert.equal(menus().length, OWNER.length);
-  const home = menu("Home").findByType("Tap");
-  assert.equal(home.props.accessibilityLabel, "Home, 2 need you, on your bar");
-  assert.equal(menu("Chats").findByType("Tap").props.accessibilityLabel, "Chats, 1 unread");
-  home.props.onPress();
+  assert.ok(!menus().some((node) => node.props.title === "Home"), "Home is no tile: it is the first tab's other look");
+  const threads = menu("Threads").findByType("Tap");
+  assert.equal(threads.props.accessibilityLabel, "Threads, 1 unread, on your bar");
+  threads.props.onPress();
   menu("Wiki").findByType("Tap").props.onPress();
-  assert.deepEqual(opened.splice(0), ["home", "wiki"]);
+  assert.deepEqual(opened.splice(0), ["chats", "wiki"]);
 });
 
 test("a tile dragged onto the bar is pinned there, and a full bar gives up its last tab", async (t) => {
   const { drag, state, menu } = await showAll(t);
   went.length = 0;
-  await drag("Chats", "bar", 0);
-  assert.deepEqual(state().bar, ["chats", "home", "work"]);
+  await drag("Spaces", "bar", 0);
+  assert.deepEqual(state().bar, ["spaces", "chats", "work"]);
   await new Promise((done) => setTimeout(done, 5));
   assert.deepEqual(went, ["/all"], "the bar is built again: the person stays on All");
-  assert.match(menu("Chats").findByType("Tap").props.accessibilityLabel, /on your bar$/);
+  assert.match(menu("Spaces").findByType("Tap").props.accessibilityLabel, /on your bar$/);
   await drag("Market", "bar", 1);
-  assert.deepEqual(state().bar, ["chats", "market", "home"]);
+  assert.deepEqual(state().bar, ["spaces", "market", "chats"]);
   assert.equal(state().order[0], "work", "the tab that came off is first in More");
-  await drag("Home", "bar", 0);
-  assert.deepEqual(state().bar, ["home", "chats", "market"], "and the bar's own tabs are put in order the same way");
+  await drag("Threads", "bar", 0);
+  assert.deepEqual(state().bar, ["chats", "spaces", "market"], "and the bar's own tabs are put in order the same way");
 });
 
 test("a tile is dragged off the bar, among the others, and into Hidden; one that is no tab never lands on the bar", async (t) => {
   const { drag, state, menus, gesture } = await showAll(t);
-  await drag("Home", "more", 2);
+  await drag("Threads", "more", 2);
   assert.deepEqual(state().bar, ["work"]);
-  assert.deepEqual(state().order.slice(0, 3), ["chats", "spaces", "home"]);
+  assert.deepEqual(state().order.slice(0, 3), ["spaces", "market", "chats"]);
   went.length = 0;
   await drag("Usage", "more", 0);
   assert.equal(state().order[0], "usage");
@@ -176,17 +185,17 @@ test("a tile's menu makes the same moves, and offers only the ones that can be m
   const { menu, state } = await showAll(t);
   const ids = (title: string) => menu(title).props.actions.map((action: { id: string }) => action.id);
   const pick = (title: string, id: string) => act(async () => menu(title).props.onPressAction({ nativeEvent: { event: id } }));
-  assert.deepEqual(ids("Home"), ["unpin", "later", "hide"]);
-  assert.deepEqual(ids("Chats"), ["pin", "later", "hide"]);
+  assert.deepEqual(ids("Threads"), ["unpin", "later", "hide"]);
+  assert.deepEqual(ids("Spaces"), ["pin", "later", "hide"]);
   assert.deepEqual(ids("Wiki"), ["earlier", "later", "hide"], "no pin for a place that is no tab");
   assert.deepEqual(menu("Wiki").findByType("Tap").props.accessibilityActions.map((action: { name: string }) => action.name), ids("Wiki"));
-  await pick("Chats", "pin");
-  assert.deepEqual(state().bar, ["home", "work", "chats"]);
-  await pick("Chats", "earlier");
-  assert.deepEqual(state().bar, ["home", "chats", "work"]);
-  await pick("Home", "unpin");
-  assert.deepEqual(state().bar, ["chats", "work"]);
-  assert.equal(state().order[0], "home");
+  await pick("Spaces", "pin");
+  assert.deepEqual(state().bar, ["chats", "work", "spaces"]);
+  await pick("Spaces", "earlier");
+  assert.deepEqual(state().bar, ["chats", "spaces", "work"]);
+  await pick("Threads", "unpin");
+  assert.deepEqual(state().bar, ["spaces", "work"]);
+  assert.equal(state().order[0], "chats");
   await pick("Settings", "hide");
   assert.deepEqual(state().hidden, ["settings"]);
   assert.deepEqual(ids("Settings"), ["show"]);
@@ -210,18 +219,57 @@ test("the first tab offers the primary bot first and keeps the bot a person chos
   assert.deepEqual(homeChat(chats as never, "b", true, "member-1"), { make: "main" }, "Main chat is each person's own");
 });
 
+test("the first tab is the row of bots or the list of bots, as the person chose, and each opens the other", async (t) => {
+  const other: string[] = [];
+  let bots = [{ id: "a", name: "Pip" }];
+  let canChat = true;
+  const Main = phoneModule("../src/features/home/Main", {
+    "@/features/all/open": { openOtherMain: (now: string) => other.push(now) },
+    "@/state/hooks": { useBots: () => bots, useCan: () => canChat },
+    "@/state/prefs": { usePrefs },
+    "./BotHome": { __esModule: true, default: "Carousel" },
+    "./Home": { __esModule: true, default: "List" },
+  }).default;
+  usePrefs.setState({ mainChat: "carousel" } as never);
+  const screen = await mount(el(Main));
+  t.after(screen.unmount);
+  const shown = () => (screen.root.root.findAllByType("Carousel").length ? "carousel" : "list");
+  assert.equal(shown(), "carousel", "the row of bots over a chat, unless the person chose the list");
+  await act(async () => usePrefs.setState({ mainChat: "list" } as never));
+  assert.equal(shown(), "list");
+  // The list's top-left button opens the row of bots as a page; the choice in Settings stays as it is.
+  screen.root.root.findByType("List").props.onMain();
+  assert.deepEqual(other, ["list"]);
+  assert.equal(usePrefs.getState().mainChat, "list");
+  // No bot to show, or no right to chat: the row would only be this list again, so the list offers no way to it.
+  const again = async () => {
+    await act(async () => usePrefs.setState({ mainChat: "carousel" } as never));
+    await act(async () => usePrefs.setState({ mainChat: "list" } as never));
+  };
+  canChat = false;
+  await again();
+  assert.equal(screen.root.root.findByType("List").props.onMain, undefined);
+  canChat = true;
+  bots = [];
+  await again();
+  assert.equal(screen.root.root.findByType("List").props.onMain, undefined);
+  usePrefs.setState({ mainChat: "carousel" } as never);
+});
+
 test("the first tab shows the bot's chat under the row of bots, and Home while there is no bot", async (t) => {
   const asked: string[] = [];
   const pages: unknown[] = [];
   const carried: unknown[] = [];
+  // The small pill draws an icon itself: each icon stands in as its own name.
+  const icons = new Proxy({}, { get: (_, name) => (typeof name === "string" && /^[A-Z]/.test(name) ? name : undefined) });
   const BotHome = phoneModule("../src/features/home/BotHome", {
-    "lucide-react-native": {}, "react-native": native, "react-native-safe-area-context": safeArea, "react-native-reanimated": animated,
+    "lucide-react-native": icons, "react-native": native, "react-native-safe-area-context": safeArea, "react-native-reanimated": animated,
     "react-native-gesture-handler": gestures,
     "react-native-worklets": { scheduleOnRN: (run: (...args: unknown[]) => void, ...args: unknown[]) => run(...args), scheduleOnUI() {} },
     // The computer's order as it is: what a move asks of the computer is kept for the test to read.
     "./useHeldOrder": { useHeldOrder: (list: unknown[]) => ({ shown: list, carry: (id: string, plan: unknown) => void carried.push([id, plan]) }) },
     "expo-router": { router: { push: (to: unknown) => pages.push(to) } },
-    "@/features/all/open": { openPlace: (id: string) => opened.push(id) }, "@/features/chat/ChatScreen": { ChatPane: "ChatPane" },
+    "@/features/all/open": { openOtherMain: (now: string) => opened.push("other than " + now) }, "@/features/chat/ChatScreen": { ChatPane: "ChatPane" },
     "@/features/chat/navigate": { openChat() {} }, "@/state/hooks": hooks, "@/state/prefs": prefs, "@/ui": ui,
     "@/state/link": { api: { mainChat: async (id: string) => void asked.push(id), createChat: async () => "x" }, attempt: (call: Promise<unknown>) => call },
     "./Home": { __esModule: true, default: "HomeBoard" },
@@ -259,9 +307,26 @@ test("the first tab shows the bot's chat under the row of bots, and Home while t
   const faces = () => row.findAllByType("Tap").filter((tap) => tap.props.accessibilityState);
   assert.deepEqual(faces().map((face) => [face.props.accessibilityLabel, face.props.accessibilityState.selected]), [["Pip", true], ["Patch", false]]);
   // Only the bot on show is drawn as the moving face; every face is the large size, scaled where it stands.
-  assert.deepEqual(row.findAllByType("Avatar").map((face) => [face.props.size, face.props.animated]), [[STRIP.face, true], [STRIP.face, false]]);
+  // The small pill that stays while the row is tucked away has the bot on show too, small and still.
+  assert.deepEqual(row.findAllByType("Avatar").map((face) => [face.props.size, face.props.animated]), [[TUCK.pill - 10, undefined], [STRIP.face, true], [STRIP.face, false]]);
+  const pill = row.findAllByType("Tap").find((tap) => /show your bots$/.test(tap.props.accessibilityLabel ?? ""))!;
+  assert.equal(pill.props.accessibilityLabel, "Pip, show your bots");
   row.findByType("IconButton").props.onPress();
-  assert.deepEqual(opened.splice(0), ["home"], "the row's first button opens every bot");
+  assert.deepEqual(opened.splice(0), ["other than carousel"], "the row's first button opens the first tab's other look: the list of bots");
+
+  // Reading back up the chat, the chat screen tucks the row away: the row and its buttons take no
+  // touches and are not read out, the small pill does both, and a tap on it asks for the row back.
+  let asks = 0;
+  const tuckedBar = await mount(el("View", null, screen.root.root.findByType("ChatPane").props.bar({ menu: el("ChatMenu"), tucked: true, onOpen: () => void asks++ })));
+  t.after(tuckedBar.unmount);
+  const layers = tuckedBar.root.root.findAll((node) => node.type === "View" && typeof node.props.accessibilityElementsHidden === "boolean");
+  assert.deepEqual(layers.map((layer) => [layer.props.pointerEvents, layer.props.accessibilityElementsHidden]), [["box-none", false], ["none", true]], "the pill, then the row");
+  tuckedBar.root.root.findAllByType("Tap").find((tap) => /show your bots$/.test(tap.props.accessibilityLabel ?? ""))!.props.onPress();
+  assert.equal(asks, 1);
+  // Nothing of the row is a panel: the view that holds both layers takes no touch itself, so the chat
+  // under a tucked row scrolls and taps right up to the top of the screen.
+  assert.equal(layers[0]!.parent!.props.pointerEvents, "box-none");
+  assert.deepEqual(row.findAll((node) => node.type === "View" && typeof node.props.accessibilityElementsHidden === "boolean").map((layer) => layer.props.pointerEvents), ["none", "box-none"], "at the latest message it is the other way round");
 
   // The name tag: the bot's name and what it is for, a way to its page.
   const tag = () => row.findAllByType("Tap").find((tap) => /bot page$/.test(tap.props.accessibilityLabel ?? ""))!;
@@ -301,7 +366,7 @@ test("the first tab shows the bot's chat under the row of bots, and Home while t
   assert.equal(screen.root.root.findByType("ChatPane").props.id, "main-a");
 
   // The name tag switched off (Settings › Appearance): it is no button, and it fades a moment after a bot is on show.
-  const tagBox = () => row.findAll((node) => node.props.pointerEvents === "auto" || node.props.pointerEvents === "none").find((node) => node.findAllByType("Glass").length > 0)!;
+  const tagBox = () => row.findAll((node) => node.props.pointerEvents === "auto" || node.props.pointerEvents === "none").find((node) => typeof node.props.accessibilityElementsHidden !== "boolean" && node.findAllByType("Glass").length > 0)!;
   row = await bar();
   assert.equal(tagBox().props.pointerEvents, "auto");
   await act(async () => usePrefs.setState({ nameTag: false }));

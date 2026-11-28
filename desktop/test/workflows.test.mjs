@@ -2280,6 +2280,11 @@ test("GitHub delivery ledger retains newest 50, never prunes waiting, and serial
     ],
   });
 
+  // Every delivery here is stamped in the past, in the order it arrived: the two comments, then the
+  // bot noise. The ledger keeps the newest 50 by `receivedAt`, and a dequeued delivery is stamped
+  // with the clock's own time. The noise used to be stamped up to 59 ms ahead of the clock, so on a
+  // fast machine the dequeued row was the oldest of 51 and was pruned as it started.
+  const then = Date.now() - 120_000;
   const pushComment = (deliveryId, number, commentId, title = "Item") =>
     ws.workflows.receiveGithubDelivery({
       type: "github-delivery",
@@ -2288,7 +2293,7 @@ test("GitHub delivery ledger retains newest 50, never prunes waiting, and serial
       event: "issue_comment",
       action: "created",
       repository: "org/repo",
-      receivedAt: new Date().toISOString(),
+      receivedAt: new Date(then + commentId).toISOString(),
       payload: {
         action: "created",
         repository: { full_name: "org/repo" },
@@ -2317,7 +2322,7 @@ test("GitHub delivery ledger retains newest 50, never prunes waiting, and serial
       event: "issue_comment",
       action: "created",
       repository: "org/repo",
-      receivedAt: new Date(Date.now() + i).toISOString(),
+      receivedAt: new Date(then + 1000 + i).toISOString(),
       payload: {
         action: "created",
         repository: { full_name: "org/repo" },

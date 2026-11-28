@@ -12,6 +12,7 @@ export { PageRoot, usePageRoot } from "./pageRoot";
 export { Button, IconButton } from "./Button";
 export { ColorPicker } from "./ColorPicker";
 export { Field } from "./Field";
+export { Frost, type FrostProps } from "./Frost";
 export { Glass, type GlassProps, hasGlass } from "./Glass";
 export { haptic } from "./haptics";
 export { HoldMenu } from "./HoldMenu";

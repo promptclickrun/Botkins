@@ -6,7 +6,7 @@ import { usePrefs } from "@/state/prefs";
 import type { PinId } from "@/state/tabs";
 import { isPin, type PlaceId, placeRoute } from "./places";
 
-const TAB_ROUTES: Record<PinId, string> = { home: "/home", chats: "/chats", spaces: "/spaces", work: "/work", market: "/market" };
+const TAB_ROUTES: Record<PinId, string> = { chats: "/chats", spaces: "/spaces", work: "/work", market: "/market" };
 
 /** Whether a tab is on the bar now. */
 export const onBar = (id: PinId) => usePrefs.getState().bar.includes(id);
@@ -27,4 +27,13 @@ export function openPlace(id: PlaceId) {
  */
 export function backToChats() {
   router.dismissTo((onBar("chats") ? "/chats" : "/") as Href);
+}
+
+/**
+ * The first tab's other look, as a page to come back from: the list of bots (Home) from the row of
+ * bots, and the row of bots from the list. Which of the two the tab itself shows is `prefs.mainChat`.
+ */
+export function openOtherMain(now: "carousel" | "list") {
+  if (now === "carousel") router.push({ pathname: "/place/[id]", params: { id: "home" } } as unknown as Href);
+  else router.push("/main" as Href);
 }

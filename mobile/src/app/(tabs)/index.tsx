@@ -1,1 +1,1 @@
-export { default } from "@/features/home/BotHome";
+export { default } from "@/features/home/Main";
