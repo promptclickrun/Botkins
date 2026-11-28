@@ -2280,6 +2280,11 @@ test("GitHub delivery ledger retains newest 50, never prunes waiting, and serial
     ],
   });
 
+  // Every delivery here is stamped in the past, in the order it arrived: the two comments, then the
+  // bot noise. The ledger keeps the newest 50 by `receivedAt`, and a dequeued delivery is stamped
+  // with the clock's own time. The noise used to be stamped up to 59 ms ahead of the clock, so on a
+  // fast machine the dequeued row was the oldest of 51 and was pruned as it started.
+  const then = Date.now() - 120_000;
   const pushComment = (deliveryId, number, commentId, title = "Item") =>
     ws.workflows.receiveGithubDelivery({
       type: "github-delivery",
@@ -2288,7 +2293,7 @@ test("GitHub delivery ledger retains newest 50, never prunes waiting, and serial
       event: "issue_comment",
       action: "created",
       repository: "org/repo",
-      receivedAt: new Date().toISOString(),
+      receivedAt: new Date(then + commentId).toISOString(),
       payload: {
         action: "created",
         repository: { full_name: "org/repo" },
@@ -2317,7 +2322,7 @@ test("GitHub delivery ledger retains newest 50, never prunes waiting, and serial
       event: "issue_comment",
       action: "created",
       repository: "org/repo",
-      receivedAt: new Date(Date.now() + i).toISOString(),
+      receivedAt: new Date(then + 1000 + i).toISOString(),
       payload: {
         action: "created",
         repository: { full_name: "org/repo" },
@@ -2498,3 +2503,175 @@ test("GitHub relay offline gap markers merge within 2 minutes and subscribedGith
 });
 
 
+
+// A pushed delivery is stamped by the relay's clock; a polled one, one that starts from the queue,
+// a replay and an offline gap are stamped by this computer's. The two clocks need not agree. The
+// ledger must keep what it has most recently recorded whatever the stamps say: the push/poll
+// dedupe reads it, so a row that is dropped as it is written lets the same event run twice.
+test("GitHub delivery that starts from the queue stays in the ledger when the relay's clock is ahead of this computer's", async (t) => {
+  const { ws } = setup(t);
+  const wf = ws.workflows.create({
+    name: "Queue under clock skew",
+    nodes: [
+      { id: "t1", kind: "trigger", triggerKind: "github", label: "GH", config: { repos: ["org/repo"], events: ["comment"] } },
+      { id: "a1", kind: "approval", label: "Hold", config: { message: "Hold #{{number}}" } },
+      { id: "o1", kind: "output", label: "Notify", config: { destination: "notification", template: "Done #{{number}}" } },
+    ],
+    edges: [
+      { id: "e1", from: "t1", to: "a1" },
+      { id: "e2", from: "a1", to: "o1", branch: "approved" },
+    ],
+  });
+
+  // The relay stamps a minute ahead of this computer.
+  const relayNow = Date.now() + 60_000;
+  const pushComment = (deliveryId, number, commentId, login = "alice") =>
+    ws.workflows.receiveGithubDelivery({
+      type: "github-delivery",
+      version: 1,
+      deliveryId,
+      event: "issue_comment",
+      action: "created",
+      repository: "org/repo",
+      receivedAt: new Date(relayNow + commentId).toISOString(),
+      payload: {
+        action: "created",
+        repository: { full_name: "org/repo" },
+        sender: { login, type: login.endsWith("[bot]") ? "Bot" : "User" },
+        issue: { number, title: "Item", body: "", state: "open", user: { login, type: login.endsWith("[bot]") ? "Bot" : "User" } },
+        comment: { id: commentId, body: `comment ${commentId}`, updated_at: `2026-11-27T12:${String(Math.floor(commentId / 60) % 60).padStart(2, "0")}:${String(commentId % 60).padStart(2, "0")}Z`, user: { login, type: login.endsWith("[bot]") ? "Bot" : "User" } },
+      },
+    });
+
+  const first = pushComment("skew-q-1", 100, 1);
+  assert.equal(first[0].outcome, "started");
+  await ws.workflows.waitForRun(first[0].runId);
+  assert.equal(pushComment("skew-q-2", 100, 2)[0].outcome, "waiting");
+
+  // A busy minute on the trigger: 60 bot comments, each recorded as skipped.
+  for (let i = 0; i < 60; i++) pushComment(`skew-noise-${i}`, 200 + i, 1000 + i, "dependabot[bot]");
+
+  ws.workflows.respondApproval(first[0].runId, "a1", "approved");
+  await ws.workflows.waitForRun(first[0].runId);
+
+  const started = ws.workflows.listGithubDeliveries(wf.id, "t1", 100).find((d) => d.deliveryId === "skew-q-2");
+  assert.equal(started?.outcome, "started", "the delivery that just started is the newest thing the ledger recorded");
+  assert.ok(started.runId && started.runId !== first[0].runId);
+});
+
+test("GitHub push then poll never double-fires on a full ledger when this computer's clock is ahead of the relay's", async (t) => {
+  const issue = (number, login, updatedAt) => ({ number, title: `Issue ${number}`, body: "", url: `https://github.com/org/repo/issues/${number}`, state: "OPEN", author: { login }, updatedAt, labels: [] });
+  const issues = [issue(50, "alice", "2026-11-27T09:00:00Z")];
+  const { ws } = setup(t, { workflows: { githubPoller: async () => ({ prs: [], issues, comments: [], viewerLogin: "colt" }) } });
+  const wf = ws.workflows.create({
+    name: "Push+Poll under clock skew",
+    nodes: [
+      { id: "t1", kind: "trigger", triggerKind: "github", label: "GH", config: { repos: ["org/repo"], events: ["issue.opened"] } },
+      { id: "o1", kind: "output", label: "Notify", config: { destination: "notification", template: "#{{number}}" } },
+    ],
+    edges: [{ id: "e1", from: "t1", to: "o1" }],
+  });
+  const poll = () => ws.workflows.pollGithubTrigger(wf, wf.nodes[0], `${wf.id}:t1`);
+  await poll();
+
+  // A busy stretch the poller saw: 50 issues opened by a bot, each recorded as skipped and stamped by this computer's clock.
+  for (let i = 0; i < 50; i++) issues.push(issue(100 + i, "dependabot[bot]", `2026-11-27T10:00:${String(i).padStart(2, "0")}Z`));
+  await poll();
+  assert.equal(ws.workflows.listGithubDeliveries(wf.id, "t1", 100).length, 50);
+  assert.equal(ws.workflows.listRuns(wf.id).length, 0);
+
+  // The relay pushes a person's issue. Its stamp is the relay's: two minutes behind this computer's clock.
+  const pushed = ws.workflows.receiveGithubDelivery({
+    type: "github-delivery",
+    version: 1,
+    deliveryId: "skew-push-51",
+    event: "issues",
+    action: "opened",
+    repository: "org/repo",
+    receivedAt: new Date(Date.now() - 120_000).toISOString(),
+    payload: {
+      action: "opened",
+      repository: { full_name: "org/repo" },
+      sender: { login: "carol", type: "User" },
+      issue: { number: 51, title: "Issue 51", body: "", html_url: "https://github.com/org/repo/issues/51", state: "open", updated_at: "2026-11-27T11:00:00Z", user: { login: "carol", type: "User" }, labels: [] },
+    },
+  });
+  assert.equal(pushed[0]?.outcome, "started");
+  await ws.workflows.waitForRun(pushed[0].runId);
+
+  // The next poll sees the same issue. The ledger still has it, so it does not run again.
+  issues.push(issue(51, "carol", "2026-11-27T11:00:00Z"));
+  await poll();
+  assert.equal(ws.workflows.listRuns(wf.id).length, 1, "one issue, one run");
+});
+
+// The ledger shows 50 rows a trigger. The push/poll dedupe has to remember further back than that:
+// GitHub is polled every five minutes by default, and one poll of one repository brings up to 100
+// items. What the ledger lets go leaves its fingerprint behind (`workflowGithubSeen`).
+test("GitHub push then poll never double-fires when more than 50 events are recorded between them, also after a restart", async (t) => {
+  const issue = (number, login, updatedAt) => ({ number, title: `Issue ${number}`, body: "", url: `https://github.com/org/repo/issues/${number}`, state: "OPEN", author: { login }, updatedAt, labels: [] });
+  const issues = [issue(50, "alice", "2026-11-27T09:00:00Z")];
+  const poller = async () => ({ prs: [], issues, comments: [], viewerLogin: "colt" });
+  const { ws, providers } = setup(t, { workflows: { githubPoller: poller } });
+  const wf = ws.workflows.create({
+    name: "Push+Poll past the ledger",
+    nodes: [
+      { id: "t1", kind: "trigger", triggerKind: "github", label: "GH", config: { repos: ["org/repo"], events: ["issue.opened"] } },
+      { id: "o1", kind: "output", label: "Notify", config: { destination: "notification", template: "#{{number}}" } },
+    ],
+    edges: [{ id: "e1", from: "t1", to: "o1" }],
+  });
+  await ws.workflows.pollGithubTrigger(wf, wf.nodes[0], `${wf.id}:t1`);
+
+  const pushed = ws.workflows.receiveGithubDelivery({
+    type: "github-delivery",
+    version: 1,
+    deliveryId: "burst-push-51",
+    event: "issues",
+    action: "opened",
+    repository: "org/repo",
+    receivedAt: new Date().toISOString(),
+    payload: {
+      action: "opened",
+      repository: { full_name: "org/repo" },
+      sender: { login: "carol", type: "User" },
+      issue: { number: 51, title: "Issue 51", body: "", html_url: "https://github.com/org/repo/issues/51", state: "open", updated_at: "2026-11-27T11:00:00Z", user: { login: "carol", type: "User" }, labels: [] },
+    },
+  });
+  assert.equal(pushed[0]?.outcome, "started");
+  await ws.workflows.waitForRun(pushed[0].runId);
+
+  // The next poll brings 120 bot issues, each recorded as skipped, and the pushed issue after them.
+  for (let i = 0; i < 120; i++) issues.push(issue(100 + i, "dependabot[bot]", `2026-11-27T10:${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}Z`));
+  issues.push(issue(51, "carol", "2026-11-27T11:00:00Z"));
+  await ws.workflows.pollGithubTrigger(wf, wf.nodes[0], `${wf.id}:t1`);
+  assert.equal(ws.workflows.listRuns(wf.id).length, 1, "one issue, one run");
+  assert.equal(ws.workflows.listGithubDeliveries(wf.id, "t1", 100).length, 50, "the list people see is still 50 rows");
+
+  // A redelivery of the push after a restart: what was remembered is saved with the workspace.
+  ws.flushSave();
+  const ws2 = new Workspace(ws.dir, providers, () => {}, { workflows: { githubPoller: poller } });
+  const again = ws2.workflows.receiveGithubDelivery({
+    type: "github-delivery",
+    version: 1,
+    deliveryId: "burst-push-51-redelivered",
+    event: "issues",
+    action: "opened",
+    repository: "org/repo",
+    receivedAt: new Date().toISOString(),
+    payload: {
+      action: "opened",
+      repository: { full_name: "org/repo" },
+      sender: { login: "carol", type: "User" },
+      issue: { number: 51, title: "Issue 51", body: "", html_url: "https://github.com/org/repo/issues/51", state: "open", updated_at: "2026-11-27T11:00:00Z", user: { login: "carol", type: "User" }, labels: [] },
+    },
+  });
+  assert.equal(again.length, 0);
+  assert.equal(ws2.workflows.listRuns(wf.id).length, 1);
+
+  // What is remembered has an end too: the newest 200 fingerprints a trigger's ledger let go.
+  for (let i = 0; i < 300; i++) issues.push(issue(1000 + i, "dependabot[bot]", `2026-11-27T12:${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}Z`));
+  const wf2 = ws2.workflows.get(wf.id);
+  await ws2.workflows.pollGithubTrigger(wf2, wf2.nodes[0], `${wf2.id}:t1`);
+  assert.equal(ws2.state.workflowGithubSeen[`${wf.id}:t1`].length, 200);
+});

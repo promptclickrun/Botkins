@@ -6,6 +6,8 @@ import { Appearance, Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { boot } from "@/state/link";
+import { watchForCrashes } from "@/state/lastCrash";
+import { Failed } from "@/features/crash/Failed";
 import { listenForShortcuts } from "@/features/shortcuts/bridge";
 import { forget, readKept } from "@/state/keep";
 import { usePrefs } from "@/state/prefs";
@@ -16,6 +18,12 @@ import { chatRouteId } from "@/features/chat/chatNavigation";
 import { backdropBaseColor, ToastHost, useShape, useTheme } from "@/ui";
 
 void SplashScreen.preventAutoHideAsync();
+
+// An error that would close the app is written down first (Settings › About shows it at the next launch).
+watchForCrashes();
+
+/** A screen that throws while it draws shows what went wrong and a way back, where the app used to close. */
+export { Failed as ErrorBoundary };
 
 export default function RootLayout() {
   const theme = useTheme();
@@ -112,6 +120,8 @@ export default function RootLayout() {
               <Stack.Screen name="(tabs)" options={{ headerShown: false, contentStyle: { backgroundColor: screenBg } }} />
               {/* A tab that is not on the bar, opened from All as a page (src/features/all/PlacePage.tsx). */}
               <Stack.Screen name="place/[id]" />
+              {/* The row of bots draws its own top, under the clock, as it does in its tab. */}
+              <Stack.Screen name="main" options={{ headerShown: false, contentStyle: { backgroundColor: screenBg } }} />
               <Stack.Screen name="chat/[id]" dangerouslySingular={chatRouteId} />
               {/* Links from widgets, Live Activities and notifications (src/features/open): each hands over to a real screen at once. */}
               <Stack.Screen name="open/bot/[id]" options={{ headerShown: false, animation: "none" }} />
@@ -119,6 +129,7 @@ export default function RootLayout() {
               <Stack.Screen name="open/answer" options={{ headerShown: false, animation: "none" }} />
               <Stack.Screen name="open/usage" options={{ headerShown: false, animation: "none" }} />
               <Stack.Screen name="open/panel" options={{ headerShown: false, animation: "none" }} />
+              <Stack.Screen name="open/share" options={tall} />
               <Stack.Screen name="chat/new" options={tall} />
               <Stack.Screen name="chat/model" options={tall} />
               <Stack.Screen name="node-approval" options={tall} />

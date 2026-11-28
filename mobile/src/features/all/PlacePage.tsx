@@ -1,5 +1,6 @@
 // A tab that is not on the bar, opened from All as a page (route `/place/[id]`): the same screen,
-// told it is a page (PageRoot), under the native bar with its back button.
+// told it is a page (PageRoot), under the native bar with its back button. `home` is the list of
+// bots: no tab of its own, opened from the row of bots' top left button (openOtherMain).
 import { useLocalSearchParams } from "expo-router";
 import ChatList from "@/features/chat/ChatList";
 import Home from "@/features/home/Home";

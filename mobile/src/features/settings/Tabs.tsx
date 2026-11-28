@@ -4,7 +4,7 @@
 // off. VoiceOver has the same moves as actions. All arranges the same bar with its tiles; the bar
 // is the phone's own and takes no drag, so its tabs are set in these two places. The choice is this
 // phone's (`prefs.bar`).
-import { GripHorizontal, House, Layers, type LucideIcon, MessagesSquare, Store, Zap } from "lucide-react-native";
+import { GripHorizontal, Layers, type LucideIcon, MessagesSquare, Store, Zap } from "lucide-react-native";
 import { StyleSheet, View } from "react-native";
 import Animated, { useAnimatedRef, useSharedValue } from "react-native-reanimated";
 import type { BoardScroll } from "@/features/home/BotBoard";
@@ -13,7 +13,7 @@ import { setPrefs, usePrefs } from "@/state/prefs";
 import { BAR_MAX, PINNABLE, type PinId, TABS, USUAL_BAR, withoutPin, withPin, withPinMoved } from "@/state/tabs";
 import { Button, Label, Page, radius, space, T, useTheme } from "@/ui";
 
-const ICONS: Record<PinId, LucideIcon> = { home: House, chats: MessagesSquare, spaces: Layers, work: Zap, market: Store };
+const ICONS: Record<PinId, LucideIcon> = { chats: MessagesSquare, spaces: Layers, work: Zap, market: Store };
 const LABELS = Object.fromEntries(TABS.map((tab) => [tab.id, tab.label])) as Record<PinId, string>;
 type Zone = "bar" | "more";
 const HEADS: Record<Zone, string> = { bar: "On your bar", more: "More" };

@@ -7,37 +7,43 @@ test("a saved bar is made whole: unknown names dropped, each tab once, three at 
   assert.deepEqual(barOf("spaces"), USUAL_BAR);
   assert.deepEqual(barOf([]), [], "an empty bar is a choice: the bot and All alone");
   assert.deepEqual(barOf(["spaces", "settings", "index", "spaces", 7, "all"]), ["spaces"]);
-  assert.deepEqual(barOf(["market", "work", "spaces", "chats", "home"]), ["market", "work", "spaces"]);
+  assert.deepEqual(barOf(["market", "work", "spaces", "chats"]), ["market", "work", "spaces"]);
+  // Home was a tab to pin once. It is the first tab's other look now (prefs.mainChat): a bar that
+  // names it loses it, and the bar every phone started with then becomes the usual one.
+  assert.deepEqual(USUAL_BAR, ["chats", "work"], "Main, Threads, Work, All");
+  assert.deepEqual(barOf(["home", "work"]), USUAL_BAR);
+  assert.deepEqual(barOf(["market", "home", "spaces"]), ["market", "spaces"]);
+  assert.deepEqual(barOf(["home"]), []);
 });
 
 test("the bar always starts with the bot and ends with All", () => {
   assert.deepEqual(barTabs([]), ["index", "all"]);
-  assert.deepEqual(barTabs(USUAL_BAR), ["index", "home", "work", "all"]);
-  assert.equal(barTabs(["home", "chats", "work"]).length, BAR_MAX + 2);
+  assert.deepEqual(barTabs(USUAL_BAR), ["index", "chats", "work", "all"]);
+  assert.equal(barTabs(["spaces", "chats", "work"]).length, BAR_MAX + 2);
 });
 
 test("a phone that saved the old order of five tabs keeps the first three of an order it chose", () => {
   assert.deepEqual(barFromOrder(undefined), USUAL_BAR);
   assert.deepEqual(barFromOrder(["index", "chats", "spaces", "work", "market"]), USUAL_BAR, "the usual order was never a choice");
   assert.deepEqual(barFromOrder(["index", "chats"]), USUAL_BAR, "a short list is made whole first");
-  assert.deepEqual(barFromOrder(["work", "chats", "index", "spaces", "market"]), ["work", "chats", "home"], "the old Home is the Home tab now");
-  assert.deepEqual(barFromOrder(["market", "nope", "market", "spaces"]), ["market", "spaces", "home"]);
+  assert.deepEqual(barFromOrder(["work", "chats", "index", "spaces", "market"]), ["work", "chats", "spaces"], "the old Home is the first tab's other look now, and no tab to pin");
+  assert.deepEqual(barFromOrder(["market", "nope", "market", "spaces"]), ["market", "spaces", "chats"]);
 });
 
 test("a tab is pinned at a place, and a full bar gives up its last one", () => {
-  assert.deepEqual(withPin(["home", "work"], "chats", 1), { bar: ["home", "chats", "work"], bumped: null });
-  assert.deepEqual(withPin(["home", "work"], "work", 0), { bar: ["work", "home"], bumped: null }, "a tab already on the bar only moves");
-  assert.deepEqual(withPin(["home", "chats", "work"], "market", 0), { bar: ["market", "home", "chats"], bumped: "work" });
-  assert.deepEqual(withPin(["home", "chats", "work"], "market", 99), { bar: ["home", "chats", "market"], bumped: "work" }, "never the one just pinned");
-  assert.deepEqual(withoutPin(["home", "chats", "work"], "chats"), ["home", "work"]);
+  assert.deepEqual(withPin(["spaces", "work"], "chats", 1), { bar: ["spaces", "chats", "work"], bumped: null });
+  assert.deepEqual(withPin(["spaces", "work"], "work", 0), { bar: ["work", "spaces"], bumped: null }, "a tab already on the bar only moves");
+  assert.deepEqual(withPin(["spaces", "chats", "work"], "market", 0), { bar: ["market", "spaces", "chats"], bumped: "work" });
+  assert.deepEqual(withPin(["spaces", "chats", "work"], "market", 99), { bar: ["spaces", "chats", "market"], bumped: "work" }, "never the one just pinned");
+  assert.deepEqual(withoutPin(["spaces", "chats", "work"], "chats"), ["spaces", "work"]);
 });
 
 test("a pinned tab moves one place along and stops at either end", () => {
-  assert.deepEqual(withPinMoved(["home", "chats", "work"], "chats", -1), ["chats", "home", "work"]);
-  assert.deepEqual(withPinMoved(["home", "chats", "work"], "chats", 1), ["home", "work", "chats"]);
-  assert.equal(withPinMoved(["home", "chats", "work"], "home", -1), null);
-  assert.equal(withPinMoved(["home", "chats", "work"], "work", 1), null);
-  assert.equal(withPinMoved(["home"], "market", 1), null, "not on the bar");
+  assert.deepEqual(withPinMoved(["spaces", "chats", "work"], "chats", -1), ["chats", "spaces", "work"]);
+  assert.deepEqual(withPinMoved(["spaces", "chats", "work"], "chats", 1), ["spaces", "work", "chats"]);
+  assert.equal(withPinMoved(["spaces", "chats", "work"], "spaces", -1), null);
+  assert.equal(withPinMoved(["spaces", "chats", "work"], "work", 1), null);
+  assert.equal(withPinMoved(["spaces"], "market", 1), null, "not on the bar");
 });
 
 test("the first tab is named for its bot when the name is one short word", () => {

@@ -5,7 +5,7 @@
 // actions. The phone's own bar takes no drag, so "On your bar" is where the bar is arranged.
 // The plain logic is places.ts and grid.ts.
 import { type Href, router, useScrollToTop } from "expo-router";
-import { Activity, BookOpen, Boxes, ChartColumn, Clock, FolderClosed, House, Layers, LibraryBig, ListChecks, type LucideIcon, MessagesSquare, Settings, Store, Wrench, Zap } from "lucide-react-native";
+import { Activity, BookOpen, Boxes, ChartColumn, Clock, FolderClosed, Layers, LibraryBig, ListChecks, type LucideIcon, MessagesSquare, Settings, Store, Wrench, Zap } from "lucide-react-native";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useWindowDimensions, View } from "react-native";
 import Animated, { useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
@@ -27,7 +27,6 @@ import { allItems, type AllState, CAPS, isPin, type PlaceId, placeLines, type Pl
 import { TileGrid } from "./TileGrid";
 
 const ICONS: Record<PlaceId, LucideIcon> = {
-  home: House,
   chats: MessagesSquare,
   work: Zap,
   spaces: Layers,

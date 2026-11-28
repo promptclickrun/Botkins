@@ -2,7 +2,7 @@
 // Every choice applies at once.
 import { MenuView } from "@react-native-menu/menu";
 import { type Href, router } from "expo-router";
-import { Check, ChevronsUpDown, Monitor, Moon, PanelBottom, SunMoon, Sun, Vibrate } from "lucide-react-native";
+import { Check, ChevronsUpDown, Monitor, Moon, PanelBottom, Sun, SunMoon, Tag, Vibrate } from "lucide-react-native";
 import { Platform, StyleSheet, View } from "react-native";
 import { useMember, useSettings } from "@/state/hooks";
 import { AVATAR_ANIMATIONS_WARNING } from "@/state/avatarPrefs";
@@ -368,12 +368,19 @@ function FontMenu() {
   );
 }
 
+const MAIN_CHAT: { value: "carousel" | "list"; label: string }[] = [
+  { value: "carousel", label: "Carousel" },
+  { value: "list", label: "List" },
+];
+
 export default function Appearance() {
   const mode = usePrefs((prefs) => prefs.mode);
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const textSize = usePrefs((prefs) => prefs.textSize);
   const controlSize = usePrefs((prefs) => prefs.controlSize);
   const haptics = usePrefs((prefs) => prefs.haptics);
+  const nameTag = usePrefs((prefs) => prefs.nameTag);
+  const mainChat = usePrefs((prefs) => prefs.mainChat);
   const avatarAnimations = usePrefs((prefs) => prefs.avatarAnimations);
   const paired = !!useSettings();
   const member = useMember();
@@ -462,6 +469,21 @@ export default function Appearance() {
           onToggle={(next) => setPrefs({ avatarAnimations: next })}
         />
         <Row leading={<IconTile icon={Vibrate} color={brand.rose} />} title="Haptics" toggled={haptics} onToggle={(next) => setPrefs({ haptics: next })} />
+        <View style={{ paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.sm }}>
+          <T variant="body">Main chat</T>
+          <Segmented options={MAIN_CHAT} value={mainChat} onChange={(next) => setPrefs({ mainChat: next })} />
+          <T variant="footnote" color="muted">
+            {mainChat === "carousel" ? "The first tab opens on a bot's chat, with your bots in a row above it." : "The first tab opens on the list of your bots."} The button at its top left shows the other.
+          </T>
+        </View>
+        <Row
+          leading={<IconTile icon={Tag} color={brand.rose} />}
+          title="Name tag"
+          subtitle={nameTag ? "Your bot's name stays under it in the row of bots" : "Shows while you change bots, then fades"}
+          subtitleLines={2}
+          toggled={nameTag}
+          onToggle={(next) => setPrefs({ nameTag: next })}
+        />
         <Row leading={<IconTile icon={PanelBottom} color={brand.rose} />} title="Tabs" subtitle="Their order in the bar" chevron onPress={() => router.push("/settings/tabs" as Href)} />
       </Group>
 

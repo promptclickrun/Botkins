@@ -1,13 +1,12 @@
-// The bar's tabs and which of them a person keeps on it. The bar always starts with the bot the
-// person is with (the app opens there) and ends with All, where everything is; up to three more sit
-// between them, the person's own choice and order (`prefs.bar`, this phone's). A tab that is not on
-// the bar is a tile in All and opens as a page. No React Native imports, so tests/tabs.test.ts runs it.
+// The bar's tabs and which of them a person keeps on it. The bar always starts with Main (the bot
+// the person is with, or their list of bots: `prefs.mainChat`) and ends with All, where everything
+// is; up to three more sit between them, the person's own choice and order (`prefs.bar`, this
+// phone's). A tab that is not on the bar is a tile in All and opens as a page. No React Native imports, so tests/tabs.test.ts runs it.
 
 /** Every tab. `id` is the route's name in `src/app/(tabs)`; `label` is the one short word under its icon. */
 export const TABS = [
   { id: "index", label: "Bot" },
-  { id: "home", label: "Home" },
-  { id: "chats", label: "Chats" },
+  { id: "chats", label: "Threads" },
   { id: "spaces", label: "Spaces" },
   { id: "work", label: "Work" },
   { id: "market", label: "Market" },
@@ -17,17 +16,22 @@ export type TabId = (typeof TABS)[number]["id"];
 /** A tab a person can put on the bar or take off it. The first and the last always stay. */
 export type PinId = Exclude<TabId, "index" | "all">;
 
-export const PINNABLE: PinId[] = ["home", "chats", "spaces", "work", "market"];
+export const PINNABLE: PinId[] = ["chats", "spaces", "work", "market"];
 /** iPhone shows five tabs: the bot, All, and three of the person's own. */
 export const BAR_MAX = 3;
-/** The bar a phone starts with: one place is left open. */
-export const USUAL_BAR: PinId[] = ["home", "work"];
+/** The bar a phone starts with (Main, Threads, Work, All): one place is left open. */
+export const USUAL_BAR: PinId[] = ["chats", "work"];
+/**
+ * The bar phones started with while Home was a tab of its own. Home is the first tab's other look
+ * now (`prefs.mainChat`), so it is no longer a tab to pin: a phone still on this bar gets the usual one.
+ */
+const HOME_USUAL = ["home", "work"];
 
 const isPin = (id: unknown): id is PinId => PINNABLE.includes(id as PinId);
 
 /** A saved bar made whole: names it doesn't know dropped, each tab once, three at most. */
 export function barOf(saved: unknown): PinId[] {
-  if (!Array.isArray(saved)) return USUAL_BAR;
+  if (!Array.isArray(saved) || saved.join() === HOME_USUAL.join()) return USUAL_BAR;
   return saved.filter(isPin).filter((id, at, all) => all.indexOf(id) === at).slice(0, BAR_MAX);
 }
 
@@ -43,7 +47,8 @@ export function barFromOrder(saved: unknown): PinId[] {
   const kept = saved.filter((id): id is string => typeof id === "string" && OLD_USUAL.includes(id)).filter((id, at, all) => all.indexOf(id) === at);
   const order = [...kept, ...OLD_USUAL.filter((id) => !kept.includes(id))];
   if (order.join() === OLD_USUAL.join()) return USUAL_BAR;
-  return barOf(order.map((id) => (id === "index" ? "home" : id)));
+  // "index" was Home then, and Home is no tab to pin: the rest keep their order.
+  return barOf(order.filter((id) => id !== "index"));
 }
 
 /** The tabs the bar shows, in order. */
