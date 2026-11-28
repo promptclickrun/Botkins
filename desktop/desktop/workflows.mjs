@@ -584,6 +584,12 @@ export class Workflows {
       createDefaultGithubOutputClient({
         auth: this.githubAuth,
         getInstallationToken: (repo) => this._getGithubInstallationToken?.(repo) ?? Promise.resolve(null),
+        requiresAppForWrite: (repo) => {
+          const agent = this.ws.state.githubAgent;
+          const key = repo.toLowerCase();
+          // A suspended or expired binding still names the intended author.
+          return agent?.repos?.[key]?.answerMentions === true || agent?.installations?.some((i) => i.repos?.includes(key));
+        },
       });
     this.githubActionStore = options.githubActionStore ?? createWorkspaceActionStore(ws);
     this.modelRunner = options.modelRunner ?? null;
