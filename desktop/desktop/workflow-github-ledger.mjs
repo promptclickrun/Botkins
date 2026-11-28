@@ -65,6 +65,9 @@ export function ensureGithubWorkflowStores(state) {
       for (const rows of Object.values(state.workflowGithubDeliveries)) {
         if (Array.isArray(rows)) migrated.push(...rows);
       }
+      // The flat list is kept most recently recorded first (pruneDeliveryLedger). The old shape kept no
+      // such order, so its stamps are the best there is.
+      migrated.sort((a, b) => Date.parse(b?.receivedAt || "") - Date.parse(a?.receivedAt || ""));
       state.workflowGithubDeliveries = migrated;
     } else {
       state.workflowGithubDeliveries = [];
@@ -158,43 +161,45 @@ export function isDuplicateDelivery(state, workflowId, nodeId, deliveryId, finge
 }
 
 /**
- * Retains up to `limit` newest non-waiting deliveries per trigger plus ALL `waiting` deliveries
- * (never pruning `waiting`). Also bounds `payloadJson` per #352 rules: retained ONLY on `waiting`
- * rows (needed for dequeue) and on the single newest `outcome === "started"` (non-offline) row per trigger.
+ * Retains the `limit` most recently recorded non-waiting deliveries per trigger plus ALL `waiting`
+ * deliveries (never pruning `waiting`). Also bounds `payloadJson` per #352 rules: retained ONLY on
+ * `waiting` rows (needed for dequeue) and on the single most recently recorded `outcome === "started"`
+ * (non-offline) row per trigger.
+ *
+ * "Most recently recorded" is the list's own order: `recordGithubDelivery` puts what it writes at the
+ * front. It is deliberately NOT `receivedAt`. A pushed delivery carries the relay's clock; a polled
+ * one, one that starts from the queue, a replay and an offline gap carry this computer's. When the two
+ * clocks disagree, a sort by `receivedAt` drops a row in the same write that records it, and the
+ * push/poll dedupe (`isDuplicateDelivery`) then lets that event run a second time.
  */
 export function pruneDeliveryLedger(list, limit = GITHUB_DELIVERY_LEDGER_LIMIT) {
   if (!Array.isArray(list)) return [];
-  const byTrigger = new Map();
-  for (const item of list) {
-    if (!item) continue;
-    const k = triggerKey(item.workflowId, item.nodeId);
-    if (!byTrigger.has(k)) byTrigger.set(k, []);
-    byTrigger.get(k).push(item);
-  }
   const kept = [];
-  for (const entries of byTrigger.values()) {
-    const waiting = entries.filter((e) => e.outcome === "waiting");
-    const rest = entries
-      .filter((e) => e.outcome !== "waiting")
-      .sort((a, b) => Date.parse(b.receivedAt || "") - Date.parse(a.receivedAt || ""))
-      .slice(0, limit);
-
-    let keptStartedPayload = false;
-    for (const entry of rest) {
-      if (entry.outcome === "started" && entry.reason !== "offline" && entry.payloadJson && !keptStartedPayload) {
-        keptStartedPayload = true;
-      } else if (entry.payloadJson !== undefined && entry.payloadJson !== null) {
-        entry.payloadJson = null;
-      }
+  const counts = new Map();
+  const startedPayloadKept = new Set();
+  for (const entry of list) {
+    if (!entry) continue;
+    if (entry.outcome === "waiting") {
+      kept.push(entry);
+      continue;
     }
-    kept.push(...waiting, ...rest);
+    const k = triggerKey(entry.workflowId, entry.nodeId);
+    const count = counts.get(k) ?? 0;
+    if (count >= limit) continue;
+    counts.set(k, count + 1);
+    if (entry.outcome === "started" && entry.reason !== "offline" && entry.payloadJson && !startedPayloadKept.has(k)) {
+      startedPayloadKept.add(k);
+    } else if (entry.payloadJson !== undefined && entry.payloadJson !== null) {
+      entry.payloadJson = null;
+    }
+    kept.push(entry);
   }
   return kept;
 }
 
 /**
- * Upserts a delivery record into `state.workflowGithubDeliveries` and prunes per trigger while
- * preserving all `waiting` rows and bounding `payloadJson` per #352 rules.
+ * Upserts a delivery record into `state.workflowGithubDeliveries`, most recently recorded first, and
+ * prunes per trigger while preserving all `waiting` rows and bounding `payloadJson` per #352 rules.
  */
 export function recordGithubDelivery(state, record) {
   ensureGithubWorkflowStores(state);
@@ -206,11 +211,11 @@ export function recordGithubDelivery(state, record) {
       d.nodeId === record.nodeId &&
       d.deliveryId === record.deliveryId,
   );
-  if (idx >= 0) {
-    list[idx] = { ...list[idx], ...record };
-  } else {
-    list.unshift(record);
-  }
+  // What was just written goes to the front, a row written again included (a queued delivery that
+  // starts): the list's order is the order of recording, and pruning keeps by it.
+  const row = idx >= 0 ? { ...list[idx], ...record } : record;
+  if (idx >= 0) list.splice(idx, 1);
+  list.unshift(row);
   state.workflowGithubDeliveries = pruneDeliveryLedger(list, GITHUB_DELIVERY_LEDGER_LIMIT);
   return record;
 }
