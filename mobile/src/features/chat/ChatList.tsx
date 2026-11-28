@@ -112,7 +112,7 @@ function MoreMenu({ unread, filing, showRoutines, onToggleRoutines, onNewSection
   if (!actions.length) return null;
   return (
     <MenuView
-      title="Chats"
+      title="Threads"
       actions={actions}
       onPressAction={({ nativeEvent }) => {
         if (nativeEvent.event === "read") void markChatsPageRead();
@@ -261,7 +261,7 @@ function ChatsFrame({ children, scroll, scrollEnabled, actions, inner }: { child
         <View style={{ flexDirection: "row", alignItems: "flex-end", gap: space.md, marginBottom: space.xs }}>
           <View style={{ flex: 1 }}>
             <T variant="display" accessibilityRole="header" numberOfLines={2}>
-              Chats
+              Threads
             </T>
           </View>
           {!!actions && <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingBottom: 3 }}>{actions}</View>}

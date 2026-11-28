@@ -9,8 +9,7 @@ export type PlaceId = PinId | "projects" | "tasks" | "routines" | "activity" | "
 
 /** Every place, in the usual order. `route` is the page a place opens; a tab opens as its tab while it is on the bar. */
 export const PLACES: readonly { id: PlaceId; title: string; route?: string }[] = [
-  { id: "home", title: "Home" },
-  { id: "chats", title: "Chats" },
+  { id: "chats", title: "Threads" },
   { id: "work", title: "Work" },
   { id: "spaces", title: "Spaces" },
   { id: "market", title: "Market" },
@@ -37,7 +36,6 @@ export type Viewer = { member: boolean; spaces: boolean; today: boolean; models:
 /** The places this person has, in the usual order. A team member has no projects, tasks, wiki or usage. */
 export function placesFor(viewer: Viewer): PlaceId[] {
   const has: Record<PlaceId, boolean> = {
-    home: true,
     chats: true,
     work: true,
     spaces: viewer.spaces,
@@ -110,7 +108,6 @@ const needs = (n: number) => (n === 1 ? "1 needs you" : n + " need you");
 /** What each tile says now. A count is the computer's own; where there is none to give, a few plain words. */
 export function placeLines(now: { bots: number; requests: number; unread: number; waiting: number; activeTasks: number; spaces: number; changedSpaces: number; projects: number; routines: number; toolsOn: number }): Record<PlaceId, PlaceLine> {
   return {
-    home: now.requests > 0 ? { text: needs(now.requests), tone: "warning" } : { text: count(now.bots, "bot", "bots", "No bots yet") },
     chats: { text: now.unread > 0 ? now.unread + " unread" : "All read" },
     work: now.waiting > 0 ? { text: needs(now.waiting), tone: "warning" } : { text: count(now.activeTasks, "task active", "tasks active", "Nothing waiting") },
     spaces: { text: now.changedSpaces > 0 ? now.changedSpaces + " changed" : count(now.spaces, "space", "spaces", "No spaces yet") },

@@ -5,7 +5,7 @@
 // another place or group (BotBoard.tsx), into Pinned to pin it; a still hold opens its menu.
 import { type Href, router, useScrollToTop } from "expo-router";
 import { MenuView } from "@react-native-menu/menu";
-import { ChevronDown, ChevronUp, Plus, Settings, Sunrise } from "lucide-react-native";
+import { ChevronDown, ChevronUp, GalleryHorizontalEnd, Plus, Settings, Sunrise } from "lucide-react-native";
 import { memo, type ReactNode, useEffect, useMemo, useState } from "react";
 import { useWindowDimensions, View } from "react-native";
 import Animated, { FadeIn, useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
@@ -430,7 +430,7 @@ const HomeBody = memo(function HomeBody({
   );
 });
 
-export default function Home() {
+export default function Home({ onMain }: { /** Opens the row of bots over a chat. Given when this list is the first tab (`prefs.mainChat`). */ onMain?: () => void } = {}) {
   const { colors } = useTheme();
   // The computer's bots, or a drop's new order while the computer catches up.
   const order = useDropOrder(useBots());
@@ -490,6 +490,8 @@ export default function Home() {
     <HomeFrame scroll={scroll} scrollEnabled={!dragging} onScrolled={seen.scrolled} quietLink={link !== "revoked"}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.md }}>
         <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.sm }}>
+          {/* The first tab's other look: the row of bots over a chat. The same place as the row's own button for this list. */}
+          {onMain && <IconButton icon={GalleryHorizontalEnd} label="Main chat" variant="soft" size={44} onPress={onMain} />}
           {/* A tap opens the computer's page; a hold opens the switcher. */}
           <HoldMenu title="Computers" actions={computerActions(computers, inUse, directoryHosts, computerOrder, unified)} onPressAction={({ nativeEvent }) => runComputerChoice(nativeEvent.event)} style={{ flexShrink: 1 }}>
             <Tap

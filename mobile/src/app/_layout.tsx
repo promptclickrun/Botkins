@@ -120,6 +120,8 @@ export default function RootLayout() {
               <Stack.Screen name="(tabs)" options={{ headerShown: false, contentStyle: { backgroundColor: screenBg } }} />
               {/* A tab that is not on the bar, opened from All as a page (src/features/all/PlacePage.tsx). */}
               <Stack.Screen name="place/[id]" />
+              {/* The row of bots draws its own top, under the clock, as it does in its tab. */}
+              <Stack.Screen name="main" options={{ headerShown: false, contentStyle: { backgroundColor: screenBg } }} />
               <Stack.Screen name="chat/[id]" dangerouslySingular={chatRouteId} />
               {/* Links from widgets, Live Activities and notifications (src/features/open): each hands over to a real screen at once. */}
               <Stack.Screen name="open/bot/[id]" options={{ headerShown: false, animation: "none" }} />

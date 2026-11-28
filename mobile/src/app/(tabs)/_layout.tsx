@@ -76,15 +76,9 @@ export default function TabsLayout() {
         <NativeTabs.Trigger.Icon sf={{ default: "face.smiling", selected: "face.smiling.inverse" }} md="mood" />
       </NativeTabs.Trigger>
     ),
-    home: (
-      <NativeTabs.Trigger key="home" name="home" hidden={!on("home")} disableScrollToTop>
-        <NativeTabs.Trigger.Label>Home</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon sf={{ default: "house", selected: "house.fill" }} md="home" />
-      </NativeTabs.Trigger>
-    ),
     chats: (
       <NativeTabs.Trigger key="chats" name="chats" hidden={!on("chats")} disableScrollToTop>
-        <NativeTabs.Trigger.Label>Chats</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Label>Threads</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf={{ default: "bubble.left.and.bubble.right", selected: "bubble.left.and.bubble.right.fill" }} md="forum" />
         {unread > 0 && <NativeTabs.Trigger.Badge>{String(unread)}</NativeTabs.Trigger.Badge>}
       </NativeTabs.Trigger>

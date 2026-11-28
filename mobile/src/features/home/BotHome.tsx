@@ -9,14 +9,14 @@
 // a slide carries the face to a new place in the row. The plain logic is homeBot.ts, strip.ts and
 // rowDrag.ts.
 import { router } from "expo-router";
-import { LayoutList } from "lucide-react-native";
+import { ChevronDown, LayoutList } from "lucide-react-native";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { View } from "react-native";
+import { View, Animated as RNAnimated, Easing, useAnimatedValue } from "react-native";
 import { GestureDetector, GestureStateManager, usePanGesture } from "react-native-gesture-handler";
 import Animated, { scrollTo, type SharedValue, useAnimatedReaction, useAnimatedRef, useAnimatedScrollHandler, useAnimatedStyle, useDerivedValue, useFrameCallback, useSharedValue, withDelay, withTiming } from "react-native-reanimated";
 import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { openPlace } from "@/features/all/open";
+import { openOtherMain } from "@/features/all/open";
 import { ChatPane } from "@/features/chat/ChatScreen";
 import { openChat } from "@/features/chat/navigate";
 import { unreadBotIds } from "@/features/chat/unread";
@@ -30,7 +30,7 @@ import Home from "./Home";
 import { homeBots, homeChat, pickHomeBot } from "./homeBot";
 import { DRAG } from "./drag";
 import { centreFor, driftSpeed, landingSlot, placeOf, ROW_DRAG, rowPlan, slotAfterMove } from "./rowDrag";
-import { edgeRoom, faceScale, faceShown, indexAt, offsetOf, pillWords, STRIP } from "./strip";
+import { edgeRoom, faceScale, faceShown, indexAt, offsetOf, pillWords, STRIP, TUCK } from "./strip";
 import { useHeldOrder } from "./useHeldOrder";
 
 const stay = () => {};
@@ -185,10 +185,16 @@ type BotRowProps = {
   menu?: ReactNode;
   /** A bot was carried to place `to` in the row. True when that changes the order. Not given: the bots can't be moved (a role that may not, or no link). */
   onMove?: (id: string, to: number) => boolean;
+  /** The row's first button: the list of bots, or back to it. */
+  onList: () => void;
+  /** The person is reading back up the chat: the row and its buttons are tucked away, and one small pill stays (TUCK in strip.ts). */
+  tucked?: boolean;
+  /** The small pill was tapped: bring the row back. */
+  onOpen?: () => void;
 };
 
 /** The row of bots, the name of the one on show, and where it is among the others. */
-function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove }: BotRowProps) {
+function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, onList, tucked = false, onOpen }: BotRowProps) {
   const { colors } = useTheme();
   const index = Math.max(0, bots.findIndex((bot) => bot.id === chosen));
   // The bot in the middle. It runs ahead of `chosen` while a tapped bot slides in or the row is swiped.
@@ -394,11 +400,39 @@ function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove }: 
   };
   const words = shown ? pillWords(shown) : undefined;
 
+  // Tucked away and back: one short move on the native driver (Design rule 9). The row keeps its
+  // place in the layout the whole time, so the chat under it does not shift when it goes.
+  const tuck = useAnimatedValue(tucked ? 1 : 0);
+  useEffect(() => {
+    const run = RNAnimated.timing(tuck, { toValue: tucked ? 1 : 0, duration: TUCK.ms, easing: Easing.out(Easing.cubic), useNativeDriver: true });
+    run.start();
+    return () => run.stop();
+  }, [tucked, tuck]);
+  const away = { opacity: tuck.interpolate({ inputRange: [0, 0.7, 1], outputRange: [1, 0, 0] }), transform: [{ translateY: tuck.interpolate({ inputRange: [0, 1], outputRange: [0, -TUCK.lift] }) }] };
+  const small = { opacity: tuck.interpolate({ inputRange: [0, 0.4, 1], outputRange: [0, 0, 1] }), transform: [{ translateY: tuck.interpolate({ inputRange: [0, 1], outputRange: [TUCK.lift / 2, 0] }) }] };
+
   return (
-    <View>
+    // Only the faces, the buttons and the pill take a touch. The rest is the chat's: it runs under the
+    // row, and with the row tucked away the whole top of the screen must scroll and tap as chat.
+    <View pointerEvents="box-none">
+      {/* The small pill that stays while the row is tucked away: the bot on show, and the way back to the row. */}
+      <RNAnimated.View pointerEvents={tucked ? "box-none" : "none"} accessibilityElementsHidden={!tucked} importantForAccessibility={tucked ? "auto" : "no-hide-descendants"} style={[{ position: "absolute", top: 0, left: 0, right: 0, alignItems: "center", zIndex: 1 }, small]}>
+        {shown && (
+          <Tap onPress={() => onOpen?.()} feel="select" sink={0.96} accessibilityRole="button" accessibilityLabel={shown.name + ", show your bots"} hitSlop={10}>
+            <Glass style={{ flexDirection: "row", alignItems: "center", gap: space.sm, height: TUCK.pill, paddingLeft: space.xs + 2, paddingRight: space.md, borderRadius: TUCK.pill / 2, overflow: "hidden" }}>
+              <BotAvatar bot={shown} size={TUCK.pill - 10} badge={false} />
+              <T variant="subhead" weight="600" numberOfLines={1} style={{ maxWidth: 180 }}>
+                {shown.name}
+              </T>
+              <ChevronDown size={14} color={colors.muted} strokeWidth={2.6} />
+            </Glass>
+          </Tap>
+        )}
+      </RNAnimated.View>
+      <RNAnimated.View pointerEvents={tucked ? "none" : "box-none"} accessibilityElementsHidden={tucked} importantForAccessibility={tucked ? "no-hide-descendants" : "auto"} style={away}>
       <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.sm }}>
         <View style={{ width: STRIP.side, alignItems: "flex-start" }}>
-          <IconButton icon={LayoutList} label="All bots" variant="soft" size={STRIP.button} onPress={() => openPlace("home")} />
+          <IconButton icon={LayoutList} label="All bots" variant="soft" size={STRIP.button} onPress={onList} />
         </View>
         <View onLayout={(event) => onWidth(Math.round(event.nativeEvent.layout.width))} style={{ flex: 1, height: STRIP.face }}>
           {width > 0 && (
@@ -469,13 +503,7 @@ function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove }: 
           </Tap>
         )}
       </Animated.View>
-      {bots.length > 1 && bots.length <= STRIP.dots && (
-        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: "row", justifyContent: "center", gap: 6, paddingTop: space.sm, paddingBottom: 2 }}>
-          {bots.map((bot, i) => (
-            <View key={bot.id} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: i === at ? colors.ink : colors.lineStrong }} />
-          ))}
-        </View>
-      )}
+      </RNAnimated.View>
     </View>
   );
 }
@@ -499,7 +527,7 @@ function Waiting({ strip, children }: { strip?: ReactNode; children: ReactNode }
   );
 }
 
-export default function BotHome() {
+export default function BotHome({ page }: { /** Opened as a page from the list of bots: the row's first button goes back to it. */ page?: boolean } = {}) {
   const { colors } = useTheme();
   const shape = useShape();
   const synced = useApp((state) => state.synced);
@@ -549,8 +577,21 @@ export default function BotHome() {
     if (plan) held.carry(id, plan);
     return !!plan;
   };
-  const row = (parts?: { menu: ReactNode }) => (
-    <BotRow bots={shown} chosen={bot.id} unread={unread} onPick={(id) => setPrefs({ homeBot: id })} width={rowWidth} onWidth={setRowWidth} menu={parts?.menu} onMove={canArrange && online ? move : undefined} />
+  const row = (parts?: { menu: ReactNode; tucked?: boolean; onOpen?: () => void }) => (
+    <BotRow
+      bots={shown}
+      chosen={bot.id}
+      unread={unread}
+      onPick={(id) => setPrefs({ homeBot: id })}
+      width={rowWidth}
+      onWidth={setRowWidth}
+      menu={parts?.menu}
+      onMove={canArrange && online ? move : undefined}
+      // The first tab's other look: the list of bots, as a page. Opened from that list, this is the page, and the button goes back.
+      onList={page ? () => router.back() : () => openOtherMain("carousel")}
+      tucked={parts?.tucked}
+      onOpen={parts?.onOpen}
+    />
   );
   const strip = row();
   if (chatId)

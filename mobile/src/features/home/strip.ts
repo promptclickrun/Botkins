@@ -15,9 +15,8 @@ export const STRIP = {
   small: 34,
   /** How far the name's pill sits up over the foot of the large face. */
   tuck: 12,
-  /** How much of the others shows through: beside the bot on show, and three or more away. */
-  dim: 0.5,
-  far: 0.25,
+  /** Faces this many slots from the middle, or nearer, show whole; a face further off is on its way out of the row. */
+  whole: 2,
   /** The round buttons at the row's ends: All bots at the start, the chat's menu at the end, with the chat's context ring as its edge. */
   button: 48,
   /** With the name tag off (Settings › Appearance): how long it stays once a bot is on show, and how long it takes to go. */
@@ -25,8 +24,6 @@ export const STRIP = {
   tagFadeMs: 350,
   /** The room each end of the row keeps for its button. */
   side: 56,
-  /** Dots under the name say where the bot is in the row, up to this many bots. */
-  dots: 12,
 } as const;
 
 /** The scroll offset that puts the bot at `index` in the middle of the row. */
@@ -75,15 +72,61 @@ export const faceScale = (away: number) => {
   return STRIP.small / STRIP.face + (1 - STRIP.small / STRIP.face) * near;
 };
 
-/** How much of a face shows: whole in the middle, dimmed beside it, and fainter the further off, so a bot at the row's end reads as "there are more". */
+/**
+ * How much of a face shows. The row has nothing behind it but the chat, so a face is never seen
+ * through: every face in view is whole, and size alone says which bot is on show. Only a face
+ * leaving at the row's end fades, over its last slot, so it does not pop out at the edge.
+ */
 export const faceShown = (away: number) => {
   "worklet";
   const off = Math.abs(away);
-  if (off <= 1) return 1 - (1 - STRIP.dim) * off;
-  return STRIP.dim - (STRIP.dim - STRIP.far) * Math.min(1, (off - 1) / 2);
+  if (off <= STRIP.whole) return 1;
+  return Math.max(0, 1 - (off - STRIP.whole));
 };
 
 /** The words of the pill under the bot on show: its name, and what it is for when the computer says. */
 export function pillWords(bot: { name: string; role?: string }): { name: string; role: string } {
   return { name: bot.name.trim() || "Your bot", role: (bot.role ?? "").trim() };
+}
+
+/**
+ * The top of the bot chat while the person reads back. Scrolled up, the row of bots and its two
+ * buttons tuck away and the chat has the whole top of the screen; at the latest message they come
+ * back. One small pill stays to bring them back while scrolled. Tune these first if the motion
+ * feels wrong on a phone.
+ */
+export const TUCK = {
+  /** How far up the chat (points from the latest message) the row tucks away, and how near it comes back. Apart, so a small nudge does neither. */
+  at: 72,
+  back: 16,
+  /** How long the row takes to tuck away or return (ms), and how far it lifts as it goes. */
+  ms: 260,
+  lift: 22,
+  /** The small pill's height. */
+  pill: 34,
+} as const;
+
+/** Whether the row is tucked away with the chat `offset` points up from its latest message. */
+export const tucksAt = (offset: number, tucked: boolean) => (tucked ? offset > TUCK.back : offset > TUCK.at);
+
+/**
+ * The frost behind the top of the row: the chat blurs as it passes under the clock and the row,
+ * whole down to the middle of the buttons and gone by the foot of the faces, so the name tag stands
+ * on sharp text. No panel and no line (the owner's recordings, 2026-11-28). `top` is where the
+ * faces start. Tucked away, the same frost moves up to sit behind the small pill.
+ */
+export function frostOf(top: number) {
+  return {
+    /** Whole from the screen's edge to here. */
+    whole: top + STRIP.face / 2,
+    /** Nothing from here on. */
+    end: top + STRIP.face,
+    /** How far it moves up when the row is tucked away: whole to the pill's upper half, gone a little under it. */
+    tuck: STRIP.face - TUCK.pill - 18,
+  };
+}
+
+/** The frost under the message box, `dock` points tall with the room beneath it: whole under its lower part, gone just over its top. */
+export function frostUnder(dock: number) {
+  return { whole: Math.max(0, dock - 30), end: dock + 14 };
 }

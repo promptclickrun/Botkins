@@ -1,7 +1,6 @@
 import { randomUUID } from "expo-crypto";
 import { MenuView } from "@react-native-menu/menu";
 import { type Href, router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
-import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
 import { ChevronRight, Ellipsis, PanelLeft, Repeat, X } from "lucide-react-native";
 import { type ComponentRef, type ReactNode, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -22,10 +21,10 @@ import { effectiveModel, effortLabel, findModel, modelName } from "@/state/model
 import { type ChatView, pendingSends, showToast, useApp } from "@/state/store";
 import { usePrefs } from "@/state/prefs";
 import { useTurnMarks } from "@/state/turnMarks";
-import { STRIP } from "@/features/home/strip";
+import { frostOf, frostUnder, STRIP, TUCK, tucksAt } from "@/features/home/strip";
 import { contextPercent, contextTone } from "./contextMath";
 import { chatDockRoom } from "@/ui/shape";
-import { AvatarMotion, BackdropLayer, backdropBaseColor, BotAvatar, Button, Chip, EmptyState, Glass, IconButton, LinkBanner, Loading, radius, space, T, Tap, tint, useOnShow, useShape, useTextPrompt, useTheme } from "@/ui";
+import { AvatarMotion, BackdropLayer, backdropBaseColor, BotAvatar, Button, Chip, EmptyState, Frost, Glass, IconButton, LinkBanner, Loading, radius, space, T, Tap, tint, useOnShow, useShape, useTextPrompt, useTheme } from "@/ui";
 import { speakText, stopSpeech } from "@/features/voice/tts";
 import { endTalk, TalkBar, useTalk } from "../voice/api";
 import { useLiveCall } from "../voice/liveCall";
@@ -403,7 +402,7 @@ const TimelineRow = memo(function TimelineRow({ item, chatId, group, bot, bots, 
 });
 
 /** Keep text and legacy turn marks at the list that orders them with messages and steps. */
-function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bot, bots, at, list, position, setPosition, followLatest, sendText, draftText, messageActions, openPanel, openChat, emptyView, room, viewport }: RowProps & {
+function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bot, bots, at, list, position, setPosition, followLatest, onReach, onDrag, sendText, draftText, messageActions, openPanel, openChat, emptyView, room, viewport }: RowProps & {
   /** Which rows are on screen: the screen reads it too, to show the capsule only while the island is away. */
   viewport: ReturnType<typeof createChatViewport>;
   view: ChatView;
@@ -415,6 +414,9 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
   position: ChatPosition;
   setPosition: (position: ChatPosition) => void;
   followLatest: (animated?: boolean) => void;
+  /** How far up from the latest message the list is, as it scrolls, and that a finger has begun to move it. The first tab tucks its row of bots away by these. */
+  onReach?: (offset: number) => void;
+  onDrag?: () => void;
   emptyView?: ReactNode;
   /**
    * What floats over the list's ends: the see-through bar and banners at the top, the message box at
@@ -617,6 +619,7 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
           onScroll={(event) => {
             scrolled.current = event.nativeEvent.contentOffset.y;
             viewport.scrolled(event.nativeEvent.contentOffset.y);
+            onReach?.(event.nativeEvent.contentOffset.y);
             const next = showsAt(event.nativeEvent.contentOffset.y, away.current);
             if (next !== away.current) {
               away.current = next;
@@ -627,6 +630,7 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
           onScrollBeginDrag={() => {
             clearTimeout(retry.current);
             setPosition("history");
+            onDrag?.();
           }}
           onScrollEndDrag={({ nativeEvent }) => {
             if (nativeEvent.targetContentOffset) finishDrag(nativeEvent.targetContentOffset.y);
@@ -1034,6 +1038,21 @@ function ChatScreenScreen({ pane: paneId, onLeave: leavePane, onList, bar, onOpe
   const [banners, setBanners] = useState(0);
   const [dock, setDock] = useState(0);
   const topBar = paneId ? paneBar : 0;
+  // The first tab's row of bots tucks away while the person reads back up the chat, and returns at
+  // the latest message (TUCK in the row's strip.ts). The small pill that stays brings it back while
+  // still scrolled; moving the chat again tucks it away once more.
+  const far = useRef(false);
+  const [readingBack, setReadingBack] = useState(false);
+  const [reopened, setReopened] = useState(false);
+  const reach = (offset: number) => {
+    const next = tucksAt(offset, far.current);
+    if (next === far.current) return;
+    far.current = next;
+    setReadingBack(next);
+    if (!next) setReopened(false);
+  };
+  const tucked = !!bar && readingBack && !reopened;
+  const frost = frostOf(insets.top + space.xs);
 
   if (leaving)
     return (
@@ -1064,13 +1083,14 @@ function ChatScreenScreen({ pane: paneId, onLeave: leavePane, onList, bar, onOpe
     // Beside the list there is no navigation bar: the pane draws its own opaque bar with a hairline edge.
     // The first tab's bar has no fill and no edge of its own: the page shows through to the top of the
     // screen, as on every other tab, and the chat fades out under it (the Fade below).
-    <View onLayout={(event) => setPaneBar(Math.round(event.nativeEvent.layout.height))} style={[{ position: "absolute", top: 0, left: 0, right: 0, zIndex: 2, paddingTop: insets.top + space.xs, paddingBottom: space.xs }, !bar && { backgroundColor: colors.canvas, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line }]}>
+    // The first tab's bar is no panel: a touch between its parts is the chat's (and all of it is, with the row tucked away).
+    <View pointerEvents={bar ? "box-none" : "auto"} onLayout={(event) => setPaneBar(Math.round(event.nativeEvent.layout.height))} style={[{ position: "absolute", top: 0, left: 0, right: 0, zIndex: 2, paddingTop: insets.top + space.xs, paddingBottom: space.xs }, !bar && { backgroundColor: colors.canvas, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line }]}>
       {bar ? (
         // The first tab draws the whole bar: its row of bots is the chat's title there.
-        bar({ menu })
+        bar({ menu, tucked, onOpen: () => setReopened(true) })
       ) : (
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: onList ? space.sm : space.lg, paddingRight: space.sm }}>
-          {onList && <IconButton icon={PanelLeft} label="Chats" onPress={onList} />}
+          {onList && <IconButton icon={PanelLeft} label="Threads" onPress={onList} />}
           <View style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}>
             <ChatTitle chat={chat} bot={bot} bots={bots} state={state} model={model.name} room={260} docked={docked} />
           </View>
@@ -1118,6 +1138,7 @@ function ChatScreenScreen({ pane: paneId, onLeave: leavePane, onList, bar, onOpe
               chatId={chatId} view={view ?? EMPTY_CHAT} pending={pending} runPart={runPart} streaming={streaming} group={group} bot={bot} bots={bots}
               at={at} list={list} position={position} setPosition={setPosition} followLatest={followLatest} sendText={sendText} draftText={draftText} messageActions={messageActions} openPanel={pane.show} openChat={openChat}
               room={room} viewport={viewport}
+              onReach={bar ? reach : undefined} onDrag={bar ? () => setReopened(false) : undefined}
               emptyView={empty && (
                 <View style={{ flex: 1, paddingTop: room.top, paddingBottom: room.bottom }}>
                   <Hello chat={chat} bot={bot} bots={bots} projects={projects} settings={settings} onPick={pick} />
@@ -1126,7 +1147,8 @@ function ChatScreenScreen({ pane: paneId, onLeave: leavePane, onList, bar, onOpe
             />
           </ChatPeopleLook>
         )}
-        {paneId && !!bar && <Fade edge="top" cover={topBar} glass />}
+        {/* The chat frosts as it passes under the clock and the row: no panel, no line (Frost). It moves up with the row when the row tucks away. */}
+        {paneId && !!bar && <Frost edge="top" whole={frost.whole} end={frost.end} shift={tucked ? frost.tuck : 0} shiftMs={TUCK.ms} />}
         {paneId && header}
         <View onLayout={(event) => setBanners(Math.round(event.nativeEvent.layout.height))} style={{ position: "absolute", top: topBar, left: 0, right: 0 }}>
           <RoutineBanner chat={chat} />
@@ -1134,7 +1156,8 @@ function ChatScreenScreen({ pane: paneId, onLeave: leavePane, onList, bar, onOpe
             <LinkBanner />
           </View>
         </View>
-        <Fade edge="bottom" cover={dock} />
+        {/* Under the message box the first tab frosts the same way; a chat on its own page keeps its fade. */}
+        {bar ? <Frost edge="bottom" {...frostUnder(dock)} /> : <Fade edge="bottom" cover={dock} />}
         {canChat && hasTodos && (
           <View pointerEvents="box-none" style={{ position: "absolute", left: space.sm, right: space.sm, bottom: dock + space.sm, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm }}>
             <Chip label={todoLabel(todos)} selected={todoOpen} onPress={() => setTodoDrawerChat(todoOpen ? undefined : chatId)} />
@@ -1233,37 +1256,17 @@ function EdgeFree({ children }: { children: ReactNode & {} }) {
 }
 
 /**
- * The soft header/footer backing under what floats over the chat: the bot row at the top, or the
- * message box at the bottom. With `glass` (the bot tab's floating bar), uses a translucent theme
- * glass blur + subtle gradient fade instead of an opaque solid block so every theme and backdrop
- * stays airy and legible without condensing the chat canvas.
+ * The page's color under what floats over a chat on its own page: the message box at the bottom.
+ * It fades out over a short soft edge, so there is no hard line where the chat ends. The first tab
+ * uses Frost instead, at both ends.
  */
 const FADE_EDGE = 28;
-function Fade({ edge, cover, glass }: { edge: "top" | "bottom"; cover: number; /** Translucent theme-aware glass header backing for floating bars with no solid chrome. */ glass?: boolean }) {
+function Fade({ edge, cover }: { edge: "top" | "bottom"; cover: number }) {
   const { colors, dark } = useTheme();
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";
   if (cover <= 0) return null;
   const top = edge === "top";
-  if (glass) {
-    const base = hasBackdrop ? backdropBaseColor(backdrop, dark, colors.canvas) : colors.canvas;
-    const height = cover + 12;
-    const topTint = tint(base, dark ? 0.42 : 0.48);
-    const midTint = tint(base, dark ? 0.24 : 0.28);
-    const clear = tint(base, 0);
-    return (
-      <View pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, height, ...(top ? { top: 0 } : { bottom: 0 }) }}>
-        <View style={{ position: "absolute", left: 0, right: 0, height: cover, ...(top ? { top: 0 } : { bottom: 0 }), overflow: "hidden" }}>
-          <BlurView tint={dark ? "systemChromeMaterialDark" : "systemChromeMaterialLight"} intensity={dark ? 45 : 55} style={StyleSheet.absoluteFill} />
-        </View>
-        <LinearGradient
-          colors={top ? [topTint, midTint, clear] : [clear, midTint, topTint]}
-          locations={top ? [0, cover / height, 1] : [0, 1 - cover / height, 1]}
-          style={StyleSheet.absoluteFill}
-        />
-      </View>
-    );
-  }
   if (hasBackdrop) {
     // Soft translucent scrim so floating Liquid Glass chrome visibly refracts the backdrop while keeping text legible.
     const base = backdropBaseColor(backdrop, dark, colors.canvas);
@@ -1294,7 +1297,7 @@ type ChatScreenProps = {
   onLeave?: () => void;
   onList?: () => void;
   /** Draws the pane's own bar in place of the chat's title: the first tab's row of bots. It places the chat's menu, whose round button wears the context ring. */
-  bar?: (parts: { menu: ReactNode }) => ReactNode;
+  bar?: (parts: { menu: ReactNode; /** The row is tucked away while the person reads back. */ tucked: boolean; /** Bring the row back. */ onOpen: () => void }) => ReactNode;
   /** Where another chat opens from a pane; without it, in the pane's place beside the Chats list. */
   onOpen?: (id: string) => void;
 };
