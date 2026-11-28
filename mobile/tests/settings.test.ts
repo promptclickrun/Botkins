@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { REMOTE_METHODS } from "../link-host/methods.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import { liveTurnDisplay } from "../src/features/chat/liveDisplay";
-import { clockToDate, dateToClock, desktopFonts, desktopFontShown, everyBotAllowed, grantSummary, isHexColor, isUsualMenu, isUsualOrder, megabytes, menuOf, movePlace, placeMoved, PLACES, placeOrder, placeShown, spacesShown, usualMenu, platformName, shareLine, tokens, usageDays, cachePercent } from "../src/features/settings/computer";
+import { clockToDate, dateToClock, desktopFonts, desktopFontShown, everyBotAllowed, grantSummary, isHexColor, isUsualMenu, isUsualOrder, megabytes, menuOf, movePlace, placeMoved, placeName, PLACES, placeOrder, placeShown, spacesShown, usualMenu, platformName, shareLine, tokens, usageDays, cachePercent } from "../src/features/settings/computer";
 import { filterSkills, folderName, skillOrigin, skillsIn } from "../src/features/skills/shared";
 import { importText, keyHeaderOf, listText } from "../src/features/tools/shared";
 import type { SkillInfo, UsageReport } from "../src/link/types";
@@ -31,11 +31,15 @@ test("the side menu's order is made whole, and a place moves one step at a time"
 
 test("the computer's side menu: the places on it in its order, then the ones on its All page", () => {
   const usual = usualMenu();
-  assert.deepEqual(usual.hidden, ["Projects", "Tasks", "Routines", "Wiki", "Market", "Activity", "Usage"]);
-  // Without spaces Today is a place. With them it is a space, and the section of spaces is its own switch.
-  assert.deepEqual(menuOf(usual, false), { menu: ["Home", "Today", "Chats", "Work"], off: ["Projects", "Tasks", "Routines", "Wiki", "Market", "Activity", "Usage"] });
+  // The usual menu is Main, Threads and Work (kept as Home, Chats and Work). Everything else is on All.
+  assert.deepEqual(usual.hidden, ["Today", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Market", "Activity", "Usage"]);
+  // Without spaces Today is a place, off the menu until it is pinned. With them it is a space, and the spaces have their own switch.
+  assert.deepEqual(menuOf(usual, false), { menu: ["Home", "Chats", "Work"], off: ["Today", "Projects", "Tasks", "Routines", "Wiki", "Market", "Activity", "Usage"] });
   assert.deepEqual(menuOf(usual, true).menu, ["Home", "Chats", "Work"]);
-  assert.equal(spacesShown(usual), true);
+  assert.equal(spacesShown(usual), false);
+  assert.equal(placeName("Home"), "Main");
+  assert.equal(placeName("Chats"), "Threads");
+  assert.equal(placeName("Work"), "Work");
   assert.equal(isUsualMenu(usual, true), true);
   assert.equal(isUsualMenu(usual, false), true);
 
@@ -53,12 +57,12 @@ test("the computer's side menu: the places on it in its order, then the ones on 
   assert.equal(placeMoved(withWiki, true, "Home", -1), undefined);
   assert.equal(placeMoved(withWiki, true, "Usage", -1), undefined, "a place off the menu has no position");
   assert.equal(isUsualMenu({ ...usual, ...placeMoved(usual, false, "Chats", -1) }, false), false);
-  // The section of spaces goes on and off without a position.
-  const noSpaces = placeShown(usual, true, "Spaces", false);
-  assert.deepEqual(noSpaces, { hidden: ["Projects", "Tasks", "Routines", "Spaces", "Wiki", "Market", "Activity", "Usage"] });
-  assert.equal(spacesShown(noSpaces), false);
-  assert.equal(isUsualMenu({ ...usual, ...noSpaces }, true), false);
-  assert.deepEqual(placeShown({ ...usual, ...noSpaces }, true, "Spaces", true), { hidden: usual.hidden });
+  // The spaces go on and off the menu from here without a position; the computer keeps theirs.
+  const withSpaces = placeShown(usual, true, "Spaces", true);
+  assert.deepEqual(withSpaces, { hidden: ["Today", "Projects", "Tasks", "Routines", "Wiki", "Market", "Activity", "Usage"] });
+  assert.equal(spacesShown(withSpaces), true);
+  assert.equal(isUsualMenu({ ...usual, ...withSpaces }, true), false);
+  assert.deepEqual(placeShown({ ...usual, ...withSpaces }, true, "Spaces", false), { hidden: usual.hidden });
 
   // A computer from before places could be taken off the menu sends an order alone: its six places, all on the menu.
   const before = { order: ["Home", "Today", "Chats", "Work", "Wiki", "Market"] };
@@ -173,7 +177,7 @@ test("skills show where they come from, and the filter finds by name, words or o
 
 test("the demo computer keeps part of the side menu and Background, and can refuse startup", async () => {
   const backend = new MockBackend();
-  const off = ["Projects", "Tasks", "Routines", "Wiki", "Market", "Activity", "Usage"];
+  const off = ["Today", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Market", "Activity", "Usage"];
   assert.deepEqual(backend.state.settings.sidebar.hidden, off);
   await backend.call("setPreferences", [{ sidebar: { order: ["Wiki"] } }]);
   assert.deepEqual(backend.state.settings.sidebar, { order: ["Wiki", "Home", "Today", "Chats", "Work", "Projects", "Tasks", "Routines", "Spaces", "Market", "Activity", "Usage"], hidden: off, collapsed: true });

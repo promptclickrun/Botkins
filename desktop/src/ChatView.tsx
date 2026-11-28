@@ -260,6 +260,7 @@ function ChatViewBody({
   openToday,
   openRoutines,
   openBot,
+  newThread,
   listShown,
   toggleList,
   listName = "threads",
@@ -290,6 +291,8 @@ function ChatViewBody({
   openRoutines?: (target: { id?: string; botId?: string }) => void;
   /** Opens this bot's page. */
   openBot?: () => void;
+  /** Starts a new thread with this chat's bot: the card's Thread button. */
+  newThread?: () => void;
   /** Whether the chat list beside the chat is showing; given with toggleList. */
   listShown?: boolean;
   /** Shows or hides the list beside the chat. Without it the header's left button goes back to Threads. */
@@ -1086,7 +1089,8 @@ function ChatViewBody({
           are in the ring's popover and in Details; Invite and Bot settings are in ⋯ and Details. */}
       <div className={"chathead" + (row ? " with-row" : "")}>
         {toggleList ? (
-          <button
+          // While the column shows it has the button that folds it; this one brings it back.
+          !listShown && <button
             className="chathead-icon chathead-list"
             aria-label={(listShown ? "Hide " : "Show ") + listName}
             title={(listShown ? "Hide " : "Show ") + listName}
@@ -1679,7 +1683,7 @@ function ChatViewBody({
       </div>
       {paneShown && narrow && <div className="pane-scrim" aria-hidden="true" onClick={closePane} />}
       {paneShown && (
-        <SidePane key={chat.id} inspect={inspect?.chatId === chat.id ? inspect : undefined} latestRunId={latest?.id} pull={pull?.chatId === chat.id ? pull : undefined} preview={preview?.chatId === chat.id ? preview : undefined} state={state} chat={chat} bot={bot} face={face} group={group} drawer={narrow} close={closePane} openComputer={openComputer} openRoutines={openRoutines} openBot={openBot} openChat={openChat} details={chatDetails} files={files} />
+        <SidePane key={chat.id} inspect={inspect?.chatId === chat.id ? inspect : undefined} latestRunId={latest?.id} pull={pull?.chatId === chat.id ? pull : undefined} preview={preview?.chatId === chat.id ? preview : undefined} state={state} chat={chat} bot={bot} face={face} group={group} drawer={narrow} close={closePane} openComputer={openComputer} openRoutines={openRoutines} openBot={openBot} openChat={openChat} details={chatDetails} files={files} newThread={newThread} canTalk={!!composer && !group} watching={!!watching} />
       )}
       {computer && !computer.member && computer.state === "online" && onScreen && watching?.hostId === computer.id && watching.chatId === chat.id &&
         <ComputerScreen key={computer.id + "/" + chat.id} host={computer} close={closeComputer} />}

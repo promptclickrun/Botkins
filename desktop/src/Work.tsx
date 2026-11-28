@@ -26,6 +26,7 @@ export function ActivityPage({
   setFilter,
   routines,
   back,
+  side,
 }: {
   state: State;
   actions: PageActions;
@@ -35,6 +36,8 @@ export function ActivityPage({
   routines: (target?: { id?: string }) => void;
   /** Back to Work. */
   back: () => void;
+  /** Work's side list is showing, so it is the way back. */
+  side?: boolean;
 }) {
   const category = new Map(state.runs.map((r) => [r.id, workCategory(r, state)]));
   const counts = Object.fromEntries(
@@ -45,7 +48,7 @@ export function ActivityPage({
   const chatBot = (chatId: string) => state.bots.find((b) => b.id === state.chats.find((c) => c.id === chatId)?.botId);
   return (
     <div className="page work-page activity-page">
-      <WorkBack back={back} />
+      <WorkBack back={back} side={side} />
       <header className="page-head">
         <div className="page-heading">
           <h1 className="page-title">Activity</h1>

@@ -349,7 +349,11 @@ export default function RoutinesPage({
   const [view, setView] = useState<View>(
     initial?.create ? { mode: "edit", botId: initial.botId } : initial?.id ? { mode: "detail", id: initial.id } : { mode: "list" },
   );
-  const [section, setSection] = useState<"routines" | "workflows">("routines");
+  // Routines and Workflows are two views of this page. Work's side list picks one when it shows
+  // (the app keeps the choice then); folded away, the control below does.
+  const [ownSection, setOwnSection] = useState<"routines" | "workflows">("routines");
+  const section = work.section ?? ownSection;
+  const setSection = work.setSection ?? setOwnSection;
   const [botFilter, setBotFilter] = useState(initial?.create ? "" : initial?.botId ?? "");
   const [phoneLink, setPhoneLink] = useState<PhoneLink | null>(null);
   const remoteId = state.remote?.using?.id ?? null;
@@ -425,15 +429,16 @@ export default function RoutinesPage({
       <WorkBar
         work={work}
         tab="Routines"
+        title={section === "workflows" ? "Workflows" : undefined}
         add={section === "routines" ? { label: "New routine", run: () => setView({ mode: "edit", botId: botFilter || undefined }) } : undefined}
         filters={section === "routines" && (owners.length > 1 || botFilter) ? <BotChips bots={owners} value={botFilter} change={setBotFilter} /> : null}
         lede={
           section === "workflows"
-            ? "Chain triggers, bots, deterministic conditions, approvals, and outputs on a visual canvas."
+            ? "Steps your bots take by themselves when something happens: a time, a task, a pull request."
             : "Work your bots do on a schedule, each in its own chat."
         }
       />
-      <div className="routines-mode-bar">
+      {!work.side && <div className="routines-mode-bar">
         <GlassSegmented
           aria-label="Routines view"
           value={section}
@@ -443,7 +448,7 @@ export default function RoutinesPage({
           ]}
           onValueChange={(next) => setSection(next as "routines" | "workflows")}
         />
-      </div>
+      </div>}
       {section === "workflows" ? (
         <WorkflowsView state={state} fail={actions.fail} webhookPort={phoneLink?.listening ? phoneLink.port : null} />
       ) : (

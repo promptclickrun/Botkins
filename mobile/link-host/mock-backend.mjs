@@ -515,7 +515,7 @@ export function seed() {
       access: { allBots: true },
       background: { keepRunning: true, runAtStartup: false },
       // Every place in order, and the ones kept off the menu, as tiles on the computer's All page (the desktop's desktop/preferences.mjs).
-      sidebar: { order: [...SIDEBAR], hidden: SIDEBAR.filter((place) => !["Home", "Today", "Chats", "Work", "Spaces"].includes(place)), collapsed: true },
+      sidebar: { order: [...SIDEBAR], hidden: SIDEBAR.filter((place) => !["Home", "Chats", "Work"].includes(place)), collapsed: true },
       teamwork: true,
       // Turns between a chat's summaries into a new title: 5 to 30, or 0 for off (the desktop's desktop/summaries.mjs).
       autoSummarize: 10,

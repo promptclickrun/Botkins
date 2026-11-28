@@ -7,7 +7,7 @@ import { useState, type DragEvent } from "react";
 import { chatsPageUnreadChats } from "./chatSections";
 import { PlaceIcon } from "./PlaceIcon";
 import { placeDrag, usePlaceDrag } from "./placeDrag";
-import { hiddenPlaces, pinned, unpinned, type Arranged, type Place } from "./places";
+import { hiddenPlaces, pinned, placeLabel, unpinned, type Arranged, type Place } from "./places";
 import { isRoutineChat } from "../desktop/link/routine-chat.mjs";
 import type { State } from "./types";
 import "./all.css";
@@ -62,14 +62,14 @@ export default function AllPage({
   const [over, setOver] = useState(false);
   const say = arrange;
   const toggle = (place: Place) =>
-    hidden.includes(place) ? say(pinned(sidebar, place), place + " pinned to the side menu.") : say(unpinned(sidebar, place), place + " taken off the side menu.");
+    hidden.includes(place) ? say(pinned(sidebar, place), placeLabel(place) + " pinned to the side menu.") : say(unpinned(sidebar, place), placeLabel(place) + " taken off the side menu.");
   function drop(e: DragEvent) {
     const held = placeDrag.get();
     setOver(false);
     if (!held || held.from !== "menu" || !placeDrag.carries(e)) return;
     e.preventDefault();
     placeDrag.end();
-    say(unpinned(sidebar, held.place), held.place + " taken off the side menu.");
+    say(unpinned(sidebar, held.place), placeLabel(held.place) + " taken off the side menu.");
   }
   return (
     <div
@@ -86,6 +86,7 @@ export default function AllPage({
       <header className="page-head">
         <div className="page-heading">
           <h1 className="page-title">All</h1>
+          <p className="page-sub">Every place in Botkins. Keep the ones you use on your side menu.</p>
         </div>
         <span className="set-wait all-status" role="status">
           {said}
@@ -95,20 +96,21 @@ export default function AllPage({
         {places.map((place) => {
           const on = !hidden.includes(place);
           const line = lines[place];
+          const name = placeLabel(place);
           return (
             <li key={place} className={"all-tile" + (dragged?.place === place ? " dragging" : "")} data-place={place} draggable onDragStart={(e) => placeDrag.start(e, place, "all")} onDragEnd={() => placeDrag.end()}>
               <button type="button" className="all-open" onClick={() => go(place)}>
                 <span className="all-icon">
                   <PlaceIcon place={place} size={20} />
                 </span>
-                <span className="all-name">{place}</span>
+                <span className="all-name">{name}</span>
                 <span className={"all-line" + (line.waiting ? " waiting" : "")}>{line.text}</span>
               </button>
               <button
                 type="button"
                 className={"all-pin" + (on ? " on" : "")}
                 aria-pressed={on}
-                aria-label={on ? "Take " + place + " off the side menu" : "Pin " + place + " to the side menu"}
+                aria-label={on ? "Take " + name + " off the side menu" : "Pin " + name + " to the side menu"}
                 title={on ? "Take off menu" : "Pin to menu"}
                 onClick={() => toggle(place)}
               >

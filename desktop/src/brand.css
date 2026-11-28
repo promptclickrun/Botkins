@@ -1,0 +1,14 @@
+/* The app's own faces (src/BrandBots.tsx). */
+.brand-trio {
+  display: inline-flex;
+  align-items: flex-end;
+  flex: none;
+}
+.brand-trio-mid {
+  position: relative;
+  z-index: 1;
+  display: flex;
+}
+.brand-trio-side {
+  display: flex;
+}

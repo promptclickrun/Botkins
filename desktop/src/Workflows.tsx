@@ -9,7 +9,6 @@ import {
   Pause,
   Play,
   Plus,
-  Sparkles,
   Trash2,
   Upload,
   Workflow as WorkflowIcon,
@@ -32,19 +31,38 @@ import type {
 
 const api = window.botkins;
 
+/** A count in words a list heading can carry: "None", "1", "2"… */
+const count = (n: number) => (n === 0 ? "None" : String(n));
+
 function makeId(prefix: string) {
   return `${prefix}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function starterTemplates(bots: Bot[]): Array<{ id: string; name: string; description: string; build: () => { name: string; description: string; nodes: WorkflowNode[]; edges: WorkflowEdge[] } }> {
+/**
+ * The starter workflows. Each is offered in plain words on the Workflows page: what it is called,
+ * one sentence of what it does, and its steps as a short strip (`flow`), in the order they run.
+ * `setUp` names what the person still has to choose before it can run; such a template is added
+ * paused, so it never starts against a placeholder.
+ */
+type StarterTemplate = {
+  id: string;
+  name: string;
+  description: string;
+  flow: string[];
+  setUp?: string;
+  build: () => { name: string; description: string; nodes: WorkflowNode[]; edges: WorkflowEdge[] };
+};
+function starterTemplates(bots: Bot[]): StarterTemplate[] {
   const primary = bots[0];
   const botId = primary?.id;
   const botName = primary?.name ?? "Bot";
+  const aBot = primary?.name ?? "A bot";
   return [
     {
       id: "task-review",
-      name: "Task → Review → Bot → Chat",
-      description: `When a Task Board job moves to Review, hand the result to ${botName} and post a concise update to chat.`,
+      name: "Task review handoff",
+      description: `When a task moves to Review, ${botName} looks over the result and tells you in chat.`,
+      flow: ["Task moves to Review", `${aBot} looks it over`, "Tells you in chat"],
       build: () => ({
         name: "Task review handoff",
         description: `Runs ${botName} whenever a Task Board item moves to Review and posts the summary to chat.`,
@@ -96,8 +114,10 @@ function starterTemplates(bots: Bot[]): Array<{ id: string; name: string; descri
     },
     {
       id: "approval-gate",
-      name: "PR Check → Approval → Notify",
-      description: "Watch GitHub PR events across repos, ask for human approval, and post back to GitHub or chat.",
+      name: "Pull request approval",
+      description: "Watches a repository's pull requests, sums up the risk of each, asks you, and posts what you approved to chat.",
+      flow: ["Pull request", "Sums up the risk", "Asks you", "Posts to chat"],
+      setUp: "the repository to watch",
       build: () => ({
         name: "PR approval gate",
         description: "Watches PR changes via GitHub, asks for approval, and posts the outcome.",
@@ -153,8 +173,9 @@ function starterTemplates(bots: Bot[]): Array<{ id: string; name: string; descri
     },
     {
       id: "schedule-digest",
-      name: "Scheduled Morning Brief → Feed",
-      description: "Run on a weekday schedule, synthesize with a bot, and publish straight to Today’s Feed.",
+      name: "Morning brief",
+      description: `Every weekday at 8:30, ${botName} writes a short brief for the day and posts it to Today.`,
+      flow: ["Every weekday at 8:30", `${aBot} writes a brief`, "Posts to Today"],
       build: () => ({
         name: "Weekday morning brief",
         description: "Posts a concise morning brief to Today’s Feed every weekday at 8:30 AM.",
@@ -342,7 +363,7 @@ export function WorkflowsView({
     setTimeout(() => setNotice((cur) => (cur?.text === text ? null : cur)), 4500);
   };
 
-  const handleCreate = async (spec?: { name: string; description: string; nodes: WorkflowNode[]; edges: WorkflowEdge[] }) => {
+  const handleCreate = async (spec?: { name: string; description: string; nodes: WorkflowNode[]; edges: WorkflowEdge[] }, setUp?: string) => {
     try {
       const payload =
         spec ?? {
@@ -357,12 +378,13 @@ export function WorkflowsView({
       if (!spec && payload.nodes.length === 2) {
         payload.edges = [{ id: makeId("e"), from: payload.nodes[0].id, to: payload.nodes[1].id, branch: "default" }];
       }
-      const created = await api.workflowCreate({ ...payload, enabled: true });
+      // What still needs a choice (a repository, say) starts paused: it runs once the person turns it on.
+      const created = await api.workflowCreate({ ...payload, enabled: !setUp });
       setActiveId(created.id);
       setDraft(structuredClone(created));
       setSelectedNodeId(created.nodes[0]?.id ?? null);
       setInspectorTab("step");
-      flash("ok", `Created “${created.name}”`);
+      flash("ok", setUp ? `Added “${created.name}”, paused. Choose ${setUp} in its first step, then press Resume.` : `Created “${created.name}”`);
     } catch (err) {
       fail(err);
     }
@@ -553,57 +575,75 @@ export function WorkflowsView({
         </div>
 
         {workflows.length > 0 && (
-          <section className="page-section" aria-label="Workflows">
-            <h2 className="group-label">Workflows · {workflows.length}</h2>
-            <div className="group">
+          <section className="page-section wf-yours" aria-label="Your workflows">
+            <h2 className="wf-heading">
+              Yours
+              <span>{count(workflows.filter((wf) => wf.enabled).length)} on</span>
+            </h2>
+            <ul className="wf-yours-list">
               {workflows.map((wf) => {
                 const latest = allRuns.find((r) => r.workflowId === wf.id);
+                const trigger = wf.nodes.find((n) => n.kind === "trigger");
                 return (
-                  <div key={wf.id} className="group-row wf-list-row">
+                  <li key={wf.id} className="wf-yours-row">
                     <button type="button" className="wf-list-open" onClick={() => setActiveId(wf.id)}>
                       <span className="icon-tile tide" aria-hidden="true">
-                        <WorkflowIcon size={15} />
+                        <WorkflowIcon size={16} />
                       </span>
                       <span className="row-main">
-                        <span className="row-title wf-list-title">
-                          {wf.name}
-                          <span className={"wf-state-pill " + (wf.enabled ? "active" : "paused")}>
-                            {wf.enabled ? "Active" : "Paused"}
-                          </span>
-                        </span>
+                        <span className="row-title wf-list-title">{wf.name}</span>
                         <span className="row-sub">
-                          {wf.description || `${wf.nodes.length} steps · ${wf.edges.length} connections`}
-                          {latest ? ` · Last run: ${workflowRunStatusLabel(latest)}` : ""}
+                          {[trigger?.label, latest ? "Last run: " + workflowRunStatusLabel(latest).toLowerCase() : "Has not run yet"].filter(Boolean).join(" · ")}
                         </span>
                       </span>
                     </button>
                     <div className="wf-list-card-actions">
-                      <button type="button" className="btn soft small" onClick={() => handlePauseToggle(wf)}>
-                        {wf.enabled ? <Pause size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
-                        {wf.enabled ? "Pause" : "Resume"}
+                      <button type="button" className="icon-btn danger wf-yours-delete" onClick={() => handleDelete(wf)} aria-label={"Delete " + wf.name} title="Delete workflow">
+                        <Trash2 size={15} aria-hidden="true" />
                       </button>
-                      <button type="button" className="icon-btn danger" onClick={() => handleDelete(wf)} aria-label="Delete workflow" title="Delete workflow">
-                        <Trash2 size={14} aria-hidden="true" />
-                      </button>
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        className="switch"
+                        aria-label={wf.name + (wf.enabled ? " is on" : " is paused")}
+                        title={wf.enabled ? "On. Switch off to pause it" : "Paused. Switch on to run it"}
+                        checked={wf.enabled}
+                        onChange={() => handlePauseToggle(wf)}
+                      />
                     </div>
-                  </div>
+                  </li>
                 );
               })}
-            </div>
+            </ul>
           </section>
         )}
 
-        <section className="page-section wf-templates" aria-label="Starter workflows">
-          <h2 className="group-label">
-            <Sparkles size={13} aria-hidden="true" /> Starter workflows
-          </h2>
+        <section className="page-section wf-templates" aria-label="Start from a template">
+          <h2 className="wf-heading">Start from a template</h2>
           <div className="wf-template-grid">
             {templates.map((tpl) => (
-              <button key={tpl.id} type="button" className="wf-template-card" onClick={() => handleCreate(tpl.build())}>
+              <button key={tpl.id} type="button" className="wf-template-card" onClick={() => handleCreate(tpl.build(), tpl.setUp)}>
                 <strong>{tpl.name}</strong>
-                <span>{tpl.description}</span>
+                <span className="wf-template-line">{tpl.description}</span>
+                <span className="wf-flow" aria-hidden="true">
+                  {tpl.flow.map((step, at) => (
+                    // A step keeps the wire that leads to it, so a strip that wraps never ends on a loose wire.
+                    <span key={step} className="wf-flow-step">
+                      {at > 0 && <i className="wf-flow-wire" />}
+                      <span className="wf-flow-node">{step}</span>
+                    </span>
+                  ))}
+                </span>
+                {tpl.setUp && <span className="wf-template-needs">Added paused: you choose {tpl.setUp} first.</span>}
               </button>
             ))}
+            <button type="button" className="wf-template-card scratch" onClick={() => handleCreate()}>
+              <span className="wf-template-plus" aria-hidden="true">
+                <Plus size={20} />
+              </span>
+              <strong>Start from scratch</strong>
+              <span className="wf-template-line">An empty canvas with one trigger and one bot step, ready for yours.</span>
+            </button>
           </div>
         </section>
       </div>

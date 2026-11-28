@@ -52,7 +52,8 @@ import { MenuPlaces } from "./MenuPlaces";
 import { hasSpaces } from "./spaces";
 import Welcome from "./Welcome";
 import FirstBot from "./FirstBot";
-import SetupChoice, { SetupConnect, SetupNode, SetupTeam, type SetupPath } from "./SetupChoice";
+import { SetupConnect, SetupNode, SetupTeam, type SetupPath } from "./SetupChoice";
+import { ProfileSetupInline } from "./ProfileSettings";
 import RequestPanel from "./RequestPanel";
 import { ProfileMigrationPrompt, useMigrationPrompt } from "./ProfileSettings";
 import type { Attachment, BoardItem, Bot, Chat, MarketAgentTemplate, MentionInput, Message, State } from "./types";
@@ -254,7 +255,7 @@ function App() {
   const [setupPath, setSetupPathNow] = useState<SetupPath | "">(() => {
     try {
       const saved = sessionStorage.getItem(SETUP_KEY);
-      return saved === "here" || saved === "computer" || saved === "team" || saved === "node" ? saved : "";
+      return saved === "computer" || saved === "team" || saved === "node" ? saved : "";
     } catch {
       return "";
     }
@@ -853,10 +854,14 @@ function App() {
   const migrationPrompt = useMigrationPrompt(state?.profile);
   if (!state) return <main>{error ? error : <LoadingGrid label="Loading" caption="Opening Botkins…" />}</main>;
   if (migrationPrompt.open) return <ProfileMigrationPrompt state={state} onDismiss={migrationPrompt.dismiss} />;
-  if (firstRun && setupPath === "") return <SetupChoice choose={setSetupPath} state={state} />;
-  if (firstRun && setupPath === "computer") return <SetupConnect back={() => setSetupPath("")} />;
-  if (firstRun && setupPath === "team") return <SetupTeam back={() => setSetupPath("")} initialJoin={teamJoinUrl || undefined} />;
-  if (firstRun && setupPath === "node")
+  // The first run is three steps on one screen (src/FirstRun.tsx): a model provider, the first bot,
+  // then its chat. The other ways to use Botkins here are links at its foot, open until the
+  // workspace has a bot.
+  const noBots = !state.bots.length && !isNodeHost && !state.remote?.using && !memberTeam(state);
+  const setting = firstRun || noBots;
+  if (setting && setupPath === "computer") return <SetupConnect back={() => setSetupPath("")} />;
+  if (setting && setupPath === "team") return <SetupTeam back={() => setSetupPath("")} initialJoin={teamJoinUrl || undefined} />;
+  if (setting && setupPath === "node")
     return (
       <SetupNode
         back={() => setSetupPath("")}
@@ -873,14 +878,16 @@ function App() {
         onboarded={onboarded}
         finish={() => api.setPreferences({ onboarded: true })}
         later={onboarded ? () => setLater(true) : undefined}
-        back={firstRun ? () => setSetupPath("") : undefined}
+        other={firstRun ? setSetupPath : undefined}
+        extra={firstRun ? <ProfileSetupInline state={state} /> : undefined}
       />
     );
   // A workspace of this computer's with no bots opens on the first-run step: the person's existing
   // agents, or Create a bot. Never while another computer is in use, and never on an empty node host.
-  if (!state.bots.length && !isNodeHost && !state.remote?.using && !memberTeam(state))
+  if (noBots)
     return (
       <FirstBot
+        other={setSetupPath}
         remote={state.remote}
         saved={state.templates}
         created={async (id, after) => {
@@ -967,10 +974,20 @@ function App() {
     setArranged(said);
     void api.setPreferences({ sidebar: next } as Parameters<typeof api.setPreferences>[0]).catch(fail);
   };
+  // Which of Work's pages is open, as its side list names them.
+  const workAt: WorkPlace | "" =
+    page === "Routines" ? (routineSection === "workflows" ? "Workflows" : "Routines") : page === "Projects" || page === "Tasks" || page === "Activity" || page === "Usage" ? page : "";
   // Projects belong to the computer's owner; a team member's Work has the other two tabs.
   const work: WorkNav = {
     tabs: memberHost ? WORK_TABS.filter((tab) => tab !== "Projects") : WORK_TABS,
-    go: workPage,
+    // Routines from a tab or the side list is the routines themselves; Workflows is asked for by name.
+    go: (tab) => {
+      if (tab === "Routines") setRoutineSection("routines");
+      workPage(tab);
+    },
+    side: !collapsed && !!workAt && !chat,
+    section: routineSection,
+    setSection: setRoutineSection,
     activity: () => nav("Activity"),
     usage: () => nav("Usage"),
     waiting: (state.tasks ?? []).filter((t) => t.status === "blocked" || (t.status === "review" && !t.reviewerBotId)).length,
@@ -986,8 +1003,6 @@ function App() {
     : WORK_PAGES.includes(page) && menuRows.includes("Work") ? "Work"
     : "";
   const foldSide = () => toggleSidebarRef.current();
-  const workAt: WorkPlace | "" =
-    page === "Routines" ? (routineSection === "workflows" ? "Workflows" : "Routines") : page === "Projects" || page === "Tasks" || page === "Activity" || page === "Usage" ? page : "";
   const mainLens = page === "Home";
   // The column between the menu and the page: what it lists follows the place (src/SideColumn.tsx).
   const sideContent: { label: string; node: ReactNode } | null =
@@ -1012,8 +1027,8 @@ function App() {
             work={work}
             at={workAt}
             workflows={() => {
-              setRoutineSection("workflows");
               routines();
+              setRoutineSection("workflows");
             }}
             counts={{
               Tasks: (state.tasks ?? []).length,
@@ -1194,6 +1209,7 @@ function App() {
             openToday={openToday}
             openRoutines={routines}
             openBot={() => botPage(deferredBot.id)}
+            newThread={canChat ? () => void newChat(deferredBot.id).catch(fail) : undefined}
           />
           </div>
         ) : deferredProfileBot ? (
@@ -1277,7 +1293,7 @@ function App() {
               />
             )}
             {deferredPage === "Activity" && (
-              <ActivityPage state={state} actions={actions} filter={filter} setFilter={setFilter} routines={routines} back={openWork} />
+              <ActivityPage state={state} actions={actions} filter={filter} setFilter={setFilter} routines={routines} back={openWork} side={work.side} />
             )}
             {deferredPage === "Home" && state.bots.length === 0 && (
               <div className="empty">
@@ -1333,7 +1349,7 @@ function App() {
             )}
             {deferredPage === "Usage" && (
               <div className="page work-page usage-page">
-                <WorkBack back={openWork} />
+                <WorkBack back={openWork} side={work.side} />
                 <h1 className="page-title">Usage</h1>
                 <Usage runCount={state.runs.length} />
               </div>

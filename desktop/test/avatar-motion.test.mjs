@@ -9,6 +9,7 @@ const src = new URL("../src/", import.meta.url);
 const MOVING = {
   "BotProfile.tsx": 1, // the bot's own page
   "ChatView.tsx": 2, // the chat header's face and a group header's faces
+  "BotRow.tsx": 1, // the bot on show in Main's row of bots, which stands in for the chat header's face
   "ChatSide.tsx": 1, // the chat's details panel, beside the chat
   "LiveVoice.tsx": 1, // live voice
   "BotStudio.tsx": 1, // the look editor's preview

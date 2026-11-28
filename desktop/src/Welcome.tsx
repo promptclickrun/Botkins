@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, ChevronRight, CircleAlert, LoaderCircle } from "lucide-react";
+import { ArrowRight, Check, ChevronRight, CircleAlert, LoaderCircle } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ProviderStatus } from "./types";
 import ProviderIcon from "./ProviderIcon";
+import { BrandTrio } from "./BrandBots";
+import { FirstRunFrame, type OtherPath } from "./FirstRun";
 import { SETUP_PROVIDERS, currentProviders, describe, isConnected, plainError, reloadProviders, signInLabel, toolName, useProviders } from "./providers";
 import "./settings.css";
 import "./models.css";
@@ -16,16 +18,19 @@ export function GitHubMark({ size = 16 }: { size?: number }) {
 }
 
 /**
- * The first-run screens' frame: the Botkins illustration fills one side to the window's edge
- * (a band at the top in a narrow window), and the screen's words sit on the canvas beside it.
+ * The frame of a screen that stands in for the whole window (a step off the first run, the welcome
+ * back, the profile prompt): one card in the middle of the app's quiet ground, under three of the
+ * app's own Botkins (src/BrandBots.tsx). The first run itself is src/FirstRun.tsx.
  */
 export function WelcomeFrame({ label, className = "", busy, children }: { label?: string; className?: string; busy?: boolean; children: ReactNode }) {
   return (
     <main className={"welcome " + className} aria-labelledby={label} aria-busy={busy || undefined}>
-      <div className="welcome-art" aria-hidden="true">
-        <img src="./welcome.jpg" alt="" />
+      <div className="welcome-side">
+        <div className="welcome-mark">
+          <BrandTrio size={72} />
+        </div>
+        {children}
       </div>
-      <div className="welcome-side">{children}</div>
     </main>
   );
 }
@@ -107,8 +112,8 @@ export function useProviderSignIn() {
 }
 
 /**
- * The full-window welcome: shown on first launch once the person chose Set up on this computer
- * (src/SetupChoice.tsx), and whenever no model provider is connected.
+ * The full-window welcome: the first step of the first run (src/FirstRun.tsx), and the screen an
+ * onboarded person sees whenever no model provider is connected.
  * ChatGPT, Claude and GitHub Copilot are always the three main choices, in that order and as
  * equals: the same row, the same button, none chosen ahead or marked as recommended, whether or
  * not the provider was switched on before. Every other provider is under More providers. Once
@@ -118,12 +123,15 @@ export default function Welcome({
   onboarded,
   finish,
   later,
-  back,
+  other,
+  extra,
 }: {
   /** The person has used Botkins before; the welcome is back because nothing is connected. */
   onboarded: boolean;
-  /** Back to the first launch's choice of where the bots run (src/SetupChoice.tsx). */
-  back?: () => void;
+  /** On the first run: opens another way to use Botkins here (another computer, a team, a node host). */
+  other?: (path: OtherPath) => void;
+  /** On the first run: something under the steps (the Botkins profile sign-in). */
+  extra?: ReactNode;
   /** Get started: marks the welcome done. */
   finish: () => Promise<void> | void;
   /** Not now: an onboarded person can open their workspace with nothing connected. */
@@ -286,88 +294,93 @@ export default function Welcome({
   // More providers opens by itself when one of them is in use, so it is never out of sight.
   const moreShown = moreOpen || more.some((p) => p.enabled);
 
+  // The providers, what went wrong with none of them in particular, and the one way on.
+  const body = (
+    <>
+      <section className="welcome-providers" aria-labelledby={onboarded ? "welcome-providers-title" : undefined} aria-label={onboarded ? undefined : "Model providers to connect"}>
+        {onboarded && <h2 id="welcome-providers-title">{connected ? "Your model providers" : "Connect a model provider"}</h2>}
+        {!loaded ? (
+          <p className="welcome-provider-loading" role="status">
+            <LoaderCircle size={15} className="spin" aria-hidden="true" />
+            Checking your model providers…
+          </p>
+        ) : !providers ? (
+          <div className="welcome-problem" role="alert">
+            <CircleAlert size={16} />
+            <span>
+              Botkins couldn't check your model providers. {error}{" "}
+              <button className="set-link" onClick={() => void reload(true)}>
+                Try again
+              </button>
+            </span>
+          </div>
+        ) : (
+          <ul className="welcome-provider-list" aria-label="Model providers">
+            {main.map(row)}
+          </ul>
+        )}
+        {more.length > 0 && (
+          <details className="welcome-more" open={moreShown} onToggle={(e) => setMoreOpen(e.currentTarget.open)}>
+            <summary>
+              <ChevronRight size={14} aria-hidden="true" />
+              More providers
+            </summary>
+            <ul className="welcome-provider-list" aria-label="More providers">
+              {more.map(row)}
+            </ul>
+          </details>
+        )}
+      </section>
+
+      {loose && (
+        <div className="welcome-problem" role="alert">
+          <CircleAlert size={16} />
+          <span>{loose.text}</span>
+        </div>
+      )}
+
+      {connected && (
+        <div className="welcome-action">
+          <button
+            ref={primary}
+            className="welcome-primary"
+            disabled={finishing}
+            onClick={async () => {
+              setFinishing(true);
+              try {
+                await finish();
+              } catch (e) {
+                setProblem({ text: plainError(e), provider: "" });
+                setFinishing(false);
+              }
+            }}
+          >
+            Continue
+            <ArrowRight size={16} />
+          </button>
+        </div>
+      )}
+    </>
+  );
+
+  // The first run: this is the first of its three steps.
+  if (!onboarded)
+    return (
+      <FirstRunFrame step={1} label="welcome-title" titleRef={title} other={other} extra={extra}>
+        <div className="welcome-card firstrun-providers" ref={card}>
+          {body}
+        </div>
+      </FirstRunFrame>
+    );
+
   return (
     <WelcomeFrame label="welcome-title">
       <div className="welcome-card" ref={card}>
-        {back ? (
-          <button type="button" className="welcome-later welcome-back" onClick={back}>
-            <ArrowLeft size={14} aria-hidden="true" />
-            Back
-          </button>
-        ) : (
-          <WelcomeLogo />
-        )}
         <h1 id="welcome-title" ref={title} tabIndex={-1}>
-          {onboarded ? "Welcome back" : "Welcome to Botkins"}
+          Welcome back
         </h1>
-        <p className="welcome-lede">
-          {onboarded ? "Connect a model provider to pick up where you left off." : "Your AI bots, each with its own role and instructions."}
-        </p>
-
-        <section className="welcome-providers" aria-labelledby="welcome-providers-title">
-          <h2 id="welcome-providers-title">{connected ? "Your model providers" : "Connect a model provider"}</h2>
-          {!loaded ? (
-            <p className="welcome-provider-loading" role="status">
-              <LoaderCircle size={15} className="spin" aria-hidden="true" />
-              Checking your model providers…
-            </p>
-          ) : !providers ? (
-            <div className="welcome-problem" role="alert">
-              <CircleAlert size={16} />
-              <span>
-                Botkins couldn't check your model providers. {error}{" "}
-                <button className="set-link" onClick={() => void reload(true)}>
-                  Try again
-                </button>
-              </span>
-            </div>
-          ) : (
-            <ul className="welcome-provider-list" aria-label="Model providers">
-              {main.map(row)}
-            </ul>
-          )}
-          {more.length > 0 && (
-            <details className="welcome-more" open={moreShown} onToggle={(e) => setMoreOpen(e.currentTarget.open)}>
-              <summary>
-                <ChevronRight size={14} aria-hidden="true" />
-                More providers
-              </summary>
-              <ul className="welcome-provider-list" aria-label="More providers">
-                {more.map(row)}
-              </ul>
-            </details>
-          )}
-        </section>
-
-        {loose && (
-          <div className="welcome-problem" role="alert">
-            <CircleAlert size={16} />
-            <span>{loose.text}</span>
-          </div>
-        )}
-
-        {connected && (
-          <div className="welcome-action">
-            <button
-              ref={primary}
-              className="welcome-primary"
-              disabled={finishing}
-              onClick={async () => {
-                setFinishing(true);
-                try {
-                  await finish();
-                } catch (e) {
-                  setProblem({ text: plainError(e), provider: "" });
-                  setFinishing(false);
-                }
-              }}
-            >
-              {onboarded ? "Continue" : "Get started"}
-              <ArrowRight size={16} />
-            </button>
-          </div>
-        )}
-
+        <p className="welcome-lede">Connect a model provider to pick up where you left off.</p>
+        {body}
         <p className="welcome-foot">Your bots run on the plans you already have.</p>
         {later && !connected && !waiting && (
           <button className="welcome-later" onClick={later}>

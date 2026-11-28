@@ -11,12 +11,13 @@ const usual = sidebarField();
 test("the window's places are the computer's, and a new menu is the short one", () => {
   assert.deepEqual(PLACES, SIDEBAR);
   assert.deepEqual(USUAL_MENU, SIDEBAR_USUAL);
-  assert.deepEqual(menuPlaces(usual), ["Home", "Today", "Chats", "Work", "Spaces"]);
-  assert.deepEqual(hiddenPlaces(usual), ["Projects", "Tasks", "Routines", "Wiki", "Market", "Activity", "Usage"]);
+  // Main, Threads and Work (saved as Home, Chats and Work), as the phone's first three places; All follows them.
+  assert.deepEqual(menuPlaces(usual), ["Home", "Chats", "Work"]);
+  assert.deepEqual(hiddenPlaces(usual), ["Today", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Market", "Activity", "Usage"]);
   assert.deepEqual(usualArrangement(), { order: usual.order, hidden: usual.hidden });
   assert.equal(isUsual(usual), true);
   // Nothing saved yet reads as the usual menu too.
-  assert.deepEqual(menuPlaces(undefined), ["Home", "Today", "Chats", "Work", "Spaces"]);
+  assert.deepEqual(menuPlaces(undefined), ["Home", "Chats", "Work"]);
   // An order is made whole: unknown and repeated names are dropped, the rest follow in the usual order.
   assert.deepEqual(placeOrder(["Wiki", "Nope", "Home", "Wiki"]).slice(0, 3), ["Wiki", "Home", "Today"]);
   assert.equal(placeOrder(["Wiki"]).length, PLACES.length);
@@ -29,17 +30,17 @@ test("a setting from before places could be taken off the menu keeps the places 
 
 test("a pin puts a place at the menu's end, or before the row it is dropped on", () => {
   const atEnd = pinned(usual, "Wiki");
-  assert.deepEqual(menuPlaces(atEnd), ["Home", "Today", "Chats", "Work", "Spaces", "Wiki"]);
+  assert.deepEqual(menuPlaces(atEnd), ["Home", "Chats", "Work", "Wiki"]);
   assert.equal(atEnd.hidden.includes("Wiki"), false);
   assert.equal(isUsual(atEnd), false);
   const before = pinned(usual, "Market", "Chats");
-  assert.deepEqual(menuPlaces(before), ["Home", "Today", "Market", "Chats", "Work", "Spaces"]);
+  assert.deepEqual(menuPlaces(before), ["Home", "Market", "Chats", "Work"]);
   // Dropped on a place that is not on the menu, or on itself, it goes to the end.
-  assert.deepEqual(menuPlaces(pinned(usual, "Market", "Usage")), ["Home", "Today", "Chats", "Work", "Spaces", "Market"]);
-  assert.deepEqual(menuPlaces(pinned(usual, "Market", "Market")), ["Home", "Today", "Chats", "Work", "Spaces", "Market"]);
+  assert.deepEqual(menuPlaces(pinned(usual, "Market", "Usage")), ["Home", "Chats", "Work", "Market"]);
+  assert.deepEqual(menuPlaces(pinned(usual, "Market", "Market")), ["Home", "Chats", "Work", "Market"]);
   // A place already on the menu moves, and nothing else changes.
   const moved = pinned(usual, "Work", "Home");
-  assert.deepEqual(menuPlaces(moved), ["Work", "Home", "Today", "Chats", "Spaces"]);
+  assert.deepEqual(menuPlaces(moved), ["Work", "Home", "Chats"]);
   assert.deepEqual(moved.hidden, usual.hidden);
   // Every arrangement names every place once, so the computer has nothing to add.
   for (const next of [atEnd, before, moved]) assert.deepEqual([...next.order].sort(), [...PLACES].sort());
@@ -47,14 +48,14 @@ test("a pin puts a place at the menu's end, or before the row it is dropped on",
 
 test("taking a place off the menu keeps the order, so it comes back where it was", () => {
   const off = unpinned(usual, "Chats");
-  assert.deepEqual(menuPlaces(off), ["Home", "Today", "Work", "Spaces"]);
+  assert.deepEqual(menuPlaces(off), ["Home", "Work"]);
   assert.deepEqual(off.order, usual.order);
-  assert.deepEqual(off.hidden, ["Chats", "Projects", "Tasks", "Routines", "Wiki", "Market", "Activity", "Usage"]);
+  assert.deepEqual(off.hidden, ["Today", "Chats", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Market", "Activity", "Usage"]);
   assert.deepEqual(unpinned(off, "Chats"), off, "twice is once");
 });
 
 test("a step moves a place past the next one this person sees, and stops at either end", () => {
-  // On a computer with spaces the menu's rows are Home, Chats and Work: Today is a space, and the section of spaces is under them.
+  // The usual menu's rows: Main, Threads and Work.
   const rows = ["Home", "Chats", "Work"];
   assert.equal(stepped(usual, "Home", -1, rows), null);
   assert.equal(stepped(usual, "Work", 1, rows), null);

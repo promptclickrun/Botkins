@@ -96,10 +96,12 @@ type BotView = "profile" | "model" | "capabilities" | "memory";
 /** The groups of the side list, as the phone's Settings groups them. A group with no title is drawn with a gap, or a rule (`rule`). */
 type SectionGroup = { title?: string; tile?: string; rule?: boolean; ids: SectionId[] };
 const GROUPS: SectionGroup[] = [
-  { tile: "tide", ids: ["general", "profile", "computers", "team", "phone", "node"] },
+  // Appearance sits under Profile (the owner's, 2026-11-28): how the app looks is one of the first
+  // things a person sets, so it is with who they are and not down among this computer's upkeep.
+  { tile: "tide", ids: ["general", "profile", "appearance", "computers", "team", "phone", "node"] },
   { title: "Your bots\u2019 toolbox", tile: "clay", ids: ["account", "bots", "channels", "github", "mcp", "skills", "marketplace", "credentials"] },
   { title: "How bots work", tile: "fern", ids: ["chats", "access", "teamwork", "voice", "notifications"] },
-  { title: "This computer", tile: "rose", ids: ["appearance", "sidebar", "storage"] },
+  { title: "This computer", tile: "rose", ids: ["sidebar", "storage"] },
   { rule: true, ids: ["usage", "experimental", "feedback", "about"] },
 ];
 const SECTIONS: { id: SectionId; label: string; icon: LucideIcon; about: string; words?: string }[] = [

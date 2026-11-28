@@ -3,10 +3,13 @@
 // table, a website in the app's own viewer, or the Screen panel. The tabs live in the chat's state,
 // so a phone sees the same ones; what the person does with them goes back through sidePane().
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
-import { AppWindow, ArrowLeft, ArrowRight, ExternalLink, File, FileAudio, FileImage, FileText, FileVideo, Folder, Globe, Info, ListTree, Maximize2, MonitorUp, Pin, RotateCw, Table2, TriangleAlert, Users, X } from "lucide-react";
+import { AppWindow, ArrowLeft, ArrowRight, ExternalLink, File, FileAudio, FileImage, FileText, FileVideo, Folder, Globe, Info, ListTree, Maximize2, Monitor, MonitorUp, Pin, RotateCw, Table2, TriangleAlert, Users, X } from "lucide-react";
 import { BotAvatar, type AvatarState } from "./Avatar";
 import { PullRequestPanel } from "./PullRequestPanel";
-import ChatSide, { type ChatDetails } from "./ChatSide";
+import ChatSide, { type CardComputer, type ChatDetails } from "./ChatSide";
+import ComputerPanel from "./ComputerPanel";
+import { talk } from "./ComposerVoice";
+import { useLive } from "./voice";
 import OpenedPanel from "./SpacePanelOpen";
 import { isPanelFullscreenShortcut } from "./panelOpen";
 import { MOD } from "./places";
@@ -103,6 +106,8 @@ const ARTIFACTS = "artifacts";
 // The turn's work (ActivityInspector.tsx): local tabs, like Artifacts, for the chat's latest turn or the one clicked in the chat.
 const ACTIVITY = "activity";
 const CREW = "crew";
+// The computer the bots work on (ComputerPanel.tsx): a local tab the card's Computer control button opens.
+const COMPUTER = "computer";
 /** What the chat asked the pane to show: a tab, a turn and what to select in it. A new `seq` asks again. */
 export type Inspect = InspectTarget & { tab: typeof ACTIVITY | typeof CREW };
 const tabId = (chatId: string, id: string) => "pane-tab-" + chatId + "-" + id;
@@ -126,6 +131,9 @@ export default function SidePane({
   latestRunId,
   details,
   files,
+  newThread,
+  canTalk,
+  watching,
 }: {
   state: State;
   chat: Chat;
@@ -152,6 +160,12 @@ export default function SidePane({
   details?: ChatDetails;
   /** Chat artifact resolution context so interim updates in Activity render MEDIA: attachments. */
   files?: ChatFiles;
+  /** Starts a new thread with the chat's bot: the card's Thread button. */
+  newThread?: () => void;
+  /** The person may message this chat, so the card offers Talk. */
+  canTalk?: boolean;
+  /** The computer's screen is open as a dialog over the chat. */
+  watching?: boolean;
 }) {
   const panels = chat.pane?.panels ?? [];
   const active = chat.pane?.active ?? null;
@@ -178,22 +192,30 @@ export default function SidePane({
     [chat.messages, activityRun?.id],
   );
   const hasActivity = !!activityRun && (storySteps(activityRun.steps, activityRun).length > 0 || !!activityRun.reasoning?.some((t) => t.text.trim()) || updates.length > 0);
+  // The Computer tab is there once the card's Computer control button opened it.
+  const [computerTab, setComputerTab] = useState(false);
+  // An artifact picked on the card, shown in the Artifacts tab as a click in the chat shows one.
+  const [made, setMade] = useState<Artifact>();
+  const live = useLive();
   const wanted = picked !== undefined ? picked : active;
   // A chat-path preview is an explicit navigation request from ChatView. Keep this
   // local to the pane so it does not mutate the bot's persisted pane selection.
   useEffect(() => {
-    if (preview) setPicked(ARTIFACTS);
+    if (!preview) return;
+    setMade(undefined);
+    setPicked(ARTIFACTS);
   }, [preview?.item.id, preview?.local]);
   // A tab that is gone shows Details instead, or in a group chat the newest panel.
   const shownPanel = panels.find((p) => p.id === wanted) ?? (group ? panels.filter(p => p.kind !== "screen").at(-1) : undefined);
   const front =
-    wanted === "pull" && pull ? "pull" : wanted === ARTIFACTS ? ARTIFACTS : wanted === ACTIVITY && hasActivity ? ACTIVITY : wanted === CREW && crew ? CREW : shownPanel?.id ?? (group ? ARTIFACTS : DETAILS);
+    wanted === "pull" && pull ? "pull" : wanted === ARTIFACTS ? ARTIFACTS : wanted === COMPUTER && computerTab ? COMPUTER : wanted === ACTIVITY && hasActivity ? ACTIVITY : wanted === CREW && crew ? CREW : shownPanel?.id ?? (group ? ARTIFACTS : DETAILS);
   const inspecting = front === ACTIVITY || front === CREW;
   const tabs: { id: string; panel?: PanePanel }[] = [
     ...(group ? [] : [{ id: DETAILS }]),
     ...(hasActivity ? [{ id: ACTIVITY }] : []),
     ...(crew ? [{ id: CREW }] : []),
     { id: ARTIFACTS },
+    ...(computerTab ? [{ id: COMPUTER }] : []),
     ...(pull ? [{ id: "pull" }] : []),
     ...panels.map((panel) => ({ id: panel.id, panel })),
   ];
@@ -201,7 +223,7 @@ export default function SidePane({
   const botOf = (id: string) => state.bots.find((b) => b.id === id);
 
   const select = (id: string) => {
-    if (id === ARTIFACTS || id === "pull" || id === ACTIVITY || id === CREW) { setPicked(id); return; }
+    if (id === ARTIFACTS || id === "pull" || id === ACTIVITY || id === CREW || id === COMPUTER) { setPicked(id); return; }
     const panelId = id === DETAILS ? null : id;
     setPicked(panelId);
     paneAction(chat.id, "select", panelId);
@@ -232,6 +254,21 @@ export default function SidePane({
     requestAnimationFrame(() => document.getElementById(tabId(chat.id, tabs[next].id))?.focus());
   };
 
+  // The card's Computer control button: the computer the bots work on, shown in this pane. A team
+  // member is not shown another person's computer.
+  const using = state.remote?.using;
+  const cardComputer: CardComputer | undefined = using?.member
+    ? undefined
+    : {
+        name: using ? using.name : "This computer",
+        state: using ? (using.state === "online" ? "Online" : "Offline") : "Ready",
+        ok: !using || using.state === "online",
+        shown: front === COMPUTER,
+        open: () => {
+          setComputerTab(true);
+          setPicked(COMPUTER);
+        },
+      };
   const opener = shownPanel ? botOf(shownPanel.botId) : undefined;
   // A bot's panel opened to fill the window (the opened panel of a space, SpacePanelOpen.tsx). While
   // it is open the pane shows a note in its place, so a website or page isn't loaded twice.
@@ -258,7 +295,7 @@ export default function SidePane({
     );
   return (
     <aside
-      className={"side-pane" + (shownPanel || inspecting ? " wide" : "") + (inspecting ? " inspector" : "") + (drawer ? " drawer" : "")}
+      className={"side-pane" + (shownPanel || inspecting || front === COMPUTER ? " wide" : "") + (inspecting ? " inspector" : "") + (drawer ? " drawer" : "")}
       aria-label="Side pane"
       onKeyDown={(e) => {
         // ⇧⌘F on a panel in front opens it full screen; the opened panel takes the key from there.
@@ -291,8 +328,8 @@ export default function SidePane({
               {tabs.map(({ id, panel }) => {
                 const selected = id === front;
                 const who = panel ? botOf(panel.botId) : undefined;
-                const Icon = panel ? KIND_ICONS[panel.kind] : id === ARTIFACTS ? File : id === ACTIVITY ? ListTree : id === CREW ? Users : Info;
-                const title = panel ? panel.title : id === "pull" ? "Pull request" : id === ARTIFACTS ? "Artifacts" : id === ACTIVITY ? "Activity" : id === CREW ? "Crew" : "Details";
+                const Icon = panel ? KIND_ICONS[panel.kind] : id === ARTIFACTS ? File : id === COMPUTER ? Monitor : id === ACTIVITY ? ListTree : id === CREW ? Users : Info;
+                const title = panel ? panel.title : id === "pull" ? "Pull request" : id === ARTIFACTS ? "Artifacts" : id === COMPUTER ? "Computer" : id === ACTIVITY ? "Activity" : id === CREW ? "Crew" : "Details";
                 const name = title + (panel ? ", " + KIND_NAMES[panel.kind].toLowerCase() + " from " + (who?.name ?? "a removed bot") : "") + (panel?.pinned ? ", pinned" : "") + (panel?.unseen && !selected ? ", new" : "");
                 return (
                   <div key={id} className={"pane-tab" + (selected ? " selected" : "") + (panel?.pinned ? " pinned" : "")}>
@@ -365,7 +402,22 @@ export default function SidePane({
       <div className="pane-bodies">
         {!group && front === DETAILS && (
           <Body chatId={chat.id} id={DETAILS} tabs={showTabs}>
-            <ChatSide state={state} bot={bot} face={face} openRoutines={openRoutines} openBot={openBot} details={details} />
+            <ChatSide
+              state={state}
+              chatId={chat.id}
+              bot={bot}
+              face={face}
+              openRoutines={openRoutines}
+              openBot={openBot}
+              details={details}
+              talk={canTalk ? { start: () => talk(chat.id), on: !!live && live.status !== "error" } : undefined}
+              thread={newThread}
+              computer={cardComputer}
+              openMade={(item) => {
+                setMade(item);
+                setPicked(ARTIFACTS);
+              }}
+            />
           </Body>
         )}
         {front === "pull" && pull && <Body chatId={chat.id} id="pull" tabs><PullRequestPanel key={pull.url} url={pull.url} /></Body>}
@@ -397,7 +449,12 @@ export default function SidePane({
             />
           </Body>
         )}
-        {front === ARTIFACTS && <Body chatId={chat.id} id={ARTIFACTS} tabs={showTabs}><ArtifactsPanel bot={bot} chat={chat} state={state} openChat={openChat} preview={preview} /></Body>}
+        {front === ARTIFACTS && <Body chatId={chat.id} id={ARTIFACTS} tabs={showTabs}><ArtifactsPanel bot={bot} chat={chat} state={state} openChat={openChat} preview={made ? { item: made, local: false } : preview} /></Body>}
+        {front === COMPUTER && (
+          <Body chatId={chat.id} id={COMPUTER} tabs={showTabs} className="computer">
+            <ComputerPanel state={state} full={openComputer} watching={!!watching} />
+          </Body>
+        )}
         {/* A website stays loaded while its tab is behind another, so switching back doesn't reload it. */}
         {panels.map((panel) =>
           panel.id === front || panel.kind === "web" ? (

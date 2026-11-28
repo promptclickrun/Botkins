@@ -34,6 +34,7 @@ import "./workspaces.css";
 import "./projects.css";
 
 import { WorkBar, WorkNeeds, type WorkNav } from "./WorkBar";
+import { BrandBot, BrandTrio } from "./BrandBots";
 import { AddChatDialog, ProjectArtifacts, chatsToAdd, hasProjectArtifacts } from "./ProjectExtras";
 import { CloneFields, projectCapability } from "./ProjectFolders";
 import { FolderBrowserSheet } from "./PluginsSettings";
@@ -113,7 +114,7 @@ export default function Projects({
           <WorkNeeds state={state} openChat={openChat} openTask={() => work.go("Tasks")} fail={fail} />
           {!projects.length ? (
             <div className="empty-detail projects-empty">
-              <FolderKanban size={30} />
+              <BrandTrio heads={["clover", "orbit", "ripple"]} size={72} />
               <h2>Start a project</h2>
               <p>Give a piece of work a home. Add a folder to make it a coding project.</p>
               <Button variant="filled" className="lg-compact" icon={<Plus size={16} />} onClick={() => setCreating(true)}>
@@ -806,7 +807,7 @@ function ProjectPanels({ state, panels }: { state: State; panels: State["panels"
   if (!panels.length)
     return (
       <div className="empty-detail">
-        <LayoutDashboard size={28} />
+        <BrandBot head="mallow" size={56} />
         <h2>No panels yet</h2>
         <p>Ask a bot in one of this project's chats for a Today panel.</p>
       </div>

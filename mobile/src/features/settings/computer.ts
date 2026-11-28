@@ -7,12 +7,17 @@ import type { Appearance, Bot, Preferences, Project, UsageReport, UsageTotals } 
 // ---- The side menu (desktop src/places.ts) ----
 
 // Every place the computer's side menu can show. A place kept off it is a tile on the computer's
-// All page. "Spaces" is the menu's section of spaces: it sits under the places, so it is on the
-// menu or off it, and has no position among them.
+// All page. "Spaces" is the list of spaces: this screen switches it on or off the menu, and the
+// computer keeps its position.
 export const PLACES = ["Home", "Today", "Chats", "Work", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Market", "Activity", "Usage"] as const;
 export type Place = (typeof PLACES)[number];
-/** The places a new side menu shows. */
+/** The places a new side menu shows: Main, Threads and Work, as this app's own bar; All follows them. */
 export const USUAL_MENU: readonly Place[] = ["Home", "Chats", "Work"];
+/**
+ * A place as the computer's window names it. Two are shown by the phone's own names for them, while
+ * the computer keeps their older ones: Home is Main, and Chats is Threads.
+ */
+export const placeName = (place: Place): string => (place === "Home" ? "Main" : place === "Chats" ? "Threads" : place);
 /** The six places of a computer from before places could be taken off its menu: it shows them all. */
 export const PLACES_BEFORE: readonly Place[] = ["Home", "Today", "Chats", "Work", "Wiki", "Market"];
 
@@ -55,7 +60,7 @@ export function menuOf(sidebar: Arranged | undefined, spaces: boolean): { menu: 
   return { menu: order.filter((place) => !hidden.includes(place)), off: order.filter((place) => hidden.includes(place)) };
 }
 
-/** Whether the menu shows its section of spaces. */
+/** Whether the menu shows the spaces. */
 export const spacesShown = (sidebar?: Arranged) => !sidebar?.hidden?.includes("Spaces");
 
 /** What to save to move a place of the menu up (-1) or down (1) among the places on it, or nothing at either end. */
@@ -77,12 +82,12 @@ export function placeShown(sidebar: Arranged | undefined, spaces: boolean, place
 /** The usual menu and order. */
 export const usualMenu = (): { order: Place[]; hidden: Place[] } => ({ order: [...PLACES], hidden: PLACES.filter((place) => !USUAL_MENU.includes(place)) });
 
-/** Whether the menu is the usual one: its places, their order, and its section of spaces. */
+/** Whether the menu is the usual one: its places, their order, and whether the spaces are on it. */
 export function isUsualMenu(sidebar: Arranged | undefined, spaces: boolean): boolean {
   const now = menuOf(sidebar, spaces);
   if (!pinsPlaces(sidebar)) return now.menu.join() === PLACES_BEFORE.filter((place) => !(spaces && place === "Today")).join();
   const usual = menuOf(usualMenu(), spaces);
-  return spacesShown(sidebar) && now.menu.join() === usual.menu.join() && now.off.length === usual.off.length;
+  return spacesShown(sidebar) === spacesShown(usualMenu()) && now.menu.join() === usual.menu.join() && now.off.length === usual.off.length;
 }
 
 // ---- Fonts and text sizes on the computer (desktop desktop/themes.json, src/themes.ts) ----

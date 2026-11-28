@@ -10,7 +10,7 @@ import { useOnline, usePart, useSettings } from "@/state/hooks";
 import { api } from "@/state/link";
 import { BACKDROPS, backdropById, brand, Group, IconButton, IconTile, Label, Loading, Page, radius, Row, Segmented, space, T, THEMES, type ThemeDef, themeById, useTheme } from "@/ui";
 import { useSpacesOn } from "@/features/spaces/data";
-import { DESKTOP_TEXT_SIZES, desktopFonts, desktopFontShown, isUsualMenu, menuOf, pinsPlaces, type Place, placeMoved, PLACES_BEFORE, placeShown, type Sidebar, spacesShown, usualMenu } from "./computer";
+import { DESKTOP_TEXT_SIZES, desktopFonts, desktopFontShown, isUsualMenu, menuOf, pinsPlaces, type Place, placeMoved, placeName, PLACES_BEFORE, placeShown, type Sidebar, spacesShown, usualMenu } from "./computer";
 import { useHeld } from "./shared";
 
 const MODES: { value: Appearance["theme"]; label: string }[] = [
@@ -181,17 +181,17 @@ export default function Window() {
               {menu.map((place, index) => (
                 <Row
                   key={place}
-                  title={place}
+                  title={placeName(place)}
                   trailing={
                     <View style={{ flexDirection: "row", gap: space.xs }}>
-                      <IconButton icon={ArrowUp} label={"Move " + place + " up"} size={36} color={index === 0 ? colors.faint : colors.ink2} disabled={!online || index === 0} onPress={() => move(place, -1)} />
-                      <IconButton icon={ArrowDown} label={"Move " + place + " down"} size={36} color={index === menu.length - 1 ? colors.faint : colors.ink2} disabled={!online || index === menu.length - 1} onPress={() => move(place, 1)} />
+                      <IconButton icon={ArrowUp} label={"Move " + placeName(place) + " up"} size={36} color={index === 0 ? colors.faint : colors.ink2} disabled={!online || index === 0} onPress={() => move(place, -1)} />
+                      <IconButton icon={ArrowDown} label={"Move " + placeName(place) + " down"} size={36} color={index === menu.length - 1 ? colors.faint : colors.ink2} disabled={!online || index === menu.length - 1} onPress={() => move(place, 1)} />
                     </View>
                   }
                   {...(pins ? { toggled: true, disabled: !online, onToggle: (on: boolean) => show(place, on) } : {})}
                 />
               ))}
-              {pins && spaces && <Row title="Your spaces" subtitle="Under the places" toggled={spacesShown(sidebar)} disabled={!online} onToggle={(on) => show("Spaces", on)} />}
+              {pins && spaces && <Row title="Your spaces" toggled={spacesShown(sidebar)} disabled={!online} onToggle={(on) => show("Spaces", on)} />}
               <Row
                 title={pins ? "Reset to the usual menu" : "Reset to the usual order"}
                 tone="accent"
@@ -205,7 +205,7 @@ export default function Window() {
               <Label>On the All page</Label>
               <Group>
                 {off.map((place) => (
-                  <Row key={place} title={place} toggled={false} disabled={!online} onToggle={(on) => show(place, on)} />
+                  <Row key={place} title={placeName(place)} toggled={false} disabled={!online} onToggle={(on) => show(place, on)} />
                 ))}
               </Group>
               <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs, paddingTop: space.xs }}>

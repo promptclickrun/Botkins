@@ -1,0 +1,281 @@
+/* The first run: three steps on one card (src/FirstRun.tsx), and the frame of the other screens
+   that stand in for the whole window (WelcomeFrame, src/Welcome.tsx). One card in the middle of
+   the app's quiet ground, as the window itself is a sheet on that ground. Tokens only. */
+
+.firstrun,
+:root .welcome {
+  /* Positioned, so what is hidden for screen readers scrolls with the page and not the window. */
+  position: relative;
+  height: 100vh;
+  box-sizing: border-box;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  padding: 28px 24px;
+  background: var(--ground, var(--rail));
+}
+.firstrun-card,
+:root .welcome-side {
+  box-sizing: border-box;
+  background: var(--canvas);
+  border-radius: 24px;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 6%, transparent), 0 14px 34px color-mix(in srgb, var(--ink) 10%, transparent);
+}
+:root[data-mode="dark"] :is(.firstrun-card, .welcome-side) {
+  box-shadow: 0 0 0 1px var(--line);
+}
+.firstrun-card {
+  width: min(960px, 100%);
+  padding: 40px 48px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+/* ---- The other full-window screens ---- */
+:root .welcome-side {
+  width: min(560px, 100%);
+  padding: 36px 44px 32px;
+  display: grid;
+  place-items: start;
+  gap: 0;
+}
+:root .welcome-side > .welcome-card {
+  width: 100%;
+}
+.welcome-mark {
+  margin: 0 0 20px -6px;
+}
+:root .welcome h1 {
+  font-family: var(--font-body);
+  font-size: calc(28px * var(--text-scale));
+  font-weight: 700;
+  letter-spacing: -0.4px;
+  line-height: 1.2;
+}
+
+/* ---- The first run's head ---- */
+.firstrun-head {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  margin-bottom: 6px;
+}
+.firstrun-head h1 {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: calc(32px * var(--text-scale));
+  font-weight: 700;
+  letter-spacing: -0.4px;
+  line-height: 1.2;
+}
+.firstrun-head h1:focus {
+  outline: none;
+}
+.firstrun-head p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: calc(16px * var(--text-scale));
+  line-height: 1.45;
+}
+
+/* ---- The steps ---- */
+.firstrun-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.firstrun-step-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.firstrun-num {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 700;
+}
+.firstrun-step h2 {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: calc(16px * var(--text-scale));
+  font-weight: 700;
+  line-height: 1.3;
+}
+.firstrun-step h2:focus {
+  outline: none;
+}
+.firstrun-step-head p {
+  margin: 1px 0 0;
+  color: var(--muted);
+  font-size: calc(14px * var(--text-scale));
+}
+/* Done: one quiet row with a tick. */
+.firstrun-step.done {
+  background: var(--surface);
+  border-radius: 16px;
+  padding: 14px 16px;
+}
+.firstrun-step.done .firstrun-num {
+  background: var(--success);
+  color: var(--canvas);
+}
+/* The step in hand: its number filled, its title a size up, its screen under it. */
+.firstrun-step.open .firstrun-step-head {
+  padding: 0 16px;
+}
+.firstrun-step.open .firstrun-num {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.firstrun-step.open h2 {
+  font-size: calc(19px * var(--text-scale));
+}
+.firstrun-step-body {
+  margin-top: 14px;
+}
+/* Still to come: an outline, waiting. */
+.firstrun-step.next {
+  border: 1.5px dashed var(--line-strong);
+  border-radius: 16px;
+  padding: 13px 15px;
+}
+.firstrun-step.next .firstrun-num {
+  background: var(--accent-soft);
+  color: var(--muted);
+}
+.firstrun-step.next h2 {
+  color: var(--muted);
+}
+
+/* ---- Step 1: the providers, each one a row on a soft ground ---- */
+.firstrun-providers {
+  width: 100%;
+  display: block;
+}
+.firstrun-providers .welcome-providers {
+  margin: 0;
+  width: 100%;
+}
+.firstrun-providers .welcome-provider-list {
+  display: grid;
+  gap: 8px;
+}
+.firstrun-providers .welcome-provider {
+  background: var(--surface);
+  border-radius: 14px;
+  padding: 10px 16px;
+  box-shadow: none;
+}
+.firstrun-providers .welcome-more {
+  margin-top: 10px;
+  padding: 0 4px;
+}
+.firstrun-providers .welcome-action {
+  margin-top: 16px;
+  justify-content: flex-end;
+}
+.firstrun .welcome-primary {
+  border-radius: 12px;
+}
+
+/* ---- Step 2: the starters, then the form ---- */
+.firstrun .firstbot-card {
+  width: 100%;
+}
+.firstrun .firstbot-starters {
+  margin-top: 0;
+  gap: 12px;
+}
+.firstrun .firstbot-starter {
+  justify-items: start;
+  text-align: left;
+  gap: 6px;
+  padding: 16px;
+  border: 2px solid transparent;
+  border-radius: 16px;
+  background: var(--surface);
+}
+.firstrun .firstbot-starter:hover {
+  background: var(--sunken);
+}
+.firstrun .firstbot-starter[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--canvas);
+}
+.firstbot-starter-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.firstrun .firstbot-starter strong {
+  font-size: calc(17px * var(--text-scale));
+  font-weight: 700;
+}
+.firstrun .firstbot-starter small {
+  font-size: calc(14px * var(--text-scale));
+  color: var(--ink-2);
+}
+.firstrun .firstbot-form {
+  margin-top: 16px;
+}
+.firstbot-bring {
+  margin: 0;
+  font-size: calc(16px * var(--text-scale));
+  font-weight: 700;
+}
+.firstrun .firstbot-card .welcome-lede {
+  margin-top: 4px;
+}
+.firstrun .welcome-signed {
+  padding: 8px 16px;
+}
+
+/* ---- The foot: the other ways to use Botkins here ---- */
+.firstrun-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: calc(13px * var(--text-scale));
+}
+.firstrun-other {
+  padding: 6px 4px;
+  color: var(--ink);
+  font-size: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.firstrun-other:hover {
+  color: var(--muted);
+  background: none;
+  filter: none;
+}
+
+@media (max-width: 760px) {
+  .firstrun-card {
+    padding: 28px 22px 22px;
+  }
+  .firstrun-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 14px;
+  }
+  .firstrun .firstbot-starters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  :root .welcome-side {
+    padding: 28px 22px;
+  }
+}

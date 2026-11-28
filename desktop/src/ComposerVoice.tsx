@@ -12,6 +12,13 @@ const openVoiceSettings = () => window.dispatchEvent(new CustomEvent("botkins-op
 
 type Note = { text: string; settings?: boolean; error?: boolean };
 
+// The chats whose message box is on screen, and how each starts live voice. The bot's card has a
+// Talk button of its own (ChatSide.tsx); it starts the call as the box's button does, with the same
+// checks and the same notes.
+const talkers = new Map<string, () => void>();
+/** Starts live voice in a chat on screen, as its message box's Live voice button does. */
+export const talk = (chatId: string) => talkers.get(chatId)?.();
+
 /**
  * The composer's voice: the microphone (dictation into the message box, never sent by itself) and
  * the Live Voice button. `strip` goes above the message box; `mic` and `live` are its buttons.
@@ -167,6 +174,15 @@ export function useComposerVoice({
       setNote({ text: voiceError(e), error: true });
     }
   }
+
+  useEffect(() => {
+    if (!chatId) return;
+    const start = () => void live();
+    talkers.set(chatId, start);
+    return () => {
+      if (talkers.get(chatId) === start) talkers.delete(chatId);
+    };
+  });
 
   // Escape stops a recording without writing anything.
   useEffect(() => {

@@ -151,8 +151,8 @@ test("the side menu's places, their order and its collapsed state are settings",
   const after = (...first) => [...first, ...SIDEBAR.filter((place) => !first.includes(place))];
   // Every place can be on the menu. A new menu is short: the rest are tiles on the All page.
   assert.deepEqual(SIDEBAR, ["Home", "Today", "Chats", "Work", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Market", "Activity", "Usage"]);
-  assert.deepEqual(SIDEBAR_USUAL, ["Home", "Today", "Chats", "Work", "Spaces"]);
-  const off = ["Projects", "Tasks", "Routines", "Wiki", "Market", "Activity", "Usage"];
+  assert.deepEqual(SIDEBAR_USUAL, ["Home", "Chats", "Work"]);
+  const off = ["Today", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Market", "Activity", "Usage"];
   // The usual menu shows icons only.
   assert.deepEqual(ws.state.settings.sidebar, { order: [...SIDEBAR], hidden: off, collapsed: true });
   // A new order names the places it cares about; the rest follow in their usual order. Unknown and repeated names are dropped.
