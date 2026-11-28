@@ -1,7 +1,7 @@
 import { PendingSends } from "../desktop/link/pending-sends";
 import { CompletionScroll } from "./completionScroll";
 import { chatDisplayEvent, readChatDisplay, settleChatDisplay } from "./chatDisplay";
-import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ArrowRight,
@@ -28,10 +28,12 @@ import MarketPage from "./MarketPage";
 import ModelPicker, { chatDefault, isRoutineChat, modelLabel } from "./ModelPicker";
 import ProviderIcon from "./ProviderIcon";
 import { isConnected, useModelCatalog, useProviders } from "./providers";
-import { AvatarAnimations } from "./Avatar";
+import { AvatarAnimations, botActivity } from "./Avatar";
 import ChatView, { type SideAnswer } from "./ChatView";
 import { WindowState, type HotMessage } from "./hotState";
-import { ChatListColumn, ChatsPage, HomePage, SidebarBots, type PageActions } from "./Pages";
+import { BotsSection, ChatListColumn, ChatsPage, HomePage, type PageActions } from "./Pages";
+import { BotRow } from "./BotRow";
+import { FoldSide, SideColumn, SideHead, WorkColumn, type WorkPlace } from "./SideColumn";
 import LoadingGrid from "./LoadingGrid";
 import { ActivityPage } from "./Work";
 import { WORK_TABS, WorkBack, type WorkNav, type WorkTab } from "./WorkBar";
@@ -69,13 +71,14 @@ import "./style.css";
 import "./glisse.css";
 import "./ui.css";
 import "./sidebar.css";
+import "./redo.css";
 
 // The remembered colors go on before anything is drawn.
 startAppearance();
 const api = window.botkins;
 /** Where the first-run choice is kept for the window's session (src/SetupChoice.tsx). */
 const SETUP_KEY = "botkins.setupPath";
-const CHAT_LIST_KEY = "botkins.chatList";
+const MAIN_BOT_KEY = "botkins.mainBot";
 // Work is three pages with tabs between them (Routines, Projects, Tasks); Activity and Usage open from its top.
 // With Spaces ("spaces-v1"), a space's page and All spaces take the Today page's place (src/SpacePage.tsx).
 // All is the side menu's last place: every place as a tile (src/AllPage.tsx).
@@ -196,24 +199,17 @@ function App() {
     setBotStart(template);
     setModal("bot");
   }
-  // The chat list beside an open chat (the panel-left button in the chat's header), kept for next time.
-  const [chatListShown, setChatListShown] = useState(() => {
+  // The bot Main last showed, so that Main in the menu comes back to it. Kept for this computer.
+  const lastMainBot = useRef("");
+  useEffect(() => {
     try {
-      return localStorage.getItem(CHAT_LIST_KEY) === "1";
+      lastMainBot.current = localStorage.getItem(MAIN_BOT_KEY) ?? "";
     } catch {
-      return false;
+      /* storage unavailable */
     }
-  });
-  function toggleChatList() {
-    setChatListShown((shown) => {
-      try {
-        localStorage.setItem(CHAT_LIST_KEY, shown ? "0" : "1");
-      } catch {
-        /* storage unavailable */
-      }
-      return !shown;
-    });
-  }
+  }, []);
+  // Work's Routines page has two views; the side column's list picks one.
+  const [routineSection, setRoutineSection] = useState<"routines" | "workflows">("routines");
   const [settingsTab, setSettingsTab] = useState("General");
   const [settingsRevision, setSettingsRevision] = useState(0);
   const [teamJoinUrl, setTeamJoinUrl] = useState("");
@@ -240,7 +236,9 @@ function App() {
     const primary = state.bots[0];
     const keeps = !state.remote?.using || state.remote.using.capabilities.includes("main-chat-v1");
     if (!state.settings.onboarded || !primary || !keeps || !teamCan(state, "agents", "chat") || chatId || page !== "Home" || modal || profileId) return;
-    void mainChat(primary.id).catch(() => {});
+    // The bot Main last showed on this computer, else the primary one: as the phone's first tab does.
+    const shown = state.bots.find((b) => b.id === lastMainBot.current && !b.hidden) ?? primary;
+    void mainChat(shown.id).catch(() => {});
   }, [!!state]);
   // The model providers, shared with the pickers and Settings (src/providers.ts); asked again when they change.
   const { providers } = useProviders();
@@ -362,6 +360,16 @@ function App() {
   }, [modal]);
   const chat = state?.chats.find((c) => c.id === chatId);
   const bot = state?.bots.find((b) => b.id === chat?.botId);
+  // Main comes back to the bot it last showed.
+  useEffect(() => {
+    if (page !== "Home" || !chat) return;
+    lastMainBot.current = chat.botId;
+    try {
+      localStorage.setItem(MAIN_BOT_KEY, chat.botId);
+    } catch {
+      /* storage unavailable */
+    }
+  }, [page, chat?.botId]);
   useEffect(() => {
     if (!chat || pendingVisit.current?.id !== chat.id || pendingVisit.current.host !== host) return;
     pendingVisit.current = null;
@@ -408,7 +416,7 @@ function App() {
     if (look) applyAppearance(look);
   }, [look?.theme, look?.colorTheme, look?.darkColorTheme, look?.contrast, look?.textSize, look?.font, look?.bubble, look?.backdrop]);
   // The main process is told which chat is on screen, so a phone isn't pinged for a reply here.
-  const onScreen = page === "Chats" && chatId && !modal ? chatId : null;
+  const onScreen = (page === "Chats" || page === "Home") && chatId && !modal ? chatId : null;
   useEffect(() => {
     void api.viewing(onScreen).catch(() => {});
   }, [onScreen]);
@@ -421,9 +429,13 @@ function App() {
       setError("");
     });
   }
-  function open(id: string, messageIndex?: number) {
+  /**
+   * Opens a chat. `place` is where it shows: "Chats" is Threads, beside the list of threads; "Home"
+   * is Main, beside the person's bots (a bot was picked, and this is its chat).
+   */
+  function open(id: string, messageIndex?: number, place: "Chats" | "Home" = "Chats") {
     leave(() => {
-      nav("Chats");
+      nav(place);
       pendingVisit.current = { host, id };
       setChatId(id);
       setMessageTarget(Number.isInteger(messageIndex) ? { chatId: id, index: messageIndex! } : null);
@@ -518,9 +530,9 @@ function App() {
     else nav("Today");
   }
   /** Opens a chat the computer just made, once the window knows it. */
-  async function openNew(id: string) {
+  async function openNew(id: string, place: "Chats" | "Home" = "Chats") {
     receiveSnapshot(await api.snapshot());
-    open(id);
+    open(id, undefined, place);
   }
   /** A chat about a Feed, Ideas or Goals card. `send` sends the text; otherwise it waits in the message box. */
   async function boardChat(botId: string, text: string, send: boolean, item?: BoardItem) {
@@ -569,18 +581,19 @@ function App() {
     window.addEventListener("botkins-open-bot", show);
     return () => window.removeEventListener("botkins-open-bot", show);
   }, []);
-  async function newChat(id: string) {
+  async function newChat(id: string, place: "Chats" | "Home" = "Chats") {
     const key = await api.createChat(id);
     receiveSnapshot(await api.snapshot());
-    open(key);
+    open(key, undefined, place);
     return key;
   }
   // Every bot has a Main chat on a computer that keeps them; the Proactive setting doesn't decide that.
   const keepsMain = !state?.remote?.using || state.remote.using.capabilities.includes("main-chat-v1");
+  // A bot's Main chat shows on Main: it is what picking the bot there opens.
   async function mainChat(id: string) {
-    if (!keepsMain) return newChat(id);
+    if (!keepsMain) return newChat(id, "Home");
     const key = await api.mainChat(id);
-    await openNew(key);
+    await openNew(key, "Home");
     return key;
   }
   function botChat(b: Bot) {
@@ -601,9 +614,9 @@ function App() {
         const blank = newChatToReuse(state.chats, b.id, state, memberTeam(state)?.me.memberId);
         if (blank) {
           if (blank.archived) reopenedChats.current.add(blank.id);
-          void api.setChatFlags(blank.id, { archived: false }).then(() => open(blank.id)).catch(fail);
+          void api.setChatFlags(blank.id, { archived: false }).then(() => open(blank.id, undefined, "Home")).catch(fail);
         }
-        else void newChat(b.id).catch(fail);
+        else void newChat(b.id, "Home").catch(fail);
         return;
       }
       let visited: string | null = null;
@@ -617,10 +630,10 @@ function App() {
         ?? recent[0];
       if (c) {
         markBotRead(b.id, c.id);
-        open(c.id);
+        open(c.id, undefined, "Home");
       } else {
         markBotRead(b.id);
-        if (state && teamCan(state, "agents", "chat")) void newChat(b.id).catch(fail);
+        if (state && teamCan(state, "agents", "chat")) void newChat(b.id, "Home").catch(fail);
         else nav("Chats");
       }
     });
@@ -940,9 +953,16 @@ function App() {
   // the menu; its section of spaces is drawn under them.
   // All keeps one order, so a tile is where it was after it is pinned or moved on the menu.
   const allowedPlaces = PLACES.filter(placeAllowed);
-  const menuRows = menuPlaces(state.settings.sidebar).filter((p) => p !== "Spaces" && placeAllowed(p));
+  const menuRows = menuPlaces(state.settings.sidebar).filter(placeAllowed);
+  // Main is the bot you are with: its chat, with your other bots beside it. It comes back to the bot
+  // it last showed, else the primary one. With no bot to show, or no right to chat, it is the bots page.
+  const goMain = () => {
+    const b = state.bots.find((x) => x.id === lastMainBot.current && !x.hidden) ?? state.bots[0];
+    if (b && canChat) botChat(b);
+    else nav("Home");
+  };
   const goPlace = (p: Place | "All") =>
-    p === "Work" ? openWork() : p === "Wiki" ? wiki() : p === "Projects" ? projects() : p === "Routines" ? routines() : p === "Spaces" ? nav("AllSpaces") : nav(p);
+    p === "Home" ? goMain() : p === "Work" ? openWork() : p === "Wiki" ? wiki() : p === "Projects" ? projects() : p === "Routines" ? routines() : p === "Spaces" ? nav("AllSpaces") : nav(p);
   const arrange = (next: Arranged, said: string) => {
     setArranged(said);
     void api.setPreferences({ sidebar: next } as Parameters<typeof api.setPreferences>[0]).catch(fail);
@@ -956,61 +976,107 @@ function App() {
     waiting: (state.tasks ?? []).filter((t) => t.status === "blocked" || (t.status === "review" && !t.reviewerBotId)).length,
   };
   const openWork = () => workPage(work.tabs.includes(workTab) ? workTab : work.tabs[0]);
-  // Collapses the side menu to icons: beside Settings when open, at the top of the strip when collapsed.
-  const toggle = (
-    <button
-      type="button"
-      className="sidebar-toggle"
-      aria-label={collapsed ? "Expand side menu" : "Collapse side menu"}
-      aria-expanded={!collapsed}
-      title={(collapsed ? "Expand side menu" : "Collapse side menu") + " (" + MOD + "B)"}
-      onClick={() => toggleSidebarRef.current()}
-    >
-      {collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
-    </button>
-  );
+  // The menu marks the place the page belongs to. A chat shows on Main (beside the bots) or in
+  // Threads; Work is the place of every page under it, unless that page is on the menu itself.
+  const menuSelected: Place | "All" | "" =
+    page === "All" ? "All"
+    : profileBot ? ""
+    : page === "Space" || page === "AllSpaces" ? (menuRows.includes("Spaces") ? "Spaces" : "")
+    : menuRows.includes(page as Place) ? (page as Place)
+    : WORK_PAGES.includes(page) && menuRows.includes("Work") ? "Work"
+    : "";
+  const foldSide = () => toggleSidebarRef.current();
+  const workAt: WorkPlace | "" =
+    page === "Routines" ? (routineSection === "workflows" ? "Workflows" : "Routines") : page === "Projects" || page === "Tasks" || page === "Activity" || page === "Usage" ? page : "";
+  const mainLens = page === "Home";
+  // The column between the menu and the page: what it lists follows the place (src/SideColumn.tsx).
+  const sideContent: { label: string; node: ReactNode } | null =
+    hostDown || profileBot ? null
+    : chat && bot && mainLens && canViewAgents ? {
+        label: "Your bots",
+        node: (
+          <BotsSection
+            state={state}
+            actions={actions}
+            className="bots-col"
+            selected={bot.id}
+            column={{ collapse: <FoldSide fold={foldSide} what="your bots" />, canAdd: teamCan(state, "agents", "create") }}
+          />
+        ),
+      }
+    : chat && bot ? { label: "Threads", node: <ChatListColumn state={state} actions={actions} selectedChatId={chat.id} fold={<FoldSide fold={foldSide} what="threads" />} /> }
+    : workAt ? {
+        label: "Work",
+        node: (
+          <WorkColumn
+            work={work}
+            at={workAt}
+            workflows={() => {
+              setRoutineSection("workflows");
+              routines();
+            }}
+            counts={{
+              Tasks: (state.tasks ?? []).length,
+              Workflows: (state.workflows ?? []).length,
+              Projects: (state.projects ?? []).length,
+            }}
+            fold={foldSide}
+          />
+        ),
+      }
+    : (page === "Space" || page === "AllSpaces") && placeAllowed("Spaces") ? {
+        label: "Spaces",
+        node: (
+          <>
+            <SideHead title="Spaces" fold={foldSide} what="the spaces" />
+            <SidebarSpaces
+              state={state}
+              collapsed={false}
+              selected={page === "Space" ? spaceId : "all"}
+              openSpace={openSpace}
+              openAll={() => nav("AllSpaces")}
+              fail={fail}
+            />
+          </>
+        ),
+      }
+    : null;
+  const sideShown = !collapsed && !!sideContent;
   return (
     <AvatarAnimations enabled={state.settings.appearance.avatarAnimations !== false}>
     <BackdropLayer backdrop={backdropOf(state.settings.appearance.backdrop)} />
-    <div className={"shell" + (collapsed ? " collapsed" : "")} inert={modal === "settings"}>
+    <div className={"shell collapsed" + (sideShown ? " with-side" : "")} inert={modal === "settings"}>
       <aside aria-label="Side menu">
-        {/* The logo, then the side menu's own two buttons: collapse it, and New chat (the phone's +). */}
-        <div className="brand">
-          <img className="brand-name for-light" src="./wordmark.png" alt="Botkins" />
-          <img className="brand-name for-dark" src="./wordmark-dark.png" alt="Botkins" />
-          <span className="brand-actions">
-            {toggle}
-            {canChat && (
-              <button type="button" className="newchat" aria-label="New chat" title={"New chat"} onClick={() => setModal("chat")}>
-                <SquarePen size={17} />
-              </button>
-            )}
-          </span>
-        </div>
+        {/* The menu: New chat (the phone's +), the places the person keeps on it in their order, then All. */}
+        {canChat && (
+          <button type="button" className="newchat" aria-label="New chat" title="New chat" onClick={() => setModal("chat")}>
+            <Plus size={19} />
+          </button>
+        )}
         <MenuPlaces
           rows={menuRows}
           sidebar={state.settings.sidebar}
-          collapsed={collapsed}
-          // Work is the place of every page under it, unless that page is on the menu itself.
-          selected={page === "All" ? "All" : menuRows.includes(page as Place) ? (page as Place) : WORK_PAGES.includes(page) && menuRows.includes("Work") ? "Work" : ""}
+          collapsed
+          selected={menuSelected}
           go={goPlace}
           arrange={arrange}
           notes={(p) => {
             const working = p === "Work" && Object.keys(state.streams).length > 0;
             const unreadChats = p === "Chats" ? allUnreadChats(state.chats).length : 0;
+            const waiting = p === "Work" ? work.waiting + (state.requests?.length ?? 0) : 0;
             return {
-              described: working ? "Bots are working" : unreadChats ? unreadChats + " unread" : undefined,
-              label: working && (
-                <span className="nav-note" aria-hidden="true">
-                  {" · bots are working"}
-                </span>
-              ),
+              described: [working && "Bots are working", unreadChats > 0 && unreadChats + " unread", waiting > 0 && waiting + " need you"].filter(Boolean).join(", ") || undefined,
               after: (
                 <>
-                  {working && <i />}
-                  {unreadChats > 0 && !collapsed && (
+                  {working && !waiting && <i />}
+                  {unreadChats > 0 && (
                     <span className="count-badge" aria-hidden="true">
                       {unreadChats}
+                    </span>
+                  )}
+                  {waiting > 0 && (
+                    <span className="count-badge waiting" aria-hidden="true">
+                      {waiting}
                     </span>
                   )}
                 </>
@@ -1024,43 +1090,12 @@ function App() {
             {arranged}
           </span>
         )}
-        {/* The menu's section of spaces is a place too: taken off the menu, its spaces are on the Spaces tile of All. */}
-        {placeAllowed("Spaces") && menuPlaces(state.settings.sidebar).includes("Spaces") && (
-          <SidebarSpaces
-            state={state}
-            collapsed={collapsed}
-            selected={chat || profileBot ? "" : page === "Space" ? spaceId : page === "AllSpaces" ? "all" : ""}
-            openSpace={openSpace}
-            openAll={() => nav("AllSpaces")}
-            fail={fail}
-          />
-        )}
-        {canViewAgents && (
-          <>
-            <div className="sidebarlabel">
-              <span className="nav-label">Bots</span>
-              <span className="sidebarlabel-actions">
-                {!collapsed && allUnreadChats(state.chats).length > 0 && (
-                  <button aria-label="Mark all as read" title="Mark all as read" onClick={markAllChatsRead}>
-                    <MailOpen size={15} />
-                  </button>
-                )}
-                {teamCan(state, "agents", "create") && !hostDown && (
-                  <button aria-label="Create bot" title={collapsed ? "Create bot" : undefined} onClick={() => setModal("bot")}>
-                    <Plus size={15} />
-                  </button>
-                )}
-              </span>
-            </div>
-            <SidebarBots state={state} actions={actions} compact={collapsed} selectedBotId={chat ? chat.botId : profileBot?.id} />
-          </>
-        )}
-        {/* One row at the bottom: the computer in use (its menu switches computers and opens the
-            model providers and Admin mode) and Settings. */}
+        {/* At the foot: the computer in use (its menu switches computers and opens the model
+            providers and Admin mode) and Settings. */}
         <div className="sidebar-foot">
           <HostSwitcher
             state={state}
-            collapsed={collapsed}
+            collapsed
             connect={() => settings("Computers")}
             admin={() => settings("Team")}
             models={{
@@ -1076,12 +1111,12 @@ function App() {
             }}
           />
           <button className="settings-link" aria-label="Settings" title={"Settings (" + MOD + ",)"} onClick={() => settings("General")}>
-            <SlidersHorizontal size={17} />
-            <span className="nav-label">Settings</span>
+            <SlidersHorizontal size={19} />
             {teamRequests > 0 && <span className="settings-badge" aria-hidden="true">{teamRequests}</span>}
           </button>
         </div>
       </aside>
+      {sideShown && <SideColumn label={sideContent.label}>{sideContent.node}</SideColumn>}
       <main>
         {!hostDown && <HostBanner state={state} pairAgain={() => settings("Computers")} />}
         {hostRequests.length > 0 && (
@@ -1119,11 +1154,16 @@ function App() {
             <LoadingGrid label="Loading" />
           </div>
         ) : deferredChat && deferredBot ? (
-          <div className={"chat-with-list" + (chatListShown ? " list-shown" : "")}>
-          {chatListShown && <ChatListColumn state={state} actions={actions} selectedChatId={deferredChat.id} />}
+          <div className="chat-with-list">
           <ChatView
-            listShown={chatListShown}
-            toggleList={toggleChatList}
+            listShown={!collapsed}
+            toggleList={foldSide}
+            listName={deferredPage === "Home" ? "your bots" : "threads"}
+            row={
+              deferredPage === "Home" && collapsed && canViewAgents && (deferredChat.botIds?.length ?? 0) <= 1 ? (
+                <BotRow state={state} bot={deferredBot} face={botActivity(state, deferredBot.id)} actions={actions} canAdd={teamCan(state, "agents", "create")} />
+              ) : undefined
+            }
             updates={updates}
             completions={completionByHost.get(host)!}
             onScreen={onScreen === deferredChat.id}

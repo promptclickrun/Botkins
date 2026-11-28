@@ -7,7 +7,7 @@ import { ArrowDown, ArrowUp, PinOff } from "lucide-react";
 import { useMenu } from "./Pages";
 import { PlaceIcon } from "./PlaceIcon";
 import { placeDrag, usePlaceDrag } from "./placeDrag";
-import { pinned, stepped, unpinned, type Arranged, type Place } from "./places";
+import { pinned, placeLabel, stepped, unpinned, type Arranged, type Place } from "./places";
 import type { Preferences } from "./types";
 
 export function MenuPlaces({
@@ -43,7 +43,7 @@ export function MenuPlaces({
     setOver(undefined);
     placeDrag.end();
     if (held.place === before) return;
-    arrange(pinned(sidebar, held.place, before === "All" ? undefined : before), held.place + (held.from === "all" ? " pinned to the side menu." : " moved."));
+    arrange(pinned(sidebar, held.place, before === "All" ? undefined : before), placeLabel(held.place) + (held.from === "all" ? " pinned to the menu." : " moved."));
   }
   const target = (before: Place | "All") => ({
     onDragOver: (e: DragEvent) => {
@@ -81,18 +81,18 @@ export function MenuPlaces({
             {...target(place)}
             onClick={() => go(place)}
             onContextMenu={(e) =>
-              menu.show(e, place, [
-                { label: "Move up", icon: ArrowUp, disabled: !up, run: () => up && arrange(up, place + " moved up.") },
-                { label: "Move down", icon: ArrowDown, disabled: !down, run: () => down && arrange(down, place + " moved down.") },
+              menu.show(e, placeLabel(place), [
+                { label: "Move up", icon: ArrowUp, disabled: !up, run: () => up && arrange(up, placeLabel(place) + " moved up.") },
+                { label: "Move down", icon: ArrowDown, disabled: !down, run: () => down && arrange(down, placeLabel(place) + " moved down.") },
                 "separator",
-                { label: "Take off menu", icon: PinOff, run: () => arrange(unpinned(sidebar, place), place + " taken off the side menu. It is on the All page.") },
+                { label: "Take off menu", icon: PinOff, run: () => arrange(unpinned(sidebar, place), placeLabel(place) + " taken off the menu. It is on the All page.") },
               ])
             }
           >
             <PlaceIcon place={place} size={size} />
             {/* With icons only, the name shows beside the icon on hover and on keyboard focus. */}
             <span className="nav-label">
-              {place}
+              {placeLabel(place)}
               {note.label}
             </span>
             {note.after}

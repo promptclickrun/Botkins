@@ -8,8 +8,11 @@
 // (test/places.test.mjs).
 export type Place = "Home" | "Today" | "Chats" | "Work" | "Projects" | "Tasks" | "Routines" | "Spaces" | "Wiki" | "Market" | "Activity" | "Usage";
 export const PLACES: Place[] = ["Home", "Today", "Chats", "Work", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Market", "Activity", "Usage"];
-/** The places a new side menu shows. Today is a place only on a computer without spaces. */
-export const USUAL_MENU: Place[] = ["Home", "Today", "Chats", "Work", "Spaces"];
+/**
+ * The places a new menu shows: the phone's bar (Main, Threads, Work), and All after them. Today,
+ * Spaces and the rest are tiles on All until the person pins them.
+ */
+export const USUAL_MENU: Place[] = ["Home", "Chats", "Work"];
 
 const isPlace = (name: string): name is Place => (PLACES as string[]).includes(name);
 type Saved = { order?: string[]; hidden?: string[] } | undefined;
@@ -73,6 +76,14 @@ export function stepped(sidebar: Saved, place: Place, by: -1 | 1, shown: readonl
 /** The usual menu and order. */
 export const usualArrangement = (): Arranged => ({ order: [...PLACES], hidden: PLACES.filter((p) => !USUAL_MENU.includes(p)) });
 export const isUsual = (sidebar: Saved) => placeOrder(sidebar?.order).join() === PLACES.join() && hiddenPlaces(sidebar).join() === usualArrangement().hidden.join();
+
+/**
+ * What a place is called on the menu, on All and in Settings. Two are shown under the phone's words
+ * (the owner's, 2026-11-28): Home is Main, the bot you are with and your other bots beside it, and
+ * Chats is Threads. Their saved names stay as they were, so nobody's arrangement is lost.
+ */
+const SHOWN: Partial<Record<Place | "All", string>> = { Home: "Main", Chats: "Threads" };
+export const placeLabel = (place: Place | "All"): string => SHOWN[place] ?? place;
 
 /** ⌘ on a Mac, Ctrl elsewhere, for shortcut hints. */
 export const MOD = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";

@@ -262,6 +262,8 @@ function ChatViewBody({
   openBot,
   listShown,
   toggleList,
+  listName = "threads",
+  row,
 }: {
   updates: WindowState;
   completions: CompletionScroll;
@@ -290,8 +292,12 @@ function ChatViewBody({
   openBot?: () => void;
   /** Whether the chat list beside the chat is showing; given with toggleList. */
   listShown?: boolean;
-  /** Shows or hides the chat list beside the chat. Without it the header's left button goes back to Chats. */
+  /** Shows or hides the list beside the chat. Without it the header's left button goes back to Threads. */
   toggleList?: () => void;
+  /** What that list holds, for the button's name: "threads", or "your bots" on Main. */
+  listName?: string;
+  /** The row of bots (src/BotRow.tsx), drawn in place of the chat's face and title: Main with its side list collapsed. */
+  row?: ReactNode;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -1078,32 +1084,32 @@ function ChatViewBody({
           this is with one line of status, the project, a context ring, the side pane and the ⋯
           menu. The model is in the message box and in Details; threads, Compact and Reset context
           are in the ring's popover and in Details; Invite and Bot settings are in ⋯ and Details. */}
-      <div className="chathead">
+      <div className={"chathead" + (row ? " with-row" : "")}>
         {toggleList ? (
           <button
             className="chathead-icon chathead-list"
-            aria-label={listShown ? "Hide chat list" : "Show chat list"}
-            title={listShown ? "Hide chat list" : "Show chat list"}
+            aria-label={(listShown ? "Hide " : "Show ") + listName}
+            title={(listShown ? "Hide " : "Show ") + listName}
             aria-pressed={!!listShown}
             onClick={toggleList}
           >
             <PanelLeft size={18} />
           </button>
         ) : (
-          <button className="chathead-back" aria-label="Back to chats" title="Back to chats" onClick={back}>
+          <button className="chathead-back" aria-label="Back to threads" title="Back to threads" onClick={back}>
             <ArrowLeft size={18} />
           </button>
         )}
-        {group ? (
+        {row ? row : group ? (
           <span className="group-avatars" aria-hidden="true">
             {members.map((m) => (
               <BotAvatar key={m.id} bot={m} state={botActivity(state, m.id)} size={28} animated />
             ))}
           </span>
         ) : (
-          <BotAvatar bot={bot} state={face} size={32} animated />
+          <BotAvatar bot={bot} state={face} size={row ? 32 : 40} animated />
         )}
-        <div className="chathead-title">
+        {!row && <div className="chathead-title">
           <h2>{group ? chat.title : bot.name}</h2>
           <small>
             {group
@@ -1112,7 +1118,7 @@ function ChatViewBody({
                 : members.map((m) => m.name).join(", ")
               : [chat.main && "Main chat", modelLabel(model, models, defaultProvider)].filter(Boolean).join(" · ") || bot.role}
           </small>
-        </div>
+        </div>}
         <div className="chathead-tools">
           {project && (
             <div className="project-tag">

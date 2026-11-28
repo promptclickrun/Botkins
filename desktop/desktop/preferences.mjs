@@ -84,8 +84,12 @@ export function canvasColor(appearance, dark) {
  * menu, or in Settings › Side menu.
  */
 export const SIDEBAR = ["Home", "Today", "Chats", "Work", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Market", "Activity", "Usage"];
-/** The places a new side menu shows. Today is a place only on a computer without spaces. */
-export const SIDEBAR_USUAL = ["Home", "Today", "Chats", "Work", "Spaces"];
+/**
+ * The places a new menu shows: the phone's bar. Home is shown as Main and Chats as Threads
+ * (src/places.ts placeLabel); All follows them. Today, Spaces and the rest are tiles on All until
+ * the person pins them.
+ */
+export const SIDEBAR_USUAL = ["Home", "Chats", "Work"];
 /** The six places of a side menu from before places could be taken off it: it showed them all, and the spaces. */
 const SIDEBAR_BEFORE = ["Home", "Today", "Chats", "Work", "Wiki", "Market"];
 /** The usual side menu shows icons only; a person opens it with its button, the shortcut or Settings › Side menu. */

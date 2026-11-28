@@ -12,7 +12,7 @@ import type { Appearance, Bot, Preferences, Project, UsageReport, UsageTotals } 
 export const PLACES = ["Home", "Today", "Chats", "Work", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Market", "Activity", "Usage"] as const;
 export type Place = (typeof PLACES)[number];
 /** The places a new side menu shows. */
-export const USUAL_MENU: readonly Place[] = ["Home", "Today", "Chats", "Work", "Spaces"];
+export const USUAL_MENU: readonly Place[] = ["Home", "Chats", "Work"];
 /** The six places of a computer from before places could be taken off its menu: it shows them all. */
 export const PLACES_BEFORE: readonly Place[] = ["Home", "Today", "Chats", "Work", "Wiki", "Market"];
 

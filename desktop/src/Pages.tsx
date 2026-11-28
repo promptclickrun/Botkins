@@ -559,6 +559,7 @@ function BotCard({
   drag,
   chat,
   unread,
+  selected,
 }: {
   state: State;
   bot: Bot;
@@ -568,6 +569,8 @@ function BotCard({
   /** The bot's latest conversation, for the quiet line and the time. */
   chat?: Chat;
   unread?: boolean;
+  /** The bot whose chat is open beside the list (Main): drawn larger, with what it is for and how it stands. */
+  selected?: boolean;
 }) {
   const activity = botActivity(state, b.id);
   const status = activityLabel(activity);
@@ -578,11 +581,11 @@ function BotCard({
   return (
     <div
       {...drag}
-      className={"botcard-wrap group-row" + (b.hidden ? " is-hidden" : "")}
+      className={"botcard-wrap group-row" + (b.hidden ? " is-hidden" : "") + (selected ? " selected" : "")}
       onContextMenu={(e) => menu(e, b)}
     >
-      <button className="botcard" onClick={() => actions.botChat(b)}>
-        <BotAvatar bot={b} state={activity} size={44} />
+      <button className="botcard" aria-current={selected ? "true" : undefined} onClick={() => actions.botChat(b)}>
+        <BotAvatar bot={b} state={activity} size={selected ? 60 : 44} />
         <span className="botcard-text">
           <span className="botcard-top">
             <strong>{b.name}</strong>
@@ -592,10 +595,20 @@ function BotCard({
             {b.hidden && <EyeOff size={12} className="botcard-flag" aria-label="Hidden" />}
             {chat && <time className={unread ? "unread" : undefined}>{shortTime(chat.time)}</time>}
           </span>
-          <span className="botcard-line">
-            <small className={status ? "botcard-status " + activity : undefined}>{line}</small>
-            {unread && <i className="unread-dot" aria-label="Unread" />}
-          </span>
+          {selected ? (
+            <>
+              {b.role && <small className="botcard-role">{b.role}</small>}
+              <small className={"botcard-state " + (status ? activity : "ready")}>
+                <i aria-hidden="true" />
+                {status || "Ready"}
+              </small>
+            </>
+          ) : (
+            <span className="botcard-line">
+              <small className={status ? "botcard-status " + activity : undefined}>{line}</small>
+              {unread && <i className="unread-dot" aria-label="Unread" />}
+            </span>
+          )}
         </span>
       </button>
       <button
@@ -629,11 +642,14 @@ export function BotCards({
   actions,
   query = "",
   filter = "All",
+  selected,
 }: {
   state: State;
   actions: PageActions;
   query?: string;
   filter?: string;
+  /** The bot whose chat is open beside the list. */
+  selected?: string;
 }) {
   const menu = useMenu();
   const dialogs = useAsk();
@@ -652,6 +668,7 @@ export function BotCards({
       drag={drag.row(b)}
       chat={latest.get(b.id)}
       unread={unread.has(b.id)}
+      selected={selected === b.id}
     />
   );
   function toggle(id: string) {
@@ -747,7 +764,21 @@ export function BotCards({
  * Home's "Your bots" board: the All / Pinned / Hidden chips, search (behind one button, and kept open
  * while a search is typed), New section, and the bots. Add bot is in the page header.
  */
-function BotsSection({ state, actions, className }: { state: State; actions: PageActions; className?: string }) {
+export function BotsSection({
+  state,
+  actions,
+  className,
+  selected,
+  column,
+}: {
+  state: State;
+  actions: PageActions;
+  className?: string;
+  /** The bot whose chat is open beside the list. */
+  selected?: string;
+  /** The list as Main's side column: its head holds the column's own buttons, and the chips show only when they would do something. */
+  column?: { collapse: ReactNode; canAdd: boolean };
+}) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("All");
   const [searching, setSearching] = useState(false);
@@ -755,13 +786,15 @@ function BotsSection({ state, actions, className }: { state: State; actions: Pag
   const hidden = state.bots.filter((b) => b.hidden).length;
   const pinned = state.bots.filter((b) => b.pinned && !b.hidden).length;
   const search = searching || !!query;
+  const chips = !column || hidden > 0 || pinned > 0 || filter !== "All";
   return (
     <section className={"page-section bots-section" + (className ? " " + className : "")} aria-labelledby="home-bots-title">
       <div className="board-head">
         <h2 id="home-bots-title" className="board-title">
           Your bots
         </h2>
-        <div className="chip-row" role="group" aria-label="Show bots">
+        {column?.collapse}
+        {chips && <div className="chip-row" role="group" aria-label="Show bots">
           {[
             ["All", "All"],
             ["Pinned", pinned ? "Pinned · " + pinned : "Pinned"],
@@ -771,7 +804,7 @@ function BotsSection({ state, actions, className }: { state: State; actions: Pag
               {label}
             </button>
           ))}
-        </div>
+        </div>}
         <span className="spacer" />
         <button
           className="icon-btn"
@@ -805,7 +838,7 @@ function BotsSection({ state, actions, className }: { state: State; actions: Pag
             }
           >
             <FolderPlus size={15} />
-            New section
+            <span className="link-button-label">New section</span>
           </button>
         )}
       </div>
@@ -819,7 +852,15 @@ function BotsSection({ state, actions, className }: { state: State; actions: Pag
           onValueChange={setQuery}
         />
       )}
-      <BotCards state={state} actions={actions} query={query} filter={filter} />
+      <BotCards state={state} actions={actions} query={query} filter={filter} selected={selected} />
+      {column?.canAdd && (
+        <button type="button" className="bots-add" onClick={actions.addBot}>
+          <span aria-hidden="true">
+            <Plus size={16} />
+          </span>
+          Add a bot
+        </button>
+      )}
       {dialogs.node}
     </section>
   );
@@ -1701,7 +1742,7 @@ export function ChatsPage({
     <div className="page chats-page">
       <div className="page-head">
         <div className="page-heading">
-          <h1 className="page-title">Chats</h1>
+          <h1 className="page-title">Threads</h1>
         </div>
         <div className="page-actions">
           {hasChatSections(state) && canChat && (
@@ -1755,11 +1796,14 @@ export function ChatListColumn({
   state,
   actions,
   selectedChatId,
+  fold,
 }: {
   state: State;
   actions: PageActions;
   /** The chat open beside the list. */
   selectedChatId?: string;
+  /** The side column's fold button, when the list is the side column. */
+  fold?: ReactNode;
 }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<ChatFilterName>("All");
@@ -1770,10 +1814,11 @@ export function ChatListColumn({
   const unread = chatsPageUnreadChats(state.chats).length;
   const canChat = teamCan(state, "agents", "chat");
   return (
-    <section className="chatlist-column" aria-label="Chat list">
+    <section className="chatlist-column" aria-label="Threads">
       <div className="chatlist-head">
         <div className="chatlist-title">
-          <h2>Chats</h2>
+          <h2>Threads</h2>
+          {fold}
           {hasChatSections(state) && canChat && (
             <button className="icon-btn" aria-label="New section" title="New section" onClick={() => newChatSection(actions, dialogs.ask)}>
               <FolderPlus size={16} />
@@ -1793,8 +1838,8 @@ export function ChatListColumn({
         <Input
           className="lg-search-compact chats-search"
           icon={<Search size={15} />}
-          aria-label="Search chats"
-          placeholder="Search chats"
+          aria-label="Search threads"
+          placeholder="Search threads"
           value={query}
           onValueChange={setQuery}
         />
