@@ -3,6 +3,7 @@
 //
 // Builds directly on #352's flat `state.workflowGithubDeliveries` array so there is a single
 // delivery store shared by UI, CLI, replay, waiting queue, and push/poll deduplication.
+// Deduplication also reads `state.workflowGithubSeen`: the fingerprints of rows that array let go.
 
 import { isGithubBotActor, normalizeGithubRepos } from "./workflow-github-events.mjs";
 
@@ -65,6 +66,9 @@ export function ensureGithubWorkflowStores(state) {
       for (const rows of Object.values(state.workflowGithubDeliveries)) {
         if (Array.isArray(rows)) migrated.push(...rows);
       }
+      // The flat list is kept most recently recorded first (pruneDeliveryLedger). The old shape kept no
+      // such order, so its stamps are the best there is.
+      migrated.sort((a, b) => Date.parse(b?.receivedAt || "") - Date.parse(a?.receivedAt || ""));
       state.workflowGithubDeliveries = migrated;
     } else {
       state.workflowGithubDeliveries = [];
@@ -72,6 +76,10 @@ export function ensureGithubWorkflowStores(state) {
   }
   if (!Array.isArray(state.workflowGithubRuns)) {
     state.workflowGithubRuns = [];
+  }
+  // Fingerprints of rows the ledger has let go, per trigger, oldest first (see rememberDropped).
+  if (!state.workflowGithubSeen || typeof state.workflowGithubSeen !== "object" || Array.isArray(state.workflowGithubSeen)) {
+    state.workflowGithubSeen = {};
   }
 }
 
@@ -145,7 +153,10 @@ export function buildPushPollFingerprint(repo, event, number, updatedAt, extraId
   return `${r}|${ev}|${n}|${u}|${ex}`;
 }
 
-/** Checks if a deliveryId or push/poll fingerprint has already been recorded for `(workflowId, nodeId)`. */
+/**
+ * Checks if a deliveryId or push/poll fingerprint has already been recorded for `(workflowId, nodeId)`:
+ * in the ledger's rows, or among the fingerprints of the rows it has let go.
+ */
 export function isDuplicateDelivery(state, workflowId, nodeId, deliveryId, fingerprint = "") {
   ensureGithubWorkflowStores(state);
   const list = state.workflowGithubDeliveries;
@@ -154,47 +165,69 @@ export function isDuplicateDelivery(state, workflowId, nodeId, deliveryId, finge
     if (deliveryId && d.deliveryId === deliveryId) return true;
     if (fingerprint && d.fingerprint && d.fingerprint === fingerprint) return true;
   }
-  return false;
+  const seen = state.workflowGithubSeen[triggerKey(workflowId, nodeId)];
+  return Boolean(fingerprint) && Array.isArray(seen) && seen.includes(fingerprint);
 }
 
 /**
- * Retains up to `limit` newest non-waiting deliveries per trigger plus ALL `waiting` deliveries
- * (never pruning `waiting`). Also bounds `payloadJson` per #352 rules: retained ONLY on `waiting`
- * rows (needed for dequeue) and on the single newest `outcome === "started"` (non-offline) row per trigger.
+ * Keeps the fingerprint of every row pruning dropped, the newest `GITHUB_RECENT_DEDUPE_LIMIT` per
+ * trigger. The ledger is the 50 rows people see; the dedupe has to reach further back. A push is
+ * followed by a poll up to `pollMinutes` later (5 by default), one poll of one repository brings up
+ * to 100 items, and each recorded item moves the pushed row one place nearer the end. With the rows
+ * alone, the 50th sent the pushed event round again as a new one.
+ */
+function rememberDropped(state, before, kept) {
+  if (before.length === kept.length) return;
+  const still = new Set(kept);
+  for (const row of before) {
+    if (!row || still.has(row) || !row.fingerprint) continue;
+    const key = triggerKey(row.workflowId, row.nodeId);
+    const seen = Array.isArray(state.workflowGithubSeen[key]) ? state.workflowGithubSeen[key] : (state.workflowGithubSeen[key] = []);
+    seen.push(row.fingerprint);
+    if (seen.length > GITHUB_RECENT_DEDUPE_LIMIT) seen.splice(0, seen.length - GITHUB_RECENT_DEDUPE_LIMIT);
+  }
+}
+
+/**
+ * Retains the `limit` most recently recorded non-waiting deliveries per trigger plus ALL `waiting`
+ * deliveries (never pruning `waiting`). Also bounds `payloadJson` per #352 rules: retained ONLY on
+ * `waiting` rows (needed for dequeue) and on the single most recently recorded `outcome === "started"`
+ * (non-offline) row per trigger.
+ *
+ * "Most recently recorded" is the list's own order: `recordGithubDelivery` puts what it writes at the
+ * front. It is deliberately NOT `receivedAt`. A pushed delivery carries the relay's clock; a polled
+ * one, one that starts from the queue, a replay and an offline gap carry this computer's. When the two
+ * clocks disagree, a sort by `receivedAt` drops a row in the same write that records it, and the
+ * push/poll dedupe (`isDuplicateDelivery`) then lets that event run a second time.
  */
 export function pruneDeliveryLedger(list, limit = GITHUB_DELIVERY_LEDGER_LIMIT) {
   if (!Array.isArray(list)) return [];
-  const byTrigger = new Map();
-  for (const item of list) {
-    if (!item) continue;
-    const k = triggerKey(item.workflowId, item.nodeId);
-    if (!byTrigger.has(k)) byTrigger.set(k, []);
-    byTrigger.get(k).push(item);
-  }
   const kept = [];
-  for (const entries of byTrigger.values()) {
-    const waiting = entries.filter((e) => e.outcome === "waiting");
-    const rest = entries
-      .filter((e) => e.outcome !== "waiting")
-      .sort((a, b) => Date.parse(b.receivedAt || "") - Date.parse(a.receivedAt || ""))
-      .slice(0, limit);
-
-    let keptStartedPayload = false;
-    for (const entry of rest) {
-      if (entry.outcome === "started" && entry.reason !== "offline" && entry.payloadJson && !keptStartedPayload) {
-        keptStartedPayload = true;
-      } else if (entry.payloadJson !== undefined && entry.payloadJson !== null) {
-        entry.payloadJson = null;
-      }
+  const counts = new Map();
+  const startedPayloadKept = new Set();
+  for (const entry of list) {
+    if (!entry) continue;
+    if (entry.outcome === "waiting") {
+      kept.push(entry);
+      continue;
     }
-    kept.push(...waiting, ...rest);
+    const k = triggerKey(entry.workflowId, entry.nodeId);
+    const count = counts.get(k) ?? 0;
+    if (count >= limit) continue;
+    counts.set(k, count + 1);
+    if (entry.outcome === "started" && entry.reason !== "offline" && entry.payloadJson && !startedPayloadKept.has(k)) {
+      startedPayloadKept.add(k);
+    } else if (entry.payloadJson !== undefined && entry.payloadJson !== null) {
+      entry.payloadJson = null;
+    }
+    kept.push(entry);
   }
   return kept;
 }
 
 /**
- * Upserts a delivery record into `state.workflowGithubDeliveries` and prunes per trigger while
- * preserving all `waiting` rows and bounding `payloadJson` per #352 rules.
+ * Upserts a delivery record into `state.workflowGithubDeliveries`, most recently recorded first, and
+ * prunes per trigger while preserving all `waiting` rows and bounding `payloadJson` per #352 rules.
  */
 export function recordGithubDelivery(state, record) {
   ensureGithubWorkflowStores(state);
@@ -206,12 +239,14 @@ export function recordGithubDelivery(state, record) {
       d.nodeId === record.nodeId &&
       d.deliveryId === record.deliveryId,
   );
-  if (idx >= 0) {
-    list[idx] = { ...list[idx], ...record };
-  } else {
-    list.unshift(record);
-  }
-  state.workflowGithubDeliveries = pruneDeliveryLedger(list, GITHUB_DELIVERY_LEDGER_LIMIT);
+  // What was just written goes to the front, a row written again included (a queued delivery that
+  // starts): the list's order is the order of recording, and pruning keeps by it.
+  const row = idx >= 0 ? { ...list[idx], ...record } : record;
+  if (idx >= 0) list.splice(idx, 1);
+  list.unshift(row);
+  const kept = pruneDeliveryLedger(list, GITHUB_DELIVERY_LEDGER_LIMIT);
+  rememberDropped(state, list, kept);
+  state.workflowGithubDeliveries = kept;
   return record;
 }
 
