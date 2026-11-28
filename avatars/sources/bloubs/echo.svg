@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256"><title>Echo</title><style data-layer="blink">@keyframes bk-blink{0%,92%,100%{transform:scaleY(1)}94%,94.6%{transform:scaleY(.09)}97%{transform:scaleY(1)}}.bk-blink-2154053{transform-box:fill-box;transform-origin:center;animation:bk-blink 4460ms ease-in-out -253ms infinite}@media(prefers-reduced-motion:reduce){.bk-blink-2154053{animation:none}}</style>
+<g transform="translate(0 0) scale(1)">
+  <path data-role="shell" fill="#917894" d="M46 139C45 115 40 104 33 84C25 62 23 36 29 25C32 19 38 21 45 26C69 42 86 70 96 95C113 88 133 87 151 91C162 66 178 40 203 27C211 22 218 25 220 33C224 51 215 82 205 106C199 119 200 130 206 143C216 170 208 197 184 213C156 232 110 234 79 220C51 208 36 181 42 156Z"/>
+  <path data-role="shell" fill="#b59ab2" d="M29 43C29 28 33 26 41 31C55 40 70 59 79 77C65 60 50 44 39 39C34 36 32 38 29 43ZM170 80C183 56 196 39 211 32C203 45 195 56 188 70Z"/>
+  <path data-role="accent" fill="#c78879" d="M39 43C56 54 72 79 79 99C72 103 67 107 62 112C54 94 44 70 39 49C38 45 37 42 39 43ZM172 98C179 78 194 55 208 44C209 64 198 90 189 110C183 105 178 100 172 98Z"/>
+  <path data-role="accent" fill="#dda991" d="M44 54C55 64 64 77 71 93C61 83 51 68 44 54ZM184 83C189 70 196 59 204 52C199 65 193 74 184 83Z"/>
+  <path data-role="shell" fill="#715b7c" d="M42 169C47 195 69 211 93 217C141 230 190 211 208 181C205 202 190 216 168 224C135 235 99 231 77 219C57 209 44 190 42 169Z"/>
+  <path data-role="shell" fill="#715b7c" d="M64 153C69 132 87 118 109 118C118 117 124 122 129 124C135 120 142 117 152 118C175 118 192 134 193 155C195 179 177 200 151 205C124 212 94 205 78 190C66 179 61 167 64 153Z"/>
+  <path data-role="paper" fill="#f2dfc9" d="M64 149C69 128 87 114 109 114C118 113 124 118 129 120C135 116 142 113 152 114C175 114 192 130 193 151C195 175 177 196 151 201C124 208 94 201 78 186C66 175 61 163 64 149Z"/>
+  <path data-role="paper" fill="#fbecd7" d="M71 141C80 125 95 119 109 118C119 117 123 122 128 124C132 123 139 119 146 119C136 124 133 129 127 129C121 127 118 123 108 123C92 123 80 130 71 141Z"/>
+  <g data-layer="eyes" data-anchors="104,151,159" fill="#593515"><ellipse class="bk-blink-2154053" cx="104" cy="159" rx="8.5" ry="17"/><ellipse class="bk-blink-2154053" cx="151" cy="159" rx="8.5" ry="17"/></g>
+</g></svg>

@@ -1,0 +1,19 @@
+/*
+  Access-Control-Allow-Origin: *
+  Access-Control-Expose-Headers: ETag, Content-Length, Content-Disposition
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Content-Security-Policy: default-src 'none'; img-src 'self'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
+
+/
+  Cache-Control: public, max-age=60, must-revalidate
+
+/v1/*
+  Cache-Control: public, max-age=300, must-revalidate
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/downloads/*
+  Cache-Control: public, max-age=31536000, immutable
+  Content-Disposition: attachment

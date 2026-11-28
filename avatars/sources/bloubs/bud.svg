@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256"><title>Bud</title><style data-layer="blink">@keyframes bk-blink{0%,92%,100%{transform:scaleY(1)}94%,94.6%{transform:scaleY(.09)}97%{transform:scaleY(1)}}.bk-blink-67153{transform-box:fill-box;transform-origin:center;animation:bk-blink 4898ms ease-in-out -1153ms infinite}@media(prefers-reduced-motion:reduce){.bk-blink-67153{animation:none}}</style>
+<g transform="translate(0 0) scale(1)">
+  <path data-role="shell" fill="#b86d7a" d="M47 121C40 96 44 63 36 44C33 35 37 31 46 34C68 42 82 52 98 72C106 55 123 34 137 24C143 19 147 21 148 29C149 46 154 60 159 77C174 66 190 58 211 54C219 52 223 56 219 63C207 84 210 112 208 136C205 169 188 196 158 211C140 221 124 223 105 218C74 210 55 187 49 161C46 145 48 133 47 121Z"/>
+  <path data-role="shell" fill="#d7979c" d="M44 41C65 53 85 71 99 94C85 81 68 67 56 60C52 54 48 47 44 41ZM108 75C116 52 132 34 140 30C136 44 135 51 137 59C127 62 118 68 108 75Z"/>
+  <path data-role="shell" fill="#965663" d="M50 102C60 119 74 127 89 133C72 112 59 86 52 68C55 88 53 96 50 102ZM165 102C181 84 197 71 212 63C197 67 176 76 160 89C153 79 149 61 147 48C144 73 151 91 165 102Z"/>
+  <path data-role="shell" fill="#965663" d="M51 153C62 185 84 205 108 210C151 219 190 190 206 153C198 183 183 200 158 212C135 223 119 222 104 217C74 208 56 186 51 153Z"/>
+  <path data-role="accent" fill="#81946e" d="M87 203C102 205 112 211 126 215C140 209 156 205 174 205C163 213 151 225 133 231C126 235 123 237 119 232C110 222 97 218 87 203Z"/>
+  <path data-role="accent" fill="#a8b38b" d="M130 224C139 215 150 211 162 209C148 215 143 221 130 224Z"/>
+  <path data-role="shell" fill="#965663" d="M64 149C66 130 84 117 105 115C128 112 143 120 158 118C174 115 185 124 187 139C191 160 175 184 153 194C130 205 103 200 84 188C70 179 62 163 64 149Z"/>
+  <path data-role="paper" fill="#f6e1c8" d="M64 145C66 126 84 113 105 111C128 108 143 116 158 114C174 111 185 120 187 135C191 156 175 180 153 190C130 201 103 196 84 184C70 175 62 159 64 145Z"/>
+  <path data-role="paper" fill="#fcecd9" d="M70 139C78 123 93 116 109 115C126 113 139 120 151 118C139 125 124 119 110 120C92 121 81 128 70 139Z"/>
+  <g data-layer="eyes" data-anchors="99,145,151" fill="#593515"><ellipse class="bk-blink-67153" cx="99" cy="151" rx="8.5" ry="17"/><ellipse class="bk-blink-67153" cx="145" cy="151" rx="8.5" ry="17"/></g>
+</g></svg>

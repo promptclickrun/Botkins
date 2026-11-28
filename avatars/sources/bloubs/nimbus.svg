@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256"><title>Nimbus</title><style data-layer="blink">@keyframes bk-blink{0%,92%,100%{transform:scaleY(1)}94%,94.6%{transform:scaleY(.09)}97%{transform:scaleY(1)}}.bk-blink-2333388622{transform-box:fill-box;transform-origin:center;animation:bk-blink 4351ms ease-in-out -422ms infinite}@media(prefers-reduced-motion:reduce){.bk-blink-2333388622{animation:none}}</style>
+<g transform="translate(0 0) scale(1)">
+  <path data-role="shell" fill="#94a4b8" d="M31 125C24 105 37 82 58 78C66 76 71 76 78 79C83 51 107 36 132 39C158 41 173 58 177 78C192 66 212 72 222 86C230 97 231 109 228 119C243 131 248 148 240 166C231 186 211 195 190 193C178 209 155 215 131 210C109 221 84 216 70 204C50 208 29 202 21 186C10 166 14 140 31 125Z"/>
+  <path data-role="shell" fill="#bac5cf" d="M82 79C86 55 109 43 130 45C146 46 156 54 162 63C151 53 138 51 126 52C108 53 92 64 82 79ZM33 115C35 94 54 83 69 85C54 89 42 100 38 116Z"/>
+  <path data-role="shell" fill="#75879e" d="M17 161C23 183 47 197 72 191C87 206 108 210 130 200C156 207 176 200 187 184C215 190 232 173 243 153C242 176 222 198 190 193C178 209 155 215 131 210C109 221 84 216 70 204C46 209 16 197 17 161Z"/>
+  <path data-role="accent" fill="#cbaa7a" d="M186 88C191 82 197 80 200 83C202 87 198 91 192 93C188 95 183 93 186 88ZM202 96C206 92 212 92 212 95C213 98 210 101 207 101C203 102 201 100 202 96Z"/>
+  <path data-role="shell" fill="#75879e" d="M51 152C55 131 75 118 97 117C116 116 126 121 141 118C160 113 177 118 185 132C196 154 181 177 161 189C139 202 107 205 81 195C61 187 47 172 51 152Z"/>
+  <path data-role="paper" fill="#f4e4cd" d="M51 148C55 127 75 114 97 113C116 112 126 117 141 114C160 109 177 114 185 128C196 150 181 173 161 185C139 198 107 201 81 191C61 183 47 168 51 148Z"/>
+  <path data-role="paper" fill="#fbf0dc" d="M59 139C69 123 84 118 100 117C116 116 127 121 140 118C152 115 163 117 169 121C156 119 146 124 135 124C119 125 111 121 99 122C81 123 69 130 59 139Z"/>
+  <g data-layer="eyes" data-anchors="94,142,156" fill="#593515"><ellipse class="bk-blink-2333388622" cx="94" cy="156" rx="8.5" ry="17"/><ellipse class="bk-blink-2333388622" cx="142" cy="156" rx="8.5" ry="17"/></g>
+</g></svg>

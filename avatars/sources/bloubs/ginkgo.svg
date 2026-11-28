@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256"><title>Ginkgo</title><style data-layer="blink">@keyframes bk-blink{0%,92%,100%{transform:scaleY(1)}94%,94.6%{transform:scaleY(.09)}97%{transform:scaleY(1)}}.bk-blink-2133022567{transform-box:fill-box;transform-origin:center;animation:bk-blink 4729ms ease-in-out -1567ms infinite}@media(prefers-reduced-motion:reduce){.bk-blink-2133022567{animation:none}}</style>
+<g transform="translate(0 0) scale(1)">
+  <path data-role="shell" fill="#cda24c" d="M127 71C116 64 119 36 107 29C91 21 68 32 54 46C43 56 38 69 27 82C15 96 15 113 25 129C36 148 59 157 75 174C94 193 98 207 109 222C116 232 133 234 143 223C153 211 154 197 169 182C183 167 218 156 232 136C244 119 241 99 230 87C222 79 219 66 210 57C201 47 189 44 179 38C164 28 145 21 139 36C134 48 134 67 127 71Z"/>
+  <path data-role="shell" fill="#e7c579" d="M23 110C25 95 37 86 43 74C54 54 75 36 93 33C76 43 62 59 52 77C41 95 29 97 23 110ZM146 40C153 30 166 35 182 45C164 39 156 38 146 46Z"/>
+  <path data-role="shell" fill="#a7803f" d="M19 119C29 137 52 147 72 159C96 174 103 194 113 210C122 225 134 227 143 213C155 195 155 185 173 171C194 155 220 150 238 125C233 148 204 161 183 173C155 189 156 210 143 223C133 234 116 232 109 222C98 207 94 193 75 174C57 157 28 147 19 119Z"/>
+  <path data-role="shell" fill="#a7803f" d="M47 87C59 99 76 113 97 127C79 108 62 94 47 87ZM73 57C79 74 89 95 108 119C98 95 87 72 73 57ZM183 58C172 71 159 96 148 119C164 99 177 76 183 58ZM213 85C196 94 179 107 161 125C184 111 202 98 213 85Z"/>
+  <path data-role="accent" fill="#c48a4c" d="M123 76C127 81 131 79 136 71C134 86 130 103 130 117C127 104 125 89 123 76Z"/>
+  <path data-role="shell" fill="#a7803f" d="M76 161C83 140 103 129 127 129C154 128 178 140 182 161C187 185 167 208 142 216C119 223 94 210 82 194C74 184 72 172 76 161Z"/>
+  <path data-role="paper" fill="#f6e6bf" d="M76 157C83 136 103 125 127 125C154 124 178 136 182 157C187 181 167 204 142 212C119 219 94 206 82 190C74 180 72 168 76 157Z"/>
+  <path data-role="paper" fill="#fff1ce" d="M83 152C93 135 113 128 133 129C147 129 158 133 165 139C152 134 141 133 128 134C109 134 95 140 83 152Z"/>
+  <g data-layer="eyes" data-anchors="106,151,169" fill="#593515"><ellipse class="bk-blink-2133022567" cx="106" cy="169" rx="8.5" ry="17"/><ellipse class="bk-blink-2133022567" cx="151" cy="169" rx="8.5" ry="17"/></g>
+</g></svg>

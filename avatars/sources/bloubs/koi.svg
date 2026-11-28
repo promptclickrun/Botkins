@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256"><title>Koi</title><style data-layer="blink">@keyframes bk-blink{0%,92%,100%{transform:scaleY(1)}94%,94.6%{transform:scaleY(.09)}97%{transform:scaleY(1)}}.bk-blink-75621{transform-box:fill-box;transform-origin:center;animation:bk-blink 4959ms ease-in-out -821ms infinite}@media(prefers-reduced-motion:reduce){.bk-blink-75621{animation:none}}</style>
+<g transform="translate(0 0) scale(1)">
+  <path data-role="shell" fill="#c47758" d="M23 151C24 124 41 99 63 87C70 82 72 69 81 61C87 55 92 55 95 62C98 67 97 73 102 76C126 71 152 76 171 92C181 100 186 113 194 117C199 103 204 83 218 73C224 68 229 70 229 76C228 88 227 97 231 106C233 113 238 120 236 128C234 134 228 137 219 139C228 146 235 154 236 164C237 170 232 173 226 170C214 164 204 156 192 154C185 172 170 194 151 205C126 221 88 223 59 210C35 199 20 177 23 151Z"/>
+  <path data-role="shell" fill="#e39a73" d="M29 141C38 110 64 87 96 84C114 80 131 81 144 87C120 82 100 88 82 94C60 100 40 118 29 141Z"/>
+  <path data-role="shell" fill="#9e5c47" d="M25 166C39 195 71 209 103 209C143 209 174 188 192 154C182 183 166 201 147 211C116 227 80 220 59 210C40 201 28 184 25 166Z"/>
+  <path data-role="accent" fill="#e4bf91" d="M79 80C79 70 84 62 90 61C92 67 93 73 98 77C93 77 85 78 79 80ZM119 79C146 78 164 88 174 102C168 113 155 121 144 118C135 115 140 105 131 102C121 99 115 93 119 79ZM180 156C185 144 182 135 187 128C193 122 201 123 207 125C203 135 195 142 193 155L190 160Z"/>
+  <path data-role="accent" fill="#e4bf91" d="M210 107C213 95 219 85 226 79C222 92 219 101 215 111ZM212 145C219 148 225 154 229 161C222 157 216 154 212 151Z"/>
+  <path data-role="accent" fill="#f3d5ad" d="M150 88C157 89 165 93 167 97C168 100 164 100 161 99C157 97 153 92 150 88Z"/>
+  <path data-role="shell" fill="#9e5c47" d="M38 145C44 123 66 110 93 109C118 107 140 116 152 132C165 149 159 170 140 185C119 202 85 205 62 193C42 183 33 164 38 145Z"/>
+  <path data-role="paper" fill="#f4e3ca" d="M38 141C44 119 66 106 93 105C118 103 140 112 152 128C165 145 159 166 140 181C119 198 85 201 62 189C42 179 33 160 38 141Z"/>
+  <path data-role="paper" fill="#fdf0d7" d="M44 134C54 117 73 111 94 109C113 108 126 113 139 121C121 115 109 112 94 114C74 115 57 121 44 134Z"/>
+  <g data-layer="eyes" data-anchors="86,130,150" fill="#593515"><ellipse class="bk-blink-75621" cx="86" cy="150" rx="8.5" ry="17"/><ellipse class="bk-blink-75621" cx="130" cy="150" rx="8.5" ry="17"/></g>
+</g></svg>
