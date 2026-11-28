@@ -104,10 +104,16 @@ test("the frost is whole to the middle of the buttons and gone by the foot of th
 
 test("a carousel arrangement survives serialization, host regrouping, and a computer temporarily going away", async () => {
   const { carouselOrder, rememberCarousel } = await import("../src/features/home/homeBot");
-  const bots=["primary","A1","A2","B1"].map(id=>({id}));
-  const saved=JSON.parse(JSON.stringify(rememberCarousel([],["primary","B1","A1","A2"])));
-  assert.deepEqual(carouselOrder(bots,saved).map(b=>b.id),["primary","B1","A1","A2"]);
-  const reordered=rememberCarousel(saved,["primary","A2","A1"]);
-  assert.deepEqual(carouselOrder([...bots,{id:"new"}],reordered).map(b=>b.id),["primary","B1","A2","A1","new"]);
-  assert.deepEqual(carouselOrder(bots,undefined),bots);
+  const bots = ["primary", "A1", "A2", "B1"].map((id) => ({ id }));
+  const saved = JSON.parse(JSON.stringify(rememberCarousel([], ["primary", "B1", "A1", "A2"])));
+  assert.deepEqual(
+    carouselOrder(bots, saved).map((b) => b.id),
+    ["primary", "B1", "A1", "A2"],
+  );
+  const reordered = rememberCarousel(saved, ["primary", "A2", "A1"]);
+  assert.deepEqual(
+    carouselOrder([...bots, { id: "new" }], reordered).map((b) => b.id),
+    ["primary", "B1", "A2", "A1", "new"],
+  );
+  assert.deepEqual(carouselOrder(bots, undefined), bots);
 });

@@ -22,7 +22,7 @@ export const HEADS: Head[] = Object.entries(sources)
   }))
   .sort((a, b) => a.id.localeCompare(b.id));
 const heads = new Map(HEADS.map((head) => [head.id, head]));
-const headFor = (id:string) => heads.get(id) ?? getFaces().get(id);
+const headFor = (id: string) => heads.get(id) ?? getFaces().get(id);
 const remoteHeads = makeHeadPicker(HEADS);
 export const availableHeads = (remote?: State["remote"]) => remote?.using ? remoteHeads(remote.using.capabilities) : HEADS;
 
@@ -124,7 +124,7 @@ export function lookOf(bot: Looked): BotLook {
   return defaultLook(bot.id ?? "");
 }
 /** A character's name, such as "Sprig". */
-export const headName = (id: string) => headFor(id)?.name ?? id;
+export const headName = (id: string) => headFor(id)?.name ?? (isFaceId(id) ? "Face not downloaded" : id);
 export const paletteName = (id: string) => (id === CUSTOM ? "your own colors" : (palettes.get(id)?.name ?? id));
 /** The eyes a look has at rest: one of the kit's, else the character's own. */
 export const eyesOf = (look: BotLook): LookEyes => (look.eyes && eyeNames.has(look.eyes) ? look.eyes : "oval");
@@ -192,9 +192,9 @@ export function botkinArt(look: BotLook): ImageRef {
   const cache = custom || downloaded ? customArt : kitArt;
   let attach = cache.get(key);
   if (attach) {
-    if (custom || downloaded) {
+    if (custom) {
       cache.delete(key);
-      if (!downloaded) cache.set(key, attach);
+      cache.set(key, attach);
     }
     return attach;
   }
@@ -229,14 +229,16 @@ function drawFace(look: BotLook, state: AvatarState) {
   const head = headFor(look.head) ?? HEADS[0];
   let template = faceTemplates.get(head.id);
   if (!template) {
-    const placement = /<g transform="[^"]+">/.exec(head.source)![0];
-    const anchors = /<g data-layer="eyes"[^>]*>/.exec(head.source)![0];
     const downloaded = getFaces().get(head.id);
     const name = head.name.replace(/[<>&]/g, "");
-    const g = downloaded?.geometry;
-    template = downloaded && g
-      ? `<svg><title>${name}</title><g transform="translate(${g.tx} ${g.ty}) scale(${g.scale})"><g data-layer="eyes" data-anchors="${g.left},${g.right},${g.y}" fill="${downloaded.ink}"></g></g></svg>`
-      : `<svg><title>${name}</title>${placement}${anchors}</g></g></svg>`;
+    if (downloaded) {
+      const g = downloaded.geometry;
+      template = `<svg><title>${name}</title><g transform="translate(${g.tx} ${g.ty}) scale(${g.scale})"><g data-layer="eyes" data-anchors="${g.left},${g.right},${g.y}" fill="${downloaded.ink}"></g></g></svg>`;
+    } else {
+      const placement = /<g transform="[^"]+">/.exec(head.source)![0];
+      const anchors = /<g data-layer="eyes"[^>]*>/.exec(head.source)![0];
+      template = `<svg><title>${name}</title>${placement}${anchors}</g></g></svg>`;
+    }
     faceTemplates.set(head.id, template);
   }
   const clip = CLIP[state];

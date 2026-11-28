@@ -45,6 +45,7 @@ export type Prefs = {
   allHidden: string[];
   /** The bot the first tab shows: the one the person was last with there. None, or one that is gone: the primary bot. */
   homeBot: string | null;
+  /** Display order for each person and computer, or their unified view. */
   carouselOrders: Record<string, string[]>;
   /** The name under the bot on the first tab stays on show. Off, it shows while the person changes bots there and fades soon after (Settings › Appearance). */
   nameTag: boolean;

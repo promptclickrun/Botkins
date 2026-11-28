@@ -129,4 +129,4 @@ export const colorOf = (bot: Looked) => resolveLook(lookOf(bot)).shell;
 /** Does this character have accent parts? Some have only a shell and a faceplate. */
 export const hasAccent = (headId: string) => (getFaces().get(headId)?.layers ?? HEAD_LAYERS[headId])?.accent != null;
 /** A character's name, such as "Sprig". */
-export const headName = (id: string) => getFaces().get(id)?.head.name ?? heads.get(id)?.name ?? id;
+export const headName = (id: string) => getFaces().get(id)?.head.name ?? heads.get(id)?.name ?? (isFaceId(id) ? "Face not downloaded" : id);

@@ -83,3 +83,33 @@ test("prefs persists backdrop and falls back to clean on invalid stored values",
   stored = JSON.stringify({ mode: "system" });
   assert.equal((await restart()).usePrefs.getState().backdrop, "clean");
 });
+
+test("a carousel move survives a fresh preferences store and a later settings change", async () => {
+  let stored = "";
+  let finishWrite!: () => void;
+  const written = new Promise<void>(resolve => { finishWrite = resolve; });
+  standIn("react-native", { Platform: { OS: "ios", isPad: false } });
+  standIn("../src/state/keep", {
+    readKept: async () => stored || null,
+    keep: async (_key: string, json: string) => {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      stored = json;
+      if (JSON.parse(json).nameTag === false) finishWrite();
+    },
+  });
+  const path = load.resolve("../src/state/prefs");
+  const restart = async () => {
+    delete load.cache[path];
+    const prefs = load(path) as typeof import("../src/state/prefs");
+    await prefs.loadPrefs();
+    return prefs;
+  };
+  const current = await restart();
+  const order = { '["unified","owner"]': ["a", "remote:b", "c"] };
+  current.setPrefs({ carouselOrders: order });
+  current.setPrefs({ nameTag: false });
+  await written;
+  const fresh = (await restart()).usePrefs.getState();
+  assert.deepEqual(fresh.carouselOrders, order);
+  assert.equal(fresh.nameTag, false);
+});

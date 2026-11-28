@@ -106,10 +106,10 @@ export default function LookPicker({ value, onChange, previewSize = 132, charact
         Character
       </span>
       <div className="look-heads" ref={grid} role="radiogroup" aria-labelledby={id + "head"} onKeyDown={rove}>
-        {characters.map((head) => {
+        {characters.map((head, index) => {
           const on = head.id === value.head;
           return (
-            <button key={head.id} type="button" role="radio" aria-checked={on} tabIndex={on ? 0 : -1} className={on ? "on" : ""} onClick={() => onChange({ ...value, head: head.id })}>
+            <button key={head.id} type="button" role="radio" aria-checked={on} tabIndex={on || (index === 0 && !characters.some(h => h.id === value.head)) ? 0 : -1} className={on ? "on" : ""} onClick={() => onChange({ ...value, head: head.id })}>
               <BotAvatar look={{ ...settled, head: head.id }} size={52} animated={false} badge={false} />
               <span>{head.name}</span>
             </button>
