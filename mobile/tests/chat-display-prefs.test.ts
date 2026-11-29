@@ -12,7 +12,7 @@ function standIn(path: string, exports: unknown) {
   load.cache[id] = replacement;
 }
 
-test("Open is the default for Steps and Thinking unless picked, and picks survive a restart", async () => {
+test("chat display and typing preferences use their defaults and preserve choices across restarts", async () => {
   let stored = "";
   standIn("react-native", { Platform: { OS: "ios", isPad: false } });
   standIn("../src/state/keep", {
@@ -27,20 +27,26 @@ test("Open is the default for Steps and Thinking unless picked, and picks surviv
     return prefs;
   }
   const defaults = (await restart()).useChatPrefs.getState();
+  assert.equal(defaults.composerStyle, "compressed");
+  assert.equal(defaults.keepKeyboardOpenAfterSend, false);
   assert.equal(defaults.foldFinishedSteps, true);
   assert.equal(defaults.steps, "show", "Open, the island, is the default for Steps");
   assert.equal(defaults.thinking, "show", "and for Thinking");
 
   // A pick is kept across restarts, and marks itself picked.
   const fresh = await restart();
-  fresh.setChatPrefs({ steps: "folded", thinking: "folded" });
+  fresh.setChatPrefs({ steps: "folded", thinking: "folded", composerStyle: "full", keepKeyboardOpenAfterSend: true });
   await Promise.resolve();
   const picked = (await restart()).useChatPrefs.getState();
+  assert.equal(picked.composerStyle, "full");
+  assert.equal(picked.keepKeyboardOpenAfterSend, true);
   assert.deepEqual([picked.steps, picked.stepsPicked, picked.thinking, picked.thinkingPicked], ["folded", true, "folded", true]);
 
   // Saved before the island: unpicked Steps and the old default Thinking (Folded) become Open.
   stored = JSON.stringify({ steps: "folded", thinking: "folded", updates: true, foldFinishedSteps: true });
   const before = (await restart()).useChatPrefs.getState();
+  assert.equal(before.composerStyle, "compressed");
+  assert.equal(before.keepKeyboardOpenAfterSend, false, "older installations get the new default");
   assert.deepEqual([before.steps, before.thinking], ["show", "show"]);
   // Hidden and Open thinking were never defaults, so they were the person's choice and stay.
   stored = JSON.stringify({ steps: "show", stepsPicked: true, thinking: "hide" });

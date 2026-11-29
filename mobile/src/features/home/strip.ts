@@ -96,9 +96,6 @@ export function pillWords(bot: { name: string; role?: string }): { name: string;
  * feels wrong on a phone.
  */
 export const TUCK = {
-  /** How far up the chat (points from the latest message) the row tucks away, and how near it comes back. Apart, so a small nudge does neither. */
-  at: 72,
-  back: 16,
   /** How long the row takes to tuck away or return (ms), and how far it lifts as it goes. */
   ms: 260,
   lift: 22,
@@ -106,23 +103,24 @@ export const TUCK = {
   pill: 34,
 } as const;
 
-/** Whether the row is tucked away with the chat `offset` points up from its latest message. */
-export const tucksAt = (offset: number, tucked: boolean) => (tucked ? offset > TUCK.back : offset > TUCK.at);
+/** Lift the expanded faces and buttons into the space above the row, up to the screen edge. */
+export const rowLift = (top: number) => Math.min(12, top);
 
 /**
  * The frost behind the top of the row: the chat blurs as it passes under the clock and the row,
  * whole down to the middle of the buttons and gone by the foot of the faces, so the name tag stands
  * on sharp text. No panel and no line (the owner's recordings, 2026-11-28). `top` is where the
- * faces start. Tucked away, the same frost moves up to sit behind the small pill.
+ * tucked pill sits. The expanded row and its frost both start a little higher.
  */
 export function frostOf(top: number) {
+  const lift = rowLift(top);
   return {
     /** Whole from the screen's edge to here. */
-    whole: top + STRIP.face / 2,
+    whole: top - lift + STRIP.face / 2,
     /** Nothing from here on. */
-    end: top + STRIP.face,
+    end: top - lift + STRIP.face,
     /** How far it moves up when the row is tucked away: whole to the pill's upper half, gone a little under it. */
-    tuck: STRIP.face - TUCK.pill - 18,
+    tuck: STRIP.face - TUCK.pill - 18 - lift,
   };
 }
 

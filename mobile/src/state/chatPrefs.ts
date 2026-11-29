@@ -39,6 +39,8 @@ export type ChatPrefs = {
   botTap: BotTap;
   /** Return sends; off makes Return a new line. */
   enterSends: boolean;
+  composerStyle: "compressed" | "full";
+  keepKeyboardOpenAfterSend: boolean;
   /** Each finished reply in the open chat is read aloud. */
   readAloud: boolean;
   /** The person chose `readAloud` on this phone. Until then it follows the computer's Settings › Voice. */
@@ -69,6 +71,8 @@ export const chatPrefDefaults: ChatPrefs = {
   botTap: "main",
   // A phone has no Shift key, so Return makes a new line unless asked otherwise. A tablet with a keyboard may prefer sending.
   enterSends: Platform.OS === "ios" && Platform.isPad,
+  composerStyle: "compressed",
+  keepKeyboardOpenAfterSend: false,
   readAloud: false,
   textStreaming: true,
 };
@@ -94,6 +98,8 @@ export function loadChatPrefs(): Promise<void> {
           foldFinishedSteps: typeof read.foldFinishedSteps === "boolean" ? read.foldFinishedSteps : true,
           completionPosition: completionPositionOf(read.completionPosition),
           botTap: botTapOf(read.botTap),
+          composerStyle: read.composerStyle === "full" ? "full" : "compressed",
+          keepKeyboardOpenAfterSend: read.keepKeyboardOpenAfterSend === true,
           textStreaming: typeof read.textStreaming === "boolean" ? read.textStreaming : chatPrefDefaults.textStreaming,
         });
       }

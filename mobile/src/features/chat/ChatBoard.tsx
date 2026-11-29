@@ -128,7 +128,7 @@ const ChatRow = memo(function ChatRow({
   const onMenuAction = useCallback(
     ({ nativeEvent }: { nativeEvent: { event: string } }) => {
       const action = nativeEvent.event;
-      if (runSectionChoice(chat, action, onAsk)) return;
+      if (runSectionChoice(chat, action)) return;
       if (action === "pin") void attempt(api.setChatFlags(chat.id, { pinned: !chat.pinned }));
       else if (action === "unread") void attempt(api.setChatFlags(chat.id, { unread: canChat ? !chat.unread : false }));
       else if (action === "archive") void attempt(api.setChatFlags(chat.id, { archived: true }), "Archived");
@@ -201,7 +201,7 @@ const ChatRow = memo(function ChatRow({
 });
 
 /** A group's heading. A section's folds it with a tap and has the section's menu; the others are plain. */
-const GroupHead = memo(function GroupHead({ group, sections, open, onToggle, note, onAsk }: { group: ChatGroup; sections: Section[]; open: boolean; onToggle: () => void; note?: string; onAsk: (options: TextPromptOptions) => void }) {
+const GroupHead = memo(function GroupHead({ group, sections, open, onToggle, note }: { group: ChatGroup; sections: Section[]; open: boolean; onToggle: () => void; note?: string }) {
   const { colors } = useTheme();
   const section = group.section;
   if (!section)
@@ -232,7 +232,7 @@ const GroupHead = memo(function GroupHead({ group, sections, open, onToggle, not
           </T>
           <Fold size={14} color={colors.faint} strokeWidth={2.4} />
         </Tap>
-        <MenuView title={section.name} actions={sectionActions(sections, section)} onPressAction={({ nativeEvent }) => runSectionAction(sections, section, nativeEvent.event, onAsk)}>
+        <MenuView title={section.name} actions={sectionActions(section, sections)} onPressAction={({ nativeEvent }) => runSectionAction(section, nativeEvent.event, sections)}>
           <View accessible accessibilityRole="button" accessibilityLabel={"Options for section " + section.name} style={{ width: 44, height: 44, marginRight: -space.md, alignItems: "center", justifyContent: "center" }}>
             <Ellipsis size={18} color={colors.muted} strokeWidth={2.2} />
           </View>
@@ -622,7 +622,7 @@ export const ChatBoard = memo(function ChatBoard({ chats, archived, sections, bo
             const note = group.section && open && !group.chats.length && !dragging ? "No chats here yet." : undefined;
             return (
               <Cell key={item.key} item={item}>
-                <GroupHead group={group} sections={sections ?? []} open={open} onToggle={() => group.section && setFolded((now) => (now.includes(group.section!.id) ? now.filter((id) => id !== group.section!.id) : [...now, group.section!.id]))} note={note} onAsk={stableAsk} />
+                <GroupHead group={group} sections={sections ?? []} open={open} onToggle={() => group.section && setFolded((now) => (now.includes(group.section!.id) ? now.filter((id) => id !== group.section!.id) : [...now, group.section!.id]))} note={note} />
               </Cell>
             );
           }

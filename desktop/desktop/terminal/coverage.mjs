@@ -112,6 +112,8 @@ export const WORKSPACE = {
   "link.chats.deleteSection": cmd("chats sections delete"),
   "link.chats.orderSections": cmd("chats sections order"),
   "link.chats.setSection": cmd("chats sections set"),
+  // A person's saved message mark is used by the window/phone chat UI; the terminal has no message navigator.
+  "link.chats.setMessagePin": no("window's own"),
   // ── Routines ──
   runRoutine: cmd("routines run"),
   setRoutineEnabled: cmd("routines pause"),

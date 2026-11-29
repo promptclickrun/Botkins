@@ -65,7 +65,7 @@ export function useLiveSession({ chatId, botId, computer }: { chatId: string; bo
   const savesTurns = useCapability("voice-turns-v1");
   const savesHistory = useCapability("voice-history-v1");
   const request = useApp((state) => state.parts.live?.requests.find((item) => item.chatId === chatId));
-  const [state, setState] = useState(display(INITIAL));
+  const [state, setState] = useState(() => display({ ...INITIAL, savesTurns, savesHistory }));
   const [levels, setLevels] = useState(false);
   const [level] = useState(() => new Animated.Value(0));
   const controller = useRef<LiveSessionController | null>(null);

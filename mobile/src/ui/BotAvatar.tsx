@@ -6,7 +6,7 @@
 // spec (src/data/botkinMotion.ts): the head layer moves through the state's poses around its
 // pivot, open eyes blink, and the badge stays put. The bot's own eye style takes the place of the
 // kit's open "oval" eyes; a state with an expression of its own (curious, smiling, sleepy) keeps it.
-import { Image } from "expo-image";
+import { Image, type ImageRef } from "expo-image";
 import { memo, type ReactNode, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { AccessibilityInfo, Animated, Easing, type StyleProp, useAnimatedValue, View, type ViewStyle } from "react-native";
 import { trackResource } from "@/state/ledger";
@@ -91,9 +91,9 @@ export type BotAvatarProps = {
 };
 
 /** The head without eyes: the kit's picture for a palette, or the tinted layers for custom colors. */
-function Head({ look, size }: { look: ResolvedLook; size: number }) {
+function Head({ look, size, decoded }: { look: ResolvedLook; size: number; decoded?: ReadonlyMap<FaceImage, ImageRef> }) {
   const box = { width: size, height: size };
-  if (!look.custom) return <Image source={look.image} cachePolicy={typeof look.image === "number" ? undefined : "none"} style={box} contentFit="contain" />;
+  if (!look.custom) return <Image source={decoded?.get(look.image) ?? look.image} cachePolicy={typeof look.image === "number" ? undefined : "none"} style={box} contentFit="contain" />;
   const { layers, colors } = look.custom;
   const stack: [FaceImage | null, string | undefined][] = [
     [layers.shell, colors[0]],
@@ -104,7 +104,35 @@ function Head({ look, size }: { look: ResolvedLook; size: number }) {
   ];
   return (
     <View style={box}>
-      {stack.map(([source, color], index) => (source == null ? null : <Image key={index} source={source} cachePolicy={typeof source === "number" ? undefined : "none"} tintColor={color ?? null} style={[fill, box]} contentFit="contain" transition={null} />))}
+      {stack.map(([source, color], index) => (source == null ? null : <Image key={index} source={decoded?.get(source) ?? source} cachePolicy={typeof source === "number" ? undefined : "none"} tintColor={color ?? null} style={[fill, box]} contentFit="contain" transition={null} />))}
+    </View>
+  );
+}
+
+function eyeMarks({ head, ink }: ResolvedLook, eyes: BotkinClip["eyes"]) {
+  const { left, right, y } = head;
+  const open: ReactNode[] = [];
+  const drawn: ReactNode[] = [];
+  [left, right].forEach((x, index) => {
+    const arc = eyes === "smile" || eyes === "sleepy" || (eyes === "wink" && index === 1);
+    if (arc) drawn.push(<Path key={"lid" + index} d={`M${x - 9} ${y + 3}q9 ${eyes === "sleepy" ? 7 : -11} 18 0`} stroke={ink} strokeWidth={5.5} strokeLinecap="round" fill="none" />);
+    else open.push(<Ellipse key={"eye" + index} cx={x} cy={eyes === "curious" && index === 0 ? y - 3 : y} rx={8.5} ry={eyes === "button" ? 8.5 : eyes === "curious" && index === 1 ? 12 : 17} fill={ink} />);
+  });
+  return { open, drawn, place: `translate(${head.tx} ${head.ty}) scale(${head.scale})` };
+}
+
+/** The same idle artwork without any motion subscriptions, for the short-lived voice melt. */
+export type BotkinTexture = { look: ResolvedLook; decoded: ReadonlyMap<FaceImage, ImageRef> };
+
+export function StillBotkin({ texture, size }: { texture: BotkinTexture; size: number }) {
+  const { look, decoded } = texture;
+  const { open, drawn, place } = eyeMarks(look, look.eyes);
+  return (
+    <View style={{ width: size, height: size }}>
+      <Head look={look} size={size} decoded={decoded} />
+      <Svg width={size} height={size} viewBox={BOX} style={fill}>
+        <G transform={place}>{drawn}{open}</G>
+      </Svg>
     </View>
   );
 }
@@ -204,17 +232,9 @@ export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "id
   }, [poses, step, unit]);
   const blink = { transform: [{ scaleY: lids }] };
 
-  // Eyes: open ones go on the blinking layer, drawn lids and the mouth stay on the head.
   const { left, right, y } = head;
-  const open: ReactNode[] = [];
-  const drawn: ReactNode[] = [];
-  [left, right].forEach((x, index) => {
-    const arc = eyes === "smile" || eyes === "sleepy" || (eyes === "wink" && index === 1);
-    if (arc) drawn.push(<Path key={"lid" + index} d={`M${x - 9} ${y + 3}q9 ${eyes === "sleepy" ? 7 : -11} 18 0`} stroke={ink} strokeWidth={5.5} strokeLinecap="round" fill="none" />);
-    else open.push(<Ellipse key={"eye" + index} cx={x} cy={eyes === "curious" && index === 0 ? y - 3 : y} rx={8.5} ry={eyes === "button" ? 8.5 : eyes === "curious" && index === 1 ? 12 : 17} fill={ink} />);
-  });
+  const { open, drawn, place } = eyeMarks(look, eyes);
   if (clip.mouth) drawn.push(<Path key="mouth" transform={`translate(${(left + right) / 2} ${y + 17})`} d={MOUTHS[clip.mouth]} fill={clip.mouth === "laugh" ? ink : "none"} stroke={ink} strokeWidth={3} strokeLinecap="round" />);
-  const place = `translate(${head.tx} ${head.ty}) scale(${head.scale})`;
   const eyeLine = ((head.ty + head.scale * y) / 256) * 100;
 
   const icon = clip.badge ? BADGE_ICONS[clip.badge] : null;

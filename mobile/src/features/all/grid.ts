@@ -20,7 +20,10 @@ export type GridCap = { zone: string; max: number; spill: string };
 /** Each item's key and frame, in the list's order, and the height of the whole grid. */
 export type GridLayout = { keys: string[]; xs: number[]; ys: number[]; ws: number[]; hs: number[]; height: number };
 
-export const emptyKey = (zone: string) => "empty:" + zone;
+export function emptyKey(zone: string) {
+  "worklet";
+  return "empty:" + zone;
+}
 
 /** The list with every group in order: its heading, its tiles, or one empty place when it has none. */
 export function tidy(items: readonly GridItem[]): GridItem[] {

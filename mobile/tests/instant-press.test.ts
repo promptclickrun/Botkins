@@ -7,8 +7,9 @@
 // 3. Tab isolation: background store updates do not re-render a hidden tab's body.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act, createElement as el, Profiler } from "react";
+import { act, createElement as el, Profiler, useRef } from "react";
 import { create } from "zustand";
+import type { ChatSummary } from "../src/link/types";
 import { applyParts, useApp } from "../src/state/store";
 import * as sectionsMod from "../src/features/chat/sections";
 import * as unreadMod from "../src/features/chat/unread";
@@ -126,10 +127,10 @@ test("ChatList chip press with 300 chats commits chip selection before deferred 
   const reanimated = {
     __esModule: true,
     default: { View: "AnimatedView", ScrollView: "AnimatedScrollView" },
-    FadeIn: { duration: () => ({}) },
-    useAnimatedRef: () => ({ current: null }),
+    FadeIn: { duration: () => ({}), delay: () => ({ duration: () => ({}) }) },
+    useAnimatedRef: () => useRef({ current: null }),
     useAnimatedScrollHandler: () => () => {},
-    useSharedValue: (v: unknown) => ({ value: v }),
+    useSharedValue: (v: unknown) => useRef({ value: v }).current,
     useAnimatedStyle: () => ({}),
     useFrameCallback: () => ({ setActive() {} }),
     withTiming: (v: unknown) => v,
@@ -139,6 +140,7 @@ test("ChatList chip press with 300 chats commits chip selection before deferred 
   let chipRenderPicked: string | null = null;
   let boardRenders = 0;
   let boardRowCount = 0;
+  let loadingRenders = 0;
 
   const ui = {
     BackdropLayer: "BackdropLayer",
@@ -154,7 +156,12 @@ test("ChatList chip press with 300 chats commits chip selection before deferred 
     IconTile: "IconTile",
     LinkBanner: "LinkBanner",
     Loading: "Loading",
-    LoadingGrid: (p: Record<string, unknown>) => el("LoadingGrid", p),
+    LOADING_GRID_DELAY_MS: 120,
+    LoadingGrid: (p: Record<string, unknown>) => {
+      assert.equal(p.delay, 0, "mount the faces immediately so their reveal does not wait for the JS list work");
+      loadingRenders++;
+      return el("LoadingGrid", p);
+    },
     Mascot: "Mascot",
     Row: "Row",
     T: "T",
@@ -266,10 +273,11 @@ test("ChatList chip press with 300 chats commits chip selection before deferred 
       },
     },
     "./ChatScreen": { ChatPane: "ChatPane" },
+    "./useMessagePins": { useMessagePins: () => ({ forChat: (chat: ChatSummary) => chat.messagePins }) },
     "./navigate": { openChat: () => {} },
     "./open": { markChatsPageRead: async () => {} },
     "./split": { openFromList: () => {}, useChatSplit },
-    "./sectionMenus": { newSection: () => {} },
+    "./sectionMenus": { newSection: () => {}, sectionActions: () => [], runSectionAction: () => {} },
     "./ChatChips": { ChatChips: ChatChipsStub },
     "./sections": sectionsMod,
     "./unread": unreadMod,
@@ -281,30 +289,47 @@ test("ChatList chip press with 300 chats commits chip selection before deferred 
     picked: string | null;
     boardRenders: number;
     boardRowCount: number;
+    loadingRenders: number;
+    staleResultsHidden: boolean;
   };
   const commits: Commit[] = [];
+  let currentScreen: Awaited<ReturnType<typeof mount>> | undefined;
   const onRender = (_id: string, phase: string, actualDuration: number) => {
+    const hidden = currentScreen?.root.root.findAll(
+      (node) =>
+        node.type === ("View" as never) && node.props.pointerEvents === "none" && node.props.accessibilityElementsHidden === true,
+    ).length > 0;
     commits.push({
       phase,
       actualDuration,
       picked: chipRenderPicked,
       boardRenders,
       boardRowCount,
+      loadingRenders,
+      staleResultsHidden: hidden,
     });
   };
 
-  const screen = await mount(el(Profiler, { id: "ChatList", onRender }, el(ChatListMod.default)));
+  currentScreen = await mount(el(Profiler, { id: "ChatList", onRender }, el(ChatListMod.default)));
+  const screen = currentScreen;
   t.after(screen.unmount);
 
-  // Switch Unread -> All -> Unread -> All and assert each press splits into an urgent chip commit
-  // (0 board renders!) followed by a deferred list commit.
+  // Switch across the expensive filters and assert each press splits into an urgent chip commit
+  // (0 board renders!) followed by a deferred list commit. Custom sections exercise the same
+  // filter path as the reported Group Chats delay.
   const firstCommitTimes: number[] = [];
-  for (let i = 0; i < 6; i++) {
-    const label = i % 2 === 0 ? "Unread" : "All";
-    const expectedValue = i % 2 === 0 ? "unread" : "all";
+  const scenarios = [
+    { label: "Unread", expectedValue: "unread" },
+    { label: "All", expectedValue: "all" },
+    { label: "Running", expectedValue: "running" },
+    { label: "Personal", expectedValue: "section:s2" },
+  ];
+  for (let i = 0; i < 8; i++) {
+    const { label, expectedValue } = scenarios[i % scenarios.length]!;
     commits.length = 0;
     boardRenders = 0;
     boardRowCount = 0;
+    loadingRenders = 0;
     const chip = screen.root.root.findAll((node) => node.type === ("Chip" as never) && node.props.label === label)[0];
     assert.ok(chip, "chip " + label + " exists");
     await act(async () => {
@@ -315,6 +340,8 @@ test("ChatList chip press with 300 chats commits chip selection before deferred 
     const deferred = commits[1]!;
     assert.equal(urgent.picked, expectedValue, "chip selected state updates in the urgent first commit");
     assert.equal(urgent.boardRenders, 0, "urgent first commit must NOT render ChatBoard");
+    assert.ok(urgent.loadingRenders >= 1, "urgent first commit renders LoadingGrid while the new filter settles");
+    assert.equal(urgent.staleResultsHidden, true, "urgent first commit hides and disables stale results instead of tearing them down");
     assert.ok(deferred.boardRenders >= 1, "deferred commit renders ChatBoard for the new filter");
     if (i > 0) firstCommitTimes.push(urgent.actualDuration);
   }

@@ -38,7 +38,7 @@ export type MessageMenuTarget = {
   mine?: string;
   /** When the message was sent. */
   time?: number;
-  /** The chat is pinned, so its item says Unpin. */
+  /** The message is pinned, so its item says Unpin. */
   pinned?: boolean;
   /** The reply is being read aloud, so its item says Stop reading. */
   reading?: boolean;
@@ -67,7 +67,7 @@ export function messageMenuGroups(target: MessageMenuTarget): MenuItem[][] {
   if (a.mainFork) chat.push({ id: "main-fork", label: "Fork in Main chat", disabled: a.busy, run: a.mainFork });
   if (a.fork) chat.push({ id: "fork", label: a.mainFork ? "Fork as new chat" : "Fork from here", disabled: a.busy, run: a.fork });
   if (a.markUnread) chat.push({ id: "unread", label: "Mark unread", run: a.markUnread });
-  if (a.pin) chat.push({ id: "pin", label: target.pinned ? "Unpin chat" : "Pin chat", run: a.pin });
+  if (a.pin) chat.push({ id: "pin", label: target.pinned ? "Unpin message" : "Pin message", run: a.pin });
   if (chat.length) groups.push(chat);
   const words: MenuItem[] = [{ id: "copy", label: "Copy message", run: a.copy }];
   if (target.reading && a.stop) words.push({ id: "stop", label: "Stop reading", run: a.stop });

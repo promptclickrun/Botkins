@@ -357,14 +357,16 @@ Asked for by the owner on 2026-11-20: a person makes sections on the Chats scree
 
 | Call | Answer |
 | --- | --- |
-| `link.chats.addSection(name)` | the new section's id (`cs_` and 11 characters); it goes to the end |
-| `link.chats.renameSection(id, name)` | `null` |
+| `link.chats.addSection(name, filters?, chatId?)` | the new section's id (`cs_` and 11 characters); it goes to the end |
+| `link.chats.renameSection(id, name, filters?)` | `null` |
 | `link.chats.deleteSection(id)` | `null`; its chats stay in the list, in no section. A section that is gone is no error |
 | `link.chats.orderSections(ids)` | `null`; the caller's order. Ids they do not have are dropped; a section not named keeps its place after the named ones |
 | `link.chats.setSection(chatId, sectionId \| null)` | `null`; one of the caller's chats goes in a section, or in none |
 
 - A name is 1 to 40 characters after trimming, with no control character, and no two of a person's sections share one (compared without case). At most 30 sections a person.
-- A chat is in one section or in none. Only a chat the caller is in (started, or was invited to), and only a section of their own.
+- With `chat-section-filters-v1`, a section may also carry `filters?: { keywords?: string[], botIds?: string[] }`. Each chat summary carries the caller’s automatic matches in `matchedSectionIds?: string[]`. The phone includes a chat if its manual section or any automatic match names the selected section.
+- Keywords match case-insensitive substrings of the title or any user or assistant message in the current conversation. Each filter matches any of its values. When both filters are present, both must match. Empty filters leave a manual section. Omitting filters on rename preserves them. On creation, an optional chat ID files that chat in the same operation.
+- A chat has at most one manually assigned section. Only a chat the caller is in (started, or was invited to), and only a section of their own.
 - A member needs `agents.view`, as for the list itself.
 - A chat that is deleted leaves every person's sections. A member who is removed takes theirs along.
 - The computer's sentences: "Give the section a name of up to 40 characters.", "You already have a section with that name.", "You have 30 sections. Delete one first.", "This section no longer exists.", "This chat no longer exists."
@@ -383,6 +385,22 @@ Asked for by the owner on 2026-11-20: a person makes sections on the Chats scree
 - The phone also has a **New section** chip under the search, which makes an empty section; the window makes one from a chat's menu.
 
 **Words. These are final for both apps; they are the words bot sections on Home already use.** "Move to section", "None", "New section…". The prompt: title "New section", line "<chat's title> moves into it.", button "Create section". "Rename section" with "Rename". "Delete “<name>”?" with the line "Its chats stay. They move out of the section." and the button "Delete section". An empty section's line: "No chats here yet." Without the capability the menu has no "Move to section" and the list is as before.
+
+## Message pins (`message-pins-v1`)
+
+A message pin is private to the person who saved it. The host persists it in `team.views[person].messagePins[chatId]`; it is never a chat-level or workspace mutation. A capable host includes `ChatSummary.messagePins` on every accessible chat, as an empty array when that person has no pins.
+
+```ts
+type MessagePin = { index: number; preview: string; time?: number; fork?: string; pinnedAt: number };
+```
+
+Pins are keyed by `(fork, index)`, so one conversation can retain separate pins from separate forks. For a main chat, an omitted fork means the current active fork when one is known (older chats without fork metadata remain forkless). `preview` is derived from the persisted source message, using its text/content fallback (then an attachment name, card title, or `Message`). An add validates that the caller may access the chat and that the index, optional time, and fork exist in that source. An add is idempotent when the saved timestamp still matches; if the same identity now has a different source timestamp, it replaces the stale pin. A remove uses only the saved identity, so it still works after its message or old fork is deleted; when a timestamp is supplied, it must match the saved pin, preventing removal of a replacement. Optional `time` and `fork` sent as `null` are treated as omitted.
+
+| Call | Answer |
+| --- | --- |
+| `link.chats.setMessagePin(chatId, index, pinned, time?, fork?)` | `null`; adds or removes the caller's private pin |
+
+The call requires `agents.view`, as for the chat list. The host's app-side equivalents are `messagePinsFor(person, chatId)` and `setChatMessagePin(person, chatId, index, pinned, time?, fork?)`.
 
 ## A project's artifacts (`project-artifacts-v1`)
 
