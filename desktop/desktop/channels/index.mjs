@@ -5,10 +5,11 @@
 //
 // All configuration mutations are strictly owner-only; no bot tool can call into this manager.
 
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { ChannelAudit } from "./audit.mjs";
 import { prepareOutboundChunks } from "./format.mjs";
+import { createRemoteTurnBridge } from "./remote-bridge.mjs";
 import {
   channelSystemInstructions,
   effectiveChannelApproval,
@@ -35,6 +36,13 @@ import {
 const PAIRING_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const RATE_WINDOW_MS = 60_000;
 const TYPING_INTERVAL_MS = 4_000;
+const REMOTE_TURN_RETENTION_MS = 30 * 60_000;
+const MAX_REMOTE_TURNS = 500;
+const REMOTE_TURN_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function digestValues(values) {
+  return createHash("sha256").update(JSON.stringify(values)).digest("hex");
+}
 
 function generatePairingCode() {
   const bytes = randomBytes(6);
@@ -58,13 +66,15 @@ export class ChannelManager {
    * @param {object} deps.vault - Vault instance (put, get, remove, isRef)
    * @param {object} [deps.adapters] - Map or object of kind -> adapterFactory
    * @param {function} [deps.nodeBridge] - Optional bridge for node-host iMessage operations
+   * @param {object} [deps.remoteTurnBridge] - Optional bridge for running iMessage turns on a paired remote host
    * @param {function} [deps.notifyOwner] - Optional callback({ title, body, connectionId }) when daily cap is hit
    * @param {function} [deps.now] - Clock override for deterministic tests
    */
-  constructor({ workspace, vault, adapters = {}, nodeBridge = null, notifyOwner = null, now = () => Date.now() }) {
+  constructor({ workspace, vault, adapters = {}, nodeBridge = null, remoteTurnBridge = null, notifyOwner = null, now = () => Date.now() }) {
     this.workspace = workspace;
     this.vault = vault;
     this.nodeBridge = nodeBridge;
+    this.remoteTurnBridge = remoteTurnBridge ?? (workspace ? createRemoteTurnBridge(workspace) : null);
     this.notifyOwner = notifyOwner;
     this.now = now;
     this.adapterFactories = new Map(Object.entries(adapters));
@@ -80,6 +90,12 @@ export class ChannelManager {
     this.typingTimers = new Map();
     /** @type {Map<string, { connectionId: string, conversationId: string, threadId?: string, senderId: string }>} */
     this.pendingReplies = new Map();
+    /** @type {Map<string, object>} Incoming remote channel turns keyed by peer-scoped turn id */
+    this.remoteTurns = new Map();
+    /** @type {Map<string, object[]>} FIFO queue of active incoming remote turns per chat id */
+    this.remoteTurnQueue = new Map();
+    /** @type {Map<string, Set<AbortController>>} Active outbound remote turn requests per connection id */
+    this.activeOutboundRemoteTurns = new Map();
 
     this.sandboxDir = workspace?.dir ? join(workspace.dir, "channel-attachments") : null;
     this.audit = new ChannelAudit(workspace?.dir ?? null, {
@@ -157,20 +173,30 @@ export class ChannelManager {
     return this.connections().map((conn) => publicConnection(conn, this.statuses.get(conn.id)));
   }
 
-  /** Returns sanitized connections bound to a specific bot (for the bot page "Published to" badge). */
+  /** Returns sanitized connections bound to a specific local bot (for the bot page "Published to" badge). */
   forBot(botId) {
-    return this.list().filter((c) => c.botId === botId);
+    return this.list().filter((c) => !c.botHostId && c.botId === botId);
   }
 
-  /** Returns the raw connection record for a chat with `chat.channel`, or null. */
+  /** Lists paired remote computers and their available bots for iMessage remote-agent assignment. */
+  async remoteBots() {
+    if (typeof this.remoteTurnBridge?.listRemoteBots !== "function") return [];
+    const list = await this.remoteTurnBridge.listRemoteBots();
+    return Array.isArray(list) ? list : [];
+  }
+
+  /** Returns the raw local connection record for a chat with `chat.channel`, or null. */
   connectionForChat(chat) {
-    const cid = chat?.channel?.connectionId;
-    return cid ? this.connections().find((c) => c.id === cid) ?? null : null;
+    if (!chat?.channel?.connectionId || chat.channel.remoteHostId) return null;
+    return this.connections().find((c) => c.id === chat.channel.connectionId) ?? null;
   }
 
   /** Returns the effective toolProfile ("restricted" | "standard") for a channel chat (fail-closed). */
   toolProfileForChat(chat) {
     if (!chat?.channel) return null;
+    if (chat.channel.remoteHostId) {
+      return chat.channel.toolProfile === "standard" ? "standard" : "restricted";
+    }
     const conn = this.connectionForChat(chat);
     if (!conn) return "restricted";
     return conn.policy?.toolProfile === "standard" ? "standard" : "restricted";
@@ -185,8 +211,18 @@ export class ChannelManager {
 
   /** System instructions injected for a channel chat. */
   systemInstructionsForChat(chat) {
+    if (!chat?.channel) return "";
     const conn = this.connectionForChat(chat);
-    return conn ? channelSystemInstructions(conn) : "";
+    if (conn) return channelSystemInstructions(conn);
+    if (chat.channel.remoteHostId) {
+      return channelSystemInstructions({
+        id: chat.channel.connectionId,
+        kind: chat.channel.kind || "imessage",
+        label: chat.channel.label || "iMessage",
+        policy: { toolProfile: this.toolProfileForChat(chat) },
+      });
+    }
+    return "";
   }
 
   /** Filters tools for a channel chat. */
@@ -215,6 +251,56 @@ export class ChannelManager {
     this.workspace?.notify?.();
   }
 
+  /**
+   * Resolves a local or remote-host bot binding for a connection.
+   * Remote-host bindings (`botHostId`) are only supported on `imessage` connections.
+   */
+  async resolveBotBinding(kind, botRef, botHostRef, { botName = "", botHostName = "", allowEmpty = false } = {}) {
+    const cleanBot = cleanText(String(botRef ?? ""), 120);
+    let cleanHost = cleanText(String(botHostRef ?? ""), 160);
+    const selfId = this.remoteTurnBridge?.selfHostId?.() || "";
+    if (cleanHost && selfId && cleanHost === selfId) {
+      cleanHost = "";
+    }
+
+    if (cleanHost) {
+      if (kind !== "imessage") {
+        throw new Error("Remote host agents are only supported on iMessage channels.");
+      }
+      if (!cleanBot) {
+        throw new Error("Pick an agent on the remote computer.");
+      }
+      let resolvedBotId = cleanBot;
+      let resolvedBotName = cleanText(String(botName ?? ""), 120);
+      let resolvedHostName = cleanText(String(botHostName ?? ""), 120);
+      if (typeof this.remoteTurnBridge?.checkBot === "function") {
+        const check = await this.remoteTurnBridge.checkBot(cleanHost, cleanBot);
+        if (!check?.ok) {
+          throw new Error(check?.detail || `Could not find agent "${cleanBot}" on remote computer "${cleanHost}".`);
+        }
+        resolvedBotId = cleanText(String(check.botId || cleanBot), 120);
+        resolvedBotName = cleanText(String(check.botName || resolvedBotName || resolvedBotId), 120);
+        resolvedHostName = cleanText(String(check.hostName || resolvedHostName || cleanHost), 120);
+      }
+      return {
+        botId: resolvedBotId,
+        botHostId: cleanHost,
+        botName: resolvedBotName || resolvedBotId,
+        botHostName: resolvedHostName || cleanHost,
+      };
+    }
+
+    if (!cleanBot) {
+      if (allowEmpty) return { botId: "", botHostId: "", botName: "", botHostName: "" };
+      throw new Error(`Unknown bot "${botRef}".`);
+    }
+    const localBot =
+      this.workspace.state.bots.find((b) => b.id === cleanBot) ??
+      this.workspace.state.bots.find((b) => b.name.toLowerCase() === cleanBot.toLowerCase());
+    if (!localBot) throw new Error(`Unknown bot "${botRef}".`);
+    return { botId: localBot.id, botHostId: "", botName: "", botHostName: "" };
+  }
+
   /** Adds a new channel connection. Secrets are written to the vault and replaced with refs. */
   async add(input = {}) {
     const kind = cleanText(String(input.kind ?? ""), 32).toLowerCase();
@@ -230,10 +316,11 @@ export class ChannelManager {
       throw new Error(`Unsupported transport "${transport}" for ${kind}.`);
     }
     const label = cleanText(input.label, 80) || `${kind.charAt(0).toUpperCase() + kind.slice(1)} channel`;
-    const botId = cleanText(input.botId, 120);
-    if (botId && !this.workspace.state.bots.some((b) => b.id === botId)) {
-      throw new Error(`Unknown bot "${botId}".`);
-    }
+    const binding = await this.resolveBotBinding(kind, input.botId, input.botHostId, {
+      botName: input.botName,
+      botHostName: input.botHostName,
+      allowEmpty: true,
+    });
     const nodeHostId = kind === "imessage" && transport === "imsg_node"
       ? cleanText(input.nodeHostId, 160)
       : "";
@@ -271,7 +358,12 @@ export class ChannelManager {
       vaultRefs,
       enabled: input.enabled !== false,
       paused: Boolean(input.paused),
-      botId: botId || this.workspace.state.bots[0]?.id || "",
+      botId: binding.botId || this.workspace.state.bots[0]?.id || "",
+      ...(binding.botHostId && {
+        botHostId: binding.botHostId,
+        ...(binding.botName && { botName: binding.botName }),
+        ...(binding.botHostName && { botHostName: binding.botHostName }),
+      }),
       ...(nodeHostId && { nodeHostId }),
       ...(input.webhookRouteId && { webhookRouteId: cleanText(input.webhookRouteId, 80) }),
       policy,
@@ -291,7 +383,7 @@ export class ChannelManager {
     return publicConnection(conn, this.statuses.get(conn.id));
   }
 
-  /** Updates a channel connection (label, botId, secrets, nodeHostId, policy, enabled). */
+  /** Updates a channel connection (label, botId, botHostId, secrets, nodeHostId, policy, enabled). */
   async update(ref, patch = {}) {
     const conn = this.find(ref);
     if (!conn) throw new Error(`Unknown channel "${ref}".`);
@@ -299,12 +391,26 @@ export class ChannelManager {
       const label = cleanText(patch.label, 80);
       if (label) conn.label = label;
     }
-    if (patch.botId !== undefined) {
-      const botId = cleanText(patch.botId, 120);
-      if (botId && !this.workspace.state.bots.some((b) => b.id === botId)) {
-        throw new Error(`Unknown bot "${botId}".`);
+    if (patch.botId !== undefined || patch.botHostId !== undefined) {
+      const targetBot = patch.botId !== undefined ? patch.botId : conn.botId;
+      const targetHost = patch.botHostId !== undefined ? patch.botHostId : "";
+      const binding = await this.resolveBotBinding(conn.kind, targetBot, targetHost, {
+        botName: patch.botName,
+        botHostName: patch.botHostName,
+        allowEmpty: !cleanText(String(targetHost ?? ""), 160),
+      });
+      conn.botId = binding.botId;
+      if (binding.botHostId) {
+        conn.botHostId = binding.botHostId;
+        if (binding.botName) conn.botName = binding.botName;
+        else delete conn.botName;
+        if (binding.botHostName) conn.botHostName = binding.botHostName;
+        else delete conn.botHostName;
+      } else {
+        delete conn.botHostId;
+        delete conn.botName;
+        delete conn.botHostName;
       }
-      conn.botId = botId;
     }
     if (patch.nodeHostId !== undefined && conn.kind === "imessage") {
       const nodeHostId = cleanText(patch.nodeHostId, 160);
@@ -367,16 +473,32 @@ export class ChannelManager {
     return { removed: true, id: conn.id };
   }
 
-  /** Re-binds a connection to a different Botkins bot. */
-  bind(ref, botRef) {
+  /** Re-binds a connection to a different Botkins bot (local, or remote host for iMessage). */
+  async bind(ref, botRef, options = null) {
     const conn = this.find(ref);
     if (!conn) throw new Error(`Unknown channel "${ref}".`);
-    const cleanBot = cleanText(String(botRef ?? ""), 120);
-    const bot =
-      this.workspace.state.bots.find((b) => b.id === cleanBot) ??
-      this.workspace.state.bots.find((b) => b.name.toLowerCase() === cleanBot.toLowerCase());
-    if (!bot) throw new Error(`Unknown bot "${botRef}".`);
-    conn.botId = bot.id;
+    const opts = typeof options === "string"
+      ? { botHostId: options }
+      : options && typeof options === "object"
+        ? options
+        : {};
+    const binding = await this.resolveBotBinding(conn.kind, botRef, opts.botHostId, {
+      botName: opts.botName,
+      botHostName: opts.botHostName,
+      allowEmpty: false,
+    });
+    conn.botId = binding.botId;
+    if (binding.botHostId) {
+      conn.botHostId = binding.botHostId;
+      if (binding.botName) conn.botName = binding.botName;
+      else delete conn.botName;
+      if (binding.botHostName) conn.botHostName = binding.botHostName;
+      else delete conn.botHostName;
+    } else {
+      delete conn.botHostId;
+      delete conn.botName;
+      delete conn.botHostName;
+    }
     conn.updatedAt = this.now();
     this.workspace.save();
     return publicConnection(conn, this.statuses.get(conn.id));
@@ -536,10 +658,24 @@ export class ChannelManager {
     try {
       if (typeof adapter.test === "function") {
         const result = await adapter.test({ connection: conn, secrets, nodeBridge: this.nodeBridge });
+        let ok = Boolean(result?.ok);
+        let state = result?.state || (ok ? "connected" : "auth_error");
+        let detail = scrubSecrets(result?.detail || "", this.allSecretValues());
+        if (ok && conn.botHostId && typeof this.remoteTurnBridge?.checkBot === "function") {
+          const remoteCheck = await this.remoteTurnBridge.checkBot(conn.botHostId, conn.botId);
+          if (!remoteCheck?.ok) {
+            ok = false;
+            state = "disconnected";
+            detail = scrubSecrets(remoteCheck?.detail || "Assigned remote agent is unreachable.", this.allSecretValues());
+          } else {
+            const targetLabel = `${remoteCheck.botName || conn.botName || conn.botId} on ${remoteCheck.hostName || conn.botHostName || conn.botHostId}`;
+            detail = detail ? `${detail} · Agent: ${targetLabel}` : `Agent ready: ${targetLabel}`;
+          }
+        }
         return {
-          ok: Boolean(result?.ok),
-          state: result?.state || (result?.ok ? "connected" : "auth_error"),
-          detail: scrubSecrets(result?.detail || "", this.allSecretValues()),
+          ok,
+          state,
+          detail,
           ...(result?.identity && { identity: result.identity }),
         };
       }
@@ -581,6 +717,17 @@ export class ChannelManager {
     this.workspace?.events?.off?.("turn", this._onTurn);
     for (const timerInfo of this.typingTimers.values()) clearInterval(timerInfo.timer);
     this.typingTimers.clear();
+    for (const controllers of this.activeOutboundRemoteTurns.values()) {
+      for (const ctrl of controllers) ctrl.abort();
+    }
+    this.activeOutboundRemoteTurns.clear();
+    for (const row of this.remoteTurns.values()) {
+      if (row.status === "pending" || row.status === "working") {
+        row.status = "cancelled";
+        this.workspace?.stop?.(row.chatId);
+      }
+    }
+    this.remoteTurnQueue.clear();
     const ids = [...this.running.keys()];
     await Promise.allSettled(ids.map((id) => this.stopConnection(id)));
   }
@@ -629,6 +776,11 @@ export class ChannelManager {
 
   /** Stops one running connection's adapter. */
   async stopConnection(connectionId) {
+    const activeRemote = this.activeOutboundRemoteTurns.get(connectionId);
+    if (activeRemote) {
+      for (const ctrl of activeRemote) ctrl.abort();
+      this.activeOutboundRemoteTurns.delete(connectionId);
+    }
     const entry = this.running.get(connectionId);
     if (!entry) return;
     this.running.delete(connectionId);
@@ -1005,7 +1157,11 @@ export class ChannelManager {
       // Never block inbound turn on workflow listener error.
     }
 
-    // 8. Route through Workspace's existing send/queue path (no second agent loop!).
+    // 8. Route through either the assigned remote host agent (iMessage) or Workspace's local send/queue path.
+    if (conn.botHostId) {
+      return this.dispatchRemoteTurn(conn, event, policy);
+    }
+
     const chat = this.findOrCreateChat(conn, event);
     const safeInbound = { ...event, text: this.scrub(event.text) };
     const framed = frameChannelMessage(safeInbound, conn);
@@ -1053,12 +1209,384 @@ export class ChannelManager {
   }
 
   /**
+   * Dispatches an approved iMessage inbound event to an assigned agent on a remote paired computer,
+   * waits for its reply over `remoteTurnBridge`, and sends the reply back through the local adapter.
+   */
+  dispatchRemoteTurn(conn, event, policy) {
+    if (typeof this.remoteTurnBridge?.runTurn !== "function") {
+      this.audit.record({
+        connectionId: conn.id,
+        kind: conn.kind,
+        senderId: event.sender.id,
+        conversationId: event.conversationId,
+        threadId: event.threadId,
+        decision: "error",
+        reason: "remote_bridge_unavailable",
+      });
+      return { decision: "error", reason: "remote_bridge_unavailable" };
+    }
+
+    conn.dailyUsage.turns += 1;
+    this.workspace.save();
+
+    this.audit.record({
+      connectionId: conn.id,
+      kind: conn.kind,
+      senderId: event.sender.id,
+      conversationId: event.conversationId,
+      threadId: event.threadId,
+      decision: "allowed",
+    });
+
+    const typingKey = `remote:${conn.id}:${event.conversationId}:${event.threadId || ""}`;
+    this.startTyping(typingKey, conn.id, event.conversationId, event.threadId);
+
+    const controller = new AbortController();
+    let activeSet = this.activeOutboundRemoteTurns.get(conn.id);
+    if (!activeSet) {
+      activeSet = new Set();
+      this.activeOutboundRemoteTurns.set(conn.id, activeSet);
+    }
+    activeSet.add(controller);
+
+    const payload = {
+      connectionId: conn.id,
+      kind: conn.kind,
+      label: conn.label,
+      botId: conn.botId,
+      conversationId: event.conversationId,
+      ...(event.threadId && { threadId: event.threadId }),
+      sender: {
+        id: event.sender.id,
+        display: event.sender.display,
+      },
+      text: this.scrub(event.text),
+      isDirect: Boolean(event.isDirect),
+      mentionsBot: Boolean(event.mentionsBot),
+      toolProfile: policy.toolProfile === "standard" ? "standard" : "restricted",
+      notifyPhone: policy.notifyPhone === true,
+    };
+
+    const pending = (async () => {
+      try {
+        const result = await this.remoteTurnBridge.runTurn(conn.botHostId, payload, { signal: controller.signal });
+        if (result?.silent || !result?.reply || !result.reply.trim()) return;
+        const current = this.connections().find((c) => c.id === conn.id);
+        if (!current || !current.enabled || current.paused) return;
+        const live = this.running.get(conn.id);
+        if (!live?.adapter?.send) return;
+        const safeText = scrubSecrets(result.reply.trim(), this.allSecretValues());
+        const chunks = prepareOutboundChunks(safeText, live.adapter.capabilities);
+        if (!chunks.length) return;
+        for (const chunk of chunks) {
+          await live.adapter.send({
+            conversationId: event.conversationId,
+            threadId: event.threadId,
+            text: chunk,
+          });
+        }
+        this.audit.record({
+          connectionId: conn.id,
+          kind: conn.kind,
+          senderId: event.sender.id,
+          conversationId: event.conversationId,
+          threadId: event.threadId,
+          decision: "reply_sent",
+          turnId: result.turnId || "",
+          replyParts: chunks.length,
+        });
+      } catch (err) {
+        if (err?.name === "AbortError" && controller.signal.aborted) return;
+        this.audit.record({
+          connectionId: conn.id,
+          kind: conn.kind,
+          senderId: event.sender.id,
+          conversationId: event.conversationId,
+          threadId: event.threadId,
+          decision: "error",
+          reason: scrubSecrets(err?.message || "remote_turn_failed", this.allSecretValues()),
+        });
+      } finally {
+        this.stopTyping(typingKey);
+        activeSet.delete(controller);
+        if (activeSet.size === 0) this.activeOutboundRemoteTurns.delete(conn.id);
+      }
+    })();
+
+    return { decision: "allowed", remoteHostId: conn.botHostId, pending };
+  }
+
+  /** Finds or creates the dedicated Botkins chat on a remote host for a peer-bridged iMessage thread. */
+  findOrCreateRemoteChat(peer, { connectionId, kind, label, botId, conversationId, threadId, senderDisplay, toolProfile, notifyPhone }) {
+    const threadKey = threadId || "";
+    const existing = this.workspace.state.chats.find(
+      (c) =>
+        c.channel?.remoteHostId === peer.serverId &&
+        c.channel?.connectionId === connectionId &&
+        c.channel?.conversationId === conversationId &&
+        (c.channel?.threadId || "") === threadKey,
+    );
+    if (existing) {
+      if (botId && existing.botId !== botId) {
+        existing.botId = botId;
+        existing.restartSession = true;
+      }
+      existing.channel.label = label;
+      existing.channel.toolProfile = toolProfile;
+      existing.channel.notifyPhone = notifyPhone;
+      existing.channel.remoteHostName = peer.name || existing.channel.remoteHostName || "";
+      this.workspace.save();
+      return existing;
+    }
+    const title = `${label}: ${senderDisplay || conversationId}`.slice(0, 80);
+    const created = this.workspace.createChat(botId, title);
+    const chat = typeof created === "string" ? this.workspace.chat(created) : created;
+    chat.title = title;
+    chat.channel = {
+      connectionId,
+      remoteHostId: peer.serverId,
+      ...(peer.name && { remoteHostName: peer.name }),
+      kind,
+      label,
+      conversationId,
+      ...(threadId && { threadId }),
+      toolProfile,
+      notifyPhone,
+    };
+    this.workspace.save();
+    return chat;
+  }
+
+  pruneRemoteTurns() {
+    const cutoff = this.now() - REMOTE_TURN_RETENTION_MS;
+    for (const [key, row] of this.remoteTurns) {
+      if (row.status !== "pending" && row.status !== "working" && row.updatedAt < cutoff) {
+        this.remoteTurns.delete(key);
+      }
+    }
+    while (this.remoteTurns.size > MAX_REMOTE_TURNS) {
+      const oldestKey = this.remoteTurns.keys().next().value;
+      const oldest = this.remoteTurns.get(oldestKey);
+      if (!oldest || oldest.status === "pending" || oldest.status === "working") break;
+      this.remoteTurns.delete(oldestKey);
+    }
+  }
+
+  remoteTurnSnapshot(row) {
+    return {
+      status: row.status,
+      ...(row.reply && { reply: row.reply }),
+      ...(row.silent && { silent: true }),
+      ...(row.error && { error: row.error }),
+      ...(row.turnId && { turnId: row.turnId }),
+    };
+  }
+
+  /**
+   * Peer-transport handler for `channel.bots`, `channel.submit`, `channel.status`, and `channel.cancel`.
+   * Called by `teamwork-peers.mjs` after same-owner mutual key + live directory verification.
+   */
+  async receiveRemoteTurn(peer, operation, payload = {}) {
+    if (this.workspace?.closing) throw new Error("The destination computer is closing.");
+    const identity = [peer?.profileId, peer?.serverId, peer?.serverKey, peer?.targetId, peer?.targetKey];
+    if (!identity.every((v) => typeof v === "string" && v.length > 0)) {
+      throw new Error("Missing host identity.");
+    }
+
+    if (operation === "channel.bots") {
+      const bots = (this.workspace.state.bots ?? [])
+        .filter((b) => b && !b.hidden && !b.createdBy)
+        .map(({ id, name, role }) => ({
+          id,
+          name,
+          ...(typeof role === "string" && role.trim() && { role: role.trim() }),
+        }));
+      return {
+        hostName: peer.targetName || "",
+        bots,
+      };
+    }
+
+    if (!["channel.submit", "channel.status", "channel.cancel"].includes(operation)) {
+      throw new Error(`Unsupported channel peer operation "${operation}".`);
+    }
+    if (typeof payload?.id !== "string" || !REMOTE_TURN_UUID.test(payload.id)) {
+      throw new Error("Invalid remote channel turn ID.");
+    }
+
+    this.pruneRemoteTurns();
+    const hostHash = digestValues(identity);
+    const key = `${hostHash}:${payload.id}`;
+    let row = this.remoteTurns.get(key);
+
+    if (operation === "channel.cancel") {
+      if (!row) {
+        row = { id: payload.id, hostHash, status: "cancelled", updatedAt: this.now() };
+        this.remoteTurns.set(key, row);
+        return { status: "cancelled" };
+      }
+      if (row.status === "pending" || row.status === "working") {
+        row.status = "cancelled";
+        row.updatedAt = this.now();
+        const queue = this.remoteTurnQueue.get(row.chatId);
+        if (queue) {
+          const idx = queue.indexOf(row);
+          if (idx >= 0) queue.splice(idx, 1);
+          if (queue.length === 0) this.remoteTurnQueue.delete(row.chatId);
+          if (idx === 0) this.workspace?.stop?.(row.chatId);
+        }
+      }
+      return { status: row.status };
+    }
+
+    if (operation === "channel.status") {
+      if (!row) throw new Error("Unknown remote channel turn.");
+      return this.remoteTurnSnapshot(row);
+    }
+
+    // operation === "channel.submit"
+    if (row?.status === "cancelled" && !row.fingerprint) return this.remoteTurnSnapshot(row);
+
+    const kind = cleanText(String(payload.kind ?? ""), 32).toLowerCase();
+    if (kind !== "imessage") {
+      throw new Error("Remote channel turns are only supported for iMessage.");
+    }
+    const connectionId = cleanText(String(payload.connectionId ?? ""), 120);
+    const label = cleanText(String(payload.label ?? ""), 80) || "iMessage";
+    const botRef = cleanText(String(payload.botId ?? ""), 120);
+    const conversationId = cleanText(String(payload.conversationId ?? ""), 240);
+    const threadId = cleanText(String(payload.threadId ?? ""), 240);
+    const senderId = cleanText(String(payload.sender?.id ?? ""), 240);
+    const senderDisplay = cleanText(String(payload.sender?.display ?? senderId), 160);
+    const text = typeof payload.text === "string" ? payload.text : "";
+    if (!connectionId || !botRef || !conversationId || !senderId || text.length > 32_000) {
+      throw new Error("Invalid remote channel message payload.");
+    }
+
+    const fingerprint = digestValues([connectionId, botRef, conversationId, threadId, senderId, text]);
+    if (row) {
+      if (row.fingerprint !== fingerprint) {
+        throw new Error("This remote channel turn ID already identifies a different message.");
+      }
+      return this.remoteTurnSnapshot(row);
+    }
+
+    const bot = (this.workspace.state.bots ?? []).find(
+      (b) => !b.hidden && !b.createdBy && (b.id === botRef || b.name.toLowerCase() === botRef.toLowerCase()),
+    );
+    if (!bot) throw new Error(`Agent "${botRef}" is unavailable on this computer.`);
+
+    const toolProfile = payload.toolProfile === "standard" ? "standard" : "restricted";
+    const notifyPhone = payload.notifyPhone === true;
+    const chat = this.findOrCreateRemoteChat(peer, {
+      connectionId,
+      kind,
+      label,
+      botId: bot.id,
+      conversationId,
+      threadId,
+      senderDisplay,
+      toolProfile,
+      notifyPhone,
+    });
+
+    const syntheticConn = { id: connectionId, kind, label, policy: { toolProfile } };
+    const safeInbound = normalizeInboundEvent({
+      channel: kind,
+      conversationId,
+      ...(threadId && { threadId }),
+      sender: { id: senderId, display: senderDisplay },
+      text: this.scrub(text),
+      isDirect: Boolean(payload.isDirect),
+      mentionsBot: Boolean(payload.mentionsBot),
+    });
+    const framed = frameChannelMessage(safeInbound, syntheticConn);
+
+    row = {
+      id: payload.id,
+      hostHash,
+      fingerprint,
+      chatId: chat.id,
+      status: "working",
+      reply: "",
+      silent: false,
+      error: "",
+      turnId: "",
+      updatedAt: this.now(),
+    };
+    this.remoteTurns.set(key, row);
+    const queue = this.remoteTurnQueue.get(chat.id) ?? [];
+    queue.push(row);
+    this.remoteTurnQueue.set(chat.id, queue);
+
+    const failRow = (err) => {
+      if (row.status !== "pending" && row.status !== "working") return;
+      row.status = "failed";
+      row.error = scrubSecrets(err?.message || "Remote agent turn failed.", this.allSecretValues());
+      row.updatedAt = this.now();
+      const q = this.remoteTurnQueue.get(chat.id);
+      if (q) {
+        const idx = q.indexOf(row);
+        if (idx >= 0) q.splice(idx, 1);
+        if (q.length === 0) this.remoteTurnQueue.delete(chat.id);
+      }
+    };
+
+    try {
+      const submitPromise = this.workspace.submit(chat.id, framed, {
+        title: `${label}: ${senderDisplay}`.slice(0, 100),
+      });
+      if (submitPromise && typeof submitPromise.catch === "function") {
+        submitPromise.catch(failRow);
+      }
+    } catch (err) {
+      failRow(err);
+    }
+
+    return this.remoteTurnSnapshot(row);
+  }
+
+  /**
    * Called whenever a workspace turn finishes. If the chat belongs to a channel connection,
    * formats and splits the reply to the adapter's capabilities and posts it back in-thread.
    */
   async handleTurnFinished({ chat, run }) {
     if (!chat?.channel?.connectionId || !run) return;
     this.stopTyping(chat.id);
+
+    // Remote-bridged channel chat running on this computer for another computer's iMessage channel.
+    if (chat.channel.remoteHostId) {
+      const queue = this.remoteTurnQueue.get(chat.id);
+      if (!queue?.length) return;
+      const row = queue.shift();
+      if (queue.length === 0) this.remoteTurnQueue.delete(chat.id);
+      if (!row || (row.status !== "pending" && row.status !== "working")) return;
+      row.turnId = run.id || "";
+      row.updatedAt = this.now();
+      if (run.status === "Stopped") {
+        row.status = "cancelled";
+        return;
+      }
+      if (run.status === "Error" || run.error) {
+        row.status = "failed";
+        row.error = scrubSecrets(run.error || run.detail || "Remote agent turn failed.", this.allSecretValues());
+        return;
+      }
+      if (run.silent || run.noOutput) {
+        row.status = "done";
+        row.silent = true;
+        return;
+      }
+      const replies = (chat.messages ?? []).filter(
+        (m) => m.role === "assistant" && m.runId === run.id && typeof m.text === "string" && m.text.trim(),
+      );
+      const rawText = replies.map((m) => m.text.trim()).join("\n\n").trim();
+      const safeText = scrubSecrets(rawText, this.allSecretValues());
+      row.status = "done";
+      row.reply = safeText;
+      row.silent = !safeText;
+      return;
+    }
 
     const conn = this.connections().find((c) => c.id === chat.channel.connectionId);
     if (!conn || !conn.enabled || conn.paused) return;

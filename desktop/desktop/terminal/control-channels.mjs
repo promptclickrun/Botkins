@@ -12,12 +12,17 @@ export function channelsApi({ workspace, handlers, bot }) {
 
   return {
     "channels.list": () => handlers.channelsList(),
+    "channels.remoteBots": () => handlers.channelRemoteBots(),
     async "channels.add"([input]) {
       if (!input || typeof input !== "object") throw new ControlError("Provide channel configuration.", "BAD_ARGUMENT");
       const next = { ...input };
       if (next.bot && !next.botId) {
-        const found = bot(next.bot);
-        next.botId = found.id;
+        if (next.botHostId) {
+          next.botId = next.bot;
+        } else {
+          const found = bot(next.bot);
+          next.botId = found.id;
+        }
         delete next.bot;
       }
       return await handlers.channelAdd(next);
@@ -26,8 +31,12 @@ export function channelsApi({ workspace, handlers, bot }) {
       const conn = resolveConnection(ref);
       const next = { ...(patch ?? {}) };
       if (next.bot && !next.botId) {
-        const found = bot(next.bot);
-        next.botId = found.id;
+        if (next.botHostId) {
+          next.botId = next.bot;
+        } else {
+          const found = bot(next.bot);
+          next.botId = found.id;
+        }
         delete next.bot;
       }
       return await handlers.channelUpdate(conn.id, next);
@@ -36,8 +45,12 @@ export function channelsApi({ workspace, handlers, bot }) {
       const conn = resolveConnection(ref);
       return await handlers.channelRemove(conn.id);
     },
-    async "channels.bind"([ref, botRef]) {
+    async "channels.bind"([ref, botRef, options]) {
       const conn = resolveConnection(ref);
+      const opts = typeof options === "string" ? { botHostId: options } : options && typeof options === "object" ? options : null;
+      if (opts?.botHostId) {
+        return await handlers.channelBind(conn.id, botRef, opts);
+      }
       const found = bot(botRef);
       return await handlers.channelBind(conn.id, found.id);
     },

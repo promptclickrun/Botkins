@@ -11,7 +11,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { Check, Lock, ShieldCheck } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { StyleSheet, TextInput, View } from "react-native";
-import type { ChannelDmPolicy, ChannelKind } from "@/link/types";
+import type { ChannelDmPolicy, ChannelKind, ChannelRemoteBotHost } from "@/link/types";
 import { useOnline, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
@@ -21,6 +21,7 @@ import {
   Glass,
   Group,
   Label,
+  Loading,
   radius,
   Row,
   Segmented,
@@ -36,6 +37,7 @@ import {
   CHANNEL_KIND_LIST,
   CHANNEL_KIND_SPECS,
   DM_POLICY_OPTIONS,
+  localBotsForConnection,
   submitAndClearSecrets,
 } from "./logic";
 import { ChannelKindTile, OwnerOnlySheet, PillBadge, StepProgressBar, useIsChannelsOwner } from "./ui";
@@ -156,7 +158,8 @@ export default function AddChannel() {
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   const online = useOnline();
   const channels = usePart("channels") ?? [];
-  const bots = (usePart("bots") ?? []).filter((b) => !b.hidden);
+  const allBots = (usePart("bots") ?? []).filter((b) => !b.hidden);
+  const localBots = localBotsForConnection(allBots);
 
   const replaceMode = params.mode === "replace" && !!params.id;
   const existing = replaceMode ? channels.find((c) => c.id === params.id) : undefined;
@@ -172,7 +175,12 @@ export default function AddChannel() {
   const [kind, setKind] = useState<ChannelKind>(initialKind);
   const [label, setLabel] = useState(existing?.label ?? "");
   const [nodeHostId, setNodeHostId] = useState(existing?.nodeHostId ?? "");
-  const [botId, setBotId] = useState(existing?.botId ?? bots[0]?.id ?? "");
+  const [botId, setBotId] = useState(existing?.botId ?? localBots[0]?.id ?? "");
+  const [botHostId, setBotHostId] = useState(existing?.botHostId ?? "");
+  const [botName, setBotName] = useState(existing?.botName ?? "");
+  const [botHostName, setBotHostName] = useState(existing?.botHostName ?? "");
+  const [remoteHosts, setRemoteHosts] = useState<ChannelRemoteBotHost[]>([]);
+  const [remoteLoading, setRemoteLoading] = useState(false);
   const [dm, setDm] = useState<ChannelDmPolicy>("pairing");
   // Secret tokens live strictly in local component state, sent once, then wiped.
   const [secretDrafts, setSecretDrafts] = useState<Record<string, string>>({});
@@ -181,8 +189,32 @@ export default function AddChannel() {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (!botId && bots[0]?.id) setBotId(bots[0].id);
-  }, [botId, bots]);
+    if (!botId && localBots[0]?.id) setBotId(localBots[0].id);
+  }, [botId, localBots]);
+
+  useEffect(() => {
+    if (replaceMode || kind !== "imessage" || !online) {
+      setRemoteHosts([]);
+      setRemoteLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setRemoteLoading(true);
+    void api
+      .channelRemoteBots()
+      .then((list) => {
+        if (!cancelled) setRemoteHosts(Array.isArray(list) ? list : []);
+      })
+      .catch(() => {
+        if (!cancelled) setRemoteHosts([]);
+      })
+      .finally(() => {
+        if (!cancelled) setRemoteLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [replaceMode, kind, online]);
 
   // Wipe secret state on unmount.
   useEffect(() => {
@@ -200,6 +232,12 @@ export default function AddChannel() {
     setKind(next);
     setSecretDrafts({});
     setErrors({});
+    if (next !== "imessage" && botHostId) {
+      setBotHostId("");
+      setBotName("");
+      setBotHostName("");
+      if (localBots[0]?.id) setBotId(localBots[0].id);
+    }
   }
 
   function validateStep2(): boolean {
@@ -266,7 +304,14 @@ export default function AddChannel() {
             api.channelAdd({
               kind,
               label: label.trim() || `${spec.name} channel`,
-              botId: botId || bots[0]?.id || undefined,
+              botId: botId || localBots[0]?.id || undefined,
+              ...(kind === "imessage" && botHostId
+                ? {
+                    botHostId,
+                    ...(botName ? { botName } : {}),
+                    ...(botHostName ? { botHostName } : {}),
+                  }
+                : {}),
               ...(kind === "imessage" && nodeHostId.trim() ? { nodeHostId: nodeHostId.trim() } : {}),
               policy: { dm },
               ...(Object.keys(payload).length > 0 ? { secrets: payload } : {}),
@@ -539,23 +584,71 @@ export default function AddChannel() {
 
       {step === 3 && !replaceMode && (
         <View style={{ gap: space.lg }}>
-          <View>
-            <Label>Answers as</Label>
-            <Group>
-              {bots.map((bot) => (
-                <Row
-                  key={bot.id}
-                  title={bot.name}
-                  subtitle={bot.role || undefined}
-                  trailing={
-                    bot.id === botId ? (
-                      <Check size={18} color={colors.accentText} strokeWidth={2.5} />
-                    ) : undefined
-                  }
-                  onPress={() => setBotId(bot.id)}
-                />
+          <View style={{ gap: space.md }}>
+            <View>
+              <Label>{kind === "imessage" ? "This computer" : "Answers as"}</Label>
+              <Group>
+                {localBots.map((bot) => (
+                  <Row
+                    key={bot.id}
+                    title={bot.name}
+                    subtitle={bot.role || undefined}
+                    trailing={
+                      !botHostId && bot.id === botId ? (
+                        <Check size={18} color={colors.accentText} strokeWidth={2.5} />
+                      ) : undefined
+                    }
+                    onPress={() => {
+                      setBotId(bot.id);
+                      setBotHostId("");
+                      setBotName("");
+                      setBotHostName("");
+                    }}
+                  />
+                ))}
+              </Group>
+            </View>
+
+            {kind === "imessage" && remoteLoading && remoteHosts.length === 0 && (
+              <View>
+                <Label>Other computers</Label>
+                <Loading label="Loading remote computers" />
+              </View>
+            )}
+
+            {kind === "imessage" &&
+              remoteHosts.map((host) => (
+                <View key={host.hostId}>
+                  <Label>{`${host.hostName}${host.online ? "" : " · Offline"}`}</Label>
+                  <Group>
+                    {host.bots.length > 0 ? (
+                      host.bots.map((bot) => (
+                        <Row
+                          key={`${host.hostId}:${bot.id}`}
+                          title={bot.name}
+                          subtitle={bot.role || undefined}
+                          trailing={
+                            botHostId === host.hostId && botId === bot.id ? (
+                              <Check size={18} color={colors.accentText} strokeWidth={2.5} />
+                            ) : undefined
+                          }
+                          onPress={() => {
+                            setBotId(bot.id);
+                            setBotHostId(host.hostId);
+                            setBotName(bot.name);
+                            setBotHostName(host.hostName);
+                          }}
+                        />
+                      ))
+                    ) : (
+                      <Row
+                        title={host.online ? "No bots on this computer" : "Computer is offline"}
+                        disabled
+                      />
+                    )}
+                  </Group>
+                </View>
               ))}
-            </Group>
           </View>
 
           <View>

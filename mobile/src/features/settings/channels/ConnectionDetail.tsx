@@ -4,9 +4,15 @@
 import { MenuView } from "@react-native-menu/menu";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { Check, Ellipsis, KeyRound, Trash2 } from "lucide-react-native";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Alert, Modal, Platform, View } from "react-native";
-import type { ChannelDmPolicy, ChannelGroupMode, ChannelToolProfile } from "@/link/types";
+import type {
+  ChannelBindOptions,
+  ChannelDmPolicy,
+  ChannelGroupMode,
+  ChannelRemoteBotHost,
+  ChannelToolProfile,
+} from "@/link/types";
 import { useOnline, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
@@ -18,6 +24,7 @@ import {
   Group,
   IconButton,
   Label,
+  Loading,
   Page,
   radius,
   Row,
@@ -36,6 +43,8 @@ import {
   GROUP_MODE_OPTIONS,
   groupSummary,
   limitsSummary,
+  localBotsForConnection,
+  resolveChannelBotName,
   TOOL_PROFILE_OPTIONS,
   transportDisplay,
 } from "./logic";
@@ -64,6 +73,8 @@ export default function ChannelDetail() {
   const [busy, setBusy] = useState<string | null>(null);
   const [testInfo, setTestInfo] = useState<TestInfo | null>(null);
   const [sheet, setSheet] = useState<SubSheet>(null);
+  const [remoteHosts, setRemoteHosts] = useState<ChannelRemoteBotHost[]>([]);
+  const [remoteLoading, setRemoteLoading] = useState(false);
 
   // Groups editor draft
   const [groupsEnabled, setGroupsEnabled] = useState(false);
@@ -75,6 +86,26 @@ export default function ChannelDetail() {
   const [senderRateDraft, setSenderRateDraft] = useState("10");
   const [connRateDraft, setConnRateDraft] = useState("60");
   const [maxLenDraft, setMaxLenDraft] = useState("4000");
+
+  useEffect(() => {
+    if (!conn || conn.kind !== "imessage" || !online || sheet !== "bot") return;
+    let cancelled = false;
+    setRemoteLoading(true);
+    void api
+      .channelRemoteBots(conn.id)
+      .then((list) => {
+        if (!cancelled) setRemoteHosts(Array.isArray(list) ? list : []);
+      })
+      .catch(() => {
+        if (!cancelled) setRemoteHosts([]);
+      })
+      .finally(() => {
+        if (!cancelled) setRemoteLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [conn?.id, conn?.kind, online, sheet]);
 
   if (!owner) return <OwnerOnlyPage title="Channel" />;
 
@@ -94,7 +125,8 @@ export default function ChannelDetail() {
   const policy = effectivePolicy(conn);
   const status = channelStatusMeta(conn);
   const spec = CHANNEL_KIND_SPECS[conn.kind];
-  const boundBot = bots.find((b) => b.id === conn.botId);
+  const localBots = localBotsForConnection(bots, conn.hostId);
+  const boundBotDisplay = resolveChannelBotName(conn, bots);
   const waitingCount = conn.pendingPairings?.length ?? 0;
   const dmDesc = DM_POLICY_OPTIONS.find((o) => o.value === policy.dm)?.description ?? "";
   const identityLine = testInfo?.identity
@@ -159,11 +191,16 @@ export default function ChannelDetail() {
     }
   }
 
-  async function bindBot(botId: string) {
+  async function bindBot(botId: string, options?: ChannelBindOptions) {
     if (!conn) return;
     setBusy("bot");
     try {
-      const ok = await attempt(api.channelBind(conn.id, botId), "Bound bot updated");
+      const ok = await attempt(
+        options?.botHostId
+          ? api.channelBind(conn.id, botId, options)
+          : api.channelBind(conn.id, botId),
+        options?.botHostId ? "Bound remote bot updated" : "Bound bot updated",
+      );
       if (ok) setSheet(null);
     } finally {
       setBusy(null);
@@ -381,7 +418,7 @@ export default function ChannelDetail() {
       <Group>
         <Row
           title="Answers as"
-          value={boundBot?.name ?? "Unbound"}
+          value={boundBotDisplay}
           chevron
           disabled={!online || busy !== null}
           onPress={() => setSheet("bot")}
@@ -471,22 +508,92 @@ export default function ChannelDetail() {
       >
         <Sheet title="Answers as" onClose={() => setSheet(null)}>
           <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-            Choose which bot replies to messages arriving on {conn.label}.
+            {conn.kind === "imessage"
+              ? `Choose a bot on ${conn.hostName || "this computer"} or on a paired remote computer to reply on ${conn.label}.`
+              : `Choose which bot replies to messages arriving on ${conn.label}.`}
           </T>
-          <Group>
-            {bots.map((bot) => (
-              <Row
-                key={bot.id}
-                title={bot.name}
-                subtitle={bot.role || undefined}
-                trailing={
-                  bot.id === conn.botId ? <Check size={18} color={colors.accentText} strokeWidth={2.5} /> : undefined
-                }
-                disabled={busy === "bot"}
-                onPress={() => void bindBot(bot.id)}
-              />
+          <View>
+            {conn.kind === "imessage" && <Label>{conn.hostName || "This computer"}</Label>}
+            <Group>
+              {localBots.map((bot) => (
+                <Row
+                  key={bot.id}
+                  title={bot.name}
+                  subtitle={bot.role || undefined}
+                  trailing={
+                    !conn.botHostId && bot.id === conn.botId ? (
+                      <Check size={18} color={colors.accentText} strokeWidth={2.5} />
+                    ) : undefined
+                  }
+                  disabled={busy === "bot"}
+                  onPress={() => void bindBot(bot.id)}
+                />
+              ))}
+            </Group>
+          </View>
+          {conn.kind === "imessage" && remoteLoading && remoteHosts.length === 0 && (
+            <View>
+              <Label>Other computers</Label>
+              <Loading label="Loading remote computers" />
+            </View>
+          )}
+          {conn.kind === "imessage" &&
+            conn.botHostId &&
+            !remoteHosts.some((h) => h.hostId === conn.botHostId) && (
+              <View>
+                <Label>{`${conn.botHostName || conn.botHostId} · Assigned`}</Label>
+                <Group>
+                  <Row
+                    title={conn.botName || conn.botId}
+                    subtitle={remoteLoading ? "Checking computer…" : "Currently assigned"}
+                    trailing={<Check size={18} color={colors.accentText} strokeWidth={2.5} />}
+                    disabled
+                  />
+                </Group>
+              </View>
+            )}
+          {conn.kind === "imessage" &&
+            remoteHosts.map((host) => (
+              <View key={host.hostId}>
+                <Label>{`${host.hostName}${host.online ? "" : " · Offline"}`}</Label>
+                <Group>
+                  {host.bots.length > 0 ? (
+                    host.bots.map((bot) => (
+                      <Row
+                        key={`${host.hostId}:${bot.id}`}
+                        title={bot.name}
+                        subtitle={bot.role || undefined}
+                        trailing={
+                          conn.botHostId === host.hostId && conn.botId === bot.id ? (
+                            <Check size={18} color={colors.accentText} strokeWidth={2.5} />
+                          ) : undefined
+                        }
+                        disabled={busy === "bot"}
+                        onPress={() =>
+                          void bindBot(bot.id, {
+                            botHostId: host.hostId,
+                            botName: bot.name,
+                            botHostName: host.hostName,
+                          })
+                        }
+                      />
+                    ))
+                  ) : conn.botHostId === host.hostId ? (
+                    <Row
+                      title={conn.botName || conn.botId}
+                      subtitle={host.online ? "Assigned" : "Assigned · computer is offline"}
+                      trailing={<Check size={18} color={colors.accentText} strokeWidth={2.5} />}
+                      disabled
+                    />
+                  ) : (
+                    <Row
+                      title={host.online ? "No bots on this computer" : "Computer is offline"}
+                      disabled
+                    />
+                  )}
+                </Group>
+              </View>
             ))}
-          </Group>
         </Sheet>
       </Modal>
 

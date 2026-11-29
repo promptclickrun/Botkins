@@ -83,7 +83,7 @@ export const channelsCommands = {
                 c.id,
                 c.kind,
                 c.label,
-                c.botId || "-",
+                c.botHostId ? `${c.botName || c.botId} @ ${c.botHostName || c.botHostId}` : c.botId || "-",
                 c.status?.state || (c.paused ? "paused" : c.enabled ? "disconnected" : "disabled"),
                 c.policy?.dm || "pairing",
                 c.policy?.groups?.enabled ? c.policy.groups.mode : "off",
@@ -94,12 +94,39 @@ export const channelsCommands = {
         },
       },
 
+      "remote-bots": {
+        summary: "List bots on paired remote computers available for iMessage channels",
+        usage: "botkins channels remote-bots",
+        async run(context) {
+          const hosts = await context.client.call("channels.remoteBots");
+          context.print(hosts, (items) => {
+            if (!items.length) return "No paired remote computers found. Sign in to the same Botkins profile on another computer first.";
+            const rows = [];
+            for (const host of items) {
+              if (!host.online) {
+                rows.push([host.hostName || host.hostId, host.hostId, "offline", "-", "-"]);
+                continue;
+              }
+              if (!host.bots?.length) {
+                rows.push([host.hostName || host.hostId, host.hostId, "online", "(no bots)", "-"]);
+                continue;
+              }
+              for (const b of host.bots) {
+                rows.push([host.hostName || host.hostId, host.hostId, "online", b.name, b.id]);
+              }
+            }
+            return table(["COMPUTER", "HOST ID", "STATE", "BOT", "BOT ID"], rows);
+          });
+        },
+      },
+
       add: {
         summary: "Add a channel connection (reads tokens from hidden prompt or stdin)",
-        usage: "botkins channels add <kind> [--label <name>] [--bot <bot>] [--node <host-id>] [--dm <policy>] [--disabled]",
+        usage: "botkins channels add <kind> [--label <name>] [--bot <bot>] [--bot-host <host-id>] [--node <host-id>] [--dm <policy>] [--disabled]",
         options: {
           label: { type: "string", value: "name", about: "Display label for this connection" },
           bot: { type: "string", value: "bot", about: "Bot ID or name to bind" },
+          "bot-host": { type: "string", value: "host-id", about: "Remote computer host ID running the assigned bot (iMessage only)" },
           node: { type: "string", value: "host-id", about: "Node host ID (for iMessage via a Mac node host)" },
           dm: { type: "string", value: "policy", about: "DM policy: pairing (default), allowlist, open, or off" },
           disabled: { type: "boolean", about: "Create disabled without connecting yet" },
@@ -115,6 +142,7 @@ export const channelsCommands = {
             kind,
             ...(context.options.label && { label: context.options.label }),
             ...(context.options.bot && { bot: context.options.bot }),
+            ...(context.options["bot-host"] && { botHostId: context.options["bot-host"] }),
             ...(context.options.node && { nodeHostId: context.options.node }),
             enabled: !context.options.disabled,
             ...(context.options.dm && { policy: { dm: context.options.dm } }),
@@ -137,13 +165,23 @@ export const channelsCommands = {
       },
 
       bind: {
-        summary: "Bind a channel connection to a bot",
-        usage: "botkins channels bind <channel> <bot>",
+        summary: "Bind a channel connection to a local bot (or remote host bot for iMessage)",
+        usage: "botkins channels bind <channel> <bot> [--bot-host <host-id>]",
+        options: {
+          "bot-host": { type: "string", value: "host-id", about: "Remote computer host ID running the assigned bot (iMessage only)" },
+        },
         async run(context) {
           const [ref, botRef] = context.args;
-          if (!ref || !botRef) throw usage("Usage: botkins channels bind <channel> <bot>");
-          const updated = await context.client.call("channels.bind", ref, botRef);
-          context.print(updated, (c) => `Bound "${c.label}" (${c.id}) to bot ${c.botId}.`);
+          if (!ref || !botRef) throw usage("Usage: botkins channels bind <channel> <bot> [--bot-host <host-id>]");
+          const botHostId = context.options["bot-host"];
+          const updated = botHostId
+            ? await context.client.call("channels.bind", ref, botRef, { botHostId })
+            : await context.client.call("channels.bind", ref, botRef);
+          context.print(updated, (c) =>
+            c.botHostId
+              ? `Bound "${c.label}" (${c.id}) to remote bot ${c.botName || c.botId} on ${c.botHostName || c.botHostId}.`
+              : `Bound "${c.label}" (${c.id}) to bot ${c.botId}.`,
+          );
         },
       },
 

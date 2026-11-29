@@ -70,6 +70,18 @@ Botkins runs `imsg` directly with an argument array (never a shell), reusing bin
 4. Approve the node grant for `channel.imessage.watch` / `channel.imessage.send`. Inbound events stream over the same-owner encrypted `teamwork-peers` transport and replies run `imsg send --chat-id` on the Mac node.
 5. If macOS has not yet granted Messages Automation on that Mac, Botkins shows **`waiting_permission`** (*"waiting for macOS permission on <node>"*) until you click **Allow** on the Mac.
 
+#### Option 3: Local Mac iMessage with a primary agent on a paired remote host
+
+If Messages runs on your Mac, you can assign a primary bot that runs on another paired Botkins host (for example a cloud VPS) instead of a bot running locally on the Mac:
+
+1. Pair the Mac and the remote host under the same Botkins account so they can reach each other over the encrypted `teamwork-peers` transport.
+2. In **Settings › Channels** (Desktop or Phone) on the iMessage connection, pick a bot under the remote computer's group in the **Bound bot / Answers as** picker — or run:
+   ```sh
+   botkins channels remote-bots
+   botkins channels bind <connection> <bot> --bot-host <remote-host-id>
+   ```
+3. Inbound messages are checked by the Mac's channel policy first (DM pairing/allowlist, group rules, rate limits, daily turn cap, and untrusted framing). Allowed turns are dispatched over `teamwork-peers` (`channel.submit` / `channel.status` / `channel.cancel`) to the remote host, where the assigned bot runs under the channel's `toolProfile` (`restricted` by default, capped approvals) and sends its scrubbed reply back to the Mac to deliver via `imsg send`.
+
 ---
 
 ## Security model
@@ -110,8 +122,10 @@ See `desktop/docs/terminal.md` for full CLI flags. Every command supports `--jso
 
 ```sh
 botkins channels list --json
+botkins channels remote-bots --json
 botkins channels add slack --bot Nova --label "Support Slack"
-botkins channels bind <connection> <bot>
+botkins channels add imessage --bot Alfie --bot-host <remote-host-id>
+botkins channels bind <connection> <bot> [--bot-host <remote-host-id>]
 botkins channels policy <connection> --dm pairing --groups off --tool-profile restricted
 botkins channels pair list --json
 botkins channels pair approve <CODE>

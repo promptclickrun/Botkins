@@ -1216,6 +1216,27 @@ export interface ChannelPolicy {
   };
 }
 
+export interface ChannelRemoteBot {
+  id: string;
+  name: string;
+  role?: string;
+}
+
+export interface ChannelRemoteBotHost {
+  hostId: string;
+  hostName: string;
+  online: boolean;
+  route?: string | null;
+  error?: string | null;
+  bots: ChannelRemoteBot[];
+}
+
+export interface ChannelBindOptions {
+  botHostId?: string | null;
+  botName?: string | null;
+  botHostName?: string | null;
+}
+
 export interface ChannelConnection {
   id: string;
   kind: ChannelKind;
@@ -1224,6 +1245,11 @@ export interface ChannelConnection {
   enabled: boolean;
   paused?: boolean;
   botId: string;
+  botHostId?: string;
+  botName?: string;
+  botHostName?: string;
+  hostId?: string;
+  hostName?: string;
   nodeHostId?: string;
   policy: ChannelPolicy;
   configuredSecrets?: string[];
@@ -1753,11 +1779,15 @@ declare global {
       workflowImportText(raw: string, agentMap?: Record<string, string>): Promise<{ workflow: Workflow; unresolvedAgents: string[] }>;
       // Channel Hooks (owner-only)
       channelsList(): Promise<ChannelConnection[]>;
+      channelRemoteBots(ref?: string | { hostId?: string } | null): Promise<ChannelRemoteBotHost[]>;
       channelAdd(input: {
         kind: ChannelKind;
         label?: string;
         transport?: string;
         botId?: string;
+        botHostId?: string | null;
+        botName?: string | null;
+        botHostName?: string | null;
         nodeHostId?: string;
         secrets?: Record<string, string>;
         policy?: Partial<ChannelPolicy>;
@@ -1765,7 +1795,7 @@ declare global {
       }): Promise<ChannelConnection>;
       channelUpdate(ref: string, patch: Record<string, unknown>): Promise<ChannelConnection>;
       channelRemove(ref: string): Promise<{ removed: boolean }>;
-      channelBind(ref: string, botId: string): Promise<ChannelConnection>;
+      channelBind(ref: string, botId: string, options?: ChannelBindOptions | string): Promise<ChannelConnection>;
       channelSetPolicy(ref: string, patch: Record<string, unknown>): Promise<ChannelConnection>;
       channelPause(ref: string): Promise<ChannelConnection>;
       channelResume(ref: string): Promise<ChannelConnection>;

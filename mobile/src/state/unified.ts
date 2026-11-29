@@ -173,7 +173,7 @@ function scopeChannel(conn: ChannelConnection, s: (id: string) => string, tag?: 
   return {
     ...conn,
     id: s(conn.id),
-    ...(conn.botId ? { botId: s(conn.botId) } : {}),
+    ...(conn.botId && !conn.botHostId ? { botId: s(conn.botId) } : {}),
     ...(tag ?? {}),
   };
 }
@@ -837,6 +837,7 @@ const SETTINGS_HOST_METHODS = new Set([
   "link.devices.rename",
   "link.devices.remove",
   "channelsList",
+  "channelRemoteBots",
   "channelAdd",
   "channelPairList",
   "channelPairApprove",
@@ -906,18 +907,67 @@ export function routeMobileCall(
   args: unknown[],
   ctx: { primaryId: string; settingsHostId: string | null; poolIds: string[] },
 ): MobileRouteResult {
-  // Channel security & host-affinity checks: secrets and bindings never cross hosts.
-  if (method === "channelBind" && args.length >= 2 && typeof args[0] === "string" && typeof args[1] === "string" && args[1]) {
-    const connHost = hostOfId(args[0], ctx.primaryId);
-    const botHost = hostOfId(args[1], ctx.primaryId);
-    if (connHost && botHost && connHost !== botHost) {
-      throw new Error("A channel can only be bound to a bot on the same computer.");
+  // Channel security & host-affinity checks: secrets never cross hosts; only iMessage supports remote-host bots.
+  if (method === "channelRemoteBots") {
+    const firstArg = args[0];
+    let candidate = ctx.settingsHostId ?? ctx.primaryId;
+    if (firstArg && typeof firstArg === "object" && !Array.isArray(firstArg) && typeof (firstArg as { hostId?: unknown }).hostId === "string" && (firstArg as { hostId: string }).hostId) {
+      candidate = (firstArg as { hostId: string }).hostId;
+    } else if (typeof firstArg === "string" && firstArg) {
+      const parsed = parseScopedId(firstArg);
+      candidate = parsed ? parsed.hostId : ctx.primaryId;
+    }
+    const target = ctx.poolIds.includes(candidate) ? candidate : ctx.primaryId;
+    return { kind: "single", hostId: target, args: [] };
+  }
+  if (method === "channelBind" && args.length >= 2 && typeof args[0] === "string") {
+    const connHost = hostOfId(args[0], ctx.primaryId) ?? ctx.primaryId;
+    const rawOpts = args[2];
+    const remoteBotHost =
+      typeof rawOpts === "string"
+        ? rawOpts.trim()
+        : rawOpts && typeof rawOpts === "object" && !Array.isArray(rawOpts) && typeof (rawOpts as { botHostId?: unknown }).botHostId === "string"
+          ? (rawOpts as { botHostId: string }).botHostId.trim()
+          : "";
+    if (remoteBotHost) {
+      const rawConnId = unscopeId(args[0]);
+      const rawBotId = typeof args[1] === "string" ? unscopeId(args[1]) : "";
+      const nextArgs: unknown[] =
+        remoteBotHost === connHost
+          ? [rawConnId, rawBotId]
+          : [
+              rawConnId,
+              rawBotId,
+              typeof rawOpts === "string"
+                ? { botHostId: remoteBotHost }
+                : { ...(rawOpts as Record<string, unknown>), botHostId: remoteBotHost },
+            ];
+      return { kind: "single", hostId: connHost, args: nextArgs };
+    }
+    if (typeof args[1] === "string" && args[1]) {
+      const botHost = hostOfId(args[1], ctx.primaryId);
+      if (connHost && botHost && connHost !== botHost) {
+        throw new Error("A channel can only be bound to a bot on the same computer.");
+      }
     }
   }
   if (method === "channelUpdate" && typeof args[0] === "string" && args[1] && typeof args[1] === "object" && !Array.isArray(args[1])) {
-    const patch = args[1] as { botId?: unknown };
+    const connHost = hostOfId(args[0], ctx.primaryId) ?? ctx.primaryId;
+    const patch = args[1] as Record<string, unknown>;
+    if (typeof patch.botHostId === "string" && patch.botHostId.trim()) {
+      const remoteBotHost = patch.botHostId.trim();
+      const nextPatch: Record<string, unknown> = {
+        ...patch,
+        ...(typeof patch.botId === "string" && patch.botId ? { botId: unscopeId(patch.botId) } : {}),
+      };
+      if (remoteBotHost === connHost) {
+        delete nextPatch.botHostId;
+        delete nextPatch.botName;
+        delete nextPatch.botHostName;
+      }
+      return { kind: "single", hostId: connHost, args: [unscopeId(args[0]), nextPatch, ...args.slice(2)] };
+    }
     if (typeof patch.botId === "string" && patch.botId) {
-      const connHost = hostOfId(args[0], ctx.primaryId);
       const botHost = hostOfId(patch.botId, ctx.primaryId);
       if (connHost && botHost && connHost !== botHost) {
         throw new Error("A channel can only be bound to a bot on the same computer.");
@@ -927,6 +977,22 @@ export function routeMobileCall(
   if (method === "channelAdd" && args[0] && typeof args[0] === "object" && !Array.isArray(args[0])) {
     const input = args[0] as Record<string, unknown>;
     const explicitHost = typeof input.hostId === "string" && input.hostId ? input.hostId : null;
+    const isRemoteImessage = String(input.kind ?? "").toLowerCase() === "imessage" && typeof input.botHostId === "string" && input.botHostId.trim().length > 0;
+    if (isRemoteImessage) {
+      const candidate = explicitHost ?? ctx.settingsHostId ?? ctx.primaryId;
+      const target = ctx.poolIds.includes(candidate) ? candidate : ctx.primaryId;
+      const { hostId: _strip, ...restObj } = input;
+      const nextInput: Record<string, unknown> = {
+        ...restObj,
+        ...(typeof restObj.botId === "string" && restObj.botId ? { botId: unscopeId(restObj.botId) } : {}),
+      };
+      if (String(nextInput.botHostId).trim() === target) {
+        delete nextInput.botHostId;
+        delete nextInput.botName;
+        delete nextInput.botHostName;
+      }
+      return { kind: "single", hostId: target, args: [nextInput, ...args.slice(1)] };
+    }
     const botHost = typeof input.botId === "string" && input.botId ? hostOfId(input.botId, ctx.primaryId) : null;
     if (explicitHost && botHost && explicitHost !== botHost) {
       throw new Error("A channel can only be bound to a bot on the same computer.");

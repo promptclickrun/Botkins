@@ -393,12 +393,37 @@ test("unified desktop routes channel* and chat.cardAction to the owning host, ke
 
   // Host-scoped reads without a connection id follow settingsHost (single host, not broadcast).
   assert.deepEqual(routeUnifiedCall("channelsList", [], { settingsHost: "srv-a" }), { kind: "remote", hostId: "srv-a", name: "channelsList", args: [] });
+  assert.deepEqual(routeUnifiedCall("channelRemoteBots", [], { settingsHost: "srv-a" }), { kind: "remote", hostId: "srv-a", name: "channelRemoteBots", args: [] });
+  assert.deepEqual(routeUnifiedCall("channelRemoteBots", [remoteConn], { settingsHost: LOCAL_HOST_ID }), { kind: "remote", hostId: "srv-a", name: "channelRemoteBots", args: [] });
+  assert.deepEqual(routeUnifiedCall("channelRemoteBots", [{ hostId: "srv-a" }], { settingsHost: LOCAL_HOST_ID }), { kind: "remote", hostId: "srv-a", name: "channelRemoteBots", args: [] });
   assert.deepEqual(routeUnifiedCall("channelLogs", [null, { limit: 50 }], { settingsHost: "srv-a" }), { kind: "remote", hostId: "srv-a", name: "channelLogs", args: [null, { limit: 50 }] });
 
-  // Rescoping channel* results restores scoped IDs.
-  const listed = rescopeResult("channelsList", "srv-a", [{ id: "ch-slack-1", botId: "bot-ops", kind: "slack" }]);
+  // Remote-host iMessage binding routes to the Mac owning the connection, unscopes botId, and preserves botHostId.
+  assert.deepEqual(
+    routeUnifiedCall("channelBind", [remoteConn, otherBot, { botHostId: "srv-b", botName: "Alfie", botHostName: "Cloud" }]),
+    { kind: "remote", hostId: "srv-a", name: "channelBind", args: ["ch-slack-1", "bot-other", { botHostId: "srv-b", botName: "Alfie", botHostName: "Cloud" }] },
+  );
+  // Picking a bot whose botHostId matches the connection's own host collapses to a local binding.
+  assert.deepEqual(
+    routeUnifiedCall("channelBind", [remoteConn, remoteBot, { botHostId: "srv-a" }]),
+    { kind: "remote", hostId: "srv-a", name: "channelBind", args: ["ch-slack-1", "bot-ops"] },
+  );
+  // Adding an iMessage channel with a remote bot routes to the channel's host (not botHostId).
+  assert.deepEqual(
+    routeUnifiedCall("channelAdd", [{ kind: "imessage", label: "Mac", hostId: "srv-a", botId: otherBot, botHostId: "srv-b" }]),
+    { kind: "remote", hostId: "srv-a", name: "channelAdd", args: [{ kind: "imessage", label: "Mac", botId: "bot-other", botHostId: "srv-b" }] },
+  );
+
+  // Rescoping channel* results restores scoped IDs for local bindings, and leaves remote botId unscoped.
+  const listed = rescopeResult("channelsList", "srv-a", [
+    { id: "ch-slack-1", botId: "bot-ops", kind: "slack" },
+    { id: "ch-imsg-1", botId: "bot-alfie", botHostId: "srv-b", botName: "Alfie", botHostName: "Cloud", kind: "imessage" },
+  ]);
   assert.equal(listed[0].id, remoteConn);
   assert.equal(listed[0].botId, remoteBot);
+  assert.equal(listed[1].id, scopeId("srv-a", "ch-imsg-1"));
+  assert.equal(listed[1].botId, "bot-alfie");
+  assert.equal(listed[1].botHostId, "srv-b");
   const logs = rescopeResult("channelLogs", "srv-a", [{ time: 1, connectionId: "ch-slack-1", kind: "slack", decision: "replied", turnId: "t-1" }]);
   assert.equal(logs[0].connectionId, remoteConn);
   assert.equal(logs[0].turnId, scopeId("srv-a", "t-1"));
