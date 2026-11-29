@@ -78,8 +78,8 @@ test("reasoning, usage, context, subagents and todos are recorded for the main a
     emit({ type: "assistant.reasoning_delta", agentId: "sub", data: { reasoningId: "x", deltaContent: "helper" } });
     live = ws.snapshot().thinking[id];
     emit({ type: "assistant.reasoning", data: { reasoningId: "r1", content: "Let me think." } });
-    emit({ type: "assistant.usage", data: { model: "m1", inputTokens: 100, outputTokens: 20, cacheReadTokens: 50, cacheWriteTokens: 30, cost: 1, duration: 900 } });
-    emit({ type: "assistant.usage", agentId: "sub", data: { model: "m2", inputTokens: 10, outputTokens: 5 } });
+    emit({ type: "assistant.usage", data: { model: "m1", inputTokens: 100, outputTokens: 20, cacheReadTokens: 50, cacheWriteTokens: 30, cost: 1, copilotUsage: { totalNanoAiu: 2_500_000_000 }, aiCreditsStatus: "complete", duration: 900 } });
+    emit({ type: "assistant.usage", agentId: "sub", data: { model: "m2", inputTokens: 10, outputTokens: 5, copilotUsage: { totalNanoAiu: 500_000_000 }, aiCreditsStatus: "complete" } });
     emit({ type: "session.usage_info", data: { currentTokens: 3800, tokenLimit: 10000, messagesLength: 4 } });
     emit({ type: "subagent.started", data: { toolCallId: "a1", agentName: "explore", agentDisplayName: "Explorer", agentDescription: "Looks around" } });
     emit({ type: "subagent.started", data: { toolCallId: "a2", agentName: "task", agentDisplayName: "Task", agentDescription: "" } });
@@ -112,8 +112,8 @@ test("reasoning, usage, context, subagents and todos are recorded for the main a
   assert.equal(run.reasoning[0].text, "Let me think.");
   assert.ok(run.reasoning[0].finished >= run.reasoning[0].started);
   // The Copilot runtime's input holds the cache (100 = 20 uncached + 50 read + 30 written); the run
-  // counts the uncached input. Both cache counts are kept, 0 when a backend used none.
-  assert.deepEqual(run.usage, { input: 30, output: 25, cacheRead: 50, cacheWrite: 30, cost: 1, durationMs: 900, model: "m1" });
+  // counts the uncached input, and turns Copilot nano-AIU into USD ($0.01/credit) while ignoring the raw multiplier.
+  assert.deepEqual(run.usage, { input: 30, output: 25, cacheRead: 50, cacheWrite: 30, cost: 0.03, aiCredits: 3, durationMs: 900, model: "m1" });
   // The window's makeup is kept for the context details popup; updatedAt is the time it was recorded.
   const { updatedAt, ...context } = chat.context;
   assert.ok(updatedAt > 0);

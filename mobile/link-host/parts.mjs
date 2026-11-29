@@ -63,6 +63,18 @@ function chatSummary(chat) {
   };
 }
 
+/** Drop legacy Copilot multiplier `cost` before sending runs over the link (only USD costs stay). */
+function cleanUsage(run) {
+  const u = run?.usage;
+  if (!u) return undefined;
+  const copilot = run.model?.provider === "copilot" || run.model?.harness === "copilot";
+  if (copilot && Number.isFinite(u.cost) && !Number.isFinite(u.aiCredits)) {
+    const { cost: _multiplier, ...rest } = u;
+    return rest;
+  }
+  return u;
+}
+
 function runSummary(run) {
   const work = formatFeedWork(run);
   return {
@@ -82,7 +94,7 @@ function runSummary(run) {
     ...(run.panelId && { panelId: run.panelId }),
     ...(run.scheduleId != null && { scheduleId: run.scheduleId }),
     ...(run.notifyTargets && { notifyTargets: run.notifyTargets }),
-    ...(run.usage && { usage: run.usage }),
+    ...(run.usage && { usage: cleanUsage(run) }),
   };
 }
 
@@ -97,6 +109,7 @@ const clippedStep = (s) => interned(s, (s) => ({ ...s, ...(s.input?.length > STE
 function runDetail(run) {
   return {
     ...run,
+    ...(run.usage && { usage: cleanUsage(run) }),
     ...(run.steps && { steps: run.steps.map(clippedStep) }),
     ...(run.teamwork && { teamwork: run.teamwork.map((ask) => ({ ...ask, ...(ask.steps && { steps: ask.steps.map(clippedStep) }) })) }),
   };

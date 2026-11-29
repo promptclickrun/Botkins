@@ -59,7 +59,8 @@ export function recordCanvas(run, chat, task, { type, data, agentId }) {
       u.output += data.outputTokens || 0;
       u.cacheRead = (u.cacheRead || 0) + (data.cacheReadTokens || 0);
       u.cacheWrite = (u.cacheWrite || 0) + (data.cacheWriteTokens || 0);
-      if (typeof data.cost === "number") u.cost = (u.cost || 0) + data.cost;
+      if (Number.isFinite(data.cost)) u.cost = Math.round(((u.cost || 0) + data.cost) * 1e11) / 1e11;
+      if (Number.isFinite(data.aiCredits)) u.aiCredits = Math.round(((u.aiCredits || 0) + data.aiCredits) * 1e9) / 1e9;
       if (data.duration) u.durationMs = (u.durationMs || 0) + data.duration;
       if (!agentId && data.model) u.model = data.model;
       return true;

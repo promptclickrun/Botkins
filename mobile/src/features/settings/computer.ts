@@ -169,6 +169,26 @@ export function tokens(count: number): string {
   return String(Math.round(count));
 }
 
+const usd = new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", maximumFractionDigits: 2 });
+
+/** A USD cost, showing "<$0.01" for positive sub-cent totals. */
+export const formatMoney = (amount: number): string => (amount > 0 && amount < 0.01 ? "<$0.01" : usd.format(amount));
+
+/** A Copilot AI-credit count: "2.5", "142", "<0.01". */
+export const formatCredits = (count: number): string =>
+  count > 0 && count < 0.01 ? "<0.01" : count >= 100 ? Math.round(count).toLocaleString() : count.toLocaleString(undefined, { maximumFractionDigits: count >= 1 ? 1 : 2 });
+
+/** Secondary note under the Cost metric: AI credits and/or partial priced-turn count. */
+export function costNote(totals: UsageTotals): string | undefined {
+  const parts: string[] = [];
+  if ((totals.aiCredits ?? 0) > 0) {
+    const value = formatCredits(totals.aiCredits!);
+    parts.push(value + (value === "1" ? " AI credit" : " AI credits"));
+  }
+  if (totals.priced > 0 && totals.priced < totals.turns) parts.push("From " + totals.priced + " priced turns");
+  return parts.length > 0 ? parts.join(" · ") : undefined;
+}
+
 /** A cache hit rate as a whole percent ("<1%" under one), or "" when the computer didn't count one. */
 export const cachePercent = (rate: number | null | undefined) => (typeof rate !== "number" ? "" : rate > 0 && rate < 0.01 ? "<1%" : Math.round(rate * 100) + "%");
 

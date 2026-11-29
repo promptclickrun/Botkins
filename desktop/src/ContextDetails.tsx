@@ -4,6 +4,16 @@ import { X } from "lucide-react";
 import type { Chat, Run } from "./types";
 
 const n = (v?: number) => (v ?? 0).toLocaleString();
+const money = (v: number) => (v > 0 && v < 0.01 ? "<$0.01" : "$" + (v >= 100 ? v.toFixed(0) : v.toFixed(2)));
+const credits = (v: number) =>
+  v > 0 && v < 0.01 ? "<0.01" : v >= 100 ? Math.round(v).toLocaleString() : v.toLocaleString(undefined, { maximumFractionDigits: v >= 1 ? 1 : 2 });
+const runUsdCost = (r: Run) => {
+  const u = r.usage;
+  if (!Number.isFinite(u?.cost)) return null;
+  const copilot = r.model?.provider === "copilot" || r.model?.harness === "copilot";
+  if (copilot && !Number.isFinite(u?.aiCredits)) return null;
+  return u!.cost!;
+};
 const ago = (t?: number) => {
   if (!t) return "";
   const m = Math.round((Date.now() - t) / 60000);
@@ -72,13 +82,18 @@ export default function ContextDetails({
       ].filter((fact) => fact.value)
     : [];
   const total = used.reduce(
-    (t, r) => ({
-      input: t.input + (r.usage!.input || 0),
-      output: t.output + (r.usage!.output || 0),
-      cacheRead: t.cacheRead + (r.usage!.cacheRead || 0),
-      cost: t.cost + (r.usage!.cost || 0),
-    }),
-    { input: 0, output: 0, cacheRead: 0, cost: 0 },
+    (t, r) => {
+      const usd = runUsdCost(r);
+      return {
+        input: t.input + (r.usage!.input || 0),
+        output: t.output + (r.usage!.output || 0),
+        cacheRead: t.cacheRead + (r.usage!.cacheRead || 0),
+        cost: t.cost + (usd ?? 0),
+        priced: t.priced + (usd !== null ? 1 : 0),
+        aiCredits: t.aiCredits + (Number.isFinite(r.usage!.aiCredits) ? r.usage!.aiCredits! : 0),
+      };
+    },
+    { input: 0, output: 0, cacheRead: 0, cost: 0, priced: 0, aiCredits: 0 },
   );
   return (
     <div className="context-details" role="dialog" aria-label="Context window details" tabIndex={-1} ref={box}>
@@ -179,10 +194,16 @@ export default function ContextDetails({
             <dt>Output</dt>
             <dd>{n(total.output)}</dd>
           </div>
-          {total.cost > 0 && (
+          {total.priced > 0 && (
             <div>
-              <dt>Premium requests</dt>
-              <dd>{total.cost.toLocaleString(undefined, { maximumFractionDigits: 2 })}</dd>
+              <dt>Cost</dt>
+              <dd>{money(total.cost)}</dd>
+            </div>
+          )}
+          {total.aiCredits > 0 && (
+            <div>
+              <dt>AI credits</dt>
+              <dd>{credits(total.aiCredits)}</dd>
             </div>
           )}
         </dl>

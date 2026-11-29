@@ -9,7 +9,7 @@ import { compactNumber } from "@/state/time";
 import { BotAvatar, Button, EmptyState, Group, Label, Loading, Page, Row, Segmented, space, T, useTheme } from "@/ui";
 import { useProviderUsage } from "@/state/providerUsage";
 import { Limits } from "./Limits";
-import { cachePercent, shareLine, tokens, type UsageDay, usageDays } from "./computer";
+import { cachePercent, costNote, formatMoney, shareLine, tokens, type UsageDay, usageDays } from "./computer";
 import { Card } from "./shared";
 
 type Range = "7" | "30" | "90";
@@ -19,7 +19,6 @@ const RANGES: { value: Range; label: string }[] = [
   { value: "90", label: "90 days" },
 ];
 
-const money = new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", maximumFractionDigits: 2 });
 const shortDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
 const localToday = () => {
   const now = new Date();
@@ -154,7 +153,7 @@ export default function Usage() {
           <View style={{ gap: space.md }}>
             <View style={{ flexDirection: "row", gap: space.md }}>
               <Metric label="Turns" value={compactNumber(totals.turns)} />
-              <Metric label="Cost" value={totals.priced > 0 ? money.format(totals.cost) : "—"} note={totals.priced > 0 && totals.priced < totals.turns ? "From " + totals.priced + " priced turns" : undefined} />
+              <Metric label="Cost" value={totals.priced > 0 ? formatMoney(totals.cost) : "—"} note={costNote(totals)} />
             </View>
             <View style={{ flexDirection: "row", gap: space.md }}>
               <Metric label="Input tokens" value={tokens(totals.input)} note={totals.cacheRead > 0 ? "+ " + tokens(totals.cacheRead) + " from cache" : undefined} />
@@ -176,7 +175,7 @@ export default function Usage() {
               <Label>By model</Label>
               <Group>
                 {report.byModel.map((item) => (
-                  <Row key={item.model} title={item.model} subtitle={shareLine(item)} value={item.priced > 0 ? money.format(item.cost) : undefined} />
+                  <Row key={item.model} title={item.model} subtitle={shareLine(item)} value={item.priced > 0 ? formatMoney(item.cost) : undefined} />
                 ))}
               </Group>
             </View>
@@ -192,7 +191,7 @@ export default function Usage() {
                     leading={<BotAvatar bot={bots.find((bot) => bot.id === item.botId) ?? { id: item.botId }} size={32} badge={false} />}
                     title={item.name}
                     subtitle={shareLine(item)}
-                    value={item.priced > 0 ? money.format(item.cost) : undefined}
+                    value={item.priced > 0 ? formatMoney(item.cost) : undefined}
                   />
                 ))}
               </Group>

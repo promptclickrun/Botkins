@@ -139,8 +139,16 @@ test("a chat's replies: the latest one's tokens and the totals, each run once", 
   const runs = chatRuns("c1", recent, loaded);
   assert.deepEqual(runs.map((r) => r.id), ["r2", "r3", "r1"]);
   const summary = usageSummary(runs);
-  assert.deepEqual(summary, { latest: { input: 300, output: 30, cost: 1 }, replies: 3, input: 600, output: 60, cacheRead: 50, cost: 1 });
-  assert.deepEqual(usageSummary([]), { latest: undefined, replies: 0, input: 0, output: 0, cacheRead: 0, cost: 0 });
+  assert.deepEqual(summary, { latest: { input: 300, output: 30, cost: 1 }, replies: 3, input: 600, output: 60, cacheRead: 50, cost: 1, priced: 1, aiCredits: 0 });
+  assert.deepEqual(usageSummary([]), { latest: undefined, replies: 0, input: 0, output: 0, cacheRead: 0, cost: 0, priced: 0, aiCredits: 0 });
+  // Legacy Copilot runs without aiCredits drop their multiplier cost; runs with aiCredits count both USD and credits.
+  const mixed = usageSummary([
+    { ...run("legacy", 1, { input: 100, output: 10, cost: 3 }), model: { provider: "copilot" } },
+    { ...run("modern", 2, { input: 100, output: 10, cost: 0.025, aiCredits: 2.5 }), model: { provider: "copilot" } },
+  ]);
+  assert.equal(mixed.cost, 0.025);
+  assert.equal(mixed.priced, 1);
+  assert.equal(mixed.aiCredits, 2.5);
 });
 
 test("a model shows only the facts its provider gave", () => {

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { REMOTE_METHODS } from "../link-host/methods.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import { liveTurnDisplay } from "../src/features/chat/liveDisplay";
-import { clockToDate, dateToClock, desktopFonts, desktopFontShown, everyBotAllowed, grantSummary, isHexColor, isUsualMenu, isUsualOrder, megabytes, menuOf, movePlace, placeMoved, placeName, PLACES, placeOrder, placeShown, spacesShown, usualMenu, platformName, shareLine, tokens, usageDays, cachePercent } from "../src/features/settings/computer";
+import { clockToDate, costNote, dateToClock, desktopFonts, desktopFontShown, everyBotAllowed, formatCredits, formatMoney, grantSummary, isHexColor, isUsualMenu, isUsualOrder, megabytes, menuOf, movePlace, placeMoved, placeName, PLACES, placeOrder, placeShown, spacesShown, usualMenu, platformName, shareLine, tokens, usageDays, cachePercent } from "../src/features/settings/computer";
 import { filterSkills, folderName, skillOrigin, skillsIn } from "../src/features/skills/shared";
 import { importText, keyHeaderOf, listText } from "../src/features/tools/shared";
 import type { SkillInfo, UsageReport } from "../src/link/types";
@@ -122,6 +122,15 @@ test("about, storage and usage figures", () => {
   assert.equal(cachePercent(0.004), "<1%");
   assert.equal(cachePercent(0), "0%");
   assert.equal(cachePercent(undefined), "");
+  assert.equal(formatMoney(0.004), "<$0.01");
+  assert.equal(formatMoney(0), "$0.00");
+  assert.equal(formatMoney(1.25), "$1.25");
+  assert.equal(formatCredits(0.004), "<0.01");
+  assert.equal(formatCredits(2.5), "2.5");
+  assert.equal(formatCredits(142.4), "142");
+  assert.equal(costNote({ turns: 4, input: 0, output: 0, cacheRead: 0, cost: 0.01, aiCredits: 1, priced: 4 }), "1 AI credit");
+  assert.equal(costNote({ turns: 4, input: 0, output: 0, cacheRead: 0, cost: 0.025, aiCredits: 2.5, priced: 2 }), "2.5 AI credits · From 2 priced turns");
+  assert.equal(costNote({ turns: 2, input: 0, output: 0, cacheRead: 0, cost: 0.5, priced: 2 }), undefined);
 
   const today = Date.UTC(2026, 10, 19);
   const totals = { cacheRead: 0, cost: 0, priced: 0 };

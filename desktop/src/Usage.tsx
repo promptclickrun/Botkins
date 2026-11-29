@@ -10,7 +10,16 @@ const api = window.botkins;
 const RANGES = [7, 30, 90];
 const tokens = (n: number) =>
   n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + "K" : String(n);
-const money = (n: number) => "$" + (n >= 100 ? n.toFixed(0) : n.toFixed(2));
+const money = (n: number) => (n > 0 && n < 0.01 ? "<$0.01" : "$" + (n >= 100 ? n.toFixed(0) : n.toFixed(2)));
+const credits = (n: number) => {
+  const value =
+    n > 0 && n < 0.01
+      ? "<0.01"
+      : n >= 100
+        ? Math.round(n).toLocaleString()
+        : n.toLocaleString(undefined, { maximumFractionDigits: n >= 1 ? 1 : 2 });
+  return value + (value === "1" ? " AI credit" : " AI credits");
+};
 /** A cache hit rate as a whole percent, under 1% shown as "<1%". */
 const percent = (rate: number) => (rate > 0 && rate < 0.01 ? "<1%" : Math.round(rate * 100) + "%");
 const hasRate = (t: UsageTotals): t is UsageTotals & { cacheHitRate: number } => typeof t.cacheHitRate === "number";
@@ -139,7 +148,16 @@ export default function Usage({ runCount }: { runCount: number }) {
             <div className="metric">
               <small>Cost</small>
               <strong>{t.priced ? money(t.cost) : "—"}</strong>
-              {t.priced > 0 && t.priced < t.turns && <small>From {t.priced} priced turns</small>}
+              {((t.aiCredits ?? 0) > 0 || (t.priced > 0 && t.priced < t.turns)) && (
+                <small>
+                  {[
+                    (t.aiCredits ?? 0) > 0 && credits(t.aiCredits!),
+                    t.priced > 0 && t.priced < t.turns && "From " + t.priced + " priced turns",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </small>
+              )}
             </div>
           </div>
           <section className="usage-chart" aria-label="Tokens by day">

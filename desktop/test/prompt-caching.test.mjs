@@ -11,7 +11,7 @@ import { SessionPrompts, contextNote, lineDelta, stableTools, toolChanges } from
 import { usageData } from "../desktop/providers/provider.mjs";
 import { copilotUsageData } from "../desktop/providers/copilot/index.mjs";
 import { acpUsage } from "../desktop/providers/acp/index.mjs";
-import { cacheHitRate, usageCsv, usageReport } from "../desktop/usage.mjs";
+import { cacheHitRate, runCost, usageCsv, usageReport } from "../desktop/usage.mjs";
 import { chatgptTurn, planRequest } from "../desktop/harness/chatgpt.mjs";
 
 /** A workspace on the fake Copilot runtime, with every session's spec as the provider was given it. */
@@ -183,6 +183,33 @@ test("every provider's usage is counted the same way: input is the input the cac
   assert.deepEqual(copilotUsageData({ model: "claude-opus-5.5", inputTokens: 9412, outputTokens: 30, cacheReadTokens: 9000, cacheWriteTokens: 400, duration: 800 }), {
     model: "claude-opus-5.5", duration: 800, inputTokens: 12, outputTokens: 30, cacheReadTokens: 9000, cacheWriteTokens: 400,
   });
+  // Copilot SDK `cost` is a non-USD model multiplier and is stripped; `copilotUsage.totalNanoAiu`
+  // converts to USD at 1e9 nano-AIU = 1 AI credit = $0.01 USD.
+  const creditUsage = copilotUsageData({
+    model: "claude-opus-4.6",
+    inputTokens: 1000,
+    outputTokens: 50,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    cost: 3,
+    copilotUsage: { totalNanoAiu: 2_500_000_000 },
+    aiCreditsStatus: "complete",
+  });
+  assert.equal(creditUsage.cost, 0.025);
+  assert.equal(creditUsage.aiCredits, 2.5);
+  // Zero nano-AIU with complete billing is a real $0.00 turn; unavailable, legacy multiplier-only, or BYOK calls omit cost.
+  const freeUsage = copilotUsageData({ model: "gpt-4.1", inputTokens: 100, outputTokens: 10, cost: 0, copilotUsage: { totalNanoAiu: 0 }, aiCreditsStatus: "complete" });
+  assert.equal(freeUsage.cost, 0);
+  assert.equal(freeUsage.aiCredits, 0);
+  const legacyUsage = copilotUsageData({ model: "claude-sonnet-4.6", inputTokens: 100, outputTokens: 10, cost: 1 });
+  assert.equal(legacyUsage.cost, undefined);
+  assert.equal(legacyUsage.aiCredits, undefined);
+  const unavailableUsage = copilotUsageData({ model: "claude-opus-4.6", inputTokens: 100, outputTokens: 10, cost: 3, copilotUsage: { totalNanoAiu: 0 }, aiCreditsStatus: "unavailable" });
+  assert.equal(unavailableUsage.cost, undefined);
+  assert.equal(unavailableUsage.aiCredits, undefined);
+  const byokUsage = copilotUsageData({ model: "claude-opus-4.6", inputTokens: 100, outputTokens: 10, cost: 1, isByok: true, copilotUsage: { totalNanoAiu: 1_000_000_000 } });
+  assert.equal(byokUsage.cost, undefined);
+  assert.equal(byokUsage.aiCredits, undefined);
   // ACP counts each kind apart; an agent whose total shows its input held the cache has it taken out.
   assert.equal(acpUsage({ inputTokens: 100, outputTokens: 20, cachedReadTokens: 50, totalTokens: 170 }, "m").inputTokens, 100);
   assert.equal(acpUsage({ inputTokens: 100, outputTokens: 20, cachedReadTokens: 50, totalTokens: 120 }, "m").inputTokens, 50);
@@ -212,6 +239,35 @@ test("the cache hit rate counts only turns recorded the current way, and the exp
   assert.match(csv[0], /,provider,cache_write_tokens$/);
   assert.match(csv[2], /,100$/);
   assert.match(csv[1], /,$/, "an old turn has no cache write count");
+});
+
+test("usage totals and CSV count Copilot AI-credit USD costs and exclude legacy Copilot multipliers", () => {
+  const now = Date.UTC(2026, 10, 25, 12);
+  const state = {
+    bots: [{ id: "pip", name: "Pip" }],
+    chats: [{ id: "c", botId: "pip", title: "Chat" }],
+    runs: [
+      // Legacy Copilot run: stored the non-USD model multiplier in `cost` with no `aiCredits`.
+      { id: "legacy", chatId: "c", time: now - 3000, status: "Completed", title: "Legacy", model: { provider: "copilot", model: "claude-opus-4.6" }, usage: { input: 100, output: 20, cost: 3, model: "claude-opus-4.6" } },
+      // Current Copilot run: recorded from AI credits ($0.01 / credit).
+      { id: "credits", chatId: "c", time: now - 2000, status: "Completed", title: "Credits", model: { provider: "copilot", model: "claude-opus-4.6" }, usage: { input: 100, output: 20, cost: 0.025, aiCredits: 2.5, model: "claude-opus-4.6" } },
+      // Metered non-Copilot API run (USD directly, no aiCredits).
+      { id: "claude", chatId: "c", time: now - 1000, status: "Completed", title: "Claude", model: { provider: "claude", model: "claude-sonnet-4-6" }, usage: { input: 100, output: 20, cost: 0.15, model: "claude-sonnet-4-6" } },
+    ],
+  };
+  assert.equal(runCost(state.runs[0]), null);
+  assert.equal(runCost(state.runs[1]), 0.025);
+  assert.equal(runCost(state.runs[2]), 0.15);
+  const report = usageReport(state, { days: 7, now, timeZone: "UTC" });
+  assert.equal(report.totals.turns, 3);
+  assert.equal(report.totals.priced, 2);
+  assert.ok(Math.abs(report.totals.cost - 0.175) < 1e-9);
+  assert.equal(report.totals.aiCredits, 2.5);
+  const csv = usageCsv(state, { days: 7, now, timeZone: "UTC" }).trim().split("\n");
+  const costCol = csv[0].split(",").indexOf("cost");
+  assert.equal(csv[1].split(",")[costCol], "", "legacy Copilot multiplier is omitted from CSV cost");
+  assert.equal(csv[2].split(",")[costCol], "0.025");
+  assert.equal(csv[3].split(",")[costCol], "0.15");
 });
 
 test("a session's record outlives a restart; a temporary session's stays in memory, and an unused one is swept", (t) => {
