@@ -46,7 +46,7 @@ function ensureReduceTransparencyListener() {
   }
 }
 
-function useReduceTransparency(): boolean {
+export function useReduceTransparency(): boolean {
   return useSyncExternalStore(
     (listener) => {
       ensureReduceTransparencyListener();

@@ -87,9 +87,10 @@ test("the frost is whole to the middle of the buttons and gone by the foot of th
   // Tucked away, it moves up to sit behind the small pill: whole in the pill's upper half, gone a little under it.
   assert.ok(frost.whole - frost.tuck > top && frost.whole - frost.tuck < top + TUCK.pill / 2);
   assert.ok(frost.end - frost.tuck > top + TUCK.pill && frost.end - frost.tuck < top + TUCK.pill + 24);
-  // Under the message box: whole under its lower part, gone just over its top, and never a negative reach.
-  assert.deepEqual(frostUnder(150), { whole: 120, end: 164 });
+  // Under the message box and status capsule: strong blur behind the dock, feathered smoothly above it, and zero when unmeasured.
+  assert.deepEqual(frostUnder(150), { whole: 138, end: 184 });
   assert.equal(frostUnder(10).whole, 0);
+  assert.deepEqual(frostUnder(0), { whole: 0, end: 0 });
 });
 
 test("a carousel arrangement survives serialization, host regrouping, and a computer temporarily going away", async () => {
