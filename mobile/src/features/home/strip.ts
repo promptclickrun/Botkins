@@ -127,7 +127,8 @@ export function frostOf(top: number, size: number = STRIP.face) {
   };
 }
 
-/** The frost under the message box, `dock` points tall with the room beneath it: whole under its lower part, gone just over its top. */
+/** The frost under the message box and status capsule, `dock` points tall: strong blur behind the dock and smoothly feathered above it. */
 export function frostUnder(dock: number) {
-  return { whole: Math.max(0, dock - 30), end: dock + 14 };
+  if (dock <= 0) return { whole: 0, end: 0 };
+  return { whole: Math.max(0, dock - 12), end: dock + 34 };
 }

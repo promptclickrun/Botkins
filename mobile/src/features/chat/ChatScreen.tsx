@@ -1,7 +1,6 @@
 import { randomUUID } from "expo-crypto";
 import { MenuView } from "@react-native-menu/menu";
 import { type Href, router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
-import { LinearGradient } from "expo-linear-gradient";
 import { ChevronRight, Ellipsis, PanelLeft, Repeat, X } from "lucide-react-native";
 import { type ComponentRef, type ReactNode, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ActivityIndicator, Alert, FlatList, Platform, ScrollView, type StyleProp, StyleSheet, type TextInput, useWindowDimensions, View, type ViewStyle } from "react-native";
@@ -24,7 +23,7 @@ import { useTurnMarks } from "@/state/turnMarks";
 import { frostOf, frostUnder, rowFaceSize, STRIP, TUCK } from "@/features/home/strip";
 import { contextPercent, contextTone } from "./contextMath";
 import { chatDockRoom } from "@/ui/shape";
-import { AvatarMotion, BackdropLayer, backdropBaseColor, BotAvatar, Button, Chip, EmptyState, Frost, Glass, IconButton, LinkBanner, Loading, radius, space, T, Tap, tint, useOnShow, useShape, useTextPrompt, useTheme } from "@/ui";
+import { AvatarMotion, BackdropLayer, BotAvatar, Button, Chip, EmptyState, Frost, Glass, IconButton, LinkBanner, Loading, radius, space, T, Tap, tint, useOnShow, useShape, useTextPrompt, useTheme } from "@/ui";
 import { speakText, stopSpeech } from "@/features/voice/tts";
 import { endTalk, TalkBar, useTalk } from "../voice/api";
 import { useLiveCall } from "../voice/liveCall";
@@ -1224,8 +1223,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
             <LinkBanner />
           </View>
         </View>
-        {/* Under the message box the first tab frosts the same way; a chat on its own page keeps its fade. */}
-        {bar ? <Frost edge="bottom" {...frostUnder(dock)} /> : <Fade edge="bottom" cover={dock} />}
+        {/* Smooth progressive glass frost under the message box and status capsule on every chat screen. */}
+        <Frost edge="bottom" {...frostUnder(dock)} />
         {canChat && hasTodos && (
           <View pointerEvents="box-none" style={{ position: "absolute", left: space.sm, right: space.sm, bottom: dock + space.sm, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm }}>
             <Chip label={todoLabel(todos)} selected={todoOpen} onPress={() => setTodoDrawerChat(todoOpen ? undefined : chatId)} />
@@ -1313,8 +1312,8 @@ const NO_EDGES = { top: "hidden", bottom: "hidden", left: "hidden", right: "hidd
 /**
  * Turns iOS 26's scroll edge effect off for the list inside. Behind the see-through bar the system
  * blurs the chat's content where it passes under the bar, but the list is inverted (flipped), so
- * the blur covered all of the chat below the bar instead. The fade under the bar is drawn by the
- * screen (Fade). The marker holds exactly one child, and it must be the list itself.
+ * the blur covered all of the chat below the bar instead. Progressive glass blur is drawn by the
+ * screen (Frost). The marker holds exactly one child, and it must be the list itself.
  */
 function EdgeFree({ children }: { children: ReactNode & {} }) {
   if (Platform.OS !== "ios") return children;
@@ -1325,42 +1324,8 @@ function EdgeFree({ children }: { children: ReactNode & {} }) {
   );
 }
 
-/**
- * The page's color under what floats over a chat on its own page: the message box at the bottom.
- * It fades out over a short soft edge, so there is no hard line where the chat ends. The first tab
- * uses Frost instead, at both ends.
- */
+/** Extra clearance above the bottom dock so the latest message rests clear of the progressive frost feather. */
 const FADE_EDGE = 28;
-function Fade({ edge, cover }: { edge: "top" | "bottom"; cover: number }) {
-  const { colors, dark } = useTheme();
-  const backdrop = usePrefs((prefs) => prefs.backdrop);
-  const hasBackdrop = backdrop !== "clean";
-  if (cover <= 0) return null;
-  const top = edge === "top";
-  if (hasBackdrop) {
-    // Soft translucent scrim so floating Liquid Glass chrome visibly refracts the backdrop while keeping text legible.
-    const base = backdropBaseColor(backdrop, dark, colors.canvas);
-    const strong = tint(base, dark ? 0.56 : 0.5);
-    const soft = tint(base, dark ? 0.24 : 0.2);
-    const clear = tint(base, 0);
-    return (
-      <View pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, height: cover + FADE_EDGE, ...(top ? { top: 0 } : { bottom: 0 }) }}>
-        <LinearGradient
-          colors={top ? [strong, soft, clear] : [clear, soft, strong]}
-          locations={top ? [0, 0.72, 1] : [0, 0.28, 1]}
-          style={{ flex: 1 }}
-        />
-      </View>
-    );
-  }
-  return (
-    <View pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, height: cover + FADE_EDGE, ...(top ? { top: 0 } : { bottom: 0 }) }}>
-      {!top && <LinearGradient colors={[tint(colors.canvas, 0), colors.canvas]} style={{ height: FADE_EDGE }} />}
-      <View style={{ height: cover, backgroundColor: colors.canvas }} />
-      {top && <LinearGradient colors={[colors.canvas, tint(colors.canvas, 0)]} style={{ height: FADE_EDGE }} />}
-    </View>
-  );
-}
 
 type ChatScreenProps = {
   pane?: string;
