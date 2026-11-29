@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256"><title>Topper</title><style data-layer="blink">@keyframes bk-blink{0%,92%,100%{transform:scaleY(1)}94%,94.6%{transform:scaleY(.09)}97%{transform:scaleY(1)}}.bk-blink-2510806984{transform-box:fill-box;transform-origin:center;animation:bk-blink 4988ms ease-in-out -1984ms infinite}@media(prefers-reduced-motion:reduce){.bk-blink-2510806984{animation:none}}</style>
+<g transform="translate(0 0) scale(1)">
+  <path data-role="shell" fill="#749d99" d="M39 86Q40 77 49 74L132 49Q138 47 144 49L208 69Q215 71 215 80L209 159Q209 164 205 168L135 223Q129 227 123 225L42 180Q37 177 37 171Z"/>
+  <path data-role="accent" fill="#b48252" d="M111 210L132 210L140 218L132 232Q128 240 123 232L115 221Z"/>
+  <path data-role="accent" fill="#d6ac76" d="M117 212L130 211L126 231Q125 235 123 231Z"/>
+  <path data-role="shell" fill="#526f74" d="M157 99L215 76L209 159Q209 164 205 168L135 223Q129 228 123 225L151 155Z"/>
+  <path data-role="shell" fill="#98b8a8" d="M41 81Q44 76 50 74L132 49Q139 47 145 50L209 69Q215 71 215 75L156 102Q152 104 147 102Z"/>
+  <path data-role="shell" fill="#c3d3ba" d="M49 78L134 52Q138 51 142 52L184 65Q151 57 137 56L61 80Z"/>
+  <path data-role="shell" fill="#648c8a" d="M42 168L145 161L155 103L151 168L130 222Q127 226 123 225L42 180Q37 177 37 171L38 162Z"/>
+  <path data-role="shell" fill="#648988" d="M37 159Q38 163 44 164L143 176L123 224L42 180Q37 177 37 171Z"/>
+  <path data-role="shell" fill="#42666c" d="M143 176L209 149L209 159Q209 164 205 168L134 223Q130 226 124 225Z"/>
+  <path data-role="shell" fill="#8aa9a0" d="M37 158Q39 161 44 161L145 173L143 177L43 165Q39 165 37 162Z"/>
+  <path data-role="shell" fill="#779693" d="M146 173L209 146L209 150L144 178Z"/>
+  <path data-role="shell" fill="#9db6aa" d="M39 89Q40 85 44 86L137 104L148 107L146 111L46 93Q40 92 39 89Z"/>
+  <path data-role="shell" fill="#83a09a" d="M161 106L208 84L207 91L160 113Z"/>
+  <path data-role="accent" fill="#b27c51" d="M111 66L110 33C109 27 115 24 121 23L138 22C144 22 148 25 148 29L144 61Q141 67 129 70Q117 71 111 66Z"/>
+  <path data-role="accent" fill="#d8af7c" d="M114 32Q127 36 142 28L138 59Q134 65 124 65Q119 65 117 63Z"/>
+  <path data-role="accent" fill="#e8c797" d="M110 29Q111 23 124 21Q142 18 148 24Q150 29 141 32Q127 37 114 34Q109 33 110 29Z"/>
+  <path data-role="shell" fill="#53817f" d="M49 126C51 115 61 110 75 110L124 116C136 118 142 127 140 144L138 160C137 170 126 177 114 175L69 170C52 168 45 159 47 146Z"/>
+  <path data-role="paper" fill="#efe2c4" d="M49 122C51 112 62 107 76 108L123 113C135 114 141 125 139 139L137 155C136 166 126 172 114 171L69 166C53 164 46 156 47 142Z"/>
+  <path data-role="paper" fill="#fff0cd" d="M53 124Q59 113 74 112L117 116Q128 117 132 123Q123 120 115 120L77 116Q63 114 53 124Z"/>
+  <path data-role="accent" fill="#d3b186" d="M201 133.18 184.43 140.8V134.26L192.93 130.35V119.62Q192.93 116.38 191.35 115.96Q189.76 115.54 186.97 116.82Q185.3 117.59 184.61 118.07L184 112.49Q186.25 110.97 189.73 109.36Q195.55 106.69 198.28 108.08Q201 109.48 201 115.29Z"/>
+  <path data-role="shell" fill="#92a99e" d="M163 152L194 137Q200 134 197 138L162 157ZM161 161L181 151L161 164Z"/>
+  <g data-layer="eyes" data-anchors="82,125,143" fill="#593515"><ellipse class="bk-blink-2510806984" cx="82" cy="143" rx="8.5" ry="17"/><ellipse class="bk-blink-2510806984" cx="125" cy="143" rx="8.5" ry="17"/></g>
+</g></svg>
