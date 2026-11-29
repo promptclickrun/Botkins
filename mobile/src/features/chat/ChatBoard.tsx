@@ -5,11 +5,11 @@
 // are Home's (src/features/home/BotBoard.tsx, DRAG in drag.ts); where a drop lands is in sections.ts.
 import { MenuView } from "@react-native-menu/menu";
 import { router } from "expo-router";
-import { ChevronDown, ChevronRight, Ellipsis } from "lucide-react-native";
+import { ChevronDown, ChevronRight, Ellipsis, Mail, MailOpen } from "lucide-react-native";
 import { createContext, memo, type ReactNode, startTransition, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, type LayoutChangeEvent, View } from "react-native";
-import { GestureDetector, GestureStateManager, usePanGesture } from "react-native-gesture-handler";
-import Animated, { type FrameCallback, scrollTo, type SharedValue, useAnimatedStyle, useFrameCallback, useSharedValue, withTiming } from "react-native-reanimated";
+import { GestureDetector, GestureStateManager, useCompetingGestures, usePanGesture } from "react-native-gesture-handler";
+import Animated, { type FrameCallback, scrollTo, type SharedValue, useAnimatedStyle, useFrameCallback, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import type { BoardScroll } from "@/features/home/BotBoard";
 import { DRAG } from "@/features/home/drag";
@@ -23,6 +23,7 @@ import { openFromList, useChatSplit } from "./split";
 import { Badge, BotAvatar, Dot, haptic, HoldMenu, radius, space, T, Tap, type TextPromptOptions, useTextPrompt, useTheme } from "@/ui";
 import { GroupFace, plainPreview } from "./bits";
 import { myPlace, myself } from "./people";
+import { readToggleForChat, shouldTriggerSwipe, SWIPE_READ, swipeOffset } from "./readSwipe";
 import { moveToSection, runSectionAction, runSectionChoice, sectionActions } from "./sectionMenus";
 import { arrangeChats, arrangeChatsFlat, chatDropPlan, type ChatGroup, groupAt, type ListItem, listItems, sectionOfChat } from "./sections";
 import { regenerateTitle, regenerateTitleAction } from "./titleActions";
@@ -92,10 +93,15 @@ const ChatRow = memo(function ChatRow({
     canRegenerateTitle && canChat && mine && chat.count > 0 && !chat.panelId && !chat.schedules?.some((entry) => entry.routine);
   const routine = isRoutineChat(chat);
   const unread = !!chat.unread && !routine;
+  const readToggle = useMemo(() => readToggleForChat(chat, { canView, canChat }), [chat, canView, canChat]);
+  const toggleRead = useCallback(() => {
+    if (!readToggle) return;
+    void attempt(api.setChatFlags(chat.id, { unread: canChat ? !chat.unread : false }));
+  }, [readToggle, chat.id, chat.unread, canChat]);
 
   const menu = useMemo(() => {
     if (!canChat) {
-      return canView && !chat.archived && chat.unread ? [{ id: "unread", title: "Mark as read", image: "envelope.open" }] : [];
+      return readToggle ? [{ id: "unread", title: readToggle.actionLabel, image: readToggle.menuImage }] : [];
     }
     const starters = mine && !chat.main ? [{ id: "rename", title: "Rename…", image: "pencil" }, ...(canRegenerate ? [regenerateTitleAction] : [])] : [];
     const ends = mine ? [{ id: "delete", title: "Delete", image: "trash", attributes: { destructive: true } }] : [];
@@ -105,15 +111,16 @@ const ChatRow = memo(function ChatRow({
       : [
           { id: "pin", title: chat.pinned ? "Unpin" : "Pin", image: chat.pinned ? "pin.slash" : "pin" },
           ...filing,
-          ...(!routine ? [{ id: "unread", title: chat.unread ? "Mark as read" : "Mark as unread", image: chat.unread ? "envelope.open" : "envelope.badge" }] : []),
+          ...(readToggle ? [{ id: "unread", title: readToggle.actionLabel, image: readToggle.menuImage }] : []),
           ...starters,
           ...(chat.main && !mine ? [] : [{ id: "archive", title: "Archive", image: "archivebox" }]),
           ...ends,
         ];
-  }, [canChat, canView, chat, mine, canRegenerate, sections, routine]);
+  }, [canChat, chat, mine, canRegenerate, sections, readToggle]);
 
   const a11yActions = useMemo(() => {
     const list: { name: string; label: string }[] = [];
+    if (readToggle) list.push({ name: "unread", label: readToggle.actionLabel });
     if (movable && !chat.archived) {
       const own = sectionOfChat(chat, sections)?.id;
       for (const section of sections ?? []) {
@@ -123,21 +130,21 @@ const ChatRow = memo(function ChatRow({
     }
     if (canRegenerate) list.push({ name: regenerateTitleAction.id, label: regenerateTitleAction.title });
     return list.length ? list : undefined;
-  }, [movable, chat, sections, canRegenerate]);
+  }, [readToggle, movable, chat, sections, canRegenerate]);
 
   const onMenuAction = useCallback(
     ({ nativeEvent }: { nativeEvent: { event: string } }) => {
       const action = nativeEvent.event;
       if (runSectionChoice(chat, action)) return;
       if (action === "pin") void attempt(api.setChatFlags(chat.id, { pinned: !chat.pinned }));
-      else if (action === "unread") void attempt(api.setChatFlags(chat.id, { unread: canChat ? !chat.unread : false }));
+      else if (action === "unread") toggleRead();
       else if (action === "archive") void attempt(api.setChatFlags(chat.id, { archived: true }), "Archived");
       else if (action === "restore") void attempt(api.setChatFlags(chat.id, { archived: false }), "Restored");
       else if (action === "rename") rename(chat, onAsk);
       else if (action === regenerateTitleAction.id) regenerateTitle(chat.id);
       else if (action === "delete") remove(chat);
     },
-    [chat, canChat, onAsk],
+    [chat, toggleRead, onAsk],
   );
 
   const onPress = useCallback(() => openFromList(chat.id), [chat.id]);
@@ -145,10 +152,11 @@ const ChatRow = memo(function ChatRow({
   const onA11yAction = useCallback(
     (event: { nativeEvent: { actionName: string } }) => {
       const action = event.nativeEvent.actionName;
-      if (canRegenerate && action === regenerateTitleAction.id) regenerateTitle(chat.id);
+      if (action === "unread") toggleRead();
+      else if (canRegenerate && action === regenerateTitleAction.id) regenerateTitle(chat.id);
       else onDrop(chat.id, action);
     },
-    [canRegenerate, chat.id, onDrop],
+    [toggleRead, canRegenerate, chat.id, onDrop],
   );
 
   const groupBots = useMemo(
@@ -307,11 +315,50 @@ const Cell = memo(function Cell({ item, children }: { item: ListItem; children: 
   );
 });
 
-/** A chat that can be dragged: the pan that waits for a rest and then a move (see the top of BotBoard.tsx). */
-const DragHandle = memo(function DragHandle({ itemKey, children, disabled }: { itemKey: string; children: ReactNode; disabled?: boolean }) {
+const SWIPE_SPRING = { damping: 24, stiffness: 340 };
+
+/**
+ * A chat row's gestures: hold-then-move drag (sections/pinning, see BotBoard.tsx) competing with
+ * a quick leading-edge swipe right to toggle read/unread. Quick horizontal movement before
+ * DRAG.HOLD_MS already fails the drag, letting the swipe claim it without fighting vertical scroll,
+ * iOS edge back-swipe, or the native HoldMenu.
+ */
+const DragHandle = memo(function DragHandle({
+  itemKey,
+  chatId,
+  children,
+  disabled,
+  nextUnread,
+  onToggleRead,
+}: {
+  itemKey: string;
+  chatId: string;
+  children: ReactNode;
+  disabled?: boolean;
+  nextUnread: boolean | null;
+  onToggleRead: (chatId: string, unread: boolean) => void;
+}) {
   const board = use(BoardContext)!;
+  const { colors } = useTheme();
   const down = useSharedValue({ t: 0, x: 0, y: 0 });
-  const pan = usePanGesture({
+  const swipeDown = useSharedValue({ t: 0, x: 0, y: 0 });
+  const swiping = useSharedValue(false);
+  const translateX = useSharedValue(0);
+  const armed = useSharedValue(false);
+  const pop = useSharedValue(1);
+
+  const toggleState = useRef({ chatId, nextUnread, onToggleRead });
+  toggleState.current = { chatId, nextUnread, onToggleRead };
+  const fireToggle = useCallback(() => {
+    const { chatId: id, nextUnread: next, onToggleRead: toggle } = toggleState.current;
+    if (next !== null) toggle(id, next);
+  }, []);
+
+  const dragEnabled = !disabled;
+  const swipeEnabled = nextUnread !== null;
+
+  const dragPan = usePanGesture({
+    enabled: dragEnabled,
     manualActivation: true,
     onTouchesDown: (event) => {
       "worklet";
@@ -342,10 +389,131 @@ const DragHandle = memo(function DragHandle({ itemKey, children, disabled }: { i
       board.end(itemKey);
     },
   });
-  if (disabled) return <View>{children}</View>;
+
+  const swipePan = usePanGesture({
+    enabled: swipeEnabled,
+    activeOffsetX: SWIPE_READ.ACTIVATE_X,
+    failOffsetX: SWIPE_READ.FAIL_LEFT_X,
+    failOffsetY: [-SWIPE_READ.FAIL_Y, SWIPE_READ.FAIL_Y],
+    onTouchesDown: (event) => {
+      "worklet";
+      swiping.value = false;
+      const touch = event.allTouches[0];
+      if (!touch) return;
+      swipeDown.value = { t: Date.now(), x: touch.absoluteX, y: touch.absoluteY };
+      // Yield to any active drag and leave the left screen edge free for iOS back-swipe.
+      if (board.active.value || touch.absoluteX < SWIPE_READ.EDGE_GUARD) {
+        GestureStateManager.fail(event.handlerTag);
+      }
+    },
+    onTouchesMove: (event) => {
+      "worklet";
+      if (swiping.value) return;
+      if (board.active.value) {
+        GestureStateManager.fail(event.handlerTag);
+        return;
+      }
+      // Once the finger has held for DRAG.HOLD_MS, hold-then-move drag owns any movement.
+      if (dragEnabled && Date.now() - swipeDown.value.t >= DRAG.HOLD_MS) {
+        GestureStateManager.fail(event.handlerTag);
+      }
+    },
+    onActivate: () => {
+      "worklet";
+      swiping.value = true;
+    },
+    onUpdate: (event) => {
+      "worklet";
+      translateX.value = swipeOffset(event.translationX);
+      const nowArmed = shouldTriggerSwipe(event.translationX);
+      if (nowArmed !== armed.value) {
+        armed.value = nowArmed;
+        pop.value = withSpring(nowArmed ? 1.08 : 1, { damping: 16, stiffness: 320 });
+        if (nowArmed) scheduleOnRN(haptic.select);
+      }
+    },
+    onDeactivate: (event) => {
+      "worklet";
+      const trigger = !event.canceled && shouldTriggerSwipe(event.translationX);
+      if (trigger) {
+        if (!armed.value) scheduleOnRN(haptic.select);
+        scheduleOnRN(fireToggle);
+      }
+      if (armed.value) {
+        armed.value = false;
+        pop.value = withSpring(1, { damping: 18, stiffness: 300 });
+      }
+      translateX.value = withSpring(0, SWIPE_SPRING);
+    },
+    onFinalize: () => {
+      "worklet";
+      swiping.value = false;
+      if (armed.value) {
+        armed.value = false;
+        pop.value = withSpring(1, { damping: 18, stiffness: 300 });
+      }
+      if (translateX.value > 0) {
+        translateX.value = withSpring(0, SWIPE_SPRING);
+      }
+    },
+  });
+
+  const gesture = useCompetingGestures(dragPan, swipePan);
+
+  const rowStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: translateX.value }],
+  }));
+
+  const revealStyle = useAnimatedStyle(() => {
+    const tx = translateX.value;
+    if (tx <= 1) return { width: 0, opacity: 0 };
+    const width = Math.max(0, tx - SWIPE_READ.GAP);
+    const progress = Math.min(1, tx / SWIPE_READ.TRIGGER_X);
+    return { width, opacity: armed.value ? 1 : Math.min(0.85, progress * 0.95) };
+  });
+
+  const iconStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: pop.value }],
+  }));
+
+  if (!dragEnabled && !swipeEnabled) return <View>{children}</View>;
   return (
-    <GestureDetector gesture={pan}>
-      <View collapsable={false}>{children}</View>
+    <GestureDetector gesture={gesture}>
+      <View collapsable={false} style={{ position: "relative" }}>
+        {nextUnread !== null && (
+          <Animated.View
+            pointerEvents="none"
+            importantForAccessibility="no-hide-descendants"
+            accessibilityElementsHidden
+            style={[
+              {
+                position: "absolute",
+                left: 0,
+                top: space.xs,
+                bottom: space.xs,
+                borderRadius: radius.lg,
+                backgroundColor: colors.accent,
+                overflow: "hidden",
+                alignItems: "center",
+                justifyContent: "center",
+              },
+              revealStyle,
+            ]}
+          >
+            <Animated.View style={[{ width: SWIPE_READ.TRIGGER_X - SWIPE_READ.GAP, alignItems: "center", justifyContent: "center", gap: 3 }, iconStyle]}>
+              {nextUnread ? (
+                <Mail size={18} color={colors.onAccent} strokeWidth={2.2} />
+              ) : (
+                <MailOpen size={18} color={colors.onAccent} strokeWidth={2.2} />
+              )}
+              <T variant="caption" color="onAccent" numberOfLines={1}>
+                {nextUnread ? "Unread" : "Read"}
+              </T>
+            </Animated.View>
+          </Animated.View>
+        )}
+        <Animated.View style={rowStyle}>{children}</Animated.View>
+      </View>
     </GestureDetector>
   );
 });
@@ -515,6 +683,9 @@ export const ChatBoard = memo(function ChatBoard({ chats, archived, sections, bo
   const stableAsk = useCallback((options: TextPromptOptions) => {
     askRef.current(options);
   }, []);
+  const stableToggleRead = useCallback((chatId: string, unread: boolean) => {
+    void attempt(api.setChatFlags(chatId, { unread }));
+  }, []);
   const started = (key: string) => {
     haptic.tap();
     setDragging(key);
@@ -628,9 +799,16 @@ export const ChatBoard = memo(function ChatBoard({ chats, archived, sections, bo
           }
           const chat = byId.get(item.chatId);
           if (!chat) return null;
+          const readToggle = readToggleForChat(chat, { canView, canChat });
           return (
             <Cell key={item.key} item={item}>
-              <DragHandle itemKey={item.key} disabled={!movable || !!chat.archived}>
+              <DragHandle
+                itemKey={item.key}
+                chatId={chat.id}
+                disabled={!movable || !!chat.archived}
+                nextUnread={readToggle?.nextUnread ?? null}
+                onToggleRead={stableToggleRead}
+              >
                 <ChatRow
                   chat={chat}
                   bots={bots}
