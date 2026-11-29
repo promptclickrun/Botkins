@@ -6,7 +6,7 @@ import { MenuView } from "@react-native-menu/menu";
 import { router, useIsFocused, useScrollToTop } from "expo-router";
 import { Archive, ChevronDown, ChevronUp, Ellipsis, FolderPlus, Pin, Search, SquarePen, X } from "lucide-react-native";
 import { memo, type ReactNode, startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
+import { Platform, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import Animated, { FadeIn, useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { BoardScroll } from "@/features/home/BotBoard";
@@ -387,7 +387,7 @@ function ChatListScreen({ ready }: { ready: boolean }) {
   );
   const [dragging, setDragging] = useState(false);
   const empty = synced && chats.length === 0;
-  // In book pose the list can be asked back; picking a chat in it gives the pages to that chat again.
+  // On iPad and in book pose, picking a thread gives the canvas back to the conversation.
   const [listShown, setListShown] = useState(false);
   const taps = useChatSplit((state) => state.taps);
   useEffect(() => {
@@ -518,15 +518,19 @@ function ChatListScreen({ ready }: { ready: boolean }) {
         <ChatPane id={paneId} panePin={panePin} onLeave={() => useChatSplit.setState({ id: null, pin: undefined })} onList={() => setListShown(true)} />
       </View>
     );
+  const tablet = Platform.OS === "ios" && Platform.isPad;
+  if (tablet && !paneId) return frame;
+  const showList = !tablet || listShown;
   const gap = foldGap(shape);
   return (
     <View style={{ flex: 1, flexDirection: "row", backgroundColor: colors.canvas }}>
-      <View style={{ width: shape.left + listWidth(shape, width) }}>{frame}</View>
+      <View style={{ display: showList ? "flex" : "none", width: shape.left + listWidth(shape, width) }}>{frame}</View>
       {/* In book pose the fold is the gap between the pages; flat, a hairline. */}
-      <View style={{ width: gap || StyleSheet.hairlineWidth, backgroundColor: gap ? colors.canvas : colors.line }} />
-      <View style={{ flex: 1, paddingRight: shape.right }}>
+      {showList && <View style={{ width: gap || StyleSheet.hairlineWidth, backgroundColor: gap ? colors.canvas : colors.line }} />}
+      <View style={{ flex: 1, paddingLeft: showList ? 0 : shape.left, paddingRight: shape.right }}>
         {paneId ? (
-          <ChatPane id={paneId} panePin={panePin} onLeave={() => useChatSplit.setState({ id: null, pin: undefined })} />
+          <ChatPane id={paneId} panePin={panePin} onLeave={() => useChatSplit.setState({ id: null, pin: undefined })}
+            onList={tablet ? () => setListShown(shown => !shown) : undefined} listShown={listShown} />
         ) : (
           <EmptyState art={<Mascot size={88} />} title="No chat open" />
         )}

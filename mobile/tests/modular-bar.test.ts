@@ -61,6 +61,8 @@ test("the bar shows the bot, the person's tabs and All; what waits off the bar i
   const tabs = Object.assign((props: object) => el("Tabs", props), { Trigger: Object.assign((props: object) => el("Trigger", props), { Badge: "Badge", Label: "Label", Icon: "Icon" }) });
   const { default: Layout } = phoneModule("../src/app/(tabs)/_layout", {
     "expo-router": { router: { navigate: (to: string) => void left.push(to) }, useSegments: () => segments },
+    "react-native": { ...native, Platform: { OS: "ios", isPad: false } }, "react-native-safe-area-context": safeArea,
+    "expo-symbols": { SymbolView: "Symbol" },
     "expo-router/native-tabs": { NativeTabs: tabs }, "@/state/hooks": hooks, "@/ui": ui, "@/state/prefs": prefs,
     "@/features/spaces/data": { useSpacesOn: () => true },
     "@/features/chat/unread": { isChatsPageUnread: (chat: { unread?: boolean }) => !!chat.unread },
@@ -97,6 +99,29 @@ test("the bar shows the bot, the person's tabs and All; what waits off the bar i
   segments = ["(tabs)", "chats"];
   await act(async () => usePrefs.setState({ bar: [] }));
   assert.deepEqual(left, ["/"], "the tab on show was taken off the bar: the person lands on their bot");
+});
+
+test("iPad presents the same ordered tabs and badges at the bottom of the window", async (t) => {
+  const { default: Layout } = phoneModule("../src/app/(tabs)/_layout", {
+    "expo-router": { Tabs: Object.assign((p: object) => el("BottomTabs", p), { Screen: "Screen" }), useSegments: () => ["(tabs)", "index"], router: {} },
+    "expo-router/native-tabs": { NativeTabs: Object.assign((p: object) => el("NativeTabs", p), { Trigger: Object.assign((p: object) => el("Trigger", p), { Label: "Label", Icon: "Icon", Badge: "Badge" }) }) },
+    "expo-symbols": { SymbolView: "Symbol" },
+    "react-native": { ...native, Platform: { OS: "ios", isPad: true }, StyleSheet: { absoluteFill: {} } },
+    "react-native-safe-area-context": safeArea, "@/state/hooks": hooks, "@/ui": ui, "@/state/prefs": prefs,
+    "@/features/spaces/data": { useSpacesOn: () => true },
+    "@/features/chat/unread": { isChatsPageUnread: (chat: { unread?: boolean }) => !!chat.unread },
+  });
+  usePrefs.setState({ ...START, bar: ["work", "chats"] });
+  useApp.setState({ parts: { bots: [{ id: "a", name: "Pip" }], chats: [{ id: "1", unread: true }], tasks: [] } } as never);
+  const screen = await mount(el(Layout));
+  t.after(screen.unmount);
+  const bar = screen.root.root.findByType("BottomTabs");
+  assert.equal(bar.props.screenOptions.tabBarPosition, "bottom");
+  assert.equal(bar.props.screenOptions.headerShown, false);
+  assert.equal(bar.props.screenOptions.tabBarStyle.marginHorizontal, (390 - 4 * 82) / 2);
+  const visible = screen.root.root.findAllByType("Screen").filter((route) => !route.props.options.hidden);
+  assert.deepEqual(visible.map((route) => route.props.options.title), ["Pip", "Work", "Threads", "All"]);
+  assert.equal(String(visible[2].props.options.tabBarBadge), "1");
 });
 
 const opened: string[] = [];

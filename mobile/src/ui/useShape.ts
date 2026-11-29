@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { create } from "zustand";
 import { Fold } from "../../modules/botkins-fold";
 import { usePageRoot } from "./pageRoot";
-import { type NativeFoldState, shapeOf } from "./shape";
+import { IPAD_TAB_HEIGHT, iPadTabBottom, type NativeFoldState, shapeOf } from "./shape";
 
 /** The room a bottom tab bar takes. */
 export const TAB_BAR_ROOM = Platform.select({ ios: 64, default: 96 });
@@ -35,7 +35,8 @@ export function useShape() {
   // A tab's root shown as a pushed page has no tab bar to clear (see pageRoot.tsx).
   const page = usePageRoot();
   return useMemo(() => {
-    const shape = shapeOf({ width, height, insets, tabBar: TAB_BAR_ROOM, native, rtl: I18nManager.isRTL, ios: Platform.OS === "ios" && !Platform.isPad });
+    const tabBar = Platform.OS === "ios" && Platform.isPad ? Math.max(0, IPAD_TAB_HEIGHT + iPadTabBottom(insets.bottom) - insets.bottom) : TAB_BAR_ROOM;
+    const shape = shapeOf({ width, height, insets, tabBar, native, rtl: I18nManager.isRTL, ios: Platform.OS === "ios" && !Platform.isPad });
     return page ? { ...shape, rail: null, left: 0, right: 0, tabRoom: 0 } : shape;
   }, [width, height, insets, native, page]);
 }

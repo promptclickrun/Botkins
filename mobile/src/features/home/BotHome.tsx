@@ -11,7 +11,7 @@
 import { router } from "expo-router";
 import { ChevronDown, LayoutList } from "lucide-react-native";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { View, Animated as RNAnimated, Easing, useAnimatedValue } from "react-native";
+import { View, Animated as RNAnimated, Easing, useAnimatedValue, useWindowDimensions } from "react-native";
 import { GestureDetector, GestureStateManager, usePanGesture } from "react-native-gesture-handler";
 import Animated, { scrollTo, type SharedValue, useAnimatedReaction, useAnimatedRef, useAnimatedScrollHandler, useAnimatedStyle, useDerivedValue, useFrameCallback, useSharedValue, withDelay, withTiming } from "react-native-reanimated";
 import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
@@ -31,7 +31,7 @@ import Home from "./Home";
 import { carouselOrder, rememberCarousel, homeBots, homeChat, pickHomeBot } from "./homeBot";
 import { applyPlan, DRAG } from "./drag";
 import { centreFor, driftSpeed, landingSlot, placeOf, ROW_DRAG, rowPlan, slotAfterMove } from "./rowDrag";
-import { edgeRoom, faceScale, faceShown, indexAt, offsetOf, pillWords, rowLift, STRIP, TUCK } from "./strip";
+import { edgeRoom, faceScale, faceShown, indexAt, offsetOf, pillWords, rowFaceSize, rowLift, STRIP, TUCK } from "./strip";
 import { useHeldOrder } from "./useHeldOrder";
 
 const stay = () => {};
@@ -71,7 +71,7 @@ type RowDrag = {
  * is with); the others hold still, with a dot when they have something unread. A hold opens the
  * bot's page; a hold and then a slide carries the face along the row to a new place (rowDrag.ts).
  */
-function RowBot({ bot, index, drag, edge, on, voiceSource, unread, movable, onPick, onPage, onStep }: { bot: Bot; index: number; drag: RowDrag; /** Where the first slot starts in the row's content. */ edge: number; on: boolean; voiceSource: boolean; unread: boolean; /** Whether this face can be carried to a new place. */ movable: boolean; onPick: () => void; /** A hold on the face: the bot's page. */ onPage: () => void; /** One place left or right (VoiceOver). */ onStep: (by: -1 | 1) => void }) {
+function RowBot({ bot, index, size, drag, edge, on, voiceSource, unread, movable, onPick, onPage, onStep }: { bot: Bot; index: number; size: number; drag: RowDrag; /** Where the first slot starts in the row's content. */ edge: number; on: boolean; voiceSource: boolean; unread: boolean; /** Whether this face can be carried to a new place. */ movable: boolean; onPick: () => void; /** A hold on the face: the bot's page. */ onPage: () => void; /** One place left or right (VoiceOver). */ onStep: (by: -1 | 1) => void }) {
   const state = useBotActivity(bot.id);
   const status = activityLabel(state);
   const id = bot.id;
@@ -96,11 +96,11 @@ function RowBot({ bot, index, drag, edge, on, voiceSource, unread, movable, onPi
     if (drag.carried.value === id) {
       const up = drag.lifted.value;
       const rest = drag.restAway.value;
-      const scale = faceScale(rest) * (1 - up) + (STRIP.small / STRIP.face) * ROW_DRAG.LIFT * up;
+      const scale = faceScale(rest, size) * (1 - up) + (STRIP.small / size) * ROW_DRAG.LIFT * up;
       return { transform: [{ scale }] };
     }
     const away = slot.value - drag.centre.value;
-    return { transform: [{ scale: faceScale(away) }] };
+    return { transform: [{ scale: faceScale(away, size) }] };
   });
   // The same hold-then-move as a bot on Home's board: a move at once is a swipe, and the row scrolls.
   const down = useSharedValue({ t: 0, x: 0, y: 0 });
@@ -151,23 +151,23 @@ function RowBot({ bot, index, drag, edge, on, voiceSource, unread, movable, onPi
         if (name === "longpress") onPage();
         else if (name === "left" || name === "right") onStep(name === "left" ? -1 : 1);
       }}
-      style={{ width: STRIP.slot, height: STRIP.face, alignItems: "center", justifyContent: "center" }}
+      style={{ width: STRIP.slot, height: size, alignItems: "center", justifyContent: "center" }}
     >
       {/* The large face is wider than its slot: it is drawn over the space the others left for it. */}
-      <Animated.View style={[{ width: STRIP.face, height: STRIP.face }, face]}>
-        <VoiceAvatarAnchor place={voiceSource ? "home" : undefined} size={STRIP.face}>
-          <BotAvatar bot={bot} state={state} size={STRIP.face} animated={on} />
+      <Animated.View style={[{ width: size, height: size }, face]}>
+        <VoiceAvatarAnchor place={voiceSource ? "home" : undefined} size={size}>
+          <BotAvatar bot={bot} state={state} size={size} animated={on} />
         </VoiceAvatarAnchor>
       </Animated.View>
       {unread && !on && (
-        <View pointerEvents="none" style={{ position: "absolute", top: (STRIP.face - STRIP.small) / 2 - 3, right: (STRIP.slot - STRIP.small) / 2 - 3 }}>
+        <View pointerEvents="none" style={{ position: "absolute", top: (size - STRIP.small) / 2 - 3, right: (STRIP.slot - STRIP.small) / 2 - 3 }}>
           <Dot size={9} />
         </View>
       )}
     </Tap>
   );
   return (
-    <Animated.View style={[{ position: "absolute", left: edge, top: 0, width: STRIP.slot, height: STRIP.face }, place]}>
+    <Animated.View style={[{ position: "absolute", left: edge, top: 0, width: STRIP.slot, height: size }, place]}>
       {movable ? (
         <GestureDetector gesture={pan}>
           <View collapsable={false}>{tap}</View>
@@ -202,6 +202,8 @@ type BotRowProps = {
 /** The row of bots, the name of the one on show, and where it is among the others. */
 function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, onList, tucked = false, onOpen }: BotRowProps) {
   const { colors } = useTheme();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const faceSize = rowFaceSize(windowWidth, windowHeight);
   const lift = rowLift(useSafeAreaInsets().top + space.xs);
   const index = Math.max(0, bots.findIndex((bot) => bot.id === chosen));
   // The bot in the middle. It runs ahead of `chosen` while a tapped bot slides in or the row is swiped.
@@ -478,7 +480,7 @@ function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, on
         <View style={{ width: STRIP.side, alignItems: "flex-start" }}>
           <IconButton icon={LayoutList} label="All bots" variant="soft" size={STRIP.button} onPress={onList} />
         </View>
-        <View onLayout={(event) => onWidth(Math.round(event.nativeEvent.layout.width))} style={{ flex: 1, height: STRIP.face }}>
+        <View onLayout={(event) => onWidth(Math.round(event.nativeEvent.layout.width))} style={{ flex: 1, height: faceSize }}>
           {width > 0 && (
             <Animated.ScrollView
               ref={scroller}
@@ -491,7 +493,7 @@ function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, on
               contentOffset={{ x: offsetOf(index), y: 0 }}
               onContentSizeChange={() => scheduleOnUI(centerAfterLayout)}
               // Wide enough for every bot to reach the middle. The faces are placed in it by the row's own numbers (RowBot).
-              contentContainerStyle={{ width: 2 * edgeRoom(width) + count * STRIP.slot, height: STRIP.face }}
+              contentContainerStyle={{ width: 2 * edgeRoom(width) + count * STRIP.slot, height: faceSize }}
               // A face is being carried: the row keeps still under the finger.
               scrollEnabled={!dragging}
               scrollEventThrottle={16}
@@ -502,6 +504,7 @@ function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, on
                   key={bot.id}
                   bot={bot}
                   index={i}
+                  size={faceSize}
                   drag={drag}
                   edge={edgeRoom(width)}
                   on={i === at}
