@@ -44,6 +44,7 @@ const KEYS = [
   ["showRoutineChats", "on | off", "Show routine-owned chats in the chat list"],
   ["teamwork", "on | off", "Bots may ask each other for help from a chat"],
   ["longPromptCache", "on | off", "Keep a chat's prompt cache for about an hour where the provider supports it"],
+  ["toolCallTimeoutMinutes", "off | 1 to 240", "Stop a tool that runs longer than this many minutes without progress"],
   ["autoSummarize", "off | 5 to 30", "Turns between a chat's summaries into a new title, on the Default routines model"],
   ["tasksMax", "1 to 16 | default", "Task Board tasks that run at once on this computer (default: $BOTKINS_TASKS_MAX, else 2)"],
   ["tasksPerBot", "1 to 8 | default", "Task Board tasks that one bot runs at once, each in its own chat (default: $BOTKINS_TASKS_PER_BOT, else 1)"],

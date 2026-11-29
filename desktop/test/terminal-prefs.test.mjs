@@ -535,3 +535,18 @@ test("preferences: tasksMax and tasksPerBot take a number in range, or default",
   assert.equal(Object.hasOwn(workspace.state.settings, "tasksMax"), false, "default clears the setting");
   assert.equal(workspace.state.settings.tasksPerBot, 3);
 });
+
+test("preferences: toolCallTimeoutMinutes takes off or 1 to 240 minutes", { skip }, async (t) => {
+  const { botkins, workspace } = await service(t);
+  assert.deepEqual((await botkins(["preferences", "show", "toolCallTimeoutMinutes", "--json"])).json(), { toolCallTimeoutMinutes: 15 });
+  assert.equal((await botkins(["preferences", "set", "toolCallTimeoutMinutes", "30"])).exit, 0);
+  assert.equal(workspace.state.settings.toolCallTimeoutMinutes, 30);
+  assert.equal((await botkins(["preferences", "set", "toolCallTimeoutMinutes", "off"])).exit, 0);
+  assert.equal(workspace.state.settings.toolCallTimeoutMinutes, 0);
+  for (const word of ["241", "forever", "999"]) {
+    const refused = await botkins(["preferences", "set", "toolCallTimeoutMinutes", word]);
+    assert.notEqual(refused.exit, 0);
+    assert.match(refused.err, /toolCallTimeoutMinutes takes off, or 1 to 240 minutes/);
+  }
+  assert.equal(workspace.state.settings.toolCallTimeoutMinutes, 0);
+});

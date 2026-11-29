@@ -285,3 +285,15 @@ test("the demo computer keeps Keep prompt cache longer on by default and takes o
   assert.equal(backend.state.settings.longPromptCache, false);
   await assert.rejects(backend.call("setPreferences", [{ longPromptCache: "no" }]));
 });
+
+test("the demo computer defaults toolCallTimeoutMinutes to 15 and allows off (0) or 1..240 minutes", async () => {
+  const backend = new MockBackend();
+  assert.equal(backend.state.settings.toolCallTimeoutMinutes, 15);
+  await backend.call("setPreferences", [{ toolCallTimeoutMinutes: 0 }]);
+  assert.equal(backend.state.settings.toolCallTimeoutMinutes, 0);
+  await backend.call("setPreferences", [{ toolCallTimeoutMinutes: 30 }]);
+  assert.equal(backend.state.settings.toolCallTimeoutMinutes, 30);
+  await assert.rejects(backend.call("setPreferences", [{ toolCallTimeoutMinutes: -1 }]));
+  await assert.rejects(backend.call("setPreferences", [{ toolCallTimeoutMinutes: 241 }]));
+  await assert.rejects(backend.call("setPreferences", [{ toolCallTimeoutMinutes: "15" }]));
+});

@@ -3076,6 +3076,8 @@ export type Preferences = {
   teamwork?: boolean;
   /** On (the default): ask providers that support it to keep a chat's prompt cache for about an hour instead of five minutes. Missing on an older computer. */
   longPromptCache?: boolean;
+  /** Stop a tool that runs longer than this many minutes without progress (default 15, 0 = off). Missing on an older computer. */
+  toolCallTimeoutMinutes?: number;
   /**
    * Turns between a chat's summaries into a new title, on the Default routines model: 5 to 30, or 0
    * for off (desktop/summaries.mjs). Missing on an older computer.
