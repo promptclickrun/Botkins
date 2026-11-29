@@ -12,19 +12,31 @@ import type { AvatarState } from "@/state/hooks";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { BotAvatar, Markdown, space, T, Tap, useTheme } from "@/ui";
 import { Shimmer } from "@/ui/Shimmer";
-import { plainPreview } from "./bits";
 import { FACE } from "./WorkRows";
 
-/** About three lines of a folded thought or update: its end, where the bot is now. */
+/** About three lines of a folded thought: its end, where the bot is now. */
 const TAIL = 150;
 
 const tailOf = (text: string) => (text.length > TAIL ? "…" + text.slice(-TAIL).trimStart() : text);
 
-export function Aside({ kind, text, chatId, live, bot, state, label, shimmer = false }: {
-  kind: "thinking" | "update";
+/** Both the transcript and the activity list show everything the assistant said. */
+export function UpdateBody({ text, chatId, size = "body" }: { text: string; chatId?: string; size?: "body" | "small" }) {
+  const { colors } = useTheme();
+  const markdown = useChatPrefs((prefs) => prefs.markdown);
+  const links = useMessageLinks(chatId ?? "", text, !!chatId);
+  const format = { size, plain: !markdown, color: colors.ink2, paths: links.paths, foldCode: false };
+  if (!links.parts) return <Markdown text={text} {...format} />;
+  return (
+    <View style={{ gap: space.md }}>
+      {links.parts.map((part, at) => part.kind === "text"
+        ? <Markdown key={at} text={part.text} {...format} />
+        : <InlineMedia key={part.artifact.id} artifact={part.artifact} />)}
+    </View>
+  );
+}
+
+type ThoughtProps = {
   text: string;
-  /** The chat this update belongs to, so MEDIA: attachments and known paths resolve in it. */
-  chatId?: string;
   /** Still being thought. */
   live?: boolean;
   /** The bot whose face leads a thought (the one speaking, in a group chat). */
@@ -35,40 +47,17 @@ export function Aside({ kind, text, chatId, live, bot, state, label, shimmer = f
   label?: string;
   /** With `live`: the bot is on this now, with no step running, so what it is doing shimmers. */
   shimmer?: boolean;
-}) {
-  const { colors } = useTheme();
+};
+
+export function Aside(props: ({ kind: "thinking" } & ThoughtProps) | { kind: "update"; text: string; chatId?: string }) {
+  return props.kind === "update" ? <UpdateBody chatId={props.chatId} text={props.text} /> : <Thought {...props} />;
+}
+
+function Thought({ text, live, bot, state, label, shimmer = false }: ThoughtProps) {
   const mode = useChatPrefs((prefs) => prefs.thinking);
-  const markdown = useChatPrefs((prefs) => prefs.markdown);
-  const [open, setOpen] = useState(kind === "update" ? true : mode === "show");
-  // A setting change must not leave an already-mounted update in its old preview state. Updates
-  // open in full when shown; Folded thinking keeps the compact tail until the person expands it.
-  useEffect(() => setOpen(kind === "update" ? true : mode === "show"), [kind, mode]);
-  const links = useMessageLinks(chatId ?? "", text, kind === "update" && !!chatId);
+  const [open, setOpen] = useState(mode === "show");
+  useEffect(() => setOpen(mode === "show"), [mode]);
   const toggle = () => setOpen(!open);
-
-  if (kind === "update") {
-    const flat = plainPreview(text);
-    const body = links.parts ? (
-      <View style={{ gap: space.md }}>
-        {links.parts.map((part, at) => (part.kind === "text" ? <Markdown key={at} text={part.text} plain={!markdown} color={colors.ink2} paths={links.paths} /> : <InlineMedia key={part.artifact.id} artifact={part.artifact} />))}
-      </View>
-    ) : (
-      <Markdown text={text} plain={!markdown} color={colors.ink2} paths={links.paths} />
-    );
-    if (open && links.parts) return body;
-    return (
-      <Tap onPress={toggle} feel="select" sink={0.99} accessibilityLabel={open ? text : "Show the rest of this update: " + text} accessibilityState={{ expanded: open }}>
-        {open ? (
-          body
-        ) : (
-          <T variant="body" color="ink2" numberOfLines={3}>
-            {flat}
-          </T>
-        )}
-      </Tap>
-    );
-  }
-
   const head = (label ?? (live ? "Thinking" : "Thought")).replace(/…$/, "");
   return (
     <Tap

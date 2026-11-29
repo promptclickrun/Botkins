@@ -26,6 +26,7 @@ import { useApp } from "@/state/store";
 import { duration } from "@/state/time";
 import { BotAvatar, T, Tap, tint, useTheme } from "@/ui";
 import { Shimmer } from "@/ui/Shimmer";
+import { UpdateBody } from "./Aside";
 import type { FoldHold } from "./FoldRow";
 import { type IslandLine, islandFacts, islandLabel, islandLines, islandWindow, reasoningTail, REASONING_LINES, thinkingHeading, thoughtParts } from "./islandModel";
 import type { Item } from "./turn";
@@ -110,7 +111,7 @@ function Face({ bot, waiting, done }: { bot?: Bot; waiting: boolean; done: boole
 }
 
 /** One line: a step (icon and label; the running one in ink with "…"; the one waiting on the person in amber) or a thought (heading, then a fainter snippet). */
-const LineRow = memo(function LineRow({ line, waitingStepId, list, helperName }: { line: Line; waitingStepId?: string; list: boolean; helperName?: string }) {
+const LineRow = memo(function LineRow({ line, waitingStepId, list, helperName }: { line: IslandLine | Wait; waitingStepId?: string; list: boolean; helperName?: string }) {
   const { colors } = useTheme();
   const height = list ? LIST_ROW : ROW;
   if (line.kind === "wait")
@@ -122,18 +123,6 @@ const LineRow = memo(function LineRow({ line, waitingStepId, list, helperName }:
         <T variant="subhead" weight="500" color="warning" numberOfLines={1} style={{ flex: 1 }}>
           {"Waiting for you: " + line.text}
         </T>
-      </View>
-    );
-  if (line.kind === "update")
-    return (
-      <View accessible accessibilityLabel={"Update: " + line.text} style={{ height, flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <View style={{ width: FACE, alignItems: "center" }}>
-          <MessageSquareText size={14} color={colors.muted} strokeWidth={2.2} />
-        </View>
-        <T variant="subhead" color="muted" numberOfLines={1} style={{ flex: 1 }}>
-          {line.text.replace(/\s+/g, " ")}
-        </T>
-        {list && <ChevronRight size={12} color={colors.faint} strokeWidth={2.6} />}
       </View>
     );
   if (line.kind === "thought")
@@ -204,7 +193,16 @@ function FullList({ chatId, run, lines, waitingStepId, onLess }: { chatId: strin
         nestedScrollEnabled
         accessibilityLabel="Every step"
       >
-        {lines.map((line) => (
+        {lines.map((line) => line.kind === "update" ? (
+          <View key={line.key} style={{ flexDirection: "row", alignItems: "flex-start", gap: 8, paddingVertical: 8 }}>
+            <View style={{ width: FACE, alignItems: "center", paddingTop: 2 }}>
+              <MessageSquareText size={14} color={colors.muted} strokeWidth={2.2} />
+            </View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <UpdateBody chatId={chatId} text={line.text} size="small" />
+            </View>
+          </View>
+        ) : (
           <Tap
             key={line.key}
             onPress={() => openStep(chatId, run.id, line.kind === "step" ? line.step.id : undefined)}
@@ -330,7 +328,7 @@ function LiveIsland({ chatId, bot, group, run, inView, hold, onHeight }: { chatI
   // Build only the list or preview the person opened.
   const shown = useMemo(() => {
     if (open || (!stepsOpen && thinkingOpen)) return undefined;
-    const lines: Line[] = islandLines({ steps, reasoning }, { steps: stepsOpen, thoughts: thinkingOpen });
+    const lines: (IslandLine | Wait)[] = islandLines({ steps, reasoning }, { steps: stepsOpen, thoughts: thinkingOpen });
     return islandWindow(wait ? [...lines, wait] : lines);
   }, [open, steps, reasoning, stepsOpen, thinkingOpen, wait?.text]);
   const every = useMemo(() => {

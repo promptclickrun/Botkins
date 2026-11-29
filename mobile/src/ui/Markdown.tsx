@@ -109,7 +109,7 @@ function fenceClosed(raw: string): boolean {
 export type PathLinks = { has: (path: string) => boolean; find: (text: string) => { start: number; end: number; path: string }[]; open: (path: string) => void };
 
 /** `scale` is the type scale at the person's text size and in their font. */
-type Ctx = { colors: Colors; scale: TypeScale; base: TextStyle; highlight: boolean; wrap: boolean; notes: Map<string, number>; onLink: (url: string) => void; hold: LinkHoldApi | null; paths?: PathLinks; /** A chat's "@Name" tags. */ tags: InlineTags | null };
+type Ctx = { colors: Colors; scale: TypeScale; base: TextStyle; highlight: boolean; wrap: boolean; foldCode: boolean; notes: Map<string, number>; onLink: (url: string) => void; hold: LinkHoldApi | null; paths?: PathLinks; /** A chat's "@Name" tags. */ tags: InlineTags | null };
 
 /** Text with the paths in it that open something drawn as links. Without any, the text as it is. */
 function withPaths(text: string, paths: PathLinks | undefined, color: string, k: string): ReactNode {
@@ -255,7 +255,7 @@ function linkedLine(line: string, paths: PathLinks): string | null {
   return paths.has(path) ? path : null;
 }
 
-const CodeBlock = memo(function CodeBlock({ code, lang, closed, highlight, wrap, colors, paths }: { code: string; lang?: string; closed: boolean; highlight: boolean; wrap: boolean; colors: Colors; paths?: PathLinks }) {
+const CodeBlock = memo(function CodeBlock({ code, lang, closed, highlight, wrap, foldCode, colors, paths }: { code: string; lang?: string; closed: boolean; highlight: boolean; wrap: boolean; foldCode: boolean; colors: Colors; paths?: PathLinks }) {
   const scale = useTheme().type;
   const [copied, setCopied] = useState(false);
   const [open, setOpen] = useState(false);
@@ -265,7 +265,8 @@ const CodeBlock = memo(function CodeBlock({ code, lang, closed, highlight, wrap,
     priorPreview.current = summary;
     return summary;
   }, [code]);
-  const folded = !open && lineCount > FOLD_LINES + 5;
+  const canFold = foldCode && lineCount > FOLD_LINES + 5;
+  const folded = canFold && !open;
   const runs = useMemo(() => (highlight && closed ? highlightCode(text, lang) : null), [text, lang, highlight, closed]);
   const paint = useMemo(() => codePalette(colors), [colors]);
   const shown = folded ? (runs ? firstLines(runs, FOLD_LINES) : text.slice(0, previewEnd)) : (runs ?? text);
@@ -328,7 +329,7 @@ const CodeBlock = memo(function CodeBlock({ code, lang, closed, highlight, wrap,
           {body}
         </ScrollView>
       )}
-      {lineCount > FOLD_LINES + 5 && (
+      {canFold && (
         <Tap
           onPress={() => setOpen(!open)}
           feel="select"
@@ -446,7 +447,7 @@ function block(token: Token, ctx: Ctx, k: string): ReactNode {
     }
     case "code": {
       const code = token as Tokens.Code;
-      return <CodeBlock key={k} code={code.text} lang={code.lang?.split(/\s/)[0]} closed={fenceClosed(code.raw)} highlight={ctx.highlight} wrap={ctx.wrap} colors={colors} paths={ctx.paths} />;
+      return <CodeBlock key={k} code={code.text} lang={code.lang?.split(/\s/)[0]} closed={fenceClosed(code.raw)} highlight={ctx.highlight} wrap={ctx.wrap} foldCode={ctx.foldCode} colors={colors} paths={ctx.paths} />;
     }
     case "blockquote": {
       const quote = token as Tokens.Blockquote;
@@ -593,6 +594,8 @@ export type MarkdownProps = {
   highlight?: boolean;
   /** Wraps long code lines instead of scrolling sideways. Defaults to the chat setting. */
   wrapCode?: boolean;
+  /** Offer a collapsed preview for long code blocks. Defaults to true. */
+  foldCode?: boolean;
   /** Paths that open something on a tap (a chat's artifacts). */
   paths?: PathLinks;
   /** The text is still arriving. Only blocks followed by a blank-line separator are cached. */
@@ -600,7 +603,7 @@ export type MarkdownProps = {
 };
 
 /** Renders Markdown. Safe to re-render while a reply streams in. */
-export const Markdown = memo(function Markdown({ text, color, size = "body", plain, inline: inlineOnly, highlight, wrapCode, paths, streaming = false }: MarkdownProps) {
+export const Markdown = memo(function Markdown({ text, color, size = "body", plain, inline: inlineOnly, highlight, wrapCode, foldCode = true, paths, streaming = false }: MarkdownProps) {
   const { colors, type: scale } = useTheme();
   const openLink = useContext(MessageLink);
   const hold = useContext(LinkHold);
@@ -628,8 +631,8 @@ export const Markdown = memo(function Markdown({ text, color, size = "body", pla
   const noteKey = parsed ? [...parsed.numbers.keys()].join("\u0000") : "";
   const ctx = useMemo<Ctx>(() => {
     const notes = new Map<string, number>(noteKey ? noteKey.split("\u0000").map((id, index) => [id, index + 1]) : []);
-    return { colors, scale, base, highlight: doHighlight, wrap, notes, onLink: openLink, hold, paths, tags };
-  }, [colors, scale, base, doHighlight, wrap, noteKey, hold, paths, openLink, tags]);
+    return { colors, scale, base, highlight: doHighlight, wrap, foldCode, notes, onLink: openLink, hold, paths, tags };
+  }, [colors, scale, base, doHighlight, wrap, foldCode, noteKey, hold, paths, openLink, tags]);
 
   if (inlineOnly || (plain && openLink !== defaultOpenLink)) return <InlineOnly text={text} base={base} paths={paths} plain={!inlineOnly && plain} />;
   if (!parsed)
