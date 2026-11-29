@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createChatViewport, latestMessageKeys } from "../src/features/chat/scroll";
 import { test } from "node:test";
 import type { BoardItem, Bot, ModelInfo, RunSummary } from "../src/link/types";
-import { arrived, boardMessage, boardQuote, composeSlashPrompt, findTrigger, joinDictation, mentionKey, stripTrigger, teammates, tokenOf, toInput, waitingCopies, withBoardQuote } from "../src/features/chat/compose";
+import { arrived, boardMessage, boardQuote, composeSlashPrompt, findTrigger, joinDictation, mentionKey, queuedActionLabel, stripTrigger, teammates, tokenOf, toInput, waitingCopies, withBoardQuote } from "../src/features/chat/compose";
 import { chatRuns, contextParts, contextPercent, contextTone, tokens, usageSummary } from "../src/features/chat/contextMath";
 import { contextFact, effortRows, modelFacts } from "../src/features/models/facts";
 import { completeUpTo } from "../link-host/parts.mjs";
@@ -257,6 +257,15 @@ test("a send that seemed to fail is not put back as a draft when the message did
   assert.equal(arrived("", { length: 0, waiting: 0 }, view, undefined), false);
   // A page that starts after the send's place is read from its start.
   assert.equal(arrived("ship it", { length: 10, waiting: 0 }, view, undefined), true);
+});
+
+test("queuedActionLabel matches live steer, interrupt-and-send, and idle states", () => {
+  assert.equal(queuedActionLabel(false, false, { text: "Next" }), "Send now");
+  assert.equal(queuedActionLabel(false, true, { text: "Next" }), "Send now");
+  assert.equal(queuedActionLabel(true, true, { text: "Steer this" }), "Steer now");
+  assert.equal(queuedActionLabel(true, true, { text: "Steer this", steerFailed: true }), "Interrupt & send");
+  assert.equal(queuedActionLabel(true, true, { text: "/compact" }), "Interrupt & send");
+  assert.equal(queuedActionLabel(true, false, { text: "Startup msg" }), "Interrupt & send");
 });
 
 test("activity and screen rows are visible only while this chat's list shows them", () => {

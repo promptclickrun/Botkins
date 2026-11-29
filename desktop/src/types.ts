@@ -1362,6 +1362,7 @@ export type QueuedMessage = {
   id: string;
   text: string;
   attachments?: Attachment[];
+  steerFailed?: boolean;
 };
 export type ChatSchedule = {
   id: number;

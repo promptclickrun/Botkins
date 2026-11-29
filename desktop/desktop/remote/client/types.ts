@@ -891,7 +891,7 @@ export type AgentRequest = {
   /** A secure input's fields: 1 is a single value, 2 to 8 a multi-value. Answered with `{ action: "accept", content: { [key]: string | CredentialRef } }`. */
   fields?: SecureField[];
 };
-export type QueuedMessage = { clientMessageId?: string; id: string; text: string };
+export type QueuedMessage = { clientMessageId?: string; id: string; text: string; steerFailed?: boolean };
 /** What is happening right now, per chat. */
 export type Live = {
   /**
