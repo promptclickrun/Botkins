@@ -133,6 +133,7 @@ test("ChatList chip press with 300 chats commits chip selection before deferred 
     useSharedValue: (v: unknown) => useRef({ value: v }).current,
     useAnimatedStyle: () => ({}),
     useFrameCallback: () => ({ setActive() {} }),
+    withSpring: (v: unknown) => v,
     withTiming: (v: unknown) => v,
     scrollTo: () => {},
   };
@@ -180,7 +181,7 @@ test("ChatList chip press with 300 chats commits chip selection before deferred 
       colors: {
         canvas: "#fff", surface: "#f5f5f5", sunken: "#eee", raised: "#fff",
         ink: "#000", ink2: "#222", muted: "#666", faint: "#999", line: "#ddd",
-        accent: "#000", shadow: "#000",
+        accent: "#000", onAccent: "#fff", shadow: "#000",
       },
       dark: false,
       type: { callout: {} },
@@ -200,6 +201,7 @@ test("ChatList chip press with 300 chats commits chip selection before deferred 
   const gesture = {
     GestureDetector: (p: { children?: unknown }) => el("GestureDetector", null, p.children as never),
     GestureStateManager: {},
+    useCompetingGestures: (...gestures: unknown[]) => ({ gestures }),
     usePanGesture: () => ({}),
   };
 
