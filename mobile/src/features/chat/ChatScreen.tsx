@@ -35,7 +35,7 @@ import { useChatScreenState } from "./useChatScreenState";
 import { createChatViewport, latestMessageKeys } from "./scroll";
 import { ScrollToLatest } from "./ScrollToLatest";
 import { GroupFace, workWidth } from "./bits";
-import { arrived, composeSlashPrompt, type DraftMention, MAX_MENTIONS, waitingCopies, withBoardQuote } from "./compose";
+import { arrived, composeSlashPrompt, type DraftMention, MAX_MENTIONS, queuedActionLabel, waitingCopies, withBoardQuote } from "./compose";
 import { archivesWhenLeft } from "./habits";
 import { formatTypingLabel, myPlace, myself, OWNER } from "./people";
 import { messagePinKey } from "./messagePins";
@@ -278,22 +278,23 @@ function RoutineBanner({ chat }: { chat: ChatSummary }) {
   );
 }
 
-/** Messages waiting for the turn under way. Its button is the desktop app's: "Steer now" when the turn takes a steer, else "Send next". */
-function Queued({ chatId, items, steerable }: { chatId: string; items: QueuedMessage[]; steerable: boolean }) {
+/** Messages waiting for the turn under way. Matches desktop: "Steer now" when live steering can take it, "Interrupt & send" when it must stop the active turn first, else "Send now". */
+function Queued({ chatId, items, steerable, working }: { chatId: string; items: QueuedMessage[]; steerable: boolean; working: boolean }) {
   const { colors } = useTheme();
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space.lg, gap: space.sm }}>
       {items.map((item) => {
         const label = isA2uiProtocolPrompt({ role: "user", text: item.text }) ? "Card response" : item.text;
+        const actionLabel = queuedActionLabel(working, steerable, item);
         const inner = (
           <>
             <T variant="subhead" color="ink2" numberOfLines={1} style={{ flexShrink: 1 }} accessibilityLabel={"Queued: " + label}>
               {label}
             </T>
-            <Tap onPress={() => void attempt(api.sendNow(chatId, item.id))} feel="select" hitSlop={{ top: 4, bottom: 4 }} accessibilityLabel={steerable ? "Steer now" : "Send next"} style={{ height: 40, justifyContent: "center", paddingLeft: space.md, paddingRight: space.xs }}>
+            <Tap onPress={() => void attempt(api.sendNow(chatId, item.id))} feel="select" hitSlop={{ top: 4, bottom: 4 }} accessibilityLabel={actionLabel} style={{ height: 40, justifyContent: "center", paddingLeft: space.md, paddingRight: space.xs }}>
               <T variant="footnote" weight="700" color="accentText">
-                {steerable ? "Steer now" : "Send next"}
+                {actionLabel}
               </T>
             </Tap>
             <Tap onPress={() => void attempt(api.unqueue(chatId, item.id))} feel="select" hitSlop={{ top: 4, bottom: 4, right: 4 }} accessibilityLabel="Remove from queue" style={{ width: 40, height: 40, alignItems: "center", justifyContent: "center" }}>
@@ -978,9 +979,10 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     const bubble = { role: "user" as const, text: message, clientMessageId, time: Date.now(), attachments: sent?.attachments, quote: quoted,
       mentions: card && boardMentions ? [{ kind: "board" as const, id: card.id, label: card.title, body: card.body, board: card.kind }, ...mentions].slice(0, MAX_MENTIONS) : mentions };
     const legacy = withIds ? undefined : { from: before.length, queued: new Set(queued?.map(q => q.id)) };
-    // While the chat works, the message steers the turn where the provider takes one, as on the desktop app.
+    // Always send with delivery: "steer" as on the desktop app, so the host steers if a turn is
+    // active even when the phone hasn't received the first live state frame yet.
     return pendingSends.send(chatId, bubble, () => api.send(chatId, message, {
-      ...sent, ...(withIds && { clientMessageId }), ...(working && { delivery: "steer" }),
+      ...sent, ...(withIds && { clientMessageId }), delivery: "steer",
     }), legacy).then(
       () => true,
       (error: unknown) => {
@@ -1247,7 +1249,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
               <SideAnswer side={side} onDismiss={() => setSide(null)} />
             </View>
           )}
-          {canChat && !!queued?.length && <Queued chatId={chatId} items={queued} steerable={steerable} />}
+          {canChat && !!queued?.length && <Queued chatId={chatId} items={queued} steerable={steerable} working={working} />}
           {canChat && showCapsule && <StatusCapsule chatId={chatId} bot={bot} group={group} bots={bots} run={turnRun} />}
           {canChat && chat.hostDispatch ? (
             working && <View style={{ paddingHorizontal: space.md }}><Button title="Stop request" variant="secondary" onPress={() => void attempt(api.stop(chatId))} /></View>

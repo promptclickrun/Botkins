@@ -1095,7 +1095,7 @@ export type AgentRequest = {
   hostId?: string;
   hostName?: string;
 };
-export type QueuedMessage = { clientMessageId?: string; id: string; text: string };
+export type QueuedMessage = { clientMessageId?: string; id: string; text: string; steerFailed?: boolean };
 /** What is happening right now, per chat. */
 export type Live = {
   /**

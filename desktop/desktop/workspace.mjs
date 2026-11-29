@@ -687,11 +687,12 @@ export class Workspace {
               if (item.taskReviewId) return false;
               const task = this.active.get(id);
               return task?.session?.interruptsForSteering || (item.id !== task?.delivering && !(item.steer && task?.deliverSteer && !item.text.startsWith("/")));
-            }).map(({ id, text, attachments, clientMessageId }) => ({
+            }).map(({ id, text, attachments, clientMessageId, steerFailed }) => ({
               ...clientMessageTag(clientMessageId),
               id,
               text,
               ...(attachments?.length && { attachments }),
+              ...(steerFailed && { steerFailed: true }),
             })),
           ])
           .filter(([, list]) => list.length),
@@ -1324,7 +1325,13 @@ export class Workspace {
             .map(m => ({ kind: "file", path: m.path, name: m.label }));
           const authored = this.speakerPrompt(item.text, chat, null, { author: item.author }, { line: false });
           const accepted = await task.deliverSteer({ prompt: quotedPrompt(authored, item.quote) + (refs.context || ""), attachments: [...attachments, ...mentioned] });
-          if (!accepted) break;
+          if (!accepted) {
+            if (task.deliverSteer && !task.stopped && !task.ended) {
+              item.steer = false;
+              item.steerFailed = true;
+            }
+            break;
+          }
           commitInterim(chat, task.run, task);
           addUserMessage(chat, { role: "user", text: item.text, ...clientMessageTag(item.clientMessageId), steeredRunId: task.run.id, time: Date.now(),
             ...(item.author && { author: item.author }),
@@ -1335,8 +1342,9 @@ export class Workspace {
           if (remaining?.length) this.queues.set(chat.id, remaining);
           else this.queues.delete(chat.id);
         } catch (error) {
-          // The adapter refused admission. Keep the user's message for normal queued delivery.
+          // The adapter refused admission. Keep the user's message for normal queued delivery or interrupt-and-send.
           item.steer = false;
+          item.steerFailed = true;
           console.warn("Could not steer chat:", error.message);
         } finally {
           delete task.delivering;
@@ -1352,12 +1360,40 @@ export class Workspace {
     const list = this.queues.get(chatId) ?? [];
     const index = list.findIndex(q => q.id === itemId);
     if (index < 0) return;
-    delete list[index].heldAfterStop;
-    list[index].steer = true;
+    const item = list[index];
+    delete item.heldAfterStop;
     list.unshift(...list.splice(index, 1));
+    const task = this.active.get(chatId);
+    if (!task) {
+      delete item.steerFailed;
+      this.save();
+      this.drain(chatId);
+      return;
+    }
+    const canSteer = !!task.deliverSteer && !task.stopped && !task.ended && !item.text.startsWith("/") && !item.steerFailed;
+    if (canSteer) {
+      item.steer = true;
+      this.save();
+      await this.flushSteering(this.chat(chatId));
+      const stillQueued = this.queues.get(chatId)?.some(q => q.id === itemId);
+      if (stillQueued && item.steer && !item.steerFailed && this.active.get(chatId) === task && task.deliverSteer && !task.stopped && !task.ended) {
+        await this.flushSteering(this.chat(chatId));
+      }
+      if (!this.queues.get(chatId)?.some(q => q.id === itemId)) return;
+    }
+    // Live steering is unavailable or failed: interrupt the active turn and send this item next.
+    item.steer = false;
+    delete item.steerFailed;
+    delete item.heldAfterStop;
     this.save();
-    if (this.active.has(chatId)) await this.flushSteering(this.chat(chatId));
-    else this.drain(chatId);
+    const current = this.active.get(chatId);
+    if (!current) {
+      this.drain(chatId);
+      return;
+    }
+    if (!current.stopped && !current.ended) {
+      await this.stop(chatId, { releaseQueueItemId: itemId });
+    }
   }
   /** Sends the next queued message once a chat is free. */
   drain(chatId) {
@@ -2811,6 +2847,7 @@ export class Workspace {
       if (run.status !== "Stopped" && !run.silent && !isRoutineChat(chat)) chat.unread = true;
       this.catalogs.delete(chat.id);
       if (this.active.get(chat.id) === task) this.active.delete(chat.id);
+      for (const item of this.queues.get(chat.id) ?? []) delete item.steerFailed;
       this.events.emit("turn", { chat, run });
       this.save();
       if (this.queues.has(chat.id)) setImmediate(() => this.drain(chat.id));
@@ -3163,6 +3200,7 @@ export class Workspace {
       session = await this.openSession(chat, bot, run, task);
       task.session = session;
       task.opened(session);
+      if (task.stopped || this.closing) return;
       const current = await session.currentModel();
       // The run remembers the model it really ran on and whose it is, for Work and Usage. A plan's
       // model that the Copilot runtime ran is still that plan's model.
@@ -3384,7 +3422,7 @@ export class Workspace {
           return;
         }
       }
-      if (this.closing || this.retryConnection(error, run, task)) return;
+      if (task.stopped || this.closing || this.retryConnection(error, run, task)) return;
       run.status = "Needs you";
       run.ending = turnEnding(error);
       run.detail = error.message;
@@ -3401,9 +3439,9 @@ export class Workspace {
       this.interactions.cancel(chat.id);
       await Promise.allSettled(task.reads);
       unsubscribe?.();
-      // The session stays open for the next message, also after Stop. Only a failed turn's session is closed.
+      // The session stays open for the next message, also after Stop. Only a failed or force-finalized turn's session is closed.
       try {
-        if (session) await session.close({ discard: (task.retry || run.status === "Needs you" || task.forceFinalized) && !task.stopped });
+        if (session) await session.close({ discard: task.forceFinalized || ((task.retry || run.status === "Needs you") && !task.stopped) });
       } finally {
         if (task.temporaryFolder) rmSync(task.temporaryFolder, { recursive: true, force: true });
       }
@@ -3449,6 +3487,7 @@ export class Workspace {
       if (run.status !== "Stopped" && !run.panelId && !chat.temporary && !hiddenRun(run) && !run.silent && !isRoutineChat(chat)) chat.unread = true;
       this.catalogs.delete(chat.id);
       if (this.active.get(chat.id) === task) this.active.delete(chat.id);
+      for (const item of this.queues.get(chat.id) ?? []) delete item.steerFailed;
       // Routine delivery may make a chat or Feed card and call save several times.
       // Commit the delivery, its training example and its signal receipts in one rename.
       this.batchingSave = !!check;
@@ -3571,6 +3610,7 @@ export class Workspace {
         if (status !== "Stopped") void task.session.close?.({ discard: true }).catch(() => {});
       }
       if (this.active.get(chatId) === task) this.active.delete(chatId);
+      for (const item of this.queues.get(chatId) ?? []) delete item.steerFailed;
       // Break any stuck chat lock so queued messages or a Retry can run immediately.
       this.locks.delete(chatId);
     }
@@ -3750,7 +3790,7 @@ export class Workspace {
     return null;
   }
 
-  async stop(chatId) {
+  async stop(chatId, { releaseQueueItemId } = {}) {
     this.hostDispatch.stop(chatId);
     const task = this.active.get(chatId);
     if (task) {
@@ -3759,7 +3799,7 @@ export class Workspace {
       // race. Keep the person's unsent text in the queue, where Send now can release it.
       if (task.session?.interruptsForSteering) {
         for (const item of this.queues.get(chatId) ?? []) {
-          if (item.steer && !item.text.startsWith("/")) {
+          if (item.steer && !item.text.startsWith("/") && item.id !== releaseQueueItemId) {
             item.steer = false;
             item.heldAfterStop = true;
           }

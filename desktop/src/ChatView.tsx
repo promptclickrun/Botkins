@@ -1542,7 +1542,7 @@ function ChatViewBody({
                     className="secondary"
                     onClick={() => void window.botkins.sendNow(chat.id, q.id).catch((e) => setNotice(e.message))}
                   >
-                    {state.steerable?.[chat.id] ? "Steer now" : "Send next"}
+                    {!busy ? "Send now" : state.steerable?.[chat.id] && !q.text.startsWith("/") && !q.steerFailed ? "Steer now" : "Interrupt & send"}
                   </button>
                   <button
                     aria-label="Remove queued message"

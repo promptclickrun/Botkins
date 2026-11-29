@@ -253,6 +253,166 @@ test("a steer crossing the original idle event still receives its answer", async
   assert.deepEqual(ws.chat(chat).messages.map(m => m.text), ["First request", "Update it", "Updated answer"]);
 });
 
+test("a refused Copilot steer marks steerFailed and Send now interrupts the active turn to send it", async (t) => {
+  const session = fakeSession(() => {});
+  const calls = [];
+  let aborts = 0;
+  session.aborted = () => aborts++;
+  session.send = async (options) => {
+    calls.push(options);
+    const n = calls.length;
+    if (options.mode === "immediate") throw new Error("turn cannot accept steer");
+    const messageId = "msg-" + n;
+    session.emit({ type: "user.message", id: messageId, data: { messageId } });
+    if (n === 1) return messageId; // keep first turn open until interrupted
+    session.emit({ type: "assistant.message", data: { originatingMessageId: messageId, content: "Handled after interrupt" } });
+    session.emit({ type: "session.idle", data: { mode: "interactive" } });
+    return messageId;
+  };
+  const { ws } = workspaceWith(session, t);
+  const id = ws.createChat("pip");
+  const first = ws.submit(id, "Long job");
+  await tick();
+  ws.submit(id, "Actually stop and do this", { delivery: "steer" });
+  await new Promise((r) => setTimeout(r, 20));
+  const [queued] = ws.snapshot().queued[id] ?? [];
+  assert.ok(queued, "refused steer stays visible in the queue");
+  assert.equal(queued.steerFailed, true);
+  assert.equal(aborts, 0);
+  await ws.sendNow(id, queued.id);
+  await first;
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(aborts, 1);
+  assert.equal(ws.state.runs.length, 2);
+  assert.equal(ws.state.runs[1].status, "Stopped");
+  assert.equal(ws.state.runs[0].status, "Completed");
+  assert.equal(ws.snapshot().queued[id], undefined);
+  assert.deepEqual(ws.chat(id).messages.map((m) => m.text), ["Long job", "Actually stop and do this", "Handled after interrupt"]);
+});
+
+test("a hung Copilot steer admission times out to steerFailed and can be interrupted and sent", async (t) => {
+  const session = fakeSession(() => {});
+  const calls = [];
+  let aborts = 0;
+  session.aborted = () => aborts++;
+  session.send = async (options) => {
+    calls.push(options);
+    if (options.mode === "immediate") return new Promise(() => {});
+    const messageId = "msg-" + calls.length;
+    session.emit({ type: "user.message", id: messageId, data: { messageId } });
+    if (calls.length === 1) return messageId;
+    session.emit({ type: "assistant.message", data: { originatingMessageId: messageId, content: "Sent after timeout" } });
+    session.emit({ type: "session.idle", data: { mode: "interactive" } });
+    return messageId;
+  };
+  const { ws } = workspaceWith(session, t);
+  ws.providers.get("copilot").steerAdmissionMs = 30;
+  const id = ws.createChat("pip");
+  const first = ws.submit(id, "Slow turn");
+  await tick();
+  ws.submit(id, "Stop waiting", { delivery: "steer" });
+  await new Promise((r) => setTimeout(r, 70));
+  const [queued] = ws.snapshot().queued[id] ?? [];
+  assert.ok(queued, "timed-out steer returns to the visible queue");
+  assert.equal(queued.steerFailed, true);
+  await ws.sendNow(id, queued.id);
+  await first;
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(aborts, 1);
+  assert.equal(ws.state.runs.length, 2);
+  assert.equal(ws.state.runs[0].status, "Completed");
+  assert.deepEqual(ws.chat(id).messages.map((m) => m.text), ["Slow turn", "Stop waiting", "Sent after timeout"]);
+});
+
+test("Send now interrupts an active turn during pre-admission startup or for a slash command", async (t) => {
+  let releaseOpen;
+  let creates = 0;
+  const session = fakeSession(async (_emit, options) => ({ data: { content: "Reply to " + options.prompt } }));
+  const { ws } = workspaceWith(session, t, {
+    createSession: async () => {
+      creates++;
+      if (creates === 1) await new Promise((r) => { releaseOpen = r; });
+      return session;
+    },
+    resumeSession: async () => session,
+  });
+  const id = ws.createChat("pip");
+  const first = ws.submit(id, "Opening slowly");
+  await tick();
+  ws.submit(id, "Interrupt startup", { delivery: "steer" });
+  const [queued] = ws.snapshot().queued[id] ?? [];
+  assert.ok(queued, "message sent before session opens stays queued");
+  assert.equal(ws.snapshot().steerable[id], false);
+  await ws.sendNow(id, queued.id);
+  releaseOpen();
+  await first;
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(ws.state.runs.length, 2);
+  assert.equal(ws.state.runs[1].status, "Stopped");
+  assert.equal(ws.state.runs[0].status, "Completed");
+  assert.deepEqual(ws.chat(id).messages.map((m) => m.text), ["Opening slowly", "Interrupt startup", "Reply to Interrupt startup"]);
+});
+
+test("warm Copilot reuse waits for an in-flight abort and discards the session if abort hangs", async (t) => {
+  const order = [];
+  let releaseAbort;
+  const session = fakeSession(() => {});
+  session.setTools = async () => { order.push("setTools"); };
+  session.rpc.permissions = { setMode: async () => ({ success: true }) };
+  let sends = 0;
+  session.send = async (options) => {
+    if (options.mode === "immediate") throw new Error("steer unavailable");
+    sends++;
+    order.push("send:" + options.prompt);
+    const messageId = "msg-" + sends;
+    session.emit({ type: "user.message", id: messageId, data: { messageId } });
+    if (sends === 1) return messageId;
+    session.emit({ type: "assistant.message", data: { originatingMessageId: messageId, content: "Clean second turn" } });
+    session.emit({ type: "session.idle", data: { mode: "interactive" } });
+    return messageId;
+  };
+  session.abort = () => new Promise((resolve) => {
+    order.push("abort:start");
+    releaseAbort = () => { order.push("abort:done"); resolve(); };
+  });
+  let disconnects = 0;
+  let resumes = 0;
+  session.disconnect = async () => { disconnects++; };
+  const { ws } = workspaceWith(session, t, {
+    resumeSession: async () => { resumes++; return session; },
+  });
+  const copilot = ws.providers.get("copilot");
+  copilot.keepWarmMs = 60_000;
+  copilot.abortWaitMs = 500;
+  const id = ws.createChat("pip");
+  const first = ws.submit(id, "First");
+  await tick();
+  ws.submit(id, "Second", { delivery: "queue" });
+  const [q] = ws.snapshot().queued[id];
+  const interrupting = ws.sendNow(id, q.id);
+  // Let stop() start abort() and first turn finish releasing warm entry before abort resolves.
+  setTimeout(() => releaseAbort?.(), 40);
+  await Promise.all([first, interrupting]);
+  await new Promise((r) => setTimeout(r, 40));
+  assert.ok(order.indexOf("abort:done") < order.indexOf("setTools"), `expected abort to settle before warm reuse: ${order.join(" -> ")}`);
+  assert.equal(disconnects, 0);
+  assert.equal(resumes, 0);
+
+  // If abort never settles within abortWaitMs, discard the warm session and resume a fresh one.
+  copilot.abortWaitMs = 25;
+  sends = 0;
+  session.abort = () => new Promise(() => {});
+  const third = ws.submit(id, "Third");
+  await tick();
+  ws.submit(id, "Fourth", { delivery: "queue" });
+  const [q2] = ws.snapshot().queued[id];
+  ws.stopGraceMs = 40;
+  await Promise.all([third, ws.sendNow(id, q2.id)]);
+  await new Promise((r) => setTimeout(r, 80));
+  assert.ok(disconnects >= 1, "hung abort discards the warm session");
+  assert.ok(resumes >= 1, "resumes a fresh session after discarding hung warm session");
+});
+
 test("attachments are validated, sent through the SDK and stored with a quote", async (t) => {
   const session = fakeSession(async () => ({ data: { content: "Read it" } }));
   const { ws, dir } = workspaceWith(session, t);

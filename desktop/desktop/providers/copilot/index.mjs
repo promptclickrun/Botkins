@@ -46,6 +46,8 @@ import { modelDetails } from "../../modeldetails.mjs";
 import { copilotUsage } from "../../providerusage.mjs";
 
 const permissionMode = { all: "allow-all", assisted: "assisted" };
+const STEER_ADMISSION_MS = 10_000;
+const ABORT_WAIT_MS = 3_000;
 const RUNTIME_SKILLS = ["customize-cloud-agent", "github-pr-media", "pr-stack"];
 // What the runtime's errors say when the session is gone: its connection closed, its process
 // exited, or it no longer holds the session. Any other error from a liveness check is no news.
@@ -466,10 +468,26 @@ class CopilotSession extends ProviderSession {
           if (ended) return false;
           const clientTurnId = randomUUID();
           pendingSteers.set(clientTurnId, null);
+          let steerTimer;
           try {
             const admission = this.sdk.send({ prompt, mode: "immediate", clientTurnId, ...(attachments?.length && { attachments: sdkAttachments(attachments) }) });
-            const id = await Promise.race([admission, outcome.then(() => null)]);
-            if (!id) return !pendingSteers.has(clientTurnId);
+            // Avoid an unhandled rejection if the turn ends or the admission deadline fires first.
+            admission.catch(() => {});
+            const limit = this.provider?.steerAdmissionMs ?? STEER_ADMISSION_MS;
+            const races = [admission, outcome.then(() => null, () => null)];
+            if (limit > 0) {
+              races.push(new Promise((_, reject) => {
+                steerTimer = setTimeout(() => reject(new Error("Copilot did not accept the steer in time.")), limit);
+                steerTimer.unref?.();
+              }));
+            }
+            const id = await Promise.race(races);
+            if (!id) {
+              const delivered = !pendingSteers.has(clientTurnId);
+              pendingSteers.delete(clientTurnId);
+              if (idleBeforeSteer && !pendingSteers.size) observe(idleBeforeSteer);
+              return delivered;
+            }
             if (steerIds.has(id)) pendingSteers.delete(clientTurnId);
             else if (pendingSteers.has(clientTurnId)) pendingSteers.set(clientTurnId, id);
             steerIds.add(id);
@@ -478,6 +496,8 @@ class CopilotSession extends ProviderSession {
             pendingSteers.delete(clientTurnId);
             if (idleBeforeSteer && !pendingSteers.size) observe(idleBeforeSteer);
             throw error;
+          } finally {
+            clearTimeout(steerTimer);
           }
         });
         return outcome;
@@ -505,7 +525,13 @@ class CopilotSession extends ProviderSession {
   }
   abort() {
     this.current?.stop();
-    return this.sdk.abort();
+    const request = Promise.resolve(this.sdk.abort());
+    const pending = request.then(() => true, () => false);
+    this.entry.pendingAbort = pending;
+    pending.finally(() => {
+      if (this.entry.pendingAbort === pending) delete this.entry.pendingAbort;
+    });
+    return request;
   }
   /**
    * Copilot's own task list can cancel one helper or background shell ("experimental" in its SDK).
@@ -615,9 +641,9 @@ export class CopilotProvider extends ModelProvider {
    *                               runs signed out. Either way it leaves the keychain alone.
    * @param options.platform, options.sdk  For tests of how the runtime is started.
    */
-  constructor({ baseDirectory, userHome, workingDirectory, keepWarmMs = 0, maxWarm = 6, keepOne = false, connect, github, platform = process.platform, sdk, quietCheckMs = QUIET_CHECK_MS } = {}) {
+  constructor({ baseDirectory, userHome, workingDirectory, keepWarmMs = 0, maxWarm = 6, keepOne = false, connect, github, platform = process.platform, sdk, quietCheckMs = QUIET_CHECK_MS, steerAdmissionMs = STEER_ADMISSION_MS, abortWaitMs = ABORT_WAIT_MS } = {}) {
     super();
-    Object.assign(this, { baseDirectory, userHome, workingDirectory, keepWarmMs, maxWarm, keepOne, connect, github, platform, quietCheckMs });
+    Object.assign(this, { baseDirectory, userHome, workingDirectory, keepWarmMs, maxWarm, keepOne, connect, github, platform, quietCheckMs, steerAdmissionMs, abortWaitMs });
     this.sdk = sdk ?? { CopilotClient, RuntimeConnection, CopilotRequestHandler, CopilotWebSocketHandler, CopilotWebSocketCloseStatus };
     this.pool = new Map();
     // Disconnects in progress. A session opened while one runs is slow, so opens wait for them.
@@ -1001,6 +1027,18 @@ export class CopilotProvider extends ModelProvider {
         clearTimeout(warm.timer);
         warm.busy = true;
         try {
+          // Wait for an in-flight abort from the previous turn before reusing the same SDK session.
+          if (warm.pendingAbort) {
+            let abortTimer;
+            const settled = await Promise.race([
+              warm.pendingAbort,
+              new Promise((resolve) => {
+                abortTimer = setTimeout(() => resolve(false), this.abortWaitMs);
+                abortTimer.unref?.();
+              }),
+            ]).finally(() => clearTimeout(abortTimer));
+            if (!settled) throw new Error("previous abort did not settle");
+          }
           if (warm.model !== modelKey(spec.model)) {
             await timed("switch model", () =>
               switchModel(warm.sdk, spec.model, "Copilot could not apply the chosen model to this conversation.", spec.inference),

@@ -1,7 +1,14 @@
 // The composer's plain logic, with no React Native imports so the tests can run it: the "/", "@"
 // and "#" trigger, how a mention reads in the text, a Today card as message text, the bots a
 // one-bot chat can address, and how dictated words join the field's text.
-import type { Bot, BoardItem, MentionInput } from "@/link/types";
+import type { Bot, BoardItem, MentionInput, QueuedMessage } from "@/link/types";
+
+/** The queued row button label, matching desktop ChatView. */
+export function queuedActionLabel(working: boolean, steerable: boolean, item: Pick<QueuedMessage, "text" | "steerFailed">): string {
+  if (!working) return "Send now";
+  if (steerable && !item.text.startsWith("/") && !item.steerFailed) return "Steer now";
+  return "Interrupt & send";
+}
 
 export type Sigil = "/" | "@" | "#";
 export type Trigger = { sigil: Sigil; query: string; start: number; end: number };
