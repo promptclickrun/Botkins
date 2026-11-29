@@ -1,12 +1,13 @@
-// Where a person writes: a growing field, a Today card being discussed, files and mentions as chips,
-// then the row: attach on the left; on the right the model in use and the main button
+// Where a person writes: cards and chips above one growing row. Attach and the field sit on
+// the left; on the right are the model in use and the main button
 // (Send with text or a file, Stop while the bot works, else Live voice). "/", "@" and "#" at the
 // caret open a list of suggestions above it.
 import { MenuView } from "@react-native-menu/menu";
 import { router } from "expo-router";
 import { ArrowUp, AudioLines, BookOpen, CircleAlert, FileText, FolderKanban, ImageIcon, Lightbulb, Newspaper, Plus, Quote, Sparkles, Square, SquareSlash, Target, Wrench, X } from "lucide-react-native";
 import { type ComponentRef, type ReactNode, type RefObject, useContext, useEffect, useRef, useState } from "react";
-import { Alert, Linking, ScrollView, Text, TextInput, View } from "react-native";
+import { Alert, Linking, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import Animated, { type SharedValue, useAnimatedStyle, useDerivedValue, useReducedMotion, useSharedValue } from "react-native-reanimated";
 import Svg, { Circle } from "react-native-svg";
 import type { BoardItem, Bot, MentionInput } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
@@ -44,8 +45,22 @@ import { type Attachment, MAX_BYTES, MAX_FILES, sizeOf, upload } from "./uploads
 /** The field grows with the text up to this many lines, then scrolls inside. */
 const MAX_LINES = 4;
 /** The field's own padding, top and bottom. */
-const FIELD_PAD_TOP = 8;
-const FIELD_PAD_BOTTOM = 4;
+const FIELD_PAD = 6;
+const COMPRESSED_WIDTH = 260;
+
+function ComposerSurface({ expansion, children }: { expansion: SharedValue<number>; children: ReactNode }) {
+  const paneWidth = useSharedValue(COMPRESSED_WIDTH);
+  const size = useAnimatedStyle(() => ({
+    width: expansion.value === 1 ? "100%" : COMPRESSED_WIDTH + Math.max(0, paneWidth.value - COMPRESSED_WIDTH) * expansion.value,
+  }));
+  return (
+    <View onLayout={({ nativeEvent }) => { paneWidth.value = nativeEvent.layout.width; }} style={{ alignItems: "center" }}>
+      <Animated.View testID="composer-surface" style={[{ maxWidth: "100%" }, size]}>
+        <Glass style={{ borderRadius: 24 }}>{children}</Glass>
+      </Animated.View>
+    </View>
+  );
+}
 
 export type ModelPill = { provider?: string; name: string; effort?: string };
 export type SendOptions = { mentions?: MentionInput[]; attachments?: { name: string; path: string }[]; /** A slash command or skill attached to the rail. */ command?: DraftCommand; /** A message being replied to (the chat screen adds it). */ quote?: string };
@@ -175,6 +190,7 @@ export function Composer({
   placeholder,
   model,
   inputRef,
+  keyboardProgress,
 }: {
   chatId: string;
   botId?: string;
@@ -197,10 +213,19 @@ export function Composer({
   placeholder: string;
   model: ModelPill;
   inputRef: RefObject<ComponentRef<typeof TextInput> | null>;
+  keyboardProgress: SharedValue<number>;
 }) {
   const canManage = useCan("agents", "manage");
   const { colors, dark, type } = useTheme();
   const enterSends = useChatPrefs((prefs) => prefs.enterSends);
+  const compressed = useChatPrefs(prefs => prefs.composerStyle === "compressed");
+  const reducedMotion = useReducedMotion();
+  const expansion = useDerivedValue(() => {
+    if (!compressed) return 1;
+    const progress = Math.min(1, Math.max(0, keyboardProgress.value));
+    return reducedMotion ? Math.round(progress) : progress;
+  });
+  const rowPadding = useAnimatedStyle(() => ({ paddingVertical: 2 + 3 * expansion.value }));
   const meta = usePart("meta");
   const team = usePart("team");
   const capabilities = meta?.capabilities;
@@ -296,16 +321,6 @@ export function Composer({
     note = records.error || (canListPulls && pulls.value?.reason) || undefined;
   }
   const listOpen = !!trigger;
-
-  // The field is as tall as its text, from one line to MAX_LINES; past that it scrolls inside.
-  // React Native 0.88 doesn't grow a field that keeps its own text (and reports its text's height
-  // only when its layout changes), so the height comes from a hidden copy of the text drawn at the
-  // field's width and type (`Measure` below).
-  const [textHeight, setTextHeight] = useState(0);
-  const fieldPad = FIELD_PAD_TOP + FIELD_PAD_BOTTOM;
-  const fieldMin = type.body.lineHeight + fieldPad;
-  const fieldMax = type.body.lineHeight * MAX_LINES + fieldPad;
-  const fieldHeight = Math.min(fieldMax, Math.max(fieldMin, textHeight + fieldPad));
 
   // The field keeps its own text: it is never handed `value` back as a person types. Writing text
   // into an iPhone's field between keystrokes resets its autocorrect and inline predictions, so
@@ -511,7 +526,7 @@ export function Composer({
   const chips = !!command || liveMentions.length > 0 || files.length > 0 || references.length > 0;
   const mainLabel = stop ? "Stop" : endVoice ? "End voice" : voice ? (liveReady ? "Live voice" : "Talk") : uploading ? "Send, waiting for files" : working ? "Send, it waits its turn" : "Send";
   const plus = (
-    <View accessible accessibilityRole="button" accessibilityLabel="Attach" style={{ width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" }}>
+    <View accessible accessibilityRole="button" accessibilityLabel="Attach" style={{ width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" }}>
       <Plus size={20} color={colors.ink2} strokeWidth={2.3} />
     </View>
   );
@@ -528,7 +543,7 @@ export function Composer({
         />
       )}
       {/* The message box floats over the chat on glass (T3 Code's look): the chat scrolls under it. */}
-      <Glass style={{ borderRadius: 26, paddingTop: 4 }}>
+      <ComposerSurface expansion={expansion}>
         {pinned && <PinnedCard item={pinned} onRemove={() => onUnpin?.()} />}
         {!!quote && <QuoteBar text={quote} onRemove={() => onUnquote?.()} />}
         {chips && (
@@ -568,57 +583,7 @@ export function Composer({
             ))}
           </ScrollView>
         )}
-        <TextInput
-          ref={inputRef}
-          testID="composer-input"
-          onChangeText={(text) => {
-            shown.current = text;
-            // Typing at the end keeps the caret at the end until the field reports where it is.
-            if (caret >= value.length) setCaret(text.length);
-            onChange(text);
-            if (text.trim()) pulseTyping();
-            else stopTyping();
-          }}
-          onSelectionChange={(event) => setCaret(event.nativeEvent.selection.end)}
-          onFocus={() => setFocused(true)}
-          onBlur={() => {
-            setFocused(false);
-            stopTyping();
-          }}
-          placeholder={command?.hint || placeholder}
-          placeholderTextColor={colors.faint}
-          keyboardAppearance={dark ? "dark" : "light"}
-          selectionColor={colors.accent}
-          multiline
-          submitBehavior={enterSends ? "submit" : "newline"}
-          returnKeyType={enterSends ? "send" : "default"}
-          onSubmitEditing={
-            enterSends
-              ? () => {
-                  if (listOpen && options[0]) pick(options[0]);
-                  else void submit();
-                }
-              : undefined
-          }
-          maxFontSizeMultiplier={1.3}
-          accessibilityLabel={placeholder}
-          textAlignVertical="top"
-          // It scrolls inside only once the text is taller than the field can be.
-          scrollEnabled={textHeight + fieldPad > fieldMax}
-          style={[type.body, { color: colors.ink, paddingHorizontal: space.lg, paddingTop: FIELD_PAD_TOP, paddingBottom: FIELD_PAD_BOTTOM, height: fieldHeight }]}
-        />
-        {/* The hidden copy of the text that says how tall the field should be. A line break at the end gets a character after it, so the new line counts. */}
-        <Text
-          onLayout={(event) => setTextHeight(Math.ceil(event.nativeEvent.layout.height))}
-          maxFontSizeMultiplier={1.3}
-          accessible={false}
-          importantForAccessibility="no-hide-descendants"
-          pointerEvents="none"
-          style={[type.body, { position: "absolute", top: 0, left: space.lg, right: space.lg, opacity: 0 }]}
-        >
-          {value.endsWith("\n") ? value + "\u200b" : value || " "}
-        </Text>
-        <View style={{ flexDirection: "row", alignItems: "center", paddingLeft: 6, paddingRight: 6, paddingBottom: 6, gap: space.sm }}>
+        <Animated.View style={[{ flexDirection: "row", alignItems: "flex-end", paddingHorizontal: 5, gap: space.xs }, rowPadding]}>
           {attachBlocked ? (
             <Tap onPress={() => Alert.alert("Can't attach files here", attachBlocked)} feel="select" sink={0.9} hitSlop={6} accessibilityLabel="Attach" accessibilityHint={attachBlocked}>
               {plus}
@@ -637,7 +602,57 @@ export function Composer({
               {plus}
             </MenuView>
           )}
-          <View style={{ flex: 1 }} />
+          <View style={{ flex: 1, minWidth: 0, paddingVertical: FIELD_PAD }}>
+            {/* The copy sizes the native input at its exact width and font scale. The fifth line scrolls inside the input. */}
+            <Text
+              numberOfLines={MAX_LINES}
+              maxFontSizeMultiplier={1.3}
+              accessible={false}
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+              pointerEvents="none"
+              style={[type.body, { opacity: 0 }]}
+            >
+              {value.endsWith("\n") ? value + "\u200b" : value || " "}
+            </Text>
+            <TextInput
+              ref={inputRef}
+              testID="composer-input"
+              onChangeText={(text) => {
+                shown.current = text;
+                // Typing at the end keeps the caret at the end until the field reports where it is.
+                if (caret >= value.length) setCaret(text.length);
+                onChange(text);
+                if (text.trim()) pulseTyping();
+                else stopTyping();
+              }}
+              onSelectionChange={(event) => setCaret(event.nativeEvent.selection.end)}
+              onFocus={() => setFocused(true)}
+              onBlur={() => {
+                setFocused(false);
+                stopTyping();
+              }}
+              placeholder={command?.hint || placeholder}
+              placeholderTextColor={colors.faint}
+              keyboardAppearance={dark ? "dark" : "light"}
+              selectionColor={colors.accent}
+              multiline
+              submitBehavior={enterSends ? "submit" : "newline"}
+              returnKeyType={enterSends ? "send" : "default"}
+              onSubmitEditing={
+                enterSends
+                  ? () => {
+                      if (listOpen && options[0]) pick(options[0]);
+                      else void submit();
+                    }
+                  : undefined
+              }
+              maxFontSizeMultiplier={1.3}
+              accessibilityLabel={placeholder}
+              textAlignVertical="top"
+              style={[StyleSheet.absoluteFill, type.body, { color: colors.ink, paddingHorizontal: 0, paddingVertical: FIELD_PAD }]}
+            />
+          </View>
           {/* The model: only its provider's mark, beside the main button. The chat's header names the model. */}
           <Tap
             onPress={canManage && mine ? () => router.push({ pathname: "/chat/model", params: { scope: "chat", id: chatId } }) : undefined}
@@ -648,7 +663,7 @@ export function Composer({
             testID="composer-model"
             accessibilityLabel={"Model, " + model.name + (model.effort ? ", " + model.effort : "")}
             accessibilityHint="Changes the model"
-            style={{ width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" }}
+            style={{ width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" }}
           >
             {model.provider ? <ProviderIcon provider={model.provider} size={17} /> : <Sparkles size={17} color={colors.ink2} strokeWidth={2.2} />}
           </Tap>
@@ -684,8 +699,8 @@ export function Composer({
               <ArrowUp size={20} color={sendDisabled ? colors.surface : colors.onPrimary} strokeWidth={2.6} />
             )}
           </Tap>
-        </View>
-      </Glass>
+        </Animated.View>
+      </ComposerSurface>
     </View>
   );
 }

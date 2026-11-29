@@ -12,7 +12,7 @@ import { useStore } from "zustand";
 import { ScrollViewMarker } from "react-native-screens/experimental";
 import { useShallow } from "zustand/react/shallow";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import type { Bot, ChatContext, ChatSummary, Message, Preferences, Project, QueuedMessage, Run } from "@/link/types";
+import type { Bot, ChatContext, ChatSummary, Message, MessagePin, Preferences, Project, QueuedMessage, Run } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { type AvatarState, useBot, useBots, useCan, useCapability, useChat, useChatActivity, useModels, usePart, useSettings, useWatchedChat } from "@/state/hooks";
 import { api, attempt, loadEarlier, reactToMessage } from "@/state/link";
@@ -21,22 +21,25 @@ import { effectiveModel, effortLabel, findModel, modelName } from "@/state/model
 import { type ChatView, pendingSends, showToast, useApp } from "@/state/store";
 import { usePrefs } from "@/state/prefs";
 import { useTurnMarks } from "@/state/turnMarks";
-import { frostOf, frostUnder, STRIP, TUCK, tucksAt } from "@/features/home/strip";
+import { frostOf, frostUnder, STRIP, TUCK } from "@/features/home/strip";
 import { contextPercent, contextTone } from "./contextMath";
 import { chatDockRoom } from "@/ui/shape";
 import { AvatarMotion, BackdropLayer, backdropBaseColor, BotAvatar, Button, Chip, EmptyState, Frost, Glass, IconButton, LinkBanner, Loading, radius, space, T, Tap, tint, useOnShow, useShape, useTextPrompt, useTheme } from "@/ui";
 import { speakText, stopSpeech } from "@/features/voice/tts";
 import { endTalk, TalkBar, useTalk } from "../voice/api";
 import { useLiveCall } from "../voice/liveCall";
+import { GreetingPortrait, VoiceAvatarTransition } from "../voice/VoiceAvatarTransition";
 import { VoiceDock } from "../voice/VoiceDock";
 import { completions } from "./completion";
 import { useChatScreenState } from "./useChatScreenState";
-import { createChatViewport, HIDE_AT, showsAt } from "./scroll";
+import { createChatViewport, latestMessageKeys } from "./scroll";
 import { ScrollToLatest } from "./ScrollToLatest";
 import { GroupFace, workWidth } from "./bits";
 import { arrived, composeSlashPrompt, type DraftMention, MAX_MENTIONS, waitingCopies, withBoardQuote } from "./compose";
 import { archivesWhenLeft } from "./habits";
 import { formatTypingLabel, myPlace, myself, OWNER } from "./people";
+import { messagePinKey } from "./messagePins";
+import { useMessagePins } from "./useMessagePins";
 import { keptUnread } from "./unread";
 import { ChatPeopleLook } from "./ChatPeopleLook";
 import { continuingKeys } from "./chatSides";
@@ -54,11 +57,12 @@ import { CrewCard } from "./CrewCard";
 import { LiveTurn, TurnText, WorkPart } from "./LiveTurn";
 import { CAPSULE, StatusCapsule } from "./StatusCapsule";
 import { EndedNote, KeptNote, OpenNote, type MessageActions, MessageRow, UserBubble, WorkLine } from "./Messages";
+import { MessageDates } from "./MessageDates";
 import { type FoldHold, FoldRow } from "./FoldRow";
 import { Island } from "./Island";
 import { capsuleShown, islandOn } from "./islandModel";
 import { Aside } from "./Aside";
-import { chatTimeline, createTimelineRunSelector, indexMessageOwnership, liveRowVisible, type Item, reuseItems, TIMELINE_V1, underWay } from "./turn";
+import { chatTimeline, createTimelineRunSelector, indexMessageOwnership, isA2uiProtocolPrompt, liveRowVisible, type Item, reuseItems, TIMELINE_V1, underWay } from "./turn";
 import { ProjectPill, projectActions, runProjectChoice, type Side, SideAnswer } from "./ChatProject";
 import { quoteOf, sideQuestionOf } from "./side";
 import { useWatchedReasoning } from "./useWatchedReasoning";
@@ -281,10 +285,11 @@ function Queued({ chatId, items, steerable }: { chatId: string; items: QueuedMes
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space.lg, gap: space.sm }}>
       {items.map((item) => {
+        const label = isA2uiProtocolPrompt({ role: "user", text: item.text }) ? "Card response" : item.text;
         const inner = (
           <>
-            <T variant="subhead" color="ink2" numberOfLines={1} style={{ flexShrink: 1 }} accessibilityLabel={"Queued: " + item.text}>
-              {item.text}
+            <T variant="subhead" color="ink2" numberOfLines={1} style={{ flexShrink: 1 }} accessibilityLabel={"Queued: " + label}>
+              {label}
             </T>
             <Tap onPress={() => void attempt(api.sendNow(chatId, item.id))} feel="select" hitSlop={{ top: 4, bottom: 4 }} accessibilityLabel={steerable ? "Steer now" : "Send next"} style={{ height: 40, justifyContent: "center", paddingLeft: space.md, paddingRight: space.xs }}>
               <T variant="footnote" weight="700" color="accentText">
@@ -318,7 +323,7 @@ function Hello({ chat, bot, bots, projects, settings, onPick }: { chat: ChatSumm
   return (
     <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" contentContainerStyle={{ flexGrow: 1, justifyContent: "center", alignItems: "center", padding: space.xl, gap: space.md }}>
       <Animated.View entering={FadeIn.duration(260)} style={{ alignItems: "center", gap: space.md }}>
-        <BotAvatar bot={bot} size={96} state="idle" />
+        <GreetingPortrait><BotAvatar bot={bot} size={96} state="idle" /></GreetingPortrait>
         <View style={{ alignItems: "center", gap: 2 }}>
           <T variant="title2" center>
             {group ? chat.title || "Group chat" : (bot?.name ?? chat.title)}
@@ -344,6 +349,7 @@ function Hello({ chat, bot, bots, projects, settings, onPick }: { chat: ChatSumm
 const SETTLE_MS = 350;
 type ChatPosition = "latest" | "completion" | "history";
 const HOLD_POSITION = { minIndexForVisible: 0 };
+const FOLLOW_LATEST_SLOP = 48;
 const FOLLOW_LATEST = { minIndexForVisible: 0, autoscrollToTopThreshold: 80 };
 const VIEWABILITY = { viewAreaCoveragePercentThreshold: 0 };
 
@@ -402,7 +408,7 @@ const TimelineRow = memo(function TimelineRow({ item, chatId, group, bot, bots, 
 });
 
 /** Keep text and legacy turn marks at the list that orders them with messages and steps. */
-function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bot, bots, at, list, position, setPosition, followLatest, onReach, onDrag, sendText, draftText, messageActions, openPanel, openChat, emptyView, room, viewport }: RowProps & {
+function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bot, bots, at, pin, finishJump, list, position, setPosition, followLatest, sendText, draftText, messageActions, openPanel, openChat, emptyView, room, viewport }: RowProps & {
   /** Which rows are on screen: the screen reads it too, to show the capsule only while the island is away. */
   viewport: ReturnType<typeof createChatViewport>;
   view: ChatView;
@@ -410,13 +416,12 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
   runPart?: Run | null;
   streaming: boolean;
   at?: string;
+  pin?: MessagePin;
+  finishJump: () => void;
   list: RefObject<FlatList<Item> | null>;
   position: ChatPosition;
   setPosition: (position: ChatPosition) => void;
   followLatest: (animated?: boolean) => void;
-  /** How far up from the latest message the list is, as it scrolls, and that a finger has begun to move it. The first tab tucks its row of bots away by these. */
-  onReach?: (offset: number) => void;
-  onDrag?: () => void;
   emptyView?: ReactNode;
   /**
    * What floats over the list's ends: the see-through bar and banners at the top, the message box at
@@ -426,8 +431,8 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
 }) {
   const { colors } = useTheme();
   // The newest message is out of view: the button that goes back to it shows.
-  const away = useRef(false);
-  const [awayNow, setAway] = useState(false);
+  const { latest } = viewport;
+  const awayNow = useStore(latest.controls, state => state.away);
   // Where a message being scrolled to sits once it is there: 0.5 is the middle; 1 its top at the top (the list is inverted).
   const viewPosition = useRef(0.5);
   // How far from the list's edge it sits: a reply shown from its beginning clears the bar and banners over the list (room.top).
@@ -504,45 +509,66 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
     return kept.items.reverse();
   }, [previous, structural, liveItem, showLive]);
   // Going to one message: earlier pages are loaded until it is there, then the list scrolls to it.
-  const target = at !== undefined && /^\d{1,7}$/.test(at) ? Number(at) : undefined;
-  const loads = useRef(0);
+  const target = pin?.index ?? (at !== undefined && /^\d{1,7}$/.test(at) ? Number(at) : undefined);
+  const still = useReducedMotion();
   const scrollTries = useRef(0);
   const retry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const pageAttempt = useRef({ from: -1, tries: 0 });
   useEffect(() => () => clearTimeout(retry.current), []);
+  useEffect(() => {
+    if (target !== undefined) {
+      clearTimeout(retry.current);
+      pageAttempt.current = { from: -1, tries: 0 };
+    }
+  }, [chatId, target, pin?.fork]);
+  const [highlight, setHighlight] = useState<string>();
+  const highlightVisible = useStore(viewport.rows, rows => !!highlight && rows.has(highlight));
+  useEffect(() => {
+    if (!highlightVisible) return;
+    const timer = setTimeout(() => setHighlight(undefined), 1800);
+    return () => clearTimeout(timer);
+  }, [highlight, highlightVisible]);
   const from = view.from;
   const loadingEarlier = !!view.loadingEarlier;
+  const targetRow = target === undefined ? -1 : data.findIndex(item => item.kind === "message" && item.index === target
+    && (pin?.time === undefined || item.message.time === pin.time));
+  const targetKey = data[targetRow]?.key;
   useEffect(() => {
-    if (target === undefined || loadingEarlier) return;
+    if (target === undefined || loadingEarlier || (pin && pin.fork !== view.activeFork)) return;
     if (from > target) {
-      // Each page is 60 messages; a page that fails to load is tried again, a few times at most.
-      if (loads.current++ < 40) void loadEarlier(chatId);
-      else router.setParams({ at: undefined });
+      // Keep paging while making progress, even when the pin is thousands of messages back.
+      const last = pageAttempt.current;
+      pageAttempt.current = { from, tries: from === last.from ? last.tries + 1 : 1 };
+      if (pageAttempt.current.tries <= 3) {
+        void loadEarlier(chatId);
+        return;
+      }
+    }
+    if (targetRow < 0) {
+      if (pin) showToast("Couldn't find this pinned message");
+      finishJump();
       return;
     }
-    const index = data.findIndex((item) => item.kind === "message" && item.index === target);
-    if (index < 0) {
-      // Not in this chat (any more): the chat opens as it is.
-      router.setParams({ at: undefined });
-      return;
-    }
+    // Let the newly loaded rows lay out before asking the inverted list to center one.
     const timer = setTimeout(() => {
       scrollTries.current = 0;
       clearTimeout(retry.current);
+      latest.jumpToMessage();
       setPosition("history");
       viewPosition.current = 0.5;
       viewOffset.current = 0;
-      list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: true });
-      router.setParams({ at: undefined });
+      if (pin) setHighlight(targetKey);
+      list.current?.scrollToIndex({ index: targetRow, viewPosition: 0.5, animated: !still });
+      finishJump();
     }, 300);
     return () => clearTimeout(timer);
-  }, [target, from, loadingEarlier, data, chatId, list, setPosition]);
+  }, [target, pin, from, loadingEarlier, targetRow, targetKey, view.activeFork, chatId, list, latest, setPosition, still, finishJump]);
 
   // "Show beginning of completed response": once a reply this phone saw under way has finished and
   // is drawn, the list scrolls once so the reply's top is at the top of the view (completion.ts has
   // the rules). Each change waits a moment again, so a refresh right after the reply lands first.
   const completionPosition = useChatPrefs((prefs) => prefs.completionPosition);
   const onShow = useOnShow();
-  const still = useReducedMotion();
   const turnLive = streaming || !!underWay(runPart);
   const inFront = useWatchedReasoning(chatId, onShow && turnLive && thinkingPref === "show");
   useLayoutEffect(() => {
@@ -581,6 +607,7 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
           followLatest();
           return;
         }
+        latest.jumpToMessage();
         setPosition("completion");
         scrollTries.current = 0;
         viewPosition.current = 1;
@@ -592,20 +619,30 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
       } else land();
     }, SETTLE_MS);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [view, runPart, data, completionPosition, onShow, inFront, position, turnLive, pending.length, chatId, still, list, setPosition, followLatest]);
+  }, [view, runPart, data, completionPosition, onShow, inFront, position, turnLive, pending.length, chatId, still, list, latest, setPosition, followLatest]);
 
   // A trailing live fold already reserves the capsule's place. All other tails, including
   // optimistic messages and steps that arrive before the stream, need that room in the inset.
   const hasStatusRow = !pending.length && data[0]?.kind === "fold" && data[0].live;
   const listBottom = hasStatusRow ? room.dock : room.bottom;
+  const lastPending = pending.at(-1)?.clientMessageId;
+  const newest = useMemo(() => latestMessageKeys(data, lastPending), [data, lastPending]);
+  useLayoutEffect(() => {
+    // The list runs underneath the composer. Count only the padding above it and
+    // the gaps between the newest message and any activity rows below it.
+    latest.track(newest, FADE_EDGE + listBottom - room.bottom + Math.max(0, newest.length - 1) * space.xl);
+  }, [latest, newest, listBottom, room.bottom]);
   // The live island as the newest row: the screen shows the capsule once it is scrolled under the message box.
   const islandNewest = hasStatusRow && data[0]?.kind === "fold" && !!data[0].island;
   useEffect(() => viewport.trackIsland(islandNewest), [viewport, islandNewest]);
   const finishDrag = (offset: number) => {
-    if (position === "history" && offset <= HIDE_AT) followLatest();
+    if (position === "history" && offset <= FOLLOW_LATEST_SLOP) followLatest();
   };
+  // This zero-height sibling reports the row's lower edge. Moving the marker
+  // to a new message leaves the previous message and its open folds mounted.
+  const rowEnd = (key: string) => <View onLayout={event => latest.measure(key, event.nativeEvent.layout.y)} />;
   if (emptyView) return emptyView;
-  return (
+  const transcript = (
     <View ref={listBox} collapsable={false} onLayout={measureList} style={{ flex: 1 }} {...selectionEnds}>
       <EdgeFree>
         <FlatList
@@ -619,31 +656,35 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
           onScroll={(event) => {
             scrolled.current = event.nativeEvent.contentOffset.y;
             viewport.scrolled(event.nativeEvent.contentOffset.y);
-            onReach?.(event.nativeEvent.contentOffset.y);
-            const next = showsAt(event.nativeEvent.contentOffset.y, away.current);
-            if (next !== away.current) {
-              away.current = next;
-              setAway(next);
-            }
           }}
           scrollEventThrottle={64}
-          onScrollBeginDrag={() => {
+          onScrollBeginDrag={({ nativeEvent }) => {
+            latest.beginDrag(nativeEvent.contentOffset.y);
             clearTimeout(retry.current);
             setPosition("history");
-            onDrag?.();
           }}
           onScrollEndDrag={({ nativeEvent }) => {
+            const y = nativeEvent.contentOffset.y;
+            const target = nativeEvent.targetContentOffset;
+            latest.endDrag(y, target ? Math.abs(target.y - y) > 0.5 : !!nativeEvent.velocity?.y);
             if (nativeEvent.targetContentOffset) finishDrag(nativeEvent.targetContentOffset.y);
             else if (!nativeEvent.velocity?.y) finishDrag(nativeEvent.contentOffset.y);
           }}
-          onMomentumScrollEnd={({ nativeEvent }) => finishDrag(nativeEvent.contentOffset.y)}
+          onMomentumScrollEnd={({ nativeEvent }) => {
+            latest.scrolled(nativeEvent.contentOffset.y);
+            latest.endMomentum();
+            finishDrag(nativeEvent.contentOffset.y);
+          }}
           data={data}
           keyExtractor={(item) => item.key}
-          renderItem={({ item }) => (
-            <TimelineRow item={item} chatId={chatId} group={group} bot={bot} bots={bots} sendText={sendText}
-              draftText={draftText} messageActions={messageActions} openPanel={openPanel} openChat={openChat} holdFold={holdFold} viewport={viewport} continues={continuing.has(item.key)}
-              replyRef={item.kind === "message" && item.latest && item.message.role === "assistant" ? latestReply : undefined}
-              active={onShow && inFront && (item.kind === "screen" || item.kind === "live" || (item.kind === "fold" && !!item.live))} />
+          renderItem={({ item, index }) => (
+            <View style={highlight === item.key ? { backgroundColor: colors.accentSoft, borderRadius: radius.md } : undefined}>
+              <TimelineRow item={item} chatId={chatId} group={group} bot={bot} bots={bots} sendText={sendText}
+                draftText={draftText} messageActions={messageActions} openPanel={openPanel} openChat={openChat} holdFold={holdFold} viewport={viewport} continues={continuing.has(item.key)}
+                replyRef={item.kind === "message" && item.latest && item.message.role === "assistant" ? latestReply : undefined}
+                active={onShow && inFront && (item.kind === "screen" || item.kind === "live" || (item.kind === "fold" && !!item.live))} />
+              {!lastPending && index < newest.length && rowEnd(item.key)}
+            </View>
           )}
           style={{ flex: 1 }}
           // Inverted: the content's top is the screen's bottom, under the message box.
@@ -667,8 +708,12 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
           onEndReachedThreshold={0.6}
           ListHeaderComponent={pending.length ? (
             <View style={{ gap: space.xl, marginTop: data.length ? space.xl : 0 }}>
-              {pending.map(message => <UserBubble key={message.clientMessageId} id={message.clientMessageId}
-                message={message} index={-1} timestamps={timestamps} media={[]} />)}
+              {pending.map(message => (
+                <View key={message.clientMessageId}>
+                  <UserBubble id={message.clientMessageId} message={message} index={-1} timestamps={timestamps} media={[]} />
+                  {message.clientMessageId === lastPending && rowEnd("pending:" + message.clientMessageId)}
+                </View>
+              ))}
             </View>
           ) : undefined}
           ListFooterComponent={view.loadingEarlier ? <ActivityIndicator color={colors.muted} style={{ paddingVertical: space.lg }} /> : undefined}
@@ -679,30 +724,32 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
       <ScrollToLatest
         bottom={room.bottom + space.sm}
         shown={awayNow}
-        onPress={() => {
-          followLatest(!still);
-          away.current = false;
-          setAway(false);
-        }}
+        onPress={() => followLatest(!still)}
       />
     </View>
   );
+  return <MessageDates active={timestamps && onShow && inFront}>{transcript}</MessageDates>;
 }
 
 /**
  * `pane` shows the chat beside the Chats list (two panes, see split.ts) instead of on its own page:
  * it draws its own bar, and `onLeave` takes the place of going back.
  */
-function ChatScreenScreen({ pane: paneId, onLeave: leavePane, onList, bar, onOpen }: ChatScreenProps) {
+function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, bar, onOpen }: ChatScreenProps) {
   const { colors } = useTheme();
   // `board` pins a Today card to the composer, for the first message (discussBoardItem in open.ts).
   // `at` lands on one message (its place in the whole chat, from 0): Open chat on an artifact.
-  const params = useLocalSearchParams<{ id: string; draft?: string; board?: string; at?: string }>();
+  const params = useLocalSearchParams<{ id: string; draft?: string; board?: string; at?: string; pin?: string }>();
   const chatId = paneId ?? params.id;
   const { draft, board, at } = paneId ? { draft: undefined, board: undefined, at: undefined } : params;
+  const requestedPin = paneId ? panePin : params.pin;
+  const finishJump = useCallback(() => {
+    if (paneId) useChatSplit.setState({ pin: undefined });
+    else router.setParams({ at: undefined, pin: undefined });
+  }, [paneId]);
   const shape = useShape();
   const leave = () => (leavePane ? leavePane() : router.back());
-  const openChat = (id: string) => (onOpen ? onOpen(id) : paneId ? useChatSplit.setState({ id }) : openChatRoute(id));
+  const openChat = (id: string) => (onOpen ? onOpen(id) : paneId ? useChatSplit.setState({ id, pin: undefined }) : openChatRoute(id));
   const insets = useSafeAreaInsets();
   const { height: screenHeight } = useWindowDimensions();
   // A bot's request leaves room for the bar above it and the composer below it, also over the keyboard.
@@ -710,6 +757,15 @@ function ChatScreenScreen({ pane: paneId, onLeave: leavePane, onList, bar, onOpe
   const keyboardHeight = useKeyboardState((state) => state.height);
   const requestRoom = Math.max(200, Math.min(screenHeight * 0.6, screenHeight - (keyboardUp ? keyboardHeight : insets.bottom) - insets.top - 168));
   const chat = useChat(chatId);
+  const { forChat, setPin, loaded: phonePinsLoaded } = useMessagePins();
+  const pins = useMemo(() => chat && forChat(chat), [chat, forChat]);
+  const destinationPin = requestedPin ? pins?.find(one => messagePinKey(one) === requestedPin) : undefined;
+  useEffect(() => {
+    if (requestedPin && chat && phonePinsLoaded && !destinationPin) {
+      showToast("This message is no longer pinned");
+      finishJump();
+    }
+  }, [requestedPin, chat, destinationPin, finishJump, phonePinsLoaded]);
   const focused = useIsFocused();
   const view = useWatchedChat(chatId, focused);
   const pending = useSyncExternalStore(pendingSends.subscribe, () => pendingSends.rows(chatId));
@@ -745,9 +801,9 @@ function ChatScreenScreen({ pane: paneId, onLeave: leavePane, onList, bar, onOpe
   const splitActive = useChatSplit((split) => split.active);
   useEffect(() => {
     if (paneId || !splitActive || !focused || useChatSplit.getState().pushed !== chatId) return;
-    useChatSplit.setState({ id: chatId, pushed: null });
+    useChatSplit.setState({ id: chatId, pin: requestedPin, pushed: null });
     if (router.canGoBack()) router.back();
-  }, [paneId, splitActive, focused, chatId]);
+  }, [paneId, splitActive, focused, chatId, requestedPin]);
   useEffect(() => {
     if (paneId) return;
     return () => {
@@ -794,9 +850,10 @@ function ChatScreenScreen({ pane: paneId, onLeave: leavePane, onList, bar, onOpe
   // the person returns to the latest content or sends a message.
   const [position, setPosition] = useState<ChatPosition>("latest");
   const followLatest = useCallback((animated = false) => {
+    viewport.latest.followLatest();
     setPosition("latest");
     list.current?.scrollToOffset({ offset: 0, animated });
-  }, []);
+  }, [viewport]);
   // Opening a chat wakes its bot up and marks it read.
   useEffect(() => {
     if (chatId) api.warmChat(chatId).catch(() => {});
@@ -849,6 +906,10 @@ function ChatScreenScreen({ pane: paneId, onLeave: leavePane, onList, bar, onOpe
     if (!hasTodos || todoDrawerChat !== chatId) setTodoDrawerChat(undefined);
   }, [chatId, hasTodos, todoDrawerChat]);
 
+  const clearSentDraft = (fromComposer: boolean) => {
+    setText("");
+    if (fromComposer && !useChatPrefs.getState().keepKeyboardOpenAfterSend) input.current?.blur();
+  };
   const askSide = (command: string, question: string) => {
     if (!question) {
       showToast("Enter a side question after /" + command + ".", "error");
@@ -858,7 +919,7 @@ function ChatScreenScreen({ pane: paneId, onLeave: leavePane, onList, bar, onOpe
       showToast("Your previous side question is still running.", "error");
       return false;
     }
-    setText("");
+    clearSentDraft(true);
     setSide({ question });
     const finish = (result: Omit<Side, "question">) => setSide((current) => (current?.question === question ? { question, ...result } : current));
     api.sideQuestion(chatId, question).then(
@@ -878,7 +939,7 @@ function ChatScreenScreen({ pane: paneId, onLeave: leavePane, onList, bar, onOpe
     // In a Main chat "/new" and "/clear" clear its context in place; the Main chat stays the same chat.
     if (chat?.main && fromComposer && /^\/(?:new|clear)$/.test(composed.toLowerCase())) {
       return attempt(api.changeMainFork(chatId, "reset", undefined, chat.activeFork)).then(id => {
-        if (id) setText("");
+        if (id) clearSentDraft(true);
         return !!id;
       });
     }
@@ -908,7 +969,7 @@ function ChatScreenScreen({ pane: paneId, onLeave: leavePane, onList, bar, onOpe
       sent = { ...sent, quote: quoted };
       setQuote("");
     }
-    setText("");
+    clearSentDraft(fromComposer);
     onLeave.current.wrote = true;
     followLatest();
     const clientMessageId = randomUUID();
@@ -970,6 +1031,12 @@ function ChatScreenScreen({ pane: paneId, onLeave: leavePane, onList, bar, onOpe
   // What a held message's drawer offers (MessageSheet.tsx). A group chat can't be forked. A
   // reaction is sent as soon as it is tapped.
   const reactionsOn = useCapability("message-reactions-v1");
+  const fork = view?.activeFork;
+  const pinsByIndex = useMemo(() => new Map(pins?.filter(pin => pin.fork === fork).map(pin => [pin.index, pin])), [pins, fork]);
+  const isPinned = useCallback((index: number, time?: number) => {
+    const pin = pinsByIndex.get(index);
+    return !!pin && (pin.time === undefined || pin.time === time);
+  }, [pinsByIndex]);
   const me = myself(meta);
   const messageActions = useMemo<MessageActions>(
     () => ({
@@ -979,8 +1046,13 @@ function ChatScreenScreen({ pane: paneId, onLeave: leavePane, onList, bar, onOpe
         keptUnread.add(chatId);
         void attempt(api.setChatFlags(chatId, { unread: true }), "Marked unread");
       },
-      onPin: () => void attempt(api.setChatFlags(chatId, { pinned: !chat?.pinned }), chat?.pinned ? "Unpinned" : "Pinned"),
-      pinned: !!chat?.pinned,
+      onPin: chat ? (index, message) => {
+        const add = !isPinned(index, message.time);
+        const preview = message.text.trim() || message.attachments?.[0]?.name || message.actionCard?.title || "Message";
+        const pin = { index, time: message.time, fork, preview: preview.slice(0, 240), pinnedAt: Date.now() };
+        void attempt(setPin(chat, pin, add), add ? "Message pinned" : "Message unpinned");
+      } : undefined,
+      isPinned,
       actor: me === OWNER ? "owner" : "member:" + me,
       onReply: (value) => {
         setQuote(quoteOf(value));
@@ -991,7 +1063,7 @@ function ChatScreenScreen({ pane: paneId, onLeave: leavePane, onList, bar, onOpe
         ? index => void attempt(api.changeMainFork(chatId, "fork", index, chat.activeFork)) : undefined,
       busy: working,
     }),
-    [group, chat?.main, chat?.activeFork, chat?.createdBy, chat?.pinned, meta?.you, me, chatId, working, paneId, reactionsOn],
+    [group, chat, meta?.you, me, chatId, working, paneId, reactionsOn, setPin, isPinned, fork],
   );
   const pick = (starter: string) => {
     setText(starter);
@@ -1048,20 +1120,7 @@ function ChatScreenScreen({ pane: paneId, onLeave: leavePane, onList, bar, onOpe
   const [banners, setBanners] = useState(0);
   const [dock, setDock] = useState(0);
   const topBar = paneId ? paneBar : 0;
-  // The first tab's row of bots tucks away while the person reads back up the chat, and returns at
-  // the latest message (TUCK in the row's strip.ts). The small pill that stays brings it back while
-  // still scrolled; moving the chat again tucks it away once more.
-  const far = useRef(false);
-  const [readingBack, setReadingBack] = useState(false);
-  const [reopened, setReopened] = useState(false);
-  const reach = (offset: number) => {
-    const next = tucksAt(offset, far.current);
-    if (next === far.current) return;
-    far.current = next;
-    setReadingBack(next);
-    if (!next) setReopened(false);
-  };
-  const tucked = !!bar && readingBack && !reopened;
+  const tucked = useStore(viewport.latest.controls, state => !!bar && state.tucked);
   const frost = frostOf(insets.top + space.xs);
 
   if (leaving)
@@ -1097,7 +1156,7 @@ function ChatScreenScreen({ pane: paneId, onLeave: leavePane, onList, bar, onOpe
     <View pointerEvents={bar ? "box-none" : "auto"} onLayout={(event) => setPaneBar(Math.round(event.nativeEvent.layout.height))} style={[{ position: "absolute", top: 0, left: 0, right: 0, zIndex: 2, paddingTop: insets.top + space.xs, paddingBottom: space.xs }, !bar && { backgroundColor: colors.canvas, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line }]}>
       {bar ? (
         // The first tab draws the whole bar: its row of bots is the chat's title there.
-        bar({ menu, tucked, onOpen: () => setReopened(true) })
+        bar({ menu, tucked, onOpen: viewport.latest.openCarousel })
       ) : (
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: onList ? space.sm : space.lg, paddingRight: space.sm }}>
           {onList && <IconButton icon={PanelLeft} label="Threads" onPress={onList} />}
@@ -1126,7 +1185,7 @@ function ChatScreenScreen({ pane: paneId, onLeave: leavePane, onList, bar, onOpe
   const book = shape.pose === "book" && shape.fold && project?.folder && (!paneId || !!onList) ? shape.fold : null;
   const todoRoom = canChat && hasTodos ? CAPSULE + space.sm : 0;
   const room = { top: topBar + banners, dock: dock + todoRoom, bottom: dock + todoRoom };
-  const column = (
+  const chatColumn = (
     <MessageLink.Provider value={showPulls ? openMessageLink : openLink}>
     <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
@@ -1142,9 +1201,8 @@ function ChatScreenScreen({ pane: paneId, onLeave: leavePane, onList, bar, onOpe
           <ChatPeopleLook chat={chat} bots={bots}>
             <ChatTimelineList
               chatId={chatId} view={view ?? EMPTY_CHAT} pending={pending} runPart={runPart} streaming={streaming} group={group} bot={bot} bots={bots}
-              at={at} list={list} position={position} setPosition={setPosition} followLatest={followLatest} sendText={sendText} draftText={draftText} messageActions={messageActions} openPanel={pane.show} openChat={openChat}
+              at={at} pin={destinationPin} finishJump={finishJump} list={list} position={position} setPosition={setPosition} followLatest={followLatest} sendText={sendText} draftText={draftText} messageActions={messageActions} openPanel={pane.show} openChat={openChat}
               room={room} viewport={viewport}
-              onReach={bar ? reach : undefined} onDrag={bar ? () => setReopened(false) : undefined}
               emptyView={empty && (
                 <View style={{ flex: 1, paddingTop: room.top, paddingBottom: room.bottom }}>
                   <Hello chat={chat} bot={bot} bots={bots} projects={projects} settings={settings} onPick={pick} />
@@ -1214,6 +1272,7 @@ function ChatScreenScreen({ pane: paneId, onLeave: leavePane, onList, bar, onOpe
                 placeholder={"Message " + (group ? chat.title || "the group" : (bot?.name ?? "your bot"))}
                 model={model}
                 inputRef={input}
+                keyboardProgress={keyboard.progress}
               />}
             </View>
           ) : (
@@ -1227,6 +1286,7 @@ function ChatScreenScreen({ pane: paneId, onLeave: leavePane, onList, bar, onOpe
     </View>
     </MessageLink.Provider>
   );
+  const column = bar && bot ? <VoiceAvatarTransition key={bot.id} bot={bot} chatId={chatId}>{chatColumn}</VoiceAvatarTransition> : chatColumn;
   if (!book || !project) return column;
   return (
     <View style={{ flex: 1, flexDirection: "row", backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
@@ -1300,6 +1360,7 @@ function Fade({ edge, cover }: { edge: "top" | "bottom"; cover: number }) {
 
 type ChatScreenProps = {
   pane?: string;
+  panePin?: string;
   onLeave?: () => void;
   onList?: () => void;
   /** Draws the pane's own bar in place of the chat's title: the first tab's row of bots. It places the chat's menu, whose round button wears the context ring. */
@@ -1318,6 +1379,6 @@ export default function ChatScreen(props: ChatScreenProps) {
 }
 
 /** A chat beside the Chats list, when there is room for two panes (see split.ts). */
-export function ChatPane({ id, onLeave, onList, bar, onOpen }: { id: string; onLeave: () => void; /** Shows the list again (book pose hides it). */ onList?: () => void } & Pick<ChatScreenProps, "bar" | "onOpen">) {
-  return <ChatScreen key={id} pane={id} onLeave={onLeave} onList={onList} bar={bar} onOpen={onOpen} />;
+export function ChatPane({ id, panePin, onLeave, onList, bar, onOpen }: { id: string; onLeave: () => void; /** Shows the list again (book pose hides it). */ onList?: () => void } & Pick<ChatScreenProps, "bar" | "onOpen" | "panePin">) {
+  return <ChatScreen key={id} pane={id} panePin={panePin} onLeave={onLeave} onList={onList} bar={bar} onOpen={onOpen} />;
 }

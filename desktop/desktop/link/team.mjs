@@ -183,6 +183,7 @@ const POLICY = {
   "link.chats.deleteSection": ["agents", "view"],
   "link.chats.orderSections": ["agents", "view"],
   "link.chats.setSection": ["agents", "view"],
+  "link.chats.setMessagePin": ["agents", "view"],
   skills: ["skills", "read"],
   readSkill: ["skills", "read"],
   "skills.upload": ["skills", "create"],
@@ -548,7 +549,7 @@ const SELF_METHODS = new Set([
   "link.feedback.send",
 ]);
 const BOT_METHODS = new Set(["updateBot", "setBotProactive", "proactiveAct", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot", "setBotAccess", "setBotIntegrations", "botMemory", "setBotMemory", "saveTemplate", "exportTemplateText", "link.setLook"]);
-const CHAT_METHODS = new Set(["changeMainFork", "setChatFlags", "renameChat", "regenerateChatTitle", "deleteChat", "forkChat", "reactToMessage", "chat.a2uiAction", "chat.a2uiFunction", "warmChat", "setChatProject", "recordVoiceLine", "send", "stop", "stopHelper", "unqueue", "sendNow", "compact", "sideQuestion", "clearApprovals", "mentionables", "link.messages", "link.step", "sidePane", "changeSchedule", "link.voice.live", "link.voice.endLive", "link.team.inviteToChat", "link.team.removeFromChat", "link.chats.setSection", "mcpApps.view", "mcpApps.callTool", "mcpApps.readResource"]);
+const CHAT_METHODS = new Set(["changeMainFork", "setChatFlags", "renameChat", "regenerateChatTitle", "deleteChat", "forkChat", "reactToMessage", "chat.a2uiAction", "chat.a2uiFunction", "warmChat", "setChatProject", "recordVoiceLine", "send", "stop", "stopHelper", "unqueue", "sendNow", "compact", "sideQuestion", "clearApprovals", "mentionables", "link.messages", "link.step", "sidePane", "changeSchedule", "link.voice.live", "link.voice.endLive", "link.team.inviteToChat", "link.team.removeFromChat", "link.chats.setSection", "link.chats.setMessagePin", "mcpApps.view", "mcpApps.callTool", "mcpApps.readResource"]);
 /** What only the person who started a chat (or the owner) may do to it; someone invited may not. */
 const CREATOR_METHODS = new Set(["changeMainFork", "renameChat", "regenerateChatTitle", "deleteChat", "setChatProject", "changeSchedule", "setModel", "clearApprovals", "compact", "link.team.inviteToChat"]);
 /** A routine is its chat: these take the routine's (chat's) id first ("routine-owner-v1"). */
@@ -580,7 +581,7 @@ export const MAX_CHAT_PEOPLE = 20;
  */
 export function viewOf(team, memberId) {
   const view = team?.views?.[memberId];
-  return { bots: view?.bots ?? {}, order: Array.isArray(view?.order) ? view.order : [], chats: view?.chats ?? {}, ...(view?.spaces && { spaces: view.spaces }), ...(view?.chatSections && { chatSections: view.chatSections }), ...(typeof view?.showRoutineChats === "boolean" && { showRoutineChats: view.showRoutineChats }) };
+  return { bots: view?.bots ?? {}, order: Array.isArray(view?.order) ? view.order : [], chats: view?.chats ?? {}, ...(view?.spaces && { spaces: view.spaces }), ...(view?.chatSections && { chatSections: view.chatSections }), ...(view?.messagePins && { messagePins: view.messagePins }), ...(typeof view?.showRoutineChats === "boolean" && { showRoutineChats: view.showRoutineChats }) };
 }
 
 // ── Sections on the Chats screen ("chat-sections-v1") ───────────────────────────────────────
@@ -592,16 +593,43 @@ export const CHAT_SECTION_LIMITS = { sections: 30, name: 40 };
  */
 export function chatSectionsOf(team, person) {
   const held = team?.views?.[person]?.chatSections;
-  const list = (Array.isArray(held?.list) ? held.list : []).filter((section) => typeof section?.id === "string" && typeof section?.name === "string").map((section) => ({ id: section.id, name: section.name }));
+  const list = (Array.isArray(held?.list) ? held.list : []).filter((section) => typeof section?.id === "string" && typeof section?.name === "string").map((section) => ({ id: section.id, name: section.name, ...(section.filters && { filters: section.filters }) }));
   const known = new Set(list.map((section) => section.id));
   const of = Object.fromEntries(Object.entries(held?.of && typeof held.of === "object" ? held.of : {}).filter(([, id]) => known.has(id)));
   return { list, of };
 }
 /** A person's chats with the section each is in: theirs, never another person's. */
-export function withChatSections(chats, held) {
+export function withChatSections(chats, held, matches) {
   return (chats ?? []).map((chat) => {
-    const { sectionId: _other, ...rest } = chat;
-    return Object.hasOwn(held.of, chat.id) ? { ...rest, sectionId: held.of[chat.id] } : rest;
+    const { sectionId: _other, matchedSectionIds: _matches, ...rest } = chat;
+    return { ...rest, ...(Object.hasOwn(held.of, chat.id) && { sectionId: held.of[chat.id] }), ...(matches?.[chat.id] && { matchedSectionIds: matches[chat.id] }) };
+  });
+}
+
+/** A person's saved pins, with malformed or duplicate entries omitted. Pins survive a message being deleted. */
+export function messagePinsOf(team, person, chatId) {
+  const held = team?.views?.[person]?.messagePins?.[chatId];
+  if (!Array.isArray(held)) return [];
+  const seen = new Set();
+  return held.flatMap((pin) => {
+    if (!pin || typeof pin !== "object" || !Number.isSafeInteger(pin.index) || pin.index < 0 || typeof pin.preview !== "string" || !Number.isFinite(pin.pinnedAt)) return [];
+    const fork = typeof pin.fork === "string" && pin.fork.length ? pin.fork : undefined;
+    const key = JSON.stringify([fork ?? null, pin.index]);
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return [{ index: pin.index, preview: pin.preview, ...(Number.isFinite(pin.time) && { time: pin.time }), ...(fork !== undefined && { fork }), pinnedAt: pin.pinnedAt }];
+  });
+}
+export function messagePinsMapOf(team, person) {
+  const held = team?.views?.[person]?.messagePins;
+  if (!held || typeof held !== "object" || Array.isArray(held)) return {};
+  return Object.fromEntries(Object.keys(held).map((chatId) => [chatId, messagePinsOf(team, person, chatId)]));
+}
+/** Adds the caller's pins to each accessible chat summary; an empty array is intentional for capable hosts. */
+export function withMessagePins(chats, byChat = {}) {
+  return (chats ?? []).map((chat) => {
+    const { messagePins: _other, ...rest } = chat;
+    return { ...rest, messagePins: Array.isArray(byChat[chat.id]) ? byChat[chat.id] : [] };
   });
 }
 
@@ -938,7 +966,7 @@ export function ownerParts(parts, team, extra = {}) {
     if (inChat(team, chat, OWNER)) return [chat];
     if (!waiting.has(chat.id)) return [];
     limited.set(chat.id, isProactiveRoutine(chat));
-    const { last: _preview, ...rest } = chat;
+    const { last: _preview, matchedSectionIds: _privateMatches, ...rest } = chat;
     return [withoutProactiveAlerts(rest)];
   });
   const ids = new Set(listed.map((chat) => chat.id));
@@ -1397,7 +1425,8 @@ export function filterParts(parts, principal, team, extra = {}) {
   });
   // The member's own sections, and which of their chats is in which: never the owner's.
   const sections = chatSectionsOf(team, me);
-  out.chats = withChatSections(out.chats, sections);
+  out.chats = withChatSections(out.chats, sections, extra.sectionMatches);
+  out.chats = withMessagePins(out.chats, messagePinsMapOf(team, me));
   if ("chatSections" in parts) out.chatSections = sections.list;
   const live = parts.live ?? {};
   const byChat = (value) => Object.fromEntries(Object.entries(value ?? {}).filter(([id]) => ownChats.has(id)));

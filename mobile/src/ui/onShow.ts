@@ -18,7 +18,7 @@ export type Level = { state: State; key: string };
  */
 export const SHEETS = new Set([
   "open/share",
-  "chat/new", "chat/model", "node-approval", "chat/activity", "chat/helper", "chat/command", "chat/context", "chat/people", "chat/changes", "chat/pane", "chat/model-info", "chat/message",
+  "chat/new", "chat/section", "chat/model", "node-approval", "chat/activity", "chat/helper", "chat/command", "chat/context", "chat/people", "chat/changes", "chat/pane", "chat/model-info", "chat/message",
   "bot/new", "bot/agents", "bot/[id]/edit", "bot/[id]/look", "bot/[id]/instructions", "bot/[id]/memory", "bot/[id]/voice", "bot/[id]/proactive-setup",
   "today/new", "today/routine", "space/share", "space/new-panel", "space/ask", "space/notes", "routine/[id]", "task/[id]", "tools/[id]", "skills/[name]", "market/app/[slug]", "market/plugin-install", "market/plugin-update", "market/add-marketplace", "market/tool",
   "settings/bubble", "settings/channels/add", "settings/team/role", "tools/import", "folders", "credentials/[id]", "wiki/edit", "wiki/export", "models/signin", "projects/add-chats", "projects/attach", "projects/job", "projects/where", "pair/index", "pair/manual", "pair/name", "join", "setup",

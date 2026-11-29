@@ -45,6 +45,16 @@ const M: GridMetrics = { columns: 2, gap: space.md, tile: 108, head: 26, section
 const WIDTH = 350;
 const OWNER = placesFor({ member: false, spaces: true, today: true, models: true, tools: true, skills: true });
 
+test("the tile drag can call every drop-position helper on the UI thread", () => {
+  const grid = phoneModule("../src/features/all/grid", {});
+  type Worklet = { name: string; __workletHash?: number; __closure?: Worklet[] };
+  function check(fn: Worklet) {
+    assert.equal(typeof fn.__workletHash, "number", fn.name + " must run on the UI thread during a drag");
+    for (const helper of fn.__closure ?? []) if (typeof helper === "function") check(helper);
+  }
+  check(grid.pickPlace);
+});
+
 test("the bar shows the bot, the person's tabs and All; what waits off the bar is counted on All", async (t) => {
   const left: string[] = [];
   let segments = ["(tabs)", "all"];
@@ -115,7 +125,7 @@ async function showAll(t: { after: (fn: () => unknown) => void }) {
   const gesture = (title: string) => screen.root.root.findAllByType("Detector").find((node) => node.findByType("Menu").props.title === title)!.props.gesture;
   const state = () => ({ bar: usePrefs.getState().bar, order: usePrefs.getState().allOrder, hidden: usePrefs.getState().allHidden });
   /** Hold `title`'s tile, move its middle to the middle of place `index` of `zone`, and let go. */
-  const drag = async (title: string, zone: string, index: number) => {
+  const drag = async (title: string, zone: string, index: number, canceled = false) => {
     // A tile's key is its place's id: Threads is the place "chats".
     const key = title === "Threads" ? "chats" : title.toLowerCase();
     const items = allItems(state(), OWNER, true);
@@ -124,7 +134,7 @@ async function showAll(t: { after: (fn: () => unknown) => void }) {
     const [a, b] = [from.keys.indexOf(key), to.keys.indexOf(key)];
     await act(async () => gesture(title).onActivate({ absoluteX: 200, absoluteY: 400 }));
     await act(async () => gesture(title).onUpdate({ absoluteX: 200 + to.xs[b] - from.xs[a], absoluteY: 400 + to.ys[b] - from.ys[a] }));
-    await act(async () => gesture(title).onFinalize());
+    await act(async () => gesture(title).onFinalize({ canceled }));
   };
   return { screen, menu, menus, drag, gesture, state };
 }
@@ -156,6 +166,14 @@ test("a tile dragged onto the bar is pinned there, and a full bar gives up its l
   assert.deepEqual(state().bar, ["chats", "spaces", "market"], "and the bar's own tabs are put in order the same way");
 });
 
+test("canceling an Activity tile drag restores scrolling and keeps the saved layout", async (t) => {
+  const { drag, state, screen } = await showAll(t);
+  const before = state();
+  await drag("Activity", "hidden", 0, true);
+  assert.deepEqual(state(), before);
+  assert.equal(screen.root.root.findByType("ScrollView").props.scrollEnabled, true);
+});
+
 test("a tile is dragged off the bar, among the others, and into Hidden; one that is no tab never lands on the bar", async (t) => {
   const { drag, state, menus, gesture } = await showAll(t);
   await drag("Threads", "more", 2);
@@ -176,7 +194,7 @@ test("a tile is dragged off the bar, among the others, and into Hidden; one that
   const at = from.keys.indexOf(key);
   await act(async () => gesture("Skills").onActivate({ absoluteX: 200, absoluteY: 400 }));
   await act(async () => gesture("Skills").onUpdate({ absoluteX: 200 - from.xs[at], absoluteY: 400 + (M.head + M.tile / 2) - (from.ys[at] + M.tile / 2) }));
-  await act(async () => gesture("Skills").onFinalize());
+  await act(async () => gesture("Skills").onFinalize({ canceled: false }));
   assert.deepEqual(state().bar, before);
   assert.equal(state().order[0], "skills", "the top of More");
 });
@@ -260,12 +278,16 @@ test("the first tab shows the bot's chat under the row of bots, and Home while t
   const asked: string[] = [];
   const pages: unknown[] = [];
   const carried: unknown[] = [];
+  const select = t.mock.method(ui.haptic, "select");
+  const nativeScroll = t.mock.fn((_ref: unknown, _x: number, _y: number, _animated: boolean) => {});
   // The small pill draws an icon itself: each icon stands in as its own name.
   const icons = new Proxy({}, { get: (_, name) => (typeof name === "string" && /^[A-Z]/.test(name) ? name : undefined) });
   const BotHome = phoneModule("../src/features/home/BotHome", {
-    "lucide-react-native": icons, "react-native": native, "react-native-safe-area-context": safeArea, "react-native-reanimated": animated,
+    "@/features/voice/VoiceAvatarTransition": { VoiceAvatarAnchor: "VoiceAvatarAnchor" },
+    "lucide-react-native": icons, "react-native": native, "react-native-safe-area-context": safeArea,
+    "react-native-reanimated": { ...animated, scrollTo: nativeScroll, useAnimatedScrollHandler: (handler: unknown) => handler },
     "react-native-gesture-handler": gestures,
-    "react-native-worklets": { scheduleOnRN: (run: (...args: unknown[]) => void, ...args: unknown[]) => run(...args), scheduleOnUI() {} },
+    "react-native-worklets": { scheduleOnRN: (run: (...args: unknown[]) => void, ...args: unknown[]) => run(...args), scheduleOnUI: (run: (...args: unknown[]) => void, ...args: unknown[]) => run(...args) },
     // The computer's order as it is: what a move asks of the computer is kept for the test to read.
     "./useHeldOrder": { useHeldOrder: (list: unknown[]) => ({ shown: list, carry: (id: string, plan: unknown) => void carried.push([id, plan]) }) },
     "expo-router": { router: { push: (to: unknown) => pages.push(to) } },
@@ -345,8 +367,22 @@ test("the first tab shows the bot's chat under the row of bots, and Home while t
   assert.equal(row.findAllByType("Detector").length, 0);
 
   // A swipe that comes to rest on Patch: its name shows at once, and its chat opens.
-  scroller.props.onScrollBeginDrag();
-  await act(async () => scroller.props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { x: STRIP.slot } } }));
+  select.mock.resetCalls();
+  const scroll = (slots: number) => act(async () => scroller.props.onScroll.onScroll({ contentOffset: { x: slots * STRIP.slot } }));
+  scroller.props.onScroll.onBeginDrag({ contentOffset: { x: 0 } });
+  await scroll(-0.2);
+  await scroll(0.4);
+  assert.equal(select.mock.callCount(), 0, "staying on Pip is quiet");
+  await scroll(0.6);
+  await scroll(0.9);
+  assert.equal(select.mock.callCount(), 1, "one selection tick as Patch becomes centered");
+  await scroll(0.3);
+  assert.equal(select.mock.callCount(), 2, "swiping back across the boundary ticks for Pip");
+  scroller.props.onScroll.onEndDrag({ velocity: { x: 1 }, contentOffset: { x: 0.3 * STRIP.slot } });
+  await scroll(1);
+  await scroll(1.2);
+  await act(async () => scroller.props.onScroll.onMomentumEnd({ contentOffset: { x: STRIP.slot } }));
+  assert.equal(select.mock.callCount(), 3, "momentum ticks once for Patch, including overscroll and settling");
   assert.equal(usePrefs.getState().homeBot, "b");
   assert.equal(has("ChatPane"), 0, "Patch has no Main chat yet");
   assert.equal(has("Loading"), 1);
@@ -356,12 +392,28 @@ test("the first tab shows the bot's chat under the row of bots, and Home while t
   assert.deepEqual(asked, ["b"]);
   row = await bar();
   assert.deepEqual(row.findByType("ScrollView").props.contentOffset, { x: STRIP.slot, y: 0 }, "Patch's bar starts with Patch in the middle");
+  const patchRow = row.findByType("ScrollView").props;
+  nativeScroll.mock.resetCalls();
+  patchRow.onContentSizeChange(patchRow.contentContainerStyle.width, STRIP.face);
+  assert.deepEqual(nativeScroll.mock.calls.map(call => call.arguments.slice(1)), [[STRIP.slot, 0, false]], "a remounted chat restores the actual scroll offset once the native content has a size");
   assert.equal(tag().props.accessibilityLabel, "Patch, bot page", "a bot with nothing said about it has its name alone");
+
+  // iOS can deliver the first drag event already across the boundary from the centered bot.
+  const returning = row.findByType("ScrollView").props.onScroll;
+  returning.onBeginDrag({ contentOffset: { x: 0.4 * STRIP.slot } });
+  patchRow.onContentSizeChange(patchRow.contentContainerStyle.width, STRIP.face);
+  assert.equal(nativeScroll.mock.callCount(), 1, "a layout callback cannot pull the row out from under a swipe");
+  await act(async () => returning.onScroll({ contentOffset: { x: 0.3 * STRIP.slot } }));
+  assert.equal(select.mock.callCount(), 4, "the first crossing counts even when the drag began reporting late");
+  await act(async () => returning.onEndDrag({ velocity: { x: 0 }, contentOffset: { x: STRIP.slot } }));
+  assert.equal(select.mock.callCount(), 5, "a final crossing on release counts once");
 
   // A tap on the other bot: it takes the middle, and its chat opens when the row has stopped there.
   await act(async () => faces()[0].props.onPress());
   assert.equal(usePrefs.getState().homeBot, "b", "not before the row stops");
-  await act(async () => row.findByType("ScrollView").props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { x: 0 } } }));
+  await act(async () => row.findByType("ScrollView").props.onScroll.onScroll({ contentOffset: { x: 0 } }));
+  await act(async () => row.findByType("ScrollView").props.onScroll.onMomentumEnd({ contentOffset: { x: 0 } }));
+  assert.equal(select.mock.callCount(), 5, "scrolling to a tapped face adds no swipe haptic");
   assert.equal(usePrefs.getState().homeBot, "a");
   assert.equal(screen.root.root.findByType("ChatPane").props.id, "main-a");
 

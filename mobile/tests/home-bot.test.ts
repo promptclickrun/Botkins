@@ -3,7 +3,7 @@
 // without a phone. How the row looks and feels is for a device.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { edgeRoom, faceScale, faceShown, frostOf, frostUnder, indexAt, middleOf, offsetOf, pillWords, STRIP, TUCK, tucksAt } from "../src/features/home/strip";
+import { edgeRoom, faceScale, faceShown, frostOf, frostUnder, indexAt, middleOf, offsetOf, pillWords, STRIP, TUCK } from "../src/features/home/strip";
 import { chatDockRoom } from "../src/ui/shape";
 
 test("the bot in the middle of the row is the one on show, whatever the row's width", () => {
@@ -77,23 +77,13 @@ test("the message box leaves the tab bar's room once, and only the home indicato
   assert.equal(chatDockRoom({ bottom: 0, tabRoom: 64, pane: false, ios: true, pad: 8 }), 0);
 });
 
-test("the row tucks away once the person has read back a little, and returns at the latest message", () => {
-  assert.equal(tucksAt(0, false), false);
-  assert.equal(tucksAt(TUCK.at, false), false);
-  assert.equal(tucksAt(TUCK.at + 1, false), true);
-  // Tucked, it stays so until the chat is back near its latest message: a small nudge does neither.
-  assert.equal(tucksAt(TUCK.at - 10, true), true);
-  assert.equal(tucksAt(TUCK.back + 1, true), true);
-  assert.equal(tucksAt(TUCK.back, true), false);
-  assert.equal(tucksAt(0, true), false);
-  assert.ok(TUCK.back < TUCK.at);
-});
-
 test("the frost is whole to the middle of the buttons and gone by the foot of the faces", () => {
   const top = 66;
+  const rowTop = 54;
   const frost = frostOf(top);
-  assert.equal(frost.whole, top + STRIP.face / 2, "the buttons are centered on the faces");
-  assert.equal(frost.end, top + STRIP.face, "the name tag, tucked over the foot of the face, stands on sharp text");
+  assert.equal(frost.whole, rowTop + STRIP.face / 2, "the buttons are centered on the raised faces");
+  assert.equal(frost.end, rowTop + STRIP.face, "the name tag, tucked over the foot of the face, stands on sharp text");
+  assert.equal(frostOf(4).whole, STRIP.face / 2, "with no top inset the row starts at the screen edge");
   // Tucked away, it moves up to sit behind the small pill: whole in the pill's upper half, gone a little under it.
   assert.ok(frost.whole - frost.tuck > top && frost.whole - frost.tuck < top + TUCK.pill / 2);
   assert.ok(frost.end - frost.tuck > top + TUCK.pill && frost.end - frost.tuck < top + TUCK.pill + 24);

@@ -15,6 +15,7 @@ import type {
   ChannelAuditEntry,
   ChannelConnection,
   ChatDetail,
+  ChatSection,
   ChatSummary,
   DeviceAsk,
   Live,
@@ -69,6 +70,7 @@ export type UnifiedHostStatus = {
   primary: boolean;
   included: boolean;
   member?: boolean;
+  memberId?: string;
   team?: string;
   bots: number;
 };
@@ -273,7 +275,10 @@ export function scopePartsForHost(
     } else if (name === "sections" && Array.isArray(value)) {
       out.sections = (value as Section[]).map((sec) => ({ ...sec, id: s(sec.id) }));
     } else if (name === "chatSections" && Array.isArray(value)) {
-      out.chatSections = (value as Section[]).map((sec) => ({ ...sec, id: s(sec.id) }));
+      out.chatSections = (value as ChatSection[]).map((sec) => ({
+        ...sec, id: s(sec.id),
+        ...(sec.filters?.botIds && { filters: { ...sec.filters, botIds: sec.filters.botIds.map(s) } }),
+      }));
     } else if (name === "chats" && Array.isArray(value)) {
       out.chats = (value as ChatSummary[]).map((c) => ({
         ...c,
@@ -281,6 +286,7 @@ export function scopePartsForHost(
         botId: s(c.botId),
         ...(c.botIds ? { botIds: c.botIds.map((id) => s(id)) } : {}),
         ...(c.sectionId ? { sectionId: s(c.sectionId) } : {}),
+        ...(c.matchedSectionIds && { matchedSectionIds: c.matchedSectionIds.map(s) }),
         ...(c.projectId ? { projectId: s(c.projectId) } : {}),
         ...(c.panelId ? { panelId: s(c.panelId) } : {}),
         ...(c.forkedFrom ? { forkedFrom: { ...c.forkedFrom, chatId: s(c.forkedFrom.chatId) } } : {}),
@@ -462,7 +468,7 @@ export function mergeUnifiedParts(
   const merged: Partial<Parts> = { ...target.parts };
   const bots: Bot[] = [];
   const sections: Section[] = [];
-  const chatSections: Section[] = [];
+  const chatSections: ChatSection[] = [];
   const chats: ChatSummary[] = [];
   const runs: RunSummary[] = [];
   const tasks: BotTask[] = [];
@@ -807,6 +813,7 @@ const SETTINGS_HOST_METHODS = new Set([
   "saveSection",
   "deleteSection",
   "link.chats.addSection",
+  "link.chats.setMessagePin",
   "saveChatSection",
   "deleteChatSection",
   "addProject",
@@ -1125,6 +1132,7 @@ export function buildUnifiedHostsStatus(
       primary,
       included,
       ...(team && { member: true, team }),
+      ...(entry?.parts.meta?.you?.kind === "member" && { memberId: entry.parts.meta.you.memberId }),
       bots: entry?.parts.bots?.length ?? 0,
     };
   });

@@ -120,6 +120,15 @@ test("scopePartsForHost and mergeUnifiedParts combine bots, chats, approvals, an
   );
 });
 
+test("a section on a second computer scopes its agent choices and matching chats together", () => {
+  const secondary = scopePartsForHost({
+    chatSections: [{ id: "s", name: "Work", filters: { keywords: ["launch"], botIds: ["b"] } }],
+    chats: [{ id: "c", botId: "b", matchedSectionIds: ["s"] }],
+  }, "remote", "Studio", "primary");
+  assert.deepEqual(secondary.chatSections, [{ id: scopeId("remote", "s"), name: "Work", filters: { keywords: ["launch"], botIds: [scopeId("remote", "b")] } }]);
+  assert.deepEqual((secondary.chats as { matchedSectionIds: string[] }[])[0]!.matchedSectionIds, [scopeId("remote", "s")]);
+});
+
 test("routeMobileCall routes scoped IDs, explicit addBot hostId, settings calls, and fanouts", () => {
   const secondaryChat = scopeId("host-b", "chat-b");
   const secondaryReq = scopeId("host-b", "req-b");
@@ -128,6 +137,10 @@ test("routeMobileCall routes scoped IDs, explicit addBot hostId, settings calls,
   // Scoped chat send routes to host-b with unscoped chatId.
   const sendRoute = routeMobileCall("send", [secondaryChat, "hello"], ctx);
   assert.deepEqual(sendRoute, { kind: "single", hostId: "host-b", args: ["chat-b", "hello"] });
+
+  // Message pins route by their scoped chat identity, while null optional wire args stay intact.
+  const pinRoute = routeMobileCall("link.chats.setMessagePin", [secondaryChat, 4, true, null, "fork/with.punctuation"], ctx);
+  assert.deepEqual(pinRoute, { kind: "single", hostId: "host-b", args: ["chat-b", 4, true, null, "fork/with.punctuation"] });
 
   // Scoped approval response routes to host-b with unscoped requestId.
   const respRoute = routeMobileCall("respond", [secondaryReq, { action: "approve" }], ctx);

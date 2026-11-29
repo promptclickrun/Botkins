@@ -2,7 +2,7 @@
 // reads in the text, a Today card as message text, teammates, dictation, the context window's
 // parts, the replies' totals, and a model's facts. Run by `npm test` (tsx).
 import assert from "node:assert/strict";
-import { createChatViewport, HIDE_AT, SHOW_AT, showsAt } from "../src/features/chat/scroll";
+import { createChatViewport, latestMessageKeys } from "../src/features/chat/scroll";
 import { test } from "node:test";
 import type { BoardItem, Bot, ModelInfo, RunSummary } from "../src/link/types";
 import { arrived, boardMessage, boardQuote, composeSlashPrompt, findTrigger, joinDictation, mentionKey, stripTrigger, teammates, tokenOf, toInput, waitingCopies, withBoardQuote } from "../src/features/chat/compose";
@@ -179,17 +179,57 @@ test("a Today card sent with a message is read back out of it, and other message
   for (const text of ["> just a quote\n\nhello", "hello", "", "> Idea · not bold"]) assert.deepEqual(splitBoardQuote(text), { card: null, rest: text });
 });
 
-test("the scroll-to-latest button shows when the newest message is well out of view, and doesn't flicker at the edge", () => {
-  assert.equal(showsAt(0, false), false);
-  assert.equal(showsAt(SHOW_AT, false), false);
-  assert.equal(showsAt(SHOW_AT + 1, false), true);
-  // Once it shows it stays until the list is nearly back, so a small move at the edge changes nothing.
-  assert.equal(showsAt(SHOW_AT - 40, true), true);
-  assert.equal(showsAt(HIDE_AT + 1, true), true);
-  assert.equal(showsAt(HIDE_AT, true), false);
-  assert.equal(showsAt(SHOW_AT - 40, false), false);
-  // The list can be pulled past its end (a negative offset): never shown there.
-  assert.equal(showsAt(-30, true), false);
+test("switching agents and settling long chats never hides the carousel or shows the arrow", () => {
+  const first = createChatViewport().latest;
+  first.track(["reply"], 28);
+  first.measure("reply", 80);
+  first.beginDrag(0);
+  first.scrolled(200);
+  assert.deepEqual(first.controls.getState(), { away: true, tucked: true });
+
+  const next = createChatViewport().latest;
+  next.track(["reply"], 28);
+  for (const y of [1800, 1300, 860, 320, 0]) {
+    next.scrolled(y);
+    next.measure("reply", 70);
+    assert.deepEqual(next.controls.getState(), { away: false, tucked: false });
+  }
+});
+
+test("both controls wait for the last pixel of a tall reply to pass the composer", () => {
+  const latest = createChatViewport().latest;
+  latest.track(["status", "reply"], 28 + 24); // dock clearance and one row separator
+  latest.measure("status", 50);
+  latest.measure("reply", 1400);
+  latest.beginDrag(0);
+  latest.scrolled(1501);
+  assert.deepEqual(latest.controls.getState(), { away: false, tucked: false });
+  latest.endDrag(1501, true);
+  latest.scrolled(1502); // the same swipe is coasting
+  latest.endMomentum();
+  assert.deepEqual(latest.controls.getState(), { away: true, tucked: true });
+  latest.openCarousel();
+  latest.beginDrag(1502);
+  latest.scrolled(1502);
+  assert.deepEqual(latest.controls.getState(), { away: true, tucked: false });
+  latest.scrolled(1550);
+  assert.equal(latest.controls.getState().tucked, true);
+  latest.scrolled(1501);
+  assert.deepEqual(latest.controls.getState(), { away: false, tucked: false });
+  latest.endDrag(1501, false);
+  latest.measure("reply", 900); // a layout change can reveal the arrow, but cannot tuck the carousel
+  assert.deepEqual(latest.controls.getState(), { away: true, tucked: false });
+  latest.followLatest();
+  latest.scrolled(1400);
+  assert.deepEqual(latest.controls.getState(), { away: false, tucked: false });
+});
+
+test("an optimistic send or streaming reply takes precedence over the last saved message", () => {
+  const data = [{ key: "status", kind: "fold" }, { key: "live", kind: "live" }, { key: "m12", kind: "message" }];
+  assert.deepEqual(latestMessageKeys(data, "send1"), ["pending:send1"]);
+  assert.deepEqual(latestMessageKeys(data), ["status", "live"]);
+  assert.deepEqual(latestMessageKeys(data.slice(2)), ["m12"]);
+  assert.deepEqual(latestMessageKeys([]), []);
 });
 
 test("a send that seemed to fail is not put back as a draft when the message did arrive", () => {

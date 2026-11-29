@@ -81,6 +81,9 @@ test("a chip shows its chats, and a section that is gone shows them all", () => 
   assert.deepEqual(ids(chatsForFilter(chats, "all", sections, new Set())), ["a", "b", "c"]);
   assert.deepEqual(ids(chatsForFilter(chats, "unread", sections, new Set(["c"]))), ["c"]);
   assert.deepEqual(ids(chatsForFilter(chats, "section:work", sections, new Set())), ["b"]);
+  const automatic = chat("d", 0, { sectionId: "home", matchedSectionIds: ["work", "home"] });
+  assert.deepEqual(ids(chatsForFilter([...chats, automatic], "section:work", sections, new Set())), ["b", "d"]);
+  assert.deepEqual(ids(chatsForFilter([...chats, automatic], "section:home", sections, new Set())), ["c", "d"]);
   assert.deepEqual(ids(chatsForFilter(chats, "section:gone", sections, new Set())), ["a", "b", "c"]);
 });
 

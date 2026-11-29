@@ -4,29 +4,34 @@
 // which show above the list while it moves (ChatBoard, `arrangeChatsFlat` in sections.ts).
 import { MenuView } from "@react-native-menu/menu";
 import { router, useIsFocused, useScrollToTop } from "expo-router";
-import { Archive, ChevronDown, ChevronUp, Ellipsis, FolderPlus, Search, SquarePen, X } from "lucide-react-native";
+import { Archive, ChevronDown, ChevronUp, Ellipsis, FolderPlus, Pin, Search, SquarePen, X } from "lucide-react-native";
 import { memo, type ReactNode, startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import Animated, { FadeIn, useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { BoardScroll } from "@/features/home/BotBoard";
-import type { Bot, ChatSummary } from "@/link/types";
+import type { Bot, ChatSummary, MessagePin, Section } from "@/link/types";
 import { activityLabel, isConversation, useBots, useCan, useCapability, useChatActivity, useChats, useOnline, usePart, useSettings } from "@/state/hooks";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
-import { BackdropLayer, BotAvatar, Chip, EmptyState, foldGap, Glass, Group, HoldMenu, IconButton, IconTile, LinkBanner, listWidth, Loading, LoadingGrid, Mascot, radius, Row, space, T, Tap, tint, useFrozenWhenHidden, useShape, useTabReady, useTextPrompt, useTheme } from "@/ui";
+import { BackdropLayer, BotAvatar, Chip, EmptyState, foldGap, Glass, Group, HoldMenu, IconButton, IconTile, Label, LinkBanner, listWidth, Loading, LOADING_GRID_DELAY_MS, LoadingGrid, Mascot, radius, Row, space, T, Tap, tint, useFrozenWhenHidden, useShape, useTabReady, useTheme } from "@/ui";
 import { GroupFace } from "./bits";
 import { ChatBoard } from "./ChatBoard";
 import { ChatPane } from "./ChatScreen";
 import { openChat } from "./navigate";
 import { markChatsPageRead } from "./open";
 import { openFromList, useChatSplit } from "./split";
-import { newSection } from "./sectionMenus";
+import { newSection, runSectionAction, sectionActions } from "./sectionMenus";
+import { messagePinKey, pinnedMessageRows } from "./messagePins";
+import { useMessagePins } from "./useMessagePins";
 import { ChatChips } from "./ChatChips";
 import { chatChips, type ChatFilter, chatsForFilter, runningChatIds } from "./sections";
 import { chatsPageUnreadChats, isChatsPageArchived, isChatsPageChat } from "./unread";
+
+// Let the UI thread reveal the grid while JS is busy preparing the section's rows.
+const FILTER_LOADER_ENTER = FadeIn.delay(LOADING_GRID_DELAY_MS).duration(60);
 
 function SearchField({ value, onChange }: { value: string; onChange: (text: string) => void }) {
   const { colors, dark, type, control } = useTheme();
@@ -101,23 +106,33 @@ const PinnedChat = memo(function PinnedChat({ chat, bots }: { chat: ChatSummary;
   );
 });
 
-/** The ⋯ beside New chat: Mark all as read, Show routine chats, and New section. Nothing when none applies. */
-function MoreMenu({ unread, filing, showRoutines, onToggleRoutines, onNewSection }: { unread: boolean; filing: boolean; showRoutines?: boolean; onToggleRoutines?: () => void; onNewSection: () => void }) {
+async function openPinnedMessage(chat: ChatSummary, pin: MessagePin) {
+  if (pin.fork && pin.fork !== chat.activeFork) {
+    const switched = await attempt(api.changeMainFork(chat.id, "switch", pin.fork, chat.activeFork));
+    if (!switched) return;
+  }
+  openFromList(chat.id, messagePinKey(pin));
+}
+
+/** Thread list actions, plus management for the selected custom section. */
+function MoreMenu({ unread, filing, section, showRoutines, onToggleRoutines }: { unread: boolean; filing: boolean; section?: Section; showRoutines?: boolean; onToggleRoutines?: () => void }) {
   const { colors, dark } = useTheme();
   const actions = [
     ...(unread ? [{ id: "read", title: "Mark all as read", image: "envelope.open" }] : []),
     ...(onToggleRoutines ? [{ id: "routines", title: "Show routine chats", image: "repeat", state: showRoutines ? ("on" as const) : ("off" as const) }] : []),
     ...(filing ? [{ id: "section", title: "New section…", image: "folder.badge.plus" }] : []),
+    ...(section ? sectionActions(section) : []),
   ];
   if (!actions.length) return null;
   return (
     <MenuView
-      title="Threads"
+      title={section?.name ?? "Threads"}
       actions={actions}
       onPressAction={({ nativeEvent }) => {
         if (nativeEvent.event === "read") void markChatsPageRead();
         else if (nativeEvent.event === "routines") onToggleRoutines?.();
-        else onNewSection();
+        else if (nativeEvent.event === "section") newSection();
+        else if (section) runSectionAction(section, nativeEvent.event);
       }}
     >
       <View accessible accessibilityRole="button" accessibilityLabel="More" style={{ width: 44, height: 44 }}>
@@ -131,6 +146,7 @@ function MoreMenu({ unread, filing, showRoutines, onToggleRoutines, onNewSection
 
 /** The deferred results area under the search bar and chips. Memoized so chip/search commits skip it until the deferred value arrives. */
 const ChatListResults = memo(function ChatListResults({
+  chats,
   conversations,
   archived,
   bots,
@@ -146,6 +162,7 @@ const ChatListResults = memo(function ChatListResults({
   scroll,
   onDragging,
 }: {
+  chats: ChatSummary[];
   conversations: ChatSummary[];
   archived: ChatSummary[];
   bots: Map<string, Bot>;
@@ -162,7 +179,7 @@ const ChatListResults = memo(function ChatListResults({
   onDragging: (on: boolean) => void;
 }) {
   const { colors } = useTheme();
-  const { shown, old } = useMemo(() => {
+  const { shown, archivedHere } = useMemo(() => {
     const matches = (chat: ChatSummary) => {
       if (!needle) return true;
       const names = (chat.botIds ?? [chat.botId]).map((id) => bots.get(id)?.name ?? "").join(" ");
@@ -170,11 +187,15 @@ const ChatListResults = memo(function ChatListResults({
     };
     return {
       shown: chatsForFilter(conversations, picked, sections, unreadIds, runningIds).filter(matches),
-      old: showArchived ? archived.filter(matches) : [],
+      archivedHere: (picked.startsWith("section:") ? chatsForFilter(archived, picked, sections, unreadIds, runningIds) : archived).filter(matches),
     };
-  }, [conversations, archived, bots, needle, showArchived, picked, sections, unreadIds, runningIds]);
+  }, [conversations, archived, bots, needle, picked, sections, unreadIds, runningIds]);
   const pinned = useMemo(() => shown.filter((chat) => chat.pinned).sort((a, b) => b.time - a.time), [shown]);
-  const nothing = shown.length === 0 && old.length === 0;
+  const { forChat, setPin } = useMessagePins();
+  const pins = useMemo(() => pinnedMessageRows(chatsForFilter(chats, picked, sections, unreadIds, runningIds), bots, needle, forChat),
+    [chats, picked, sections, unreadIds, runningIds, bots, needle, forChat]);
+  const old = showArchived ? archivedHere : [];
+  const nothing = shown.length === 0 && old.length === 0 && pins.length === 0;
   return (
     <>
       {pinned.length > 0 && (
@@ -182,6 +203,20 @@ const ChatListResults = memo(function ChatListResults({
           {pinned.map((chat) => (
             <PinnedChat key={chat.id} chat={chat} bots={bots} />
           ))}
+        </View>
+      )}
+      {pins.length > 0 && (
+        <View style={{ marginTop: pinned.length ? space.xl : 0 }}>
+          <Label style={{ paddingHorizontal: 0 }}>Pinned messages</Label>
+          <Group inset={52}>
+            {pins.map(({ chat, title, pin }) => (
+              <HoldMenu key={chat.id + messagePinKey(pin)} actions={[{ id: "unpin", title: "Unpin message", image: "pin.slash" }]}
+                onPressAction={() => void attempt(setPin(chat, pin, false), "Message unpinned")}>
+                <Row title={pin.preview} titleLines={2} subtitle={title} leading={<Pin size={17} color={colors.muted} />}
+                  chevron onPress={() => void openPinnedMessage(chat, pin)} />
+              </HoldMenu>
+            ))}
+          </Group>
         </View>
       )}
       {nothing ? (
@@ -194,12 +229,12 @@ const ChatListResults = memo(function ChatListResults({
       ) : (
         <ChatBoard chats={shown} archived={old} sections={sections} bots={bots} searching={!!needle} scroll={scroll} onDragging={onDragging} flat />
       )}
-      {archived.length > 0 && (
+      {archivedHere.length > 0 && (
         <Group>
           <Row
             leading={<IconTile icon={Archive} />}
             title="Archived"
-            value={String(archived.length)}
+            value={String(archivedHere.length)}
             trailing={showArchived ? <ChevronUp size={18} color={colors.faint} strokeWidth={2.2} /> : <ChevronDown size={18} color={colors.faint} strokeWidth={2.2} />}
             onPress={() => setShowArchived(!showArchived)}
           />
@@ -275,7 +310,6 @@ function ChatsFrame({ children, scroll, scrollEnabled, actions, inner }: { child
 
 function ChatListScreen({ ready }: { ready: boolean }) {
   const { colors } = useTheme();
-  const prompt = useTextPrompt();
   const rawChats = useChats();
   const rawBots = useBots();
   const rawSynced = useApp((state) => state.synced);
@@ -315,6 +349,7 @@ function ChatListScreen({ ready }: { ready: boolean }) {
   const { width } = useWindowDimensions();
   const split = shape.wide;
   const pickedId = useChatSplit((state) => state.id);
+  const panePin = useChatSplit((state) => state.pin);
 
   const bots = useMemo(() => new Map(allBots.map((bot) => [bot.id, bot])), [allBots]);
   const needle = query.trim().toLowerCase();
@@ -378,7 +413,7 @@ function ChatListScreen({ ready }: { ready: boolean }) {
   useEffect(() => {
     if (!pickedId) return;
     if (chats.some((chat) => chat.id === pickedId)) had.current = pickedId;
-    else if (had.current === pickedId) useChatSplit.setState({ id: null });
+    else if (had.current === pickedId) useChatSplit.setState({ id: null, pin: undefined });
   }, [chats, pickedId]);
   // Folding with a chat open beside the list: it goes on its own page, so the person stays in it.
   // Only while the list is the screen in front; under another tab or page nothing moves.
@@ -387,10 +422,10 @@ function ChatListScreen({ ready }: { ready: boolean }) {
     const was = before.current;
     before.current = split;
     if (was && !split && pickedId && focused) {
-      useChatSplit.setState({ id: null, pushed: pickedId });
-      openChat(pickedId);
+      useChatSplit.setState({ id: null, pin: undefined, pushed: pickedId });
+      openChat(pickedId, panePin ? { pin: panePin } : undefined);
     }
-  }, [split, pickedId, focused]);
+  }, [split, pickedId, panePin, focused]);
 
   const frame = (
     <ChatsFrame
@@ -401,10 +436,10 @@ function ChatListScreen({ ready }: { ready: boolean }) {
         <>
           <MoreMenu
             unread={unreadCount > 0 && canView}
-            filing={!!sections && canChat}
+            filing={!!sections && canView}
             showRoutines={showRoutineChats}
             onToggleRoutines={online && canView && (hasRoutineChats || showRoutineChats) ? toggleRoutineChats : undefined}
-            onNewSection={() => newSection(prompt.ask)}
+            section={canView ? sections?.find(section => picked === "section:" + section.id) : undefined}
           />
           {canChat && <IconButton icon={SquarePen} label="New chat" variant="accent" size={44} onPress={() => router.push("/chat/new")} />}
         </>
@@ -412,13 +447,13 @@ function ChatListScreen({ ready }: { ready: boolean }) {
     >
       {!ready || !synced ? (
         <Loading />
-      ) : empty ? (
+      ) : empty && !sections?.length ? (
         <EmptyState art={<Mascot size={104} />} title="No chats yet" action={canChat ? "New chat" : undefined} onAction={canChat ? () => router.push("/chat/new") : undefined} />
       ) : (
         <Animated.View entering={FadeIn.duration(220)} style={{ gap: space.md }}>
           <View style={{ gap: space.md }}>
             <SearchField value={query} onChange={setQuery} />
-            {(chips.length > 1 || (sections && canChat) || (online && canView && (hasRoutineChats || showRoutineChats))) && (
+            {(chips.length > 1 || (sections && canView) || (online && canView && (hasRoutineChats || showRoutineChats))) && (
               <ChatChips
                 chips={chips}
                 picked={picked}
@@ -426,35 +461,48 @@ function ChatListScreen({ ready }: { ready: boolean }) {
                 trailing={
                   <View style={{ flexDirection: "row", gap: space.sm, paddingRight: space.sm }}>
                     {online && canView && (hasRoutineChats || showRoutineChats) && <Chip label="Show routine chats" selected={showRoutineChats} onPress={toggleRoutineChats} />}
-                    {sections && canChat && <Chip label="New section" icon={FolderPlus} onPress={() => newSection(prompt.ask)} />}
+                    {sections && canView && <Chip label="New section" icon={FolderPlus} onPress={() => newSection()} />}
                   </View>
                 }
               />
             )}
-            {prompt.node}
           </View>
-          {listPending ? (
-            <View style={{ paddingVertical: 48, alignItems: "center" }}>
-              <LoadingGrid label="Loading" />
+          <View style={{ position: "relative" }}>
+            <View
+              collapsable={false}
+              pointerEvents={listPending ? "none" : "auto"}
+              accessibilityElementsHidden={listPending}
+              importantForAccessibility={listPending ? "no-hide-descendants" : "auto"}
+              style={{ opacity: listPending ? 0 : 1 }}
+            >
+              <ChatListResults
+                chats={chats}
+                conversations={conversations}
+                archived={archived}
+                bots={bots}
+                needle={deferredNeedle}
+                picked={deferredPicked}
+                sections={sections}
+                unreadIds={unreadIds}
+                runningIds={runningIds}
+                showArchived={deferredShowArchived}
+                setShowArchived={onToggleArchived}
+                showRoutineChats={showRoutineChats}
+                hasRoutineChats={hasRoutineChats}
+                scroll={scroll}
+                onDragging={setDragging}
+              />
             </View>
-          ) : (
-            <ChatListResults
-              conversations={conversations}
-              archived={archived}
-              bots={bots}
-              needle={deferredNeedle}
-              picked={deferredPicked}
-              sections={sections}
-              unreadIds={unreadIds}
-              runningIds={runningIds}
-              showArchived={deferredShowArchived}
-              setShowArchived={onToggleArchived}
-              showRoutineChats={showRoutineChats}
-              hasRoutineChats={hasRoutineChats}
-              scroll={scroll}
-              onDragging={setDragging}
-            />
-          )}
+            {listPending && (
+              <Animated.View
+                pointerEvents="none"
+                entering={FILTER_LOADER_ENTER}
+                style={{ position: "absolute", top: 0, right: 0, left: 0, alignItems: "center", paddingTop: 48 }}
+              >
+                <LoadingGrid delay={0} label="Loading" />
+              </Animated.View>
+            )}
+          </View>
         </Animated.View>
       )}
     </ChatsFrame>
@@ -467,7 +515,7 @@ function ChatListScreen({ ready }: { ready: boolean }) {
   if (bookChat && paneId)
     return (
       <View style={{ flex: 1, paddingLeft: shape.left, paddingRight: shape.right, backgroundColor: colors.canvas }}>
-        <ChatPane id={paneId} onLeave={() => useChatSplit.setState({ id: null })} onList={() => setListShown(true)} />
+        <ChatPane id={paneId} panePin={panePin} onLeave={() => useChatSplit.setState({ id: null, pin: undefined })} onList={() => setListShown(true)} />
       </View>
     );
   const gap = foldGap(shape);
@@ -478,7 +526,7 @@ function ChatListScreen({ ready }: { ready: boolean }) {
       <View style={{ width: gap || StyleSheet.hairlineWidth, backgroundColor: gap ? colors.canvas : colors.line }} />
       <View style={{ flex: 1, paddingRight: shape.right }}>
         {paneId ? (
-          <ChatPane id={paneId} onLeave={() => useChatSplit.setState({ id: null })} />
+          <ChatPane id={paneId} panePin={panePin} onLeave={() => useChatSplit.setState({ id: null, pin: undefined })} />
         ) : (
           <EmptyState art={<Mascot size={88} />} title="No chat open" />
         )}

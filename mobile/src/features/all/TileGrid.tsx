@@ -37,7 +37,7 @@ type Grid = {
   lifted: SharedValue<number>;
   begin: (key: string, x: number, y: number) => void;
   move: (x: number, y: number) => void;
-  end: (key: string) => void;
+  end: (key: string, canceled: boolean) => void;
 };
 const GridContext = createContext<Grid | null>(null);
 
@@ -117,9 +117,9 @@ function Handle({ itemKey, disabled, children }: { itemKey: string; disabled?: b
       "worklet";
       grid.move(event.absoluteX, event.absoluteY);
     },
-    onFinalize: () => {
+    onFinalize: (event) => {
       "worklet";
-      grid.end(itemKey);
+      grid.end(itemKey, event.canceled);
     },
   });
   if (disabled) return <View>{children}</View>;
@@ -257,10 +257,18 @@ export function TileGrid({ build, metrics, caps = [], scroll, onDrop, onDragging
     finger.value = { x: fingerX, y: fingerY };
     track();
   };
-  const end = (key: string) => {
+  const end = (key: string, canceled: boolean) => {
     "worklet";
     if (active.value !== key || dropping.value) return;
     dropping.value = true;
+    if (canceled) {
+      const { items, width } = model.value;
+      active.value = "";
+      lifted.value = 0;
+      target.value = layoutOf(items, width, metrics);
+      scheduleOnRN(dropped, key, "", 0);
+      return;
+    }
     const layout = target.value;
     const self = indexOf(layout.keys, key);
     const into = zone.value;

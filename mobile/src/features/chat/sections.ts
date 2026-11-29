@@ -65,13 +65,13 @@ export function runningChatIds(live: { active?: readonly string[]; streams?: Rea
 }
 
 /** The chats a chip shows. A section that is gone shows every chat. */
-export function chatsForFilter<T extends Pick<ChatSummary, "id" | "sectionId">>(chats: T[], filter: ChatFilter, sections: Section[] | undefined, unread: ReadonlySet<string>, running: ReadonlySet<string> = new Set()): T[] {
+export function chatsForFilter<T extends Pick<ChatSummary, "id" | "sectionId" | "matchedSectionIds">>(chats: T[], filter: ChatFilter, sections: Section[] | undefined, unread: ReadonlySet<string>, running: ReadonlySet<string> = new Set()): T[] {
   if (filter === "unread") return chats.filter((chat) => unread.has(chat.id));
   if (filter === "running") return chats.filter((chat) => running.has(chat.id));
   if (filter.startsWith("section:")) {
     const id = filter.slice("section:".length);
     if (!sections?.some((section) => section.id === id)) return chats;
-    return chats.filter((chat) => chat.sectionId === id);
+    return chats.filter((chat) => chat.sectionId === id || chat.matchedSectionIds?.includes(id));
   }
   return chats;
 }

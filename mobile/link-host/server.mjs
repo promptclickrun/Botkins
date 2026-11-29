@@ -33,12 +33,13 @@ import { Push } from "./push.mjs";
 import { cleanRelayUrl, RelayHost, roomOf, signWithRelayKey, validRelayKey } from "./relay.mjs";
 import { Screen } from "./screen.mjs";
 import { ChatSections } from "./chat-sections.mjs";
+import { MessagePins } from "./message-pins.mjs";
 import { SpaceLinks } from "./space-links.mjs";
 import { SpaceAlerts } from "./space-alerts.mjs";
 import { Spaces } from "./spaces.mjs";
 import { ChatTyping } from "./typing.mjs";
 import { headCapabilities, cleanLook, deviceKind, LinkStore, personName, SCREEN_MODES } from "./store.mjs";
-import { chatSectionsOf, withChatSections, authorize, chatPeople, cleanGroup, cleanRole, filterParts, ownerParts, inChat, panelOfFrame, panelView, spaceCan, inviteLink, inviteLookup, MAX_CHAT_PEOPLE, newInviteCode, normalizeCode, OWNER, personOf, sharedBotFlags, teamPeople, viewOf, visible, withBotFlags, withChatFlags, hasAction, roleOfMember, seenItemsOf, spacesViewOf } from "./team.mjs";
+import { chatSectionsOf, withChatSections, messagePinsMapOf, withMessagePins, authorize, chatPeople, cleanGroup, cleanRole, filterParts, ownerParts, inChat, panelOfFrame, panelView, spaceCan, inviteLink, inviteLookup, MAX_CHAT_PEOPLE, newInviteCode, normalizeCode, OWNER, personOf, sharedBotFlags, teamPeople, viewOf, visible, withBotFlags, withChatFlags, hasAction, roleOfMember, seenItemsOf, spacesViewOf } from "./team.mjs";
 import { avatarOf, cleanAvatar, ownerApprovalChats, privateProactiveChat, withoutProactiveAlerts } from "./team.mjs";
 import { isRoutineChat } from "./routine-chat.mjs";
 import { getA2uiRendererCapabilities } from "./a2ui.mjs";
@@ -88,7 +89,7 @@ const PROFILE_REQUEST_TIMEOUT = 10_000;
 // "maintenance-v1": this copy lets a phone clear the cache and send the computer's own test notification.
 /** The link tells people of notes and changes in their spaces (space-alerts.mjs). Named only while the app has spaces. */
 const SPACE_ALERTS_CAPABILITY = "space-alerts-v1";
-const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", BROWSER_CAPABILITY, "voice-v1", "devices-v1", "device-person-v1", "maintenance-v1", "teams-v1", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "feedback-v1"];
+const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", BROWSER_CAPABILITY, "voice-v1", "devices-v1", "device-person-v1", "maintenance-v1", "teams-v1", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-section-filters-v1", "message-pins-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "feedback-v1"];
 /** A custom view (an html block): the page a bot wrote and its data, at the sizes the desktop app keeps them to. */
 /** Calls that make a chat and answer its id. */
 const MAKES_CHAT = new Set(["createChat", "createGroupChat", "forkChat", "startProjectChat"]);
@@ -452,11 +453,12 @@ export class LinkHost extends EventEmitter {
       "link.team.setLinkSharing": async (_session, a) => this.spaces.setLinkSharing(a[0]),
       "link.team.setAdminMode": async (session, a) => this.setAdminMode(session.deviceId, a[0]),
       // Sections on the Chats screen: the caller's own.
-      "link.chats.addSection": async (session, a) => this.chatSections.add(personOf(session.principal), a[0]),
-      "link.chats.renameSection": async (session, a) => this.chatSections.rename(personOf(session.principal), a[0], a[1]),
+      "link.chats.addSection": async (session, a) => this.chatSections.add(personOf(session.principal), a[0], a[1], a[2]),
+      "link.chats.renameSection": async (session, a) => this.chatSections.rename(personOf(session.principal), a[0], a[1], a[2]),
       "link.chats.deleteSection": async (session, a) => this.chatSections.remove(personOf(session.principal), a[0]),
       "link.chats.orderSections": async (session, a) => this.chatSections.order(personOf(session.principal), a[0]),
       "link.chats.setSection": async (session, a) => this.chatSections.set(personOf(session.principal), a[0], a[1]),
+      "link.chats.setMessagePin": async (session, a) => this.messagePins.set(personOf(session.principal), a[0], a[1], a[2], a[3], a[4]),
       // Live typing state in a shared chat ("chat-typing-v1").
       "link.chat.typing": async (session, a) => this.setTyping(personOf(session.principal), session.deviceId, a[0], a[1]),
     };
@@ -464,6 +466,7 @@ export class LinkHost extends EventEmitter {
     this.typing = new ChatTyping({ changed: () => { this.changed(); this.emit("typing"); } });
     // Each person's sections for their chats ("chat-sections-v1", chat-sections.mjs).
     this.chatSections = new ChatSections({ team: () => this.store.data.team, setTeam: (team) => this.setTeam(team), chats: () => this.backend.snapshot().chats });
+    this.messagePins = new MessagePins({ team: () => this.store.data.team, setTeam: (team) => this.setTeam(team), chats: () => this.backend.snapshot().chats });
     // Spaces ("spaces-v1"): how each is shared and each person's view of the list (spaces.mjs).
     this.spaces = new Spaces({
       records: () => {
@@ -1829,6 +1832,12 @@ export class LinkHost extends EventEmitter {
   setChatSection(person, chatId, sectionId) {
     return this.chatSections.set(person, chatId, sectionId);
   }
+  messagePinsFor(person, chatId) {
+    return this.messagePins.for(person, chatId);
+  }
+  setChatMessagePin(person, chatId, index, pinned, time, fork) {
+    return this.messagePins.set(person, chatId, index, pinned, time, fork);
+  }
   /**
    * The team as the app may know it, for an app that runs apart from the link (the server host's
    * workspace container): enough for `spaceCan`, `chatPeople`, `inChat` and a role check, and
@@ -1981,6 +1990,11 @@ export class LinkHost extends EventEmitter {
       if (view?.chatSections?.of && Object.hasOwn(view.chatSections.of, chatId)) {
         const { [chatId]: _section, ...of } = view.chatSections.of;
         view = { ...view, chatSections: { ...view.chatSections, of } };
+      }
+      if (view?.messagePins && Object.hasOwn(view.messagePins, chatId)) {
+        const { [chatId]: _pins, ...messagePins } = view.messagePins;
+        view = { ...view, messagePins };
+        if (!Object.keys(messagePins).length) delete view.messagePins;
       }
       if (!view?.chats || !Object.hasOwn(view.chats, chatId)) return [memberId, view];
       const { [chatId]: _mark, ...rest } = view.chats;
@@ -2722,7 +2736,16 @@ export class LinkHost extends EventEmitter {
     // The owner's own sections for their chats; a member's are added with their own cut (filterParts).
     const sections = chatSectionsOf(this.store.data.team, OWNER);
     next.chatSections = sections.list;
-    next.chats = withChatSections(next.chats, sections);
+    const { owner: ownerMatches, ...memberMatches } = this.chatSections.matches(state.chats ?? []);
+    next.chats = withChatSections(next.chats, sections, ownerMatches);
+    next.chats = withMessagePins(next.chats, messagePinsMapOf(this.store.data.team, OWNER));
+    // A member's match can change after an older message is edited, even with the same chat summary.
+    this.memberSectionMatches = memberMatches;
+    const matchStamp = JSON.stringify(memberMatches);
+    if (matchStamp !== this.memberSectionStamp) {
+      this.memberSectionStamp = matchStamp;
+      this.partsRev++;
+    }
     // What each phone set up (never a token), and what bots are asking phones for right now.
     next.phones = Object.fromEntries(this.store.data.devices.map((device) => [device.id, { name: device.name, kind: device.kind, platform: device.platform, ...(device.presenceKey && { presence: true }), ...(this.push.view(device.id) && { push: this.push.view(device.id) }), sources: this.store.sources(device.id) }]));
     next.asks = this.device.asks();
@@ -2862,6 +2885,7 @@ export class LinkHost extends EventEmitter {
         : filterParts(raw, principal, team, {
             ...(Array.isArray(records) ? { spaces: records, ...this.spaces.context(principal.memberId) } : {}),
             memberDevices: this.memberDevices(principal.memberId),
+            sectionMatches: this.memberSectionMatches?.[principal.memberId],
           });
     const put = (name, json) => {
       if (previous.get(name)?.json !== json) previous.set(name, { json, v: ++this.version });

@@ -130,7 +130,11 @@ export default function Chat() {
       <View>
         <Label>Typing</Label>
         <Group>
+          <ChoiceMenu title="Composer style" value={prefs.composerStyle}
+            options={[{ value: "compressed", label: "Compressed" }, { value: "full", label: "Full width" }]}
+            onChange={composerStyle => setChatPrefs({ composerStyle })} />
           <Row title="Return sends" subtitle="Off makes Return a new line" toggled={prefs.enterSends} onToggle={(enterSends) => setChatPrefs({ enterSends })} />
+          <Row title="Keep keyboard open after send" toggled={prefs.keepKeyboardOpenAfterSend} onToggle={keepKeyboardOpenAfterSend => setChatPrefs({ keepKeyboardOpenAfterSend })} />
         </Group>
       </View>
 

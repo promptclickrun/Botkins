@@ -1,6 +1,8 @@
 // Tests for singular chat navigation (no duplicate stacking) and notification response de-duplication.
 // Also drives expo-router's real StackRouter with our `chatRouteId` to verify cold/warm stack transitions.
 import assert from "node:assert/strict";
+import type { ChatSummary } from "../src/link/types";
+import { messagePinKey, pinnedMessageRows } from "../src/features/chat/messagePins";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import {
@@ -227,4 +229,27 @@ test("deep link resetToHome over existing chat clears /open/chat/[id] without du
   assert.deepEqual(stack.routeIds(), ["(tabs)", "chat:alfie"]);
   stack.nav.goBack();
   assert.deepEqual(stack.routeIds(), ["(tabs)"]);
+});
+
+test("two pins in one chat open separate targets, including a second tap while the chat is open", () => {
+  const stack = createStackHarness([{ name: "(tabs)" }]);
+  const first = messagePinKey({ index: 0 });
+  const second = messagePinKey({ index: 48 });
+  assert.equal(navigateToChat({ id: "alfie", pin: first }, stack.nav, stack.state), "push");
+  assert.equal(navigateToChat({ id: "alfie", pin: second }, stack.nav, stack.state), "params");
+  assert.equal(stack.state.routes[1].params?.pin, second);
+  assert.deepEqual(stack.routeIds(), ["(tabs)", "chat:alfie"]);
+  assert.notEqual(first, messagePinKey({ index: 0, fork: "older" }));
+});
+
+test("Threads keeps separate message previews sorted by pin time and searchable by their words", () => {
+  const chat = {
+    id: "alfie", title: "Project", messagePins: [
+      { index: 4, preview: "Design review", pinnedAt: 6 },
+      { index: 90, preview: "Ship date", pinnedAt: 9 },
+    ],
+  } as ChatSummary;
+  const chats = [chat, { id: "other", title: "Other", pinned: true } as ChatSummary];
+  assert.deepEqual(pinnedMessageRows(chats, new Map(), "").map(row => row.pin.index), [90, 4]);
+  assert.deepEqual(pinnedMessageRows(chats, new Map(), "design").map(row => row.pin.index), [4]);
 });

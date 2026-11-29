@@ -1,18 +1,91 @@
-// When the "scroll to latest" button shows. No React Native imports, so tests/chat.test.ts runs it.
-// The chat is drawn newest-first from the bottom (an inverted list), so how far the newest message
-// is out of view is the list's scroll offset.
 import { createStore } from "zustand/vanilla";
 
-/** The button shows once the newest message is this far out of view… */
-export const SHOW_AT = 96;
-/** …and hides again only when it is nearer than this, so it never flickers at the edge. */
-export const HIDE_AT = 48;
+/** Rows from the bottom of the inverted list through the newest displayed message. */
+export function latestMessageKeys(rows: readonly { key: string; kind: string }[], pendingId?: string): string[] {
+  if (pendingId) return ["pending:" + pendingId];
+  const index = rows.findIndex(row => row.kind === "message" || row.kind === "live" || row.kind === "text");
+  return rows.slice(0, index + 1).map(row => row.key);
+}
 
-/** Whether the button shows, from where the list is and whether it showed before. */
-export const showsAt = (offset: number, shown: boolean) => (shown ? offset > HIDE_AT : offset > SHOW_AT);
+function createLatestMessageScroll() {
+  const controls = createStore(() => ({ away: false, tucked: false }));
+  const heights = new Map<string, number>();
+  let keys: string[] = [];
+  let clearance = 0;
+  let edge: number | undefined;
+  let offset = 0;
+  let gesture = false;
+  let reading = false;
+
+  const update = (movingBack = false) => {
+    if (edge === undefined && reading && keys.length) return; // wait for the new rows to lay out
+    const away = reading && edge !== undefined && offset > 0 && offset >= edge;
+    const before = controls.getState();
+    const tucked = away && (before.tucked || movingBack);
+    if (away !== before.away || tucked !== before.tucked) controls.setState({ away, tucked });
+  };
+  // A layout pass computes the boundary once. Scroll events only compare against it.
+  const layout = () => {
+    let total = clearance;
+    for (const key of keys) {
+      const height = heights.get(key);
+      if (height === undefined) {
+        edge = undefined;
+        return;
+      }
+      total += height;
+    }
+    edge = keys.length ? total : undefined;
+    update();
+  };
+  const scrolled = (y: number) => {
+    const movingBack = gesture && y > offset;
+    offset = y;
+    if (movingBack) reading = true;
+    update(movingBack);
+  };
+  return {
+    controls, scrolled,
+    track(next: string[], paddingAndGaps: number) {
+      keys = next;
+      clearance = paddingAndGaps;
+      for (const key of heights.keys()) if (!keys.includes(key)) heights.delete(key);
+      layout();
+    },
+    measure(key: string, height: number) {
+      if (!keys.includes(key) || heights.get(key) === height) return;
+      heights.set(key, height);
+      layout();
+    },
+    beginDrag(y: number) {
+      offset = y;
+      gesture = true;
+    },
+    endDrag(y: number, coasts: boolean) {
+      scrolled(y);
+      gesture = gesture && coasts;
+    },
+    endMomentum() { gesture = false; },
+    openCarousel() {
+      gesture = false;
+      controls.setState({ tucked: false });
+    },
+    jumpToMessage() {
+      gesture = false;
+      reading = true;
+      update();
+    },
+    followLatest() {
+      gesture = false;
+      reading = false;
+      update();
+    },
+  };
+}
 
 /** Each mounted chat has its own viewport. Only rows interested in their own visibility subscribe. */
 export function createChatViewport() {
+  const latest = createLatestMessageScroll();
   const rows = createStore<ReadonlySet<string>>(() => new Set());
   const onViewableItemsChanged = ({ viewableItems }: { viewableItems: { key: string }[] }) => {
     const previous = rows.getState();
@@ -32,11 +105,12 @@ export function createChatViewport() {
     if (island.getState() !== seen) island.setState(seen, true);
   };
   return {
-    rows,
+    rows, latest,
     onViewableItemsChanged,
     island,
     scrolled: (y: number) => {
       offset = y;
+      latest.scrolled(y);
       if (tracking) check();
     },
     islandHeight: (h: number) => {
