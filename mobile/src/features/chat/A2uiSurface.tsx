@@ -74,6 +74,7 @@ import {
   isSafeA2uiMediaUrl,
   isSafeA2uiUrl,
   lookupCatalogFunction,
+  normalizeA2uiTable,
   resolveActionEvent,
   resolveDynamicBoolean,
   resolveDynamicNumber,
@@ -894,10 +895,74 @@ export function A2uiSurface({ chatId, surface, rich, onOpenChat, onAction, onFun
         const emptyText = comp.emptyText !== undefined ? resolveDynamicString(comp.emptyText, dataModel, ctx) : "No rows";
         const colsRaw = resolveDynamicValue(comp.columns, dataModel, ctx);
         const rowsRaw = resolveDynamicValue(comp.rows, dataModel, ctx);
-        const columns: string[] = Array.isArray(colsRaw) ? colsRaw.map(String) : [];
-        const rows: string[][] = Array.isArray(rowsRaw)
-          ? rowsRaw.map((r) => (Array.isArray(r) ? r.map((cell) => String(cell ?? "")) : [String(r ?? "")]))
-          : [];
+        const { columns, rows, maxLens, compactFirst, weights } = normalizeA2uiTable(colsRaw, rowsRaw);
+        const colCount = Math.max(columns.length, rows.reduce((m, r) => Math.max(m, r.length), 0));
+        const horizontalScroll = colCount >= 4;
+        const compactFirstWidth = Math.max(88, Math.min(132, Math.ceil((maxLens[0] || 8) * 8 + 20)));
+        const cellStyleFor = (ci: number) => {
+          if (horizontalScroll) {
+            return {
+              width: Math.max(96, Math.min(200, Math.ceil((maxLens[ci] || 8) * 7.5 + 24))),
+              flexShrink: 0,
+            } as const;
+          }
+          if (compactFirst && ci === 0) {
+            return { width: compactFirstWidth, flexShrink: 0 } as const;
+          }
+          if (compactFirst && colCount === 2 && ci === 1) {
+            return { flex: 1, minWidth: 0 } as const;
+          }
+          return { flex: weights[ci] ?? 1, minWidth: 0 } as const;
+        };
+        const tableBody = (
+          <View>
+            {columns.length > 0 && (
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "flex-start",
+                  gap: space.sm,
+                  backgroundColor: colors.sunken,
+                  paddingVertical: space.sm,
+                  paddingHorizontal: space.sm,
+                  borderBottomWidth: StyleSheet.hairlineWidth,
+                  borderBottomColor: colors.line,
+                }}
+              >
+                {columns.map((c, idx) => (
+                  <T key={`${c}-${idx}`} variant="caption" weight="600" color="muted" style={cellStyleFor(idx)}>
+                    {c}
+                  </T>
+                ))}
+              </View>
+            )}
+            {rows.map((row, ri) => (
+              <View
+                key={ri}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "flex-start",
+                  gap: space.sm,
+                  paddingVertical: space.sm,
+                  paddingHorizontal: space.sm,
+                  borderBottomWidth: ri < rows.length - 1 ? StyleSheet.hairlineWidth : 0,
+                  borderBottomColor: colors.line,
+                }}
+              >
+                {row.map((cell, ci) => (
+                  <T
+                    key={ci}
+                    variant="footnote"
+                    weight={compactFirst && ci === 0 ? "500" : undefined}
+                    style={cellStyleFor(ci)}
+                  >
+                    {cell}
+                  </T>
+                ))}
+              </View>
+            ))}
+          </View>
+        );
         return (
           <View
             accessibilityLabel={a11yLabel || title || "Table"}
@@ -912,7 +977,15 @@ export function A2uiSurface({ chatId, surface, rich, onOpenChat, onAction, onFun
             ]}
           >
             {!!title && (
-              <View style={{ padding: space.xs, backgroundColor: colors.sunken }}>
+              <View
+                style={{
+                  paddingVertical: space.sm,
+                  paddingHorizontal: space.sm,
+                  backgroundColor: colors.sunken,
+                  borderBottomWidth: StyleSheet.hairlineWidth,
+                  borderBottomColor: colors.line,
+                }}
+              >
                 <T variant="footnote" weight="600">
                   {title}
                 </T>
@@ -924,25 +997,12 @@ export function A2uiSurface({ chatId, surface, rich, onOpenChat, onAction, onFun
                   {emptyText}
                 </T>
               </View>
+            ) : horizontalScroll ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                {tableBody}
+              </ScrollView>
             ) : (
-              <View>
-                <View style={{ flexDirection: "row", backgroundColor: colors.sunken, padding: space.xs, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line }}>
-                  {columns.map((c, idx) => (
-                    <T key={`${c}-${idx}`} variant="caption" weight="600" color="muted" style={{ flex: 1 }}>
-                      {c}
-                    </T>
-                  ))}
-                </View>
-                {rows.map((row, ri) => (
-                  <View key={ri} style={{ flexDirection: "row", padding: space.xs, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line }}>
-                    {row.map((cell, ci) => (
-                      <T key={ci} variant="footnote" style={{ flex: 1 }}>
-                        {cell}
-                      </T>
-                    ))}
-                  </View>
-                ))}
-              </View>
+              tableBody
             )}
           </View>
         );

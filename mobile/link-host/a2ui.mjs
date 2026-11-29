@@ -1505,6 +1505,110 @@ export function resolveDynamicStringList(value, dataModel, ctx = {}) {
   return [];
 }
 
+function stringifyTableCell(cell) {
+  if (cell === null || cell === undefined) return "";
+  if (typeof cell === "string") return cell;
+  if (typeof cell === "number" || typeof cell === "boolean") return String(cell);
+  if (isPlainObject(cell)) {
+    for (const k of ["label", "text", "value", "title", "name"]) {
+      if (cell[k] !== null && cell[k] !== undefined && typeof cell[k] !== "object") {
+        return String(cell[k]);
+      }
+    }
+    try {
+      return JSON.stringify(cell);
+    } catch {
+      return "";
+    }
+  }
+  if (Array.isArray(cell)) return cell.map(stringifyTableCell).filter(Boolean).join(", ");
+  return String(cell);
+}
+
+/**
+ * Normalizes Botkins Catalog `Table` columns and rows from canonical arrays (`string[]` / `string[][]`)
+ * or object definitions (`{ key, label }[]` / `{ [key]: value }[]`), and computes layout hints
+ * (`compactFirst`, `maxLens`, `weights`) so short key columns stay readable beside wide value columns.
+ */
+export function normalizeA2uiTable(columnsRaw, rowsRaw) {
+  const rawCols = Array.isArray(columnsRaw) ? columnsRaw : [];
+  const rawRows = Array.isArray(rowsRaw) ? rowsRaw : [];
+
+  let colSpecs = rawCols.map((col, idx) => {
+    if (isPlainObject(col)) {
+      const labelSource = col.label ?? col.title ?? col.header ?? col.name ?? col.key ?? col.id ?? col.field;
+      const keySource = col.key ?? col.field ?? col.id ?? col.name ?? labelSource;
+      const label = labelSource !== undefined && labelSource !== null ? String(labelSource) : `Column ${idx + 1}`;
+      const key = keySource !== undefined && keySource !== null ? String(keySource) : label;
+      return { label, key };
+    }
+    const label = stringifyTableCell(col);
+    return { label, key: label };
+  });
+
+  if (colSpecs.length === 0) {
+    const firstObj = rawRows.find((r) => isPlainObject(r));
+    if (firstObj) {
+      colSpecs = Object.keys(firstObj).map((k) => ({ label: k, key: k }));
+    }
+  }
+
+  const columns = colSpecs.map((c) => c.label);
+  const colCount = columns.length;
+
+  const lookupRowCell = (obj, spec) => {
+    if (Object.hasOwn(obj, spec.key)) return obj[spec.key];
+    if (Object.hasOwn(obj, spec.label)) return obj[spec.label];
+    const keyLower = spec.key.toLowerCase();
+    const labelLower = spec.label.toLowerCase();
+    for (const k of Object.keys(obj)) {
+      const kl = k.toLowerCase();
+      if (kl === keyLower || kl === labelLower) return obj[k];
+    }
+    return "";
+  };
+
+  const rows = rawRows.map((row) => {
+    if (Array.isArray(row)) {
+      const cells = row.map(stringifyTableCell);
+      while (colCount > 0 && cells.length < colCount) cells.push("");
+      return cells;
+    }
+    if (isPlainObject(row)) {
+      if (colSpecs.length > 0) {
+        return colSpecs.map((spec) => stringifyTableCell(lookupRowCell(row, spec)));
+      }
+      return Object.values(row).map(stringifyTableCell);
+    }
+    const single = [stringifyTableCell(row)];
+    while (single.length < colCount) single.push("");
+    return single;
+  });
+
+  const effectiveCols = colCount || rows.reduce((m, r) => Math.max(m, r.length), 0);
+  const maxLens = Array.from({ length: effectiveCols }, (_, ci) => {
+    let max = (columns[ci] ?? "").length;
+    for (const r of rows) {
+      const len = (r[ci] ?? "").length;
+      if (len > max) max = len;
+    }
+    return max;
+  });
+
+  const maxOther = effectiveCols > 1 ? Math.max(...maxLens.slice(1)) : 0;
+  const compactFirst =
+    effectiveCols >= 2 &&
+    maxLens[0] > 0 &&
+    maxLens[0] <= 24 &&
+    maxOther >= Math.max(32, maxLens[0] * 2);
+
+  const clamped = maxLens.map((len) => Math.max(6, Math.min(48, len || 6)));
+  const minClamped = clamped.length ? Math.min(...clamped) : 6;
+  const weights = clamped.map((len) => Number(Math.max(1, Math.min(3.5, len / minClamped)).toFixed(2)));
+
+  return { columns, rows, maxLens, compactFirst, weights };
+}
+
 function evaluateFunctionCall(call, dataModel, ctx, depth) {
   const name = call["@call"];
   const args = call.args || {};
@@ -2165,11 +2269,12 @@ export function summarizeA2uiSurface(surface) {
       }
       case "Table": {
         const t = c.title ? resolveDynamicString(c.title, data, ctx).trim() : "";
-        const cols = resolveDynamicValue(c.columns, data, ctx);
-        const rows = resolveDynamicValue(c.rows, data, ctx);
+        const colsRaw = resolveDynamicValue(c.columns, data, ctx);
+        const rowsRaw = resolveDynamicValue(c.rows, data, ctx);
+        const { columns, rows } = normalizeA2uiTable(colsRaw, rowsRaw);
         if (t) lines.push(t);
-        if (Array.isArray(cols) && Array.isArray(rows)) {
-          lines.push(`${cols.join(" | ")} (${rows.length} rows)`);
+        if (columns.length > 0 || rows.length > 0) {
+          lines.push(`${columns.join(" | ")} (${rows.length} rows)`);
         }
         break;
       }

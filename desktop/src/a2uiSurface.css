@@ -476,7 +476,11 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+.a2ui-table-frame {
   overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) - 2px);
 }
 .a2ui-table {
   width: 100%;
@@ -486,7 +490,10 @@
 .a2ui-table th,
 .a2ui-table td {
   text-align: left;
-  padding: 6px 8px;
+  vertical-align: top;
+  padding: 8px 12px;
+  line-height: 1.45;
+  overflow-wrap: break-word;
   border-bottom: 1px solid var(--line);
 }
 .a2ui-table th {
@@ -494,9 +501,23 @@
   color: var(--muted);
   font-size: calc(11.5px * var(--text-scale));
   background: var(--sunken);
+  white-space: nowrap;
 }
 .a2ui-table td {
   color: var(--ink);
+}
+.a2ui-table tbody tr:last-child td {
+  border-bottom: none;
+}
+.a2ui-table.compact-first th:first-child,
+.a2ui-table.compact-first td:first-child {
+  white-space: nowrap;
+  width: 1%;
+  min-width: 96px;
+  padding-right: 18px;
+}
+.a2ui-table.compact-first td:first-child {
+  font-weight: 500;
 }
 
 .a2ui-botkins-card {

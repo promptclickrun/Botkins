@@ -440,3 +440,71 @@ test("Mobile A2uiSurface maps primary, default, and borderless Button variants a
     ],
   );
 });
+
+test("Mobile A2uiSurface Table normalizes object columns/rows and preserves compact first column width", async (t) => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+
+  const kvSurface: A2uiSurfaceData = {
+    surfaceId: "mobile-table-kv",
+    version: "1.0",
+    catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+    components: [
+      { id: "root", component: "Column", children: ["tbl"] },
+      {
+        id: "tbl",
+        component: "Table",
+        columns: [
+          { key: "area", label: "Area" },
+          { key: "detail", label: "Detail" },
+        ],
+        rows: [
+          { area: "Changed", detail: "Updated steering timeout and desktop/mobile Interrupt & send fallback across turns." },
+          { area: "Remaining", detail: "Waiting for next release cut on main." },
+        ],
+      },
+    ],
+    dataModel: {},
+  };
+
+  const screen = await mount(el(A2uiSurface, { chatId: "chat-1", surface: kvSurface, rich: true }));
+  t.after(screen.unmount);
+
+  const texts = screen.root.root.findAllByType("T" as never);
+  const labels = texts.map((n) => n.props.children);
+  assert.ok(labels.includes("Area"));
+  assert.ok(labels.includes("Detail"));
+  assert.ok(labels.includes("Changed"));
+  assert.ok(labels.includes("Remaining"));
+  assert.ok(!labels.some((x) => typeof x === "string" && x.includes("[object Object]")));
+
+  const changedNode = texts.find((n) => n.props.children === "Changed");
+  const detailNode = texts.find(
+    (n) => typeof n.props.children === "string" && n.props.children.includes("Updated steering timeout"),
+  );
+  assert.ok(changedNode && detailNode);
+  assert.equal(changedNode!.props.style.flexShrink, 0);
+  assert.ok(changedNode!.props.style.width >= 88, "Compact first column must keep a fixed readable width");
+  assert.equal(detailNode!.props.style.flex, 1);
+
+  // Wide 4-column table wraps in horizontal ScrollView so columns don't crush
+  const wideSurface: A2uiSurfaceData = {
+    surfaceId: "mobile-table-wide",
+    version: "1.0",
+    catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+    components: [
+      { id: "root", component: "Column", children: ["tbl"] },
+      {
+        id: "tbl",
+        component: "Table",
+        columns: ["Service", "Region", "Version", "Status"],
+        rows: [["Relay", "us-central", "0.18.2", "Healthy"]],
+      },
+    ],
+    dataModel: {},
+  };
+  const wideScreen = await mount(el(A2uiSurface, { chatId: "chat-1", surface: wideSurface, rich: true }));
+  t.after(wideScreen.unmount);
+  const hScrolls = wideScreen.root.root.findAllByType("ScrollView" as never).filter((s) => s.props.horizontal === true);
+  assert.equal(hScrolls.length, 1);
+});
