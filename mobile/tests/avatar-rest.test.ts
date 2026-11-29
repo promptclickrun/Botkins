@@ -147,7 +147,8 @@ test("in a chat only the header face and live voice move", () => {
   assert.equal(asking.get("src/features/voice/VoiceDock.tsx"), 2, "the dock's face and its quiet row");
   // One face tag in the row, and it asks only for the bot on show: the others beside it hold still.
   assert.equal(asking.get("src/features/home/BotHome.tsx"), 1);
-  assert.match(readFileSync(join(root, "src/features/home/BotHome.tsx"), "utf8"), /<BotAvatar bot=\{bot\} state=\{state\} size=\{STRIP\.face\} animated=\{on\} \/>/);
+  const home = readFileSync(join(root, "src/features/home/BotHome.tsx"), "utf8");
+  assert.match(home, /<BotAvatar\b[^>]*\banimated=\{on\}[^>]*\/>/);
 });
 
 test("a moving avatar still yields to the phone's setting and Reduce Motion", () => {

@@ -141,6 +141,9 @@ test("one hundred unrelated store changes leave the tab badges' chat and task co
     { Badge: "Badge", Label: "Label", Icon: "Icon" }) });
   const { default: Layout } = phoneModule("../src/app/(tabs)/_layout", {
     "expo-router": { router: { navigate() {} }, useSegments: () => ["(tabs)"] },
+    "react-native": { ...native, Platform: { OS: "ios", isPad: false } },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => insets },
+    "expo-symbols": { SymbolView: "Symbol" },
     "expo-router/native-tabs": { NativeTabs: tabs }, "@/state/hooks": hooks, "@/ui": ui,
     "@/state/prefs": { usePrefs: (select) => select({ bar: ["chats", "work"], homeBot: null, backdrop: "clean" }) },
     "@/features/spaces/data": { useSpacesOn: () => true },
