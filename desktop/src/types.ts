@@ -830,7 +830,10 @@ export type Usage = {
   cacheRead?: number;
   /** Written to the prompt cache. Runs recorded before it was counted have none. */
   cacheWrite?: number;
+  /** Cost in USD. */
   cost?: number;
+  /** GitHub Copilot AI credits used ($0.01 USD per credit). */
+  aiCredits?: number;
   model?: string;
   durationMs?: number;
 };
@@ -1440,6 +1443,8 @@ export type UsageTotals = {
   /** Absent from an older computer. */
   cacheWrite?: number;
   cost: number;
+  /** GitHub Copilot AI credits ($0.01 USD per credit). Absent from an older computer. */
+  aiCredits?: number;
   /** Turns that reported a cost. */
   priced: number;
   /** Read from cache ÷ (uncached input + read + written), over runs that count it; null when none do, absent from an older computer. */
@@ -2746,6 +2751,8 @@ export type ModelChoice = {
   /** That provider's own reference for where the model comes from. */
   source?: string;
   reasoningEffort?: string;
+  /** The harness that hosted the turn, when different from `provider` (e.g. "copilot"). */
+  harness?: string;
 };
 export type FastMode = "off" | "fast" | "ultrafast";
 export type ModelInfo = {

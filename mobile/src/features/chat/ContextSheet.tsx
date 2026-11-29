@@ -14,6 +14,7 @@ import { useApp } from "@/state/store";
 import { ago } from "@/state/time";
 import { Button, EmptyState, Group, Label, Loading, ProviderIcon, radius, Row, Sheet, space, T, useTheme } from "@/ui";
 import { defaultProviderOf } from "../models/shared";
+import { formatCredits, formatMoney } from "../settings/computer";
 import { chatRuns, contextParts, contextPercent, contextTone, type ContextPart, tokens, usageSummary } from "./contextMath";
 
 type Tone = "info" | "warning" | "accent" | "faint";
@@ -161,7 +162,8 @@ export default function ContextSheet() {
           <Group>
             <Row title="Input" value={tokens(usage.input)} />
             <Row title="Output" value={tokens(usage.output)} />
-            {usage.cost > 0 && <Row title="Premium requests" value={usage.cost.toLocaleString(undefined, { maximumFractionDigits: 2 })} />}
+            {usage.priced > 0 && <Row title="Cost" value={formatMoney(usage.cost)} />}
+            {usage.aiCredits > 0 && <Row title="AI credits" value={formatCredits(usage.aiCredits)} />}
           </Group>
         </View>
       )}

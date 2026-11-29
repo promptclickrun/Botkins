@@ -33,17 +33,23 @@ export function chatRuns(chatId: string, recent: RunSummary[] | undefined, loade
   return [...byId.values()].sort((a, b) => b.time - a.time);
 }
 
-export type UsageSummary = { latest?: Usage; replies: number; input: number; output: number; cacheRead: number; cost: number };
+export type UsageSummary = { latest?: Usage; replies: number; input: number; output: number; cacheRead: number; cost: number; priced: number; aiCredits: number };
 
 /** The latest reply's tokens and the chat's totals, from the runs that carry usage. */
-export function usageSummary(runs: RunSummary[]): UsageSummary {
+export function usageSummary(runs: (RunSummary & { model?: { provider?: string; harness?: string } })[]): UsageSummary {
   const used = runs.filter((run) => run.usage).sort((a, b) => b.time - a.time);
-  const total = { replies: used.length, input: 0, output: 0, cacheRead: 0, cost: 0 };
+  const total = { replies: used.length, input: 0, output: 0, cacheRead: 0, cost: 0, priced: 0, aiCredits: 0 };
   for (const run of used) {
-    total.input += run.usage!.input || 0;
-    total.output += run.usage!.output || 0;
-    total.cacheRead += run.usage!.cacheRead || 0;
-    total.cost += run.usage!.cost || 0;
+    const u = run.usage!;
+    total.input += u.input || 0;
+    total.output += u.output || 0;
+    total.cacheRead += u.cacheRead || 0;
+    const copilot = run.model?.provider === "copilot" || run.model?.harness === "copilot";
+    if (Number.isFinite(u.cost) && (!copilot || Number.isFinite(u.aiCredits))) {
+      total.cost += u.cost!;
+      total.priced++;
+    }
+    if (Number.isFinite(u.aiCredits)) total.aiCredits += u.aiCredits!;
   }
   return { latest: used[0]?.usage, ...total };
 }

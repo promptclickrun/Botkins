@@ -238,14 +238,34 @@ async function switchModel(sdk, selection, failure, inference) {
     throw new Error(failure);
 }
 
+/** GitHub Copilot token-based billing reports nano-AIU: 1e9 nano-AIU = 1 AI credit = $0.01 USD. */
+export const NANO_AIU_PER_CREDIT = 1e9;
+export const USD_PER_AI_CREDIT = 0.01;
+const NANO_AIU_PER_USD = NANO_AIU_PER_CREDIT / USD_PER_AI_CREDIT;
+
 /**
  * The runtime's usage of one model call in Botkins' terms. Its inputTokens is the whole prompt,
  * the cached part with it (as OpenAI counts it, for every model it runs, Claude's too); Botkins
- * counts the uncached input (provider.mjs usageData). The rest of the event is kept as it came.
+ * counts the uncached input (provider.mjs usageData).
+ *
+ * The SDK's `cost` field is a non-USD model multiplier (legacy premium-request billing), so it is
+ * never forwarded as USD. For GitHub Copilot token-based billing, `copilotUsage.totalNanoAiu`
+ * gives the call's AI-credit charge (1e9 nano-AIU = 1 AI credit = $0.01 USD), except on BYOK calls
+ * or when `aiCreditsStatus` is `"unavailable"`.
  */
 export function copilotUsageData(data) {
-  const { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, ...rest } = data;
-  return usageData({ ...rest, input: inputTokens, output: outputTokens, cacheRead: cacheReadTokens, cacheWrite: cacheWriteTokens, includesCache: true });
+  const { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, cost: _multiplier, ...rest } = data;
+  const nanoAiu = data.copilotUsage?.totalNanoAiu;
+  const hasCredits = !data.isByok && data.aiCreditsStatus !== "unavailable" && Number.isFinite(nanoAiu) && nanoAiu >= 0;
+  return usageData({
+    ...rest,
+    input: inputTokens,
+    output: outputTokens,
+    cacheRead: cacheReadTokens,
+    cacheWrite: cacheWriteTokens,
+    includesCache: true,
+    ...(hasCredits && { cost: nanoAiu / NANO_AIU_PER_USD, aiCredits: nanoAiu / NANO_AIU_PER_CREDIT }),
+  });
 }
 
 class CopilotSession extends ProviderSession {

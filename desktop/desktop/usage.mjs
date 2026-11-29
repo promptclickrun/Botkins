@@ -1,7 +1,9 @@
-// Usage totals from recorded runs: `run.usage = {input, output, cacheRead?, cacheWrite?, cost?, model?, durationMs?}`.
+// Usage totals from recorded runs: `run.usage = {input, output, cacheRead?, cacheWrite?, cost?, aiCredits?, model?, durationMs?}`.
 // `input` is the input that was neither read from nor written to the prompt cache. A run with
 // `cacheWrite` was counted that way by every provider; older runs counted it differently (some
 // with the cached part inside `input`), so only the newer ones go into the cache hit rate.
+// `cost` is USD. Earlier Copilot runs stored the SDK's non-USD model multiplier in `cost`, so
+// Copilot runs only count toward USD totals when recorded with `aiCredits` ($0.01 per credit).
 const DAY = 86400000;
 
 /** YYYY-MM-DD for an instant in a time zone. */
@@ -9,7 +11,15 @@ export function dayKey(t, timeZone) {
   return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(t);
 }
 
-const blank = () => ({ turns: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, priced: 0, cacheHitRate: null });
+const blank = () => ({ turns: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, aiCredits: 0, priced: 0, cacheHitRate: null });
+/** A run's cost in USD, or null when it has none or is a legacy Copilot multiplier value. */
+export function runCost(run) {
+  const u = run?.usage;
+  if (!Number.isFinite(u?.cost)) return null;
+  const copilot = run?.model?.provider === "copilot" || run?.model?.harness === "copilot";
+  if (copilot && !Number.isFinite(u.aiCredits)) return null;
+  return u.cost;
+}
 /** Read from cache, as a share of all the input of the runs counted the current way: null with none. */
 export function cacheHitRate({ input = 0, cacheRead = 0, cacheWrite = 0 } = {}) {
   const all = input + cacheRead + cacheWrite;
@@ -24,10 +34,12 @@ function add(total, run) {
   total.output += Number(u.output) || 0;
   total.cacheRead += Number(u.cacheRead) || 0;
   total.cacheWrite += Number(u.cacheWrite) || 0;
-  if (Number.isFinite(u.cost)) {
-    total.cost += u.cost;
+  const cost = runCost(run);
+  if (cost !== null) {
+    total.cost += cost;
     total.priced++;
   }
+  if (Number.isFinite(u.aiCredits)) total.aiCredits += u.aiCredits;
   if (Number.isFinite(u.cacheWrite)) {
     const measured = (total[MEASURED] ??= { input: 0, cacheRead: 0, cacheWrite: 0 });
     measured.input += Number(u.input) || 0;
@@ -109,7 +121,7 @@ export function usageCsv(state, { days = 30, now = Date.now(), timeZone } = {}) 
       u.input ?? "",
       u.output ?? "",
       u.cacheRead ?? "",
-      u.cost ?? "",
+      runCost(run) ?? "",
       u.durationMs ?? "",
       providerOf(run),
       u.cacheWrite ?? "",
