@@ -122,7 +122,7 @@
     },
     "Table": {
       "type": "object",
-      "description": "Structured data table with header columns and data rows.",
+      "description": "Structured data table with header columns (string[] or {key, label}[]) and data rows (string[][] or object[]).",
       "properties": {
         "component": { "const": "Table" },
         "title": { "$ref": "common_types.json#/$defs/DynamicString" },

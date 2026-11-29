@@ -78,6 +78,7 @@ import {
   isSafeA2uiMediaUrl,
   isSafeA2uiUrl,
   lookupCatalogFunction,
+  normalizeA2uiTable,
   resolveActionEvent,
   resolveDynamicBoolean,
   resolveDynamicNumber,
@@ -768,34 +769,35 @@ export default function A2uiSurface({
         const emptyText = comp.emptyText !== undefined ? resolveDynamicString(comp.emptyText, dataModel, ctx) : "No rows";
         const colsRaw = resolveDynamicValue(comp.columns, dataModel, ctx);
         const rowsRaw = resolveDynamicValue(comp.rows, dataModel, ctx);
-        const columns: string[] = Array.isArray(colsRaw) ? colsRaw.map(String) : [];
-        const rows: string[][] = Array.isArray(rowsRaw)
-          ? rowsRaw.map((r) => (Array.isArray(r) ? r.map((cell) => String(cell ?? "")) : [String(r ?? "")]))
-          : [];
+        const { columns, rows, compactFirst } = normalizeA2uiTable(colsRaw, rowsRaw);
         return (
           <div className="a2ui-table-wrap" style={weightStyle} aria-label={a11yLabel || title || "Table"}>
             {title && <div className="a2ui-chart-title">{title}</div>}
             {rows.length === 0 ? (
               <p className="a2ui-text caption">{emptyText}</p>
             ) : (
-              <table className="a2ui-table">
-                <thead>
-                  <tr>
-                    {columns.map((c, idx) => (
-                      <th key={`${c}-${idx}`}>{c}</th>
+              <div className="a2ui-table-frame">
+                <table className={`a2ui-table${compactFirst ? " compact-first" : ""}`}>
+                  {columns.length > 0 && (
+                    <thead>
+                      <tr>
+                        {columns.map((c, idx) => (
+                          <th key={`${c}-${idx}`}>{c}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                  )}
+                  <tbody>
+                    {rows.map((row, ri) => (
+                      <tr key={ri}>
+                        {row.map((cell, ci) => (
+                          <td key={ci}>{cell}</td>
+                        ))}
+                      </tr>
                     ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((row, ri) => (
-                    <tr key={ri}>
-                      {row.map((cell, ci) => (
-                        <td key={ci}>{cell}</td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
         );

@@ -32,6 +32,7 @@ import {
   hasUnsupportedA2uiComponent,
   isSafeA2uiMediaUrl,
   isSafeA2uiUrl,
+  normalizeA2uiTable,
   resolveDynamicString,
   summarizeA2uiSurface,
   validateA2uiActionPayload,
@@ -1065,6 +1066,38 @@ test("Desktop A2uiSurface renders Basic Catalog components, rich-cards-off fallb
   assert.match(botkinsHtml, /Cut release tag/);
   assert.match(botkinsHtml, /Approve production deploy/);
 
+  // Table accepts {key, label} columns + object rows and applies compact-first class for narrow key + wide detail tables
+  const kvTableSurface = {
+    surfaceId: "botkins-kv-table-1",
+    version: "1.0",
+    catalogId: A2UI_BOTKINS_CATALOG_ID,
+    components: [
+      { id: "root", component: "Column", children: ["tbl"] },
+      {
+        id: "tbl",
+        component: "Table",
+        columns: [
+          { key: "area", label: "Area" },
+          { key: "detail", label: "Detail" },
+        ],
+        rows: [
+          { area: "Changed", detail: "Updated steering timeout and desktop/mobile Interrupt & send fallback across turns." },
+          { area: "Remaining", detail: "Waiting for next release cut on main." },
+        ],
+      },
+    ],
+    dataModel: {},
+  };
+  const kvHtml = renderToStaticMarkup(React.createElement(mod.A2uiSurface, { chatId: "chat-1", surface: kvTableSurface, rich: true }));
+  assert.match(kvHtml, /class="a2ui-table compact-first"/);
+  assert.match(kvHtml, /<th>Area<\/th><th>Detail<\/th>/);
+  assert.match(kvHtml, /<td>Changed<\/td>/);
+  assert.match(kvHtml, /<td>Remaining<\/td>/);
+  assert.doesNotMatch(kvHtml, /\[object Object\]/);
+  const kvSummary = summarizeA2uiSurface(kvTableSurface);
+  assert.match(kvSummary.text, /Area \| Detail \(2 rows\)/);
+  assert.doesNotMatch(kvSummary.text, /\[object Object\]/);
+
   // Inline Video & Audio players (https allowed with controls & no autoplay; data:video blocked to fallback)
   const mediaSurface = {
     surfaceId: "media-1",
@@ -1677,4 +1710,38 @@ test("spec conformance: official v1.0 schemas, all 43 Basic Catalog examples, co
     value: "dark",
   });
   assert.doesNotThrow(() => validateRendererToAgentMessage(emittedResp));
+});
+
+test("normalizeA2uiTable handles canonical arrays, object rows/columns, missing cells, and compact-first detection", () => {
+  const canonical = normalizeA2uiTable(
+    ["Area", "Detail"],
+    [
+      ["Changed", "Copilot steering timeout + Interrupt & send fallback across desktop and mobile."],
+      ["Verified"],
+    ],
+  );
+  assert.deepEqual(canonical.columns, ["Area", "Detail"]);
+  assert.deepEqual(canonical.rows, [
+    ["Changed", "Copilot steering timeout + Interrupt & send fallback across desktop and mobile."],
+    ["Verified", ""],
+  ]);
+  assert.equal(canonical.compactFirst, true);
+
+  const objectShaped = normalizeA2uiTable(
+    [{ key: "area", label: "Area" }, { key: "detail", label: "Detail" }],
+    [
+      { area: "Changed", detail: { text: "Fixed table rendering" } },
+      { Area: "Status", Detail: "Green" },
+    ],
+  );
+  assert.deepEqual(objectShaped.columns, ["Area", "Detail"]);
+  assert.deepEqual(objectShaped.rows, [
+    ["Changed", "Fixed table rendering"],
+    ["Status", "Green"],
+  ]);
+  assert.equal(objectShaped.compactFirst, false);
+
+  const derivedCols = normalizeA2uiTable([], [{ env: "prod", status: "ok" }]);
+  assert.deepEqual(derivedCols.columns, ["env", "status"]);
+  assert.deepEqual(derivedCols.rows, [["prod", "ok"]]);
 });

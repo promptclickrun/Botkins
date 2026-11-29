@@ -120,6 +120,16 @@ export function executeRendererFunctionCall(
     };
   },
 ): Promise<{ version: "1.0"; rendererFunctionResponse: Record<string, any> }>;
+export function normalizeA2uiTable(
+  columnsRaw: unknown,
+  rowsRaw: unknown,
+): {
+  columns: string[];
+  rows: string[][];
+  maxLens: number[];
+  compactFirst: boolean;
+  weights: number[];
+};
 export function evaluateChecks(component: any, dataModel: unknown, ctx?: Record<string, any>): string[];
 export function resolveActionEvent(action: any, dataModel: unknown, ctx?: Record<string, any>): {
   name: string;
