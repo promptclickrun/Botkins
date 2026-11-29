@@ -206,3 +206,9 @@ export async function runMarkSpacesRead(
   if (Object.keys(marks).length > 0) options.applyMarks?.(marks);
   return failed > 0 ? { succeeded, marks, failed, error } : { succeeded, marks, failed: 0 };
 }
+
+/**
+ * Chats marked unread from a message's drawer while they were open. An open chat is read again at
+ * once, so a chat here is left unread until its screen closes (ChatScreen.tsx).
+ */
+export const keptUnread = new Set<string>();

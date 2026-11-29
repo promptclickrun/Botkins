@@ -1109,27 +1109,6 @@ article:focus-within .msg-actions {
 .msg-actions button:disabled {
   opacity: 0.4;
 }
-.msg-menu {
-  position: fixed;
-  z-index: 20;
-  min-width: 170px;
-  padding: 6px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
-  display: flex;
-  flex-direction: column;
-}
-.msg-menu button {
-  justify-content: flex-start;
-  padding: 7px 9px;
-  border-radius: var(--radius-sm);
-  font-size: calc(13px * var(--text-scale));
-}
-.msg-menu button:disabled {
-  opacity: 0.45;
-}
 .msg-quote {
   margin: 0 0 8px;
   padding: 2px 0 2px 10px;

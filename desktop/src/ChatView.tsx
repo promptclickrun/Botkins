@@ -68,6 +68,9 @@ import { LinkPreviewCard, useReadAloud } from "./Extras";
 import { liveTurnDisplay, updateInChat } from "./liveDisplay";
 import { thoughtParts, type IslandUpdate } from "./island";
 import { clearReadingError, readAloud, useReading } from "./voice";
+import MessageDrawer from "./MessageDrawer";
+import type { MessageMenuTarget } from "./messageMenu";
+import { keptUnread } from "./unread";
 import ContextDetails from "./ContextDetails";
 import { BotAvatar, activityLabel, botActivity, chatActivity, useOutcome } from "./Avatar";
 import type { ChatDetails } from "./ChatSide";
@@ -87,7 +90,7 @@ import { closed, sessionTodos, TRANSFER_TODOS } from "../desktop/link/session-to
 import { CONTINUE_OPEN_STEPS, keptLine, openLine } from "./keep";
 import { chatDisplayEntries, isVoiceTranscriptInterim, messageTimelineOwner, orderedRunEvents, type RunTimelineEvent } from "./chatTimeline";
 import { teamCan } from "./teamAccess";
-import { regenerateTitleItem, useAsk, useMenu } from "./Pages";
+import { regenerateTitleItem, useMenu } from "./Pages";
 import "./canvas.css";
 import "./projects.css";
 import "./groups.css";
@@ -309,9 +312,9 @@ function ChatViewBody({
   const [away, setAway] = useState(false);
   const [quotes, setQuotes] = useState<Record<string, string>>({});
   const [drawer, setDrawer] = useState<"" | "tasks">("");
-  const reactionDialog = useAsk();
   const screenMenu = useMenu();
-  const [menu, setMenu] = useState<{ index: number; message: Message; x: number; y: number }>();
+  // The message whose drawer is open (MessageDrawer.tsx).
+  const [menu, setMenu] = useState<{ index: number; message: Message }>();
   const [notice, setNotice] = useState("");
   const [showChanges, setShowChanges] = useState(false);
   const [choosingProject, setChoosingProject] = useState(false);
@@ -668,19 +671,8 @@ function ChatViewBody({
       stick.current = atBottom();
       setAway(!stick.current);
     });
-  useEffect(() => {
-    if (!menu) return;
-    const close = () => setMenu(undefined);
-    const key = (e: KeyboardEvent) => e.key === "Escape" && close();
-    window.addEventListener("click", close);
-    window.addEventListener("keydown", key);
-    window.addEventListener("blur", close);
-    return () => {
-      window.removeEventListener("click", close);
-      window.removeEventListener("keydown", key);
-      window.removeEventListener("blur", close);
-    };
-  }, [menu]);
+  // The drawer belongs to the chat it was opened in.
+  useEffect(() => setMenu(undefined), [chat.id]);
   useEffect(() => {
     if (!notice) return;
     const t = setTimeout(() => setNotice(""), 2200);
@@ -713,6 +705,52 @@ function ChatViewBody({
       : forkThread(i)
     ).catch(e => setNotice(e.message)),
   };
+  // What a message's drawer offers (MessageDrawer.tsx, messageMenu.ts). A reaction is sent at once.
+  const reactionsOn = !state.remote?.using || state.remote.using.capabilities.includes("message-reactions-v1");
+  const me = state.team && "me" in state.team ? "member:" + state.team.me.memberId : "owner";
+  const reactNow = async (index: number, time: number | null, emoji: string) => {
+    try {
+      const reactions = await window.botkins.reactToMessage(chat.id, index, time, emoji);
+      setEarlier(page => {
+        if (!page || !page.messages[index - page.from]) return page;
+        const messages = page.messages.slice();
+        messages[index - page.from] = { ...messages[index - page.from], reactions };
+        return { ...page, messages };
+      });
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    }
+  };
+  const drawerFor = (m: Message, index: number): MessageMenuTarget => ({
+    mine: m.reactions?.find((r) => r.actor === me)?.emoji,
+    time: m.time,
+    pinned: !!chat.pinned,
+    reading: reading.key === readKey(index),
+    actions: {
+      react: reactionsOn ? (emoji) => void reactNow(index, m.time ?? null, emoji) : undefined,
+      reply: () => act.reply(m),
+      fork: group ? undefined : () => act.fork(index),
+      forkLabel,
+      newChatFork: ownMain ? () => void forkThread(index).catch((e) => setNotice(e.message)) : undefined,
+      busy,
+      // The chat stays unread while it is open (it would be read again at once); opening another chat ends that.
+      markUnread: () => {
+        keptUnread.add(chat.id);
+        void window.botkins.setChatFlags(chat.id, { unread: true }).then(() => setNotice("Marked unread")).catch((e) => setNotice(e.message));
+      },
+      pin: () => void window.botkins.setChatFlags(chat.id, { pinned: !chat.pinned }).then(() => setNotice(chat.pinned ? "Unpinned" : "Pinned")).catch((e) => setNotice(e.message)),
+      copy: () => act.copy(m),
+      read: m.role !== "user" && m.text ? () => void readAloud(readKey(index), m.text, m.botId ?? bot.id) : undefined,
+      stop: () => void readAloud(readKey(index), m.text, m.botId ?? bot.id),
+      // The words become the browser's own selection, so they can be copied in part.
+      select: m.text
+        ? () => {
+            const text = document.getElementById(`message-${chat.id}-${index}`)?.querySelector(".md, .command-output") ?? document.getElementById(`message-${chat.id}-${index}`);
+            if (text) window.getSelection()?.selectAllChildren(text);
+          }
+        : undefined,
+    },
+  });
   useEffect(() => {
     setShowChanges(false);
     setChoosingProject(false);
@@ -811,7 +849,7 @@ function ChatViewBody({
   function messageMenu(e: React.MouseEvent, message: Message, index: number) {
     if (window.getSelection()?.toString()) return;
     e.preventDefault();
-    setMenu({ message, index, x: e.clientX, y: e.clientY });
+    setMenu({ message, index });
   }
   const accessibleChatIds = useMemo(() => new Set(state.chats.map((c) => c.id)), [state.chats]);
   const timelineMessage = (m: Message, index: number) =>
@@ -1539,63 +1577,7 @@ function ChatViewBody({
           </Glass>
         )}
       </div>
-      {reactionDialog.node}
       {screenMenu.node}
-      {menu && (
-        <div
-          className="msg-menu"
-          role="menu"
-          style={{ left: Math.min(menu.x, innerWidth - 190), top: Math.min(menu.y, innerHeight - 195) }}
-        >
-          <button role="menuitem" onClick={() => act.copy(menu.message)}>
-            <Copy size={14} /> Copy
-          </button>
-          {(!state.remote?.using || state.remote.using.capabilities.includes("message-reactions-v1")) &&
-            <button role="menuitem" onClick={async () => {
-              const index = menu.index;
-              const time = menu.message.time ?? null;
-              const emoji = await reactionDialog.ask({ title: "React to message", confirm: "React", field: { label: "Choose one emoji", value: "", max: 64, emoji: true } });
-              if (!emoji) return;
-              try {
-                const reactions = await window.botkins.reactToMessage(chat.id, index, time, emoji);
-                setEarlier(page => {
-                  if (!page || page !== historic || !page.messages[index - page.from]) return page;
-                  const messages = page.messages.slice();
-                  messages[index - page.from] = { ...messages[index - page.from], reactions };
-                  return { ...page, messages };
-                });
-              } catch (error) {
-                setNotice(error instanceof Error ? error.message : String(error));
-              }
-            }}>
-              <Smile size={14} /> React
-            </button>}
-          <button role="menuitem" onClick={() => act.reply(menu.message)}>
-            <Reply size={14} /> Reply
-          </button>
-          {menu.message.role !== "user" && (
-            <button role="menuitem" onClick={() => void readAloud(readKey(menu.index), menu.message.text, menu.message.botId ?? bot.id)}>
-              {reading.key === readKey(menu.index) ? (
-                <>
-                  <Square size={13} /> Stop reading
-                </>
-              ) : (
-                <>
-                  <Volume2 size={14} /> Read aloud
-                </>
-              )}
-            </button>
-          )}
-          {!group && (
-            <button role="menuitem" disabled={busy} onClick={() => act.fork(menu.index)}>
-              <GitFork size={14} /> {forkLabel}
-            </button>
-          )}
-          {ownMain && <button role="menuitem" disabled={busy} onClick={() => void forkThread(menu.index).catch(e => setNotice(e.message))}>
-            <GitFork size={14} /> Fork as new chat
-          </button>}
-        </div>
-      )}
       <div className="composewrap" ref={composeArea}>
         {reading.error && (
           <div className="voice-strip note error" role="alert">
@@ -1683,6 +1665,7 @@ function ChatViewBody({
         )}
         <QuoteContext.Provider value={{ quote, setQuote }}>{composer}</QuoteContext.Provider>
       </div>
+      {menu && <MessageDrawer key={menu.index} target={drawerFor(menu.message, menu.index)} close={() => setMenu(undefined)} />}
       </div>
       {paneShown && narrow && <div className="pane-scrim" aria-hidden="true" onClick={closePane} />}
       {paneShown && (

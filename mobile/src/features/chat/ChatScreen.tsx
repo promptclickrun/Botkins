@@ -36,7 +36,8 @@ import { ScrollToLatest } from "./ScrollToLatest";
 import { GroupFace, workWidth } from "./bits";
 import { arrived, composeSlashPrompt, type DraftMention, MAX_MENTIONS, waitingCopies, withBoardQuote } from "./compose";
 import { archivesWhenLeft } from "./habits";
-import { formatTypingLabel, myPlace, myself } from "./people";
+import { formatTypingLabel, myPlace, myself, OWNER } from "./people";
+import { keptUnread } from "./unread";
 import { ChatPeopleLook } from "./ChatPeopleLook";
 import { continuingKeys } from "./chatSides";
 import { openChat as openChatRoute } from "./navigate";
@@ -65,7 +66,6 @@ import { endSelecting, selectionEnds } from "./selecting";
 import { MessageLink, openLink } from "@/ui/LinkHold";
 import { pullRequestUrl } from "../../../link-host/pr-url.mjs";
 import { usePane } from "../pane/usePane";
-import { ReactionPicker } from "./ReactionPicker";
 import { ScreenCard } from "../pane/ScreenCard";
 import { RequestPanel } from "./RequestPanel";
 
@@ -825,8 +825,10 @@ function ChatScreenScreen({ pane: paneId, onLeave: leavePane, onList, bar, onOpe
   }, [chatId]);
   const unread = !!chat?.unread && !isRoutineChat(chat);
   useEffect(() => {
-    if (chatId && unread) api.setChatFlags(chatId, { unread: false }).catch(() => {});
+    if (chatId && unread && !keptUnread.has(chatId)) api.setChatFlags(chatId, { unread: false }).catch(() => {});
   }, [chatId, unread]);
+  // Marked unread from a message's drawer: kept so until the chat is left.
+  useEffect(() => () => void keptUnread.delete(chatId), [chatId]);
 
   const choice = effectiveModel(settings, bot, chat);
   const info = models ? findModel(models, choice) : undefined;
@@ -965,13 +967,21 @@ function ChatScreenScreen({ pane: paneId, onLeave: leavePane, onList, bar, onOpe
     if (target) router.push({ pathname: "/chat/pane", params: { chatId, pull: target.url } });
     else openLink(url);
   }, [chatId, showPulls]);
-  // Reply and Fork from here, in each message's menu. A group chat can't be forked.
+  // What a held message's drawer offers (MessageSheet.tsx). A group chat can't be forked. A
+  // reaction is sent as soon as it is tapped.
   const reactionsOn = useCapability("message-reactions-v1");
-  const [reaction, setReaction] = useState<{chatId: string; computer?: string; index: number; time?: number}>();
-  const computer = useApp(state => state.pairing?.serverId);
+  const me = myself(meta);
   const messageActions = useMemo<MessageActions>(
     () => ({
-      onReact: reactionsOn ? (index, time) => setReaction({ chatId, computer, index, time }) : undefined,
+      onReact: reactionsOn ? (index, time, emoji) => void attempt(reactToMessage(chatId, index, time ?? null, emoji)) : undefined,
+      // The chat stays unread while it is open (it would be read again at once); leaving it and coming back reads it.
+      onMarkUnread: () => {
+        keptUnread.add(chatId);
+        void attempt(api.setChatFlags(chatId, { unread: true }), "Marked unread");
+      },
+      onPin: () => void attempt(api.setChatFlags(chatId, { pinned: !chat?.pinned }), chat?.pinned ? "Unpinned" : "Pinned"),
+      pinned: !!chat?.pinned,
+      actor: me === OWNER ? "owner" : "member:" + me,
       onReply: (value) => {
         setQuote(quoteOf(value));
         input.current?.focus();
@@ -981,7 +991,7 @@ function ChatScreenScreen({ pane: paneId, onLeave: leavePane, onList, bar, onOpe
         ? index => void attempt(api.changeMainFork(chatId, "fork", index, chat.activeFork)) : undefined,
       busy: working,
     }),
-    [group, chat?.main, chat?.activeFork, chat?.createdBy, meta?.you, chatId, working, paneId, computer, reactionsOn],
+    [group, chat?.main, chat?.activeFork, chat?.createdBy, chat?.pinned, meta?.you, me, chatId, working, paneId, reactionsOn],
   );
   const pick = (starter: string) => {
     setText(starter);
@@ -1120,10 +1130,6 @@ function ChatScreenScreen({ pane: paneId, onLeave: leavePane, onList, bar, onOpe
     <MessageLink.Provider value={showPulls ? openMessageLink : openLink}>
     <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
-      {reaction?.chatId === chatId && reaction.computer === computer && <ReactionPicker close={() => setReaction(undefined)} submit={emoji => {
-        setReaction(undefined);
-        void attempt(reactToMessage(chatId, reaction.index, reaction.time ?? null, emoji));
-      }} />}
       {!paneId && header}
       {!paneId && <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.line }} />}
       {/* The chat fills this; banners and the message box sit cleanly over it. */}

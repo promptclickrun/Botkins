@@ -65,7 +65,7 @@ import { backdropOf } from "./themes";
 import { memberTeam, teamCan } from "./teamAccess";
 import { chatMentionPeople } from "./peopleView";
 import { leftEmpty, newChatToReuse } from "./emptyChat";
-import { allUnreadChats, botUnreadChats } from "./unread";
+import { allUnreadChats, botUnreadChats, keptUnread } from "./unread";
 import { chatsPageUnreadChats } from "./chatSections";
 import "glisse/styles.css";
 import "./style.css";
@@ -398,7 +398,7 @@ function App() {
   // A reply that lands in the open chat marks it unread on the backend. It counts as read once the
   // window is visible and focused, so a reply that arrives while Botkins sits in the tray stays unread.
   useEffect(() => {
-    if (!chat?.unread) return;
+    if (!chat?.unread || keptUnread.has(chat.id)) return;
     const id = chat.id;
     const read = () => {
       if (!document.hidden && document.hasFocus()) void api.setChatFlags(id, { unread: false }).catch(() => {});
@@ -411,6 +411,11 @@ function App() {
       document.removeEventListener("visibilitychange", read);
     };
   }, [chat?.id, chat?.unread]);
+  // A chat marked unread from a message's drawer stays so until another chat is opened.
+  useEffect(() => {
+    const id = chat?.id;
+    return () => void (id && keptUnread.delete(id));
+  }, [chat?.id]);
   // The theme, light or dark, the text size and the bubble color (src/appearance.ts).
   const look = state?.settings.appearance;
   useEffect(() => {

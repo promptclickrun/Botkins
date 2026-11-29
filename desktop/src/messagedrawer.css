@@ -1,0 +1,173 @@
+/* The drawer a right-click on a message opens (src/MessageDrawer.tsx): it rises from the bottom of
+   the chat over a scrim, as the phone's sheet does. Tokens only. */
+.md-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+.md-scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--scrim);
+  animation: md-fade 0.16s ease;
+}
+.md-sheet {
+  position: relative;
+  box-sizing: border-box;
+  width: min(460px, calc(100% - 24px));
+  max-height: min(640px, calc(100% - 48px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px 14px 16px;
+  border-radius: 24px 24px 0 0;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: md-rise 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+:root[data-mode="dark"] .md-sheet {
+  box-shadow: 0 0 0 1px var(--line);
+}
+/* The drawer scrolls as one; nothing in it shrinks to make room. */
+.md-sheet > * {
+  flex-shrink: 0;
+}
+.md-sheet:focus {
+  outline: none;
+}
+.md-grabber {
+  align-self: center;
+  width: 36px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--line-strong);
+}
+.md-faces {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px 6px;
+  justify-items: center;
+  padding: 4px 2px;
+}
+.md-face {
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--raised);
+  font-size: 22px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  transition: transform 0.12s ease;
+}
+.md-face:hover {
+  transform: scale(1.12);
+  filter: none;
+}
+.md-face.chosen {
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+.md-more {
+  color: var(--muted);
+}
+.md-more.on {
+  background: var(--ink);
+  color: var(--canvas);
+}
+.md-any {
+  grid-column: 1 / -1;
+  justify-self: stretch;
+  display: grid;
+  gap: 4px;
+  font-size: calc(12px * var(--text-scale));
+  color: var(--muted);
+}
+.md-any-row {
+  display: flex;
+  gap: 8px;
+}
+.md-pick {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  padding: 0;
+  border-radius: 12px;
+  background: var(--raised);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+}
+.md-any input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  border-radius: 12px;
+  border: 0;
+  background: var(--raised);
+  color: var(--ink);
+  font-size: 20px;
+  text-align: center;
+}
+.md-group {
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  background: var(--raised);
+  overflow: hidden;
+}
+.md-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 14px;
+  min-height: 46px;
+  padding: 0 16px;
+  border-radius: 0;
+  background: none;
+  color: var(--ink);
+  font-size: calc(15px * var(--text-scale));
+  text-align: left;
+}
+.md-row + .md-row {
+  box-shadow: inset 0 1px 0 var(--line);
+}
+.md-row:hover:not(:disabled),
+.md-row:focus-visible {
+  background: var(--hover);
+  filter: none;
+}
+.md-row:disabled {
+  color: var(--faint);
+}
+.md-row > svg {
+  flex: none;
+  color: var(--ink-2);
+}
+.md-time {
+  margin: 0 4px;
+  font-size: calc(12px * var(--text-scale));
+  color: var(--muted);
+}
+@keyframes md-rise {
+  from {
+    transform: translateY(40px);
+    opacity: 0;
+  }
+}
+@keyframes md-fade {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .md-scrim,
+  .md-sheet {
+    animation: none;
+  }
+}

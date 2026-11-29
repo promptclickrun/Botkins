@@ -1,0 +1,60 @@
+// A held message's drawer (src/features/chat/messageMenu.ts): its reactions, its groups in order,
+// and the same reactions as the computer's drawer.
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import test from "node:test";
+import { MORE_REACTIONS, messageMenuGroups, QUICK_REACTIONS, sentLine, type MessageMenuActions } from "../src/features/chat/messageMenu";
+
+const nothing = () => {};
+const ids = (actions: MessageMenuActions, extra: object = {}) => messageMenuGroups({ actions, ...extra }).map((group) => group.map((item) => item.id));
+const label = (actions: MessageMenuActions, id: string, extra: object = {}) =>
+  messageMenuGroups({ actions, ...extra }).flat().find((item) => item.id === id)?.label;
+
+test("two rows of six: eleven reactions and the place that opens more", () => {
+  assert.deepEqual([...QUICK_REACTIONS], ["👍", "👎", "❤️", "😂", "🎉", "😮", "🔥", "👏", "🙏", "🤔", "👀"]);
+  assert.equal(new Set([...QUICK_REACTIONS, ...MORE_REACTIONS]).size, QUICK_REACTIONS.length + MORE_REACTIONS.length, "no emoji twice");
+  for (const emoji of [...QUICK_REACTIONS, ...MORE_REACTIONS]) assert.match(emoji, /^\p{Extended_Pictographic}/u, emoji + " is one emoji");
+});
+
+test("a bot's reply: the chat's group, then the words' group", () => {
+  const all: MessageMenuActions = { react: nothing, reply: nothing, fork: nothing, markUnread: nothing, pin: nothing, copy: nothing, read: nothing, stop: nothing, select: nothing, share: nothing };
+  assert.deepEqual(ids(all), [["reply", "fork", "unread", "pin"], ["copy", "read", "select", "share"]]);
+  assert.equal(label(all, "fork"), "Fork from here");
+  assert.equal(label(all, "pin"), "Pin chat");
+  assert.equal(label(all, "pin", { pinned: true }), "Unpin chat");
+  // While it is read aloud, the item stops it.
+  assert.deepEqual(ids(all, { reading: true })[1], ["copy", "stop", "select", "share"]);
+});
+
+test("the person's own Main chat forks two ways, and a turn under way holds both", () => {
+  const main: MessageMenuActions = { reply: nothing, fork: nothing, mainFork: nothing, busy: true, copy: nothing };
+  const items = messageMenuGroups({ actions: main }).flat();
+  assert.deepEqual(items.map((item) => [item.label, !!item.disabled]), [["Reply", false], ["Fork in Main chat", true], ["Fork as new chat", true], ["Copy message", false]]);
+});
+
+test("a hold on a link puts the link's choices first; one that can't be opened has no Open link", () => {
+  const link = { title: "example.com", open: nothing, copy: nothing, share: nothing };
+  assert.deepEqual(ids({ copy: nothing, reply: nothing, link })[0], ["link-open", "link-copy", "link-share"]);
+  assert.deepEqual(ids({ copy: nothing, link: { ...link, open: undefined } })[0], ["link-copy", "link-share"]);
+});
+
+test("Copy message is always there, and an empty group is left out", () => {
+  assert.deepEqual(ids({ copy: nothing }), [["copy"]]);
+});
+
+test("when it was sent, as the drawer's foot says it", () => {
+  const line = sentLine(new Date(2026, 10, 28, 11, 53).getTime());
+  assert.match(line, /2026/);
+  assert.match(line, / at /);
+  assert.match(line, /11:53/);
+});
+
+test("the computer's drawer offers the same reactions", { skip: !existsSync(new URL("../../desktop/src/messageMenu.ts", import.meta.url)) }, () => {
+  const desktop = readFileSync(new URL("../../desktop/src/messageMenu.ts", import.meta.url), "utf8");
+  const list = (name: string) => {
+    const found = new RegExp("export const " + name + " = (\\[[^\\]]*\\])").exec(desktop)?.[1] ?? "[]";
+    return JSON.parse(found.replace(/,\s*\]$/, "]"));
+  };
+  assert.deepEqual(list("QUICK_REACTIONS"), [...QUICK_REACTIONS]);
+  assert.deepEqual(list("MORE_REACTIONS"), [...MORE_REACTIONS]);
+});

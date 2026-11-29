@@ -192,12 +192,20 @@ try {
 
   const message = page.locator("article.assistant").last();
   await message.click({ button: "right" });
-  await page.getByRole("menuitem", { name: "React", exact: true }).click();
-  const picker = page.getByRole("dialog", { name: "React to message" });
-  await expect(picker.getByRole("textbox")).toBeFocused();
+  // The drawer: one click on a reaction sends it, and the drawer closes.
+  const drawer = page.getByRole("dialog", { name: "Message" });
+  await drawer.getByRole("button", { name: "React 👍", exact: true }).click();
+  await expect(drawer).toHaveCount(0);
+  await expect(message.locator(".message-reactions")).toHaveText("👍");
+  // Any emoji: the system's picker types into the field, and the first emoji typed is sent.
+  await message.click({ button: "right" });
+  await expect(drawer.getByRole("button", { name: "React 👍", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await drawer.getByRole("button", { name: "More reactions" }).click();
+  await drawer.getByRole("button", { name: "Open the emoji picker" }).click();
+  await expect(drawer.getByRole("textbox", { name: "Any emoji" })).toBeFocused();
   assert.ok(await app.evaluate(() => globalThis.__pickerOpened));
-  await picker.getByRole("textbox").fill("👩🏽‍💻");
-  await picker.getByRole("button", { name: "React" }).click();
+  await drawer.getByRole("textbox", { name: "Any emoji" }).fill("👩🏽‍💻");
+  await expect(drawer).toHaveCount(0);
   await expect(message.locator(".message-reactions")).toHaveText("👩🏽‍💻");
 
   await setPane(main, { panels: [screen], active: null });

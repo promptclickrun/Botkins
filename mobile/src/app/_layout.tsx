@@ -144,6 +144,8 @@ export default function RootLayout() {
               <Stack.Screen name="chat/pane" options={tall} />
               <Stack.Screen name="frame" />
               <Stack.Screen name="chat/model-info" options={tall} />
+              {/* A held message's drawer (src/features/chat/MessageSheet.tsx): reactions and the message's choices. */}
+              <Stack.Screen name="chat/message" options={{ ...sheet, sheetAllowedDetents: [0.62, 1] }} />
               <Stack.Screen name="bot/new" options={tall} />
               <Stack.Screen name="bot/agents" options={tall} />
               <Stack.Screen name="bot/[id]/index" />

@@ -1,0 +1,76 @@
+// What a message offers on a right-click, in the drawer that rises from the bottom of the chat
+// (MessageDrawer.tsx; the owner's layout, 2026-11-28, the phone's too: mobile/src/features/chat/
+// messageMenu.ts, whose test checks that both offer the same reactions). A row of reactions first,
+// then what to do with the message in the chat, then what to do with its words, then when it was
+// sent. A reaction is one click: it is sent at once and the drawer closes.
+
+/** The eleven reactions in the drawer's first rows, in order. The twelfth place opens the rest. */
+export const QUICK_REACTIONS = ["👍", "👎", "❤️", "😂", "🎉", "😮", "🔥", "👏", "🙏", "🤔", "👀"];
+/** The rest, behind the twelfth place. */
+export const MORE_REACTIONS = [
+  "😀", "😊", "😍", "🥰", "😎", "🤩", "🥳", "😅", "😭", "😢", "😤", "😡",
+  "🤯", "😴", "🙌", "💪", "🤝", "👌", "✌️", "🫡", "💯", "✅", "❌", "⚠️",
+  "💡", "🚀", "⭐", "✨", "🎯", "📌", "📝", "🐛", "☕", "🍕", "🌮", "🎂",
+];
+
+/** What the chat can do with a message. Each is left out where it can't be done. */
+export type MessageMenuActions = {
+  react?: (emoji: string) => void;
+  reply?: () => void;
+  /** Fork the chat from here; in the person's own Main chat, a second choice forks it as a new chat. */
+  fork?: () => void;
+  forkLabel?: string;
+  newChatFork?: () => void;
+  /** A turn is under way, so forking waits. */
+  busy?: boolean;
+  markUnread?: () => void;
+  pin?: () => void;
+  copy: () => void;
+  read?: () => void;
+  stop?: () => void;
+  select?: () => void;
+};
+
+export type MessageMenuTarget = {
+  /** The reaction this person gave the message already, shown chosen. */
+  mine?: string;
+  /** When the message was sent. */
+  time?: number;
+  pinned?: boolean;
+  /** The reply is being read aloud, so its item says Stop reading. */
+  reading?: boolean;
+  actions: MessageMenuActions;
+};
+
+export type MenuItem = { id: string; label: string; disabled?: boolean; run: () => void };
+
+/** The drawer's groups, top to bottom. A group with nothing in it is left out. */
+export function messageMenuGroups(target: MessageMenuTarget): MenuItem[][] {
+  const a = target.actions;
+  const groups: MenuItem[][] = [];
+  const chat: MenuItem[] = [];
+  if (a.reply) chat.push({ id: "reply", label: "Reply", run: a.reply });
+  if (a.fork) chat.push({ id: "fork", label: a.forkLabel ?? "Fork from here", disabled: a.busy, run: a.fork });
+  if (a.newChatFork) chat.push({ id: "new-fork", label: "Fork as new chat", disabled: a.busy, run: a.newChatFork });
+  if (a.markUnread) chat.push({ id: "unread", label: "Mark unread", run: a.markUnread });
+  if (a.pin) chat.push({ id: "pin", label: target.pinned ? "Unpin chat" : "Pin chat", run: a.pin });
+  if (chat.length) groups.push(chat);
+  const words: MenuItem[] = [{ id: "copy", label: "Copy message", run: a.copy }];
+  if (target.reading && a.stop) words.push({ id: "stop", label: "Stop reading", run: a.stop });
+  else if (a.read) words.push({ id: "read", label: "Read aloud", run: a.read });
+  if (a.select) words.push({ id: "select", label: "Select text", run: a.select });
+  groups.push(words);
+  return groups;
+}
+
+const dateLine = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
+const clockLine = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+/** When a message was sent, at the drawer's foot: "Nov 28, 2026 at 11:53 AM". */
+export const sentLine = (time: number) => dateLine.format(time) + " at " + clockLine.format(time);
+
+/** One emoji, typed or picked: the first emoji in the text, or nothing. */
+export function firstEmoji(text: string): string | null {
+  for (const { segment } of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text.trim()))
+    if (/\p{Extended_Pictographic}/u.test(segment)) return segment;
+  return null;
+}

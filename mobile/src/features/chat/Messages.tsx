@@ -35,28 +35,49 @@ import { DOUBLE_TAP_MS, select, selectionTouch, useSelecting } from "./selecting
 import { answerText, type Ending, type Item } from "./turn";
 import { FACE_INDENT, mostIcon } from "./WorkRows";
 import { openLink } from "@/ui/LinkHold";
-import { Blocks, BotAvatar, Button, Chip, IconButton, Markdown, type PathLinks, radius, SelectableText, space, T, Tap, TextHoldMenu, useTheme } from "@/ui";
+import { Blocks, BotAvatar, Button, Chip, IconButton, linkChoices, Markdown, MessageHold, type PathLinks, radius, SelectableText, space, T, Tap, useMessageLink, useTheme } from "@/ui";
+import type { MessageMenuActions } from "./messageMenu";
+import { openMessageMenu } from "./messageMenuOpen";
 export type { Item };
 
-/** What a message's menu can do beyond copying and selecting: quote it in a reply, and fork the chat from it. */
-export type MessageActions = { onReact?: (index: number, time?: number) => void; onReply: (text: string) => void; /** Missing in a group chat, which can't be forked. */ onFork?: (index: number) => void; onMainFork?: (index: number) => void; /** A turn is under way, so forking waits. */ busy: boolean };
+/** What a held message's drawer can do beyond copying, selecting and reading: react, quote it in a reply, fork the chat from it, and mark or pin the chat. */
+export type MessageActions = {
+  /** Sends a reaction at once (message-reactions-v1). */
+  onReact?: (index: number, time: number | undefined, emoji: string) => void;
+  onReply: (text: string) => void;
+  /** Missing in a group chat, which can't be forked. */
+  onFork?: (index: number) => void;
+  onMainFork?: (index: number) => void;
+  /** A turn is under way, so forking waits. */
+  busy: boolean;
+  onMarkUnread?: () => void;
+  onPin?: () => void;
+  pinned?: boolean;
+  /** Whose reaction is this phone's: "owner", or a member's id as the computer writes it. */
+  actor?: string;
+};
 
-/** Reply and Fork from here, for a message's hold menu (the desktop's words). */
-function extraActions(actions: MessageActions | undefined) {
-  if (!actions) return [];
-  return [
-    ...(actions.onReact ? [{ id: "react", title: "React", image: "face.smiling" }] : []),
-    { id: "reply", title: "Reply", image: "arrowshape.turn.up.left" },
-    ...(actions.onMainFork ? [{ id: "main-fork", title: "Fork in Main chat", image: "arrow.triangle.branch", attributes: { disabled: actions.busy } }] : []),
-    ...(actions.onFork ? [{ id: "fork", title: actions.onMainFork ? "Fork as new chat" : "Fork from here", image: "arrow.triangle.branch", attributes: { disabled: actions.busy } }] : []),
-  ];
+/** What every message's drawer has from the chat. `own` adds what this message's words allow. */
+function holdMenu(message: Message, index: number, actions: MessageActions | undefined, own: Omit<MessageMenuActions, "react" | "reply" | "fork" | "mainFork" | "busy" | "markUnread" | "pin">, reading = false) {
+  const mine = actions?.actor ? message.reactions?.find((r) => r.actor === actions.actor)?.emoji : undefined;
+  openMessageMenu({
+    mine,
+    time: message.time,
+    pinned: actions?.pinned,
+    reading,
+    actions: {
+      ...own,
+      react: actions?.onReact ? (emoji) => actions.onReact!(index, message.time, emoji) : undefined,
+      reply: actions ? () => actions.onReply(message.text) : undefined,
+      fork: actions?.onFork ? () => actions.onFork!(index) : undefined,
+      mainFork: actions?.onMainFork ? () => actions.onMainFork!(index) : undefined,
+      busy: actions?.busy,
+      markUnread: actions?.onMarkUnread,
+      pin: actions?.onPin,
+    },
+  });
 }
-function runExtra(event: string, message: Message, index: number, actions: MessageActions | undefined) {
-  if (event === "react") actions?.onReact?.(index, message.time);
-  else if (event === "reply") actions?.onReply(message.text);
-  else if (event === "fork") actions?.onFork?.(index);
-  else if (event === "main-fork") actions?.onMainFork?.(index);
-}
+const copyText = (text: string) => () => void Clipboard.setStringAsync(text).then(() => showToast("Copied", "success"));
 
 /**
  * Where a turn's work is shown: "Ran 2 commands ›", a quiet row on the chat with the icon of the
@@ -210,6 +231,7 @@ export function UserBubble({ message, index, timestamps, id, actions, paths, med
   const end = left ? "flex-start" : "flex-end";
   const corner = left ? { borderTopLeftRadius: first ? 6 : 20 } : { borderBottomRightRadius: 6 };
   const selecting = useSelecting((state) => state.id === id);
+  const open = useMessageLink();
   // A Today item the person chose to discuss is a card here: it comes as a record the computer kept
   // with the message, or (from a computer that can't keep one) quoted at the top of the text.
   const quoted = splitBoardQuote(message.text ?? "");
@@ -282,24 +304,13 @@ export function UserBubble({ message, index, timestamps, id, actions, paths, med
             <SelectableText text={rest} markdown={false} color={colors.onBubble} onDone={() => useSelecting.getState().id === id && select(null)} />
           </View>
         ) : (
-          <TextHoldMenu
-            actions={[
-              { id: "copy", title: "Copy", image: "doc.on.doc" },
-              { id: "select", title: "Select text", image: "text.cursor" },
-              ...extraActions(actions),
-            ]}
-            onPressAction={({ nativeEvent }) => {
-              if (nativeEvent.event === "copy") void Clipboard.setStringAsync(rest).then(() => showToast("Copied", "success"));
-              else if (nativeEvent.event === "select") select(id);
-              else runExtra(nativeEvent.event, message, index, actions);
-            }}
-          >
+          <MessageHold onHold={(link) => holdMenu(message, index, actions, { copy: copyText(rest), select: () => select(id), link: link ? linkChoices(link, open) : undefined })}>
             <DoubleTap id={id}>
               <View style={{ backgroundColor: colors.bubble, borderRadius: 20, ...corner, paddingHorizontal: 15, paddingVertical: 10 }}>
                 <Markdown text={rest} inline color={colors.onBubble} paths={paths} />
               </View>
             </DoubleTap>
-          </TextHoldMenu>
+          </MessageHold>
         ))}
       {media.length > 0 && <ArtifactChips items={media} align={end} />}
       <Reactions message={message} />
@@ -315,10 +326,9 @@ export function UserBubble({ message, index, timestamps, id, actions, paths, med
   ) : (
     column
   );
-  if (rest || !actions?.onReact) return bubble;
-  return <TextHoldMenu actions={extraActions(actions)} onPressAction={({ nativeEvent }) => runExtra(nativeEvent.event, message, index, actions)}>
-    {bubble}
-  </TextHoldMenu>;
+  // A message with no words of its own (a file, a card) still opens the drawer, to react or reply.
+  if (rest || !actions) return bubble;
+  return <MessageHold onHold={() => holdMenu(message, index, actions, { copy: copyText(message.text ?? "") })}>{bubble}</MessageHold>;
 }
 
 function CommandBlock({ message }: { message: Message }) {
@@ -359,10 +369,11 @@ function ReadAloud({ id, text, botId }: { id: string; text: string; botId?: stri
   );
 }
 
-/** A bot's reply. A long press offers Copy, Select text, Read aloud (or Stop reading), Share, Reply and Fork from here. */
+/** A bot's reply. A hold opens its drawer: reactions, Reply, Fork from here, Mark unread, Pin chat, Copy message, Read aloud (or Stop reading), Select text and Share. */
 function Reply({ message, index, id, botId, markdown, actions, paths, parts }: { message: Message; index: number; id: string; /** The bot that wrote it, for its own voice. */ botId?: string; markdown: boolean; actions?: MessageActions; paths?: PathLinks; /** The text and its MEDIA: attachments in order, when it has any the computer knows. */ parts?: MessagePart[] }) {
   const reading = useSpeakingNow((state) => state.id === id);
   const selecting = useSelecting((state) => state.id === id);
+  const open = useMessageLink();
   // While its text is being selected the message is one native text view, outside the menu: a
   // hold there belongs to the selection.
   if (selecting)
@@ -372,23 +383,17 @@ function Reply({ message, index, id, botId, markdown, actions, paths, parts }: {
       </View>
     );
   return (
-    <TextHoldMenu
-      actions={[
-        { id: "copy", title: "Copy", image: "doc.on.doc" },
-        { id: "select", title: "Select text", image: "text.cursor" },
-        reading ? { id: "stop", title: "Stop reading", image: "speaker.slash" } : { id: "read", title: "Read aloud", image: "speaker.wave.2" },
-        { id: "share", title: "Share", image: "square.and.arrow.up" },
-        ...extraActions(actions),
-      ]}
-      onPressAction={({ nativeEvent }) => {
-        const action = nativeEvent.event;
-        if (action === "copy") void Clipboard.setStringAsync(message.text).then(() => showToast("Copied", "success"));
-        else if (action === "select") select(id);
-        else if (action === "read") speakText(id, message.text, { botId });
-        else if (action === "stop") stopSpeech();
-        else if (action === "share") void Share.share({ message: message.text }).catch(() => {});
-        else runExtra(action, message, index, actions);
-      }}
+    <MessageHold
+      onHold={(link) =>
+        holdMenu(message, index, actions, {
+          copy: copyText(message.text),
+          select: () => select(id),
+          read: () => speakText(id, message.text, { botId }),
+          stop: stopSpeech,
+          share: () => void Share.share({ message: message.text }).catch(() => {}),
+          link: link ? linkChoices(link, open) : undefined,
+        }, reading)
+      }
     >
       <DoubleTap id={id}>
         {parts ? (
@@ -400,7 +405,7 @@ function Reply({ message, index, id, botId, markdown, actions, paths, parts }: {
           <Markdown text={message.text} plain={!markdown} paths={paths} />
         )}
       </DoubleTap>
-    </TextHoldMenu>
+    </MessageHold>
   );
 }
 
@@ -440,9 +445,9 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
     return <UserBubble message={message} index={item.index} timestamps={timestamps} id={chatId + ":" + item.key} actions={actions} paths={links.paths} media={links.media} side={side} speaker={personTag(message, run, me, people)} person={person} first={!continues} />;
   }
   if (message.role === "command") return (
-    <TextHoldMenu actions={extraActions(actions)} onPressAction={({ nativeEvent }) => runExtra(nativeEvent.event, message, item.index, actions)}>
+    <MessageHold onHold={() => holdMenu(message, item.index, actions, { copy: copyText(message.text) })}>
       <View><CommandBlock message={message} /><Reactions message={message} /></View>
-    </TextHoldMenu>
+    </MessageHold>
   );
   // A group chat's turn keeps its work line under its last reply; any other turn draws its work in place (turn.ts).
   return (

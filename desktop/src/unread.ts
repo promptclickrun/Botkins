@@ -38,3 +38,9 @@ export function changedSpaces<T extends { id: string; changed: number }>(
 ): T[] {
   return (spaces ?? []).filter((space) => space.changed > 0);
 }
+
+/**
+ * Chats marked unread from a message's drawer while they were open. An open chat is read again at
+ * once, so a chat here is left unread until another chat is opened (src/app.tsx).
+ */
+export const keptUnread = new Set<string>();
