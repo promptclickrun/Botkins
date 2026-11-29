@@ -650,6 +650,18 @@ std::vector<std::string> Gadget::saved_networks(std::string* current) {
   return names;
 }
 
+bool Gadget::scan_networks() { return board_.network ? board_.network->start_scan() : false; }
+
+bool Gadget::scanning_networks() { return board_.network ? board_.network->scanning() : false; }
+
+std::vector<ScannedNetwork> Gadget::scanned_networks(uint32_t* generation) {
+  if (!board_.network) {
+    if (generation) *generation = 0;
+    return {};
+  }
+  return board_.network->scan_results(generation);
+}
+
 std::string Gadget::try_network(const std::string& ssid, const std::string* given) {
   std::lock_guard<std::mutex> start(trial_start_);
   if (!running_) return "Wi-Fi isn't ready.";

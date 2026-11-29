@@ -38,14 +38,23 @@ class WifiNetwork : public botkins::Network {
   int signal() override;
   /** The network the address came from, while on one. */
   std::string joined_ssid() override;
+  bool start_scan() override;
+  bool scanning() override;
+  std::vector<botkins::ScannedNetwork> scan_results(uint32_t* generation = nullptr) override;
 
  private:
   static void on_event(void* self, const char* base, int32_t id, void* data);
   void retry_later();
+  bool begin_scan_now(int* err_out = nullptr);
   std::mutex mutex_;
   std::string ssid_, password_;
   std::string connected_;  // the network the station last connected to, from its "connected" event
   std::atomic<int> state_{0};  // 0 off, 1 joining, 2 on, 3 failed
+  std::atomic<bool> scanning_{false};
+  std::atomic<bool> scan_pending_{false};
+  std::atomic<bool> resume_after_scan_{false};
+  std::vector<botkins::ScannedNetwork> scanned_;
+  uint32_t scan_gen_ = 0;
   std::string address_;
   int failures_ = 0;
   void* timer_ = nullptr;

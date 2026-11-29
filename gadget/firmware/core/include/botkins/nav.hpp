@@ -40,9 +40,12 @@ struct NavModel {
   BatteryGauge battery;           // `shown` false: no battery (the Battery card says so)
   bool battery_read = false;      // the last reading answered: cell_mv and vin_mv are it
   int cell_mv = 0, vin_mv = 0;
-  std::vector<std::string> networks;  // saved Wi-Fi networks, most recent first; never a password
-  std::string network_current;        // the one in use or being joined
-  std::string board, firmware;        // for Status
+  std::vector<std::string> networks;           // saved Wi-Fi networks, most recent first; never a password
+  std::string network_current;                 // the one in use or being joined
+  bool wifi_scanning = false;                  // a Wi-Fi scan is currently running
+  uint32_t wifi_scan_gen = 0;                  // increments after each completed scan
+  std::vector<ScannedNetwork> scanned_networks;  // nearby Wi-Fi networks, strongest first
+  std::string board, firmware;                 // for Status
   bool operator==(const NavModel& o) const;
 };
 
@@ -62,6 +65,8 @@ struct NavAction {
     PowerOff,      // the slide-to-power-off screen
     WifiJoin,      // `text`: a saved network to try
     WifiAdd,       // the keyboard, for a new network
+    WifiScan,      // start a Wi-Fi scan for nearby networks
+    WifiPick,      // `text`: a nearby scanned network; `value`: 1 if open, 0 if password needed
   };
   Kind kind;
   Json patch;
@@ -76,7 +81,7 @@ struct NavRow {
     None, NewChat, Sound, Display, Wifi, Battery, Status, Power,                   // Settings
     Mic, Volume, Gain,                                                             // Sound
     Brightness, DimAfter, OffAfter,                                                // Display
-    Network, AddNetwork,                                                           // Wi-Fi
+    Network, WifiScan, NearbyNetwork, AddNetwork,                                  // Wi-Fi
     Gauge, Info,                                                                   // Battery, Status
     Sleep, Restart, ShutDown,                                                      // Power
   };

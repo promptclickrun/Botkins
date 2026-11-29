@@ -241,6 +241,10 @@ int main(int argc, char** argv) {
   screen("nav-display", Page::Display);
   screen("nav-display-scrolled", Page::Display, [](NavFrame& f) { f.scroll[(int)Page::Display] = nav_content_height(nav_rows(Page::Display, f)) - (466 - 84); });
   screen("nav-wifi", Page::Wifi);
+  screen("nav-wifi-nearby", Page::Wifi, [](NavFrame& f) {
+    f.model.wifi_scan_gen = 1;
+    f.model.scanned_networks = {{"Home network", -46, false}, {"Studio 5G", -53, false}, {"CoffeeShop", -64, true}, {"Neighbor", -74, false}};
+  });
   screen("nav-wifi-empty", Page::Wifi, [](NavFrame& f) { f.model.networks.clear(); f.model.network_current.clear(); f.network.clear(); });
   screen("nav-battery", Page::Battery);
   screen("nav-battery-unknown", Page::Battery, [](NavFrame& f) { f.model.battery = BatteryGauge{true, false, 0, false}; f.model.battery_read = false; });

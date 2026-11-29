@@ -57,7 +57,8 @@ bool page_named(const std::string& name, Page& page) {
 bool NavModel::operator==(const NavModel& o) const {
   return battery.shown == o.battery.shown && battery.known == o.battery.known && battery.percent == o.battery.percent &&
          battery.charging == o.battery.charging && battery_read == o.battery_read && cell_mv == o.cell_mv && vin_mv == o.vin_mv &&
-         networks == o.networks && network_current == o.network_current && board == o.board && firmware == o.firmware;
+         networks == o.networks && network_current == o.network_current && wifi_scanning == o.wifi_scanning &&
+         wifi_scan_gen == o.wifi_scan_gen && scanned_networks == o.scanned_networks && board == o.board && firmware == o.firmware;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -145,6 +146,31 @@ std::vector<NavRow> nav_rows(Page page, const NavFrame& f) {
         NavRow& r = b.add(K::Action, I::Network, kIconWifi, name, value);
         r.arg = (int)i;
         if (here) r.tone = f.stage == View::Stage::NoNetwork ? kClay : f.stage == View::Stage::Joining ? kHoney : kTide;
+      }
+      NavRow& scan = b.add(K::Action, I::WifiScan, kIconRestart, f.model.wifi_scanning ? "Scanning..." : "Scan for networks");
+      if (f.model.wifi_scanning) scan.tone = kHoney, scan.label_toned = true;
+      if (f.model.wifi_scanning || f.model.wifi_scan_gen > 0 || !f.model.scanned_networks.empty()) {
+        b.add(K::Section, I::None, nullptr, "Nearby");
+        size_t shown = 0;
+        for (size_t i = 0; i < f.model.scanned_networks.size() && shown < 12; i++) {
+          const ScannedNetwork& n = f.model.scanned_networks[i];
+          const bool saved = std::find(f.model.networks.begin(), f.model.networks.end(), n.ssid) != f.model.networks.end();
+          if (saved) continue;
+          std::string value = n.open ? "Open" : "";
+          if (n.rssi < 0) {
+            if (!value.empty()) value += " ";
+            value += std::to_string(n.rssi) + " dBm";
+          }
+          NavRow& r = b.add(n.open ? K::Action : K::Link, I::NearbyNetwork, kIconWifi, n.ssid, value);
+          r.arg = (int)i;
+          if (n.open) r.tone = kTide;
+          shown++;
+        }
+        if (shown == 0) {
+          if (f.model.wifi_scanning) b.add(K::Note, I::None, nullptr, "Looking for networks...");
+          else if (!f.model.scanned_networks.empty()) b.add(K::Note, I::None, nullptr, "All nearby networks are saved");
+          else b.add(K::Note, I::None, nullptr, "No networks found");
+        }
       }
       b.add(K::Link, I::AddNetwork, kIconPlus, "Add network");
       break;
@@ -505,7 +531,10 @@ void Nav::activate(int index, int64_t now) {
       break;
     case I::Sound: start_slide(Page::Sound, 1, 0, now); break;
     case I::Display: start_slide(Page::Display, 1, 0, now); break;
-    case I::Wifi: start_slide(Page::Wifi, 1, 0, now); break;
+    case I::Wifi:
+      push(NavAction::Kind::WifiScan);
+      start_slide(Page::Wifi, 1, 0, now);
+      break;
     case I::Battery: start_slide(Page::Battery, 1, 0, now); break;
     case I::Status: start_slide(Page::Status, 1, 0, now); break;
     case I::Power: start_slide(Page::Power, 1, 0, now); break;
@@ -515,6 +544,15 @@ void Nav::activate(int index, int64_t now) {
     case I::OffAfter: push_settings(Json::object().set("offAfter", r.arg), now); break;
     case I::Network:
       if (r.arg >= 0 && r.arg < (int)model_.networks.size()) push(NavAction::Kind::WifiJoin, 0, model_.networks[r.arg]);
+      break;
+    case I::WifiScan:
+      if (!model_.wifi_scanning) push(NavAction::Kind::WifiScan);
+      break;
+    case I::NearbyNetwork:
+      if (r.arg >= 0 && r.arg < (int)model_.scanned_networks.size()) {
+        const ScannedNetwork& n = model_.scanned_networks[r.arg];
+        push(NavAction::Kind::WifiPick, n.open ? 1 : 0, n.ssid);
+      }
       break;
     case I::AddNetwork: push(NavAction::Kind::WifiAdd); break;
     case I::Sleep: push(NavAction::Kind::Sleep); break;
@@ -660,6 +698,7 @@ void Nav::go(Page page, int64_t now, bool slide) {
   settle(now);
   last_touch_ = now;
   if (page == page_) return;
+  if (page == Page::Wifi && !model_.wifi_scanning) push(NavAction::Kind::WifiScan);
   if (slide) {
     const bool back = page == Page::Home || (page == Page::Settings && page_ != Page::Home);
     // A page under Settings from Home: Settings first, at once, then the push.

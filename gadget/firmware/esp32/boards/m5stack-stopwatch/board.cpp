@@ -234,10 +234,11 @@ bool same(const botkins::View& a, const botkins::View& b) {
          s.volume == t.volume && s.mute == t.mute && s.brightness == t.brightness;
 }
 
-/** What only the board knows, for the menus' pages. The saved networks are read at most every 2 s. */
+/** What only the board knows, for the menus' pages. Saved networks refresh every 2 s; scan state every 250 ms. */
 botkins::NavModel nav_model(int64_t now) {
   static botkins::NavModel model;
   static int64_t networks_at = -100000;
+  static int64_t scan_at = -100000;
   static bool first = true;
   if (first) {
     first = false;
@@ -251,6 +252,16 @@ botkins::NavModel nav_model(int64_t now) {
   if (now - networks_at >= 2000) {
     networks_at = now;
     model.networks = g_gadget->saved_networks(&model.network_current);
+  }
+  if (now - scan_at >= 250) {
+    scan_at = now;
+    model.wifi_scanning = g_gadget->scanning_networks();
+    uint32_t gen = 0;
+    auto found = g_gadget->scanned_networks(&gen);
+    if (gen != model.wifi_scan_gen) {
+      model.wifi_scan_gen = gen;
+      model.scanned_networks = std::move(found);
+    }
   }
   return model;
 }
@@ -465,8 +476,9 @@ void draw_task(void*) {
       drawn = true;
       set_light(want, s, changed ? "the view changed" : why);
       if (mode == Mode::PowerOff) wait_ms = kSliderRedrawMs;
-      else if (mode == Mode::Wifi) wait_ms = 250;
+      else if (mode == Mode::Wifi) wait_ms = g_wifi.active_input() ? 50 : 250;
       else if (nav.moving || nav.sliding || nav_touching) wait_ms = kMotionMs;
+      else if (nav.page == botkins::Page::Wifi && nav.model.wifi_scanning) wait_ms = 250;
       else if (wait_ms > kRedrawMs && changed) wait_ms = kRedrawMs;  // a reply streaming in: look again soon
       continue;
     }
@@ -556,21 +568,6 @@ struct Key {
 
 bool sleeping() { return (Light)g_light.load() == Light::Dark || g_manual_sleep.load(); }
 
-/** A tap on one of the board's own screens: the Wi-Fi keyboard, or the power-off screen's Cancel. */
-void tap(int x, int y) {
-  if (g_wifi.is_open()) {
-    g_wifi.tap(x, y, *g_gadget);
-    // Back to the saved networks: that is the menus' Wi-Fi page, under the keyboard.
-    if (g_wifi.page() == stopwatch::WifiMenu::Page::Networks) g_wifi.close();
-    wake_draw();
-    return;
-  }
-  if (g_power_off_open) {
-    const float dx = (float)x - kCancelCx, dy = (float)y - kCancelCy;
-    if (dx * dx + dy * dy <= kCancelHitR * kCancelHitR) set_power_off(false, "Cancel");
-  }
-}
-
 /** Reads the touch screen, or the console's finger while it has one. */
 stopwatch::Touch::Event touch_poll(int& x, int& y) {
   using Event = stopwatch::Touch::Event;
@@ -613,9 +610,8 @@ void keys_task(void*) {
 
   bool touch_ignored = false;
   bool touch_woke_screen = false;
-  bool board_touch = false;  // a touch on the Wi-Fi keyboard: a tap where it came down, on lifting
+  bool board_touch = false;  // a touch on the Wi-Fi keypad (live down/move/up/hold tracking)
   bool nav_touch = false;    // a touch the menus have
-  int board_down_x = 0, board_down_y = 0;
   bool slider_dragging = false;
   float slider_drag_offset = 0.0f;
   stopwatch::battery::Meter battery_meter;
@@ -709,6 +705,19 @@ void keys_task(void*) {
       case K::WifiAdd:
         ESP_LOGI(TAG, "menus: add a Wi-Fi network");
         g_wifi.add(*g_gadget);
+        break;
+      case K::WifiScan:
+        ESP_LOGI(TAG, "menus: start Wi-Fi scan");
+        g_gadget->scan_networks();
+        break;
+      case K::WifiPick:
+        if (a.value != 0) {
+          const std::string why = g_wifi.join_open(*g_gadget, a.text);
+          ESP_LOGI(TAG, "menus: join open nearby Wi-Fi%s%s", why.empty() ? "" : ": ", why.c_str());
+        } else {
+          ESP_LOGI(TAG, "menus: enter password for nearby Wi-Fi");
+          g_wifi.password(*g_gadget, a.text);
+        }
         break;
     }
   };
@@ -841,8 +850,7 @@ void keys_task(void*) {
         } else if (g_wifi.is_open()) {
           activity();
           board_touch = true;
-          board_down_x = x;
-          board_down_y = y;
+          g_wifi.touch_down(x, y, *g_gadget, now);
         } else {
           activity();
           nav_touch = true;
@@ -859,6 +867,9 @@ void keys_task(void*) {
             g_slider_permille = permille;
             wake_draw();
           }
+        } else if (board_touch) {
+          g_activity_at = now;
+          if (g_wifi.touch_move(x, y, now)) wake_draw();
         } else if (nav_touch) {
           g_activity_at = now;
           {
@@ -891,7 +902,7 @@ void keys_task(void*) {
           }
         } else if (board_touch) {
           board_touch = false;
-          tap(board_down_x, board_down_y);
+          if (g_wifi.touch_up(x, y, *g_gadget, now)) wake_draw();
         } else if (nav_touch) {
           nav_touch = false;
           {
@@ -902,6 +913,8 @@ void keys_task(void*) {
         }
       }
     }
+
+    if (g_wifi.is_open() && g_wifi.tick(now)) wake_draw();
 
     // ── The menus: holds, the idle return, motion ending; then what they asked for ──
     std::vector<botkins::NavAction> actions;
@@ -1059,6 +1072,27 @@ bool console(const std::string& line, const std::function<void(const std::string
     const auto shown = g_wifi.shown(*g_gadget);
     static const char* const pages[] = {"closed", "networks", "name", "password", "result"};
     print("@botkins " + botkins::Json::object().set("wifiMenu", pages[(int)shown.page]).set("trial", shown.state).set("fallback", shown.fallback).dump());
+    return true;
+  }
+  if (what == "wifi-scan") {
+    // Privacy-safe scan status: never prints SSIDs or passwords.
+    if (ask["start"].truthy()) g_gadget->scan_networks();
+    uint32_t gen = 0;
+    const auto found = g_gadget->scanned_networks(&gen);
+    int open_count = 0;
+    int strongest = -127;
+    for (const auto& n : found) {
+      if (n.open) open_count++;
+      if (n.rssi > strongest) strongest = n.rssi;
+    }
+    botkins::Json out = botkins::Json::object()
+                            .set("scanning", g_gadget->scanning_networks())
+                            .set("generation", (int64_t)gen)
+                            .set("count", (int64_t)found.size())
+                            .set("openCount", (int64_t)open_count);
+    if (!found.empty()) out.set("strongestRssi", (int64_t)strongest);
+    print("@botkins " + out.dump());
+    wake_draw();
     return true;
   }
   if (what == "battery") {

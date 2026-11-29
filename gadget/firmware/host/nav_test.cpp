@@ -379,10 +379,13 @@ int main() {
     m.network_current = "Home network";
     nav.set_model(m);
     nav.go(Page::Wifi, T, false);
+    check(count(nav, K::WifiScan) == 1, "entering Wi-Fi automatically starts a scan");
     reset(nav);
     tap_row(nav, NavRow::Id::Network, 1);
     const NavAction* a = last(nav, K::WifiJoin);
     check(a && a->text == "Cafe", "a saved network is tried");
+    tap_row(nav, NavRow::Id::WifiScan);
+    check(count(nav, K::WifiScan) == 1, "Scan for networks requests a scan");
     tap_row(nav, NavRow::Id::AddNetwork);
     check(count(nav, K::WifiAdd) == 1, "Add network opens the keyboard");
     nav.set_keyboard(true, T);
@@ -393,7 +396,20 @@ int main() {
     check(nav.page() == Page::Wifi, "no idle return while typing");
     nav.set_keyboard(false, T);
     const auto rows = nav_rows(Page::Wifi, nav.frame(T));
-    check(rows.size() == 4 && rows[0].value == "Connected" && rows[1].value.empty(), "the network in use says so");
+    check(rows.size() == 5 && rows[0].value == "Connected" && rows[1].value.empty() && rows[3].id == NavRow::Id::WifiScan, "saved networks plus scan and add");
+
+    // Nearby scanned networks deduplicate saved ones and pick open vs secured.
+    m.wifi_scan_gen = 1;
+    m.scanned_networks = {{"Home", -45, false}, {"GuestOpen", -58, true}, {"Office5G", -62, false}};
+    nav.set_model(m);
+    reset(nav);
+    tap_row(nav, NavRow::Id::NearbyNetwork, 1);  // GuestOpen (index 1 in scanned_networks)
+    const NavAction* pick_open = last(nav, K::WifiPick);
+    check(pick_open && pick_open->text == "GuestOpen" && pick_open->value == 1, "tapping open nearby network sets value=1");
+    reset(nav);
+    tap_row(nav, NavRow::Id::NearbyNetwork, 2);  // Office5G
+    const NavAction* pick_sec = last(nav, K::WifiPick);
+    check(pick_sec && pick_sec->text == "Office5G" && pick_sec->value == 0, "tapping secured nearby network sets value=0");
   }
 
   // ── Keys, idle, New chat ──

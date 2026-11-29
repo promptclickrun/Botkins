@@ -64,6 +64,14 @@ struct Storage {
   virtual void erase(const char* name) = 0;
 };
 
+/** One nearby Wi-Fi network found by a scan, deduplicated by SSID. */
+struct ScannedNetwork {
+  std::string ssid;
+  int rssi = 0;       // signal strength in dBm (e.g. -52)
+  bool open = false;  // true when the network needs no password
+  bool operator==(const ScannedNetwork& o) const { return ssid == o.ssid && rssi == o.rssi && open == o.open; }
+};
+
 /** The network the gadget joins. A port with a cable, or a computer, is always "on". */
 struct Network {
   virtual ~Network() = default;
@@ -79,6 +87,15 @@ struct Network {
    * a person is trying is kept only once the address is its own, not one from the network being left.
    */
   virtual std::string joined_ssid() { return ""; }
+  /** Starts a non-blocking scan for nearby networks. False when scanning isn't supported or can't start now. */
+  virtual bool start_scan() { return false; }
+  /** True while a scan is in flight. */
+  virtual bool scanning() { return false; }
+  /** Nearby networks from the last completed scan, strongest first. `generation` increments on each completed scan. */
+  virtual std::vector<ScannedNetwork> scan_results(uint32_t* generation = nullptr) {
+    if (generation) *generation = 0;
+    return {};
+  }
 };
 
 /** The speaker: 16-bit mono samples. `write` returns when they are queued to play, so it paces the reader. */

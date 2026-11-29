@@ -91,6 +91,24 @@ struct ScriptedNetwork : Network {
     std::lock_guard<std::mutex> lock(mutex);
     return joins.empty() ? "" : joins.back();
   }
+  std::vector<ScannedNetwork> nearby;
+  uint32_t scan_gen = 0;
+  bool scan_running = false;
+  bool start_scan() override {
+    std::lock_guard<std::mutex> lock(mutex);
+    scan_running = false;
+    scan_gen++;
+    return true;
+  }
+  bool scanning() override {
+    std::lock_guard<std::mutex> lock(mutex);
+    return scan_running;
+  }
+  std::vector<ScannedNetwork> scan_results(uint32_t* generation = nullptr) override {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (generation) *generation = scan_gen;
+    return nearby;
+  }
 };
 
 void fill(uint8_t* out, size_t size) {
@@ -208,24 +226,80 @@ int main() {
       check(gadget.try_network("Old", nullptr).empty(), "a saved network is tried without its password");
       check(settle(gadget) == "joined" && network.last() == "Old", "and joined with its own");
       check(saved(storage) == std::vector<std::string>({"Old", "Cafe", "Home"}), "it moves first");
-      // Same controller as physical taps: add a network with the keyboard while the host is absent.
+      // Wi-Fi scan pass-through via Gadget -> Network.
+      network.nearby = {{"Neighbor5G", -52, false}, {"FreeCafe", -64, true}};
+      check(gadget.scan_networks(), "scan_networks starts a scan");
+      uint32_t gen = 0;
+      const auto found = gadget.scanned_networks(&gen);
+      check(gen == 1 && found.size() == 2 && found[0].ssid == "Neighbor5G" && found[1].open, "scanned networks returned with generation");
+
+      // Same controller as physical taps: add a network with the 12-key multi-tap keypad while the host is absent.
       stopwatch::WifiMenu menu;
       using Page = stopwatch::WifiMenu::Page;
+      int64_t t = 1000;
       menu.open(gadget);
       check(menu.shown(gadget).page == Page::Networks, "the menu opens without a host");
-      menu.tap(285, 389, gadget);  // Add
-      menu.tap(52, 190, gadget);   // q
-      check(menu.shown(gadget).input == "q", "typed SSID is shown");
-      menu.tap(285, 389, gadget);  // Next
+      menu.tap(285, 389, gadget, t);  // Add
+      check(menu.shown(gadget).page == Page::Name, "Add opens the Name keypad");
+      // Grid key 6 ("pqrs", center x=99, y=284): tap twice within 1s -> 'q'
+      menu.tap(99, 284, gadget, t += 100);
+      check(menu.shown(gadget).input == "p" && menu.shown(gadget).pending == 6, "first tap on pqrs types p and marks pending");
+      menu.tap(99, 284, gadget, t += 200);
+      check(menu.shown(gadget).input == "q", "second tap within 1s cycles p -> q");
+      // Slide-off cancels a press instead of firing a stray character.
+      menu.touch_down(233, 164, gadget, t += 100);  // abc2 key
+      check(menu.shown(gadget).pressed == 1, "touch_down highlights the pressed key");
+      menu.touch_move(400, 350, t += 50);
+      check(menu.shown(gadget).pressed == -1, "sliding off clears the pressed key");
+      menu.touch_up(400, 350, gadget, t += 50);
+      check(menu.shown(gadget).input == "q", "cancelled tap does not type a character");
+
+      // Next button on Name page (x=227..351, y=378..428 -> center 289, 403).
+      menu.tap(289, 403, gadget, t += 200);
       check(menu.shown(gadget).page == Page::Password, "the password can be typed on the watch");
-      for (int i = 0; i < 8; ++i) menu.tap(52, 190, gadget);
-      check(menu.shown(gadget).input == "********", "the drawing only receives masked password text");
-      menu.tap(285, 389, gadget);  // Join
+      // Type 8 'q's (two taps on pqrs7, then commit via tick(t + 1000) before next 'q').
+      for (int i = 0; i < 8; ++i) {
+        menu.tap(99, 284, gadget, t += 100);
+        menu.tap(99, 284, gadget, t += 150);
+        // While uncommitted, only the last char is briefly shown so multi-tap cycling is visible.
+        check(menu.shown(gadget).input.back() == 'q', "pending password char is briefly visible while cycling");
+        t += 1050;
+        menu.tick(t);
+      }
+      check(menu.shown(gadget).input == "********", "after commit the drawing only receives masked password text");
+      // Show/Hide toggle (x=195..267, y=378..428 -> center 231, 403).
+      menu.tap(231, 403, gadget, t += 100);
+      check(menu.shown(gadget).show_password && menu.shown(gadget).input == "qqqqqqqq", "Show reveals password on screen");
+      menu.tap(231, 403, gadget, t += 100);
+      check(!menu.shown(gadget).show_password && menu.shown(gadget).input == "********", "Hide masks password again");
+      // Hold-for-digit (600 ms on abc2 -> '2'), then backspace to remove it.
+      menu.touch_down(233, 164, gadget, t += 100);
+      menu.tick(t += 650);
+      menu.touch_up(233, 164, gadget, t += 50);
+      check(menu.shown(gadget).input == "*********", "holding abc2 for 600ms inserts digit 2");
+      menu.tap(349, 344, gadget, t += 100);  // Del (grid key 11, center 349, 344)
+      check(menu.shown(gadget).input == "********", "Del removes the last character");
+
+      // Join button on Password page (x=275..351, y=378..428 -> center 313, 403).
+      menu.tap(313, 403, gadget, t += 100);
       check(menu.shown(gadget).page == Page::Result && settle(gadget) == "joined", "the touchscreen joins a new network");
       check(saved(storage).front() == "q", "the touchscreen network was saved");
-      menu.tap(170, 389, gadget);  // Networks
-      menu.tap(233, 190, gadget);  // the old network, now second
+      menu.tap(170, 389, gadget, t += 100);  // Networks
+      menu.tap(233, 190, gadget, t += 100);  // the old network, now second
       check(settle(gadget) == "joined" && network.last() == "Old", "the touchscreen switches to a saved network");
+
+      // Direct password entry for a nearby discovered network + Back closes cleanly.
+      menu.password(gadget, "Cafe");
+      check(menu.shown(gadget).page == Page::Password && menu.shown(gadget).title == "Cafe", "password() opens directly on Password with SSID title");
+      menu.tap(233, 40, gadget, t += 100);  // "< Cafe" header -> closes back to Wi-Fi page
+      check(menu.shown(gadget).page == Page::Closed && menu.shown(gadget).input.empty(), "header back closes direct password entry");
+
+      // Open nearby network joins immediately with empty password.
+      network.in_range.push_back({"FreeCafe", ""});
+      check(menu.join_open(gadget, "FreeCafe").empty(), "join_open starts trial for open network");
+      check(menu.shown(gadget).page == Page::Result && settle(gadget) == "joined", "open network joins without password");
+      // Return to Old so the restart check below matches.
+      check(gadget.try_network("Old", nullptr).empty() && settle(gadget) == "joined", "back on Old");
       menu.close();
       check(menu.shown(gadget).page == Page::Closed && menu.shown(gadget).input.empty(), "closing clears the editor");
       gadget.stop();
