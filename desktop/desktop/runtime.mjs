@@ -43,7 +43,7 @@ import { MCP_APPS, mcpAppHandlers } from "./mcp-apps.mjs";
 import { CLAUDE_ARTIFACTS_CAPABILITY, CLAUDE_ARTIFACT_METHODS } from "./claude-artifacts.mjs";
 import { performSecureUse } from "./secure-input.mjs";
 import { CredentialGrants } from "./credential-grants.mjs";
-import { releasePage } from "./updates.mjs";
+import { releasePage, scheduleUpdateChecks } from "./updates.mjs";
 import { Workspace } from "./workspace.mjs";
 import { liveContextFor } from "./live-context.mjs";
 import { PHONE_PATIENCE_MS, SignIns } from "./terminal/signin.mjs";
@@ -1728,6 +1728,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       .catch((error) => console.error("Panel scheduler:", error.message));
   };
   let checking = [];
+  let stopUpdateChecks = null;
   return {
     workspace,
     // Used only by the desktop/service profile manager to protect its hosted session and browser
@@ -1775,8 +1776,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       };
       checking.push(setTimeout(autoPrune, 5000), setInterval(autoPrune, 24 * 60 * 60 * 1000));
       if (host.packaged && !trial && updates) {
-        const check = () => updates.check().catch(() => {});
-        checking.push(setTimeout(check, 12000), setInterval(check, 6 * 60 * 60 * 1000));
+        stopUpdateChecks = scheduleUpdateChecks(updates, { power: host.power });
       }
       for (const timer of checking) timer.unref?.();
     },
@@ -1790,6 +1790,8 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       workspace.nodeHost.close();
       workspace.computerUse?.close();
       updates?.stopAuto?.();
+      stopUpdateChecks?.();
+      stopUpdateChecks = null;
       // A routine's script stops with Botkins; its run is ended when Botkins opens again.
       routines.stopScripts();
       closeWorkspaceSocket?.();

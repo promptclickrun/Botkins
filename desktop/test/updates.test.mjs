@@ -6,9 +6,9 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sy
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { desktopUpdates } from "../desktop/mac-update.mjs";
-import { AppUpdates, latestRelease, updateTools } from "../desktop/updates.mjs";
-import { installLinuxTarball, isLinuxTarballExecutable, linuxUnitAvailable } from "../desktop/linux-update.mjs";
+import { desktopUpdates, diagnoseMacInstall } from "../desktop/mac-update.mjs";
+import { AppUpdates, latestRelease, scheduleUpdateChecks, UPDATE_CHECK_MS, updateTools } from "../desktop/updates.mjs";
+import { installLinuxTarball, isLinuxTarballExecutable, linuxUnitAvailable, linuxUpdates } from "../desktop/linux-update.mjs";
 import { performUpdate } from "../desktop/linux-service/botkins-update-helper.mjs";
 
 test("check compares stable GitHub tags, notifies once, and installs only on request", async t => {
@@ -341,4 +341,183 @@ test("a Mac running on a read-only volume explains how to install its update", a
   });
   await assert.rejects(updates.install(), /Applications/);
   assert.equal(updates.status().status, "error");
+});
+
+test("diagnoseMacInstall distinguishes App Translocation with an existing /Applications copy from other install issues", () => {
+  const translocated = "/private/var/folders/ab/cd/T/AppTranslocation/1234/d/Botkins.app/Contents/MacOS/Botkins";
+  const inApps = diagnoseMacInstall({
+    execPath: translocated,
+    isInApplicationsFolder: false,
+    exists: (p) => p === "/Applications/Botkins.app",
+    canWrite: () => true,
+  });
+  assert.equal(inApps?.code, "TRANSLOCATED_IN_APPLICATIONS");
+  assert.match(inApps.message, /App Translocation.*in Applications.*drag Botkins\.app out of Applications/i);
+
+  const notInApps = diagnoseMacInstall({
+    execPath: translocated,
+    isInApplicationsFolder: false,
+    exists: () => false,
+    canWrite: () => true,
+  });
+  assert.equal(notInApps?.code, "TRANSLOCATED");
+  assert.match(notInApps.message, /drag Botkins\.app to Applications in Finder/i);
+
+  const dmg = diagnoseMacInstall({
+    execPath: "/Volumes/Botkins/Botkins.app/Contents/MacOS/Botkins",
+    isInApplicationsFolder: false,
+    exists: () => true,
+    canWrite: () => true,
+  });
+  assert.equal(dmg?.code, "DISK_IMAGE");
+  assert.match(dmg.message, /disk image/i);
+
+  const downloads = diagnoseMacInstall({
+    execPath: "/Users/alice/Downloads/Botkins.app/Contents/MacOS/Botkins",
+    isInApplicationsFolder: false,
+    exists: () => false,
+    canWrite: () => true,
+  });
+  assert.equal(downloads?.code, "OUTSIDE_APPLICATIONS");
+
+  const readOnlyPerm = diagnoseMacInstall({
+    execPath: "/Applications/Botkins.app/Contents/MacOS/Botkins",
+    isInApplicationsFolder: true,
+    exists: () => true,
+    canWrite: () => false,
+  });
+  assert.equal(readOnlyPerm?.code, "NOT_WRITABLE");
+  assert.match(readOnlyPerm.message, /cannot write/i);
+
+  const healthy = diagnoseMacInstall({
+    execPath: "/Applications/Botkins.app/Contents/MacOS/Botkins",
+    isInApplicationsFolder: true,
+    exists: () => true,
+    canWrite: () => true,
+  });
+  assert.equal(healthy, null);
+});
+
+test("Mac preflight surfaces translocation blocker on check without downloading and avoids auto-install loops", async () => {
+  let driverLoaded = false;
+  const updates = desktopUpdates({
+    mac: true,
+    app: {
+      getVersion: () => "1.0.0",
+      getPath: () => "/private/var/folders/x/AppTranslocation/abc/d/Botkins.app/Contents/MacOS/Botkins",
+      isInApplicationsFolder: () => false,
+    },
+    native: new EventEmitter(),
+    auto: { get: () => true, set() {} },
+    idle: () => true,
+    autoPollMs: 5,
+    latest: async () => ({ version: "1.2.0", assets: ["latest-mac.yml", "Botkins-1.2.0-universal-mac.zip"] }),
+    getDriver: async () => { driverLoaded = true; throw new Error("should not download"); },
+    diagnose: () => ({
+      code: "TRANSLOCATED_IN_APPLICATIONS",
+      message: "macOS launched Botkins in read-only App Translocation even though Botkins.app is in Applications.",
+    }),
+  });
+  const checked = await updates.check();
+  assert.equal(checked.status, "available");
+  assert.equal(checked.canInstall, false);
+  assert.match(checked.message, /App Translocation/);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(driverLoaded, false, "auto-install does not repeatedly download when preflight reports a blocker");
+  await assert.rejects(updates.install(), /App Translocation/);
+  updates.stopAuto();
+});
+
+test("enabling auto-update checks immediately when idle or current and installs once idle", async () => {
+  let on = false;
+  let checks = 0;
+  const installs = [];
+  const updates = new AppUpdates({
+    current: "1.0.0",
+    mac: true,
+    arch: "arm64",
+    auto: { get: () => on, set: value => { on = value; } },
+    idle: () => true,
+    autoPollMs: 5,
+    latest: async () => {
+      checks++;
+      return { version: "1.1.0", assets: ["latest-mac.yml", "Botkins-1.1.0-arm64-mac.zip"] };
+    },
+    stage: async version => installs.push(version),
+    restart: () => {},
+  });
+  updates.setAuto(true);
+  for (let tries = 0; tries < 100 && !installs.length; tries++) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal(checks, 1);
+  assert.deepEqual(installs, ["1.1.0"]);
+  updates.stopAuto();
+});
+
+test("scheduleUpdateChecks uses a 15-minute cadence, retries transient check errors, and checks on wake from sleep", async () => {
+  assert.equal(UPDATE_CHECK_MS, 15 * 60 * 1000);
+  let clock = 1_000_000;
+  let calls = 0;
+  let failFirst = true;
+  let resumeFn = null;
+  const updates = {
+    check: async () => {
+      calls++;
+      if (failFirst) {
+        failFirst = false;
+        throw new Error("offline on boot");
+      }
+      return { status: "current" };
+    },
+  };
+  const stop = scheduleUpdateChecks(updates, {
+    power: { onResume: (fn) => { resumeFn = fn; } },
+    initialMs: 5,
+    intervalMs: 60_000,
+    retryMs: [10, 20],
+    resumeDelayMs: 5,
+    resumeMinGapMs: 500,
+    now: () => clock,
+  });
+  try {
+    // Initial check fails, retry succeeds promptly.
+    for (let tries = 0; tries < 100 && calls < 2; tries++) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(calls, 2, "transient startup failure retries quickly");
+
+    // Wake within minGapMs is throttled.
+    resumeFn?.();
+    await new Promise(resolve => setTimeout(resolve, 25));
+    assert.equal(calls, 2, "wake immediately after a fresh check is throttled");
+
+    // Wake after minGapMs triggers a fresh check.
+    clock += 1000;
+    resumeFn?.();
+    for (let tries = 0; tries < 100 && calls < 3; tries++) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(calls, 3, "wake after minGapMs checks for updates");
+  } finally {
+    stop();
+  }
+});
+
+test("Linux desktop tarball updates forward auto-update settings", async () => {
+  const root = mkdtempSync(join(tmpdir(), "botkins-linux-auto-"));
+  try {
+    const versionDir = join(root, "botkins-desktop-1.0.0-x64");
+    const currentLink = join(root, "current");
+    mkdirSync(versionDir);
+    symlinkSync(versionDir, currentLink);
+    let on = true;
+    const updates = linuxUpdates({
+      app: { isPackaged: true, getVersion: () => "1.0.0", getPath: () => join(currentLink, "botkins-desktop") },
+      notify: () => {},
+      auto: { get: () => on, set: (v) => { on = v; } },
+      idle: () => true,
+      autoPollMs: 5,
+      latest: async () => ({ version: "1.0.0", assets: [] }),
+      run: async () => ({ stdout: "loaded\n" }),
+    });
+    assert.equal(updates.status().auto, true);
+    updates.stopAuto();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

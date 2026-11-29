@@ -164,9 +164,11 @@ export async function startService({ paths, version, trial = false, reach = !tri
     const apply = async (next) => {
       const { link } = runtime;
       log.setLevel(next.logs.level);
-      // Switched on while a newer release is already known: it is installed now, not at the next look.
-      if (next.updates.auto) runtime.updates?.autoInstall?.();
-      else runtime.updates?.stopAuto?.();
+      // Switched on while a newer release is already known: install now; otherwise check immediately.
+      if (next.updates.auto) {
+        runtime.updates?.autoInstall?.();
+        if (runtime.updates?.state?.status !== "available") runtime.updates?.check?.().catch(() => {});
+      } else runtime.updates?.stopAuto?.();
       if (link.store.data.locked) return void log.error("The phone link's key can't be opened with this host key, so phone access stays off. Run `botkins doctor`.");
       if (next.name && link.store.data.name !== next.name) link.setName(next.name);
       const status = link.status();

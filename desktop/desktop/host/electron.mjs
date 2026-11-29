@@ -142,7 +142,7 @@ export function electronHost({ window, showWindow, viewing, fillSecurePage, star
       return Object.assign(keyStore(own, earlier), { adopted: earlier.size > 0 });
     },
     updates({ auto, idle }) {
-      const updates = desktopUpdates({ app, native: autoUpdater, auto, idle, notify: version => {
+      const updates = desktopUpdates({ app, native: autoUpdater, auto, idle, log: (line) => console.log("[updates]", line), notify: version => {
         if (!Notification.isSupported()) return;
         const note = new Notification({ title: "Botkins update available", body: "Version " + version + " is available. Click to review it." });
         note.on("click", async () => {
