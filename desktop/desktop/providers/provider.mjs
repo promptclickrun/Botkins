@@ -310,4 +310,8 @@ export class ProviderSession {
   async resolvePrompt(prompt, _run, _chat, _host) {
     return { kind: "agent-prompt", prompt };
   }
+  /** Whether the underlying session/process is still alive. Providers with a live process override this. */
+  isAlive() {
+    return !this.closed;
+  }
 }

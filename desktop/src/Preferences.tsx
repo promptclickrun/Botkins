@@ -30,9 +30,16 @@ const HARNESS_HELP: Record<NonNullable<Values["harness"]>, string> = {
   omp: "OMP runs every chat with Pi-compatible tools and its own improvements: GitHub Copilot, ChatGPT, Claude and OpenCode models each answer on their own plan. Copilot's Auto model stays on the Copilot SDK.",
 };
 
+const TOOL_TIMEOUT_CHOICES = [0, 5, 10, 15, 30, 60, 120];
+const toolTimeoutLabel = (minutes: number) => (minutes ? minutes + (minutes === 1 ? " minute" : " minutes") : "Off");
+
 /** Settings › General › Harness: one harness for every plan (the Copilot SDK), or each provider's own. */
 export function HarnessSettings({ settings, change, fail, setup = true, windows = false }: Props & { setup?: boolean; windows?: boolean }) {
   const harness = settings.harness ?? "pi";
+  const toolTimeout = settings.toolCallTimeoutMinutes ?? 15;
+  const timeoutChoices = TOOL_TIMEOUT_CHOICES.includes(toolTimeout)
+    ? TOOL_TIMEOUT_CHOICES
+    : [...TOOL_TIMEOUT_CHOICES, toolTimeout].sort((a, b) => a - b);
   const [programs, setPrograms] = useState<HarnessStatus[]>([]);
   const load = () =>
     (window.botkins.harnesses?.() ?? Promise.resolve([]))
@@ -59,6 +66,25 @@ export function HarnessSettings({ settings, change, fail, setup = true, windows 
         checked={settings.longPromptCache ?? true}
         onChange={(on) => void change({ longPromptCache: on }).catch(fail)}
       />
+      <Row
+        label="Stop a tool that runs longer than"
+        help="Fails a single tool call that makes no progress for this long, so a stuck tool cannot hold a chat open. Tools that stream output, wait on an approval or question, or run subagents or teammates are not stopped while active."
+      >
+        {(id, d) => (
+          <select
+            id={id}
+            aria-describedby={d}
+            value={toolTimeout}
+            onChange={(e) => void change({ toolCallTimeoutMinutes: Number(e.target.value) }).catch(fail)}
+          >
+            {timeoutChoices.map((minutes) => (
+              <option key={minutes} value={minutes}>
+                {toolTimeoutLabel(minutes)}
+              </option>
+            ))}
+          </select>
+        )}
+      </Row>
       {programs.filter((program) => program.installed).map((program) => (
         <ValueRow key={program.id} label={program.name} value={program.version ? "Version " + program.version : "Installed"} />
       ))}

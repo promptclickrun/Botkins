@@ -57,6 +57,8 @@ import {
   changeSettings,
   clarificationMessage,
   sidebarField,
+  toolCallTimeoutField,
+  TOOL_CALL_TIMEOUT_DEFAULT,
   validateSelection,
   providersField,
 } from "./preferences.mjs";
@@ -357,6 +359,11 @@ export class Workspace {
     } catch {
       this.state.settings.workspacePrune = workspacePruneField();
     }
+    try {
+      this.state.settings.toolCallTimeoutMinutes = toolCallTimeoutField(this.state.settings.toolCallTimeoutMinutes);
+    } catch {
+      this.state.settings.toolCallTimeoutMinutes = TOOL_CALL_TIMEOUT_DEFAULT;
+    }
     // Match older work rows to their original prompts once, including failed turns with no assistant message.
     for (const chat of this.state.chats) {
       if (chat.main) continue; // Main chats have always recorded run ids when appending each turn.
@@ -497,6 +504,16 @@ export class Workspace {
     this.recentMentions = [];
     // A person's reaction to a bot's message gives the bot a quiet turn (desktop/reaction-turns.mjs).
     this.reactionTurns = new ReactionTurns(this);
+    // Watchdog state: orphan Working runs (no live task/session) and forced-stop timers.
+    this.watchdogIntervalMs = options?.watchdogIntervalMs ?? 15_000;
+    this.orphanGraceMs = options?.orphanGraceMs ?? 60_000;
+    this.stopGraceMs = options?.stopGraceMs ?? 3_000;
+    this.orphanSeen = new Map();
+    this.watchdogTimer = null;
+    if (this.watchdogIntervalMs > 0) {
+      this.watchdogTimer = setInterval(() => this.checkWatchdog(), this.watchdogIntervalMs);
+      this.watchdogTimer.unref?.();
+    }
     this.save();
   }
 
@@ -544,6 +561,11 @@ export class Workspace {
   }
   /** Flush any pending save and close the underlying SQLite handle cleanly. */
   close() {
+    if (this.watchdogTimer) {
+      clearInterval(this.watchdogTimer);
+      this.watchdogTimer = null;
+    }
+    for (const task of this.active.values()) clearTimeout(task.forceStopTimer);
     this.flushSave();
     this.sqlite?.close();
   }
@@ -2737,8 +2759,10 @@ export class Workspace {
       run.status = failures.length === order.length ? "Needs you" : "Completed";
       if (run.status === "Needs you") run.ending = failureEnding;
     } finally {
+      clearTimeout(task.forceStopTimer);
       task.finishing = true;
       task.ended = true;
+      if (task.forceFinalized) return;
       if (task.stopped) commitInterim(chat, run, task);
       delete task.speaker;
       this.interactions.cancel(chat.id);
@@ -2756,7 +2780,7 @@ export class Workspace {
       chat.time = Date.now();
       if (run.status !== "Stopped" && !run.silent && !isRoutineChat(chat)) chat.unread = true;
       this.catalogs.delete(chat.id);
-      this.active.delete(chat.id);
+      if (this.active.get(chat.id) === task) this.active.delete(chat.id);
       this.events.emit("turn", { chat, run });
       this.save();
       if (this.queues.has(chat.id)) setImmediate(() => this.drain(chat.id));
@@ -3336,6 +3360,7 @@ export class Workspace {
       run.detail = error.message;
       if (session) await session.abort().catch(() => {});
     } finally {
+      clearTimeout(task.forceStopTimer);
       task.opened(null);
       this.artifactEvents.end(run.id);
       task.finishing = true;
@@ -3348,10 +3373,11 @@ export class Workspace {
       unsubscribe?.();
       // The session stays open for the next message, also after Stop. Only a failed turn's session is closed.
       try {
-        if (session) await session.close({ discard: (task.retry || run.status === "Needs you") && !task.stopped });
+        if (session) await session.close({ discard: (task.retry || run.status === "Needs you" || task.forceFinalized) && !task.stopped });
       } finally {
         if (task.temporaryFolder) rmSync(task.temporaryFolder, { recursive: true, force: true });
       }
+      if (task.forceFinalized) return;
       if ((task.retry || this.closing) && !task.stopped && run.status === "Working") return;
       delete run.recovery;
       delete run.stopRequested;
@@ -3392,7 +3418,7 @@ export class Workspace {
       // A finished reply marks its conversation unread until the person opens it. Panel refreshes stay quiet.
       if (run.status !== "Stopped" && !run.panelId && !chat.temporary && !hiddenRun(run) && !run.silent && !isRoutineChat(chat)) chat.unread = true;
       this.catalogs.delete(chat.id);
-      this.active.delete(chat.id);
+      if (this.active.get(chat.id) === task) this.active.delete(chat.id);
       // Routine delivery may make a chat or Feed card and call save several times.
       // Commit the delivery, its training example and its signal receipts in one rename.
       this.batchingSave = !!check;
@@ -3492,6 +3518,208 @@ export class Workspace {
     this.save();
     this.notify();
   }
+  /**
+   * Immediately finalizes a Working run when Stop cannot wait on a dead/unresponsive provider or
+   * when a watchdog terminates a stuck tool step or vanished session. Safe to call even if the
+   * run has no live task in `this.active`.
+   */
+  forceEndRun(chatId, run, { status = "Stopped", ending = "stopped", detail = "", failedStep = null, stepError = "" } = {}) {
+    if (!run || run.status !== "Working") return false;
+    const chat = this.state.chats.find((c) => c.id === chatId);
+    const task = this.active.get(chatId);
+    if (task && task.run === run) {
+      if (task.forceFinalized) return false;
+      clearTimeout(task.forceStopTimer);
+      task.forceFinalized = true;
+      task.stopped = status === "Stopped" || task.stopped;
+      task.ended = true;
+      task.finishing = true;
+      task.opened?.(null);
+      for (const helper of task.helpers ?? []) helper.abort().catch(() => {});
+      if (task.session) {
+        void task.session.abort?.().catch(() => {});
+        if (status !== "Stopped") void task.session.close?.({ discard: true }).catch(() => {});
+      }
+      if (this.active.get(chatId) === task) this.active.delete(chatId);
+      // Break any stuck chat lock so queued messages or a Retry can run immediately.
+      this.locks.delete(chatId);
+    }
+    this.orphanSeen.delete(run.id);
+    this.artifactEvents.end(run.id);
+    this.interactions.cancel(chatId);
+    if (chat) commitInterim(chat, run, task ?? { stream: run.recovery?.draft });
+    delete run.recovery;
+    delete run.stopRequested;
+    delete run.scriptRunning;
+    run.status = status;
+    run.ending = ending;
+    if (detail) run.detail = detail;
+    else if (status === "Stopped") run.detail = "";
+    const now = Date.now();
+    for (const step of run.steps ?? []) {
+      delete step.stoppable;
+      if (step.status !== "Running") continue;
+      if (failedStep && step === failedStep) {
+        step.status = "Failed";
+        step.finished = now;
+        if (stepError) step.output = step.output ? step.output + "\n" + stepError : stepError;
+      } else {
+        step.status = "Interrupted";
+        step.finished = now;
+      }
+    }
+    for (const agent of run.agents ?? []) delete agent.stoppable;
+    for (const ask of run.teamwork ?? []) {
+      if (ask.status === "waiting" || ask.status === "working") ask.status = "stopped";
+      delete ask.intent;
+      for (const step of ask.steps ?? []) if (step.status === "Running") step.status = "Interrupted";
+    }
+    finishCanvas(run);
+    this.subagents.releaseRun(run.id);
+    run.finished = now;
+    if (chat) {
+      chat.time = now;
+      if (run.status !== "Stopped" && !run.panelId && !chat.temporary && !hiddenRun(run) && !run.silent && !isRoutineChat(chat)) chat.unread = true;
+    }
+    if (run.panelId) {
+      const panel = this.state.panels.find((p) => p.id === run.panelId);
+      if (panel) {
+        panel.lastCheck = { time: now, runId: run.id, status: run.status, detail: run.detail };
+        this.spaces.touch(panel.spaceId);
+      }
+    }
+    this.catalogs.delete(chatId);
+    if (chat) this.events.emit("turn", { chat, run });
+    this.save();
+    if (this.queues.has(chatId)) setImmediate(() => this.drain(chatId));
+    return true;
+  }
+
+  /**
+   * Periodic watchdog over Working runs:
+   * 1. Turn watchdog: a Working run with no live task/session behind it for `orphanGraceMs` (~60s)
+   *    is ended as Interrupted so the person can Retry.
+   * 2. Tool-call time limit: a Running step with no activity for `settings.toolCallTimeoutMinutes`
+   *    (when > 0) is marked Failed, its session aborted, and the turn ended with a clear error.
+   *    Steps waiting on the person (open approval/question/form) or actively making progress
+   *    (output/progress/subagent/teammate updates) are never timed out.
+   */
+  checkWatchdog(now = Date.now()) {
+    if (this.closing) return;
+    const activeRunIds = new Set();
+    const limitMinutes = this.state.settings.toolCallTimeoutMinutes ?? TOOL_CALL_TIMEOUT_DEFAULT;
+    const limitMs = limitMinutes > 0 ? limitMinutes * 60_000 : 0;
+    const openRequests = this.interactions.snapshot();
+
+    for (const run of this.state.runs) {
+      if (run.status !== "Working") continue;
+      activeRunIds.add(run.id);
+      const chatId = run.chatId;
+      const task = this.active.get(chatId);
+
+      // 1. Turn watchdog: no live task, task bound to another run, or provider session is dead.
+      const hasLiveTask = !!task && task.run === run && !task.ended;
+      const sessionAlive = !hasLiveTask || !task.session || (typeof task.session.isAlive === "function" ? task.session.isAlive() : !task.session.closed);
+      // Host-dispatched runs live in `this.hostDispatch.live`, not `this.active`.
+      const hasHostDispatch = [...(this.hostDispatch?.live?.values() ?? [])].some((t) => t?.run === run);
+      if (!hasLiveTask && !hasHostDispatch) {
+        const since = this.orphanSeen.get(run.id) ?? now;
+        this.orphanSeen.set(run.id, since);
+        if (now - since >= this.orphanGraceMs) {
+          this.forceEndRun(chatId, run, {
+            status: "Interrupted",
+            ending: "interrupted",
+            detail: "The session behind this turn is no longer running. Try again.",
+          });
+        }
+        continue;
+      }
+      if (hasLiveTask && !sessionAlive) {
+        const since = this.orphanSeen.get(run.id) ?? now;
+        this.orphanSeen.set(run.id, since);
+        if (now - since >= this.orphanGraceMs) {
+          this.forceEndRun(chatId, run, {
+            status: "Interrupted",
+            ending: "interrupted",
+            detail: "The session behind this turn closed unexpectedly. Try again.",
+          });
+        }
+        continue;
+      }
+      this.orphanSeen.delete(run.id);
+
+      // 2. Configurable tool-call time limit (any harness).
+      if (!limitMs || !hasLiveTask || run.scriptRunning) continue;
+      // Never time out while waiting on the person (an open approval, question, or form).
+      if (openRequests.some((req) => req.chatId === chatId && !req.detached)) continue;
+      const timedOut = this.findTimedOutStep(run, now, limitMs);
+      if (!timedOut) continue;
+      const unit = limitMinutes === 1 ? "minute" : "minutes";
+      const stepMsg = `Took longer than ${limitMinutes} ${unit}`;
+      const label = timedOut.name || "A tool";
+      this.forceEndRun(chatId, run, {
+        status: "Needs you",
+        ending: "timed-out",
+        detail: `${label} took longer than ${limitMinutes} ${unit} without progress.`,
+        failedStep: timedOut,
+        stepError: stepMsg,
+      });
+    }
+
+    for (const id of [...this.orphanSeen.keys()]) {
+      if (!activeRunIds.has(id)) this.orphanSeen.delete(id);
+    }
+  }
+
+  /** Returns the first Running step on `run` that has exceeded `limitMs` since last activity, or null. */
+  findTimedOutStep(run, now, limitMs) {
+    const steps = run.steps ?? [];
+    if (!steps.length) return null;
+    for (const step of steps) {
+      if (step.status !== "Running") continue;
+      // Background commands can outlive individual steps; skip background-marked steps if another active step isn't blocked on them.
+      if (step.background) continue;
+      let lastActivity = step.lastActivity ?? step.started ?? run.time ?? 0;
+      if (!lastActivity) continue;
+      // If a subagent child step belongs to this tool call, count its latest activity.
+      for (const child of steps) {
+        if (child.agentId === step.id) {
+          const childAt = child.finished ?? child.lastActivity ?? child.started ?? 0;
+          if (childAt > lastActivity) lastActivity = childAt;
+        }
+      }
+      // If a teammate rail entry is bound to this tool call, count its latest step activity.
+      for (const ask of run.teamwork ?? []) {
+        if (ask.toolCallId !== step.id && ask.status !== "working" && ask.status !== "waiting") continue;
+        if (ask.toolCallId && ask.toolCallId !== step.id) continue;
+        if (!ask.toolCallId && step.name !== "ask_teammate") continue;
+        if (ask.status === "waiting" || ask.status === "working") {
+          for (const sub of ask.steps ?? []) {
+            const subAt = sub.finished ?? sub.lastActivity ?? sub.started ?? 0;
+            if (subAt > lastActivity) lastActivity = subAt;
+          }
+          // Waiting on a remote host or teammate approval counts as alive while pending.
+          if (ask.status === "waiting") continue;
+        }
+      }
+      // If a Botkins subagent record is actively running for this run and reported recent output, count it.
+      if (step.name === "subagent_run" || step.name === "subagent_wait") {
+        for (const agent of run.agents ?? []) {
+          if (agent.status === "Running") {
+            for (const sub of steps) {
+              if (sub.agentId === agent.id) {
+                const subAt = sub.finished ?? sub.lastActivity ?? sub.started ?? 0;
+                if (subAt > lastActivity) lastActivity = subAt;
+              }
+            }
+          }
+        }
+      }
+      if (now - lastActivity >= limitMs) return step;
+    }
+    return null;
+  }
+
   async stop(chatId) {
     this.hostDispatch.stop(chatId);
     const task = this.active.get(chatId);
@@ -3512,8 +3740,40 @@ export class Workspace {
       this.interactions.cancel(chatId);
       // Teammates working for this turn stop with it (desktop/teamwork.mjs).
       for (const helper of task.helpers ?? []) helper.abort().catch(() => {});
-      await task.session?.abort();
+      // If the provider session is already dead or missing, finalize immediately.
+      const sessionAlive = !task.session || (typeof task.session.isAlive === "function" ? task.session.isAlive() : !task.session.closed);
+      if (task.session && !sessionAlive) {
+        this.forceEndRun(chatId, task.run, { status: "Stopped", ending: "stopped" });
+        return;
+      }
+      // Arm a safety timer so Stop always completes even if the provider ignores abort().
+      clearTimeout(task.forceStopTimer);
+      task.forceStopTimer = setTimeout(() => {
+        if (!task.forceFinalized && task.run?.status === "Working") {
+          this.forceEndRun(chatId, task.run, { status: "Stopped", ending: "stopped" });
+        }
+      }, this.stopGraceMs);
+      task.forceStopTimer.unref?.();
+      try {
+        await Promise.race([
+          Promise.resolve(task.session?.abort?.()).catch(() => {}),
+          new Promise((resolve) => setTimeout(resolve, this.stopGraceMs).unref?.()),
+        ]);
+      } catch {
+        // Ignore abort errors: forceStopTimer guarantees completion.
+      }
+      // If there was no session yet (e.g. stuck opening) and it still hasn't ended after abort, finalize.
+      if (!task.session && task.run?.status === "Working" && !task.ended) {
+        this.forceEndRun(chatId, task.run, { status: "Stopped", ending: "stopped" });
+      }
+      return;
     }
+    // No active task in memory: clean up any orphaned Working run(s) for this chat directly.
+    const orphans = this.state.runs.filter((r) => r.chatId === chatId && r.status === "Working");
+    for (const run of orphans) {
+      this.forceEndRun(chatId, run, { status: "Stopped", ending: "stopped" });
+    }
+    if (!orphans.length && this.queues.has(chatId)) setImmediate(() => this.drain(chatId));
   }
 
   recentMentionsList() {

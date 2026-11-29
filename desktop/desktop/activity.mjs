@@ -108,13 +108,14 @@ export function recordActivity(run, { type, data, agentId }, notify) {
       const input = args ? displayValue(args, 12000) : step.input;
       const source = data.mcpServerName ?? step.source;
       if (name === step.name && source === step.source && input === step.input) return;
-      Object.assign(step, { name, source, input, label: args ? toolLabel(name, args) : step.label });
+      Object.assign(step, { name, source, input, label: args ? toolLabel(name, args) : step.label, lastActivity: Date.now() });
       resolvePendingRailEntries(run, step);
       notify();
       return;
     }
     const name = data.mcpToolName || data.toolName || "Tool";
     const owner = data.parentToolCallId ?? (agentId && helperId(run, agentId));
+    const now = Date.now();
     step = {
       id,
       ...(owner && {agentId:owner}),
@@ -124,7 +125,8 @@ export function recordActivity(run, { type, data, agentId }, notify) {
       label: toolLabel(name, data.arguments),
       input: displayValue(data.arguments, 12000),
       status: "Running",
-      started: Date.now(),
+      started: now,
+      lastActivity: now,
     };
     if (!owner && agentId) pendingOwners.set(step, agentId);
     run.steps.push(step);
@@ -134,13 +136,17 @@ export function recordActivity(run, { type, data, agentId }, notify) {
     // A command that was moved to the background while it ran.
     if (step.background) return;
     step.background = true;
-  } else if (type === "tool.execution_progress")
+    step.lastActivity = Date.now();
+  } else if (type === "tool.execution_progress") {
     step.progress = displayValue(data.progressMessage, 1200);
-  else if (type === "tool.shell_output")
+    step.lastActivity = Date.now();
+  } else if (type === "tool.shell_output") {
     step.output = ((step.output || "") + data.text).slice(-12000);
-  else if (type === "tool.execution_partial_result")
+    step.lastActivity = Date.now();
+  } else if (type === "tool.execution_partial_result") {
     step.output = displayValue(data.partialOutput, 12000);
-  else if (type === "tool.execution_complete") {
+    step.lastActivity = Date.now();
+  } else if (type === "tool.execution_complete") {
     // The person stopped it (Workspace.stopHelper): the harness's report of that is not another ending.
     if (step.status === "Stopped") return;
     // `stopped`: the call was written but never ran (a harness ended its message first), so it

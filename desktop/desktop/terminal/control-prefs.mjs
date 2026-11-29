@@ -10,7 +10,7 @@
 //    and got a yes. The command line does that (`--yes`, or the question at a terminal). A caller that is the
 //    person gives the mark itself.
 import { backgroundField } from "../startup.mjs";
-import { appearanceField, BACKDROPS, clarificationPrompts, defaultSettings, FONT_IDS, sidebarField, SIDEBAR, TEXT_SIZES, THEME_IDS } from "../preferences.mjs";
+import { appearanceField, BACKDROPS, clarificationPrompts, defaultSettings, FONT_IDS, sidebarField, SIDEBAR, TEXT_SIZES, THEME_IDS, TOOL_CALL_TIMEOUT_MAX } from "../preferences.mjs";
 import { HARNESSES } from "../harness/index.mjs";
 import { AUTO_SUMMARIZE_MAX, AUTO_SUMMARIZE_MIN } from "../summaries.mjs";
 import { MAC_LEVELS, MAC_TOOLS } from "../mactools.mjs";
@@ -54,6 +54,7 @@ export const PREFERENCES = {
   showRoutineChats: switches("Show routine-owned chats in the chat list"),
   teamwork: switches("Bots may ask each other for help from a chat"),
   longPromptCache: switches("Keep a chat's prompt cache for about an hour where the provider supports it"),
+  toolCallTimeoutMinutes: { type: "minutes", min: 1, max: TOOL_CALL_TIMEOUT_MAX, about: "Stop a tool that runs longer than this many minutes without progress: off, or 1 to " + TOOL_CALL_TIMEOUT_MAX },
   autoSummarize: { type: "turns", about: "Turns between a chat's summaries into a new title, on the Default routines model: off, or 5 to 30" },
   tasksMax: { type: "count", min: TASK_LIMITS.tasksMax.min, max: TASK_LIMITS.tasksMax.max, about: "Task Board tasks that run at once on this computer (default: $BOTKINS_TASKS_MAX, else " + TASK_LIMITS.tasksMax.fallback + ")" },
   tasksPerBot: { type: "count", min: TASK_LIMITS.tasksPerBot.min, max: TASK_LIMITS.tasksPerBot.max, about: "Task Board tasks that one bot runs at once, each in its own chat (default: $BOTKINS_TASKS_PER_BOT, else " + TASK_LIMITS.tasksPerBot.fallback + ")" },
@@ -188,6 +189,12 @@ function parsePreference(key, spec, value) {
       const turns = OFF.includes(word) ? 0 : typeof word === "number" ? word : /^\d{1,2}$/.test(word) ? Number(word) : NaN;
       if (turns !== 0 && !(Number.isInteger(turns) && turns >= AUTO_SUMMARIZE_MIN && turns <= AUTO_SUMMARIZE_MAX)) throw refuse("off, or a number of turns from " + AUTO_SUMMARIZE_MIN + " to " + AUTO_SUMMARIZE_MAX);
       return turns;
+    }
+    case "minutes": {
+      const word = typeof value === "string" ? value.trim().toLowerCase() : value;
+      const minutes = OFF.includes(word) ? 0 : typeof word === "number" ? word : /^\d{1,3}$/.test(word) ? Number(word) : NaN;
+      if (minutes !== 0 && !(Number.isInteger(minutes) && minutes >= spec.min && minutes <= spec.max)) throw refuse("off, or " + spec.min + " to " + spec.max + " minutes");
+      return minutes;
     }
     case "count": {
       // "default" clears the person's setting: the limit is then the environment's, else the built-in one.

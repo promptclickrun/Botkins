@@ -145,6 +145,19 @@ export function providersField(value) {
   return out;
 }
 
+/** Default tool-call time limit in minutes (0 = off). */
+export const TOOL_CALL_TIMEOUT_DEFAULT = 15;
+export const TOOL_CALL_TIMEOUT_MIN = 0;
+export const TOOL_CALL_TIMEOUT_MAX = 240;
+
+/** Validates `settings.toolCallTimeoutMinutes`: 0 (off) or an integer 1..240 minutes. */
+export function toolCallTimeoutField(value) {
+  if (value === 0) return 0;
+  if (!Number.isInteger(value) || value < 1 || value > TOOL_CALL_TIMEOUT_MAX)
+    throw new Error("Choose off, or 1 to " + TOOL_CALL_TIMEOUT_MAX + " minutes.");
+  return value;
+}
+
 export const defaultSettings = {
   model: { model: "auto" },
   appearance: {
@@ -194,6 +207,8 @@ export const defaultSettings = {
   tasksCreatorReviewExisting: false,
   // Ask providers that support it to keep a chat's prompt cache for about an hour, not five minutes (Pi and OMP: PI_CACHE_RETENTION=long).
   longPromptCache: true,
+  // Stop a single tool step that runs without progress longer than this many minutes (0 = off).
+  toolCallTimeoutMinutes: TOOL_CALL_TIMEOUT_DEFAULT,
   // Turns between a chat's summaries into a new title: 5 to 30, or 0 for off (desktop/summaries.mjs).
   autoSummarize: AUTO_SUMMARIZE_DEFAULT,
   sidebar: { order: [...SIDEBAR], hidden: SIDEBAR.filter((item) => !SIDEBAR_USUAL.includes(item)), collapsed: ICONS_ONLY },
@@ -415,6 +430,9 @@ export function changeSettings(settings, patch) {
         break;
       case "autoSummarize":
         next.autoSummarize = autoSummarizeField(value);
+        break;
+      case "toolCallTimeoutMinutes":
+        next.toolCallTimeoutMinutes = toolCallTimeoutField(value);
         break;
       case "tasksMax":
       case "tasksPerBot":

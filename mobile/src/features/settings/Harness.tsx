@@ -9,10 +9,17 @@ import { useCapability, useSettings } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
 import { Button, EmptyState, Group, Label, Loading, Page, Row, T, useOnShow } from "@/ui";
+import { ChoiceMenu } from "./Chat";
 import { harnessChoices, programAction } from "./harnessChoices";
 import { ChoiceRow, useHeld } from "./shared";
 
 export { HARNESSES, harnessName } from "./harnessChoices";
+
+const TOOL_TIMEOUT_CHOICES = [0, 5, 10, 15, 30, 60, 120];
+const toolTimeoutOption = (minutes: number) => ({
+  value: String(minutes),
+  label: minutes ? minutes + (minutes === 1 ? " minute" : " minutes") : "Off",
+});
 
 /** Settings › Harness: what runs a bot's turn around the model. The choice is the computer's. */
 export default function HarnessSettings() {
@@ -80,6 +87,24 @@ export default function HarnessSettings() {
           With Pi or OMP, keeps a chat's prompt cache for about an hour instead of five minutes where the provider supports it (GitHub Copilot's models do), so a chat you come back to after a break still starts from cache. A plan isn't billed by the token, so this costs nothing extra.
         </T>
       </View>
+      {settings.toolCallTimeoutMinutes !== undefined && (
+        <View>
+          <Group>
+            <ChoiceMenu
+              title="Stop a tool that runs longer than"
+              value={String(settings.toolCallTimeoutMinutes)}
+              options={(TOOL_TIMEOUT_CHOICES.includes(settings.toolCallTimeoutMinutes)
+                ? TOOL_TIMEOUT_CHOICES
+                : [...TOOL_TIMEOUT_CHOICES, settings.toolCallTimeoutMinutes].sort((a, b) => a - b)
+              ).map(toolTimeoutOption)}
+              onChange={(minutes) => void attempt(api.setPreferences({ toolCallTimeoutMinutes: Number(minutes) }))}
+            />
+          </Group>
+          <T variant="footnote" color="muted" style={{ marginTop: 8, paddingHorizontal: 4 }}>
+            Fails a single tool call that makes no progress for this long, so a stuck tool cannot hold a chat open. Tools that stream output, wait on an approval or question, or run subagents or teammates are not stopped while active.
+          </T>
+        </View>
+      )}
       {programs.map((program) => {
         const action = programAction(program, capable);
         return (

@@ -322,6 +322,17 @@ export class PiRpc {
       };
       this.child.on("error", done);
       this.child.on("close", () => done());
+      // If a grandchild (e.g. a stdio MCP server or background command) inherited stdout/stderr,
+      // `close` will not fire even after Pi itself has exited. Flush briefly and finish anyway.
+      this.child.on("exit", () => {
+        if (this.closed) return;
+        const timer = setTimeout(() => {
+          this.child.stdout?.destroy();
+          this.child.stderr?.destroy();
+          done();
+        }, 500);
+        timer.unref?.();
+      });
     });
     this.child.stdin.on("error", () => {});
     // Decode as the bytes arrive: a character split across two reads must not become U+FFFD.
@@ -759,7 +770,9 @@ class PiSession extends ProviderSession {
       stop();
       this.turn = null;
       this.sending = false;
-      this.provider.touch(this.spec.sessionId);
+      const currentLive = this.provider.live.get(this.spec.sessionId);
+      if (currentLive?.stale) this.provider.release(this.spec.sessionId);
+      else this.provider.touch(this.spec.sessionId);
     }
   }
   /** The caller serializes user submissions. Keep the turn open across the old settle, the
@@ -889,6 +902,11 @@ class PiSession extends ProviderSession {
       }
       case "tool_execution_start": {
         this.toolRow(turn, event.toolCallId, event, event.args);
+        return;
+      }
+      case "tool_execution_update": {
+        const partial = textOf(event.partialResult?.content) || (event.partialResult?.details ? displayValue(event.partialResult.details, 12000) : "");
+        this.emit("tool.execution_partial_result", { toolCallId: event.toolCallId, partialOutput: partial });
         return;
       }
       case "command_output": {
@@ -1266,6 +1284,15 @@ class PiSession extends ProviderSession {
     if (!oauth) return;
     this.turn.oauth = null;
     oauth.controller.abort();
+  }
+  isAlive() {
+    if (this.closed) return false;
+    const live = this.live;
+    if (!live) return true;
+    const child = live.rpc?.child;
+    if (live.rpc?.closed) return false;
+    if (child && (child.exitCode !== null || child.signalCode !== null)) return false;
+    return true;
   }
   interrupt() {
     this.cancelOAuthCalls();
@@ -1982,7 +2009,7 @@ export class PiProvider extends ModelProvider {
     const live = this.live.get(session.spec.sessionId);
     if (!live || live.session !== session) return;
     live.session = null;
-    if (discard || session.spec.temporary) this.release(session.spec.sessionId);
+    if (discard || live.stale || session.spec.temporary) this.release(session.spec.sessionId);
     else this.touch(session.spec.sessionId);
   }
   release(sessionId) {
@@ -2009,10 +2036,16 @@ export class PiProvider extends ModelProvider {
   }
   async releaseSession(sessionId, { busy = false } = {}) {
     const live = this.live.get(sessionId);
-    if (live && (busy || !live.session?.turn)) this.release(sessionId);
+    if (!live) return;
+    if (!live.session?.turn && !live.session?.sending) this.release(sessionId);
+    // What the process was opened with is out of date: let it go once its turn ends.
+    else if (busy) live.stale = true;
   }
   async releaseSessions({ busy = false } = {}) {
-    for (const [id, live] of [...this.live]) if (busy || !live.session?.turn) this.release(id);
+    for (const [id, live] of [...this.live]) {
+      if (!live.session?.turn && !live.session?.sending) this.release(id);
+      else if (busy) live.stale = true;
+    }
   }
   suspend() {
     return this.stop();
