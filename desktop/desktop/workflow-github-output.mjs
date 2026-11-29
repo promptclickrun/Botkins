@@ -251,7 +251,7 @@ const TRANSIENT_GH_CODES = new Set([
 /**
  * Creates a default GitHub REST/CLI client for native GitHub output steps.
  * Prefers a GitHub App installation token when `getInstallationToken(repo)` returns one;
- * otherwise falls back to the local `gh` CLI (`gh api`).
+ * Falls back to the local `gh` CLI only for writes that are not configured for the App.
  */
 export function createDefaultGithubOutputClient(options = {}) {
   const searchPath = options.searchPath;
@@ -385,6 +385,9 @@ export function createDefaultGithubOutputClient(options = {}) {
     if (token && typeof token === "string" && token.trim()) {
       const res = await requestViaToken(token.trim(), method, path, body);
       return { ...res, authMode: "app" };
+    }
+    if (options.requiresAppForWrite?.(repo)) {
+      throw makeCodedError("notConnected", "Could not get a Botkins Agent installation token. Check Settings › GitHub. Nothing was posted using your personal GitHub login.", { fromGitHub: false, definiteNotSent: true });
     }
     const res = await requestViaGh(method, path, body);
     return { ...res, authMode: "gh" };

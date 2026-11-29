@@ -82,7 +82,7 @@ function setup(t, opts = {}) {
     dir,
     client,
     (ev) => notifications.push(ev),
-    { workflows: opts.workflows },
+    { workflows: opts.workflows, githubAgent: opts.githubAgent },
   );
 
   return {
@@ -94,6 +94,39 @@ function setup(t, opts = {}) {
     },
   };
 }
+
+test("an app mention posts one installation-authenticated reply after the workspace turn finishes", { timeout: 4000 }, async (t) => {
+  const writes = [];
+  const { ws } = setup(t, {
+    replyFn: () => "Here is the summary.",
+    githubAgent: {
+      getInstallationToken: async () => "test-installation-token",
+      fetch: async (url, init) => {
+        writes.push({ url, auth: init.headers.Authorization, body: JSON.parse(init.body) });
+        return Response.json({ id: 123 }, { status: 201 });
+      },
+    },
+  });
+  const bot = ws.state.bots[0];
+  ws.githubAgent.setRepoConfig("acme/repo", { answerMentions: true, defaultBotId: bot.id, allowlist: ["octocat"] });
+  const frame = {
+    deliveryId: "issue-comment-42", repository: "acme/repo", event: "issue_comment", action: "created",
+    payload: { issue: { number: 7 }, comment: { id: 42, body: "@botkins-agent summarize", user: { login: "octocat", type: "User" } } },
+  };
+  const delivered = ws.githubAgent.handleDelivery(frame);
+  await waitFor(() => ws.state.runs.some((run) => run.finished));
+  const result = await Promise.race([delivered, new Promise((_, reject) => {
+    const timer = setTimeout(() => reject(new Error("finished workspace turn never delivered a mention reply")), 500);
+    t.after(() => clearTimeout(timer));
+  })]);
+  assert.equal(result.handled, true);
+  assert.equal((await ws.githubAgent.handleDelivery(frame)).outcome, "duplicate");
+  assert.deepEqual(writes.map(({ url, auth }) => [new URL(url).pathname, auth]), [
+    ["/repos/acme/repo/issues/comments/42/reactions", "Bearer test-installation-token"],
+    ["/repos/acme/repo/issues/7/comments", "Bearer test-installation-token"],
+  ]);
+  assert.equal(writes[1].body.body, `**${bot.name}** · Botkins\n\nHere is the summary.`);
+});
 
 async function waitFor(predicate, timeoutMs = 4000) {
   const deadline = Date.now() + timeoutMs;
@@ -2023,6 +2056,20 @@ test("gh fallback maps timeout/kill/no-status errors to unreachable and preserve
   await ws.workflows.waitForRun(run422.id);
   assert.match(ws.workflows.getRun(run422.id).error, /invalid/);
   assert.equal(ws.state.workflowGithubActions[`${run422.id}:o1:0`], undefined);
+});
+
+test("GitHub writes never fall back to a personal gh login for an App repository", async () => {
+  let cliCalls = 0;
+  const client = createDefaultGithubOutputClient({
+    requiresAppForWrite: (repo) => repo === "org/app",
+    getInstallationToken: async () => null,
+    execGhApi: async () => { cliCalls++; return { stdout: '{"id":777}' }; },
+  });
+  const comment = { action: "comment", number: 1, body: "Summary" };
+  await assert.rejects(client.executeAction({ ...comment, repository: "org/app" }), { code: "notConnected" });
+  assert.equal(cliCalls, 0);
+  assert.equal((await client.executeAction({ ...comment, repository: "org/cli-only" })).authMode, "gh");
+  assert.equal(cliCalls, 1);
 });
 
 test("GitHub output client prefers GitHub App installation token and maps HTTP errors cleanly", async () => {

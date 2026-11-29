@@ -250,11 +250,9 @@ export class GithubAgentManager {
       typeof options.onRelayUserTokenFallbackChanged === "function" ? options.onRelayUserTokenFallbackChanged : null;
     this.runTurnOverride = typeof options.runTurn === "function" ? options.runTurn : null;
 
-    this.waitingMentionTurns = new Map(); // turnRunId -> { resolve, reject }
     this.seenDeliveryIds = new Set();
 
     ensureGithubAgentState(this.ws.state);
-    this.bindTurnEvents();
   }
 
   setBridge({
@@ -275,23 +273,6 @@ export class GithubAgentManager {
     if (typeof isRelayConnected === "function") this.isRelayConnected = isRelayConnected;
     if (typeof onReposChanged === "function") this.onReposChanged = onReposChanged;
     if (typeof onRelayUserTokenFallbackChanged === "function") this.onRelayUserTokenFallbackChanged = onRelayUserTokenFallbackChanged;
-  }
-
-  bindTurnEvents() {
-    if (!this.ws?.events?.on) return;
-    this.ws.events.on("turn.finished", ({ chat, run }) => {
-      if (!run?.id || !this.waitingMentionTurns.has(run.id)) return;
-      const entry = this.waitingMentionTurns.get(run.id);
-      this.waitingMentionTurns.delete(run.id);
-      if (run.status === "Error" || run.status === "Stopped") {
-        entry.reject(new Error(run.detail || `Turn ended (${run.status}).`));
-        return;
-      }
-      const replyMsg = [...(chat?.messages ?? [])]
-        .reverse()
-        .find((m) => m.role === "assistant" && (m.runId === run.id || !m.runId));
-      entry.resolve({ reply: String(replyMsg?.text ?? "").trim(), chatId: chat?.id ?? null, runId: run.id });
-    });
   }
 
   get state() {
@@ -563,35 +544,17 @@ export class GithubAgentManager {
     const chat = this.ws.state.chats.find((c) => c.id === chatId);
     if (chat) chat.workflowId = GITHUB_MENTION_WORKFLOW_ID;
 
-    return await new Promise((resolve, reject) => {
-      let started;
-      try {
-        // Carry `workflowRunId` so every unattended safety gate applies (read-only memory/wiki,
-        // no phone/Mac native tools, no vault/secure-input prompts, no plugin installs, no ready tasks).
-        started = this.ws.send(chatId, promptText, {
-          workflowRunId: `ghm-${mentionId}`,
-          workflowNodeId: GITHUB_MENTION_NODE_ID,
-          title: `GitHub @mention · ${repository}#${number}`,
-        });
-      } catch (err) {
-        return reject(err);
-      }
-      const turnRun = this.ws.state.runs.find((r) => r.chatId === chatId && r.workflowRunId === `ghm-${mentionId}`);
-      if (!turnRun) return reject(new Error("Could not start bot turn for GitHub mention."));
-      this.waitingMentionTurns.set(turnRun.id, { resolve, reject });
-      if (turnRun.finished) {
-        const entry = this.waitingMentionTurns.get(turnRun.id);
-        this.waitingMentionTurns.delete(turnRun.id);
-        const replyMsg = [...(chat?.messages ?? [])].reverse().find((m) => m.role === "assistant");
-        entry?.resolve({ reply: String(replyMsg?.text ?? "").trim(), chatId, runId: turnRun.id });
-      }
-      void Promise.resolve(started).catch((err) => {
-        if (this.waitingMentionTurns.has(turnRun.id)) {
-          this.waitingMentionTurns.delete(turnRun.id);
-          reject(err);
-        }
-      });
+    // Workspace.send resolves after this specific turn finishes (including any provider retry).
+    const workflowRunId = `ghm-${mentionId}`;
+    await this.ws.send(chatId, promptText, {
+      workflowRunId,
+      workflowNodeId: GITHUB_MENTION_NODE_ID,
+      title: `GitHub @mention · ${repository}#${number}`,
     });
+    const run = this.ws.state.runs.find((r) => r.chatId === chatId && r.workflowRunId === workflowRunId);
+    if (run?.status !== "Completed") throw new Error(run?.detail || "GitHub mention turn did not complete.");
+    const reply = chat?.messages.findLast((m) => m.role === "assistant" && m.runId === run.id && !m.interim);
+    return { reply: String(reply?.text ?? "").trim(), chatId, runId: run.id };
   }
 
   /**
