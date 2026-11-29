@@ -1,5 +1,12 @@
 [
   {
+    "id": "pocket",
+    "name": "Pocket Bloubs",
+    "description": "Fifteen pocket-sized faces, from a squishy mochi to a cheeky chili pepper.",
+    "version": 1,
+    "featured": ["mochi", "sprinkle", "chili"]
+  },
+  {
     "id": "winter",
     "name": "Winter Bloubs",
     "description": "Five holiday faces, from a hand-packed snowball to a candlelit Hanukkiah.",
