@@ -1,0 +1,84 @@
+// What a held message offers, in the drawer that opens from the bottom (MessageSheet.tsx, the owner's
+// layout, 2026-11-28): a row of reactions first, then what to do with the message in the chat, then
+// what to do with its words, then when it was sent. A reaction is one tap: it is sent at once and the
+// drawer closes. The desktop's menu is the same (desktop/src/messageMenu.ts).
+// Plain logic, tested by tests/message-menu.test.ts; the drawer is opened by messageMenuOpen.ts.
+
+/** The eleven reactions in the drawer's first rows, in order. The twelfth place opens the rest. */
+export const QUICK_REACTIONS = ["👍", "👎", "❤️", "😂", "🎉", "😮", "🔥", "👏", "🙏", "🤔", "👀"] as const;
+/** The rest, behind the twelfth place. */
+export const MORE_REACTIONS = [
+  "😀", "😊", "😍", "🥰", "😎", "🤩", "🥳", "😅", "😭", "😢", "😤", "😡",
+  "🤯", "😴", "🙌", "💪", "🤝", "👌", "✌️", "🫡", "💯", "✅", "❌", "⚠️",
+  "💡", "🚀", "⭐", "✨", "🎯", "📌", "📝", "🐛", "☕", "🍕", "🌮", "🎂",
+] as const;
+
+/** What the chat can do with a held message. Each is left out where it can't be done. */
+export type MessageMenuActions = {
+  react?: (emoji: string) => void;
+  reply?: () => void;
+  /** Fork the chat from here: one choice, or two in the person's own Main chat. */
+  fork?: () => void;
+  mainFork?: () => void;
+  /** A turn is under way, so forking waits. */
+  busy?: boolean;
+  markUnread?: () => void;
+  pin?: () => void;
+  copy: () => void;
+  read?: () => void;
+  stop?: () => void;
+  select?: () => void;
+  share?: () => void;
+  /** The link the finger was on, when the hold began on one. */
+  link?: { title: string; open?: () => void; copy: () => void; share: () => void };
+};
+
+export type MessageMenuTarget = {
+  /** The reaction this person gave the message already, shown chosen. */
+  mine?: string;
+  /** When the message was sent. */
+  time?: number;
+  /** The chat is pinned, so its item says Unpin. */
+  pinned?: boolean;
+  /** The reply is being read aloud, so its item says Stop reading. */
+  reading?: boolean;
+  actions: MessageMenuActions;
+};
+
+export type MenuItem = { id: string; label: string; disabled?: boolean; run: () => void };
+
+/**
+ * The drawer's groups, top to bottom. A group with nothing in it is left out. The link the hold
+ * began on comes first, as its own group, so a link's menu is still one hold away.
+ */
+export function messageMenuGroups(target: MessageMenuTarget): MenuItem[][] {
+  const a = target.actions;
+  const groups: MenuItem[][] = [];
+  if (a.link) {
+    const link = a.link;
+    groups.push([
+      ...(link.open ? [{ id: "link-open", label: "Open link", run: link.open }] : []),
+      { id: "link-copy", label: "Copy link", run: link.copy },
+      { id: "link-share", label: "Share link", run: link.share },
+    ]);
+  }
+  const chat: MenuItem[] = [];
+  if (a.reply) chat.push({ id: "reply", label: "Reply", run: a.reply });
+  if (a.mainFork) chat.push({ id: "main-fork", label: "Fork in Main chat", disabled: a.busy, run: a.mainFork });
+  if (a.fork) chat.push({ id: "fork", label: a.mainFork ? "Fork as new chat" : "Fork from here", disabled: a.busy, run: a.fork });
+  if (a.markUnread) chat.push({ id: "unread", label: "Mark unread", run: a.markUnread });
+  if (a.pin) chat.push({ id: "pin", label: target.pinned ? "Unpin chat" : "Pin chat", run: a.pin });
+  if (chat.length) groups.push(chat);
+  const words: MenuItem[] = [{ id: "copy", label: "Copy message", run: a.copy }];
+  if (target.reading && a.stop) words.push({ id: "stop", label: "Stop reading", run: a.stop });
+  else if (a.read) words.push({ id: "read", label: "Read aloud", run: a.read });
+  if (a.select) words.push({ id: "select", label: "Select text", run: a.select });
+  if (a.share) words.push({ id: "share", label: "Share", run: a.share });
+  groups.push(words);
+  return groups;
+}
+
+const dateLine = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
+const clockLine = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+/** When a message was sent, at the drawer's foot: "Nov 28, 2026 at 11:53 AM". */
+export const sentLine = (time: number) => dateLine.format(time) + " at " + clockLine.format(time);

@@ -1,32 +1,21 @@
-// A hold on a link inside a message offers that link's menu (Open link, Copy link, Share…) and not
-// the message's.
+// A hold on a message opens its drawer (src/features/chat/MessageSheet.tsx); a hold that began on a
+// link in it opens the same drawer with that link's choices first (Open link, Copy link, Share link).
 //
-// The message's menu is one native menu around the whole message (HoldMenu), and it can't be told
-// to stay shut: on iOS it is a context menu interaction, and on Android the menu view takes every
-// touch itself and opens on its own long press, whatever the text inside does with the press. So
-// the link doesn't fight it. The link's press only says which link the finger is on (`begin`), and
-// the same menu is given that link's items to open with. Both platforms read a menu's items when it
-// opens, a few hundred milliseconds after the finger lands, long after a state update has arrived.
-//
-// - A link says so on press-in; when the press ends, `end` takes the link back after a moment. A tap,
-//   or a press that wanders off, leaves the message's own menu in place again.
-// - On Android a menu answers with the item at a position in the *current* items, so the items must
-//   not change while it is open: `end` leaves them until `onCloseMenu`. (An iOS menu item carries its
-//   own id and needs no wait.)
-// - A press held as long as a hold is not a tap (`isTap`): a finger lifted after the menu opened must
-//   not also open the link. Text has no `delayLongPress`, so its own long press (500 ms) comes after
-//   a menu that opens at about 400.
-import type { MenuComponentProps } from "@react-native-menu/menu";
+// The hold is a native long-press gesture around the whole message (`MessageHold`). A link inside
+// only says which link the finger is on (`begin`), and the drawer reads it when the hold is
+// recognized. A press held as long as a hold is not a tap (`isTap`): a finger lifted after the
+// drawer opened must not also open the link.
 import * as Clipboard from "expo-clipboard";
 import * as WebBrowser from "expo-web-browser";
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, Share } from "react-native";
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef } from "react";
+import { Share, View } from "react-native";
+import { GestureDetector, useLongPressGesture } from "react-native-gesture-handler";
 import { showToast } from "@/state/store";
-import { HoldMenu } from "./HoldMenu";
-import { isWebLink, type LinkChoice, linkActions, linkText, linkTitle, parseLinkAction } from "./linkMenu";
-import { HOLD_MS } from "./Tap";
+import { haptic } from "./haptics";
+import { isWebLink, linkText, linkTitle } from "./linkMenu";
+import { HOLD_MS, InHoldMenu } from "./Tap";
 
-/** What a link in a message calls. `null` outside a TextHoldMenu: a link then only opens on a tap. */
+/** What a link in a message calls. `null` outside a MessageHold: a link then only opens on a tap. */
 export type LinkHoldApi = { begin: (url: string) => void; end: () => void; isTap: () => boolean };
 export const LinkHold = createContext<LinkHoldApi | null>(null);
 
@@ -39,7 +28,7 @@ export function openLink(url: string) {
   void WebBrowser.openBrowserAsync(url).catch(() => {});
 }
 
-/** Press handlers for a link's `Text`: a tap opens it; inside a TextHoldMenu, a hold offers its menu instead. */
+/** Press handlers for a link's `Text`: a tap opens it; inside a MessageHold, a hold offers its choices instead. */
 export function linkPress(hold: LinkHoldApi | null, url: string, open: () => void) {
   if (!hold) return { onPress: open };
   // A long-press handler is what stops Text from calling onPress when a held press ends.
@@ -48,65 +37,59 @@ export function linkPress(hold: LinkHoldApi | null, url: string, open: () => voi
 
 export const MessageLink = createContext(openLink);
 
-function runChoice(choice: LinkChoice, url: string, open: (url: string) => void) {
-  if (choice === "open") open(url);
-  else if (choice === "copy") void Clipboard.setStringAsync(linkText(url)).then(() => showToast("Copied", "success"));
-  else void Share.share({ message: linkText(url) }).catch(() => {});
+/** A link's choices in a held message's drawer: its title, and Open, Copy and Share. */
+export function linkChoices(url: string, open: (url: string) => void) {
+  return {
+    title: linkTitle(url),
+    // An email address or another kind of link has nothing to open here.
+    open: isWebLink(url) ? () => open(url) : undefined,
+    copy: () => void Clipboard.setStringAsync(linkText(url)).then(() => showToast("Copied", "success")),
+    share: () => void Share.share({ message: linkText(url) }).catch(() => {}),
+  };
 }
 
-type TextHoldMenuProps = Omit<MenuComponentProps, "shouldOpenOnLongPress" | "onPressAction"> & {
-  onPressAction: NonNullable<MenuComponentProps["onPressAction"]>;
-};
+/** The link-opening function of the chat around a message. */
+export const useMessageLink = () => useContext(MessageLink);
 
 /**
- * A HoldMenu around a message's text. A hold on a link in `children` (a Markdown) opens that link's
- * menu; a hold anywhere else opens `actions`, as a HoldMenu does.
+ * A message that opens its drawer when held. `onHold` is told the link the hold began on, if any.
+ * The view is never flattened away, so the gesture keeps its place.
  */
-export function TextHoldMenu({ actions, onPressAction, onOpenMenu, onCloseMenu, title, children, ...props }: TextHoldMenuProps) {
-  const open = useContext(MessageLink);
-  const [url, setUrl] = useState<string>();
+export function MessageHold({ onHold, children }: { onHold: (link?: string) => void; children: ReactNode }) {
+  const url = useRef<string | undefined>(undefined);
   const startedAt = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const waiting = useRef(false);
   useEffect(() => () => clearTimeout(timer.current), []);
   const api = useMemo<LinkHoldApi>(
     () => ({
       begin: (next) => {
         clearTimeout(timer.current);
         startedAt.current = Date.now();
-        setUrl(next);
+        url.current = next;
       },
       end: () => {
         clearTimeout(timer.current);
-        timer.current = setTimeout(() => !waiting.current && setUrl(undefined), RELEASE_MS);
+        timer.current = setTimeout(() => (url.current = undefined), RELEASE_MS);
       },
       isTap: () => Date.now() - startedAt.current < HOLD_MS,
     }),
     [],
   );
+  const hold = useLongPressGesture({
+    runOnJS: true,
+    minDuration: HOLD_MS,
+    onActivate: () => {
+      haptic.tap();
+      onHold(url.current);
+    },
+  });
   return (
-    <HoldMenu
-      {...props}
-      title={url ? linkTitle(url) : title}
-      actions={url ? linkActions(url) : actions}
-      onOpenMenu={() => {
-        // Only Android needs the wait. iOS can report an open menu that then never shows, and
-        // would never report it closed.
-        waiting.current = Platform.OS === "android";
-        onOpenMenu?.();
-      }}
-      onCloseMenu={() => {
-        waiting.current = false;
-        setUrl(undefined);
-        onCloseMenu?.();
-      }}
-      onPressAction={(event) => {
-        const link = parseLinkAction(event.nativeEvent.event);
-        if (link) runChoice(link.choice, link.url, open);
-        else onPressAction(event);
-      }}
-    >
-      <LinkHold.Provider value={api}>{children}</LinkHold.Provider>
-    </HoldMenu>
+    <GestureDetector gesture={hold}>
+      <View collapsable={false}>
+        <InHoldMenu.Provider value>
+          <LinkHold.Provider value={api}>{children}</LinkHold.Provider>
+        </InHoldMenu.Provider>
+      </View>
+    </GestureDetector>
   );
 }

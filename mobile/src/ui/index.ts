@@ -16,7 +16,7 @@ export { Frost, type FrostProps } from "./Frost";
 export { Glass, type GlassProps, hasGlass } from "./Glass";
 export { haptic } from "./haptics";
 export { HoldMenu } from "./HoldMenu";
-export { TextHoldMenu } from "./LinkHold";
+export { linkChoices, MessageHold, useMessageLink } from "./LinkHold";
 export { type FrameState, HtmlFrame } from "./HtmlFrame";
 export { Group, type GroupProps, IconTile, Label, Row, switchColors } from "./List";
 export { LOADING_GRID_DELAY_MS, LoadingGrid, type LoadingGridProps } from "./LoadingGrid";

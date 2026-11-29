@@ -1,0 +1,38 @@
+// A message's drawer on the computer (src/messageMenu.ts): its groups in order, and that it offers
+// the phone's reactions (mobile/tests/message-menu.test.ts checks the same from the other side).
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import test from "node:test";
+import { firstEmoji, MORE_REACTIONS, messageMenuGroups, QUICK_REACTIONS } from "../src/messageMenu.ts";
+
+const nothing = () => {};
+const ids = (actions, extra = {}) => messageMenuGroups({ actions, ...extra }).map((group) => group.map((item) => item.id));
+
+test("a bot's reply: the chat's group, then the words' group", () => {
+  const all = { react: nothing, reply: nothing, fork: nothing, markUnread: nothing, pin: nothing, copy: nothing, read: nothing, stop: nothing, select: nothing };
+  assert.deepEqual(ids(all), [["reply", "fork", "unread", "pin"], ["copy", "read", "select"]]);
+  assert.deepEqual(ids(all, { reading: true })[1], ["copy", "stop", "select"]);
+  const pin = (pinned) => messageMenuGroups({ actions: all, pinned }).flat().find((item) => item.id === "pin").label;
+  assert.equal(pin(false), "Pin chat");
+  assert.equal(pin(true), "Unpin chat");
+});
+
+test("the person's own Main chat forks two ways, and a turn under way holds both", () => {
+  const items = messageMenuGroups({ actions: { reply: nothing, fork: nothing, forkLabel: "Fork in Main chat", newChatFork: nothing, busy: true, copy: nothing } }).flat();
+  assert.deepEqual(items.map((item) => [item.label, !!item.disabled]), [["Reply", false], ["Fork in Main chat", true], ["Fork as new chat", true], ["Copy message", false]]);
+});
+
+test("a typed emoji is sent as soon as there is one", () => {
+  assert.equal(firstEmoji(""), null);
+  assert.equal(firstEmoji("ab"), null);
+  assert.equal(firstEmoji(" 🦊"), "🦊");
+  assert.equal(firstEmoji("👍🏽x"), "👍🏽");
+});
+
+test("the phone offers the same reactions", { skip: !existsSync(new URL("../../mobile/src/features/chat/messageMenu.ts", import.meta.url)) }, () => {
+  const phone = readFileSync(new URL("../../mobile/src/features/chat/messageMenu.ts", import.meta.url), "utf8");
+  const list = (name) => JSON.parse((new RegExp("export const " + name + " = (\\[[^\\]]*\\])").exec(phone)?.[1] ?? "[]").replace(/,\s*\]$/, "]"));
+  assert.deepEqual(list("QUICK_REACTIONS"), QUICK_REACTIONS);
+  assert.deepEqual(list("MORE_REACTIONS"), MORE_REACTIONS);
+  assert.equal(QUICK_REACTIONS.length, 11, "two rows of six with the place that opens more");
+});
