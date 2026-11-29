@@ -111,7 +111,7 @@ Everything else is the link's and the app's own calls: `respond`, `stop(chatId)`
 
 ## Settings (`gadget-settings-v1`)
 
-The computer keeps each gadget's settings, and the part carries them whole. The gadget applies them, keeps a copy so it starts with them, and changes them itself from its quick controls.
+The computer keeps each gadget's settings, and the part carries them whole. The gadget applies them, keeps a copy so it starts with them, and changes them itself from its own menus.
 
 | Setting | Values | Before anyone changes it |
 | --- | --- | --- |

@@ -434,6 +434,7 @@ const char kClose[] = ICON("<path d=\"M7 7l10 10M17 7L7 17\"/>");
 const char kMinus[] = ICON("<path d=\"M6 12h12\"/>");
 const char kPlus[] = ICON("<path d=\"M12 6v12M6 12h12\"/>");
 const char kWifi[] = ICON("<path d=\"M5 12.5a10 10 0 0 1 14 0\"/><path d=\"M2 9a15 15 0 0 1 20 0\"/><path d=\"M8.5 16a5 5 0 0 1 7 0\"/><path d=\"M12 19.5h.01\"/>");
+const char kBolt[] = ICON("<path d=\"M13 3L6 13h5l-1 8 7-10h-5l1-8z\"/>");
 #undef ICON
 
 struct Button {
@@ -462,6 +463,39 @@ void round_button(Frame& f, const Button& b, Rgb border) {
   f.canvas.annulus(f.x(b.cx), f.y(b.cy), b.r * f.s, (b.r - 2) * f.s, border);
 }
 
+// The battery row: above "Quick controls", inside the volume dial's top, centred on this row.
+constexpr float kBatteryRow = 38, kBatteryW = 30, kBatteryH = 15, kBatteryLow = 15;
+
+/**
+ * A battery outline with its level, then a bolt while charging, then the percent; or the outline
+ * empty and "Unknown". Cream at a reading, honey while charging, clay when low, muted when unknown.
+ */
+void battery_row(Frame& f, Faces& faces, const BatteryGauge& b) {
+  Canvas& c = f.canvas;
+  const int percent = std::max(0, std::min(100, b.percent));
+  const Rgb tone = !b.known ? kMuted : b.charging ? kHoney : percent <= kBatteryLow ? kClay : kCream;
+  const Type small = f.type(Typeface::Sans, 15);
+  const std::string text = b.known ? std::to_string(percent) + "%" : "Unknown";
+  const float bolt = b.known && b.charging ? 16 : 0, gap = 6;
+  const float tw = c.measure(text, small) / f.s, total = kBatteryW + 3 + gap + (bolt ? bolt + 2 : 0) + tw;
+  const float left = kMid - total / 2, top = kBatteryRow - kBatteryH / 2;
+  // The outline: a 2-unit ring around the body, and the terminal's nub on the right.
+  c.fill_round_rect(f.x(left), f.y(top), kBatteryW * f.s, kBatteryH * f.s, 3 * f.s, tone);
+  c.fill_round_rect(f.x(left + 2), f.y(top + 2), (kBatteryW - 4) * f.s, (kBatteryH - 4) * f.s, 1.5f * f.s, kBlack);
+  c.fill_round_rect(f.x(left + kBatteryW + 0.5f), f.y(kBatteryRow - 3.5f), 2.5f * f.s, 7 * f.s, 1 * f.s, tone);
+  // The level, at least a sliver for a reading above nothing.
+  if (b.known && percent > 0) {
+    const float inner = kBatteryW - 8, w = std::max(1.5f, inner * percent / 100.0f);
+    c.fill_round_rect(f.x(left + 4), f.y(top + 4), w * f.s, (kBatteryH - 8) * f.s, 1 * f.s, tone);
+  }
+  float x = left + kBatteryW + 3 + gap;
+  if (bolt) {
+    icon(f, faces, kBolt, x + bolt / 2, kBatteryRow, bolt, kHoney);
+    x += bolt + 2;
+  }
+  c.text(f.x(x), c.baseline(f.y(kBatteryRow) - c.line_height(small) / 2, small), text.data(), text.size(), small, tone);
+}
+
 }  // namespace
 
 void draw_quick(Canvas& canvas, const View& view, Faces& faces, const QuickOptions& options) {
@@ -473,6 +507,7 @@ void draw_quick(Canvas& canvas, const View& view, Faces& faces, const QuickOptio
   f.canvas.arc(f.x(kMid), f.y(kMid), kEdge * f.s, (kEdge - 10) * f.s, kDialStart, kDialTurns, kTrack);
   f.canvas.arc(f.x(kMid), f.y(kMid), kEdge * f.s, (kEdge - 10) * f.s, kDialStart, kDialTurns * volume / 100.0f, kMuted);
   line(f, 56, "Quick controls", f.type(Typeface::Sans, 18), kMuted);
+  if (options.battery.shown) battery_row(f, faces, options.battery);
 
   const Type small = f.type(Typeface::Sans, 15);
   auto cell = [&](const Button& b, const char* svg, const std::string& text, Rgb color, Rgb border) {

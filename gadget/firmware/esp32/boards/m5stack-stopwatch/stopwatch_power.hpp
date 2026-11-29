@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "battery.hpp"
 #include "driver/i2c_master.h"
 
 namespace stopwatch {
@@ -32,6 +33,11 @@ class Power {
    * - ShortPress fires on release of a press shorter than ~800 ms.
    */
   RedEvent poll_red();
+  /**
+   * The M5PM1's battery readings: the cell's and VIN's millivolts and its GPIO inputs (the charger's
+   * CHG_STAT on GPIO2). Reads only; three I2C reads. False when the PM1 didn't answer.
+   */
+  bool read_battery(battery::Sample& out);
   /** Powers the board off via the M5PM1 (cuts 3.3V DC/DC; holding/pressing the red key boots it back up). */
   bool power_off();
 

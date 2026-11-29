@@ -7,7 +7,7 @@ This folder is the SDK: the contract, the firmware's portable core, and a build 
 | Path | What it holds |
 | --- | --- |
 | [`docs/contract.md`](docs/contract.md) | What a gadget builds against: pairing by introduction, what it is sent, its calls, the link's bytes, and setup over USB. Start here. |
-| `firmware/core/` | The gadget in portable C++17, with no board in it: the link (X25519, HKDF-SHA256, ChaCha20-Poly1305), keeping in step with the computer, recording, reading replies aloud, live voice (`include/botkins/live.hpp`), the setup lines on the USB port, and the screen (`include/botkins/draw.hpp`: the home screen and the quick-controls panel, drawn into any RGB565 frame). |
+| `firmware/core/` | The gadget in portable C++17, with no board in it: the link (X25519, HKDF-SHA256, ChaCha20-Poly1305), keeping in step with the computer, recording, reading replies aloud, live voice (`include/botkins/live.hpp`), the setup lines on the USB port, and the screen (`include/botkins/draw.hpp`: the home screen and the quick-controls panel, drawn into any RGB565 frame), and the menus (`include/botkins/nav.hpp`: Home and Settings side by side, a scrolling column of cards with a page for each, the gestures that move through them, and the slides drawn from offscreen surfaces). |
 | `firmware/host/` | A gadget on a computer: the same core with a folder for its flash and WAV files for its microphone and speaker; and `botkins-gadget-screens`, which draws every screen to PNG files. |
 | `firmware/esp32/` | The ESP-IDF project for real boards. |
 | `tests/` | The compiled gadget against the computer's real link (`mobile/link-host`) with the demo backend, directly, through the real relay (`mobile/relay/node`), and with live voice against a stand-in for Gemini Live. |

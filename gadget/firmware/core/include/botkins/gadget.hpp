@@ -197,6 +197,12 @@ class Gadget {
   // ── Wi-Fi changed by a person at the gadget ──
   /** The saved networks' names, most recent first; `current` the one in use or being joined. Never a password. */
   std::vector<std::string> saved_networks(std::string* current = nullptr);
+  /** Starts a non-blocking Wi-Fi scan for nearby networks. */
+  bool scan_networks();
+  /** True while a Wi-Fi scan is in progress. */
+  bool scanning_networks();
+  /** Nearby networks from the last completed scan, strongest first. */
+  std::vector<ScannedNetwork> scanned_networks(uint32_t* generation = nullptr);
   /**
    * Tries a network: joins it, and keeps it (first among the saved networks) once it gives the gadget an
    * address within Board::wifi_trial_ms. If it doesn't (a wrong password, out of range), the gadget goes

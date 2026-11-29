@@ -43,8 +43,21 @@ struct PsramFirst {
 };
 }  // namespace
 
+Screen::PsramScope::PsramScope() { heap_caps_malloc_extmem_enable(0); }
+Screen::PsramScope::~PsramScope() { heap_caps_malloc_extmem_enable(CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL); }
+
 bool Screen::begin(uint16_t* frame, int width, int height) {
   canvas_.reset(new botkins::Canvas(frame, width, height, true));  // the panel takes big-endian pixels
+  // The slides' two surfaces: PSRAM only (internal RAM is for Wi-Fi, TLS and the live voice).
+  const size_t pixels = (size_t)width * height;
+  surfaces_ = static_cast<uint16_t*>(heap_caps_calloc(pixels * 2, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (surfaces_) nav_.set_surfaces(surfaces_, surfaces_ + pixels);
+  else ESP_LOGW(TAG, "no PSRAM for the slide surfaces: slides show their end at once");
+  // A list in motion: its cards drawn once, three screens tall (the longest page fits), PSRAM only.
+  tall_ = static_cast<uint16_t*>(heap_caps_calloc(pixels * 3, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (tall_) nav_.set_scroll_surface(tall_, height * 3);
+  else ESP_LOGW(TAG, "no PSRAM for the scroll surface: each frame of a scroll is drawn whole");
+  nav_.set_deferred_slides(true);  // a slide's rows go from the surfaces to the panel in the flush
   if (!canvas_->set_fonts(serif_start, (size_t)(serif_end - serif_start), sans_start, (size_t)(sans_end - sans_start))) {
     ESP_LOGE(TAG, "the fonts can't be read");
     canvas_.reset();
@@ -146,6 +159,15 @@ void Screen::draw(const botkins::View& view, Mode mode, float slider_pos, bool p
   if (!canvas_) return;
   PsramFirst psram;
   paint(view, mode, slider_pos, powering_off);
+  nav_.invalidate();  // the frame holds something else now
+}
+
+botkins::NavRenderer::Result Screen::draw_nav(const botkins::View& view, const botkins::NavFrame& frame) {
+  if (!canvas_) return {};
+  PsramFirst psram;
+  botkins::HomeOptions options;
+  options.stop_hint = "Tap or blue stops it";
+  return nav_.render(*canvas_, faces_, frame, view, options);
 }
 
 void Screen::paint(const botkins::View& view, Mode mode, float slider_pos, bool powering_off) {
@@ -154,13 +176,7 @@ void Screen::paint(const botkins::View& view, Mode mode, float slider_pos, bool 
     return;
   }
   if (mode == Mode::Wifi) {
-    WifiMenu::draw(*canvas_, wifi_);
-    return;
-  }
-  if (mode == Mode::Quick) {
-    botkins::QuickOptions options;
-    options.wifi = true;  // this board has a local Wi-Fi editor
-    botkins::draw_quick(*canvas_, view, faces_, options);
+    WifiMenu::draw(*canvas_, faces_, wifi_);
     return;
   }
   botkins::HomeOptions options;
@@ -169,10 +185,9 @@ void Screen::paint(const botkins::View& view, Mode mode, float slider_pos, bool 
   botkins::draw_home(*canvas_, view, faces_, options);
 }
 
-bool Screen::warm(const botkins::View& shown, Mode shown_mode) {
+bool Screen::warm(const botkins::View& shown) {
   using botkins::View;
-  if (!canvas_ || shown.stage != View::Stage::Online || !shown.faces || shown.faces->empty()) return false;
-  if (shown_mode == Mode::PowerOff || shown_mode == Mode::Wifi) return false;
+  if (!canvas_ || !surfaces_ || shown.stage != View::Stage::Online || !shown.faces || shown.faces->empty()) return false;
   // A new set of faces (another look, or one more pose of it arrived): from the start again. What
   // is drawn already costs a redraw only.
   if (shown.faces.get() != warm_faces_) {
@@ -184,8 +199,8 @@ bool Screen::warm(const botkins::View& shown, Mode shown_mode) {
     const char* pose;
     const char* variant;
   };
-  static const Ahead kAhead[] = {{"ready", ""},     {"listening", ""}, {"working", ""},   {"working", "writing"}, {"speaking", "reply"},
-                                 {"needs", ""},     {"waiting", ""},   {"sleepy", ""},    {"ready", "quick"}};
+  static const Ahead kAhead[] = {{"ready", ""}, {"listening", ""}, {"working", ""}, {"working", "writing"}, {"speaking", "reply"},
+                                 {"needs", ""}, {"waiting", ""},   {"sleepy", ""}};
   constexpr int kCount = sizeof kAhead / sizeof kAhead[0];
   for (; warm_next_ < kCount; warm_next_++) {
     const char* pose = kAhead[warm_next_].pose;
@@ -199,19 +214,22 @@ bool Screen::warm(const botkins::View& shown, Mode shown_mode) {
     v.text.clear();
     v.heard.clear();
     v.notice.clear();
-    Mode mode = Mode::Home;
+    botkins::HomeOptions options;
     const std::string p = pose;
     if (p == "listening") v.listening = true;
     else if (p == "working") v.phase = variant == "writing" ? "writing" : "working", v.steps = 1;
     else if (p == "speaking") v.speaking = true;
     else if (p == "needs") v.phase = "request", v.request.id = "ahead", v.request.kind = "permission", v.request.title = "Ahead";
     else if (p == "waiting") v.stage = View::Stage::Connecting;
-    else if (p == "sleepy") mode = Mode::Dimmed;
-    if (variant == "quick") mode = Mode::Quick;
+    else if (p == "sleepy") options.dimmed = true;
     if (variant == "writing" || variant == "reply") v.text = "Ahead.";
     PsramFirst psram;
-    paint(v, mode);
-    paint(shown, shown_mode);
+    // Into the second surface, away from the panel's frame; the renderer draws it again when it needs it.
+    uint16_t* frame = canvas_->pixels();
+    canvas_->set_pixels(surfaces_ + (size_t)canvas_->width() * canvas_->height());
+    botkins::draw_home(*canvas_, v, faces_, options);
+    canvas_->set_pixels(frame);
+    nav_.invalidate_surfaces();
     warm_next_++;
     return true;
   }

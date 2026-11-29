@@ -152,6 +152,15 @@ Power::RedEvent Power::poll_red() {
   return short_press ? RedEvent::ShortPress : RedEvent::None;
 }
 
+bool Power::read_battery(battery::Sample& out) {
+  uint8_t cell[2], vin[2], pins;
+  if (!pm1_ || !pm1_read(battery::kCellReg, cell, 2) || !pm1_read(battery::kVinReg, vin, 2) || !pm1_read(battery::kGpioInReg, &pins, 1)) return false;
+  out.cell_mv = battery::millivolts(cell);
+  out.vin_mv = battery::millivolts(vin);
+  out.gpio_in = pins;
+  return true;
+}
+
 bool Power::power_off() {
   if (!pm1_) return false;
   set_amplifier(false);
