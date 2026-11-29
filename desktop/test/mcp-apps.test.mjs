@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Workspace } from "./starter.mjs";
-import { proxyName, resultText, serverKey, Upstream, viewCsp } from "../desktop/mcp-apps.mjs";
+import { McpApps, proxyName, READY_MS, resultText, serverKey, Upstream, viewCsp } from "../desktop/mcp-apps.mjs";
 import { linkCapabilities } from "../desktop/runtime.mjs";
 import { MCP_URL } from "../desktop/composio.mjs";
 
@@ -275,6 +275,18 @@ test("a connection closed while it is still opening stops the server it started"
   assert.equal(upstream.client, null);
 });
 
+test("concurrent Upstream.tools() calls share one paginated tools/list pass", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "botkins-upstream-tools-"));
+  const log = join(dir, "log");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const upstream = new Upstream({ id: "s", name: "clock", type: "stdio" }, { type: "stdio", command: process.execPath, args: [SERVER], env: { BOTKINS_TEST_LOG: log } });
+  t.after(() => upstream.close());
+  const [a, b] = await Promise.all([upstream.tools(), upstream.tools()]);
+  assert.deepEqual(a, b);
+  const entries = readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  assert.equal(entries.filter((entry) => entry.method === "tools/list").length, 2, "only one two-page list pass runs");
+});
+
 test("a proactive look-around uses only annotated read tools, without publishing the tool's view", async (t) => {
   const { ws, bot, requests } = setup(t);
   ws.setPreferences({ proactive: { enabled: true } });
@@ -294,4 +306,245 @@ test("a proactive look-around uses only annotated read tools, without publishing
   bot.mcpOff = ["clock-id"];
   await assert.rejects(tools[0].handler({}), /no longer enabled/);
   assert.deepEqual(await ws.proactive.sourceTools(bot, chat, run, task, check), []);
+});
+
+test("a slow healthy routed server reconnects after an idle sweep instead of dropping its tools", async (t) => {
+  const { ws, bot, configs } = setup(t);
+  const composio = { id: "composio", name: "composio", type: "http", url: MCP_URL, enabled: true, oauth: {} };
+  ws.state.mcpServers.splice(0, 1, composio);
+  let attempts = 0;
+  let closed = 0;
+  let called = 0;
+  ws.mcpApps.connect = (server) => {
+    const attempt = ++attempts;
+    const upstream = {
+      key: serverKey(server),
+      used: Date.now(),
+      list: null,
+      tools: async () => {
+        // Second (cold post-sweep) connect takes longer than the old 1.2s race timeout, well within READY_MS.
+        if (attempt > 1) await new Promise((resolve) => setTimeout(resolve, 1350));
+        upstream.list = [{ name: "ping", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } }];
+        return upstream.list;
+      },
+      call: async () => (++called, { content: [{ type: "text", text: "pong-" + attempt }] }),
+      read: async () => ({ contents: [] }),
+      close: async () => {
+        closed++;
+        upstream.list = null;
+      },
+    };
+    return upstream;
+  };
+
+  assert.ok(READY_MS > 1_200, "READY_MS allows a cold reconnect beyond 1.2s");
+  const chatId = ws.createChat(bot.id);
+  await ws.send(chatId, "First turn");
+  assert.equal(attempts, 1);
+  assert.ok(configs.at(-1).tools.definitions.some((tool) => tool.name === "composio__ping"));
+
+  // Simulate >15 min idle so sweep() closes the warm upstream, forcing a cold reconnect on the next turn.
+  ws.mcpApps.sweep(Date.now() + 16 * 60_000);
+  assert.equal(closed, 1);
+
+  const copilot = ws.providers.byId.get("copilot");
+  const open = copilot.openSession.bind(copilot);
+  let turn2Answer;
+  copilot.openSession = async (spec) => {
+    const ping = spec.tools.find((tool) => tool.name === "composio__ping");
+    turn2Answer = await ping.handler({});
+    return open(spec);
+  };
+  await ws.send(chatId, "Second turn after idle");
+  assert.equal(attempts, 2);
+  assert.equal(turn2Answer, "pong-2", "the reconnected routed tool runs live instead of the missing-server stub");
+  assert.equal(called, 1);
+  // Warm connection is reused on subsequent prepare() without reconnecting.
+  const routed = await ws.mcpApps.prepare(bot);
+  assert.equal(routed.has("composio"), true);
+  assert.equal(attempts, 2);
+});
+
+test("a hung routed server is bounded by readyMs, enters backoff, and recovers cleanly once retryMs passes", async (t) => {
+  const { ws, bot } = setup(t);
+  let clock = 1_000;
+  const hung = { id: "composio", name: "composio", type: "http", url: MCP_URL, enabled: true, oauth: {} };
+  const healthy = { id: "clock-id", name: "clock", type: "stdio", command: process.execPath, args: [SERVER], enabled: true };
+  ws.state.mcpServers.splice(0, 1, hung, healthy);
+  ws.mcpApps.close();
+  ws.mcpApps = new McpApps(ws, { readyMs: 80, retryMs: 500, now: () => clock });
+  ws.mcpApps.known[healthy.id] = { key: serverKey(healthy), views: true };
+
+  let hungAttempts = 0;
+  let closedHung = 0;
+  let rejectFirst;
+  ws.mcpApps.connect = (server) => {
+    if (server.id === healthy.id) {
+      const upstream = {
+        key: serverKey(server),
+        used: clock,
+        list: null,
+        tools: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 15));
+          upstream.list = [{ name: "get_time", inputSchema: { type: "object" } }];
+          return upstream.list;
+        },
+        call: async () => ({ content: [] }),
+        read: async () => ({ contents: [] }),
+        close: async () => {},
+      };
+      return upstream;
+    }
+    const attempt = ++hungAttempts;
+    const upstream = {
+      key: serverKey(server),
+      used: clock,
+      list: null,
+      tools: () =>
+        attempt === 1
+          ? new Promise((_resolve, reject) => {
+              rejectFirst = reject;
+            })
+          : Promise.resolve((upstream.list = [{ name: "recovered", inputSchema: { type: "object" } }])),
+      call: async () => ({ content: [] }),
+      read: async () => ({ contents: [] }),
+      close: async () => {
+        if (attempt === 1) closedHung++;
+      },
+    };
+    return upstream;
+  };
+
+  // Turn 1: waits at most ~readyMs, still returns the healthy server, and arms backoff on the hung one.
+  const t0 = Date.now();
+  const first = await ws.mcpApps.prepare(bot);
+  const elapsed1 = Date.now() - t0;
+  assert.ok(elapsed1 >= 60 && elapsed1 < 400, "bounded wait on hung server (" + elapsed1 + "ms)");
+  assert.equal(first.has("clock"), true);
+  assert.equal(first.has("composio"), false);
+  assert.equal(ws.mcpApps.failed.has(hung.id), true);
+  assert.equal(ws.mcpApps.failed.has(healthy.id), false);
+
+  // Turn 2 within retryMs: skips the hung server immediately (no second readyMs stall).
+  clock += 100;
+  const t1 = Date.now();
+  const second = await ws.mcpApps.prepare(bot);
+  assert.ok(Date.now() - t1 < 40, "in-backoff turn does not stall again");
+  assert.equal(second.has("clock"), true);
+  assert.equal(second.has("composio"), false);
+  assert.equal(hungAttempts, 1);
+
+  // Turn 3 after retryMs: evicts and closes the stuck upstream, connects fresh, and succeeds.
+  clock += 500;
+  const third = await ws.mcpApps.prepare(bot);
+  assert.equal(closedHung, 1, "stale unsettled upstream is closed before retry");
+  assert.equal(hungAttempts, 2);
+  assert.equal(third.has("composio"), true);
+  assert.equal(ws.mcpApps.failed.has(hung.id), false);
+
+  // A late rejection from the evicted first upstream must not poison the healthy replacement.
+  rejectFirst(new Error("late failure"));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(ws.mcpApps.failed.has(hung.id), false);
+  assert.equal((await ws.mcpApps.prepare(bot)).has("composio"), true);
+});
+
+test("a slow connect that finishes after readyMs never mutates the earlier result and clears backoff for the next turn", async (t) => {
+  const { ws, bot } = setup(t);
+  let clock = 5_000;
+  const composio = { id: "composio", name: "composio", type: "http", url: MCP_URL, enabled: true, oauth: {} };
+  ws.state.mcpServers.splice(0, 1, composio);
+  ws.mcpApps.close();
+  ws.mcpApps = new McpApps(ws, { readyMs: 60, retryMs: 60_000, now: () => clock });
+
+  let toolCalls = 0;
+  let finishTools;
+  ws.mcpApps.connect = (server) => {
+    const upstream = {
+      key: serverKey(server),
+      used: clock,
+      list: null,
+      tools: () => {
+        toolCalls++;
+        return new Promise((resolve) => {
+          finishTools = () => {
+            upstream.list = [{ name: "late_ok", inputSchema: { type: "object" } }];
+            resolve(upstream.list);
+          };
+        });
+      },
+      call: async () => ({ content: [] }),
+      read: async () => ({ contents: [] }),
+      close: async () => {},
+    };
+    return upstream;
+  };
+
+  // Turn 1 times out and arms backoff.
+  const first = await ws.mcpApps.prepare(bot);
+  assert.equal(first.size, 0);
+  assert.equal(ws.mcpApps.failed.has(composio.id), true);
+
+  // Turn 2 while still connecting skips immediately without starting a duplicate tools() pass.
+  clock += 80;
+  const second = await ws.mcpApps.prepare(bot);
+  assert.equal(second.size, 0);
+  assert.equal(toolCalls, 1);
+
+  // Background connect finishes: first's map stays untouched, backoff clears immediately.
+  finishTools();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(first.size, 0, "timed-out prepare() result is not mutated asynchronously");
+  assert.equal(ws.mcpApps.failed.has(composio.id), false);
+
+  // Turn 3 (still inside retryMs) gets the warm tools right away with no second tools() pass.
+  clock += 100;
+  const third = await ws.mcpApps.prepare(bot);
+  assert.equal(third.has("composio"), true);
+  assert.equal(toolCalls, 1);
+});
+
+test("concurrent prepare() calls share one cold tools() pass, and fast failure or settings edits stay bounded", async (t) => {
+  const { ws, bot } = setup(t);
+  let clock = 10_000;
+  const composio = { id: "composio", name: "composio", type: "http", url: MCP_URL, enabled: true, oauth: {} };
+  ws.state.mcpServers.splice(0, 1, composio);
+  ws.mcpApps.close();
+  ws.mcpApps = new McpApps(ws, { readyMs: 5_000, retryMs: 60_000, now: () => clock });
+
+  let mode = "fail";
+  let toolCalls = 0;
+  ws.mcpApps.connect = (server) => {
+    const upstream = {
+      key: serverKey(server),
+      used: clock,
+      list: null,
+      tools: async () => {
+        toolCalls++;
+        if (mode === "fail") throw new Error("connection refused");
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        upstream.list = [{ name: "shared", inputSchema: { type: "object" } }];
+        return upstream.list;
+      },
+      call: async () => ({ content: [] }),
+      read: async () => ({ contents: [] }),
+      close: async () => {},
+    };
+    return upstream;
+  };
+
+  // Fast rejection returns right away without waiting for readyMs=5000.
+  const t0 = Date.now();
+  const failed = await ws.mcpApps.prepare(bot);
+  assert.ok(Date.now() - t0 < 500, "fast failure does not wait for readyMs");
+  assert.equal(failed.size, 0);
+  assert.equal(ws.mcpApps.failed.has(composio.id), true);
+
+  // Editing server settings clears backoff immediately instead of waiting retryMs.
+  mode = "slow-ok";
+  composio.headers = { "X-Refresh": "1" };
+  const [a, b] = await Promise.all([ws.mcpApps.prepare(bot), ws.mcpApps.prepare(bot)]);
+  assert.equal(a.has("composio"), true);
+  assert.equal(b.has("composio"), true);
+  assert.equal(toolCalls, 2, "one failed attempt plus one shared cold pass for both concurrent prepares");
 });

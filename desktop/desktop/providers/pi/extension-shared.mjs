@@ -106,7 +106,37 @@ export function makeBotkinsExtension(file, { mcp = true } = {}) {
         // Telemetry never interrupts the harness.
       }
     };
+    const syncSourcesOnlyTools = (state) => {
+      if (!state?.sourcesOnly || typeof pi.setActiveTools !== "function" || typeof pi.getAllTools !== "function") return;
+      const allowed = new Set(Array.isArray(state.allowedTools) ? state.allowedTools : []);
+      if (allowed.size === 0) {
+        pi.setActiveTools([]);
+        return;
+      }
+      const keep = [];
+      for (const tool of pi.getAllTools() ?? []) {
+        const name = String(tool?.name ?? "");
+        if (!name) continue;
+        const source = tool?.sourceInfo;
+        const piMcp = source?.path === "builtin:mcp" && source.source === "builtin";
+        const ompMcp = source?.path === `<mcp:${name}>` && source.source === "mcp";
+        const piMcpServer = piMcp && Array.isArray(tool?.namespace?.aliases) && tool.namespace.aliases.length === 1
+          ? tool.namespace.aliases[0] : undefined;
+        const registryServer = ((piMcp || ompMcp) ? tool.mcpServerName : undefined) ?? piMcpServer;
+        if (registryServer !== "botkins") continue;
+        const remote = tool.mcpToolName;
+        if (remote
+          ? allowed.has(remote)
+          : [...allowed].some((entry) => name === "mcp__botkins__" + entry || name === "mcp__botkins__" + entry.replace(/[^A-Za-z0-9_]/g, "_"))) {
+          keep.push(name);
+        }
+      }
+      // On Pi, builtin:mcp registers bridge tools asynchronously after before_agent_start; only
+      // narrow via setActiveTools when OMP already exposes them or Pi's registry already lists them.
+      if (!mcp || keep.length > 0) pi.setActiveTools(keep);
+    };
     const startWatch = (ctx) => {
+      syncSourcesOnlyTools(read() ?? first);
       publishInventory(ctx);
       clearInterval(watch);
       const stopAt = Date.now() + INVENTORY_WATCH_MS;
@@ -146,12 +176,14 @@ export function makeBotkinsExtension(file, { mcp = true } = {}) {
       pi.on("before_agent_start", async (event, ctx) => {
         const now = read() ?? first;
         register(now.servers);
+        syncSourcesOnlyTools(now);
         publishInventory(ctx);
         return { systemPrompt: botkinsPrompt(event.systemPrompt, String(now.prompt ?? "")) };
       });
     } else {
       pi.on("before_agent_start", async (event, ctx) => {
         const now = read() ?? first;
+        syncSourcesOnlyTools(now);
         publishInventory(ctx);
         return { systemPrompt: botkinsPrompt(event.systemPrompt, String(now.prompt ?? "")) };
       });

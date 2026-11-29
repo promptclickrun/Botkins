@@ -382,3 +382,57 @@ test("OMP inventory maps aliased plugin servers across tools and /mcp test probe
   assert.ok(!inv.choices.some((c) => c.source?.startsWith("bkp_") || c.name === "revoked"), "internal aliases and revoked tools stay hidden");
   await session.close();
 });
+
+test("OMP sourcesOnly restricts launch flags, disables autoqa/goal/plan in overlay, omits external servers, and enforces dispatch", { skip }, async (t) => {
+  const bridge = new ToolBridge();
+  const { provider, seen } = setup(bridge);
+  t.after(async () => {
+    await provider.stop();
+    await bridge.stop();
+  });
+
+  const sourceRead = { name: "source_read", description: "Read source", parameters: { type: "object", properties: {} }, handler: async () => "ok" };
+
+  // Empty allowlist: --no-tools --no-lsp --no-context-files, autoqa/goal/plan disabled, mcp.json empty.
+  const empty = await provider.openSession(spec({ sessionId: "omp-so-empty", temporary: true, sourcesOnly: true, tools: [] }));
+  await empty.start();
+  const emptyStart = seen().filter((e) => e.started).at(-1).started;
+  assert.ok(emptyStart.args.includes("--no-tools"));
+  assert.ok(emptyStart.args.includes("--no-lsp"));
+  assert.ok(emptyStart.args.includes("--no-context-files"));
+  assert.match(emptyStart.overlay, /dev:\n  autoqa: false/);
+  assert.match(emptyStart.overlay, /goal:\n  enabled: false/);
+  assert.match(emptyStart.overlay, /plan:\n  enabled: false/);
+  assert.deepEqual(emptyStart.config, { mcpServers: {} });
+  assert.equal(emptyStart.described.sourcesOnly, true);
+  assert.deepEqual(emptyStart.described.allowedTools, []);
+  await empty.close();
+
+  // Supplied source tools: ONLY botkins in mcp.json; permission denies built-ins (including report_issue), external MCP, and unlisted bridge tools.
+  const allowed = await provider.openSession(spec({ sessionId: "omp-so-tools", sourcesOnly: true, tools: [sourceRead] }));
+  await allowed.start();
+  const allowedStart = seen().filter((e) => e.started).at(-1).started;
+  assert.deepEqual(Object.keys(allowedStart.config.mcpServers), ["botkins"]);
+  assert.match(allowedStart.overlay, /dev:\n  autoqa: false/);
+
+  let permissionCalls = 0;
+  allowed.spec.handlers = { permission: async () => { permissionCalls++; return { allow: true }; } };
+  allowed.turn = { calls: new Map(), rows: new Map() };
+  assert.equal(await allowed.permission({ toolCallId: "1", toolName: "report_issue", input: {}, native: true }), false);
+  assert.equal(await allowed.permission({ toolCallId: "2", toolName: "bash", input: { command: "pwd" }, native: true }), false);
+  assert.equal(await allowed.permission({ toolCallId: "3", toolName: "mcp__files_get", registryServer: "files", registryTool: "get" }), false);
+  assert.equal(await allowed.permission({ toolCallId: "4", toolName: "mcp__botkins_other", registryServer: "botkins", registryTool: "other" }), false);
+  assert.equal(await allowed.permission({ toolCallId: "5", toolName: "mcp__botkins_source_read", registryServer: "botkins", registryTool: "source_read" }), true);
+  assert.equal(permissionCalls, 0, "sourcesOnly refuses disallowed tools before consulting handlers.permission");
+  allowed.turn = null;
+  await allowed.close();
+
+  // Switching same session back to normal mode restarts OMP with standard config and without --no-tools.
+  const normal = await provider.openSession(spec({ sessionId: "omp-so-tools", sourcesOnly: false, tools: [sourceRead] }));
+  await normal.start();
+  const normalStart = seen().filter((e) => e.started).at(-1).started;
+  assert.equal(seen().filter((e) => e.started).length, 3);
+  assert.ok(!normalStart.args.includes("--no-tools"));
+  assert.doesNotMatch(normalStart.overlay, /autoqa: false/);
+  await normal.close();
+});

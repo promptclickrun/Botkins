@@ -33,7 +33,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CopilotClient, CopilotRequestHandler, CopilotWebSocketCloseStatus, CopilotWebSocketHandler, RuntimeConnection, defineTool as sdkTool } from "@microsoft/copilot-sdk";
-import { ModelProvider, ProviderSession, usageData } from "../provider.mjs";
+import { ModelProvider, ProviderSession, typedSchema, usageData } from "../provider.mjs";
+export { typedSchema };
 import { resumeOrRecover } from "../sessions.mjs";
 import { QUIET_CHECK_MS, watchQuiet } from "../liveness.mjs";
 import { decide } from "./permissions.mjs";
@@ -66,32 +67,6 @@ const sdkTools = (tools) =>
     sdkTool(name, { description, parameters: typedSchema(parameters), handler: spoken(name, handler), skipPermission, defer }),
   );
 /**
- * A tool's schema with a `type` on every `enum` and `const` that has none, taken from its values.
- * Gemini models turn a whole request down ("400 invalid request body") when one tool has an
- * untyped enum in some places, such as inside the items of one of an anyOf's choices. The other
- * models don't mind the type. A schema from an MCP app is passed on as its server wrote it, so
- * this is done here for every tool rather than in each tool's source. The schema given is not changed.
- */
-export function typedSchema(schema) {
-  if (Array.isArray(schema)) return schema.map(typedSchema);
-  if (!schema || typeof schema !== "object") return schema;
-  const out = {};
-  for (const [key, value] of Object.entries(schema)) {
-    // `enum`, `const`, `default` and `examples` hold values, not schemas.
-    if (SCHEMA_VALUES.has(key)) out[key] = value;
-    // `properties` and the like are maps of schemas, whose keys are names (a property may be called "const").
-    else if (SCHEMA_MAPS.has(key) && value && typeof value === "object" && !Array.isArray(value))
-      out[key] = Object.fromEntries(Object.entries(value).map(([name, entry]) => [name, typedSchema(entry)]));
-    else out[key] = typedSchema(value);
-  }
-  if (out.type === undefined) {
-    const values = Array.isArray(out.enum) ? out.enum : Object.hasOwn(out, "const") ? [out.const] : null;
-    const type = values?.length ? valueType(values) : null;
-    if (type) out.type = type;
-  }
-  return out;
-}
-/**
  * The answer to a sign-in that GitHub finished but the runtime hasn't kept yet, or undefined.
  * - "needs-plaintext-consent": the computer has no keychain (a Linux server, a container), so the
  *   runtime asks before it keeps the sign-in in a file in its own folder, as the GitHub CLI does.
@@ -106,16 +81,6 @@ export function loginAnswer(result) {
     return chosen?.selectionId;
   }
   return undefined;
-}
-const SCHEMA_VALUES = new Set(["enum", "const", "default", "examples"]);
-const SCHEMA_MAPS = new Set(["properties", "patternProperties", "$defs", "definitions", "dependentSchemas"]);
-/** The one JSON Schema type of all these values, or null when they differ or are null. */
-function valueType(values) {
-  const types = new Set(values.map((v) => (Number.isInteger(v) ? "integer" : typeof v === "number" ? "number" : typeof v)));
-  // Whole numbers among fractions are numbers.
-  if (types.size === 2 && types.has("integer") && types.has("number")) return "number";
-  const [only] = types;
-  return types.size === 1 && ["string", "integer", "number", "boolean"].includes(only) ? only : null;
 }
 /**
  * A Botkins tool's handler as the runtime gets it. When a tool throws, the runtime tells the

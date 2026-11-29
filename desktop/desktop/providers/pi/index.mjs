@@ -129,6 +129,16 @@ const OMP_CONFIG = [
   "  reminders: false",
   "",
 ].join("\n");
+/** Additional OMP config for sources-only turns: disables built-in autoqa (`report_issue`), goal and plan tools. */
+const OMP_SOURCES_ONLY_CONFIG = OMP_CONFIG + [
+  "dev:",
+  "  autoqa: false",
+  "goal:",
+  "  enabled: false",
+  "plan:",
+  "  enabled: false",
+  "",
+].join("\n");
 const MAX_LIVE = 8;
 /** Pi's session ids: letters, digits, `.`, `_` and `-`, starting and ending with a letter or digit. */
 const piSessionId = (id) => (/^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,126}[A-Za-z0-9])?$/.test(id) ? id : uuidFor(id));
@@ -453,7 +463,7 @@ class PiSession extends ProviderSession {
     this.spec = spec;
     this.id = spec.sessionId;
     this.model = { ...spec.model };
-    this.skills = skillSupport(spec);
+    this.skills = spec.sourcesOnly ? { list: [], instructions: "", tools: [] } : skillSupport(spec);
     this.handlers = new Set();
     this.mode = "interactive";
     this.turn = null;
@@ -479,15 +489,18 @@ class PiSession extends ProviderSession {
     const servers = {};
     // Harness name → Botkins name, for the servers of plugins (pluginAlias).
     this.aliases = new Map();
-    for (const [name, server] of Object.entries(await serversWithTokens(spec))) {
-      if (name === BRIDGE) continue;
-      const entry = this.provider.serverRecord(server);
-      if (!entry) continue;
-      const shown = isPluginServer(name) ? pluginAlias(name) : name;
-      if (shown !== name) this.aliases.set(shown, name);
-      servers[shown] = server.oauthId ? { ...entry, oauthId: server.oauthId } : entry;
+    if (!spec.sourcesOnly) {
+      for (const [name, server] of Object.entries(await serversWithTokens(spec))) {
+        if (name === BRIDGE) continue;
+        const entry = this.provider.serverRecord(server);
+        if (!entry) continue;
+        const shown = isPluginServer(name) ? pluginAlias(name) : name;
+        if (shown !== name) this.aliases.set(shown, name);
+        servers[shown] = server.oauthId ? { ...entry, oauthId: server.oauthId } : entry;
+      }
     }
-    if (this.bridge) {
+    const specTools = spec.tools ?? [];
+    if (this.bridge && (!spec.sourcesOnly || specTools.length > 0)) {
       const entry = this.provider.serverRecord({ type: "http", url: this.bridge.url, headers: this.bridge.headers });
       // Pi defaults to 60 seconds per MCP call. A person has five minutes to answer a secure prompt.
       if (entry) servers[BRIDGE] = this.provider.runtime === PI_ID ? { ...entry, timeout: BRIDGE_CALL_TIMEOUT_S } : entry;
@@ -496,6 +509,10 @@ class PiSession extends ProviderSession {
       providers: (spec.inference?.providers ?? []).map(({ name, config }) => ({ name, config })),
       servers,
       prompt: (spec.instructions ?? "") + (this.bridge && this.planTools().length ? "\n\n" + PLAN_INSTRUCTIONS + "\n\n" : "") + this.skills.instructions + (spec.context ?? ""),
+      ...(spec.sourcesOnly && {
+        sourcesOnly: true,
+        allowedTools: specTools.map((tool) => tool.name),
+      }),
       // A plugin's preToolUse hook sees every tool call, Botkins' own too, as on Copilot (extension-shared.mjs).
       ...(this.hook("onPreToolUse") && { preToolUse: true }),
       // And its postToolUse / postToolUseFailure hook every result.
@@ -567,14 +584,21 @@ class PiSession extends ProviderSession {
     // bridge's tools once, when it connects, and keeps that list for as long as the process runs.
     // A warmed process started with none would leave the conversation without Botkins' tools until
     // Pi restarts. Each tool checks for its turn itself and refuses to run without one.
-    const tools = [...spec.tools, ...this.skills.tools, ...this.planTools()];
-    const bridgeShape = provider.runtime === OMP_ID
+    const specTools = spec.tools ?? [];
+    const tools = spec.sourcesOnly ? [...specTools] : [...specTools, ...this.skills.tools, ...this.planTools()];
+    const needsBridge = !spec.sourcesOnly || tools.length > 0;
+    const bridgeShape = provider.runtime === OMP_ID || spec.sourcesOnly
       ? hash(tools.map(({ name, description, parameters }) => ({ name, description: description ?? "", parameters: parameters ?? null })))
       : null;
     this.bridgeShape = bridgeShape;
-    const bridgeKey = spec.temporary ? undefined : provider.bridgeKey(spec.sessionId, bridgeShape);
-    this.bridge ??= await provider.bridge?.open(tools, bridgeKey ? { key: bridgeKey } : {});
-    this.bridge?.set(tools);
+    if (needsBridge) {
+      const bridgeKey = spec.temporary ? undefined : provider.bridgeKey(spec.sessionId, bridgeShape);
+      this.bridge ??= await provider.bridge?.open(tools, bridgeKey ? { key: bridgeKey } : {});
+      this.bridge?.set(tools);
+    } else if (this.bridge) {
+      this.bridge.close();
+      this.bridge = null;
+    }
     const known = provider.sessions.get(spec.sessionId);
     const folderChanged = !!(known && known.folder !== spec.folder);
     const described = await this.describe();
@@ -978,6 +1002,15 @@ class PiSession extends ProviderSession {
     turn.calls?.set(call.toolCallId, { name, server });
     // A name alone is not the bridge: Pi's or OMP's registry must say the tool is Botkins' own.
     if (server === BRIDGE && !(this.bridge && call.registryServer === BRIDGE && !call.managed && !call.sandboxEscape)) return false;
+    // A sources-only turn allows only the supplied bridge tools: never built-in harness tools or external MCP servers.
+    if (this.spec.sourcesOnly) {
+      if (server !== BRIDGE) return false;
+      const allowed = (this.spec.tools ?? []).some((tool) =>
+        (call.registryTool && tool.name === call.registryTool) ||
+        (!call.registryTool && (tool.name === name || tool.name.replace(/[^A-Za-z0-9_]/g, "_") === name)),
+      );
+      if (!allowed) return false;
+    }
     // Pi keeps every server Botkins gave it registered, so its tool list stays the same; one this
     // turn doesn't have (the person writing may not use it, or its plugin was switched off) does
     // nothing. (A Pi package's own server isn't Botkins'.)
@@ -1454,7 +1487,7 @@ class PiSession extends ProviderSession {
     // Asking for the menu during a turn must never restart its process.
     const activeTurn = !!this.turn;
     const live = activeTurn ? this.live : await this.start();
-    const configured = Object.entries(this.spec.mcpServers ?? {}).filter(([name]) => name !== BRIDGE);
+    const configured = this.spec.sourcesOnly ? [] : Object.entries(this.spec.mcpServers ?? {}).filter(([name]) => name !== BRIDGE);
     const configuredNames = configured.map(([name]) => name);
     const supportedNames = [];
     const unsupported = new Set();
@@ -1569,7 +1602,7 @@ class PiSession extends ProviderSession {
       }
     }
     const inventory = buildInventory({ name: this.provider.name, tools: botkinsTools, servers, native: skillChoices(this.skills.list), compact: true });
-    if (this.provider.packages.activePaths().length) {
+    if (!this.spec.sourcesOnly && this.provider.packages.activePaths().length) {
       const taken = new Set(inventory.choices.flatMap((item) => [item.command, ...(item.aliases ?? [])]));
       for (const cmd of commands) {
         if (!cmd?.name || taken.has(cmd.name)) continue;
@@ -1711,6 +1744,7 @@ export class PiProvider extends ModelProvider {
   /** Each active package is an extension path to both harnesses (a folder whose package.json lists `pi.extensions`). */
   launchArgs(live, spec, target, wanted, packages = []) {
     const loadPackages = packages.flatMap((path) => ["-e", path]);
+    const hasSourceTools = !spec.sourcesOnly || (spec.tools ?? []).length > 0;
     if (this.runtime === OMP_ID) {
       return [
         "--mode", "rpc-ui",
@@ -1721,6 +1755,7 @@ export class PiProvider extends ModelProvider {
         ...(wanted ? ["--thinking", wanted] : []),
         "--auto-approve", "--offline",
         "--no-extensions", "--no-skills", "--no-rules",
+        ...(spec.sourcesOnly ? ["--no-tools", "--no-lsp", "--no-context-files"] : []),
         "--config", live.config,
         "-e", this.program.extension,
         ...loadPackages,
@@ -1733,7 +1768,11 @@ export class PiProvider extends ModelProvider {
       ...(wanted ? ["--thinking", wanted] : []),
       // Nothing of the person's own Pi setup or of a project's .pi: Botkins supplies skills, tools and servers.
       "--no-approve", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes",
-      "-e", "builtin:mcp", "-e", this.program.extension,
+      ...(spec.sourcesOnly
+        ? (hasSourceTools ? ["--no-builtin-tools", "--no-context-files"] : ["--no-tools", "--no-mcp", "--no-context-files"])
+        : []),
+      ...(hasSourceTools ? ["-e", "builtin:mcp"] : []),
+      "-e", this.program.extension,
       ...loadPackages,
     ];
   }
@@ -1745,8 +1784,17 @@ export class PiProvider extends ModelProvider {
     const packages = spec.sourcesOnly ? [] : this.packages.activePaths();
     // An hour's prompt cache where a connection can keep one (pi-ai's PI_CACHE_RETENTION, read as each request is made).
     const retention = spec.cacheRetention === "long" ? "long" : "short";
-    // OMP discovers bridge tool schemas at startup: restart only when the declared bridge schema set changes.
-    const key = hash([spec.folder, described.providers, spec.temporary, packages, retention, ...(this.runtime === OMP_ID ? [described.servers, session.bridgeShape ?? null] : [])]);
+    // OMP discovers bridge tool schemas at startup, and sources-only runs change CLI flags/allowlist:
+    // restart when sourcesOnly mode or its declared bridge schema set changes.
+    const key = hash([
+      spec.folder,
+      described.providers,
+      spec.temporary,
+      !!spec.sourcesOnly,
+      packages,
+      retention,
+      ...(this.runtime === OMP_ID || spec.sourcesOnly ? [described.servers, session.bridgeShape ?? null] : []),
+    ]);
     let live = this.live.get(spec.sessionId);
     if (live && (fresh || live.key !== key || live.rpc.closed)) {
       this.live.delete(spec.sessionId);
@@ -1889,7 +1937,7 @@ export class PiProvider extends ModelProvider {
     writeFileSync(live.file, JSON.stringify(described), { mode: 0o600 });
     if (this.runtime === OMP_ID) {
       writeFileSync(join(live.agentDir, "mcp.json"), JSON.stringify({ mcpServers: described.servers }), { mode: 0o600 });
-      writeFileSync(live.config, OMP_CONFIG, { mode: 0o600 });
+      writeFileSync(live.config, described.sourcesOnly ? OMP_SOURCES_ONLY_CONFIG : OMP_CONFIG, { mode: 0o600 });
     }
   }
   /** Passively tracks runtime tool snapshots, MCP notices and command updates from the harness stream. */

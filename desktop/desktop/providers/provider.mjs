@@ -98,6 +98,43 @@ export function defineTool(name, { description, parameters, handler, skipPermiss
   return { name, description, parameters, handler, skipPermission, defer };
 }
 
+const SCHEMA_VALUES = new Set(["enum", "const", "default", "examples"]);
+const SCHEMA_MAPS = new Set(["properties", "patternProperties", "$defs", "definitions", "dependentSchemas"]);
+/** The one JSON Schema type of all these values, or null when they differ or are null. */
+function valueType(values) {
+  const types = new Set(values.map((v) => (Number.isInteger(v) ? "integer" : typeof v === "number" ? "number" : typeof v)));
+  // Whole numbers among fractions are numbers.
+  if (types.size === 2 && types.has("integer") && types.has("number")) return "number";
+  const [only] = types;
+  return types.size === 1 && ["string", "integer", "number", "boolean"].includes(only) ? only : null;
+}
+/**
+ * A tool's schema with a `type` on every `enum` and `const` that has none, taken from its values.
+ * Gemini models turn a whole request down ("400 invalid request body") when one tool has an
+ * untyped enum or const in some places, such as inside the items of one of an anyOf's choices.
+ * Shared across Copilot and ToolBridge so every harness offers the same normalized schemas,
+ * including schemas forwarded from MCP apps. The schema given is not changed.
+ */
+export function typedSchema(schema) {
+  if (Array.isArray(schema)) return schema.map(typedSchema);
+  if (!schema || typeof schema !== "object") return schema;
+  const out = {};
+  for (const [key, value] of Object.entries(schema)) {
+    // `enum`, `const`, `default` and `examples` hold values, not schemas.
+    if (SCHEMA_VALUES.has(key)) out[key] = value;
+    // `properties` and the like are maps of schemas, whose keys are names (a property may be called "const").
+    else if (SCHEMA_MAPS.has(key) && value && typeof value === "object" && !Array.isArray(value))
+      out[key] = Object.fromEntries(Object.entries(value).map(([name, entry]) => [name, typedSchema(entry)]));
+    else out[key] = typedSchema(value);
+  }
+  if (out.type === undefined) {
+    const values = Array.isArray(out.enum) ? out.enum : Object.hasOwn(out, "const") ? [out.const] : null;
+    const type = values?.length ? valueType(values) : null;
+    if (type) out.type = type;
+  }
+  return out;
+}
+
 const unsupported = (what) => {
   throw new Error("This model provider doesn't support " + what + ".");
 };

@@ -676,3 +676,65 @@ test("Pi inventory resolves aliased plugin MCP servers back to Botkins server na
   await session.close();
 });
 
+test("Pi sourcesOnly restricts launch flags, omits external servers/skills, restarts on allowlist changes, and enforces dispatch", { skip }, async (t) => {
+  const dir = join(root, "case-" + ++n);
+  const logFile = join(dir, "log.jsonl");
+  const { ToolBridge } = await import("../desktop/providers/toolbridge.mjs");
+  const bridge = new ToolBridge();
+  const provider = new PiProvider({ dataDir: dir, binary, bridge, env: { ...process.env, FAKE_PI_LOG: logFile } });
+  const seen = () => (existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : []);
+  t.after(async () => {
+    await provider.stop();
+    await bridge.stop();
+  });
+
+  const sourceRead = { name: "source_read", description: "Read source", parameters: { type: "object", properties: {} }, handler: async () => "ok" };
+  const calList = { name: "calendar-list", description: "List calendar", parameters: { type: "object", properties: {} }, handler: async () => "ok" };
+
+  // Empty allowlist: --no-tools --no-mcp --no-context-files, no builtin:mcp, no bridge or external MCP servers.
+  const empty = await provider.openSession(spec({ sessionId: "so-chat", temporary: true, sourcesOnly: true, tools: [] }));
+  await empty.start();
+  const emptyStart = seen().filter((e) => e.started).at(-1).started;
+  assert.ok(emptyStart.args.includes("--no-tools"));
+  assert.ok(emptyStart.args.includes("--no-mcp"));
+  assert.ok(emptyStart.args.includes("--no-context-files"));
+  assert.ok(!emptyStart.args.includes("builtin:mcp"));
+  assert.deepEqual(Object.keys(emptyStart.described.servers), []);
+  assert.equal(emptyStart.described.sourcesOnly, true);
+  assert.deepEqual(emptyStart.described.allowedTools, []);
+  await empty.close();
+
+  // Supplied source tools: --no-builtin-tools --no-context-files + builtin:mcp, ONLY botkins bridge registered.
+  const two = await provider.openSession(spec({ sessionId: "so-persist", sourcesOnly: true, tools: [sourceRead, calList] }));
+  await two.start();
+  const twoStart = seen().filter((e) => e.started).at(-1).started;
+  assert.ok(twoStart.args.includes("--no-builtin-tools"));
+  assert.ok(twoStart.args.includes("--no-context-files"));
+  assert.ok(!twoStart.args.includes("--no-tools"));
+  assert.ok(twoStart.args.includes("builtin:mcp"));
+  assert.deepEqual(Object.keys(twoStart.described.servers), ["botkins"]);
+  assert.deepEqual(twoStart.described.allowedTools, ["source_read", "calendar-list"]);
+
+  // Permission dispatch check: only listed bridge tools allowed; built-ins, external MCP, and unlisted/spoofed bridge tools denied.
+  let permissionCalls = 0;
+  two.spec.handlers = { permission: async () => { permissionCalls++; return { allow: true }; } };
+  two.turn = { calls: new Map(), rows: new Map() };
+  assert.equal(await two.permission({ toolCallId: "1", toolName: "bash", input: { command: "ls" }, native: true }), false);
+  assert.equal(await two.permission({ toolCallId: "2", toolName: "read", input: { path: "a" }, native: true }), false);
+  assert.equal(await two.permission({ toolCallId: "3", toolName: "mcp__files__get", registryServer: "files", mcpServerName: "files", mcpToolName: "get" }), false);
+  assert.equal(await two.permission({ toolCallId: "4", toolName: "mcp__botkins__other", registryServer: "botkins", mcpServerName: "botkins" }), false);
+  assert.equal(await two.permission({ toolCallId: "5", toolName: "mcp__botkins__source_read", registryServer: "other" }), false);
+  assert.equal(await two.permission({ toolCallId: "6", toolName: "mcp__botkins__source_read", registryServer: "botkins" }), true);
+  assert.equal(await two.permission({ toolCallId: "7", toolName: "mcp__botkins__calendar_list", registryServer: "botkins" }), true);
+  assert.equal(permissionCalls, 0, "sourcesOnly refuses disallowed tools before consulting handlers.permission");
+  two.turn = null;
+  await two.close();
+
+  // Narrowing allowlist on the same persistent session restarts Pi with the updated allowlist.
+  const one = await provider.openSession(spec({ sessionId: "so-persist", sourcesOnly: true, tools: [sourceRead] }));
+  await one.start();
+  assert.equal(seen().filter((e) => e.started).length, 3, "changing sourcesOnly allowlist restarts Pi");
+  assert.deepEqual(seen().filter((e) => e.started).at(-1).started.described.allowedTools, ["source_read"]);
+  await one.close();
+});
+

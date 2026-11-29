@@ -8,6 +8,7 @@ import { checkedState, cleanAsks, LIMITS } from "./spaces.mjs";
 
 const string = { type: "string" };
 const strings = { type: "array", items: string };
+const blockType = (value) => ({ type: "string", const: value });
 const object = (properties, required) => ({
   type: "object",
   properties,
@@ -16,15 +17,15 @@ const object = (properties, required) => ({
 });
 const blockSchema = {
   anyOf: [
-    object({ type: { const: "markdown" }, text: string }, ["type", "text"]),
+    object({ type: blockType("markdown"), text: string }, ["type", "text"]),
     object(
-      { type: { const: "metric" }, label: string, value: string, note: string },
+      { type: blockType("metric"), label: string, value: string, note: string },
       ["type", "label", "value"],
     ),
-    object({ type: { const: "list" }, items: strings }, ["type", "items"]),
+    object({ type: blockType("list"), items: strings }, ["type", "items"]),
     object(
       {
-        type: { const: "table" },
+        type: blockType("table"),
         columns: strings,
         rows: { type: "array", items: strings },
       },
@@ -32,7 +33,7 @@ const blockSchema = {
     ),
     object(
       {
-        type: { const: "bars" },
+        type: blockType("bars"),
         label: string,
         items: {
           type: "array",
@@ -46,15 +47,15 @@ const blockSchema = {
     ),
     // A custom view: one self-contained HTML page drawn in a sandboxed frame (desktop/frames.mjs).
     // Without `html`, a panel keeps the page it has at that position and only its data changes.
-    object({ type: { const: "html" }, html: string, data: {}, height: { type: "integer" } }, ["type"]),
+    object({ type: blockType("html"), html: string, data: {}, height: { type: "integer" } }, ["type"]),
     // Bighelp Cards v1 elements: progress, badges and a line chart.
     object(
-      { type: { const: "progress" }, label: string, value: { type: "number" }, max: { type: "number" }, note: string },
+      { type: blockType("progress"), label: string, value: { type: "number" }, max: { type: "number" }, note: string },
       ["type", "label", "value", "max"],
     ),
     object(
       {
-        type: { const: "badges" },
+        type: blockType("badges"),
         items: {
           type: "array",
           items: object({ label: string, tone: { type: "string", enum: ["neutral", "positive", "warning", "negative", "accent"] } }, ["label"]),
@@ -64,7 +65,7 @@ const blockSchema = {
     ),
     object(
       {
-        type: { const: "line" },
+        type: blockType("line"),
         label: string,
         labels: strings,
         series: {
