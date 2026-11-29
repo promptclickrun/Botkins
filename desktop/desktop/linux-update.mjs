@@ -30,11 +30,13 @@ export function installLinuxTarball(run = exec) {
   return run("systemctl", ["--no-ask-password", "start", unit], {timeout:480_000});
 }
 
-export function linuxUpdates({ app, notify, latest = () => latestRelease({token:""}), run = exec, executable = app.getPath("exe") }) {
+export function linuxUpdates({ app, notify, auto, idle, autoPollMs, log, latest = () => latestRelease({token:""}), run = exec, executable = app.getPath("exe") }) {
+  const linux = app.isPackaged && !process.env.APPIMAGE &&
+    ["arm64","x64"].includes(process.arch) && isLinuxTarballExecutable(executable);
   return new AppUpdates({
-    current:app.getVersion(), mac:false, linux: app.isPackaged && !process.env.APPIMAGE &&
-      ["arm64","x64"].includes(process.arch) && isLinuxTarballExecutable(executable),
-    arch:process.arch, latest, notify, linuxUnitAvailable:() => linuxUnitAvailable(run),
-    stage:async () => {}, restart:() => installLinuxTarball(run),
+    current: app.getVersion(), mac: false, linux,
+    arch: process.arch, latest, notify, log, linuxUnitAvailable: () => linuxUnitAvailable(run),
+    ...(linux && { auto, idle, autoPollMs }),
+    stage: async () => {}, restart: () => installLinuxTarball(run),
   });
 }

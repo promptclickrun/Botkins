@@ -99,11 +99,85 @@ export async function latestRelease({ fetcher = fetch, token, mac = false }) {
   throw cause(clauses.join("; "));
 }
 
+/** How often installed hosts poll GitHub Releases for a newer stable version (uses the web release page, no API rate limit). */
+export const UPDATE_CHECK_MS = 15 * 60 * 1000;
+const UPDATE_INITIAL_MS = 12_000;
+const UPDATE_RETRY_MS = [60_000, 3 * 60_000];
+const UPDATE_RESUME_DELAY_MS = 5_000;
+const UPDATE_RESUME_MIN_GAP_MS = 2 * 60_000;
+
+/**
+ * Schedules background update checks for an installed host: shortly after startup, every 15 minutes,
+ * shortly after waking from sleep (throttled), and with bounded retry backoff if a check fails
+ * transiently (for example before network or DNS settles on boot). Returns a `stop()` cleanup handle.
+ */
+export function scheduleUpdateChecks(updates, {
+  power,
+  initialMs = UPDATE_INITIAL_MS,
+  intervalMs = UPDATE_CHECK_MS,
+  retryMs = UPDATE_RETRY_MS,
+  resumeDelayMs = UPDATE_RESUME_DELAY_MS,
+  resumeMinGapMs = UPDATE_RESUME_MIN_GAP_MS,
+  now = () => Date.now(),
+} = {}) {
+  let stopped = false;
+  let retries = 0;
+  let lastSuccess = 0;
+  let retryTimer = null;
+  let resumeTimer = null;
+
+  const clearTimer = (handle) => {
+    if (handle != null) clearTimeout(handle);
+    return null;
+  };
+
+  const runCheck = () => {
+    if (stopped) return;
+    retryTimer = clearTimer(retryTimer);
+    Promise.resolve(updates.check()).then(() => {
+      if (stopped) return;
+      retries = 0;
+      lastSuccess = now();
+    }, () => {
+      if (stopped || retries >= retryMs.length) return;
+      const delay = retryMs[retries++];
+      retryTimer = setTimeout(runCheck, delay);
+      retryTimer.unref?.();
+    });
+  };
+
+  const initialTimer = setTimeout(runCheck, initialMs);
+  initialTimer.unref?.();
+  const periodicTimer = setInterval(runCheck, intervalMs);
+  periodicTimer.unref?.();
+
+  power?.onResume?.(() => {
+    if (stopped) return;
+    if (lastSuccess > 0 && now() - lastSuccess < resumeMinGapMs) return;
+    resumeTimer = clearTimer(resumeTimer);
+    resumeTimer = setTimeout(() => {
+      resumeTimer = null;
+      if (!stopped && (lastSuccess === 0 || now() - lastSuccess >= resumeMinGapMs)) runCheck();
+    }, resumeDelayMs);
+    resumeTimer.unref?.();
+  });
+
+  return () => {
+    stopped = true;
+    clearTimeout(initialTimer);
+    clearInterval(periodicTimer);
+    retryTimer = clearTimer(retryTimer);
+    resumeTimer = clearTimer(resumeTimer);
+  };
+}
+
 export class AppUpdates {
   /**
    * @param options.linuxAsset   (version, arch) → the name of the tarball a copy installed from one
    *   updates to. The desktop app's by default; the terminal host names its own.
    * @param options.unitMissing  What to say when that tarball is there and the updater isn't set up.
+   * @param options.installBlocker  () → string | null: optional preflight check for host-specific
+   *   conditions that prevent in-app updates (for example macOS App Translocation or unwritable bundle).
    * @param options.cannotInstall  What to say when asked to install and this copy can't. The desktop app's own words when left out.
    * @param options.auto   { get() → boolean, set(on) }: the choice to install a new release without
    *   being asked, on hosts with automatic installation. Left out, the host never does, and
@@ -113,15 +187,15 @@ export class AppUpdates {
    *   Read from where the install job wrote it, so it is still there after the restart.
    * @param options.words  { check, install }: how the bots' two tools describe themselves. The desktop app's by default.
    */
-  constructor({ current, mac, linux, arch, latest, stage, restart, linuxUnitAvailable = async () => true, notify = () => {},
+  constructor({ current, mac, linux, arch, latest, stage, restart, linuxUnitAvailable = async () => true, installBlocker = async () => null, notify = () => {},
     linuxAsset = (version, arch) => "botkins-desktop-" + version + (arch === "arm64" ? "-arm64" : "") + ".tar.gz",
     unitMissing = "Linux updates need the Botkins systemd updater unit.",
-    cannotInstall, installFailure, auto, idle = () => true, last = () => null, autoPollMs = 30_000, log = () => {},
+    cannotInstall, installFailure, auto, idle = () => true, last = () => null, autoPollMs = 5_000, log = () => {},
     words = {
       check: "Check the installed Botkins desktop version against the latest stable GitHub release.",
       install: "When the person asks to update Botkins, download its signed update and restart the app after this reply.",
     } }) {
-    Object.assign(this, { current, mac, linux, arch, latest, stage, restart, linuxUnitAvailable, notify, linuxAsset, unitMissing, cannotInstall, installFailure, auto, idle, last, autoPollMs, log, words });
+    Object.assign(this, { current, mac, linux, arch, latest, stage, restart, linuxUnitAvailable, installBlocker, notify, linuxAsset, unitMissing, cannotInstall, installFailure, auto, idle, last, autoPollMs, log, words });
     this.state = { status: "idle", current, canInstall: false };
     this.watchers = new Set();
   }
@@ -161,8 +235,12 @@ export class AppUpdates {
     if (!this.auto) throw new Error("This computer doesn't install updates by itself. Install one when you choose to.");
     if (typeof on !== "boolean") throw new Error("Say on or off.");
     this.auto.set(on);
-    if (on) this.autoInstall();
-    else this.stopAuto();
+    if (on) {
+      this.autoInstall();
+      if (this.state.status === "idle" || this.state.status === "current" || this.state.status === "error") {
+        void this.check().catch(() => {});
+      }
+    } else this.stopAuto();
     return this.status();
   }
   /**
@@ -212,12 +290,14 @@ export class AppUpdates {
       const { version, assets } = await this.latest();
       const newer = semver.gt(version, this.current);
       const macCompatible = [this.arch, "universal"].some(arch => assets.includes("Botkins-" + version + "-" + arch + "-mac.zip")) && assets.includes("latest-mac.yml");
+      const macBlocker = this.mac === true && newer && macCompatible ? await this.installBlocker() : null;
       const linuxName = this.linuxAsset(version, this.arch);
       const linuxCompatible = assets.includes(linuxName);
       const unitReady = this.linux === true ? await this.linuxUnitAvailable() : false;
       this.state = { status: newer ? "available" : "current", current: this.current, latest: version,
-        canInstall: newer && ((this.mac === true && macCompatible) || (this.linux === true && linuxCompatible && unitReady)),
+        canInstall: newer && ((this.mac === true && macCompatible && !macBlocker) || (this.linux === true && linuxCompatible && unitReady)),
         ...(this.linux && linuxCompatible && { installer: "linux-tarball" }),
+        ...(macBlocker && { message: macBlocker }),
         ...(this.linux && newer && linuxCompatible && !unitReady && { message: this.unitMissing }) };
       if (newer && this.announced !== version) {
         this.announced = version;
