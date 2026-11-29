@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256"><title>Starter</title>
+<g transform="translate(0 0) scale(1)">
+  <path data-role="shell" fill="#70988b" d="M31 151C26 119 39 80 68 63C88 50 111 49 127 38C141 30 148 37 145 52C185 50 217 80 224 116C234 161 214 199 176 215C137 231 81 222 54 199C42 190 35 172 31 151Z"/>
+  <path data-role="shell" fill="#4f776e" d="M32 151C49 198 93 214 139 211C178 210 211 188 225 148C223 182 206 204 176 215C133 234 82 220 54 199C41 187 34 169 32 151Z"/>
+  <path data-role="accent" fill="#dbaf75" d="M64 92C74 79 87 75 98 75C90 81 81 88 75 96C67 103 61 100 64 92Z"/>
+  <path data-role="paper" fill="#f4e6c8" d="M68 141C74 118 97 106 131 107C162 108 185 121 188 143C191 166 171 186 138 191C106 195 78 182 70 163C67 156 66 149 68 141Z"/>
+  <g data-layer="eyes" data-anchors="104,149,148" fill="#593515"><ellipse cx="104" cy="148" rx="8.5" ry="17"/><ellipse cx="149" cy="148" rx="8.5" ry="17"/></g>
+</g></svg>

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Botkins Avatar Marketplace"
+  short_description: "Create, publish, and manage downloadable Botkins faces"
+  default_prompt: "Use $botkins-marketplace to create an animation-ready Bloub, preview it, and prepare it for the Botkins marketplace."
