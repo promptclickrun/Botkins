@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { Switch } from "glisse";
 import {
   Check,
   ChevronLeft,
@@ -814,18 +815,20 @@ function RoleEditor({
           <div className="team-scope" key={scope.id}>
             <strong>{scopeLabel(scope, spaces)}</strong>
             <div>
-              {scope.actions.map((action) => (
-                <label key={action}>
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    className="switch"
-                    checked={draft.perms[scope.id].includes(action)}
-                    onChange={(event) => setAction(scope.id, action, event.target.checked)}
-                  />
-                  <span>{ACTION_LABEL[action]}</span>
-                </label>
-              ))}
+              {scope.actions.map((action) => {
+                const permId = `team-perm-${draft.id}-${scope.id}-${action}`;
+                return (
+                  <div className="team-perm" key={action}>
+                    <Switch
+                      id={permId}
+                      aria-label={ACTION_LABEL[action]}
+                      checked={draft.perms[scope.id].includes(action)}
+                      onCheckedChange={(on) => setAction(scope.id, action, on)}
+                    />
+                    <label htmlFor={permId}>{ACTION_LABEL[action]}</label>
+                  </div>
+                );
+              })}
             </div>
           </div>
         ))}

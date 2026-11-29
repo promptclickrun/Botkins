@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Search } from "lucide-react";
+import { Switch } from "glisse";
 import type { Bot, State } from "./types";
 import { Group, SwitchRow, errorText } from "./SettingsRows";
 import { skillOrigin, useSkills } from "./SkillsSettings";
@@ -87,13 +88,10 @@ export default function BotIntegrations({
                   {s.description && <small className="int-line" title={s.description}>{s.description}</small>}
                 </div>
                 <div className="set-control">
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    className="switch set-switch"
+                  <Switch
                     aria-label={"Skill " + s.name}
                     checked={!skillsOff.includes(s.name)}
-                    onChange={(e) => save({ skillsOff: flip(skillsOff, s.name, e.target.checked) })}
+                    onCheckedChange={(on) => save({ skillsOff: flip(skillsOff, s.name, on) })}
                   />
                 </div>
               </div>
@@ -119,13 +117,10 @@ export default function BotIntegrations({
                   </small>
                 </div>
                 <div className="set-control">
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    className="switch set-switch"
+                  <Switch
                     aria-label={"MCP server " + s.name}
                     checked={!mcpOff.includes(s.id)}
-                    onChange={(e) => save({ mcpOff: flip(mcpOff, s.id, e.target.checked) })}
+                    onCheckedChange={(on) => save({ mcpOff: flip(mcpOff, s.id, on) })}
                   />
                 </div>
               </div>

@@ -278,6 +278,27 @@
 .island-item .step-detail pre {
   background: var(--sunken);
 }
+.island-update {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 4px 8px 0;
+}
+.island-update > .island-icon {
+  margin-top: 3px;
+  color: var(--muted);
+}
+.island-update-body {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink-2);
+  font-size: calc(13.5px * var(--text-scale));
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+.island-update-body .md > :first-child {
+  margin-top: 0;
+}
 .island-thought {
   margin: 2px 0 8px 30px;
   color: var(--muted);

@@ -1403,7 +1403,8 @@ article .command-output {
 }
 .shell.collapsed > aside > nav button,
 .shell.collapsed .botnav .botnav-item > button:first-child,
-.shell.collapsed .sidebar-foot button,
+.shell.collapsed .sidebar-foot > button,
+.shell.collapsed .sidebar-foot > .host-switch > .host-button,
 .shell.collapsed .account {
   position: relative;
   justify-content: center;

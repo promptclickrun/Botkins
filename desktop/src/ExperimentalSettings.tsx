@@ -30,14 +30,13 @@ export default function ExperimentalSettings({ state, bots, settings, change }: 
   });
   return (
     <>
-      <p className="set-status">These are new. They may change or go away, and they can use your model more than you expect.</p>
       <Group
         title="Proactive agent"
-        footer="A bot that looks around, tells you what matters and offers to take care of it. It is on from the start, and a bot does nothing until you set it up on its page. Off pauses every bot's agent and keeps what each was set to. A check reads and drafts only: it never sends, posts, buys or deletes until you take its offer."
+        footer="Bots wake on schedule, draft offers, and never send or delete without your confirmation."
       >
-        <SwitchRow label="Proactive agent" help="Turns the feature on for this computer. Team members can't change it." checked={on} onChange={(next) => (next ? void turnOn() : set(false))} />
+        <SwitchRow label="Proactive agent" help="Enable for this computer." checked={on} onChange={(next) => (next ? void turnOn() : set(false))} />
       </Group>
-      <Group title="Bots with a Proactive agent" footer={on ? "Open a bot's page to turn its agent on or off and to change how it works." : "Paused while the switch above is off. Open a bot's page to change its agent."}>
+      <Group title="Bots with a Proactive agent" footer={on ? undefined : "Paused while turned off above."}>
         {proactive.length ? (
           proactive.map(({ bot, p }) => (
             <Row

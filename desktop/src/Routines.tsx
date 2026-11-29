@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
+import { Switch as GlassSwitch } from "glisse";
 import {
   ChevronLeft,
   ChevronRight,
@@ -320,10 +321,9 @@ function RunChip({ run, running }: { run?: Run; running?: boolean }) {
 
 function Switch({ checked, label, onChange, disabled }: { checked: boolean; label: string; onChange: (v: boolean) => void; disabled?: boolean }) {
   return (
-    <label className="switch" title={disabled ? undefined : checked ? "Pause" : "Resume"}>
-      <input type="checkbox" role="switch" aria-label={label} checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
-      <i aria-hidden="true" />
-    </label>
+    <span title={disabled ? undefined : checked ? "Pause" : "Resume"}>
+      <GlassSwitch aria-label={label} checked={checked} disabled={disabled} onCheckedChange={onChange} />
+    </span>
   );
 }
 
@@ -878,6 +878,9 @@ function RoutineEditor({
   fail: (e: unknown) => void;
   done: (id?: string) => void;
 }) {
+  const followUpId = useId();
+  const notifyId = useId();
+  const readyTasksId = useId();
   const [bot, setBot] = useState(item?.chat.botId ?? botId);
   const [name, setName] = useState(item?.entry.name ?? "");
   const [prompt, setPrompt] = useState(item?.entry.prompt ?? "");
@@ -894,8 +897,9 @@ function RoutineEditor({
   const [allowReadyTasks, setAllowReadyTasks] = useState(item?.entry.allowReadyTasks === true);
   const scripted = runs === "script";
   const needsPrompt = !scripted || followUp;
-  const botName = state.bots.find((b) => b.id === bot)?.name ?? "the bot";
-  const routinesDefault = state.settings.routineModel ?? state.bots.find((b) => b.id === bot)?.model ?? state.settings.model;
+  const selectedBot = state.bots.find((b) => b.id === bot);
+  const botName = selectedBot?.name ?? "the bot";
+  const routinesDefault = state.settings.routineModel ?? selectedBot?.model ?? state.settings.model;
   const [cadence, setCadence] = useState<Cadence>(item?.entry.cadence ?? { kind: "weekdays", time: "09:00" });
   const [zone, setZone] = useState(item?.entry.timezone ?? localZone());
   const noOutputAllowed = !state.remote?.using || state.remote.using.capabilities?.includes("routine-no-output-v1");
@@ -1044,16 +1048,16 @@ function RoutineEditor({
                   placeholder={"df -h /\nls ~/Downloads | wc -l"}
                   onChange={(e) => setScript(e.target.value)}
                 />
-                <small className="muted">Runs with your shell in {botName}'s folder. Stops after 10 minutes. The output is kept with the run.</small>
+                <small className="muted">Runs in {botName}'s folder (10 min limit).</small>
               </label>
               <div className="routine-followup">
-                <label className="routine-notify">
-                  <input type="checkbox" role="switch" checked={followUp} onChange={(e) => setFollowUp(e.target.checked)} />
-                  <span>
+                <div className="routine-notify">
+                  <GlassSwitch id={followUpId} aria-label="Follow-up action" checked={followUp} onCheckedChange={setFollowUp} />
+                  <label htmlFor={followUpId}>
                     Follow-up action
-                    <small className="muted">After the script, {botName} gets its output and exit code, then follows these instructions.</small>
-                  </span>
-                </label>
+                    <small className="muted">Passes script output to {botName} with these instructions.</small>
+                  </label>
+                </div>
                 {followUp && (
                   <>
                     <label>
@@ -1070,7 +1074,7 @@ function RoutineEditor({
                     <small className="counter" aria-live="off">
                       {prompt.length.toLocaleString()} / 4,000
                     </small>
-                    {modelsAllowed && <RoutineModel key={bot} value={model} inherited={routinesDefault} change={setModel} />}
+                    {modelsAllowed && <RoutineModel key={bot} bot={selectedBot} value={model} inherited={routinesDefault} change={setModel} />}
                   </>
                 )}
               </div>
@@ -1091,7 +1095,7 @@ function RoutineEditor({
               <small className="counter" aria-live="off">
                 {prompt.length.toLocaleString()} / 4,000
               </small>
-              {modelsAllowed && <RoutineModel key={bot} value={model} inherited={routinesDefault} change={setModel} />}
+              {modelsAllowed && <RoutineModel key={bot} bot={selectedBot} value={model} inherited={routinesDefault} change={setModel} />}
             </>
           )}
         </div>
@@ -1175,46 +1179,46 @@ function RoutineEditor({
               )}
             </fieldset>
           ) : (
-            <label className="routine-notify">
-              <input
-                type="checkbox"
-                role="switch"
+            <div className="routine-notify">
+              <GlassSwitch
+                id={notifyId}
+                aria-label="Notify me when a run finishes"
                 checked={effectiveNotifyMode !== "quiet"}
                 disabled={to === "none"}
-                onChange={(e) => setNotifyMode(e.target.checked ? "everyone" : "quiet")}
+                onCheckedChange={(on) => setNotifyMode(on ? "everyone" : "quiet")}
               />
-              <span>
+              <label htmlFor={notifyId}>
                 Notify me when a run finishes
                 <small className="muted">
                   {to === "none"
-                    ? "No-output routines never publish or notify."
+                    ? "No-output routines never notify."
                     : effectiveNotifyMode !== "quiet"
-                      ? "On this computer and on your phone, where notifications are on."
-                      : "This routine runs quietly. Its result still goes where you chose."}
+                      ? "Alerts on desktop and paired phone."
+                      : "Runs quietly without alerts."}
                 </small>
-              </span>
-            </label>
+              </label>
+            </div>
           )}
           {!using?.member && (
-            <label className="routine-notify">
-              <input
-                type="checkbox"
-                role="switch"
+            <div className="routine-notify">
+              <GlassSwitch
+                id={readyTasksId}
+                aria-label="Allow creating Ready tasks"
                 checked={allowReadyTasks}
-                onChange={(e) => setAllowReadyTasks(e.target.checked)}
+                onCheckedChange={setAllowReadyTasks}
               />
-              <span>
+              <label htmlFor={readyTasksId}>
                 Allow creating Ready tasks
                 <small className="muted">
-                  Let this routine create Ready tasks assigned to a bot so follow-up work starts automatically. Otherwise routine-created tasks wait in Later.
+                  Starts follow-up tasks automatically instead of placing them in Later.
                 </small>
-              </span>
-            </label>
+              </label>
+            </div>
           )}
         </div>
       </section>
       <p className="group-foot routine-cost">
-          {scripted ? (followUp ? "The script runs without a model. The follow-up uses one model turn." : "The script runs without a model.") : "Each run uses one model turn."} Botkins keeps running when you close its window.
+          {scripted ? (followUp ? "Script runs locally; follow-up uses one model turn." : "Script runs locally without a model.") : "Each run uses one model turn."}
         </p>
       <div className="routine-save">
         <button type="button" className="btn" onClick={() => done()}>
@@ -1307,10 +1311,10 @@ function NotifyTargetPicker({
 }
 
 /** A routine's model and thinking, with the app's own picker; the choice is saved with the routine. */
-function RoutineModel({ value, inherited, change }: { value?: ModelChoice; inherited?: ModelChoice; change: (choice: ModelChoice | undefined) => void }) {
+function RoutineModel({ bot, value, inherited, change }: { bot?: Bot; value?: ModelChoice; inherited?: ModelChoice; change: (choice: ModelChoice | undefined) => void }) {
   return (
     <div className="routine-model">
-      <ModelPicker scope="routine" id={null} value={value} inherited={inherited} onChange={change} />
+      <ModelPicker scope="routine" id={null} bot={bot} value={value} inherited={inherited} onChange={change} />
     </div>
   );
 }

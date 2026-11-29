@@ -115,7 +115,7 @@ export default function GithubSettings({ state }: { state: State }) {
     <div className="set-stack">
       <Group
         title="Botkins Agent on GitHub"
-        footer={`Install @${appSlug} on your repositories so you can mention @${appSlug} (or @${appSlug} <bot name>) on issues and pull requests. Replies post as Botkins Agent with the answering bot's name, and no personal GitHub tokens are sent through the relay.`}
+        footer={`Mention @${appSlug} on issues and PRs to summon a bot.`}
       >
         <ValueRow
           label="Connection"
@@ -138,19 +138,16 @@ export default function GithubSettings({ state }: { state: State }) {
               : "None yet"
           }
         />
-        <Row
-          label={hasInstallations ? "Add or manage on GitHub" : "Install Botkins Agent"}
-          help="Opens GitHub with a signed 10-minute link bound to this computer's room key."
-        >
+        <Row label={hasInstallations ? "Add or manage on GitHub" : "Install Botkins Agent"}>
           {(id) => (
-            <div id={id} style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void handleInstall()}>
+            <div id={id} className="set-buttons">
+              <button type="button" className="set-button primary" disabled={busy} onClick={() => void handleInstall()}>
                 {hasInstallations ? "Add installation" : "Install Botkins Agent"}
               </button>
               {hasInstallations && (
                 <button
                   type="button"
-                  className="btn"
+                  className="set-button"
                   disabled={busy}
                   onClick={() =>
                     void api.openLink(
@@ -163,7 +160,7 @@ export default function GithubSettings({ state }: { state: State }) {
                   Manage on GitHub
                 </button>
               )}
-              <button type="button" className="btn" disabled={busy} onClick={() => void handleRefresh()}>
+              <button type="button" className="set-button" disabled={busy} onClick={() => void handleRefresh()}>
                 Refresh
               </button>
             </div>
@@ -179,12 +176,12 @@ export default function GithubSettings({ state }: { state: State }) {
 
       <Group
         title="Installations"
-        footer="Each binding records only the repositories your GitHub account can access (with read/write matching your GitHub permissions) and expires every 7 days. Re-authorize after 7 days or after adding new repositories on GitHub."
+        footer="Bindings expire every 7 days. Re-authorize after expiry or when adding new repos."
       >
         {!hasInstallations ? (
           <ValueRow
             label="No installations bound"
-            help={`Click "Install Botkins Agent" above to connect your GitHub account or organization.`}
+            help={`Click "Install Botkins Agent" above to connect your account or org.`}
             value=""
           />
         ) : (
@@ -199,11 +196,11 @@ export default function GithubSettings({ state }: { state: State }) {
               }
             >
               {(id) => (
-                <div id={id} style={{ display: "flex", gap: 8 }}>
+                <div id={id} className="set-buttons">
                   {inst.expired && (
                     <button
                       type="button"
-                      className="btn btn-primary"
+                      className="set-button primary"
                       disabled={busy}
                       onClick={() => void handleInstall()}
                     >
@@ -212,7 +209,7 @@ export default function GithubSettings({ state }: { state: State }) {
                   )}
                   <button
                     type="button"
-                    className="btn"
+                    className="set-button"
                     disabled={busy}
                     onClick={() =>
                       void api.openLink(inst.manageUrl || `https://github.com/settings/installations/${inst.installationId}`)
@@ -222,7 +219,7 @@ export default function GithubSettings({ state }: { state: State }) {
                   </button>
                   <button
                     type="button"
-                    className="btn"
+                    className="set-button"
                     disabled={busy}
                     onClick={() => void handleUnbind(inst.installationId)}
                   >
@@ -237,12 +234,12 @@ export default function GithubSettings({ state }: { state: State }) {
 
       <Group
         title="Repositories"
-        footer={`Turn on "Answer @${appSlug} mentions" for any repository. By default, only the installer and collaborators with write permission can summon a bot; add extra GitHub logins in the per-repo allowlist if needed.`}
+        footer={`Installer and write collaborators can summon @${appSlug}; add extra logins per repo if needed.`}
       >
         {!(status?.repos?.length) ? (
           <ValueRow
             label="No repositories yet"
-            help="Install Botkins Agent and grant access to one or more repositories, then click Refresh."
+            help="Install Botkins Agent and click Refresh."
             value=""
           />
         ) : (
@@ -252,12 +249,12 @@ export default function GithubSettings({ state }: { state: State }) {
               <div key={repo.fullName} style={{ borderBottom: "1px solid var(--line)", padding: "10px 14px", display: "grid", gap: 8 }}>
                 <SwitchRow
                   label={repo.fullName}
-                  help={`Answer @${appSlug} mentions in issues and pull requests`}
+                  help={`Answer @${appSlug} mentions`}
                   checked={repo.answerMentions}
                   disabled={busy}
                   onChange={(answerMentions) => void handleRepoPatch(repo.fullName, { answerMentions })}
                 />
-                <Row label="Default bot" help={`Used when a comment says @${appSlug} without naming a bot.`}>
+                <Row label="Default bot" help={`Used when @${appSlug} doesn't name a bot.`}>
                   {(id, describedBy) => (
                     <select
                       id={id}
@@ -278,7 +275,7 @@ export default function GithubSettings({ state }: { state: State }) {
                 </Row>
                 <Row
                   label="Extra allowlist (optional)"
-                  help="Comma-separated GitHub logins allowed in addition to the installer and write collaborators."
+                  help="Comma-separated GitHub logins."
                 >
                   {(id, describedBy) => (
                     <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
@@ -294,7 +291,7 @@ export default function GithubSettings({ state }: { state: State }) {
                       />
                       <button
                         type="button"
-                        className="btn"
+                        className="set-button"
                         disabled={busy}
                         onClick={() => void handleRepoPatch(repo.fullName, { allowlist: draft })}
                       >
@@ -311,11 +308,11 @@ export default function GithubSettings({ state }: { state: State }) {
 
       <Group
         title="Fallback without App binding"
-        footer="Off by default. Bound rooms never send a personal token—the relay verifies access from your Botkins Agent binding, and public repositories need no token. Turn this on only if you use an unbound self-hosted relay for private repositories."
+        footer="Only needed for unbound self-hosted relays accessing private repos."
       >
         <SwitchRow
           label="Send local gh token to relay when unbound"
-          help="When no live Botkins Agent binding exists, your local GitHub CLI token is sent to the relay to check private repository access."
+          help="Uses your local GitHub CLI token when no app binding exists."
           checked={Boolean(status?.relayUserTokenFallback)}
           disabled={busy}
           onChange={(checked) => void handleRelayTokenFallback(checked)}

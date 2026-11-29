@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ExternalLink, Loader2, Search, SquareTerminal, TriangleAlert } from "lucide-react";
+import { Switch } from "glisse";
 import { Group, Sheet, errorText } from "./SettingsRows";
 import { BrandIcon, brandColor } from "./BrandIcon";
 import { appBadge, appChips, appsBlocks, connectsLines } from "./marketLogic";
@@ -501,16 +502,13 @@ export function CatalogEntryPage({ state, catalog, id, back, backLabel = "Back t
               <small>{entry.enabled === false ? "Off" : "On · every bot can use it"}</small>
             </div>
             <div className="set-control">
-              <input
-                type="checkbox"
-                role="switch"
-                className="switch set-switch"
+              <Switch
                 aria-label={entry.name}
                 checked={entry.enabled !== false}
                 disabled={!allowed}
-                onChange={(e) =>
+                onCheckedChange={(on) =>
                   void api
-                    .setMcpServerEnabled(entry.serverId!, e.target.checked)
+                    .setMcpServerEnabled(entry.serverId!, on)
                     .then(reload)
                     .catch((err) => setError(errorText(err)))
                 }

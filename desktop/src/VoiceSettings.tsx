@@ -523,7 +523,7 @@ export default function VoiceSettings({ state }: { state: State }) {
       )}
 
       {page === "keys" && (
-      <Group title="Keys and servers" footer="Keys are kept on this computer, locked by the system's keychain, and shared with your paired phones' voice. They are never shown again.">
+      <Group title="Keys and servers" footer="Stored in the system keychain and never shown again.">
         <div className="voice-sub">OpenAI</div>
         {/* The address comes before the key: a key is kept with the address it was given for. */}
         <TextRow label="Address" help="Change it only for a service that works like OpenAI's. A saved key is removed when the address changes." value={s.providers.openai.baseUrl} wide save={(baseUrl) => change({ providers: { openai: { baseUrl } } })} />
@@ -566,7 +566,7 @@ export default function VoiceSettings({ state }: { state: State }) {
         <div className="voice-sub">Your own server</div>
         <TextRow
           label="Address"
-          help="Any speech server that works like OpenAI's, such as one running local models on this computer (for example http://localhost:8000/v1)."
+          help="Any OpenAI-compatible speech server."
           value={s.providers.custom.baseUrl ?? ""}
           placeholder="http://localhost:8000/v1"
           wide

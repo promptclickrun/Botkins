@@ -990,7 +990,7 @@ function ChatViewBody({
     // Details opens the whole story in the side pane.
     const eventBody = (
       <>
-        <FoldChapters run={run} updates={receiptUpdates} thoughts={showThinking} open={openerFor(run.id)} />
+        <FoldChapters run={run} updates={receiptUpdates} thoughts={showThinking} open={openerFor(run.id)} files={files} />
         {olderWork}
         {activityEvents.filter((event) => event.kind === "person" || event.kind === "command").map((event) => <Fragment key={event.key}>{event.fold}</Fragment>)}
       </>
@@ -1064,7 +1064,7 @@ function ChatViewBody({
             <LiveReply updates={updates} files={files} follow={follow} />
           </article>
         )}
-        {islandMode && !live && <IslandReceipt run={orderedRun} thoughts={showThinking} updates={receiptUpdates} extra={crewFinished} onToggle={disclosed} onOpen={openerFor(run.id)} />}
+        {islandMode && !live && <IslandReceipt run={orderedRun} thoughts={showThinking} updates={receiptUpdates} files={files} extra={crewFinished} onToggle={disclosed} onOpen={openerFor(run.id)} />}
         {islandMode && !live && crewRunning && crewCard}
         {islandMode && live ? (
           <ActivityIsland
@@ -1718,9 +1718,9 @@ function TurnStatusLine({
 }
 
 /** A finished turn's fold, opened: its chapters, worked out only while the fold is open. */
-function FoldChapters({ run, updates, thoughts, open }: { run: Run; updates: StoryUpdate[]; thoughts: boolean; open: (key?: string) => void }) {
+function FoldChapters({ run, updates, thoughts, open, files }: { run: Run; updates: StoryUpdate[]; thoughts: boolean; open: (key?: string) => void; files?: ChatFiles }) {
   const chapters = useMemo(() => storyChapters(thoughts ? run : { ...run, reasoning: [] }, updates), [run.steps, run.reasoning, thoughts, updates]);
-  return <ChapterSummary chapters={chapters} open={open} />;
+  return <ChapterSummary chapters={chapters} open={open} files={files} />;
 }
 
 /** The window's functions from the page above are made anew on every render; the rows below keep what they were given. */

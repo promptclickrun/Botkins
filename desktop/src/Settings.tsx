@@ -105,33 +105,33 @@ const GROUPS: SectionGroup[] = [
   { rule: true, ids: ["usage", "experimental", "feedback", "about"] },
 ];
 const SECTIONS: { id: SectionId; label: string; icon: LucideIcon; about: string; words?: string }[] = [
-  { id: "general", label: "General", icon: Settings2, about: "The models your bots use, the harness they run in, Claude artifacts, and what runs in the background.", words: "default model routines harness claude artifacts grants background fast mode thinking" },
-  { id: "profile", label: "Profile", icon: UserCircle, about: "Who you are to your bots and to the people you work with.", words: "name picture photo about me account" },
-  { id: "appearance", label: "Appearance", icon: Palette, about: "How Botkins looks on this computer. Your phone keeps its own choices.", words: "theme dark light mode color backdrop font text size avatar animations" },
-  { id: "sidebar", label: "Side menu", icon: PanelLeft, about: "What the side menu shows, and in what order.", words: "places order hide show sidebar" },
-  { id: "chats", label: "Chat", icon: MessageSquareMore, about: "How chats look, how they are summed up, and when bots ask first.", words: "thinking tool calls summary approvals clarification completion bubble" },
-  { id: "notifications", label: "Notifications", icon: Bell, about: "What alerts you, and when Botkins stays quiet.", words: "replies routines questions reminders quiet hours test" },
-  { id: "bots", label: "Bots & capabilities", icon: BotIcon, about: "Each bot\u2019s model, profile, tools and memory.", words: "model profile instructions role capabilities memory integrations inspect" },
-  { id: "channels", label: "Channels", icon: Radio, about: "Publish bots to Slack, Telegram, Discord and iMessage.", words: "channel hooks slack telegram discord imessage pairing allowlist publish" },
-  { id: "github", label: "GitHub", icon: GitBranch, about: "Install Botkins Agent on GitHub, answer @botkins-agent mentions, and pick each repo\u2019s default bot.", words: "github app botkins-agent mention repo install webhook pull request issue" },
-  { id: "skills", label: "Skills", icon: Sparkles, about: "Know-how your bots can use, from you, plugins and catalogs.", words: "skill scripts commands" },
-  { id: "marketplace", label: "Marketplace", icon: Store, about: "Apps, bots, plugins, Pi packages and skills to add.", words: "market apps plugins agents bots pi packages composio" },
-  { id: "mcp", label: "MCP servers", icon: Server, about: "Tools your bots reach through the Model Context Protocol.", words: "server tools oauth catalog" },
-  { id: "credentials", label: "Credentials", icon: LockKeyhole, about: "Keys and sign-ins your bots and tools use, kept encrypted.", words: "vault keys secrets passwords proton pass" },
-  { id: "teamwork", label: "Teamwork", icon: UsersRound, about: "How your bots hand work to each other.", words: "handoff delegate together" },
-  { id: "team", label: "Team", icon: Users, about: "The people on your team, what they may do, and their requests.", words: "requests invite members groups roles admin" },
-  { id: "access", label: "Access", icon: KeyRound, about: "What bots may do on this computer without asking.", words: "permissions files folders shell approve allow" },
-  { id: "computers", label: "Computers and teams", icon: MonitorSmartphone, about: "Other computers you use from here, and teams you joined.", words: "remote host pair join link" },
-  { id: "node", label: "Node host", icon: Cpu, about: "Let this computer run work for another Botkins.", words: "node host server headless" },
-  { id: "phone", label: "Phone", icon: Smartphone, about: "Phones and computers paired with this one.", words: "pair devices mobile qr" },
-  { id: "voice", label: "Voice", icon: Mic, about: "How bots listen and speak, in chats and live calls.", words: "speech live voice microphone tts transcription" },
-  { id: "usage", label: "Usage", icon: ChartColumn, about: "What your bots used, by day, bot and model.", words: "tokens cost spend runs" },
-  { id: "storage", label: "Storage", icon: HardDrive, about: "Downloaded faces, workspace history, and local cache.", words: "downloaded faces purge cache clear storage prune workspace trim runs archive" },
+  { id: "general", label: "General", icon: Settings2, about: "Default models, harness, and background behavior.", words: "default model routines harness claude artifacts grants background fast mode thinking" },
+  { id: "profile", label: "Profile", icon: UserCircle, about: "Your name, photo, and bio.", words: "name picture photo about me account" },
+  { id: "appearance", label: "Appearance", icon: Palette, about: "Theme, color, font, and backdrop.", words: "theme dark light mode color backdrop font text size avatar animations" },
+  { id: "sidebar", label: "Side menu", icon: PanelLeft, about: "Sidebar places and order.", words: "places order hide show sidebar" },
+  { id: "chats", label: "Chat", icon: MessageSquareMore, about: "Chat display, titles, and approvals.", words: "thinking tool calls summary approvals clarification completion bubble" },
+  { id: "notifications", label: "Notifications", icon: Bell, about: "Alerts and quiet hours.", words: "replies routines questions reminders quiet hours test" },
+  { id: "bots", label: "Bots & capabilities", icon: BotIcon, about: "Per-bot model, tools, and memory.", words: "model profile instructions role capabilities memory integrations inspect" },
+  { id: "channels", label: "Channels", icon: Radio, about: "Slack, Telegram, Discord, and iMessage.", words: "channel hooks slack telegram discord imessage pairing allowlist publish" },
+  { id: "github", label: "GitHub", icon: GitBranch, about: "Botkins Agent installations and repos.", words: "github app botkins-agent mention repo install webhook pull request issue" },
+  { id: "skills", label: "Skills", icon: Sparkles, about: "Installed skills and folders.", words: "skill scripts commands" },
+  { id: "marketplace", label: "Marketplace", icon: Store, about: "Apps, bots, plugins, and skills.", words: "market apps plugins agents bots pi packages composio" },
+  { id: "mcp", label: "MCP servers", icon: Server, about: "Model Context Protocol tool servers.", words: "server tools oauth catalog" },
+  { id: "credentials", label: "Credentials", icon: LockKeyhole, about: "Encrypted API keys and logins.", words: "vault keys secrets passwords proton pass" },
+  { id: "teamwork", label: "Teamwork", icon: UsersRound, about: "Bot-to-bot handoffs.", words: "handoff delegate together" },
+  { id: "team", label: "Team", icon: Users, about: "Members, roles, and requests.", words: "requests invite members groups roles admin" },
+  { id: "access", label: "Access", icon: KeyRound, about: "Computer use and project permissions.", words: "permissions files folders shell approve allow" },
+  { id: "computers", label: "Computers and teams", icon: MonitorSmartphone, about: "Linked hosts and teams.", words: "remote host pair join link" },
+  { id: "node", label: "Node host", icon: Cpu, about: "Run remote tasks on this computer.", words: "node host server headless" },
+  { id: "phone", label: "Phone", icon: Smartphone, about: "Paired phones and devices.", words: "pair devices mobile qr" },
+  { id: "voice", label: "Voice", icon: Mic, about: "Dictation, reading aloud, and live calls.", words: "speech live voice microphone tts transcription" },
+  { id: "usage", label: "Usage", icon: ChartColumn, about: "Token and spend breakdown.", words: "tokens cost spend runs" },
+  { id: "storage", label: "Storage", icon: HardDrive, about: "Workspace history and cache.", words: "downloaded faces purge cache clear storage prune workspace trim runs archive" },
   // The id stays "account" so /login and older callers still land here.
-  { id: "account", label: "Model providers", icon: Boxes, about: "Where your bots\u2019 models come from, and the keys and sign-ins for them.", words: "login sign in api key copilot claude openai providers limits" },
-  { id: "experimental", label: "Experimental", icon: FlaskConical, about: "Early features you can try. They may change.", words: "proactive beta" },
-  { id: "feedback", label: "Send feedback", icon: Bug, about: "Report a bug or ask for a feature on GitHub.", words: "bug feature issue report" },
-  { id: "about", label: "About", icon: Info, about: "The version of Botkins and its updates.", words: "version update electron chromium platform" },
+  { id: "account", label: "Model providers", icon: Boxes, about: "Provider sign-ins and API keys.", words: "login sign in api key copilot claude openai providers limits" },
+  { id: "experimental", label: "Experimental", icon: FlaskConical, about: "Early features in preview.", words: "proactive beta" },
+  { id: "feedback", label: "Send feedback", icon: Bug, about: "Report a bug or request a feature.", words: "bug feature issue report" },
+  { id: "about", label: "About", icon: Info, about: "Version and updates.", words: "version update electron chromium platform" },
 ];
 
 /** Where an older tab name, a section id or a section label opens. Callers still pass "Capabilities", "Bot", "Behavior"… */
@@ -464,18 +464,15 @@ export default function Settings({
             )}
           {section === "general" && (
             <>
-              <Group
-                title="Default model"
-                footer="Bots and chats use this unless they choose their own."
-              >
+              <Group title="Default model">
                 <div className="set-row stacked set-picker">
-                  <ModelPicker scope="global" id={null} value={settings.model} speedSettings={!state.remote?.using || state.remote.using.capabilities.includes("fast-mode-v1") ? { value: settings.fastMode } : undefined} openProviders={() => setSection("account")} />
+                  <ModelPicker scope="global" id={null} value={settings.model} bot={bots[0]} speedSettings={!state.remote?.using || state.remote.using.capabilities.includes("fast-mode-v1") ? { value: settings.fastMode } : undefined} openProviders={() => setSection("account")} />
                 </div>
               </Group>
               {routineModels && (
-                <Group title="Default routines model" footer="Routines use this unless they choose their own. It comes before a bot's own default model.">
+                <Group title="Default routines model">
                   <div className="set-row stacked set-picker">
-                    <ModelPicker scope="routines" id={null} value={settings.routineModel} inherited={settings.model} openProviders={() => setSection("account")} />
+                    <ModelPicker scope="routines" id={null} value={settings.routineModel} inherited={settings.model} bot={bots[0]} openProviders={() => setSection("account")} />
                   </div>
                 </Group>
               )}
@@ -534,13 +531,14 @@ export default function Settings({
                 />
               </div>
               {view === "model" && (
-                <Group title="Default model" footer={"The default for new chats with " + bot.name + "."}>
+                <Group title="Default model">
                   <div className="set-row stacked set-picker">
                     <ModelPicker
                       key={id}
                       scope="bot"
                       id={id}
                       value={bot.model}
+                      bot={bot}
                       speedSettings={!state.remote?.using || state.remote.using.capabilities.includes("fast-mode-v1") ? { value: bot.fastMode, inherited: settings.fastMode } : undefined}
                       inherited={settings.model}
                       openProviders={() => setSection("account")}
@@ -790,7 +788,7 @@ function Feedback() {
   );
   return (
     <Group
-      footer="This opens a public issue on GitHub with what you write here, the app version and your platform. Leave out names, chats and anything private."
+      footer="Opens a public GitHub issue with your app version and platform. Don't include private info."
       actions={<button type="button" className="set-button primary" disabled={!ready} onClick={() => void send()}>{busy ? "Sending\u2026" : kind === "bug" ? "Report bug" : "Send request"}</button>}
     >
       <Row label="Kind">
@@ -917,12 +915,11 @@ function NotificationPreferences({
       {bots.length > 0 && (
         <Group
           title="Bots"
-          footer="Filters replies, routines, and spaces. Approvals, questions, @mentions, and updates still come through."
+          footer="Approvals, questions, and @mentions always come through."
         >
           <div className="set-row">
             <div className="set-label">
               <span className="set-name">Notify for</span>
-              <small>Choose whether all bots or only selected bots notify you.</small>
             </div>
             <div className="set-control">
               <GlassTabBar

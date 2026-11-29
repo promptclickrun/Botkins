@@ -115,7 +115,7 @@ export default function SidebarSettings({ settings, spaces = false, fail }: { se
     <>
       <Group
         title="Places"
-        footer="Switch a place off to keep it on the All page only. Drag a place on the menu, or use its arrows, to put the menu in order."
+        footer="Hidden places stay on the All page. Drag or use arrows to reorder."
         actions={
           <>
             <span className="set-wait sidebar-status" role="status">
@@ -197,10 +197,10 @@ export default function SidebarSettings({ settings, spaces = false, fail }: { se
         </ol>
       </Group>
       <Group>
-        {spaces && <SwitchRow label="Show your spaces" help="A place on the menu. Off, they are a tile on the All page." checked={!hidden.includes("Spaces")} onChange={showSpaces} />}
+        {spaces && <SwitchRow label="Show your spaces" help="Pin Spaces to the side menu." checked={!hidden.includes("Spaces")} onChange={showSpaces} />}
         <SwitchRow
           label="Hide the side column"
-          help={"The list beside the menu: your bots, the threads, Work's pages. Press " + MOD + "B to switch from anywhere."}
+          help={"Toggle with " + MOD + "B from anywhere."}
           checked={collapsed}
           onChange={(on) => {
             setCollapsed(on);

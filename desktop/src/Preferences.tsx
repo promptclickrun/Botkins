@@ -24,10 +24,10 @@ const HARNESSES: { id: NonNullable<Values["harness"]>; name: string }[] = [
   { id: "omp", name: "OMP" },
 ];
 const HARNESS_HELP: Record<NonNullable<Values["harness"]>, string> = {
-  copilot: "One harness runs every chat. GitHub Copilot, ChatGPT, Claude and OpenCode models each answer on their own plan, with the same tools, skills and connections.",
-  provider: "Each model's own tool runs its chats: Codex for ChatGPT, Claude Code for Claude, the Copilot SDK for GitHub Copilot, and OpenCode for its models.",
-  pi: "Pi runs every chat: GitHub Copilot, ChatGPT, Claude and OpenCode models each answer on their own plan. Copilot's Auto model stays on the Copilot SDK.",
-  omp: "OMP runs every chat with Pi-compatible tools and its own improvements: GitHub Copilot, ChatGPT, Claude and OpenCode models each answer on their own plan. Copilot's Auto model stays on the Copilot SDK.",
+  copilot: "Runs every model on the Copilot SDK with shared tools and skills.",
+  provider: "Each model uses its provider's own CLI (Codex, Claude Code, Copilot SDK, OpenCode).",
+  pi: "Pi runs every model on its own plan (Copilot Auto uses Copilot SDK).",
+  omp: "OMP runs every model with Pi-compatible tools (Copilot Auto uses Copilot SDK).",
 };
 
 const TOOL_TIMEOUT_CHOICES = [0, 5, 10, 15, 30, 60, 120];
@@ -50,8 +50,8 @@ export function HarnessSettings({ settings, change, fail, setup = true, windows 
   const knownPrograms = new Set(programs.map((item) => item.id));
   const options = HARNESSES.filter((option) => option.id === "copilot" || option.id === "provider" || knownPrograms.has(option.id) || harness === option.id);
   return (
-    <Group title="Harness" footer="A chat keeps its conversation when you switch; its next reply starts on the other harness. Agents you add over ACP always run themselves.">
-      <div className="set-row">
+    <Group title="Harness">
+      <div className={"set-row" + (options.length > 3 ? " stacked" : "")}>
         <div className="set-label">
           <span className="set-name">What runs your bots</span>
           <small>{HARNESS_HELP[harness]}</small>
@@ -62,13 +62,13 @@ export function HarnessSettings({ settings, change, fail, setup = true, windows 
       </div>
       <SwitchRow
         label="Keep prompt cache longer"
-        help="With Pi or OMP, keeps a chat's prompt cache for about an hour instead of five minutes where the provider supports it (GitHub Copilot's models do), so a chat you come back to after a break still starts from cache. A plan isn't billed by the token, so this costs nothing extra."
+        help="Extends prompt cache to ~1 hour on Pi/OMP when supported."
         checked={settings.longPromptCache ?? true}
         onChange={(on) => void change({ longPromptCache: on }).catch(fail)}
       />
       <Row
         label="Stop a tool that runs longer than"
-        help="Fails a single tool call that makes no progress for this long, so a stuck tool cannot hold a chat open. Tools that stream output, wait on an approval or question, or run subagents or teammates are not stopped while active."
+        help="Stops idle tool calls after this timeout; active streams and waits are spared."
       >
         {(id, d) => (
           <select
@@ -111,11 +111,11 @@ export function BackgroundSettings({ settings, change, fail }: Props) {
     <Group title="Background">
       <SwitchRow
         label="Keep running when the window is closed"
-        help={"Botkins stays in the " + (mac ? "menu bar" : "taskbar") + ", so your phone and your routines keep working. Quit it from its icon there."}
+        help={"Stays in the " + (mac ? "menu bar" : "taskbar") + " for routines and phone links."}
         checked={background.keepRunning}
         onChange={(on) => set({ keepRunning: on })}
       />
-      <SwitchRow label="Run at startup" help="Botkins starts quietly, without a window, when you sign in to this computer." checked={background.runAtStartup} onChange={(on) => set({ runAtStartup: on })} />
+      <SwitchRow label="Run at startup" help="Launch in the background at sign-in." checked={background.runAtStartup} onChange={(on) => set({ runAtStartup: on })} />
     </Group>
   );
 }
@@ -320,7 +320,7 @@ export function AppearanceSettings({ settings, change, fail }: Props) {
           </div>
         </div>
       </Group>
-      <Group title="Backdrop" footer="Clean keeps your solid theme surface. Other backdrops shine gently through the glass controls.">
+      <Group title="Backdrop">
         <div className="backdrop-cards" role="radiogroup" aria-label="Backdrop" onKeyDown={rove}>
           {BACKDROPS.map((item) => {
             const on = backdropOf(a.backdrop) === item.id;
@@ -483,20 +483,14 @@ export function TaskSettings({ settings, limits, change, fail }: Props & { limit
     </Row>
   );
   return (
-    <Group title="Tasks" footer="Each running task uses its bot's model and plan. Existing bot-created tasks in Review stay yours unless you turn on creator review below.">
+    <Group title="Tasks">
       {pick("tasksMax", 16, "Tasks at once")}
       {pick("tasksPerBot", 8, "Tasks at once per bot")}
-      <Row label="Route existing bot-created Review tasks to creator">
-        {(id) => (
-          <input
-            id={id}
-            type="checkbox"
-            role="switch"
-            checked={settings.tasksCreatorReviewExisting === true}
-            onChange={(e) => void change({ tasksCreatorReviewExisting: e.target.checked }).catch(fail)}
-          />
-        )}
-      </Row>
+      <SwitchRow
+        label="Route existing bot-created Review tasks to creator"
+        checked={settings.tasksCreatorReviewExisting === true}
+        onChange={(on) => void change({ tasksCreatorReviewExisting: on }).catch(fail)}
+      />
     </Group>
   );
 }
@@ -508,7 +502,7 @@ const SUMMARY_TURNS = [0, ...Array.from({ length: 26 }, (_, i) => i + 5)];
 export function SummarySettings({ settings, change, fail }: Props) {
   if (settings.autoSummarize === undefined) return null;
   return (
-    <Group title="Chat titles" footer="Botkins names a new chat from your first message, then renames it from what it's about every few turns. It uses the Default routines model. A chat you rename keeps your title.">
+    <Group title="Chat titles" footer="Auto-names chats using the routines model. Manually renamed chats keep your title.">
       <Row label="Auto-summarize">
         {(id) => (
           <select id={id} value={settings.autoSummarize} onChange={(e) => void change({ autoSummarize: Number(e.target.value) }).catch(fail)}>

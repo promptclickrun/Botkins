@@ -9,6 +9,8 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Brain, Check, ChevronRight, ChevronUp, Hand, MessageSquareText, X } from "lucide-react";
 import { StepDetailBody, stepIcon, useNow } from "./ChatActivity";
+import type { ChatFiles } from "./ChatFileLink";
+import { RichText } from "./RichText";
 import { Shimmer } from "./Shimmer";
 import { classifyStep, isStepCoveredByRail, stepHeadline } from "./activityModel";
 import { type IslandLine, type IslandUpdate, islandLabel, islandLines, islandMeta, islandWindow, reasoningTail, receiptLabel } from "./island";
@@ -16,6 +18,7 @@ import type { Run, Step } from "./types";
 import "./island.css";
 
 type WaitLine = { kind: "wait"; key: string; text: string };
+type RowLine = Exclude<IslandLine, { kind: "update" }> | WaitLine;
 
 /** The chat shows a step: a tool's quiet bookkeeping (report_intent, think) stays out, unless it
  * failed. A helper's own steps and a background command are the crew card's (ActivityInspector.tsx). */
@@ -26,20 +29,12 @@ function stepSeconds(step: Step) {
 }
 
 /** One line of the window: an icon, then the step's label or the thought's heading and snippet. */
-function Line({ line }: { line: IslandLine | WaitLine }) {
+function Line({ line }: { line: RowLine }) {
   if (line.kind === "wait") {
     return (
       <div className="island-row wait">
         <span className="island-icon" aria-hidden="true"><Hand size={14} /></span>
         <span className="island-text">{line.text}</span>
-      </div>
-    );
-  }
-  if (line.kind === "update") {
-    return (
-      <div className="island-row update">
-        <span className="island-icon" aria-hidden="true"><MessageSquareText size={14} /></span>
-        <span className="island-text">{line.text.replace(/\s+/g, " ")}</span>
       </div>
     );
   }
@@ -63,8 +58,8 @@ function Line({ line }: { line: IslandLine | WaitLine }) {
   );
 }
 
-/** Every line, each opening the side pane's Activity on it (or, without `onOpen`, its details in place). Stays pinned to the newest. */
-function FullList({ lines, chatId, runId, close, onToggle, onOpen }: { lines: IslandLine[]; chatId?: string; runId?: string; close: () => void; onToggle?: () => void; onOpen?: (key?: string) => void }) {
+/** Every line, each step or thought opening the side pane's Activity on it (or, without `onOpen`, its details in place). Interim updates show in full directly. Stays pinned to the newest. */
+export function IslandFullList({ lines, chatId, runId, files, close, onToggle, onOpen }: { lines: IslandLine[]; chatId?: string; runId?: string; files?: ChatFiles; close: () => void; onToggle?: () => void; onOpen?: (key?: string) => void }) {
   const list = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   useLayoutEffect(() => {
@@ -83,7 +78,14 @@ function FullList({ lines, chatId, runId, close, onToggle, onOpen }: { lines: Is
           pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
         }}
       >
-        {lines.map((line) => onOpen ? (
+        {lines.map((line) => line.kind === "update" ? (
+          <div key={line.key} className="island-item island-update" role="listitem">
+            <span className="island-icon" aria-hidden="true"><MessageSquareText size={14} /></span>
+            <div className="island-update-body">
+              <RichText text={line.text} files={files} />
+            </div>
+          </div>
+        ) : onOpen ? (
           <div key={line.key} className="island-item" role="listitem">
             <button type="button" className="island-item-open" onClick={() => onOpen(line.key)}>
               <Line line={line} />
@@ -98,7 +100,7 @@ function FullList({ lines, chatId, runId, close, onToggle, onOpen }: { lines: Is
               {line.kind === "step" && <span className="island-seconds">{stepSeconds(line.step)}</span>}
               <ChevronRight size={13} className="island-item-chevron" aria-hidden="true" />
             </summary>
-            {line.kind === "step" ? <StepDetailBody step={line.step} chatId={chatId} runId={runId} /> : <p className="island-thought">{line.kind === "update" ? line.text : line.snippet || line.heading}</p>}
+            {line.kind === "step" ? <StepDetailBody step={line.step} chatId={chatId} runId={runId} /> : <p className="island-thought">{line.snippet || line.heading}</p>}
           </details>
         ))}
       </div>
@@ -165,8 +167,13 @@ export const ActivityIsland = memo(function ActivityIsland({ run, who, avatar, w
   const stepCount = useMemo(() => all.filter((line) => line.kind === "step").length, [all]);
   const view = useMemo(() => {
     if (!steps) return null;
-    const lines: (IslandLine | WaitLine)[] = thinking ? all : all.filter((line) => line.kind === "step");
-    return islandWindow(waiting ? [...lines, { kind: "wait", key: "wait", text: "Waiting for you" + (waitingFor ? ": " + waitingFor : "") } as WaitLine] : lines);
+    const lines: RowLine[] = [];
+    for (const line of all) {
+      if (line.kind === "update") continue;
+      if (thinking || line.kind === "step") lines.push(line);
+    }
+    if (waiting) lines.push({ kind: "wait", key: "wait", text: "Waiting for you" + (waitingFor ? ": " + waitingFor : "") });
+    return islandWindow(lines);
   }, [all, steps, thinking, waiting, waitingFor]);
   const tail = useMemo(() => (steps || !thinking ? null : reasoningTail(run.reasoning)), [steps, thinking, run.reasoning]);
   const label = islandLabel({ who, waiting, lines: all });
@@ -208,7 +215,7 @@ export const ActivityIsland = memo(function ActivityIsland({ run, who, avatar, w
         <ChevronRight size={14} className="island-chevron" aria-hidden="true" />
       </button>
       {open ? (
-        <FullList lines={all} chatId={run.chatId} runId={run.id} close={toggle} onToggle={onToggle} onOpen={onOpen} />
+        <IslandFullList lines={all} chatId={run.chatId} runId={run.id} close={toggle} onToggle={onToggle} onOpen={onOpen} />
       ) : view ? (
         !!view.shown.length && (
           <div className={"island-window" + (view.clipped ? " clipped" : "")} aria-hidden="true">
@@ -228,7 +235,7 @@ export const ActivityIsland = memo(function ActivityIsland({ run, who, avatar, w
 
 /** A finished turn's island, folded into a receipt under the answer: "Worked 42s · 9 steps".
  * Clicking it opens the side pane's Activity on the turn (`onOpen`), or else the same full list in place. */
-export const IslandReceipt = memo(function IslandReceipt({ run, thoughts, updates, extra, onToggle, onOpen }: { run: Run; thoughts: boolean; /** What the bot wrote before it moved on: it folds in here with the thinking. */ updates?: IslandUpdate[]; /** Optional finished helper/command summary appended to the receipt line. */ extra?: string; onToggle?: () => void; onOpen?: (key?: string) => void }) {
+export const IslandReceipt = memo(function IslandReceipt({ run, thoughts, updates, files, extra, onToggle, onOpen }: { run: Run; thoughts: boolean; /** What the bot wrote before it moved on: it folds in here with the thinking. */ updates?: IslandUpdate[]; files?: ChatFiles; /** Optional finished helper/command summary appended to the receipt line. */ extra?: string; onToggle?: () => void; onOpen?: (key?: string) => void }) {
   const [open, setOpen] = useState(false);
   const card = useRef<HTMLElement>(null);
   const all = useMemo(() => islandLines(run, { thoughts, keep: shownFor(run), updates }), [run.steps, run.reasoning, run.teamwork, run.taskHandoffs, thoughts, updates]);
@@ -262,7 +269,7 @@ export const IslandReceipt = memo(function IslandReceipt({ run, thoughts, update
         <span className="island-label">{label}</span>
         <ChevronRight size={14} className="island-chevron" aria-hidden="true" />
       </button>
-      <FullList lines={all} chatId={run.chatId} runId={run.id} close={toggle} onToggle={onToggle} onOpen={onOpen} />
+      <IslandFullList lines={all} chatId={run.chatId} runId={run.id} files={files} close={toggle} onToggle={onToggle} onOpen={onOpen} />
     </section>
   );
-}, (a, b) => a.run === b.run && a.thoughts === b.thoughts && a.extra === b.extra && a.onToggle === b.onToggle && a.onOpen === b.onOpen && sameUpdates(a.updates, b.updates));
+}, (a, b) => a.run === b.run && a.thoughts === b.thoughts && a.files === b.files && a.extra === b.extra && a.onToggle === b.onToggle && a.onOpen === b.onOpen && sameUpdates(a.updates, b.updates));

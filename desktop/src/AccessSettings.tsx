@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { ChevronRight, Monitor, RefreshCw, ShieldCheck } from "lucide-react";
+import { Switch } from "glisse";
 import { BotAvatar } from "./Avatar";
 import { globalAccess, grantOf, grantSummary, openBotPage } from "./access";
 import type { ComputerUseStatus, State } from "./types";
@@ -7,6 +8,7 @@ import "./records.css";
 import "./access.css";
 
 export function ComputerUseSection({ enabled }: { enabled: boolean }) {
+  const id = useId();
   const [status, setStatus] = useState<ComputerUseStatus | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -43,22 +45,18 @@ export function ComputerUseSection({ enabled }: { enabled: boolean }) {
 
   return (
     <section className="access-cua" aria-label="Computer use">
-      <label className="switch-row">
-        <span>
+      <div className="switch-row">
+        <label htmlFor={id}>
           <strong>Computer use on this computer</strong>
-          <small>
-            Let bots in your owner chats inspect and click native apps using the bundled CUA driver (background mode by default; password fields require the vault).
-          </small>
-        </span>
-        <input
-          type="checkbox"
-          role="switch"
-          className="switch"
+          <small>Allow owner-chat bots to inspect and interact with native apps.</small>
+        </label>
+        <Switch
+          id={id}
           aria-label="Computer use on this computer"
           checked={enabled}
-          onChange={(e) => void window.botkins.setPreferences({ computerUse: e.target.checked }).catch(() => {})}
+          onCheckedChange={(on) => void window.botkins.setPreferences({ computerUse: on }).catch(() => {})}
         />
-      </label>
+      </div>
 
       {enabled && status && (
         <div className="access-cua-card">
@@ -83,7 +81,7 @@ export function ComputerUseSection({ enabled }: { enabled: boolean }) {
               <div className="access-cua-perm-row">
                 <span>
                   <strong>Accessibility</strong>
-                  <small>Required to read app controls and send background clicks or typing.</small>
+                  <small>Read app controls and send background input.</small>
                 </span>
                 {status.permissions.accessibility ? (
                   <span className="primary-badge"><ShieldCheck size={12} /> Granted</span>
@@ -96,7 +94,7 @@ export function ComputerUseSection({ enabled }: { enabled: boolean }) {
               <div className="access-cua-perm-row">
                 <span>
                   <strong>Screen Recording</strong>
-                  <small>Required for window snapshots and live phone screen preview. macOS may ask you to reopen Botkins after granting.</small>
+                  <small>Window snapshots and live screen preview.</small>
                 </span>
                 {status.permissions.screenRecording ? (
                   <span className="primary-badge"><ShieldCheck size={12} /> Granted</span>
@@ -124,29 +122,28 @@ export function ComputerUseSection({ enabled }: { enabled: boolean }) {
 
 /** Settings › Access: whether every bot can use every project, and if not, who can use what. */
 export default function AccessSettings({ state }: { state: State }) {
+  const allId = useId();
   const everyone = globalAccess(state);
   const projects = state.projects?.length ?? 0;
   return (
     <div className="access-settings">
       <ComputerUseSection enabled={state.settings.computerUse === true} />
-      <label className="switch-row">
-        <span>
+      <div className="switch-row">
+        <label htmlFor={allId}>
           <strong>All bots can use every project</strong>
           <small>
             {everyone
-              ? "Any bot can chat in any project and keep its to-do list."
-              : "Each bot uses only the projects granted on its page."}
+              ? "Any bot can access any project."
+              : "Managed per bot on each bot's page."}
           </small>
-        </span>
-        <input
-          type="checkbox"
-          role="switch"
-          className="switch"
+        </label>
+        <Switch
+          id={allId}
           aria-label="All bots can use every project"
           checked={everyone}
-          onChange={(e) => void window.botkins.setPreferences({ access: { allBots: e.target.checked } }).catch(() => {})}
+          onCheckedChange={(on) => void window.botkins.setPreferences({ access: { allBots: on } }).catch(() => {})}
         />
-      </label>
+      </div>
       {!everyone && (
         <section className="access-overview" aria-label="Access by bot">
           <div className="access-overview-head">

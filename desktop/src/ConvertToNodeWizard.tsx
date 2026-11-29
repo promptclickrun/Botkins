@@ -1,6 +1,7 @@
 // One-step wizard to convert an existing full Botkins host into a Node host.
 // Steps: 1) Overview  2) Local inventory  3) Per-bot choices  4) Review & confirm  5) Progress  6) Finish
 import { useEffect, useMemo, useState } from "react";
+import { Switch } from "glisse";
 import type {
   NodeConversionAction,
   NodeConversionInspect,
@@ -557,27 +558,26 @@ export default function ConvertToNodeWizard({
               {inspect.shared.projects.items
                 .filter((p) => p.hasFolder)
                 .map((project) => (
-                  <label
+                  <div
                     key={project.id}
                     style={{
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "space-between",
                       gap: 10,
-                      cursor: "pointer",
                     }}
                   >
-                    <span>
+                    <label htmlFor={"ncw-proj-" + project.id} style={{ cursor: "pointer", flex: 1, minWidth: 0 }}>
                       <strong>{project.name}</strong>
                       <span className="ncw-bot-role ncw-mono">{project.folder}</span>
-                    </span>
-                    <input
-                      type="checkbox"
-                      className="switch"
+                    </label>
+                    <Switch
+                      id={"ncw-proj-" + project.id}
+                      aria-label={"Share " + project.name}
                       checked={sharedProjects.includes(project.id)}
-                      onChange={() => toggleShareProject(project.id)}
+                      onCheckedChange={() => toggleShareProject(project.id)}
                     />
-                  </label>
+                  </div>
                 ))}
             </div>
           )}

@@ -69,10 +69,10 @@ export function ClaudeArtifactsSettings({
         : "Claude Code not found";
 
   const availabilityHelp = !status
-    ? "Checking Claude Code and your claude.ai sign-in."
+    ? "Checking Claude Code sign-in."
     : status.available
-      ? `Claude Code${status.version ? " " + status.version : ""} signed in with a subscription. Offered to every bot regardless of harness.`
-      : status.reason || "Install Claude Code and sign in with a claude.ai subscription to enable.";
+      ? `Claude Code${status.version ? " " + status.version : ""} signed in.`
+      : status.reason || "Install and sign in to Claude Code to enable.";
 
   const grantedIds = new Set((status?.grants ?? []).map((g) => g.botId));
   const visibleBots = bots.filter((b) => !b.hidden);
@@ -80,7 +80,7 @@ export function ClaudeArtifactsSettings({
   return (
     <Group
       title="Claude artifacts"
-      footer="Publishes private HTML pages to your claude.ai account via headless Claude Code. Sharing happens in the claude.ai header. Routines need a standing grant."
+      footer="Publishes private HTML pages to your claude.ai account."
       actions={
         <Button variant="glass" className="lg-compact" disabled={busy} onClick={() => load(true)}>
           {busy ? "Checking…" : "Refresh status"}
@@ -91,7 +91,7 @@ export function ClaudeArtifactsSettings({
       <div className="set-row">
         <div className="set-label">
           <span className="set-name">Artifact model</span>
-          <small>Model used for headless Artifact tool calls. Haiku is fastest and uses the least of your Claude plan.</small>
+          <small>Haiku is fastest and uses the least quota.</small>
         </div>
         <div className="set-control">
           <Choices

@@ -427,6 +427,7 @@ export default function BotProfile({
               value={bot.model}
               speedSettings={!state.remote?.using || state.remote.using.capabilities.includes("fast-mode-v1") ? { value: bot.fastMode, inherited: state.settings.fastMode } : undefined}
               inherited={state.settings.model}
+              bot={bot}
               openProviders={openProviderSettings}
             />
           </section>

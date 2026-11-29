@@ -111,13 +111,15 @@ export function ActivityPanel({ run, updates, files, target, onCrew }: { run: Ru
     if (target.select) setShowing("detail");
   }, [target?.seq, run.id]);
   const rows = useMemo(() => storyRows(chapters, filter), [chapters, filter]);
+  const selectable = useMemo(() => rows.filter((row) => !(row.kind === "item" && row.item.kind === "update")), [rows]);
   const chosen = pickSelection(chapters, picked);
-  const selected = rows.find((row) => row.key === chosen) ?? rows.find((row) => row.kind === "item") ?? rows[0];
+  const selected = rows.find((row) => row.key === chosen) ?? rows.find((row) => row.kind === "item" && row.item.kind === "step") ?? selectable[0] ?? rows[0];
+  const focusedKey = selectable.some((row) => row.key === selected?.key) ? selected?.key : selectable[0]?.key;
   const list = useRef<HTMLDivElement>(null);
   // The selected row stays in view in the list. Only the list scrolls: scrollIntoView would move the pane too.
   useLayoutEffect(() => {
     const box = list.current;
-    const row = box?.querySelector<HTMLElement>('[aria-selected="true"]');
+    const row = selected ? box?.querySelector<HTMLElement>(`[data-key="${CSS.escape(selected.key)}"]`) : null;
     if (!box || !row) return;
     const top = row.offsetTop - box.offsetTop;
     if (top < box.scrollTop) box.scrollTop = top - 8;
@@ -130,10 +132,11 @@ export function ActivityPanel({ run, updates, files, target, onCrew }: { run: Ru
   };
   const onKeys = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
+    if (!selectable.length) return;
     e.preventDefault();
-    const at = rows.findIndex((row) => row.key === selected?.key);
-    const next = e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1 : Math.min(rows.length - 1, Math.max(0, at + (e.key === "ArrowDown" ? 1 : -1)));
-    if (rows[next]) choose(rows[next].key, true);
+    const at = selectable.findIndex((row) => row.key === selected?.key);
+    const next = e.key === "Home" ? 0 : e.key === "End" ? selectable.length - 1 : at < 0 ? 0 : Math.min(selectable.length - 1, Math.max(0, at + (e.key === "ArrowDown" ? 1 : -1)));
+    if (selectable[next]) choose(selectable[next].key, true);
   };
   const steps = chapters.reduce((n, chapter) => n + chapter.steps.length, 0);
   const live = run.finished === undefined && run.status === "Working";
@@ -182,7 +185,7 @@ export function ActivityPanel({ run, updates, files, target, onCrew }: { run: Ru
                 role: "option",
                 "aria-selected": on,
                 "data-key": row.key,
-                tabIndex: on ? 0 : -1,
+                tabIndex: row.key === focusedKey ? 0 : -1,
                 onClick: () => choose(row.key),
               };
               if (row.kind === "chapter")
@@ -196,10 +199,12 @@ export function ActivityPanel({ run, updates, files, target, onCrew }: { run: Ru
               const item = row.item;
               if (item.kind === "update")
                 return (
-                  <button {...common} className={"insp-row update" + (on ? " on" : "")}>
+                  <div key={row.key} data-key={row.key} className={"insp-update" + (on ? " on" : "")}>
                     <MessageSquareText size={14} aria-hidden="true" />
-                    <span className="insp-text">{flat(item.update.text)}</span>
-                  </button>
+                    <div className="insp-update-body">
+                      <RichText text={item.update.text} files={files} />
+                    </div>
+                  </div>
                 );
               const failed = item.step.status === "Failed";
               const command = classifyStep(item.step) === "command";
@@ -656,26 +661,35 @@ function CrewRows({ run, openMember, botName, canStop }: { run: Run; openMember:
   );
 }
 
-/** A finished turn's fold opened in the chat: one line per chapter, its heading and what it did. */
-export function ChapterSummary({ chapters, open }: { chapters: Chapter<Step>[]; open: (key: string) => void }) {
+/** A finished turn's fold opened in the chat: each chapter's heading and steps, with interim updates shown in full. */
+export function ChapterSummary({ chapters, open, files }: { chapters: Chapter<Step>[]; open: (key: string) => void; files?: ChatFiles }) {
   if (!chapters.length) return null;
   return (
     <ol className="chapter-summary" aria-label="How it went">
       {chapters.map((chapter) => {
-        // What the steps did, or what the bot wrote. Without a thought the heading already says what the steps did.
-        const update = chapter.items.find((item) => item.kind === "update");
-        const said = update?.kind === "update" ? flat(update.update.text) : "";
-        const line = (chapter.thought && summarizeSteps(chapter.steps)) || said;
+        const updates = chapter.items.flatMap((item) => (item.kind === "update" ? [item.update] : []));
+        const hasWork = !!chapter.thought || chapter.steps.length > 0;
+        const line = chapter.thought ? summarizeSteps(chapter.steps) : "";
         return (
           <li key={chapter.key}>
-            <button type="button" onClick={() => open(chapter.key)}>
-              {chapter.thought ? <Brain size={14} aria-hidden="true" /> : <ListChecks size={14} aria-hidden="true" />}
-              <span className="chapter-summary-text">
-                <span className="chapter-summary-heading">{chapter.heading}</span>
-                {line && <span className="chapter-summary-line">{line}</span>}
-              </span>
-              {chapter.failed > 0 && <span className="bad chapter-summary-failed">{chapter.failed} failed</span>}
-            </button>
+            {hasWork && (
+              <button type="button" onClick={() => open(chapter.key)}>
+                {chapter.thought ? <Brain size={14} aria-hidden="true" /> : <ListChecks size={14} aria-hidden="true" />}
+                <span className="chapter-summary-text">
+                  <span className="chapter-summary-heading">{chapter.heading}</span>
+                  {line && <span className="chapter-summary-line">{line}</span>}
+                </span>
+                {chapter.failed > 0 && <span className="bad chapter-summary-failed">{chapter.failed} failed</span>}
+              </button>
+            )}
+            {updates.map((update) => (
+              <div key={update.key} className="chapter-summary-update">
+                <MessageSquareText size={14} aria-hidden="true" />
+                <div className="chapter-summary-update-body">
+                  <RichText text={update.text} files={files} />
+                </div>
+              </div>
+            ))}
           </li>
         );
       })}

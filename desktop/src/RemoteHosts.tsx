@@ -2,8 +2,9 @@
 // side menu, the line across the top that says whose bots these are, the main window's state while
 // that computer can't be reached, the pairing and team join forms (also used by the first-run
 // steps, src/SetupChoice.tsx) and Settings › Computers and teams.
-import { useEffect, useRef, useState } from "react";
-import type { ReactNode, RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import type { CSSProperties, ReactNode, RefObject } from "react";
 import { Check, ChevronsUpDown, Layers, Monitor, MonitorSmartphone, MoreHorizontal, Pencil, Plus, ShieldCheck, Trash2, UserPlus, Users } from "lucide-react";
 import type { ProfileHost, RemoteHost, State, TeamJoinState, TeamJoinTarget } from "./types";
 import { Switch } from "glisse";
@@ -24,19 +25,31 @@ export function hostLine(using: NonNullable<State["remote"]>["using"]) {
   return STATES[using.state] ?? "";
 }
 
-/** Closes an open menu on a click outside `box` or on Escape. */
-function useDismiss(open: boolean, close: () => void, box: RefObject<HTMLElement | null>) {
+/** Closes an open menu on a click outside any of `refs`, Escape, or window resize. */
+function useDismiss(open: boolean, close: () => void, ...refs: RefObject<HTMLElement | null>[]) {
   useEffect(() => {
     if (!open) return;
-    const away = (e: MouseEvent) => !box.current?.contains(e.target as Node) && close();
+    const away = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (refs.every((r) => !r.current?.contains(target))) close();
+    };
     const key = (e: KeyboardEvent) => e.key === "Escape" && close();
     document.addEventListener("mousedown", away);
     document.addEventListener("keydown", key);
+    window.addEventListener("resize", close);
     return () => {
       document.removeEventListener("mousedown", away);
       document.removeEventListener("keydown", key);
+      window.removeEventListener("resize", close);
     };
   }, [open]);
+}
+
+function pairedLabel(addedAt?: string | number | null): string {
+  if (!addedAt) return "";
+  const date = new Date(addedAt);
+  if (Number.isNaN(date.getTime())) return "";
+  return "Paired " + date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
 /** A quiet tag showing which computer an item belongs to when operating all computers in one view. */
@@ -73,15 +86,42 @@ export function HostSwitcher({
 }) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
-  // Where the menu goes: above the button, measured when it opens, so a narrow side menu doesn't cut it off.
-  const [place, setPlace] = useState<{ left: number; bottom: number }>();
+  const [place, setPlace] = useState<CSSProperties>();
   const box = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const remote = state.remote;
   const using = remote?.using ?? null;
   const unified = remote?.unified === true;
   const unifiedHosts = remote?.unifiedHosts ?? [];
-  useDismiss(open, () => setOpen(false), box);
   const hosts = remote?.hosts ?? [];
+  useDismiss(open, () => setOpen(false), box, menuRef);
+
+  // Measure and clamp the portaled menu into the viewport so it never clips off-screen or inside <aside>.
+  useLayoutEffect(() => {
+    if (!open || !triggerRef.current) return;
+    const margin = 12;
+    const gap = 6;
+    const at = triggerRef.current.getBoundingClientRect();
+    const menuWidth = menuRef.current?.offsetWidth || 260;
+    const menuHeight = menuRef.current?.offsetHeight || 220;
+    const left = Math.max(margin, Math.min(at.left + 4, window.innerWidth - menuWidth - margin));
+    const roomAbove = at.top - margin - gap;
+    const roomBelow = window.innerHeight - at.bottom - margin - gap;
+    if (roomAbove >= Math.min(menuHeight, 160) || roomAbove >= roomBelow) {
+      setPlace({
+        left,
+        bottom: Math.max(margin, window.innerHeight - at.top + gap),
+        maxHeight: Math.max(120, roomAbove),
+      });
+    } else {
+      setPlace({
+        left,
+        top: Math.max(margin, at.bottom + gap),
+        maxHeight: Math.max(120, roomBelow),
+      });
+    }
+  }, [open, hosts.length, state.adminMode]);
   const use = (id: string | null) => {
     setOpen(false);
     setError("");
@@ -101,20 +141,18 @@ export function HostSwitcher({
       : "online";
   const unifiedSubtitle = onlineCount === totalCount ? totalCount + " computers online" : onlineCount + " of " + totalCount + " online";
   const name = unified ? "All computers" : using ? using.name : "This computer";
+  const portalTarget = box.current?.closest("dialog") ?? document.body;
   return (
     <div className="host-switch" ref={box}>
       <button
+        ref={triggerRef}
         type="button"
         className={"account host-button" + (using || unified ? " remote" : "")}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={"Computer: " + name + (state.adminMode ? ". Admin mode" : "") + (unified ? ". " + unifiedSubtitle : using ? ". " + hostLine(using) : "") + ". Switch computer"}
         title={collapsed ? name : undefined}
-        onClick={(e) => {
-          const at = e.currentTarget.getBoundingClientRect();
-          setPlace({ left: at.left + 4, bottom: window.innerHeight - at.top + 6 });
-          setOpen((o) => !o);
-        }}
+        onClick={() => setOpen((o) => !o)}
       >
         <span className="host-glyph" aria-hidden="true">
           {unified ? <Layers size={16} /> : using ? <MonitorSmartphone size={16} /> : <Monitor size={16} />}
@@ -135,13 +173,13 @@ export function HostSwitcher({
           {error}
         </small>
       )}
-      {open && (
-        <div className="host-menu" role="menu" aria-label="Computers" style={place}>
+      {open && createPortal(
+        <div ref={menuRef} className="host-menu" role="menu" aria-label="Computers" style={place}>
           <button type="button" role="menuitemradio" aria-checked={unified} onClick={useUnified}>
             <Layers size={15} aria-hidden="true" />
             <span>
               All computers
-              <small>Operate all bots in one view</small>
+              <small>All bots in one view</small>
             </span>
             {unified && <Check size={14} aria-hidden="true" />}
           </button>
@@ -204,11 +242,12 @@ export function HostSwitcher({
               <ShieldCheck size={15} aria-hidden="true" />
               <span>
                 Admin mode
-                <small>On: you see every member's spaces, bots and chats</small>
+                <small>All spaces, bots and chats visible</small>
               </span>
             </button>
           )}
-        </div>
+        </div>,
+        portalTarget,
       )}
     </div>
   );
@@ -591,35 +630,52 @@ export function TeamJoin({ initialJoin, approved }: { initialJoin?: string; appr
   );
 }
 
-/** A row's More menu: Rename and Unpair (or Remove, for a team), opened above or below the button as there is room. */
+/** A row's More menu: Rename and Unpair (or Remove, for a team), portaled so card overflow never clips it. */
 function MoreMenu({ host, busy, rename, forget }: { host: RemoteHost; busy: boolean; rename: () => void; forget: () => void }) {
   const [open, setOpen] = useState(false);
-  const [place, setPlace] = useState<{ right: number; top: number }>();
+  const [place, setPlace] = useState<CSSProperties>();
   const box = useRef<HTMLDivElement>(null);
-  useDismiss(open, () => setOpen(false), box);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useDismiss(open, () => setOpen(false), box, menuRef);
+
+  useLayoutEffect(() => {
+    if (!open || !triggerRef.current) return;
+    const margin = 12;
+    const gap = 4;
+    const at = triggerRef.current.getBoundingClientRect();
+    const menuHeight = menuRef.current?.offsetHeight || 96;
+    const right = Math.max(margin, window.innerWidth - at.right);
+    const roomBelow = window.innerHeight - at.bottom - margin - gap;
+    const roomAbove = at.top - margin - gap;
+    if (roomBelow >= menuHeight || roomBelow >= roomAbove) {
+      setPlace({ right, top: Math.max(margin, at.bottom + gap), maxHeight: Math.max(80, roomBelow) });
+    } else {
+      setPlace({ right, bottom: Math.max(margin, window.innerHeight - at.top + gap), maxHeight: Math.max(80, roomAbove) });
+    }
+  }, [open]);
+
   const pick = (action: () => void) => () => {
     setOpen(false);
     action();
   };
+  const portalTarget = box.current?.closest("dialog") ?? document.body;
   return (
     <div className="host-more" ref={box}>
       <button
+        ref={triggerRef}
         type="button"
         className="set-button host-more-button"
         aria-label={"More for " + host.name}
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={busy}
-        onClick={(e) => {
-          const at = e.currentTarget.getBoundingClientRect();
-          setPlace({ right: window.innerWidth - at.right, top: at.bottom + 4 });
-          setOpen((o) => !o);
-        }}
+        onClick={() => setOpen((o) => !o)}
       >
         <MoreHorizontal size={16} aria-hidden="true" />
       </button>
-      {open && (
-        <div className="host-menu" role="menu" aria-label={"More for " + host.name} style={place}>
+      {open && createPortal(
+        <div ref={menuRef} className="host-menu" role="menu" aria-label={"More for " + host.name} style={place}>
           <button type="button" role="menuitem" onClick={pick(rename)}>
             <Pencil size={15} aria-hidden="true" />
             <span>Rename</span>
@@ -628,7 +684,8 @@ function MoreMenu({ host, busy, rename, forget }: { host: RemoteHost; busy: bool
             <Trash2 size={15} aria-hidden="true" />
             <span>{host.member ? "Remove from this computer" : "Unpair"}</span>
           </button>
-        </div>
+        </div>,
+        portalTarget,
       )}
     </div>
   );
@@ -714,7 +771,7 @@ export function ComputersAndTeams({ state, initialJoin }: { state: State; initia
               host.member ? "Member" + (host.team && host.team !== host.name ? " · on " + host.name : "") : "",
               statusText,
               unified && !included ? "Excluded from unified view" : "",
-              !host.member && !statusText && (!unified || included) ? "Paired " + new Date(host.addedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "",
+              !host.member && !statusText && (!unified || included) ? pairedLabel(host.addedAt) : "",
             ]
               .filter(Boolean)
               .join(" · ")}
@@ -767,20 +824,15 @@ export function ComputersAndTeams({ state, initialJoin }: { state: State; initia
   const listedOnly = profileHosts.filter((host) => !hosts.some((paired) => paired.id === host.serverId));
   return (
     <>
-      <p className="host-lede">Choose whose bots this window shows, or bring bots from all connected computers together into one unified view.</p>
       {hosts.length > 0 && (
-        <Group footer="When on, bots, chats, notifications, and approvals from this computer and your included computers appear together so you never have to switch hosts.">
+        <Group>
           <div className="set-row host-row">
             <span className="host-row-glyph computer" aria-hidden="true">
               <Layers size={17} />
             </span>
             <div className="set-label">
               <span className="set-name">Operate all bots in one view</span>
-              <small className="int-line">
-                {unified
-                  ? "Showing bots, notifications, and approvals from all included computers together"
-                  : "Combine bots, notifications, and approvals across connected computers"}
-              </small>
+              <small className="int-line">Combine bots and chats across computers</small>
             </div>
             <div className="set-control">
               <Switch
@@ -793,7 +845,7 @@ export function ComputersAndTeams({ state, initialJoin }: { state: State; initia
           </div>
         </Group>
       )}
-      <Group footer="Using another computer or a team changes nothing in this computer's own workspace. You can switch back at any time, here or in the side menu.">
+      <Group>
         <div className="set-row host-row">
           <span className="host-row-glyph" aria-hidden="true">
             <Monitor size={17} />

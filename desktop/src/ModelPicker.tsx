@@ -1,14 +1,41 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { BrainCircuit, Check, ChevronDown } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
+import { Check, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown } from "lucide-react";
 import { Button, SearchField } from "glisse";
-import { GlassSegmented } from "./GlisseUI";
 import type { Bot, Chat, FastMode, ModelChoice, ModelInfo, Preferences, ProviderStatus } from "./types";
 import ProviderIcon from "./ProviderIcon";
 import { effortLabel, findModel, modelFacts, modelName, plainError, PROVIDER_NAMES, useModelCatalog, useProviders, useProviderUsage } from "./providers";
 import { pickerLine, useNow } from "./ProviderLimits";
 import { moreAccessibilityLabel, moreLabel, PAGE_SIZE, pageGroups, pageMatches } from "./modelPages";
+import { areAllProvidersFolded, isProviderFolded, modelMatchesQuery, readFoldedProviders, toggleAllProvidersFold, toggleProviderFold, writeFoldedProviders } from "./modelFold";
+import { storageKey } from "./storage";
 import { isRoutineChat } from "../desktop/link/routine-chat.mjs";
+import { FastSwitch, ThinkingSlider } from "./ThinkingSlider";
+import { fastFlip } from "./thinking";
 import "./models.css";
+
+const FOLDED_KEY = storageKey("foldedProviders");
+const foldListeners = new Set<() => void>();
+let foldedCache: string[] | undefined;
+
+function getFoldedSnapshot(): string[] {
+  if (foldedCache === undefined) {
+    foldedCache = readFoldedProviders(typeof localStorage === "undefined" ? null : localStorage, FOLDED_KEY);
+  }
+  return foldedCache;
+}
+
+function setFoldedProviders(next: string[]) {
+  foldedCache = next;
+  writeFoldedProviders(next, typeof localStorage === "undefined" ? null : localStorage, FOLDED_KEY);
+  for (const listener of foldListeners) listener();
+}
+
+function subscribeFolded(listener: () => void) {
+  foldListeners.add(listener);
+  return () => {
+    foldListeners.delete(listener);
+  };
+}
 
 /** A model choice as plain text: "Claude Opus 5.5 · High". Pass the catalog for friendly names. */
 export function modelLabel(choice: ModelChoice, models?: ModelInfo[], defaultProvider?: string) {
@@ -94,10 +121,9 @@ function byProvider(groups: Group[]): ProviderGroups[] {
 
 /** Models under their provider, in the catalog's order; a provider with services (OpenCode) is split by service. */
 function groupModels(models: ModelInfo[], query: string): Group[] {
-  const q = query.trim().toLowerCase();
   const groups: Group[] = [];
   models.forEach((m, index) => {
-    if (q && ![m.name, m.id, m.providerName, m.group].some((s) => s?.toLowerCase().includes(q))) return;
+    if (!modelMatchesQuery(m, query)) return;
     const provider = m.provider ?? "";
     let g = groups.find((g) => g.provider === provider && g.group === m.group);
     if (!g) {
@@ -141,6 +167,7 @@ export default function ModelPicker({
   inherited,
   inheritLabel,
   speedSettings,
+  bot,
   done,
   onChange,
   openProviders,
@@ -152,6 +179,8 @@ export default function ModelPicker({
   /** The words for "no model of its own", when the scope's usual ones don't fit (a routine's chat). */
   inheritLabel?: string;
   speedSettings?: { value?: FastMode; inherited?: FastMode };
+  /** Bot shown on the thinking slider knob. */
+  bot?: Bot;
   done?: () => void;
   /** With scope "routine": each change of the choice (undefined is the routines default). */
   onChange?: (choice: ModelChoice | undefined) => void;
@@ -196,7 +225,8 @@ export default function ModelPicker({
   const speed = speedEdit === undefined ? speedSettings?.value : speedEdit;
   const effectiveSpeed = speed ?? speedSettings?.inherited ?? "off";
   const speeds = effectiveInfo?.fastModes;
-  const speedChoices = ["off", ...(speeds?.fast ? ["fast"] : []), ...(speeds?.ultrafast ? ["ultrafast"] : [])];
+  const supportsFast = Boolean(speeds?.fast || speeds?.ultrafast);
+  const preferredFast: FastMode = speeds?.fast ? "fast" : "ultrafast";
   const level = effective?.reasoningEffort ?? "";
   const providerOf = (choice?: ModelChoice) => providers?.find((p) => p.id === (choice?.provider ?? fallback));
   // A saved choice whose provider is still starting isn't unavailable yet; its models are on the way.
@@ -209,6 +239,10 @@ export default function ModelPicker({
   const groups = useMemo(() => groupModels(models, query), [models, query]);
   const providerGroups = useMemo(() => byProvider(groups), [groups]);
   const searching = !!query.trim();
+  const folded = useSyncExternalStore(subscribeFolded, getFoldedSnapshot);
+  const providerIds = useMemo(() => providerGroups.map((p) => p.provider), [providerGroups]);
+  const allFolded = areAllProvidersFolded(folded, providerIds);
+  const canFoldAll = providerGroups.length > 1 && !searching;
   // Only a page of each provider's models is drawn (a provider can list hundreds); the chosen one
   // is always among them. A search pages its matches across every provider.
   const chosenInfo = draft ? info : undefined;
@@ -223,10 +257,14 @@ export default function ModelPicker({
   const order = [
     ...(scope !== "global" ? [INHERIT] : []),
     ...(draft && !info ? [SAVED] : []),
-    ...paged.groups.flatMap((p) => [
-      ...p.sections.flatMap((g) => g.models.filter(({ m }) => m.available).map(({ m }) => keyFor(m))),
-      ...(p.rest > 0 ? [MORE + p.group.provider] : []),
-    ]),
+    ...paged.groups.flatMap((p) =>
+      isProviderFolded(folded, p.group.provider, searching)
+        ? []
+        : [
+            ...p.sections.flatMap((g) => g.models.filter(({ m }) => m.available).map(({ m }) => keyFor(m))),
+            ...(p.rest > 0 ? [MORE + p.group.provider] : []),
+          ],
+    ),
     ...(paged.rest > 0 ? [MORE] : []),
   ];
   const optionId = (key: string) => {
@@ -278,6 +316,7 @@ export default function ModelPicker({
     change({ model: m.id, provider: m.provider, ...(m.source && { source: m.source }), ...(keep && { reasoningEffort: keep }) });
   }
   function keys(e: KeyboardEvent<HTMLDivElement>) {
+    if ((e.target as HTMLElement).closest(".mp-group-head")) return;
     if (!ready) return;
     const at = order.indexOf(active);
     const next =
@@ -359,48 +398,55 @@ export default function ModelPicker({
         <span className="mp-label" id={uid + "-label"}>
           Model
         </span>
-        {searchable && (
-          <SearchField
-            className="mp-search-field lg-search-compact"
-            aria-label="Search models"
-            aria-controls={uid + "-list"}
-            placeholder="Search models"
-            value={query}
-            onValueChange={(next) => {
-              setQuery(next);
-              setSearchPages(1);
-              setCursor(undefined);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowDown" || e.key === "Enter") {
-                e.preventDefault();
-                if (!visible && order.length && !isMore(order[0])) pick(order[0]);
-                list.current?.focus();
-              }
-              if (e.key === "Escape" && query) {
-                // Clears the search instead of closing the dialog.
-                e.preventDefault();
-                e.stopPropagation();
-                setQuery("");
-                setSearchPages(1);
-                setCursor(undefined);
-              }
-            }}
-          />
+        {(searchable || canFoldAll) && (
+          <div className="mp-head-actions">
+            {searchable && (
+              <SearchField
+                className="mp-search-field lg-search-compact"
+                aria-label="Search models"
+                aria-controls={uid + "-list"}
+                placeholder="Search models"
+                value={query}
+                onValueChange={(next) => {
+                  setQuery(next);
+                  setSearchPages(1);
+                  setCursor(undefined);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowDown" || e.key === "Enter") {
+                    e.preventDefault();
+                    if (!visible && order.length && !isMore(order[0])) pick(order[0]);
+                    list.current?.focus();
+                  }
+                  if (e.key === "Escape" && query) {
+                    // Clears the search instead of closing the dialog.
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setQuery("");
+                    setSearchPages(1);
+                    setCursor(undefined);
+                  }
+                }}
+              />
+            )}
+            {canFoldAll && (
+              <button
+                type="button"
+                className="mp-fold-all"
+                aria-label={allFolded ? "Open every provider" : "Fold every provider"}
+                title={allFolded ? "Open every provider" : "Fold every provider"}
+                onClick={() => setFoldedProviders(toggleAllProvidersFold(folded, providerIds))}
+              >
+                {allFolded ? <ChevronsUpDown size={15} aria-hidden="true" /> : <ChevronsDownUp size={15} aria-hidden="true" />}
+              </button>
+            )}
+          </div>
         )}
       </div>
       {empty ? (
         <div className="mp-empty" role="status">
-          <strong>No model provider is connected yet.</strong>
-          <small>
-            Sign in to ChatGPT, Claude or GitHub Copilot, or add another provider, to choose a model.
-            {openProviders && (
-              <>
-                {" "}
-                {setup("Set up model providers")}
-              </>
-            )}
-          </small>
+          <strong>No provider connected.</strong>
+          {openProviders && <small>{setup("Set up providers")}</small>}
         </div>
       ) : (
         <div
@@ -468,97 +514,124 @@ export default function ModelPicker({
               Loading models…
             </div>
           )}
-          {paged.groups.flatMap((entry) => entry.sections.map((g, gi) => {
-            const first = gi === 0;
-            const last = gi === entry.sections.length - 1;
-            const left = first ? pickerLine(usage?.find((u) => u.provider === g.provider), now) : undefined;
+          {paged.groups.map((entry) => {
+            const provider = entry.group.provider;
+            const shut = isProviderFolded(folded, provider, searching);
+            const count = entry.group.sections.reduce((sum, s) => sum + s.models.length, 0);
+            const holds = !!chosenInfo && entry.group.sections.some((s) => s.models.some((r) => r.m === chosenInfo));
+            const left = pickerLine(usage?.find((u) => u.provider === provider), now);
+            const headLabel = [
+              entry.group.name,
+              `${count} ${count === 1 ? "model" : "models"}`,
+              holds && chosenInfo ? `${chosenInfo.name} selected` : "",
+              left?.text ?? "",
+            ]
+              .filter(Boolean)
+              .join(", ");
             return (
               <div
-                key={g.provider + "/" + (g.group ?? "")}
+                key={provider}
                 role="group"
-                aria-label={g.group ? g.name + ", " + g.group : g.name}
-                aria-describedby={left ? uid + "-left-" + g.provider : undefined}
+                aria-label={entry.group.name}
+                aria-describedby={left ? uid + "-left-" + provider : undefined}
               >
-                {first && (
-                  <div className="mp-group-head" aria-hidden="true">
-                    <ProviderIcon provider={g.provider} name={g.name} size={14} />
-                    {g.name}
-                    {left && (
-                      <span className={"mp-left" + (left.low ? " low" : "")} id={uid + "-left-" + g.provider}>
-                        {left.text}
-                      </span>
-                    )}
-                  </div>
-                )}
-                {g.group && (
-                  <div className="mp-subhead" aria-hidden="true">
-                    {g.group}
-                  </div>
-                )}
-                {g.models.map(({ m, index }) => {
-                  const key = keyFor(m);
-                  const on = selected === key;
-                  const current = active === key;
-                  const facts = modelFacts(m);
-                  const desc = [
-                    m.recommended && uid + "-r" + index,
-                    m.description && uid + "-d" + index,
-                    facts.length > 0 && uid + "-f" + index,
-                    !m.available && uid + "-u" + index,
-                  ]
-                    .filter(Boolean)
-                    .join(" ");
-                  return (
+                <button
+                  type="button"
+                  className={"mp-group-head" + (shut ? " folded" : "") + (searching ? " static" : "")}
+                  aria-expanded={searching ? undefined : !shut}
+                  aria-label={headLabel}
+                  tabIndex={searching ? -1 : 0}
+                  onClick={() => !searching && setFoldedProviders(toggleProviderFold(folded, provider))}
+                >
+                  <ProviderIcon provider={provider} name={entry.group.name} size={14} />
+                  <span className="mp-group-name">{entry.group.name}</span>
+                  <span className={"mp-group-count" + (shut && holds ? " chosen" : "")}>
+                    {shut && holds && chosenInfo ? chosenInfo.name : count}
+                  </span>
+                  {left && (
+                    <span className={"mp-left" + (left.low ? " low" : "")} id={uid + "-left-" + provider}>
+                      {left.text}
+                    </span>
+                  )}
+                  {!searching && (
+                    <span className="mp-group-chevron" aria-hidden="true">
+                      {shut ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                    </span>
+                  )}
+                </button>
+                {!shut &&
+                  entry.sections.map((g) => (
                     <div
-                      key={key}
-                      role="option"
-                      id={uid + "-m" + index}
-                      aria-selected={on}
-                      aria-disabled={!m.available || undefined}
-                      aria-label={m.name}
-                      aria-describedby={desc || undefined}
-                      className={"mp-option" + (m.available ? "" : " unavailable") + (current ? " active" : "")}
-                      onClick={() => ready && pick(key)}
+                      key={g.group ?? ""}
+                      role={g.group ? "group" : undefined}
+                      aria-label={g.group ? g.name + ", " + g.group : undefined}
                     >
-                      <span className="mp-check" aria-hidden="true">
-                        {on && <Check size={14} />}
-                      </span>
-                      <span className="mp-text">
-                        <span className="mp-name">
-                          {m.name}
-                          {m.recommended && (
-                            <span className="mp-tag" id={uid + "-r" + index}>
-                              Recommended
+                      {g.group && (
+                        <div className="mp-subhead" aria-hidden="true">
+                          {g.group}
+                        </div>
+                      )}
+                      {g.models.map(({ m, index }) => {
+                        const key = keyFor(m);
+                        const on = selected === key;
+                        const current = active === key;
+                        const facts = modelFacts(m);
+                        const meta = [facts[0]?.text, m.description].filter(Boolean).join(" · ");
+                        const desc = [
+                          m.recommended && uid + "-r" + index,
+                          meta && uid + "-d" + index,
+                          !m.available && uid + "-u" + index,
+                        ]
+                          .filter(Boolean)
+                          .join(" ");
+                        return (
+                          <div
+                            key={key}
+                            role="option"
+                            id={uid + "-m" + index}
+                            aria-selected={on}
+                            aria-disabled={!m.available || undefined}
+                            aria-label={m.name}
+                            aria-describedby={desc || undefined}
+                            className={"mp-option" + (m.available ? "" : " unavailable") + (current ? " active" : "")}
+                            onClick={() => ready && pick(key)}
+                          >
+                            <span className="mp-check" aria-hidden="true">
+                              {on && <Check size={14} />}
                             </span>
-                          )}
-                        </span>
-                        {m.description && <small id={uid + "-d" + index}>{m.description}</small>}
-                        {facts.length > 0 && (
-                          <small className="mp-facts" id={uid + "-f" + index}>
-                            {facts.map((fact) => (
-                              <span key={fact.text} title={fact.exact}>
-                                {fact.text}
+                            <span className="mp-text">
+                              <span className="mp-name">
+                                {m.name}
+                                {m.recommended && (
+                                  <span className="mp-tag" id={uid + "-r" + index}>
+                                    Recommended
+                                  </span>
+                                )}
                               </span>
-                            ))}
-                          </small>
-                        )}
-                        {!m.available && <small id={uid + "-u" + index}>Not available on this account</small>}
-                      </span>
+                              {meta && (
+                                <small className="mp-meta" id={uid + "-d" + index} title={meta}>
+                                  {meta}
+                                </small>
+                              )}
+                              {!m.available && <small id={uid + "-u" + index}>Unavailable</small>}
+                            </span>
+                          </div>
+                        );
+                      })}
                     </div>
-                  );
-                })}
-                {last && entry.rest > 0 && (
+                  ))}
+                {!shut && entry.rest > 0 && (
                   <MoreRow
-                    id={optionId(MORE + g.provider)}
+                    id={optionId(MORE + provider)}
                     rest={entry.rest}
-                    providerName={g.name}
-                    active={active === MORE + g.provider}
-                    onClick={() => showMore(MORE + g.provider, false)}
+                    providerName={entry.group.name}
+                    active={active === MORE + provider}
+                    onClick={() => showMore(MORE + provider, false)}
                   />
                 )}
               </div>
             );
-          }))}
+          })}
           {paged.rest > 0 && (
             <MoreRow id={optionId(MORE)} rest={paged.rest} active={active === MORE} onClick={() => showMore(MORE, false)} />
           )}
@@ -570,67 +643,83 @@ export default function ModelPicker({
         </div>
       )}
       {!empty && (waiting.length > 0 || missing.length > 0) && (
-        <ProvidersNote waiting={waiting} missing={missing} setup={setup("Set up model providers")} />
+        <ProvidersNote waiting={waiting} missing={missing} setup={setup("Providers")} />
       )}
 
       {!empty && (
-        <div className="thinking-control" role="group" aria-labelledby={uid + "-thinking"}>
-          <div className="thinking-head">
-            <span id={uid + "-thinking"}>
-              <BrainCircuit size={16} aria-hidden="true" />
-              Thinking
-            </span>
+        <div className="mp-dock">
+          <div className="mp-controls-row">
+            <div className="mp-thinking-col">
+              <div className="mp-controls-head">
+                <span id={uid + "-thinking"} className="mp-controls-title">
+                  Thinking
+                </span>
+                {levels.length > 0 && (
+                  <span className="mp-controls-val">
+                    {level && levels.includes(level)
+                      ? effortLabel(level)
+                      : effectiveInfo?.defaultEffort
+                        ? `Default (${effortLabel(effectiveInfo.defaultEffort)})`
+                        : "Default"}
+                  </span>
+                )}
+              </div>
+              {levels.length && effectiveInfo ? (
+                <ThinkingSlider
+                  levels={levels}
+                  value={levels.includes(level) ? level : ""}
+                  defaultEffort={effectiveInfo.defaultEffort}
+                  bot={bot}
+                  disabled={!ready || !effectiveInfo.available}
+                  onChange={setLevel}
+                />
+              ) : (
+                <div className="mp-thinking-auto">
+                  {catalog.loading ? "Loading…" : effectiveInfo ? "Automatic" : "Choose a model"}
+                </div>
+              )}
+            </div>
+            {speedSettings && (
+              <div className="mp-fast-wrap">
+                <div className="mp-controls-head mp-fast-head">
+                  <span className="mp-controls-title">Fast</span>
+                </div>
+                <FastSwitch
+                  effective={effectiveSpeed}
+                  supported={supportsFast}
+                  disabled={!ready}
+                  onToggle={() => {
+                    const next = fastFlip(
+                      effectiveSpeed,
+                      speedSettings.inherited,
+                      scope === "routine" ? "routines" : scope,
+                      preferredFast,
+                    );
+                    setSpeedEdit(next);
+                    setSaved(false);
+                    setError("");
+                  }}
+                />
+              </div>
+            )}
           </div>
-          {levels.length && effectiveInfo ? (
-            <>
-              <Levels
-                levels={levels}
-                value={levels.includes(level) ? level : ""}
-                disabled={!ready || !effectiveInfo.available}
-                change={setLevel}
-              />
-              <small>
-                {/* The provider's own line about the chosen level, where it gives one. */}
-                {level && effectiveInfo.effortNotes?.[level] ? effectiveInfo.effortNotes[level] + ". " : ""}
-                {effectiveInfo.defaultEffort
-                  ? effortLabel(effectiveInfo.defaultEffort) + " is this model's default."
-                  : "Default lets the model decide how much to think."}
-              </small>
-            </>
-          ) : (
-            <small>
-              {catalog.loading
-                ? "Loading models…"
-                : effectiveInfo
-                  ? "This model manages its own thinking."
-                  : "Choose a model to set its thinking."}
+          {speedSettings && effectiveSpeed !== "off" && (
+            <small role="status" className={speeds?.[effectiveSpeed] ? "mp-speed-note warn" : "mp-speed-note"}>
+              {speeds?.[effectiveSpeed]
+                ? "Fast uses plan allowance faster."
+                : "Unavailable for this model."}
             </small>
           )}
         </div>
       )}
-      {!empty && speedSettings && (
-        <div className="thinking-control">
-          <div className="thinking-head"><span>Fast mode</span>
-            {scope !== "global" && <small>{scope === "chat" ? "Bot" : "Global"} default · {effortLabel(speedSettings.inherited ?? "off")}</small>}
-          </div>
-          <Levels levels={speedChoices} label="Fast mode" firstLabel={scope === "global" ? null : "Use default"}
-            value={speed ?? (scope === "global" ? "off" : "")} disabled={!ready}
-            change={(next) => { setSpeedEdit((next || null) as FastMode | null); setSaved(false); setError(""); }} />
-          {effectiveSpeed !== "off" && <small role="status" className={speeds?.[effectiveSpeed] ? "speed-warning" : undefined}>
-            {speeds?.[effectiveSpeed] ? effortLabel(effectiveSpeed) + " uses your plan allowance much faster."
-              : effortLabel(effectiveSpeed) + " is unavailable for this model. Turns use standard speed."}
-          </small>}
-          {effectiveSpeed === "off" && !speeds && <small>Fast mode is unavailable for this model.</small>}
-        </div>
-      )}
       {unavailable && (
-        <p role="alert">This saved choice is unavailable. Choose a current model and thinking level.</p>
+        <p role="alert">Saved model unavailable. Pick another.</p>
       )}
       {(error || catalog.error) && (
         <p role="alert">
           {error || catalog.error}{" "}
           <button type="button" className="set-link" onClick={() => void catalog.reload()}>
-            Reload models
+            Reload
           </button>
         </p>
       )}
@@ -639,7 +728,7 @@ export default function ModelPicker({
           <Button type="submit" variant="filled" className="lg-compact" disabled={!ready || unavailable || (!!draft && !models.length)}>
             {saving ? "Saving…" : "Save model"}
           </Button>
-          {saved && <small role="status">Model saved.</small>}
+          {saved && <small role="status">Saved.</small>}
         </div>
       )}
     </Frame>
@@ -667,38 +756,6 @@ function MoreRow({ id, rest, providerName, active, onClick }: { id: string; rest
   );
 }
 
-/** "Default" and the model's own levels, as a row of radio buttons; arrow keys move between them. */
-function Levels({
-  levels,
-  value,
-  disabled,
-  change,
-  label = "Thinking level",
-  firstLabel = "Default",
-}: {
-  label?: string;
-  firstLabel?: string | null;
-  levels: string[];
-  value: string;
-  disabled: boolean;
-  change: (effort: string) => void;
-}) {
-  const all = firstLabel ? ["", ...levels] : levels;
-  const current = all.includes(value) ? value : all[0];
-  return (
-    <GlassSegmented
-      className={"thinking-levels" + (disabled ? " is-disabled" : "")}
-      aria-label={label}
-      aria-disabled={disabled || undefined}
-      value={current}
-      items={all.map((l) => ({ value: l, label: l ? effortLabel(l) : (firstLabel ?? "") }))}
-      onValueChange={(next) => {
-        if (!disabled) change(next);
-      }}
-    />
-  );
-}
-
 /** One quiet line about providers that are on but have no models here yet. */
 function ProvidersNote({
   waiting,
@@ -711,12 +768,9 @@ function ProvidersNote({
 }) {
   const parts = [];
   if (missing.length)
-    parts.push(names(missing.map((p) => p.name)) + (missing.length === 1 ? " isn't connected." : " aren't connected."));
+    parts.push(names(missing.map((p) => p.name)) + " not connected.");
   if (waiting.length)
-    parts.push(
-      names(waiting.map((p) => p.name)) +
-        (waiting.length === 1 ? " is still starting; its models appear here when it's ready." : " are still starting; their models appear here when they're ready."),
-    );
+    parts.push(names(waiting.map((p) => p.name)) + " starting…");
   return (
     <p className="mp-providers">
       {parts.join(" ")}

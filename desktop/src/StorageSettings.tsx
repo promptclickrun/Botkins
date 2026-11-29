@@ -196,7 +196,7 @@ export default function StorageSettings({
     <>
       <Group
         title="Workspace history"
-        footer="Active turns, the newest run of each chat, and runs linked to open approvals, tasks or workflows are never touched. A gzip archive is written before anything changes."
+        footer="Active turns and open tasks are never touched. Writes a gzip archive before pruning."
         actions={
           <>
             <button
@@ -269,8 +269,8 @@ export default function StorageSettings({
           label="Prune mode"
           help={
             mode === "trim"
-              ? "Keeps run summaries, usage, todos and step names; drops large tool inputs and outputs."
-              : "Removes old run records completely after archiving them."
+              ? "Keeps summaries and usage; drops large tool outputs."
+              : "Deletes old runs after archiving."
           }
           stacked
         >
@@ -305,7 +305,7 @@ export default function StorageSettings({
         />
         <SwitchRow
           label="Auto-prune workspace"
-          help="Runs at startup and once a day using the window and mode above. Off by default."
+          help="Runs daily and at startup using the window above."
           checked={pref.auto}
           disabled={busy || pruning}
           onChange={(auto) => void savePreference({ auto })}
