@@ -15,17 +15,19 @@ type Split = {
   pushed?: string | null;
   /** Goes up with every tap on a row, the chosen one too (book pose hands the pages back on it). */
   taps?: number;
+  /** A pinned message to reveal in the selected pane. Cleared once shown. */
+  pin?: string;
 };
 
 // Named like a hook so the React Compiler treats it as one (see AGENTS.md).
 export const useChatSplit = create<Split>(() => ({ active: false, id: null }));
 
 /** A chat chosen in the Chats list: beside it when there is room, otherwise on its own page. */
-export function openFromList(id: string) {
-  if (useChatSplit.getState().active) useChatSplit.setState((split) => ({ id, taps: (split.taps ?? 0) + 1 }));
+export function openFromList(id: string, pin?: string) {
+  if (useChatSplit.getState().active) useChatSplit.setState((split) => ({ id, pin, taps: (split.taps ?? 0) + 1 }));
   else {
     useChatSplit.setState({ pushed: id });
-    openChat(id);
+    openChat(id, pin ? { pin } : undefined);
   }
 }
 

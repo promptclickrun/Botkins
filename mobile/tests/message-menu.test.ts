@@ -20,8 +20,8 @@ test("a bot's reply: the chat's group, then the words' group", () => {
   const all: MessageMenuActions = { react: nothing, reply: nothing, fork: nothing, markUnread: nothing, pin: nothing, copy: nothing, read: nothing, stop: nothing, select: nothing, share: nothing };
   assert.deepEqual(ids(all), [["reply", "fork", "unread", "pin"], ["copy", "read", "select", "share"]]);
   assert.equal(label(all, "fork"), "Fork from here");
-  assert.equal(label(all, "pin"), "Pin chat");
-  assert.equal(label(all, "pin", { pinned: true }), "Unpin chat");
+  assert.equal(label(all, "pin"), "Pin message");
+  assert.equal(label(all, "pin", { pinned: true }), "Unpin message");
   // While it is read aloud, the item stops it.
   assert.deepEqual(ids(all, { reading: true })[1], ["copy", "stop", "select", "share"]);
 });

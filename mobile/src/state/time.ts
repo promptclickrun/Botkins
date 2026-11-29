@@ -40,6 +40,27 @@ export function upcoming(time: number | null | undefined, now = Date.now()): str
 
 export const clockTime = (time: number) => clock.format(time);
 
+/** All message bubbles in a transcript share these formatters for the current local day. */
+export function messageTimestampFormatter(now: number, locale?: string) {
+  const today = startOfDay(now);
+  const yesterday = new Date(today);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const year = new Date(today).getFullYear();
+  const timeOfDay = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", hourCycle: "h12" });
+  const date = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" });
+  const dateWithYear = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", year: "numeric" });
+
+  return (time: number) => {
+    const sent = new Date(time);
+    const day = startOfDay(time);
+    if (!Number.isFinite(day)) return "";
+    const at = timeOfDay.format(sent);
+    if (day === today) return at;
+    if (day === yesterday.getTime()) return "Yesterday, " + at;
+    return (sent.getFullYear() === year ? date : dateWithYear).format(sent) + ", " + at;
+  };
+}
+
 /** "09:00" → "9:00 AM", in the phone's own clock style. */
 export function clockLabel(hhmm: string): string {
   const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm);

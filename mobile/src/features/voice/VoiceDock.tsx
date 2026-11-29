@@ -3,7 +3,7 @@
 // (back to typing, the call goes on), Mute, the sound strip, Speaker and End. The chat above stays
 // as it is and shows what is said. In push to talk the sound strip is the button and Mute is gone,
 // because the microphone is open only while the strip is held.
-import { Headphones, Keyboard, Mic, MicOff, PhoneOff, Speaker, Volume1, Volume2 } from "lucide-react-native";
+import { Keyboard, Mic, MicOff, Phone, PhoneOff, Speaker, Volume1, Volume2 } from "lucide-react-native";
 import { useEffect } from "react";
 import { Animated, View } from "react-native";
 import { useBot } from "@/state/hooks";
@@ -11,6 +11,7 @@ import { useApp } from "@/state/store";
 import { BotAvatar, Glass, IconButton, radius, space, T, Tap, useTheme } from "@/ui";
 import { endLiveCall, setLiveTyping, useLiveCall } from "./liveCall";
 import type { LiveStatus } from "./live/types";
+import { VoiceAvatarAnchor } from "./VoiceAvatarTransition";
 import { useLiveSession } from "./useLiveSession";
 
 /** The bot on the dock, and how far it stands above the dock's top edge. */
@@ -93,7 +94,7 @@ function statusLine(status: LiveStatus): string {
   }
 }
 
-function Dock({ chatId, botId, computer, typing, hero }: { chatId: string; botId: string; computer?: string; typing: boolean; /** Agents home tab: replaces the dock bar with a large centered avatar and mic / headphones / speaker controls. */ hero?: boolean }) {
+function Dock({ chatId, botId, computer, typing, hero }: { chatId: string; botId: string; computer?: string; typing: boolean; /** Agents home tab: replaces the dock bar with a large centered avatar and mic and audio output controls. */ hero?: boolean }) {
   const { colors } = useTheme();
   const bot = useBot(botId);
   const call = useLiveSession({ chatId, botId, computer });
@@ -126,17 +127,17 @@ function Dock({ chatId, botId, computer, typing, hero }: { chatId: string; botId
   const face = <BotAvatar bot={bot} size={faceSize} state={call.avatar} animated />;
   const speaking = call.status === "talking";
   const open = call.live && !call.muted && call.status === "listening";
-  const activeBg = { backgroundColor: colors.ink };
+  const heroFace = <VoiceAvatarAnchor place="dock" size={faceSize}>{face}</VoiceAvatarAnchor>;
 
   if (hero) {
     return (
       <View testID="voice-dock-hero" style={{ alignItems: "center", gap: space.md, paddingTop: space.xs, paddingBottom: space.xs }}>
         {interruptible ? (
           <Tap onPress={call.interrupt} feel="none" sink={0.96} testID="voice-interrupt" accessibilityLabel={"Interrupt " + name}>
-            {face}
+            {heroFace}
           </Tap>
         ) : (
-          face
+          heroFace
         )}
         <View style={{ alignItems: "center", gap: space.xs }}>
           <T variant="subhead" color={call.failed ? "danger" : "muted"} center numberOfLines={2} accessibilityLiveRegion="polite" style={{ paddingHorizontal: space.lg }}>
@@ -157,40 +158,22 @@ function Dock({ chatId, botId, computer, typing, hero }: { chatId: string; botId
           </View>
         )}
         <Glass style={{ flexDirection: "row", alignItems: "center", gap: space.sm, padding: space.xs, borderRadius: radius.pill, overflow: "hidden" }}>
-          <IconButton icon={Keyboard} variant="soft" size={HERO_CONTROL} label="Type a message" onPress={() => setLiveTyping(true)} />
+          <IconButton icon={Keyboard} size={HERO_CONTROL} label="Type a message" onPress={() => setLiveTyping(true)} />
           {!call.failed && !call.push && (
             <IconButton
               icon={call.muted ? MicOff : Mic}
-              variant="soft"
               size={HERO_CONTROL}
-              color={!call.muted ? colors.canvas : colors.ink}
               label={call.muted ? "Unmute microphone" : "Mute microphone"}
               onPress={call.toggleMute}
-              style={!call.muted ? activeBg : undefined}
             />
           )}
           {!call.failed && (
             <IconButton
-              icon={Headphones}
-              variant="soft"
+              icon={call.speaker ? Volume2 : Phone}
               size={HERO_CONTROL}
               disabled={!call.live}
-              color={!call.speaker ? colors.canvas : colors.ink}
-              label="Use headphones or earpiece"
-              onPress={() => call.setSpeaker(false)}
-              style={!call.speaker ? activeBg : undefined}
-            />
-          )}
-          {!call.failed && (
-            <IconButton
-              icon={Volume2}
-              variant="soft"
-              size={HERO_CONTROL}
-              disabled={!call.live}
-              color={call.speaker ? colors.canvas : colors.ink}
-              label="Use phone speaker"
-              onPress={() => call.setSpeaker(true)}
-              style={call.speaker ? activeBg : undefined}
+              label={call.speaker ? "Use headset or earpiece" : "Use phone speaker"}
+              onPress={call.toggleSpeaker}
             />
           )}
           <IconButton icon={PhoneOff} size={HERO_CONTROL} color={colors.danger} label={call.failed ? "Close" : "End live voice"} onPress={endLiveCall} style={{ backgroundColor: colors.dangerSoft }} />
@@ -246,7 +229,7 @@ function Dock({ chatId, botId, computer, typing, hero }: { chatId: string; botId
  * Draws a chat's live voice call, when it has one. It takes the message box's place (the chat's
  * screen leaves the box out while `typing` is off), and the call ends when this goes away.
  */
-export function VoiceDock({ chatId, hero }: { chatId: string; /** On the agents home screen, show the larger avatar + mic/headphones/speaker layout instead of the standard dock bar. */ hero?: boolean }) {
+export function VoiceDock({ chatId, hero }: { chatId: string; /** On the agents home screen, show the larger avatar + voice controls instead of the standard dock bar. */ hero?: boolean }) {
   const call = useLiveCall((state) => state.call);
   const computer = useApp((state) => state.pairing?.serverId);
   useEffect(() => {

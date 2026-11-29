@@ -18,6 +18,7 @@ import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { openOtherMain } from "@/features/all/open";
 import { ChatPane } from "@/features/chat/ChatScreen";
+import { VoiceAvatarAnchor } from "@/features/voice/VoiceAvatarTransition";
 import { openChat } from "@/features/chat/navigate";
 import { unreadBotIds } from "@/features/chat/unread";
 import type { Bot } from "@/link/types";
@@ -30,7 +31,7 @@ import Home from "./Home";
 import { carouselOrder, rememberCarousel, homeBots, homeChat, pickHomeBot } from "./homeBot";
 import { applyPlan, DRAG } from "./drag";
 import { centreFor, driftSpeed, landingSlot, placeOf, ROW_DRAG, rowPlan, slotAfterMove } from "./rowDrag";
-import { edgeRoom, faceScale, faceShown, indexAt, offsetOf, pillWords, STRIP, TUCK } from "./strip";
+import { edgeRoom, faceScale, faceShown, indexAt, offsetOf, pillWords, rowLift, STRIP, TUCK } from "./strip";
 import { useHeldOrder } from "./useHeldOrder";
 
 const stay = () => {};
@@ -70,7 +71,7 @@ type RowDrag = {
  * is with); the others hold still, with a dot when they have something unread. A hold opens the
  * bot's page; a hold and then a slide carries the face along the row to a new place (rowDrag.ts).
  */
-function RowBot({ bot, index, drag, edge, on, unread, movable, onPick, onPage, onStep }: { bot: Bot; index: number; drag: RowDrag; /** Where the first slot starts in the row's content. */ edge: number; on: boolean; unread: boolean; /** Whether this face can be carried to a new place. */ movable: boolean; onPick: () => void; /** A hold on the face: the bot's page. */ onPage: () => void; /** One place left or right (VoiceOver). */ onStep: (by: -1 | 1) => void }) {
+function RowBot({ bot, index, drag, edge, on, voiceSource, unread, movable, onPick, onPage, onStep }: { bot: Bot; index: number; drag: RowDrag; /** Where the first slot starts in the row's content. */ edge: number; on: boolean; voiceSource: boolean; unread: boolean; /** Whether this face can be carried to a new place. */ movable: boolean; onPick: () => void; /** A hold on the face: the bot's page. */ onPage: () => void; /** One place left or right (VoiceOver). */ onStep: (by: -1 | 1) => void }) {
   const state = useBotActivity(bot.id);
   const status = activityLabel(state);
   const id = bot.id;
@@ -85,18 +86,21 @@ function RowBot({ bot, index, drag, edge, on, unread, movable, onPick, onPage, o
   );
   // Every face starts at the first slot and is moved to its place: where it stands is one number, not a place in a list.
   const place = useAnimatedStyle(() => {
-    if (drag.carried.value === id) return { zIndex: 2, transform: [{ translateX: drag.dx.value }] };
-    return { zIndex: 0, transform: [{ translateX: placeOf(slot.value, drag.centre.value) + drag.x.value }] };
+    if (drag.carried.value === id) {
+      const up = drag.lifted.value;
+      return { zIndex: 2, opacity: faceShown(drag.restAway.value) * (1 - up) + up, transform: [{ translateX: drag.dx.value }] };
+    }
+    return { zIndex: 0, opacity: faceShown(slot.value - drag.centre.value), transform: [{ translateX: placeOf(slot.value, drag.centre.value) + drag.x.value }] };
   });
   const face = useAnimatedStyle(() => {
     if (drag.carried.value === id) {
       const up = drag.lifted.value;
       const rest = drag.restAway.value;
       const scale = faceScale(rest) * (1 - up) + (STRIP.small / STRIP.face) * ROW_DRAG.LIFT * up;
-      return { opacity: faceShown(rest) * (1 - up) + up, transform: [{ scale }] };
+      return { transform: [{ scale }] };
     }
     const away = slot.value - drag.centre.value;
-    return { opacity: faceShown(away), transform: [{ scale: faceScale(away) }] };
+    return { transform: [{ scale: faceScale(away) }] };
   });
   // The same hold-then-move as a bot on Home's board: a move at once is a swipe, and the row scrolls.
   const down = useSharedValue({ t: 0, x: 0, y: 0 });
@@ -151,7 +155,9 @@ function RowBot({ bot, index, drag, edge, on, unread, movable, onPick, onPage, o
     >
       {/* The large face is wider than its slot: it is drawn over the space the others left for it. */}
       <Animated.View style={[{ width: STRIP.face, height: STRIP.face }, face]}>
-        <BotAvatar bot={bot} state={state} size={STRIP.face} animated={on} />
+        <VoiceAvatarAnchor place={voiceSource ? "home" : undefined} size={STRIP.face}>
+          <BotAvatar bot={bot} state={state} size={STRIP.face} animated={on} />
+        </VoiceAvatarAnchor>
       </Animated.View>
       {unread && !on && (
         <View pointerEvents="none" style={{ position: "absolute", top: (STRIP.face - STRIP.small) / 2 - 3, right: (STRIP.slot - STRIP.small) / 2 - 3 }}>
@@ -196,9 +202,12 @@ type BotRowProps = {
 /** The row of bots, the name of the one on show, and where it is among the others. */
 function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, onList, tucked = false, onOpen }: BotRowProps) {
   const { colors } = useTheme();
+  const lift = rowLift(useSafeAreaInsets().top + space.xs);
   const index = Math.max(0, bots.findIndex((bot) => bot.id === chosen));
   // The bot in the middle. It runs ahead of `chosen` while a tapped bot slides in or the row is swiped.
   const [at, setAt] = useState(index);
+  // The last centered slot during a swipe, including the glide after the finger lifts.
+  const swipeSlot = useSharedValue<number | null>(null);
   const scroller = useAnimatedRef<Animated.ScrollView>();
   // Where the row is scrolled to. Every face is sized and placed from it, on the UI thread.
   const x = useSharedValue(offsetOf(index));
@@ -244,6 +253,12 @@ function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, on
   const shift = useSharedValue(0);
   // The slot of the bot on show, and where it stands while another is carried past it.
   const mine = useSharedValue(index);
+  // Each chat mounts its own row. iOS can clamp its initial contentOffset before the
+  // content has a size, even though the faces are already drawn for the selected slot.
+  const centerAfterLayout = () => {
+    "worklet";
+    if (swipeSlot.value === null && from.value < 0) scrollTo(scroller, offsetOf(mine.value), 0, false);
+  };
   const stood = useSharedValue(index);
   useAnimatedReaction(
     () => (from.value === mine.value ? mine.value : slotAfterMove(mine.value, from.value, to.value)),
@@ -259,24 +274,12 @@ function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, on
   const unmoving = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(unmoving.current), []);
 
-  const onScroll = useAnimatedScrollHandler((event) => {
-    x.value = event.contentOffset.x;
-    // The row's scroll has caught up with a new order: the hold over the jump is let go in the same step.
-    if (from.value < 0 && shift.value !== 0) shift.value = 0;
-  });
-  // The name and the dots follow the bot in the middle as the row moves.
-  useAnimatedReaction(
-    () => indexAt(x.value, count),
-    (now, before) => {
-      if (before !== null && now !== before) scheduleOnRN(setAt, now);
-    },
-  );
-
   // The order as the faces stand in it, and the bot on show's slot, handed over in one step. The
   // faces are already where a move left them, so nothing is seen to change; the row's own scroll
   // then goes to the bot on show, and `shift` holds the picture still until it has.
   const settle = (map: Record<string, number>, slotOfChosen: number) => {
     "worklet";
+    swipeSlot.value = null;
     slots.value = map;
     carried.value = "";
     from.value = -1;
@@ -348,6 +351,7 @@ function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, on
     const home = slots.value[id];
     // The first bot is the primary one: it stays first.
     if (home === undefined || home <= 0 || carried.value || dropping.value) return;
+    swipeSlot.value = null;
     grab.value = { dx: placeOf(home, centre.value) + x.value, finger: fingerX };
     dx.value = grab.value.dx;
     restAway.value = home - centre.value;
@@ -384,6 +388,7 @@ function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, on
 
   const pick = (to: number) => {
     if (moving.current || (to === index && to === at)) return;
+    swipeSlot.value = null;
     wake();
     setAt(to);
     scroller.current?.scrollTo({ x: offsetOf(to), animated: true });
@@ -391,13 +396,50 @@ function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, on
     clearTimeout(settleTimer.current);
     settleTimer.current = setTimeout(() => commit(to), SETTLE_MS);
   };
-  const landed = (offset: number) => {
-    const to = indexAt(offset, bots.length);
+  const landed = (to: number) => {
     setAt(to);
     // Back on the bot that was on show: the tag's wait starts over. Another bot: its chat's bar starts it.
     if (bots[to]?.id === chosen) rest();
     commit(to);
   };
+  const beganSwiping = () => {
+    clearTimeout(settleTimer.current);
+    wake();
+  };
+  const tickAt = (slot: number) => {
+    "worklet";
+    if (swipeSlot.value === null || swipeSlot.value === slot) return;
+    swipeSlot.value = slot;
+    scheduleOnRN(haptic.select);
+  };
+  const finishScroll = (offset: number) => {
+    "worklet";
+    const slot = indexAt(offset, count);
+    tickAt(slot);
+    swipeSlot.value = null;
+    scheduleOnRN(landed, slot);
+  };
+  const onScroll = useAnimatedScrollHandler({
+    onBeginDrag: event => {
+      // A drag can start reporting after the first crossing. Start at the face last shown.
+      swipeSlot.value = indexAt(x.value, count);
+      tickAt(indexAt(event.contentOffset.x, count));
+      scheduleOnRN(beganSwiping);
+    },
+    onScroll: event => {
+      const offset = event.contentOffset.x;
+      const slot = indexAt(offset, count);
+      tickAt(slot);
+      if (slot !== indexAt(x.value, count)) scheduleOnRN(setAt, slot);
+      x.value = offset;
+      // Release the hold once the row's scroll has caught up with a new order.
+      if (from.value < 0 && shift.value !== 0) shift.value = 0;
+    },
+    onEndDrag: event => {
+      if (!event.velocity?.x) finishScroll(event.contentOffset.x);
+    },
+    onMomentumEnd: event => finishScroll(event.contentOffset.x),
+  });
   const words = shown ? pillWords(shown) : undefined;
 
   // Tucked away and back: one short move on the native driver (Design rule 9). The row keeps its
@@ -414,13 +456,15 @@ function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, on
   return (
     // Only the faces, the buttons and the pill take a touch. The rest is the chat's: it runs under the
     // row, and with the row tucked away the whole top of the screen must scroll and tap as chat.
-    <View pointerEvents="box-none">
+    <View pointerEvents="box-none" style={{ marginTop: -lift }}>
       {/* The small pill that stays while the row is tucked away: the bot on show, and the way back to the row. */}
-      <RNAnimated.View pointerEvents={tucked ? "box-none" : "none"} accessibilityElementsHidden={!tucked} importantForAccessibility={tucked ? "auto" : "no-hide-descendants"} style={[{ position: "absolute", top: 0, left: 0, right: 0, alignItems: "center", zIndex: 1 }, small]}>
+      <RNAnimated.View pointerEvents={tucked ? "box-none" : "none"} accessibilityElementsHidden={!tucked} importantForAccessibility={tucked ? "auto" : "no-hide-descendants"} style={[{ position: "absolute", top: lift, left: 0, right: 0, alignItems: "center", zIndex: 1 }, small]}>
         {shown && (
           <Tap onPress={() => onOpen?.()} feel="select" sink={0.96} accessibilityRole="button" accessibilityLabel={shown.name + ", show your bots"} hitSlop={10}>
             <Glass style={{ flexDirection: "row", alignItems: "center", gap: space.sm, height: TUCK.pill, paddingLeft: space.xs + 2, paddingRight: space.md, borderRadius: TUCK.pill / 2, overflow: "hidden" }}>
-              <BotAvatar bot={shown} size={TUCK.pill - 10} badge={false} />
+              <VoiceAvatarAnchor place={tucked && shown.id === chosen ? "home" : undefined} size={TUCK.pill - 10}>
+                <BotAvatar bot={shown} size={TUCK.pill - 10} badge={false} />
+              </VoiceAvatarAnchor>
               <T variant="subhead" weight="600" numberOfLines={1} style={{ maxWidth: 180 }}>
                 {shown.name}
               </T>
@@ -445,20 +489,13 @@ function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, on
               snapToInterval={STRIP.slot}
               decelerationRate="fast"
               contentOffset={{ x: offsetOf(index), y: 0 }}
+              onContentSizeChange={() => scheduleOnUI(centerAfterLayout)}
               // Wide enough for every bot to reach the middle. The faces are placed in it by the row's own numbers (RowBot).
               contentContainerStyle={{ width: 2 * edgeRoom(width) + count * STRIP.slot, height: STRIP.face }}
               // A face is being carried: the row keeps still under the finger.
               scrollEnabled={!dragging}
               scrollEventThrottle={16}
               onScroll={onScroll}
-              onScrollBeginDrag={() => {
-                clearTimeout(settleTimer.current);
-                wake();
-              }}
-              onScrollEndDrag={(event) => {
-                if (!event.nativeEvent.velocity?.x) landed(event.nativeEvent.contentOffset.x);
-              }}
-              onMomentumScrollEnd={(event) => landed(event.nativeEvent.contentOffset.x)}
             >
               {bots.map((bot, i) => (
                 <RowBot
@@ -468,6 +505,7 @@ function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, on
                   drag={drag}
                   edge={edgeRoom(width)}
                   on={i === at}
+                  voiceSource={!tucked && bot.id === chosen}
                   unread={unread.has(bot.id)}
                   // The primary bot stays first.
                   movable={movable && i > 0}

@@ -251,3 +251,53 @@ test("the demo: the owner and a member each keep their own sections, and a delet
     await stop();
   }
 });
+
+test("filtered sections sync changes from full conversations, compose with manual filing and stay personal", async () => {
+  const { link, backend, owner, join: join_, stop } = await team();
+  try {
+    await owner.until(() => owner.parts.chats?.length, "received chats");
+    const [a, b] = backend.state.bots;
+    const group = await owner.call<string>("createGroupChat", [a.id, b.id], "Planning");
+    const other = await owner.call<string>("createChat", a.id);
+    const initial = await owner.call<string>("link.chats.addSection", "Filed on create", {}, other);
+    await owner.until(() => owner.chat(other)?.sectionId === initial, "creating a section from a chat files it");
+    await owner.call("link.chats.deleteSection", initial);
+    const raw = backend.state.chats.find((chat: ChatSummary) => chat.id === group);
+    raw.messages.push({ role: "user", text: "Review the Launch Plan tomorrow" }, { role: "assistant", text: "All done" });
+    link.changed();
+    const filters = { keywords: ["launch plan", "budget"], botIds: [b.id] };
+    const work = await owner.call<string>("link.chats.addSection", "Work", filters);
+    await owner.until(() => owner.parts.chatSections?.some((s: Section) => s.id === work), "created Work");
+    assert.deepEqual(owner.parts.chatSections.find((s: Section) => s.id === work).filters, filters);
+    await owner.until(() => owner.chat(group)?.matchedSectionIds?.includes(work), "an older message and secondary agent both match");
+    await owner.call("link.chats.setSection", other, work);
+    assert.ok(!owner.chat(other)?.matchedSectionIds?.includes(work));
+    await assert.rejects(owner.call("link.chats.addSection", "Atomic", {}, "gone"), /chat no longer exists/);
+    assert.ok(!link.chatSectionsFor(OWNER).list.some((s: Section) => s.name === "Atomic"));
+    await owner.call("link.chats.renameSection", work, "Work renamed");
+    assert.deepEqual(link.chatSectionsFor(OWNER).list.find((s: Section) => s.id === work).filters, filters);
+    const also = await owner.call<string>("link.chats.addSection", "Planning", { keywords: ["missing", "PLANNING"] });
+    await owner.until(() => owner.chat(group)?.matchedSectionIds?.includes(also), "the title matches a second section");
+    assert.deepEqual(owner.chat(group)?.matchedSectionIds, [work, also]);
+    raw.messages[0].text = "Changed in place";
+    link.changed();
+    await owner.until(() => !owner.chat(group)?.matchedSectionIds?.includes(work), "edited history drops a stale match");
+    await owner.call("link.chats.renameSection", work, "Agents", { botIds: ["another", a.id] });
+    await owner.until(() => owner.chat(other)?.matchedSectionIds?.includes(work), "an agent alone matches");
+    const ana = await join_("Ana");
+    await ana.until(() => ana.parts.meta?.you, "member received her identity");
+    await owner.call("link.team.inviteToChat", group, ana.parts.meta.you.memberId);
+    const hers = await ana.call<string>("link.chats.addSection", "Mine", { keywords: ["planning"] });
+    await ana.until(() => ana.chat(group)?.matchedSectionIds?.includes(hers), "member sees her own matches");
+    assert.deepEqual(ana.chat(group)?.matchedSectionIds, [hers]);
+    assert.equal(ana.chat(other), undefined);
+    await owner.call("link.chats.renameSection", work, "Manual", {});
+    await owner.until(() => !owner.chat(other)?.matchedSectionIds?.includes(work), "clearing filters removes automatic membership");
+    assert.equal(owner.chat(other)?.sectionId, work);
+    await owner.call("link.chats.deleteSection", work);
+    await owner.until(() => owner.chat(other) && !owner.chat(other)?.sectionId, "deleting the section keeps manually included chats");
+    assert.deepEqual(owner.chat(group)?.matchedSectionIds, [also]);
+  } finally {
+    await stop();
+  }
+});

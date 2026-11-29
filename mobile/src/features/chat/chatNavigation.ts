@@ -1,7 +1,7 @@
 // Pure helpers for opening a chat without stacking duplicates and de-duplicating notification taps.
 // Kept free of React Native imports so Node tests can exercise both directly.
 
-export type ChatParams = { id: string; draft?: string; board?: string; at?: string };
+export type ChatParams = { id: string; draft?: string; board?: string; at?: string; pin?: string };
 export type ChatHref = { pathname: "/chat/[id]"; params: ChatParams };
 export type StackRoute = { name: string; params?: Record<string, unknown> };
 export type StackState = { routes: readonly StackRoute[]; index?: number };
@@ -56,6 +56,7 @@ export function navigateToChat(
     if (params.draft !== undefined) extra.draft = params.draft;
     if (params.board !== undefined) extra.board = params.board;
     if (params.at !== undefined) extra.at = params.at;
+    if (params.pin !== undefined) extra.pin = params.pin;
     if (Object.keys(extra).length === 0) return "noop";
     nav.setParams(extra);
     return "params";

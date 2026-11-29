@@ -3,7 +3,7 @@
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import { BookOpen, ChevronRight, CircleAlert, CirclePause, CornerDownRight, ExternalLink, FileText, FolderKanban, LayoutGrid, Sparkles, Square, TimerOff, Volume2 } from "lucide-react-native";
-import { memo, type ComponentRef, type ReactNode, type RefObject } from "react";
+import { memo, useContext, type ComponentRef, type ReactNode, type RefObject } from "react";
 import { ScrollView, Share, StyleSheet, Text, View } from "react-native";
 import { GestureDetector, useTapGesture } from "react-native-gesture-handler";
 import type { Artifact, Bot, Message, Run, Step } from "@/link/types";
@@ -11,7 +11,7 @@ import { useChatPrefs } from "@/state/chatPrefs";
 import { useChat, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { showToast } from "@/state/store";
-import { clockTime } from "@/state/time";
+import { MessageTimestamp } from "./MessageDates";
 import { speakText, stopSpeech, useSpeakingNow } from "@/features/voice/tts";
 import { ArtifactChips, InlineMedia } from "@/features/artifacts/ArtifactBits";
 import { useMessageLinks } from "@/features/artifacts/data";
@@ -40,7 +40,7 @@ import type { MessageMenuActions } from "./messageMenu";
 import { openMessageMenu } from "./messageMenuOpen";
 export type { Item };
 
-/** What a held message's drawer can do beyond copying, selecting and reading: react, quote it in a reply, fork the chat from it, and mark or pin the chat. */
+/** What a held message's drawer can do beyond copying, selecting and reading: react, quote it in a reply, fork the chat from it, mark the chat unread, and pin the message. */
 export type MessageActions = {
   /** Sends a reaction at once (message-reactions-v1). */
   onReact?: (index: number, time: number | undefined, emoji: string) => void;
@@ -51,8 +51,8 @@ export type MessageActions = {
   /** A turn is under way, so forking waits. */
   busy: boolean;
   onMarkUnread?: () => void;
-  onPin?: () => void;
-  pinned?: boolean;
+  onPin?: (index: number, message: Message) => void;
+  isPinned?: (index: number, time?: number) => boolean;
   /** Whose reaction is this phone's: "owner", or a member's id as the computer writes it. */
   actor?: string;
 };
@@ -63,7 +63,7 @@ function holdMenu(message: Message, index: number, actions: MessageActions | und
   openMessageMenu({
     mine,
     time: message.time,
-    pinned: actions?.pinned,
+    pinned: actions?.isPinned?.(index, message.time),
     reading,
     actions: {
       ...own,
@@ -73,7 +73,7 @@ function holdMenu(message: Message, index: number, actions: MessageActions | und
       mainFork: actions?.onMainFork ? () => actions.onMainFork!(index) : undefined,
       busy: actions?.busy,
       markUnread: actions?.onMarkUnread,
-      pin: actions?.onPin,
+      pin: index >= 0 && actions?.onPin ? () => actions.onPin!(index, message) : undefined,
     },
   });
 }
@@ -212,10 +212,11 @@ function Reactions({ message }: { message: Message }) {
 }
 
 function Stamp({ time, align }: { time?: number; align: "flex-start" | "flex-end" }) {
+  const format = useContext(MessageTimestamp);
   if (!time) return null;
   return (
     <T variant="caption" color="faint" style={{ alignSelf: align, fontWeight: "400" }}>
-      {clockTime(time)}
+      {format(time)}
     </T>
   );
 }
@@ -369,7 +370,7 @@ function ReadAloud({ id, text, botId }: { id: string; text: string; botId?: stri
   );
 }
 
-/** A bot's reply. A hold opens its drawer: reactions, Reply, Fork from here, Mark unread, Pin chat, Copy message, Read aloud (or Stop reading), Select text and Share. */
+/** A bot's reply. A hold opens its drawer: reactions, Reply, Fork from here, Mark unread, Pin message, Copy message, Read aloud (or Stop reading), Select text and Share. */
 function Reply({ message, index, id, botId, markdown, actions, paths, parts }: { message: Message; index: number; id: string; /** The bot that wrote it, for its own voice. */ botId?: string; markdown: boolean; actions?: MessageActions; paths?: PathLinks; /** The text and its MEDIA: attachments in order, when it has any the computer knows. */ parts?: MessagePart[] }) {
   const reading = useSpeakingNow((state) => state.id === id);
   const selecting = useSelecting((state) => state.id === id);

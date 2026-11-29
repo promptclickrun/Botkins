@@ -258,6 +258,8 @@ export type ProjectChanges = { repo: false; files: [] } | { repo: true; root: st
 /** The computer's app, for About. */
 export type AppInfo = { version: string; electron: string; chrome: string; platform: string };
 export type Section = { id: string; name: string };
+export type ChatSectionFilters = { keywords?: string[]; botIds?: string[] };
+export type ChatSection = Section & { filters?: ChatSectionFilters };
 /** Content copied to the new bot by a computer with agent-template-bundles-v1. */
 export type AgentTemplateBundle = {
   skills?: { name: string; description: string; instructions: string }[];
@@ -709,6 +711,8 @@ export type RoutineInput = {
   model?: ModelChoice | null;
 };
 export type ChatContext = { current: number; limit: number; system?: number; tools?: number; conversation?: number; messages?: number; updatedAt?: number };
+/** A person's saved message pin in a chat ("message-pins-v1"). */
+export type MessagePin = { index: number; preview: string; time?: number; fork?: string; pinnedAt: number };
 /** A chat as lists show it. Its messages arrive in a ChatDetail when the chat is open. */
 export type ChatSummary = {
   hostDispatch?: true;
@@ -733,6 +737,10 @@ export type ChatSummary = {
   unread?: boolean;
   /** The section the person put it in on their Chats screen ("chat-sections-v1"). Their own: nobody else sees it. */
   sectionId?: string;
+  /** Automatic matches for this person (chat-section-filters-v1). */
+  matchedSectionIds?: string[];
+  /** The caller's private message pins. Capable hosts send an empty array when none are saved ("message-pins-v1"). */
+  messagePins?: MessagePin[];
   projectId?: string;
   folder?: string;
   mode?: ChatMode;
@@ -1963,7 +1971,7 @@ export type Parts = {
   bots: Bot[];
   sections: Section[];
   /** The person's own sections for their chats, in their order ("chat-sections-v1"). */
-  chatSections?: Section[];
+  chatSections?: ChatSection[];
   chats: ChatSummary[];
   live: Live;
   runs: RunSummary[];
@@ -2783,14 +2791,16 @@ export type Calls = {
    * Sections on the Chats screen ("chat-sections-v1"): the caller's own way to group their chats.
    * A name is 1 to 40 characters and no two of a person's sections share one; 30 sections at most.
    */
-  "link.chats.addSection"(name: string): string;
-  "link.chats.renameSection"(id: string, name: string): null;
+  "link.chats.addSection"(name: string, filters?: ChatSectionFilters, chatId?: string): string;
+  "link.chats.renameSection"(id: string, name: string, filters?: ChatSectionFilters): null;
   /** Its chats stay in the list, in no section. */
   "link.chats.deleteSection"(id: string): null;
   /** The caller's order of their sections. */
   "link.chats.orderSections"(ids: string[]): null;
   /** Puts one of the caller's chats in a section, or in none (`null`). */
   "link.chats.setSection"(chatId: string, sectionId: string | null): null;
+  /** Adds or removes the caller's private pin for a message. Null optional args arrive as omitted values. */
+  "link.chats.setMessagePin"(chatId: string, index: number, pinned: boolean, time?: number, fork?: string): null;
   /** Whether the caller is typing in this chat ("chat-typing-v1"). Ephemeral, in memory only. */
   "link.chat.typing"(chatId: string, typing: boolean): null;
   "link.spaces.share"(id: string, input: SpaceShareInput): { link?: string };
