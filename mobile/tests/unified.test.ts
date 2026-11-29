@@ -344,16 +344,38 @@ test("mobile unified layer routes channel* and chat.cardAction to the owning hos
   assert.deepEqual(routeMobileCall("channelPairDeny", ["PAIR-99", connB], ctx), { kind: "single", hostId: "host-b", args: ["PAIR-99", "ch-discord-1"] });
   assert.deepEqual(routeMobileCall("channelLogs", [connB, { limit: 100 }], ctx), { kind: "single", hostId: "host-b", args: ["ch-discord-1", { limit: 100 }] });
   assert.deepEqual(routeMobileCall("channelsList", [], ctx), { kind: "single", hostId: "host-b", args: [] });
+  assert.deepEqual(routeMobileCall("channelRemoteBots", [], ctx), { kind: "single", hostId: "host-b", args: [] });
+  assert.deepEqual(routeMobileCall("channelRemoteBots", [connB], { ...ctx, settingsHostId: "host-a" }), { kind: "single", hostId: "host-b", args: [] });
 
-  // Rescoping channel* results preserves scoped connection/bot/turn IDs.
+  // Remote-host iMessage binding routes to conn's host, unscopes botId, and preserves botHostId.
+  assert.deepEqual(
+    routeMobileCall("channelBind", [connB, botC, { botHostId: "host-c", botName: "Alfie", botHostName: "Cloud" }], ctx),
+    { kind: "single", hostId: "host-b", args: ["ch-discord-1", "bot-c", { botHostId: "host-c", botName: "Alfie", botHostName: "Cloud" }] },
+  );
+  assert.deepEqual(
+    routeMobileCall("channelBind", [connB, botB, { botHostId: "host-b" }], ctx),
+    { kind: "single", hostId: "host-b", args: ["ch-discord-1", "bot-b"] },
+  );
+  assert.deepEqual(
+    routeMobileCall("channelAdd", [{ kind: "imessage", label: "Mac", hostId: "host-b", botId: botC, botHostId: "host-c" }], ctx),
+    { kind: "single", hostId: "host-b", args: [{ kind: "imessage", label: "Mac", botId: "bot-c", botHostId: "host-c" }] },
+  );
+
+  // Rescoping channel* results preserves scoped connection/bot IDs for local bindings and keeps remote botId unscoped.
   const resList = rescopeMobileResult(
     "channelsList",
-    [{ id: "ch-discord-1", kind: "discord", label: "B Discord", transport: "gateway", enabled: true, botId: "bot-b" }],
+    [
+      { id: "ch-discord-1", kind: "discord", label: "B Discord", transport: "gateway", enabled: true, botId: "bot-b" },
+      { id: "ch-imsg-1", kind: "imessage", label: "Mac iMessage", transport: "imsg_local", enabled: true, botId: "bot-c", botHostId: "host-c", botName: "Alfie", botHostName: "Cloud" },
+    ],
     "host-b",
     "host-a",
   );
   assert.equal(resList[0]?.id, connB);
   assert.equal(resList[0]?.botId, botB);
+  assert.equal(resList[1]?.id, scopeId("host-b", "ch-imsg-1"));
+  assert.equal(resList[1]?.botId, "bot-c");
+  assert.equal(resList[1]?.botHostId, "host-c");
   const resLogs = rescopeMobileResult(
     "channelLogs",
     [{ time: 1, connectionId: "ch-discord-1", kind: "discord", decision: "replied", turnId: "t-42" }],

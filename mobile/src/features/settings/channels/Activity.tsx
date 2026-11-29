@@ -35,6 +35,7 @@ import {
   filterAuditEntries,
   formatClock,
   groupAuditByDay,
+  resolveChannelBotName,
 } from "./logic";
 import { OwnerOnlyPage, PillBadge, useIsChannelsOwner } from "./ui";
 
@@ -213,7 +214,7 @@ export default function ChannelActivity() {
                 {day.entries.map((entry, idx) => {
                   const display = auditEntryDisplay(entry);
                   const conn = channels.find((c) => c.id === entry.connectionId);
-                  const botName = conn ? bots.find((b) => b.id === conn.botId)?.name : undefined;
+                  const botName = conn ? resolveChannelBotName(conn, bots, "") || undefined : undefined;
                   const who = entry.senderId || conn?.label || String(entry.kind);
                   const subtitle = eventSubtitle(entry, conn, botName, display.reasonText);
                   const rowKey = `${entry.time}-${entry.connectionId}-${idx}`;

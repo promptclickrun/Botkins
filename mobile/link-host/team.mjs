@@ -422,6 +422,7 @@ const POLICY = {
   "claudeArtifacts.revokeBotApproval": "owner",
   // Channel Hooks ("channels-v1"): strictly owner-only.
   channelsList: "owner",
+  channelRemoteBots: "owner",
   channelAdd: "owner",
   channelUpdate: "owner",
   channelRemove: "owner",

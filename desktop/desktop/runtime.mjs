@@ -898,10 +898,11 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     },
     // External messaging Channel Hooks (desktop/channels/index.mjs) — strictly owner-only.
     channelsList: () => workspace.channels.list(),
+    channelRemoteBots: () => workspace.channels.remoteBots(),
     channelAdd: (input) => workspace.channels.add(input),
     channelUpdate: (id, patch) => workspace.channels.update(id, patch),
     channelRemove: (id) => workspace.channels.remove(id),
-    channelBind: (id, botId) => workspace.channels.bind(id, botId),
+    channelBind: (id, botId, options) => workspace.channels.bind(id, botId, options),
     channelSetPolicy: (id, policy) => workspace.channels.setPolicy(id, policy),
     channelPause: (id) => workspace.channels.pause(id),
     channelResume: (id) => workspace.channels.resume(id),

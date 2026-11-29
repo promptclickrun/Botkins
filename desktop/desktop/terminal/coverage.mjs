@@ -152,6 +152,7 @@ export const WORKSPACE = {
   githubAgentUnbind: cmd("github unbind"),
   // ── Channel Hooks ──
   channelsList: cmd("channels list"),
+  channelRemoteBots: cmd("channels remote-bots"),
   channelAdd: cmd("channels add"),
   channelUpdate: cmd("channels add"),
   channelRemove: cmd("channels remove"),
@@ -849,7 +850,7 @@ export const MORE_READS = {
   // (Connected computers & unified view, control-hosts.mjs)
   hosts: ["hosts.status"],
   // (Channel Hooks, control-channels.mjs)
-  channels: ["channels.list", "channels.pair.list", "channels.test", "channels.logs"],
+  channels: ["channels.list", "channels.remoteBots", "channels.pair.list", "channels.test", "channels.logs"],
 };
 READS.push(...Object.values(MORE_READS).flat());
 

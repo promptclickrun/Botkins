@@ -1732,6 +1732,27 @@ export type ChannelPolicyPatch = Partial<Omit<ChannelPolicy, "groups" | "limits"
   limits?: Partial<ChannelLimits>;
 };
 
+export type ChannelRemoteBot = {
+  id: string;
+  name: string;
+  role?: string;
+};
+
+export type ChannelRemoteBotHost = {
+  hostId: string;
+  hostName: string;
+  online: boolean;
+  route?: string | null;
+  error?: string | null;
+  bots: ChannelRemoteBot[];
+};
+
+export type ChannelBindOptions = {
+  botHostId?: string | null;
+  botName?: string | null;
+  botHostName?: string | null;
+};
+
 export type ChannelConnection = {
   id: string;
   kind: ChannelKind;
@@ -1740,6 +1761,11 @@ export type ChannelConnection = {
   enabled: boolean;
   paused?: boolean;
   botId: string;
+  botHostId?: string;
+  botName?: string;
+  botHostName?: string;
+  hostId?: string;
+  hostName?: string;
   nodeHostId?: string;
   webhookRouteId?: string;
   configuredSecrets?: string[];
@@ -1764,6 +1790,9 @@ export type ChannelInput = {
   label?: string;
   transport?: string;
   botId?: string | null;
+  botHostId?: string | null;
+  botName?: string | null;
+  botHostName?: string | null;
   nodeHostId?: string | null;
   enabled?: boolean;
   policy?: ChannelPolicyPatch;
@@ -2598,10 +2627,11 @@ export type Calls = {
   githubAgentSetSettings(patch: { relayUserTokenFallback?: boolean }): GithubAgentStatus;
   githubAgentUnbind(installationId: number): GithubAgentStatus;
   channelsList(): ChannelConnection[];
+  channelRemoteBots(ref?: string | { hostId?: string } | null): ChannelRemoteBotHost[];
   channelAdd(input: ChannelInput): ChannelConnection;
   channelUpdate(id: string, patch: ChannelInput): ChannelConnection;
   channelRemove(id: string): { removed: boolean; id: string };
-  channelBind(id: string, botId: string): ChannelConnection;
+  channelBind(id: string, botId: string, options?: ChannelBindOptions | string): ChannelConnection;
   channelSetPolicy(id: string, policy: ChannelPolicyPatch): ChannelConnection;
   channelPause(id: string): ChannelConnection;
   channelResume(id: string): ChannelConnection;

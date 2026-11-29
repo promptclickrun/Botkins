@@ -26,7 +26,9 @@ import {
   formatTimeLeft,
   groupAuditByDay,
   isBrokenConnection,
+  localBotsForConnection,
   removeAllowlistSender,
+  resolveChannelBotName,
   submitAndClearSecrets,
 } from "../src/features/settings/channels/logic";
 
@@ -303,12 +305,35 @@ test("audit display, day grouping, pairing collection, and today stats", () => {
   const pairings = collectPendingPairings([conn]);
   assert.equal(pairings.length, 1);
   assert.equal(formatTimeLeft(pairings[0].expiresAt, now), "21h left");
+
+  // Remote-bound iMessage bot display and per-host local bot filtering
+  const bots = [
+    { id: "bot-local", name: "Gordie" },
+    { id: "rh~vps~bot-alfie", name: "Alfie", hostId: "vps" },
+  ];
+  assert.equal(resolveChannelBotName(makeConn({ botId: "bot-local" }), bots), "Gordie");
+  assert.equal(
+    resolveChannelBotName(
+      makeConn({ kind: "imessage", botId: "bot-alfie", botHostId: "vps", botName: "Alfie", botHostName: "Cloud VPS" }),
+      bots,
+    ),
+    "Alfie · Cloud VPS",
+  );
+  assert.deepEqual(
+    localBotsForConnection(bots).map((b) => b.id),
+    ["bot-local"],
+  );
+  assert.deepEqual(
+    localBotsForConnection(bots, "vps").map((b) => b.id),
+    ["rh~vps~bot-alfie"],
+  );
 });
 
 test("security: channelAdd and channelUpdate over encrypted LinkHost never leak secrets into logs, responses, or errors", async (t) => {
   // Confirm every channel RPC is exposed on REMOTE_METHODS.
   for (const name of [
     "channelsList",
+    "channelRemoteBots",
     "channelAdd",
     "channelUpdate",
     "channelRemove",

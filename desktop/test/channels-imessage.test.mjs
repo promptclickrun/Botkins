@@ -13,6 +13,7 @@ import {
   runImsgSend,
 } from "../desktop/channels/adapters/imessage.mjs";
 import { ChannelManager } from "../desktop/channels/index.mjs";
+import { createRemoteTurnBridge } from "../desktop/channels/remote-bridge.mjs";
 import { NodeHost } from "../desktop/node-host.mjs";
 
 function makeFakeVault() {
@@ -561,6 +562,207 @@ describe("iMessage via Mac node host — capabilities, grants, forwarding, and A
       await manager.stopAll();
       nodeHost.close();
       nodeWs.cleanup();
+    }
+  });
+});
+
+describe("iMessage remote primary agent across paired hosts", () => {
+  function makeHostWorkspace({ hostId, hostName, bots }) {
+    const events = new EventEmitter();
+    const chats = new Map();
+    let runSeq = 0;
+    const submitted = [];
+    const ws = {
+      events,
+      state: { bots: [...bots], chats: [], channels: [] },
+      save: () => {},
+      notify: () => {},
+      bot: (id) => bots.find((b) => b.id === id) ?? null,
+      chat: (id) => chats.get(id) ?? null,
+      createChat: (botId, title) => {
+        const id = `chat-${hostId}-${chats.size + 1}`;
+        const chatObj = { id, botId, title, messages: [] };
+        chats.set(id, chatObj);
+        ws.state.chats.push(chatObj);
+        return id;
+      },
+      submit: async (chatId, text) => {
+        const c = chats.get(chatId);
+        const run = { id: `run-${hostId}-${++runSeq}`, status: "Done" };
+        submitted.push({ chatId, botId: c.botId, text, channel: c.channel });
+        c.messages.push({ role: "user", text, runId: run.id });
+        setTimeout(() => {
+          const reply = `Reply from ${c.botId} on ${hostName}`;
+          c.messages.push({ role: "assistant", text: reply, runId: run.id });
+          events.emit("turn", { chat: c, run });
+        }, 10);
+      },
+      stop: () => {},
+      submitted,
+    };
+    return ws;
+  }
+
+  it("lists remote bots, binds an iMessage channel to a remote host agent, runs turns remotely with channel security, and delivers replies on the Mac", async () => {
+    const vpsWs = makeHostWorkspace({
+      hostId: "vps-host-1",
+      hostName: "Cloud VPS",
+      bots: [
+        { id: "bot-alfie", name: "Alfie", role: "Chief of Staff" },
+        { id: "bot-hidden", name: "Hidden", hidden: true },
+      ],
+    });
+    const vpsManager = new ChannelManager({ workspace: vpsWs, vault: makeFakeVault() });
+
+    const macWs = makeHostWorkspace({
+      hostId: "mac-host-1",
+      hostName: "Studio Mac",
+      bots: [{ id: "bot-gordie", name: "Gordie", role: "Mac helper" }],
+    });
+    const peerFromMac = {
+      profileId: "profile-colt",
+      serverId: "mac-host-1",
+      serverKey: "pub-key-mac",
+      targetId: "vps-host-1",
+      targetKey: "pub-key-vps",
+      targetName: "Cloud VPS",
+    };
+    let vpsOnline = true;
+    macWs.teamworkPeers = {
+      available: () => true,
+      selfId: () => "mac-host-1",
+      hosts: async () => [
+        { serverId: "vps-host-1", name: "Cloud VPS", pin: "pin-vps", online: vpsOnline, route: "relay" },
+      ],
+      call: async (hostId, operation, payload) => {
+        assert.equal(hostId, "vps-host-1");
+        if (!vpsOnline) throw new Error("Cloud VPS is offline.");
+        return vpsManager.receiveRemoteTurn(peerFromMac, operation, payload);
+      },
+    };
+
+    let pushInbound = null;
+    const sentReplies = [];
+    const macManager = new ChannelManager({
+      workspace: macWs,
+      vault: makeFakeVault(),
+      remoteTurnBridge: createRemoteTurnBridge(macWs, { pollMs: 10, timeoutMs: 5000 }),
+    });
+    macManager.registerAdapter("imessage", () => ({
+      start: async ({ onMessage }) => {
+        pushInbound = onMessage;
+      },
+      stop: async () => {},
+      test: async () => ({ ok: true, detail: "imsg ready" }),
+      send: async (msg) => {
+        sentReplies.push(msg);
+      },
+    }));
+
+    try {
+      // 1. remoteBots() discovers non-hidden bots on paired hosts
+      const remoteHosts = await macManager.remoteBots();
+      assert.equal(remoteHosts.length, 1);
+      assert.equal(remoteHosts[0].hostId, "vps-host-1");
+      assert.equal(remoteHosts[0].hostName, "Cloud VPS");
+      assert.equal(remoteHosts[0].online, true);
+      assert.deepEqual(
+        remoteHosts[0].bots.map((b) => ({ id: b.id, name: b.name })),
+        [{ id: "bot-alfie", name: "Alfie" }],
+      );
+
+      // 2. Non-iMessage channels cannot bind to a remote host bot
+      await assert.rejects(
+        macManager.add({
+          kind: "slack",
+          label: "Work Slack",
+          botId: "bot-alfie",
+          botHostId: "vps-host-1",
+        }),
+        /only supported on iMessage/i,
+      );
+
+      // 3. Create local iMessage channel and rebind to Alfie on Cloud VPS
+      const conn = await macManager.add({
+        kind: "imessage",
+        label: "Colt iMessage",
+        botId: "bot-gordie",
+        policy: { dm: "open", toolProfile: "restricted" },
+      });
+      assert.equal(conn.botId, "bot-gordie");
+      assert.equal(conn.botHostId, undefined);
+
+      const bound = await macManager.bind(conn.id, "bot-alfie", { botHostId: "vps-host-1" });
+      assert.equal(bound.botId, "bot-alfie");
+      assert.equal(bound.botHostId, "vps-host-1");
+      assert.equal(bound.botName, "Alfie");
+      assert.equal(bound.botHostName, "Cloud VPS");
+
+      // Local forBot() does not treat remote-bound connections as local bindings
+      assert.equal(macManager.forBot("bot-alfie").length, 0);
+      assert.equal(macManager.forBot("bot-gordie").length, 0);
+
+      // test() validates both local imsg transport and remote host/bot reachability
+      const okTest = await macManager.test(conn.id);
+      assert.equal(okTest.ok, true);
+      assert.match(okTest.detail, /Alfie/);
+      assert.match(okTest.detail, /Cloud VPS/);
+
+      // 4. End-to-end inbound iMessage -> Mac policy -> remote turn on Cloud VPS -> reply sent on Mac
+      await macManager.startConnection(conn.id);
+      assert.ok(typeof pushInbound === "function");
+      await pushInbound({
+        sender: { id: "+15551234567", display: "Colt" },
+        conversationId: "chat-42",
+        isDirect: true,
+        text: "Hey Alfie, check my schedule",
+        attachments: [],
+      });
+
+      const deadline = Date.now() + 2000;
+      while (sentReplies.length === 0 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+
+      // Mac did NOT run a local bot turn; Cloud VPS ran Alfie with restricted channel security & untrusted framing
+      assert.equal(macWs.submitted.length, 0);
+      assert.equal(vpsWs.submitted.length, 1);
+      assert.equal(vpsWs.submitted[0].botId, "bot-alfie");
+      assert.match(vpsWs.submitted[0].text, /UNTRUSTED_CHANNEL_MESSAGE/);
+      assert.match(vpsWs.submitted[0].text, /Hey Alfie, check my schedule/);
+
+      const remoteChat = vpsWs.state.chats[0];
+      assert.equal(remoteChat.channel.remoteHostId, "mac-host-1");
+      assert.equal(vpsManager.toolProfileForChat(remoteChat), "restricted");
+      assert.match(vpsManager.systemInstructionsForChat(remoteChat), /iMessage/);
+
+      // Rejects unauthenticated/incomplete peer identity
+      await assert.rejects(
+        vpsManager.receiveRemoteTurn({ serverId: "mac-host-1" }, "channel.bots", {}),
+        /Missing host identity/i,
+      );
+
+      // Reply arrived back on the Mac adapter
+      assert.equal(sentReplies.length, 1);
+      assert.equal(sentReplies[0].conversationId, "chat-42");
+      assert.equal(sentReplies[0].text, "Reply from bot-alfie on Cloud VPS");
+
+      // 5. test() reports failure when remote host goes offline
+      vpsOnline = false;
+      const offlineTest = await macManager.test(conn.id);
+      assert.equal(offlineTest.ok, false);
+      assert.match(offlineTest.detail, /offline/i);
+
+      // 6. Rebinding back to local Mac bot clears remote fields
+      const localAgain = await macManager.bind(conn.id, "bot-gordie");
+      assert.equal(localAgain.botId, "bot-gordie");
+      assert.equal(localAgain.botHostId, undefined);
+      assert.equal(localAgain.botName, undefined);
+      assert.equal(localAgain.botHostName, undefined);
+      assert.equal(macManager.forBot("bot-gordie").length, 1);
+    } finally {
+      await macManager.stopAll();
+      await vpsManager.stopAll();
     }
   });
 });

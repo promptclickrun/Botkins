@@ -797,6 +797,41 @@ export function buildSecretsPayload(
 }
 
 /**
+ * Format the display name of the bot bound to a channel connection.
+ * When bound to an agent on a paired remote computer (iMessage), returns "Bot · Host".
+ */
+export function resolveChannelBotName(
+  conn: Pick<ChannelConnection, "botId" | "botHostId" | "botName" | "botHostName">,
+  bots: readonly { id: string; name: string }[],
+  fallback = "Unbound",
+): string {
+  if (conn.botHostId) {
+    const botLabel = conn.botName?.trim() || conn.botId || fallback;
+    const hostLabel = conn.botHostName?.trim() || conn.botHostId;
+    return `${botLabel} · ${hostLabel}`;
+  }
+  return bots.find((b) => b.id === conn.botId)?.name ?? fallback;
+}
+
+/**
+ * Filter a list of bots down to those running on the same computer as a channel connection.
+ * In single-host mode (no hostId tags), returns all bots unchanged.
+ */
+export function localBotsForConnection<T extends { hostId?: string }>(
+  bots: readonly T[],
+  hostId?: string,
+): T[] {
+  if (hostId) {
+    const matched = bots.filter((b) => b.hostId === hostId);
+    if (matched.length > 0) return matched;
+  } else {
+    const local = bots.filter((b) => !b.hostId);
+    if (local.length > 0) return local;
+  }
+  return [...bots];
+}
+
+/**
  * Sends channel secrets via the supplied submit callback, then clears every secret string
  * from the payload object and invokes `clearState` in `finally` so tokens never linger in
  * component state even if submission throws or returns null.

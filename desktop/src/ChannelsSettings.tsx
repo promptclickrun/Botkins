@@ -1,17 +1,52 @@
 import { useEffect, useState } from "react";
 import type {
+  Bot,
   ChannelAuditEntry,
   ChannelConnection,
   ChannelDmPolicy,
   ChannelGroupMode,
   ChannelKind,
   ChannelPairing,
+  ChannelRemoteBotHost,
   ChannelToolProfile,
   State,
 } from "./types";
 import { Group, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
 
 const api = window.botkins;
+
+function encodeBotChoice(botId: string, botHostId?: string | null): string {
+  return botHostId ? `remote::${botHostId}::${botId}` : `local::${botId}`;
+}
+
+function decodeBotChoice(value: string): { botId: string; botHostId: string } {
+  if (value.startsWith("remote::")) {
+    const rest = value.slice("remote::".length);
+    const sep = rest.indexOf("::");
+    if (sep > 0) {
+      return { botHostId: rest.slice(0, sep), botId: rest.slice(sep + 2) };
+    }
+  }
+  return { botHostId: "", botId: value.startsWith("local::") ? value.slice("local::".length) : value };
+}
+
+function botsForHost(allBots: Bot[], hostId?: string): Bot[] {
+  if (hostId) {
+    const matched = allBots.filter((b) => b.hostId === hostId);
+    if (matched.length) return matched;
+  } else {
+    const local = allBots.filter((b) => !b.hostId);
+    if (local.length) return local;
+  }
+  return allBots;
+}
+
+function findRemoteBotMeta(hosts: ChannelRemoteBotHost[], hostId: string, botId: string): { botName?: string; botHostName?: string } {
+  const host = hosts.find((h) => h.hostId === hostId);
+  if (!host) return {};
+  const bot = host.bots.find((b) => b.id === botId);
+  return { botName: bot?.name, botHostName: host.hostName };
+}
 
 const CHANNEL_GUIDES: Record<
   ChannelKind,
@@ -113,8 +148,10 @@ function formatTime(iso?: string): string {
 
 export default function ChannelsSettings({ state }: { state: State }) {
   const bots = state.bots.filter((b) => !b.hidden);
+  const defaultLocalBots = botsForHost(bots);
   const remoteHosts = (state.remote?.hosts ?? []).filter((h) => !h.member);
   const [connections, setConnections] = useState<ChannelConnection[]>(state.channels ?? []);
+  const [remoteBotsByHost, setRemoteBotsByHost] = useState<Record<string, ChannelRemoteBotHost[]>>({});
   const [pairings, setPairings] = useState<ChannelPairing[]>([]);
   const [audit, setAudit] = useState<ChannelAuditEntry[]>([]);
   const [auditConn, setAuditConn] = useState<string>("");
@@ -126,7 +163,7 @@ export default function ChannelsSettings({ state }: { state: State }) {
   // Add-channel form state
   const [kind, setKind] = useState<ChannelKind>("slack");
   const [label, setLabel] = useState("");
-  const [botId, setBotId] = useState(bots[0]?.id ?? "");
+  const [botChoice, setBotChoice] = useState(defaultLocalBots[0]?.id ? encodeBotChoice(defaultLocalBots[0].id) : "");
   const [nodeHostId, setNodeHostId] = useState("");
   const [secretValues, setSecretValues] = useState<Record<string, string>>({});
   const [showGuide, setShowGuide] = useState(false);
@@ -155,8 +192,35 @@ export default function ChannelsSettings({ state }: { state: State }) {
   }, [state.channels]);
 
   useEffect(() => {
-    if (!botId && bots[0]?.id) setBotId(bots[0].id);
-  }, [botId, bots]);
+    if (!botChoice && defaultLocalBots[0]?.id) {
+      setBotChoice(encodeBotChoice(defaultLocalBots[0].id));
+    }
+  }, [botChoice, defaultLocalBots]);
+
+  async function loadRemoteBots(list: ChannelConnection[]) {
+    if (typeof api.channelRemoteBots !== "function") return;
+    const hostKeys = new Set<string>(["default"]);
+    for (const conn of list) {
+      if (conn.kind === "imessage" && conn.hostId) hostKeys.add(conn.hostId);
+    }
+    const entries = await Promise.all(
+      [...hostKeys].map(async (key) => {
+        try {
+          const result = key === "default"
+            ? await api.channelRemoteBots()
+            : await api.channelRemoteBots({ hostId: key });
+          return [key, Array.isArray(result) ? result : []] as const;
+        } catch {
+          return [key, [] as ChannelRemoteBotHost[]] as const;
+        }
+      }),
+    );
+    setRemoteBotsByHost((prev) => {
+      const next = { ...prev };
+      for (const [key, hosts] of entries) next[key] = hosts;
+      return next;
+    });
+  }
 
   async function refresh() {
     try {
@@ -165,9 +229,11 @@ export default function ChannelsSettings({ state }: { state: State }) {
         api.channelPairList(null),
         api.channelLogs(auditConn || null, { limit: 40 }),
       ]);
-      setConnections(Array.isArray(list) ? list : []);
+      const nextConns = Array.isArray(list) ? list : [];
+      setConnections(nextConns);
       setPairings(Array.isArray(pairList) ? pairList : []);
       setAudit(Array.isArray(logs) ? logs : []);
+      void loadRemoteBots(nextConns);
     } catch (err) {
       setError(errorText(err));
     }
@@ -178,6 +244,7 @@ export default function ChannelsSettings({ state }: { state: State }) {
   }, [auditConn]);
 
   const guide = CHANNEL_GUIDES[kind];
+  const defaultRemoteHosts = remoteBotsByHost.default ?? [];
 
   async function handleAdd() {
     setError("");
@@ -195,10 +262,20 @@ export default function ChannelsSettings({ state }: { state: State }) {
         const val = (secretValues[field.key] ?? "").trim();
         if (val) secrets[field.key] = val;
       }
+      const chosen = decodeBotChoice(botChoice);
+      const isRemote = kind === "imessage" && Boolean(chosen.botHostId);
+      const remoteMeta = isRemote ? findRemoteBotMeta(defaultRemoteHosts, chosen.botHostId, chosen.botId) : {};
       await api.channelAdd({
         kind,
         label: label.trim() || `${guide.name} channel`,
-        botId: botId || bots[0]?.id,
+        botId: chosen.botId || defaultLocalBots[0]?.id,
+        ...(isRemote
+          ? {
+              botHostId: chosen.botHostId,
+              ...(remoteMeta.botName ? { botName: remoteMeta.botName } : {}),
+              ...(remoteMeta.botHostName ? { botHostName: remoteMeta.botHostName } : {}),
+            }
+          : {}),
         nodeHostId: kind === "imessage" && nodeHostId ? nodeHostId : undefined,
         secrets: Object.keys(secrets).length ? secrets : undefined,
       });
@@ -258,7 +335,7 @@ export default function ChannelsSettings({ state }: { state: State }) {
         title="Publish a bot to a channel"
         footer="Secrets are stored in the encrypted vault."
         actions={
-          <button type="button" className="set-button primary" disabled={busy || !bots.length} onClick={() => void handleAdd()}>
+          <button type="button" className="set-button primary" disabled={busy || (!defaultLocalBots.length && !(kind === "imessage" && defaultRemoteHosts.some((h) => h.bots.length > 0)))} onClick={() => void handleAdd()}>
             Add {guide.name} channel
           </button>
         }
@@ -272,9 +349,13 @@ export default function ChannelsSettings({ state }: { state: State }) {
               value={kind}
               disabled={busy}
               onChange={(e) => {
-                setKind(e.target.value as ChannelKind);
+                const nextKind = e.target.value as ChannelKind;
+                setKind(nextKind);
                 setSecretValues({});
                 setError("");
+                if (nextKind !== "imessage" && botChoice.startsWith("remote::") && defaultLocalBots[0]?.id) {
+                  setBotChoice(encodeBotChoice(defaultLocalBots[0].id));
+                }
               }}
             >
               <option value="slack">Slack (Socket Mode)</option>
@@ -319,21 +400,58 @@ export default function ChannelsSettings({ state }: { state: State }) {
           )}
         </Row>
 
-        <Row label="Bound bot" help="The bot that answers messages arriving on this channel">
+        <Row
+          label="Bound bot"
+          help={
+            kind === "imessage"
+              ? "The bot that answers messages arriving on this channel (local or on a paired remote computer)"
+              : "The bot that answers messages arriving on this channel"
+          }
+        >
           {(id, describedBy) => (
             <select
               id={id}
               aria-describedby={describedBy}
               className="set-select"
-              value={botId}
+              value={botChoice}
               disabled={busy}
-              onChange={(e) => setBotId(e.target.value)}
+              onChange={(e) => setBotChoice(e.target.value)}
             >
-              {bots.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
+              {kind === "imessage" && defaultRemoteHosts.length > 0 ? (
+                <>
+                  <optgroup label="This computer">
+                    {defaultLocalBots.map((b) => (
+                      <option key={b.id} value={encodeBotChoice(b.id)}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                  {defaultRemoteHosts.map((host) => (
+                    <optgroup
+                      key={host.hostId}
+                      label={`${host.hostName}${host.online ? "" : " (offline)"}`}
+                    >
+                      {host.bots.length > 0 ? (
+                        host.bots.map((b) => (
+                          <option key={`${host.hostId}:${b.id}`} value={encodeBotChoice(b.id, host.hostId)}>
+                            {b.name}
+                          </option>
+                        ))
+                      ) : (
+                        <option value="" disabled>
+                          {host.online ? "No bots on this computer" : "Offline"}
+                        </option>
+                      )}
+                    </optgroup>
+                  ))}
+                </>
+              ) : (
+                defaultLocalBots.map((b) => (
+                  <option key={b.id} value={encodeBotChoice(b.id)}>
+                    {b.name}
+                  </option>
+                ))
+              )}
             </select>
           )}
         </Row>
@@ -487,23 +605,91 @@ export default function ChannelsSettings({ state }: { state: State }) {
                 />
               )}
 
-              <Row label="Bound bot" help="Bot that receives inbound messages on this connection">
-                {(id, describedBy) => (
-                  <select
-                    id={id}
-                    aria-describedby={describedBy}
-                    className="set-select"
-                    value={conn.botId}
-                    disabled={busy}
-                    onChange={(e) => void runAction(() => api.channelBind(conn.id, e.target.value), "Updated bound bot.")}
-                  >
-                    {bots.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name}
-                      </option>
-                    ))}
-                  </select>
-                )}
+              <Row
+                label="Bound bot"
+                help={
+                  conn.botHostId
+                    ? `Answering via remote computer: ${conn.botHostName || conn.botHostId}`
+                    : conn.kind === "imessage"
+                      ? "Bot that receives inbound messages on this connection (local or paired remote computer)"
+                      : "Bot that receives inbound messages on this connection"
+                }
+              >
+                {(id, describedBy) => {
+                  const localBots = botsForHost(bots, conn.hostId);
+                  const connRemoteHosts = conn.kind === "imessage" ? (remoteBotsByHost[conn.hostId || "default"] ?? []) : [];
+                  const currentVal = encodeBotChoice(conn.botId, conn.botHostId);
+                  const hasRemoteSelected =
+                    Boolean(conn.botHostId) &&
+                    connRemoteHosts.some((h) => h.hostId === conn.botHostId && h.bots.some((b) => b.id === conn.botId));
+                  return (
+                    <select
+                      id={id}
+                      aria-describedby={describedBy}
+                      className="set-select"
+                      value={currentVal}
+                      disabled={busy}
+                      onChange={(e) => {
+                        const chosen = decodeBotChoice(e.target.value);
+                        if (chosen.botHostId) {
+                          const meta = findRemoteBotMeta(connRemoteHosts, chosen.botHostId, chosen.botId);
+                          void runAction(
+                            () =>
+                              api.channelBind(conn.id, chosen.botId, {
+                                botHostId: chosen.botHostId,
+                                ...(meta.botName ? { botName: meta.botName } : {}),
+                                ...(meta.botHostName ? { botHostName: meta.botHostName } : {}),
+                              }),
+                            "Updated bound remote bot.",
+                          );
+                        } else {
+                          void runAction(() => api.channelBind(conn.id, chosen.botId), "Updated bound bot.");
+                        }
+                      }}
+                    >
+                      {conn.kind === "imessage" && (connRemoteHosts.length > 0 || Boolean(conn.botHostId)) ? (
+                        <>
+                          <optgroup label={conn.hostName || "This computer"}>
+                            {localBots.map((b) => (
+                              <option key={b.id} value={encodeBotChoice(b.id)}>
+                                {b.name}
+                              </option>
+                            ))}
+                          </optgroup>
+                          {conn.botHostId && !hasRemoteSelected && (
+                            <optgroup label={`${conn.botHostName || conn.botHostId} (assigned)`}>
+                              <option value={currentVal}>{conn.botName || conn.botId}</option>
+                            </optgroup>
+                          )}
+                          {connRemoteHosts.map((host) => (
+                            <optgroup
+                              key={host.hostId}
+                              label={`${host.hostName}${host.online ? "" : " (offline)"}`}
+                            >
+                              {host.bots.length > 0 ? (
+                                host.bots.map((b) => (
+                                  <option key={`${host.hostId}:${b.id}`} value={encodeBotChoice(b.id, host.hostId)}>
+                                    {b.name}
+                                  </option>
+                                ))
+                              ) : (
+                                <option value="" disabled>
+                                  {host.online ? "No bots on this computer" : "Offline"}
+                                </option>
+                              )}
+                            </optgroup>
+                          ))}
+                        </>
+                      ) : (
+                        localBots.map((b) => (
+                          <option key={b.id} value={encodeBotChoice(b.id)}>
+                            {b.name}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  );
+                }}
               </Row>
 
               <Row label="DM policy" help="Pairing requires owner approval before a stranger triggers a bot turn.">

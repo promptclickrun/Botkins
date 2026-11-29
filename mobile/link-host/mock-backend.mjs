@@ -4515,10 +4515,16 @@ export class MockBackend {
     channelsList() {
       return structuredClone(this.state.channels ?? []);
     },
+    channelRemoteBots() {
+      return structuredClone(this.state.remoteChannelBots ?? []);
+    },
     channelAdd(input = {}) {
       const kinds = ["slack", "telegram", "discord", "imessage"];
       const kind = String(input.kind ?? "").toLowerCase();
       if (!kinds.includes(kind)) throw new Error(`Unsupported channel kind "${kind}".`);
+      if (input.botHostId && kind !== "imessage") {
+        throw new Error("Remote host agents are only supported on iMessage channels.");
+      }
       const requiredSecrets = { slack: ["appToken", "botToken"], telegram: ["botToken"], discord: ["botToken"], imessage: [] }[kind];
       const secrets = input.secrets && typeof input.secrets === "object" ? input.secrets : {};
       for (const key of requiredSecrets) {
@@ -4544,6 +4550,13 @@ export class MockBackend {
         enabled: input.enabled !== false,
         paused: false,
         botId: input.botId || this.state.bots[0]?.id || "",
+        ...(input.botHostId
+          ? {
+              botHostId: String(input.botHostId),
+              ...(input.botName ? { botName: String(input.botName) } : {}),
+              ...(input.botHostName ? { botHostName: String(input.botHostName) } : {}),
+            }
+          : {}),
         ...(input.nodeHostId ? { nodeHostId: String(input.nodeHostId) } : {}),
         configuredSecrets: storedKeys,
         policy: {
@@ -4613,10 +4626,26 @@ export class MockBackend {
       this.state.channels = (this.state.channels ?? []).filter((c) => c.id !== conn.id);
       return { removed: true, id: conn.id };
     },
-    channelBind(id, botId) {
+    channelBind(id, botId, options = null) {
       const conn = this.channelById(id);
-      if (!this.state.bots.some((b) => b.id === botId)) throw new Error(`Unknown bot "${botId}".`);
-      conn.botId = botId;
+      const opts = typeof options === "string" ? { botHostId: options } : options && typeof options === "object" ? options : {};
+      const botHostId = typeof opts.botHostId === "string" ? opts.botHostId.trim() : "";
+      if (botHostId) {
+        if (conn.kind !== "imessage") throw new Error("Remote host agents are only supported on iMessage channels.");
+        if (!botId) throw new Error("Pick an agent on the remote computer.");
+        conn.botId = botId;
+        conn.botHostId = botHostId;
+        if (opts.botName) conn.botName = String(opts.botName);
+        else delete conn.botName;
+        if (opts.botHostName) conn.botHostName = String(opts.botHostName);
+        else delete conn.botHostName;
+      } else {
+        if (!this.state.bots.some((b) => b.id === botId)) throw new Error(`Unknown bot "${botId}".`);
+        conn.botId = botId;
+        delete conn.botHostId;
+        delete conn.botName;
+        delete conn.botHostName;
+      }
       conn.updatedAt = now();
       return structuredClone(conn);
     },

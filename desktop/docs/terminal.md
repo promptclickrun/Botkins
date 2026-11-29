@@ -1063,9 +1063,11 @@ Publish a bot to external messaging channels (**Slack** Socket Mode, **Telegram*
 
 ```sh
 botkins channels list --json
+botkins channels remote-bots --json
 botkins channels add slack --bot Nova --label "Support Slack"
 botkins channels add imessage --bot Nova --node <mac-node-id>
-botkins channels bind <connection> <bot>
+botkins channels add imessage --bot Alfie --bot-host <remote-host-id>
+botkins channels bind <connection> <bot> [--bot-host <remote-host-id>]
 botkins channels policy <connection> --dm pairing --groups off --tool-profile restricted
 botkins channels pair list --json
 botkins channels pair approve <CODE>

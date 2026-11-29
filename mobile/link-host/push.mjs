@@ -554,6 +554,7 @@ export class Push {
   /** Whether a channel chat's replies may notify paired phones (off by default per channel policy). */
   channelNotifies(chat, state = null) {
     if (!chat?.channel) return true;
+    if (chat.channel.remoteHostId) return chat.channel.notifyPhone === true;
     const channels = state?.channels ?? this.snapshot?.()?.channels;
     const conn = Array.isArray(channels) ? channels.find((c) => c?.id && c.id === chat.channel?.connectionId) : null;
     return conn?.policy?.notifyPhone === true;

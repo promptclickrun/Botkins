@@ -108,7 +108,7 @@ function scopeChannel(conn, s, meta) {
   return {
     ...conn,
     id: s(conn.id),
-    ...(hasText(conn.botId) && { botId: s(conn.botId) }),
+    ...(hasText(conn.botId) && !hasText(conn.botHostId) && { botId: s(conn.botId) }),
     ...(Array.isArray(conn.pendingPairings) && {
       pendingPairings: conn.pendingPairings.map((p) =>
         p && typeof p === "object"
@@ -988,6 +988,7 @@ const HOST_SCOPED_CALLS = new Set([
   "spaces.create",
   "saveTask",
   "channelsList",
+  "channelRemoteBots",
   "channelAdd",
   "channelPairList",
   "channelPairApprove",
@@ -1074,20 +1075,85 @@ export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID
     };
   }
 
+  if (name === "channelRemoteBots") {
+    const firstArg = args[0];
+    let targetHost = settingsHost || LOCAL_HOST_ID;
+    if (firstArg && typeof firstArg === "object" && !Array.isArray(firstArg) && hasText(firstArg.hostId)) {
+      targetHost = firstArg.hostId;
+    } else if (hasText(firstArg)) {
+      const parsed = parseScopedId(firstArg);
+      targetHost = parsed ? parsed.hostId : LOCAL_HOST_ID;
+    }
+    if (targetHost === LOCAL_HOST_ID) return { kind: "local", args: [] };
+    return { kind: "remote", hostId: targetHost, name, args: [] };
+  }
   if (name === "channelBind" && args.length >= 2) {
     const connHost = hostOfId(args[0]);
+    const rawOpts = args[2];
+    const remoteBotHost =
+      typeof rawOpts === "string"
+        ? rawOpts.trim()
+        : rawOpts && typeof rawOpts === "object" && !Array.isArray(rawOpts) && hasText(rawOpts.botHostId)
+          ? rawOpts.botHostId.trim()
+          : "";
+    if (remoteBotHost) {
+      const rawBotId = hasText(args[1]) ? unscopeId(args[1]) : "";
+      const nextArgs =
+        remoteBotHost === connHost
+          ? [unscopeId(args[0]), rawBotId]
+          : [
+              unscopeId(args[0]),
+              rawBotId,
+              typeof rawOpts === "string" ? { botHostId: remoteBotHost } : { ...rawOpts, botHostId: remoteBotHost },
+            ];
+      if (connHost === LOCAL_HOST_ID) return { kind: "local", args: nextArgs };
+      return { kind: "remote", hostId: connHost, name, args: nextArgs };
+    }
     if (hasText(args[1]) && hostOfId(args[1]) !== connHost) {
       throw new Error("A channel can only be bound to a bot on the same computer.");
     }
   }
-  if (name === "channelUpdate" && args[1] && typeof args[1] === "object" && hasText(args[1].botId)) {
+  if (name === "channelUpdate" && args[1] && typeof args[1] === "object" && !Array.isArray(args[1])) {
     const connHost = hostOfId(args[0]);
-    if (hostOfId(args[1].botId) !== connHost) {
+    const patch = args[1];
+    if (hasText(patch.botHostId)) {
+      const remoteBotHost = patch.botHostId.trim();
+      const nextPatch = {
+        ...patch,
+        ...(hasText(patch.botId) && { botId: unscopeId(patch.botId) }),
+      };
+      if (remoteBotHost === connHost) {
+        delete nextPatch.botHostId;
+        delete nextPatch.botName;
+        delete nextPatch.botHostName;
+      }
+      const nextArgs = [unscopeId(args[0]), nextPatch, ...args.slice(2)];
+      if (connHost === LOCAL_HOST_ID) return { kind: "local", args: nextArgs };
+      return { kind: "remote", hostId: connHost, name, args: nextArgs };
+    }
+    if (hasText(patch.botId) && hostOfId(patch.botId) !== connHost) {
       throw new Error("A channel can only be bound to a bot on the same computer.");
     }
   }
   if (name === "channelAdd" && args[0] && typeof args[0] === "object" && !Array.isArray(args[0])) {
     const input = args[0];
+    const isRemoteImessage = String(input.kind ?? "").toLowerCase() === "imessage" && hasText(input.botHostId);
+    if (isRemoteImessage) {
+      const targetHost = hasText(input.hostId) ? input.hostId : settingsHost || LOCAL_HOST_ID;
+      const { hostId: _strip, ...rest } = input;
+      const nextInput = {
+        ...rest,
+        ...(hasText(rest.botId) && { botId: unscopeId(rest.botId) }),
+      };
+      if (String(nextInput.botHostId).trim() === targetHost) {
+        delete nextInput.botHostId;
+        delete nextInput.botName;
+        delete nextInput.botHostName;
+      }
+      const nextArgs = [nextInput, ...args.slice(1)];
+      if (targetHost === LOCAL_HOST_ID) return { kind: "local", args: nextArgs };
+      return { kind: "remote", hostId: targetHost, name, args: nextArgs };
+    }
     const targetHost = hasText(input.hostId)
       ? input.hostId
       : hasText(input.botId)

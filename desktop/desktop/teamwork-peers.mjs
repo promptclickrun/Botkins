@@ -19,6 +19,10 @@ const operations = new Set([
   "control.submit",
   "control.poll",
   "control.cancel",
+  "channel.bots",
+  "channel.submit",
+  "channel.status",
+  "channel.cancel",
   "migrate.begin",
   "migrate.chunk",
   "migrate.commit",
@@ -43,8 +47,9 @@ const nodeOperations = new Set([
   "migrate.activate",
   "migrate.rollback",
 ]);
-const trackedOperations = new Set(["submit", "status", "job.submit", "job.status", "job.answer", "control.submit", "control.poll"]);
-const cancelOperations = new Set(["cancel", "job.cancel", "control.cancel"]);
+const channelOperations = new Set(["channel.bots", "channel.submit", "channel.status", "channel.cancel"]);
+const trackedOperations = new Set(["submit", "status", "job.submit", "job.status", "job.answer", "control.submit", "control.poll", "channel.submit", "channel.status"]);
+const cancelOperations = new Set(["cancel", "job.cancel", "control.cancel", "channel.cancel"]);
 const windowMs = 60_000;
 const statusCacheMs = 10_000;
 const maxReplyBytes = 1024 * 1024;
@@ -110,7 +115,7 @@ export function installTeamworkPeers({ workspace, link }, profile, transport = g
   // Approval and terminal replies also bypass reads started before the decision or result.
   function readHome(token, mode) {
     const now = Date.now();
-    if ((mode === "status" || mode === "job.status") && cached?.token === token && now < cached.until) return cached.home;
+    if ((mode === "status" || mode === "job.status" || mode === "channel.status") && cached?.token === token && now < cached.until) return cached.home;
     if (mode !== "fresh" && lookup?.token === token) return lookup.promise;
     cached = null;
     const entry = { token };
@@ -177,7 +182,9 @@ export function installTeamworkPeers({ workspace, link }, profile, transport = g
         reply = {
           value: await (nodeOperations.has(operation)
             ? workspace.nodeHost.receive(peer, operation, request.payload)
-            : workspace.hostDispatch.receive(peer, operation, request.payload)),
+            : channelOperations.has(operation)
+              ? workspace.channels.receiveRemoteTurn(peer, operation, request.payload)
+              : workspace.hostDispatch.receive(peer, operation, request.payload)),
         };
       } catch (error) {
         reply = { error: String(error?.message || "The teamwork request failed.").slice(0, 360) };
@@ -196,6 +203,7 @@ export function installTeamworkPeers({ workspace, link }, profile, transport = g
   link.teamworkPeer = { boot, receive };
   workspace.teamworkPeers = {
     available() { try { return !!owner(); } catch { return false; } },
+    selfId() { return link?.store?.data?.serverId || ""; },
     verify,
     async hosts(withPin = false) {
       const { rows, other, profileId, local } = await directory();

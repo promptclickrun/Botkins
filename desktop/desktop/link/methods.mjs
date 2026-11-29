@@ -89,7 +89,7 @@ export const WORKFLOW_METHODS = [
 ];
 /** External messaging Channel Hooks ("channels-v1", desktop/channels/index.mjs). Strictly owner-only. */
 export const CHANNEL_METHODS = [
-  "channelsList", "channelAdd", "channelUpdate", "channelRemove", "channelBind",
+  "channelsList", "channelRemoteBots", "channelAdd", "channelUpdate", "channelRemove", "channelBind",
   "channelSetPolicy", "channelPause", "channelResume",
   "channelPairList", "channelPairApprove", "channelPairDeny",
   "channelTest", "channelLogs",
@@ -878,6 +878,7 @@ function providerArgs(method, args) {
       // The settings of a key provider ("keyed-providers-v1"), cut to their shape. The computer checks every value.
       return [id(), keyedConfig(args[1])];
     case "channelsList":
+    case "channelRemoteBots":
       return [];
     case "channelAdd":
       return [channelInput(args[0])];
@@ -888,8 +889,22 @@ function providerArgs(method, args) {
     case "channelResume":
     case "channelTest":
       return [id()];
-    case "channelBind":
-      return [id(), typeof args[1] === "string" ? args[1].slice(0, 120) : ""];
+    case "channelBind": {
+      const botId = typeof args[1] === "string" ? args[1].slice(0, 120) : "";
+      const raw = args[2];
+      if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+        const opts = Object.fromEntries(
+          Object.entries({
+            botHostId: raw.botHostId === null ? null : typeof raw.botHostId === "string" ? raw.botHostId.slice(0, 160) : undefined,
+            botName: typeof raw.botName === "string" ? raw.botName.slice(0, 120) : undefined,
+            botHostName: typeof raw.botHostName === "string" ? raw.botHostName.slice(0, 120) : undefined,
+          }).filter(([, v]) => v !== undefined),
+        );
+        return [id(), botId, opts];
+      }
+      if (typeof raw === "string" && raw) return [id(), botId, { botHostId: raw.slice(0, 160) }];
+      return [id(), botId];
+    }
     case "channelSetPolicy":
       return [id(), args[1] && typeof args[1] === "object" && !Array.isArray(args[1]) ? args[1] : {}];
     case "channelPairList":
@@ -927,6 +942,9 @@ function channelInput(value) {
       label: str(obj.label, 80),
       transport: str(obj.transport, 40),
       botId: obj.botId === null ? null : str(obj.botId, 120),
+      botHostId: obj.botHostId === null ? null : str(obj.botHostId, 160),
+      botName: str(obj.botName, 120),
+      botHostName: str(obj.botHostName, 120),
       nodeHostId: obj.nodeHostId === null ? null : str(obj.nodeHostId, 120),
       enabled: typeof obj.enabled === "boolean" ? obj.enabled : undefined,
       policy: obj.policy && typeof obj.policy === "object" && !Array.isArray(obj.policy) ? obj.policy : undefined,

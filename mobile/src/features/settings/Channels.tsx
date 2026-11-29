@@ -30,6 +30,7 @@ import {
   computeTodayStats,
   formatShortTime,
   isBrokenConnection,
+  resolveChannelBotName,
   transportDisplay,
 } from "./channels/logic";
 import { ChannelKindTile, OwnerOnlyPage, StatusPill, SurfaceCard, useIsChannelsOwner } from "./channels/ui";
@@ -240,7 +241,7 @@ export default function Channels() {
           <Group inset={space.lg + 38 + space.md}>
             {channels.map((conn) => {
               const status = channelStatusMeta(conn);
-              const botName = bots.find((b) => b.id === conn.botId)?.name ?? "Unbound";
+              const botName = resolveChannelBotName(conn, bots);
               return (
                 <Row
                   key={conn.id}

@@ -327,6 +327,7 @@ for (const name of [
   "workflowExportText",
   "workflowImportText",
   "channelsList",
+  "channelRemoteBots",
   "channelAdd",
   "channelUpdate",
   "channelRemove",
