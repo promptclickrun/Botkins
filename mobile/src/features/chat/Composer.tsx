@@ -7,7 +7,8 @@ import { router } from "expo-router";
 import { ArrowUp, AudioLines, BookOpen, CircleAlert, FileText, FolderKanban, ImageIcon, Lightbulb, Newspaper, Plus, Quote, Sparkles, Square, SquareSlash, Target, Wrench, X } from "lucide-react-native";
 import { type ComponentRef, type ReactNode, type RefObject, useContext, useEffect, useRef, useState } from "react";
 import { Alert, Linking, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import Animated, { type SharedValue, useAnimatedStyle, useDerivedValue, useReducedMotion, useSharedValue } from "react-native-reanimated";
+import { Touchable } from "react-native-gesture-handler";
+import Animated, { type SharedValue, useAnimatedStyle, useDerivedValue, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import Svg, { Circle } from "react-native-svg";
 import type { BoardItem, Bot, MentionInput } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
@@ -18,7 +19,7 @@ import { api, attempt } from "@/state/link";
 import { showToast } from "@/state/store";
 import { draftPulls } from "@/link/pr-reference";
 import { MessageLink } from "@/ui/LinkHold";
-import { Chip, Glass, ProviderIcon, radius, space, T, Tap, useTheme } from "@/ui";
+import { Chip, Glass, haptic, ProviderIcon, radius, space, T, Tap, useTheme } from "@/ui";
 import { endTalk, startChatVoice, useLiveVoiceReady, useTalk, useTalkReady } from "../voice/api";
 import { boardKindLabel, stripTrigger, teammates, toInput } from "./compose";
 import { documentPickerModule, imagePickerModule, NEEDS_UPDATE } from "./native";
@@ -48,15 +49,97 @@ const MAX_LINES = 4;
 const FIELD_PAD = 6;
 const COMPRESSED_WIDTH = 260;
 
+/**
+ * Send/Stop/Voice touch geometry: visually a 36pt circle inside the pill, backed by a stationary
+ * 50x48 native Touchable (RNGH) plus directional hitSlop so off-center taps in the pill edge or
+ * dock margin still register, and moving the composer for the keyboard never drops the first tap.
+ */
+export const SEND_VISUAL_SIZE = 36;
+export const SEND_HIT_BOX = { width: 50, height: 48, marginVertical: -6, marginLeft: -2, marginRight: -12, paddingLeft: 2, paddingRight: 12 } as const;
+export const SEND_HIT_SLOP = { top: 8, right: 10, bottom: 12, left: 2 } as const;
+export const MODEL_HIT_SLOP = { top: 8, right: 0, bottom: 8, left: 6 } as const;
+export const COMPOSER_EDGE_SLOP = { top: 8, right: 12, bottom: 12, left: 0 } as const;
+
+function SendButton({
+  onPress,
+  disabled,
+  backgroundColor,
+  testID,
+  accessibilityLabel,
+  accessibilityHint,
+  children,
+}: {
+  onPress: () => void;
+  disabled: boolean;
+  backgroundColor: string;
+  testID: string;
+  accessibilityLabel: string;
+  accessibilityHint?: string;
+  children: ReactNode;
+}) {
+  const pressed = useSharedValue(0);
+  const dim = disabled ? 0.45 : 1;
+  const visual = useAnimatedStyle(
+    () => ({ transform: [{ scale: 1 - pressed.value * 0.08 }], opacity: dim * (1 - pressed.value * 0.12) }),
+    [dim],
+  );
+  return (
+    <Touchable
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityHint={accessibilityHint}
+      accessibilityState={{ disabled }}
+      testID={testID}
+      disabled={disabled}
+      hitSlop={SEND_HIT_SLOP}
+      underlayColor="transparent"
+      activeUnderlayOpacity={0}
+      onPressIn={() => {
+        pressed.value = withTiming(1, { duration: 60 });
+      }}
+      onPressOut={() => {
+        pressed.value = withSpring(0, { damping: 18, stiffness: 320 });
+      }}
+      onPress={() => {
+        haptic.tap();
+        onPress();
+      }}
+      style={[SEND_HIT_BOX, { zIndex: 1, alignItems: "center", justifyContent: "center" }]}
+    >
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          {
+            width: SEND_VISUAL_SIZE,
+            height: SEND_VISUAL_SIZE,
+            borderRadius: SEND_VISUAL_SIZE / 2,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor,
+          },
+          visual,
+        ]}
+      >
+        {children}
+      </Animated.View>
+    </Touchable>
+  );
+}
+
 function ComposerSurface({ expansion, children }: { expansion: SharedValue<number>; children: ReactNode }) {
   const paneWidth = useSharedValue(COMPRESSED_WIDTH);
   const size = useAnimatedStyle(() => ({
     width: expansion.value === 1 ? "100%" : COMPRESSED_WIDTH + Math.max(0, paneWidth.value - COMPRESSED_WIDTH) * expansion.value,
   }));
   return (
-    <View onLayout={({ nativeEvent }) => { paneWidth.value = nativeEvent.layout.width; }} style={{ alignItems: "center" }}>
-      <Animated.View testID="composer-surface" style={[{ maxWidth: "100%" }, size]}>
-        <Glass style={{ borderRadius: 24 }}>{children}</Glass>
+    <View onLayout={({ nativeEvent }) => { paneWidth.value = nativeEvent.layout.width; }} hitSlop={COMPOSER_EDGE_SLOP} style={{ alignItems: "center" }}>
+      <Animated.View testID="composer-surface" hitSlop={COMPOSER_EDGE_SLOP} style={[{ maxWidth: "100%" }, size]}>
+        {/* Glass sits behind the content so its rounded clip never blocks off-center taps on Send. */}
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <Glass style={{ flex: 1, borderRadius: 24 }} />
+        </View>
+        {children}
       </Animated.View>
     </View>
   );
@@ -532,7 +615,7 @@ export function Composer({
   );
 
   return (
-    <View style={{ gap: space.sm }}>
+    <View hitSlop={COMPOSER_EDGE_SLOP} style={{ gap: space.sm }}>
       {listOpen && (
         <SuggestionList
           options={options}
@@ -583,7 +666,7 @@ export function Composer({
             ))}
           </ScrollView>
         )}
-        <Animated.View style={[{ flexDirection: "row", alignItems: "flex-end", paddingHorizontal: 5, gap: space.xs }, rowPadding]}>
+        <Animated.View hitSlop={COMPOSER_EDGE_SLOP} style={[{ flexDirection: "row", alignItems: "flex-end", paddingHorizontal: 5, gap: space.xs }, rowPadding]}>
           {attachBlocked ? (
             <Tap onPress={() => Alert.alert("Can't attach files here", attachBlocked)} feel="select" sink={0.9} hitSlop={6} accessibilityLabel="Attach" accessibilityHint={attachBlocked}>
               {plus}
@@ -659,7 +742,7 @@ export function Composer({
             disabled={!canManage}
             feel="select"
             sink={0.9}
-            hitSlop={6}
+            hitSlop={MODEL_HIT_SLOP}
             testID="composer-model"
             accessibilityLabel={"Model, " + model.name + (model.effort ? ", " + model.effort : "")}
             accessibilityHint="Changes the model"
@@ -667,7 +750,7 @@ export function Composer({
           >
             {model.provider ? <ProviderIcon provider={model.provider} size={17} /> : <Sparkles size={17} color={colors.ink2} strokeWidth={2.2} />}
           </Tap>
-          <Tap
+          <SendButton
             onPress={
               stop
                 ? () => {
@@ -682,12 +765,10 @@ export function Composer({
                     : () => void submit()
             }
             disabled={sendDisabled}
-            sink={0.88}
-            hitSlop={4}
+            backgroundColor={sendDisabled ? colors.lineStrong : colors.primary}
             testID={voice ? "composer-voice" : "composer-send"}
             accessibilityLabel={mainLabel}
             accessibilityHint={voice && !endVoice ? (liveReady ? "Starts live voice in this chat" : "Listens, sends what you say, and reads the reply aloud") : undefined}
-            style={{ width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: sendDisabled ? colors.lineStrong : colors.primary }}
           >
             {stop ? (
               <Square size={13} color={colors.onPrimary} fill={colors.onPrimary} strokeWidth={2} />
@@ -698,7 +779,7 @@ export function Composer({
             ) : (
               <ArrowUp size={20} color={sendDisabled ? colors.surface : colors.onPrimary} strokeWidth={2.6} />
             )}
-          </Tap>
+          </SendButton>
         </Animated.View>
       </ComposerSurface>
     </View>
