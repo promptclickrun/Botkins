@@ -61,7 +61,7 @@ export function YourPicture({ state }: { state: State }) {
   const pic = useDesktopPicture(state);
 
   return (
-    <Group title="Your picture" footer="People on your team see it beside your messages and when someone mentions you. It stays on this computer's team, not in your hosted profile.">
+    <Group title="Your picture" footer="Shown beside your messages on this team.">
       <div className="your-picture">
         <PersonBadge person={{ id: pic.me, name: pic.name, avatar: pic.avatar, emoji: pic.emoji }} size={64} className="your-picture-preview" />
         <div className="your-picture-body">

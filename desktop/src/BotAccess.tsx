@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { FolderKanban, Search } from "lucide-react";
+import { Switch } from "glisse";
 import { globalAccess, grantOf } from "./access";
 import type { Bot, BotAccessGrant, State } from "./types";
 import "./records.css";
@@ -7,6 +8,7 @@ import "./access.css";
 
 /** The bot page's Access card: all projects, or chosen ones. */
 export default function BotAccess({ state, bot }: { state: State; bot: Bot }) {
+  const allId = useId();
   const grant = grantOf(bot);
   const everyone = globalAccess(state);
   const [error, setError] = useState("");
@@ -24,23 +26,21 @@ export default function BotAccess({ state, bot }: { state: State; bot: Bot }) {
       <h2 id="bot-access-title">Access</h2>
       <p className="muted">
         {everyone
-          ? "All bots can use every project right now. What you choose here applies when that's turned off in Settings › Access."
-          : "The projects " + bot.name + " can chat in."}
+          ? "All bots can use every project. Changes here apply when that's off in Settings › Access."
+          : "Projects " + bot.name + " can access."}
       </p>
-      <label className="switch-row compact">
-        <span>
+      <div className="switch-row compact">
+        <label htmlFor={allId}>
           <strong>All projects</strong>
           <small>Includes ones you add later.</small>
-        </span>
-        <input
-          type="checkbox"
-          role="switch"
-          className="switch"
+        </label>
+        <Switch
+          id={allId}
           aria-label="All projects"
           checked={grant.all}
-          onChange={(e) => set({ all: e.target.checked })}
+          onCheckedChange={(on) => set({ all: on })}
         />
-      </label>
+      </div>
       {!grant.all && (
         <>
           {many && (

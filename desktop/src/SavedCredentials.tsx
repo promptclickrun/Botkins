@@ -109,8 +109,7 @@ const hostOf = (url: string | undefined) => (url ? (/^[a-z][a-z0-9+.-]*:\/\/([^/
 export function CredentialsIntro() {
   return (
     <p className="scred-intro">
-      Save a password or key here once, or link one from your password manager. When a bot asks for a secret, on this computer or on a paired phone,
-      choose it by name. It is kept on this computer and never sent to a phone.
+      Store secrets locally or link a password manager. Never sent to phones.
     </p>
   );
 }
@@ -220,7 +219,7 @@ export default function SavedCredentials() {
     <>
       <Group
         title="Password managers"
-        footer="Botkins reads a linked field from your password manager each time it is used, through the manager's command-line tool on this computer."
+        footer="Read on demand through each manager's local CLI."
         actions={
           <button type="button" className="set-button" disabled={checking} onClick={() => void loadManagers(true)}>
             <RefreshCw size={14} aria-hidden="true" className={checking ? "spin" : undefined} />
@@ -268,7 +267,7 @@ export default function SavedCredentials() {
       )}
       <Group
         title="Saved credentials"
-        footer="A value is never shown again once it is saved. Check reads it on this computer and only says whether it works."
+        footer="Values are never shown again once saved."
         actions={
           <button type="button" className="set-button" disabled={!list || locked} onClick={() => setEditing("new")}>
             <Plus size={14} aria-hidden="true" />
@@ -343,7 +342,7 @@ export default function SavedCredentials() {
       </Group>
       <Group
         title="Standing bot grants"
-        footer="Standing grants pin one bot, one credential, one destination origin or command, and one operation. Default is Ask every time. Group chats and non-owner members never get standing grants."
+        footer="Scoped per bot, credential, destination, and action. Default asks every time."
         actions={
           <button type="button" className="set-button" onClick={() => void loadGrants()}>
             <RefreshCw size={14} aria-hidden="true" />
@@ -361,7 +360,7 @@ export default function SavedCredentials() {
               <ShieldCheck size={20} />
             </span>
             <strong>No standing grants</strong>
-            <p>Bots ask for your approval every time they need a saved credential until you pick Allow for today, Always allow for this site, or Always deny.</p>
+            <p>Bots ask before using a saved credential.</p>
           </div>
         ) : (
           grants.map((g) => {
@@ -394,7 +393,7 @@ export default function SavedCredentials() {
       </Group>
       <Group
         title="Credential audit log"
-        footer="Records who requested a credential, which item, where it went, when, and the outcome. Secret values are never logged."
+        footer="Secret values are never logged."
         actions={
           <button type="button" className="set-button" onClick={() => void loadAudit()}>
             <RefreshCw size={14} aria-hidden="true" />

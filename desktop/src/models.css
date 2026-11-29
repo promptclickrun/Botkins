@@ -51,7 +51,38 @@
   gap: 10px;
   margin-bottom: -6px;
 }
+.mp-head-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+.mp-fold-all {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.mp-fold-all:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.mp-fold-all:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .mp-label {
+  flex: none;
   font-size: calc(13px * var(--text-scale));
   font-weight: 600;
   color: var(--muted);
@@ -98,13 +129,61 @@
   z-index: 1;
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 7px;
+  width: calc(100% + 8px);
   margin: 0 -4px;
   padding: 10px 12px 5px;
+  border: 0;
+  border-radius: 0;
+  text-align: left;
   font-size: calc(12px * var(--text-scale));
   font-weight: 600;
   color: var(--muted);
   background: var(--canvas);
+  cursor: pointer;
+}
+.mp-group-head:hover:not(.static) {
+  background: color-mix(in srgb, var(--hover) 70%, var(--canvas));
+  color: var(--ink);
+}
+.mp-group-head:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.mp-group-head.folded {
+  position: static;
+  padding: 8px 12px;
+}
+.mp-group-head.static {
+  cursor: default;
+}
+.mp-group-name {
+  flex: none;
+  white-space: nowrap;
+}
+.mp-group-count {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--faint);
+}
+.mp-group-count.chosen {
+  font-weight: 500;
+  color: var(--accent-text);
+}
+.mp-group-chevron {
+  margin-left: auto;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--faint);
+}
+.mp-group-head:hover:not(.static) .mp-group-chevron {
+  color: var(--muted);
 }
 /* What is left of the provider's plan: "62% of weekly left · resets Mon" (src/ProviderLimits.tsx). */
 .mp-left {
@@ -117,11 +196,17 @@
   font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
+.mp-left + .mp-group-chevron {
+  margin-left: 0;
+}
 .mp-left.low {
   color: var(--danger);
 }
 [role="group"] + [role="group"] > .mp-group-head {
   margin-top: 4px;
+}
+[role="group"] + [role="group"] > .mp-group-head.folded {
+  margin-top: 1px;
 }
 .mp-subhead {
   padding: 7px 10px 2px 33px;
@@ -133,7 +218,7 @@
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  padding: 6px 10px 6px 6px;
+  padding: 5px 10px 5px 6px;
   margin-top: 2px;
   border-radius: var(--radius-sm);
   cursor: pointer;
@@ -188,6 +273,7 @@
   color: var(--accent-text);
 }
 .mp-text {
+  flex: 1;
   min-width: 0;
   display: grid;
   gap: 1px;
@@ -205,17 +291,13 @@
   line-height: 1.35;
   color: var(--muted);
 }
-/* What the provider states about a model: its window, reply room and the like, one after another. */
-.model-picker .mp-text small.mp-facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 6px;
+.model-picker .mp-text small.mp-meta {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
-}
-.mp-facts span + span::before {
-  content: "·";
-  margin-right: 6px;
-  color: var(--muted);
 }
 .mp-text small .model-badge {
   color: var(--ink);
@@ -252,39 +334,294 @@ p.mp-providers {
   margin: -6px 2px 0;
 }
 
-.model-picker .thinking-control .speed-warning { color: var(--warning); }
-
-/* Thinking: "Default" and the model's own levels. Many levels wrap instead of squeezing. */
-.thinking-levels.segmented {
-  display: flex;
-  flex-wrap: wrap;
-  width: 100%;
-  margin-bottom: 6px;
-}
-.thinking-levels.segmented button {
-  flex: 1 1 auto;
-  padding: 3px 8px;
-  white-space: nowrap;
-}
-.thinking-levels.segmented button[aria-checked="true"] {
-  background: var(--raised);
-  color: var(--ink);
-  font-weight: 600;
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 12%, transparent);
-}
-.thinking-levels.segmented button:disabled {
-  opacity: 0.55;
-}
 .model-picker p[role="alert"] {
   margin: 0;
   font-size: calc(13px * var(--text-scale));
   color: var(--danger);
 }
-/* Thinking: a quiet block under the list, on the canvas. */
-.model-picker .thinking-control {
+
+/* ------------------------------------------------------------ thinking slider & fast dock */
+.mp-dock {
   background: var(--canvas);
-  border: 0;
+  border: 1px solid var(--line);
   border-radius: var(--radius);
+  padding: 12px 14px;
+  display: grid;
+  gap: 8px;
+}
+.mp-controls-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+.mp-thinking-col {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 7px;
+}
+.mp-fast-wrap {
+  flex: none;
+  display: grid;
+  gap: 7px;
+  justify-items: center;
+}
+.mp-controls-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 18px;
+}
+.mp-fast-head {
+  justify-content: center;
+}
+.mp-controls-title {
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 600;
+  color: var(--muted);
+}
+.mp-controls-val {
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 600;
+  color: var(--accent-text);
+  white-space: nowrap;
+}
+.mp-thinking-auto {
+  height: 54px;
+  display: flex;
+  align-items: center;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 75%, var(--canvas));
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+  font-size: calc(13px * var(--text-scale));
+  color: var(--muted);
+}
+.mp-speed-note {
+  font-size: calc(12px * var(--text-scale));
+  line-height: 1.35;
+  color: var(--muted);
+}
+.mp-speed-note.warn {
+  color: var(--warning);
+}
+
+.ts-wrap {
+  display: grid;
+  gap: 6px;
+}
+.ts-wrap.is-disabled {
+  opacity: 0.55;
+  pointer-events: none;
+}
+.ts-track {
+  position: relative;
+  height: 54px;
+  border-radius: 999px;
+  touch-action: none;
+  user-select: none;
+  cursor: pointer;
+}
+.ts-rail {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--surface) 78%, var(--canvas));
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--ink) 8%, transparent);
+}
+.ts-track.is-dragging {
+  cursor: grabbing;
+}
+.ts-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 999px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent) 10%, transparent),
+    color-mix(in srgb, var(--accent) 26%, transparent)
+  );
+  transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+}
+.ts-track.is-dragging .ts-fill {
+  transition: none;
+}
+.ts-bubble {
+  position: absolute;
+  left: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at 35% 30%,
+    color-mix(in srgb, #fff 55%, var(--accent-soft)),
+    color-mix(in srgb, var(--accent) 24%, transparent)
+  );
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  will-change: transform, opacity;
+}
+.ts-ticks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.ts-tick {
+  position: absolute;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: color-mix(in srgb, var(--ink) 22%, transparent);
+  transition: background 150ms ease, opacity 150ms ease;
+}
+.ts-tick.is-past {
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.ts-tick.is-active {
+  opacity: 0;
+}
+.ts-knob {
+  position: absolute;
+  top: 50%;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  background: var(--raised);
+  border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
+  box-shadow:
+    0 2px 8px color-mix(in srgb, var(--ink) 18%, transparent),
+    inset 0 1px 0 color-mix(in srgb, #fff 35%, transparent);
+  transform: translate(-50%, -50%);
+  transition: left 200ms cubic-bezier(0.22, 1, 0.36, 1), transform 140ms ease, box-shadow 140ms ease;
+}
+.ts-track.is-dragging .ts-knob {
+  transition: transform 120ms ease, box-shadow 120ms ease;
+  transform: translate(-50%, -50%) scale(1.06);
+  box-shadow:
+    0 4px 14px color-mix(in srgb, var(--accent) 30%, transparent),
+    0 2px 6px color-mix(in srgb, var(--ink) 20%, transparent);
+}
+.ts-knob.is-hot {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.ts-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.ts-stops {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  padding: 0 2px;
+}
+.ts-stop {
+  flex: 1 1 0;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 3px 2px;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: calc(11px * var(--text-scale));
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--muted);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: color 120ms ease, background 120ms ease;
+}
+.ts-stop:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--hover);
+}
+.ts-stop.is-selected {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.ts-stop:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.ts-fast-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.ts-fast-btn {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  cursor: pointer;
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  background: color-mix(in srgb, var(--surface) 78%, var(--canvas));
+  color: var(--muted);
+  transition: background 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease, transform 120ms ease;
+}
+.ts-fast-btn:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--hover);
+}
+.ts-fast-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+.ts-fast-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.ts-fast-btn.is-on {
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  color: var(--accent-text);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--accent) 24%, transparent);
+}
+.ts-fast-btn.is-on.is-unsupported {
+  background: color-mix(in srgb, var(--warning) 14%, var(--surface));
+  border-color: color-mix(in srgb, var(--warning) 48%, transparent);
+  color: var(--warning);
+}
+.ts-fast-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.ts-fast-label {
+  font-size: calc(11px * var(--text-scale));
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--muted);
+  padding: 3px 0;
+}
+.ts-fast-label.is-on {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ts-fill,
+  .ts-knob,
+  .ts-tick,
+  .ts-stop,
+  .ts-fast-btn {
+    transition: none;
+  }
 }
 
 /* ------------------------------------------------------------ the chat header's model */
@@ -312,9 +649,25 @@ p.mp-providers {
   }
 }
 
-/* The chat's model dialog is a little wider than a plain dialog, for model names and descriptions. */
-dialog.model-dialog {
+/* The chat's model dialog fits within any viewport height so the list scrolls while Thinking + Save stay visible. */
+dialog.model-dialog[open] {
   width: min(500px, calc(100vw - 32px));
+  max-height: min(680px, calc(100vh - 32px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+dialog.model-dialog > .model-picker {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+dialog.model-dialog .mp-list {
+  flex: 1 1 auto;
+  min-height: 110px;
+  max-height: none;
 }
 
 /* ------------------------------------------------------------ the side menu's Models line */
@@ -699,10 +1052,10 @@ small.error-text {
     margin: 2px 0 8px;
   }
   .model-picker {
-    gap: 11px;
+    gap: 10px;
   }
-  .model-picker .thinking-control {
-    padding: 10px 13px;
+  .mp-dock {
+    padding: 10px 12px;
   }
 }
 @media (max-width: 900px) {

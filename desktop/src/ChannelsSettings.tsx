@@ -129,7 +129,7 @@ export default function ChannelsSettings({ state }: { state: State }) {
   const [botId, setBotId] = useState(bots[0]?.id ?? "");
   const [nodeHostId, setNodeHostId] = useState("");
   const [secretValues, setSecretValues] = useState<Record<string, string>>({});
-  const [showGuide, setShowGuide] = useState(true);
+  const [showGuide, setShowGuide] = useState(false);
 
   // Per-connection draft editors (for group channel lists & daily caps)
   const [groupDrafts, setGroupDrafts] = useState<Record<string, string>>({});
@@ -256,7 +256,7 @@ export default function ChannelsSettings({ state }: { state: State }) {
 
       <Group
         title="Publish a bot to a channel"
-        footer="Secrets go straight into the encrypted vault. New channels start with DM pairing, groups off, and the restricted tool profile."
+        footer="Secrets are stored in the encrypted vault."
         actions={
           <button type="button" className="set-button primary" disabled={busy || !bots.length} onClick={() => void handleAdd()}>
             Add {guide.name} channel
@@ -385,7 +385,7 @@ export default function ChannelsSettings({ state }: { state: State }) {
 
       <Group
         title={`Pairing approvals (${pairings.length})`}
-        footer="Under DM pairing, strangers receive a one-time code and no bot turn until you approve them here, on your phone, or with `botkins channels pair approve <code>`."
+        footer="Approve one-time DM pairing codes here or on your phone."
       >
         {pairings.length === 0 ? (
           <ValueRow label="No pending pairing codes" value="Quiet" />

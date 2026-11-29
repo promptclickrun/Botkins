@@ -251,9 +251,38 @@
   flex: none;
   color: var(--muted);
 }
-.insp-row.update {
+.insp-update {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 4px 4px 6px 26px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink-2);
+  user-select: text;
+}
+.insp-update.on {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface));
+}
+.insp-update > svg:first-child {
+  flex: none;
+  margin-top: 3px;
   color: var(--muted);
-  font-style: italic;
+}
+.insp-update-body {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.insp-update-body .md {
+  font-size: calc(13px * var(--text-scale));
+  line-height: 1.55;
+}
+.insp-update-body .md > :first-child {
+  margin-top: 0;
 }
 .insp-row.failed > svg:first-child,
 .insp-row.failed .insp-text {
@@ -803,6 +832,28 @@
 .chapter-summary-failed {
   flex: none;
   font-size: calc(12px * var(--text-scale));
+}
+.chapter-summary-update {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  color: var(--ink-2);
+  user-select: text;
+}
+.chapter-summary-update > svg:first-child {
+  flex: none;
+  margin-top: 3px;
+  color: var(--muted);
+}
+.chapter-summary-update-body {
+  flex: 1;
+  min-width: 0;
+  font-size: calc(13.5px * var(--text-scale));
+  overflow-wrap: anywhere;
+}
+.chapter-summary-update-body .md > :first-child {
+  margin-top: 0;
 }
 /* A step row in the chat opens the Activity tab on it. */
 .work-step-open {

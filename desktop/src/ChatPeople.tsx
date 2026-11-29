@@ -4,6 +4,7 @@
 // the chat, and the computer's owner, may invite and remove; an invited person may leave.
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
+import { Switch } from "glisse";
 import { canLeave, chatPeopleView } from "./peopleView";
 import type { Chat, State, TeamPerson } from "./types";
 
@@ -84,15 +85,12 @@ export function PeopleDialog({ state, chat, close, left }: { state: State; chat:
                 <strong>{label}</strong>
                 <small>{started ? "Started this chat" : inChat ? "Invited" : "Not in this chat"}</small>
               </span>
-              <input
-                type="checkbox"
-                role="switch"
-                className="switch"
+              <Switch
                 aria-label={label}
                 checked={inChat}
                 // Whoever started the chat is always in it. Others are changed by the starter or the owner.
                 disabled={started || !mayInvite || !loaded || !!busy}
-                onChange={(e) => void set(person, e.target.checked)}
+                onCheckedChange={(on) => void set(person, on)}
               />
             </li>
           );

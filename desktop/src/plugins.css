@@ -24,9 +24,13 @@
 .plugin-top-bar {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   margin: 0 0 14px;
-  border-bottom: 1px solid var(--line);
+}
+.plugin-mode-tabs-glass {
+  margin: 0 0 14px;
 }
 .plugin-top-bar .plugin-top-tabs { flex: 1; min-width: 0; margin: 0; border-bottom: 0; }
 .plugin-refresh {

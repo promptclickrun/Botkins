@@ -184,23 +184,15 @@ p.team-invite-note {
   grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
   gap: 9px 18px;
 }
-.team-scope label {
+.team-scope .team-perm {
   display: flex;
   align-items: center;
   gap: 8px;
   color: var(--ink-2);
   font-size: calc(12px * var(--text-scale));
 }
-.team-scope input.switch {
-  width: 34px;
-  height: 20px;
-}
-.team-scope input.switch::after {
-  width: 16px;
-  height: 16px;
-}
-.team-scope input.switch:checked::after {
-  transform: translateX(14px);
+.team-scope .team-perm label {
+  cursor: pointer;
 }
 .team-agent-mode {
   justify-content: flex-start;

@@ -4,7 +4,8 @@
 // people share; any other member the bot looks out for changes only their own alerts. The computer checks the same
 // (desktop/link/proactive-rules.mjs), and its switch (Settings › Experimental) pauses every bot.
 // The phone has the same card (mobile/src/features/bots/BotProactive.tsx), in the same words.
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
+import { Switch } from "glisse";
 import { personLine, proactiveStanding, WIZARD, type ProactiveViewer } from "../desktop/link/proactive-words.mjs";
 import { hasProactiveTeam } from "./AlertActions";
 import { useAsk } from "./Pages";
@@ -126,45 +127,46 @@ export default function BotProactive({ state, bot, setUpNow }: { state: State; b
         {dialogs.node}
       </section>
     );
+  const baseId = useId();
   return (
     <section className="profile-card" aria-labelledby="bot-proactive-title">
       {head}
       {owner && (
-        <label className="switch-row compact">
-          <span>
+        <div className="switch-row compact">
+          <label htmlFor={baseId + "-out"}>
             <strong>{bot.name + " looks out"}</strong>
             <small>{paused ? "Paused: Proactive is off on this computer." : "For everyone below."}</small>
-          </span>
-          <input type="checkbox" role="switch" className="switch" aria-label={bot.name + " looks out"} checked={p.enabled} onChange={(e) => set({ enabled: e.target.checked })} />
-        </label>
+          </label>
+          <Switch id={baseId + "-out"} aria-label={bot.name + " looks out"} checked={p.enabled} onCheckedChange={(on) => set({ enabled: on })} />
+        </div>
       )}
       {!owner && (paused || standing === "off") && <p className="muted">Paused by the owner.</p>}
       {mine ? (
         <>
-          <label className="switch-row compact">
-            <span>
+          <div className="switch-row compact">
+            <label htmlFor={baseId + "-alerts"}>
               <strong>My alerts</strong>
               <small>What {bot.name} finds for you.</small>
-            </span>
-            <input type="checkbox" role="switch" className="switch" aria-label="My alerts" checked={mine.on} onChange={(e) => set({ people: { [me]: { on: e.target.checked } } })} />
-          </label>
-          <label className="switch-row compact">
-            <span>
+            </label>
+            <Switch id={baseId + "-alerts"} aria-label="My alerts" checked={mine.on} onCheckedChange={(on) => set({ people: { [me]: { on } } })} />
+          </div>
+          <div className="switch-row compact">
+            <label htmlFor={baseId + "-notify"}>
               <strong>Notify me</strong>
               <small>Off still delivers alerts, quietly.</small>
-            </span>
-            <input type="checkbox" role="switch" className="switch" aria-label="Notify me" checked={mine.notify} disabled={!mine.on} onChange={(e) => set({ people: { [me]: { notify: e.target.checked } } })} />
-          </label>
+            </label>
+            <Switch id={baseId + "-notify"} aria-label="Notify me" checked={mine.notify} disabled={!mine.on} onCheckedChange={(notify) => set({ people: { [me]: { notify } } })} />
+          </div>
         </>
       ) : (
         shared && (
-          <label className="switch-row compact">
-            <span>
+          <div className="switch-row compact">
+            <label htmlFor={baseId + "-join"}>
               <strong>Look out for me</strong>
               <small>Your own alerts. Nobody else sees them.</small>
-            </span>
-            <input type="checkbox" role="switch" className="switch" aria-label="Look out for me" checked={false} onChange={() => set({ people: { [me]: { on: true } } })} />
-          </label>
+            </label>
+            <Switch id={baseId + "-join"} aria-label="Look out for me" checked={false} onCheckedChange={() => set({ people: { [me]: { on: true } } })} />
+          </div>
         )
       )}
       {owner && (

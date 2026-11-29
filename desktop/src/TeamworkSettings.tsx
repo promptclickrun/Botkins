@@ -1,3 +1,4 @@
+import { Switch } from "glisse";
 import type { State } from "./types";
 import { BotAvatar } from "./Avatar";
 import { Group, SwitchRow, errorText } from "./SettingsRows";
@@ -17,10 +18,10 @@ export default function TeamworkSettings({
 }) {
   return (
     <div className="int-section">
-      <Group footer="A bot can ask a teammate here or on another computer in your profile. The other computer asks you to approve the message before its bot answers.">
+      <Group footer="Cross-host handoffs require approval on the receiving computer.">
         <SwitchRow label="Bots ask each other for help" checked={on} onChange={change} />
       </Group>
-      <Group title="Bots" footer={on ? "A bot that doesn't take part neither asks for help nor is asked." : "Turn on Teamwork above to choose which bots take part."}>
+      <Group title="Bots" footer={on ? undefined : "Turn on Teamwork above to choose participating bots."}>
         {state.bots.map((b) => {
           const id = "team-" + b.id;
           return (
@@ -36,14 +37,11 @@ export default function TeamworkSettings({
                 <span className="int-switch-label" aria-hidden="true">
                   Takes part
                 </span>
-                <input
-                  type="checkbox"
-                  role="switch"
-                  className="switch set-switch"
+                <Switch
                   aria-label={b.name + " takes part"}
                   disabled={!on}
                   checked={b.teamwork !== false}
-                  onChange={(e) => void window.botkins.setBotFlags(b.id, { teamwork: e.target.checked }).catch((err) => fail(errorText(err)))}
+                  onCheckedChange={(checked) => void window.botkins.setBotFlags(b.id, { teamwork: checked }).catch((err) => fail(errorText(err)))}
                 />
               </div>
             </div>

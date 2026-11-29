@@ -3,6 +3,7 @@
 // step inspector, and live run history.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Switch } from "glisse";
 import {
   ArrowLeft,
   Download,
@@ -601,15 +602,13 @@ export function WorkflowsView({
                       <button type="button" className="icon-btn danger wf-yours-delete" onClick={() => handleDelete(wf)} aria-label={"Delete " + wf.name} title="Delete workflow">
                         <Trash2 size={15} aria-hidden="true" />
                       </button>
-                      <input
-                        type="checkbox"
-                        role="switch"
-                        className="switch"
-                        aria-label={wf.name + (wf.enabled ? " is on" : " is paused")}
-                        title={wf.enabled ? "On. Switch off to pause it" : "Paused. Switch on to run it"}
-                        checked={wf.enabled}
-                        onChange={() => handlePauseToggle(wf)}
-                      />
+                      <span title={wf.enabled ? "On. Switch off to pause it" : "Paused. Switch on to run it"}>
+                        <Switch
+                          aria-label={wf.name + (wf.enabled ? " is on" : " is paused")}
+                          checked={wf.enabled}
+                          onCheckedChange={() => handlePauseToggle(wf)}
+                        />
+                      </span>
                     </div>
                   </li>
                 );

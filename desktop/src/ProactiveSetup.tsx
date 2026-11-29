@@ -5,9 +5,11 @@
 // shell opens it on a bot's page with `actions.proactiveSetup(botId)`.
 import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { Switch } from "glisse";
 import { WIZARD, WIZARD_STEPS, wizardPatch, wizardPeople, wizardReady, wizardStart, type ProactiveViewer, type WizardDraft } from "../desktop/link/proactive-words.mjs";
 import { errorText } from "./SettingsRows";
 import type { Bot, ProactiveBot, ProactivePatch, ProactiveWatch, State } from "./types";
+import "./access.css";
 
 const EVERY = [15, 30, 60, 120];
 const SWEEP = [0, 1, 2, 3, 6, 12];
@@ -82,13 +84,13 @@ export default function ProactiveSetup({
         people
           .filter((who) => draft.people[who.id]?.on)
           .map((who) => (
-            <label key={who.id} className="switch-row compact">
-              <span>
+            <div key={who.id} className="switch-row compact">
+              <label htmlFor={"proactive-notify-" + who.id}>
                 <strong>{who.name}</strong>
                 {who.you && <small>You</small>}
-              </span>
-              <input type="checkbox" role="switch" className="switch" aria-label={"Notify " + who.name} checked={draft.people[who.id]?.notify !== false} onChange={(e) => person(who.id, { notify: e.target.checked })} />
-            </label>
+              </label>
+              <Switch id={"proactive-notify-" + who.id} aria-label={"Notify " + who.name} checked={draft.people[who.id]?.notify !== false} onCheckedChange={(notify) => person(who.id, { notify })} />
+            </div>
           ))}
       {name === "matters" && (
         <>

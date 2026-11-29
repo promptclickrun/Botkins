@@ -1,5 +1,6 @@
 import { useEffect, useState, type HTMLAttributes, type SyntheticEvent } from "react";
 import { FolderOpen, FolderPlus, Pencil, Plus, Search, ShieldAlert, Sparkles, Trash2, X } from "lucide-react";
+import { Switch } from "glisse";
 import type { InstalledPlugin, SkillFolders, SkillInfo } from "./types";
 import { decisionText, readTold, skillsOff, toldKey, writeTold } from "./pluginStarts";
 import { useAsk, useMenu } from "./Pages";
@@ -286,14 +287,11 @@ export default function SkillsSettings({
                     <Trash2 size={14} />
                   </button>
                 )}
-                <input
-                  type="checkbox"
-                  role="switch"
-                  className="switch set-switch"
+                <Switch
                   aria-label={s.name}
                   aria-describedby={s.description ? "skill-desc-" + s.name : undefined}
                   checked={s.enabled}
-                  onChange={(e) => void run(() => api.setSkillEnabled(s.name, e.target.checked))}
+                  onCheckedChange={(on) => void run(() => api.setSkillEnabled(s.name, on))}
                 />
               </div>
             </div>

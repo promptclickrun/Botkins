@@ -435,6 +435,9 @@
 .bot-profile .mp-empty {
   background: var(--sunken);
 }
+.bot-profile .mp-group-head:hover:not(.static) {
+  background: color-mix(in srgb, var(--hover) 70%, var(--sunken));
+}
 .profile-chats .group-label small,
 .profile-manage .group-label small {
   font-size: calc(12px * var(--text-scale));

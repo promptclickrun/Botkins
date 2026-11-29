@@ -66,7 +66,7 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
         {hasLocalData && (
           <Group
             title="Convert this computer to a Node host"
-            footer="Takes a local backup snapshot first, lets you move, keep as shared, or delete each local bot, keeps routines from running twice, and preserves phone pairing."
+            footer="Backs up locally first, lets you move or share bots, and preserves phone pairing."
             actions={
               <button
                 type="button"
@@ -81,7 +81,7 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
             <ValueRow
               label="Local workspace"
               value={`${state.bots.length} bot${state.bots.length === 1 ? "" : "s"} · ${state.chats.length} chat${state.chats.length === 1 ? "" : "s"}`}
-              help="Walk through moving or keeping your local bots before turning on Node host mode."
+              help="Choose what to move or keep before enabling Node host mode."
             />
             {interruptedJob && (
               <ValueRow
@@ -95,7 +95,7 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
 
         <Group
           title="Node host"
-          footer="A node host publishes this computer to your profile and lets bots on your other computers run scoped file, shell, screen and notification operations under your approval policy."
+          footer="Lets your other Botkins hosts run scoped file, shell, and screen actions here under your approval policy."
           actions={
             <button
               type="button"
@@ -108,7 +108,7 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
           }
         >
           <ValueRow label="Status" value="Off" />
-          <Row label="Node name" help="How this computer appears to your other Botkins hosts.">
+          <Row label="Node name" help="Shown on your other Botkins hosts.">
             {(id, describedBy) => (
               <input
                 id={id}
@@ -140,7 +140,7 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
     <>
       <Group
         title="Status"
-        footer="Pausing immediately refuses new requests and terminates any running node processes. Disconnecting turns off node host mode, clears saved grants, and stops sharing folders."
+        footer="Pause stops new requests and running jobs immediately. Disconnect disables node mode and clears grants."
         actions={
           <>
             <button
@@ -225,7 +225,7 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
       {activeSnapshot && (
         <Group
           title="Conversion backup snapshot"
-          footer="Restoring brings back your pre-conversion bots, chats, routines, memory, and panels while keeping your phone pairing and encrypted vault intact."
+          footer="Restores pre-conversion bots, chats, routines, memory, and panels."
           actions={
             confirmUndo ? (
               <>
@@ -273,7 +273,7 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
 
       <Group
         title="Shell execution policy"
-        footer="Stored and enforced on this node. Approvals bind exact argv, cwd, env and resolved executable path; unpinned interpreter scripts are refused unless mode is Full."
+        footer="Enforced locally on this node."
       >
         <Row label="Policy mode" help={execHelp}>
           {(id, describedBy) => (
@@ -361,11 +361,11 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
 
       <Group
         title="File access & shared folders"
-        footer="Shared folders block path traversal and symlink escapes. Turning on Whole computer allows absolute paths outside shared folders (still gated by per-operation grants)."
+        footer="Whole computer access still requires per-operation grants."
       >
         <SwitchRow
           label="Whole computer file access"
-          help="Opt-in: allow approved bots to read, write, move, search or delete files outside shared folders."
+          help="Allow approved bots outside shared folders."
           checked={!!node.wholeComputer}
           disabled={busy}
           onChange={(checked) => void run(() => api.nodeSetWholeComputer(checked))}
@@ -392,7 +392,7 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
 
       <Group
         title="Saved grants"
-        footer="Grants are scoped per source host, bot, operation and resource. Destructive operations and shell commands require their own grants."
+        footer="Scoped per host, bot, operation, and resource."
         actions={
           node.grants.length > 1 ? (
             <button
@@ -436,7 +436,6 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
 
       <Group
         title="Audit log"
-        footer="Every remote node operation, caller, arguments summary, status and exit code is recorded locally on this node."
       >
         {auditLog.length === 0 ? (
           <ValueRow label="No operations recorded" value="Empty" />

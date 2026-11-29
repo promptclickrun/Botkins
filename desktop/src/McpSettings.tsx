@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Switch } from "glisse";
 import {
   Check,
   ChevronRight,
@@ -324,13 +325,10 @@ export default function McpSettings({ state, credentials }: { state: State; cred
                   <button type="button" className="int-icon danger" aria-label={"Remove " + s.name} title="Remove…" onClick={() => void remove(s)}>
                     <Trash2 size={14} />
                   </button>
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    className="switch set-switch"
+                  <Switch
                     aria-label={s.name}
                     checked={s.enabled}
-                    onChange={(e) => void run(() => api.setMcpServerEnabled(s.id, e.target.checked))}
+                    onCheckedChange={(on) => void run(() => api.setMcpServerEnabled(s.id, on))}
                   />
                 </div>
               </div>

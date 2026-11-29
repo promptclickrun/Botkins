@@ -262,7 +262,7 @@ export default function PhoneSettings({ state }: { state: State }) {
       <Group>
         <SwitchRow
           label="Use away from home"
-          help="Your phone reaches this computer through the Botkins relay when it is not on your network. Messages stay sealed between the two."
+          help="End-to-end encrypted relay when your phone is off your local network."
           checked={status.relay.enabled}
           disabled={busy || !status.enabled}
           onChange={(on) => void run(() => api.setPhoneRelay(on))}
