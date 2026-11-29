@@ -1,5 +1,6 @@
 // Desktop and phone use the design kit's characters, palettes, eye styles and activity clips.
 // The kit draws the colored shell and expression. Avatar.tsx plays the catalog's poses.
+import { STATE_META } from "./avatarEngine";
 import { isFaceId } from "../desktop/link/face-market.mjs";
 import { getFaces } from "./downloadedFaces";
 import { Botkins, BotkinsMotion, BotkinsMotionCatalog } from "virtual:botkins-kit";
@@ -173,7 +174,8 @@ const clips = Object.fromEntries(Object.entries(BotkinsMotionCatalog.states).map
   timing: { duration: clip.durationMs, iterations: clip.loop ? Infinity : 1, fill: "forwards" as const },
 }]));
 export const motionOf = (state: AvatarState) => clips[CLIP[state]];
-export const clipDuration = (state: AvatarState) => BotkinsMotionCatalog.states[CLIP[state]].durationMs;
+export const clipDuration = (state: AvatarState) =>
+  Math.max(BotkinsMotionCatalog.states[CLIP[state]].durationMs, STATE_META[state].durationMs);
 
 /** A key for everything that changes how a look is drawn. */
 export const lookKey = (look: BotLook) => [look.head, look.palette, eyesOf(look), isCustom(look) ? look.colors!.join(",").toLowerCase() : ""].join("|");
@@ -247,11 +249,20 @@ function drawFace(look: BotLook, state: AvatarState) {
   const root = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
   const headLayer = root.querySelector("g")!;
   const seed = [...head.name].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 0);
+  const eyeEl = headLayer.querySelector('[data-layer="eyes"]');
+  const rawAnchors = eyeEl?.getAttribute("data-anchors")?.split(",").map(Number);
+  const eyeAnchors = rawAnchors && rawAnchors.length === 3 && rawAnchors.every(Number.isFinite)
+    ? { left: rawAnchors[0], right: rawAnchors[1], y: rawAnchors[2] }
+    : { left: 96, right: 160, y: 148 };
+  const placement = headLayer.querySelector("g")?.getAttribute("transform") ?? "";
   return {
     expression: headLayer.innerHTML,
     badge: headLayer.nextElementSibling?.outerHTML,
     blinkDuration: 3800 + seed % 1201,
     blinkDelay: -(seed % 2200),
+    eyeAnchors,
+    placement,
+    seed,
   };
 }
 

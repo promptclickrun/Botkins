@@ -12,6 +12,7 @@
   user-select: none;
   -webkit-user-drag: none;
 }
+.bot-avatar .botkin-fx,
 .bot-avatar .botkin-head,
 .bot-avatar .botkin-art,
 .bot-avatar .botkin-face,
@@ -23,9 +24,18 @@
   height: 100%;
   pointer-events: none;
 }
+.botkin-fx {
+  overflow: visible;
+}
 .botkin-head {
   /* The kit's pivot in its 256-unit artboard is (128,172). */
   transform-origin: 50% 67.1875%;
+  will-change: transform;
+}
+.botkin-badge {
+  /* Corner badge center in 256-unit artboard: (191+22, 181+22) = (213, 203). */
+  transform-origin: 83.2% 79.3%;
+  will-change: transform;
 }
 .botkin-face ellipse {
   transform-box: fill-box;
