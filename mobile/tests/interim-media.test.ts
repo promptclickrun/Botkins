@@ -4,7 +4,7 @@
 // - Unknown paths stay raw text; known paths render InlineMedia once without the raw MEDIA: line.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createElement as el } from "react";
+import { act, createElement as el } from "react";
 import type { Artifact, Message, Run } from "../src/link/types";
 import { messageParts, mediaOf, linkedSpans } from "../src/features/artifacts/logic";
 import { detectPaths } from "../src/features/chat/paths";
@@ -105,7 +105,7 @@ const artifactDataStub = {
   useMessageLinks: fakeUseMessageLinks,
 };
 
-const { Aside } = phoneModule("../src/features/chat/Aside", {
+const { Aside, UpdateBody } = phoneModule("../src/features/chat/Aside", {
   "react-native": native,
   "@/state/chatPrefs": prefs,
   "@/ui": uiStub,
@@ -128,6 +128,45 @@ const { TurnText } = phoneModule("../src/features/chat/LiveTurn", {
   "./liveDisplay": { liveTurnDisplay: () => ({ stream: "" }) },
   "./turn": { resolveLiveBody: () => ({ text: "", thinking: "" }), segmentThinking: () => "" },
   "./WorkRows": { FACE_INDENT: 26, StepLine: "StepLine" },
+});
+
+const longUpdate = [
+  "I checked how checkout calculates the total before and after applying the coupon.",
+  "",
+  "The first purchase applies it once. A renewal currently applies the same coupon twice.",
+  "",
+  "I am checking the renewal path next, including the case where a customer changes plans.",
+].join("\n");
+
+test("a long inline update displays every paragraph without a message-level toggle", async (t) => {
+  const screen = await mount(el(TurnText, { chatId: "chat-1", item: { kind: "text", key: "i1", text: longUpdate } }));
+  t.after(screen.unmount);
+  const body = screen.root.root.findByType("Markdown" as never);
+  assert.equal(body.props.text, longUpdate);
+  assert.equal(body.props.foldCode, false);
+  assert.equal(screen.root.root.findAllByType("Tap" as never).length, 0);
+});
+
+test("an opened work receipt shows the entire update alongside its steps", async (t) => {
+  const motion = { duration() { return this; }, reduceMotion() { return this; } };
+  const { Island } = phoneModule("../src/features/chat/Island", {
+    "react-native": { ...native, ScrollView: "ScrollView", useWindowDimensions: () => ({ height: 844 }) },
+    "react-native-svg": {}, "lucide-react-native": { Check: "Check", ChevronRight: "Chevron", ChevronDown: "Chevron", ChevronUp: "Chevron", MessageSquareText: "MessageIcon" },
+    "react-native-reanimated": { FadeInDown: motion, LinearTransition: motion, ReduceMotion: {} },
+    "expo-router": {}, "@/state/chatPrefs": prefs, "@/ui": { ...uiStub, tint: () => "" }, "@/ui/Shimmer": { Shimmer: "Shimmer" },
+    "./Aside": { UpdateBody }, "./WorkRows": { stepIcon: () => "StepIcon" }, "./useElapsedClock": {},
+  });
+  const run = { id: "receipt-long", time: 100, status: "Completed" };
+  const entries = [
+    { kind: "text", key: "i1", text: longUpdate },
+    { kind: "step", key: "s1", step: { id: "s1", name: "read", status: "Done" } },
+  ];
+  const screen = await mount(el(Island, { chatId: "chat-1", inView: true, item: { kind: "fold", run, line: "Worked 3s", entries } }));
+  t.after(screen.unmount);
+  await act(async () => screen.root.root.findByType("Tap" as never).props.onPress());
+  const list = screen.root.root.findByType("ScrollView" as never);
+  assert.equal(list.findByType("Markdown" as never).props.text, longUpdate);
+  assert.equal(list.findAllByType("Tap" as never).length, 1, "only the tool step opens a detail page");
 });
 
 test("mobile TurnText and Aside render InlineMedia for known MEDIA: in interim updates (during and after a run) and keep unknown paths as text", async (t) => {
@@ -286,8 +325,7 @@ test("mobile RunActivity sheet renders InlineMedia for MEDIA: in interim updates
     },
     "@/state/time": { compactNumber: String, duration: String },
     "@/ui": uiStub,
-    "@/features/artifacts/data": artifactDataStub,
-    "@/features/artifacts/ArtifactBits": artifactBitsStub,
+    "./Aside": { UpdateBody },
     "./useWatchedReasoning": { useWatchedReasoning: () => {} },
     "./ActivityWidgets": { CommandCard: "CommandCard", DiffCard: "DiffCard", KindIcon: "KindIcon", StepDetailView: "StepDetailView" },
     "./TodoList": { TodoList: "TodoList" },

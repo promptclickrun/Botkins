@@ -62,6 +62,7 @@ test("ten island clock ticks update ten time labels without rereading the turn o
   let lists = 0;
   let timeLabels = 0;
   const { Island } = phoneModule("../src/features/chat/Island", {
+    "./Aside": { UpdateBody: "UpdateBody" },
     "react-native": { View: "View", StyleSheet: {}, useWindowDimensions: () => ({ fontScale: 1, height: 800 }) },
     "react-native-svg": {}, "lucide-react-native": { ChevronRight: "Chevron", Brain: "Brain" }, "expo-router": {},
     "react-native-reanimated": { __esModule: true, default: { View: "Animated" }, FadeInDown: motion, LinearTransition: motion, ReduceMotion: {}, LayoutAnimationConfig: "Layout" },
@@ -91,6 +92,7 @@ test("a collapsed receipt does not format every thought when it scrolls into vie
   let formatted = 0;
   const motion = { duration() { return this; }, reduceMotion() { return this; } };
   const { Island } = phoneModule("../src/features/chat/Island", {
+    "./Aside": { UpdateBody: "UpdateBody" },
     "react-native": { View: "View" }, "react-native-svg": {}, "lucide-react-native": { Check: "Check", ChevronRight: "Chevron" }, "expo-router": {},
     "react-native-reanimated": { FadeInDown: motion, LinearTransition: motion, ReduceMotion: {} },
     "@/ui": ui, "@/ui/Shimmer": {}, "./WorkRows": {}, "./useElapsedClock": {}, "@/state/chatPrefs": {},
