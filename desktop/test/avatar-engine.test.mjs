@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { AVATAR_STATES, NEUTRAL_POSE, sampleAvatarFrame, STATE_META } from "../src/avatarEngine.ts";
+import { AVATAR_STATES, isWorkingState, NEUTRAL_POSE, sampleAvatarFrame, STATE_META, typingDotSize } from "../src/avatarEngine.ts";
 
 test("desktop and mobile avatar engines are byte-for-byte identical", () => {
   const desktop = readFileSync(new URL("../src/avatarEngine.ts", import.meta.url), "utf8");
@@ -81,4 +81,18 @@ test("reducedMotion returns neutral pose with zero FX", () => {
     assert.equal(frame.front.length, 0);
     assert.equal(frame.settled, true);
   }
+});
+
+test("working states enable typing dots and corner badges are removed on desktop and mobile", () => {
+  const working = AVATAR_STATES.filter(isWorkingState).sort();
+  assert.deepEqual(working, ["browsing", "coding", "listening", "planning", "retrying", "talking", "thinking", "working"]);
+  assert.equal(typingDotSize(16), null);
+  assert.ok(typingDotSize(24) && typingDotSize(40) && typingDotSize(72) && typingDotSize(112));
+
+  const desktopAvatar = readFileSync(new URL("../src/Avatar.tsx", import.meta.url), "utf8");
+  const mobileAvatar = readFileSync(new URL("../../mobile/src/ui/BotAvatar.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(desktopAvatar, /botkin-badge|face\.badge/);
+  assert.match(desktopAvatar, /botkin-typing/);
+  assert.doesNotMatch(mobileAvatar, /BADGE_ICONS|FILLED_BADGES|clip\.badge/);
+  assert.match(mobileAvatar, /isWorkingState/);
 });

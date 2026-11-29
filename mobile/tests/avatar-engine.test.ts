@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AVATAR_STATES, sampleAvatarFrame, STATE_META } from "../src/ui/avatarEngine";
+import { AVATAR_STATES, isWorkingState, sampleAvatarFrame, STATE_META, typingDotSize } from "../src/ui/avatarEngine";
 import { avatarMotion } from "../src/ui/avatarRest";
 
 test("mobile avatarEngine playback modes stay aligned with avatarRest", () => {
   for (const state of AVATAR_STATES) {
     assert.equal(STATE_META[state].mode, avatarMotion[state], `${state} playback mode matches avatarRest`);
+    assert.equal(isWorkingState(state), avatarMotion[state] === "loop", `${state} working dot state matches loop mode`);
   }
+  assert.equal(typingDotSize(16), null);
+  assert.deepEqual(typingDotSize(64), { dot: 6, gap: 5 });
 });
 
 test("sampleAvatarFrame is deterministic and produces valid FX on mobile", () => {

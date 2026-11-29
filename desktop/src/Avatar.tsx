@@ -1,7 +1,7 @@
 import { useFaces } from "./downloadedFaces";
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { type AvatarState, botkinArt, botkinFace, clipDuration, colorOf, lookKey, lookOf } from "./botkins";
-import { type FxPrimitive, NEUTRAL_POSE, sampleAvatarFrame } from "./avatarEngine";
+import { type FxPrimitive, isWorkingState, NEUTRAL_POSE, sampleAvatarFrame, STATE_META, typingDotSize } from "./avatarEngine";
 import { observeVisibleAnimation } from "./visibleAnimation";
 import type { BotLook } from "./types";
 import "./agents.css";
@@ -59,21 +59,24 @@ export type BotAvatarProps = {
    * Moving or still; still unless asked. The agent you're with moves; lists hold still (the owner's
    * rule, 2026-11-24, the phone's too): only its profile, its chat's header, its chat's details
    * panel, the live line while a turn runs and live voice pass it. Everything else (Home, the side
-   * bar, Chats, routines, tasks, pickers, message rows) holds its state's pose, with its badge.
+   * bar, Chats, routines, tasks, pickers, message rows) holds its state's pose.
    */
   animated?: boolean;
-  /** The state's badge at the corner. On by default from 40 pixels up. */
+  /** Kept so older callers compile; corner badges have been removed. */
   badge?: boolean;
   /** Set to expose the avatar to assistive tech; otherwise it is decorative. */
   label?: string;
 };
 
 /** The kit's still shell and expression move together around its pivot with depth-sorted 3D FX. */
-export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "idle", size = 52, animated, badge, label }: BotAvatarProps) {
+export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "idle", size = 52, animated, label }: BotAvatarProps) {
   const installed = useFaces();
   const look = given ?? lookOf(bot ?? {});
+  const animationsOn = useContext(AvatarAnimationSetting);
   const moving = useContext(AvatarAnimationSetting) && animated === true;
-  const showBadge = badge ?? size >= 40;
+  const working = isWorkingState(state);
+  const dots = working ? typingDotSize(size) : null;
+  const meta = STATE_META[state] ?? STATE_META.idle;
   const drawing = lookKey(look) + (installed.has(look.head) ? "|installed" : "");
   const art = useMemo(() => botkinArt(look), [drawing]);
   const face = useMemo(() => botkinFace(look, state), [drawing, state]);
@@ -82,7 +85,6 @@ export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "id
   const faceRef = useRef<SVGSVGElement>(null);
   const backFxRef = useRef<SVGSVGElement>(null);
   const frontFxRef = useRef<SVGSVGElement>(null);
-  const badgeRef = useRef<SVGSVGElement>(null);
   const blushRef = useRef<SVGGElement>(null);
 
   useLayoutEffect(() => {
@@ -92,7 +94,6 @@ export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "id
       body.style.transform = "";
       if (backFxRef.current) backFxRef.current.innerHTML = "";
       if (frontFxRef.current) frontFxRef.current.innerHTML = "";
-      if (badgeRef.current) badgeRef.current.style.transform = "";
       if (blushRef.current) blushRef.current.setAttribute("opacity", "0");
       const eyeGroup = faceRef.current?.querySelector<SVGGElement>('[data-layer="eyes"]');
       if (eyeGroup) eyeGroup.removeAttribute("transform");
@@ -136,13 +137,6 @@ export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "id
 
       if (blushRef.current) {
         blushRef.current.setAttribute("opacity", pose.blush > 0.01 ? pose.blush.toFixed(3) : "0");
-      }
-
-      if (badgeRef.current) {
-        const needsBadge = Math.abs(pose.badgeScale - 1) > 0.004 || Math.abs(pose.badgeRot) > 0.1;
-        badgeRef.current.style.transform = needsBadge
-          ? `scale(${pose.badgeScale.toFixed(3)}) rotate(${pose.badgeRot.toFixed(1)}deg)`
-          : "";
       }
 
       if (backFxRef.current) backFxRef.current.innerHTML = renderFxMarkup(frame.back);
@@ -215,7 +209,7 @@ export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "id
       stopBlinks();
       clearVisuals();
     };
-  }, [moving, state, face, accent, showBadge]);
+  }, [moving, state, face, accent]);
 
   const { left, right, y } = face.eyeAnchors;
   const idleTransform = `translate(${NEUTRAL_POSE.tx}%, ${NEUTRAL_POSE.ty}%)`;
@@ -229,26 +223,34 @@ export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "id
       aria-label={label}
       aria-hidden={label ? undefined : "true"}
     >
-      {moving && <svg className="botkin-fx botkin-fx-back" ref={backFxRef} viewBox="0 0 256 256" aria-hidden="true" />}
-      <span className="botkin-head" ref={head} style={{ transform: idleTransform }}>
-        <img className="botkin-art" ref={art} alt="" draggable={false} />
-        <svg className="botkin-face" ref={faceRef} viewBox="0 0 256 256" aria-hidden="true">
-          <g dangerouslySetInnerHTML={{ __html: face.expression }} />
-          <g transform={face.placement} ref={blushRef} opacity="0">
-            <ellipse cx={left - 13} cy={y + 18} rx="12" ry="7.5" fill="#F2728C" />
-            <ellipse cx={right + 13} cy={y + 18} rx="12" ry="7.5" fill="#F2728C" />
-          </g>
-        </svg>
+      <span className="botkin-stage">
+        {moving && <svg className="botkin-fx botkin-fx-back" ref={backFxRef} viewBox="0 0 256 256" aria-hidden="true" />}
+        <span className="botkin-head" ref={head} style={{ transform: idleTransform }}>
+          <img className="botkin-art" ref={art} alt="" draggable={false} />
+          <svg className="botkin-face" ref={faceRef} viewBox="0 0 256 256" aria-hidden="true">
+            <g dangerouslySetInnerHTML={{ __html: face.expression }} />
+            <g transform={face.placement} ref={blushRef} opacity="0">
+              <ellipse cx={left - 13} cy={y + 18} rx="12" ry="7.5" fill="#F2728C" />
+              <ellipse cx={right + 13} cy={y + 18} rx="12" ry="7.5" fill="#F2728C" />
+            </g>
+          </svg>
+        </span>
+        {moving && <svg className="botkin-fx botkin-fx-front" ref={frontFxRef} viewBox="0 0 256 256" aria-hidden="true" />}
       </span>
-      {moving && <svg className="botkin-fx botkin-fx-front" ref={frontFxRef} viewBox="0 0 256 256" aria-hidden="true" />}
-      {showBadge && face.badge && (
-        <svg
-          className="botkin-badge"
-          ref={badgeRef}
-          viewBox="0 0 256 256"
+      {dots && (
+        <span
+          className={`botkin-typing${!animationsOn ? " static" : ""}`}
+          style={{
+            "--dot-size": `${dots.dot}px`,
+            "--dot-gap": `${dots.gap}px`,
+            color: meta.fxPrimary,
+          } as CSSProperties}
           aria-hidden="true"
-          dangerouslySetInnerHTML={{ __html: face.badge }}
-        />
+        >
+          <span className="botkin-typing-dot" />
+          <span className="botkin-typing-dot" />
+          <span className="botkin-typing-dot" />
+        </span>
       )}
     </span>
   );

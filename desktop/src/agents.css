@@ -8,15 +8,21 @@
   width: var(--avatar-size);
   height: var(--avatar-size);
   aspect-ratio: 1;
-  overflow: hidden;
+  overflow: visible;
   user-select: none;
   -webkit-user-drag: none;
+}
+.bot-avatar .botkin-stage {
+  display: block;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
 .bot-avatar .botkin-fx,
 .bot-avatar .botkin-head,
 .bot-avatar .botkin-art,
-.bot-avatar .botkin-face,
-.bot-avatar .botkin-badge {
+.bot-avatar .botkin-face {
   display: block;
   position: absolute;
   inset: 0;
@@ -32,14 +38,46 @@
   transform-origin: 50% 67.1875%;
   will-change: transform;
 }
-.botkin-badge {
-  /* Corner badge center in 256-unit artboard: (191+22, 181+22) = (213, 203). */
-  transform-origin: 83.2% 79.3%;
-  will-change: transform;
-}
 .botkin-face ellipse {
   transform-box: fill-box;
   transform-origin: center;
+}
+.botkin-typing {
+  position: absolute;
+  left: 50%;
+  top: calc(100% - 1px);
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--dot-gap, 4px);
+  pointer-events: none;
+  z-index: 2;
+}
+.botkin-typing-dot {
+  width: var(--dot-size, 5px);
+  height: var(--dot-size, 5px);
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0.36;
+  animation: botkin-dot-wave 1.15s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+.botkin-typing-dot:nth-child(2) { animation-delay: 0.16s; }
+.botkin-typing-dot:nth-child(3) { animation-delay: 0.32s; }
+.botkin-typing.static .botkin-typing-dot {
+  animation: none;
+  opacity: 0.72;
+}
+@keyframes botkin-dot-wave {
+  0%, 70%, 100% { transform: translateY(0) scale(0.88); opacity: 0.36; }
+  35% { transform: translateY(-3px) scale(1.18); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .botkin-typing-dot {
+    animation: none;
+    opacity: 0.72;
+  }
 }
 
 /* -------------------------------------------------------------- bot list */

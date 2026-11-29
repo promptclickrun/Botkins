@@ -2,23 +2,24 @@
 // The head is a picture from the design kit (one per character and palette). A look in colors of
 // its own is drawn as the head's layers instead: three masks tinted with the shell, accent and
 // faceplate colors, then the shading and the grain (scripts/build-botkins.mjs explains why that is
-// exactly what the kit draws). Eyes, mouth, badge and motion are drawn here from the kit's motion
-// spec (src/data/botkinMotion.ts): the head layer moves through the state's poses around its
-// pivot, open eyes blink, and the badge stays put. The bot's own eye style takes the place of the
-// kit's open "oval" eyes; a state with an expression of its own (curious, smiling, sleepy) keeps it.
+// exactly what the kit draws). Eyes, mouth, and motion are drawn here from the kit's motion spec
+// (src/data/botkinMotion.ts) and the shared avatarEngine: the head layer moves through the state's
+// poses around its pivot, open eyes blink, and working states show animated typing dots underneath.
+// The bot's own eye style takes the place of the kit's open "oval" eyes; a state with an expression
+// of its own (curious, smiling, sleepy) keeps it.
 import { Image } from "expo-image";
 import { memo, type ReactNode, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { AccessibilityInfo, Animated, Easing, type StyleProp, useAnimatedValue, View, type ViewStyle } from "react-native";
 import { trackResource } from "@/state/ledger";
 import { useAppActive } from "@/state/useAppActive";
 import Svg, { Circle, Ellipse, G, Path, Text as SvgText } from "react-native-svg";
-import { BADGE_ICONS, type BotkinClip, type BotkinState, CLIPS, FILLED_BADGES, MOUTHS } from "@/data/botkinMotion";
+import { type BotkinClip, type BotkinState, CLIPS, MOUTHS } from "@/data/botkinMotion";
 import { useFaces, type FaceImage } from "@/data/downloadedFaces";
 import { lookOf, type ResolvedLook, resolveLook } from "@/data/botLook";
 import type { BotkinLook } from "@/link/types";
 import type { AvatarState } from "@/state/hooks";
 import { usePrefs } from "@/state/prefs";
-import { type AvatarFrame, NEUTRAL_POSE, sampleAvatarFrame, seedFromName, STATE_META } from "./avatarEngine";
+import { type AvatarFrame, isWorkingState, sampleAvatarFrame, seedFromName, STATE_META, typingDotSize } from "./avatarEngine";
 import { useAvatarMotion } from "./avatarMotion";
 import { avatarBeat, avatarCanMove, avatarMotion, schedulePasses, scheduleRestPasses } from "./avatarRest";
 import { useOnShow } from "./useOnShow";
@@ -51,6 +52,9 @@ const BOX = "0 0 256 256";
 const nativeTiming = { useNativeDriver: true, isInteraction: false };
 const ease = Easing.inOut(Easing.ease);
 const POSE_STEPS = 16;
+const DOT_STEPS = 16;
+const DOT_DELAYS = [0, 0.14, 0.28] as const;
+const DOT_INPUT_RANGE = Array.from({ length: DOT_STEPS + 1 }, (_, i) => i / DOT_STEPS);
 
 const ORBITAL_STATES = new Set<AvatarState>(["thinking", "planning", "browsing", "working", "retrying", "pending", "listening", "talking", "coding"]);
 const BURST_STATES = new Set<AvatarState>(["completed", "happy", "like", "laugh"]);
@@ -247,7 +251,7 @@ export type BotAvatarProps = {
    * screen can't be seen, or whose app isn't active, holds still by itself.
    */
   animated?: boolean;
-  /** The state's badge at the corner. On by default from 40 points up. */
+  /** Kept so older callers compile; corner badges have been removed. */
   badge?: boolean;
   style?: StyleProp<ViewStyle>;
 };
@@ -271,7 +275,7 @@ function Head({ look, size }: { look: ResolvedLook; size: number }) {
   );
 }
 
-export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "idle", size = 52, animated: asked, badge, style }: BotAvatarProps) {
+export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "idle", size = 52, animated: asked, style }: BotAvatarProps) {
   const screenMoves = useAvatarMotion();
   const animations = usePrefs((prefs) => prefs.avatarAnimations);
   const installed = useFaces();
@@ -285,13 +289,19 @@ export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "id
   const unit = inner / 256;
   const reducedMotion = useReducedMotion();
   const moves = avatarCanMove(animations, reducedMotion, asked ?? screenMoves);
+  const working = isWorkingState(state);
+  const dots = working ? typingDotSize(inner) : null;
+  const dotsMove = !!dots && animations && !reducedMotion;
   // Under another page, or in a tab that isn't selected, the head holds the pose it has: nothing
   // jumps while the next screen slides over it, and it starts its clip again when it is seen.
   const visible = useOnShow(moves);
   const seen = useAppActive(visible && moves);
+  const dotsVisible = useOnShow(dotsMove);
+  const dotsSeen = useAppActive(dotsVisible && dotsMove);
 
   const phase = useAnimatedValue(0);
   const lids = useAnimatedValue(1);
+  const dotClock = useAnimatedValue(0);
   const motion = avatarMotion[state];
   const { blinkMs, firstBlinkMs } = avatarBeat(head.name);
   const seed = useMemo(() => seedFromName(head.name), [head.name]);
@@ -388,20 +398,42 @@ export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "id
     };
   }, [moves, phase, inputRange, sampled, unit]);
 
+  useLayoutEffect(() => {
+    if (!dotsMove) dotClock.setValue(0);
+    if (!dotsMove || !dotsSeen) return;
+    dotClock.setValue(0);
+    const entry = trackResource("animation", "BotAvatar:dots", state);
+    const loop = Animated.loop(
+      Animated.timing(dotClock, { ...nativeTiming, duration: 1150, toValue: 1, easing: Easing.linear }),
+    );
+    loop.start();
+    return () => {
+      loop.stop();
+      entry.release();
+    };
+  }, [dotsMove, dotsSeen, dotClock, state]);
+
   const blushOpacity = useMemo(
     () => (moves ? phase.interpolate({ inputRange, outputRange: sampled.map((f) => f.pose.blush) }) : 0),
     [moves, phase, inputRange, sampled],
   );
 
-  const badgeTransform = useMemo(() => {
-    if (!moves) return undefined;
-    return {
-      transform: [
-        { scale: phase.interpolate({ inputRange, outputRange: sampled.map((f) => f.pose.badgeScale) }) },
-        { rotate: phase.interpolate({ inputRange, outputRange: sampled.map((f) => `${f.pose.badgeRot}deg`) }) },
-      ],
-    };
-  }, [moves, phase, inputRange, sampled]);
+  const dotStyles = useMemo(() => {
+    if (!dotsMove) return DOT_DELAYS.map(() => ({ opacity: 0.72 }));
+    return DOT_DELAYS.map((delay) => {
+      const waves = DOT_INPUT_RANGE.map((u) => {
+        const t = (u - delay + 1) % 1;
+        return t < 0.7 ? Math.sin((t / 0.7) * Math.PI) : 0;
+      });
+      return {
+        opacity: dotClock.interpolate({ inputRange: DOT_INPUT_RANGE, outputRange: waves.map((w) => 0.36 + w * 0.64) }),
+        transform: [
+          { translateY: dotClock.interpolate({ inputRange: DOT_INPUT_RANGE, outputRange: waves.map((w) => -3 * w) }) },
+          { scale: dotClock.interpolate({ inputRange: DOT_INPUT_RANGE, outputRange: waves.map((w) => 0.88 + w * 0.3) }) },
+        ],
+      };
+    });
+  }, [dotsMove, dotClock]);
 
   const fxStyle = useMemo(() => {
     if (!moves) return undefined;
@@ -448,8 +480,6 @@ export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "id
   const place = `translate(${head.tx} ${head.ty}) scale(${head.scale})`;
   const eyeLine = ((head.ty + head.scale * y) / 256) * 100;
 
-  const icon = clip.badge ? BADGE_ICONS[clip.badge] : null;
-  const showBadge = !!icon && (badge ?? inner >= 40);
   const backFx = useMemo(() => (moves ? fxBackSvg(state, meta.fxPrimary, meta.fxSecondary) : null), [moves, state, meta.fxPrimary, meta.fxSecondary]);
   const frontFx = useMemo(() => (moves ? fxFrontSvg(state, meta.fxPrimary, meta.fxSecondary, meta.fxSpark) : null), [moves, state, meta.fxPrimary, meta.fxSecondary, meta.fxSpark]);
 
@@ -498,16 +528,35 @@ export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "id
           </Svg>
         </Animated.View>
       )}
-      {showBadge && (
-        <Animated.View style={[fill, { transformOrigin: "83.2% 79.3%" }, badgeTransform]} pointerEvents="none">
-          <Svg width={inner} height={inner} viewBox={BOX} style={fill}>
-            <G transform="translate(191 181)">
-              <Circle cx={22} cy={22} r={24} fill="#fff1d8" stroke="#644533" strokeWidth={2} />
-              <Circle cx={22} cy={22} r={20} fill={clip.color} />
-              <Path transform="translate(8 8) scale(.875)" d={icon} fill={FILLED_BADGES.includes(clip.badge!) ? "#fff1d8" : "none"} stroke="#392a22" strokeWidth={clip.badge === "dots" ? 5 : 2.7} strokeLinecap="round" strokeLinejoin="round" />
-            </G>
-          </Svg>
-        </Animated.View>
+      {dots && (
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            top: inner - 1,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: dots.gap,
+          }}
+        >
+          {dotStyles.map((dotAnim, i) => (
+            <Animated.View
+              key={i}
+              style={[
+                {
+                  width: dots.dot,
+                  height: dots.dot,
+                  borderRadius: dots.dot / 2,
+                  backgroundColor: meta.fxPrimary,
+                },
+                dotAnim,
+              ]}
+            />
+          ))}
+        </View>
       )}
     </View>
   );

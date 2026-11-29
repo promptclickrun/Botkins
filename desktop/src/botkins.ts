@@ -224,7 +224,7 @@ export function botkinArt(look: BotLook): ImageRef {
   return attach;
 }
 
-// Let the kit draw only the small expression and badge when a state changes. Keep the same
+// Let the kit draw only the small expression when a state changes. Keep the same
 // placement and eye anchors that it reads from the original character.
 const faceTemplates = new Map<string, string>();
 function drawFace(look: BotLook, state: AvatarState) {
@@ -257,7 +257,6 @@ function drawFace(look: BotLook, state: AvatarState) {
   const placement = headLayer.querySelector("g")?.getAttribute("transform") ?? "";
   return {
     expression: headLayer.innerHTML,
-    badge: headLayer.nextElementSibling?.outerHTML,
     blinkDuration: 3800 + seed % 1201,
     blinkDelay: -(seed % 2200),
     eyeAnchors,

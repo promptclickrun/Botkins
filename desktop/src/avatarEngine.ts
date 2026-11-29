@@ -1,7 +1,7 @@
 // Pure, clock-free expressive animation engine for Botkins avatars.
 // Shared identically between desktop (React web) and mobile (React Native) so every
 // AvatarState performs the exact same choreography: depth-sorted 3D back/front FX layers,
-// volume-preserving squash-and-stretch head physics, living eye gaze, blush, and badge pop.
+// volume-preserving squash-and-stretch head physics, living eye gaze, and rosy cheek blush.
 
 export type EngineAvatarState =
   | "idle"
@@ -46,10 +46,6 @@ export interface AvatarPose {
   eyeScaleY: number;
   /** Warm cheek blush opacity (0..1). */
   blush: number;
-  /** Badge spring scale (0..1.18). */
-  badgeScale: number;
-  /** Badge rotation wobble in degrees. */
-  badgeRot: number;
 }
 
 export interface FxPath {
@@ -176,11 +172,21 @@ const smoothstep = (a: number, b: number, x: number) => {
   return t * t * (3 - 2 * t);
 };
 const easeOutCubic = (t: number) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
-const easeOutBack = (t: number, s = 1.70158) => {
-  const u = clamp(t, 0, 1) - 1;
-  return 1 + (s + 1) * u * u * u + s * u * u;
-};
 const round1 = (n: number) => Math.round(n * 10) / 10;
+
+/** True when a bot is actively working (shows the animated typing dots underneath the avatar). */
+export function isWorkingState(state: EngineAvatarState): boolean {
+  return (STATE_META[state] ?? STATE_META.idle).mode === "loop";
+}
+
+/** Proportional sizing for the Liquid Glass typing dots underneath an avatar of `avatarSize` px. */
+export function typingDotSize(avatarSize: number): { dot: number; gap: number } | null {
+  if (avatarSize < 20) return null;
+  if (avatarSize < 34) return { dot: 3.5, gap: 2.5 };
+  if (avatarSize < 56) return { dot: 4.5, gap: 3.5 };
+  if (avatarSize < 96) return { dot: 6, gap: 5 };
+  return { dot: 7.5, gap: 6.5 };
+}
 
 export const NEUTRAL_POSE: AvatarPose = {
   tx: 0,
@@ -193,16 +199,7 @@ export const NEUTRAL_POSE: AvatarPose = {
   eyeScaleX: 1,
   eyeScaleY: 1,
   blush: 0,
-  badgeScale: 1,
-  badgeRot: 0,
 };
-
-/** Spring-overshoot badge entrance matching bloub's crisp pop feel (peaks at 1.14x). */
-function badgeSpring(elapsedMs: number): number {
-  if (elapsedMs >= 380) return 1;
-  const u = clamp(elapsedMs / 380, 0, 1);
-  return 0.42 + 0.58 * easeOutBack(u, 2.25);
-}
 
 /**
  * 3D orthographic orbital ribbon projection (inspired by jeremy-prt/bloub).
@@ -380,7 +377,7 @@ export function sampleAvatarFrame(
   const settled = isOnce && ms >= meta.durationMs;
   const theta = progress * TAU;
   const fx: FxPrimitive[] = [];
-  const pose: AvatarPose = { ...NEUTRAL_POSE, badgeScale: badgeSpring(ms) };
+  const pose: AvatarPose = { ...NEUTRAL_POSE };
 
   switch (state) {
     case "idle": {
@@ -424,7 +421,6 @@ export function sampleAvatarFrame(
       pose.eyeX = -2.5 + 1.8 * beat;
       pose.eyeY = -2.0;
       pose.eyeScaleY = 1.07;
-      pose.badgeRot = 5 * beat;
 
       // Dual expanding acoustic wave arcs radiating from both sides (depth-sorted).
       for (let i = 0; i < 3; i++) {
@@ -485,7 +481,6 @@ export function sampleAvatarFrame(
       pose.eyeX = 2.8 * Math.sin(theta);
       pose.eyeY = -1.6 * Math.abs(syllable);
       pose.blush = 0.22;
-      pose.badgeScale *= 1 + 0.05 * Math.abs(syllable);
 
       // Rhythmic voice-wave ribbon orbiting front-to-back.
       emitOrbitArc(fx, {
@@ -721,7 +716,6 @@ export function sampleAvatarFrame(
       pose.scaleY = 1 - 0.044 * tap;
       pose.eyeX = lerp(-7.5, 7.5, easeOutCubic(lineScan));
       pose.eyeY = 1.8 - 1.2 * tap;
-      pose.badgeRot = 4 * Math.sin(theta * 4);
 
       // Orbiting warm terminal energy arc.
       emitOrbitArc(fx, {
@@ -829,7 +823,6 @@ export function sampleAvatarFrame(
       pose.eyeX = -4.0 * Math.sin(theta);
       pose.eyeY = 1.0;
       pose.eyeScaleY = 0.86;
-      pose.badgeRot = -360 * progress;
 
       // Fast double-headed 3D retry lasso wrapping around the Botkin.
       for (let k = 0; k < 2; k++) {
@@ -877,8 +870,6 @@ export function sampleAvatarFrame(
       pose.eyeY = -2.8 * hop;
       pose.eyeScaleX = 1 + 0.08 * hop;
       pose.eyeScaleY = 1 + 0.1 * hop;
-      pose.badgeScale *= 1 + 0.12 * hop;
-      pose.badgeRot = 8 * Math.sin(theta * 2) * hop;
 
       // Expanding golden attention ring behind the Botkin.
       const ringW = (progress * 1.5) % 1;
@@ -920,7 +911,6 @@ export function sampleAvatarFrame(
       pose.scaleY = 1 + 0.028 * Math.cos(theta);
       pose.eyeX = 4.8 * Math.sin(theta * 0.5);
       pose.eyeY = -1.6;
-      pose.badgeScale *= 1 + 0.06 * Math.abs(sway);
 
       const ping = progress;
       fx.push({
@@ -1065,7 +1055,6 @@ export function sampleAvatarFrame(
       pose.scaleY = sy;
       pose.rot = rot;
       pose.blush = 0.42 * (1 - smoothstep(0.82, 1, progress));
-      pose.badgeScale = badgeSpring(ms) * (1 + 0.16 * Math.sin(clamp((progress - 0.15) / 0.4, 0, 1) * Math.PI));
 
       // Celebratory shockwave ring + 3D confetti & star burst!
       if (progress > 0.12 && progress < 0.96) {
@@ -1173,7 +1162,6 @@ export function sampleAvatarFrame(
       pose.eyeX = 4.5 * buzz;
       pose.eyeScaleX = 1 + 0.14 * decay;
       pose.eyeScaleY = 1 + 0.14 * decay;
-      pose.badgeRot = 18 * buzz;
 
       if (progress < 0.92) {
         const b = clamp(progress / 0.92, 0, 1);
@@ -1273,7 +1261,6 @@ export function sampleAvatarFrame(
       pose.scaleX = 1 + 0.085 * beat;
       pose.scaleY = 1 + 0.095 * beat;
       pose.blush = 0.7 * (1 - smoothstep(0.84, 1, progress));
-      pose.badgeScale = badgeSpring(ms) * (1 + 0.16 * beat);
 
       // Warm rosy aura behind the Botkin.
       if (progress < 0.96) {
