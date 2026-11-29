@@ -70,6 +70,7 @@ import { chatsPageUnreadChats } from "./chatSections";
 import "glisse/styles.css";
 import "./style.css";
 import "./glisse.css";
+import "./ui/liquid-glass/liquid-glass.css";
 import "./ui.css";
 import "./sidebar.css";
 import "./redo.css";
