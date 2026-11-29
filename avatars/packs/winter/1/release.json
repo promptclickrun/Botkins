@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "heads": [
+    {
+      "id": "flurry",
+      "sha256": "9d43a52fdd2bddc3c3e77cc4fbec79825203e0b7869f5faee8f048a5ee46d666"
+    },
+    {
+      "id": "bramble",
+      "sha256": "54c60ada0bfdbeb287f69c31c03e4ac3d813c7ac8a4804195fa4904b60aa4b9f"
+    },
+    {
+      "id": "noel",
+      "sha256": "c7dede0fe85b8c133b47595b3478eb4722fd69c4d1b59157fef5e7ff1c32c9ab"
+    },
+    {
+      "id": "topper",
+      "sha256": "ff0d9cc2a67cf70eac80d6e164fb0be43638302d50c7ec4f03c25b5b5cf3564d"
+    },
+    {
+      "id": "lamplight",
+      "sha256": "8bfbbc0a2521ad8fb713f3a7b880bf432b5ba59b28bbacfb51f702e74c9685b5"
+    }
+  ]
+}

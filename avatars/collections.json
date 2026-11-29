@@ -1,5 +1,12 @@
 [
   {
+    "id": "winter",
+    "name": "Winter Bloubs",
+    "description": "Five holiday faces, from a hand-packed snowball to a candlelit Hanukkiah.",
+    "version": 1,
+    "featured": ["bramble", "noel", "lamplight"]
+  },
+  {
     "id": "bloubs",
     "name": "Bloubs",
     "description": "Fifteen new faces for Botkins, from a folded ginkgo leaf to a velvet-eared Echo.",
