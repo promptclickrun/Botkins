@@ -112,8 +112,6 @@ export const WORKSPACE = {
   "link.chats.deleteSection": cmd("chats sections delete"),
   "link.chats.orderSections": cmd("chats sections order"),
   "link.chats.setSection": cmd("chats sections set"),
-  // A person's saved message mark is used by the window/phone chat UI; the terminal has no message navigator.
-  "link.chats.setMessagePin": no("window's own"),
   // ── Routines ──
   runRoutine: cmd("routines run"),
   setRoutineEnabled: cmd("routines pause"),
@@ -466,6 +464,8 @@ export const LINK = {
   "link.chats.deleteSection": cmd("chats sections delete"),
   "link.chats.orderSections": cmd("chats sections order"),
   "link.chats.setSection": cmd("chats sections set"),
+  // A private bookmark for navigating a chat on the phone.
+  "link.chats.setMessagePin": no("phone's own"),
   // Admin mode is each owner device's own way of looking: the command line shows everything, as an owner with it on.
   "link.team.setAdminMode": no("phone's own"),
   // A phone's way to the computer's saved credentials and password managers. The owner at the terminal has the commands of the app's own calls for what a command covers; the rest needs a person at the app.
