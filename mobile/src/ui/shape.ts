@@ -27,6 +27,10 @@ export type Shape = {
   fold: Rect | null;
 };
 
+/** The iPad bar floats above the home indicator, within the window's content. */
+export const IPAD_TAB_HEIGHT = 56;
+export const iPadTabBottom = (safeBottom: number) => Math.max(6, safeBottom - 12);
+
 /** The narrowest content that gets a second pane: the opened iPhone Duo (669 points upright) and up. */
 export const WIDE_MIN = 640;
 /** And the least height: a phone on its side is wide enough but too short for a list beside a chat. */
@@ -70,7 +74,7 @@ export function foldGap(shape: Shape): number {
 /**
  * The room under a chat's message box while the keyboard is down, from the bottom of the screen.
  *
- * A chat in a tab (`pane`): on an iPhone or iPad every native tab screen measures its own safe
+ * A chat in a tab (`pane`): on an iPhone every native tab screen measures its own safe
  * area, and that already holds the tab bar, so `bottom` is all the room there is to leave. Adding
  * the bar's room again put the message box a bar's height too high (2026-11-28). Elsewhere the safe
  * area is the screen's, and the bar's room is added.
@@ -78,7 +82,7 @@ export function foldGap(shape: Shape): number {
  * A chat on a page of its own: the message box brings `pad` of space under itself, and that space
  * sits inside the home indicator's room, so the box rests just clear of the indicator.
  */
-export function chatDockRoom(input: { bottom: number; tabRoom: number; pane: boolean; ios: boolean; pad: number }): number {
+export function chatDockRoom(input: { bottom: number; tabRoom: number; pane: boolean; nativeTabInset: boolean; pad: number }): number {
   if (!input.pane) return Math.max(0, input.bottom - input.pad);
-  return input.bottom + (input.ios ? 0 : input.tabRoom);
+  return input.bottom + (input.nativeTabInset ? 0 : input.tabRoom);
 }

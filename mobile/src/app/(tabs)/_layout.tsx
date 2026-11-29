@@ -1,7 +1,10 @@
 import { needsYou } from "@/state/sessionActivity";
-import { type Href, router, useSegments } from "expo-router";
+import { type Href, Tabs, router, useSegments } from "expo-router";
 import { NativeTabs } from "expo-router/native-tabs";
-import { type ReactElement, useEffect, useMemo } from "react";
+import { SymbolView } from "expo-symbols";
+import { useEffect, useMemo } from "react";
+import { Platform, StyleSheet, useWindowDimensions } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { isChatsPageUnread } from "@/features/chat/unread";
 import { homeBots, pickHomeBot } from "@/features/home/homeBot";
 import { useSpacesOn } from "@/features/spaces/data";
@@ -9,7 +12,58 @@ import { useCan, usePart } from "@/state/hooks";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { botTabLabel, PINNABLE, type TabId } from "@/state/tabs";
-import { badgeColors, useTheme } from "@/ui";
+import { badgeColors, Glass, tint, useTheme } from "@/ui";
+import { IPAD_TAB_HEIGHT, iPadTabBottom } from "@/ui/shape";
+
+const icons = {
+  index: { sf: { default: "face.smiling", selected: "face.smiling.inverse" }, md: "mood" },
+  chats: { sf: { default: "bubble.left.and.bubble.right", selected: "bubble.left.and.bubble.right.fill" }, md: "forum" },
+  spaces: { sf: { default: "square.stack.3d.up", selected: "square.stack.3d.up.fill" }, md: "layers" },
+  work: { sf: { default: "bolt", selected: "bolt.fill" }, md: "bolt" },
+  market: { sf: { default: "bag", selected: "bag.fill" }, md: "storefront" },
+  all: { sf: { default: "square.grid.2x2", selected: "square.grid.2x2.fill" }, md: "apps" },
+} as const;
+
+type BarTab = { id: TabId; title: string; hidden: boolean; count: number };
+
+/** A floating bottom bar on iPad, where UIKit places native regular-width tabs at the top. */
+function IPadTabs({ tabs }: { tabs: BarTab[] }) {
+  const theme = useTheme();
+  const { colors } = theme;
+  const badge = badgeColors(theme);
+  const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const available = width - 2 * Math.max(insets.left, insets.right);
+  const barWidth = Math.min(available - 16, tabs.filter(tab => !tab.hidden).length * 82);
+  return (
+    <Tabs screenOptions={{
+      headerShown: false,
+      tabBarPosition: "bottom",
+      tabBarLabelPosition: "below-icon",
+      tabBarHideOnKeyboard: true,
+      tabBarActiveTintColor: colors.accent,
+      tabBarInactiveTintColor: colors.ink,
+      tabBarActiveBackgroundColor: tint(colors.ink, 0.09),
+      tabBarBadgeStyle: { backgroundColor: badge.background, color: badge.text },
+      tabBarItemStyle: { borderRadius: IPAD_TAB_HEIGHT / 2, overflow: "hidden" },
+      tabBarBackground: () => <Glass style={[StyleSheet.absoluteFill, { borderRadius: IPAD_TAB_HEIGHT / 2 }]} />,
+      tabBarStyle: {
+        position: "absolute", marginHorizontal: (width - barWidth) / 2, bottom: iPadTabBottom(insets.bottom),
+        height: IPAD_TAB_HEIGHT, paddingTop: 3, paddingBottom: 3, paddingHorizontal: 3,
+        borderTopWidth: 0, backgroundColor: "transparent",
+      },
+    }}>
+      {tabs.map(({ id, title, hidden, count }) => (
+        <Tabs.Screen key={id} name={id} options={{
+          title, hidden, tabBarBadge: count || undefined,
+          tabBarIcon: ({ focused, color }) => (
+            <SymbolView name={icons[id].sf[focused ? "selected" : "default"]} size={22} tintColor={color} />
+          ),
+        }} />
+      ))}
+    </Tabs>
+  );
+}
 
 export default function TabsLayout() {
   const theme = useTheme();
@@ -69,55 +123,23 @@ export default function TabsLayout() {
   const elsewhere = (on("chats") ? 0 : unread) + (on("work") ? 0 : waiting);
   // Each tab scrolls its own vertical view when reselected. Settings is a button on Home and on All, not a tab.
   // A tab that is not on the bar is hidden: it can't be shown as a tab then, and opens as a page from All.
-  const tabs: Record<TabId, ReactElement> = {
-    index: (
-      <NativeTabs.Trigger key="index" name="index" disableScrollToTop>
-        <NativeTabs.Trigger.Label>{label}</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon sf={{ default: "face.smiling", selected: "face.smiling.inverse" }} md="mood" />
-      </NativeTabs.Trigger>
-    ),
-    chats: (
-      <NativeTabs.Trigger key="chats" name="chats" hidden={!on("chats")} disableScrollToTop>
-        <NativeTabs.Trigger.Label>Threads</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon sf={{ default: "bubble.left.and.bubble.right", selected: "bubble.left.and.bubble.right.fill" }} md="forum" />
-        {unread > 0 && <NativeTabs.Trigger.Badge>{String(unread)}</NativeTabs.Trigger.Badge>}
-      </NativeTabs.Trigger>
-    ),
-    spaces: (
-      <NativeTabs.Trigger key="spaces" name="spaces" hidden={!spaces || !on("spaces")} disableScrollToTop>
-        <NativeTabs.Trigger.Label>Spaces</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon sf={{ default: "square.stack.3d.up", selected: "square.stack.3d.up.fill" }} md="layers" />
-      </NativeTabs.Trigger>
-    ),
-    work: (
-      <NativeTabs.Trigger key="work" name="work" hidden={!on("work")} disableScrollToTop>
-        <NativeTabs.Trigger.Label>Work</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon sf={{ default: "bolt", selected: "bolt.fill" }} md="bolt" />
-        {waiting > 0 && <NativeTabs.Trigger.Badge>{String(waiting)}</NativeTabs.Trigger.Badge>}
-      </NativeTabs.Trigger>
-    ),
-    market: (
-      <NativeTabs.Trigger key="market" name="market" hidden={!on("market")} disableScrollToTop>
-        {/* Short on purpose: a long label widens its tab and the selected bubble next to it runs into it. */}
-        <NativeTabs.Trigger.Label>Market</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon sf={{ default: "bag", selected: "bag.fill" }} md="storefront" />
-      </NativeTabs.Trigger>
-    ),
-    all: (
-      <NativeTabs.Trigger key="all" name="all" disableScrollToTop>
-        <NativeTabs.Trigger.Label>All</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon sf={{ default: "square.grid.2x2", selected: "square.grid.2x2.fill" }} md="apps" />
-        {elsewhere > 0 && <NativeTabs.Trigger.Badge>{String(elsewhere)}</NativeTabs.Trigger.Badge>}
-      </NativeTabs.Trigger>
-    ),
-  };
-  // The bot first, the person's own tabs in their order, All last; then the tabs that are off the bar.
-  // The bar is built again when the choice changes. Omitting opaque backgroundColor when a backdrop is
-  // active lets the iOS Liquid Glass tab bar refract it.
+  const titles: Record<TabId, string> = { index: label, chats: "Threads", spaces: "Spaces", work: "Work", market: "Market", all: "All" };
+  const counts: Partial<Record<TabId, number>> = { chats: unread, work: waiting, all: elsewhere };
   const order: TabId[] = ["index", ...bar, "all", ...PINNABLE.filter((id) => !bar.includes(id))];
+  const tabs = order.map(id => ({
+    id, title: titles[id], count: counts[id] ?? 0,
+    hidden: id !== "index" && id !== "all" && (!on(id) || (id === "spaces" && !spaces)),
+  }));
+  if (Platform.OS === "ios" && Platform.isPad) return <IPadTabs tabs={tabs} />;
   return (
     <NativeTabs key={bar.join()} tintColor={colors.accent} backgroundColor={hasBackdrop ? undefined : colors.canvas} badgeBackgroundColor={badge.background} badgeTextColor={badge.text}>
-      {order.map((id) => tabs[id])}
+      {tabs.map(({ id, title, hidden, count }) => (
+        <NativeTabs.Trigger key={id} name={id} hidden={hidden} disableScrollToTop>
+          <NativeTabs.Trigger.Label>{title}</NativeTabs.Trigger.Label>
+          <NativeTabs.Trigger.Icon {...icons[id]} />
+          {count > 0 && <NativeTabs.Trigger.Badge>{String(count)}</NativeTabs.Trigger.Badge>}
+        </NativeTabs.Trigger>
+      ))}
     </NativeTabs>
   );
 }

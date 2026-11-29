@@ -21,7 +21,7 @@ import { effectiveModel, effortLabel, findModel, modelName } from "@/state/model
 import { type ChatView, pendingSends, showToast, useApp } from "@/state/store";
 import { usePrefs } from "@/state/prefs";
 import { useTurnMarks } from "@/state/turnMarks";
-import { frostOf, frostUnder, STRIP, TUCK } from "@/features/home/strip";
+import { frostOf, frostUnder, rowFaceSize, STRIP, TUCK } from "@/features/home/strip";
 import { contextPercent, contextTone } from "./contextMath";
 import { chatDockRoom } from "@/ui/shape";
 import { AvatarMotion, BackdropLayer, backdropBaseColor, BotAvatar, Button, Chip, EmptyState, Frost, Glass, IconButton, LinkBanner, Loading, radius, space, T, Tap, tint, useOnShow, useShape, useTextPrompt, useTheme } from "@/ui";
@@ -735,7 +735,7 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
  * `pane` shows the chat beside the Chats list (two panes, see split.ts) instead of on its own page:
  * it draws its own bar, and `onLeave` takes the place of going back.
  */
-function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, bar, onOpen }: ChatScreenProps) {
+function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, listShown, bar, onOpen }: ChatScreenProps) {
   const { colors } = useTheme();
   // `board` pins a Today card to the composer, for the first message (discussBoardItem in open.ts).
   // `at` lands on one message (its place in the whole chat, from 0): Open chat on an artifact.
@@ -751,7 +751,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
   const leave = () => (leavePane ? leavePane() : router.back());
   const openChat = (id: string) => (onOpen ? onOpen(id) : paneId ? useChatSplit.setState({ id, pin: undefined }) : openChatRoute(id));
   const insets = useSafeAreaInsets();
-  const { height: screenHeight } = useWindowDimensions();
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   // A bot's request leaves room for the bar above it and the composer below it, also over the keyboard.
   const keyboardUp = useKeyboardState((state) => state.isVisible);
   const keyboardHeight = useKeyboardState((state) => state.height);
@@ -1112,7 +1112,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
   // The composer rides the keyboard; with the keyboard down it clears the home indicator.
   const keyboard = useReanimatedKeyboardAnimation();
   // The room under the message box: the tab bar's for a chat in a tab, the home indicator's on a page (chatDockRoom has why).
-  const bottomInset = chatDockRoom({ bottom: insets.bottom, tabRoom: shape.tabRoom, pane: !!paneId, ios: Platform.OS === "ios", pad: space.sm });
+  const bottomInset = chatDockRoom({ bottom: insets.bottom, tabRoom: shape.tabRoom, pane: !!paneId, nativeTabInset: Platform.OS === "ios" && !Platform.isPad, pad: space.sm });
   const spacer = useAnimatedStyle(() => ({ height: Math.max(Math.abs(keyboard.height.value), bottomInset) }));
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";
@@ -1121,7 +1121,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
   const [dock, setDock] = useState(0);
   const topBar = paneId ? paneBar : 0;
   const tucked = useStore(viewport.latest.controls, state => !!bar && state.tucked);
-  const frost = frostOf(insets.top + space.xs);
+  const frost = frostOf(insets.top + space.xs, rowFaceSize(screenWidth, screenHeight));
+  const threadsButton = onList && <IconButton icon={PanelLeft} label={listShown ? "Hide threads" : "Show threads"} onPress={onList} />;
 
   if (leaving)
     return (
@@ -1133,6 +1134,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
     return (
       <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas, justifyContent: "center" }}>
         {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
+        {threadsButton && <View style={{ position: "absolute", top: insets.top + space.xs, left: space.sm }}>{threadsButton}</View>}
         {missing === "gone" && !paneId ? <EmptyState icon={X} title="This chat is gone" action="Back" onAction={leave} /> : missing === "loading" || paneId ? <Loading /> : null}
       </View>
     );
@@ -1159,7 +1161,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
         bar({ menu, tucked, onOpen: viewport.latest.openCarousel })
       ) : (
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: onList ? space.sm : space.lg, paddingRight: space.sm }}>
-          {onList && <IconButton icon={PanelLeft} label="Threads" onPress={onList} />}
+          {threadsButton}
           <View style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}>
             <ChatTitle chat={chat} bot={bot} bots={bots} state={state} model={model.name} room={260} docked={docked} />
           </View>
@@ -1363,6 +1365,7 @@ type ChatScreenProps = {
   panePin?: string;
   onLeave?: () => void;
   onList?: () => void;
+  listShown?: boolean;
   /** Draws the pane's own bar in place of the chat's title: the first tab's row of bots. It places the chat's menu, whose round button wears the context ring. */
   bar?: (parts: { menu: ReactNode; /** The row is tucked away while the person reads back. */ tucked: boolean; /** Bring the row back. */ onOpen: () => void }) => ReactNode;
   /** Where another chat opens from a pane; without it, in the pane's place beside the Chats list. */
@@ -1379,6 +1382,6 @@ export default function ChatScreen(props: ChatScreenProps) {
 }
 
 /** A chat beside the Chats list, when there is room for two panes (see split.ts). */
-export function ChatPane({ id, panePin, onLeave, onList, bar, onOpen }: { id: string; onLeave: () => void; /** Shows the list again (book pose hides it). */ onList?: () => void } & Pick<ChatScreenProps, "bar" | "onOpen" | "panePin">) {
-  return <ChatScreen key={id} pane={id} panePin={panePin} onLeave={onLeave} onList={onList} bar={bar} onOpen={onOpen} />;
+export function ChatPane({ id, panePin, onLeave, onList, listShown, bar, onOpen }: { id: string; onLeave: () => void } & Pick<ChatScreenProps, "bar" | "onOpen" | "panePin" | "onList" | "listShown">) {
+  return <ChatScreen key={id} pane={id} panePin={panePin} onLeave={onLeave} onList={onList} listShown={listShown} bar={bar} onOpen={onOpen} />;
 }

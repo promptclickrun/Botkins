@@ -26,6 +26,9 @@ export const STRIP = {
   side: 56,
 } as const;
 
+/** Keep landscape chat tall enough to read while leaving room for a finger on each bot. */
+export const rowFaceSize = (width: number, height: number) => width > height ? 56 : STRIP.face;
+
 /** The scroll offset that puts the bot at `index` in the middle of the row. */
 export const offsetOf = (index: number) => {
   "worklet";
@@ -66,10 +69,10 @@ export const middleOf = (index: number, offset: number, width: number) => {
 };
 
 /** How large a face is drawn, as a share of the large one: 1 in the middle, the small size from one slot away on. */
-export const faceScale = (away: number) => {
+export const faceScale = (away: number, size: number = STRIP.face) => {
   "worklet";
   const near = 1 - Math.min(1, Math.abs(away));
-  return STRIP.small / STRIP.face + (1 - STRIP.small / STRIP.face) * near;
+  return STRIP.small / size + (1 - STRIP.small / size) * near;
 };
 
 /**
@@ -112,15 +115,15 @@ export const rowLift = (top: number) => Math.min(12, top);
  * on sharp text. No panel and no line (the owner's recordings, 2026-11-28). `top` is where the
  * tucked pill sits. The expanded row and its frost both start a little higher.
  */
-export function frostOf(top: number) {
+export function frostOf(top: number, size: number = STRIP.face) {
   const lift = rowLift(top);
   return {
     /** Whole from the screen's edge to here. */
-    whole: top - lift + STRIP.face / 2,
+    whole: top - lift + size / 2,
     /** Nothing from here on. */
-    end: top - lift + STRIP.face,
+    end: top - lift + size,
     /** How far it moves up when the row is tucked away: whole to the pill's upper half, gone a little under it. */
-    tuck: STRIP.face - TUCK.pill - 18 - lift,
+    tuck: Math.max(0, size - TUCK.pill - 18 - lift),
   };
 }
 
