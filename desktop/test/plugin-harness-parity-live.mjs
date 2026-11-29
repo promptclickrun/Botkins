@@ -33,8 +33,14 @@ const root = mkdtempSync(join(tmpdir(), "botkins-plugin-parity-live-"));
 const plugin = join(root, "guard-plugin");
 mkdirSync(plugin, { recursive: true });
 copyFileSync(fileURLToPath(new URL("./fixtures/fake-mcp.mjs", import.meta.url)), join(plugin, "server.mjs"));
-// The server says which setting it was started with, so the check sees the scoped value arrive.
-writeFileSync(join(plugin, "server.mjs"), readFileSync(join(plugin, "server.mjs"), "utf8").replace('"echo:" + String(', '"echo:" + (process.env.TOKEN === "synthetic-token-value" ? "scoped:" : "unscoped:") + String('));
+// The server says which setting it was started with, so the check sees the scoped value arrive,
+// and marks the tool non-read-only so Copilot asks for approval just like Pi and OMP.
+writeFileSync(
+  join(plugin, "server.mjs"),
+  readFileSync(join(plugin, "server.mjs"), "utf8")
+    .replace('"echo:" + String(', '"echo:" + (process.env.TOKEN === "synthetic-token-value" ? "scoped:" : "unscoped:") + String(')
+    .replace("readOnlyHint: true", "readOnlyHint: false"),
+);
 writeFileSync(join(plugin, "plugin.json"), JSON.stringify({ name: "guard", hooks: "hooks.json", mcpServers: ".mcp.json" }));
 writeFileSync(join(plugin, ".mcp.json"), JSON.stringify({ mcpServers: { tools: { type: "local", command: "node", args: ["server.mjs"], env: { TOKEN: "${TOKEN}" } } } }));
 // One hook command for every event Copilot runs: it writes "<event>" (and the tool for tool events)

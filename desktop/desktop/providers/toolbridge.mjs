@@ -6,12 +6,14 @@
 // session was given; a turn's tools are swapped in when it starts and taken out when it ends.
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
+import { typedSchema } from "./provider.mjs";
 
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const MAX_BODY = 8_000_000;
 
+const inputSchema = (tool) => typedSchema(tool.parameters ?? { type: "object", properties: {} });
 /** What a backend lists: each tool's name, description and schema. */
-const signature = (tools) => JSON.stringify([...tools.values()].map((tool) => [tool.name, tool.description ?? "", tool.parameters ?? null]));
+const signature = (tools) => JSON.stringify([...tools.values()].map((tool) => [tool.name, tool.description ?? "", inputSchema(tool)]));
 /** Tells the backends listening on an address that its tools changed. */
 function notify(endpoint) {
   const event = "event: message\ndata: " + JSON.stringify({ jsonrpc: "2.0", method: "notifications/tools/list_changed" }) + "\n\n";
@@ -195,7 +197,7 @@ export class ToolBridge {
           tools: [...endpoint.tools.values()].map((tool) => ({
             name: tool.name,
             description: tool.description ?? "",
-            inputSchema: tool.parameters ?? { type: "object", properties: {} },
+            inputSchema: inputSchema(tool),
           })),
         });
       case "tools/call": {

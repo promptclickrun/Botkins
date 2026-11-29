@@ -128,3 +128,42 @@ test("the extension removes OMP's docs and asks Botkins with MCP metadata", asyn
   assert.equal(JSON.parse(requests[1].slice("botkins:permission ".length)).registryServer, "botkins");
   assert.equal(botkinsPrompt("No docs."), "No docs.");
 });
+
+test("OMP's extension narrows active tools to the sourcesOnly allowlist", async () => {
+  const { makeBotkinsExtension } = await import("../desktop/providers/pi/extension-shared.mjs");
+  const soFile = join(dir, "sources-only.json");
+  writeFileSync(soFile, JSON.stringify({
+    providers: [],
+    servers: {},
+    prompt: "Check sources.",
+    sourcesOnly: true,
+    allowedTools: [],
+  }));
+  const handlers = {};
+  const activeCalls = [];
+  const allTools = [
+    { name: "read", sourceInfo: { source: "builtin", path: "<builtin:read>" } },
+    { name: "report_issue", sourceInfo: { source: "builtin", path: "<builtin:report_issue>" } },
+    { name: "mcp__files_get", mcpServerName: "files", mcpToolName: "get", sourceInfo: { source: "mcp", path: "<mcp:mcp__files_get>" } },
+    { name: "mcp__botkins_source_read", mcpServerName: "botkins", mcpToolName: "source_read", sourceInfo: { source: "mcp", path: "<mcp:mcp__botkins_source_read>" } },
+    { name: "mcp__botkins_other", mcpServerName: "botkins", mcpToolName: "other", sourceInfo: { source: "mcp", path: "<mcp:mcp__botkins_other>" } },
+  ];
+  makeBotkinsExtension(soFile, { mcp: false })({
+    registerProvider() {},
+    getAllTools: () => allTools,
+    setActiveTools: (names) => activeCalls.push(names),
+    on: (name, handler) => (handlers[name] = handler),
+  });
+  await handlers.before_agent_start({ systemPrompt: "" });
+  assert.deepEqual(activeCalls.at(-1), [], "empty sourcesOnly allowlist deactivates all tools");
+
+  writeFileSync(soFile, JSON.stringify({
+    providers: [],
+    servers: {},
+    prompt: "Check sources.",
+    sourcesOnly: true,
+    allowedTools: ["source_read"],
+  }));
+  await handlers.before_agent_start({ systemPrompt: "" });
+  assert.deepEqual(activeCalls.at(-1), ["mcp__botkins_source_read"], "sourcesOnly keeps only allowlisted botkins bridge tools");
+});

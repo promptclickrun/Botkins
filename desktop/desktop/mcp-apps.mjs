@@ -47,13 +47,13 @@ const MAX_DOMAINS = 16;
 const CALL_MS = 120_000;
 const OPEN_MS = 15_000;
 /**
- * How long a turn waits for a routed server that is not connected yet before it falls back to the
- * harness. Launch and opening a chat connect them ahead of the turn (`warm`), so a turn normally
- * finds them ready and waits for nothing; this only bounds the wait for one that is still cold.
+ * How long a turn waits for a cold routed server to connect and list its tools. Launch and opening
+ * a chat connect them ahead of the turn (`warm`), so warm servers wait for nothing; this gives a
+ * cold reconnect (e.g. after idle sweep or OAuth refresh) time to finish while keeping hangs bounded.
  */
-const READY_MS = 1_200;
+export const READY_MS = 10_000;
 const IDLE_MS = 15 * 60_000;
-/** How long a server that couldn't be reached is left alone: its turns go to the harness meanwhile. */
+/** How long a server that failed or missed READY_MS is skipped before trying again. */
 const RETRY_MS = 60_000;
 const ID = /^[0-9a-f-]{36}$/;
 
@@ -167,7 +167,9 @@ export class Upstream {
     this.fetch = fetch;
     this.client = null;
     this.opening = null;
+    this.listing = null;
     this.list = null;
+    this.listVersion = 0;
     this.used = Date.now();
   }
   /** `path` is the folders a program is looked for in: the login shell's too, as for the harness's tools (an app opened from Finder has a short PATH). */
@@ -208,12 +210,20 @@ export class Upstream {
         {
           capabilities: { extensions: { [UI_EXTENSION]: { mimeTypes: [VIEW_MIME] } } },
           // The server's tools changed: the next turn and the next view call list them again.
-          listChanged: { tools: { onChanged: () => (this.list = null) } },
+          listChanged: {
+            tools: {
+              onChanged: () => {
+                this.list = null;
+                this.listVersion++;
+              },
+            },
+          },
         },
       );
       client.onclose = () => {
         if (this.client === client) this.client = null;
         this.list = null;
+        this.listVersion++;
       };
       await client.connect(this.transport(this.config.type === "stdio" ? await searchPath() : undefined), { timeout: OPEN_MS });
       // Closed while it was connecting: what just started is stopped too (a stdio server's program).
@@ -228,20 +238,28 @@ export class Upstream {
     });
     return this.opening;
   }
-  /** The server's tools, every page of them (at most 20 pages). */
+  /** The server's tools, every page of them (at most 20 pages). Concurrent callers share one pass. */
   async tools() {
+    this.used = Date.now();
     if (this.list) return this.list;
-    const client = await this.open();
-    const out = [];
-    let cursor;
-    for (let page = 0; page < 20; page++) {
-      const answer = await client.listTools(cursor ? { cursor } : {}, { timeout: OPEN_MS });
-      for (const tool of answer?.tools ?? []) if (tool && typeof tool.name === "string" && tool.name.length <= 128) out.push(tool);
-      cursor = answer?.nextCursor;
-      if (!cursor) break;
-    }
-    this.list = out;
-    return out;
+    this.listing ??= (async () => {
+      const version = this.listVersion;
+      const client = await this.open();
+      const out = [];
+      let cursor;
+      for (let page = 0; page < 20; page++) {
+        const answer = await client.listTools(cursor ? { cursor } : {}, { timeout: OPEN_MS });
+        for (const tool of answer?.tools ?? []) if (tool && typeof tool.name === "string" && tool.name.length <= 128) out.push(tool);
+        cursor = answer?.nextCursor;
+        if (!cursor) break;
+      }
+      if (this.closed || this.client !== client) throw new Error(this.server.name + " was disconnected. Try again.");
+      if (this.listVersion === version) this.list = out;
+      return out;
+    })().finally(() => {
+      this.listing = null;
+    });
+    return this.listing;
   }
   async call(name, args) {
     const client = await this.open();
@@ -256,24 +274,32 @@ export class Upstream {
     const client = this.client;
     this.client = null;
     this.list = null;
+    this.listVersion++;
     await client?.close().catch(() => {});
   }
 }
 
 export class McpApps {
   /** `ws` is the workspace. `connect` makes an Upstream (tests give a stand-in). */
-  constructor(ws, { connect } = {}) {
+  constructor(ws, { connect, readyMs = READY_MS, retryMs = RETRY_MS, now = Date.now } = {}) {
     this.ws = ws;
     this.dir = join(ws.dir, "mcp-views");
     this.file = join(ws.dir, "mcp-apps.json");
     this.connect = connect ?? ((server) => this.upstreamFor(server));
+    this.readyMs = readyMs;
+    this.retryMs = retryMs;
+    this.now = now;
     /** server id → Upstream */
     this.upstreams = new Map();
     /** server id → { key, views: boolean } */
     this.known = this.read();
     this.looking = new Map();
-    /** server id → when it last couldn't be reached: it is tried again after RETRY_MS. */
+    /** server id → when it last failed or missed READY_MS: skipped until retryMs passes or it finishes warming. */
     this.failed = new Map();
+    /** server id → serverKey at the time `failed` was set, so editing settings clears backoff immediately. */
+    this.failedKey = new Map();
+    /** Upstream → in-flight ready() promise, shared across concurrent warm/prepare calls. */
+    this.loading = new WeakMap();
     /** run → how many views its calls started reading, kept here rather than in the synced run. */
     this.started = new WeakMap();
     this.timer = setInterval(() => this.sweep(), 60_000);
@@ -317,8 +343,26 @@ export class McpApps {
     this.upstreams.set(server.id, made);
     return made;
   }
+  /** Whether a server is still in its failure/timeout cooldown for its current settings. */
+  inBackoff(server, now = this.now()) {
+    const at = this.failed.get(server.id);
+    if (at === undefined) return false;
+    if (this.failedKey.get(server.id) !== serverKey(server) || now - at >= this.retryMs) {
+      this.clearFailed(server.id);
+      return false;
+    }
+    return true;
+  }
+  markFailed(server, at = this.now()) {
+    this.failed.set(server.id, at);
+    this.failedKey.set(server.id, serverKey(server));
+  }
+  clearFailed(id) {
+    this.failed.delete(id);
+    this.failedKey.delete(id);
+  }
   /** Closes connections nobody used for a while, and those of servers that are gone or off. */
-  sweep(now = Date.now()) {
+  sweep(now = this.now()) {
     const servers = new Map((this.ws.integrations?.servers ?? []).map((server) => [server.id, server]));
     for (const [id, upstream] of this.upstreams) {
       const server = servers.get(id);
@@ -343,7 +387,7 @@ export class McpApps {
   /** Looks at a server's tools in the background, once per settings, and keeps whether it has views. */
   discover(server) {
     const key = server.id + " " + serverKey(server);
-    if (this.known[server.id]?.key === serverKey(server) || this.looking.has(key) || Date.now() - (this.failed.get(server.id) ?? -Infinity) < RETRY_MS) return;
+    if (this.known[server.id]?.key === serverKey(server) || this.looking.has(key) || this.inBackoff(server)) return;
     const work = (async () => {
       const upstream = this.upstream(server);
       try {
@@ -356,8 +400,10 @@ export class McpApps {
         }
       } catch {
         // A server that can't be reached is looked at again a while later, not at every turn.
-        this.failed.set(server.id, Date.now());
-        if (this.upstreams.get(server.id) === upstream) this.upstreams.delete(server.id);
+        if (this.upstreams.get(server.id) === upstream) {
+          this.markFailed(server);
+          this.upstreams.delete(server.id);
+        }
         await upstream.close();
       }
     })().finally(() => this.looking.delete(key));
@@ -366,27 +412,58 @@ export class McpApps {
 
   /**
    * The servers Botkins runs for this bot's turn instead of the harness: { name → { server, upstream, tools } }.
-   * Only servers that answered within a few seconds are taken; any other goes to the harness as before.
+   * Cold servers are waited on up to `readyMs`; any still pending then enters backoff so subsequent
+   * turns don't stall repeatedly while a broken server is unreachable.
    */
   async prepare(bot, { readOnly = false } = {}) {
     const off = new Set(bot?.mcpOff ?? []);
     const servers = (this.ws.integrations?.servers ?? []).filter((server) => server.enabled && !off.has(server.id));
     const routed = new Map();
     const waits = [];
+    const pending = new Map();
+    let done = false;
     for (const server of servers) {
       const ready = this.ready(server, readOnly);
       if (!ready) continue;
       const { upstream, tools } = ready;
       const add = (list) => {
-        if (!list) return;
+        if (done || !list) return;
         const tools = readOnly ? list.filter((t) => t.annotations?.readOnlyHint === true && t.annotations.destructiveHint !== true) : list;
         routed.set(server.name, { server, upstream, tools });
       };
       // Connected and listed already (the usual case once warm): taken at once, with no wait.
-      if (upstream.list) add(upstream.list);
-      else waits.push(tools.then(add));
+      if (upstream.list) {
+        upstream.used = this.now();
+        add(upstream.list);
+      } else {
+        pending.set(server.id, { server, upstream });
+        waits.push(
+          tools.then((list) => {
+            pending.delete(server.id);
+            add(list);
+          }),
+        );
+      }
     }
-    if (waits.length) await Promise.race([Promise.all(waits), new Promise((resolve) => setTimeout(resolve, READY_MS).unref?.())]);
+    if (waits.length) {
+      let timer;
+      try {
+        await Promise.race([
+          Promise.all(waits),
+          new Promise((resolve) => {
+            timer = setTimeout(resolve, this.readyMs);
+            timer.unref?.();
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+      done = true;
+      const at = this.now();
+      for (const { server, upstream } of pending.values()) {
+        if (this.upstreams.get(server.id) === upstream && !upstream.list) this.markFailed(server, at);
+      }
+    }
     return routed;
   }
   /**
@@ -398,24 +475,55 @@ export class McpApps {
   }
   /**
    * Starts connecting to a server Botkins runs: { upstream, tools } where `tools` settles to its
-   * tools, or to null when it couldn't be reached (it then goes to the harness for a while). Null
-   * for a server Botkins doesn't run (it is looked at in the background instead) or one that
-   * failed a moment ago (it goes to the harness, without a wait each turn).
+   * tools, or to null when it couldn't be reached. Null for a server Botkins doesn't run (it is
+   * looked at in the background instead) or one in backoff after a recent failure or timeout.
    */
   ready(server, readOnly = false) {
     if (!readOnly && !this.wanted(server)) {
       this.discover(server);
       return null;
     }
-    if (Date.now() - (this.failed.get(server.id) ?? -Infinity) < RETRY_MS) return null;
+    const hadFailed = this.failed.has(server.id);
+    if (this.inBackoff(server)) return null;
+    if (hadFailed) {
+      const stale = this.upstreams.get(server.id);
+      if (stale && !stale.list) {
+        this.upstreams.delete(server.id);
+        void stale.close();
+      }
+    }
     const upstream = this.upstream(server);
     if (readOnly) upstream.usedForReads = true; // A concurrent view-discovery pass must leave this connection open.
-    const tools = upstream.tools().catch(() => {
-      this.failed.set(server.id, Date.now());
-      if (this.upstreams.get(server.id) === upstream) this.upstreams.delete(server.id);
-      void upstream.close();
-      return null;
-    });
+    if (upstream.list) {
+      upstream.used = this.now();
+      return { upstream, tools: Promise.resolve(upstream.list) };
+    }
+    let tools = this.loading.get(upstream);
+    if (!tools) {
+      tools = Promise.resolve()
+        .then(() => upstream.tools())
+        .then(
+          (list) => {
+            if (list && this.upstreams.get(server.id) === upstream) {
+              upstream.used = this.now();
+              this.clearFailed(server.id);
+            }
+            return list;
+          },
+          () => {
+            if (this.upstreams.get(server.id) === upstream) {
+              this.markFailed(server);
+              this.upstreams.delete(server.id);
+            }
+            void upstream.close();
+            return null;
+          },
+        )
+        .finally(() => {
+          if (this.loading.get(upstream) === tools) this.loading.delete(upstream);
+        });
+      this.loading.set(upstream, tools);
+    }
     return { upstream, tools };
   }
 

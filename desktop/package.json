@@ -22,7 +22,8 @@
     "package:terminal": "node scripts/package-terminal.mjs --sums",
     "test:today": "node test/today-smoke.mjs",
     "test:controls": "node test/controls-smoke.mjs",
-    "test:runtime": "node test/hook-changed-args-live.mjs && node test/skill-allowed-tools-live.mjs && node test/bot-shell-live.mjs && node test/secure-request-live.mjs"
+    "test:runtime": "node test/hook-changed-args-live.mjs && node test/skill-allowed-tools-live.mjs && node test/bot-shell-live.mjs && node test/secure-request-live.mjs",
+    "test:harness-parity": "node test/harness-parity-live.mjs"
   },
   "build": {
     "appId": "app.botkins.desktop",
