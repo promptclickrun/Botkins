@@ -4830,6 +4830,22 @@ export class MockBackend {
         identity: conn.kind === "telegram" ? "@alfie_bot" : conn.kind === "slack" ? "@botkins" : undefined,
       };
     },
+    channelNotifyDestinations(id) {
+      // The demo's version of desktop/channels/index.mjs notifyDestinations: allowlisted DMs and listed group channels.
+      const out = [];
+      for (const conn of this.state.channels ?? []) {
+        if (id && conn.id !== id) continue;
+        const base = { connectionId: conn.id, kind: conn.kind, label: conn.label, paused: Boolean(conn.paused || conn.enabled === false) };
+        if (conn.policy?.dm !== "off") {
+          for (const entry of conn.policy?.allowlist ?? []) {
+            const conversationId = entry.conversationId || (conn.kind === "telegram" || conn.kind === "imessage" ? entry.senderId : "");
+            if (conversationId) out.push({ ...base, conversationId, type: "dm", display: entry.display || entry.senderId });
+          }
+        }
+        for (const channel of conn.policy?.groups?.channels ?? []) out.push({ ...base, conversationId: channel, type: "group", display: channel });
+      }
+      return out;
+    },
     channelLogs(id, options = {}) {
       const limit = Math.max(1, Math.min(200, Number(options?.limit) || 100));
       const list = id ? this.channelAudit.filter((e) => e.connectionId === id) : this.channelAudit;

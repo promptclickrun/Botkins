@@ -313,6 +313,22 @@ export const channelsCommands = {
         },
       },
 
+      destinations: {
+        summary: "List the conversations a routine or a workflow may notify",
+        usage: "botkins channels destinations [<channel>]",
+        details: "A destination is a paired or allowlisted DM, or a group channel the connection listens in. Give one to a routine with `botkins routines edit <routine> --channel <channel>:<conversation>`.",
+        async run(context) {
+          const ref = context.args[0] ?? null;
+          const rows = await context.client.call("channels.destinations", ref);
+          context.print(rows, (items) => {
+            if (!items.length) return "No approved conversations yet. Pair or allowlist someone, or list a group channel, first.";
+            return table(
+              ["CHANNEL", "TYPE", "CONVERSATION", "WHO", "STATE"],
+              items.map((d) => [d.label, d.type, d.conversationId, d.display || "-", d.paused ? "paused" : "on"]),
+            );
+          });
+        },
+      },
       logs: {
         summary: "Show metadata-only audit log entries for channels",
         usage: "botkins channels logs [<channel>] [--limit <n>]",

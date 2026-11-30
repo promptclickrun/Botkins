@@ -113,6 +113,8 @@ export function normalizePolicy(raw = {}, base = defaultPolicy()) {
       display: cleanText(typeof entry === "object" ? entry?.display : "", 120),
       addedAt: Number(entry?.addedAt) || Date.now(),
       source: cleanText(typeof entry === "object" ? entry?.source : "", 40) || "manual",
+      // The DM conversation this sender last wrote from: where an owner-chosen notification to them goes.
+      ...(typeof entry === "object" && cleanText(String(entry?.conversationId ?? ""), 200) && { conversationId: cleanText(String(entry.conversationId), 200) }),
     });
   }
   const rawLimits = raw.limits && typeof raw.limits === "object" ? raw.limits : {};
@@ -229,4 +231,49 @@ export function publicConnection(conn, runtimeStatus) {
     createdAt: conn.createdAt,
     updatedAt: conn.updatedAt,
   };
+}
+
+/** Most channel destinations one routine or one workflow step may send a notification to. */
+export const MAX_NOTIFY_CHANNELS = 10;
+/** Longest notification text sent to a channel (before the adapter splits it). */
+export const MAX_NOTIFY_TEXT = 3500;
+
+/**
+ * Cleans a list of channel notification destinations ({connectionId, conversationId, threadId?}) to their
+ * shape only: no check that they are approved (ChannelManager.checkNotifyTargets does that). Drops
+ * malformed and repeated entries; null or undefined gives [].
+ */
+export function cleanNotifyChannels(raw) {
+  if (raw == null) return [];
+  if (!Array.isArray(raw)) throw new Error("Channel destinations must be a list.");
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const connectionId = cleanText(String(item.connectionId ?? ""), 80);
+    const conversationId = cleanText(String(item.conversationId ?? ""), 200);
+    const threadId = cleanText(String(item.threadId ?? ""), 200);
+    if (!connectionId || !conversationId) continue;
+    const key = connectionId + "\u0000" + conversationId + "\u0000" + threadId;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ connectionId, conversationId, ...(threadId && { threadId }) });
+  }
+  if (out.length > MAX_NOTIFY_CHANNELS) throw new Error(`Choose at most ${MAX_NOTIFY_CHANNELS} channel destinations.`);
+  return out;
+}
+
+/** Whether two cleaned destination lists name the same destinations, in any order. */
+export function sameNotifyChannels(a, b) {
+  const key = (t) => t.connectionId + "\u0000" + t.conversationId + "\u0000" + (t.threadId ?? "");
+  const left = new Set((a ?? []).map(key));
+  const right = new Set((b ?? []).map(key));
+  return left.size === right.size && [...left].every((k) => right.has(k));
+}
+
+/** Whether every destination in `next` is already in `prev` (a change that only removes or keeps). */
+export function onlyKeepsNotifyChannels(prev, next) {
+  const key = (t) => t.connectionId + "\u0000" + t.conversationId + "\u0000" + (t.threadId ?? "");
+  const had = new Set((prev ?? []).map(key));
+  return (next ?? []).every((t) => had.has(key(t)));
 }

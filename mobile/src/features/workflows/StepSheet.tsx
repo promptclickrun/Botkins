@@ -4,7 +4,7 @@ import { CheckCircle2, Copy, ExternalLink, KeyRound, Plus, RefreshCw, Trash2, Tr
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Linking, Modal, View } from "react-native";
 import type { WorkflowGithubCatalog, WorkflowGithubDelivery, WorkflowGithubStatus, WorkflowNode, WorkflowRun, WorkflowTriggerKind } from "@/link/types";
-import { useBots, useChats, useModels, useRoutines } from "@/state/hooks";
+import { useBots, useChats, useModels, usePart, useRoutines } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { showToast } from "@/state/store";
 import { Button, Field, Group, IconButton, Label, radius, Row, Segmented, Sheet, space, T, useTheme } from "@/ui";
@@ -36,6 +36,8 @@ import {
 } from "./GithubPickers";
 import { CONDITION_OPS, DAYS, DESTINATIONS, GOAL_CATEGORIES, KIND_LABEL, newTrigger, OP_LABEL, OPS_WITHOUT_VALUE, TASK_STATUSES, TRIGGER_KINDS, TRIGGER_LABEL } from "./graph";
 import { Choice, TemplateField } from "./parts";
+import { ChannelTargets, useChannelDestinations } from "@/features/work/ChannelTargets";
+import { CHANNEL_NOTIFY } from "@/features/work/channelTargets";
 
 type Props = {
   workflowId: string;
@@ -120,6 +122,7 @@ function StepBody({ workflowId, triggerNodes, runs, isOwner = true, node: given,
         )}
         {node.kind === "output" && (
           <OutputEditor
+            workflowId={workflowId}
             nodeId={node.id}
             triggerNodes={triggerNodes}
             runs={runs}
@@ -987,6 +990,7 @@ function ConditionEditor({ cfg, setConfig, fields }: { cfg: Record<string, any>;
 }
 
 function OutputEditor({
+  workflowId,
   nodeId,
   triggerNodes,
   runs,
@@ -997,6 +1001,7 @@ function OutputEditor({
   fields,
   analysis,
 }: {
+  workflowId?: string;
   nodeId: string;
   triggerNodes: WorkflowNode[];
   runs?: WorkflowRun[];
@@ -1011,6 +1016,11 @@ function OutputEditor({
   const chats = useChats();
   const { colors } = useTheme();
   const dest = cfg.destination ?? "chat";
+  // A Notification step's channel destinations ("channel-notify-v1"): the owner's to choose.
+  const capabilities = usePart("meta")?.capabilities;
+  const savedChannels = Array.isArray(cfg.channels) ? cfg.channels : [];
+  const showChannels = dest === "notification" && !!capabilities?.includes(CHANNEL_NOTIFY) && (isOwner || savedChannels.length > 0);
+  const channelDestinations = useChannelDestinations(showChannels && isOwner, workflowId);
   const label = (d: string) => (d === "chat" ? "Chat" : d === "feed" ? "Feed" : d === "idea" ? "Ideas" : d === "goal" ? "Goals" : d === "github" ? "GitHub" : "Notification");
   const visible = chats.filter((c) => !c.archived).slice(0, 20);
   const card = dest === "chat" && cfg.card && typeof cfg.card === "object" ? cfg.card : null;
@@ -1057,7 +1067,7 @@ function OutputEditor({
               a2ui: undefined,
             });
           } else {
-            setConfig({ destination, ...(destination !== "chat" ? { card: undefined, a2ui: undefined } : {}) });
+            setConfig({ destination, ...(destination !== "chat" ? { card: undefined, a2ui: undefined } : {}), ...(destination !== "notification" ? { channels: undefined } : {}) });
           }
         }}
       />
@@ -1076,6 +1086,19 @@ function OutputEditor({
       ) : (
         <>
           <Choice label="As" options={[{ value: "", label: "First bot" }, ...bots.map((b) => ({ value: b.name, label: b.name }))]} value={cfg.botName ?? ""} onChange={(botName: string) => setConfig({ botName: botName || undefined, botId: undefined })} />
+          {showChannels && (
+            <View style={{ gap: space.sm }}>
+              <Label>Also send to channels</Label>
+              <ChannelTargets
+                destinations={channelDestinations.list}
+                loaded={channelDestinations.loaded || !isOwner}
+                value={savedChannels}
+                disabled={!isOwner}
+                onChange={(next) => setConfig({ channels: next.length ? next : undefined })}
+                note="Approved Telegram, iMessage, Slack or Discord conversations. Only the owner chooses them."
+              />
+            </View>
+          )}
           {dest === "chat" && <Choice label="Chat" options={[{ value: "", label: "The bot's main chat" }, ...visible.map((c) => ({ value: c.id, label: c.title || "Chat" }))]} value={cfg.chatId ?? ""} onChange={(chatId: string) => setConfig({ chatId: chatId || undefined })} />}
       {dest === "chat" && (
         <Segmented

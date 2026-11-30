@@ -8,6 +8,7 @@
 //
 // (`routines.list`, `routines.run`, `routines.pause` and `routines.resume` are in control.mjs.)
 import { nextTime } from "../panels.mjs";
+import { sameNotifyChannels } from "../channels/types.mjs";
 import { compileCadence, deliveryField, describeCadence, notifyField, slowEnough } from "../routines.mjs";
 import { ControlError } from "./socket.mjs";
 import { invocationOf, needsScriptYes } from "./script-yes.mjs";
@@ -202,6 +203,11 @@ export function routinesApi({ workspace, handlers, bot, selection }) {
     // `routine`, which is the default, is never saved: the app answers undefined for it. A change to it then takes the old one away (null).
     const deliver = wanted === undefined ? undefined : (checked(() => deliveryField(wanted, workspace, owner, entry?.createdBy ?? "owner")) ?? null);
     const notify = checked(() => notifyField(data.notify));
+    // Channel destinations ("channel-notify-v1"): a connection is named by id or label, as in `botkins channels`.
+    const notifyChannels = data.notifyChannels === undefined ? undefined : data.notifyChannels === null || (Array.isArray(data.notifyChannels) && !data.notifyChannels.length) ? null : checked(() => workspace.channels.checkNotifyTargets(
+      (Array.isArray(data.notifyChannels) ? data.notifyChannels : []).map((t) => ({ ...t, connectionId: workspace.channels.find(t?.connectionId ?? t?.connection)?.id ?? t?.connectionId ?? t?.connection })),
+      { keep: entry?.notifyChannels },
+    ));
     const app = found
       ? {
           ...(data.name !== undefined && { name: data.name }),
@@ -210,6 +216,7 @@ export function routinesApi({ workspace, handlers, bot, selection }) {
           ...(data.timezone !== undefined && { timezone: data.timezone }),
           ...(deliver !== undefined && { deliver }),
           ...(notify !== undefined && { notify }),
+          ...(notifyChannels !== undefined && { notifyChannels }),
           ...(data.script !== undefined && { script: data.script }),
           ...(data.followUp !== undefined && { followUp: data.followUp }),
           ...(data.allowReadyTasks !== undefined && { allowReadyTasks: Boolean(data.allowReadyTasks) }),
@@ -223,6 +230,7 @@ export function routinesApi({ workspace, handlers, bot, selection }) {
           timezone: data.timezone,
           ...(deliver && { deliver }),
           ...(notify === false && { notify: false }),
+          ...(notifyChannels?.length && { notifyChannels }),
           ...(data.script != null && { script: data.script, followUp: data.followUp === true }),
           ...(data.allowReadyTasks === true && { allowReadyTasks: true }),
           ...(model && { model }),
@@ -254,6 +262,7 @@ export function routinesApi({ workspace, handlers, bot, selection }) {
         ...(finalDeliver && { deliver: finalDeliver }),
         ...(deliverChat(finalDeliver) && { deliverChat: deliverChat(finalDeliver) }),
         notify: finalNotify,
+        ...((notifyChannels === undefined ? entry?.notifyChannels : notifyChannels)?.length && { channels: workspace.channels.describeNotifyTargets(notifyChannels === undefined ? entry.notifyChannels : notifyChannels) }),
         ...(data.allowReadyTasks !== undefined ? (data.allowReadyTasks ? { allowReadyTasks: true } : {}) : entry?.allowReadyTasks === true ? { allowReadyTasks: true } : {}),
         ...(found && {
           enabled: entry.enabled !== false,
@@ -264,6 +273,7 @@ export function routinesApi({ workspace, handlers, bot, selection }) {
             ...(app.timezone !== undefined && fields.timezone !== entry.timezone ? ["time zone"] : []),
             ...(deliver !== undefined && JSON.stringify(finalDeliver ?? null) !== JSON.stringify(entry.deliver ?? null) ? ["result"] : []),
             ...(notify !== undefined && finalNotify !== (entry.notify !== false) ? ["notifying"] : []),
+            ...(notifyChannels !== undefined && !sameNotifyChannels(notifyChannels ?? [], entry.notifyChannels ?? []) ? ["channels"] : []),
             ...(data.script !== undefined && (fields.script ?? null) !== (entry.script ?? null) ? ["script"] : []),
             ...(data.followUp !== undefined && (fields.followUp === true) !== (entry.followUp === true) ? ["follow-up action"] : []),
             ...(model !== undefined && JSON.stringify(model ?? null) !== JSON.stringify(found.chat.model ?? null) ? ["model"] : []),

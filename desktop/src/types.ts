@@ -494,6 +494,8 @@ export type Run = {
   scheduleId?: number;
   /** Per-run notification override set by an agent via `routine_notify` ("routine-notify-targets-v1"). */
   notifyTargets?: RunNotifyTargets;
+  /** What each channel destination of the routine got when the run finished ("channel-notify-v1"). */
+  channelNotifications?: ChannelNotifyResult[];
   /** A routine completed without publishing a reply (explicitly quiet or no provider text). */
   noOutput?: boolean;
   /** When the turn ended. */
@@ -1292,6 +1294,27 @@ export interface ChannelPairing {
   expiresAt: number;
 }
 
+/** One approved conversation a routine or a workflow Notification step may notify ("channel-notify-v1"). */
+export interface ChannelNotifyTarget {
+  connectionId: string;
+  conversationId: string;
+  threadId?: string;
+}
+/** A conversation a connection serves: an allowlisted DM or a listed group channel. */
+export interface ChannelNotifyDestination extends ChannelNotifyTarget {
+  kind: ChannelKind;
+  label: string;
+  type: "dm" | "group";
+  display: string;
+  paused: boolean;
+  hostId?: string;
+}
+/** What happened to one channel notification (kept on the run or the workflow step). */
+export interface ChannelNotifyResult extends ChannelNotifyTarget {
+  ok: boolean;
+  reason?: string;
+}
+
 export interface ChannelAuditEntry {
   at: string;
   connectionId: string;
@@ -1421,6 +1444,8 @@ export type ChatSchedule = {
   notify?: boolean;
   /** Specific people ("owner" or member ids) and/or device ids ("host" or paired device ids) to notify ("routine-notify-targets-v1"). */
   notifyTargets?: RoutineNotifyTargets;
+  /** Approved channel conversations also notified when a run finishes ("channel-notify-v1"). The owner's only. */
+  notifyChannels?: ChannelNotifyTarget[];
   /** On a routine a team member made: that member's id. Its turns run under their limits. Left out for the owner's. */
   createdBy?: string;
   name?: string;
@@ -1469,6 +1494,8 @@ export type RoutineInput = {
   notify?: boolean;
   /** Specific notification targets ("routine-notify-targets-v1"). null resets to everyone; omitted on an edit keeps the existing targets. */
   notifyTargets?: RoutineNotifyTargets | null;
+  /** Approved channel conversations to notify too ("channel-notify-v1"). null or [] removes them; omitted keeps them. Owner only. */
+  notifyChannels?: ChannelNotifyTarget[] | null;
   /** Owner-approved opt-in: lets this routine create Ready tasks assigned to a bot. */
   allowReadyTasks?: boolean;
 };
@@ -1854,6 +1881,8 @@ declare global {
       channelPairDeny(code: string, ref?: string | null): Promise<{ denied: boolean; senderId: string; connectionId: string }>;
       channelTest(ref: string): Promise<{ ok: boolean; state: string; detail: string; identity?: string }>;
       channelLogs(ref?: string | null, options?: { limit?: number }): Promise<ChannelAuditEntry[]>;
+      /** Approved conversations a routine or a workflow step may notify. `hint` (a bot id) routes the call in the unified view. Missing on an older main process. */
+      channelNotifyDestinations?(ref?: string | null, hint?: string): Promise<ChannelNotifyDestination[]>;
       onPrefill(fn: (data: { chatId?: string; text: string; panelId?: string; spaceId?: string }) => void): () => void;
       /** The person really clicked or pressed a key inside a custom view (its id). Missing on an older main process. */
       onFrameGesture?(fn: (data: { frame: string }) => void): () => void;

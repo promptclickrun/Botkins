@@ -117,6 +117,16 @@ async function scriptFrom(context) {
   return script;
 }
 /** The model options as the socket takes them: { model, effort? }, or nothing. */
+/** One channel destination for a routine's notifications: `<channel>:<conversation>` (see `botkins channels destinations`). */
+const CHANNEL_OPTION = { type: "string", multiple: true, value: "channel:conversation", about: "Also notify this approved channel conversation (`botkins channels destinations`). Give it again for each one; these replace the list" };
+function channelsFrom(o) {
+  if (!o.channel?.length) return undefined;
+  return o.channel.map((text) => {
+    const at = String(text).indexOf(":");
+    if (at <= 0 || at === text.length - 1) throw usage("Give --channel as <channel>:<conversation>, as `botkins channels destinations` lists them.");
+    return { connectionId: text.slice(0, at), conversationId: text.slice(at + 1) };
+  });
+}
 const modelFrom = (o) => (o.model !== undefined ? { model: o.model, ...(o.effort !== undefined && { effort: o.effort }) } : o.effort !== undefined ? { effort: o.effort } : {});
 
 /** The one name of `routines add` and the one routine of the others, without the "-" that means standard input. */
@@ -174,6 +184,7 @@ const routineText = (routine) =>
     routine.lastRun ? "Last run: " + safe(routine.lastRun) : null,
     "Result goes: " + resultLine(routine),
     "Notifies: " + (routine.notify === false ? "no, it runs quietly" : "yes"),
+    ...(routine.notifyChannelsSummary?.length ? ["Channels: " + routine.notifyChannelsSummary.map(safe).join(", ")] : []),
     ...runLines(routine),
   ]
     .filter((line) => line !== null)
@@ -209,6 +220,7 @@ const reviewText = (routine, adding) =>
     ...(costLine(routine) ? ["  " + costLine(routine)] : []),
     "  Result goes: " + resultLine(routine),
     "  Notifies: " + (routine.notify ? "yes" : "no, it runs quietly"),
+    ...(routine.channels?.length ? ["  Channels: " + routine.channels.map(safe).join(", ")] : []),
     ...(adding ? [] : ["  Changes: " + routine.changes.join(", "), ...(routine.enabled ? [] : ["  It is paused. Turn it on with `botkins routines resume " + word(routine.name) + "`."])]),
     ...runLines(routine).map((line) => "  " + line),
   ].join("\n");
@@ -273,7 +285,7 @@ export const routinesCommands = {
       },
       add: {
         summary: "Make a routine: a bot does a prompt on a schedule",
-        usage: "botkins routines add <name> --bot <bot> (--prompt <text> | --file <path> | - | --script <text> | --script-file <path>) [--follow-up] [--model <provider/model>] [--effort <level>] (--cadence <kind> [--at <HH:MM>] [--days <list>] [--date <YYYY-MM-DD>] | --cron <five fields>) [--timezone <zone>] [--deliver <where>] [--chat <chat>] [--category <name>] [--quiet] [--allow-ready-tasks] [--yes]",
+        usage: "botkins routines add <name> --bot <bot> (--prompt <text> | --file <path> | - | --script <text> | --script-file <path>) [--follow-up] [--model <provider/model>] [--effort <level>] (--cadence <kind> [--at <HH:MM>] [--days <list>] [--date <YYYY-MM-DD>] | --cron <five fields>) [--timezone <zone>] [--deliver <where>] [--chat <chat>] [--category <name>] [--quiet] [--channel <channel>:<conversation>] [--allow-ready-tasks] [--yes]",
         arguments: [{ name: "name", required: true }],
         options: {
           bot: { type: "string", value: "bot", about: "The bot that does the work (its name or id)" },
@@ -282,6 +294,7 @@ export const routinesCommands = {
           ...CADENCE_OPTIONS,
           ...RESULT_OPTIONS,
           quiet: { type: "boolean", about: "No notification when a run ends" },
+          channel: CHANNEL_OPTION,
           "allow-ready-tasks": { type: "boolean", about: "Let this routine create Ready tasks assigned to a bot (starts automatically)" },
           ...YES,
         },
@@ -304,6 +317,7 @@ export const routinesCommands = {
             ...(o.timezone !== undefined && { timezone: o.timezone }),
             ...(deliverFrom(o) && { deliver: deliverFrom(o) }),
             ...(o.quiet && { notify: false }),
+            ...(channelsFrom(o) && { notifyChannels: channelsFrom(o) }),
             ...(o["allow-ready-tasks"] && { allowReadyTasks: true }),
           };
           const review = await context.client.call("routines.review", null, data);
@@ -317,7 +331,7 @@ export const routinesCommands = {
       },
       edit: {
         summary: "Change a routine",
-        usage: "botkins routines edit <routine> [-] [--name <text>] [--prompt <text>] [--file <path>] [--script <text> | --script-file <path> | --no-script] [--follow-up | --no-follow-up] [--model <provider/model|default>] [--effort <level>] [--cadence <kind>] [--at <HH:MM>] [--days <list>] [--date <YYYY-MM-DD>] [--cron <five fields>] [--timezone <zone>] [--deliver <where>] [--chat <chat>] [--category <name>] [--quiet] [--notify] [--allow-ready-tasks] [--no-ready-tasks] [--yes]",
+        usage: "botkins routines edit <routine> [-] [--name <text>] [--prompt <text>] [--file <path>] [--script <text> | --script-file <path> | --no-script] [--follow-up | --no-follow-up] [--model <provider/model|default>] [--effort <level>] [--cadence <kind>] [--at <HH:MM>] [--days <list>] [--date <YYYY-MM-DD>] [--cron <five fields>] [--timezone <zone>] [--deliver <where>] [--chat <chat>] [--category <name>] [--quiet] [--notify] [--channel <channel>:<conversation>] [--no-channels] [--allow-ready-tasks] [--no-ready-tasks] [--yes]",
         arguments: [{ name: "routine", required: true }],
         options: {
           name: { type: "string", value: "text", about: "A new name" },
@@ -329,6 +343,8 @@ export const routinesCommands = {
           ...RESULT_OPTIONS,
           quiet: { type: "boolean", about: "No notification when a run ends" },
           notify: { type: "boolean", about: "Notify when a run ends (the usual way)" },
+          channel: CHANNEL_OPTION,
+          "no-channels": { type: "boolean", about: "Stop notifying every channel destination" },
           "allow-ready-tasks": { type: "boolean", about: "Let this routine create Ready tasks assigned to a bot" },
           "no-ready-tasks": { type: "boolean", about: "Keep tasks created by this routine in Later (default)" },
           ...YES,
@@ -338,6 +354,7 @@ export const routinesCommands = {
           const ref = words(context, "Name the routine (its name or id).");
           const o = context.options;
           if (o.quiet && o.notify) throw usage("Give --quiet or --notify, not both.");
+          if (o.channel?.length && o["no-channels"]) throw usage("Give --channel or --no-channels, not both.");
           if (o["follow-up"] && o["no-follow-up"]) throw usage("Give --follow-up or --no-follow-up, not both.");
           if (o["allow-ready-tasks"] && o["no-ready-tasks"]) throw usage("Give --allow-ready-tasks or --no-ready-tasks, not both.");
           const script = await scriptFrom(context);
@@ -354,6 +371,8 @@ export const routinesCommands = {
             ...(o.timezone !== undefined && { timezone: o.timezone }),
             ...(deliverFrom(o) && { deliver: deliverFrom(o) }),
             ...((o.quiet || o.notify) && { notify: o.notify === true }),
+            ...(channelsFrom(o) && { notifyChannels: channelsFrom(o) }),
+            ...(o["no-channels"] && { notifyChannels: null }),
             ...((o["allow-ready-tasks"] || o["no-ready-tasks"]) && { allowReadyTasks: o["allow-ready-tasks"] === true }),
           };
           if (!Object.keys(patch).length) throw usage("Say what to change. `botkins help routines edit` lists the options.");

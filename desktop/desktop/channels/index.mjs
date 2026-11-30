@@ -19,8 +19,13 @@ import {
   saveChannelAttachment,
   scrubSecrets,
 } from "./security.mjs";
+import { inQuietHours, firstLine } from "../notify.mjs";
+import { allowsBot } from "../link/push.mjs";
+import { defaultSettings } from "../preferences.mjs";
 import {
   CHANNEL_KINDS,
+  cleanNotifyChannels,
+  MAX_NOTIFY_TEXT,
   CHANNEL_SECRET_SPECS,
   CHANNEL_TRANSPORTS,
   cleanText,
@@ -109,6 +114,7 @@ export class ChannelManager {
 
     this._onTurn = (payload) => {
       void this.handleTurnFinished(payload).catch(() => {});
+      void this.notifyRoutineFinished(payload).catch(() => {});
     };
     this.workspace?.events?.on?.("turn", this._onTurn);
   }
@@ -607,6 +613,7 @@ export class ChannelManager {
           display: pending.display || pending.senderId,
           addedAt: now,
           source: "pairing",
+          ...(pending.conversationId && { conversationId: pending.conversationId }),
         });
       }
       conn.updatedAt = now;
@@ -1053,6 +1060,7 @@ export class ChannelManager {
         return { decision: "denied", reason: "dm_off" };
       }
       const allowlisted = policy.allowlist.some((a) => a.senderId === event.sender.id);
+      if (allowlisted) this.rememberDmConversation(conn, event.sender.id, event.conversationId);
       if (policy.dm === "allowlist" && !allowlisted) {
         this.audit.record({
           connectionId: conn.id,
@@ -1778,5 +1786,183 @@ export class ChannelManager {
         turnId: run.id,
       });
     }
+  }
+
+  // ---- Channels as notification destinations ("channel-notify-v1") ----
+  //
+  // The owner picks a routine's or a workflow Notification step's channel destinations when setting it
+  // up; a model never picks one at run time. Only a conversation the connection already serves can be
+  // chosen (a paired or allowlisted DM, or a listed group channel), and it is checked again before each
+  // send, so taking someone off the allowlist also stops the notifications to them.
+
+  /** Keeps the DM conversation an allowlisted sender writes from, so a notification to them knows where to go. */
+  rememberDmConversation(conn, senderId, conversationId) {
+    if (!conversationId || !Array.isArray(conn.policy?.allowlist)) return;
+    const entry = conn.policy.allowlist.find((a) => a?.senderId === senderId);
+    if (!entry || entry.conversationId === conversationId) return;
+    entry.conversationId = conversationId;
+    this.workspace.save();
+  }
+
+  /**
+   * The conversations a connection may send a notification to: its allowlisted DMs and its listed group
+   * channels. A DM's conversation is the one the person last wrote from (or their id, where a DM is
+   * named by it, as on Telegram and iMessage). Owner-only, like every other channel call.
+   */
+  notifyDestinations(ref = null) {
+    const conns = ref ? [this.find(ref)].filter(Boolean) : this.connections();
+    const out = [];
+    for (const conn of conns) {
+      const policy = normalizePolicy(conn.policy);
+      const raw = Array.isArray(conn.policy?.allowlist) ? conn.policy.allowlist : [];
+      const base = { connectionId: conn.id, kind: conn.kind, label: conn.label, paused: Boolean(conn.paused || !conn.enabled) };
+      if (policy.dm !== "off") {
+        for (const entry of policy.allowlist) {
+          const remembered = cleanText(String(raw.find((a) => a?.senderId === entry.senderId)?.conversationId ?? ""), 200);
+          const conversationId = remembered || entry.conversationId || (conn.kind === "telegram" || conn.kind === "imessage" ? entry.senderId : "");
+          if (!conversationId) continue;
+          out.push({ ...base, conversationId, type: "dm", display: entry.display || entry.senderId });
+        }
+      }
+      for (const channel of policy.groups.channels) {
+        out.push({ ...base, conversationId: channel, type: "group", display: channel });
+      }
+    }
+    return out;
+  }
+
+  /** Whether one destination is one the connection serves right now. */
+  isApprovedDestination(target) {
+    return this.notifyDestinations(target.connectionId).some((d) => d.connectionId === target.connectionId && d.conversationId === target.conversationId);
+  }
+
+  /**
+   * Cleans and checks channel destinations chosen by the owner. Throws on one that the connection
+   * does not serve. With `keep`, a destination already saved there passes even if it is no longer
+   * served (so an edit that only removes others is not refused); it is still checked when sent.
+   */
+  checkNotifyTargets(raw, { keep = [] } = {}) {
+    const targets = cleanNotifyChannels(raw);
+    const kept = new Set((keep ?? []).map((t) => t.connectionId + "\u0000" + t.conversationId + "\u0000" + (t.threadId ?? "")));
+    for (const target of targets) {
+      const conn = this.connections().find((c) => c.id === target.connectionId);
+      if (!conn) throw new Error(`Unknown channel connection "${target.connectionId}".`);
+      if (kept.has(target.connectionId + "\u0000" + target.conversationId + "\u0000" + (target.threadId ?? ""))) continue;
+      if (!this.isApprovedDestination(target))
+        throw new Error(`"${target.conversationId}" isn't an approved conversation on ${conn.label}. Pair or allowlist the person, or list the group channel, in Settings › Channels first.`);
+    }
+    return targets;
+  }
+
+  /** A short, safe description of destinations for a routine or a workflow step ("Telegram: Colt"). */
+  describeNotifyTargets(targets) {
+    const all = this.notifyDestinations();
+    return (targets ?? []).map((t) => {
+      const conn = this.connections().find((c) => c.id === t.connectionId);
+      const known = all.find((d) => d.connectionId === t.connectionId && d.conversationId === t.conversationId);
+      return (conn?.label || t.connectionId) + ": " + (known?.display || t.conversationId);
+    });
+  }
+
+  /**
+   * Sends one notification to one owner-chosen destination. Never throws: the result says what
+   * happened, and the channel audit log keeps a line for every send, skip and failure.
+   * @returns {Promise<{ connectionId: string, conversationId: string, ok: boolean, reason?: string }>}
+   */
+  async notify(target, { title = "", body = "", sourceId = "" } = {}) {
+    const [clean] = cleanNotifyChannels([target]);
+    if (!clean) return { connectionId: String(target?.connectionId ?? ""), conversationId: String(target?.conversationId ?? ""), ok: false, reason: "invalid_target" };
+    const result = (ok, reason) => ({ connectionId: clean.connectionId, conversationId: clean.conversationId, ...(clean.threadId && { threadId: clean.threadId }), ok, ...(reason && { reason }) });
+    const conn = this.connections().find((c) => c.id === clean.connectionId);
+    if (!conn) return result(false, "missing_connection");
+    const record = (decision, reason, replyParts) =>
+      this.audit.record({ connectionId: conn.id, kind: conn.kind, conversationId: clean.conversationId, threadId: clean.threadId, decision, reason, turnId: sourceId, ...(replyParts && { replyParts }) });
+    if (!conn.enabled || conn.paused) {
+      record("notify_skipped", "paused");
+      return result(false, "paused");
+    }
+    if (!this.isApprovedDestination(clean)) {
+      record("denied", "not_approved");
+      return result(false, "not_approved");
+    }
+    const live = this.running.get(conn.id);
+    if (!live?.adapter?.send) {
+      record("error", "not_connected");
+      return result(false, "not_connected");
+    }
+    const head = cleanText(String(title ?? ""), 200);
+    const text = [head, String(body ?? "").trim()].filter(Boolean).join("\n\n").slice(0, MAX_NOTIFY_TEXT);
+    const safe = scrubSecrets(text, this.allSecretValues());
+    const chunks = prepareOutboundChunks(safe, live.adapter.capabilities);
+    if (!chunks.length) {
+      record("notify_skipped", "empty");
+      return result(false, "empty");
+    }
+    try {
+      for (const chunk of chunks) {
+        await live.adapter.send({ conversationId: clean.conversationId, threadId: clean.threadId, text: chunk });
+      }
+      record("notify_sent", "", chunks.length);
+      return result(true);
+    } catch (error) {
+      const reason = scrubSecrets(error?.message || "notify_send_failed", this.allSecretValues()).slice(0, 160);
+      record("error", reason);
+      return result(false, reason);
+    }
+  }
+
+  /** Sends to each destination in turn (one failure never stops the rest). */
+  async notifyMany(targets, message) {
+    const out = [];
+    for (const target of targets ?? []) out.push(await this.notify(target, message));
+    return out;
+  }
+
+  /** Quiet hours and the notification filter of Settings › Notifications apply to channel notifications too. */
+  notifyAllowed(botId) {
+    const prefs = { ...defaultSettings.notifications, ...this.workspace?.state?.settings?.notifications };
+    if (inQuietHours(prefs.quietHours, new Date(this.now()))) return false;
+    if (botId && !allowsBot(prefs, botId)) return false;
+    return true;
+  }
+
+  /** A finished routine run notifies the channel destinations its owner chose for it. */
+  async notifyRoutineFinished({ chat, run } = {}) {
+    if (!chat || !run || run.scheduleId == null || run.panelId || run.proactive) return;
+    const entry = chat.schedules?.find((s) => s.id === run.scheduleId && s.routine);
+    const targets = entry?.notifyChannels;
+    if (!entry || entry.proactive || !Array.isArray(targets) || !targets.length) return;
+    if (run.status === "Working" || run.status === "Stopped") return;
+    // Quiet is quiet everywhere: a routine set not to notify sends nothing to a channel either.
+    if (entry.deliver?.to === "none" || entry.notify === false) return;
+    const failed = run.status !== "Completed";
+    if (!failed && (run.silent || run.noOutput === true)) return;
+    // The bot may mute this one run's alerts (routine_notify); it can never add a destination.
+    if (run.notifyTargets?.mode === "none") return;
+    if (Array.isArray(run.channelNotifications)) return;
+    const reply = (chat.messages ?? []).findLast?.((m) => m.runId === run.id && m.role !== "user" && !m.interim);
+    const botId = reply?.botId ?? chat.botId;
+    if (!this.notifyAllowed(botId)) {
+      run.channelNotifications = targets.map((t) => ({ ...t, ok: false, reason: "quiet" }));
+      this.workspace.save?.();
+      return;
+    }
+    const bot = this.workspace.state?.bots?.find?.((b) => b.id === botId);
+    const title = (bot?.name ? bot.name + " · " : "") + (run.title || entry.name || "Routine");
+    const body = failed
+      ? (run.status === "Needs you" ? "Failed: " : run.status + ": ") + (firstLine(run.detail, 400) || "Open Botkins for details.")
+      : String(reply?.text ?? "").trim() || "Finished.";
+    run.channelNotifications = [];
+    const results = await this.notifyMany(targets, { title, body, sourceId: run.id });
+    run.channelNotifications = results;
+    this.workspace.save?.();
+    return results;
+  }
+
+  /** A workflow Notification step's channel destinations. Returns one result per destination. */
+  async notifyWorkflowStep({ targets, title, body, runId } = {}) {
+    if (!Array.isArray(targets) || !targets.length) return [];
+    if (!this.notifyAllowed(null)) return targets.map((t) => ({ ...t, ok: false, reason: "quiet" }));
+    return this.notifyMany(targets, { title, body, sourceId: runId });
   }
 }

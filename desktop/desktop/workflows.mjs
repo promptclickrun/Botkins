@@ -2,6 +2,7 @@
 // Workflows live beside existing Routines in workspace state (`state.workflows` and `state.workflowRuns`),
 // so existing cron routines keep working unchanged with zero data loss.
 
+import { cleanNotifyChannels, onlyKeepsNotifyChannels } from "./channels/types.mjs";
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -912,7 +913,7 @@ export class Workflows {
   }
 
   /** Normalizes incoming workflow nodes & edges and compiles schedule triggers. */
-  normalizeGraph(rawNodes, rawEdges, existingNodes = []) {
+  normalizeGraph(rawNodes, rawEdges, existingNodes = [], { by = "owner" } = {}) {
     const prevById = new Map(existingNodes.map((n) => [n.id, n]));
     const bots = this.ws.state.bots ?? [];
 
@@ -979,6 +980,24 @@ export class Workflows {
         node.config = normalizeGithubTriggerConfig(node.config);
       }
 
+      // A Notification step's channel destinations ("channel-notify-v1") are the owner's choice: a bot or an
+      // imported file can keep or remove the ones already there, never add one. Each is a conversation its
+      // connection already serves.
+      if (node.kind === "output") {
+        const before = prev?.kind === "output" && Array.isArray(prev.config?.channels) ? prev.config.channels : [];
+        // A bot that rewrites a step without naming its channels leaves the owner's choice as it was.
+        if (by === "bot" && cfg.channels === undefined && before.length) cfg.channels = before;
+        if (cfg.destination !== "notification" || cfg.channels == null || (Array.isArray(cfg.channels) && !cfg.channels.length)) {
+          delete node.config.channels;
+        } else {
+          const wanted = cleanNotifyChannels(cfg.channels);
+          if (by !== "owner" && !onlyKeepsNotifyChannels(before, wanted)) throw new Error("Only the computer's owner can send a workflow's notifications to a channel.");
+          const checked = this.ws.channels?.checkNotifyTargets ? this.ws.channels.checkNotifyTargets(wanted, { keep: before }) : [];
+          if (checked.length) node.config.channels = checked;
+          else delete node.config.channels;
+        }
+      }
+
       return node;
     });
 
@@ -997,11 +1016,11 @@ export class Workflows {
   }
 
   /** Creates a new workflow. `strictFields: true` rejects missing/ambiguous/partial fields (used by bot tools). */
-  create(data, { strictFields = false } = {}) {
+  create(data, { strictFields = false, by = "owner" } = {}) {
     const name = clampStr(data?.name, 80);
     if (!name) throw new Error("Workflow name is required.");
     const now = Date.now();
-    const { nodes, edges } = this.normalizeGraph(data?.nodes ?? [], data?.edges ?? []);
+    const { nodes, edges } = this.normalizeGraph(data?.nodes ?? [], data?.edges ?? [], [], { by });
     const wf = {
       id: randomUUID(),
       name,
@@ -1027,14 +1046,14 @@ export class Workflows {
   }
 
   /** Updates an existing workflow's metadata, nodes, edges, or enabled state. */
-  update(id, patch, { strictFields = false } = {}) {
+  update(id, patch, { strictFields = false, by = "owner" } = {}) {
     const wf = this.get(id);
     const nextName = patch?.name !== undefined ? clampStr(patch.name, 80) : wf.name;
     if (!nextName) throw new Error("Workflow name is required.");
 
     const graph =
       patch?.nodes !== undefined || patch?.edges !== undefined
-        ? this.normalizeGraph(patch.nodes ?? wf.nodes, patch.edges ?? wf.edges, wf.nodes)
+        ? this.normalizeGraph(patch.nodes ?? wf.nodes, patch.edges ?? wf.edges, wf.nodes, { by })
         : { nodes: wf.nodes, edges: wf.edges };
 
     const candidate = {
@@ -1168,7 +1187,7 @@ export class Workflows {
   /** Imports a portable JSON workflow. Starts paused (`enabled: false`). */
   importJson(raw, agentMap = {}) {
     const { draft, unresolvedAgents } = parseImportedWorkflow(raw, this.ws.state.bots ?? [], agentMap);
-    const created = this.create(draft, { strictFields: false });
+    const created = this.create(draft, { strictFields: false, by: "import" });
     return { workflow: created, unresolvedAgents };
   }
 
@@ -2545,6 +2564,7 @@ export class Workflows {
             Object.assign(run.context, outcome.outputs);
           }
           if (outcome?.chatId) step.chatId = outcome.chatId;
+          if (Array.isArray(outcome?.channelNotifications)) step.channelNotifications = outcome.channelNotifications;
           this.ws.save();
         } catch (err) {
           step.status = "failed";
@@ -2903,7 +2923,16 @@ export class Workflows {
         title,
         body: text,
       });
-      return { summary: `Sent notification: ${title}` };
+      const channels = Array.isArray(cfg.channels) ? cfg.channels : [];
+      if (!channels.length || !this.ws.channels?.notifyWorkflowStep) return { summary: `Sent notification: ${title}` };
+      const results = await this.ws.channels.notifyWorkflowStep({ targets: channels, title, body: text, runId: run.id });
+      const sent = results.filter((r) => r.ok).length;
+      const failed = results.filter((r) => !r.ok);
+      // A send that fails is in the run's step and the channel audit log; it never fails the workflow.
+      return {
+        summary: `Sent notification: ${title}` + ` (channels: ${sent}/${results.length} sent` + (failed.length ? `; ${failed.map((r) => r.reason).join(", ")}` : "") + ")",
+        channelNotifications: results,
+      };
     }
 
     throw new Error(`Unknown output destination "${dest}".`);
@@ -3100,7 +3129,7 @@ export class Workflows {
           required: ["name", "nodes", "edges"],
         },
         inputExamples: WORKFLOW_CREATE_EXAMPLES,
-        handler: record("workflow_create", async (args) => wf.create(args, { strictFields: true })),
+        handler: record("workflow_create", async (args) => wf.create(args, { strictFields: true, by: "bot" })),
       }),
       defineTool("workflow_update", {
         family: "workflows",
@@ -3135,7 +3164,7 @@ export class Workflows {
           required: ["id"],
         },
         inputExamples: [{ id: "wf_123", enabled: false }],
-        handler: record("workflow_update", async ({ id, ...patch }) => wf.update(id, patch, { strictFields: true })),
+        handler: record("workflow_update", async ({ id, ...patch }) => wf.update(id, patch, { strictFields: true, by: "bot" })),
       }),
       defineTool("workflow_run", {
         family: "workflows",

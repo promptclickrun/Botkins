@@ -750,6 +750,9 @@ export function rescopeResult(name, hostId, result) {
   if ((name === "channelPairApprove" || name === "channelPairDeny") && result && typeof result === "object") {
     return { ...result, ...(hasText(result.connectionId) && { connectionId: s(result.connectionId) }) };
   }
+  if (name === "channelNotifyDestinations" && Array.isArray(result)) {
+    return result.map((d) => (d && typeof d === "object" ? { ...d, ...(hasText(d.connectionId) && { connectionId: s(d.connectionId) }), hostId } : d));
+  }
   if (name === "channelLogs" && Array.isArray(result)) {
     return result.map((entry) =>
       entry && typeof entry === "object"

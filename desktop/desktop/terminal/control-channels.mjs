@@ -82,6 +82,11 @@ export function channelsApi({ workspace, handlers, bot }) {
       const conn = resolveConnection(ref);
       return await handlers.channelTest(conn.id);
     },
+    /** The conversations each connection may send a routine's or a workflow's notification to ("channel-notify-v1"). */
+    "channels.destinations": ([ref]) => {
+      const conn = ref ? resolveConnection(ref) : null;
+      return handlers.channelNotifyDestinations(conn?.id ?? null);
+    },
     "channels.logs": ([ref, options]) => {
       const conn = ref ? resolveConnection(ref) : null;
       return handlers.channelLogs(conn?.id ?? null, options ?? {});

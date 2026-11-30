@@ -675,6 +675,8 @@ export type ChatSchedule = {
   notify?: boolean;
   /** Specific people ("owner" or member ids) and/or device ids ("host" or paired device ids) to notify ("routine-notify-targets-v1"). */
   notifyTargets?: RoutineNotifyTargets;
+  /** Approved channel conversations also notified when a run finishes ("channel-notify-v1"). The owner's only. */
+  notifyChannels?: ChannelNotifyTarget[];
   createdAt?: number;
   finishedAt?: number;
   /** A script routine's script: it runs on the computer with no model ("routine-scripts-v1"). */
@@ -708,6 +710,8 @@ export type RoutineInput = {
   notify?: boolean;
   /** Specific notification targets ("routine-notify-targets-v1"). null resets to everyone; omitted on an edit keeps the existing targets. */
   notifyTargets?: RoutineNotifyTargets | null;
+  /** Approved channel conversations to notify too ("channel-notify-v1"). null or [] removes them; omitted keeps them. Owner only. */
+  notifyChannels?: ChannelNotifyTarget[] | null;
   /** A script that runs on the computer with no model ("routine-scripts-v1"; the owner's only). null on an edit takes it away. */
   script?: string | null;
   followUp?: boolean;
@@ -1817,6 +1821,11 @@ export type ChannelInput = {
   secrets?: Record<string, string>;
 };
 
+/** One approved conversation a routine or a workflow Notification step may notify ("channel-notify-v1"). */
+export type ChannelNotifyTarget = { connectionId: string; conversationId: string; threadId?: string };
+/** A conversation a connection serves: an allowlisted DM or a listed group channel. */
+export type ChannelNotifyDestination = ChannelNotifyTarget & { kind: ChannelKind | string; label: string; type: "dm" | "group"; display: string; paused: boolean; hostId?: string };
+
 export type ChannelAuditEntry = {
   time: number;
   connectionId: string;
@@ -2702,6 +2711,8 @@ export type Calls = {
   channelPairDeny(code: string, id?: string | null): { denied: boolean; senderId: string; connectionId: string };
   channelTest(id: string): { ok: boolean; state: string; detail: string; identity?: string };
   channelLogs(id?: string | null, options?: { limit?: number }): ChannelAuditEntry[];
+  /** The conversations a routine or a workflow step may notify ("channel-notify-v1"); owner only. `hint` routes the call to a bot's computer. */
+  channelNotifyDestinations(id?: string | null, hint?: string): ChannelNotifyDestination[];
   refreshPanel(id: string): void;
   changePanel(id: string, action: "delete" | "hide" | "show" | "small" | "wide" | "tall" | "earlier" | "later"): void;
   boardAct(id: string, action: "read" | "unread" | "clear" | "done" | "reopen" | "yes" | "goal" | "notToday" | "up" | "down" | "delete", value?: string): string | undefined;
