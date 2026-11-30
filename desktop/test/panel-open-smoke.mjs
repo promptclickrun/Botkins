@@ -191,38 +191,24 @@ try {
   await expect(win.getByRole("button", { name: "Open Launch board" })).toBeVisible();
 
   const dialog = win.locator("dialog.space-opened");
-  const storedFullscreen = () =>
-    win.evaluate(() => {
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k && k.endsWith("panel.fullscreen")) return localStorage.getItem(k);
-      }
-      return null;
-    });
 
-  // 1. Open normally (light mode)
+  // 1. Open -> always full screen (light mode), with floating glass controls and no toggle/ask bar
   await win.getByRole("button", { name: "Open Launch board" }).click();
   await expect(dialog).toBeVisible();
-  await expect(dialog).not.toHaveClass(/fullscreen/);
-  const toggleBtn = dialog.getByRole("button", { name: "Full screen" });
-  await expect(toggleBtn).toHaveAttribute("aria-pressed", "false");
-  await win.waitForTimeout(450);
-  if (shotsDir) await win.screenshot({ path: join(shotsDir, "01-normal-light.png") });
-
-  // 2. Toggle full screen explicitly via button (light mode) -> persists preference
-  await toggleBtn.click();
   await expect(dialog).toHaveClass(/fullscreen/);
-  await expect(dialog.getByRole("button", { name: "Exit full screen" })).toHaveAttribute("aria-pressed", "true");
-  assert.equal(await storedFullscreen(), "1");
-  await win.waitForTimeout(350);
-  if (shotsDir) await win.screenshot({ path: join(shotsDir, "02-fullscreen-light.png") });
+  await expect(dialog.getByRole("button", { name: "Full screen" })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Exit full screen" })).toHaveCount(0);
+  await expect(dialog.locator(".space-ask")).toHaveCount(0);
+  await expect(dialog.locator(".space-asks")).toHaveCount(0);
+  await win.waitForTimeout(450);
+  if (shotsDir) await win.screenshot({ path: join(shotsDir, "01-fullscreen-light.png") });
 
-  // 3. Switch to dark mode in full screen
+  // 2. Switch to dark mode in full screen
   await win.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "dark" } }));
   await win.waitForTimeout(300);
-  if (shotsDir) await win.screenshot({ path: join(shotsDir, "03-fullscreen-dark.png") });
+  if (shotsDir) await win.screenshot({ path: join(shotsDir, "02-fullscreen-dark.png") });
 
-  // 4. Hold Escape in full screen (initial + auto-repeat keydown) -> restores without closing
+  // 3. Hold Escape -> repeated Escape keydowns are prevented; dialog closes cleanly once
   await win.evaluate(() => {
     window.__dialogCloseEvents = 0;
     window.__repeatEscapeSaw = 0;
@@ -236,33 +222,16 @@ try {
       }
     });
   });
-  await win.keyboard.down("Escape");
-  await win.keyboard.down("Escape");
-  await win.keyboard.down("Escape");
-  await win.keyboard.up("Escape");
-  await expect(dialog).toBeVisible();
-  await expect(dialog).not.toHaveClass(/fullscreen/);
-  assert.equal(await win.evaluate(() => window.__dialogCloseEvents), 0, "holding Esc in full screen must not fire close");
-  assert.ok(await win.evaluate(() => window.__repeatEscapeSaw) >= 2, "hold test should deliver repeated Escape keydowns");
-  assert.equal(
-    await win.evaluate(() => window.__repeatEscapePrevented),
-    await win.evaluate(() => window.__repeatEscapeSaw),
-    "repeated Escape keydowns on the dialog should be prevented",
-  );
-  await win.waitForTimeout(300);
-  if (shotsDir) await win.screenshot({ path: join(shotsDir, "04-normal-dark.png") });
-
-  // 5. Press Escape again -> closes dialog and fires native close once
   await win.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   assert.equal(await win.evaluate(() => window.__dialogCloseEvents), 1, "dialog close should fire once on Esc");
 
-  // 6. Re-open -> still full screen (Esc-restore did not wipe explicit full-screen preference)
+  // 4. Re-open -> full screen
   await win.getByRole("button", { name: "Open Launch board" }).click();
   await expect(dialog).toBeVisible();
   await expect(dialog).toHaveClass(/fullscreen/);
 
-  // 7. Click inside the sandboxed iframe -> forged postMessage key messages do nothing; real trusted keys work
+  // 5. Click inside the sandboxed iframe -> forged postMessage key messages do nothing; real trusted keys work
   const frameBtn = dialog.frameLocator("iframe").locator("#focus-inside");
   await expect(frameBtn).toBeVisible();
   await frameBtn.click();
@@ -285,29 +254,20 @@ try {
   await win.waitForTimeout(150);
   await expect(dialog).toBeVisible();
   await expect(dialog).toHaveClass(/fullscreen/);
-  assert.equal(await storedFullscreen(), "1", "forged postMessage and synthetic keys must not toggle or save fullscreen");
 
   // Reset frame key counters after synthetic dispatch check
   await panelFrame.evaluate(() => {
     window.__frameKeys = { escape: 0, toggle: 0 };
   });
 
-  // Real Cmd/Ctrl+Shift+F typed via Playwright keyboard.press while iframe has focus -> toggles and saves
-  await win.keyboard.press(`${mod}+Shift+F`);
-  await expect(dialog).not.toHaveClass(/fullscreen/);
-  assert.equal(await storedFullscreen(), "0");
-
-  // Forged postMessage escape outside full screen must not close the panel either
-  await panelFrame.evaluate(() => {
-    parent.postMessage({ botkins: 1, type: "key", key: "escape" }, "*");
-    parent.postMessage({ botkins: 1, type: "key", key: "toggle" }, "*");
-  });
+  // Escape typed inside the iframe -> does NOT close the panel; frame keeps Escape
+  await win.keyboard.press("Escape");
   await win.waitForTimeout(150);
   await expect(dialog).toBeVisible();
-  await expect(dialog).not.toHaveClass(/fullscreen/);
-  assert.equal(await storedFullscreen(), "0");
+  await expect(dialog).toHaveClass(/fullscreen/);
+  assert.equal(await panelFrame.evaluate(() => window.__frameKeys.escape), 1, "frame should keep its own Escape key");
 
-  // Main-process before-input-event path: auto-repeat is ignored; non-repeat toggles, saves, and prevents default
+  // Main-process before-input-event path: auto-repeat is ignored; non-repeat Cmd/Ctrl+Shift+F closes and prevents default
   const sendInputKey = async (keyCode, modifiers = []) => {
     await app.evaluate(({ BrowserWindow }, payload) => {
       const w = BrowserWindow.getAllWindows()[0];
@@ -319,53 +279,21 @@ try {
   const toggleCountBefore = await panelFrame.evaluate(() => window.__frameKeys.toggle);
   await sendInputKey("F", [inputMod, "shift", "isAutoRepeat"]);
   await win.waitForTimeout(150);
-  await expect(dialog).not.toHaveClass(/fullscreen/);
-  assert.equal(await storedFullscreen(), "0");
+  await expect(dialog).toBeVisible();
 
   await sendInputKey("F", [inputMod, "shift"]);
-  await expect(dialog).toHaveClass(/fullscreen/);
-  assert.equal(await storedFullscreen(), "1");
-  assert.equal(
-    await panelFrame.evaluate(() => window.__frameKeys.toggle),
-    toggleCountBefore,
-    "before-input-event should prevent Cmd/Ctrl+Shift+F so the frame does not receive it",
-  );
-
-  // Escape typed inside the iframe in full screen -> restores, does not close, and frame still sees Escape
-  await win.keyboard.press("Escape");
-  await expect(dialog).toBeVisible();
-  await expect(dialog).not.toHaveClass(/fullscreen/);
-  assert.equal(await panelFrame.evaluate(() => window.__frameKeys.escape), 1, "frame should keep its own Escape key");
-
-  // Escape typed inside the iframe outside full screen -> does nothing, panel stays open, frame still sees Escape
-  await win.keyboard.press("Escape");
-  await win.waitForTimeout(150);
-  await expect(dialog).toBeVisible();
-  await expect(dialog).not.toHaveClass(/fullscreen/);
-  assert.equal(await panelFrame.evaluate(() => window.__frameKeys.escape), 2, "frame should keep Escape outside full screen");
-
-  // Cmd/Ctrl+Shift+F when focus is in the dialog (outside iframe) toggles once via dialog handler, no double-toggle
-  await dialog.getByRole("button", { name: "Full screen" }).focus();
-  await win.keyboard.press(`${mod}+Shift+F`);
-  await expect(dialog).toHaveClass(/fullscreen/);
-  await win.keyboard.press(`${mod}+Shift+F`);
-  await expect(dialog).not.toHaveClass(/fullscreen/);
-  // Restore saved fullscreen preference to "1" for the next section
-  await win.keyboard.press(`${mod}+Shift+F`);
-  await expect(dialog).toHaveClass(/fullscreen/);
-  assert.equal(await storedFullscreen(), "1");
-
-  // Close cleanly from dialog button after iframe Escape check
-  await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toHaveCount(0);
 
-  // 8. Toggle saved preference back to normal, then verify Close button uses dialog.close() and fires close once
+  // Re-open and test real Cmd/Ctrl+Shift+F inside iframe closes the panel
+  await win.getByRole("button", { name: "Open Launch board" }).click();
+  await expect(dialog).toBeVisible();
+  await dialog.frameLocator("iframe").locator("#focus-inside").click();
+  await win.keyboard.press(`${mod}+Shift+F`);
+  await expect(dialog).toHaveCount(0);
+
+  // 6. Verify Close button uses dialog.close() and fires close once
   await win.getByRole("button", { name: "Open Launch board" }).click();
   await expect(dialog).toHaveClass(/fullscreen/);
-  await dialog.getByRole("button", { name: "Exit full screen" }).click();
-  await expect(dialog).not.toHaveClass(/fullscreen/);
-  assert.equal(await storedFullscreen(), "0");
-
   await win.evaluate(() => {
     window.__dialogCloseEvents = 0;
     window.__nativeCloseCalls = 0;
@@ -384,25 +312,20 @@ try {
   assert.equal(await win.evaluate(() => window.__nativeCloseCalls), 1, "Close button should call dialog.close() once");
   assert.equal(await win.evaluate(() => window.__dialogCloseEvents), 1, "Close button should fire dialog close once");
 
-  // 9. Finding 4: "Open full screen" applies to this opening only; Esc-restore then open another panel -> opens normally
+  // 7. Manage sheet has single "Open" (no separate "Open full screen")
   await win.getByRole("button", { name: "Manage Launch board" }).click();
-  await expect(win.getByRole("button", { name: "Open full screen" })).toBeVisible();
-  await win.getByRole("button", { name: "Open full screen" }).click();
+  await expect(win.getByRole("button", { name: "Open full screen" })).toHaveCount(0);
+  await win.getByRole("button", { name: "Open", exact: true }).click();
   await expect(dialog).toBeVisible();
   await expect(dialog).toHaveClass(/fullscreen/);
-  assert.equal(await storedFullscreen(), "0", "Open full screen must not overwrite saved preference");
-
-  await win.keyboard.press("Escape");
-  await expect(dialog).toBeVisible();
-  await expect(dialog).not.toHaveClass(/fullscreen/);
-  await win.keyboard.press("Escape");
+  await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toHaveCount(0);
 
-  // Open another panel (with two HTML blocks) normally -> opens at normal size,
-  // and Cmd/Ctrl+Shift+F + Escape work when focus is inside the second HTML block.
+  // 8. Open another panel (with two HTML blocks) -> opens full screen,
+  // and Cmd/Ctrl+Shift+F closes while Escape stays inside the second HTML block.
   await win.getByRole("button", { name: "Open Status summary" }).click();
   await expect(dialog).toBeVisible();
-  await expect(dialog).not.toHaveClass(/fullscreen/);
+  await expect(dialog).toHaveClass(/fullscreen/);
   const secondIframe = dialog.locator(`iframe[src="botkins-app://frame-${frameId3}/"]`);
   await expect(secondIframe).toBeVisible();
   const secondBtn = dialog.frameLocator(`iframe[src="botkins-app://frame-${frameId3}/"]`).locator("#focus-second");
@@ -412,28 +335,12 @@ try {
   assert.ok(secondFrame, "second HTML block iframe should be present");
   await secondFrame.evaluate(() => { window.__secondKeys = { escape: 0, toggle: 0 }; });
 
-  await win.keyboard.press(`${mod}+Shift+F`);
-  await expect(dialog).toHaveClass(/fullscreen/);
-  assert.equal(await storedFullscreen(), "1");
-
   await win.keyboard.press("Escape");
   await expect(dialog).toBeVisible();
-  await expect(dialog).not.toHaveClass(/fullscreen/);
   assert.equal(await secondFrame.evaluate(() => window.__secondKeys.escape), 1, "second block should keep Escape");
 
   await secondFrame.evaluate(() => { window.__secondKeys.toggle = 0; });
   await sendInputKey("F", [inputMod, "shift"]);
-  await expect(dialog).toHaveClass(/fullscreen/);
-  assert.equal(
-    await secondFrame.evaluate(() => window.__secondKeys.toggle),
-    0,
-    "before-input-event should prevent Cmd/Ctrl+Shift+F in a panel's second HTML block",
-  );
-  await sendInputKey("F", [inputMod, "shift"]);
-  await expect(dialog).not.toHaveClass(/fullscreen/);
-  assert.equal(await storedFullscreen(), "0");
-
-  await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toHaveCount(0);
 
   // 10. Shortcut is bound to the open panel's frame ids, not other custom frames.

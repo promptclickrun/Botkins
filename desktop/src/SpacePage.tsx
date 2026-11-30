@@ -6,7 +6,6 @@ import {
   ArrowDown,
   ArrowUp,
   Ellipsis,
-  Expand,
   LayoutGrid,
   LayoutList,
   Lightbulb,
@@ -19,6 +18,7 @@ import {
   Pin,
   PinOff,
   Plus,
+  RefreshCw,
   Rss,
   Share,
   Sun,
@@ -27,11 +27,10 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { BotAvatar } from "./Avatar";
 import BoardPanel from "./Board";
 import { useAsk, useMenu, type MenuItem } from "./Pages";
 import { HostChip } from "./RemoteHosts";
-import { PanelCard, usePanelManager } from "./Today";
+import { Block, PanelCard, usePanelManager } from "./Today";
 import SharePopover, { isOwner } from "./SpaceShare";
 import NotesSheet from "./SpaceNotes";
 import OpenedPanel from "./SpacePanelOpen";
@@ -46,7 +45,6 @@ import {
   arrangePin,
   arrangeStep,
   askBot,
-  asksOf,
   changedLine,
   changedPanels,
   deleteQuestion,
@@ -513,7 +511,7 @@ function useSpaceFullscreen(shell: RefObject<HTMLDivElement | null>) {
   return { on, toggle, exit };
 }
 
-/** A space's page: its header, its panels (and cards), and the bar that asks about it. */
+/** A space's page: its header and its panels (and cards). */
 export function SpacePage({
   state,
   space,
@@ -522,13 +520,10 @@ export function SpacePage({
   openProject,
   boardChat,
   removed,
-  about,
   fail,
 }: {
   state: State;
   space: SpaceSummary;
-  /** A view in one of this space's panels handed over text: it waits in the ask bar, about that panel, not sent. */
-  about?: { panelId: string; text: string; n: number };
   open: (chatId: string) => void;
   /** Opens a chat the computer just made. */
   openNew: (chatId: string) => void;
@@ -550,20 +545,10 @@ export function SpacePage({
   const [adding, setAdding] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [hidden, showHidden] = useState(false);
-  const [text, setText] = useState("");
-  const [asking, setAsking] = useState(false);
-  /** The app panel that is opened large, or null. */
-  const [openedState, setOpenedState] = useState<{ id: string; fullscreen?: boolean } | null>(null);
-  const openPanel = (id: string, fullscreen?: boolean) => setOpenedState({ id, fullscreen });
-  const closePanel = () => setOpenedState(null);
-  /** The panel the ask is about ("Ask Pip to change it"), or "" for the whole space. */
-  const [aboutPanel, setAboutPanel] = useState("");
-  useEffect(() => {
-    if (!about) return;
-    setAboutPanel(about.panelId);
-    // The answer joins whatever is already typed, so nothing the person wrote is lost.
-    setText((typed) => (typed.trim() ? typed + "\n\n" + about.text : about.text));
-  }, [about?.n]);
+  /** The panel currently opened as a full-screen app, or null. */
+  const [openedId, setOpenedId] = useState<string | null>(null);
+  const openPanel = (id: string) => setOpenedId(id);
+  const closePanel = () => setOpenedId(null);
   const menu = useMenu();
   const dialogs = useAsk();
   const name = spaceName(space);
@@ -587,21 +572,11 @@ export function SpacePage({
           onClick={() => {
             close();
             openedPanel(panel);
-            openPanel(panel.id, false);
+            openPanel(panel.id);
           }}
         >
           <Maximize2 size={16} />
           Open
-        </button>
-        <button
-          onClick={() => {
-            close();
-            openedPanel(panel);
-            openPanel(panel.id, true);
-          }}
-        >
-          <Expand size={16} />
-          Open full screen
         </button>
         {targets.length > 0 && (
           <label>
@@ -629,10 +604,7 @@ export function SpacePage({
     );
   });
   const addAllowed = !view && teamCan(state, "today", "create") && teamCan(state, "agents", "chat");
-  const askAllowed = !view && teamCan(state, "today", "use") && teamCan(state, "agents", "chat") && state.bots.length > 0;
-  const asked = panels.find((p) => p.id === aboutPanel);
-  // An ask about a panel goes to that panel's bot.
-  const bot = (asked && state.bots.find((b) => b.id === asked.botId)) || askBot(state.bots, panels);
+  const bot = askBot(state.bots, panels);
 
   // The content is asked for, and asked again when the space's rev (or merged sources) changes.
   useEffect(() => {
@@ -743,23 +715,17 @@ export function SpacePage({
     close();
   }
 
-  async function ask() {
-    const said = text.trim();
-    if (!said || asking || !bot) return;
-    setAsking(true);
-    try {
-      const { chatId } = await api["spaces.ask"]({ spaceId: space.id, botId: bot.id, text: said, ...(asked && { panelId: asked.id }) });
-      setText("");
-      setAboutPanel("");
-      openNew(chatId);
-    } catch (e) {
-      fail(e);
-    } finally {
-      setAsking(false);
-    }
-  }
-
-  const opened = openedState ? panels.find((p) => p.id === openedState.id) : undefined;
+  const opened = openedId ? panels.find((p) => p.id === openedId) : undefined;
+  const openedNotes = opened?.notes?.length ?? 0;
+  const openedBusy = !!opened?.refreshChatId && opened.refreshChatId in state.streams;
+  const openedHtmlOnly = !!opened && opened.blocks.length > 0 && opened.blocks.every((b) => b.type === "html");
+  const openedStore = opened
+    ? {
+        state: opened.state ?? {},
+        rev: opened.stateRev ?? 0,
+        ...(canNote && { set: (patch: Record<string, unknown>, label?: string) => api["spaces.patchState"](opened.id, patch, label).then((answer) => answer.rev) }),
+      }
+    : undefined;
   let body: ReactNode = null;
   if (content && !shown.length && !board && !hidden)
     body = addAllowed ? (
@@ -926,64 +892,55 @@ export function SpacePage({
           {body}
         </div>
       </div>
-      {askAllowed && bot && (
-        <form
-          className="space-ask"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void ask();
-          }}
-        >
-          <BotAvatar bot={bot} size={26} />
-          {asked && (
-            <span className="space-ask-about">
-              {asked.title}
-              <button type="button" aria-label={"Ask about the whole space instead of " + asked.title} onClick={() => setAboutPanel("")}>
-                <X size={13} />
-              </button>
-            </span>
-          )}
-          <input
-            aria-label={asked ? "Ask " + bot.name + " to change it" : "Ask about this space, or describe a new panel"}
-            placeholder={asked ? "Ask " + bot.name + " to change it" : "Ask about this space, or describe a new panel"}
-            value={text}
-            maxLength={8000}
-            onChange={(e) => setText(e.target.value)}
-          />
-          <button className="space-send" aria-label="Send" disabled={!text.trim() || asking}>
-            <ArrowUp size={16} />
-          </button>
-        </form>
-      )}
       {opened && (
         <OpenedPanel
           key={opened.id}
           title={opened.title}
-          bot={askAllowed ? state.bots.find((b) => b.id === opened.botId) : undefined}
-          asks={asksOf(opened)}
           frameIds={opened.blocks.flatMap((b) => (b.type === "html" ? [b.frame] : []))}
-          initialFullscreen={openedState?.fullscreen}
           close={closePanel}
-          ask={async (said) => {
-            try {
-              const { chatId } = await api["spaces.ask"]({ spaceId: space.id, botId: opened.botId, text: said, panelId: opened.id });
-              closePanel();
-              openNew(chatId);
-            } catch (e) {
-              fail(e);
-            }
-          }}
+          actions={
+            <>
+              {!view && (
+                <button
+                  type="button"
+                  aria-label={"Refresh " + opened.title}
+                  title="Refresh"
+                  disabled={openedBusy}
+                  onClick={() => void api.refreshPanel(opened.id).catch(fail)}
+                >
+                  <RefreshCw size={15} className={openedBusy ? "spin" : undefined} aria-hidden="true" />
+                </button>
+              )}
+              {(canNote || openedNotes > 0) && (
+                <button
+                  type="button"
+                  className={openedNotes > 0 ? "space-opened-notes-btn has-count" : "space-opened-notes-btn"}
+                  aria-label={openedNotes ? (openedNotes === 1 ? "1 note" : openedNotes + " notes") : "Notes"}
+                  title="Notes"
+                  onClick={() => setNotesOf(opened.id)}
+                >
+                  <MessageSquare size={15} aria-hidden="true" />
+                  {openedNotes > 0 && <span>{openedNotes}</span>}
+                </button>
+              )}
+              {!view && (
+                <button
+                  type="button"
+                  aria-label={"Manage " + opened.title}
+                  title={opened.title}
+                  onClick={() => manager.manage(opened.id)}
+                >
+                  <Ellipsis size={16} aria-hidden="true" />
+                </button>
+              )}
+            </>
+          }
         >
-          <PanelCard
-            state={state}
-            panel={{ ...opened, size: "wide" }}
-            fail={fail}
-            readOnly={view}
-            store={{ state: opened.state ?? {}, rev: opened.stateRev ?? 0, ...(canNote && { set: (patch, label) => api["spaces.patchState"](opened.id, patch, label).then((answer) => answer.rev) }) }}
-            when={(t) => spaceWhen(t)}
-            badges={opened.blocks.some((b) => b.type === "html") && <span className="space-app">App</span>}
-            foot={opened.last && <small className="space-last">{lastLine(opened.last)}</small>}
-          />
+          <div className={"space-app-stage" + (openedHtmlOnly ? " full-bleed" : " doc")}>
+            {opened.blocks.map((block, i) => (
+              <Block key={i} block={block} title={opened.title} store={openedStore} />
+            ))}
+          </div>
         </OpenedPanel>
       )}
       {adding && (

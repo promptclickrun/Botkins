@@ -88,15 +88,17 @@ export type HtmlFrameProps = {
   onAnswer?: (text: string) => void;
   /** The whole screen: the page scrolls and zooms by itself. */
   fill?: boolean;
-  /** Adds horizontal padding in `fill` mode; false when hosted inside a padded Page. */
+  /** Adds horizontal padding in `fill` mode; false for edge-to-edge full-screen panels. */
   inset?: boolean;
-  /** In `fill` mode, room under the page's end for what floats over the frame. */
+  /** In `fill` mode, room above the page's start for floating controls and the status bar. */
+  top?: number;
+  /** In `fill` mode, room under the page's end for the home indicator or floating controls. */
   bottom?: number;
   /** The view is a panel's: its saved state. Without it `botkins.state.get()` is {} and `set` is false. */
   state?: FrameState;
 };
 
-export function HtmlFrame({ frame, height, title, onAnswer, fill, inset = true, bottom = 0, state }: HtmlFrameProps) {
+export function HtmlFrame({ frame, height, title, onAnswer, fill, inset = true, top = 0, bottom = 0, state }: HtmlFrameProps) {
   const { colors, dark } = useTheme();
   const supported = usePart("meta")?.capabilities.includes("frames-v1");
   // (The package types its props as `WebViewProps & P` with P undefined by default, which is nothing: P is named here.)
@@ -141,8 +143,8 @@ export function HtmlFrame({ frame, height, title, onAnswer, fill, inset = true, 
   }, [phase, page]);
 
   // The document is built once for a page: a change of theme is told to the page, which stays as it is.
-  const built = useRef<{ page: Loaded; fill: boolean; bottom: number; html: string } | null>(null);
-  if (page && (built.current?.page !== page || built.current.fill !== !!fill || built.current.bottom !== bottom)) built.current = { page, fill: !!fill, bottom, html: framePage(page.html, page.data, theme, { fill, bottom }) };
+  const built = useRef<{ page: Loaded; fill: boolean; top: number; bottom: number; html: string } | null>(null);
+  if (page && (built.current?.page !== page || built.current.fill !== !!fill || built.current.top !== top || built.current.bottom !== bottom)) built.current = { page, fill: !!fill, top, bottom, html: framePage(page.html, page.data, theme, { fill, top, bottom }) };
   useEffect(() => {
     if (phase === "ready") web.current?.injectJavaScript(frameScript({ type: "theme", ...theme }));
   }, [theme, phase]);
@@ -239,8 +241,8 @@ export function HtmlFrame({ frame, height, title, onAnswer, fill, inset = true, 
 
   const view = (
     <View
-      // Full size: the app's own side margin on a full-bleed route, or rounded + minHeight inside a padded Page.
-      style={fill ? (inset ? { flex: 1, paddingHorizontal: space.lg } : { flex: 1, minHeight: 240, borderRadius: radius.md, overflow: "hidden" }) : { height: size, borderRadius: radius.md, overflow: "hidden" }}
+      // Full size: padded for sheet/standalone frame routes, or edge-to-edge full-bleed for app panels.
+      style={fill ? (inset ? { flex: 1, paddingHorizontal: space.lg } : { flex: 1, overflow: "hidden" }) : { height: size, borderRadius: radius.md, overflow: "hidden" }}
       // Seen before the web view takes the touch: this is how the app knows the person is working in the view.
       onTouchStart={() => {
         touched.current = Date.now();
@@ -296,7 +298,7 @@ export function HtmlFrame({ frame, height, title, onAnswer, fill, inset = true, 
         />
       )}
       {phase === "loading" && (
-        <View style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, alignItems: "center", justifyContent: "center", borderRadius: radius.md, backgroundColor: colors.sunken }} accessibilityLabel={"Loading " + name}>
+        <View style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, alignItems: "center", justifyContent: "center", borderRadius: fill && !inset ? 0 : radius.md, backgroundColor: colors.sunken }} accessibilityLabel={"Loading " + name}>
           <ActivityIndicator color={colors.muted} />
         </View>
       )}

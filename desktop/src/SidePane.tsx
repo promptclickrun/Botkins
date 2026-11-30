@@ -478,7 +478,6 @@ export default function SidePane({
           key={fullPanel.id}
           title={fullPanel.title}
           frameIds={fullPanel.kind === "rich_ui" && fullPanel.frame ? [fullPanel.frame] : []}
-          initialFullscreen
           close={() => setFull(null)}
         >
           <div className={"pane-opened " + fullPanel.kind}>

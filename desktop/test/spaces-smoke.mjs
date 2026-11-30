@@ -443,50 +443,28 @@ try {
     await win.locator('html[data-mode="light"]').waitFor();
   }
 
-  // ---- The ask bar starts a chat about the space and opens it.
-  await clearCalls();
-  const askBox = win.getByRole("textbox", { name: "Ask about this space, or describe a new panel" });
-  await askBox.fill("What is left before launch?");
-  await askBox.press("Enter");
-  await expect.poll(() => callsOf("spaces.ask")).toEqual([[{ spaceId: "s_launch", botId: "pip", text: "What is left before launch?" }]]);
-  // The chat is headed by its own name, with its bot's under it.
-  await expect(win.locator(".chathead-title")).toContainText("Pip");
-  await expect.poll(() => callsOf("link.spaces.here")).toContainEqual([null]);
-  console.log("The ask bar asks the first panel's bot and opens its chat; leaving the space says so.");
-
-  // ---- An app panel opens large, with "Ask <bot> to change it" under it; every other panel can be opened too.
-  await toSpace("Launch");
+  // ---- Spaces have no prompt input field; every panel opens as a full-screen app with floating controls and no prompt or suggested chips.
+  await expect(win.locator(".space-ask")).toHaveCount(0);
   await expect(win.getByRole("button", { name: "Open Signups" })).toHaveCount(1);
   await win.getByRole("button", { name: "Open Launch checklist" }).click();
   const openedPanel = win.getByRole("dialog", { name: "Launch checklist" });
-  await expect(openedPanel.getByRole("heading", { name: "Launch checklist" })).toBeVisible();
-  await expect(openedPanel.locator(".space-app")).toHaveText("App");
+  await expect(openedPanel).toHaveClass(/fullscreen/);
   await expect(openedPanel.locator(".html-frame")).not.toHaveClass(/loading/);
+  await expect(openedPanel.locator(".space-ask")).toHaveCount(0);
+  await expect(openedPanel.locator(".space-asks")).toHaveCount(0);
+  await expect(openedPanel.getByRole("button", { name: "Refresh Launch checklist" })).toBeVisible();
+  await expect(openedPanel.getByRole("button", { name: "2 notes" })).toBeVisible();
+  await expect(openedPanel.getByRole("button", { name: "Manage Launch checklist" })).toBeVisible();
   if (shots) await win.screenshot({ path: join(shots, "space-panel-opened-light.png") });
-  await clearCalls();
-  const askLuna = openedPanel.getByRole("textbox", { name: "Ask Luna to change it" });
-  // The panel's asks are chips over the bar, as text. A click puts the words in the field and sends nothing.
-  const chips = openedPanel.getByRole("group", { name: "Ideas to ask Luna" }).getByRole("button");
-  await expect(chips).toHaveText(["Add a press release row", "Compare with **last** launch"]);
-  await expect(openedPanel.locator(".space-asks strong, .space-asks a")).toHaveCount(0);
-  await chips.nth(1).click();
-  await expect(askLuna).toHaveValue("Compare with **last** launch");
-  await expect(askLuna).toBeFocused();
-  await expect(openedPanel).toBeVisible();
-  assert.deepEqual(await callsOf("spaces.ask"), [], "a chip sends nothing");
-  if (shots) await win.screenshot({ path: join(shots, "space-panel-asks-light.png") });
-  await askLuna.fill("Add a row for the press release");
-  await askLuna.press("Enter");
-  await expect.poll(() => callsOf("spaces.ask")).toEqual([[{ spaceId: "s_launch", botId: "luna", text: "Add a row for the press release", panelId: "p_check" }]]);
-  await expect(win.locator(".chathead-title")).toContainText("Luna");
-  // A panel whose bot gave no asks shows no chips: none are made up.
-  await toSpace("Launch");
+  await openedPanel.getByRole("button", { name: "Close" }).click();
+  await expect(openedPanel).toHaveCount(0);
   await win.getByRole("button", { name: "Open Pricing calculator" }).click();
   const openedPrice = win.getByRole("dialog", { name: "Pricing calculator" });
-  await expect(openedPrice.getByRole("textbox", { name: "Ask Pip to change it" })).toBeVisible();
+  await expect(openedPrice).toHaveClass(/fullscreen/);
+  await expect(openedPrice.locator(".space-ask")).toHaveCount(0);
   await expect(openedPrice.locator(".space-asks")).toHaveCount(0);
   await openedPrice.getByRole("button", { name: "Close" }).click();
-  console.log("An app panel opens large; asking there is about that panel and goes to its bot. Its asks fill the field and do not send.");
+  console.log("Panels open full screen with floating controls and no prompt inputs or suggested chips.");
 
   // ---- Add panel: the sheet "New panel".
   await toSpace("Launch");

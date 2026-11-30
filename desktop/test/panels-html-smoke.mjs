@@ -348,16 +348,10 @@ try {
     console.log("An app panel saves on a real click and not by itself; the computer keeps the state and the last line, and the page hears of a change made elsewhere.");
   }
 
-  // ---- sendAnswer hands the text over, not sent. On a computer with Spaces it waits in the ask
-  // bar of the panel's space, about that panel; without them, in the panel's chat's message box.
+  // ---- sendAnswer hands the text over to the panel's chat's message box, not sent.
   await frame.click("#answer");
-  if (await showsSpaces(win)) {
-    await expect(win.getByRole("textbox", { name: "Ask Pip to change it" })).toHaveValue("Plan the launch for Acme");
-    await expect(win.locator(".space-ask-about")).toContainText("Acme dashboard");
-  } else {
-    await expect(win.locator(".chathead").getByRole("heading", { name: "Pip" })).toBeVisible();
-    await expect(win.getByRole("combobox", { name: "Message", exact: true })).toHaveValue("Plan the launch for Acme");
-  }
+  await expect(win.locator(".chathead-title")).toContainText("Pip");
+  await expect(win.getByRole("combobox", { name: "Message", exact: true })).toHaveValue("Plan the launch for Acme");
   assert.equal((await snap()).chats.find((c) => c.id === "chat-panel").messages.length, 0, "the answer was not sent");
   console.log("sendAnswer from the panel hands its text over without sending.");
 
