@@ -58,6 +58,7 @@ import RequestPanel from "./RequestPanel";
 import { ProfileMigrationPrompt, useMigrationPrompt } from "./ProfileSettings";
 import type { Attachment, BoardItem, Bot, Chat, MarketAgentTemplate, MentionInput, Message, State } from "./types";
 import { tokenOf, type DraftMention } from "./MentionMenu";
+import { teammatesForBot } from "./composerAutocomplete";
 import { composeSlashPrompt, type DraftCommand } from "./slashCommand";
 import { applyAppearance, startAppearance } from "./appearance";
 import { BackdropLayer } from "./Backdrop";
@@ -646,7 +647,9 @@ function App() {
     });
   }
   async function send(key: string, options?: { attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; delivery?: "steer" | "queue" }, onDispatch?: () => void) {
-    const prompt = composeSlashPrompt(drafts[key] || "", draftCommands[key]);
+    const fileCount = options?.attachments?.length ?? 0;
+    const rawPrompt = composeSlashPrompt(drafts[key] || "", draftCommands[key]);
+    const prompt = rawPrompt || (fileCount === 1 ? "See the attached file." : fileCount > 1 ? "See the attached files." : "");
     if (!prompt || prompt === "/" || sending) return;
     setSending(true);
     try {
@@ -726,14 +729,18 @@ function App() {
         from: key === "home" ? 0 : chat?.count ?? chat?.messages.length ?? 0,
         queued: new Set((state?.queued?.[id] ?? []).map(q => q.id)),
       } : undefined;
+      const savedDraft = drafts[key];
+      const savedCommand = draftCommands[key] ?? null;
+      const savedMentions = draftMentions[key];
       clear();
       onDispatch?.();
       try {
         await box.send(id, message, () => api.send(id, prompt, legacy ? options : { ...options, clientMessageId }), legacy);
       } catch (error) {
-        setDrafts(prev => ({ ...prev, [key]: [drafts[key], prev[key]].filter(Boolean).join("\n") }));
-        if (draftMentions[key]?.length) setDraftMentions(prev => ({
-          ...prev, [key]: [...draftMentions[key], ...(prev[key] ?? []).filter(m => !draftMentions[key].some(old => tokenOf(old) === tokenOf(m)))],
+        setDrafts(prev => ({ ...prev, [key]: [savedDraft, prev[key]].filter(Boolean).join("\n") }));
+        if (savedCommand) setDraftCommands(prev => ({ ...prev, [key]: prev[key] ?? savedCommand }));
+        if (savedMentions?.length) setDraftMentions(prev => ({
+          ...prev, [key]: [...savedMentions, ...(prev[key] ?? []).filter(m => !savedMentions.some(old => tokenOf(old) === tokenOf(m)))],
         }));
         throw error;
       }
@@ -741,6 +748,7 @@ function App() {
       void api.snapshot().then(receiveSnapshot).catch(fail);
       return true;
     } catch (e) {
+      if (fileCount > 0) throw e;
       fail(e);
     } finally {
       setSending(false);
@@ -778,13 +786,18 @@ function App() {
       key !== "home" &&
       chatPeople.length > 0 &&
       (!state?.remote?.using || state.remote.using.capabilities.includes("chat-typing-v1"));
+    const isGroupChat = key !== "home" && (chat?.botIds?.length ?? 0) > 1;
+    const chatMembers = isGroupChat
+      ? chat!.botIds!.map((id) => state!.bots.find((b) => b.id === id)!).filter(Boolean)
+      : undefined;
+    const chatTeammates = !isGroupChat ? teammatesForBot(state!.bots, target.id, state!.settings.teamwork) : undefined;
     return (
       <Composer
         key={key}
         botId={target.id}
         chatId={key === "home" ? undefined : key}
         listPulls={key !== "home" && !!chat?.projectId && !memberHost && (!state?.remote?.using || state.remote.using.capabilities.includes("prs-v1"))}
-        sourceKey={JSON.stringify([state!.mcpServers, state!.skills, target.skillsOff, target.mcpOff])}
+        sourceKey={JSON.stringify([state!.mcpServers, state!.skills, target.skillsOff, target.mcpOff, state!.plugins?.map((p) => [p.id, p.enabled, p.bots])])}
         draft={drafts[key] || ""}
         placeholder={placeholder}
         model={modelLabel(
@@ -806,15 +819,12 @@ function App() {
         setCommand={(cmd) => setDraftCommands((prev) => ({ ...prev, [key]: cmd }))}
         send={(options, onDispatch) => send(key, options, onDispatch)}
         stop={() => void api.stop(key).catch(fail)}
-        botName={key !== "home" && (chat?.botIds?.length ?? 0) > 1 ? "The group" : target.name}
+        botName={isGroupChat ? "The group" : target.name}
         botLook={target.look}
         botVoice={target.voice}
         startChat={key === "home" ? () => mainChat(target.id) : undefined}
-        members={
-          key !== "home" && (chat?.botIds?.length ?? 0) > 1
-            ? chat!.botIds!.map((id) => state!.bots.find((b) => b.id === id)!).filter(Boolean)
-            : undefined
-        }
+        members={chatMembers}
+        teammates={chatTeammates?.length ? chatTeammates : undefined}
         people={chatPeople.length ? chatPeople : undefined}
         onTyping={canTyping ? (active) => void api["link.chat.typing"](key, active).catch(() => {}) : undefined}
       />

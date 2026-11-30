@@ -854,6 +854,17 @@ export function rescopeResult(name, hostId, result) {
       ...(hasText(result.chatId) && { chatId: s(result.chatId) }),
     };
   }
+  if (name === "mentionables" && result && typeof result === "object" && !Array.isArray(result)) {
+    return {
+      ...result,
+      ...(Array.isArray(result.projects) && {
+        projects: result.projects.map((p) => (p && typeof p === "object" && hasText(p.id) ? { ...p, id: s(p.id) } : p)),
+      }),
+      ...(Array.isArray(result.bots) && {
+        bots: result.bots.map((b) => (b && typeof b === "object" && hasText(b.id) ? { ...b, id: s(b.id) } : b)),
+      }),
+    };
+  }
   if (name === "mentionables" && Array.isArray(result)) {
     return result.map((item) => (item && typeof item === "object" && hasText(item.id) && item.kind === "bot" ? { ...item, id: s(item.id) } : item));
   }

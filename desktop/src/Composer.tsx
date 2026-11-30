@@ -17,6 +17,10 @@ import {
 import type { Attachment, Bot, BotLook, BotVoice, Capability, MentionInput } from "./types";
 import { draftPulls } from "../desktop/remote/client/pr-reference";
 import {
+  filterSlashOptions,
+  sharedCatalogCache,
+} from "./composerAutocomplete";
+import {
   applyCommandOption,
   isSideCommand,
   parseSlashInput,
@@ -51,6 +55,8 @@ type Props = {
   pickModel?: () => void;
   /** Group chat members: typing @ offers them and "everyone". Group chats are text only. */
   members?: Bot[];
+  /** Teammates available to @mention in a one-bot chat (when Teamwork is on). */
+  teammates?: Bot[];
   /** Other people in this chat: typing @ offers them to notify with a mention. */
   people?: { id: string; name: string; hint?: string }[];
   /** Called when the user starts or stops typing in a multi-person chat. */
@@ -94,6 +100,7 @@ export default function Composer({
   modelProvider,
   pickModel,
   members,
+  teammates,
   people,
   onTyping,
   mentions = NO_MENTIONS,
@@ -108,14 +115,14 @@ export default function Composer({
   const references = chatId ? draftPulls(draft) : [];
   const [focused, focus] = useState(false);
   const [dismissed, dismiss] = useState(false);
-  const [choices, setChoices] = useState<Capability[]>([]);
+  const [choices, setChoices] = useState<Capability[]>(() => sharedCatalogCache.peek(botId, chatId, sourceKey)?.choices ?? []);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [index, setIndex] = useState(0);
   const input = useRef<HTMLTextAreaElement>(null);
   const listId = useId();
-  // "@" and "#" at the caret open the mention menu: people/bots in the chat, or projects, wiki pages and files.
-  const [caret, setCaret] = useState(0);
+  // "@" and "#" at the caret open the mention menu: people/bots/teammates in the chat, or projects, wiki pages and files.
+  const [caret, setCaret] = useState(draft.length);
   const onTypingRef = useRef(onTyping);
   onTypingRef.current = onTyping;
   const typingRef = useRef<{ clear: (() => void) | null; lastSent: number }>({ clear: null, lastSent: 0 });
@@ -166,11 +173,10 @@ export default function Composer({
     focused &&
     !dismissed &&
     !!trigger &&
-    (trigger.sigil === "#" || !!members?.length || !!people?.length) &&
     !picked.some((t) => (trigger.sigil + trigger.query).startsWith(t));
-  const found = useMentionables(triggerOpen && trigger?.sigil === "#", chatId, botId);
+  const found = useMentionables(triggerOpen && (trigger?.sigil === "#" || trigger?.sigil === "@"), chatId, botId);
   const pulls = useProjectPulls(listPulls && triggerOpen && trigger?.sigil === "#" ? chatId : undefined, trigger?.query ?? "");
-  const mentionChoices = trigger ? mentionOptions(trigger.sigil, trigger.query, found.data, members, pulls.value?.items, people) : [];
+  const mentionChoices = trigger ? mentionOptions(trigger.sigil, trigger.query, found.data, members, pulls.value?.items, people, teammates) : [];
   // Spaces are allowed while the text still matches something.
   const mentioning = triggerOpen && (!/\s/.test(trigger!.query) || mentionChoices.length > 0 || pulls.loading);
   const mentionAt = Math.min(index, Math.max(0, mentionChoices.length - 1));
@@ -245,54 +251,76 @@ export default function Composer({
   }
   async function submit(queue = false) {
     stopTyping();
+    setAttachError("");
+    const submittedFiles = files;
     let dispatched = false;
-    const sent = await send({
-      delivery: queue ? "queue" : "steer",
-      ...(files.length && { attachments: files }),
-      ...(quote && { quote }),
-      ...(mentions.length && { mentions: mentions.map(toInput) }),
-    }, () => {
-      dispatched = true;
-      setFiles([]);
-      setMentions([]);
-      setPicked([]);
-      setAttachError("");
-      reply?.setQuote("");
-    });
-    if (dispatched && !sent) {
-      setFiles(current => [...files, ...current.filter(f => !files.some(old => old.path === f.path))]);
-      if (quote) reply?.setQuote(current => current || quote);
+    try {
+      const sent = await send({
+        delivery: queue ? "queue" : "steer",
+        ...(submittedFiles.length && { attachments: submittedFiles }),
+        ...(quote && { quote }),
+        ...(mentions.length && { mentions: mentions.map(toInput) }),
+      }, () => {
+        dispatched = true;
+        setFiles([]);
+        setMentions([]);
+        setPicked([]);
+        setAttachError("");
+        reply?.setQuote("");
+      });
+      if (dispatched && !sent) {
+        setFiles((current) => [...submittedFiles, ...current.filter((f) => !submittedFiles.some((old) => old.path === f.path))]);
+        if (quote) reply?.setQuote((current) => current || quote);
+      }
+    } catch (e) {
+      if (dispatched) {
+        setFiles((current) => [...submittedFiles, ...current.filter((f) => !submittedFiles.some((old) => old.path === f.path))]);
+        if (quote) reply?.setQuote((current) => current || quote);
+      }
+      setAttachError(e instanceof Error ? e.message : String(e));
     }
   }
   useEffect(() => {
+    const cached = sharedCatalogCache.peek(botId, chatId, sourceKey);
     if (!showCatalog) {
-      setChoices([]);
+      if (cached) setChoices(cached.choices);
       setError("");
       setLoading(false);
       return;
     }
     let active = true;
     let again: ReturnType<typeof setTimeout> | undefined;
-    setChoices([]);
+    if (cached) {
+      setChoices(cached.choices);
+      setLoading(false);
+    } else {
+      setChoices([]);
+      setLoading(true);
+    }
     setError("");
-    setLoading(true);
-    // An MCP server that is still starting has no tools to list yet. While the menu stays open,
-    // it is read again until every server has settled (for up to about a minute).
-    const load = (tries: number) =>
-      window.botkins
-        .catalog(botId, chatId)
+    // Cache per chat/bot and refresh automatically when `sourceKey` (skills/tools/MCP) changes.
+    // While an MCP server is still starting, re-poll until every server has settled.
+    const load = (tries: number, force = false) =>
+      sharedCatalogCache
+        .load(botId, chatId, sourceKey, (b, c) => window.botkins.catalog(b, c), { force })
         .then((data) => {
           if (!active) return;
           setChoices(data.choices);
-          if (tries < 20 && data.servers.some((s) => s.status === "pending")) again = setTimeout(() => void load(tries + 1), 3000);
+          if (tries < 20 && data.servers.some((s) => s.status === "pending")) {
+            again = setTimeout(() => void load(tries + 1, true), 3000);
+          }
         })
         .catch((e) => {
-          if (active) setError(String(e.message || e));
+          if (active && !cached) setError(String(e.message || e));
         })
         .finally(() => {
           if (active) setLoading(false);
         });
-    void load(0);
+    if (!sharedCatalogCache.isFresh(botId, chatId, sourceKey)) {
+      void load(0, false);
+    } else if (cached?.servers.some((s) => s.status === "pending")) {
+      again = setTimeout(() => void load(1, true), 3000);
+    }
     return () => {
       active = false;
       clearTimeout(again);
@@ -322,23 +350,7 @@ export default function Composer({
           kind: parent!.kind,
         }))
       : choices;
-  const rank = (c: Capability) => {
-    const names = [c.command, c.name, ...(c.aliases ?? [])].map((n) =>
-      n.toLowerCase(),
-    );
-    if (names.includes(query)) return 0;
-    if (names.some((n) => n.startsWith(query))) return 1;
-    return 2;
-  };
-  const matches = options
-    .filter(
-      (c) =>
-        (!busy || c.duringTurn || attachedOptionMode) &&
-        [c.command, c.name, c.source, c.description, ...(c.aliases ?? [])].some(
-          (t) => t?.toLowerCase().includes(query),
-        ),
-    )
-    .sort((a, b) => rank(a) - rank(b));
+  const matches = filterSlashOptions(options, query, busy, attachedOptionMode);
   const visible =
     (showCatalog && (slash?.mode !== "subcommand" || (!!parent?.options?.length && !!matches.length))) ||
     (attachedOptionMode && !!matches.length);
@@ -496,7 +508,10 @@ export default function Composer({
           onPaste={(e) => {
             if (e.clipboardData.files.length && fromFiles(e.clipboardData.files)) e.preventDefault();
           }}
-          onFocus={() => focus(true)}
+          onFocus={(e) => {
+            focus(true);
+            setCaret(e.currentTarget.selectionStart ?? draft.length);
+          }}
           onBlur={() => {
             focus(false);
             stopTyping();
@@ -578,7 +593,7 @@ export default function Composer({
             }
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
-              if (!sending && hasContent && !(visible && loading))
+              if (!sending && (busy ? hasContent : ready) && !(visible && loading))
                 void submit();
             }
           }}
@@ -641,7 +656,7 @@ export default function Composer({
               className="send-glass"
               aria-label={busy && !side ? "Guide reply" : "Send message"}
               title={busy && !side ? "Guide the current reply when supported, or send after it finishes" : undefined}
-              disabled={sending || (!command && (!draft.trim() || draft.trim() === "/"))}
+              disabled={sending || (!command && !files.length && (!draft.trim() || draft.trim() === "/"))}
             />
           )}
         </div>
