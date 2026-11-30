@@ -94,8 +94,36 @@ export function usageData({ input, output, cacheRead, cacheWrite, includesCache 
 }
 
 /** A tool Botkins gives a bot. `skipPermission` marks Botkins' own tools, which never ask. */
-export function defineTool(name, { description, parameters, handler, skipPermission = true, defer = "never", family }) {
-  return { name, description, parameters, handler, skipPermission, defer, ...(family ? { family } : {}) };
+export function defineTool(
+  name,
+  {
+    description,
+    shortDescription,
+    fullDescription,
+    parameters,
+    fullParameters,
+    inputExamples,
+    searchHint,
+    handler,
+    skipPermission = true,
+    defer = "never",
+    family,
+  },
+) {
+  return {
+    name,
+    description,
+    ...(shortDescription ? { shortDescription } : {}),
+    ...(fullDescription ? { fullDescription } : {}),
+    parameters,
+    ...(fullParameters ? { fullParameters } : {}),
+    ...(Array.isArray(inputExamples) && inputExamples.length ? { inputExamples } : {}),
+    ...(searchHint ? { searchHint } : {}),
+    handler,
+    skipPermission,
+    defer,
+    ...(family ? { family } : {}),
+  };
 }
 
 const SCHEMA_VALUES = new Set(["enum", "const", "default", "examples"]);

@@ -6,6 +6,7 @@ import { maxChangesField } from "./hill-climber.mjs";
 import { defaultProactive, proactiveField } from "./proactive-settings.mjs";
 import { taskLimitField } from "./task-limits.mjs";
 import { defaultWorkspacePrune, workspacePruneField } from "./workspace-prune.mjs";
+import { MODEL_TOOL_LOADING_VALUES, normalizeModelToolLoading } from "./tool-defer.mjs";
 
 // The app's themes, each in light and dark, and the fonts a person can read it in
 // (desktop/themes.json, written by scripts/build-themes.mjs; the same as the phone app's). The
@@ -239,6 +240,9 @@ export const defaultSettings = {
   proactive: defaultProactive,
   // Automatic workspace pruning (desktop/workspace-prune.mjs). Off by default.
   workspacePrune: { ...defaultWorkspacePrune },
+  // Per-model tool loading override: { [modelKey]: "auto" | "all" | "defer" }.
+  // Local and small models fall back to loading all tools unless overridden here.
+  modelToolLoading: {},
   clarify: ["missing"],
   clarificationInstructions: "",
   notifications: {
@@ -490,6 +494,25 @@ export function changeSettings(settings, patch) {
           throw new Error("Choose haiku, sonnet, or opus for Claude artifacts.");
         next.claudeArtifactModel = value;
         break;
+      case "modelToolLoading": {
+        if (!value || typeof value !== "object" || Array.isArray(value))
+          throw new Error("Invalid model tool loading map");
+        const merged = { ...(settings.modelToolLoading ?? {}) };
+        for (const [k, v] of Object.entries(value)) {
+          const key = String(k || "").trim();
+          if (!key || key.length > 160 || key.includes("\0"))
+            throw new Error("Invalid model key in modelToolLoading");
+          if (v === null || v === "" || v === "default") {
+            delete merged[key];
+            continue;
+          }
+          if (!MODEL_TOOL_LOADING_VALUES.includes(v))
+            throw new Error("Choose auto, all, or defer for modelToolLoading");
+          merged[key] = v;
+        }
+        next.modelToolLoading = normalizeModelToolLoading(merged);
+        break;
+      }
       case "macTools":
         // A phone can ask for setPreferences, so this one is refused here: only the app's own window may change it.
         throw new Error("iMessage and Mail tools can be changed only in Botkins on the computer, under Settings › MCP servers.");

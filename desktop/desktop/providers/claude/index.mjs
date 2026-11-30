@@ -168,15 +168,19 @@ class ClaudeSession extends ProviderSession {
   async options(extra = {}) {
     const { provider, spec } = this;
     const servers = Object.fromEntries(Object.entries(await serversWithTokens(spec)).filter(([name]) => name !== BRIDGE).map(([name, server]) => [name, sdkServer(server)]));
-    // Botkins' tools are always in the prompt: looking them up first would cost a model call every turn.
-    if (this.bridge) servers[BRIDGE] = { type: "http", url: this.bridge.url, headers: this.bridge.headers, alwaysLoad: true };
+    const hasDeferred = Array.isArray(spec.tools) && spec.tools.some((tool) => tool?.defer === "auto");
+    // When native deferral is active for this turn, let Claude Code defer tools marked
+    // _meta["anthropic/alwaysLoad"]: false while keeping core/always tools loaded.
+    // Otherwise keep the whole bridge always loaded so no extra ToolSearch turn is spent.
+    if (this.bridge) servers[BRIDGE] = { type: "http", url: this.bridge.url, headers: this.bridge.headers, alwaysLoad: !hasDeferred };
     const effort = this.model.reasoningEffort;
     const binary = await provider.locate();
     // What Claude Code says this model can do; unknown models get the plain options.
     const info = ((await provider.capabilities().catch(() => null))?.models ?? []).find((m) => m.value === this.model.model);
+    const baseEnv = await provider.env();
     return {
       cwd: spec.folder,
-      env: await provider.env(),
+      env: hasDeferred ? { ...baseEnv, ENABLE_TOOL_SEARCH: "auto" } : baseEnv,
       ...(binary && { pathToClaudeCodeExecutable: binary }),
       model: this.model.model,
       ...(info?.supportsFastMode && this.model.fastMode === "fast" && { settings: { fastMode: true } }),

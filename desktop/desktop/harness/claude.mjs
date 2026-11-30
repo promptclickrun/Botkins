@@ -162,6 +162,8 @@ export const listedTools = (tools, names = toolNames(tools)) =>
       name: names.of(tool.name),
       description: typeof tool.description === "string" ? tool.description : "",
       parameters: toolSchema(tool.input_schema),
+      ...(tool.defer_loading === true && { defer_loading: true }),
+      ...(Array.isArray(tool.input_examples) && tool.input_examples.length && { input_examples: tool.input_examples }),
       handler: async () => {
         throw new Error("Denied: only Botkins runs tools.");
       },
@@ -196,7 +198,14 @@ export function extraBody(body, listed) {
   }
   if (Number.isInteger(body?.max_tokens) && body.max_tokens > 0) out.max_tokens = body.max_tokens;
   if (Array.isArray(body?.stop_sequences) && body.stop_sequences.length && body.stop_sequences.every((stop) => typeof stop === "string" && stop)) out.stop_sequences = body.stop_sequences;
-  if (listed.length) out.tools = listed.map((tool) => ({ name: PREFIX + tool.name, description: tool.description, input_schema: tool.parameters }));
+  if (listed.length)
+    out.tools = listed.map((tool) => ({
+      name: PREFIX + tool.name,
+      description: tool.description,
+      input_schema: tool.parameters,
+      ...(tool.defer_loading === true && { defer_loading: true }),
+      ...(Array.isArray(tool.input_examples) && tool.input_examples.length && { input_examples: tool.input_examples }),
+    }));
   return out;
 }
 

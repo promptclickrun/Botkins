@@ -752,13 +752,14 @@ export class Routines {
       people.needs(action);
       return found;
     };
-    const tool = (name, description, properties, required, handler) =>
+    const tool = (name, description, properties, required, handler, extra = {}) =>
       defineTool(name, {
         family: "routines",
         description,
         parameters: { type: "object", properties, required, additionalProperties: false },
         skipPermission: true,
         defer: "never",
+        ...extra,
         handler: async (args) => {
           if (task.stopped || ws.closing || !run || ws.active.get(chat.id) !== task)
             throw new Error("This turn is no longer active");
@@ -770,13 +771,22 @@ export class Routines {
     const str = { type: "string" };
     const cadenceProps = {
       cadence: { type: "string", enum: CADENCES },
-      time: { type: "string", description: "24-hour HH:MM, for once, daily, weekdays and weekly" },
+      time: { type: "string", description: "HH:MM (24h) for once/daily/weekdays/weekly" },
       days: { type: "array", items: { type: "string", enum: DAY_NAMES }, description: "For weekly" },
-      date: { type: "string", description: "YYYY-MM-DD, for once" },
-      cron: { type: "string", description: "Five cron fields, for custom" },
-      timezone: { type: "string", description: "IANA time zone. Defaults to " + localZone() },
+      date: { type: "string", description: "YYYY-MM-DD for once" },
+      cron: { type: "string", description: "5-field cron for custom" },
+      timezone: { type: "string", description: "IANA zone (default " + localZone() + ")" },
     };
-    const deliverProp = {
+    const deliverPropCompact = {
+      deliver: {
+        type: "object",
+        description: "Destination: routine (default), chat (for chat reminders; optional chatId), feed, idea, goal (optional category), or none.",
+        properties: { to: { type: "string", enum: DELIVER_TARGETS }, chatId: str, category: { type: "string", enum: GOAL_CATEGORIES } },
+        required: ["to"],
+        additionalProperties: false,
+      },
+    };
+    const deliverPropFull = {
       deliver: {
         type: "object",
         description:
@@ -790,7 +800,19 @@ export class Routines {
         additionalProperties: false,
       },
     };
-    const notifyProp = {
+    const notifyPropCompact = {
+      notify: { type: "boolean", description: "false runs quietly; default notifies." },
+      notifyTargets: {
+        type: "object",
+        description: "Optional recipients from routine_notify_targets ({ people?, devices? }).",
+        properties: {
+          people: { type: "array", items: str },
+          devices: { type: "array", items: str },
+        },
+        additionalProperties: false,
+      },
+    };
+    const notifyPropFull = {
       notify: { type: "boolean", description: "false makes the routine run quietly: no notification on the computer or the phone when it finishes. Leave it out to notify, which is the usual way." },
       notifyTargets: {
         type: "object",
@@ -916,18 +938,59 @@ export class Routines {
         ),
       );
     }
+    const scriptPropsCompact = {
+      script: {
+        type: "string",
+        description: "Optional shell script (approval card required; null removes on update). See routine_create/tool_get for env vars & wakeAgent contract.",
+      },
+      followUp: {
+        type: "boolean",
+        description: "With script: true wakes you with instructions + output unless last line is {\"wakeAgent\": false}.",
+      },
+    };
+    const ROUTINE_CREATE_FULL_DESC =
+      "Create a scheduled routine. Use a script when the check is deterministic (status, file, API, count); the model runs only when the script wakes it (followUp). Results go to `deliver`; notifies unless `notify: false`. For one Today panel use today_routine. " +
+      "Use instructions alone only when each run needs judgment: every run is a model turn (*/15 is about 96 a day). " +
+      "`deliver` is the routine chat, this/another chat, Feed, Ideas, Goals, or none; `notifyTargets` picks who is alerted (today_routine refreshes one fixed Today/space panel silently with failure-only alerts). " +
+      "Write instructions as what you should do then, e.g. \"Remind the person to review their inbox.\" With a script and followUp, they are what you do with the script's output. " +
+      "Confirm only relevant settings the person has not already specified (cadence/timezone, delivery destination, notification preference). A script is shown to the person whole in an approval card and saved only on their yes. " +
+      "Resolve relative dates from the current runtime date and the person's or routine's timezone.";
+    const ROUTINE_CREATE_SHORT_DESC =
+      "Create a scheduled routine. Use a script when the check is deterministic (status, file, API, count); the model runs only when the script wakes it (followUp). Results go to `deliver`; notifies unless `notify: false`. For one Today panel use today_routine. Instructions alone cost a model turn per run (*/15 is about 96 a day). Resolve relative dates from the current runtime date.";
+    const ROUTINE_UPDATE_FULL_DESC =
+      "Change one of your routines: its name, instructions, script and followUp (null script turns it back into instructions), schedule, where its result goes (deliver), or who it notifies (notify / notifyTargets). Supply only what changes; a new schedule needs cadence and its fields. " +
+      "Turn a polling routine that mostly finds nothing into a script with followUp: the script checks, and you run only when it wakes you. A change to a routine with a script shows the person the whole script, its schedule and follow-up for a yes.";
+    const ROUTINE_UPDATE_SHORT_DESC =
+      "Update a routine's name, instructions, script and followUp (null removes script), schedule, deliver, or notify/notifyTargets. Supply only changed fields.";
+    const ROUTINE_CREATE_EXAMPLES = [
+      {
+        name: "Morning inbox reminder",
+        instructions: "Remind the person to review their inbox.",
+        cadence: "weekdays",
+        time: "08:30",
+        deliver: { to: "chat" },
+      },
+      {
+        name: "Watch build status",
+        script: "status=$(curl -fsS https://example.com/health)\n[ \"$status\" = \"ok\" ] && echo '{\"wakeAgent\": false}' || echo \"Unhealthy: $status\"",
+        followUp: true,
+        instructions: "Report the failing health check concisely.",
+        cadence: "custom",
+        cron: "*/30 * * * *",
+        deliver: { to: "chat" },
+      },
+    ];
+    const ROUTINE_UPDATE_EXAMPLES = [
+      { id: "routine-chat-id", cadence: "daily", time: "09:00", notify: false },
+      { id: "routine-chat-id", script: null, instructions: "Send a brief weekly summary." },
+    ];
     // A scheduled, routine or task run can't create routines, so unattended work can't multiply itself.
     if (!run?.scheduleId && !run?.taskId)
       tools.push(
         tool(
           "routine_create",
-          "Create a scheduled routine. Use a script when the check is deterministic (status, file, API, count); the model runs only when the script wakes it (followUp). Results go to `deliver`; notifies unless `notify: false`. For one Today panel use today_routine. " +
-            "Use instructions alone only when each run needs judgment: every run is a model turn (*/15 is about 96 a day). " +
-            "`deliver` is the routine chat, this/another chat, Feed, Ideas, Goals, or none; `notifyTargets` picks who is alerted (today_routine refreshes one fixed Today/space panel silently with failure-only alerts). " +
-            "Write instructions as what you should do then, e.g. \"Remind the person to review their inbox.\" With a script and followUp, they are what you do with the script's output. " +
-            "Confirm only relevant settings the person has not already specified (cadence/timezone, delivery destination, notification preference). A script is shown to the person whole in an approval card and saved only on their yes. " +
-            "Resolve relative dates from the current runtime date and the person's or routine's timezone.",
-          { name: str, instructions: str, ...scriptProps, ...cadenceProps, ...deliverProp, ...notifyProp },
+          ROUTINE_CREATE_SHORT_DESC,
+          { name: str, instructions: str, ...scriptProps, ...cadenceProps, ...deliverPropCompact, ...notifyPropCompact },
           ["name", "cadence"],
           async (a) => {
             if (this.list(bot.id).length >= 25) throw new Error("You already have 25 routines. Ask the person which to remove first.");
@@ -953,14 +1016,24 @@ export class Routines {
             const found = this.find(chatId);
             return { ...this.view(found.chat, found.entry), ...(warnings.length && { warnings }) };
           },
+          {
+            shortDescription: "Create a scheduled routine (instructions or script + followUp) with cadence, delivery, and notifications.",
+            fullDescription: ROUTINE_CREATE_FULL_DESC,
+            fullParameters: {
+              type: "object",
+              properties: { name: str, instructions: str, ...scriptProps, ...cadenceProps, ...deliverPropFull, ...notifyPropFull },
+              required: ["name", "cadence"],
+              additionalProperties: false,
+            },
+            inputExamples: ROUTINE_CREATE_EXAMPLES,
+          },
         ),
       );
     tools.push(
       tool(
         "routine_update",
-        "Change one of your routines: its name, instructions, script and followUp (null script turns it back into instructions), schedule, where its result goes (deliver), or who it notifies (notify / notifyTargets). Supply only what changes; a new schedule needs cadence and its fields. " +
-          "Turn a polling routine that mostly finds nothing into a script with followUp: the script checks, and you run only when it wakes you. A change to a routine with a script shows the person the whole script, its schedule and follow-up for a yes.",
-        { ...id, name: str, instructions: str, ...scriptProps, ...cadenceProps, ...deliverProp, ...notifyProp },
+        ROUTINE_UPDATE_SHORT_DESC,
+        { ...id, name: str, instructions: str, ...scriptPropsCompact, ...cadenceProps, ...deliverPropCompact, ...notifyPropCompact },
         ["id"],
         async (a) => {
           const { entry: before } = owned(a.id);
@@ -994,6 +1067,17 @@ export class Routines {
             { resolveNames: true, warnings },
           );
           return { ...this.view(ws.chat(a.id), entry), ...(warnings.length && { warnings }) };
+        },
+        {
+          shortDescription: "Update an existing routine's name, schedule, instructions, script/followUp, delivery, or notifications.",
+          fullDescription: ROUTINE_UPDATE_FULL_DESC,
+          fullParameters: {
+            type: "object",
+            properties: { ...id, name: str, instructions: str, ...scriptProps, ...cadenceProps, ...deliverPropFull, ...notifyPropFull },
+            required: ["id"],
+            additionalProperties: false,
+          },
+          inputExamples: ROUTINE_UPDATE_EXAMPLES,
         },
       ),
       tool("routine_pause", "Pause one of your routines.", id, ["id"], (a) => {

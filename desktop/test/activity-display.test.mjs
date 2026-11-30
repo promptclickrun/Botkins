@@ -228,3 +228,48 @@ test("link baseParts enriches run summaries with stepKinds, stepCount, failedCou
   assert.equal(parts.runs[1].stepCount, 1);
   assert.equal(parts.runs[1].failedCount, undefined);
 });
+
+test("deferred tool_call wrappers are hidden and tool_search/tool_get lookups fold quietly while keeping real inner tools", () => {
+  assert.equal(toolKind("tool_call"), null);
+  assert.equal(toolKind("tool_search"), null);
+  assert.equal(toolKind("tool_get"), null);
+  assert.equal(toolKind("ToolSearch"), null);
+
+  const steps = [
+    step("lu1", "tool_search", { input: JSON.stringify({ query: "calendar routine" }) }),
+    step("lu2", "tool_get", { input: JSON.stringify({ name: "routine_create" }) }),
+    step("wrap", "tool_call", { input: JSON.stringify({ name: "phone_calendar_events" }) }),
+    step("s1", "phone_calendar_events", { via: "tool_call" }),
+    step("s2", "routine_list", { via: "tool_call" }),
+    step("s3", "routine_create", { via: "tool_call" }),
+    step("s4", "workflow_list", { via: "tool_call" }),
+    step("s5", "today_publish", { via: "tool_call" }),
+  ];
+
+  const openGroups = groupForOpenMode(steps);
+  const shownNames = openGroups.flatMap((g) => g.steps.map((s) => s.name));
+  assert.deepEqual(shownNames, ["phone_calendar_events", "routine_list", "routine_create", "workflow_list", "today_publish"]);
+  assert.ok(!shownNames.includes("tool_call"));
+  assert.ok(!shownNames.includes("tool_search"));
+  assert.ok(!shownNames.includes("tool_get"));
+
+  const parts = baseParts(
+    {
+      runs: [
+        {
+          id: "r-defer",
+          chatId: "c1",
+          title: "Plan week",
+          time: 1_795_000_002_000,
+          status: "Completed",
+          steps,
+        },
+      ],
+    },
+    {},
+  );
+  assert.equal(parts.runs[0].stepCount, 5);
+  assert.ok(!parts.runs[0].summary.includes("tool_call"));
+  assert.ok(!parts.runs[0].summary.includes("tool_search"));
+});
+

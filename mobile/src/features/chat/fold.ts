@@ -1,5 +1,6 @@
 // Display choices and the words for a turn’s activity rail.
 import type { Run, Step } from "@/link/types";
+import { isBridgeWrapperTool, isLookupStep, toolKind } from "./activityModel";
 
 /** Settings › Chat › Steps. folded: activity rail only. show (Open): the live island (islandModel.ts). failed: failed steps only. */
 export type StepsChoice = "folded" | "show" | "failed";
@@ -86,7 +87,8 @@ export function inlineFoldLabel(fold: { line: string; run: Run }): { label: stri
 /** Summary for the always-on "Turn activity" entry in a held reply's menu; undefined when the run has no activity. */
 export function runActivityMenuSummary(run: Run | undefined): { detail?: string; failed: boolean } | undefined {
   if (!run) return undefined;
-  const steps = run.steps ?? [];
+  const steps = (run.steps ?? []).filter((step) => !isBridgeWrapperTool(step.name) && !(isLookupStep(step) && step.status !== "Failed"));
+  const usedTools = (run.usedTools ?? []).filter((name) => toolKind(name) !== null);
   const thoughts = (run.reasoning ?? []).filter((entry) => entry.text.trim().length > 0);
   const hasActivity = steps.length > 0
     || thoughts.length > 0
@@ -95,9 +97,9 @@ export function runActivityMenuSummary(run: Run | undefined): { detail?: string;
     || !!run.teamwork?.length
     || !!run.taskHandoffs?.length
     || !!run.summary
-    || !!run.usedTools?.length;
+    || usedTools.length > 0;
   if (!hasActivity) return undefined;
-  const totalSteps = steps.length || (run.usedTools?.length ?? 0);
+  const totalSteps = steps.length || usedTools.length;
   const failedCount = steps.filter((step) => step.status === "Failed").length;
   if (run.status === "Working") {
     return { detail: liveLine(totalSteps), failed: failedCount > 0 };

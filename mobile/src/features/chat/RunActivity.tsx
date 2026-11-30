@@ -19,7 +19,7 @@ import { compactNumber, duration } from "@/state/time";
 import { UpdateBody } from "./Aside";
 import { Badge, EmptyState, Group, Label, Markdown, Row, Sheet, space, T, Tap, type Tone, useTheme } from "@/ui";
 import { CommandCard, DiffCard, KindIcon, StepDetailView } from "./ActivityWidgets";
-import { isCodingKind, parseStepInput, stepHeadline, summarizeSteps, visibleSteps } from "./activityModel";
+import { formatLookupLine, isCodingKind, isLookupStep, lookupSteps, parseStepInput, stepHeadline, summarizeSteps, visibleSteps } from "./activityModel";
 import { type Chapter, crewOf, isLive, storyChapters, type StoryUpdate } from "./activityStory";
 import { clockOffset, countWords, failedTail, openChapters } from "./crew";
 import { TodoList } from "./TodoList";
@@ -65,7 +65,7 @@ export function StepRow({ step, chatId, runId, startOpen = false, helperName, fo
         <StepMark status={step.status} />
       ) : (
         <View style={{ width: 24, height: 24, alignItems: "center", justifyContent: "center" }}>
-          <KindIcon kind={parsed.kind} size={17} color={colors.muted} />
+          <KindIcon kind={isLookupStep(effectiveStep) ? "search-files" : parsed.kind} size={17} color={colors.muted} />
         </View>
       )}
       <View style={{ flex: 1, minWidth: 0 }}>
@@ -111,6 +111,11 @@ export function StepRow({ step, chatId, runId, startOpen = false, helperName, fo
           ) : (
             <StepDetailView step={effectiveStep} />
           )}
+          {!!effectiveStep.via && (
+            <T variant="footnote" color="faint">
+              via {effectiveStep.via}
+            </T>
+          )}
         </View>
       )}
     </View>
@@ -132,6 +137,7 @@ function UpdateText({ chatId, text }: { chatId: string; text: string }) {
 /** A chapter's work in one line: an icon and a count for each kind ("3 files · 2 searches · 1 web"). */
 function CountLine({ chapter }: { chapter: Chapter<Step> }) {
   const { colors } = useTheme();
+  const lookups = lookupSteps(chapter.steps);
   return (
     <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", flexWrap: "wrap", columnGap: space.md, rowGap: 2 }}>
       {chapter.counts.map((count) => (
@@ -142,6 +148,14 @@ function CountLine({ chapter }: { chapter: Chapter<Step> }) {
           </T>
         </View>
       ))}
+      {chapter.counts.length === 0 && lookups.length > 0 && (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+          <KindIcon kind="search-files" size={14} color={colors.muted} />
+          <T variant="footnote" color="muted">
+            {formatLookupLine(lookups.length, { running: chapter.running })}
+          </T>
+        </View>
+      )}
       {chapter.failed > 0 && (
         <T variant="footnote" weight="600" color="danger">
           {chapter.failed + " failed"}

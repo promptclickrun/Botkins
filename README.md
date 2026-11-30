@@ -71,7 +71,7 @@ Pair the phone app, and your team goes with you.
 
 ### Tools and connections
 
-- **Per-bot tool policy.** Choose **Always**, **On demand**, or **Off** per tool family or individual tool in each bot's **Tools** settings (desktop and phone), or from a terminal with `botkins bots tools list <bot>` and `botkins bots tools set <bot> <family|tool> <always|deferred|off>`.
+- **Per-bot tool policy & on-demand loading.** Choose **Always**, **On demand**, or **Off** per tool family or individual tool in each bot's **Tools** settings (desktop and phone), or from a terminal with `botkins bots tools list <bot>` and `botkins bots tools set <bot> <family|tool> <always|deferred|off>`. Only **Always** tools are sent directly on every turn; **On demand** tools stay out of the prompt until needed and are loaded through native deferral (Copilot SDK, Claude Code MCP search) or Botkins' `tool_search` / `tool_get` / `tool_call` bridge, keeping the prompt prefix cache-stable while showing the real tool names in activity.
 - **Skills.** Teach every bot a task once with a `SKILL.md` folder.
 - **MCP servers.** Add local or remote servers. Sign in with a key, a header or OAuth.
 - **Plugins.** Browse GitHub plugin catalogs. Review what a plugin declares before you install it.

@@ -12,8 +12,16 @@ const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const MAX_BODY = 8_000_000;
 
 const inputSchema = (tool) => typedSchema(tool.parameters ?? { type: "object", properties: {} });
-/** What a backend lists: each tool's name, description and schema. */
-const signature = (tools) => JSON.stringify([...tools.values()].map((tool) => [tool.name, tool.description ?? "", inputSchema(tool)]));
+/** Optional MCP `_meta` hints for harnesses (like Claude Code) that support native per-tool deferral. */
+function toolMeta(tool) {
+  const meta = {};
+  if (tool.defer === "auto") meta["anthropic/alwaysLoad"] = false;
+  else if (tool.defer === "never") meta["anthropic/alwaysLoad"] = true;
+  if (typeof tool.searchHint === "string" && tool.searchHint.trim()) meta["anthropic/searchHint"] = tool.searchHint.trim();
+  return Object.keys(meta).length ? meta : undefined;
+}
+/** What a backend lists: each tool's name, description, schema and deferral hint. */
+const signature = (tools) => JSON.stringify([...tools.values()].map((tool) => [tool.name, tool.description ?? "", inputSchema(tool), tool.defer ?? "never"]));
 /** Tells the backends listening on an address that its tools changed. */
 function notify(endpoint) {
   const event = "event: message\ndata: " + JSON.stringify({ jsonrpc: "2.0", method: "notifications/tools/list_changed" }) + "\n\n";
@@ -194,11 +202,15 @@ export class ToolBridge {
         return ok({});
       case "tools/list":
         return ok({
-          tools: [...endpoint.tools.values()].map((tool) => ({
-            name: tool.name,
-            description: tool.description ?? "",
-            inputSchema: inputSchema(tool),
-          })),
+          tools: [...endpoint.tools.values()].map((tool) => {
+            const meta = toolMeta(tool);
+            return {
+              name: tool.name,
+              description: tool.description ?? "",
+              inputSchema: inputSchema(tool),
+              ...(meta && { _meta: meta }),
+            };
+          }),
         });
       case "tools/call": {
         const tool = endpoint.tools.get(params?.name);

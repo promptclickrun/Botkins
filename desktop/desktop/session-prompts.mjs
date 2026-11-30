@@ -119,7 +119,12 @@ export function toolChanges(known, current, { untold = [], missing: told = [] } 
 export const digest = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 /** A tool as the model is told of it: what is compared and kept. Whether it asks first, and its handler, are the turn's own. */
-const declared = ({ name, description, parameters }) => ({ name, description, parameters: parameters ?? null });
+const declared = ({ name, description, parameters, defer }) => ({
+  name,
+  description,
+  parameters: parameters ?? null,
+  ...(defer && defer !== "never" ? { defer } : {}),
+});
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 /**

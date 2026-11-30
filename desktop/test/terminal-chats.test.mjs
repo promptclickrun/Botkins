@@ -558,3 +558,41 @@ test("the terminal opens Main chat, resets its context in place and resumes its 
   assert.equal(set.json().value, "new");
   assert.deepEqual(await client.call("preferences.get", "proactive.chatMode"), { "proactive.chatMode": "new" });
 });
+
+test("chats messages --json reports real inner tool names and never tool_call or lookup wrappers", { skip }, async (t) => {
+  const { botkins, client, chatWith, workspace } = await service(t);
+  await client.call("bots.add", { name: "Nova" });
+  const chatId = await chatWith("Nova", "Weekly", ["Plan my week", "Done"]);
+  const chat = workspace.chat(chatId);
+  chat.messages[0].runId = "run-defer-1";
+  chat.messages[1].runId = "run-defer-1";
+  workspace.state.runs.unshift({
+    id: "run-defer-1",
+    chatId,
+    title: "Plan my week",
+    time: Date.now(),
+    status: "Completed",
+    steps: [
+      { id: "lu1", name: "tool_search", status: "Done" },
+      { id: "lu2", name: "tool_get", status: "Done" },
+      { id: "w1", name: "tool_call", status: "Done" },
+      { id: "s1", name: "phone_calendar_events", status: "Done", via: "tool_call" },
+      { id: "s2", name: "routine_list", status: "Done", via: "tool_call" },
+      { id: "s3", name: "routine_create", status: "Done", via: "tool_call" },
+      { id: "s4", name: "workflow_list", status: "Done", via: "tool_call" },
+      { id: "s5", name: "today_publish", status: "Done", via: "tool_call" },
+    ],
+  });
+
+  const res = await botkins(["chats", "messages", "Weekly", "--json"]);
+  assert.equal(res.exit, 0, res.err);
+  const assistant = res.json().messages.find((m) => m.role === "assistant");
+  assert.deepEqual(assistant.tools, [
+    "phone_calendar_events",
+    "routine_list",
+    "routine_create",
+    "workflow_list",
+    "today_publish",
+  ]);
+});
+

@@ -345,6 +345,29 @@ export function isLazyStep(step) {
   return !!step && lazyStepMeta.has(step);
 }
 
+function catalogSearchText(entry) {
+  const parts = [];
+  if (entry?.name) {
+    parts.push(String(entry.name), String(entry.name).replace(/[_./-]+/g, " "));
+  }
+  if (entry?.family) parts.push(String(entry.family));
+  if (entry?.short_description) parts.push(String(entry.short_description));
+  if (typeof entry?.full_definition_json === "string" && entry.full_definition_json) {
+    try {
+      const def = JSON.parse(entry.full_definition_json);
+      if (typeof def?.description === "string") parts.push(def.description);
+      const props = def?.parameters?.properties;
+      if (props && typeof props === "object") {
+        for (const [k, v] of Object.entries(props)) {
+          parts.push(k, k.replace(/[_-]+/g, " "));
+          if (typeof v?.description === "string") parts.push(v.description.slice(0, 200));
+        }
+      }
+    } catch {}
+  }
+  return parts.join(" ");
+}
+
 /**
  * Open a SQLite database with Botkins pragmas and ensure schema exists.
  */
@@ -1100,6 +1123,59 @@ export class SqliteWorkspaceStore {
       ),
       deleteBotToolUsageForBot: db.prepare("DELETE FROM tool_usage WHERE bot_id = ?"),
     };
+
+    // Optional FTS5 full-text index for tool_search; gracefully falls back to in-memory BM25 if unavailable.
+    this._hasFts5 = false;
+    try {
+      db.exec(
+        `CREATE VIRTUAL TABLE IF NOT EXISTS tool_catalog_fts USING fts5(
+          name,
+          family,
+          short_description,
+          search_text,
+          tokenize='unicode61'
+        );`,
+      );
+      this._stmt.deleteCatalogFts = db.prepare("DELETE FROM tool_catalog_fts WHERE name = ?");
+      this._stmt.insertCatalogFts = db.prepare(
+        "INSERT INTO tool_catalog_fts (name, family, short_description, search_text) VALUES (?, ?, ?, ?)",
+      );
+      this._stmt.countCatalogFts = db.prepare("SELECT COUNT(*) AS n FROM tool_catalog_fts");
+      this._stmt.searchCatalogFts = db.prepare(
+        `SELECT name, family, short_description, bm25(tool_catalog_fts, 4.0, 2.0, 2.0, 1.0) AS score
+         FROM tool_catalog_fts
+         WHERE tool_catalog_fts MATCH ?
+         ORDER BY score ASC, name ASC
+         LIMIT ?`,
+      );
+      this._hasFts5 = true;
+      // Backfill FTS5 index if tool_catalog already has rows from an earlier run.
+      const ftsCount = Number(this._stmt.countCatalogFts.get()?.n ?? 0);
+      if (ftsCount === 0) {
+        const existing = this._stmt.selectAllCatalog.all();
+        if (existing.length > 0) {
+          this.db.exec("BEGIN IMMEDIATE");
+          try {
+            for (const row of existing) {
+              this._stmt.insertCatalogFts.run(
+                row.name,
+                row.family,
+                row.short_description,
+                catalogSearchText(row),
+              );
+            }
+            this.db.exec("COMMIT");
+          } catch (error) {
+            try {
+              this.db.exec("ROLLBACK");
+            } catch {}
+            throw error;
+          }
+        }
+      }
+    } catch {
+      this._hasFts5 = false;
+    }
   }
 
   /**
@@ -2407,6 +2483,7 @@ export class SqliteWorkspaceStore {
     let updated = 0;
     let removed = 0;
     let unchanged = 0;
+    const ftsNeedsBackfill = this._hasFts5 && Number(this._stmt.countCatalogFts.get()?.n ?? 0) !== existing.size;
 
     this.db.exec("BEGIN IMMEDIATE");
     try {
@@ -2414,7 +2491,7 @@ export class SqliteWorkspaceStore {
         if (!entry?.name || seen.has(entry.name)) continue;
         seen.add(entry.name);
         const prev = existing.get(entry.name);
-        if (prev && prev.hash === entry.hash && prev.family === entry.family) {
+        if (prev && prev.hash === entry.hash && prev.family === entry.family && !ftsNeedsBackfill) {
           unchanged++;
           continue;
         }
@@ -2426,12 +2503,23 @@ export class SqliteWorkspaceStore {
           entry.hash,
           Number.isFinite(entry.updated_at) ? entry.updated_at : now,
         );
-        if (prev) updated++;
+        if (this._hasFts5) {
+          this._stmt.deleteCatalogFts.run(entry.name);
+          this._stmt.insertCatalogFts.run(
+            entry.name,
+            entry.family,
+            entry.short_description,
+            catalogSearchText(entry),
+          );
+        }
+        if (prev && prev.hash === entry.hash && prev.family === entry.family) unchanged++;
+        else if (prev) updated++;
         else added++;
       }
       for (const oldName of existing.keys()) {
         if (!seen.has(oldName)) {
           this._stmt.deleteCatalogEntry.run(oldName);
+          if (this._hasFts5) this._stmt.deleteCatalogFts.run(oldName);
           removed++;
         }
       }
@@ -2446,6 +2534,50 @@ export class SqliteWorkspaceStore {
       throw error;
     }
     return { total: seen.size, added, updated, removed, unchanged };
+  }
+
+  /** Whether SQLite FTS5 is available for `tool_search`. */
+  hasToolCatalogFts() {
+    return !this.closed && !!this._hasFts5;
+  }
+
+  /**
+   * Full-text search `tool_catalog_fts` using FTS5 BM25 ranking.
+   * Returns `null` if FTS5 is unavailable so callers can fall back to in-memory BM25.
+   * Note: SQLite FTS5 `bm25()` returns negative numbers where more-negative = better match;
+   * we return positive relevance scores (`-score`) so callers can sort descending.
+   */
+  searchToolCatalogFts(query, { family = null, allowedNames = null, limit = 32 } = {}) {
+    if (!this.hasToolCatalogFts()) return null;
+    const tokens = String(query ?? "")
+      .toLowerCase()
+      .split(/[^a-z0-9]+/i)
+      .filter((t) => t.length >= 1);
+    if (!tokens.length) return [];
+    // Prefix-match each token and combine with OR so multi-word natural queries rank tools
+    // matching more tokens higher while still returning partial matches.
+    const ftsQuery = tokens.map((t) => `"${t.replace(/"/g, "")}"*`).join(" OR ");
+    const cap = Math.max(1, Math.min(200, Math.floor(Number(limit)) || 32));
+    try {
+      const rows = this._stmt.searchCatalogFts.all(ftsQuery, Math.max(cap * 4, 64));
+      const out = [];
+      for (const row of rows) {
+        if (family && row.family !== family) continue;
+        if (allowedNames && !allowedNames.has(row.name)) continue;
+        // Convert SQLite's negative bm25 score into a positive relevance score.
+        const raw = Number(row.score);
+        out.push({
+          name: row.name,
+          family: row.family,
+          short_description: row.short_description,
+          score: Number.isFinite(raw) ? -raw : 0,
+        });
+        if (out.length >= cap) break;
+      }
+      return out;
+    } catch {
+      return null;
+    }
   }
 
   /**

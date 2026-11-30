@@ -19,6 +19,7 @@ import { defaultProactive } from "../proactive-settings.mjs";
 import { TASK_LIMITS, taskLimits } from "../task-limits.mjs";
 import { usageCsv } from "../usage.mjs";
 import { defaultWorkspacePrune, MAX_KEEP_DAYS, MIN_KEEP_DAYS, PRUNE_MODES, workspacePruneField } from "../workspace-prune.mjs";
+import { MODEL_TOOL_LOADING_VALUES, normalizeModelToolLoading } from "../tool-defer.mjs";
 import { ControlError } from "./socket.mjs";
 
 const bad = (message, code = "BAD_ARGUMENT") => new ControlError(message, code);
@@ -89,6 +90,7 @@ export const PREFERENCES = {
   "workspacePrune.auto": switches("Automatically prune old workspace runs at startup and once a day"),
   "workspacePrune.keepDays": { type: "int", min: MIN_KEEP_DAYS, max: MAX_KEEP_DAYS, about: "Days of run history to keep before auto-pruning (1 to 3650)" },
   "workspacePrune.mode": choice(PRUNE_MODES, "How auto-pruning compacts old runs: trim (drop tool inputs/outputs) or delete (remove old runs)"),
+  modelToolLoading: { type: "model-map", about: "Per-model tool loading overrides as model=auto|all|defer|default pairs (comma-separated or JSON)" },
 };
 /** What each choice of the preference `harness` is, in a sentence. */
 export const HARNESS_ABOUT = {
@@ -132,6 +134,7 @@ function wholeSettings(settings = {}) {
     sidebar: sidebarField(settings.sidebar),
     proactive: { ...defaultProactive, ...settings.proactive },
     workspacePrune: workspacePruneField(settings.workspacePrune),
+    modelToolLoading: normalizeModelToolLoading(settings.modelToolLoading),
     // The limits in force: the person's setting, else the environment's, else the default.
     tasksMax: taskLimits(settings).tasksMax,
     tasksPerBot: taskLimits(settings).tasksPerBot,
@@ -222,6 +225,39 @@ function parsePreference(key, spec, value) {
       const n = typeof value === "number" ? value : typeof value === "string" && /^\d{1,4}$/.test(value.trim()) ? Number(value.trim()) : NaN;
       if (!spec.values.includes(n)) throw refuse("one of " + spec.values.join(", "));
       return n;
+    }
+    case "model-map": {
+      let obj = null;
+      if (value && typeof value === "object" && !Array.isArray(value)) {
+        obj = value;
+      } else if (typeof value === "string") {
+        const trimmed = value.trim();
+        if (!trimmed || trimmed.toLowerCase() === "none") return {};
+        if (trimmed.startsWith("{")) {
+          try { obj = JSON.parse(trimmed); } catch { throw refuse("a JSON object or model=auto|all|defer|default pairs"); }
+        } else {
+          obj = {};
+          for (const part of trimmed.split(",")) {
+            const item = part.trim();
+            if (!item) continue;
+            const eq = item.indexOf("=");
+            if (eq <= 0) throw refuse("model=auto|all|defer|default pairs");
+            obj[item.slice(0, eq).trim()] = item.slice(eq + 1).trim().toLowerCase();
+          }
+        }
+      }
+      if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+        throw refuse("a JSON object or model=auto|all|defer|default pairs");
+      }
+      const out = {};
+      for (const [k, v] of Object.entries(obj)) {
+        const mk = String(k || "").trim();
+        if (!mk || mk.length > 160 || mk.includes("\0")) throw refuse("valid model keys");
+        if (v === null || v === "" || v === "default") { out[mk] = null; continue; }
+        if (!MODEL_TOOL_LOADING_VALUES.includes(v)) throw refuse("values of auto, all, defer, or default");
+        out[mk] = v;
+      }
+      return out;
     }
     default:
       throw refuse("a different value");

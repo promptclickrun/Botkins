@@ -78,6 +78,7 @@ const KEYS = [
   ["workspacePrune.auto", "on | off", "Automatically prune old workspace runs at startup and once a day"],
   ["workspacePrune.keepDays", "1 to 3650", "Days of run history to keep before auto-pruning"],
   ["workspacePrune.mode", "trim | delete", "How auto-pruning compacts old runs: trim or delete"],
+  ["modelToolLoading", "model=auto|all|defer|default (comma-separated or JSON) | none", "Per-model override for deferred tool loading"],
 ];
 /** The keys, for the help of `preferences set`. */
 export const PREFERENCE_KEYS = KEYS.map(([key]) => key);
@@ -98,7 +99,7 @@ const WIDENS = {
   "proactive.enabled": (now, word) => (ON.includes(word) && now !== true ? { gives: "Every bot that has its own Proactive agent switched on then wakes on its own, reads what its tools reach (such as your inbox and calendar) and messages you, with nobody watching. Each wake uses the model.", question: "Turn on the Proactive agent for this computer?" } : null),
   "background.runAtStartup": (now, word) => (ON.includes(word) && now !== true ? { lead: "This changes this computer.", gives: "Botkins then starts when you log in to this computer. This adds a login item to this computer.", question: "Make Botkins start when you log in to this computer?" } : null),
 };
-const asText = (value) => (Array.isArray(value) ? (value.length ? value.join(", ") : "none") : typeof value === "boolean" ? (value ? "on" : "off") : String(value));
+const asText = (value) => (Array.isArray(value) ? (value.length ? value.join(", ") : "none") : typeof value === "boolean" ? (value ? "on" : "off") : value && typeof value === "object" ? (Object.keys(value).length ? JSON.stringify(value) : "none") : String(value));
 const cell = (value) => {
   if (typeof value !== "string") return asText(value);
   const plain = safe(value);

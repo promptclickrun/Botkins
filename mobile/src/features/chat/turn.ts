@@ -14,7 +14,7 @@
 // its calls. Fold finished steps determines whether the work collapses once the turn ends.
 import { isSilentMessage } from "../../../link-host/silent-reply.mjs";
 import type { Message, PanePanel, Reasoning, Run, Step, Subagent } from "@/link/types";
-import { isStepCoveredByRail } from "./activityModel";
+import { isBridgeWrapperTool, isLookupStep, isStepCoveredByRail, stepHeadline } from "./activityModel";
 import { crewOf, finishedCrewLine } from "./activityStory";
 import { isAnswerReceipt } from "./agentRailModel";
 import { crewFace } from "./crew";
@@ -316,7 +316,7 @@ const WORDS: Record<string, [string, string]> = {
   panel: ["Updated a panel", "Updated panels %d times"],
   tool: ["Used a tool", "Used %d tools"],
 };
-const QUIET = /^(report_intent|think|thinking|task_complete|read_agent|list_agents)$/;
+const QUIET = /^(report_intent|think|thinking|task_complete|read_agent|list_agents|tool_search|tool_get|toolsearch|tool_call)$/;
 
 function toolKind(name: string): string | null {
   const n = name.toLowerCase();
@@ -357,6 +357,7 @@ export function inputField(input: string | undefined, ...names: string[]): strin
 
 /** A step as a line. A question the bot asked reads as one ("Asked you: Which one?"). */
 export function stepLabel(step: Step): string {
+  if (isLookupStep(step)) return stepHeadline(step);
   if (/^(ask_user|ask)$/i.test(step.name)) {
     const question = inputField(step.input, "question", "prompt", "message");
     if (question) return "Asked you: " + question;
@@ -470,7 +471,13 @@ export function chatTimeline(input: TimelineInput): Item[] {
     return [{ kind: "live", key: "live", run, steps: visible, thinking, reasoningIds, text, liveFrom, bodyMode, ...(foldFinished && { reserve: true as const }) }];
   };
   /** Under a turn under way, in every mode: its status line, which becomes the fold line where the turn folds. */
-  const visibleRunSteps = (run: Run) => (run.steps ?? []).filter((step) => !isStepCoveredByRail(step, run));
+  const visibleRunSteps = (run: Run) =>
+    (run.steps ?? []).filter(
+      (step) =>
+        !isStepCoveredByRail(step, run) &&
+        !isBridgeWrapperTool(step.name) &&
+        !(isLookupStep(step) && step.status !== "Failed"),
+    );
   const hasAgentRail = (run: Run) => !!(run.teamwork?.length || run.taskHandoffs?.length);
   const agentRailItem = (run: Run): Item => ({ kind: "agent-rail", key: "ar:" + run.id, run });
   /** Under a turn under way, in every mode: its status line, which becomes the fold line where the turn folds. */

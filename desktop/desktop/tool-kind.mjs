@@ -20,10 +20,15 @@ const kinds = [
   [/^today_/, "panel"],
 ];
 // Bookkeeping that says nothing about the work itself.
-const quiet = /^(report_intent|think|thinking|task_complete|read_agent|list_agents)$/;
+const quiet = /^(report_intent|think|thinking|task_complete|read_agent|list_agents|tool_search|tool_get|toolsearch|tool_call)$/;
+const lookup = /^(tool_search|tool_get|toolsearch)$/;
+
+export function isLookupTool(name) {
+  return lookup.test(String(name || "").toLowerCase().trim());
+}
 
 export function toolKind(name) {
-  const n = String(name || "").toLowerCase();
-  if (quiet.test(n)) return null;
+  const n = String(name || "").toLowerCase().trim();
+  if (!n || quiet.test(n)) return null;
   return kinds.find(([re]) => re.test(n))?.[1] ?? "tool";
 }

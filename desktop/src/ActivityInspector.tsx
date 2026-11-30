@@ -269,6 +269,7 @@ function Detail({ row, run, files, onCrew }: { row: Row; run: Run; files?: ChatF
         <span>Ran at {clock(step.started - start)}</span>
         {step.finished && <span>Took {took(step.finished - step.started)}</span>}
         {step.source && <span>{step.source}</span>}
+        {step.via && <span>via {step.via}</span>}
       </div>
       <StepDetailBody step={step} chatId={run.chatId} runId={run.id} />
       {onCrew && classifyStep(step) === "helper" && run.agents?.some((agent) => agent.id === step.id) && (

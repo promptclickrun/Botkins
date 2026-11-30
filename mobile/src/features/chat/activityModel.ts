@@ -71,7 +71,9 @@ const KIND_PATTERNS: [RegExp, StepKind][] = [
   [/^today_/, "panel"],
 ];
 
-const QUIET_TOOL = /^(report_intent|think|thinking|task_complete|read_agent|list_agents)$/;
+const QUIET_TOOL = /^(report_intent|think|thinking|task_complete|read_agent|list_agents|tool_search|tool_get|toolsearch|tool_call)$/;
+const LOOKUP_TOOL = /^(tool_search|tool_get|toolsearch)$/i;
+const BRIDGE_WRAPPER_TOOL = /^tool_call$/i;
 /** Tools whose bot-to-bot interaction renders as a dedicated agent-message rail card when backed by run.teamwork or run.taskHandoffs. */
 export const RAIL_COVERED_TEAMWORK_TOOL = /^(ask_teammate|list_node_files|node_read_file|node_write_file|node_mkdir|node_move_file|node_delete_file|node_stat_file|node_search_files|node_exec|node_which|node_screen_info|node_screen_capture|node_screen_input|node_notify)$/i;
 export const RAIL_COVERED_TASK_TOOL = /^task_create$/i;
@@ -242,6 +244,32 @@ const RUNNING_WORDS: Record<StepKind, [string, string]> = {
   tool: ["Running a tool", "Running %d tools"],
 };
 
+export function isLookupTool(name?: string | null): boolean {
+  return LOOKUP_TOOL.test(String(name || "").trim());
+}
+
+export function isBridgeWrapperTool(name?: string | null): boolean {
+  return BRIDGE_WRAPPER_TOOL.test(String(name || "").trim());
+}
+
+export function isLookupStep(step?: Pick<Step, "name" | "source"> | null): boolean {
+  return !!step && !step.source && isLookupTool(step.name);
+}
+
+export function lookupSteps<S extends Pick<Step, "name" | "source">>(steps?: readonly S[]): S[] {
+  const out: S[] = [];
+  for (const s of steps ?? []) {
+    if (isLookupStep(s)) out.push(s);
+  }
+  return out;
+}
+
+export function formatLookupLine(count: number, opts?: { running?: boolean }): string {
+  if (count <= 0) return "";
+  if (opts?.running) return count === 1 ? "Looking up a tool" : `Looking up ${count} tools`;
+  return count === 1 ? "Looked up 1 tool" : `Looked up ${count} tools`;
+}
+
 export function toolKind(name?: string | null): StepKind | null {
   const n = String(name || "").toLowerCase().trim();
   if (!n || QUIET_TOOL.test(n)) return null;
@@ -254,6 +282,7 @@ export function toolKind(name?: string | null): StepKind | null {
 export function classifyStep(step?: Step | null): StepKind | null {
   if (!step) return null;
   if (step.source) return "tool";
+  if (isBridgeWrapperTool(step.name)) return null;
   const kind = toolKind(step.name);
   if (!kind && step.status === "Failed") return "tool";
   return kind;
@@ -480,6 +509,18 @@ function firstLine(text: string, maxChars = 100): string {
 export function stepHeadline(step: Step, parsed: ParsedStepInput = parseStepInput(step)): string {
   const kind = parsed.kind;
   const running = step.status === "Running";
+  if (isLookupStep(step)) {
+    const lower = String(step.name || "").toLowerCase().trim();
+    const obj = parseJsonObject(step.input);
+    if (lower === "tool_get") {
+      const target = typeof obj?.name === "string" ? obj.name.trim() : "";
+      if (target) return (running ? "Loading tool: " : "Loaded tool: ") + clipChars(target, 60);
+      return running ? "Loading tool definition" : "Loaded tool definition";
+    }
+    const query = typeof obj?.query === "string" ? obj.query.trim() : typeof obj?.family === "string" ? obj.family.trim() : "";
+    if (query) return (running ? "Looking up tools: " : "Looked up tools: ") + clipChars(query, 60);
+    return running ? "Looking up tools" : "Looked up tools";
+  }
   if (kind === "command") {
     return parsed.description || (parsed.command ? firstLine(parsed.command, 88) : null) || step.label || (running ? "Running command" : "Ran a command");
   }

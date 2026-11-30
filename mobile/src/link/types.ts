@@ -824,6 +824,8 @@ export type Step = {
   more?: boolean;
   /** The computer can stop this helper or background command on its own: `stopHelper` ("stop-helper-v1"). Set only while it runs. */
   stoppable?: boolean;
+  /** How this step was invoked when run through a deferral bridge (e.g. "tool_call"). */
+  via?: string;
 };
 /** One step's input and output, read when the step is opened (`link.step`). */
 export type StepDetail = { input?: string; output?: string };
