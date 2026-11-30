@@ -1,7 +1,7 @@
 // "@" and "#" mentions and the Teamwork rail, in an isolated data folder. No Copilot turns unless BOTKINS_LIVE=1.
 // Seeds a project, a chat and a file in Pip's folder; picks each from the composer menus, removes chips and
-// checks what Send passes (the send IPC is wrapped, so no model turn runs). "@" opens a menu only in a group
-// chat. Then checks a stored chat with sent mentions and teammate asks.
+// checks what Send passes (the send IPC is wrapped, so no model turn runs). "@" opens teammates and records
+// in a one-bot chat, and members + "everyone" in a group chat. Then checks a stored chat with sent mentions and teammate asks.
 // Set BOTKINS_MENTION_SHOTS to a folder to save light and dark screenshots.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
@@ -110,14 +110,14 @@ try {
   await expect(page.getByRole("listbox", { name: "Commands, skills and tools" })).toHaveCount(0);
   console.log("me@example.com and C# open no menu; / still opens commands.");
 
-  // "@" in a chat with one bot has nothing to offer, so it opens no menu.
-  await typeAtEnd("@");
-  await noMenu();
-  await entry().fill("");
+  // "@" in a one-bot chat offers teammates and records (projects, wiki, files).
   await typeAtEnd("ask @sc");
-  await noMenu();
+  const atOneBot = page.getByRole("listbox", { name: "Mention a person, bot, project, page or file" });
+  await expect(atOneBot.getByRole("group", { name: "Teammates" }).getByRole("option")).toHaveText([/@Scout/]);
+  await page.keyboard.press("Enter");
+  await expect(entry()).toHaveValue("ask @Scout ");
   await entry().fill("");
-  console.log("@ opens no menu in a chat with one bot.");
+  console.log("@ lists teammates and inserts @Scout in a one-bot chat.");
 
   await typeAtEnd("#42");
   await page.getByRole("option", { name: /#42 Fix/ }).click();
@@ -188,9 +188,9 @@ try {
   await page.locator("main").getByText("Mentions group").first().click();
   await expect(entry()).toBeVisible();
   await typeAtEnd("@");
-  const members = page.getByRole("listbox", { name: "Mention a bot" });
+  const members = page.getByRole("listbox", { name: "Mention a person, bot, project, page or file" });
   await expect(members.getByRole("group", { name: "Bots" })).toBeVisible();
-  await expect(members.getByRole("option")).toHaveText([/@Pip/, /@Scout/, /@everyone/]);
+  await expect(members.getByRole("group", { name: "Bots" }).getByRole("option")).toHaveText([/@Pip/, /@Scout/, /@everyone/]);
   await page.keyboard.type("Sc");
   await expect(members.getByRole("option")).toHaveCount(1);
   await expect(members.getByRole("option")).toContainText("@Scout");
@@ -201,7 +201,7 @@ try {
   await expect(chips()).toHaveCount(0);
   // A query that matches nothing shows one muted line; Escape closes and keeps the text.
   await typeAtEnd("@zzz");
-  await expect(page.getByRole("listbox", { name: "Mention a bot" })).toContainText("No matching bots");
+  await expect(page.getByRole("listbox", { name: "Mention a person, bot, project, page or file" })).toContainText("No matching people, bots or records");
   await page.keyboard.press("Escape");
   await noMenu();
   await expect(entry()).toHaveValue("@Scout @zzz");

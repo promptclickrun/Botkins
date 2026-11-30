@@ -1,10 +1,12 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { Calls, PullRequest } from "../desktop/remote/client/types";
-import { pullReference } from "../desktop/remote/client/pr-reference";
 import { GitPullRequest, BookOpen, FileText, FolderKanban, Newspaper, User, Users, X } from "lucide-react";
 import { BotAvatar } from "./Avatar";
+import { buildMentionOptions, findTrigger, type MentionOptionBase } from "./composerAutocomplete";
 import type { Bot, Mention, MentionInput, Mentionables } from "./types";
 import "./mentions.css";
+
+export { findTrigger };
 
 /** A mention picked in the composer: what is sent, plus the label typed into the message. */
 export type DraftMention = Exclude<Mention, { kind: "label" }>;
@@ -60,13 +62,6 @@ export function useMentionables(active: boolean, chatId: string | undefined, bot
   return { data, error, loading: active && !data && !error };
 }
 
-/** The "@" or "#" being typed at the caret: at the start of the message or after whitespace, never inside a word. */
-export function findTrigger(draft: string, caret: number) {
-  const m = /(?:^|\s)([@#])([^\n@#]{0,60})$/.exec(draft.slice(0, caret));
-  if (!m || /^\s/.test(m[2])) return null;
-  return { sigil: m[1] as "@" | "#", query: m[2], start: caret - m[2].length - 1 };
-}
-
 export function useProjectPulls(chatId: string | undefined, query: string) {
   const [result, setResult] = useState<{ chatId: string; query: string; value: ReturnType<Calls["link.pullRequests"]> }>();
   useEffect(() => {
@@ -85,7 +80,7 @@ export function useProjectPulls(chatId: string | undefined, query: string) {
 
 export type MentionOption = {
   key: string;
-  group: "People" | "Bots" | "Projects" | "Wiki" | "Files" | "Pull requests";
+  group: MentionOptionBase["group"];
   name: string;
   hint?: string;
   tag?: string;
@@ -96,7 +91,24 @@ export type MentionOption = {
   mention?: DraftMention;
 };
 
-const LIMIT = 50;
+function iconFor(item: MentionOptionBase): ReactNode {
+  switch (item.kind) {
+    case "person":
+      return <User size={15} aria-hidden="true" />;
+    case "bot":
+      return item.bot ? <BotAvatar bot={item.bot} size={22} /> : <Users size={15} aria-hidden="true" />;
+    case "everyone":
+      return <Users size={15} aria-hidden="true" />;
+    case "project":
+      return <MentionIcon kind="project" size={15} />;
+    case "wiki":
+      return <MentionIcon kind="wiki" size={15} />;
+    case "file":
+      return <MentionIcon kind="file" size={15} />;
+    case "pr":
+      return <GitPullRequest size={15} aria-hidden="true" />;
+  }
+}
 
 /** The menu's options for a trigger, grouped and filtered by the typed text. */
 export function mentionOptions(
@@ -106,85 +118,18 @@ export function mentionOptions(
   members: Bot[] | undefined,
   pulls: PullRequest[] = [],
   people: { id: string; name: string; hint?: string }[] = [],
+  teammates: Bot[] | undefined = undefined,
 ): MentionOption[] {
-  const q = query.toLowerCase();
-  const hit = (...texts: (string | undefined)[]) => texts.some((t) => t?.toLowerCase().includes(q));
-  const ranked = <T extends { name: string }>(list: T[]) =>
-    list
-      .map((item, i) => ({ item, rank: item.name.toLowerCase().startsWith(q) ? 0 : 1, i }))
-      .sort((a, b) => a.rank - b.rank || a.i - b.i)
-      .map((r) => r.item)
-      .slice(0, LIMIT);
-  const out: MentionOption[] = [];
-  if (sigil === "@") {
-    if (people.length) {
-      for (const p of ranked(people.filter((person) => hit(person.name, person.hint))))
-        out.push({
-          key: "person:" + p.id,
-          group: "People",
-          name: "@" + p.name,
-          hint: p.hint,
-          icon: <User size={15} aria-hidden="true" />,
-          token: "@" + p.name,
-        });
-    }
-    if (members?.length) {
-      const bots = [
-        ...members.map((b) => ({ id: b.id, name: b.name, hint: b.role, bot: b as Bot | undefined })),
-        { id: "everyone", name: "everyone", hint: "Every member answers", bot: undefined },
-      ].filter((b) => hit(b.name, b.id === "everyone" ? "everyone" : b.hint));
-      for (const b of bots)
-        out.push({
-          key: "bot:" + b.id,
-          group: "Bots",
-          name: "@" + b.name,
-          hint: b.hint,
-          icon: b.bot ? <BotAvatar bot={b.bot} size={22} /> : <Users size={15} aria-hidden="true" />,
-          token: "@" + b.name,
-        });
-    }
-    return out;
-  }
-  const projects = (data?.projects ?? []).filter((p) => hit(p.name, p.hint));
-  // The chat's own project comes first.
-  for (const p of ranked(projects).sort((a, b) => Number(!!b.current) - Number(!!a.current)))
-    out.push({
-      key: "project:" + p.id,
-      group: "Projects",
-      name: p.name,
-      hint: p.hint,
-      tag: p.current ? "This chat" : undefined,
-      icon: <MentionIcon kind="project" size={15} />,
-      token: "#" + p.name,
-      mention: { kind: "project", id: p.id, label: p.name },
-    });
-  const pages = (data?.wiki ?? []).map((p) => ({ ...p, name: p.title }));
-  for (const p of ranked(pages.filter((p) => hit(p.title, p.hint))))
-    out.push({
-      key: "wiki:" + p.path,
-      group: "Wiki",
-      name: p.title,
-      hint: p.hint,
-      icon: <MentionIcon kind="wiki" size={15} />,
-      token: "#" + p.title,
-      mention: { kind: "wiki", path: p.path, label: p.title },
-    });
-  for (const f of ranked((data?.files ?? []).filter((f) => hit(f.name, f.folder, f.where))))
-    out.push({
-      key: "file:" + f.path,
-      group: "Files",
-      name: f.name,
-      hint: [f.folder, f.where].filter(Boolean).join(" · "),
-      icon: <MentionIcon kind="file" size={15} />,
-      token: "#" + f.name,
-      mention: { kind: "file", path: f.path, label: f.name },
-    });
-  for (const pull of pulls) out.push({
-    key: "pr:" + pull.number, group: "Pull requests", name: "#" + pull.number + " " + pull.title,
-    hint: [pull.draft && pull.state === "open" ? "draft" : pull.state, pull.author].filter(Boolean).join(" · "),
-    token: pullReference(pull), icon: <GitPullRequest size={15} aria-hidden="true" />,
-  });
-  return out;
+  return buildMentionOptions({ sigil, query, data, members, teammates, pulls, people }).map((item) => ({
+    key: item.key,
+    group: item.group,
+    name: item.name,
+    hint: item.hint,
+    tag: item.tag,
+    icon: iconFor(item),
+    token: item.token,
+    ...(item.mention && { mention: item.mention }),
+  }));
 }
 
 /** The "@" or "#" popup, in the "/" menu's look and listbox pattern. */
@@ -207,15 +152,15 @@ export function MentionMenu({
   filtered: boolean;
   pick: (i: number) => void;
 }) {
-  const label = sigil === "#" ? "Mention a project, wiki page or file" : "Mention a person or bot";
+  const label = sigil === "#" ? "Mention a project, wiki page or file" : "Mention a person, bot, project, page or file";
   const empty =
     sigil === "#"
       ? filtered
         ? "No matching projects, pages or files"
         : "No projects, pages or files yet"
       : filtered
-        ? "No matching people or bots"
-        : "No people or bots to mention";
+        ? "No matching people, bots or records"
+        : "No people, bots or records to mention";
   const groups: { name: MentionOption["group"]; items: { o: MentionOption; i: number }[] }[] = [];
   options.forEach((o, i) => {
     const last = groups.at(-1);

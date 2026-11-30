@@ -19,11 +19,16 @@
 // What the window gets while a host is in use is that host's state, rebuilt from the parts the
 // link sends (snapshotOf). A chat's messages are there for the chats the window is looking at;
 // the rest are listed with their last line, as on a phone.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { open } from "node:fs/promises";
+import { basename, dirname, isAbsolute } from "node:path";
 import { MAX_MARK_CHATS_READ, REMOTE_METHODS } from "./link/methods.mjs";
+import { MAX_CALL, safeName } from "./link/uploads.mjs";
 import { cleanBotVoice, effectiveTts } from "./link/voice.mjs";
 import { diffRemoteNotifications, parseScopedId } from "./unified-hosts.mjs";
+
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+const UPLOAD_CHUNK_BYTES = Math.min(3 * 1024 * 1024, MAX_CALL);
 
 /** What this app can do as a client, by the name another build would look for. */
 export const REMOTE_HOSTS = "remote-hosts-v1";
@@ -44,6 +49,7 @@ export const HERE = new Set([
   "installedFaces", "faceCatalog", "installFace", "removeFace", "purgeFaces",
   "snapshot", "appInfo", "sendFeedback", "appUpdateStatus", "checkAppUpdate", "installAppUpdate", "setAppUpdateAuto", "openAppRelease",
   "viewing",
+  "chooseFiles",
   "openLink",
   "copyText",
   "saveCardImage",
@@ -1074,11 +1080,78 @@ export class RemoteHosts {
       }
       return null;
     }
+    if (name === "send" && args[2] && typeof args[2] === "object" && Array.isArray(args[2].attachments) && args[2].attachments.length > 0) {
+      if (!(parts.meta?.capabilities ?? []).includes("uploads-v1")) {
+        throw new Error(host.name + " can't receive file attachments yet. Update Botkins there.");
+      }
+      const uploaded = [];
+      for (const item of args[2].attachments) {
+        uploaded.push(await this.uploadAttachment(host, client, item));
+      }
+      args = [args[0], args[1], { ...args[2], attachments: uploaded }];
+    }
     try {
       return await client.call(name, ...args);
     } catch (error) {
       if (error?.code === "offline") throw new Error(host.name + " can't be reached right now.");
       throw new Error(String(error?.message ?? error));
+    }
+  }
+  /** Uploads a local file from this computer to a paired remote host via chunked `link.upload`. */
+  async uploadAttachment(host, client, item) {
+    const filePath = typeof item === "string" ? item : item?.path;
+    if (typeof filePath !== "string" || !filePath || !isAbsolute(filePath)) {
+      throw new Error("Attachments need a full file path.");
+    }
+    const displayName =
+      typeof item?.name === "string" && item.name.trim()
+        ? safeName(item.name.trim())
+        : safeName(basename(filePath));
+    let info;
+    try {
+      info = statSync(filePath);
+    } catch {
+      throw new Error(`Attachment not found: ${displayName}`);
+    }
+    if (info.isDirectory()) {
+      throw new Error(`Folders can't be uploaded to ${host.name} (${displayName}). Attach individual files instead.`);
+    }
+    if (!info.isFile()) {
+      throw new Error(`Only regular files can be uploaded to ${host.name} (${displayName}).`);
+    }
+    if (info.size === 0) {
+      throw new Error(`"${displayName}" is empty and can't be uploaded.`);
+    }
+    if (info.size > MAX_UPLOAD_BYTES) {
+      throw new Error(`"${displayName}" is too large. Files can be up to 25 MB.`);
+    }
+    const handle = await open(filePath, "r");
+    try {
+      const buffer = Buffer.allocUnsafe(Math.min(UPLOAD_CHUNK_BYTES, info.size));
+      let offset = 0;
+      let id;
+      let lastResult;
+      while (offset < info.size) {
+        const toRead = Math.min(buffer.length, info.size - offset);
+        const { bytesRead } = await handle.read(buffer, 0, toRead, offset);
+        if (bytesRead <= 0) break;
+        offset += bytesRead;
+        const last = offset >= info.size;
+        const data = buffer.subarray(0, bytesRead).toString("base64");
+        try {
+          lastResult = await client.call("link.upload", { ...(id ? { id } : {}), name: displayName, data, last });
+        } catch (error) {
+          if (error?.code === "offline") throw new Error(`Couldn't upload "${displayName}": ${host.name} can't be reached right now.`);
+          throw new Error(`Couldn't upload "${displayName}": ${String(error?.message ?? error)}`);
+        }
+        id = lastResult?.id ?? id;
+      }
+      if (!lastResult?.path) {
+        throw new Error(`Couldn't upload "${displayName}" to ${host.name}.`);
+      }
+      return { name: lastResult.name || displayName, path: lastResult.path, kind: "file" };
+    } finally {
+      await handle.close().catch(() => {});
     }
   }
 }
