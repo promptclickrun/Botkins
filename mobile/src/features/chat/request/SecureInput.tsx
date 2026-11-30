@@ -21,12 +21,30 @@ import { showToast } from "@/state/store";
 import { Button, haptic, radius, space, T, Tap, useTheme } from "@/ui";
 import { wordsFor } from "./logic";
 import { Frame, Pair, type Picked, useReveal } from "./parts";
-import { fieldLabel, fieldProps, hasValue, promiseLine, returnKeyOf, SEND_FAILED, secureContent, secureReady, toggleLabel } from "./secure";
+import { detectSecurePreset, fieldLabel, fieldProps, hasValue, inferStructuredField, promiseLine, returnKeyOf, SEND_FAILED, secureContent, secureReady, structuredFieldPicks, toggleLabel } from "./secure";
 
-/** What the card may do with a field: read its value at the moment of sending, clear it, focus it. */
-type Handle = { read: () => string | CredentialRef | undefined; clear: () => void; focus: () => void };
+/** What the card may do with a field: read its value at the moment of sending, clear it, focus it, or set a picked credential reference. */
+type Handle = { read: () => string | CredentialRef | undefined; clear: () => void; focus: () => void; setPick: (next: Picked | undefined) => void };
 
-function Field({ field, index, count, register, onFilled, onSubmit, disabled }: { field: SecureField; index: number; count: number; register: (key: string, handle: Handle | null) => void; onFilled: (key: string, filled: boolean) => void; onSubmit: (index: number) => void; disabled: boolean }) {
+function Field({
+  field,
+  index,
+  count,
+  fieldName,
+  register,
+  onFilled,
+  onSubmit,
+  disabled,
+}: {
+  field: SecureField;
+  index: number;
+  count: number;
+  fieldName?: string;
+  register: (key: string, handle: Handle | null) => void;
+  onFilled: (key: string, filled: boolean) => void;
+  onSubmit: (index: number) => void;
+  disabled: boolean;
+}) {
   const { colors, dark, type, control } = useTheme();
   const kind = fieldProps(field.kind);
   // The value, here and nowhere else.
@@ -49,6 +67,12 @@ function Field({ field, index, count, register, onFilled, onSubmit, disabled }: 
         onFilled(key, false);
       },
       focus: () => input.current?.focus(),
+      setPick: (next) => {
+        value.current = "";
+        input.current?.clear();
+        setPicked(next);
+        onFilled(key, !!next);
+      },
     });
     return () => register(key, null);
   }, [key, picked, register, onFilled]);
@@ -136,6 +160,7 @@ function Field({ field, index, count, register, onFilled, onSubmit, disabled }: 
       {!picked && (
         <CredentialPicker
           disabled={disabled}
+          fieldName={fieldName}
           onPick={(credential, name) => {
             value.current = "";
             input.current?.clear();
@@ -152,6 +177,7 @@ function Field({ field, index, count, register, onFilled, onSubmit, disabled }: 
 export function SecureInput({ request, fields, bot, room, onSent }: { request: AgentRequest; fields: SecureField[]; bot?: Bot; room: number; onSent: () => void }) {
   const { colors } = useTheme();
   const words = wordsFor("secure");
+  const preset = detectSecurePreset(request, fields);
   const handles = useRef(new Map<string, Handle>());
   const [filled, setFilled] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState<"send" | "decline" | null>(null);
@@ -234,8 +260,33 @@ export function SecureInput({ request, fields, bot, room, onSent }: { request: A
           {promiseLine(bot?.name, fields.length)}
         </T>
       </View>
+      {preset && (
+        <CredentialPicker
+          kind={preset}
+          disabled={!!busy}
+          label={preset === "payment-card" ? "Autofill from saved payment card" : "Autofill from saved ID card"}
+          onPick={(_ref, _name, credential) => {
+            if (!credential) return;
+            const picks = structuredFieldPicks(preset, fields, credential);
+            for (const field of fields) {
+              const picked = picks[field.key];
+              if (picked) handles.current.get(field.key)?.setPick(picked);
+            }
+          }}
+        />
+      )}
       {fields.map((field, index) => (
-        <Field key={field.key} field={field} index={index} count={fields.length} register={register} onFilled={onFilled} onSubmit={next} disabled={!!busy} />
+        <Field
+          key={field.key}
+          field={field}
+          index={index}
+          count={fields.length}
+          fieldName={preset ? (inferStructuredField(preset, field) ?? undefined) : field.credentialField}
+          register={register}
+          onFilled={onFilled}
+          onSubmit={next}
+          disabled={!!busy}
+        />
       ))}
     </Frame>
   );

@@ -190,6 +190,18 @@ export const BROWSER_TOOLS = [
 const BY_NAME = new Map(BROWSER_TOOLS.map((tool) => [tool.name, tool]));
 const SAFE_SECURE_CODES = new Set(["origin_mismatch", "password_type_mismatch", "type_mismatch"]);
 const SAFE_SUBMIT_REFUSALS = new Set(["cross_site_action", "origin_changed"]);
+const ALLOWED_SECURE_KINDS = new Set([
+  "text",
+  "password",
+  "code",
+  "secret",
+  "card-number",
+  "card-expiry",
+  "card-cvv",
+  "card-holder",
+  "id-number",
+  "date",
+]);
 
 function zeroSecureFields(fields) {
   if (!Array.isArray(fields)) return;
@@ -360,7 +372,7 @@ export class BrowserTools {
     const fields = [];
     for (const item of rawFields) {
       const key = String(item?.key || "").trim();
-      const kind = ["text", "password", "code", "secret"].includes(item?.kind) ? item.kind : "text";
+      const kind = ALLOWED_SECURE_KINDS.has(item?.kind) ? item.kind : "text";
       const value = typeof item?.value === "string" ? item.value : "";
       if (!key || !value) {
         zeroSecureFields(fields);

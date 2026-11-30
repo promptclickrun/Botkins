@@ -2,8 +2,47 @@ import { useId, useState } from "react";
 import { MessageCircleQuestion, ShieldCheck } from "lucide-react";
 import { decisionText } from "./pluginStarts";
 import { DETACHED_LINE } from "./keep";
-import type { AgentRequest, FormField } from "./types";
-import { CredentialChoice, isSecretField, looksSecret, useSavedCredentials, type Picked } from "./CredentialPicker";
+import type { AgentRequest, FormField, SavedCredential, SecureFieldKind } from "./types";
+import {
+  CredentialChoice,
+  StructuredCredentialBar,
+  credentialOptionLabel,
+  detectSecurePreset,
+  inferStructuredField,
+  isSecretField,
+  looksSecret,
+  useSavedCredentials,
+  type Picked,
+} from "./CredentialPicker";
+
+function secureInputAttrs(kind: SecureFieldKind): {
+  type: "password" | "text" | "date";
+  inputMode?: "numeric";
+  autoComplete: string;
+} {
+  switch (kind) {
+    case "password":
+      return { type: "password", autoComplete: "current-password" };
+    case "code":
+      return { type: "password", inputMode: "numeric", autoComplete: "one-time-code" };
+    case "card-number":
+      return { type: "password", inputMode: "numeric", autoComplete: "off" };
+    case "card-cvv":
+      return { type: "password", inputMode: "numeric", autoComplete: "off" };
+    case "card-expiry":
+      return { type: "text", inputMode: "numeric", autoComplete: "off" };
+    case "card-holder":
+      return { type: "text", autoComplete: "off" };
+    case "id-number":
+      return { type: "password", autoComplete: "off" };
+    case "date":
+      return { type: "date", autoComplete: "off" };
+    case "text":
+      return { type: "text", autoComplete: "off" };
+    default:
+      return { type: "password", autoComplete: "off" };
+  }
+}
 import { HostChip } from "./RemoteHosts";
 
 function SchemaInput({
@@ -118,14 +157,35 @@ export default function RequestPanel({
   const secretQuestion = req.kind === "question" && looksSecret(req.title, req.label);
   const secretFields = req.kind === "form" ? fields.filter(([name, field]) => isSecretField(name, field)).map(([name]) => name) : [];
   const secure = req.kind === "secure";
+  const securePreset = secure ? detectSecurePreset(req.preset, req.fields) : undefined;
   const shown = (text: string) => (req.kind === "permission" ? decisionText(text) : text);
   const saved = useSavedCredentials(secure || secretQuestion || secretFields.length > 0);
   const [picked, setPicked] = useState<Record<string, Picked>>({});
+  const [selectedStructuredId, setSelectedStructuredId] = useState("");
   const pick = (key: string, next: Picked | undefined) =>
     setPicked((now) => {
       const { [key]: _, ...rest } = now;
       return next ? { ...rest, [key]: next } : rest;
     });
+  const applyStructuredCredential = (credential: SavedCredential | undefined) => {
+    setSelectedStructuredId(credential?.id ?? "");
+    if (!credential || !securePreset || !req.fields?.length) {
+      setPicked({});
+      return;
+    }
+    const available = new Set(credential.fields ?? []);
+    const next: Record<string, Picked> = {};
+    for (const field of req.fields) {
+      const mapped = inferStructuredField(securePreset, field);
+      if (mapped && available.has(mapped)) {
+        next[field.key] = {
+          ref: { $credential: credential.id, field: mapped },
+          name: `${credentialOptionLabel(credential)} · ${mapped}`,
+        };
+      }
+    }
+    setPicked(next);
+  };
   async function reply(
     payload: Parameters<typeof window.botkins.respond>[1],
   ) {
@@ -335,20 +395,50 @@ export default function RequestPanel({
               )}
             </>
           )}
-          {secure && req.fields?.map(field => (
-            <div className="scred-field" key={field.key}>
-              <label>
-                {field.label}{field.optional && " (optional)"}
-                {field.hint && <small>{field.hint}</small>}
-                <input name={field.key} type={field.kind === "text" ? "text" : "password"}
-                  autoComplete={field.kind === "code" ? "one-time-code" : "off"}
-                  autoCapitalize="none" spellCheck={false} maxLength={32000}
-                  required={!field.optional && !picked[field.key]} disabled={busy || !!picked[field.key]} />
-              </label>
-              <CredentialChoice label={field.label} saved={saved} picked={picked[field.key]}
-                pick={next => pick(field.key, next)} disabled={busy} />
-            </div>
-          ))}
+          {secure && securePreset && (
+            <StructuredCredentialBar
+              preset={securePreset}
+              saved={saved}
+              selectedId={selectedStructuredId}
+              onSelect={applyStructuredCredential}
+              disabled={busy}
+            />
+          )}
+          {secure && req.fields?.map(field => {
+            const attrs = secureInputAttrs(field.kind);
+            const mappedField = securePreset ? inferStructuredField(securePreset, field) ?? undefined : field.credentialField;
+            return (
+              <div className="scred-field" key={field.key}>
+                <label>
+                  {field.label}{field.optional && " (optional)"}
+                  {field.hint && <small>{field.hint}</small>}
+                  <input
+                    name={field.key}
+                    type={attrs.type}
+                    inputMode={attrs.inputMode}
+                    autoComplete={attrs.autoComplete}
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    maxLength={32000}
+                    placeholder={picked[field.key] ? "Using " + picked[field.key].name : undefined}
+                    required={!field.optional && !picked[field.key]}
+                    disabled={busy || !!picked[field.key]}
+                  />
+                </label>
+                <CredentialChoice
+                  label={field.label}
+                  saved={saved}
+                  picked={picked[field.key]}
+                  fieldName={mappedField}
+                  pick={next => {
+                    if (!next) setSelectedStructuredId("");
+                    pick(field.key, next);
+                  }}
+                  disabled={busy}
+                />
+              </div>
+            );
+          })}
           {req.kind === "form" && (
             <>
               {req.url && (

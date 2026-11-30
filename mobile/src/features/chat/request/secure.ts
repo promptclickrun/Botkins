@@ -4,7 +4,7 @@
 // tools, never the value. These functions see a value only while it is being sent (`cleanValue`,
 // `hasValue`, `secureContent`); nothing here keeps one. Every word a person or a screen reader is
 // shown comes from the request's title and labels, never from a value.
-import type { AgentRequest, CredentialRef, SecureField } from "@/link/types";
+import type { AgentRequest, Credential, CredentialRef, SecureField, SecurePreset } from "@/link/types";
 
 /** The kinds of request this phone knows how to answer. Anything else is shown, never guessed at. */
 const KNOWN_KINDS = ["permission", "question", "form", "secure"];
@@ -16,10 +16,21 @@ export const UNKNOWN_LINE = "Update the app on this phone to answer this, or ans
 export const SEND_FAILED = "That didn't send. Try again.";
 
 /** The most fields one secure input shows. */
-const MAX_FIELDS = 8;
-const FIELD_KINDS: SecureField["kind"][] = ["password", "code", "secret", "text"];
+const MAX_FIELDS = 12;
+const FIELD_KINDS: SecureField["kind"][] = [
+  "password",
+  "code",
+  "secret",
+  "text",
+  "card-number",
+  "card-expiry",
+  "card-cvv",
+  "card-holder",
+  "id-number",
+  "date",
+];
 
-/** The request's fields that can be shown: a key and a label each, every key once, at most 8. A kind this phone doesn't know is kept masked, as a secret. */
+/** The request's fields that can be shown: a key and a label each, every key once, at most 12. A kind this phone doesn't know is kept masked, as a secret. */
 export function secureFieldsOf(request: AgentRequest): SecureField[] {
   const seen = new Set<string>();
   const fields: SecureField[] = [];
@@ -30,6 +41,73 @@ export function secureFieldsOf(request: AgentRequest): SecureField[] {
     if (fields.length === MAX_FIELDS) break;
   }
   return fields;
+}
+
+const words = (text: string) =>
+  text
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/[_\-.:/]+/g, " ")
+    .toLowerCase();
+
+/** Detect whether a secure request represents a payment-card or id-card form. */
+export function detectSecurePreset(request: AgentRequest, fields: SecureField[]): SecurePreset | undefined {
+  if (request.preset === "payment-card" || request.preset === "id-card") return request.preset;
+  if (fields.some((f) => f.kind === "card-number" || f.kind === "card-cvv" || f.kind === "card-expiry" || f.kind === "card-holder")) {
+    return "payment-card";
+  }
+  if (fields.some((f) => f.kind === "id-number")) {
+    return "id-card";
+  }
+  return undefined;
+}
+
+/** Infer which logical field of a saved payment-card or id-card credential fills a secure input field. */
+export function inferStructuredField(preset: SecurePreset, field: SecureField): string | null {
+  if (field.credentialField) return field.credentialField;
+  const hay = words(`${field.key} ${field.label}`);
+  if (preset === "payment-card") {
+    if (field.kind === "card-number" || /\b(card ?number|pan|cc ?num|account ?number)\b/.test(hay)) return "number";
+    if (field.kind === "card-cvv" || /\b(cvv|cvc|cid|csc|security ?code)\b/.test(hay)) return "cvv";
+    if (/\bpin\b/.test(hay)) return "pin";
+    if (/\b(exp(iry|iration)? ?month|mm)\b/.test(hay)) return "expiryMonth";
+    if (/\b(exp(iry|iration)? ?year|yyyy|yy)\b/.test(hay)) return "expiryYear";
+    if (field.kind === "card-expiry" || /\b(exp(iry|iration)?|valid ?thru)\b/.test(hay)) return "expiry";
+    if (field.kind === "card-holder" || /\b(card ?holder|name ?on ?card|full ?name|holder)\b/.test(hay)) return "cardholderName";
+    if (/\b(zip|postal)\b/.test(hay)) return "billingZip";
+    if (/\b(address|street)\b/.test(hay)) return "billingAddress";
+    return null;
+  }
+  if (field.kind === "id-number" || /\b(license ?number|id ?number|passport ?number|dl ?num|card ?number)\b/.test(hay)) return "number";
+  if (/\b(document ?number|doc ?num|audit ?number|dd)\b/.test(hay)) return "documentNumber";
+  if (/\b(dob|birth ?date|date ?of ?birth)\b/.test(hay)) return "dateOfBirth";
+  if (/\b(issue ?date|issued)\b/.test(hay)) return "issueDate";
+  if (/\b(exp(iry|iration)? ?date|expires)\b/.test(hay)) return "expiryDate";
+  if (/\b(full ?name|holder|legal ?name|name)\b/.test(hay)) return "holderName";
+  if (/\b(issuer|issuing|authority)\b/.test(hay)) return "issuer";
+  if (/\b(state|province|jurisdiction)\b/.test(hay)) return "state";
+  if (/\b(country|nation)\b/.test(hay)) return "country";
+  if (/\b(address|street)\b/.test(hay)) return "address";
+  return null;
+}
+
+/** Build per-field `{ $credential, field }` references for a saved payment-card or id-card credential. */
+export function structuredFieldPicks(
+  preset: SecurePreset,
+  fields: SecureField[],
+  credential: Credential,
+): Record<string, { ref: CredentialRef; name: string }> {
+  const available = new Set(credential.fields ?? []);
+  const out: Record<string, { ref: CredentialRef; name: string }> = {};
+  for (const field of fields) {
+    const mapped = inferStructuredField(preset, field);
+    if (mapped && available.has(mapped)) {
+      out[field.key] = {
+        ref: { $credential: credential.id, field: mapped },
+        name: `${credential.name} · ${mapped}`,
+      };
+    }
+  }
+  return out;
 }
 
 /** The promise under the title: where the value goes, and that it stays out of the chat. */
@@ -51,9 +129,9 @@ export const toggleLabel = (shown: boolean, label: string) => (shown ? "Hide " :
 
 export type FieldProps = {
   masked: boolean;
-  textContentType: "password" | "oneTimeCode" | "none" | "username";
-  autoComplete: "current-password" | "one-time-code" | "off" | "username";
-  keyboardType: "ascii-capable" | "default";
+  textContentType: "password" | "oneTimeCode" | "none" | "username" | "name";
+  autoComplete: "current-password" | "one-time-code" | "off" | "username" | "name";
+  keyboardType: "ascii-capable" | "default" | "number-pad";
   importantForAutofill: "yes" | "no";
 };
 
@@ -67,6 +145,18 @@ export function fieldProps(kind: SecureField["kind"]): FieldProps {
       return { masked: true, textContentType: "password", autoComplete: "current-password", keyboardType: "ascii-capable", importantForAutofill: "yes" };
     case "code":
       return { masked: false, textContentType: "oneTimeCode", autoComplete: "one-time-code", keyboardType: "ascii-capable", importantForAutofill: "yes" };
+    case "card-number":
+      return { masked: true, textContentType: "none", autoComplete: "off", keyboardType: "number-pad", importantForAutofill: "no" };
+    case "card-cvv":
+      return { masked: true, textContentType: "none", autoComplete: "off", keyboardType: "number-pad", importantForAutofill: "no" };
+    case "card-expiry":
+      return { masked: false, textContentType: "none", autoComplete: "off", keyboardType: "ascii-capable", importantForAutofill: "no" };
+    case "card-holder":
+      return { masked: false, textContentType: "name", autoComplete: "name", keyboardType: "default", importantForAutofill: "no" };
+    case "id-number":
+      return { masked: true, textContentType: "none", autoComplete: "off", keyboardType: "ascii-capable", importantForAutofill: "no" };
+    case "date":
+      return { masked: false, textContentType: "none", autoComplete: "off", keyboardType: "ascii-capable", importantForAutofill: "no" };
     case "text":
       return { masked: false, textContentType: "username", autoComplete: "username", keyboardType: "default", importantForAutofill: "yes" };
     default:
@@ -74,10 +164,11 @@ export function fieldProps(kind: SecureField["kind"]): FieldProps {
   }
 }
 
-/** A value as it is sent: a user name without spaces around it, a code without any, a password or secret exactly as typed. */
+/** A value as it is sent: a user name or holder name trimmed, a code or card number stripped of spaces, a password or secret exactly as typed. */
 export function cleanValue(kind: SecureField["kind"], raw: string): string {
-  if (kind === "code") return raw.replace(/\s+/g, "");
-  if (kind === "text") return raw.trim();
+  if (kind === "code" || kind === "card-cvv") return raw.replace(/\s+/g, "");
+  if (kind === "card-number") return raw.replace(/[\s-]+/g, "");
+  if (kind === "text" || kind === "card-holder" || kind === "card-expiry" || kind === "date" || kind === "id-number") return raw.trim();
   return raw;
 }
 

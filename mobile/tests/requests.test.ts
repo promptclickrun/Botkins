@@ -29,9 +29,11 @@ import {
 } from "../src/features/chat/request/logic";
 import {
   cleanValue,
+  detectSecurePreset,
   fieldLabel,
   fieldProps,
   hasValue,
+  inferStructuredField,
   isKnownKind,
   labelsLine,
   promiseLine,
@@ -40,10 +42,11 @@ import {
   secureContent,
   secureFieldsOf,
   secureReady,
+  structuredFieldPicks,
   toggleLabel,
   UNKNOWN_LINE,
 } from "../src/features/chat/request/secure";
-import type { SecureField } from "../src/link/types";
+import type { Credential, SecureField } from "../src/link/types";
 
 const request = (over: Partial<AgentRequest>): AgentRequest => ({ id: "r1", chatId: "c1", botId: "b1", kind: "question", title: "Which one?", ...over });
 
@@ -225,11 +228,17 @@ test("each kind of field gets its own keyboard, autofill and masking, and none c
   assert.deepEqual(fieldProps("code"), { masked: false, textContentType: "oneTimeCode", autoComplete: "one-time-code", keyboardType: "ascii-capable", importantForAutofill: "yes" });
   assert.deepEqual(fieldProps("secret"), { masked: true, textContentType: "none", autoComplete: "off", keyboardType: "ascii-capable", importantForAutofill: "no" });
   assert.deepEqual(fieldProps("text"), { masked: false, textContentType: "username", autoComplete: "username", keyboardType: "default", importantForAutofill: "yes" });
+  assert.deepEqual(fieldProps("card-number"), { masked: true, textContentType: "none", autoComplete: "off", keyboardType: "number-pad", importantForAutofill: "no" });
+  assert.deepEqual(fieldProps("card-cvv"), { masked: true, textContentType: "none", autoComplete: "off", keyboardType: "number-pad", importantForAutofill: "no" });
+  assert.deepEqual(fieldProps("card-expiry"), { masked: false, textContentType: "none", autoComplete: "off", keyboardType: "ascii-capable", importantForAutofill: "no" });
+  assert.deepEqual(fieldProps("card-holder"), { masked: false, textContentType: "name", autoComplete: "name", keyboardType: "default", importantForAutofill: "no" });
+  assert.deepEqual(fieldProps("id-number"), { masked: true, textContentType: "none", autoComplete: "off", keyboardType: "ascii-capable", importantForAutofill: "no" });
+  assert.deepEqual(fieldProps("date"), { masked: false, textContentType: "none", autoComplete: "off", keyboardType: "ascii-capable", importantForAutofill: "no" });
   // A kind this phone doesn't know is kept masked.
   assert.equal(fieldProps("pin" as SecureField["kind"]).masked, true);
 });
 
-test("only well-formed fields are shown, at most 8, each key once", () => {
+test("only well-formed fields are shown, at most 12, each key once", () => {
   assert.deepEqual(secureFieldsOf(request({ kind: "secure", fields: login })), login);
   assert.deepEqual(secureFieldsOf(request({ kind: "secure" })), []);
   const odd = [
@@ -243,8 +252,8 @@ test("only well-formed fields are shown, at most 8, each key once", () => {
     { key: "a", label: "A", kind: "password" },
     { key: "c", label: "C", kind: "secret" },
   ]);
-  const many = Array.from({ length: 12 }, (_, i) => ({ key: "k" + i, label: "Field " + i, kind: "secret" as const }));
-  assert.equal(secureFieldsOf(request({ kind: "secure", fields: many })).length, 8);
+  const many = Array.from({ length: 16 }, (_, i) => ({ key: "k" + i, label: "Field " + i, kind: "secret" as const }));
+  assert.equal(secureFieldsOf(request({ kind: "secure", fields: many })).length, 12);
 });
 
 test("the main action waits for every field that is not optional", () => {
@@ -283,4 +292,41 @@ test("a kind this phone doesn't know is never guessed at", () => {
   assert.equal(isKnownKind("vote"), false);
   assert.equal(heading("vote" as AgentRequest["kind"], "Gordie"), "Gordie needs you");
   assert.equal(UNKNOWN_LINE, "Update the app on this phone to answer this, or answer it on your computer.");
+});
+
+test("payment-card and id-card presets detect fields and build per-field credential references", () => {
+  const payFields: SecureField[] = [
+    { key: "holder", label: "Cardholder name", kind: "card-holder" },
+    { key: "num", label: "Card number", kind: "card-number" },
+    { key: "exp", label: "Expiry", kind: "card-expiry" },
+    { key: "cvv", label: "CVV", kind: "card-cvv" },
+  ];
+  assert.equal(detectSecurePreset(request({ kind: "secure", fields: payFields }), payFields), "payment-card");
+  assert.equal(inferStructuredField("payment-card", payFields[1]), "number");
+  assert.equal(cleanValue("card-number", "4111 2222-3333 4444"), "4111222233334444");
+
+  const cardCred: Credential = {
+    id: "cred-pay1",
+    name: "Personal Visa",
+    kind: "payment-card",
+    source: "vault",
+    card: { brand: "Visa", last4: "4444", cardholderName: "Jane Doe", expiryMonth: "08", expiryYear: "2029" },
+    fields: ["number", "cvv", "expiry", "cardholderName"],
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  const picks = structuredFieldPicks("payment-card", payFields, cardCred);
+  assert.deepEqual(picks.num.ref, { $credential: "cred-pay1", field: "number" });
+  assert.deepEqual(picks.cvv.ref, { $credential: "cred-pay1", field: "cvv" });
+  assert.deepEqual(picks.exp.ref, { $credential: "cred-pay1", field: "expiry" });
+  assert.deepEqual(picks.holder.ref, { $credential: "cred-pay1", field: "cardholderName" });
+
+  const idFields: SecureField[] = [
+    { key: "dl", label: "Driver's license number", kind: "id-number" },
+    { key: "state", label: "State", kind: "text" },
+    { key: "dob", label: "Date of birth", kind: "date" },
+  ];
+  assert.equal(detectSecurePreset(request({ kind: "secure", fields: idFields }), idFields), "id-card");
+  assert.equal(inferStructuredField("id-card", idFields[0]), "number");
+  assert.equal(inferStructuredField("id-card", idFields[2]), "dateOfBirth");
 });

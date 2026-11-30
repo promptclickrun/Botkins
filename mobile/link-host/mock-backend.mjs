@@ -2520,19 +2520,53 @@ export class MockBackend {
     } else if (live() && /which/i.test(prompt)) {
       const answer = await this.ask({ chatId: id, botId: chat.botId, kind: "question", title: "Which environment should I use?", choices: ["Staging", "Production"], freeform: true });
       reply = answer.action === "answer" ? "Got it: **" + answer.value + "**. I'll use that from here on." : "No problem. Ask again when you're ready.";
-    } else if (live() && /secure (password|login)/i.test(prompt)) {
+    } else if (live() && /secure (password|login|payment|id)/i.test(prompt)) {
       // A secure input ("secure-input-v1"): "secure password" asks for one value, "secure login" for
-      // three. The values go to the computer only. The demo reads which fields came back, names them
-      // by their labels, and keeps no value anywhere (tests/secure-input.test.ts proves it).
+      // three, "secure payment" for payment card fields, and "secure id" for ID card fields.
+      // Values go to the computer only. The demo names received labels and keeps no value anywhere.
+      const isPayment = /payment/i.test(prompt);
+      const isId = !isPayment && /\bid\b/i.test(prompt);
       const login = /login/i.test(prompt);
-      const fields = login
+      const preset = isPayment ? "payment-card" : isId ? "id-card" : undefined;
+      const fields = isPayment
         ? [
-            { key: "username", label: "Username", kind: "text" },
-            { key: "password", label: "Password", kind: "password" },
-            { key: "code", label: "One-time code", kind: "code", hint: "From your authenticator app", optional: true },
+            { key: "cardholder", label: "Cardholder name", kind: "card-holder", credentialField: "cardholderName" },
+            { key: "cardNumber", label: "Card number", kind: "card-number", credentialField: "number" },
+            { key: "expiry", label: "Expiry (MM/YY)", kind: "card-expiry", credentialField: "expiry" },
+            { key: "cvv", label: "Security code (CVV)", kind: "card-cvv", credentialField: "cvv" },
+            { key: "billingZip", label: "Billing ZIP", kind: "text", credentialField: "billingZip", optional: true },
           ]
-        : [{ key: "password", label: "Password", kind: "password" }];
-      const answer = await this.ask({ chatId: id, botId: chat.botId, kind: "secure", title: login ? "Sign in to the registry" : "The registry's password", detail: "So I can publish the package. I'll use it for this sign-in only.", fields });
+        : isId
+          ? [
+              { key: "holderName", label: "Full name", kind: "text", credentialField: "holderName" },
+              { key: "idNumber", label: "License / ID number", kind: "id-number", credentialField: "number" },
+              { key: "state", label: "State", kind: "text", credentialField: "state", optional: true },
+              { key: "expiryDate", label: "Expiry date", kind: "date", credentialField: "expiryDate", optional: true },
+              { key: "dateOfBirth", label: "Date of birth", kind: "date", credentialField: "dateOfBirth", optional: true },
+            ]
+          : login
+            ? [
+                { key: "username", label: "Username", kind: "text" },
+                { key: "password", label: "Password", kind: "password" },
+                { key: "code", label: "One-time code", kind: "code", hint: "From your authenticator app", optional: true },
+              ]
+            : [{ key: "password", label: "Password", kind: "password" }];
+      const title = isPayment
+        ? "Payment details for checkout"
+        : isId
+          ? "Identification card details"
+          : login
+            ? "Sign in to the registry"
+            : "The registry's password";
+      const answer = await this.ask({
+        chatId: id,
+        botId: chat.botId,
+        kind: "secure",
+        ...(preset && { preset }),
+        title,
+        detail: "I'll use these for this form only without seeing the values.",
+        fields,
+      });
       const got = answer.action === "accept" ? fields.filter((field) => answer.content?.[field.key] !== undefined).map((field) => field.label) : [];
       const one = got.length === 1;
       reply = got.length ? "I have " + got.length + (one ? " value: " : " values: ") + got.join(", ") + ". I can use " + (one ? "it" : "them") + " without seeing " + (one ? "it" : "them") + "." : "No problem. I'll leave it for now.";

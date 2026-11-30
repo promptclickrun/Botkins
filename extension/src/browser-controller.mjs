@@ -1536,9 +1536,21 @@ export class BrowserController {
       if (rawFields.length === 0) {
         throw new Error("Secure fill requires at least one field.");
       }
+      const ALLOWED_SECURE_KINDS = new Set([
+        "text",
+        "password",
+        "code",
+        "secret",
+        "card-number",
+        "card-expiry",
+        "card-cvv",
+        "card-holder",
+        "id-number",
+        "date",
+      ]);
       for (const item of rawFields) {
         const key = String(item?.key || "").trim();
-        const kind = ["text", "password", "code", "secret"].includes(item?.kind) ? item.kind : "text";
+        const kind = ALLOWED_SECURE_KINDS.has(item?.kind) ? item.kind : "text";
         const value = typeof item?.value === "string" ? item.value : "";
         if (!key || !value) {
           throw new Error("Each secure fill field requires a key and value.");

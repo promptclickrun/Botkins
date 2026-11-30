@@ -555,23 +555,68 @@ export type PullRequest = { number: number; title: string; url: string; state: "
 // Credentials. Values stay on the computer: the phone can save one, and can name one in a call
 // with a CredentialRef, but can never read one back.
 export type CredentialSource = "vault" | "onepassword" | "bitwarden" | "protonpass";
-export type CredentialKind = "api-key" | "login" | "note";
+export type CredentialKind = "api-key" | "login" | "note" | "totp" | "payment-card" | "id-card";
+export type PaymentCardType = "credit" | "debit" | "prepaid" | "other";
+export type IdCardType = "drivers-license" | "state-id" | "passport" | "national-id" | "other";
+export type PaymentCardMeta = {
+  cardType?: PaymentCardType;
+  brand?: string;
+  cardholderName?: string;
+  expiryMonth?: string;
+  expiryYear?: string;
+  billingZip?: string;
+  billingAddress?: string;
+  last4?: string;
+};
+export type IdCardMeta = {
+  idType?: IdCardType;
+  holderName?: string;
+  issuer?: string;
+  state?: string;
+  country?: string;
+  issueDate?: string;
+  expiryDate?: string;
+  dateOfBirth?: string;
+  address?: string;
+  last4?: string;
+};
 export type Credential = {
   id: string;
   name: string;
   kind: CredentialKind;
   username?: string;
   website?: string;
+  aliases?: string[];
   notes?: string;
   /** "vault": kept encrypted on the computer. Otherwise the password manager it is read from at the moment of use. */
   source: CredentialSource;
   /** For a credential linked to a password manager: what is read, as text ("Work / GitHub / token"). Never the value. */
   reference?: string;
+  hasTotp?: boolean;
+  /** Non-secret display metadata for payment-card entries (never PAN, CVV, or PIN). */
+  card?: PaymentCardMeta;
+  /** Non-secret display metadata for id-card entries (never full license/ID/passport number). */
+  idCard?: IdCardMeta;
+  /** Available logical field names for multi-field payment-card / id-card entries. */
+  fields?: string[];
   createdAt: number;
   updatedAt: number;
 };
 /** `value: null` keeps the saved value. */
-export type CredentialInput = { id?: string; name: string; kind?: CredentialKind; username?: string; website?: string; notes?: string; value?: string | null };
+export type CredentialInput = {
+  id?: string;
+  name: string;
+  kind?: CredentialKind;
+  username?: string;
+  website?: string;
+  aliases?: string[];
+  notes?: string;
+  value?: string | null;
+  totpSecret?: string | null;
+  card?: PaymentCardMeta;
+  idCard?: IdCardMeta;
+  fields?: Record<string, string | null | undefined>;
+};
 export type PasswordManagerId = Exclude<CredentialSource, "vault">;
 export type PasswordManagerStatus = ProtonStatusFields & {
   id: PasswordManagerId;
@@ -592,7 +637,7 @@ export type PasswordManagerItem = { id: string; title: string; subtitle?: string
  * Stands in for a credential's value inside a call. The computer puts the value in; it never reaches
  * the phone. `prefix` is a scheme word and a space to put in front, as an Authorization header needs ("Bearer ").
  */
-export type CredentialRef = { $credential: string; prefix?: string };
+export type CredentialRef = { $credential: string; field?: string; prefix?: string };
 
 // The computer's screen.
 /** off: phones can't see the screen. view: they can watch. control: they can also click and type. Set on the computer. */
@@ -1009,15 +1054,29 @@ export type FormField = {
  * key. text: shown as typed (a username, an account id). Whatever the kind, the value goes to the
  * computer only and never lands in the chat.
  */
+export type SecureFieldKind =
+  | "password"
+  | "code"
+  | "secret"
+  | "text"
+  | "card-number"
+  | "card-expiry"
+  | "card-cvv"
+  | "card-holder"
+  | "id-number"
+  | "date";
+export type SecurePreset = "payment-card" | "id-card";
 export type SecureField = {
   /** The name in the answer. */
   key: string;
   /** The field's header, as the bot wrote it: "Password", "One-time code". */
   label: string;
-  kind: "password" | "code" | "secret" | "text";
+  kind: SecureFieldKind;
   /** One short line under the label. */
   hint?: string;
   optional?: true;
+  /** Optional logical field on a payment-card or id-card credential (e.g. "number", "cvv", "expiry"). */
+  credentialField?: string;
 };
 /** A cross-host or credential permission is scoped to the bot, credential and destination shown on the card. */
 export type DispatchAction = "approve" | "today" | "remember" | "deny" | "deny_always";
@@ -1084,6 +1143,7 @@ export type AgentRequest = {
   botId: string;
   /** "secure" needs "secure-input-v1": what is typed goes to the computer only, and the bot gets a handle it can pass to its tools, never the value. */
   kind: "permission" | "question" | "form" | "secure";
+  preset?: SecurePreset;
   title: string;
   label?: string;
   preview?: string;

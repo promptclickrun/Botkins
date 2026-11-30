@@ -1,12 +1,12 @@
 // What the credentials screens share: the owner check, the password manager list, marks and badges,
 // and the masked field a secret is typed into. A value is never read back from the computer.
 import type * as LocalAuth from "expo-local-authentication";
-import { Eye, EyeOff, KeyRound, Lock, LockKeyhole, type LucideIcon, ShieldCheck, StickyNote, User, Vault } from "lucide-react-native";
+import { Clock, CreditCard, Eye, EyeOff, IdCard, KeyRound, Lock, LockKeyhole, type LucideIcon, ShieldCheck, StickyNote, User, Vault } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { TextInput, type TextInputProps, View } from "react-native";
 import { create } from "zustand";
 import { protonBadge, supportsProtonSetup } from "@/link/proton-pass";
-import type { Credential, CredentialKind, CredentialSource, PasswordManagerId, PasswordManagerStatus } from "@/link/types";
+import type { Credential, CredentialKind, CredentialSource, IdCardType, PasswordManagerId, PasswordManagerStatus, PaymentCardType } from "@/link/types";
 import { usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { onComputerChange, useApp } from "@/state/store";
@@ -174,21 +174,76 @@ export function ManagerMark({ id, size = 36 }: { id: PasswordManagerId; size?: n
   return <IconTile icon={mark.icon} color={mark.color} size={size} />;
 }
 
-const KIND_ICON: Record<CredentialKind, LucideIcon> = { "api-key": KeyRound, login: User, note: StickyNote };
-export const KIND_LABEL: Record<CredentialKind, string> = { "api-key": "API key", login: "Login", note: "Note" };
-export const SECRET_LABEL: Record<CredentialKind, string> = { "api-key": "Key", login: "Password", note: "Note" };
+const KIND_ICON: Record<CredentialKind, LucideIcon> = {
+  "api-key": KeyRound,
+  login: User,
+  note: StickyNote,
+  totp: Clock,
+  "payment-card": CreditCard,
+  "id-card": IdCard,
+};
+export const KIND_LABEL: Record<CredentialKind, string> = {
+  "api-key": "API key",
+  login: "Login",
+  note: "Note",
+  totp: "2FA / TOTP",
+  "payment-card": "Payment card",
+  "id-card": "ID card",
+};
+export const SECRET_LABEL: Record<CredentialKind, string> = {
+  "api-key": "Key",
+  login: "Password",
+  note: "Note",
+  totp: "2FA secret",
+  "payment-card": "Card number",
+  "id-card": "ID number",
+};
+export const PAYMENT_CARD_TYPE_LABEL: Record<PaymentCardType, string> = {
+  credit: "Credit card",
+  debit: "Debit card",
+  prepaid: "Prepaid card",
+  other: "Other card",
+};
+export const ID_CARD_TYPE_LABEL: Record<IdCardType, string> = {
+  "drivers-license": "Driver's license",
+  "state-id": "State ID",
+  passport: "Passport",
+  "national-id": "National ID",
+  other: "Other ID",
+};
 
 /** A credential's tile: its password manager's mark, or its kind. */
 export function CredentialMark({ credential, size = 36 }: { credential: Credential; size?: number }) {
   const { colors } = useTheme();
   if (credential.source !== "vault") return <ManagerMark id={credential.source} size={size} />;
-  const color = credential.kind === "login" ? brand.tide : credential.kind === "note" ? colors.warning : brand.clay;
+  const color =
+    credential.kind === "login"
+      ? brand.tide
+      : credential.kind === "note"
+        ? colors.warning
+        : credential.kind === "payment-card"
+          ? brand.fern
+          : credential.kind === "id-card"
+            ? brand.rose
+            : brand.clay;
   return <IconTile icon={KIND_ICON[credential.kind] ?? KeyRound} color={color} size={size} />;
 }
 
 /** The muted line under a credential's name. */
 export function credentialLine(credential: Credential) {
   if (credential.source !== "vault") return credential.reference;
+  if (credential.kind === "payment-card" && credential.card) {
+    const typeText = credential.card.cardType ? PAYMENT_CARD_TYPE_LABEL[credential.card.cardType] : undefined;
+    const tail = credential.card.last4 ? `•••• ${credential.card.last4}` : undefined;
+    const exp = credential.card.expiryMonth && credential.card.expiryYear ? `Exp ${credential.card.expiryMonth}/${credential.card.expiryYear.slice(-2)}` : undefined;
+    return [credential.card.brand ?? typeText, tail, exp].filter(Boolean).join(" · ") || undefined;
+  }
+  if (credential.kind === "id-card" && credential.idCard) {
+    const typeText = credential.idCard.idType ? ID_CARD_TYPE_LABEL[credential.idCard.idType] : undefined;
+    const place = [credential.idCard.state, credential.idCard.country].filter(Boolean).join(", ") || credential.idCard.issuer;
+    const tail = credential.idCard.last4 ? `•••• ${credential.idCard.last4}` : undefined;
+    return [typeText, place, tail].filter(Boolean).join(" · ") || undefined;
+  }
   return credential.username || hostOf(credential.website) || undefined;
 }
 const hostOf = (url: string | undefined) => (url ? (/^[a-z][a-z0-9+.-]*:\/\/([^/?#]+)/i.exec(url)?.[1] ?? url) : undefined);

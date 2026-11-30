@@ -968,3 +968,180 @@ test("fillPageFields: fails closed on auto-submit when CDP browser-boundary enfo
   );
   assert.equal(cdpCalls, 0, "Must fail closed before issuing any CDP command when boundary guard is absent");
 });
+
+// ---------------------------------------------------------------------------
+// 11. Payment card & ID card: discovery, use_credential multi-field fill, and request_secure_input presets
+// ---------------------------------------------------------------------------
+
+test("use_credential and request_secure_input support payment-card and id-card multi-field fills without leaking values", async (t) => {
+  const dir = tmp(t);
+  const creds = new Credentials({ dir, ...plainVault() });
+  const grants = new CredentialGrants({ dir });
+  const PAN = "5500111122223333";
+  const CVV = "739";
+  const DL = "CA-D9988776";
+
+  const payId = await creds.save({
+    name: "Travel Mastercard",
+    kind: "payment-card",
+    card: {
+      cardType: "credit",
+      cardholderName: "Alex Rivera",
+      expiryMonth: "11",
+      expiryYear: "2028",
+      billingZip: "94107",
+    },
+    fields: { number: PAN, cvv: CVV },
+  });
+  const idCardId = await creds.save({
+    name: "CA Driver License",
+    kind: "id-card",
+    idCard: {
+      idType: "drivers-license",
+      holderName: "Alex Rivera",
+      state: "CA",
+      country: "US",
+      expiryDate: "2029-09-15",
+      dateOfBirth: "1991-03-04",
+    },
+    fields: { number: DL },
+  });
+
+  const bot = { id: "bot-pay", name: "Checkout Bot" };
+  const chat = { id: "chat-pay" };
+  const run = { id: "run-pay" };
+  const task = { stopped: false, ended: false };
+  const cards = [];
+  const filledPayloads = [];
+
+  const fakeWs = {
+    closing: false,
+    active: new Map([[chat.id, task]]),
+    accessForTurn: () => ({ member: false }),
+    peopleOf: () => ({ invited: [] }),
+    interactions: {
+      request: async (_chat, _task, card) => {
+        cards.push(card);
+        if (card.kind === "permission") return { action: "approve" };
+        // Simulate resolving payment-card preset form via per-field references
+        return {
+          action: "accept",
+          content: {
+            cc_number: PAN,
+            cc_exp: "11/28",
+            cc_cvv: CVV,
+            cc_name: "Alex Rivera",
+          },
+        };
+      },
+    },
+  };
+
+  const fakeBrowserTools = {
+    devices: () => [{ id: "ext-1", name: "Chrome", connected: true, enabled: true }],
+    call: async (name) => {
+      if (name === "browser_tabs") return { tabs: [{ id: 42, url: "https://shop.example.com/checkout", title: "Checkout" }] };
+      return {};
+    },
+    secureFill: async (_deviceId, payload) => {
+      filledPayloads.push(JSON.parse(JSON.stringify(payload)));
+      return { filled: payload.fields.map((f) => f.key), missing: [] };
+    },
+  };
+
+  const secureInputs = new SecureInputs(fakeWs, performSecureUse, {
+    credentials: () => creds,
+    credentialGrants: grants,
+    browserTools: () => fakeBrowserTools,
+  });
+  const byName = new Map(secureInputs.tools(bot, chat, run, task).map((x) => [x.name, x.handler]));
+
+  // 1) Discovery by kind returns metadata + available fields, never PAN/CVV/DL
+  const foundPay = JSON.parse(await byName.get("find_saved_credentials")({ kind: "payment-card" }));
+  assert.equal(foundPay.length, 1);
+  assert.equal(foundPay[0].id, payId);
+  assert.equal(foundPay[0].card.brand, "Mastercard");
+  assert.equal(foundPay[0].card.last4, "3333");
+  assert.ok(!JSON.stringify(foundPay).includes(PAN) && !JSON.stringify(foundPay).includes(CVV));
+
+  // 2) Multi-field extension_fill for payment-card maps each logical field to the right kind
+  const payRes = JSON.parse(
+    await byName.get("use_credential")({
+      credentialId: payId,
+      operation: "extension_fill",
+      destination: "https://shop.example.com/checkout",
+      fields: [
+        { name: "card_number", source: "number" },
+        { name: "card_exp", source: "expiry" },
+        { name: "card_cvv", source: "cvv" },
+        { name: "card_holder", source: "cardholderName" },
+        { name: "billing_zip", source: "billingZip" },
+      ],
+    }),
+  );
+  assert.equal(payRes.applied, true);
+  assert.ok(!JSON.stringify(payRes).includes(PAN) && !JSON.stringify(payRes).includes(CVV));
+  assert.equal(filledPayloads.length, 1);
+  assert.deepEqual(
+    filledPayloads[0].fields.map((f) => [f.key, f.kind, f.value]),
+    [
+      ["card_number", "card-number", PAN],
+      ["card_exp", "card-expiry", "11/28"],
+      ["card_cvv", "card-cvv", CVV],
+      ["card_holder", "text", "Alex Rivera"],
+      ["billing_zip", "text", "94107"],
+    ],
+  );
+
+  // 3) Multi-field extension_fill for id-card maps ID number + date + state fields
+  const idRes = JSON.parse(
+    await byName.get("use_credential")({
+      credentialId: idCardId,
+      operation: "extension_fill",
+      destination: "https://shop.example.com/checkout",
+      fields: [
+        { name: "dl_number", source: "number" },
+        { name: "dl_state", source: "state" },
+        { name: "dl_expiry", source: "expiryDate" },
+        { name: "dob", source: "dateOfBirth" },
+      ],
+    }),
+  );
+  assert.equal(idRes.applied, true);
+  assert.ok(!JSON.stringify(idRes).includes(DL));
+  assert.equal(filledPayloads.length, 2);
+  assert.deepEqual(
+    filledPayloads[1].fields.map((f) => [f.key, f.kind, f.value]),
+    [
+      ["dl_number", "id-number", DL],
+      ["dl_state", "text", "CA"],
+      ["dl_expiry", "date", "2029-09-15"],
+      ["dob", "date", "1991-03-04"],
+    ],
+  );
+
+  // 4) request_secure_input with preset: "payment-card" and specialized field kinds
+  const reqRes = JSON.parse(
+    await byName.get("request_secure_input")({
+      title: "Enter payment card",
+      operation: "page_fill",
+      preset: "payment-card",
+      url: "https://shop.example.com/checkout",
+      fields: [
+        { key: "cc_name", label: "Cardholder name", kind: "card-holder", credentialField: "cardholderName" },
+        { key: "cc_number", label: "Card number", kind: "card-number", credentialField: "number" },
+        { key: "cc_exp", label: "Expiry", kind: "card-expiry", credentialField: "expiry" },
+        { key: "cc_cvv", label: "CVV", kind: "card-cvv", credentialField: "cvv" },
+      ],
+    }),
+  );
+  const secureCard = cards.find((c) => c.kind === "secure");
+  assert.equal(secureCard.preset, "payment-card");
+  assert.equal(secureCard.fields.length, 4);
+  assert.equal(Object.keys(reqRes.handles).length, 4);
+
+  const useRes = JSON.parse(await byName.get("use_secure_input")({ handles: reqRes.handles }));
+  assert.equal(useRes.applied, true);
+  assert.deepEqual(useRes.filled, ["cc_name", "cc_number", "cc_exp", "cc_cvv"]);
+  assert.ok(!JSON.stringify(useRes).includes(PAN) && !JSON.stringify(useRes).includes(CVV));
+});

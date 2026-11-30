@@ -18,9 +18,9 @@ export const LOCKED =
 const WENT_WRONG = "Something went wrong with the saved credentials. Try again.";
 
 const MANAGERS = ["onepassword", "bitwarden", "protonpass"];
-const KINDS = ["api-key", "login", "note", "totp"];
+const KINDS = ["api-key", "login", "note", "totp", "payment-card", "id-card"];
 // What the page may see of each thing. Anything else a store or a tool hands back is left out.
-const ENTRY = ["id", "name", "kind", "username", "website", "aliases", "notes", "source", "reference", "hasTotp", "copied", "copiedFrom", "createdAt", "updatedAt"];
+const ENTRY = ["id", "name", "kind", "username", "website", "aliases", "notes", "source", "reference", "hasTotp", "card", "idCard", "fields", "copied", "copiedFrom", "createdAt", "updatedAt"];
 const STATUS = ["id", "name", "state", "version", "account", "message", "canUnlock", "setup", "source", "expiresAt", "sharedVaults", "step", "code", "unsupported"];
 
 const isPlain = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -88,7 +88,7 @@ export class SavedCredentials {
   /** Adds one typed in here, or changes one (`id`). `value` null or left out keeps the saved value. Returns the id. */
   async save(input) {
     if (!isPlain(input)) throw new Failure("That credential can't be saved.");
-    const clean = keep(input, ["id", "name", "kind", "username", "website", "aliases", "notes", "value", "totpSecret"]);
+    const clean = keep(input, ["id", "name", "kind", "username", "website", "aliases", "notes", "value", "totpSecret", "card", "idCard", "fields"]);
     if (clean.kind !== undefined && !KINDS.includes(clean.kind)) throw new Failure("That kind of credential isn't supported.");
     return this.change(async (store) => String(await store.save(clean)));
   }

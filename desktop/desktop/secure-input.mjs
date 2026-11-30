@@ -67,6 +67,51 @@ const FORBIDDEN_HTTP_HEADERS = new Set([
 ]);
 
 const text = { type: "string" };
+export const SECURE_FIELD_KINDS = [
+  "password",
+  "code",
+  "secret",
+  "text",
+  "card-number",
+  "card-expiry",
+  "card-cvv",
+  "card-holder",
+  "id-number",
+  "date",
+];
+export const SECURE_PRESETS = ["payment-card", "id-card"];
+export const CREDENTIAL_FIELD_SOURCES = [
+  "value",
+  "username",
+  "totp",
+  // Payment card fields
+  "number",
+  "cvv",
+  "pin",
+  "cardholderName",
+  "expiryMonth",
+  "expiryYear",
+  "expiryYearShort",
+  "expiry",
+  "billingZip",
+  "billingAddress",
+  "brand",
+  "cardType",
+  "last4",
+  // Identification card fields
+  "documentNumber",
+  "idType",
+  "holderName",
+  "issuer",
+  "state",
+  "country",
+  "issueDate",
+  "expiryDate",
+  "dateOfBirth",
+  "address",
+];
+const MAX_SECURE_FIELDS = 12;
+
 const fieldSchema = {
   type: "object",
   additionalProperties: false,
@@ -74,9 +119,10 @@ const fieldSchema = {
   properties: {
     key: text,
     label: text,
-    kind: { enum: ["password", "code", "secret", "text"], type: "string" },
+    kind: { enum: SECURE_FIELD_KINDS, type: "string" },
     hint: text,
     optional: { type: "boolean" },
+    credentialField: { type: "string", enum: CREDENTIAL_FIELD_SOURCES },
   },
 };
 
@@ -292,8 +338,9 @@ export function validateHttpsHeader({ header = "Authorization", prefix = "", met
   return { header: hdr, prefix: pre, method: upperMethod, body: cleanBody, extraHeaders: cleanExtra };
 }
 
-function describe({ operation, url, title, fields, submit, header, prefix, method, body, extraHeaders }, { allowLocalHttp = false } = {}) {
+function describe({ operation, url, title, fields, preset, submit, header, prefix, method, body, extraHeaders }, { allowLocalHttp = false } = {}) {
   if (!Object.hasOwn(operations, operation)) throw new Error("Choose a supported secure operation.");
+  if (preset !== undefined && !SECURE_PRESETS.includes(preset)) throw new Error("Choose a supported secure input preset (payment-card or id-card).");
   let address = null;
   const checkAddress = () => {
     const localHttpOk = allowLocalHttp && address.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(address.hostname);
@@ -316,10 +363,10 @@ function describe({ operation, url, title, fields, submit, header, prefix, metho
   if (
     !Array.isArray(fields) ||
     !fields.length ||
-    fields.length > 8 ||
+    fields.length > MAX_SECURE_FIELDS ||
     (["bearer_get", "git_read", "https_header", "native_fill"].includes(operation) && fields.length !== 1)
   )
-    throw new Error("Request one token or field for this operation, or one to eight fields for a form.");
+    throw new Error("Request one token or field for this operation, or one to twelve fields for a form.");
   const keys = new Set();
   const clean = fields.map((f) => {
     if (
@@ -331,6 +378,9 @@ function describe({ operation, url, title, fields, submit, header, prefix, metho
       !fieldSchema.properties.kind.enum.includes(f.kind)
     )
       throw new Error("Use distinct field keys and supported field types.");
+    if (f.credentialField !== undefined && !CREDENTIAL_FIELD_SOURCES.includes(f.credentialField)) {
+      throw new Error("Use a supported credentialField name.");
+    }
     keys.add(f.key);
     return {
       key: f.key,
@@ -338,11 +388,13 @@ function describe({ operation, url, title, fields, submit, header, prefix, metho
       kind: f.kind,
       ...(f.hint && { hint: label(f.hint, 200) }),
       ...(f.optional === true && { optional: true }),
+      ...(f.credentialField && { credentialField: f.credentialField }),
     };
   });
   const plan = {
     title: label(title, 150),
     operation,
+    ...(preset && { preset }),
     ...(address ? { url: address.href, origin: address.origin } : {}),
     fields: clean,
   };
@@ -625,12 +677,33 @@ function secureRefusal(err) {
   }
 }
 
+function extensionFieldKindFor(entryKind, source) {
+  if (source === "username" || source === "cardholderName" || source === "holderName" || source === "billingZip" || source === "billingAddress" || source === "brand" || source === "cardType" || source === "idType" || source === "issuer" || source === "state" || source === "country" || source === "address" || source === "last4") {
+    return "text";
+  }
+  if (source === "totp") return "code";
+  if (source === "expiry" || source === "expiryMonth" || source === "expiryYear" || source === "expiryYearShort") return "card-expiry";
+  if (source === "cvv" || source === "pin") return "card-cvv";
+  if (source === "issueDate" || source === "expiryDate" || source === "dateOfBirth") return "date";
+  if (entryKind === "payment-card") return source === "number" || source === "value" ? "card-number" : "secret";
+  if (entryKind === "id-card") return source === "number" || source === "documentNumber" || source === "value" ? "id-number" : "secret";
+  if (entryKind === "login" || entryKind === "password") return "password";
+  return "secret";
+}
+
+function isSecretFieldSource(entryKind, source) {
+  if (source === "value" || source === "totp" || source === "number" || source === "cvv" || source === "pin" || source === "documentNumber") return true;
+  if (entryKind === "id-card" && source === "dateOfBirth") return true;
+  return false;
+}
+
 function sanitizeCredentialHit(entry) {
   if (!entry || typeof entry !== "object") return null;
   const out = {};
   for (const key of [
     "id", "name", "kind", "source", "website", "username", "aliases",
-    "hasTotp", "copied", "linked", "manager", "vaultId", "itemId", "fieldId",
+    "hasTotp", "card", "idCard", "fields",
+    "copied", "linked", "manager", "vaultId", "itemId", "fieldId",
   ]) {
     if (entry[key] !== undefined) out[key] = entry[key];
   }
@@ -883,7 +956,7 @@ export class SecureInputs {
     const request = defineTool("request_secure_input", {
       family: "secureInputs",
       description:
-        "Ask the person to pick a saved credential from the Botkins vault or enter a private value for this HTTPS destination or native desktop field; returns one-time handles for use_secure_input. For credentials already in the Botkins vault or a linked password manager, prefer find_saved_credentials + use_credential. For page_fill, targets an open tab in a connected Botkins browser extension (pass optional target: { browser, tabId }, or omit target when no screen browser is open and exactly one connected extension tab matches the origin), a screen browser opened with browser_form, or the desktop chat’s side_pane_web viewer. For native_fill, pass target: { pid, element_token, window_id?, app?, window_title? } from computer_observe (url optional) to fill one native secure/password field through the vault without exposing the secret. https_form posts keyed fields. bearer_get and git_read take one bearer token. Never request secrets in chat.",
+        "Ask the person to pick a saved credential (login, API key, payment card, or ID card) from the Botkins vault or enter private values for this HTTPS destination or native desktop field; returns one-time handles for use_secure_input. For credentials already in the Botkins vault or a linked password manager, prefer find_saved_credentials + use_credential. Set optional `preset: \"payment-card\"` or `\"id-card\"` and field `credentialField` (e.g. `number`, `cvv`, `expiry`, `cardholderName`, `billingZip`, `holderName`, `expiryDate`, `dateOfBirth`) so the person can auto-fill every field on the card with one tap from a saved payment method or ID card. For page_fill, targets an open tab in a connected Botkins browser extension (pass optional target: { browser, tabId }, or omit target when no screen browser is open and exactly one connected extension tab matches the origin), a screen browser opened with browser_form, or the desktop chat’s side_pane_web viewer. For native_fill, pass target: { pid, element_token, window_id?, app?, window_title? } from computer_observe (url optional). Never request secrets, card numbers, CVVs, or ID numbers in chat.",
       parameters: {
         type: "object",
         additionalProperties: false,
@@ -891,8 +964,9 @@ export class SecureInputs {
         properties: {
           title: text,
           operation: { type: "string", enum: Object.keys(operations) },
+          preset: { type: "string", enum: SECURE_PRESETS },
           url: text,
-          fields: { type: "array", minItems: 1, maxItems: 8, items: fieldSchema },
+          fields: { type: "array", minItems: 1, maxItems: MAX_SECURE_FIELDS, items: fieldSchema },
           target: targetSchema,
           submit: submitSchema,
           header: text,
@@ -973,6 +1047,7 @@ export class SecureInputs {
           {
             kind: "secure",
             title: plan.title,
+            ...(plan.preset && { preset: plan.preset }),
             fields: plan.fields,
             botId: bot.id,
             detail,
@@ -1004,8 +1079,8 @@ export class SecureInputs {
         properties: {
           handles: {
             anyOf: [
-              { type: "object", additionalProperties: text, minProperties: 1, maxProperties: 8 },
-              { type: "array", items: text, minItems: 1, maxItems: 8 },
+              { type: "object", additionalProperties: text, minProperties: 1, maxProperties: MAX_SECURE_FIELDS },
+              { type: "array", items: text, minItems: 1, maxItems: MAX_SECURE_FIELDS },
             ],
           },
           submit: { type: "boolean" },
@@ -1106,25 +1181,26 @@ export class SecureInputs {
           defineTool("find_saved_credentials", {
             family: "secureInputs",
             description:
-              "Find saved credential metadata (IDs, names, kinds, sites, and source vault) matching a site (registrable domain/aliases) or query across the Botkins vault and ready password managers (1Password, Bitwarden, Proton Pass). Never returns secret values; pass a returned id to use_credential.",
+              "Find saved credential metadata (IDs, names, kinds, sites, card/ID summaries, available field names, and source vault) matching a site (registrable domain/aliases), query, or kind (`login`, `api-key`, `note`, `totp`, `payment-card`, `id-card`) across the Botkins vault and ready password managers (1Password, Bitwarden, Proton Pass). Never returns secret values; pass a returned id to use_credential.",
             parameters: {
               type: "object",
               additionalProperties: false,
               properties: {
                 url: text,
                 query: text,
+                kind: { type: "string", enum: ["api-key", "login", "note", "totp", "payment-card", "id-card"] },
                 includeManagers: { type: "boolean" },
               },
             },
-            handler: async ({ url, query, includeManagers = true } = {}) => {
+            handler: async ({ url, query, kind, includeManagers = true } = {}) => {
               checkPrivate();
               let normalizedOrigin = null;
               if (url !== undefined) {
                 const parsed = parseWebUrl(url, { allowLocalHttp: this.allowLocalHttp });
                 if (!parsed) throw new Error("Give the HTTPS site address.");
                 normalizedOrigin = parsed.origin;
-              } else if (!query || !String(query).trim()) {
-                throw new Error("Provide a site url or search query.");
+              } else if ((!query || !String(query).trim()) && (!kind || !String(kind).trim())) {
+                throw new Error("Provide a site url, search query, or credential kind.");
               }
 
               let entries;
@@ -1132,6 +1208,7 @@ export class SecureInputs {
                 entries = await this.savedLogins(chat.id, normalizedOrigin ?? "", {
                   url: url ?? undefined,
                   query: query ?? undefined,
+                  kind: kind ?? undefined,
                   includeManagers: includeManagers !== false,
                 });
               } else {
@@ -1139,6 +1216,7 @@ export class SecureInputs {
                 entries = await store.findForSite({
                   url: url ?? undefined,
                   query: query ?? undefined,
+                  kind: kind ?? undefined,
                   includeManagers: includeManagers !== false,
                 });
               }
@@ -1154,7 +1232,7 @@ export class SecureInputs {
           defineTool("use_credential", {
             family: "secureInputs",
             description:
-              "Use a saved credential by ID for an origin-pinned browser fill (page_fill, page_fill_submit with browser-boundary origin enforcement, or extension_fill into a connected browser extension tab matched by input name; submit: true submits it, but a form whose action posts to a different site is filled and not submitted), HTTPS request (https_form, bearer_get, https_header), verified trusted-executable CLI env_exec (absolute path, output suppressed), or TOTP code without exposing values. Runs immediately under an owner standing grant; otherwise raises an owner approval card first.",
+              "Use a saved credential (login, API key, payment card, or ID card) by ID for an origin-pinned browser fill (page_fill, page_fill_submit with browser-boundary origin enforcement, or extension_fill into a connected browser extension tab matched by input name; submit: true submits it, but a form whose action posts to a different site is filled and not submitted), HTTPS request (https_form, bearer_get, https_header), verified trusted-executable CLI env_exec (absolute path, output suppressed), or TOTP code without exposing values. For payment-card and id-card entries, map form inputs with fields[].source (e.g. number, cvv, expiry, expiryMonth, expiryYear, cardholderName, billingZip, billingAddress, holderName, documentNumber, issuer, state, country, issueDate, expiryDate, dateOfBirth, address). Runs immediately under an owner standing grant; otherwise raises an owner approval card first.",
             parameters: {
               type: "object",
               additionalProperties: false,
@@ -1166,7 +1244,7 @@ export class SecureInputs {
                 fields: {
                   type: "array",
                   minItems: 1,
-                  maxItems: 8,
+                  maxItems: MAX_SECURE_FIELDS,
                   items: {
                     type: "object",
                     additionalProperties: false,
@@ -1175,7 +1253,7 @@ export class SecureInputs {
                       name: text,
                       selector: text,
                       ref: text,
-                      source: { type: "string", enum: ["value", "username", "totp"] },
+                      source: { type: "string", enum: CREDENTIAL_FIELD_SOURCES },
                     },
                   },
                 },
@@ -1363,8 +1441,20 @@ export class SecureInputs {
               const usesTotp = Boolean(rawArgs.totp) || fieldPlan.some((f) => f.source === "totp");
               const needsSecret = fieldPlan.some((f) => f.source === "value");
               const needsUsername = fieldPlan.some((f) => f.source === "username");
+              const extraSources = [...new Set(fieldPlan.map((f) => f.source).filter((s) => !["value", "username", "totp"].includes(s)))];
               if (needsUsername && !entry.username) {
                 throw new Error(`Saved credential "${entry.name}" does not have a username saved.`);
+              }
+              if (extraSources.length) {
+                if (entry.kind !== "payment-card" && entry.kind !== "id-card") {
+                  throw new Error(`Field source "${extraSources[0]}" is only supported for payment-card and id-card credentials.`);
+                }
+                const available = new Set([...(entry.fields ?? []), ...(entry.card?.expiryYear ? ["expiryYearShort"] : [])]);
+                for (const src of extraSources) {
+                  if (!available.has(src)) {
+                    throw new Error(`Saved credential "${entry.name}" does not have "${src}" saved.`);
+                  }
+                }
               }
 
               // 5. Check standing grant or raise owner approval card.
@@ -1416,6 +1506,9 @@ export class SecureInputs {
                   `Operation: ${opLabel}${usesTotp ? " + 2FA code" : ""}`,
                   `Destination: ${pinnedDestLabel || pinnedDest}`,
                 ];
+                if (entry.kind === "payment-card" || entry.kind === "id-card") {
+                  detailLines.push(`Fields: ${fieldPlan.map((f) => `${f.source} → ${f.name || f.key}`).join(", ")}`);
+                }
                 if (operation === "env_exec" && execSpec) {
                   detailLines.push(`Executable: ${execSpec.resolvedPath}`);
                   detailLines.push(`SHA-256: ${execSpec.exeSha256}`);
@@ -1548,6 +1641,7 @@ export class SecureInputs {
               try {
                 let mainSecret = null;
                 let totpCode = null;
+                const fieldCache = new Map();
                 if (needsSecret) {
                   mainSecret = await store.read(entry.id);
                   if (mainSecret) secrets.push(mainSecret);
@@ -1557,10 +1651,16 @@ export class SecureInputs {
                   totpCode = typeof totpResult === "string" ? totpResult : totpResult?.code ?? null;
                   if (totpCode) secrets.push(totpCode);
                 }
+                for (const src of extraSources) {
+                  const val = await store.readField(entry.id, src);
+                  fieldCache.set(src, val);
+                  if (val && isSecretFieldSource(entry.kind, src)) secrets.push(val);
+                }
                 for (const f of fieldPlan) {
                   if (f.source === "username") values[f.key] = entry.username;
                   else if (f.source === "totp") values[f.key] = totpCode;
-                  else values[f.key] = mainSecret;
+                  else if (f.source === "value") values[f.key] = mainSecret;
+                  else values[f.key] = fieldCache.get(f.source);
                 }
                 if (operation === "extension_fill" || operation === "page_fill" || operation === "page_fill_submit") {
                   this.rememberSecrets(secrets);
@@ -1585,12 +1685,11 @@ export class SecureInputs {
                 };
                 if (extensionTarget) {
                   // Main's driver matches inputs by name or id and checks each value's kind.
-                  plan.fields = fieldPlan.map((f) => {
-                    const kind = f.source === "username" ? "text"
-                      : f.source === "totp" ? "code"
-                      : entry.kind === "login" || entry.kind === "password" ? "password" : "secret";
-                    return { key: f.key, ...(f.name && { name: f.name }), kind };
-                  });
+                  plan.fields = fieldPlan.map((f) => ({
+                    key: f.key,
+                    ...(f.name && { name: f.name }),
+                    kind: extensionFieldKindFor(entry.kind, f.source),
+                  }));
                 }
                 const fillExtension = extensionTarget ? this.#extensionFiller() : undefined;
                 if (extensionTarget && !fillExtension) throw new Error("The browser extension bridge is not ready.");

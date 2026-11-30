@@ -18,7 +18,7 @@ import { protonCommands } from "./proton-pass.mjs";
 
 const safe = shownText;
 const YES = { yes: { type: "boolean", about: "Do not ask first" } };
-const KINDS = ["api-key", "login", "note"];
+const KINDS = ["api-key", "login", "note", "totp", "payment-card", "id-card"];
 const NO_VALUE_ON_THE_LINE = "A value is never a word of the command line: it comes from the hidden question, or from standard input.";
 
 const one = (context, what) => {
@@ -77,23 +77,71 @@ const credentials = {
     },
     save: {
       summary: "Save a new credential: its value comes from a hidden question or standard input",
-      usage: "botkins credentials save <name> [--kind <kind>] [--username <text>] [--website <address>] [--notes <text>]",
+      usage: "botkins credentials save <name> [--kind <kind>] [--username <text>] [--website <address>] [--notes <text>] [--card-type <type>] [--brand <text>] [--cardholder <text>] [--exp-month <mm>] [--exp-year <yyyy>] [--billing-zip <text>] [--id-type <type>] [--holder <text>] [--issuer <text>] [--state <text>] [--country <text>] [--issue-date <date>] [--expiry-date <date>] [--dob <date>]",
       options: {
-        kind: { type: "string", value: "kind", about: "api-key (the default), login or note" },
+        kind: { type: "string", value: "kind", about: "api-key (the default), login, note, totp, payment-card, or id-card" },
         username: { type: "string", value: "text", about: "The user name that goes with it (a login)" },
         website: { type: "string", value: "address", about: "Where it is used" },
         notes: { type: "string", value: "text", about: "A note for you" },
+        "card-type": { type: "string", value: "type", about: "Payment card type: credit, debit, prepaid, or other" },
+        brand: { type: "string", value: "text", about: "Payment card brand (auto-detected if omitted)" },
+        cardholder: { type: "string", value: "text", about: "Name on payment card" },
+        "exp-month": { type: "string", value: "mm", about: "Payment card expiry month (01-12)" },
+        "exp-year": { type: "string", value: "yyyy", about: "Payment card expiry year (YYYY)" },
+        "billing-zip": { type: "string", value: "text", about: "Payment card billing ZIP / postal code" },
+        "id-type": { type: "string", value: "type", about: "ID card type: drivers-license, state-id, passport, national-id, or other" },
+        holder: { type: "string", value: "text", about: "Full name on ID card" },
+        issuer: { type: "string", value: "text", about: "Issuing authority for ID card" },
+        state: { type: "string", value: "text", about: "Issuing state or province for ID card" },
+        country: { type: "string", value: "text", about: "Issuing country for ID card" },
+        "issue-date": { type: "string", value: "date", about: "ID card issue date (YYYY-MM-DD)" },
+        "expiry-date": { type: "string", value: "date", about: "ID card expiry date (YYYY-MM-DD)" },
+        dob: { type: "string", value: "date", about: "Date of birth on ID card (YYYY-MM-DD)" },
       },
-      details: ["The value is typed at a question that does not show it, or read from standard input:", "  printf '%s' \"$TOKEN\" | botkins credentials save \"GitHub token\"", NO_VALUE_ON_THE_LINE].join("\n"),
+      details: ["The value (or card/ID number) is typed at a question that does not show it, or read from standard input:", "  printf '%s' \"$TOKEN\" | botkins credentials save \"GitHub token\"", NO_VALUE_ON_THE_LINE].join("\n"),
       async run(context) {
         if (context.args.length !== 1) throw usage("Give the credential a name, as one word or in quotes. " + NO_VALUE_ON_THE_LINE);
         const [name] = context.args;
-        const { username, website, notes } = context.options;
+        const {
+          username, website, notes,
+          "card-type": cardType, brand, cardholder, "exp-month": expMonth, "exp-year": expYear, "billing-zip": billingZip,
+          "id-type": idType, holder, issuer, state, country, "issue-date": issueDate, "expiry-date": expiryDate, dob,
+        } = context.options;
         const kind = kindOf(context.options.kind);
         // A name that is taken is found before the value is typed, so that nobody types a value for nothing.
         if ((await context.client.call("credentials.list")).entries.some((entry) => entry.name.toLowerCase() === name.toLowerCase())) throw usage("A saved credential is called " + safe(name) + " already. Give it a new value with `botkins credentials edit`, or use another name.");
-        const text = await value(context, "Value for " + safe(name));
-        const saved = await context.client.call("credentials.save", { name, ...(kind && { kind }), ...(username !== undefined && { username }), ...(website !== undefined && { website }), ...(notes !== undefined && { notes }), value: text });
+        const promptWhat = kind === "payment-card" ? "Card number for " + safe(name) : kind === "id-card" ? "ID number for " + safe(name) : "Value for " + safe(name);
+        const text = await value(context, promptWhat);
+        const payload = {
+          name,
+          ...(kind && { kind }),
+          ...(username !== undefined && { username }),
+          ...(website !== undefined && { website }),
+          ...(notes !== undefined && { notes }),
+          value: text,
+        };
+        if (kind === "payment-card") {
+          payload.card = {
+            ...(cardType !== undefined && { cardType }),
+            ...(brand !== undefined && { brand }),
+            ...(cardholder !== undefined && { cardholderName: cardholder }),
+            ...(expMonth !== undefined && { expiryMonth: expMonth }),
+            ...(expYear !== undefined && { expiryYear: expYear }),
+            ...(billingZip !== undefined && { billingZip }),
+          };
+        } else if (kind === "id-card") {
+          payload.idCard = {
+            ...(idType !== undefined && { idType }),
+            ...(holder !== undefined && { holderName: holder }),
+            ...(issuer !== undefined && { issuer }),
+            ...(state !== undefined && { state }),
+            ...(country !== undefined && { country }),
+            ...(issueDate !== undefined && { issueDate }),
+            ...(expiryDate !== undefined && { expiryDate }),
+            ...(dob !== undefined && { dateOfBirth: dob }),
+          };
+        }
+        const saved = await context.client.call("credentials.save", payload);
         context.print(saved, "Saved " + safe(saved.name) + " (" + saved.id + "). Its value is kept sealed and is never shown.");
       },
     },
