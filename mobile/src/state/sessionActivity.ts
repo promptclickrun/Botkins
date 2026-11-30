@@ -1,44 +1,54 @@
 import type { PhoneParts, QuietLive } from "./store";
 import type { BotkinState } from "@/data/botkinMotion";
 import type { ChatSummary } from "@/link/types";
+import { activeEmoteState, busyStateFromIntent, requestAvatarState } from "../../link-host/avatar-activity.mjs";
 
 /**
  * What a bot is doing, as its avatar acts it out. Most are the design kit's own states. Three are
  * the app's words: "waiting" is a bot waiting for the person (the kit's Needs input), "talking" is
  * a reply being written, and "pending" is the kit's Waiting (something outside is pending).
  */
-export type AvatarState = Exclude<BotkinState, "waiting"> | "waiting" | "pending" | "talking" | "happy" | "sleeping";
+export type AvatarState = Exclude<BotkinState, "waiting"> | "waiting" | "pending" | "talking" | "happy" | "sleeping" | "wave";
 
-/** What a bot at work is busy with, read from its own one-line note about it ("Searching the wiki"). */
-function busyWith(intent: string | undefined): AvatarState {
-  const text = (intent ?? "").toLowerCase();
-  if (/\b(search|brows|look(ing)? (up|for)|fetch|web|navigat|read(ing)? (the )?(page|site|docs?|wiki))/.test(text)) return "browsing";
-  if (/\b(cod(e|ing)|edit|patch|run(ning)? |command|shell|test|build|debug|commit|refactor|install|writ\w* (the )?(file|code|script))/.test(text)) return "coding";
-  if (/\b(plan|outlin|organi[sz]|to-?do|schedul|break(ing)? .* down)/.test(text)) return "planning";
-  if (!text || /\b(think|consider|reason|ponder)/.test(text)) return "thinking";
-  return "working";
-}
-
-/** What a chat's bot is doing: waiting for the person, writing a reply, some kind of work, or nothing. */
+/** What a chat's bot is doing: waiting for the person, expressing an emote, writing a reply, some kind of work, or nothing. */
 export function chatActivity(live: QuietLive | undefined, chatId: string): AvatarState {
   if (!live) return "idle";
-  if (live.requests.some((request) => request.chatId === chatId)) return "waiting";
-  if (!(chatId in live.streams)) return "idle";
-  return live.streams[chatId] ? "talking" : busyWith(live.intents[chatId]);
+  const reqState = requestAvatarState(live.requests.filter((request) => request.chatId === chatId));
+  if (reqState) return reqState as AvatarState;
+  const emote = activeEmoteState(live.emotes?.[chatId]);
+  if (emote) return emote as AvatarState;
+  if (!(chatId in live.streams)) {
+    if (live.typing?.[chatId]?.length) return "listening";
+    return "idle";
+  }
+  return live.streams[chatId] ? "talking" : (busyStateFromIntent(live.intents[chatId]) as AvatarState);
 }
 /** The same across all of a bot's chats. */
 export function botActivity(live: QuietLive | undefined, chats: ChatSummary[], botId: string): AvatarState {
   if (!live) return "idle";
-  if (live.requests.some((request) => request.botId === botId)) return "waiting";
+  const reqState = requestAvatarState(live.requests.filter((request) => request.botId === botId));
+  if (reqState) return reqState as AvatarState;
+  for (const [chatId, entry] of Object.entries(live.emotes ?? {})) {
+    const emote = activeEmoteState(entry);
+    if (!emote) continue;
+    const targetBot = entry.botId ?? chats.find((c) => c.id === chatId)?.botId;
+    if (targetBot === botId) return emote as AvatarState;
+  }
   let busy: AvatarState = "idle";
   for (const chatId of Object.keys(live.streams)) {
     const chat = chats.find((c) => c.id === chatId);
     if (!chat || (chat.botId !== botId && !chat.botIds?.includes(botId))) continue;
     if (chat.botIds && live.speakers[chatId] && live.speakers[chatId] !== botId) continue;
     if (live.streams[chatId]) return "talking";
-    busy = busyWith(live.intents[chatId]);
+    busy = busyStateFromIntent(live.intents[chatId]) as AvatarState;
   }
-  return busy;
+  if (busy !== "idle") return busy;
+  for (const [chatId, people] of Object.entries(live.typing ?? {})) {
+    if (!people?.length) continue;
+    const chat = chats.find((c) => c.id === chatId);
+    if (chat && !chat.botIds?.length && chat.botId === botId) return "listening";
+  }
+  return "idle";
 }
 /** A few words for what a bot is doing, or "" when it is idle. */
 export function activityLabel(state: AvatarState): string {
@@ -48,6 +58,8 @@ export function activityLabel(state: AvatarState): string {
       return "Needs you";
     case "talking":
       return "Replying…";
+    case "listening":
+      return "Listening…";
     case "thinking":
       return "Thinking…";
     case "planning":

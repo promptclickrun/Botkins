@@ -85,6 +85,7 @@ export const DEFAULT_ALWAYS_TOOLS = new Set([
   "how_to_botkins",
   "ask_user",
   "react",
+  "emote",
   "render_ui",
   "render_card",
   "side_pane_show",
@@ -121,6 +122,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["ask_user", "help"],
   // reactions
   ["react", "reactions"],
+  ["emote", "reactions"],
   // projects
   ["project_info", "projects"],
   ["todo_list", "projects"],

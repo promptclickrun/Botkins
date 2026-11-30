@@ -319,6 +319,16 @@ export function scopePartsForHost(
         speakers: Object.fromEntries(
           Object.entries(live.speakers ?? {}).map(([cid, bid]) => [s(cid), s(bid)]),
         ),
+        ...(live.emotes
+          ? {
+              emotes: Object.fromEntries(
+                Object.entries(live.emotes).map(([cid, e]) => [
+                  s(cid),
+                  e && typeof e === "object" ? { ...e, ...(e.botId ? { botId: s(e.botId) } : {}) } : e,
+                ]),
+              ),
+            }
+          : {}),
         ...(live.typing ? { typing: scopeMap(live.typing) } : {}),
         queued: scopeMap(live.queued),
         requests: (live.requests ?? []).map((r: AgentRequest) => ({
@@ -486,6 +496,7 @@ export function mergeUnifiedParts(
     intents: {},
     thinking: {},
     speakers: {},
+    emotes: {},
     typing: {},
     queued: {},
     requests: [],
@@ -528,6 +539,7 @@ export function mergeUnifiedParts(
       Object.assign(live.intents, p.live.intents);
       Object.assign(live.thinking, p.live.thinking);
       Object.assign(live.speakers, p.live.speakers);
+      if (p.live.emotes) Object.assign(live.emotes!, p.live.emotes);
       if (p.live.typing) Object.assign(live.typing!, p.live.typing);
       Object.assign(live.queued, p.live.queued);
       if (p.live.steerable) Object.assign(live.steerable!, p.live.steerable);

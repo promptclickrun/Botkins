@@ -138,7 +138,7 @@ test("legacy sync and invalid opt-ins retain the full live bytes", async (t) => 
   backend.changed();
   const sync = (appends?) => client.call("link.sync", { epoch: link.epoch, watch: [id], ...(appends !== undefined && { appends }) });
   const legacy = await sync();
-  const expected = { streams: state.streams, intents: state.intents, thinking: state.thinking, speakers: state.speakers, queued: state.queued, requests: state.requests, active: Object.keys(state.streams), ...(state.steerable && { steerable: state.steerable }) };
+  const expected = { streams: state.streams, intents: state.intents, thinking: state.thinking, speakers: state.speakers, emotes: state.emotes ?? {}, queued: state.queued, requests: state.requests, active: Object.keys(state.streams), ...(state.steerable && { steerable: state.steerable }) };
   assert.equal(JSON.stringify(legacy.parts.live), JSON.stringify(expected));
   assert.ok(!("quietLive" in legacy.parts));
   assert.ok(!("text:" + id in legacy.parts));

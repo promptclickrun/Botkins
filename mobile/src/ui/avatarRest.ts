@@ -21,6 +21,7 @@ export const avatarMotion = {
   love: "once",
   laugh: "once",
   sad: "once",
+  wave: "once",
 } as const satisfies Record<AvatarState, "rest" | "loop" | "once">;
 
 /** The phone's setting and its accessibility preference both override a caller's motion request. */

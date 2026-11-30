@@ -192,7 +192,7 @@ export function computerPart({ name, bots, chats, runs, live, defaultProvider, m
     chatParts[bot.id] = mine.slice(0, 3).map((chat) => {
       const run = latest.get(chat.id);
       const activity = chatActivity(live, chat.id);
-      const asked = activity === "waiting";
+      const asked = activity === "waiting" || activity === "needs-input";
       const working = !asked && (WORKING.has(activity) || (!!live?.active.includes(chat.id) && run?.status === "Working"));
       const chatState: WidgetChat["state"] = asked ? "needs-you" : working ? "working" : run && run.status !== "Working" ? (run.status === "Completed" ? "done" : "failed") : "idle";
       const provider = chat.model?.provider ?? bot.model?.provider ?? defaultProvider;

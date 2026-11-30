@@ -1,8 +1,10 @@
 import { useOnShow } from "@/ui/useOnShow";
 import { useAppActive } from "./useAppActive";
 // How screens read the computer's state.
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { botActivity, chatActivity, type AvatarState } from "./sessionActivity";
+import { isWorkingState, STATE_META } from "@/ui/avatarEngine";
+import { IDLE_SLEEP_MS } from "../../link-host/avatar-activity.mjs";
 import type { Bot, ChatSchedule, ChatSummary, ModelInfo, ProviderStatus, Scope, SkillInfo, Workflow, WorkflowRun } from "@/link/types";
 import { api, watchChat } from "./link";
 import { type ChatView, type PhoneParts, useApp } from "./store";
@@ -59,6 +61,46 @@ export function useBotActivity(botId: string): AvatarState {
   return useApp(select);
 }
 export const useChatActivity = (chatId: string): AvatarState => useApp((state) => chatActivity(state.parts.live, chatId));
+
+/**
+ * Full avatar state for the active chat header: plays a brief Completed/Error outcome when work ends,
+ * listens while the person is typing, and dozes off ("sleeping") after 15 minutes of quiet.
+ */
+export function useChatAvatarState(
+  chatId: string,
+  opts?: { failed?: boolean; idleSince?: number; composerTyping?: boolean },
+): AvatarState {
+  const activity = useChatActivity(chatId);
+  const failed = !!opts?.failed;
+  const [shown, setShown] = useState<{ after: AvatarState; outcome: AvatarState | null }>({ after: activity, outcome: null });
+  if (shown.after !== activity) {
+    const worked = isWorkingState(shown.after) || shown.after === "talking";
+    setShown({ after: activity, outcome: activity === "idle" && worked ? (failed ? "error" : "completed") : null });
+  }
+  const outcome = shown.outcome;
+  useEffect(() => {
+    if (!outcome) return;
+    const ms = (STATE_META[outcome]?.durationMs ?? 1500) + 1800;
+    const timer = setTimeout(() => setShown((s) => ({ ...s, outcome: null })), ms);
+    return () => clearTimeout(timer);
+  }, [outcome, shown.after]);
+
+  const idleSince = opts?.idleSince;
+  const [sleepTick, setSleepTick] = useState(0);
+  useEffect(() => {
+    if (activity !== "idle" || outcome || !idleSince) return;
+    const remaining = IDLE_SLEEP_MS - (Date.now() - idleSince);
+    if (remaining <= 0) return;
+    const timer = setTimeout(() => setSleepTick((n) => n + 1), remaining + 250);
+    return () => clearTimeout(timer);
+  }, [activity, outcome, idleSince, sleepTick]);
+
+  if (activity !== "idle") return activity;
+  if (outcome) return outcome;
+  if (opts?.composerTyping) return "listening";
+  if (idleSince && Date.now() - idleSince >= IDLE_SLEEP_MS) return "sleeping";
+  return "idle";
+}
 
 /** Keeps a chat's messages and running turn in step while the calling screen is shown. */
 export function useWatchedChat(chatId: string | undefined, showsReply = false): ChatView | undefined {

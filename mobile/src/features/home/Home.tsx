@@ -61,7 +61,7 @@ function TopBot({ bot, size, width }: { bot: Bot; size: number; width?: `${numbe
           )}
           {/* What it is doing, in words beside the still avatar: Home holds still (see "Where avatars move"). */}
           {!!status && (
-            <T variant="caption" color={state === "waiting" ? "warning" : "muted"} numberOfLines={1} center style={{ marginTop: -4 }}>
+            <T variant="caption" color={state === "waiting" || state === "needs-input" ? "warning" : "muted"} numberOfLines={1} center style={{ marginTop: -4 }}>
               {status}
             </T>
           )}

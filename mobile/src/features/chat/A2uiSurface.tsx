@@ -60,9 +60,11 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Image, Modal as RNModal, ScrollView, StyleSheet, Switch, TextInput, useWindowDimensions, View } from "react-native";
 import { Svg, Circle, Line, Polyline } from "react-native-svg";
 import type { A2uiActionPayload, A2uiComponent, A2uiFunctionRpcPayload, A2uiSurface as A2uiSurfaceData } from "@/link/types";
+import { type AvatarState, useBots } from "@/state/hooks";
 import { chatA2uiAction, chatA2uiFunction } from "@/state/link";
 import { openLink } from "@/ui/LinkHold";
-import { Badge, Button, radius, space, T, Tap, useTheme } from "@/ui";
+import { Badge, BotAvatar, Button, radius, space, T, Tap, useTheme } from "@/ui";
+import { resolveA2uiAvatarState } from "../../../link-host/avatar-activity.mjs";
 import { audioModule } from "@/features/voice/native";
 import {
   A2UI_BASIC_CATALOG_ID,
@@ -413,6 +415,7 @@ function MobileInlineVideoPlayer({ url, posterUrl, description }: { url: string;
 
 export function A2uiSurface({ chatId, surface, rich, onOpenChat, onAction, onFunctionRpc }: Props) {
   const { colors, dark } = useTheme();
+  const bots = useBots();
   const screen = useWindowDimensions();
   const portrait = screen.height >= screen.width;
   const [dataModel, setDataModel] = useState<Record<string, unknown>>(() => structuredClone(surface.dataModel ?? {}));
@@ -663,25 +666,30 @@ export function A2uiSurface({ chatId, surface, rich, onOpenChat, onAction, onFun
   const renderBotkinsComponent = (comp: A2uiComponent, ctx: RenderCtx, depth: number, flexStyle: any, a11yLabel?: string): ReactNode => {
     switch (comp.component) {
       case "BotAvatar": {
+        const botId = comp.botId !== undefined ? resolveDynamicString(comp.botId, dataModel, ctx).trim() : "";
         const name = resolveDynamicString(comp.name, dataModel, ctx);
         const role = comp.role !== undefined ? resolveDynamicString(comp.role, dataModel, ctx) : "";
         const status = typeof comp.status === "string" ? comp.status : "";
-        return (
+        const expression = comp.expression !== undefined ? resolveDynamicString(comp.expression, dataModel, ctx).trim() : "";
+        const stateProp = comp.state !== undefined ? resolveDynamicString(comp.state, dataModel, ctx).trim() : "";
+        const animatedVal = comp.animated !== undefined ? resolveDynamicValue(comp.animated, dataModel, ctx) : undefined;
+        const size = typeof comp.size === "string" ? comp.size : "md";
+        const px = size === "sm" ? 32 : size === "lg" ? 64 : 44;
+        const avatarState = resolveA2uiAvatarState({ expression, state: stateProp, status }) as AvatarState;
+        const hasExplicitExpr = Boolean(expression || stateProp);
+        const shouldAnimate = typeof animatedVal === "boolean"
+          ? animatedVal
+          : hasExplicitExpr
+            ? avatarState !== "idle"
+            : status === "working";
+        const nameLower = name.trim().toLowerCase();
+        const matchedBot =
+          (botId ? bots.find((b) => b.id === botId) : undefined) ??
+          (nameLower ? bots.find((b) => b.name.trim().toLowerCase() === nameLower) : undefined) ??
+          { id: botId || nameLower || "bot" };
+        const row = (
           <View accessibilityLabel={a11yLabel || name} style={[{ flexDirection: "row", alignItems: "center", gap: space.sm }, flexStyle]}>
-            <View
-              style={{
-                width: 32,
-                height: 32,
-                borderRadius: 16,
-                backgroundColor: colors.sunken,
-                borderWidth: StyleSheet.hairlineWidth,
-                borderColor: colors.accent,
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <Bot size={16} color={colors.accent} />
-            </View>
+            <BotAvatar bot={matchedBot} state={avatarState} size={px} animated={shouldAnimate} />
             <View style={{ flex: 1 }}>
               <T variant="footnote" weight="600">
                 {name}
@@ -695,6 +703,19 @@ export function A2uiSurface({ chatId, surface, rich, onOpenChat, onAction, onFun
             {!!status && <Badge label={status} tone={status === "error" ? "danger" : status === "online" ? "success" : "accent"} />}
           </View>
         );
+        if (comp.action) {
+          return (
+            <Tap
+              accessibilityLabel={a11yLabel || name}
+              disabled={busyId === comp.id}
+              onPress={() => void triggerAction(comp, comp.action, ctx)}
+              style={{ borderRadius: radius.md, padding: 4 }}
+            >
+              {row}
+            </Tap>
+          );
+        }
+        return row;
       }
       case "Badge":
       case "StatusBadge": {

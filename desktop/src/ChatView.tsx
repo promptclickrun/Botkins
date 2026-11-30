@@ -414,7 +414,9 @@ function ChatViewBody({
   const lastUserRun = [...chat.messages].reverse().find((m) => m.role === "user" && m.runId)?.runId;
   // What the chat's bot is doing now; when a reply ends, the avatar plays how it went once.
   const activity = chatActivity(state, chat.id);
-  const face = useOutcome(activity, !!latest && failed.includes(latest.status));
+  const face = useOutcome(activity, !!latest && failed.includes(latest.status), {
+    idleSince: chat.messages.length ? chat.time : undefined,
+  });
   const doing = activityLabel(activity);
   // Whether the live ActivityIsland is currently visible in the scroller: when it is, hide the quiet status line above the composer.
   const [islandVisible, setIslandVisible] = useState(false);
@@ -1019,6 +1021,7 @@ function ChatViewBody({
             key={surface.surfaceId}
             chatId={chat.id}
             surface={surface}
+            bots={state.bots}
             openChat={openChat}
           />
         ))}
@@ -1541,6 +1544,7 @@ function ChatViewBody({
                     key={surface.surfaceId}
                     chatId={chat.id}
                     surface={surface}
+                    bots={state.bots}
                     openChat={openChat}
                   />
                 ))}
@@ -1629,6 +1633,7 @@ function ChatViewBody({
                             key={surface.surfaceId}
                             chatId={chat.id}
                             surface={surface}
+                            bots={state.bots}
                             openChat={openChat}
                           />
                         ))}

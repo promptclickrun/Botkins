@@ -7,6 +7,7 @@ import { readdirSync, readFileSync } from "node:fs";
 
 const src = new URL("../src/", import.meta.url);
 const MOVING = {
+  "A2uiSurface.tsx": 1, // expressive BotAvatar inside A2UI cards (owner request, 2026-11-30)
   "BotProfile.tsx": 1, // the bot's own page
   "ChatView.tsx": 2, // the chat header's face and a group header's faces
   "BotRow.tsx": 1, // the bot on show in Main's row of bots, which stands in for the chat header's face

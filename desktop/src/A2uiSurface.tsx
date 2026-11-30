@@ -89,12 +89,15 @@ import {
   setDataAtPointer,
   summarizeA2uiSurface,
 } from "../desktop/link/a2ui.mjs";
+import { resolveA2uiAvatarState } from "../desktop/link/avatar-activity.mjs";
+import { BotAvatar, type AvatarState } from "./Avatar";
 import { errorText } from "./SettingsRows";
 import type {
   A2uiActionPayload,
   A2uiComponent,
   A2uiFunctionRpcPayload,
   A2uiSurface as A2uiSurfaceData,
+  Bot as BotRecord,
 } from "./types";
 import "./a2uiSurface.css";
 
@@ -207,6 +210,7 @@ type RenderCtx = {
 type Props = {
   chatId: string;
   surface: A2uiSurfaceData;
+  bots?: BotRecord[];
   rich?: boolean;
   readOnly?: boolean;
   openChat?: (chatId: string) => void;
@@ -324,6 +328,7 @@ function InlineMediaPlayer({
 export default function A2uiSurface({
   chatId,
   surface,
+  bots,
   rich = true,
   readOnly = false,
   openChat,
@@ -593,22 +598,54 @@ export default function A2uiSurface({
     const tone = typeof comp.tone === "string" ? comp.tone : "neutral";
     switch (comp.component) {
       case "BotAvatar": {
+        const botId = comp.botId !== undefined ? resolveDynamicString(comp.botId, dataModel, ctx).trim() : "";
         const name = resolveDynamicString(comp.name, dataModel, ctx);
         const role = comp.role !== undefined ? resolveDynamicString(comp.role, dataModel, ctx) : "";
         const status = typeof comp.status === "string" ? comp.status : "";
+        const expression = comp.expression !== undefined ? resolveDynamicString(comp.expression, dataModel, ctx).trim() : "";
+        const stateProp = comp.state !== undefined ? resolveDynamicString(comp.state, dataModel, ctx).trim() : "";
+        const animatedVal = comp.animated !== undefined ? resolveDynamicValue(comp.animated, dataModel, ctx) : undefined;
         const size = typeof comp.size === "string" ? comp.size : "md";
-        const initials = name.trim().slice(0, 2).toUpperCase() || "B";
-        return (
-          <div className={`a2ui-bot-avatar ${size}`} style={weightStyle} aria-label={a11yLabel || name}>
-            <div className="a2ui-bot-avatar-badge" aria-hidden="true">
-              <Bot size={size === "sm" ? 13 : size === "lg" ? 18 : 15} />
-              <span className="a2ui-bot-avatar-initials">{initials}</span>
-            </div>
+        const px = size === "sm" ? 32 : size === "lg" ? 64 : 44;
+        const avatarState = resolveA2uiAvatarState({ expression, state: stateProp, status }) as AvatarState;
+        const hasExplicitExpr = Boolean(expression || stateProp);
+        const shouldAnimate = typeof animatedVal === "boolean"
+          ? animatedVal
+          : hasExplicitExpr
+            ? avatarState !== "idle"
+            : status === "working";
+        const nameLower = name.trim().toLowerCase();
+        const matchedBot =
+          (botId ? bots?.find((b) => b.id === botId) : undefined) ??
+          (nameLower ? bots?.find((b) => b.name.trim().toLowerCase() === nameLower) : undefined) ??
+          { id: botId || nameLower || "bot" };
+        const inner = (
+          <>
+            <BotAvatar bot={matchedBot} state={avatarState} size={px} animated={shouldAnimate} />
             <div className="a2ui-bot-avatar-meta">
               <span className="a2ui-bot-avatar-name">{name}</span>
               {role && <span className="a2ui-text caption">{role}</span>}
             </div>
             {status && <span className={`a2ui-badge tone-${status === "error" ? "negative" : status === "working" ? "accent" : status === "online" ? "positive" : "neutral"}`}>{status}</span>}
+          </>
+        );
+        if (comp.action && !readOnly) {
+          return (
+            <button
+              type="button"
+              className={`a2ui-bot-avatar a2ui-bot-avatar-action ${size}`}
+              style={weightStyle}
+              aria-label={a11yLabel || name}
+              disabled={busyId === comp.id}
+              onClick={() => void triggerAction(comp, comp.action, ctx)}
+            >
+              {inner}
+            </button>
+          );
+        }
+        return (
+          <div className={`a2ui-bot-avatar ${size}`} style={weightStyle} aria-label={a11yLabel || name}>
+            {inner}
           </div>
         );
       }

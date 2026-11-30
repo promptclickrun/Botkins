@@ -130,6 +130,15 @@ import { SessionPrompts, contextNote, digest, stableTools, toolChanges } from ".
 import { reactionTool } from "./reactions.mjs";
 import { ReactionTurns } from "./reaction-turns.mjs";
 import { setReaction } from "./link/message-reactions.mjs";
+import {
+  EMOTE_MOOD_TTL_MS,
+  EMOTE_ONE_SHOT_TTL_MS,
+  ONE_SHOT_EXPRESSIONS,
+  emoteFromEmoji,
+  intentFromToolStep,
+  isGreetingText,
+  normalizeAvatarState,
+} from "./link/avatar-activity.mjs";
 import { SidePane } from "./sidepane.mjs";
 import { Artifacts } from "./artifacts.mjs";
 import { ArtifactEvents } from "./artifact-events.mjs";
@@ -327,6 +336,9 @@ export class Workspace {
     this.secureInputs = new SecureInputs(this, options?.secureUse, options);
     this.interactions = new Interactions(this);
     this.active = new Map();
+    /** Ephemeral avatar emotes by chat id: { state, botId, at, seq, ttlMs, timer }. */
+    this.emotes = new Map();
+    this.emoteSeq = 0;
     this.locks = new Map();
     this.catalogs = new Map();
     /** By chat: the conversation last handed the chat's checklist, and which rows (todoHandoff), so it is offered once. */
@@ -608,8 +620,82 @@ export class Workspace {
       this.watchdogTimer = null;
     }
     for (const task of this.active.values()) clearTimeout(task.forceStopTimer);
+    for (const entry of this.emotes.values()) clearTimeout(entry.timer);
+    this.emotes.clear();
     this.flushSave();
     this.sqlite?.close();
+  }
+  /**
+   * Triggers a temporary avatar animation/emote for a chat (from the bot's `emote` tool,
+   * an emoji reaction, or a user greeting). Automatically expires after `ttlMs`.
+   */
+  triggerEmote(chatId, botId, expression, opts = {}) {
+    if (!chatId || this.closing) return null;
+    const state = normalizeAvatarState(expression);
+    if (!state) return null;
+    const prev = this.emotes.get(chatId);
+    if (prev?.timer) clearTimeout(prev.timer);
+    const defaultTtl = ONE_SHOT_EXPRESSIONS.has(state) ? EMOTE_ONE_SHOT_TTL_MS : EMOTE_MOOD_TTL_MS;
+    const ttlMs = Number.isFinite(opts.ttlMs) && opts.ttlMs > 0 ? Math.min(opts.ttlMs, 15000) : defaultTtl;
+    const seq = ++this.emoteSeq;
+    const at = Date.now();
+    const entry = {
+      state,
+      ...(botId ? { botId } : {}),
+      at,
+      seq,
+      ttlMs,
+      timer: null,
+    };
+    entry.timer = setTimeout(() => {
+      const current = this.emotes.get(chatId);
+      if (current && current.seq === seq) {
+        this.emotes.delete(chatId);
+        this.notify();
+      }
+    }, ttlMs);
+    entry.timer.unref?.();
+    this.emotes.set(chatId, entry);
+    this.notify();
+    return { state, botId: entry.botId, at, seq, ttlMs };
+  }
+  emotesSnapshot() {
+    const now = Date.now();
+    const out = {};
+    for (const [chatId, entry] of this.emotes) {
+      if (now - entry.at > entry.ttlMs) continue;
+      out[chatId] = {
+        state: entry.state,
+        ...(entry.botId ? { botId: entry.botId } : {}),
+        at: entry.at,
+        seq: entry.seq,
+        ttlMs: entry.ttlMs,
+      };
+    }
+    return out;
+  }
+  /**
+   * Derives the active intent string for a running turn from explicit intent events,
+   * retry state, active teammate/subagent delegation, or the currently running tool step.
+   */
+  turnIntent(task) {
+    if (!task) return "";
+    if (task.retry || (task.run?.recovery?.retried && !task.stream)) return "Retrying connection";
+    if (task.intent) return task.intent;
+    const run = task.run;
+    if (run?.teamwork?.some((t) => t.status === "working" || t.status === "waiting")) return "Waiting on teammate";
+    if (run?.agents?.some((a) => a.status === "Running")) return "Waiting on subagent";
+    const steps = run?.steps;
+    if (Array.isArray(steps)) {
+      for (let i = steps.length - 1; i >= 0; i--) {
+        const step = steps[i];
+        if (step?.status === "Running") {
+          const derived = intentFromToolStep(step.name, step.label);
+          if (derived) return derived;
+        }
+      }
+    }
+    return "";
   }
   /**
    * Read full `input` and `output` for one step (hydrating from SQLite when loaded lazily).
@@ -701,7 +787,7 @@ export class Workspace {
       macTools: this.mac.summary(),
       requests: this.interactions.snapshot(),
       intents: Object.fromEntries(
-        this.shownTurns().map(([id, task]) => [id, task.intent || ""]),
+        this.shownTurns().map(([id, task]) => [id, this.turnIntent(task)]),
       ),
       streams: Object.fromEntries(
         this.shownTurns().map(([id, task]) => [id, visibleStream(task.stream)]),
@@ -712,6 +798,7 @@ export class Workspace {
           .filter(([, task]) => task.speaker)
           .map(([id, task]) => [id, task.speaker]),
       ),
+      emotes: this.emotesSnapshot(),
       thinking: Object.fromEntries(
         this.shownTurns()
           .filter(([, task]) => task.thinking)
@@ -1156,6 +1243,9 @@ export class Workspace {
     if (first && !chat.main && !context.panelId && !isGroup(chat) && !chat.channel && !keepTitle)
       chat.title = prompt.slice(0, 80);
     chat.time = Date.now();
+    if (!context.scheduleId && !context.taskId && !context.panelId && !context.reaction && !chat.helper && isGreetingText(prompt)) {
+      this.triggerEmote(chat.id, chat.botId, "wave");
+    }
 
     const run = {
       id: randomUUID(),
@@ -1583,6 +1673,11 @@ export class Workspace {
     if (!Number.isSafeInteger(index) || !message || (message.time ?? null) !== time)
       throw new Error("The message changed. Choose it again.");
     setReaction(message, emoji, actor);
+    const mapped = emoteFromEmoji(emoji);
+    if (mapped) {
+      const targetBotId = actor.startsWith("bot:") ? actor.slice(4) : (message.botId ?? chat.botId);
+      this.triggerEmote(chatId, targetBotId, mapped);
+    }
     const runId = message.proactiveRunId ?? (message.role === "assistant" && !message.interim ? message.runId : null);
     if (runId && (actor === "owner" || actor.startsWith("member:"))) {
       const person = actor === "owner" ? actor : actor.slice(7);
@@ -3098,6 +3193,7 @@ export class Workspace {
     if (!lost && !(task.gateway && task.gateway !== this.harness.gateway.server)) return false;
     (run.recovery ??= {}).retried = true;
     task.retry = true;
+    this.notify();
     return true;
   }
 
@@ -4461,7 +4557,7 @@ export const COMPUTER_USE_GUIDANCE =
 const SECRETS_GUIDANCE =
   "\n\n## Secrets\nNever ask for a secret in chat, read a password field back, or pass a credential through a shell command or the clipboard, and never type one with browser_type or computer_act. Use the vault: find_saved_credentials lists names saved for a site; request_secure_input lets the person pick or enter the value (page_fill for a browser tab, browser_form or the desktop side_pane_web viewer; native_fill for an app's password field from computer_observe; https_form, bearer_get or git_read for a request); pass its handles unchanged to use_secure_input. When offered, use_credential uses a saved credential by its ID from find_saved_credentials, after the person's approval or standing grant.";
 const REACTION_GUIDANCE =
-  "\n\n## Replies\nAnswer in chat by default. When a thanks or an FYI needs no words, react with one emoji (react). To send nothing, reply with exactly [SILENT]. When the person reacts to your message with an emoji, Botkins gives you a turn that says so; it is not a message from them. Answer only if words add something: each reply is a model turn on their plan. In a chat with more than one person, @Name notifies that person.";
+  "\n\n## Replies\nAnswer in chat by default. When a thanks or an FYI needs no words, react with one emoji (react). You can also animate your avatar directly with emote (for example wave, happy, like, love, laugh, sad, completed, thinking, sleeping) when greeting, celebrating, or reacting. To send nothing, reply with exactly [SILENT]. When the person reacts to your message with an emoji, Botkins gives you a turn that says so; it is not a message from them. Answer only if words add something: each reply is a model turn on their plan. In a chat with more than one person, @Name notifies that person.";
 
 /** A reaction's turn that hasn't replied: the apps aren't shown it (desktop/reaction-turns.mjs). */
 const hiddenRun = (run) => !!run?.reaction && !run.revealed;

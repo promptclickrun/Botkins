@@ -142,6 +142,7 @@ export function baseParts(state, info, looks = {}, link = {}) {
       intents: state.intents ?? {},
       thinking: state.thinking ?? {},
       speakers: state.speakers ?? {},
+      emotes: state.emotes ?? {},
       queued: state.queued ?? {},
       requests: state.requests ?? [],
       active,

@@ -59,7 +59,7 @@ import { authorize } from "../desktop/link/team.mjs";
 // ── Parity between desktop/link and mobile/link-host ───────────────────────
 
 test("mirror drift: desktop/desktop/link and mobile/link-host A2UI & catalog files are byte-identical", () => {
-  for (const file of ["a2ui.mjs", "a2ui.d.mts", "a2ui-botkins-catalog.json", "methods.mjs", "team.mjs", "server.mjs"]) {
+  for (const file of ["a2ui.mjs", "a2ui.d.mts", "a2ui-botkins-catalog.json", "avatar-activity.mjs", "avatar-activity.d.mts", "methods.mjs", "team.mjs", "server.mjs"]) {
     const d = readFileSync(new URL("../desktop/link/" + file, import.meta.url));
     const m = readFileSync(new URL("../../mobile/link-host/" + file, import.meta.url));
     assert.equal(Buffer.compare(d, m), 0, `${file} drifted between desktop/desktop/link and mobile/link-host`);
@@ -937,9 +937,23 @@ test("Desktop A2uiSurface renders Basic Catalog components, rich-cards-off fallb
     external: ["react", "react-dom", "react-dom/server", "react/jsx-runtime"],
     plugins: [
       {
-        name: "css-stub",
+        name: "css-and-avatar-stub",
         setup(b) {
           b.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }));
+          b.onResolve({ filter: /^\.\/Avatar$/ }, () => ({ path: "avatar-stub", namespace: "stub" }));
+          b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
+            contents: `import React from "react";
+export function BotAvatar({ bot, state, size, animated }) {
+  return React.createElement("span", {
+    className: "bot-avatar-stub",
+    "data-bot-id": bot?.id || "",
+    "data-state": state || "idle",
+    "data-size": String(size || 44),
+    "data-animated": String(!!animated),
+  });
+}`,
+            loader: "js",
+          }));
         },
       },
     ],

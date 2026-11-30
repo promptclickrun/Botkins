@@ -45,6 +45,7 @@ const CLIP_FOR: Record<AvatarState, BotkinState> = {
   talking: "listening",
   happy: "completed",
   sleeping: "waiting",
+  wave: "like",
 };
 
 const fill = { position: "absolute", left: 0, top: 0, right: 0, bottom: 0 } as const;
@@ -57,7 +58,7 @@ const DOT_DELAYS = [0, 0.14, 0.28] as const;
 const DOT_INPUT_RANGE = Array.from({ length: DOT_STEPS + 1 }, (_, i) => i / DOT_STEPS);
 
 const ORBITAL_STATES = new Set<AvatarState>(["thinking", "planning", "browsing", "working", "retrying", "pending", "listening", "talking", "coding"]);
-const BURST_STATES = new Set<AvatarState>(["completed", "happy", "like", "laugh"]);
+const BURST_STATES = new Set<AvatarState>(["completed", "happy", "like", "laugh", "wave"]);
 
 function fxBackSvg(state: AvatarState, primary: string, secondary: string): ReactNode {
   if (state === "sleeping" || state === "love" || state === "sad") {
@@ -180,6 +181,17 @@ function fxFrontSvg(state: AvatarState, primary: string, secondary: string, spar
       <G>
         <Path d="M76 112 C82 120 82 126 76 128 C70 126 70 120 76 112 Z" fill={secondary} stroke={spark} strokeWidth={1.2} />
         <Path d="M184 106 C190 114 190 120 184 122 C178 120 178 114 184 106 Z" fill={primary} stroke={spark} strokeWidth={1.2} />
+      </G>
+    );
+  }
+  if (state === "wave") {
+    return (
+      <G>
+        <Path d="M196 54 Q216 78 200 106" fill="none" stroke={primary} strokeWidth={5} strokeLinecap="round" opacity={0.92} />
+        <Path d="M208 60 Q228 84 212 110" fill="none" stroke={secondary} strokeWidth={4.2} strokeLinecap="round" opacity={0.78} />
+        <Path d="M220 68 Q236 88 222 112" fill="none" stroke={primary} strokeWidth={3.4} strokeLinecap="round" opacity={0.62} />
+        <Circle cx={58} cy={64} r={5.5} fill={spark} />
+        <Circle cx={128} cy={28} r={5} fill={primary} />
       </G>
     );
   }

@@ -39,7 +39,7 @@ test("each Botkin as a widget draws it: pinned first, hidden left out, its state
   const part = computerPart(input());
   assert.deepEqual(part.bots.map((bot) => bot.id), ["mira", "patch"]);
   const [mira, patch] = part.bots;
-  assert.equal(mira.state, "waiting");
+  assert.equal(mira.state, "needs-input");
   assert.equal(mira.label, "Needs you");
   assert.equal(mira.ask, "Which day works for the team review?");
   assert.deepEqual(mira.chat, { id: "week", title: "Plan next week", startedAt: (NOW - 60_000) / 1000 });

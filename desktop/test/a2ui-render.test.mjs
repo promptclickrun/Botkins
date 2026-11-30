@@ -36,6 +36,20 @@ await build({
       name: "test-stubs",
       setup(b) {
         b.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }));
+        b.onResolve({ filter: /^\.\/Avatar$/ }, () => ({ path: "avatar-stub", namespace: "stub" }));
+        b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
+          contents: `import React from "react";
+export function BotAvatar({ bot, state, size, animated }) {
+  return React.createElement("span", {
+    className: "bot-avatar-stub",
+    "data-bot-id": bot?.id || "",
+    "data-state": state || "idle",
+    "data-size": String(size || 44),
+    "data-animated": String(!!animated),
+  });
+}`,
+          loader: "js",
+        }));
       },
     },
   ],
@@ -115,3 +129,50 @@ test("a2uiSurface.css enforces accessible button foreground tokens and child Tex
     }
   }
 });
+
+test("A2UI BotAvatar renders the animated bot face with expression, bot lookup, and interactive action button", () => {
+  const surface = {
+    surfaceId: "avatar-ssr-test",
+    catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+    dataModel: {},
+    components: [
+      { id: "root", component: "Column", children: ["av_wave", "av_idle"] },
+      {
+        id: "av_wave",
+        component: "BotAvatar",
+        botId: "bot-alfie",
+        name: "Alfie",
+        role: "Chief of Staff",
+        status: "online",
+        expression: "wave",
+        size: "lg",
+        action: { event: { name: "wave_back" } },
+      },
+      {
+        id: "av_idle",
+        component: "BotAvatar",
+        name: "Gordie",
+        status: "offline",
+        size: "sm",
+      },
+    ],
+  };
+
+  const html = renderToStaticMarkup(
+    React.createElement(A2uiSurface, {
+      chatId: "chat-1",
+      surface,
+      bots: [
+        { id: "bot-alfie", name: "Alfie", role: "Chief of Staff" },
+        { id: "bot-gordie", name: "Gordie", role: "Household" },
+      ],
+      rich: true,
+      onAction: async () => {},
+    }),
+  );
+
+  assert.match(html, /<button[^>]*class="a2ui-bot-avatar a2ui-bot-avatar-action lg"/);
+  assert.match(html, /data-bot-id="bot-alfie"[^>]*data-state="wave"[^>]*data-size="64"[^>]*data-animated="true"/);
+  assert.match(html, /data-bot-id="bot-gordie"[^>]*data-state="sleeping"[^>]*data-size="32"[^>]*data-animated="false"/);
+});
+
