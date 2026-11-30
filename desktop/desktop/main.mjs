@@ -9,10 +9,12 @@ import {
   nativeTheme,
   session,
 } from "electron";
-import { writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { join } from "node:path";
-import { chunk, fileDetails, publicFile } from "./artifact-files.mjs";
+import { chunk, fileDetails, openChatPath, publicFile } from "./artifact-files.mjs";
+import { copyArtifact, safeFileName } from "./artifact-download.mjs";
 import { ArtifactMedia } from "./artifact-media.mjs";
 import { downloadedFaces } from "./downloaded-faces.mjs";
 import { HERE, RemoteHosts, splitPreferences } from "./remotehosts.mjs";
@@ -562,6 +564,27 @@ else
       return !!contents && ownPage(contents, details?.requestingUrl ?? contents.getURL()) && details?.isMainFrame !== false && details?.mediaType !== "video";
     });
     const faces = downloadedFaces(dataDir);
+    // Reads an artifact in parts from the computer that has it: the paired computer in use, the
+    // host a unified ID names, this computer, or (an older unscoped ID) any online unified host.
+    const artifactReader = async (id) => {
+      const usingId = remote.inUse()?.id;
+      if (usingId) return (offset, length) => {
+        if (remote.inUse()?.id !== usingId) throw new Error("The paired computer changed.");
+        return remote.call("artifacts.read", [id, { offset, length }]);
+      };
+      const scoped = remote.isUnified() ? parseScopedId(id) : null;
+      if (scoped) return (offset, length) => remote.callHost(scoped.hostId, "artifacts.read", [scoped.rawId, { offset, length }]);
+      const info = workspace.artifacts.entry(id)?.info;
+      if (info) return (offset, length) => chunk(info, publicFile(info), { offset, length });
+      if (remote.isUnified()) {
+        for (const [remoteHostId, slot] of remote.pool) {
+          if (slot.state !== "online") continue;
+          const read = (offset, length) => remote.callHost(remoteHostId, "artifacts.read", [id, { offset, length }]);
+          try { await read(0, 1); return read; } catch {}
+        }
+      }
+      throw new Error("This file is unavailable.");
+    };
     const handlers = {
       ...runtime.handlers,
       installedFaces: faces.installed,
@@ -707,31 +730,38 @@ else
       profileConnect: (id) => profile.connect(id),
       profileMarkMigrationPrompted: () => profile.markMigrationPrompted(),
       artifactMedia: async (id, localPath) => {
-        const hostId = remote.inUse()?.id;
-        if (hostId) {
-          if (localPath) throw new Error("Choose an artifact on the paired computer.");
-          const read = (offset, length) => {
-            if (remote.inUse()?.id !== hostId) throw new Error("The paired computer changed.");
-            return remote.call("artifacts.read", [id, { offset, length }]);
-          };
-          const { artifact } = await read(0, 1);
-          return artifactMedia.add(artifact.mime, artifact.size, read);
+        if (localPath) {
+          if (remote.inUse()) throw new Error("Choose an artifact on the paired computer.");
+          const info = fileDetails(localPath);
+          if (!info) throw new Error("This file is unavailable.");
+          return artifactMedia.add(info.mime, info.size, (offset, length) => chunk(info, publicFile(info), { offset, length }));
         }
-        const info = localPath ? fileDetails(localPath) : workspace.artifacts.entry(id)?.info;
-        if (info) return artifactMedia.add(info.mime, info.size, (offset, length) => chunk(info, publicFile(info), { offset, length }));
-        if (remote.isUnified() && !localPath) {
-          for (const [remoteHostId, slot] of remote.pool) {
-            if (slot.state !== "online") continue;
-            try {
-              const read = (offset, length) => remote.callHost(remoteHostId, "artifacts.read", [id, { offset, length }]);
-              const { artifact } = await read(0, 1);
-              return artifactMedia.add(artifact.mime, artifact.size, read);
-            } catch {}
-          }
-        }
-        throw new Error("This file is unavailable.");
+        const read = await artifactReader(id);
+        const { artifact } = await read(0, 1);
+        return artifactMedia.add(artifact.mime, artifact.size, read);
       },
       closeArtifactMedia: (url) => artifactMedia.close(url),
+      // A file a bot made, copied to this computer: "open" opens the copy (kept in a temporary
+      // folder), "save" asks where to put it. Works for a file on a paired computer too.
+      artifactCopy: async (id, action) => {
+        if (typeof id !== "string" || !id || id.length > 4096) throw new Error("Choose a file.");
+        if (action !== "open" && action !== "save") throw new Error("Unknown file action.");
+        const read = await artifactReader(id);
+        const { artifact } = await read(0, 1);
+        const name = safeFileName(artifact.name);
+        if (action === "save") {
+          const target = await host.dialogs.save({ title: "Save a copy", defaultPath: join(app.getPath("downloads"), name) });
+          if (!target) return { saved: false };
+          await copyArtifact(read, target);
+          return { saved: true, path: target };
+        }
+        const folder = join(app.getPath("temp"), "Botkins artifacts", randomUUID());
+        await mkdir(folder, { recursive: true });
+        const target = join(folder, name);
+        await copyArtifact(read, target);
+        await openChatPath(host.shell, target, "open");
+        return { saved: true, path: target };
+      },
       stepDetail: (chatId, runId, stepId) => {
         if (remote.inUse()) return remote.call("link.step", [String(chatId), String(runId), String(stepId)]);
         // Unified mode: a remote host's chat and run carry scoped IDs. Ask the host that owns them.

@@ -52,6 +52,7 @@ export const HERE = new Set([
   "artifactMessagePage",
   "artifactMedia",
   "closeArtifactMedia",
+  "artifactCopy",
   "openSignIn",
   "remoteHosts",
   "remoteScreen",

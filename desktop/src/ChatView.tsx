@@ -501,7 +501,8 @@ function ChatViewBody({
   useEffect(() => {
     if (!onScreen || computer?.state !== "online" || watching?.hostId !== hostId || watching?.chatId !== chat.id) setWatching(null);
   }, [onScreen, computer?.state, hostId, chat.id, watching]);
-  const remoteHost = !!state.remote?.using;
+  // A chat of another computer, shown alone or among this one's (unified IDs start "rh~").
+  const remoteHost = !!state.remote?.using || chat.id.startsWith("rh~");
   // The index's revision: a reply's attachments are recorded just after it is written, so its paths are checked again then.
   const artifactRevision = state.artifacts?.revision ?? 0;
   const files = useMemo(() => ({ chatId: chat.id, botId: bot.id, hostId, remote: remoteHost, revision: artifactRevision, preview: (file: FilePreview) => {
