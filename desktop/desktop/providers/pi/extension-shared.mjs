@@ -240,11 +240,15 @@ export function makeBotkinsExtension(file, { mcp = true } = {}) {
       }
       return { input: next };
     });
-    // A plugin's postToolUse / postToolUseFailure hook sees every tool's result, and may change
-    // what the model is told. Botkins runs the hook and answers the text to use (desktop/providers/pi/index.mjs).
+    // A plugin's postToolUse / postToolUseFailure hook and/or host-side secret redaction sees
+    // every tool's result before it reaches the model or session jsonl. Botkins runs the hook and
+    // scrubs secrets on the host side, answering the text to use (desktop/providers/pi/index.mjs).
     pi.on("tool_result", async (event, ctx) => {
-      if (!(read() ?? first).postToolUse) return undefined;
-      const text = (Array.isArray(event.content) ? event.content : []).map((part) => (part?.type === "text" ? String(part.text ?? "") : "")).filter(Boolean).join("\n");
+      const state = read() ?? first;
+      if (!state.postToolUse && !state.redactToolResult) return undefined;
+      const parts = Array.isArray(event.content) ? event.content : [];
+      const text = parts.map((part) => (part?.type === "text" ? String(part.text ?? "") : "")).filter(Boolean).join("\n");
+      if (!state.postToolUse && !text) return undefined;
       const name = String(event.toolName);
       const info = typeof pi.getAllTools === "function" ? pi.getAllTools().find((tool) => tool.name === name) : undefined;
       const call = {
@@ -263,7 +267,9 @@ export function makeBotkinsExtension(file, { mcp = true } = {}) {
         return undefined;
       }
       if (!answer || typeof answer.text !== "string") return undefined;
-      return { content: [{ type: "text", text: answer.text }], ...(typeof answer.isError === "boolean" && { isError: answer.isError }) };
+      const nonText = parts.filter((part) => part?.type !== "text");
+      const content = [{ type: "text", text: answer.text }, ...nonText];
+      return { content, ...(typeof answer.isError === "boolean" && { isError: answer.isError }) };
     });
   };
 }

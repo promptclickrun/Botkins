@@ -119,6 +119,14 @@ export class ToolBridge {
     for (const stream of endpoint?.streams ?? []) stream.end();
     this.endpoints.delete(id);
   }
+  /** Active endpoint bearer secrets (for host-side tool output redaction). */
+  secrets() {
+    const out = [];
+    for (const endpoint of this.endpoints.values()) {
+      if (endpoint?.secret?.length) out.push(endpoint.secret.toString("utf8"));
+    }
+    return out;
+  }
   /** Removes a conversation's kept address, when the conversation is deleted or let go. */
   forget(key) {
     const id = this.kept.get(key);

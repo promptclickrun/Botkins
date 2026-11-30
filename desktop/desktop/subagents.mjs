@@ -352,7 +352,7 @@ export class Subagents {
           } else if (event.type === "assistant.usage") {
             recordCanvas(run, null, null, { ...event, agentId: id });
           } else if (event.type?.startsWith("tool.")) {
-            recordActivity(run, { ...event, agentId: id }, this.ws.notify);
+            recordActivity(run, { ...event, agentId: id }, this.ws.notify, { scrubText: (text) => this.ws.scrubOutput(text) });
           }
         });
 

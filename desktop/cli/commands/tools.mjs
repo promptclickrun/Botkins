@@ -172,6 +172,7 @@ const TOOL_OPTIONS = {
   "client-id": { type: "string", value: "id", about: "For a web address that signs in and does not let apps register themselves: the client ID" },
   scope: { type: "string", value: "text", about: "The sign-in's scopes, when the server needs them named" },
   "client-secret": { type: "boolean", about: "The client has a secret. Its value comes from --secrets or a hidden question" },
+  exposure: { type: "string", value: "mode", about: "How Pi exposes this server's tools: direct, deferred, or codemode" },
   secrets: { type: "string", value: "path", about: "A JSON file with the values: { \"env\": { NAME: value }, \"headers\": { NAME: value }, \"clientSecret\": value }. \"-\" reads standard input" },
   ...YES,
 };
@@ -300,6 +301,7 @@ const toolText = (tool) =>
   [
     safe(tool.name) + (tool.enabled ? "" : " (off)") + "   " + tool.id,
     (tool.kind === "command" ? "Starts: " : "Reaches: ") + toolLine(tool) + (tool.cwd ? "   (in " + JSON.stringify(safe(tool.cwd)) + ")" : ""),
+    tool.exposure ? "Exposure: " + tool.exposure : null,
     tool.env.length ? "Environment values: " + tool.env.map(safe).join(", ") : null,
     tool.headers.length ? "Headers: " + tool.headers.map(safe).join(", ") : null,
     tool.needs?.length ? "Needs its value again: " + tool.needs.map(safe).join(", ") : null,
@@ -364,7 +366,7 @@ export const tools = {
       },
       add: {
         summary: "Add a tool: a program this computer starts, or a web address",
-        usage: "botkins tools add <name> (--command <program> [--cwd <dir>] [--env <NAME>]… | --url <address> [--sse] [--header <NAME>]… [--client-id <id>] [--scope <text>] [--client-secret]) [--secrets <path>] [--yes] [-- <argument>…]",
+        usage: "botkins tools add <name> (--command <program> [--cwd <dir>] [--env <NAME>]… | --url <address> [--sse] [--header <NAME>]… [--client-id <id>] [--scope <text>] [--client-secret]) [--exposure <direct|deferred|codemode>] [--secrets <path>] [--yes] [-- <argument>…]",
         options: TOOL_OPTIONS,
         arguments: [{ name: "name", required: true }, { name: "argument", required: false, many: true }],
         details: "The program's own arguments come last, after `--`, so that one may start with a dash: `botkins tools add files --command npx -- -y @example/files`. A value is never a word on the command line. Name each environment value or header (`--env API_KEY`), and give the values in a JSON file (`--secrets values.json`, or `--secrets -` for standard input), or type them when asked. A tool that is a program is shown before it is added, and needs your yes.",
@@ -373,6 +375,10 @@ export const tools = {
           if (!name) throw usage("Give the tool a name (letters, numbers, dashes or underscores).");
           const o = context.options;
           if ((o.command === undefined) === (o.url === undefined)) throw usage("Give --command <program> for a tool this computer starts, or --url <address> for one on the web.");
+          const exposure = o.exposure !== undefined ? String(o.exposure).trim().toLowerCase() : undefined;
+          if (exposure !== undefined && !["direct", "deferred", "codemode"].includes(exposure)) {
+            throw usage("Choose direct, deferred, or codemode for --exposure.");
+          }
           let data;
           const env = namesOnly(o.env, ENV_NAME, "--env", "API_KEY");
           const headers = namesOnly(o.header, HEADER_NAME, "--header", "Authorization");
@@ -381,20 +387,20 @@ export const tools = {
             const line = [o.command, ...args];
             if (!(await mayRun(context, { name, runs: line, cwd: o.cwd, env }))) return EXIT.failed;
             const values = await secrets(context, { env });
-            data = { name, type: "stdio", command: o.command, args, ...(o.cwd !== undefined && { cwd: o.cwd }), env: values.env };
+            data = { name, type: "stdio", command: o.command, args, ...(o.cwd !== undefined && { cwd: o.cwd }), ...(exposure && { exposure }), env: values.env };
           } else {
             if (args.length || o.cwd !== undefined || env.length) throw usage("--cwd, --env and the arguments after -- are for a program.");
             if (o["client-secret"] && o["client-id"] === undefined) throw usage("A client secret needs its client ID (--client-id).");
             const values = await secrets(context, { headers, clientSecret: o["client-secret"] === true });
             const signIn = o["client-id"] !== undefined || o.scope !== undefined;
-            data = { name, type: o.sse ? "sse" : "http", url: o.url, headers: values.headers, ...(signIn && { oauth: { clientId: o["client-id"], scope: o.scope, ...(values.clientSecret && { clientSecret: values.clientSecret }) } }) };
+            data = { name, type: o.sse ? "sse" : "http", url: o.url, ...(exposure && { exposure }), headers: values.headers, ...(signIn && { oauth: { clientId: o["client-id"], scope: o.scope, ...(values.clientSecret && { clientSecret: values.clientSecret }) } }) };
           }
           context.print(await context.client.call("tools.add", data, { agreed: o.command !== undefined }), (tool) => "Added " + safe(tool.name) + ". Every bot has it now; `botkins bots tools <bot> --off " + shellWord(tool.name, "<the tool>") + "` takes it from one. Try it with `botkins tools test " + shellWord(tool.name, "<the tool>") + "`." + (hasUnshown(tool.name) ? " Take the tool's name from `botkins tools list --json`: it has a character that cannot be written in a command." : ""));
         },
       },
       edit: {
         summary: "Change a tool",
-        usage: "botkins tools edit <tool> [--name <text>] [--command <program>] [--no-arguments] [--cwd <dir>] [--env <NAME>]… [--remove-env <NAME>]… [--url <address>] [--header <NAME>]… [--remove-header <NAME>]… [--client-id <id>] [--scope <text>] [--client-secret] [--no-sign-in] [--secrets <path>] [--yes] [-- <argument>…]",
+        usage: "botkins tools edit <tool> [--name <text>] [--exposure <direct|deferred|codemode>] [--command <program>] [--no-arguments] [--cwd <dir>] [--env <NAME>]… [--remove-env <NAME>]… [--url <address>] [--header <NAME>]… [--remove-header <NAME>]… [--client-id <id>] [--scope <text>] [--client-secret] [--no-sign-in] [--secrets <path>] [--yes] [-- <argument>…]",
         arguments: [{ name: "tool", required: true }, { name: "argument", required: false, many: true }],
         options: {
           name: { type: "string", value: "text", about: "A new name" },
@@ -421,6 +427,13 @@ export const tools = {
           // The mark that the person said yes: it is set only after the question above (the service refuses without it).
           let agreed = false;
           if (o.name !== undefined) patch.name = o.name;
+          if (o.exposure !== undefined) {
+            const clean = String(o.exposure).trim().toLowerCase();
+            if (!["direct", "deferred", "codemode"].includes(clean)) {
+              throw usage("Choose direct, deferred, or codemode for --exposure.");
+            }
+            patch.exposure = clean;
+          }
           if (local) {
             const line = [o.command ?? before.command, ...(newArgs ?? before.args)];
             const gone = o["remove-env"] ?? [];
@@ -776,14 +789,34 @@ const MANY = (about) => ({ type: "string", multiple: true, value: "name", about 
 export const botTools = {
   tools: {
     summary: "Show or change which tools one bot has",
-    usage: "botkins bots tools <bot> [--on <tool>]… [--off <tool>]…",
-    options: { on: MANY("Give this bot the tool again"), off: MANY("Take the tool from this bot") },
-    details: "Every bot has each tool that is on (`botkins tools list`). --off takes one from this bot only. Use `botkins bots tools list <bot>` and `botkins bots tools set <bot> <family|tool> <always|deferred|off>` for per-bot tool policy.",
+    usage: "botkins bots tools <bot> [--on <tool>]… [--off <tool>]… [--exposure <tool=direct|deferred|codemode|default>]…",
+    options: {
+      on: MANY("Give this bot the tool again"),
+      off: MANY("Take the tool from this bot"),
+      exposure: { type: "string", multiple: true, value: "tool=mode", about: "Override how Pi exposes one MCP server for this bot (direct, deferred, codemode, or default)" },
+    },
+    details: "Every bot has each tool that is on (`botkins tools list`). --off takes one from this bot only. --exposure tool=deferred overrides Pi's MCP exposure for this bot (use tool=default to inherit the server default). Use `botkins bots tools list <bot>` and `botkins bots tools set <bot> <family|tool> <always|deferred|off>` for per-bot tool policy.",
     async run(context) {
       const ref = one(context, "Name the bot (its name or id).");
-      const { on, off } = context.options;
-      const now = on?.length || off?.length ? await context.client.call("bots.tools.set", ref, { ...(on && { toolsOn: on }), ...(off && { toolsOff: off }) }) : await context.client.call("bots.tools", ref);
-      context.print(now, (bot) => (bot.tools.length ? table(["TOOL", "FOR " + bot.name.toUpperCase(), "FOR EVERY BOT"], bot.tools.map((tool) => [tool.name, tool.on ? "on" : "off", tool.enabled ? "on" : "off"])) : "No tools yet. Add one with `botkins tools add`."));
+      const { on, off, exposure } = context.options;
+      let toolsExposure;
+      if (exposure?.length) {
+        toolsExposure = {};
+        for (const item of exposure) {
+          const at = String(item).indexOf("=");
+          if (at <= 0 || at === item.length - 1) throw usage("Give --exposure as <tool>=<direct|deferred|codemode|default>.");
+          const name = item.slice(0, at).trim();
+          const mode = item.slice(at + 1).trim().toLowerCase();
+          if (!name || !["direct", "deferred", "codemode", "default"].includes(mode)) {
+            throw usage("Give --exposure as <tool>=<direct|deferred|codemode|default>.");
+          }
+          toolsExposure[name] = mode;
+        }
+      }
+      const now = on?.length || off?.length || toolsExposure
+        ? await context.client.call("bots.tools.set", ref, { ...(on && { toolsOn: on }), ...(off && { toolsOff: off }), ...(toolsExposure && { toolsExposure }) })
+        : await context.client.call("bots.tools", ref);
+      context.print(now, (bot) => (bot.tools.length ? table(["TOOL", "FOR " + bot.name.toUpperCase(), "FOR EVERY BOT", "EXPOSURE"], bot.tools.map((tool) => [tool.name, tool.on ? "on" : "off", tool.enabled ? "on" : "off", tool.exposureOverride ? tool.exposure + " (bot)" : (tool.exposure ?? "direct")])) : "No tools yet. Add one with `botkins tools add`."));
     },
     commands: {
       list: {

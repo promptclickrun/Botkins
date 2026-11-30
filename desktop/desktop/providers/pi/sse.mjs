@@ -86,7 +86,7 @@ export class PiSse {
         entry = { upstream, endpoint, key: JSON.stringify(config) };
         this.entries.set(name, entry);
       }
-      records[name] = { url: entry.endpoint.url, headers: entry.endpoint.headers, exposure: "direct" };
+      records[name] = { url: entry.endpoint.url, headers: entry.endpoint.headers, exposure: config.exposure ?? "direct" };
     }
     return records;
   }

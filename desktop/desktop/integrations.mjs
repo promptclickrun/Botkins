@@ -36,6 +36,16 @@ const MAX_SERVERS = 50;
 const MAX_SKILL_TEXT = 60000;
 const SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/;
 const SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+export const MCP_EXPOSURES = ["direct", "deferred", "codemode"];
+
+function exposureField(value, existing) {
+  if (value === undefined) return existing;
+  if (value === null || value === "") return undefined;
+  if (typeof value !== "string") throw new Error("Choose direct, deferred, or codemode for exposure.");
+  const clean = value.trim().toLowerCase();
+  if (!MCP_EXPOSURES.includes(clean)) throw new Error("Choose direct, deferred, or codemode for exposure.");
+  return clean;
+}
 
 const text = (value, max, name) => {
   if (typeof value !== "string" || !value.trim() || value.length > max) throw new Error("Enter a " + name + " of up to " + max + " characters.");
@@ -122,7 +132,8 @@ export function serverField(data, existing, seal) {
   const name = typeof data.name === "string" ? data.name.trim() : "";
   if (!SERVER_NAME.test(name)) throw new Error("Name the server with letters, numbers, dashes or underscores (up to 48), starting with a letter or number.");
   const type = data.type === "local" ? "stdio" : (data.type ?? (data.url ? "http" : "stdio"));
-  const base = { name, type, enabled: data.enabled !== false };
+  const exposure = exposureField(data.exposure, existing?.exposure);
+  const base = { name, type, enabled: data.enabled !== false, ...(exposure && { exposure }) };
   if (type === "http" || type === "sse") {
     let url;
     try {
@@ -248,10 +259,12 @@ const isPlugin = (path) => PLUGIN_MANIFESTS.some((file) => existsSync(join(path,
 // How secrets were stored before the vault: text in a development run, "enc:v1:" + keychain-encrypted otherwise.
 const SEALED = "enc:v1:";
 /** One stored server as the provider contract's MCP configuration. `open` reads its secrets from the vault. */
-const serverConfig = (s, open) =>
-  s.type === "stdio"
-    ? { type: "stdio", command: s.command, args: [...(s.args ?? [])], env: open(s.env), tools: ["*"], ...(s.cwd && existsSync(s.cwd) && { workingDirectory: s.cwd }) }
-    : { type: s.type, url: s.url, headers: open(s.headers), tools: ["*"] };
+const serverConfig = (s, open, botExposure) => {
+  const exposure = botExposure ?? s.exposure;
+  return s.type === "stdio"
+    ? { type: "stdio", command: s.command, args: [...(s.args ?? [])], env: open(s.env), tools: ["*"], ...(s.cwd && existsSync(s.cwd) && { workingDirectory: s.cwd }), ...(exposure && { exposure }) }
+    : { type: s.type, url: s.url, headers: open(s.headers), tools: ["*"], ...(exposure && { exposure }) };
+};
 
 export class Integrations {
   constructor(ws) {
@@ -598,7 +611,13 @@ export class Integrations {
     this.oauth.cancel(server.id);
     this.ws.state.mcpServers = this.servers.filter((s) => s.id !== id);
     this.sweep();
-    for (const bot of this.ws.state.bots) if (bot.mcpOff) bot.mcpOff = bot.mcpOff.filter((x) => x !== id);
+    for (const bot of this.ws.state.bots) {
+      if (bot.mcpOff) bot.mcpOff = bot.mcpOff.filter((x) => x !== id);
+      if (bot.mcpExposure) {
+        delete bot.mcpExposure[id];
+        if (!Object.keys(bot.mcpExposure).length) delete bot.mcpExposure;
+      }
+    }
     this.changed();
   }
   /** Adds the servers in MCP JSON (pasted, or from a file such as Claude's or VS Code's). Returns their names. */
@@ -638,8 +657,10 @@ export class Integrations {
   /** The servers a bot's sessions connect to, in the shape of the provider contract. */
   serversFor(bot, { liveOAuth = false } = {}) {
     const off = new Set(bot?.mcpOff ?? []);
+    const overrides = bot?.mcpExposure ?? {};
     return Object.fromEntries(this.servers.filter((s) => s.enabled && !off.has(s.id)).map((s) => {
-      const config = serverConfig(s, this.open);
+      const botExposure = MCP_EXPOSURES.includes(overrides[s.id]) ? overrides[s.id] : undefined;
+      const config = serverConfig(s, this.open, botExposure);
       if (liveOAuth && s.type === "http" && s.oauth && !Object.keys(config.headers).some((h) => h.toLowerCase() === "authorization"))
         config.oauthId = s.id;
       return [s.name, config];
@@ -1129,12 +1150,31 @@ export class Integrations {
     this.skillState.disabled = [...set];
     this.changed();
   }
-  /** Which skills and servers one bot leaves out. Unknown ids and names are dropped. */
-  setBotIntegrations(botId, { skillsOff, mcpOff } = {}) {
+  /** Which skills and servers one bot leaves out, and optional per-bot MCP exposure overrides. Unknown ids and names are dropped. */
+  setBotIntegrations(botId, { skillsOff, mcpOff, mcpExposure } = {}) {
     const bot = this.ws.bot(botId);
     const strings = (list) => (Array.isArray(list) ? [...new Set(list.filter((x) => typeof x === "string" && x && x.length <= 200))].slice(0, 500) : []);
     if (skillsOff !== undefined) bot.skillsOff = strings(skillsOff);
     if (mcpOff !== undefined) bot.mcpOff = strings(mcpOff).filter((id) => this.servers.some((s) => s.id === id));
+    if (mcpExposure !== undefined) {
+      if (mcpExposure === null) {
+        delete bot.mcpExposure;
+      } else if (mcpExposure && typeof mcpExposure === "object" && !Array.isArray(mcpExposure)) {
+        const next = { ...(bot.mcpExposure ?? {}) };
+        for (const [id, value] of Object.entries(mcpExposure)) {
+          if (!this.servers.some((s) => s.id === id)) continue;
+          if (value === null || value === "" || value === "default") delete next[id];
+          else {
+            const clean = exposureField(value);
+            if (clean) next[id] = clean;
+          }
+        }
+        if (Object.keys(next).length) bot.mcpExposure = next;
+        else delete bot.mcpExposure;
+      } else {
+        throw new Error("Invalid MCP exposure overrides.");
+      }
+    }
     this.changed();
   }
   /**
