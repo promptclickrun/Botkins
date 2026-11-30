@@ -47,7 +47,7 @@
   min-height: 40px;
 }
 
-/* ---- A space's page. The ask bar floats over the bottom of the page. */
+/* ---- A space's page. */
 .space-shell {
   position: relative;
   flex: 1;
@@ -55,10 +55,9 @@
   display: flex;
   flex-direction: column;
 }
-/* The page: the shared header (ui.css), the panels under it. Its column is the shared wide page;
-   the bottom keeps room for the ask bar. */
+/* The page: the shared header (ui.css), the panels under it. Its column is the shared wide page. */
 .space-shell > .content.space-page {
-  padding: 0 0 112px;
+  padding: 0 0 40px;
 }
 /* The page pads its own sides here, since this .content does not (home.css's `.content > .page`
    assumes it does). */
@@ -220,70 +219,6 @@ button.space-tag:hover {
 }
 .today-panel footer .space-notes + button {
   margin-left: 4px;
-}
-
-/* The ask bar: one glass pill at the bottom of the page, of the chat composer's glass (canvas.css). */
-.space-ask {
-  position: absolute;
-  left: 50%;
-  bottom: 20px;
-  z-index: 3;
-  transform: translateX(-50%);
-  box-sizing: border-box;
-  width: min(640px, calc(100% - 48px));
-  min-height: 52px;
-  border-radius: 26px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 7px 7px 7px 12px;
-  background: var(--glass-fill-card);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-edge);
-  box-shadow: var(--glass-highlight), var(--glass-shadow);
-}
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .space-ask {
-    background: var(--glass-fill-solid);
-  }
-}
-.space-ask input {
-  flex: 1;
-  min-width: 0;
-  height: 36px;
-  border: 0;
-  background: transparent;
-  padding: 0 2px;
-  font-size: calc(14.5px * var(--text-scale));
-  color: var(--ink);
-}
-.space-ask input:focus-visible {
-  outline: none;
-}
-.space-ask:focus-within {
-  border-color: var(--line-strong);
-}
-.space-ask input::placeholder {
-  color: var(--faint);
-}
-.space-send {
-  display: inline-grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  border-radius: 50%;
-  background: var(--accent);
-  color: var(--on-accent);
-  flex: none;
-}
-.space-send:hover {
-  background: color-mix(in srgb, var(--accent) 88%, var(--ink));
-}
-.space-send:disabled {
-  background: transparent;
-  color: var(--faint);
 }
 
 /* ---- New panel. */
@@ -868,31 +803,6 @@ button.space-tag:hover {
   flex: none;
 }
 
-/* The panel an ask is about, in the ask bar: its title, and a way back to asking about the whole space. */
-.space-ask-about {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-  max-width: 40%;
-  padding: 3px 4px 3px 10px;
-  border-radius: 99px;
-  background: var(--sunken);
-  font-size: calc(12px * var(--text-scale));
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.space-ask-about button {
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  color: var(--muted);
-}
-
 /* "Admin mode", beside the computer's name while it is on: the owner sees every member's spaces, bots and chats. */
 .admin-tag {
   display: inline-flex;
@@ -912,156 +822,124 @@ button.space-tag:hover {
   padding: 6px;
 }
 
-/* An app panel, opened: the same panel with the window's room, and the ask bar under it. */
+/* A panel opened as a full-screen app: zero header bar, edge-to-edge canvas, floating glass pill. */
 .space-opened {
-  width: min(1160px, calc(100vw - 48px));
-  max-width: calc(100vw - 48px);
-  max-height: calc(100vh - 48px);
-  padding: 20px 20px 16px;
-  overflow: hidden;
-  transition: width 160ms ease, height 160ms ease, border-radius 160ms ease, padding 160ms ease;
-}
-.space-opened[open] {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.space-opened.fullscreen {
   width: 100vw;
   height: 100vh;
   max-width: none;
   max-height: none;
   margin: 0;
   inset: 0;
+  padding: 0;
+  border: 0;
   border-radius: 0;
   box-shadow: none;
-  padding: 20px 24px 16px;
+  background: var(--canvas);
+  overflow: hidden;
 }
-.space-opened.fullscreen::backdrop {
-  background: var(--surface);
+.space-opened[open] {
+  display: flex;
+  flex-direction: column;
 }
-@media (prefers-reduced-motion: reduce) {
-  .space-opened {
-    transition: none;
-  }
+.space-opened::backdrop {
+  background: var(--canvas);
 }
 .space-opened-actions {
-  position: absolute;
+  position: fixed;
   top: 14px;
-  right: 14px;
-  z-index: 1;
-  display: flex;
+  right: 16px;
+  z-index: 10;
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--glass-fill-card);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-highlight), var(--glass-shadow);
 }
-.space-opened.fullscreen .space-opened-actions {
-  right: 20px;
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .space-opened-actions {
+    background: var(--glass-fill-solid);
+  }
 }
 .space-opened-actions button {
-  display: grid;
-  place-items: center;
-  width: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 32px;
   height: 32px;
   padding: 0;
   border: 0;
-  border-radius: 9px;
+  border-radius: 999px;
   background: transparent;
-  color: var(--muted);
+  color: var(--ink-2);
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 600;
 }
-.space-opened-actions button[aria-pressed="true"] {
-  background: var(--active);
-  color: var(--ink);
+.space-opened-actions button.space-opened-notes-btn.has-count {
+  padding: 0 9px;
 }
-.space-opened-actions button:is(:hover, :focus-visible) {
+.space-opened-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.space-opened-actions button:not(:disabled):is(:hover, :focus-visible) {
   background: var(--hover);
   color: var(--ink);
 }
 .space-opened-panel {
   flex: 1;
   min-height: 0;
-  overflow: auto;
-  padding-bottom: 2px;
-}
-.space-opened-panel > .live-panel.today-panel {
-  margin: 0;
-  box-shadow: none;
-  background: none;
-  padding: 0;
-}
-.space-opened-panel > .live-panel.today-panel > .panel-top {
-  padding-right: 72px;
-}
-.space-opened .live-panel .panel-blocks {
-  max-height: none;
-  overflow: visible;
-}
-.space-opened .live-panel .html-frame {
-  --frame-cap: max(320px, calc(100vh - 290px));
-}
-.space-opened.fullscreen .space-opened-panel {
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
-.space-opened.fullscreen .space-opened-panel > .live-panel.today-panel {
+.space-app-stage {
   flex: 1;
   min-height: 0;
+  width: 100%;
+  box-sizing: border-box;
 }
-.space-opened.fullscreen .live-panel .panel-blocks {
+.space-app-stage.full-bleed {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.space-app-stage.full-bleed .html-frame {
   flex: 1;
   min-height: 0;
-  max-height: none;
   display: flex;
   flex-direction: column;
-  overflow: auto;
-}
-.space-opened.fullscreen .live-panel .html-frame {
-  flex: 1;
-  min-height: 240px;
-  display: flex;
-  flex-direction: column;
+  border: 0;
+  border-radius: 0;
   --frame-cap: none;
 }
-.space-opened.fullscreen .live-panel .html-frame iframe,
-.space-opened.fullscreen .live-panel .html-frame.loading iframe {
-  /* HtmlFrame sizes its frame to the page; full screen gives it the whole window. */
+.space-app-stage.full-bleed .html-frame iframe,
+.space-app-stage.full-bleed .html-frame.loading iframe {
   flex: 1;
+  width: 100%;
   height: 100% !important;
   max-height: none;
+  border: 0;
+  border-radius: 0;
 }
-.space-opened.fullscreen .live-panel .html-frame.failed {
+.space-app-stage.full-bleed .html-frame.failed {
   flex: none;
+  margin: 64px 24px 24px;
 }
-/* A panel's asks: what its bot says is worth asking next. A click fills the bar under them. */
-.space-asks {
-  flex-shrink: 0;
+.space-app-stage.doc {
+  overflow: auto;
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: -6px;
+  flex-direction: column;
+  gap: 16px;
+  padding: 64px max(24px, calc((100vw - 960px) / 2)) 40px;
 }
-.space-asks button {
-  max-width: 100%;
-  padding: 5px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--ink-2);
-  font-size: calc(12.5px * var(--text-scale));
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.space-asks button:is(:hover, :focus-visible) {
-  background: var(--hover);
-  color: var(--ink);
-}
-/* In the opened view the ask bar is part of the sheet, not floating over a page. */
-.space-ask.space-opened-ask {
-  flex-shrink: 0;
-  position: static;
-  transform: none;
-  width: auto;
-  margin: 0;
+.space-app-stage.doc .html-frame {
+  --frame-cap: max(360px, calc(100vh - 140px));
 }
 
 

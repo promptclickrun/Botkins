@@ -317,15 +317,16 @@ export function panelRows<P extends Pick<PanelView, "size">>(panels: P[]): P[][]
 export const isApp = (panel: Pick<PanelView, "blocks">) => panel.blocks.some((block) => block.type === "html");
 
 /**
- * How an opened panel is laid out. A panel that is only an app fills the screen: its page scrolls by
- * itself, and its notes and refresh line move to a sheet the bar opens, so nothing sits under the app.
- * Any other panel scrolls as one page with its notes at the end, and an app in it takes its own height.
+ * How an opened panel is laid out. Every opened panel runs as a full-screen app with zero header
+ * bar and floating glass corner controls, so notes open as a sheet from the floating bar. A panel
+ * that is only HTML fills the viewport edge-to-edge (`fill: true`); any other panel scrolls natively
+ * inside the full-screen canvas.
  */
 export function panelLayout(panel: Pick<PanelView, "blocks" | "notes">, canWrite: boolean): { fill: boolean; notesInSheet: boolean; notesButton: boolean } {
   const fill = panel.blocks.length > 0 && panel.blocks.every((block) => block.type === "html");
   // The same rule as the notes themselves: shown when the person may write one or there are some to read.
   const hasNotes = canWrite || (panel.notes?.length ?? 0) > 0;
-  return { fill, notesInSheet: fill, notesButton: fill && hasNotes };
+  return { fill, notesInSheet: true, notesButton: hasNotes };
 }
 
 /** The count on the notes button: nothing for none, "9+" past nine. */

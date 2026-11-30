@@ -1,24 +1,21 @@
 // A space: its name, who can open it, its panels and cards. The bar pins it to Home, shares it (its maker
-// only) and has its menu; the glass bar at the foot asks a bot about the whole page, and the plus
-// adds a panel.
+// only) and has its menu; the plus button at the foot adds a panel.
 import { MenuView } from "@react-native-menu/menu";
-import { type Href, router, Stack, useLocalSearchParams } from "expo-router";
+import { router, Stack, useLocalSearchParams } from "expo-router";
 import { Ellipsis, Pin, PinOff, Plus, Share } from "lucide-react-native";
 import { useEffect } from "react";
 import { Alert, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { SpaceSummary } from "@/link/types";
-import { useBots, useCan, usePart } from "@/state/hooks";
+import { useCan, usePart } from "@/state/hooks";
 import { trackResource } from "@/state/ledger";
 import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
 import { useAppActive } from "@/state/useAppActive";
-import { BotAvatar, EmptyState, Glass, IconButton, Loading, Page, space as gap, T, Tap, type TextPromptOptions, useOnShow, useTextPrompt, useTheme } from "@/ui";
+import { EmptyState, IconButton, Loading, Page, space as gap, type TextPromptOptions, useOnShow, useTextPrompt, useTheme } from "@/ui";
 import { lookingAt, openNewPanel, openShare, setPinned, useSpaces, useSpacesOn } from "./data";
 import { holds, NOTIFY, spaceTitle, whoCanOpen } from "./logic";
 import { SpaceView } from "./SpaceView";
-
-const openAsk = (spaceId: string) => router.push(("/space/ask?spaceId=" + encodeURIComponent(spaceId)) as unknown as Href);
 
 function rename(space: SpaceSummary, ask: (options: TextPromptOptions) => void) {
   ask({
@@ -82,29 +79,15 @@ function BarButtons({ space, spaces }: { space: SpaceSummary; spaces: SpaceSumma
   );
 }
 
-/** The glass bar at the foot: ask a bot about this space, and add a panel. */
-function AskBar({ space }: { space: SpaceSummary }) {
-  const { colors } = useTheme();
+/** Floating + button at the bottom-right corner to add a new panel. */
+function AddPanelButton({ space }: { space: SpaceSummary }) {
   const insets = useSafeAreaInsets();
-  const bots = useBots();
-  const canChat = useCan("agents", "chat");
   const canCreate = useCan("today", "create");
   const mayAdd = canCreate && (space.can === "own" || space.can === "edit");
-  if (!canChat && !mayAdd) return null;
+  if (!mayAdd) return null;
   return (
-    <View pointerEvents="box-none" style={{ position: "absolute", left: gap.lg, right: gap.lg, bottom: insets.bottom + gap.sm, flexDirection: "row", alignItems: "center", gap: gap.sm }}>
-      {canChat && (
-        <Tap onPress={() => openAsk(space.id)} feel="select" sink={0.99} accessibilityLabel="Ask about this space" style={{ flex: 1 }}>
-          <Glass interactive style={{ height: 50, borderRadius: 25, flexDirection: "row", alignItems: "center", gap: gap.sm, paddingHorizontal: gap.md, overflow: "hidden" }}>
-            <BotAvatar bot={bots[0]} size={28} badge={false} />
-            <T variant="callout" color="muted" numberOfLines={1} style={{ flex: 1 }}>
-              Ask about this space
-            </T>
-          </Glass>
-        </Tap>
-      )}
-      {!canChat && <View style={{ flex: 1 }} />}
-      {mayAdd && <IconButton icon={Plus} label="Add panel" variant="accent" size={50} onPress={() => openNewPanel(space.id)} />}
+    <View pointerEvents="box-none" style={{ position: "absolute", right: gap.lg, bottom: insets.bottom + gap.sm }}>
+      <IconButton icon={Plus} label="Add panel" variant="accent" size={50} onPress={() => openNewPanel(space.id)} />
     </View>
   );
 }
@@ -145,11 +128,11 @@ export default function SpacePage() {
   const project = space.projectId ? projects?.find((one) => one.id === space.projectId)?.name : undefined;
   return (
     <View style={{ flex: 1 }}>
-      <Page title={spaceTitle(space)} caption={[whoCanOpen(space), project].filter(Boolean).join(" · ")} contentStyle={{ paddingBottom: 120 }}>
+      <Page title={spaceTitle(space)} caption={[whoCanOpen(space), project].filter(Boolean).join(" · ")} contentStyle={{ paddingBottom: 96 }}>
         <Stack.Screen options={{ headerRight: () => <BarButtons space={space} spaces={spaces} /> }} />
         <SpaceView space={space} />
       </Page>
-      <AskBar space={space} />
+      <AddPanelButton space={space} />
     </View>
   );
 }

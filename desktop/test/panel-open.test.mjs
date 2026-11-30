@@ -2,73 +2,13 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { MAX_PANEL_OPEN_FRAMES, normalizePanelFrameId, normalizePanelFrameIds, panelKeyFromInput } from "../desktop/frames.mjs";
 import {
-  PANEL_FULLSCREEN_SUFFIX,
   isPanelFullscreenShortcut,
   isRepeatedPanelEscape,
   panelCancelAction,
-  readPanelFullscreen,
-  resolvePanelFullscreen,
-  shouldPersistPanelFullscreen,
   trustedFrameKeyAction,
-  writePanelFullscreen,
 } from "../src/panelOpen.ts";
 
-const TEST_KEY = "botkins." + PANEL_FULLSCREEN_SUFFIX;
-
-function memoryStorage(initial = {}) {
-  const map = new Map(Object.entries(initial));
-  return {
-    getItem: (key) => (map.has(key) ? map.get(key) : null),
-    setItem: (key, value) => void map.set(key, String(value)),
-  };
-}
-
 describe("panelOpen helpers", () => {
-  it("stores and reads the remembered fullscreen choice", () => {
-    assert.equal(PANEL_FULLSCREEN_SUFFIX, "panel.fullscreen");
-    const store = memoryStorage();
-    assert.equal(readPanelFullscreen(TEST_KEY, store), false);
-    writePanelFullscreen(TEST_KEY, true, store);
-    assert.equal(readPanelFullscreen(TEST_KEY, store), true);
-    writePanelFullscreen(TEST_KEY, false, store);
-    assert.equal(readPanelFullscreen(TEST_KEY, store), false);
-  });
-
-  it("handles missing or throwing storage without failing", () => {
-    const broken = {
-      getItem: () => {
-        throw new Error("denied");
-      },
-      setItem: () => {
-        throw new Error("quota");
-      },
-    };
-    assert.equal(readPanelFullscreen(TEST_KEY, null), false);
-    assert.equal(readPanelFullscreen(TEST_KEY, broken), false);
-    assert.doesNotThrow(() => writePanelFullscreen(TEST_KEY, true, null));
-    assert.doesNotThrow(() => writePanelFullscreen(TEST_KEY, true, broken));
-  });
-
-  it("uses an explicit initial mode without changing the remembered choice", () => {
-    const store = memoryStorage({ [TEST_KEY]: "0" });
-    assert.equal(resolvePanelFullscreen(undefined, TEST_KEY, store), false);
-    assert.equal(resolvePanelFullscreen(true, TEST_KEY, store), true);
-    // One-shot "Open full screen" leaves the remembered default untouched for later panels.
-    assert.equal(readPanelFullscreen(TEST_KEY, store), false);
-    assert.equal(resolvePanelFullscreen(undefined, TEST_KEY, store), false);
-
-    writePanelFullscreen(TEST_KEY, true, store);
-    assert.equal(resolvePanelFullscreen(undefined, TEST_KEY, store), true);
-    assert.equal(resolvePanelFullscreen(false, TEST_KEY, store), false);
-    assert.equal(readPanelFullscreen(TEST_KEY, store), true);
-  });
-
-  it("persists fullscreen only for explicit toggles, not one-shot open or Escape restore", () => {
-    assert.equal(shouldPersistPanelFullscreen("toggle"), true);
-    assert.equal(shouldPersistPanelFullscreen("initial"), false);
-    assert.equal(shouldPersistPanelFullscreen("escape"), false);
-  });
-
   it("matches only Cmd/Ctrl+Shift+F when not repeating, composing, or already handled", () => {
     assert.equal(isPanelFullscreenShortcut({ key: "f", metaKey: true, shiftKey: true }), true);
     assert.equal(isPanelFullscreenShortcut({ key: "F", metaKey: true, shiftKey: true }), true);
@@ -96,19 +36,15 @@ describe("panelOpen helpers", () => {
   });
 
   it("handles native dialog cancel only for its own target", () => {
-    assert.equal(panelCancelAction(true, true), "restore");
-    assert.equal(panelCancelAction(false, true), "close");
-    assert.equal(panelCancelAction(true, false), "ignore");
-    assert.equal(panelCancelAction(false, false), "ignore");
+    assert.equal(panelCancelAction(true), "close");
+    assert.equal(panelCancelAction(false), "ignore");
   });
 
   it("maps trusted main-process frame keys without ever closing on Escape", () => {
-    assert.equal(trustedFrameKeyAction("toggle", false), "toggle");
-    assert.equal(trustedFrameKeyAction("toggle", true), "toggle");
-    assert.equal(trustedFrameKeyAction("escape", true), "restore");
-    assert.equal(trustedFrameKeyAction("escape", false), null);
-    assert.equal(trustedFrameKeyAction("other", true), null);
-    assert.equal(trustedFrameKeyAction(undefined, false), null);
+    assert.equal(trustedFrameKeyAction("toggle"), "close");
+    assert.equal(trustedFrameKeyAction("escape"), null);
+    assert.equal(trustedFrameKeyAction("other"), null);
+    assert.equal(trustedFrameKeyAction(undefined), null);
   });
 
   it("classifies Electron before-input-event payloads while ignoring keyUp, repeat, and composition", () => {

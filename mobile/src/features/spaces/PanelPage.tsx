@@ -1,31 +1,27 @@
-// A panel, opened: its app gets the whole width and works by touch. The bar pins it to Home and
-// has its menu; below it sit the notes people wrote, and the field that asks its bot to change it. Over that
-// field float the things its bot said are worth asking next, as chips: a tap opens the field with
-// the chip's words in it, and sends nothing. A panel that is only an app fills the screen down to
-// the bottom edge, under the floating field: its page scrolls by itself, and its notes open from the bar.
+// A panel opened as a full-screen app: zero header bar, edge-to-edge canvas, and floating glass
+// corner controls (back on the left; notes, pin, and menu on the right).
 import { MenuView } from "@react-native-menu/menu";
 import { type Href, router, Stack, useLocalSearchParams } from "expo-router";
-import { Ellipsis, Pin, PinOff, StickyNote } from "lucide-react-native";
+import { ChevronLeft, Ellipsis, Pin, PinOff, StickyNote } from "lucide-react-native";
 import { useEffect } from "react";
 import { Alert, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { openChat } from "@/features/chat/navigate";
-import { myself } from "@/features/chat/people";
-import { cronLabel } from "@/features/work/cron";
 import type { PanelView, SpaceSummary } from "@/link/types";
-import { useBots, useCan, usePart } from "@/state/hooks";
+import { useCan } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { ago, upcoming } from "@/state/time";
-import { Blocks, BotAvatar, EmptyState, Glass, IconButton, Loading, Page, radius, slopFor, space as gap, T, Tap, useTheme } from "@/ui";
+import { Blocks, EmptyState, Glass, Loading, Page, slopFor, space as gap, T, Tap, useTheme } from "@/ui";
 import { markItemSeen, panelState, setPanelPinned, usePanelPinned, useSpace, useSpaceContent } from "./data";
-import { askRoom, asksOf, isApp, lastLine, noteBadge, panelLayout } from "./logic";
-import { Notes } from "./Notes";
+import { isApp, noteBadge, panelLayout } from "./logic";
 
 const SIZES: { value: PanelView["size"]; label: string }[] = [
   { value: "small", label: "Small" },
   { value: "wide", label: "Wide" },
   { value: "tall", label: "Tall" },
 ];
+
+const GLASS_SIZE = 40;
+const GLASS_ITEM = 36;
 
 /** The panel's menu: refresh, size, order, hide, its chat, remove. What a person may do follows their role and what they may do in the space. */
 function PanelMenu({ panel, space, first, last }: { panel: PanelView; space: SpaceSummary; first: boolean; last: boolean }) {
@@ -70,25 +66,24 @@ function PanelMenu({ panel, space, first, last }: { panel: PanelView; space: Spa
         else if (action === "delete") remove();
       }}
     >
-      <View accessible accessibilityRole="button" accessibilityLabel={"Options for " + panel.title} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
-        <Ellipsis size={20} color={colors.ink} strokeWidth={2.2} />
+      <View accessible accessibilityRole="button" accessibilityLabel={"Options for " + panel.title} style={{ width: GLASS_ITEM, height: GLASS_ITEM, alignItems: "center", justifyContent: "center" }}>
+        <Ellipsis size={19} color={colors.ink} strokeWidth={2.2} />
       </View>
     </MenuView>
   );
 }
 
-const openAsk = (spaceId: string, panelId: string, ask?: number) => router.push(("/space/ask?spaceId=" + encodeURIComponent(spaceId) + "&panelId=" + encodeURIComponent(panelId) + (ask === undefined ? "" : "&ask=" + ask)) as unknown as Href);
 const openNotes = (spaceId: string, panelId: string) => router.push(("/space/notes?spaceId=" + encodeURIComponent(spaceId) + "&panelId=" + encodeURIComponent(panelId)) as unknown as Href);
 
-/** The bar's notes button, for an app on the whole screen: a note with how many there are. */
+/** Notes button inside the top-right floating glass pill. */
 function NotesButton({ count, onPress }: { count: number; onPress: () => void }) {
   const { colors } = useTheme();
   const badge = noteBadge(count);
   return (
-    <Tap onPress={onPress} sink={0.9} accessibilityLabel={count ? "Notes, " + count : "Notes"} accessibilityHint="Opens the panel's notes" style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
-      <StickyNote size={20} color={colors.ink} strokeWidth={2.2} />
+    <Tap onPress={onPress} sink={0.9} hitSlop={slopFor(GLASS_ITEM)} accessibilityLabel={count ? "Notes, " + count : "Notes"} accessibilityHint="Opens the panel's notes" style={{ width: GLASS_ITEM, height: GLASS_ITEM, alignItems: "center", justifyContent: "center" }}>
+      <StickyNote size={18} color={colors.ink} strokeWidth={2.2} />
       {!!badge && (
-        <View pointerEvents="none" style={{ position: "absolute", top: 5, right: 3, minWidth: 18, height: 18, paddingHorizontal: 4, borderRadius: 9, backgroundColor: colors.accent, alignItems: "center", justifyContent: "center" }}>
+        <View pointerEvents="none" style={{ position: "absolute", top: 2, right: 1, minWidth: 16, height: 16, paddingHorizontal: 3, borderRadius: 8, backgroundColor: colors.accent, alignItems: "center", justifyContent: "center" }}>
           <T variant="caption" weight="700" color="onAccent" numberOfLines={1} maxFontSizeMultiplier={1}>
             {badge}
           </T>
@@ -98,35 +93,40 @@ function NotesButton({ count, onPress }: { count: number; onPress: () => void })
   );
 }
 
-/** The bot's asks as a row of glass chips, in its words. The row scrolls sideways when they do not fit. */
-function AskChips({ asks, onPick }: { asks: string[]; onPick: (index: number) => void }) {
-  const { control } = useTheme();
-  return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginHorizontal: -gap.lg, flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: gap.lg, gap: gap.sm, paddingVertical: slopFor(control.chip) }}>
-      {asks.map((ask, index) => (
-        <Tap key={index + ":" + ask} onPress={() => onPick(index)} feel="select" sink={0.97} hitSlop={slopFor(control.chip)} accessibilityLabel={ask} accessibilityHint="Puts these words in the ask field">
-          {/* The glass only draws: the press belongs to the chip around it. */}
-          <View pointerEvents="none">
-            <Glass style={{ minHeight: control.chip, paddingHorizontal: 14, borderRadius: radius.pill, justifyContent: "center", overflow: "hidden" }}>
-              <T variant="subhead" weight="600" numberOfLines={1}>
-                {ask}
-              </T>
-            </Glass>
-          </View>
-        </Tap>
-      ))}
-    </ScrollView>
-  );
-}
-
-/** The bar: the panel's notes when they open as a sheet, its pin to Home, then its menu. */
-function BarButtons({ panel, space, first, last, notes }: { panel: PanelView; space: SpaceSummary; first: boolean; last: boolean; notes: boolean }) {
+/** Floating glass controls pinned at the top corners: back on the left; notes, pin, menu on the right. */
+function FloatingControls({ panel, space, first, last, notes, top }: { panel: PanelView; space: SpaceSummary; first: boolean; last: boolean; notes: boolean; top: number }) {
+  const { colors } = useTheme();
   const pinned = usePanelPinned(space.id, panel.id);
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace("/(tabs)/spaces" as Href);
+  };
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: gap.xs }}>
-      {notes && <NotesButton count={panel.notes?.length ?? 0} onPress={() => openNotes(space.id, panel.id)} />}
-      <IconButton icon={pinned ? PinOff : Pin} label={pinned ? "Take off Home" : "Pin to Home"} onPress={() => setPanelPinned({ spaceId: space.id, panelId: panel.id }, !pinned)} />
-      <PanelMenu panel={panel} space={space} first={first} last={last} />
+    <View
+      pointerEvents="box-none"
+      style={{ position: "absolute", top, left: gap.md, right: gap.md, zIndex: 10, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}
+    >
+      <Tap onPress={goBack} sink={0.92} hitSlop={slopFor(GLASS_SIZE)} accessibilityLabel="Back" accessibilityRole="button">
+        <View pointerEvents="none">
+          <Glass interactive style={{ width: GLASS_SIZE, height: GLASS_SIZE, borderRadius: GLASS_SIZE / 2, alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
+            <ChevronLeft size={22} color={colors.ink} strokeWidth={2.2} />
+          </Glass>
+        </View>
+      </Tap>
+      <Glass interactive style={{ height: GLASS_SIZE, borderRadius: GLASS_SIZE / 2, flexDirection: "row", alignItems: "center", paddingHorizontal: 4, overflow: "hidden" }}>
+        {notes && <NotesButton count={panel.notes?.length ?? 0} onPress={() => openNotes(space.id, panel.id)} />}
+        <Tap
+          onPress={() => setPanelPinned({ spaceId: space.id, panelId: panel.id }, !pinned)}
+          sink={0.9}
+          hitSlop={slopFor(GLASS_ITEM)}
+          accessibilityLabel={pinned ? "Take off Home" : "Pin to Home"}
+          accessibilityRole="button"
+          style={{ width: GLASS_ITEM, height: GLASS_ITEM, alignItems: "center", justifyContent: "center" }}
+        >
+          {pinned ? <PinOff size={18} color={colors.ink} strokeWidth={2.2} /> : <Pin size={18} color={colors.ink} strokeWidth={2.2} />}
+        </Tap>
+        <PanelMenu panel={panel} space={space} first={first} last={last} />
+      </Glass>
     </View>
   );
 }
@@ -134,13 +134,10 @@ function BarButtons({ panel, space, first, last, notes }: { panel: PanelView; sp
 export default function PanelPage() {
   const { spaceId, id } = useLocalSearchParams<{ spaceId: string; id: string }>();
   const insets = useSafeAreaInsets();
-  const { control } = useTheme();
+  const { colors } = useTheme();
   const space = useSpace(spaceId);
   const { content, loading } = useSpaceContent(spaceId);
-  const bots = useBots();
-  const canChat = useCan("agents", "chat");
   const canUse = useCan("today", "use");
-  const me = myself(usePart("meta"));
   const panels = content?.panels ?? [];
   const panel = panels.find((one) => one.id === id);
   // Opened, so seen: its dot clears in its space, here and on the person's other devices; again when it changes while open.
@@ -149,78 +146,35 @@ export default function PanelPage() {
   useEffect(() => {
     if (spaceId && id && updatedAt !== undefined && updatedAt > seenBefore) markItemSeen(spaceId, id, updatedAt);
   }, [spaceId, id, updatedAt, seenBefore]);
-  if (!space || !panel) return <Page title="Panel">{loading && space ? <Loading /> : <EmptyState title="This panel no longer exists." />}</Page>;
-  const bot = bots.find((one) => one.id === panel.botId);
+  if (!space || !panel) {
+    return (
+      <Page title="Panel">
+        <Stack.Screen options={{ headerShown: true }} />
+        {loading && space ? <Loading /> : <EmptyState title="This panel no longer exists." />}
+      </Page>
+    );
+  }
   const index = panels.indexOf(panel);
-  const routine = panel.routine;
-  const caption = [bot?.name, "Updated " + ago(panel.updatedAt), routine ? (routine.enabled && routine.nextAt ? "Next " + upcoming(routine.nextAt) : "Routine paused") : undefined].filter(Boolean).join(" · ");
-  const last = lastLine(panel.last, ago);
   const acts = space.can === "own" || space.can === "edit";
-  const mayAsk = canChat && acts;
   const layout = panelLayout(panel, acts);
-  // Chips only where the field they fill is shown, and only the bot's own.
-  const asks = mayAsk ? asksOf(panel) : [];
-  // What floats over the bottom of an app on the whole screen: its page keeps this much room under its end.
-  const room = askRoom({ bottom: insets.bottom, bar: mayAsk ? 50 : 0, chips: asks.length ? control.chip + 2 * slopFor(control.chip) : 0, gap: gap.sm });
-  const bar = <Stack.Screen options={{ headerRight: () => <BarButtons panel={panel} space={space} first={index === 0} last={index === panels.length - 1} notes={layout.notesButton} /> }} />;
-  const head = (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: gap.md }}>
-      <BotAvatar bot={bot} size={40} badge={false} />
-      <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-        <T variant="title2" numberOfLines={3} accessibilityRole="header">
-          {panel.title}
-        </T>
-        <T variant="footnote" color="muted" numberOfLines={2}>
-          {caption}
-        </T>
-        {layout.fill && !!last && (
-          <T variant="footnote" color="faint" numberOfLines={1}>
-            {last}
-          </T>
-        )}
-      </View>
-    </View>
-  );
+  const controlsTop = insets.top + gap.xs;
+  const contentTop = controlsTop + GLASS_SIZE + gap.sm;
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1, backgroundColor: colors.canvas }}>
+      <Stack.Screen options={{ headerShown: false }} />
       {layout.fill ? (
-        // The app takes the rest of the screen, down under the floating field; nothing sits below it.
-        <Page scroll={false} contentStyle={{ paddingBottom: 0, gap: gap.lg }}>
-          {bar}
-          {head}
-          <Blocks blocks={panel.blocks} title={panel.title} fill bottom={room} state={panelState(panel, space, canUse)} />
-        </Page>
+        // Edge-to-edge full-screen HTML app: background extends under the status bar and floating glass controls.
+        <Blocks blocks={panel.blocks} title={panel.title} fill top={contentTop} bottom={insets.bottom} state={panelState(panel, space, canUse)} />
       ) : (
-        <Page contentStyle={{ paddingBottom: asks.length ? 170 : 120 }} keyboard>
-          {bar}
-          {head}
+        <ScrollView
+          style={{ flex: 1 }}
+          contentInsetAdjustmentBehavior="never"
+          contentContainerStyle={{ paddingTop: contentTop, paddingBottom: insets.bottom + gap.xl, paddingHorizontal: gap.xl, gap: gap.lg }}
+        >
           <Blocks blocks={panel.blocks} title={panel.title} state={isApp(panel) ? panelState(panel, space, canUse) : undefined} />
-          {!!last && (
-            <T variant="footnote" color="faint">
-              {last}
-            </T>
-          )}
-          {!!routine && (
-            <T variant="footnote" color="muted">
-              {"Refreshes " + cronLabel(routine.cron).toLowerCase() + " · " + routine.timezone}
-            </T>
-          )}
-          <Notes panel={panel} space={space} me={me} />
-        </Page>
+        </ScrollView>
       )}
-      {mayAsk && (
-        <View pointerEvents="box-none" style={{ position: "absolute", left: gap.lg, right: gap.lg, bottom: insets.bottom + gap.sm, gap: gap.xs }}>
-          {asks.length > 0 && <AskChips asks={asks} onPick={(index) => openAsk(space.id, panel.id, index)} />}
-          <Tap onPress={() => openAsk(space.id, panel.id)} feel="select" sink={0.99} accessibilityLabel={"Ask " + (bot?.name ?? "the bot") + " to change it"}>
-            <Glass interactive style={{ height: 50, borderRadius: 25, flexDirection: "row", alignItems: "center", gap: gap.sm, paddingHorizontal: gap.md, overflow: "hidden" }}>
-              <BotAvatar bot={bot} size={28} badge={false} />
-              <T variant="callout" color="muted" numberOfLines={1} style={{ flex: 1 }}>
-                {"Ask " + (bot?.name ?? "the bot") + " to change it"}
-              </T>
-            </Glass>
-          </Tap>
-        </View>
-      )}
+      <FloatingControls panel={panel} space={space} first={index === 0} last={index === panels.length - 1} notes={layout.notesButton} top={controlsTop} />
     </View>
   );
 }
