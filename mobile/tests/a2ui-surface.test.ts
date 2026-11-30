@@ -20,6 +20,8 @@ function makeCalls(): Calls {
   return { actions: [], functions: [], openedLinks: [], openedChats: [], audioPlays: [], audioPauses: 0 };
 }
 
+let windowSize = { width: 390, height: 844 };
+
 function loadSurface(calls: Calls) {
   const iconStubs = new Proxy(
     {},
@@ -58,6 +60,7 @@ function loadSurface(calls: Calls) {
       Switch: "Switch",
       TextInput: "TextInput",
       View: "View",
+      useWindowDimensions: () => windowSize,
     },
     "@/state/link": {
       chatA2uiAction: (...args: unknown[]) => {
@@ -487,7 +490,7 @@ test("Mobile A2uiSurface Table normalizes object columns/rows and preserves comp
   assert.ok(changedNode!.props.style.width >= 88, "Compact first column must keep a fixed readable width");
   assert.equal(detailNode!.props.style.flex, 1);
 
-  // Wide 4-column table wraps in horizontal ScrollView so columns don't crush
+  // In landscape a wide 4-column table wraps in horizontal ScrollView so columns don't crush
   const wideSurface: A2uiSurfaceData = {
     surfaceId: "mobile-table-wide",
     version: "1.0",
@@ -503,8 +506,48 @@ test("Mobile A2uiSurface Table normalizes object columns/rows and preserves comp
     ],
     dataModel: {},
   };
+  windowSize = { width: 844, height: 390 };
+  t.after(() => {
+    windowSize = { width: 390, height: 844 };
+  });
   const wideScreen = await mount(el(A2uiSurface, { chatId: "chat-1", surface: wideSurface, rich: true }));
   t.after(wideScreen.unmount);
   const hScrolls = wideScreen.root.root.findAllByType("ScrollView" as never).filter((s) => s.props.horizontal === true);
   assert.equal(hScrolls.length, 1);
+});
+
+test("Mobile A2uiSurface Table stacks a comparison by option in portrait, without sideways scroll", async (t) => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  const surface: A2uiSurfaceData = {
+    surfaceId: "mobile-table-compare",
+    version: "1.0",
+    catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+    components: [
+      { id: "root", component: "Column", children: ["tbl"] },
+      {
+        id: "tbl",
+        component: "Table",
+        columns: ["Criterion", "Firebase", "Play internal"],
+        rows: [
+          ["Testers install today", "Yes", "No"],
+          ["Tester limit", "500", "100"],
+        ],
+      },
+    ],
+    dataModel: {},
+  };
+  const screen = await mount(el(A2uiSurface, { chatId: "chat-1", surface, rich: true }));
+  t.after(screen.unmount);
+  const labels = screen.root.root.findAllByType("T" as never).map((n) => n.props.children);
+  assert.ok(!labels.includes("Criterion"), "the matrix header row is not drawn in portrait");
+  assert.deepEqual(
+    labels.filter((x) => x === "Firebase" || x === "Play internal"),
+    ["Firebase", "Play internal"],
+  );
+  assert.equal(labels.filter((x) => x === "Tester limit").length, 2);
+  assert.equal(
+    screen.root.root.findAllByType("ScrollView" as never).filter((s) => s.props.horizontal === true).length,
+    0,
+  );
 });
