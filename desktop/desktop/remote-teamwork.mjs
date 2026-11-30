@@ -264,12 +264,27 @@ export async function remoteJob(ws, bot, chat, run, task, entry, payload, pin, {
     for (const [id, item] of ws.interactions.entries)
       if (item.view.nodeAsk === askId) ws.interactions.respond(id, { action: "cancel" }, false);
   };
+  // Owner-only private chats with Approvals set to "all" auto-approve relayed node asks without
+  // popping up a card (channel chats and shared chats with other members still prompt the owner).
+  const autoApproveNodeAsk = () => {
+    if (!chat || chat.channel || chat.createdBy) return false;
+    const mode = ws.effectiveApproval ? ws.effectiveApproval(chat) : (chat.approval ?? ws.state?.settings?.approval);
+    if (mode !== "all") return false;
+    const roster = ws.chatPeople?.(chat.id);
+    if (roster?.invited?.length) return false;
+    if (roster?.people?.some((person) => person !== "owner")) return false;
+    return true;
+  };
   const ask = (view) => {
     const before = asked;
     const askId = view.id;
     asked = askId;
     // A new ask (the node restarted) replaces the old card; its withdrawal is no answer.
     if (before) withdraw(before);
+    if (autoApproveNodeAsk()) {
+      answer = { askId, action: "approve" };
+      return;
+    }
     void ws.interactions
       .request(chat, task, {
         kind: "permission",
@@ -329,7 +344,7 @@ export async function remoteJob(ws, bot, chat, run, task, entry, payload, pin, {
           ws.notify();
         }
         operation = "job.status";
-        delay = result.status === "working" ? Math.min(pollMs, 500) : pollMs;
+        delay = answer ? 0 : result.status === "working" ? Math.min(pollMs, 500) : pollMs;
         continue;
       }
       if (result?.status === "completed" && result.result && typeof result.result === "object") {
