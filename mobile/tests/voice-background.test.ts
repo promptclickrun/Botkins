@@ -312,3 +312,47 @@ test("withBackgroundVoice Android plugin configures PiP activity flags and micro
     "android:foregroundServiceType": "microphone",
   });
 });
+
+test("createVoicePiPBridge forwards eyeStyle when specified", () => {
+  const native = new FakeVoicePiP();
+  const bridge = createVoicePiPBridge({
+    native,
+    name: "Alfie",
+    dark: true,
+    colors: DEFAULT_PIP_COLORS,
+    eyeStyle: "curious",
+    onToggleMute() {},
+    onClose() {},
+  });
+
+  bridge.start({ status: "listening", muted: false });
+  assert.equal(native.starts.length, 1);
+  assert.equal(native.starts[0]!.eyeStyle, "curious");
+  bridge.stop();
+});
+
+test("iOS Voice PiP renders Retina vector buffers and responds to PiP render-size transitions", () => {
+  const mobileRoot = resolve(import.meta.dirname, "..");
+  const swiftSrc = readFileSync(
+    resolve(mobileRoot, "modules/botkins-audio/ios/BotkinsVoicePiPModule.swift"),
+    "utf8",
+  );
+
+  assert.equal(
+    swiftSrc.includes("private static let frameSize = 360"),
+    false,
+    "iOS PiP must not hardcode a 360px raster buffer",
+  );
+  assert.ok(swiftSrc.includes("private static let minFrameSize = 720"), "PiP minimum buffer must be at least 720px");
+  assert.ok(swiftSrc.includes("private static let maxFrameSize = 1440"), "PiP max buffer must support Retina expansion up to 1440px");
+  assert.ok(swiftSrc.includes("displayLayer.contentsScale = screenScale"), "displayLayer must match screen scale");
+  assert.ok(swiftSrc.includes("ctx.scaleBy(x: vectorScale, y: -vectorScale)"), "vector drawing must scale cleanly into the Retina pixel buffer");
+  assert.ok(swiftSrc.includes("ctx.setFlatness(0.25)"), "Bezier flatness should be tuned for crisp Retina curves");
+  assert.ok(
+    swiftSrc.includes("didTransitionToRenderSize newRenderSize: CMVideoDimensions") &&
+      swiftSrc.includes("self.pixelSize = nextSize"),
+    "didTransitionToRenderSize must resize the CVPixelBufferPool when the PiP window resizes",
+  );
+  assert.ok(swiftSrc.includes("@Field var eyeStyle: String"), "PiPStartOptions must accept eyeStyle");
+});
+

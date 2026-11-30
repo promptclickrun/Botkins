@@ -72,6 +72,7 @@ export type VoicePiPBridgeOptions = {
   name: string;
   dark: boolean;
   colors: FourColors;
+  eyeStyle?: string;
   onToggleMute(): void;
   onClose(): void;
   onRestore?(): void;
@@ -94,7 +95,7 @@ export type VoicePiPBridge = {
  * - routes PiP controls back into the call (mute toggle, restore keeps call alive, close ends call)
  */
 export function createVoicePiPBridge(options: VoicePiPBridgeOptions): VoicePiPBridge {
-  const { native, name, dark, colors, onToggleMute, onClose, onRestore } = options;
+  const { native, name, dark, colors, eyeStyle, onToggleMute, onClose, onRestore } = options;
   const throttleMs = options.levelThrottleMs ?? 80;
   const now = options.now ?? Date.now;
 
@@ -162,6 +163,7 @@ export function createVoicePiPBridge(options: VoicePiPBridgeOptions): VoicePiPBr
             muted: initial.muted,
             dark,
             colors,
+            ...(eyeStyle ? { eyeStyle } : {}),
           }),
         ).catch(() => {});
       } catch {
