@@ -20,11 +20,14 @@ import { defineTool } from "./providers/provider.mjs";
 import { applyBotA2uiMessages } from "./a2ui-host.mjs";
 import { A2UI_BOTKINS_CATALOG_ID, A2UI_VERSION } from "./link/a2ui.mjs";
 import {
-  LinkWalletError,
+  LINK_APPROVAL_HOSTS,
+  LINK_EXTERNAL_HOSTS,
+  LPT_VALIDITY_MS,
   formatMinorUnits,
   redactPaymentSecrets,
   sanitizeSpendRequestForModel,
   shouldContinuePolling,
+  validateLinkExternalUrl,
   validateSpendRequestInput,
 } from "./link-wallet.mjs";
 
@@ -141,10 +144,14 @@ export function buildPaymentApprovalA2uiMessages({
   cardLast4,
   note,
   isUpdate = false,
+  allowLoopback = false,
 }) {
   const badge = statusBadgeFor(status);
   const formatted = formatMinorUnits(amount, currency);
-  const openTarget = actionUrl || approvalUrl || "";
+  const rawOpenTarget = actionUrl || approvalUrl || "";
+  const openTarget = rawOpenTarget
+    ? validateLinkExternalUrl(rawOpenTarget, LINK_EXTERNAL_HOSTS, { allowLoopback, strict: false }) || ""
+    : "";
   const showOpenBtn = Boolean(
     openTarget && ["created", "pending_approval", "requires_action"].includes(status),
   );
@@ -351,6 +358,8 @@ export class AgentPayments {
 
   #postApprovalCard(bot, chat, run, state, { isUpdate = false } = {}) {
     try {
+      const wallet = this.getWallet();
+      const allowLoopback = Boolean(wallet?.allowsLoopbackExternalUrls?.());
       const messages = buildPaymentApprovalA2uiMessages({
         surfaceId: state.surfaceId,
         merchant: state.merchantName || state.merchantAccountId || "Stripe Checkout",
@@ -366,11 +375,23 @@ export class AgentPayments {
         cardLast4: state.cardLast4,
         note: state.note,
         isUpdate,
+        allowLoopback,
       });
       applyBotA2uiMessages(this.ws, bot, chat, run, messages, { allowMembers: false });
     } catch {
       // Never break payment execution if A2UI surface attachment is unavailable in a minimal test harness.
     }
+  }
+
+  #scrubError(err, extraSecrets = []) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    let msg = redactPaymentSecrets(rawMsg, extraSecrets);
+    if (this.ws.secureInputs?.scrubRecent) {
+      msg = this.ws.secureInputs.scrubRecent(msg);
+    }
+    const out = new Error(msg);
+    if (err && typeof err === "object" && "code" in err) out.code = err.code;
+    return out;
   }
 
   #lookupHandle(handle, chat, bot) {
@@ -397,10 +418,15 @@ export class AgentPayments {
         !run ||
         chat.helper ||
         chat.subagent ||
+        chat.channel ||
+        chat.temporary ||
         run.panelId ||
         run.scheduleId != null ||
         run.taskId ||
         run.workflowRunId ||
+        run.reaction ||
+        run.proactive ||
+        run.recovery?.proactiveCheck ||
         task.unattended)
     ) {
       return [];
@@ -413,10 +439,13 @@ export class AgentPayments {
     };
 
     const privateOwnerChat = () => {
+      if (chat.channel || chat.subagent || chat.temporary || chat.helper) return false;
+      if (run?.reaction || run?.proactive || run?.recovery?.proactiveCheck) return false;
       if (typeof this.ws.accessForTurn === "function" && this.ws.accessForTurn(chat, task)?.member) return false;
       if (typeof this.ws.peopleOf === "function") {
         try {
-          if (this.ws.peopleOf(chat.id)?.invited?.length > 0) return false;
+          const people = this.ws.peopleOf(chat.id);
+          if (!people || !Array.isArray(people.invited) || people.invited.length !== 0) return false;
         } catch {
           return false;
         }
@@ -511,8 +540,11 @@ export class AgentPayments {
           );
           checkPrivate();
 
+          const allowLoopback = Boolean(wallet.allowsLoopbackExternalUrls?.());
           let approvalUrl = created.approval_url || created.approval_link || "";
-          if (!approvalUrl && ["created", "pending_approval"].includes(created.status)) {
+          if (approvalUrl) {
+            approvalUrl = validateLinkExternalUrl(approvalUrl, LINK_APPROVAL_HOSTS, { allowLoopback, strict: true });
+          } else if (["created", "pending_approval"].includes(created.status)) {
             const approval = await wallet.requestApproval(created.id, { signal: controller.signal });
             approvalUrl = approval.approvalUrl;
           }
@@ -578,7 +610,10 @@ export class AgentPayments {
               signal: controller.signal,
               onAutoResumeAction: (nextAction) => {
                 state.status = "requires_action";
-                state.actionUrl = nextAction.action_url || state.approvalUrl;
+                const safeActionUrl = nextAction.action_url
+                  ? validateLinkExternalUrl(nextAction.action_url, LINK_EXTERNAL_HOSTS, { allowLoopback, strict: false })
+                  : null;
+                state.actionUrl = safeActionUrl || state.approvalUrl;
                 state.note = "Link needs a quick follow-up action. Click Continue in Link; approval will resume automatically.";
                 this.#postApprovalCard(bot, chat, run, state, { isUpdate: true });
               },
@@ -590,7 +625,11 @@ export class AgentPayments {
               state.cardBrand = finalReq.card?.brand ?? state.cardBrand;
               state.cardLast4 = finalReq.card?.last4 ?? state.cardLast4;
               if (finalReq.status === "requires_action" && finalReq.status_details?.requires_action?.next_action?.action_url) {
-                state.actionUrl = finalReq.status_details.requires_action.next_action.action_url;
+                state.actionUrl = validateLinkExternalUrl(
+                  finalReq.status_details.requires_action.next_action.action_url,
+                  LINK_EXTERNAL_HOSTS,
+                  { allowLoopback, strict: false },
+                );
               } else if (finalReq.status !== "requires_action") {
                 state.actionUrl = null;
               }
@@ -635,6 +674,7 @@ export class AgentPayments {
             merchantName: state.merchantName,
             merchantUrl: state.merchantUrl,
             merchantAccountId: state.merchantAccountId,
+            allowLoopback,
           });
           return JSON.stringify({
             ...safe,
@@ -645,10 +685,7 @@ export class AgentPayments {
             }),
           });
         } catch (err) {
-          if (err instanceof LinkWalletError) {
-            throw new Error(redactPaymentSecrets(err.message));
-          }
-          throw err;
+          throw this.#scrubError(err);
         } finally {
           this.#inFlight.delete(controller);
         }
@@ -677,6 +714,7 @@ export class AgentPayments {
           throw new Error("Link wallet is not connected.");
         }
         const state = this.#lookupHandle(handle, chat, bot);
+        const allowLoopback = Boolean(wallet.allowsLoopbackExternalUrls?.());
         const controller = new AbortController();
         this.#inFlight.set(controller, chat.id);
         try {
@@ -721,8 +759,11 @@ export class AgentPayments {
               signal: controller.signal,
               onAutoResumeAction: (nextAction) => {
                 state.status = "requires_action";
-                state.actionUrl = nextAction.action_url || state.approvalUrl;
-                state.note = "Link needs a follow-up action. Click Continue in Link.";
+                const safeActionUrl = nextAction.action_url
+                  ? validateLinkExternalUrl(nextAction.action_url, LINK_EXTERNAL_HOSTS, { allowLoopback, strict: false })
+                  : null;
+                state.actionUrl = safeActionUrl || state.approvalUrl;
+                state.note = "Link needs a quick follow-up action. Click Continue in Link.";
                 this.#postApprovalCard(bot, chat, run, state, { isUpdate: true });
               },
             });
@@ -733,6 +774,15 @@ export class AgentPayments {
           state.status = req.status;
           state.cardBrand = req.card?.brand ?? state.cardBrand;
           state.cardLast4 = req.card?.last4 ?? state.cardLast4;
+          if (req.status === "requires_action" && req.status_details?.requires_action?.next_action?.action_url) {
+            state.actionUrl = validateLinkExternalUrl(
+              req.status_details.requires_action.next_action.action_url,
+              LINK_EXTERNAL_HOSTS,
+              { allowLoopback, strict: false },
+            );
+          } else if (req.status !== "requires_action") {
+            state.actionUrl = null;
+          }
           if (req.status === "approved") state.note = "Approved in Link. Ready for checkout.";
           else if (timedOut) state.note = "Still pending approval in Link.";
           this.#postApprovalCard(bot, chat, run, state, { isUpdate: true });
@@ -742,6 +792,7 @@ export class AgentPayments {
             merchantName: state.merchantName,
             merchantUrl: state.merchantUrl,
             merchantAccountId: state.merchantAccountId,
+            allowLoopback,
           });
           return JSON.stringify({
             ...safe,
@@ -751,6 +802,8 @@ export class AgentPayments {
               message: "The spend request is still pending approval in Link. Check again with payment_status rather than creating a duplicate request.",
             }),
           });
+        } catch (err) {
+          throw this.#scrubError(err);
         } finally {
           this.#inFlight.delete(controller);
         }
@@ -776,33 +829,38 @@ export class AgentPayments {
           throw new Error("Link wallet is not connected.");
         }
         const state = this.#lookupHandle(handle, chat, bot);
-        const canceled = await wallet.cancelSpendRequest(state.spendRequestId);
-        state.status = canceled.status || "canceled";
-        state.note = "Spend request canceled.";
-        this.#postApprovalCard(bot, chat, run, state, { isUpdate: true });
+        try {
+          const canceled = await wallet.cancelSpendRequest(state.spendRequestId);
+          state.status = canceled.status || "canceled";
+          state.note = "Spend request canceled.";
+          this.#postApprovalCard(bot, chat, run, state, { isUpdate: true });
 
-        wallet.recordAudit({
-          spendRequestId: state.spendRequestId,
-          merchant: state.merchantName,
-          merchantUrl: state.merchantUrl,
-          amount: state.amount,
-          currency: state.currency,
-          credentialType: state.credentialType,
-          status: state.status,
-          action: "canceled",
-          chatId: chat.id,
-          botId: bot.id,
-          botName: bot.name,
-        });
-
-        return JSON.stringify(
-          sanitizeSpendRequestForModel(canceled, {
-            handle: state.handle,
-            merchantName: state.merchantName,
+          wallet.recordAudit({
+            spendRequestId: state.spendRequestId,
+            merchant: state.merchantName,
             merchantUrl: state.merchantUrl,
-            merchantAccountId: state.merchantAccountId,
-          }),
-        );
+            amount: state.amount,
+            currency: state.currency,
+            credentialType: state.credentialType,
+            status: state.status,
+            action: "canceled",
+            chatId: chat.id,
+            botId: bot.id,
+            botName: bot.name,
+          });
+
+          return JSON.stringify(
+            sanitizeSpendRequestForModel(canceled, {
+              handle: state.handle,
+              merchantName: state.merchantName,
+              merchantUrl: state.merchantUrl,
+              merchantAccountId: state.merchantAccountId,
+              allowLoopback: Boolean(wallet.allowsLoopbackExternalUrls?.()),
+            }),
+          );
+        } catch (err) {
+          throw this.#scrubError(err);
+        }
       },
     });
 
@@ -865,8 +923,8 @@ export class AgentPayments {
             throw new Error("Link did not return a Link Pay Token for this approved spend request. Check status or re-request.");
           }
 
-          // Remember secret for host-side scrubbing defense-in-depth on any subsequent browser tool output.
-          this.ws.secureInputs?.rememberSecrets?.([token]);
+          // Remember secret for the full Link Pay Token validity window (30 min) for host-side scrubbing.
+          this.ws.secureInputs?.rememberSecrets?.([token], LPT_VALIDITY_MS);
 
           // Send token straight to extension over dedicated internal ask (never through model context).
           const outcome = await bridge.paymentLptFill(
@@ -911,7 +969,7 @@ export class AgentPayments {
               pageTotal: outcome.pageTotal ?? null,
               currency: state.currency,
               message:
-                `Final submit refused: the checkout page total (${pageTotal != null ? formatMinorUnits(pageTotal, state.currency) : "unreadable"}) does not equal the approved amount (${formatMinorUnits(state.amount, state.currency)}). ` +
+                `Final submit refused${outcome.filled === true ? "" : " (Link Pay Token was not injected)"}: the checkout page total (${pageTotal != null ? formatMinorUnits(pageTotal, state.currency) : "unreadable"}) does not equal the approved amount (${formatMinorUnits(state.amount, state.currency)}). ` +
                 "Update the spend request with payment_status { handle, updateAmount } and obtain re-approval from the user before submitting.",
             });
           }
@@ -938,7 +996,38 @@ export class AgentPayments {
               approvedAmount: state.amount,
               currency: state.currency,
               message:
-                "Token filled, but final submit was refused because Botkins could not verify the checkout page total against the approved amount. Ask the user to verify and click Pay, or confirm the page total.",
+                `${outcome.filled === true ? "Token filled, but final" : "Final"} submit was refused${outcome.filled === true ? "" : " without injecting the Link Pay Token"} because Botkins could not verify the checkout page total against the approved amount. Ask the user to verify and click Pay, or confirm the page total.`,
+            });
+          }
+
+          if (outcome?.submitRefused === "no_submit_button") {
+            state.note = "Link Pay Token applied, but Botkins could not find the checkout submit button. Ask the user to click Pay.";
+            this.#postApprovalCard(bot, chat, run, state, { isUpdate: true });
+            wallet.recordAudit({
+              spendRequestId: state.spendRequestId,
+              merchant: state.merchantName,
+              merchantUrl: state.merchantUrl,
+              amount: state.amount,
+              currency: state.currency,
+              credentialType: state.credentialType,
+              status: state.status,
+              action: "filled_submit_button_missing",
+              chatId: chat.id,
+              botId: bot.id,
+              botName: bot.name,
+            });
+            return JSON.stringify({
+              applied: outcome.filled === true,
+              method: outcome.method || "webmcp",
+              submitted: false,
+              submitRefused: "no_submit_button",
+              amount: state.amount,
+              currency: state.currency,
+              formattedAmount: formatMinorUnits(state.amount, state.currency),
+              ...(outcome?.pageTotal !== undefined && { pageTotal: outcome.pageTotal }),
+              secretTabProtected: true,
+              message:
+                "Link Pay Token applied and page total matched, but Botkins could not find a Pay/Submit button in the verified checkout frame. Ask the user to click Pay to finish.",
             });
           }
 
@@ -973,6 +1062,8 @@ export class AgentPayments {
             ...(outcome?.pageTotal !== undefined && { pageTotal: outcome.pageTotal }),
             secretTabProtected: true,
           });
+        } catch (err) {
+          throw this.#scrubError(err, token ? [token] : []);
         } finally {
           token = "";
           this.#inFlight.delete(controller);

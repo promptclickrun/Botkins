@@ -1,12 +1,54 @@
 // Settings › Credentials — Link Agent Wallet section (mobile).
 // Connects a personal Stripe Link wallet on the computer via OAuth 2.0 device flow.
 // Tokens remain sealed in the computer's vault and never reach the phone or relay.
-import { CreditCard, ExternalLink, History, Link2 } from "lucide-react-native";
+import { CreditCard, ExternalLink, History, Link2, Lock, ShieldAlert } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
-import { Alert, Linking, View } from "react-native";
+import { Alert, Linking, Modal, View } from "react-native";
+import { create } from "zustand";
 import type { LinkPaymentAuditEntry, LinkWalletStatus } from "@/link/types";
+import { usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { Badge, Group, IconTile, Label, Loading, Row, space, T, Tap, useTheme } from "@/ui";
+import { onComputerChange } from "@/state/store";
+import { Badge, EmptyState, Group, IconTile, Label, Loading, Row, Sheet, useTheme } from "@/ui";
+
+export const PAYMENTS_CAPABILITY = "payments-v1";
+const ALLOWED_LINK_HOSTS = new Set(["app.link.com", "login.link.com", "link.com"]);
+
+export function isAllowedLinkUrl(raw?: string | null): boolean {
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:" && ALLOWED_LINK_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+function openAllowedLink(raw?: string | null) {
+  if (isAllowedLinkUrl(raw)) {
+    void Linking.openURL(raw!);
+  }
+}
+
+type LinkWalletStore = {
+  wallet?: LinkWalletStatus;
+  audit?: LinkPaymentAuditEntry[];
+  computerGen: number;
+};
+
+export const useLinkWalletStore = create<LinkWalletStore>(() => ({
+  wallet: undefined,
+  audit: undefined,
+  computerGen: 0,
+}));
+
+onComputerChange(() =>
+  useLinkWalletStore.setState((s) => ({
+    wallet: undefined,
+    audit: undefined,
+    computerGen: s.computerGen + 1,
+  })),
+);
 
 function formatAmount(amount: number, currency = "usd"): string {
   const code = (currency || "usd").toUpperCase();
@@ -26,43 +68,55 @@ function statusTone(status: string): "success" | "warning" | "danger" | "neutral
   return "neutral";
 }
 
+function verificationBadge(status?: string): { label: string; tone: "success" | "warning" } | null {
+  if (!status || status === "not_required" || status === "complete") return null;
+  if (status === "pending") return { label: "Verification pending", tone: "warning" };
+  return { label: "Verification needed", tone: "warning" };
+}
+
 export function LinkWalletSection({ refreshKey = 0 }: { refreshKey?: number }) {
   const { colors } = useTheme();
-  const [wallet, setWallet] = useState<LinkWalletStatus | undefined>(undefined);
-  const [audit, setAudit] = useState<LinkPaymentAuditEntry[] | undefined>(undefined);
+  const meta = usePart("meta");
+  const supported = !!meta?.capabilities?.includes(PAYMENTS_CAPABILITY);
+  const wallet = useLinkWalletStore((s) => s.wallet);
+  const audit = useLinkWalletStore((s) => s.audit);
+  const computerGen = useLinkWalletStore((s) => s.computerGen);
   const [busy, setBusy] = useState(false);
+  const [auditOpen, setAuditOpen] = useState(false);
   const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pollingId = useRef<string | null>(null);
 
   const stopPolling = () => {
     if (pollTimer.current) {
       clearTimeout(pollTimer.current);
       pollTimer.current = null;
     }
+    pollingId.current = null;
   };
 
   const load = async (refresh = false) => {
+    if (!supported) return;
+    const gen = useLinkWalletStore.getState().computerGen;
     const [w, a] = await Promise.all([
       attempt(api.linkWalletStatus({ refresh })),
-      attempt(api.linkWalletAudit({ limit: 25 })),
+      attempt(api.linkWalletAudit({ limit: 50 })),
     ]);
-    if (w) setWallet(w);
-    if (a) setAudit(a);
+    if (useLinkWalletStore.getState().computerGen !== gen) return;
+    if (w) useLinkWalletStore.setState({ wallet: w });
+    if (a) useLinkWalletStore.setState({ audit: a });
   };
-
-  useEffect(() => {
-    void load(refreshKey > 0);
-    return () => stopPolling();
-  }, [refreshKey]);
 
   const schedulePoll = (id: string, intervalSec: number) => {
     stopPolling();
+    pollingId.current = id;
+    const gen = useLinkWalletStore.getState().computerGen;
     pollTimer.current = setTimeout(async () => {
       const res = await attempt(api.linkWalletConnectPoll(id));
-      if (!res) {
+      if (!res || useLinkWalletStore.getState().computerGen !== gen) {
         stopPolling();
         return;
       }
-      if (res.wallet) setWallet(res.wallet);
+      if (res.wallet) useLinkWalletStore.setState({ wallet: res.wallet });
       if (res.status === "connected") {
         stopPolling();
         void load(false);
@@ -76,14 +130,36 @@ export function LinkWalletSection({ refreshKey = 0 }: { refreshKey?: number }) {
     }, Math.max(1000, (intervalSec || 5) * 1000));
   };
 
+  useEffect(() => {
+    setAuditOpen(false);
+    stopPolling();
+    if (supported) void load(refreshKey > 0);
+    return () => stopPolling();
+  }, [supported, refreshKey, computerGen]);
+
+  // Resume device-flow polling automatically if Credentials opens while sign-in is already pending.
+  useEffect(() => {
+    if (supported && wallet?.pending?.id && !wallet.connected && !wallet.vaultLocked) {
+      if (pollingId.current !== wallet.pending.id) {
+        schedulePoll(wallet.pending.id, wallet.pending.intervalSec);
+      }
+    } else if (!wallet?.pending) {
+      stopPolling();
+    }
+  }, [supported, wallet?.pending?.id, wallet?.pending?.intervalSec, wallet?.connected, wallet?.vaultLocked]);
+
+  if (!supported) return null;
+
   const connect = async () => {
     setBusy(true);
     const pending = await attempt(api.linkWalletConnectStart());
     setBusy(false);
     if (!pending) return;
-    setWallet((prev) => ({ ...(prev ?? { connected: false }), connected: false, pending }));
+    useLinkWalletStore.setState((prev) => ({
+      wallet: { ...(prev.wallet ?? { connected: false }), connected: false, pending },
+    }));
     const url = pending.verificationUrlComplete || pending.verificationUrl;
-    if (url) void Linking.openURL(url);
+    openAllowedLink(url);
     schedulePoll(pending.id, pending.intervalSec);
   };
 
@@ -120,10 +196,16 @@ export function LinkWalletSection({ refreshKey = 0 }: { refreshKey?: number }) {
         limits.daily?.remaining != null && limits.daily?.limit != null
           ? `Daily ${formatAmount(limits.daily.remaining, cur)}/${formatAmount(limits.daily.limit, cur)}`
           : null,
+        limits.thirty_day?.remaining != null && limits.thirty_day?.limit != null
+          ? `30-day ${formatAmount(limits.thirty_day.remaining, cur)}/${formatAmount(limits.thirty_day.limit, cur)}`
+          : null,
       ]
         .filter(Boolean)
         .join(" · ")
     : undefined;
+  const verif = wallet?.connected ? verificationBadge(wallet.verificationRequirement?.status) : null;
+  const verifUrl = wallet?.verificationRequirement?.actionUrl;
+  const auditCount = audit?.length ?? 0;
 
   return (
     <>
@@ -139,19 +221,36 @@ export function LinkWalletSection({ refreshKey = 0 }: { refreshKey?: number }) {
               subtitle={limitSummary || "Connected on your computer. Tokens never leave the vault."}
               trailing={<Badge label="Connected" tone="success" />}
             />
-            {wallet.verificationRequirement?.actionUrl ? (
+            {verif ? (
               <Row
-                leading={<IconTile icon={ExternalLink} color={colors.warning} size={36} />}
-                title="Complete Link verification"
-                subtitle={wallet.verificationRequirement.status}
-                chevron
-                onPress={() => void Linking.openURL(wallet.verificationRequirement!.actionUrl!)}
+                leading={<IconTile icon={isAllowedLinkUrl(verifUrl) ? ExternalLink : ShieldAlert} color={colors.warning} size={36} />}
+                title={isAllowedLinkUrl(verifUrl) ? "Complete Link verification" : verif.label}
+                subtitle={wallet.verificationRequirement?.status || "Check Link to verify your wallet"}
+                trailing={<Badge label={verif.label} tone={verif.tone} />}
+                chevron={isAllowedLinkUrl(verifUrl)}
+                onPress={isAllowedLinkUrl(verifUrl) ? () => openAllowedLink(verifUrl) : undefined}
               />
             ) : null}
+            <Row
+              leading={<IconTile icon={History} color={colors.ink2} size={36} />}
+              title="Payment audit log"
+              subtitle={auditCount ? `${auditCount} ${auditCount === 1 ? "entry" : "entries"}` : "No payments yet"}
+              chevron
+              onPress={() => setAuditOpen(true)}
+            />
             <Row
               title="Disconnect Link"
               tone="danger"
               onPress={busy ? undefined : disconnect}
+            />
+          </Group>
+        ) : wallet.vaultLocked ? (
+          <Group>
+            <Row
+              leading={<IconTile icon={Lock} color={colors.warning} size={36} />}
+              title="Vault locked"
+              subtitle="Unlock or reset the credential vault on your computer before connecting Link."
+              trailing={<Badge label="Locked" tone="warning" />}
             />
           </Group>
         ) : wallet.pending ? (
@@ -161,7 +260,11 @@ export function LinkWalletSection({ refreshKey = 0 }: { refreshKey?: number }) {
               title={`Approve code ${wallet.pending.userCode}`}
               subtitle="Finish signing in with Link in your browser"
               trailing={<Badge label="Waiting" tone="warning" />}
-              onPress={() => void Linking.openURL(wallet.pending!.verificationUrlComplete || wallet.pending!.verificationUrl)}
+              onPress={
+                isAllowedLinkUrl(wallet.pending.verificationUrlComplete || wallet.pending.verificationUrl)
+                  ? () => openAllowedLink(wallet.pending!.verificationUrlComplete || wallet.pending!.verificationUrl)
+                  : undefined
+              }
             />
             <Row title="Cancel sign-in" onPress={() => void cancelConnect()} />
           </Group>
@@ -173,28 +276,40 @@ export function LinkWalletSection({ refreshKey = 0 }: { refreshKey?: number }) {
               subtitle="Approve agent purchases directly in Stripe Link"
               tone="accent"
               chevron
-              onPress={busy || wallet.vaultLocked ? undefined : () => void connect()}
+              onPress={busy ? undefined : () => void connect()}
             />
+            {auditCount > 0 ? (
+              <Row
+                leading={<IconTile icon={History} color={colors.ink2} size={36} />}
+                title="Payment audit log"
+                subtitle={`${auditCount} ${auditCount === 1 ? "entry" : "entries"}`}
+                chevron
+                onPress={() => setAuditOpen(true)}
+              />
+            ) : null}
           </Group>
         )}
       </View>
 
-      {!!audit?.length && (
-        <View>
-          <Label>Agent payments audit log</Label>
-          <Group>
-            {audit.slice(0, 15).map((entry) => (
-              <Row
-                key={entry.id}
-                leading={<IconTile icon={History} color={colors.ink2} size={36} />}
-                title={`${entry.merchant} · ${formatAmount(entry.amount, entry.currency)}`}
-                subtitle={`${entry.botName || entry.botId || "Bot"} · ${entry.spendRequestId}`}
-                trailing={<Badge label={entry.status} tone={statusTone(entry.status)} />}
-              />
-            ))}
-          </Group>
-        </View>
-      )}
+      <Modal visible={auditOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setAuditOpen(false)}>
+        <Sheet title="Payment audit log" onClose={() => setAuditOpen(false)}>
+          {!auditCount ? (
+            <EmptyState icon={History} title="No agent payments yet" text="Spend requests, approvals, denials, and checkouts appear here." />
+          ) : (
+            <Group>
+              {audit!.map((entry) => (
+                <Row
+                  key={entry.id}
+                  leading={<IconTile icon={History} color={colors.ink2} size={36} />}
+                  title={`${entry.merchant} · ${formatAmount(entry.amount, entry.currency)}`}
+                  subtitle={`${entry.botName || entry.botId || "Bot"} · ${entry.spendRequestId}`}
+                  trailing={<Badge label={entry.status} tone={statusTone(entry.status)} />}
+                />
+              ))}
+            </Group>
+          )}
+        </Sheet>
+      </Modal>
     </>
   );
 }

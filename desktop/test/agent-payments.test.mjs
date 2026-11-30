@@ -17,19 +17,32 @@ import { createServer } from "node:http";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { Vault } from "../desktop/vault.mjs";
 import {
   DEFAULT_LINK_CLIENT_ID,
+  LINK_APPROVAL_HOSTS,
+  LINK_VERIFICATION_HOSTS,
+  LPT_VALIDITY_MS,
   LinkWallet,
   MAX_USD_SPEND_CENTS,
   MIN_CONTEXT_LENGTH,
   checkSpendEligibility,
   sanitizeSpendRequestForModel,
   shouldContinuePolling,
+  validateLinkExternalUrl,
   validateSpendRequestInput,
 } from "../desktop/link-wallet.mjs";
 import { AgentPayments, buildPaymentApprovalA2uiMessages } from "../desktop/agent-payments.mjs";
+import { BrowserExtensionTools } from "../desktop/browsertools.mjs";
+import { LinkHost } from "../desktop/link/server.mjs";
+import { createRuntime, PAYMENTS } from "../desktop/runtime.mjs";
+import { headlessHost } from "../desktop/host/headless.mjs";
+import { seedBots } from "./starter.mjs";
 import { policyFor } from "../desktop/tool-policy.mjs";
+import { main as cliMain } from "../cli/main.mjs";
+import { paymentsApi } from "../desktop/terminal/control-payments.mjs";
+import { fakeClient } from "./fake-copilot.mjs";
 
 const LONG_CONTEXT =
   "Purchasing the book 'Working in Public' from Stripe Press as requested by the user during this interactive checkout session.";
@@ -674,3 +687,406 @@ test("End-to-end LPT flow: fake Link API + WebMCP checkout, final-submit total m
   assert.equal(openBtn.action.functionCall["@call"], "openUrl");
   assert.equal(openBtn.action.functionCall.args.url, "https://link.com/approve/lsrq_1");
 });
+
+test("Real LinkHost + createRuntime wire paymentInspect/paymentLptFill, advertise payments-v1, and sanitize+audit linkWalletCancel (Crit #1, High #8, Med #11)", async (t) => {
+  const dir = makeTempDir(t);
+  const state = {
+    calls: [],
+    requests: new Map(),
+    seq: 0,
+    expectedRefreshToken: SENTINEL_REFRESH,
+    pollSequence: [{ status: "approved" }],
+  };
+  const server = await startFakeLinkServer(state);
+  t.after(() => server.close());
+
+  // 1. Verify LinkHost exposes paymentInspectBrowser & paymentLptFillBrowser delegating to link.browser
+  const inspectCalls = [];
+  const fillCalls = [];
+  const hostProtoCheck = typeof LinkHost.prototype.paymentInspectBrowser === "function" &&
+    typeof LinkHost.prototype.paymentLptFillBrowser === "function";
+  assert.equal(hostProtoCheck, true, "LinkHost must implement paymentInspectBrowser and paymentLptFillBrowser");
+
+  seedBots(dir);
+  const host = headlessHost({ version: "9.9.9-test", platform: "linux", env: { ...process.env } });
+  const rt = await createRuntime({
+    host,
+    dataDir: dir,
+    trial: true,
+    link: { port: 0, announce: false },
+  });
+  t.after(async () => {
+    await rt.stop().catch(() => {});
+  });
+  await rt.listening;
+
+  // Replace linkWallet with fake-server wallet using the runtime's real vault & dir
+  const testWallet = new LinkWallet({ dir, vault: rt.workspace.vault, authBaseUrl: server.url, apiBaseUrl: server.url });
+  rt.workspace.linkWallet = testWallet;
+
+  // Verify capability advertisement (High #8)
+  assert.equal(PAYMENTS, "payments-v1");
+  assert.ok(rt.linkBackend.capabilities.includes("payments-v1"), "runtime must advertise payments-v1 capability");
+
+  // Connect fake Link wallet
+  const started = await testWallet.startConnect();
+  await testWallet.pollConnect(started.id);
+
+  // Stub the LinkHost browser controller's internal paymentInspect / paymentLptFill + call
+  rt.link.browser.listDevices = () => [{ id: "ext_real", name: "Chrome", connected: true, enabled: true }];
+  rt.link.browser.call = async (name) => {
+    if (name === "browser_tabs") {
+      return { tabs: [{ id: 77, url: "https://checkout.stripe.com/c/pay/cs_rt", title: "Runtime Store" }] };
+    }
+    return {};
+  };
+  rt.link.browser.paymentInspect = async (deviceId, args) => {
+    inspectCalls.push({ deviceId, args });
+    return { supported: true, method: "webmcp", merchantAccountId: "acct_1RuntimeDemo", merchantName: "Runtime Store" };
+  };
+  rt.link.browser.paymentLptFill = async (deviceId, args) => {
+    fillCalls.push({ deviceId, tokenSeen: Boolean(args.token), expectedAmount: args.expectedAmount, submit: args.submit });
+    return { filled: true, method: "webmcp", submitted: true, pageTotal: 2500 };
+  };
+
+  // Run payment_request + payment_fill through the REAL runtime browserTools wiring -> LinkHost -> link.browser
+  const bot = rt.workspace.state.bots[0];
+  const chatId = rt.workspace.createChat(bot.id);
+  const chat = rt.workspace.state.chats.find((c) => c.id === chatId);
+  const run = { id: "r-rt", chatId: chat.id, botId: bot.id, a2uiSurfaces: [] };
+  const task = { stopped: false, ended: false };
+  rt.workspace.active.set(chat.id, task);
+
+  const tools = Object.fromEntries(rt.workspace.agentPayments.tools(bot, chat, run, task).map((tool) => [tool.name, tool]));
+  const reqOut = JSON.parse(await tools.payment_request.handler({
+    credentialType: "link_pay_token",
+    amount: 2500,
+    currency: "usd",
+    tabId: 77,
+    context: LONG_CONTEXT,
+  }));
+  assert.equal(inspectCalls.length, 1, "payment_request must route through LinkHost.paymentInspectBrowser");
+  assert.equal(inspectCalls[0].deviceId, "ext_real");
+  assert.equal(reqOut.merchantAccountId, "acct_1RuntimeDemo");
+
+  const fillOut = JSON.parse(await tools.payment_fill.handler({
+    handle: reqOut.handle,
+    tabId: 77,
+    submit: true,
+  }));
+  assert.equal(fillCalls.length, 1, "payment_fill must route through LinkHost.paymentLptFillBrowser");
+  assert.equal(fillCalls[0].deviceId, "ext_real");
+  assert.equal(fillCalls[0].tokenSeen, true);
+  assert.equal(fillOut.applied, true);
+  assert.equal(fillOut.submitted, true);
+
+  // Verify runtime.linkWalletCancel sanitizes response and writes an audit entry (Med #11)
+  const pendingReq = await testWallet.createSpendRequest({
+    credentialType: "card",
+    amount: 1500,
+    merchantName: "Cancel Test Shop",
+    merchantUrl: "https://shop.test",
+    context: LONG_CONTEXT,
+  });
+  const auditBefore = testWallet.listAudit({ limit: 50 }).length;
+  const cancelled = await rt.handlers.linkWalletCancel(pendingReq.request.id);
+  assert.equal(cancelled.status, "canceled");
+  assertNoSentinelLeaks(cancelled, "runtime linkWalletCancel response");
+  assert.equal("link_pay_token" in cancelled, false);
+  const auditAfter = testWallet.listAudit({ limit: 50 });
+  assert.equal(auditAfter.length, auditBefore + 1, "linkWalletCancel must record an audit entry");
+  assert.equal(auditAfter[0].status, "canceled");
+});
+
+test("URL host pinning rejects non-Link, lookalike, http, and javascript URLs everywhere (High #6)", () => {
+  assert.equal(validateLinkExternalUrl("https://app.link.com/approve/1", LINK_APPROVAL_HOSTS), "https://app.link.com/approve/1");
+  assert.equal(validateLinkExternalUrl("https://login.link.com/device?code=1", LINK_VERIFICATION_HOSTS), "https://login.link.com/device?code=1");
+
+  for (const bad of [
+    "javascript:alert(1)",
+    "http://app.link.com/approve/1",
+    "https://evil.example.com/approve/1",
+    "https://app.link.com.evil.example/approve/1",
+    "https://notlink.com/approve/1",
+    "file:///etc/passwd",
+  ]) {
+    assert.throws(
+      () => validateLinkExternalUrl(bad, LINK_APPROVAL_HOSTS),
+      { code: "untrusted_link_url" },
+      `must reject ${bad}`,
+    );
+  }
+
+  // sanitizeSpendRequestForModel strips evil approval_url and next_action.action_url
+  const sanitized = sanitizeSpendRequestForModel({
+    id: "lsrq_evil",
+    status: "requires_action",
+    credential_type: "link_pay_token",
+    amount: 2000,
+    currency: "usd",
+    approval_url: "https://evil.phish.test/steal",
+    next_action: { type: "verify", action_url: "javascript:alert(1)", auto_resume: false },
+  });
+  assert.equal(sanitized.approvalUrl, undefined);
+  assert.equal(sanitized.nextAction?.actionUrl, undefined);
+
+  // buildPaymentApprovalA2uiMessages omits Open in Link button for evil/non-Link URLs
+  const evilCard = buildPaymentApprovalA2uiMessages({
+    surfaceId: "pay_evil",
+    merchant: "Evil",
+    amount: 2000,
+    currency: "usd",
+    context: LONG_CONTEXT,
+    status: "pending_approval",
+    approvalUrl: "https://evil.phish.test/steal",
+    spendRequestId: "lsrq_evil",
+    credentialType: "link_pay_token",
+  });
+  const btn = evilCard[1].updateComponents.components.find((c) => c.id === "open_btn");
+  assert.equal(btn, undefined, "A2UI approval card must omit openUrl button when URL fails Link host allowlist");
+});
+
+test("Vault locked fails closed across pollConnect/disconnect/getAccessToken and concurrent 401 refreshes coalesce (High #7)", async (t) => {
+  const dir = makeTempDir(t);
+  const vault = new Vault(dir);
+  let force401Once = true;
+  let refreshCount = 0;
+
+  const server = await new Promise((resolve) => {
+    let activeAccess = SENTINEL_ACCESS;
+    const s = createServer((req, res) => {
+      const chunks = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        const url = new URL(req.url, "http://127.0.0.1");
+        const bodyText = Buffer.concat(chunks).toString("utf8");
+        const json = (code, obj) => {
+          res.writeHead(code, { "content-type": "application/json" });
+          res.end(JSON.stringify(obj));
+        };
+        if (req.method === "POST" && url.pathname === "/device/code") {
+          return json(200, {
+            device_code: SENTINEL_DEVICE,
+            user_code: "LOCK-1111",
+            verification_uri: `http://127.0.0.1:${s.address().port}/device`,
+            expires_in: 600,
+            interval: 1,
+          });
+        }
+        if (req.method === "POST" && url.pathname === "/device/token") {
+          const p = new URLSearchParams(bodyText);
+          if (p.get("grant_type") === "refresh_token") {
+            refreshCount += 1;
+            activeAccess = SENTINEL_ACCESS_2;
+            setTimeout(() => {
+              json(200, {
+                access_token: SENTINEL_ACCESS_2,
+                refresh_token: SENTINEL_REFRESH_2,
+                expires_in: 3600,
+                token_type: "Bearer",
+              });
+            }, 30);
+            return;
+          }
+          return json(200, {
+            access_token: SENTINEL_ACCESS,
+            refresh_token: SENTINEL_REFRESH,
+            expires_in: 3600,
+            token_type: "Bearer",
+          });
+        }
+        if (req.method === "GET" && url.pathname === "/userinfo") {
+          const auth = req.headers.authorization || "";
+          if (force401Once && auth === `Bearer ${SENTINEL_ACCESS}`) {
+            // Reject BOTH concurrent calls with 401 so both race into 401 refresh!
+            return json(401, { error: "invalid_token" });
+          }
+          return json(200, {
+            email: "locked-test@example.com",
+            default_spend_request_currency: "usd",
+            agent_wallet_spend_limits: { per_transaction: { limit: 50000 }, daily: { limit: 100000, remaining: 100000 } },
+            agent_wallet_step_up: { status: "complete", action_url: null },
+          });
+        }
+        return json(404, { error: "not_found" });
+      });
+    });
+    s.listen(0, "127.0.0.1", () => resolve({ url: `http://127.0.0.1:${s.address().port}`, close: () => s.close() }));
+  });
+  t.after(() => server.close());
+
+  const wallet = new LinkWallet({ dir, vault, authBaseUrl: server.url, apiBaseUrl: server.url });
+  const started = await wallet.startConnect();
+
+  // Simulate locked vault during pollConnect -> must throw vault_locked
+  const origLocked = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(vault), "locked");
+  let simulatedLocked = true;
+  Object.defineProperty(vault, "locked", { configurable: true, get: () => simulatedLocked });
+  await assert.rejects(() => wallet.pollConnect(started.id), (err) => err.code === "vault_locked");
+
+  // Unlock and complete connect
+  simulatedLocked = false;
+  const conn = await wallet.pollConnect(started.id);
+  assert.equal(conn.status, "connected");
+
+  // Concurrent 401s on getUserInfo MUST coalesce into a SINGLE refresh call!
+  const [u1, u2] = await Promise.all([
+    wallet.getUserInfo({ force: true }),
+    wallet.getUserInfo({ force: true }),
+  ]);
+  assert.equal(u1.email, "locked-test@example.com");
+  assert.equal(u2.email, "locked-test@example.com");
+  assert.equal(refreshCount, 1, "concurrent 401 responses must coalesce into exactly 1 refresh_token call");
+
+  // Lock vault again -> getAccessToken and disconnect MUST fail closed with vault_locked
+  simulatedLocked = true;
+  await assert.rejects(() => wallet.getAccessToken(), (err) => err.code === "vault_locked");
+  await assert.rejects(() => wallet.disconnect(), (err) => err.code === "vault_locked");
+  if (origLocked) Object.defineProperty(vault, "locked", origLocked);
+});
+
+test("Secret scrubbing covers LPT 30m TTL, BrowserTools errors, payment tool errors, updateSpendRequest limits, and CLI connect --json (Med #9, #10, #11)", async (t) => {
+  const dir = makeTempDir(t);
+  const vault = new Vault(dir);
+  const state = {
+    calls: [],
+    requests: new Map(),
+    seq: 0,
+    expectedRefreshToken: SENTINEL_REFRESH,
+    pollSequence: [{ status: "approved" }],
+    userInfo: {
+      email: "cap@example.com",
+      default_spend_request_currency: "usd",
+      agent_wallet_spend_limits: { per_transaction: { limit: 4000 }, daily: { limit: 4000, remaining: 4000 } },
+      agent_wallet_step_up: { status: "complete", action_url: null },
+    },
+  };
+  const server = await startFakeLinkServer(state);
+  t.after(() => server.close());
+
+  const wallet = new LinkWallet({ dir, vault, authBaseUrl: server.url, apiBaseUrl: server.url });
+  const started = await wallet.startConnect();
+  await wallet.pollConnect(started.id);
+
+  // Med #11: updateSpendRequest checks spend limits when amount increases beyond per-transaction limit ($40)
+  const req = await wallet.createSpendRequest({
+    credentialType: "card",
+    amount: 2000,
+    merchantName: "Limit Shop",
+    merchantUrl: "https://limit.test",
+    context: LONG_CONTEXT,
+  });
+  await assert.rejects(
+    () => wallet.updateSpendRequest(req.request.id, { amount: 4500 }),
+    /per-transaction limit/i,
+    "updateSpendRequest must enforce spend limits on amount update",
+  );
+
+  // Med #9: rememberSecrets gets LPT_VALIDITY_MS (30 min) TTL & thrown errors from payment_fill/status/cancel are scrubbed
+  const rememberCalls = [];
+  const bot = { id: "bot_1", name: "Glory" };
+  const chat = { id: "chat_scrub", messages: [] };
+  const run = { chatId: chat.id, a2uiSurfaces: [] };
+  const task = { stopped: false, ended: false };
+  const fakeWs = {
+    closing: false,
+    active: new Map([[chat.id, task]]),
+    state: { runs: [run] },
+    save: () => {},
+    chat: () => chat,
+    accessForTurn: () => ({ member: false }),
+    peopleOf: () => ({ invited: [] }),
+    secureInputs: {
+      rememberSecrets: (list, ttl) => rememberCalls.push({ list, ttl }),
+      scrubRecent: (text) => String(text).replaceAll(SENTINEL_LPT, "[REDACTED_RECENT]"),
+    },
+  };
+  const failingBridge = {
+    devices: () => [{ id: "ext_1", name: "Chrome", connected: true, enabled: true }],
+    call: async (name) =>
+      name === "browser_tabs"
+        ? { tabs: [{ id: 101, url: "https://checkout.stripe.com/c/pay/1", title: "Shop" }] }
+        : {},
+    paymentInspect: async () => ({ supported: true, method: "webmcp", merchantAccountId: "acct_1Test", merchantName: "Shop" }),
+    paymentLptFill: async () => {
+      throw new Error(`Inject failed with token ${SENTINEL_LPT} and access ${SENTINEL_ACCESS}`);
+    },
+  };
+  const payments = new AgentPayments(fakeWs, {
+    linkWallet: () => wallet,
+    browserTools: () => failingBridge,
+    pollIntervalMs: 1,
+    pollTimeoutMs: 5000,
+  });
+  const tools = Object.fromEntries(payments.tools(bot, chat, run, task).map((tool) => [tool.name, tool]));
+  const created = JSON.parse(await tools.payment_request.handler({
+    credentialType: "link_pay_token",
+    amount: 2000,
+    currency: "usd",
+    tabId: 101,
+    context: LONG_CONTEXT,
+  }));
+
+  await assert.rejects(
+    () => tools.payment_fill.handler({ handle: created.handle, tabId: 101, submit: true }),
+    (err) => {
+      assertNoSentinelLeaks(err.message, "payment_fill thrown error");
+      return true;
+    },
+  );
+  assert.equal(rememberCalls.length, 1);
+  assert.equal(rememberCalls[0].ttl, LPT_VALIDITY_MS, "rememberSecrets must use 30-minute LPT_VALIDITY_MS TTL");
+
+  // Med #9: BrowserExtensionTools scrubs thrown errors from browser calls
+  const bt = new BrowserExtensionTools(fakeWs, () => ({
+    tools: () => [{ name: "browser_tabs", description: "List browser tabs", parameters: { type: "object", properties: {} } }],
+    call: async () => {
+      throw new Error(`CDP error leaked ${SENTINEL_LPT}`);
+    },
+  }));
+  const btTools = Object.fromEntries(bt.tools(bot, chat, run, task).map((tool) => [tool.name, tool]));
+  await assert.rejects(
+    () => btTools.browser_tabs.handler({}),
+    (err) => {
+      assert.equal(err.message.includes(SENTINEL_LPT), false, "BrowserTools error must be scrubbed");
+      assert.match(err.message, /\[REDACTED_RECENT\]/);
+      return true;
+    },
+  );
+
+  // Med #10: CLI `botkins payments connect --json` returns immediately with verification URL & code without hanging
+  const ctrl = paymentsApi({
+    handlers: {
+      linkWalletConnectStart: async () => ({
+        id: "conn_1",
+        userCode: "JSON-9999",
+        verificationUrl: "https://login.link.com/device",
+        verificationUrlComplete: "https://login.link.com/device?user_code=JSON-9999",
+        expiresAt: Date.now() + 600_000,
+        intervalSec: 5,
+      }),
+      linkWalletConnectPoll: async () => {
+        throw new Error("payments connect --json must NOT block polling!");
+      },
+    },
+    log: () => {},
+  });
+  let out = "";
+  let err = "";
+  const exit = await cliMain(["payments", "connect", "--json"], {
+    stdout: { write: (s) => void (out += s), isTTY: false },
+    stderr: { write: (s) => void (err += s), isTTY: false },
+    stdin: Readable.from([]),
+    env: { BOTKINS_DATA_DIR: dir },
+    client: {
+      running: async () => true,
+      hello: async () => ({ app: "botkins", api: 1, version: "9.9.9", pid: 1 }),
+      call: async (method, ...args) => ctrl[method](args),
+    },
+  });
+  assert.equal(exit, 0, err);
+  const parsedCli = JSON.parse(out);
+  assert.equal(parsedCli.userCode, "JSON-9999");
+  assert.equal(parsedCli.verificationUrlComplete, "https://login.link.com/device?user_code=JSON-9999");
+});
+

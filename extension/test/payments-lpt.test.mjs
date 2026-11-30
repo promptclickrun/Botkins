@@ -122,7 +122,7 @@ test("DOM driver Link Pay Token fallback enforces *.stripe.com frame allowlist, 
   assert.equal(evil.lptInput.value, "");
   assert.equal(evil.isSubmitted(), false);
 
-  // Stripe frame: mismatched total fills token but refuses submit
+  // Stripe frame: mismatched total MUST refuse BEFORE injecting LPT (High #5)
   const stripe = makeFakeCheckoutWindow({ hostname: "checkout.stripe.com", totalCents: 4200 });
   const driver = createDomDriver(stripe.win);
   const insp = driver.inspectLinkPayDom({ currency: "usd" });
@@ -133,50 +133,167 @@ test("DOM driver Link Pay Token fallback enforces *.stripe.com frame allowlist, 
   const payload = { token: SECRET_TOKEN, expectedAmount: 3500, currency: "usd", merchantAccountId: "acct_1StripeDemo", submit: true };
   const mismatch = driver.fillLinkPayDom(payload);
   assert.equal(mismatch.ok, true);
-  assert.equal(mismatch.filled, true);
+  assert.equal(mismatch.filled, false, "LPT must NOT be injected when total mismatches");
   assert.equal(mismatch.submitted, false);
   assert.equal(mismatch.submitRefused, "amount_mismatch");
   assert.equal(mismatch.pageTotal, 4200);
-  assert.equal(payload.token, "", "token must be zeroed in payload after fill");
+  assert.equal(stripe.lptInput.value, "", "link_pay_token input must remain empty on mismatch");
+  assert.equal(payload.token, "", "token must still be zeroed in payload on mismatch");
   assert.equal(stripe.isSubmitted(), false);
 
-  // Exact match submits checkout
+  // Matching total injects LPT and submits checkout
   stripe.setTotal(3500);
-  const exact = driver.submitCheckoutVerified({ expectedAmount: 3500, currency: "usd" });
+  const exactPayload = { token: SECRET_TOKEN, expectedAmount: 3500, currency: "usd", merchantAccountId: "acct_1StripeDemo", submit: true };
+  const exact = driver.fillLinkPayDom(exactPayload);
   assert.equal(exact.ok, true);
+  assert.equal(exact.filled, true);
   assert.equal(exact.submitted, true);
   assert.equal(exact.pageTotal, 3500);
+  assert.equal(exactPayload.token, "", "token must be zeroed after fill");
+  assert.equal(stripe.lptInput.value, SECRET_TOKEN);
   assert.equal(stripe.isSubmitted(), true);
 });
 
-test("BrowserController WebMCP LPT fill marks tab secret-bearing, blocks eval/cdp/snapshot/raw-pay-click, and zeroes token", async () => {
+test("DOM driver excludes subtotals, enforces strict currency matching, and surfaces no_submit_button (High #5)", () => {
+  // Subtotal-only page must NOT satisfy checkout total verification
+  const subtotalEl = makeFakeElement({ tag: "div", attrs: { "data-testid": "subtotal-amount" }, text: "Subtotal $35.00" });
+  const subtotalDoc = {
+    title: "Subtotal only",
+    URL: "https://checkout.stripe.com/c/pay/cs_sub",
+    baseURI: "https://checkout.stripe.com/c/pay/cs_sub",
+    documentElement: { children: [subtotalEl] },
+    body: { children: [subtotalEl] },
+    querySelector: () => null,
+    querySelectorAll: (sel) => (sel.includes("subtotal") || sel.includes("total") || sel.includes("*") ? [subtotalEl] : []),
+  };
+  const subWin = {
+    location: { protocol: "https:", hostname: "checkout.stripe.com", origin: "https://checkout.stripe.com", href: subtotalDoc.URL },
+    document: subtotalDoc,
+    Event: globalThis.Event,
+    getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }),
+  };
+  subWin.top = subWin;
+  subtotalDoc.defaultView = subWin;
+  subtotalEl.ownerDocument = subtotalDoc;
+  const subDriver = createDomDriver(subWin);
+  const subCheck = subDriver.verifyCheckoutTotal({ expectedAmount: 3500, currency: "usd" });
+  assert.equal(subCheck.matches, false);
+  assert.equal(subCheck.submitRefused, "total_unreadable");
+
+  // Currency mismatch (EUR on page vs USD expected) must fail closed
+  const eurEl = makeFakeElement({ tag: "div", attrs: { "data-testid": "checkout-total" }, text: "Total €35.00" });
+  const eurDoc = {
+    title: "Euro Checkout",
+    URL: "https://checkout.stripe.com/c/pay/cs_eur",
+    baseURI: "https://checkout.stripe.com/c/pay/cs_eur",
+    documentElement: { children: [eurEl] },
+    body: { children: [eurEl] },
+    querySelector: (sel) => (sel.includes("checkout-total") ? eurEl : null),
+    querySelectorAll: (sel) => (sel.includes("checkout-total") ? [eurEl] : []),
+  };
+  const eurWin = {
+    location: { protocol: "https:", hostname: "checkout.stripe.com", origin: "https://checkout.stripe.com", href: eurDoc.URL },
+    document: eurDoc,
+    Event: globalThis.Event,
+    getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }),
+  };
+  eurWin.top = eurWin;
+  eurDoc.defaultView = eurWin;
+  eurEl.ownerDocument = eurDoc;
+  const eurDriver = createDomDriver(eurWin);
+  const eurCheck = eurDriver.verifyCheckoutTotal({ expectedAmount: 3500, currency: "usd" });
+  assert.equal(eurCheck.matches, false);
+  assert.equal(eurCheck.submitRefused, "total_unreadable");
+  const eurOk = eurDriver.verifyCheckoutTotal({ expectedAmount: 3500, currency: "eur" });
+  assert.equal(eurOk.matches, true);
+  assert.equal(eurOk.pageTotal, 3500);
+
+  // Matching total with no submit button returns submitRefused: "no_submit_button"
+  const noBtn = eurDriver.submitCheckoutVerified({ expectedAmount: 3500, currency: "eur" });
+  assert.equal(noBtn.ok, true);
+  assert.equal(noBtn.submitted, false);
+  assert.equal(noBtn.submitRefused, "no_submit_button");
+});
+
+test("BrowserController scopes LPT to verified frames only (never allFrames), locks tab unconditionally, and survives MV3 SW restart (Crit #2, #3, High #5)", async () => {
   const SECRET_TOKEN = "lpt_SECRET_WEBMCP_77889900";
-  let webmcpSubmittedToken = null;
-  const fakeTab = { id: 55, windowId: 1, url: "https://checkout.stripe.com/c/pay/cs_live_1", title: "Demo Store", status: "complete" };
+  const executeCalls = [];
+  const webmcpTokensByFrame = new Map();
+  let capturedDocToken = null;
+  const sessionStore = new Map();
+  const fakeTab = { id: 55, windowId: 1, url: "https://shop.example.com/checkout", title: "Demo Store", status: "complete" };
+  const fakeFrames = [
+    { frameId: 0, url: "https://shop.example.com/checkout" },
+    { frameId: 10, url: "https://js.stripe.com/v3/elements-inner-link.html" },
+    { frameId: 99, url: "https://evil-ad.tracker.test/pixel.html" },
+  ];
 
   const prevChrome = globalThis.chrome;
   globalThis.chrome = {
+    storage: {
+      session: {
+        get: async (key) => ({ [key]: sessionStore.get(key) }),
+        set: async (obj) => {
+          for (const [k, v] of Object.entries(obj)) sessionStore.set(k, v);
+        },
+        remove: async (key) => sessionStore.delete(key),
+      },
+    },
     tabs: {
       get: async (id) => (id === 55 ? fakeTab : null),
       query: async () => [fakeTab],
       onRemoved: { addListener: () => {} },
       onUpdated: { addListener: () => {}, removeListener: () => {} },
     },
-    webNavigation: { onCommitted: { addListener: () => {}, removeListener: () => {} } },
+    webNavigation: {
+      getAllFrames: async () => fakeFrames,
+      onCommitted: { addListener: () => {}, removeListener: () => {} },
+    },
     debugger: { onDetach: { addListener: () => {} } },
     scripting: {
       executeScript: async ({ target, func, args }) => {
-        // Handle MAIN-world WebMCP calls
+        executeCalls.push({ target, funcName: func?.name || null, cmd: args?.[0] || null });
+        // NEVER broadcast payment calls with allFrames: true
+        assert.notEqual(target.allFrames, true, `executeScript must never use allFrames: true (got ${func?.name || args?.[0]})`);
+        const fids = target.frameIds || [0];
+        // Third-party evil iframe 99 must NEVER receive any payment inspect or fill script!
+        assert.equal(fids.includes(99), false, `untrusted frame 99 must never be targeted (${func?.name || args?.[0]})`);
+
         if (func?.name === "WEBMCP_INSPECT_LPT_FUNC") {
-          return [{ frameId: 0, result: { ok: true, webmcp: true, supported: true, merchantAccountId: "acct_1WebMcpDemo", merchantName: "Demo Store" } }];
+          return fids.map((fid) =>
+            fid === 10
+              ? { frameId: 10, result: { ok: true, webmcp: true, supported: true, merchantAccountId: "acct_1WebMcpDemo", merchantName: "Demo Store" } }
+              : { frameId: fid, result: { ok: true, webmcp: false, supported: false } },
+          );
         }
         if (func?.name === "WEBMCP_SET_LPT_FUNC") {
-          webmcpSubmittedToken = args[0];
-          return [{ frameId: 0, result: { ok: true, webmcp: true, filled: true, method: "webmcp" } }];
+          assert.deepEqual(fids, [10], "LPT must be injected ONLY into the single verified target frame");
+          webmcpTokensByFrame.set(fids[0], args[0]);
+          return [{ frameId: 10, result: { ok: true, webmcp: true, filled: true, method: "webmcp" } }];
         }
-        // Handle isolated-world driver calls
+        if (args?.[0] === "verifyCheckoutTotal") {
+          const expected = args?.[1]?.expectedAmount;
+          const matches = expected === 3500;
+          return fids.map((fid) =>
+            fid === 0
+              ? { frameId: 0, result: { ok: true, matches, pageTotal: 3500, ...(matches ? {} : { submitRefused: "amount_mismatch" }) } }
+              : { frameId: fid, result: { ok: true, matches: false, submitRefused: "total_unreadable", pageTotal: null } },
+          );
+        }
+        if (args?.[0] === "markPaymentLocked") {
+          capturedDocToken = "doc-token-locked-55";
+          return [{ frameId: 0, result: { ok: true, docToken: capturedDocToken } }];
+        }
+        if (args?.[0] === "secretStatus") {
+          return [{ frameId: 0, result: { ok: true, docToken: capturedDocToken, active: false, secretCount: 0 } }];
+        }
         if (args?.[0] === "submitCheckoutVerified") {
-          return [{ frameId: 0, result: { ok: true, submitted: true, pageTotal: 3500 } }];
+          // Cross-frame submit: frame 10 has no button, top frame 0 has the verified checkout button
+          return fids.map((fid) =>
+            fid === 0
+              ? { frameId: 0, result: { ok: true, submitted: true, pageTotal: 3500 } }
+              : { frameId: fid, result: { ok: false, submitted: false, submitRefused: "no_submit_button", pageTotal: null } },
+          );
         }
         return [{ frameId: 0, result: { ok: true } }];
       },
@@ -189,16 +306,31 @@ test("BrowserController WebMCP LPT fill marks tab secret-bearing, blocks eval/cd
       uploadScreenshot: async () => "/tmp/shot.jpg",
     });
 
-    // 1. Inspect via WebMCP
-    const inspected = await controller.runPaymentInspect({ tabId: 55, origin: "https://checkout.stripe.com" });
+    // 1. Inspect via WebMCP (must target only same-origin [0] and *.stripe.com [10], excluding evil [99])
+    const inspected = await controller.runPaymentInspect({ tabId: 55, origin: "https://shop.example.com" });
     assert.equal(inspected.supported, true);
     assert.equal(inspected.method, "webmcp");
     assert.equal(inspected.merchantAccountId, "acct_1WebMcpDemo");
 
-    // 2. Fill LPT via WebMCP
+    // 2. Mismatched expectedAmount refuses BEFORE injecting LPT (webmcpTokensByFrame stays empty)
+    const refusedArgs = {
+      tabId: 55,
+      origin: "https://shop.example.com",
+      token: SECRET_TOKEN,
+      expectedAmount: 9999,
+      currency: "usd",
+      submit: true,
+    };
+    const refused = await controller.runPaymentLptFill(refusedArgs);
+    assert.equal(refused.filled, false, "must refuse BEFORE injecting LPT on total mismatch");
+    assert.equal(refused.submitRefused, "amount_mismatch");
+    assert.equal(webmcpTokensByFrame.size, 0, "no frame may receive LPT on total mismatch");
+    assert.equal(refusedArgs.token, undefined, "token must still be zeroed on pre-inject refusal");
+
+    // 3. Matching expectedAmount injects LPT into frame 10 ONLY, locks tab, and submits
     const fillArgs = {
       tabId: 55,
-      origin: "https://checkout.stripe.com",
+      origin: "https://shop.example.com",
       token: SECRET_TOKEN,
       expectedAmount: 3500,
       currency: "usd",
@@ -209,15 +341,44 @@ test("BrowserController WebMCP LPT fill marks tab secret-bearing, blocks eval/cd
     assert.equal(res.method, "webmcp");
     assert.equal(res.submitted, true);
     assert.equal(res.pageTotal, 3500);
-    assert.equal(webmcpSubmittedToken, SECRET_TOKEN);
+    assert.equal(webmcpTokensByFrame.get(10), SECRET_TOKEN);
+    assert.equal(webmcpTokensByFrame.has(99), false);
     assert.equal(fillArgs.token, undefined, "token must be zeroed and deleted from args");
     assert.equal(JSON.stringify(res).includes(SECRET_TOKEN), false, "token must never appear in fill result");
+    assert.ok(capturedDocToken, "top frame must be stamped with a payment lock docToken");
 
-    // 3. Secret-tab guards block eval, cdp, snapshot, and raw pay click
-    await assert.rejects(() => controller.run("browser_eval", { tabId: 55, expression: "1+1" }), /securely filled value/i);
-    await assert.rejects(() => controller.run("browser_cdp", { tabId: 55, method: "DOM.getDocument" }), /securely filled value/i);
-    await assert.rejects(() => controller.run("browser_snapshot", { tabId: 55 }), /securely filled value/i);
-    await assert.rejects(() => controller.run("browser_click", { tabId: 55, text: "Pay $35.00" }), /Final submit is guarded/i);
+    // 4. Unconditional payment-locked guards block ALL bot browser interactions (including non-pay click, ref/x-y click, type, press, select, scroll, screenshot, snapshot, eval, cdp)
+    for (const [tool, toolArgs] of [
+      ["browser_eval", { tabId: 55, expression: "1+1" }],
+      ["browser_cdp", { tabId: 55, method: "DOM.getDocument" }],
+      ["browser_snapshot", { tabId: 55 }],
+      ["browser_screenshot", { tabId: 55 }],
+      ["browser_click", { tabId: 55, text: "Continue" }],
+      ["browser_click", { tabId: 55, ref: "e1" }],
+      ["browser_click", { tabId: 55, x: 100, y: 200 }],
+      ["browser_type", { tabId: 55, text: "hello" }],
+      ["browser_press", { tabId: 55, key: "Enter" }],
+      ["browser_scroll", { tabId: 55, direction: "down" }],
+    ]) {
+      await assert.rejects(() => controller.run(tool, toolArgs), /payment|securely filled/i, `${tool} must be blocked on payment-locked tab`);
+    }
+
+    // 5. Simulated MV3 Service Worker restart: fresh BrowserController hydrating from chrome.storage.session
+    // MUST preserve the payment lock (previously dropped by stale navGen check!).
+    const restartedController = new BrowserController({
+      getSettings: async () => ({ enabled: true, mode: "all" }),
+      uploadScreenshot: async () => "/tmp/shot.jpg",
+    });
+    await assert.rejects(
+      () => restartedController.run("browser_click", { tabId: 55, ref: "e1" }),
+      /payment|securely filled/i,
+      "payment lock must survive MV3 service worker restart",
+    );
+    await assert.rejects(
+      () => restartedController.run("browser_snapshot", { tabId: 55 }),
+      /payment|securely filled/i,
+      "snapshot block must survive MV3 service worker restart",
+    );
   } finally {
     globalThis.chrome = prevChrome;
   }

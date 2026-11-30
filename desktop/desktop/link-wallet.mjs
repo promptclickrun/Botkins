@@ -31,6 +31,62 @@ export const APPROVAL_WINDOW_MS = 30 * 60_000;
 export const LPT_VALIDITY_MS = 30 * 60_000;
 const EXPIRY_BUFFER_MS = 60_000;
 
+export const LINK_APPROVAL_HOSTS = Object.freeze(new Set(["app.link.com", "link.com"]));
+export const LINK_VERIFICATION_HOSTS = Object.freeze(new Set(["login.link.com", "link.com"]));
+export const LINK_EXTERNAL_HOSTS = Object.freeze(new Set(["app.link.com", "login.link.com", "link.com"]));
+
+function isLoopbackHost(hostname) {
+  const h = String(hostname || "").toLowerCase();
+  return h === "localhost" || h === "127.0.0.1" || h === "::1" || h === "[::1]";
+}
+
+export function isLoopbackBaseUrl(baseUrl) {
+  try {
+    return isLoopbackHost(new URL(String(baseUrl || "")).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Validates an external Link URL (approval_url, action_url, verification_uri) against an exact
+ * https:// host allowlist before rendering an openUrl button or opening it in the system browser.
+ */
+export function validateLinkExternalUrl(
+  rawUrl,
+  allowedHosts = LINK_EXTERNAL_HOSTS,
+  { allowLoopback = false, strict = true } = {},
+) {
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) {
+    if (strict) {
+      throw new LinkWalletError("Link did not return a valid external URL.", { code: "untrusted_link_url" });
+    }
+    return null;
+  }
+  let parsed;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    if (strict) {
+      throw new LinkWalletError("Refused malformed external Link URL.", { code: "untrusted_link_url" });
+    }
+    return null;
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (parsed.protocol === "https:" && allowedHosts.has(host)) {
+    return parsed.toString();
+  }
+  if (allowLoopback && (parsed.protocol === "http:" || parsed.protocol === "https:") && isLoopbackHost(host)) {
+    return parsed.toString();
+  }
+  if (strict) {
+    throw new LinkWalletError(`Refused untrusted external Link URL host "${host || parsed.protocol}".`, {
+      code: "untrusted_link_url",
+    });
+  }
+  return null;
+}
+
 export const LINK_STATUSES = Object.freeze([
   "created",
   "pending_approval",
@@ -173,7 +229,10 @@ export function shouldContinuePolling(request) {
  * Strips every credential value (PAN, CVC, Link Pay Token, SPT, OAuth tokens) from a spend request
  * so only safe metadata can ever reach model context, UI surfaces, audit logs, or the phone.
  */
-export function sanitizeSpendRequestForModel(req, { handle, merchantName, merchantUrl, merchantAccountId } = {}) {
+export function sanitizeSpendRequestForModel(
+  req,
+  { handle, merchantName, merchantUrl, merchantAccountId, allowLoopback = false } = {},
+) {
   if (!req || typeof req !== "object") return null;
   const card = req.card && typeof req.card === "object" ? req.card : null;
   const last4 =
@@ -205,6 +264,9 @@ export function sanitizeSpendRequestForModel(req, { handle, merchantName, mercha
   if (req.status === "requires_action" && req.status_details?.requires_action) {
     const ra = req.status_details.requires_action;
     const na = ra.next_action && typeof ra.next_action === "object" ? ra.next_action : null;
+    const safeActionUrl = na?.action_url
+      ? validateLinkExternalUrl(na.action_url, LINK_EXTERNAL_HOSTS, { allowLoopback, strict: false })
+      : null;
     out.requiresAction = {
       ...(ra.code && { code: String(ra.code) }),
       ...(ra.message && { message: cleanLine(String(ra.message), 300) }),
@@ -212,7 +274,7 @@ export function sanitizeSpendRequestForModel(req, { handle, merchantName, mercha
         nextAction: {
           ...(na.type && { type: String(na.type) }),
           ...(na.resolution && { resolution: String(na.resolution) }),
-          ...(na.action_url && { actionUrl: String(na.action_url) }),
+          ...(safeActionUrl && { actionUrl: safeActionUrl }),
           ...(na.expires_at && { expiresAt: na.expires_at }),
         },
       }),
@@ -406,7 +468,7 @@ export function validateSpendRequestInput(input = {}) {
 }
 
 /** Checks user-info limits and verification requirements before creating a spend request. */
-export function checkSpendEligibility(userInfo, amount, currency = "usd") {
+export function checkSpendEligibility(userInfo, amount, currency = "usd", { allowLoopback = false } = {}) {
   if (!userInfo || typeof userInfo !== "object") return { ok: true };
   const verification = userInfo.agent_wallet_verification_requirement ?? userInfo.agent_wallet_step_up;
   if (
@@ -415,11 +477,14 @@ export function checkSpendEligibility(userInfo, amount, currency = "usd") {
     verification.status !== "not_required" &&
     verification.status !== "complete"
   ) {
+    const safeActionUrl = verification.action_url
+      ? validateLinkExternalUrl(verification.action_url, LINK_EXTERNAL_HOSTS, { allowLoopback, strict: false })
+      : null;
     throw new LinkWalletError(
-      `Link account verification is required (${verification.status}) before creating spend requests.${verification.action_url ? ` Open ${verification.action_url} to complete verification.` : ""}`,
+      `Link account verification is required (${verification.status}) before creating spend requests.${safeActionUrl ? ` Open ${safeActionUrl} to complete verification.` : ""}`,
       {
         code: "verification_required",
-        details: { status: verification.status, actionUrl: verification.action_url ?? null },
+        details: { status: verification.status, actionUrl: safeActionUrl },
       },
     );
   }
@@ -470,9 +535,12 @@ function extractOAuthErrorCode(data) {
   return undefined;
 }
 
-function normalizeUserInfo(raw) {
+function normalizeUserInfo(raw, { allowLoopback = false } = {}) {
   if (!isPlainObject(raw)) return null;
   const verification = raw.agent_wallet_verification_requirement ?? raw.agent_wallet_step_up ?? null;
+  const safeVerificationUrl = verification?.action_url
+    ? validateLinkExternalUrl(verification.action_url, LINK_EXTERNAL_HOSTS, { allowLoopback, strict: false })
+    : null;
   return {
     ...(raw.id ? { id: String(raw.id) } : {}),
     email: typeof raw.email === "string" ? raw.email : null,
@@ -481,7 +549,7 @@ function normalizeUserInfo(raw) {
       ? raw.default_spend_request_currency.toLowerCase()
       : "usd",
     ...(raw.agent_wallet_spend_limits ? { spendLimits: raw.agent_wallet_spend_limits } : {}),
-    ...(verification ? { verificationRequirement: { status: verification.status, actionUrl: verification.action_url ?? null } } : {}),
+    ...(verification ? { verificationRequirement: { status: verification.status, actionUrl: safeVerificationUrl } } : {}),
   };
 }
 
@@ -531,6 +599,16 @@ export class LinkWallet {
 
   #refreshPromise;
   #pendingConnect;
+
+  allowsLoopbackExternalUrls() {
+    return isLoopbackBaseUrl(this.authBaseUrl) || isLoopbackBaseUrl(this.apiBaseUrl);
+  }
+
+  #assertVaultUnlocked(message = "Unlock or reset the Botkins credential vault first.") {
+    if (this.vault.locked) {
+      throw new LinkWalletError(message, { code: "vault_locked" });
+    }
+  }
 
   #loadMeta() {
     try {
@@ -720,12 +798,22 @@ export class LinkWallet {
     }
     const expiresIn = Math.max(60, Number(data.expires_in) || 600);
     const intervalSec = Math.max(1, Number(data.interval) || 5);
+    const allowLoopback = isLoopbackBaseUrl(this.authBaseUrl);
+    const verificationUrl = validateLinkExternalUrl(
+      data.verification_uri || data.verification_url || "",
+      LINK_VERIFICATION_HOSTS,
+      { allowLoopback, strict: true },
+    );
+    const rawComplete = data.verification_uri_complete || data.verification_url_complete || "";
+    const verificationUrlComplete = rawComplete
+      ? validateLinkExternalUrl(rawComplete, LINK_VERIFICATION_HOSTS, { allowLoopback, strict: true })
+      : verificationUrl;
     const pending = {
       id: randomUUID(),
       deviceCode: data.device_code,
       userCode: String(data.user_code || ""),
-      verificationUrl: String(data.verification_uri || data.verification_url || ""),
-      verificationUrlComplete: String(data.verification_uri_complete || data.verification_url_complete || data.verification_uri || ""),
+      verificationUrl,
+      verificationUrlComplete,
       expiresAt: this.now() + expiresIn * 1000,
       intervalSec,
       status: "pending",
@@ -749,6 +837,7 @@ export class LinkWallet {
    * Returns { status: "pending" | "connected" | "expired" | "denied" | "error", wallet?, error? }.
    */
   async pollConnect(id) {
+    this.#assertVaultUnlocked("Unlock or reset the Botkins credential vault before finishing Link sign-in.");
     const pending = this.#pendingConnect;
     if (!pending || (id && pending.id !== id)) {
       if (this.isConnected()) return { status: "connected", wallet: this.publicStatus() };
@@ -817,6 +906,7 @@ export class LinkWallet {
    * Revokes refresh/access tokens at Link and wipes sealed tokens + metadata from vault.
    */
   async disconnect() {
+    this.#assertVaultUnlocked("Unlock or reset the Botkins credential vault before disconnecting Link.");
     this.#pendingConnect = null;
     const tokens = this.#readTokens();
     const toRevoke = tokens?.refresh_token || tokens?.access_token;
@@ -838,9 +928,14 @@ export class LinkWallet {
 
   /**
    * Returns a valid access token, refreshing & atomically rotating the refresh token before expiry.
-   * Coalesces concurrent refreshes so rotating refresh tokens are never spent twice.
+   * Coalesces concurrent refreshes (including concurrent 401 retries) so rotating refresh tokens are
+   * never spent twice.
    */
-  async getAccessToken({ forceRefresh = false } = {}) {
+  async getAccessToken({ forceRefresh = false, forceRefreshIfToken } = {}) {
+    this.#assertVaultUnlocked("Unlock or reset the Botkins credential vault before accessing Link.");
+    if (this.#refreshPromise && (forceRefresh || forceRefreshIfToken)) {
+      return this.#refreshPromise;
+    }
     const tokens = this.#readTokens();
     if (!tokens) {
       throw new LinkWalletError("Link wallet is not connected. Connect Link in Settings › Credentials or run `botkins payments connect`.", {
@@ -848,6 +943,10 @@ export class LinkWallet {
       });
     }
     const expired = tokens.expires_at != null && this.now() >= tokens.expires_at - EXPIRY_BUFFER_MS;
+    if (forceRefreshIfToken && tokens.access_token !== forceRefreshIfToken && !expired) {
+      // Another concurrent caller already refreshed and rotated past the stale 401 token.
+      return tokens.access_token;
+    }
     if (!forceRefresh && !expired) {
       return tokens.access_token;
     }
@@ -865,6 +964,7 @@ export class LinkWallet {
   }
 
   async #doRefresh(refreshToken) {
+    this.#assertVaultUnlocked("Unlock or reset the Botkins credential vault before refreshing Link.");
     const { status, data, rawBody } = await this.#postAuthForm("/device/token", {
       grant_type: "refresh_token",
       refresh_token: refreshToken,
@@ -927,7 +1027,7 @@ export class LinkWallet {
     let token = await this.getAccessToken();
     let res = await exec(token);
     if (res.status === 401) {
-      token = await this.getAccessToken({ forceRefresh: true });
+      token = await this.getAccessToken({ forceRefresh: true, forceRefreshIfToken: token });
       res = await exec(token);
     }
     return res;
@@ -941,7 +1041,7 @@ export class LinkWallet {
         status,
       });
     }
-    const normalized = normalizeUserInfo(data);
+    const normalized = normalizeUserInfo(data, { allowLoopback: this.allowsLoopbackExternalUrls() });
     this.meta.email = normalized.email;
     this.meta.name = normalized.name;
     this.meta.defaultSpendRequestCurrency = normalized.defaultSpendRequestCurrency;
@@ -958,7 +1058,7 @@ export class LinkWallet {
   async createSpendRequest(rawInput, { signal } = {}) {
     const input = validateSpendRequestInput(rawInput);
     const userInfo = await this.getUserInfo({ signal });
-    checkSpendEligibility(userInfo, input.amount, input.currency);
+    checkSpendEligibility(userInfo, input.amount, input.currency, { allowLoopback: this.allowsLoopbackExternalUrls() });
 
     const idempotencyKey = input.idempotencyKey || `botkins_${randomUUID()}`;
     const body = {
@@ -1004,9 +1104,14 @@ export class LinkWallet {
         status,
       });
     }
+    const rawApprovalUrl = data.approval_url || data.approval_link || "";
+    const approvalUrl = validateLinkExternalUrl(rawApprovalUrl, LINK_APPROVAL_HOSTS, {
+      allowLoopback: this.allowsLoopbackExternalUrls(),
+      strict: true,
+    });
     return {
       id: String(data.id || cleanId),
-      approvalUrl: String(data.approval_url || data.approval_link || ""),
+      approvalUrl,
     };
   }
 
@@ -1033,17 +1138,20 @@ export class LinkWallet {
     const cleanId = cleanLine(id, 120);
     if (!cleanId) throw new LinkWalletError("Spend request ID is required.", { code: "invalid_id" });
     const body = {};
+    const currency = (patch.currency || "usd").toLowerCase();
     if (patch.amount !== undefined) {
       const amount = Number(patch.amount);
       if (!Number.isInteger(amount) || amount <= 0) {
         throw new LinkWalletError("Updated amount must be a positive integer.", { code: "invalid_amount" });
       }
-      if ((patch.currency || "usd").toLowerCase() === "usd" && amount > MAX_USD_SPEND_CENTS) {
+      if (currency === "usd" && amount > MAX_USD_SPEND_CENTS) {
         throw new LinkWalletError(`Amount exceeds maximum of ${MAX_USD_SPEND_CENTS} cents USD.`, { code: "amount_exceeds_cap" });
       }
+      const userInfo = await this.getUserInfo({ signal });
+      checkSpendEligibility(userInfo, amount, currency, { allowLoopback: this.allowsLoopbackExternalUrls() });
       body.amount = amount;
     }
-    if (patch.currency !== undefined) body.currency = String(patch.currency).toLowerCase();
+    if (patch.currency !== undefined) body.currency = currency;
     if (patch.merchantUrl !== undefined || patch.merchant_url !== undefined) {
       body.merchant_url = cleanLine(patch.merchantUrl ?? patch.merchant_url, 500);
     }
@@ -1096,7 +1204,8 @@ export class LinkWallet {
       });
     }
     const list = Array.isArray(data.data) ? data.data : [];
-    return list.map((item) => sanitizeSpendRequestForModel(item));
+    const allowLoopback = this.allowsLoopbackExternalUrls();
+    return list.map((item) => sanitizeSpendRequestForModel(item, { allowLoopback }));
   }
 
   /**
@@ -1141,11 +1250,18 @@ export class LinkWallet {
       if (latest.status === "requires_action") {
         const nextAction = latest.status_details?.requires_action?.next_action;
         if (nextAction?.resolution === "auto_resume") {
-          const key = `${nextAction.action_url || ""}|${nextAction.expires_at || ""}`;
+          const safeActionUrl = nextAction.action_url
+            ? validateLinkExternalUrl(nextAction.action_url, LINK_EXTERNAL_HOSTS, {
+                allowLoopback: this.allowsLoopbackExternalUrls(),
+                strict: false,
+              })
+            : null;
+          const sanitizedNextAction = { ...nextAction, action_url: safeActionUrl };
+          const key = `${safeActionUrl || ""}|${nextAction.expires_at || ""}`;
           if (key !== lastAutoResumeKey) {
             lastAutoResumeKey = key;
             if (typeof onAutoResumeAction === "function") {
-              await onAutoResumeAction(nextAction, latest);
+              await onAutoResumeAction(sanitizedNextAction, latest);
             }
           }
         }

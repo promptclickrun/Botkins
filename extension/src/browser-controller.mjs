@@ -23,7 +23,47 @@ const BLOCKED_SCHEMES = ["chrome:", "edge:", "chrome-extension:", "devtools:", "
 const CDP_VERSION = "1.3";
 const DOM_DRIVER_FILE = "dist/dom-driver.js";
 const SECRET_TAB_ERROR = "This tab holds a securely filled value. Submit the form or navigate first.";
+const PAYMENT_LOCKED_ERROR =
+  "This tab holds an active Link Pay Token and is payment-locked until navigation or close. Use payment_fill with submit: true for verified checkout submission.";
 const SECRET_TABS_SESSION_KEY = "botkinsSecretTabs";
+
+function isLoopbackHost(hostname) {
+  const h = String(hostname || "").toLowerCase();
+  return h === "localhost" || h === "127.0.0.1" || h === "[::1]" || h === "::1";
+}
+
+function isStripeHost(hostname) {
+  const h = String(hostname || "").toLowerCase();
+  return h === "stripe.com" || h.endsWith(".stripe.com");
+}
+
+function isAllowedStripeFrameUrl(url, allowLocalHttp) {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === "https:" && isStripeHost(parsed.hostname)) return true;
+    if (allowLocalHttp && (parsed.protocol === "http:" || parsed.protocol === "https:") && isLoopbackHost(parsed.hostname)) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function isAllowedWebMcpFrameUrl(url, topOrigin, allowLocalHttp) {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    const isHttps = parsed.protocol === "https:";
+    const isAllowedLoopback = allowLocalHttp && (parsed.protocol === "http:" || parsed.protocol === "https:") && isLoopbackHost(parsed.hostname);
+    if (!isHttps && !isAllowedLoopback) return false;
+    if (topOrigin && parsed.origin === topOrigin) return true;
+    return isAllowedStripeFrameUrl(url, allowLocalHttp);
+  } catch {
+    return false;
+  }
+}
 
 export function isEligibleUrl(url) {
   if (typeof url !== "string" || !url) return true; // newly created blank/loading tab
@@ -105,7 +145,8 @@ async function WEBMCP_INSPECT_LPT_FUNC() {
     const list = Array.isArray(tools) ? tools : Array.isArray(tools?.tools) ? tools.tools : [];
     const getTool = list.find((t) => t?.name === "get_link_pay_token_merchant");
     const setTool = list.find((t) => t?.name === "set_link_pay_token");
-    if (!getTool || !setTool) return { ok: true, webmcp: false };
+    if (!setTool) return { ok: true, webmcp: false };
+    if (!getTool) return { ok: true, webmcp: true, supported: false, hasSetLpt: true };
     let res;
     if (typeof mc.callTool === "function") {
       res = await mc.callTool("get_link_pay_token_merchant", {});
@@ -368,11 +409,20 @@ export class BrowserController {
       }
       const entry = this.secretTabs.get(tabId);
       if (!entry) return;
-      if (typeof changeInfo?.url === "string" && urlOrigin(changeInfo.url) !== entry.origin) {
-        this.clearSecretTab(tabId);
+      if (typeof changeInfo?.url === "string") {
+        const nextOrigin = urlOrigin(changeInfo.url);
+        const nextUrlNoHash = stripUrlHash(changeInfo.url);
+        if ((nextOrigin && nextOrigin !== entry.origin) || (entry.urlNoHash && nextUrlNoHash && nextUrlNoHash !== entry.urlNoHash)) {
+          this.clearSecretTab(tabId);
+          return;
+        }
+      }
+      if (changeInfo?.status === "loading") {
+        entry.navigating = true;
+        this.persistSecretTabs();
         return;
       }
-      if (changeInfo?.status === "complete" && (this.tabNavGen.get(tabId) || 0) !== entry.navGen) {
+      if (changeInfo?.status === "complete" && entry.navigating) {
         this.clearSecretTab(tabId);
       }
     };
@@ -429,9 +479,9 @@ export class BrowserController {
           this.secretTabs.set(tabId, {
             origin: v.origin,
             urlNoHash: typeof v.urlNoHash === "string" ? v.urlNoHash : "",
-            navGen: Number(v.navGen) || 0,
             docToken: typeof v.docToken === "string" ? v.docToken : "",
             ...(v.paymentToken === true && { paymentToken: true }),
+            ...(v.navigating === true && { navigating: true }),
           });
         }
       }
@@ -476,11 +526,37 @@ export class BrowserController {
       this.clearSecretTab(tab.id);
       return false;
     }
+    const currentUrlNoHash = stripUrlHash(currentUrl);
+    if (entry.urlNoHash && currentUrlNoHash && currentUrlNoHash !== entry.urlNoHash) {
+      this.clearSecretTab(tab.id);
+      return false;
+    }
+
+    if (entry.navigating && tab.status === "complete") {
+      this.clearSecretTab(tab.id);
+      return false;
+    }
 
     if (entry.paymentToken) {
-      if ((this.tabNavGen.get(tab.id) || 0) !== entry.navGen && tab.status === "complete") {
-        this.clearSecretTab(tab.id);
-        return false;
+      // Survives MV3 SW restart: validate against persisted origin, urlNoHash, and document marker
+      // (docToken) rather than an in-memory navigation generation counter.
+      if (entry.docToken && this.hasScripting()) {
+        try {
+          const { frames } = await this.execDriver(
+            tab.id,
+            "secretStatus",
+            { docToken: entry.docToken },
+            { frameIds: [0] },
+          );
+          const status = frames[0]?.result;
+          if (status?.ok === true && status.sameDoc === false) {
+            this.clearSecretTab(tab.id);
+            return false;
+          }
+        } catch {
+          // Fail closed while the tab is payment-locked.
+          return true;
+        }
       }
       return true;
     }
@@ -507,14 +583,27 @@ export class BrowserController {
       }
     }
 
-    if ((this.tabNavGen.get(tab.id) || 0) !== entry.navGen && tab.status === "complete") {
-      this.clearSecretTab(tab.id);
-      return false;
-    }
     return true;
   }
 
+  async isTabPaymentLocked(tab) {
+    if (!tab || typeof tab.id !== "number") return false;
+    await this.hydrateSecretTabs();
+    const entry = this.secretTabs.get(tab.id);
+    if (!entry?.paymentToken) return false;
+    return await this.isTabSecretBearing(tab);
+  }
+
+  async assertNotPaymentLocked(tab) {
+    if (await this.isTabPaymentLocked(tab)) {
+      const err = new Error(PAYMENT_LOCKED_ERROR);
+      err.code = "payment_tab_locked";
+      throw err;
+    }
+  }
+
   async assertNotSecretBearing(tab) {
+    await this.assertNotPaymentLocked(tab);
     if (await this.isTabSecretBearing(tab)) {
       const err = new Error(SECRET_TAB_ERROR);
       err.code = "secret_tab_restricted";
@@ -1612,9 +1701,40 @@ export class BrowserController {
     return { tabId: tab.id, result: value ?? null };
   }
 
+  async getVerifiedPaymentFrames(tab, { currentOrigin, allowLocalHttp }) {
+    let rawFrames = null;
+    if (typeof chrome !== "undefined" && typeof chrome.webNavigation?.getAllFrames === "function") {
+      try {
+        const listed = await chrome.webNavigation.getAllFrames({ tabId: tab.id });
+        if (Array.isArray(listed) && listed.length > 0) rawFrames = listed;
+      } catch {}
+    }
+    if (!rawFrames) {
+      // Fail closed to top frame only when frame enumeration is unavailable; never broadcast allFrames.
+      rawFrames = [{ frameId: 0, url: tab.url || "" }];
+    }
+    const webMcpFrameIds = [];
+    const stripeFrameIds = [];
+    const seenWebMcp = new Set();
+    const seenStripe = new Set();
+    for (const f of rawFrames) {
+      if (typeof f?.frameId !== "number" || f.frameId < 0) continue;
+      const frameUrl = typeof f.url === "string" && f.url ? f.url : f.frameId === 0 ? tab.url || "" : "";
+      if (isAllowedWebMcpFrameUrl(frameUrl, currentOrigin, allowLocalHttp) && !seenWebMcp.has(f.frameId)) {
+        seenWebMcp.add(f.frameId);
+        webMcpFrameIds.push(f.frameId);
+      }
+      if (isAllowedStripeFrameUrl(frameUrl, allowLocalHttp) && !seenStripe.has(f.frameId)) {
+        seenStripe.add(f.frameId);
+        stripeFrameIds.push(f.frameId);
+      }
+    }
+    return { webMcpFrameIds, stripeFrameIds };
+  }
+
   // Internal Link Pay Token inspection (`payment.inspect`).
-  // Prefers WebMCP (`get_link_pay_token_merchant` + `set_link_pay_token`), falling back to
-  // Stripe-documented DOM attributes (`data-stripe-merchant-account`) in *.stripe.com frames.
+  // Prefers WebMCP (`get_link_pay_token_merchant` + `set_link_pay_token`) in verified same-origin or
+  // *.stripe.com frames, falling back to Stripe-documented DOM attributes in verified *.stripe.com frames.
   async runPaymentInspect(args = {}) {
     const settings = await this.getSettings();
     if (settings.enabled === false) {
@@ -1634,50 +1754,58 @@ export class BrowserController {
       throw new Error("Payment inspection requires chrome.scripting.");
     }
     const allowLocalHttp = args?.allowLocalHttp === true || /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(currentOrigin);
+    const { webMcpFrameIds, stripeFrameIds } = await this.getVerifiedPaymentFrames(tab, {
+      currentOrigin,
+      allowLocalHttp,
+    });
 
-    // 1. Prefer WebMCP in MAIN world across frames.
-    try {
-      const mcResults = await this.executeScripting(
-        { tabId: tab.id, allFrames: true },
-        { world: "MAIN", func: WEBMCP_INSPECT_LPT_FUNC, args: [] },
-      );
-      for (const frame of mcResults || []) {
-        const res = frame?.result;
-        if (res?.webmcp) {
-          if (res.supported && res.merchantAccountId) {
-            return {
-              supported: true,
-              method: "webmcp",
-              merchantAccountId: res.merchantAccountId,
-              merchantName: res.merchantName || tab.title || "",
-              frameId: typeof frame.frameId === "number" ? frame.frameId : 0,
-            };
-          }
-          if (res.reason) {
-            return { supported: false, reason: res.reason };
+    // 1. Prefer WebMCP in MAIN world, scoped strictly to verified same-origin or *.stripe.com frames.
+    if (webMcpFrameIds.length > 0) {
+      try {
+        const mcResults = await this.executeScripting(
+          { tabId: tab.id, frameIds: webMcpFrameIds },
+          { world: "MAIN", func: WEBMCP_INSPECT_LPT_FUNC, args: [] },
+        );
+        for (const frame of mcResults || []) {
+          const res = frame?.result;
+          if (res?.webmcp) {
+            if (res.supported && res.merchantAccountId) {
+              return {
+                supported: true,
+                method: "webmcp",
+                merchantAccountId: res.merchantAccountId,
+                merchantName: res.merchantName || tab.title || "",
+                frameId: typeof frame.frameId === "number" ? frame.frameId : 0,
+              };
+            }
+            if (res.reason) {
+              return { supported: false, reason: res.reason };
+            }
           }
         }
-      }
-    } catch {}
+      } catch {}
+    }
 
-    // 2. Fallback: inspect DOM across frames for data-stripe-merchant-account inside *.stripe.com frames.
-    const { frames } = await this.execDriver(
-      tab.id,
-      "inspectLinkPayDom",
-      { allowLocalHttp, currency: args?.currency || "usd" },
-      { allFrames: true },
-    );
-    for (const frame of frames) {
-      const res = frame?.result;
-      if (res?.ok && res.supported && res.merchantAccountId) {
-        return {
-          supported: true,
-          method: "stripe_dom",
-          merchantAccountId: res.merchantAccountId,
-          merchantName: res.merchantName || tab.title || "",
-          ...(res.pageTotal !== undefined && { pageTotal: res.pageTotal }),
-          frameId: frame.frameId,
-        };
+    // 2. Fallback: inspect DOM strictly inside verified *.stripe.com frames.
+    if (stripeFrameIds.length > 0) {
+      const { frames } = await this.execDriver(
+        tab.id,
+        "inspectLinkPayDom",
+        { allowLocalHttp, currency: args?.currency || "usd" },
+        { frameIds: stripeFrameIds },
+      );
+      for (const frame of frames) {
+        const res = frame?.result;
+        if (res?.ok && res.supported && res.merchantAccountId) {
+          return {
+            supported: true,
+            method: "stripe_dom",
+            merchantAccountId: res.merchantAccountId,
+            merchantName: res.merchantName || tab.title || "",
+            ...(res.pageTotal !== undefined && { pageTotal: res.pageTotal }),
+            frameId: frame.frameId,
+          };
+        }
       }
     }
 
@@ -1689,9 +1817,9 @@ export class BrowserController {
 
   // Dedicated internal Link Pay Token fill handler (`payment.lptFill`).
   // Never exposed via bot-callable `browser_*` tools.
-  // Prefers WebMCP `set_link_pay_token`, falls back to Stripe DOM path inside `*.stripe.com` frames.
-  // Marks the tab as secret-bearing (refusing browser_eval, browser_cdp, and snapshot reads),
-  // enforces final-submit total equality (±0), and zeroes the token in finally.
+  // Enumerates verified frames first, checks checkout total equality (±0) BEFORE injecting the token
+  // when submit: true, injects the token into ONLY the single verified target frame (never allFrames),
+  // locks the tab against further bot observation/interaction, and zeroes the token in finally.
   async runPaymentLptFill(args = {}) {
     let token = typeof args?.token === "string" ? args.token : "";
     try {
@@ -1722,44 +1850,106 @@ export class BrowserController {
       const currency = typeof args?.currency === "string" ? args.currency : "usd";
       const submit = args?.submit === true;
 
+      const { webMcpFrameIds, stripeFrameIds } = await this.getVerifiedPaymentFrames(tab, {
+        currentOrigin,
+        allowLocalHttp,
+      });
+
+      // Phase 1: Locate the single verified target frame WITHOUT sending the plaintext token.
+      let targetMethod = null;
+      let targetFrameId = null;
+
+      if (webMcpFrameIds.length > 0) {
+        try {
+          const mcInspect = await this.executeScripting(
+            { tabId: tab.id, frameIds: webMcpFrameIds },
+            { world: "MAIN", func: WEBMCP_INSPECT_LPT_FUNC, args: [] },
+          );
+          const hit = (mcInspect || []).find(
+            (f) => f?.result?.webmcp && (f.result.supported || f.result.hasSetLpt),
+          );
+          if (hit) {
+            targetMethod = "webmcp";
+            targetFrameId = typeof hit.frameId === "number" ? hit.frameId : webMcpFrameIds[0];
+          }
+        } catch {}
+      }
+
+      if (targetMethod === null && stripeFrameIds.length > 0) {
+        const { frames } = await this.execDriver(
+          tab.id,
+          "inspectLinkPayDom",
+          { allowLocalHttp, currency },
+          { frameIds: stripeFrameIds },
+        );
+        const hit = frames.find((f) => f?.result?.ok && f.result.isStripeFrame && f.result.hasLptInput);
+        if (hit) {
+          targetMethod = "stripe_dom";
+          targetFrameId = typeof hit.frameId === "number" ? hit.frameId : stripeFrameIds[0];
+        }
+      }
+
+      if (targetMethod === null || targetFrameId === null) {
+        throw new Error("Could not find a verified WebMCP or Stripe checkout frame for Link Pay Token fill.");
+      }
+
+      // Phase 2: When submit: true, verify ±0 checkout total equality BEFORE injecting the token.
+      let preVerifiedTotal = null;
+      if (submit) {
+        const checkTotalInFrame = async (frameId) => {
+          try {
+            const { frames } = await this.execDriver(
+              tab.id,
+              "verifyCheckoutTotal",
+              { expectedAmount, currency },
+              { frameIds: [frameId] },
+            );
+            return frames[0]?.result || null;
+          } catch {
+            return null;
+          }
+        };
+        let totalCheck = await checkTotalInFrame(targetFrameId);
+        if ((totalCheck?.pageTotal == null) && targetFrameId !== 0) {
+          const topCheck = await checkTotalInFrame(0);
+          if (topCheck?.pageTotal != null) totalCheck = topCheck;
+        }
+        if (!totalCheck?.ok || totalCheck.pageTotal == null) {
+          return {
+            filled: false,
+            method: targetMethod,
+            submitted: false,
+            submitRefused: "total_unreadable",
+            pageTotal: null,
+          };
+        }
+        if (expectedAmount !== null && totalCheck.pageTotal !== expectedAmount) {
+          return {
+            filled: false,
+            method: targetMethod,
+            submitted: false,
+            submitRefused: "amount_mismatch",
+            pageTotal: totalCheck.pageTotal,
+          };
+        }
+        preVerifiedTotal = totalCheck.pageTotal;
+      }
+
+      // Phase 3: Inject the Link Pay Token ONLY into the single verified targetFrameId.
       let filled = false;
-      let method = null;
-      let pageTotal;
-      let submitted = false;
-      let submitRefused = null;
       let docToken = "";
 
-      // 1. Try WebMCP `set_link_pay_token` first.
-      try {
+      if (targetMethod === "webmcp") {
         const mcResults = await this.executeScripting(
-          { tabId: tab.id, allFrames: true },
+          { tabId: tab.id, frameIds: [targetFrameId] },
           { world: "MAIN", func: WEBMCP_SET_LPT_FUNC, args: [token] },
         );
         const hit = (mcResults || []).find((f) => f?.result?.ok === true && f.result.filled === true);
-        if (hit) {
-          filled = true;
-          method = "webmcp";
-          if (submit) {
-            const { frames } = await this.execDriver(
-              tab.id,
-              "submitCheckoutVerified",
-              { expectedAmount, currency },
-              { frameIds: [0] },
-            );
-            const subRes = frames[0]?.result;
-            if (subRes?.ok) {
-              submitted = subRes.submitted === true;
-              if (subRes.pageTotal !== undefined) pageTotal = subRes.pageTotal;
-              if (subRes.submitRefused) submitRefused = subRes.submitRefused;
-            } else {
-              submitRefused = "total_unreadable";
-            }
-          }
+        if (!hit) {
+          throw new Error("WebMCP set_link_pay_token failed in the verified checkout frame.");
         }
-      } catch {}
-
-      // 2. Fallback: Stripe-documented DOM path inside *.stripe.com frames only.
-      if (!filled) {
+        filled = true;
+      } else {
         const { frames } = await this.execDriver(
           tab.id,
           "fillLinkPayDom",
@@ -1769,35 +1959,84 @@ export class BrowserController {
             expectedAmount,
             currency,
             merchantAccountId: args?.merchantAccountId || "",
-            submit,
+            submit: false,
+            skipPreVerify: true,
           },
-          { allFrames: true },
+          { frameIds: [targetFrameId] },
         );
         const hit = frames.find((f) => f?.result?.ok === true && f.result.filled === true);
         if (!hit) {
           const errRes = frames.find((f) => f?.result?.error)?.result;
-          throw new Error(errRes?.error || "Could not apply Link Pay Token via WebMCP or Stripe checkout DOM.");
+          throw new Error(errRes?.error || "Could not apply Link Pay Token in the verified Stripe checkout frame.");
         }
         filled = true;
-        method = hit.result.method || "stripe_dom";
-        docToken = typeof hit.result.docToken === "string" ? hit.result.docToken : "";
-        if (hit.result.pageTotal !== undefined) pageTotal = hit.result.pageTotal;
-        submitted = hit.result.submitted === true;
-        if (hit.result.submitRefused) submitRefused = hit.result.submitRefused;
+        if (targetFrameId === 0 && typeof hit.result.docToken === "string") {
+          docToken = hit.result.docToken;
+        }
       }
 
-      // Mark tab as secret-bearing so browser_eval, browser_cdp, and snapshot reads are refused.
+      // Stamp top-frame docToken so the payment lock survives MV3 service-worker restarts.
+      if (!docToken) {
+        try {
+          const { frames } = await this.execDriver(tab.id, "markPaymentLocked", {}, { frameIds: [0] });
+          if (typeof frames[0]?.result?.docToken === "string") {
+            docToken = frames[0].result.docToken;
+          }
+        } catch {}
+      }
+
+      // Mark tab as payment-locked immediately so no subsequent bot tool can read or click on it.
       this.markSecretTab(tab.id, {
         origin: currentOrigin || approvedOrigin,
         urlNoHash: stripUrlHash(tab.url || ""),
-        navGen: this.tabNavGen.get(tab.id) || 0,
         docToken,
         paymentToken: true,
       });
 
+      // Phase 4: When submit: true, submit in the verified checkout frame (falling back to top frame
+      // only if the pay button is in the outer checkout shell).
+      let pageTotal = preVerifiedTotal !== null ? preVerifiedTotal : undefined;
+      let submitted = false;
+      let submitRefused = null;
+
+      if (submit) {
+        const runSubmitInFrame = async (frameId) => {
+          try {
+            const { frames } = await this.execDriver(
+              tab.id,
+              "submitCheckoutVerified",
+              {
+                expectedAmount,
+                currency,
+                ...(preVerifiedTotal !== null && { preVerifiedTotal }),
+              },
+              { frameIds: [frameId] },
+            );
+            return frames[0]?.result || null;
+          } catch {
+            return null;
+          }
+        };
+        let subRes = await runSubmitInFrame(targetFrameId);
+        if (
+          targetFrameId !== 0 &&
+          (!subRes?.ok || subRes.submitRefused === "no_submit_button" || subRes.submitRefused === "total_unreadable")
+        ) {
+          const topRes = await runSubmitInFrame(0);
+          if (topRes?.ok) subRes = topRes;
+        }
+        if (subRes?.ok) {
+          submitted = subRes.submitted === true;
+          if (subRes.pageTotal !== undefined) pageTotal = subRes.pageTotal;
+          if (subRes.submitRefused) submitRefused = subRes.submitRefused;
+        } else {
+          submitRefused = "no_submit_button";
+        }
+      }
+
       return {
         filled,
-        method,
+        method: targetMethod,
         submitted,
         ...(pageTotal !== undefined && { pageTotal }),
         ...(submitRefused && { submitRefused }),
@@ -1909,7 +2148,6 @@ export class BrowserController {
         this.markSecretTab(tab.id, {
           origin: approvedOrigin,
           urlNoHash: stripUrlHash(tab.url || ""),
-          navGen: this.tabNavGen.get(tab.id) || 0,
           docToken: typeof res.docToken === "string" ? res.docToken : "",
         });
       }
@@ -2011,55 +2249,43 @@ export class BrowserController {
 
       case "browser_snapshot": {
         const tab = await this.resolveTab(args.tabId);
-        // Refuse snapshot reads on tabs holding a Link Pay Token or payment secret.
-        await this.hydrateSecretTabs();
-        if (this.secretTabs.get(tab.id)?.paymentToken && (await this.isTabSecretBearing(tab))) {
-          const err = new Error(SECRET_TAB_ERROR);
-          err.code = "secret_tab_restricted";
-          throw err;
-        }
+        await this.assertNotPaymentLocked(tab);
         return await this.runSnapshot(tab, args);
       }
 
       case "browser_screenshot": {
         const tab = await this.resolveTab(args.tabId);
+        await this.assertNotPaymentLocked(tab);
         return await this.runScreenshot(tab, args);
       }
 
       case "browser_click": {
         const tab = await this.resolveTab(args.tabId);
-        // Final-submit guard: after a Link Pay Token is filled on a tab, refuse raw bot clicks
-        // on final Pay/Submit controls so checkout submission can only go through payment_fill
-        // with verified total equality.
-        await this.hydrateSecretTabs();
-        if (this.secretTabs.get(tab.id)?.paymentToken && (await this.isTabSecretBearing(tab))) {
-          const hint = `${args.text || ""} ${args.selector || ""}`.toLowerCase();
-          if (/\b(pay|submit|place order|complete order|subscribe|checkout)\b/.test(hint)) {
-            throw new Error(
-              "Final submit is guarded on this checkout tab. Call payment_fill with submit: true so Botkins verifies the checkout total matches the approved amount.",
-            );
-          }
-        }
+        await this.assertNotPaymentLocked(tab);
         return await this.runClick(tab, args);
       }
 
       case "browser_type": {
         const tab = await this.resolveTab(args.tabId);
+        await this.assertNotPaymentLocked(tab);
         return await this.runType(tab, args);
       }
 
       case "browser_select": {
         const tab = await this.resolveTab(args.tabId);
+        await this.assertNotPaymentLocked(tab);
         return await this.runSelect(tab, args);
       }
 
       case "browser_press": {
         const tab = await this.resolveTab(args.tabId);
+        await this.assertNotPaymentLocked(tab);
         return await this.runPress(tab, args);
       }
 
       case "browser_scroll": {
         const tab = await this.resolveTab(args.tabId);
+        await this.assertNotPaymentLocked(tab);
         return await this.runScroll(tab, args);
       }
 
@@ -2070,6 +2296,7 @@ export class BrowserController {
 
       case "browser_eval": {
         const tab = await this.resolveTab(args.tabId);
+        await this.assertNotPaymentLocked(tab);
         return await this.runEval(tab, args);
       }
 

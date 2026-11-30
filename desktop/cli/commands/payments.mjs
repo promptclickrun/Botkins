@@ -32,7 +32,9 @@ export const paymentsCommands = {
         },
         async run(context) {
           const started = await context.client.call("payments.connectStart");
-          if (context.options["no-wait"]) {
+          // Under --json, imply --no-wait so non-interactive callers receive the verification URL
+          // and user code immediately instead of hanging without output.
+          if (context.options["no-wait"] || context.json) {
             context.print(started, (s) => [
               "Open this link to connect your Link wallet:",
               `  ${s.verificationUrlComplete || s.verificationUrl}`,
@@ -42,13 +44,11 @@ export const paymentsCommands = {
             return;
           }
 
-          if (!context.json) {
-            context.stderr.write(
-              `Open this link to connect your Link wallet:\n  ${started.verificationUrlComplete || started.verificationUrl}\n` +
-              (started.userCode ? `  Code: ${started.userCode}\n` : "") +
-              "Waiting for Link approval (Ctrl-C to cancel)...\n",
-            );
-          }
+          context.stderr.write(
+            `Open this link to connect your Link wallet:\n  ${started.verificationUrlComplete || started.verificationUrl}\n` +
+            (started.userCode ? `  Code: ${started.userCode}\n` : "") +
+            "Waiting for Link approval (Ctrl-C to cancel)...\n",
+          );
 
           const onSigInt = async () => {
             try {

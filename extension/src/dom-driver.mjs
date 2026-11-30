@@ -1847,20 +1847,113 @@ export function createDomDriver(win = globalThis) {
     }
   }
 
+  const PREFIXED_SYMBOL_TO_CURRENCY = {
+    "us$": "usd",
+    "ca$": "cad",
+    "c$": "cad",
+    "au$": "aud",
+    "a$": "aud",
+    "mx$": "mxn",
+    "sg$": "sgd",
+    "s$": "sgd",
+    "hk$": "hkd",
+    "nz$": "nzd",
+  };
+  const SYMBOL_TO_CURRENCIES = {
+    "$": new Set(["usd", "cad", "aud", "mxn", "sgd", "hkd", "nzd"]),
+    "€": new Set(["eur"]),
+    "£": new Set(["gbp"]),
+    "¥": new Set(["jpy", "cny"]),
+  };
+  const ZERO_DECIMAL_CURRENCIES = new Set([
+    "jpy", "krw", "vnd", "clp", "bif", "djf", "gnf", "kmf", "mga", "pyg", "rwf", "ugx", "vuv", "xaf", "xof", "xpf",
+  ]);
+  const ISO_CODES_RE = /\b(USD|CAD|AUD|MXN|SGD|EUR|GBP|JPY|CHF|HKD|NZD|SEK|NOK|DKK|PLN|BRL|INR|CNY|KRW)\b/gi;
+
   function parseMinorUnitsFromText(raw, currency = "usd") {
     if (typeof raw !== "string") return null;
     const cleaned = raw.replace(/\s+/g, " ").trim();
     if (!cleaned) return null;
-    // Match currency amounts like $35.00, US$1,234.56, 35.00 USD, €19.99, ¥500
-    const m = cleaned.match(/(?:US\$|CA\$|AU\$|A\$|C\$|[$€£¥])\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)/i)
-      || cleaned.match(/\b([0-9]{1,3}(?:,[0-9]{3})*\.[0-9]{2}|[0-9]+\.[0-9]{2})\s*(?:USD|CAD|AUD|MXN|SGD|EUR|GBP)\b/i);
-    if (!m) return null;
-    const numStr = m[1].replace(/,/g, "");
-    const val = Number(numStr);
+    const cur = String(currency || "usd").trim().toLowerCase();
+
+    // If any explicit ISO currency code appears in the text, it must match the expected currency.
+    const isoMatches = [...cleaned.matchAll(ISO_CODES_RE)].map((m) => m[1].toLowerCase());
+    if (isoMatches.length > 0 && isoMatches.some((code) => code !== cur)) {
+      return null;
+    }
+
+    // 1. Prefixed or single currency symbol followed by amount (e.g. $35.00, US$1,234.56, €19.99, ¥500)
+    const symMatch = cleaned.match(
+      /(US\$|CA\$|AU\$|MX\$|SG\$|HK\$|NZ\$|A\$|C\$|S\$|[$€£¥])\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)/i,
+    );
+    let numStr = null;
+    if (symMatch) {
+      const sym = symMatch[1].toLowerCase();
+      if (sym in PREFIXED_SYMBOL_TO_CURRENCY) {
+        if (PREFIXED_SYMBOL_TO_CURRENCY[sym] !== cur) return null;
+      } else if (sym in SYMBOL_TO_CURRENCIES) {
+        if (!SYMBOL_TO_CURRENCIES[sym].has(cur)) return null;
+      } else {
+        return null;
+      }
+      numStr = symMatch[2];
+    } else {
+      // 2. Explicit ISO code after or before amount (e.g. "35.00 USD" or "USD 35.00" or "500 JPY")
+      const afterCode = cleaned.match(
+        /\b([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\s*(USD|CAD|AUD|MXN|SGD|EUR|GBP|JPY|CHF|HKD|NZD|SEK|NOK|DKK|PLN|BRL|INR|CNY|KRW)\b/i,
+      );
+      const beforeCode = cleaned.match(
+        /\b(USD|CAD|AUD|MXN|SGD|EUR|GBP|JPY|CHF|HKD|NZD|SEK|NOK|DKK|PLN|BRL|INR|CNY|KRW)\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\b/i,
+      );
+      if (afterCode && afterCode[2].toLowerCase() === cur) {
+        numStr = afterCode[1];
+      } else if (beforeCode && beforeCode[1].toLowerCase() === cur) {
+        numStr = beforeCode[2];
+      }
+    }
+
+    if (!numStr) return null;
+    const val = Number(numStr.replace(/,/g, ""));
     if (!Number.isFinite(val) || val < 0) return null;
-    const zeroDecimal = new Set(["jpy", "krw", "vnd", "clp", "bif", "djf", "gnf", "kmf", "mga", "pyg", "rwf", "ugx", "vuv", "xaf", "xof", "xpf"]);
-    const cur = String(currency || "usd").toLowerCase();
-    return zeroDecimal.has(cur) ? Math.round(val) : Math.round(val * 100);
+    return ZERO_DECIMAL_CURRENCIES.has(cur) ? Math.round(val) : Math.round(val * 100);
+  }
+
+  function isSubtotalElement(el) {
+    if (!el) return false;
+    const parts = [
+      typeof el.id === "string" ? el.id : "",
+      typeof el.className === "string" ? el.className : "",
+      el.getAttribute?.("data-testid") || "",
+      el.getAttribute?.("aria-label") || "",
+      el.getAttribute?.("name") || "",
+      cleanText(el.innerText || el.textContent || "", 160),
+    ];
+    return parts.some((p) => /\bsub[-\s]?total\b|subtotal/i.test(p));
+  }
+
+  function hasConflictingCurrencyAttr(el, currency) {
+    if (!el?.getAttribute) return false;
+    const cur = String(currency || "usd").trim().toLowerCase();
+    for (const attr of ["data-stripe-currency", "data-currency", "data-checkout-currency"]) {
+      const val = el.getAttribute(attr);
+      if (val && val.trim().toLowerCase() !== cur) return true;
+    }
+    return false;
+  }
+
+  function queryElements(doc, sel) {
+    try {
+      if (typeof doc.querySelectorAll === "function") {
+        const list = Array.from(doc.querySelectorAll(sel) || []);
+        if (list.length > 0) return list;
+      }
+    } catch {}
+    try {
+      const single = doc.querySelector?.(sel);
+      return single ? [single] : [];
+    } catch {
+      return [];
+    }
   }
 
   function readCheckoutTotal(doc, currency = "usd") {
@@ -1876,21 +1969,20 @@ export function createDomDriver(win = globalThis) {
       "[data-testid='payment-total']",
     ];
     for (const sel of attrSelectors) {
-      try {
-        const el = doc.querySelector(sel);
-        if (!el) continue;
+      for (const el of queryElements(doc, sel)) {
+        if (!el || isSubtotalElement(el) || hasConflictingCurrencyAttr(el, currency)) continue;
         for (const attr of ["data-stripe-total-amount", "data-checkout-total", "data-total-cents", "data-amount-cents"]) {
-          const rawAttr = el.getAttribute(attr);
-          if (rawAttr !== null && /^\d+$/.test(rawAttr.trim())) {
+          const rawAttr = el.getAttribute?.(attr);
+          if (rawAttr !== null && rawAttr !== undefined && /^\d+$/.test(rawAttr.trim())) {
             return Number(rawAttr.trim());
           }
         }
         const parsed = parseMinorUnitsFromText(el.innerText || el.textContent || "", currency);
         if (parsed !== null) return parsed;
-      } catch {}
+      }
     }
 
-    // 2. Stripe Checkout / common total containers
+    // 2. Stripe Checkout / common total containers (excluding subtotal / sub-total elements)
     const commonSelectors = [
       ".OrderSummary-totalAmount",
       ".ProductSummary-totalAmount",
@@ -1902,18 +1994,18 @@ export function createDomDriver(win = globalThis) {
       "#order-total",
     ];
     for (const sel of commonSelectors) {
-      try {
-        const el = doc.querySelector(sel);
-        if (!el) continue;
+      for (const el of queryElements(doc, sel)) {
+        if (!el || isSubtotalElement(el) || hasConflictingCurrencyAttr(el, currency)) continue;
         const parsed = parseMinorUnitsFromText(el.innerText || el.textContent || "", currency);
         if (parsed !== null) return parsed;
-      } catch {}
+      }
     }
 
     // 3. Submit button text containing an explicit amount (e.g. "Pay $35.00")
     try {
       const buttons = doc.querySelectorAll("button, input[type='submit']");
       for (const btn of buttons) {
+        if (isSubtotalElement(btn)) continue;
         const txt = cleanText(btn.innerText || btn.textContent || btn.value || "", 120);
         if (/\b(pay|subscribe|place order|complete)\b/i.test(txt)) {
           const parsed = parseMinorUnitsFromText(txt, currency);
@@ -1970,13 +2062,34 @@ export function createDomDriver(win = globalThis) {
     const pageTotal = readCheckoutTotal(doc, opts.currency || "usd");
     return {
       ok: true,
-      supported: Boolean(merchantAccountId && (isStripeFrame || hasLptInput)),
+      // Strictly require an allowed *.stripe.com frame (or loopback when allowLocalHttp is set).
+      supported: Boolean(merchantAccountId && isStripeFrame),
       isStripeFrame,
       ...(merchantAccountId && { merchantAccountId }),
       hasLptInput,
       ...(pageTotal !== null && { pageTotal }),
       merchantName: cleanText(doc.title || "", 120),
     };
+  }
+
+  function verifyCheckoutTotal(opts = {}) {
+    const doc = win.document;
+    if (!doc?.documentElement) return { ok: false, error: "No document available." };
+    const currency = opts.currency || "usd";
+    const expectedAmount = Number.isInteger(opts.expectedAmount) ? opts.expectedAmount : null;
+    const pageTotal = readCheckoutTotal(doc, currency);
+    if (pageTotal === null) {
+      return { ok: true, pageTotal: null, matches: false, submitRefused: "total_unreadable" };
+    }
+    if (expectedAmount !== null && pageTotal !== expectedAmount) {
+      return { ok: true, pageTotal, matches: false, submitRefused: "amount_mismatch" };
+    }
+    return { ok: true, pageTotal, matches: true };
+  }
+
+  function markPaymentLocked() {
+    docHadSensitiveFill = true;
+    return { ok: true, docToken };
   }
 
   function fillLinkPayDom(opts = {}) {
@@ -2016,6 +2129,31 @@ export function createDomDriver(win = globalThis) {
         return { ok: false, code: "no_lpt_input", error: "No link_pay_token input found in this frame." };
       }
 
+      // Verify ±0 checkout total BEFORE injecting the Link Pay Token when submit is requested.
+      const pageTotal = readCheckoutTotal(doc, currency);
+      if (opts.submit === true && opts.skipPreVerify !== true) {
+        if (pageTotal === null) {
+          return {
+            ok: true,
+            filled: false,
+            method: "stripe_dom",
+            pageTotal: null,
+            submitted: false,
+            submitRefused: "total_unreadable",
+          };
+        }
+        if (expectedAmount !== null && pageTotal !== expectedAmount) {
+          return {
+            ok: true,
+            filled: false,
+            method: "stripe_dom",
+            pageTotal,
+            submitted: false,
+            submitRefused: "amount_mismatch",
+          };
+        }
+      }
+
       const elWin = getWin(input, win);
       setNativeValue(input, token, elWin);
       const meta = { kind: "secret", wasPassword: false };
@@ -2025,24 +2163,17 @@ export function createDomDriver(win = globalThis) {
       input.dispatchEvent(makeInputEvent(elWin, "input", { bubbles: true, composed: true, inputType: "insertText" }));
       input.dispatchEvent(new (elWin?.Event || Event)("change", { bubbles: true }));
 
-      const pageTotal = readCheckoutTotal(doc, currency);
       let submitted = false;
       let submitRefused = "";
       if (opts.submit === true) {
-        if (pageTotal === null) {
-          submitRefused = "total_unreadable";
-        } else if (expectedAmount !== null && pageTotal !== expectedAmount) {
-          submitRefused = "amount_mismatch";
+        const btn = findPaySubmitButton(doc);
+        if (btn) {
+          dispatchPointerClickSequence(btn, elWin, null, false);
+          submitted = true;
+        } else if (dispatchSubmitOnForm(input)) {
+          submitted = true;
         } else {
-          const btn = findPaySubmitButton(doc);
-          if (btn) {
-            dispatchPointerClickSequence(btn, elWin, null, false);
-            submitted = true;
-          } else if (dispatchSubmitOnForm(input)) {
-            submitted = true;
-          } else {
-            submitRefused = "no_submit_button";
-          }
+          submitRefused = "no_submit_button";
         }
       }
 
@@ -2066,19 +2197,32 @@ export function createDomDriver(win = globalThis) {
     const currency = opts.currency || "usd";
     const expectedAmount = Number.isInteger(opts.expectedAmount) ? opts.expectedAmount : null;
     if (!doc?.documentElement) return { ok: false, error: "No document available." };
-    const pageTotal = readCheckoutTotal(doc, currency);
-    if (pageTotal === null) {
+    const localTotal = readCheckoutTotal(doc, currency);
+    let pageTotal = localTotal;
+    if (localTotal !== null) {
+      if (expectedAmount !== null && localTotal !== expectedAmount) {
+        return { ok: true, submitted: false, submitRefused: "amount_mismatch", pageTotal: localTotal };
+      }
+    } else if (
+      Number.isInteger(opts.preVerifiedTotal) &&
+      (expectedAmount === null || opts.preVerifiedTotal === expectedAmount)
+    ) {
+      pageTotal = opts.preVerifiedTotal;
+    } else {
       return { ok: true, submitted: false, submitRefused: "total_unreadable", pageTotal: null };
     }
-    if (expectedAmount !== null && pageTotal !== expectedAmount) {
-      return { ok: true, submitted: false, submitRefused: "amount_mismatch", pageTotal };
-    }
     const btn = findPaySubmitButton(doc);
-    if (!btn) {
-      return { ok: true, submitted: false, submitRefused: "no_submit_button", pageTotal };
+    if (btn) {
+      dispatchPointerClickSequence(btn, win, null, false);
+      return { ok: true, submitted: true, pageTotal };
     }
-    dispatchPointerClickSequence(btn, win, null, false);
-    return { ok: true, submitted: true, pageTotal };
+    const lptInput = doc.querySelector(
+      "input[name='link_pay_token'], input[data-stripe-link-pay-token], input#link_pay_token",
+    );
+    if (lptInput && dispatchSubmitOnForm(lptInput)) {
+      return { ok: true, submitted: true, pageTotal };
+    }
+    return { ok: true, submitted: false, submitRefused: "no_submit_button", pageTotal };
   }
 
   function dispatch(action, payload = {}) {
@@ -2105,6 +2249,10 @@ export function createDomDriver(win = globalThis) {
         return secretStatus(payload);
       case "inspectLinkPayDom":
         return inspectLinkPayDom(payload);
+      case "verifyCheckoutTotal":
+        return verifyCheckoutTotal(payload);
+      case "markPaymentLocked":
+        return markPaymentLocked(payload);
       case "fillLinkPayDom":
         return fillLinkPayDom(payload);
       case "submitCheckoutVerified":
@@ -2129,8 +2277,12 @@ export function createDomDriver(win = globalThis) {
     secureFill,
     secretStatus,
     inspectLinkPayDom,
+    verifyCheckoutTotal,
+    markPaymentLocked,
     fillLinkPayDom,
     submitCheckoutVerified,
+    readCheckoutTotal,
+    parseMinorUnitsFromText,
     dispatch,
   };
 }

@@ -2,11 +2,29 @@
 // Connects a personal Stripe Link wallet via OAuth 2.0 device flow (no client secret).
 // Tokens remain sealed in vault.mjs on the host and never enter the renderer.
 import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, CreditCard, ExternalLink, History, Link2, RefreshCw, ShieldAlert, Unlink } from "lucide-react";
+import { CheckCircle2, CreditCard, ExternalLink, History, Link2, Lock, RefreshCw, ShieldAlert, Unlink } from "lucide-react";
 import type { LinkPaymentAuditEntry, LinkWalletStatus } from "./types";
+import { useAsk } from "./Pages";
 import { Group, errorText } from "./SettingsRows";
 
 const api = window.botkins;
+const ALLOWED_LINK_HOSTS = new Set(["app.link.com", "login.link.com", "link.com"]);
+
+function isAllowedLinkUrl(raw?: string | null): boolean {
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:" && ALLOWED_LINK_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+function openAllowedLink(raw?: string | null) {
+  if (isAllowedLinkUrl(raw) && api?.openLink) {
+    void api.openLink(raw!);
+  }
+}
 
 function formatAmount(amount: number, currency = "usd"): string {
   const code = (currency || "usd").toUpperCase();
@@ -48,18 +66,21 @@ export function LinkWalletSection({
   initialWallet?: LinkWalletStatus;
   initialAudit?: LinkPaymentAuditEntry[];
 } = {}) {
+  const dialogs = useAsk();
   const [wallet, setWallet] = useState<LinkWalletStatus | undefined>(initialWallet);
   const [audit, setAudit] = useState<LinkPaymentAuditEntry[] | undefined>(initialAudit);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const pollTimer = useRef<number | null>(null);
+  const pollingId = useRef<string | null>(null);
 
   const stopPolling = () => {
     if (pollTimer.current != null) {
       window.clearTimeout(pollTimer.current);
       pollTimer.current = null;
     }
+    pollingId.current = null;
   };
 
   const loadWallet = async (refresh = false) => {
@@ -82,14 +103,10 @@ export function LinkWalletSection({
     }
   };
 
-  useEffect(() => {
-    if (!initialWallet) void loadWallet(false);
-    if (!initialAudit) void loadAudit();
-    return () => stopPolling();
-  }, []);
-
   const schedulePoll = (id: string, intervalSec: number) => {
+    if (!api?.linkWalletConnectPoll) return;
     stopPolling();
+    pollingId.current = id;
     pollTimer.current = window.setTimeout(async () => {
       try {
         const res = await api.linkWalletConnectPoll(id);
@@ -114,6 +131,23 @@ export function LinkWalletSection({
     }, Math.max(1000, (intervalSec || 5) * 1000));
   };
 
+  useEffect(() => {
+    if (!initialWallet) void loadWallet(false);
+    if (!initialAudit) void loadAudit();
+    return () => stopPolling();
+  }, []);
+
+  // Resume device-flow polling automatically if Settings opens while sign-in is already pending.
+  useEffect(() => {
+    if (wallet?.pending?.id && !wallet.connected && !wallet.vaultLocked) {
+      if (pollingId.current !== wallet.pending.id) {
+        schedulePoll(wallet.pending.id, wallet.pending.intervalSec);
+      }
+    } else if (!wallet?.pending) {
+      stopPolling();
+    }
+  }, [wallet?.pending?.id, wallet?.pending?.intervalSec, wallet?.connected, wallet?.vaultLocked]);
+
   const startConnect = async () => {
     setBusy(true);
     setError("");
@@ -122,7 +156,7 @@ export function LinkWalletSection({
       const pending = await api.linkWalletConnectStart();
       setWallet((prev) => ({ ...(prev ?? { connected: false }), connected: false, pending }));
       const url = pending.verificationUrlComplete || pending.verificationUrl;
-      if (url && api.openLink) void api.openLink(url);
+      openAllowedLink(url);
       schedulePoll(pending.id, pending.intervalSec);
     } catch (e) {
       setError(errorText(e));
@@ -142,6 +176,13 @@ export function LinkWalletSection({
   };
 
   const disconnect = async () => {
+    const ok = await dialogs.ask({
+      title: "Disconnect Link wallet?",
+      body: "Revokes your Link session and wipes its sealed tokens from this computer's vault.",
+      confirm: "Disconnect",
+      danger: true,
+    });
+    if (!ok) return;
     setBusy(true);
     setError("");
     setNote("");
@@ -203,11 +244,11 @@ export function LinkWalletSection({
                     ].filter(Boolean).join(" · ")}
                   </small>
                 )}
-                {wallet.verificationRequirement?.actionUrl && (
+                {isAllowedLinkUrl(wallet.verificationRequirement?.actionUrl) && (
                   <button
                     type="button"
                     className="set-link scred-guide"
-                    onClick={() => void api.openLink(wallet.verificationRequirement!.actionUrl!)}
+                    onClick={() => openAllowedLink(wallet.verificationRequirement!.actionUrl)}
                   >
                     <ShieldAlert size={12} aria-hidden="true" />
                     Complete verification in Link
@@ -222,6 +263,19 @@ export function LinkWalletSection({
               </div>
             </div>
           </>
+        ) : wallet.vaultLocked ? (
+          <div className="set-row scred-manager" role="group" aria-label="Link wallet locked">
+            <span className="scred-mark" aria-hidden="true">
+              <Lock size={17} />
+            </span>
+            <div className="set-label">
+              <span className="int-title">
+                <span className="set-name">Link by Stripe</span>
+                <span className="set-pill warn">Vault locked</span>
+              </span>
+              <small>Unlock or reset the Botkins credential vault above before connecting or using Link.</small>
+            </div>
+          </div>
         ) : wallet.pending ? (
           <div className="set-row scred-manager" role="group" aria-label="Link wallet sign-in">
             <span className="scred-mark" aria-hidden="true">
@@ -237,14 +291,16 @@ export function LinkWalletSection({
               </small>
             </div>
             <div className="set-control">
-              <button
-                type="button"
-                className="set-button primary"
-                onClick={() => void api.openLink(wallet.pending!.verificationUrlComplete || wallet.pending!.verificationUrl)}
-              >
-                <ExternalLink size={14} aria-hidden="true" />
-                Open Link
-              </button>
+              {isAllowedLinkUrl(wallet.pending.verificationUrlComplete || wallet.pending.verificationUrl) && (
+                <button
+                  type="button"
+                  className="set-button primary"
+                  onClick={() => openAllowedLink(wallet.pending!.verificationUrlComplete || wallet.pending!.verificationUrl)}
+                >
+                  <ExternalLink size={14} aria-hidden="true" />
+                  Open Link
+                </button>
+              )}
               <button type="button" className="set-button" onClick={() => void cancelConnect()}>
                 Cancel
               </button>
@@ -331,6 +387,7 @@ export function LinkWalletSection({
           ))
         )}
       </Group>
+      {dialogs.node}
     </>
   );
 }

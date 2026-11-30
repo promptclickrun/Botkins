@@ -721,6 +721,7 @@ export const CHANGES = {
   "protonPass.disconnect": () => "Proton Pass",
   // Link Agent Wallet / payments: never logs tokens or card values.
   "payments.connectStart": null,
+  "payments.connectPoll": null,
   "payments.connectCancel": null,
   "payments.disconnect": null,
   "payments.cancel": 0,
@@ -870,7 +871,7 @@ export const MORE_READS = {
   // (Channel Hooks, control-channels.mjs)
   channels: ["channels.list", "channels.remoteBots", "channels.pair.list", "channels.test", "channels.logs", "channels.destinations"],
   // (Link Agent Wallet / payments, control-payments.mjs)
-  payments: ["payments.status", "payments.connectPoll", "payments.list", "payments.audit"],
+  payments: ["payments.status", "payments.list", "payments.audit"],
 };
 READS.push(...Object.values(MORE_READS).flat());
 
