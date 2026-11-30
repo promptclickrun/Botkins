@@ -24,6 +24,7 @@ A hill climb: make one small change, measure whether friction drops, keep it if 
 7. **Log.** `hill_log` with target, change, why (quote the person), watch and undo.
    - `watch` is a case-insensitive regex for the signals this change should stop (`gmail.*401`, `central|time ?zone`). It makes the score specific. Skip it only when there is no clear signal.
    - `undo` restores the old state: the exact text replaced, "remove the line starting 'Give times'", or "memory_forget 'Central'".
+   - `revalidate` says when the lesson may stop holding ("if the person moves", "when the Gmail tool is replaced"). On a later retro, when that has happened, take the change back or replace it.
 8. **Close.** `hill_reviewed` (with the time you were given, on a started review). Report in at most five lines what you kept, took back, added and skipped.
 
 ## Where a lesson goes

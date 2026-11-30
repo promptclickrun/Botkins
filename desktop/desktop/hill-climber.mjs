@@ -395,7 +395,7 @@ export class HillClimber {
       target,
       change: scrub(clip(entry.change, 600)),
       why: scrub(clip(entry.why, 600)),
-      ...Object.fromEntries(["evidence", "watch", "undo"].filter((k) => typeof entry[k] === "string" && entry[k]).map((k) => [k, scrub(clip(entry[k], 600))])),
+      ...Object.fromEntries(["evidence", "watch", "undo", "revalidate"].filter((k) => typeof entry[k] === "string" && entry[k]).map((k) => [k, scrub(clip(entry[k], 600))])),
       scope: scopeOf(target, entry.scope),
       ...extra,
     };
@@ -428,7 +428,7 @@ export class HillClimber {
         const before = windowStats(signals, state.turns, changeDay - windowDays * DAY, changeDay, watch);
         const after = windowStats(signals, state.turns, changeDay + DAY, Math.min(now + 1, changeDay + DAY + windowDays * DAY), watch);
         const [verdict, reason] = judge(before, after, watch, minTurns);
-        return { id: c.id, at: c.at, target: c.target, change: c.change, scope: c.scope, ...(c.undo && { undo: c.undo }), ...(c.watch && { watch: c.watch }), before, after, verdict, reason };
+        return { id: c.id, at: c.at, target: c.target, change: c.change, scope: c.scope, ...(c.undo && { undo: c.undo }), ...(c.watch && { watch: c.watch }), ...(c.revalidate && { revalidate: c.revalidate }), before, after, verdict, reason };
       });
   }
 
@@ -663,8 +663,8 @@ export class HillClimber {
       tool("hill_score", "Score your open self-improvement changes: friction per 100 turns before and after each, with a keep, revert or wait verdict.", {}, [], () => ({ changes: this.score(botId) })),
       tool(
         "hill_log",
-        "Record a change you just made to improve: target (memory, AGENTS.md, USER.md, or what it is), change (one line), why (the evidence), watch (a case-insensitive regex for the signals it should stop), undo (how to reverse it).",
-        { target: str, change: str, why: str, evidence: str, watch: str, undo: str, scope: { type: "string", enum: ["own", "shared"] } },
+        "Record a change you just made to improve: target (memory, AGENTS.md, USER.md, or what it is), change (one line), why (the evidence), watch (a case-insensitive regex for the signals it should stop), undo (how to reverse it), revalidate (when the lesson may stop holding, such as \"if the person moves\").",
+        { target: str, change: str, why: str, evidence: str, watch: str, undo: str, revalidate: str, scope: { type: "string", enum: ["own", "shared"] } },
         ["target", "change", "why"],
         (args) => {
           if (job) {

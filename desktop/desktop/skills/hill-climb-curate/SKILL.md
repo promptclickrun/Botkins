@@ -9,7 +9,7 @@ Learning helps only if what you keep stays short, current and loadable. This pas
 2. **Find the waste.**
    - Duplicates: the same rule in memory and AGENTS.md.
    - Contradictions: an older line the person later reversed. The newer evidence wins.
-   - Stale facts: a finished project, an old address, a tool that's gone.
+   - Stale facts: a finished project, an old address, a tool that's gone, or a logged change whose `revalidate` condition has come true.
    - Vague rules that change nothing ("be careful", "be thorough").
    - Files over budget: AGENTS.md about 60 lines, USER.md about 40.
 3. **Plan** a short list of edits: merge, cut, sharpen, move to a better home.
