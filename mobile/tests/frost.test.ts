@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { buildFrostBands, buildFrostVeil } from "../src/ui/frostBands";
+import { buildFrostBands, buildFrostVeil, FROST_INTENSITIES, frostBandHeight } from "../src/ui/frostBands";
 
 test("progressive frost builds strictly decreasing overlapping blur bands with increasing intensity", () => {
   const bands = buildFrostBands(97, 140);
@@ -28,6 +28,31 @@ test("progressive frost handles zero, tiny, and collapsed whole/end ranges witho
   }
 });
 
+test("frostBandHeight interpolates continuously across dynamic transitions without jumps", () => {
+  // Portrait carousel expanded (98, 130) -> tucked pill (56, 81), and landscape (28, 52) -> (0, 19).
+  for (const [from, to] of [
+    [[98, 130], [56, 81]],
+    [[28, 52], [0, 19]],
+    [[38, 64], [74, 100]],
+  ] as const) {
+    let prev = FROST_INTENSITIES.map((_, i) => frostBandHeight(i, from[0], from[1]));
+    for (let step = 1; step <= 20; step++) {
+      const t = step / 20;
+      const whole = from[0] + (to[0] - from[0]) * t;
+      const end = from[1] + (to[1] - from[1]) * t;
+      const heights = FROST_INTENSITIES.map((_, i) => frostBandHeight(i, whole, end));
+      for (let i = 0; i < heights.length; i++) {
+        assert.ok(heights[i] > 0 && heights[i] <= end + 0.001);
+        if (i > 0) assert.ok(heights[i] < heights[i - 1], "bands stay strictly ordered throughout animation");
+        assert.ok(Math.abs(heights[i] - prev[i]) < 4, "no discontinuous jump between adjacent animation frames");
+      }
+      prev = heights;
+    }
+  }
+  assert.equal(frostBandHeight(0, 0, 0), 0);
+  assert.equal(frostBandHeight(0, 10, -5), 0);
+});
+
 test("frost veil mirrors stops cleanly between top and bottom edges and stays translucent with live blur", () => {
   const topLive = buildFrostVeil("top", false, true);
   const bottomLive = buildFrostVeil("bottom", false, true);
@@ -46,9 +71,10 @@ test("frost veil mirrors stops cleanly between top and bottom edges and stays tr
   assert.equal(fallback.alphas.at(-1), 0);
 });
 
-test("Frost does not wrap BlurView inside MaskedView (CALayer.mask breaks UIVisualEffectView on iOS)", () => {
+test("Frost keeps unmasked BlurViews mounted with stable slot keys during dynamic resizing", () => {
   const source = readFileSync(new URL("../src/ui/Frost.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(source, /MaskedView|masked-view/);
+  assert.doesNotMatch(source, /key=\{band\.height\}/, "height-keyed BlurViews would unmount/remount on resize");
   assert.match(source, /systemUltraThinMaterialLight/);
   assert.match(source, /systemUltraThinMaterialDark/);
 });

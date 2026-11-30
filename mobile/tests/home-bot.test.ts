@@ -77,18 +77,29 @@ test("the message box leaves the tab bar's room once, and only the home indicato
   assert.equal(chatDockRoom({ bottom: 0, tabRoom: 64, pane: false, nativeTabInset: true, pad: 8 }), 0);
 });
 
-test("the frost is whole to the middle of the buttons and gone by the foot of the faces", () => {
+test("the frost adapts tightly to the carousel, collapsed pill, and bottom chat chrome", () => {
   const top = 66;
   const rowTop = 54;
   const frost = frostOf(top);
-  assert.equal(frost.whole, rowTop + STRIP.face / 2, "the buttons are centered on the raised faces");
-  assert.equal(frost.end, rowTop + STRIP.face, "the name tag, tucked over the foot of the face, stands on sharp text");
-  assert.equal(frostOf(4).whole, STRIP.face / 2, "with no top inset the row starts at the screen edge");
-  // Tucked away, it moves up to sit behind the small pill: whole in the pill's upper half, gone a little under it.
-  assert.ok(frost.whole - frost.tuck > top && frost.whole - frost.tuck < top + TUCK.pill / 2);
-  assert.ok(frost.end - frost.tuck > top + TUCK.pill && frost.end - frost.tuck < top + TUCK.pill + 24);
-  // Under the message box and status capsule: strong blur behind the dock, feathered smoothly above it, and zero when unmeasured.
-  assert.deepEqual(frostUnder(150), { whole: 138, end: 184 });
+  // Expanded carousel: whole to the middle of the buttons, gone right where the name pill begins.
+  assert.equal(frost.expanded.whole, rowTop + STRIP.face / 2, "the buttons are centered on the raised faces");
+  assert.equal(frost.expanded.end, rowTop + STRIP.face - STRIP.tuck, "clears right where the tucked name pill starts");
+  assert.equal(frostOf(4).expanded.whole, STRIP.face / 2, "with no top inset the row starts at the screen edge");
+
+  // Collapsed pill: retracts behind the status bar and upper half of the pill so chat beside/below the pill stays crisp.
+  assert.ok(frost.tucked.whole > 0 && frost.tucked.whole < top, "status bar stays frosted when tucked");
+  assert.ok(frost.tucked.end > top && frost.tucked.end < top + TUCK.pill, "tucked blur finishes before the bottom of the pill");
+  assert.ok(frost.expanded.end - frost.tucked.end >= 45, "collapsing to pill reclaims substantial reading space");
+
+  // Bottom chrome: tight behind composer (and optional status capsule), finishing before the scroll-to-latest button (dock + 8).
+  const composerOnly = frostUnder(62);
+  assert.deepEqual(composerOnly, { whole: 40, end: 66 });
+  assert.ok(composerOnly.end < 62 + 8, "does not bleed into scroll-to-latest or chat lines above composer");
+
+  const withStatusCapsule = frostUnder(98);
+  assert.deepEqual(withStatusCapsule, { whole: 76, end: 102 });
+  assert.ok(withStatusCapsule.end < 98 + 8, "does not reach past StatusCapsule into scroll-to-latest");
+
   assert.equal(frostUnder(10).whole, 0);
   assert.deepEqual(frostUnder(0), { whole: 0, end: 0 });
 });
@@ -114,7 +125,9 @@ test("landscape keeps the bot row, its voice anchor and frost compact", () => {
     const face = rowFaceSize(width, height);
     assert.equal(face, 56);
     assert.equal(Math.round(faceScale(1, face) * face), STRIP.small);
-    assert.equal(frostOf(4, face).end, face);
+    const landscapeFrost = frostOf(4, face);
+    assert.equal(landscapeFrost.expanded.end, (face + STRIP.button) / 2);
+    assert.ok(landscapeFrost.tucked.end < landscapeFrost.expanded.end, "tucking in landscape also shrinks the top frost");
   }
   assert.equal(rowFaceSize(390, 844), STRIP.face);
   assert.equal(rowFaceSize(834, 1210), STRIP.face);
