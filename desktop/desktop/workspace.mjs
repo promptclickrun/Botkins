@@ -32,6 +32,8 @@ import { Plugins } from "./plugins.mjs";
 import { pluginTools } from "./plugin-tools.mjs";
 import { commandNames, matchScriptCommand, RESERVED_COMMANDS, runScriptCommand, scriptChoice, scriptCommandTools } from "./script-commands.mjs";
 import { SecureInputs } from "./secure-input.mjs";
+import { LinkWallet } from "./link-wallet.mjs";
+import { AgentPayments } from "./agent-payments.mjs";
 import { updateTools } from "./updates.mjs";
 import { profileContext } from "./bot-profile-files.mjs";
 import { Memory } from "./memory.mjs";
@@ -338,6 +340,21 @@ export class Workspace {
     // "turn" fires with {chat, run} when a reply finishes; "request" fires with an approval or question view.
     this.events = new EventEmitter();
     this.secureInputs = new SecureInputs(this, options?.secureUse, options);
+    this.linkWallet = options?.linkWallet ?? new LinkWallet({
+      dir,
+      vault: this.vault,
+      fetch: options?.linkFetch,
+      authBaseUrl: options?.linkAuthBaseUrl,
+      apiBaseUrl: options?.linkApiBaseUrl,
+      clientId: options?.linkClientId,
+      onChange: () => this.notify(),
+    });
+    this.agentPayments = new AgentPayments(this, {
+      linkWallet: () => this.linkWallet,
+      browserTools: options?.browserTools,
+      ...(options?.paymentPollIntervalMs !== undefined && { pollIntervalMs: options.paymentPollIntervalMs }),
+      ...(options?.paymentPollTimeoutMs !== undefined && { pollTimeoutMs: options.paymentPollTimeoutMs }),
+    });
     this.interactions = new Interactions(this);
     this.active = new Map();
     /** Ephemeral avatar emotes by chat id: { state, botId, at, seq, ttlMs, timer }. */
@@ -2006,6 +2023,7 @@ export class Workspace {
       ...safe(() => pluginTools(this, probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => scriptCommandTools(this, probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => this.secureInputs.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
+      ...safe(() => this.agentPayments.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
       ...safe(() => updateTools(this.updates, probeChat, probeRun, probeTask, () => probeTask, { catalog: true })),
       ...safe(() => this.panels.tools(probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => a2uiTools(this, probeBot, probeChat, probeRun, probeTask)),
@@ -2272,6 +2290,7 @@ export class Workspace {
           // A script command that a bot proposes: the person is shown the whole script (desktop/script-commands.mjs). The owner's alone.
           ...(access.member ? [] : scriptCommandTools(this, bot, chat, run, task)),
           ...this.secureInputs.tools(bot, chat, run, task),
+          ...this.agentPayments.tools(bot, chat, run, task),
           ...updateTools(this.updates, chat, run, task, () => this.active.get(chat.id)),
           ...this.panels.tools(bot, chat, run, task),
           ...a2uiTools(this, bot, chat, run, task),

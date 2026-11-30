@@ -318,6 +318,13 @@ export const WORKSPACE = {
   credentialGrants: cmd("credentials grants"),
   revokeCredentialGrant: cmd("credentials revoke"),
   credentialAudit: cmd("credentials audit"),
+  // ── Link Agent Wallet / payments (control-payments.mjs) ──
+  linkWalletStatus: cmd("payments status"),
+  ...each("linkWalletConnectStart linkWalletConnectPoll linkWalletConnectCancel", cmd("payments connect")),
+  linkWalletDisconnect: cmd("payments disconnect"),
+  linkWalletList: cmd("payments list"),
+  linkWalletCancel: cmd("payments cancel"),
+  linkWalletAudit: cmd("payments list"),
   passwordManagers: cmd("password-managers list"),
   ...each("protonPassInstallPlan protonPassInstall", cmd("password-managers install")),
   ...each("protonPassSignInStart protonPassSignInRead protonPassSignInInput protonPassSignInCancel", cmd("password-managers sign-in")),
@@ -712,6 +719,11 @@ export const CHANGES = {
   "credentials.managerLock": (args, value) => value?.id ?? args?.[0],
   "protonPass.install": () => "Proton Pass",
   "protonPass.disconnect": () => "Proton Pass",
+  // Link Agent Wallet / payments: never logs tokens or card values.
+  "payments.connectStart": null,
+  "payments.connectCancel": null,
+  "payments.disconnect": null,
+  "payments.cancel": 0,
   // The provider as the caller named it; the command that runs is the provider's own and is never in the line.
   "providers.install": 0,
   // The provider and the model service: `opencode/anthropic`.
@@ -857,6 +869,8 @@ export const MORE_READS = {
   hosts: ["hosts.status"],
   // (Channel Hooks, control-channels.mjs)
   channels: ["channels.list", "channels.remoteBots", "channels.pair.list", "channels.test", "channels.logs", "channels.destinations"],
+  // (Link Agent Wallet / payments, control-payments.mjs)
+  payments: ["payments.status", "payments.connectPoll", "payments.list", "payments.audit"],
 };
 READS.push(...Object.values(MORE_READS).flat());
 

@@ -46,6 +46,7 @@ import { useAsk } from "./Pages";
 import { Group, Sheet, errorText } from "./SettingsRows";
 import { ProtonManagerRow, ProtonPassSheet, protonCalls } from "./ProtonPassSetup";
 import { isUnsharedProtonVault, useProtonSetup } from "./proton-pass";
+import { LinkWalletSection } from "./LinkWalletSection";
 import "./savedcredentials.css";
 
 const api = window.botkins;
@@ -521,6 +522,7 @@ export default function SavedCredentials() {
       )}
       {dialogs.node}
       {proton.view && <ProtonPassSheet setup={proton} />}
+      <LinkWalletSection />
     </>
   );
 }

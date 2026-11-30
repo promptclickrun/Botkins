@@ -245,7 +245,7 @@ export const BROWSER_TOOLS = [
 
 const BY_NAME = new Map(BROWSER_TOOLS.map((tool) => [tool.name, tool]));
 const SAFE_SECURE_CODES = new Set(["origin_mismatch", "password_type_mismatch", "type_mismatch"]);
-const SAFE_SUBMIT_REFUSALS = new Set(["cross_site_action", "origin_changed"]);
+const SAFE_SUBMIT_REFUSALS = new Set(["cross_site_action", "origin_changed", "amount_mismatch", "total_unreadable", "no_submit_button"]);
 const ALLOWED_SECURE_KINDS = new Set([
   "text",
   "password",
@@ -486,6 +486,137 @@ export class BrowserTools {
     });
   }
 
+  /**
+   * Sends an internal `payment.inspect` ask to a connected enabled browser extension to check
+   * whether the tab exposes Link Pay Token support (WebMCP or Stripe DOM merchant account).
+   */
+  paymentInspect(deviceId, payload = {}, { signal } = {}) {
+    const device = this.enabledDevices().find((d) => d.id === String(deviceId || ""));
+    if (!device || !this.isLive(device.id)) {
+      return Promise.reject(new Error("The approved browser extension is no longer connected or enabled."));
+    }
+    if (this.pending.size >= MAX_ASKS) {
+      return Promise.reject(new Error("Too many browser tool calls are waiting. Try again in a moment."));
+    }
+    if (signal?.aborted) return Promise.reject(new Error("Stopped."));
+
+    const tabId = Number(payload?.tabId);
+    const origin = String(payload?.origin || "").trim();
+    if (!Number.isInteger(tabId) || tabId < 0) {
+      return Promise.reject(new Error("Invalid payment inspect payload."));
+    }
+
+    const id = randomBytes(9).toString("base64url");
+    const ask = {
+      id,
+      deviceId: device.id,
+      tool: "payment.inspect",
+      args: {
+        tabId,
+        ...(origin && { origin }),
+        ...(payload?.currency && { currency: String(payload.currency) }),
+        ...(payload?.allowLocalHttp === true && { allowLocalHttp: true }),
+      },
+      at: this.now(),
+    };
+
+    return new Promise((resolve, reject) => {
+      const done = (settle, value) => {
+        const entry = this.pending.get(id);
+        if (!entry) return;
+        this.pending.delete(id);
+        for (const timer of entry.timers) clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        this.changed();
+        settle(value);
+      };
+      const onAbort = () => done(reject, new Error("Stopped."));
+      const timers = [
+        setTimeout(() => done(reject, new Error(`Browser "${device.name}" didn't answer in time.`)), CALL_MS),
+      ];
+      for (const timer of timers) timer.unref?.();
+      signal?.addEventListener("abort", onAbort, { once: true });
+      this.pending.set(id, {
+        ask,
+        tool: { name: "payment.inspect", paymentInspect: true },
+        timers,
+        resolve: (value) => done(resolve, value),
+        reject: (error) => done(reject, error),
+      });
+      this.changed();
+    });
+  }
+
+  /**
+   * Sends a dedicated internal `payment.lptFill` ask with the Link Pay Token straight to a
+   * connected enabled browser extension. Zeroes the token and drops cached asks immediately.
+   */
+  paymentLptFill(deviceId, payload = {}, { signal } = {}) {
+    const device = this.enabledDevices().find((d) => d.id === String(deviceId || ""));
+    if (!device || !this.isLive(device.id)) {
+      return Promise.reject(new Error("The approved browser extension is no longer connected or enabled."));
+    }
+    if (this.pending.size >= MAX_ASKS) {
+      return Promise.reject(new Error("Too many browser tool calls are waiting. Try again in a moment."));
+    }
+    if (signal?.aborted) return Promise.reject(new Error("Stopped."));
+
+    const tabId = Number(payload?.tabId);
+    const origin = String(payload?.origin || "").trim();
+    const token = typeof payload?.token === "string" ? payload.token : "";
+    if (!Number.isInteger(tabId) || tabId < 0 || !token) {
+      return Promise.reject(new Error("Invalid payment fill payload."));
+    }
+
+    const id = randomBytes(9).toString("base64url");
+    const ask = {
+      id,
+      deviceId: device.id,
+      tool: "payment.lptFill",
+      args: {
+        tabId,
+        ...(origin && { origin }),
+        token,
+        ...(Number.isInteger(payload?.expectedAmount) && { expectedAmount: payload.expectedAmount }),
+        ...(payload?.currency && { currency: String(payload.currency) }),
+        ...(payload?.merchantAccountId && { merchantAccountId: String(payload.merchantAccountId) }),
+        submit: payload?.submit === true,
+        ...(payload?.allowLocalHttp === true && { allowLocalHttp: true }),
+      },
+      at: this.now(),
+    };
+
+    return new Promise((resolve, reject) => {
+      const done = (settle, value) => {
+        const entry = this.pending.get(id);
+        if (!entry) return;
+        this.pending.delete(id);
+        for (const timer of entry.timers) clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        ask.args.token = "";
+        delete ask.args.token;
+        // Drop cached asks JSON immediately so payment tokens are never retained in memory.
+        this.views.get(device.id)?.delete("asks");
+        this.changed();
+        settle(value);
+      };
+      const onAbort = () => done(reject, new Error("Stopped."));
+      const timers = [
+        setTimeout(() => done(reject, new Error(`Browser "${device.name}" didn't answer in time.`)), CALL_MS),
+      ];
+      for (const timer of timers) timer.unref?.();
+      signal?.addEventListener("abort", onAbort, { once: true });
+      this.pending.set(id, {
+        ask,
+        tool: { name: "payment.lptFill", paymentLptFill: true },
+        timers,
+        resolve: (value) => done(resolve, value),
+        reject: (error) => done(reject, error),
+      });
+      this.changed();
+    });
+  }
+
   /** Runs a browser tool call and waits for the extension to answer via `link.browser.answer`. */
   call(name, args = {}, { botId, chatId, signal } = {}) {
     const tool = BY_NAME.get(String(name));
@@ -553,6 +684,29 @@ export class BrowserTools {
       return entry.reject(error);
     }
     let result = answer.result ?? null;
+    if (entry.tool.paymentLptFill) {
+      const out = {
+        filled: result?.filled === true,
+        method: result?.method === "stripe_dom" ? "stripe_dom" : "webmcp",
+        submitted: result?.submitted === true,
+      };
+      if (Number.isInteger(result?.pageTotal)) out.pageTotal = result.pageTotal;
+      if (SAFE_SUBMIT_REFUSALS.has(result?.submitRefused)) out.submitRefused = result.submitRefused;
+      return entry.resolve(out);
+    }
+    if (entry.tool.paymentInspect) {
+      const out = {
+        supported: result?.supported === true,
+        ...(result?.method && { method: String(result.method).slice(0, 32) }),
+        ...(typeof result?.merchantAccountId === "string" && /^acct_[A-Za-z0-9_]+$/.test(result.merchantAccountId) && {
+          merchantAccountId: result.merchantAccountId,
+        }),
+        ...(typeof result?.merchantName === "string" && { merchantName: cleanLine(result.merchantName, 120) }),
+        ...(Number.isInteger(result?.pageTotal) && { pageTotal: result.pageTotal }),
+        ...(typeof result?.reason === "string" && { reason: cleanLine(result.reason, 200) }),
+      };
+      return entry.resolve(out);
+    }
     if (entry.tool.secure) {
       const allowed = entry.tool.allowedKeys;
       const filled = Array.isArray(result?.filled) ? result.filled.filter((k) => typeof k === "string" && allowed.has(k)) : [];

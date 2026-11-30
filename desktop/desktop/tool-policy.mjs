@@ -53,6 +53,7 @@ export const TOOL_FAMILIES = [
   { id: "computerUse", label: "Computer use", description: "Inspect and interact with native desktop apps.", aliases: ["computer_use"] },
   { id: "composio", label: "Connected apps", description: "Connect and call Composio and MCP app tools.", aliases: ["connects", "mcp"] },
   { id: "secureInputs", label: "Vault & passwords", description: "Saved credentials and secure input prompts.", aliases: ["vault", "secure_inputs"] },
+  { id: "payments", label: "Agent payments", description: "Stripe Link wallet spend requests and checkout fill.", aliases: ["link_payments", "linkWallet"] },
   { id: "plugins", label: "Plugins", description: "Search and propose Botkins plugins." },
   { id: "mcp", label: "MCP apps", description: "Tools provided by connected MCP servers." },
   { id: "scriptCommands", label: "Script commands", description: "List and propose approved shell script commands.", aliases: ["script_commands"] },
@@ -216,6 +217,11 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["browser_form", "secureInputs"],
   ["find_saved_credentials", "secureInputs"],
   ["use_credential", "secureInputs"],
+  // payments
+  ["payment_request", "payments"],
+  ["payment_status", "payments"],
+  ["payment_cancel", "payments"],
+  ["payment_fill", "payments"],
   // plugins
   ["search_plugins", "plugins"],
   ["propose_plugin", "plugins"],
@@ -268,7 +274,7 @@ const UNATTENDED_DENIED_TOOLS = new Set([
 ]);
 
 /** Families omitted completely in unattended runs (helper, panel refresh, routine, task, workflow). */
-const UNATTENDED_DENIED_FAMILIES = new Set(["plugins", "scriptCommands", "secureInputs"]);
+const UNATTENDED_DENIED_FAMILIES = new Set(["plugins", "scriptCommands", "secureInputs", "payments"]);
 
 /** Families omitted in helper, panel refresh, routine, or task runs (allowed in interactive workflow agent turns only if module allows). */
 const NON_INTERACTIVE_DENIED_FAMILIES = new Set(["updates", "sidepane", "reactions"]);
@@ -288,6 +294,7 @@ const PANEL_REFRESH_DENIED_FAMILIES = new Set([
   "routines",
   "updates",
   "secureInputs",
+  "payments",
   "scriptCommands",
   "plugins",
   "notes",
@@ -297,7 +304,7 @@ const PANEL_REFRESH_DENIED_FAMILIES = new Set([
 const PANEL_REFRESH_DENIED_TOOLS = new Set(["render_card", "today_routine", "today_remove", "ask_user"]);
 
 /** Tools restricted to the host owner (denied in member turns). */
-const OWNER_ONLY_FAMILIES = new Set(["notes", "scriptCommands", "browser", "computerUse", "claudeArtifacts"]);
+const OWNER_ONLY_FAMILIES = new Set(["notes", "scriptCommands", "browser", "computerUse", "claudeArtifacts", "payments"]);
 const OWNER_ONLY_TOOLS = new Set([
   "find_saved_credentials",
   "use_credential",
@@ -355,6 +362,7 @@ export function familyForTool(toolName, toolObj = null, catalogMap = null) {
   if (known) return known;
   if (name.startsWith("phone_")) return "phone";
   if (name.startsWith("imessage_") || name.startsWith("mail_")) return "mac";
+  if (name.startsWith("payment_")) return "payments";
   if (name.startsWith("browser_")) return "browser";
   if (name.startsWith("computer_")) return "computerUse";
   if (name.startsWith("routine_")) return "routines";

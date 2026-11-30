@@ -1986,6 +1986,22 @@ declare global {
       revokeCredentialGrant(id: string): Promise<boolean>;
       /** Recent credential use audit entries (who, what, where, when, outcome — never values). */
       credentialAudit(options?: { limit?: number; botId?: string; credentialId?: string }): Promise<CredentialAuditEntry[]>;
+      /** Stripe Link Agent Wallet connection status, spend limits, and verification status (never tokens). */
+      linkWalletStatus(options?: { refresh?: boolean }): Promise<LinkWalletStatus>;
+      /** Start Link OAuth device-flow sign-in (returns public URL + user_code only). */
+      linkWalletConnectStart(): Promise<NonNullable<LinkWalletStatus["pending"]>>;
+      /** Poll active Link OAuth device-flow sign-in once. */
+      linkWalletConnectPoll(id?: string): Promise<{ status: string; intervalSec?: number; error?: string; wallet?: LinkWalletStatus }>;
+      /** Cancel pending Link OAuth device-flow sign-in. */
+      linkWalletConnectCancel(): Promise<{ cancelled: boolean }>;
+      /** Revoke and wipe connected Link wallet tokens from the vault. */
+      linkWalletDisconnect(): Promise<{ disconnected: boolean; revoked: boolean }>;
+      /** List recent spend requests from Link (metadata only). */
+      linkWalletList(options?: { includeHistory?: boolean }): Promise<Array<Record<string, unknown>>>;
+      /** Cancel an open Link spend request by ID. */
+      linkWalletCancel(id: string): Promise<Record<string, unknown>>;
+      /** Local agent payment audit log entries (never contains PAN, CVC, or tokens). */
+      linkWalletAudit(options?: { limit?: number }): Promise<LinkPaymentAuditEntry[]>;
       /** Adds the servers in pasted MCP JSON ({ "mcpServers": { … } }). */
       importMcpServers(json: string): Promise<{ added: string[]; skipped: string[] }>;
       /** Asks for a JSON file and adds its servers. null when the person cancels. */
@@ -2514,6 +2530,62 @@ export type CredentialGrant = {
   expiresAt?: number | null;
   lastUsedAt?: number | null;
 };
+export type LinkSpendLimitWindow = {
+  limit: number | null;
+  used?: number;
+  remaining?: number | null;
+};
+
+export type LinkWalletStatus = {
+  connected: boolean;
+  vaultLocked?: boolean;
+  email?: string | null;
+  name?: string | null;
+  scope?: string;
+  connectedAt?: number | null;
+  defaultCurrency?: string;
+  spendLimits?: {
+    per_transaction?: { limit: number | null };
+    daily?: LinkSpendLimitWindow;
+    thirty_day?: LinkSpendLimitWindow;
+  } | null;
+  verificationRequirement?: {
+    status: string;
+    actionUrl?: string | null;
+  } | null;
+  lastCheckedAt?: number | null;
+  error?: string;
+  pending?: {
+    id: string;
+    userCode: string;
+    verificationUrl: string;
+    verificationUrlComplete: string;
+    expiresAt: number;
+    intervalSec: number;
+    status: string;
+    error?: string | null;
+  } | null;
+};
+
+export type LinkPaymentAuditEntry = {
+  id: string;
+  spendRequestId: string;
+  merchant: string;
+  merchantUrl?: string;
+  amount: number;
+  currency: string;
+  credentialType: "link_pay_token" | "card";
+  status: string;
+  action?: string;
+  chatId?: string;
+  botId?: string;
+  botName?: string;
+  cardBrand?: string;
+  cardLast4?: string;
+  note?: string;
+  at: number;
+};
+
 export type CredentialAuditEntry = {
   id: string;
   at: number;

@@ -5,7 +5,7 @@
 
 import { isSameSite } from "./site.mjs";
 
-export const DRIVER_VERSION = "0.3.0";
+export const DRIVER_VERSION = "0.4.0";
 
 const BLOCKED_IFRAME_SCHEMES = [
   "chrome-extension:",
@@ -1830,6 +1830,257 @@ export function createDomDriver(win = globalThis) {
     }
   }
 
+  function isStripeHost(hostname) {
+    const h = String(hostname || "").toLowerCase();
+    return h === "stripe.com" || h.endsWith(".stripe.com");
+  }
+
+  function isAllowedLptFrame(allowLocalHttp) {
+    try {
+      const loc = win.location;
+      if (!loc) return false;
+      if (loc.protocol === "https:" && isStripeHost(loc.hostname)) return true;
+      if (allowLocalHttp && (loc.protocol === "http:" || loc.protocol === "https:") && isLoopbackHost(loc.hostname)) return true;
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  function parseMinorUnitsFromText(raw, currency = "usd") {
+    if (typeof raw !== "string") return null;
+    const cleaned = raw.replace(/\s+/g, " ").trim();
+    if (!cleaned) return null;
+    // Match currency amounts like $35.00, US$1,234.56, 35.00 USD, €19.99, ¥500
+    const m = cleaned.match(/(?:US\$|CA\$|AU\$|A\$|C\$|[$€£¥])\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)/i)
+      || cleaned.match(/\b([0-9]{1,3}(?:,[0-9]{3})*\.[0-9]{2}|[0-9]+\.[0-9]{2})\s*(?:USD|CAD|AUD|MXN|SGD|EUR|GBP)\b/i);
+    if (!m) return null;
+    const numStr = m[1].replace(/,/g, "");
+    const val = Number(numStr);
+    if (!Number.isFinite(val) || val < 0) return null;
+    const zeroDecimal = new Set(["jpy", "krw", "vnd", "clp", "bif", "djf", "gnf", "kmf", "mga", "pyg", "rwf", "ugx", "vuv", "xaf", "xof", "xpf"]);
+    const cur = String(currency || "usd").toLowerCase();
+    return zeroDecimal.has(cur) ? Math.round(val) : Math.round(val * 100);
+  }
+
+  function readCheckoutTotal(doc, currency = "usd") {
+    if (!doc) return null;
+    // 1. Explicit structured data attributes (data-stripe-total-amount / data-checkout-total / data-amount-cents)
+    const attrSelectors = [
+      "[data-stripe-total-amount]",
+      "[data-checkout-total]",
+      "[data-total-cents]",
+      "[data-amount-cents]",
+      "[data-testid='order-total']",
+      "[data-testid='checkout-total']",
+      "[data-testid='payment-total']",
+    ];
+    for (const sel of attrSelectors) {
+      try {
+        const el = doc.querySelector(sel);
+        if (!el) continue;
+        for (const attr of ["data-stripe-total-amount", "data-checkout-total", "data-total-cents", "data-amount-cents"]) {
+          const rawAttr = el.getAttribute(attr);
+          if (rawAttr !== null && /^\d+$/.test(rawAttr.trim())) {
+            return Number(rawAttr.trim());
+          }
+        }
+        const parsed = parseMinorUnitsFromText(el.innerText || el.textContent || "", currency);
+        if (parsed !== null) return parsed;
+      } catch {}
+    }
+
+    // 2. Stripe Checkout / common total containers
+    const commonSelectors = [
+      ".OrderSummary-totalAmount",
+      ".ProductSummary-totalAmount",
+      "[class*='totalAmount' i]",
+      "[class*='order-total' i]",
+      "[class*='checkout-total' i]",
+      "[aria-label*='total' i]",
+      "#total-amount",
+      "#order-total",
+    ];
+    for (const sel of commonSelectors) {
+      try {
+        const el = doc.querySelector(sel);
+        if (!el) continue;
+        const parsed = parseMinorUnitsFromText(el.innerText || el.textContent || "", currency);
+        if (parsed !== null) return parsed;
+      } catch {}
+    }
+
+    // 3. Submit button text containing an explicit amount (e.g. "Pay $35.00")
+    try {
+      const buttons = doc.querySelectorAll("button, input[type='submit']");
+      for (const btn of buttons) {
+        const txt = cleanText(btn.innerText || btn.textContent || btn.value || "", 120);
+        if (/\b(pay|subscribe|place order|complete)\b/i.test(txt)) {
+          const parsed = parseMinorUnitsFromText(txt, currency);
+          if (parsed !== null) return parsed;
+        }
+      }
+    } catch {}
+
+    return null;
+  }
+
+  function findPaySubmitButton(doc) {
+    if (!doc) return null;
+    const explicit = [
+      "button[data-testid='hosted-payment-submit-button']",
+      "button[data-testid='pay-button']",
+      "button[type='submit']",
+      "input[type='submit']",
+    ];
+    for (const sel of explicit) {
+      try {
+        const list = doc.querySelectorAll(sel);
+        for (const btn of list) {
+          if (btn.disabled || !isElementVisible(btn, win)) continue;
+          return btn;
+        }
+      } catch {}
+    }
+    try {
+      const buttons = doc.querySelectorAll("button, [role='button']");
+      for (const btn of buttons) {
+        if (btn.disabled || !isElementVisible(btn, win)) continue;
+        const txt = cleanText(btn.innerText || btn.textContent || "", 80).toLowerCase();
+        if (/^(pay|subscribe|complete order|place order|checkout)\b/.test(txt)) return btn;
+      }
+    } catch {}
+    return null;
+  }
+
+  function inspectLinkPayDom(opts = {}) {
+    const doc = win.document;
+    const allowLocalHttp = opts.allowLocalHttp === true;
+    if (!doc?.documentElement) return { ok: true, supported: false, isStripeFrame: false };
+    const isStripeFrame = isAllowedLptFrame(allowLocalHttp);
+    let merchantAccountId = null;
+    try {
+      const el = doc.querySelector("[data-stripe-merchant-account]");
+      const attr = el?.getAttribute("data-stripe-merchant-account")?.trim();
+      if (attr && /^acct_[A-Za-z0-9_]+$/.test(attr)) merchantAccountId = attr;
+    } catch {}
+    const hasLptInput = Boolean(
+      doc.querySelector("input[name='link_pay_token'], input[data-stripe-link-pay-token], input#link_pay_token"),
+    );
+    const pageTotal = readCheckoutTotal(doc, opts.currency || "usd");
+    return {
+      ok: true,
+      supported: Boolean(merchantAccountId && (isStripeFrame || hasLptInput)),
+      isStripeFrame,
+      ...(merchantAccountId && { merchantAccountId }),
+      hasLptInput,
+      ...(pageTotal !== null && { pageTotal }),
+      merchantName: cleanText(doc.title || "", 120),
+    };
+  }
+
+  function fillLinkPayDom(opts = {}) {
+    const token = typeof opts.token === "string" ? opts.token : "";
+    const allowLocalHttp = opts.allowLocalHttp === true;
+    const currency = opts.currency || "usd";
+    const expectedAmount = Number.isInteger(opts.expectedAmount) ? opts.expectedAmount : null;
+    const expectedMerchant = typeof opts.merchantAccountId === "string" ? opts.merchantAccountId.trim() : "";
+    try {
+      if (!token) {
+        return { ok: false, code: "missing_token", error: "A Link Pay Token is required." };
+      }
+      if (!isAllowedLptFrame(allowLocalHttp)) {
+        return {
+          ok: false,
+          code: "disallowed_frame",
+          error: "Link Pay Token DOM fallback is restricted to *.stripe.com frames.",
+        };
+      }
+      const doc = win.document;
+      if (!doc?.documentElement) return { ok: false, code: "no_document", error: "No document available." };
+
+      const merchantEl = doc.querySelector("[data-stripe-merchant-account]");
+      const pageMerchant = merchantEl?.getAttribute("data-stripe-merchant-account")?.trim() || "";
+      if (expectedMerchant && pageMerchant && pageMerchant !== expectedMerchant) {
+        return {
+          ok: false,
+          code: "merchant_mismatch",
+          error: "Page merchant account does not match the approved spend request.",
+        };
+      }
+
+      const input = doc.querySelector(
+        "input[name='link_pay_token'], input[data-stripe-link-pay-token], input#link_pay_token",
+      );
+      if (!input) {
+        return { ok: false, code: "no_lpt_input", error: "No link_pay_token input found in this frame." };
+      }
+
+      const elWin = getWin(input, win);
+      setNativeValue(input, token, elWin);
+      const meta = { kind: "secret", wasPassword: false };
+      secretEntries.set(input, meta);
+      docHadSensitiveFill = true;
+      markSecretElement(input, meta, elWin);
+      input.dispatchEvent(makeInputEvent(elWin, "input", { bubbles: true, composed: true, inputType: "insertText" }));
+      input.dispatchEvent(new (elWin?.Event || Event)("change", { bubbles: true }));
+
+      const pageTotal = readCheckoutTotal(doc, currency);
+      let submitted = false;
+      let submitRefused = "";
+      if (opts.submit === true) {
+        if (pageTotal === null) {
+          submitRefused = "total_unreadable";
+        } else if (expectedAmount !== null && pageTotal !== expectedAmount) {
+          submitRefused = "amount_mismatch";
+        } else {
+          const btn = findPaySubmitButton(doc);
+          if (btn) {
+            dispatchPointerClickSequence(btn, elWin, null, false);
+            submitted = true;
+          } else if (dispatchSubmitOnForm(input)) {
+            submitted = true;
+          } else {
+            submitRefused = "no_submit_button";
+          }
+        }
+      }
+
+      return {
+        ok: true,
+        filled: true,
+        method: "stripe_dom",
+        docToken,
+        secretActive: true,
+        ...(pageTotal !== null && { pageTotal }),
+        submitted,
+        ...(submitRefused && { submitRefused }),
+      };
+    } finally {
+      if (opts && typeof opts === "object") opts.token = "";
+    }
+  }
+
+  function submitCheckoutVerified(opts = {}) {
+    const doc = win.document;
+    const currency = opts.currency || "usd";
+    const expectedAmount = Number.isInteger(opts.expectedAmount) ? opts.expectedAmount : null;
+    if (!doc?.documentElement) return { ok: false, error: "No document available." };
+    const pageTotal = readCheckoutTotal(doc, currency);
+    if (pageTotal === null) {
+      return { ok: true, submitted: false, submitRefused: "total_unreadable", pageTotal: null };
+    }
+    if (expectedAmount !== null && pageTotal !== expectedAmount) {
+      return { ok: true, submitted: false, submitRefused: "amount_mismatch", pageTotal };
+    }
+    const btn = findPaySubmitButton(doc);
+    if (!btn) {
+      return { ok: true, submitted: false, submitRefused: "no_submit_button", pageTotal };
+    }
+    dispatchPointerClickSequence(btn, win, null, false);
+    return { ok: true, submitted: true, pageTotal };
+  }
+
   function dispatch(action, payload = {}) {
     switch (action) {
       case "snapshot":
@@ -1852,6 +2103,12 @@ export function createDomDriver(win = globalThis) {
         return secureFill(payload);
       case "secretStatus":
         return secretStatus(payload);
+      case "inspectLinkPayDom":
+        return inspectLinkPayDom(payload);
+      case "fillLinkPayDom":
+        return fillLinkPayDom(payload);
+      case "submitCheckoutVerified":
+        return submitCheckoutVerified(payload);
       default:
         return { ok: false, error: `Unknown DOM driver action: ${action}` };
     }
@@ -1871,6 +2128,9 @@ export function createDomDriver(win = globalThis) {
     probe,
     secureFill,
     secretStatus,
+    inspectLinkPayDom,
+    fillLinkPayDom,
+    submitCheckoutVerified,
     dispatch,
   };
 }

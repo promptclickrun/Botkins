@@ -4885,6 +4885,59 @@ export class MockBackend {
       const list = id ? this.channelAudit.filter((e) => e.connectionId === id) : this.channelAudit;
       return structuredClone(list.slice(0, limit));
     },
+    linkWalletStatus() {
+      this._linkWallet ??= { connected: false, pending: null };
+      return structuredClone(this._linkWallet);
+    },
+    linkWalletConnectStart() {
+      const pending = {
+        id: "demo-link-device-1",
+        userCode: "BOTK-7421",
+        verificationUrl: "https://login.link.com/device",
+        verificationUrlComplete: "https://login.link.com/device?user_code=BOTK-7421",
+        expiresAt: now() + 600_000,
+        intervalSec: 2,
+        status: "pending",
+      };
+      this._linkWallet = { connected: false, pending };
+      return structuredClone(pending);
+    },
+    linkWalletConnectPoll() {
+      this._linkWallet = {
+        connected: true,
+        email: "alex@example.com",
+        name: "Alex",
+        defaultCurrency: "usd",
+        spendLimits: {
+          per_transaction: { limit: 50000 },
+          daily: { limit: 500000, used: 3500, remaining: 496500 },
+          thirty_day: { limit: 2000000, used: 3500, remaining: 1996500 },
+        },
+        verificationRequirement: { status: "complete", actionUrl: null },
+        pending: null,
+      };
+      return { status: "connected", wallet: structuredClone(this._linkWallet) };
+    },
+    linkWalletConnectCancel() {
+      this._linkWallet = { connected: false, pending: null };
+      return { cancelled: true };
+    },
+    linkWalletDisconnect() {
+      this._linkWallet = { connected: false, pending: null };
+      return { disconnected: true, revoked: true };
+    },
+    linkWalletList() {
+      this._linkPayments ??= [];
+      return structuredClone(this._linkPayments);
+    },
+    linkWalletCancel(id) {
+      return { id, status: "canceled" };
+    },
+    linkWalletAudit(options = {}) {
+      const limit = Math.max(1, Math.min(200, Number(options?.limit) || 50));
+      this._linkAudit ??= [];
+      return structuredClone(this._linkAudit.slice(0, limit));
+    },
     cacheInfo() {
       return { ...this.cache };
     },

@@ -94,6 +94,17 @@ export const CHANNEL_METHODS = [
   "channelPairList", "channelPairApprove", "channelPairDeny",
   "channelTest", "channelLogs", "channelNotifyDestinations",
 ];
+/** Link Agent Wallet & payments ("payments-v1", desktop/link-wallet.mjs). Strictly owner-only; tokens never leave the host. */
+export const PAYMENT_METHODS = [
+  "linkWalletStatus",
+  "linkWalletConnectStart",
+  "linkWalletConnectPoll",
+  "linkWalletConnectCancel",
+  "linkWalletDisconnect",
+  "linkWalletList",
+  "linkWalletCancel",
+  "linkWalletAudit",
+];
 /** How a new panel may start, and the limits of what people write into a space. */
 export const PANEL_STARTS = ["checklist", "tracker", "chart", "table", "notes", "app"];
 export const SPACE_SIZES = { name: 40, prompt: 4000, note: 2000, label: 80, state: 64 * 1024, stateKeys: 200 };
@@ -126,6 +137,8 @@ export const REMOTE_METHODS = new Set([
   ...WORKFLOW_METHODS,
   // Channel Hooks ("channels-v1"): strictly owner-only.
   ...CHANNEL_METHODS,
+  // Link Agent Wallet & payments ("payments-v1"): strictly owner-only.
+  ...PAYMENT_METHODS,
   "saveTask", "moveTask", "startTask", "deleteTask",
   // Today
   "refreshPanel", "changePanel", "routine", "boardAct",
@@ -672,6 +685,32 @@ export function remoteArgs(method, args, { deviceId, uploads } = {}) {
           : [];
     }
     return [repo.trim().toLowerCase(), out];
+  }
+  if (method === "linkWalletStatus") {
+    const opts = args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) ? args[0] : {};
+    return [{ refresh: opts.refresh === true }];
+  }
+  if (method === "linkWalletConnectStart" || method === "linkWalletConnectCancel" || method === "linkWalletDisconnect") {
+    return [];
+  }
+  if (method === "linkWalletConnectPoll") {
+    return [typeof args[0] === "string" && args[0].trim() ? args[0].trim().slice(0, 120) : undefined];
+  }
+  if (method === "linkWalletList") {
+    const opts = args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) ? args[0] : {};
+    return [{ includeHistory: opts.includeHistory !== false }];
+  }
+  if (method === "linkWalletCancel") {
+    const id = typeof args[0] === "string" ? args[0].trim() : "";
+    if (!id || id.length > 120) throw new Error("Provide a spend request ID to cancel.");
+    return [id];
+  }
+  if (method === "linkWalletAudit") {
+    const opts = args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) ? args[0] : {};
+    const limit = typeof opts.limit === "number" && Number.isFinite(opts.limit)
+      ? Math.max(1, Math.min(200, Math.floor(opts.limit)))
+      : 100;
+    return [{ limit }];
   }
   if (method === "regenerateChatTitle") {
     if (args.length !== 1 || !clean(args[0])) throw new Error("Choose a chat to regenerate its title.");

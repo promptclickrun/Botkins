@@ -157,6 +157,7 @@ export class Interactions {
   cancel(chatId, { detached = false, keep = false } = {}) {
     if (chatId && detached) this.ws.hostDispatch?.stop(chatId);
     this.ws.secureInputs?.cancel(chatId);
+    this.ws.agentPayments?.cancel(chatId);
     let dropped = false;
     for (const [id, entry] of [...this.entries])
       if ((!chatId || entry.view.chatId === chatId) && (detached || !entry.detached) && !(keep && entry.detached)) {

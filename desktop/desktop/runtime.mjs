@@ -720,6 +720,16 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     setCredentialGrant: (input) => savedCredentials.setGrant(input),
     revokeCredentialGrant: (id) => savedCredentials.revokeGrant(id),
     credentialAudit: (options) => savedCredentials.audit(options),
+    // Link Agent Wallet (desktop/link-wallet.mjs): OAuth device-flow connect/status/disconnect and payment audit.
+    // Tokens stay sealed in vault.mjs and never cross IPC or Link.
+    linkWalletStatus: (opts) => workspace.linkWallet.status({ refresh: opts?.refresh === true }),
+    linkWalletConnectStart: () => workspace.linkWallet.startConnect(),
+    linkWalletConnectPoll: (id) => workspace.linkWallet.pollConnect(id),
+    linkWalletConnectCancel: () => workspace.linkWallet.cancelConnect(),
+    linkWalletDisconnect: () => workspace.linkWallet.disconnect(),
+    linkWalletList: (opts) => workspace.linkWallet.listSpendRequests({ includeHistory: opts?.includeHistory !== false }),
+    linkWalletCancel: (id) => workspace.linkWallet.cancelSpendRequest(id),
+    linkWalletAudit: (opts) => workspace.linkWallet.listAudit({ limit: opts?.limit }),
     importMcpServers: (json) => workspace.integrations.importServers(String(json ?? "").slice(0, 1_000_000)),
     importMcpServerFile: async () => {
       const paths = await host.dialogs.open({
