@@ -1,6 +1,6 @@
 // End-to-end tests for desktop remote file attachments (Bug 1) and @ / slash autocomplete parity (Bug 2).
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { Workspace } from "./starter.mjs";
@@ -106,7 +106,7 @@ test("desktop sends an attachment to a remote host via link.upload and the turn 
   assert.equal(userMsg.attachments?.length, 1, "attachment arrived on remote host");
   assert.equal(userMsg.attachments[0].name, "quarterly-notes.txt");
   assert.notEqual(userMsg.attachments[0].path, localFile, "remote host received uploaded path, not client's local path");
-  assert.ok(userMsg.attachments[0].path.startsWith(join(remoteHost.linkDir, "uploads")), "uploaded file lives in host uploads folder");
+  assert.ok(userMsg.attachments[0].path.startsWith(realpathSync(join(remoteHost.linkDir, "uploads"))), "uploaded file lives in host uploads folder");
   assert.ok(existsSync(userMsg.attachments[0].path), "uploaded file exists on remote host");
   assert.equal(readFileSync(userMsg.attachments[0].path, "utf8"), payload, "uploaded bytes match original file");
 
