@@ -112,6 +112,7 @@ test("a carried face lands in the slot nearest to where it is held", () => {
   // Far off either end: the last slot, or the first after the primary bot. Never the primary's.
   assert.equal(landingSlot(9999, 1, chosen, chosen, count), count - 1);
   assert.equal(landingSlot(-9999, 4, chosen, chosen, count), 1);
+  assert.equal(landingSlot(-9999, 4, chosen, chosen, count, 0), 0, "unified view gives the first slot too");
   // The bot on show carried one slot's width to the right lands one slot on.
   assert.equal(landingSlot(STRIP.slot + STRIP.push, 2, 2, 2, count), 3);
 });

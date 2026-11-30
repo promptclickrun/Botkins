@@ -28,7 +28,7 @@ import { setPrefs, usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { BackdropLayer, BotAvatar, Dot, EmptyState, Glass, haptic, IconButton, LinkBanner, Loading, radius, space, T, Tap, useShape, useTheme } from "@/ui";
 import Home from "./Home";
-import { carouselOrder, rememberCarousel, homeBots, homeChat, pickHomeBot } from "./homeBot";
+import { carouselOrder, movedOrder, rememberCarousel, homeBots, homeChat, pickHomeBot } from "./homeBot";
 import { applyPlan, DRAG } from "./drag";
 import { centreFor, driftSpeed, landingSlot, placeOf, ROW_DRAG, rowPlan, slotAfterMove } from "./rowDrag";
 import { edgeRoom, faceScale, faceShown, indexAt, offsetOf, pillWords, rowFaceSize, rowLift, STRIP, TUCK } from "./strip";
@@ -191,6 +191,8 @@ type BotRowProps = {
   menu?: ReactNode;
   /** A bot was carried to place `to` in the row. True when that changes the order. Not given: the bots can't be moved (a role that may not, or no link). */
   onMove?: (id: string, to: number) => boolean;
+  /** Every face can move, the first too (unified view: the row is the phone's own order). Otherwise the primary bot stays first. */
+  free?: boolean;
   /** The row's first button: the list of bots, or back to it. */
   onList: () => void;
   /** The person is reading back up the chat: the row and its buttons are tucked away, and one small pill stays (TUCK in strip.ts). */
@@ -200,7 +202,7 @@ type BotRowProps = {
 };
 
 /** The row of bots, the name of the one on show, and where it is among the others. */
-function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, onList, tucked = false, onOpen }: BotRowProps) {
+function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, free = false, onList, tucked = false, onOpen }: BotRowProps) {
   const { colors } = useTheme();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const faceSize = rowFaceSize(windowWidth, windowHeight);
@@ -214,6 +216,8 @@ function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, on
   // Where the row is scrolled to. Every face is sized and placed from it, on the UI thread.
   const x = useSharedValue(offsetOf(index));
   const count = bots.length;
+  // The first slot that can be given or taken: none is held back in unified view.
+  const first = free ? 0 : 1;
   const settleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(settleTimer.current), []);
   const shown = bots[at] ?? bots[index];
@@ -250,7 +254,7 @@ function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, on
   const dropping = useSharedValue(false);
   const grab = useSharedValue({ dx: 0, finger: 0 });
   // The row's size, read where a gesture may still hold the worklets of an earlier render.
-  const size = useSharedValue({ count, width });
+  const size = useSharedValue({ count, width, first });
   // The row drifting under a face held near its end, and the hold over a jump of the row's scroll, in points.
   const shift = useSharedValue(0);
   // The slot of the bot on show, and where it stands while another is carried past it.
@@ -298,13 +302,13 @@ function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, on
   const slotsOf = (ids: string) => Object.fromEntries(ids.split("\n").map((id, i) => [id, i]));
   const drawn = useRef(order + "\n\n" + index);
   useLayoutEffect(() => {
-    size.value = { count, width };
+    size.value = { count, width, first };
     const now = order + "\n\n" + index;
     if (drawn.current === now) return;
     drawn.current = now;
     setAt(index);
     scheduleOnUI(settle, slotsOf(order), index);
-  }, [order, index, count, width]);
+  }, [order, index, count, width, first]);
   // A gesture may keep the worklets of an earlier render; what a drop does reads the latest of these when it runs.
   const latest = useRef({ onMove, order, index });
   useLayoutEffect(() => {
@@ -314,7 +318,7 @@ function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, on
   /** Where the carried face would land. Runs on the UI thread. */
   const track = () => {
     "worklet";
-    const next = landingSlot(dx.value - x.value, from.value, mine.value, (x.value + shift.value) / STRIP.slot, size.value.count);
+    const next = landingSlot(dx.value - x.value, from.value, mine.value, (x.value + shift.value) / STRIP.slot, size.value.count, size.value.first);
     if (next === to.value) return;
     to.value = next;
     scheduleOnRN(haptic.select);
@@ -352,7 +356,7 @@ function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, on
     "worklet";
     const home = slots.value[id];
     // The first bot is the primary one: it stays first.
-    if (home === undefined || home <= 0 || carried.value || dropping.value) return;
+    if (home === undefined || home < size.value.first || carried.value || dropping.value) return;
     swipeSlot.value = null;
     grab.value = { dx: placeOf(home, centre.value) + x.value, finger: fingerX };
     dx.value = grab.value.dx;
@@ -386,7 +390,7 @@ function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, on
     });
   };
   const drag: RowDrag = { slots, centre, x, carried, from, to, dx, lifted, restAway, begin, move, end };
-  const movable = !!onMove && count > 2;
+  const movable = !!onMove && count > first + 1;
 
   const pick = (to: number) => {
     if (moving.current || (to === index && to === at)) return;
@@ -510,8 +514,8 @@ function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, on
                   on={i === at}
                   voiceSource={!tucked && bot.id === chosen}
                   unread={unread.has(bot.id)}
-                  // The primary bot stays first.
-                  movable={movable && i > 0}
+                  // The primary bot stays first, except in unified view.
+                  movable={movable && i >= first}
                   onPick={() => pick(i)}
                   onPage={() => {
                     if (moving.current) return;
@@ -587,7 +591,10 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
   const ordered = useMemo(() => carouselOrder(bots, savedOrder), [bots, savedOrder]);
   const held = useHeldOrder(ordered);
   const canArrange = useCanArrange();
-  const shown = useMemo(() => homeBots(held.shown), [held.shown]);
+  // One computer: its primary, then its pinned bots, then the rest, as it keeps them. Unified view
+  // has no one computer to keep a cross-computer order, so the whole row is the phone's own, first
+  // place included: any bot of any computer can stand anywhere in it.
+  const shown = useMemo(() => (unified ? carouselOrder(homeBots(bots), savedOrder, false) : homeBots(held.shown)), [unified, bots, savedOrder, held.shown]);
   const unread = useMemo(() => unreadBotIds(chats), [chats]);
   const bot = pickHomeBot(shown, saved);
   const botId = bot?.id;
@@ -619,6 +626,14 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
   if (!bot || !canChat) return <Home />;
 
   const move = (id: string, to: number) => {
+    if (unified) {
+      // Saved on this phone only: no computer is told, so each keeps its own order everywhere else.
+      const ids = movedOrder(shown.map(entry => entry.id), id, to);
+      if (!ids) return false;
+      const orders = usePrefs.getState().carouselOrders ?? {};
+      setPrefs({ carouselOrders: { ...orders, [scope]: rememberCarousel(orders[scope] ?? [], ids) } });
+      return true;
+    }
     const plan = rowPlan(held.shown, id, to);
     if (plan) {
       const orders = usePrefs.getState().carouselOrders ?? {};
@@ -638,6 +653,7 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
       onWidth={setRowWidth}
       menu={parts?.menu}
       onMove={canArrange && online ? move : undefined}
+      free={unified}
       // The first tab's other look: the list of bots, as a page. Opened from that list, this is the page, and the button goes back.
       onList={page ? () => router.back() : () => openOtherMain("carousel")}
       tucked={parts?.tucked}
