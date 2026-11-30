@@ -42,12 +42,16 @@
   box-shadow: var(--shadow);
   position: relative;
 }
+:root[data-backdrop]:not([data-backdrop="clean"]) .shell > main {
+  background: color-mix(in srgb, var(--canvas) 78%, transparent);
+}
 :root[data-mode="dark"] .shell > main {
   box-shadow: 0 0 0 1px var(--line);
 }
 
 /* ---- The menu ---------------------------------------------------------------------------- */
-:root .shell.collapsed > aside {
+:root .shell.collapsed > aside,
+:root[data-backdrop]:not([data-backdrop="clean"]) .shell.collapsed > aside {
   background: transparent;
   border-right: 0;
   -webkit-backdrop-filter: none;
@@ -243,6 +247,16 @@
   background: var(--hover);
   color: var(--ink);
 }
+/* Primary "+" action in the Threads side column must keep its accent contrast over .sidecol .icon-btn. */
+.sidecol .chatlist-title .chatlist-new {
+  border-radius: 18px;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.sidecol .chatlist-title .chatlist-new:hover {
+  background: color-mix(in srgb, var(--accent) 88%, var(--ink));
+  color: var(--on-accent);
+}
 .side-list {
   display: grid;
   gap: 2px;
@@ -348,13 +362,15 @@
 .sidecol .bots-col .bots-search {
   margin: 0 4px 4px 6px;
 }
-.sidecol .bots-col .group.bots {
+.sidecol .bots-col .group.bots,
+:root[data-backdrop]:not([data-backdrop="clean"]) .sidecol .bots-col .group.bots {
   background: none;
   border-radius: 0;
   box-shadow: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   overflow: visible;
 }
@@ -362,6 +378,9 @@
   border-radius: 14px;
   background: none;
   border: 0;
+  padding: 0;
+  min-height: 0;
+  min-width: 0;
   position: relative;
 }
 .sidecol .bots-col .botcard-wrap::before,
@@ -371,7 +390,9 @@
 .sidecol .bots-col .botcard-wrap:hover {
   background: var(--hover);
 }
-.sidecol .bots-col .botcard {
+.sidecol .bots-col .botcard,
+:root[data-backdrop]:not([data-backdrop="clean"]) .sidecol .bots-col .botcard {
+  width: 100%;
   padding: 8px 10px;
   gap: 10px;
   min-height: 0;
@@ -380,7 +401,8 @@
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
-.sidecol .bots-col .botcard:hover {
+.sidecol .bots-col .botcard:hover,
+:root[data-backdrop]:not([data-backdrop="clean"]) .sidecol .bots-col .botcard:hover {
   background: none;
 }
 .sidecol .bots-col .botcard > .bot-avatar {
@@ -524,6 +546,19 @@
   min-height: 0;
   overflow: auto;
   padding: 0 0 8px;
+}
+.sidecol .chatlist-scroll .group,
+:root[data-backdrop]:not([data-backdrop="clean"]) .sidecol .chatlist-scroll .group {
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  overflow: visible;
+}
+.sidecol .chatlist-scroll .group-row + .group-row::before,
+.sidecol .chatlist-scroll .group > * + .group-row::before {
+  display: none;
 }
 
 /* The thread that is open is raised off the ground, as the bot on show is. */
