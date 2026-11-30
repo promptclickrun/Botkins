@@ -1120,9 +1120,11 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const [paneBar, setPaneBar] = useState(0);
   const [banners, setBanners] = useState(0);
   const [dock, setDock] = useState(0);
+  const [frostDock, setFrostDock] = useState(0);
   const topBar = paneId ? paneBar : 0;
   const tucked = useStore(viewport.latest.controls, state => !!bar && state.tucked);
   const frost = frostOf(insets.top + space.xs, rowFaceSize(screenWidth, screenHeight));
+  const topFrost = tucked ? frost.tucked : frost.expanded;
   const threadsButton = onList && <IconButton icon={PanelLeft} label={listShown ? "Hide threads" : "Show threads"} onPress={onList} />;
 
   if (leaving)
@@ -1214,8 +1216,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
             />
           </ChatPeopleLook>
         )}
-        {/* The chat frosts as it passes under the clock and the row: no panel, no line (Frost). It moves up with the row when the row tucks away. */}
-        {paneId && !!bar && <Frost edge="top" whole={frost.whole} end={frost.end} shift={tucked ? frost.tuck : 0} shiftMs={TUCK.ms} />}
+        {/* The chat frosts as it passes under the clock and the row: no panel, no line (Frost). It adapts tightly to the pill when the row tucks away. */}
+        {paneId && !!bar && <Frost edge="top" whole={topFrost.whole} end={topFrost.end} duration={TUCK.ms} />}
         {paneId && header}
         <View onLayout={(event) => setBanners(Math.round(event.nativeEvent.layout.height))} style={{ position: "absolute", top: topBar, left: 0, right: 0 }}>
           <RoutineBanner chat={chat} />
@@ -1223,15 +1225,15 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
             <LinkBanner />
           </View>
         </View>
-        {/* Smooth progressive glass frost under the message box and status capsule on every chat screen. */}
-        <Frost edge="bottom" {...frostUnder(dock)} />
+        {/* Dynamic progressive glass frost scoped to the floating bottom chrome (composer + optional status line). */}
+        <Frost edge="bottom" {...frostUnder(!canChat || !chat.hostDispatch || working || showCapsule ? frostDock : 0)} duration={180} />
         {canChat && hasTodos && (
           <View pointerEvents="box-none" style={{ position: "absolute", left: space.sm, right: space.sm, bottom: dock + space.sm, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm }}>
             <Chip label={todoLabel(todos)} selected={todoOpen} onPress={() => setTodoDrawerChat(todoOpen ? undefined : chatId)} />
           </View>
         )}
         {/* A touch on the message box or anything beside it ends a text selection in the chat. */}
-        <View onLayout={(event) => setDock(Math.round(event.nativeEvent.layout.height))} style={{ position: "absolute", left: 0, right: 0, bottom: 0, paddingTop: space.xs, paddingBottom: space.sm, gap: space.xs }} onTouchStart={endSelecting}>
+        <View onLayout={(event) => setDock(Math.round(event.nativeEvent.layout.height))} style={{ position: "absolute", left: 0, right: 0, bottom: 0, paddingTop: space.xs, gap: space.xs }} onTouchStart={endSelecting}>
           {canChat && todoOpen && (
             <ScrollView style={{ maxHeight: Math.min(240, requestRoom / 2), marginHorizontal: space.md }} keyboardShouldPersistTaps="handled">
               <TodoList todos={todos} />
@@ -1249,40 +1251,42 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
             </View>
           )}
           {canChat && !!queued?.length && <Queued chatId={chatId} items={queued} steerable={steerable} working={working} />}
-          {canChat && showCapsule && <StatusCapsule chatId={chatId} bot={bot} group={group} bots={bots} run={turnRun} />}
-          {canChat && chat.hostDispatch ? (
-            working && <View style={{ paddingHorizontal: space.md }}><Button title="Stop request" variant="secondary" onPress={() => void attempt(api.stop(chatId))} /></View>
-          ) : canChat ? (
-            <View hitSlop={{ bottom: 12 }} style={{ paddingHorizontal: space.md, gap: space.sm }}>
-              <TalkBar chatId={chatId} />
-              <VoiceDock chatId={chatId} hero={!!bar} />
-              {!docked && !!typingLabel && <TypingRow label={typingLabel} />}
-              {!docked && <Composer
-                chatId={chatId}
-                botId={chat.botId}
-                group={group}
-                members={chat.botIds}
-                bots={bots}
-                pinned={pinned}
-                onUnpin={unpin}
-                quote={quote}
-                onUnquote={() => setQuote("")}
-                value={text}
-                onChange={setText}
-                onSend={(options, mentions) => send(text, options, true, mentions)}
-                onStop={() => void attempt(api.stop(chatId))}
-                working={working}
-                placeholder={"Message " + (group ? chat.title || "the group" : (bot?.name ?? "your bot"))}
-                model={model}
-                inputRef={input}
-                keyboardProgress={keyboard.progress}
-              />}
-            </View>
-          ) : (
-            <T variant="footnote" color="muted" center style={{ paddingVertical: space.md }}>
-              You can view, not chat
-            </T>
-          )}
+          <View onLayout={(event) => setFrostDock(Math.round(event.nativeEvent.layout.height))} style={{ gap: space.xs, paddingBottom: space.sm }}>
+            {canChat && showCapsule && <StatusCapsule chatId={chatId} bot={bot} group={group} bots={bots} run={turnRun} />}
+            {canChat && chat.hostDispatch ? (
+              working && <View style={{ paddingHorizontal: space.md }}><Button title="Stop request" variant="secondary" onPress={() => void attempt(api.stop(chatId))} /></View>
+            ) : canChat ? (
+              <View hitSlop={{ bottom: 12 }} style={{ paddingHorizontal: space.md, gap: space.sm }}>
+                <TalkBar chatId={chatId} />
+                <VoiceDock chatId={chatId} hero={!!bar} />
+                {!docked && !!typingLabel && <TypingRow label={typingLabel} />}
+                {!docked && <Composer
+                  chatId={chatId}
+                  botId={chat.botId}
+                  group={group}
+                  members={chat.botIds}
+                  bots={bots}
+                  pinned={pinned}
+                  onUnpin={unpin}
+                  quote={quote}
+                  onUnquote={() => setQuote("")}
+                  value={text}
+                  onChange={setText}
+                  onSend={(options, mentions) => send(text, options, true, mentions)}
+                  onStop={() => void attempt(api.stop(chatId))}
+                  working={working}
+                  placeholder={"Message " + (group ? chat.title || "the group" : (bot?.name ?? "your bot"))}
+                  model={model}
+                  inputRef={input}
+                  keyboardProgress={keyboard.progress}
+                />}
+              </View>
+            ) : (
+              <T variant="footnote" color="muted" center style={{ paddingVertical: space.md }}>
+                You can view, not chat
+              </T>
+            )}
+          </View>
         </View>
       </View>
       <Animated.View style={spacer} />
@@ -1325,7 +1329,7 @@ function EdgeFree({ children }: { children: ReactNode & {} }) {
 }
 
 /** Extra clearance above the bottom dock so the latest message rests clear of the progressive frost feather. */
-const FADE_EDGE = 28;
+const FADE_EDGE = 14;
 
 type ChatScreenProps = {
   pane?: string;

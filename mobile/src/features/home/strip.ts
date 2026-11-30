@@ -109,26 +109,38 @@ export const TUCK = {
 /** Lift the expanded faces and buttons into the space above the row, up to the screen edge. */
 export const rowLift = (top: number) => Math.min(12, top);
 
+export type FrostSpan = {
+  /** Strong blur reaches from the screen's edge to this many points in. */
+  whole: number;
+  /** Progressive blur fades out completely by this many points in from the screen's edge. */
+  end: number;
+};
+
 /**
- * The frost behind the top of the row: the chat blurs as it passes under the clock and the row,
- * whole down to the middle of the buttons and gone by the foot of the faces, so the name tag stands
- * on sharp text. No panel and no line (the owner's recordings, 2026-11-28). `top` is where the
- * tucked pill sits. The expanded row and its frost both start a little higher.
+ * The frost behind the top of the row: when expanded, the chat blurs under the clock and buttons
+ * and clears right where the name tag begins (`STRIP.tuck` up from the foot of the face); when
+ * tucked to the small centered Glass pill, it retracts to a compact edge frost behind the status
+ * bar and upper edge of the pill so scrolled chat text stays crisp across the screen.
  */
-export function frostOf(top: number, size: number = STRIP.face) {
+export function frostOf(top: number, size: number = STRIP.face): { expanded: FrostSpan; tucked: FrostSpan } {
   const lift = rowLift(top);
+  const rowTop = top - lift;
+  const expandedEnd = Math.max(rowTop + size - STRIP.tuck, rowTop + (size + STRIP.button) / 2);
+  const expandedWhole = Math.min(expandedEnd, rowTop + size / 2);
+  const tuckedEnd = Math.max(0, top + Math.round(TUCK.pill * 0.45));
+  const tuckedWhole = Math.max(0, Math.min(tuckedEnd, top - 10));
   return {
-    /** Whole from the screen's edge to here. */
-    whole: top - lift + size / 2,
-    /** Nothing from here on. */
-    end: top - lift + size,
-    /** How far it moves up when the row is tucked away: whole to the pill's upper half, gone a little under it. */
-    tuck: Math.max(0, size - TUCK.pill - 18 - lift),
+    expanded: { whole: expandedWhole, end: expandedEnd },
+    tucked: { whole: tuckedWhole, end: tuckedEnd },
   };
 }
 
-/** The frost under the message box and status capsule, `dock` points tall: strong blur behind the dock and smoothly feathered above it. */
-export function frostUnder(dock: number) {
-  if (dock <= 0) return { whole: 0, end: 0 };
-  return { whole: Math.max(0, dock - 12), end: dock + 34 };
+/**
+ * The frost under the floating bottom chrome (composer + optional quiet status line), `chrome`
+ * points tall: strong blur behind the chrome and a tight feather that finishes just past its top
+ * edge so scroll-to-latest and readable chat lines above remain sharp.
+ */
+export function frostUnder(chrome: number): FrostSpan {
+  if (chrome <= 0) return { whole: 0, end: 0 };
+  return { whole: Math.max(0, chrome - 22), end: chrome + 4 };
 }

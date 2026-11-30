@@ -15,10 +15,32 @@ export type FrostBand = {
  * Small incremental steps keep every band transition optically invisible while compounding into a
  * smooth variable-radius Gaussian blur.
  */
-const OUTER_INTENSITIES = [2, 3, 5] as const;
-const INNER_INTENSITIES = [7, 10, 14, 18] as const;
-const FALLBACK_FRACTIONS = [1, 0.85, 0.7, 0.56, 0.42, 0.28, 0.16] as const;
-const ALL_INTENSITIES = [...OUTER_INTENSITIES, ...INNER_INTENSITIES] as const;
+export const FROST_INTENSITIES = [2, 3, 5, 7, 10, 14, 18] as const;
+
+const OUTER_WEIGHTS = [1, 0.68, 0.35] as const;
+const INNER_WEIGHTS = [1, 0.76, 0.52, 0.28] as const;
+
+/**
+ * Continuous band height for band `index` (0 = outermost, 6 = innermost) given `(whole, end)`.
+ * Runs as a Reanimated worklet on the UI thread so dynamic transitions (carousel <-> pill,
+ * composer <-> status capsule) resize every band smoothly without threshold jumps or remounts.
+ */
+export function frostBandHeight(index: number, whole: number, end: number): number {
+  "worklet";
+  if (!Number.isFinite(end) || end <= 0) return 0;
+  const clampedWhole = Math.max(0, Math.min(end, Number.isFinite(whole) ? whole : 0));
+  // Keep inner bands well-proportioned even when `whole` is tiny or equal to `end`, without a
+  // discontinuous branch flip while animating across small heights (e.g. landscape tuck).
+  const effectiveWhole = Math.max(end * 0.42, Math.min(end * 0.9, clampedWhole));
+  if (index < OUTER_WEIGHTS.length) {
+    return effectiveWhole + (end - effectiveWhole) * OUTER_WEIGHTS[index];
+  }
+  const innerIndex = index - OUTER_WEIGHTS.length;
+  if (innerIndex < INNER_WEIGHTS.length) {
+    return effectiveWhole * INNER_WEIGHTS[innerIndex];
+  }
+  return 0;
+}
 
 /**
  * Builds overlapping progressive blur bands anchored to the screen edge (`top: 0` or `bottom: 0`),
@@ -29,29 +51,13 @@ export function buildFrostBands(whole: number, end: number): FrostBand[] {
   const safeEnd = Math.round(end);
   const safeWhole = Math.max(0, Math.min(safeEnd, Number.isFinite(whole) ? whole : 0));
 
-  let rawHeights: number[];
-  if (safeWhole <= 8 || safeEnd - safeWhole <= 6) {
-    rawHeights = FALLBACK_FRACTIONS.map((fraction) => Math.round(safeEnd * fraction));
-  } else {
-    const feather = safeEnd - safeWhole;
-    rawHeights = [
-      safeEnd,
-      Math.round(safeWhole + feather * 0.68),
-      Math.round(safeWhole + feather * 0.35),
-      Math.round(safeWhole),
-      Math.round(safeWhole * 0.76),
-      Math.round(safeWhole * 0.52),
-      Math.round(safeWhole * 0.28),
-    ];
-  }
-
   const bands: FrostBand[] = [];
   let prevHeight = Infinity;
-  for (let i = 0; i < rawHeights.length; i++) {
-    const height = Math.max(1, Math.min(safeEnd, rawHeights[i]));
+  for (let i = 0; i < FROST_INTENSITIES.length; i++) {
+    const height = Math.max(1, Math.min(safeEnd, Math.round(frostBandHeight(i, safeWhole, safeEnd))));
     if (height >= prevHeight) continue;
     prevHeight = height;
-    bands.push({ height, intensity: ALL_INTENSITIES[i] });
+    bands.push({ height, intensity: FROST_INTENSITIES[i] });
   }
   return bands;
 }
