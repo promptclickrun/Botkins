@@ -413,7 +413,7 @@ export const WORKSPACE = {
   nodeRemoteControl: cmd("node remote"),
   // ── What needs a window ──
   ...each("chooseFiles chooseProjectFolder pickPluginFolder pickSkillUpload addSkillFolder", no("window")), // a file or folder dialog (a path is given to the command instead)
-  ...each("revealProject revealSkill revealWiki revealWikiExport openChatPath artifactCopy openLink openAppRelease", no("window")), // opens a folder, a file or a link on the computer's screen
+  ...each("revealProject revealSkill revealWiki revealWikiExport openChatPath openLink openAppRelease", no("window")), // opens a folder, a file or a link on the computer's screen
   ...each("copyText copyReply", no("window")), // the clipboard
   ...each("exportTemplate importTemplate exportUsage exportWiki", no("window")), // a save or open dialog; the text forms have commands
   ...each("startDictation startLiveVoice endLiveVoice liveVoiceTool liveVoiceTranscript recordVoiceLine transcribe speak", no("window")), // the window's microphone and speaker
