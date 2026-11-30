@@ -91,6 +91,9 @@ export async function cliEnv(extra = {}, base = process.env) {
   const env = { ...base, PATH: await searchPath(base), ...extra };
   // An Electron app started by the child would otherwise run as plain Node and exit.
   delete env.ELECTRON_RUN_AS_NODE;
+  // Never leak the host keystore configuration to spawned harness or tool child processes.
+  delete env.BOTKINS_KEY_FILE;
+  delete env.BOTKINS_KEY_SOURCE;
   for (const [key, value] of Object.entries(env)) if (value === undefined) delete env[key];
   return env;
 }

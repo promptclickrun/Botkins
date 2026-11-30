@@ -138,9 +138,10 @@ function resolvePendingRailEntries(run, step) {
     queue.splice(idx, 1);
   }
 }
-export function recordActivity(run, { type, data, agentId }, notify) {
+export function recordActivity(run, { type, data, agentId }, notify, { scrubText } = {}) {
   const id = data?.toolCallId;
   if (!id || !type.startsWith("tool.")) return;
+  const clean = (value) => (typeof value === "string" && value && typeof scrubText === "function" ? scrubText(value) : value);
   run.steps ??= [];
 
   // Never record raw `tool_call` wrapper steps. When the live bridge is active on this run,
@@ -197,7 +198,7 @@ export function recordActivity(run, { type, data, agentId }, notify) {
         step.status = ok ? "Done" : data.stopped ? "Stopped" : "Failed";
         step.finished = now;
         const itemOut = item ? (item.error ?? item.result) : rawOut;
-        if (itemOut != null && !step.output) step.output = displayValue(itemOut, 12000);
+        if (itemOut != null && !step.output) step.output = clean(displayValue(itemOut, 12000));
         if (ok && !isLookupToolName(step.name)) {
           run.usedTools ??= [];
           if (!run.usedTools.includes(step.name)) run.usedTools.push(step.name);
@@ -251,13 +252,13 @@ export function recordActivity(run, { type, data, agentId }, notify) {
     step.background = true;
     step.lastActivity = Date.now();
   } else if (type === "tool.execution_progress") {
-    step.progress = displayValue(data.progressMessage, 1200);
+    step.progress = clean(displayValue(data.progressMessage, 1200));
     step.lastActivity = Date.now();
   } else if (type === "tool.shell_output") {
-    step.output = ((step.output || "") + data.text).slice(-12000);
+    step.output = clean(((step.output || "") + data.text).slice(-12000));
     step.lastActivity = Date.now();
   } else if (type === "tool.execution_partial_result") {
-    step.output = displayValue(data.partialOutput, 12000);
+    step.output = clean(displayValue(data.partialOutput, 12000));
     step.lastActivity = Date.now();
   } else if (type === "tool.execution_complete") {
     // The person stopped it (Workspace.stopHelper): the harness's report of that is not another ending.
@@ -270,7 +271,7 @@ export function recordActivity(run, { type, data, agentId }, notify) {
       data.error?.message ??
       data.result?.content ??
       data.result?.detailedContent;
-    if (output && !step.output) step.output = displayValue(output, 12000);
+    if (output && !step.output) step.output = clean(displayValue(output, 12000));
     if (data.success && !isLookupToolName(step.name)) {
       run.usedTools ??= [];
       if (!run.usedTools.includes(step.name)) run.usedTools.push(step.name);

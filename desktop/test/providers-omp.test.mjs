@@ -86,13 +86,11 @@ test("a turn runs OMP in RPC-UI with isolated config and OMP's session directory
   assert.ok(!started.configDir.startsWith(".omp"), started.configDir);
   assert.deepEqual(started.described.providers, [CONNECTION]);
   assert.equal(started.described.prompt, "You are Testy.");
-  assert.deepEqual(started.config, {
-    mcpServers: {
-      files: { type: "http", url: "https://mcp.example/x", headers: { A: "b" } },
-      old: { type: "sse", url: "https://sse.example" },
-      local: { type: "stdio", command: "node", args: ["server.mjs"], env: { A: "b" }, cwd: "/work" },
-    },
-  });
+  assert.match(started.config.mcpServers.files.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp\//);
+  assert.equal(started.config.mcpServers.files.type, "http");
+  assert.equal(started.config.mcpServers.files.headers, undefined);
+  assert.deepEqual(started.config.mcpServers.old, { type: "sse", url: "https://sse.example" });
+  assert.deepEqual(started.config.mcpServers.local, { type: "stdio", command: "node", args: ["server.mjs"], env: { A: "b" }, cwd: "/work" });
   assert.match(started.overlay, /enableProjectConfig:\s*false/);
   assert.match(started.overlay, /shared:\s*false/);
   assert.match(started.overlay, /startupTimeoutMs:\s*\d+/);

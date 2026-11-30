@@ -953,6 +953,7 @@ export class SqliteWorkspaceStore {
     this.dir = dir;
     this.dbPath = join(dir, WORKSPACE_DB_FILENAME);
     this.lazySteps = options.lazySteps !== false;
+    this.scrubStepOutput = typeof options.scrubStepOutput === "function" ? options.scrubStepOutput : null;
     this.db = openWorkspaceDb(this.dbPath);
     this.closed = false;
 
@@ -1776,7 +1777,8 @@ export class SqliteWorkspaceStore {
     const started = Number.isFinite(step.started) ? step.started : null;
     const finished = Number.isFinite(step.finished) ? step.finished : null;
     const input = typeof step.input === "string" ? step.input : null;
-    const output = typeof step.output === "string" ? step.output : null;
+    const rawOutput = typeof step.output === "string" ? step.output : null;
+    const output = rawOutput !== null && this.scrubStepOutput ? this.scrubStepOutput(rawOutput) : rawOutput;
     const meta = stepMetaJson(step);
 
     if (lazy) {

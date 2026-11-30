@@ -31,12 +31,13 @@ async function fixture(t, harness, { servers = {}, approval = "ask", approvals =
   const Provider = isPi ? PiProvider : OmpProvider;
   const provider = new Provider({ dataDir: dir });
   const session = await provider.openSession({ sessionId: "fixture", model: {}, tools: [], handlers, mcpServers: servers });
-  session.turn = { calls: new Map() };
+  session.turn = { calls: new Map(), oauth: { controller: new AbortController(), pending: new Map(), requests: new Map() } };
   t.after(async () => { session.turn = null; await provider.stop(); });
   const file = join(dir, "session.json");
   writeFileSync(file, JSON.stringify({ servers }));
   const extension = {};
   let tool;
+  let callSeq = 0;
   makeBotkinsExtension(file, { mcp: isPi })({
     registerMcpServer() {},
     getAllTools: () => tool ? [tool] : [],
@@ -45,7 +46,7 @@ async function fixture(t, harness, { servers = {}, approval = "ask", approvals =
   async function request({ input, info, event = {} }) {
     tool = !isPi && info?.sourceInfo?.source === "builtin" && info.sourceInfo.path !== "builtin:mcp"
       ? { ...info, sourceInfo: { ...info.sourceInfo, path: `<${info.sourceInfo.path}>` } } : info;
-    const result = await extension.tool_call({ toolCallId: "call", toolName: info?.name, input, ...event }, {
+    const result = await extension.tool_call({ toolCallId: "call-" + ++callSeq, toolName: info?.name, input, ...event }, {
       ui: { select: async (title) => {
         assert.ok(title.startsWith(ASK + " "));
         return await session.permission(JSON.parse(title.slice(ASK.length + 1))) ? "allow" : "deny";

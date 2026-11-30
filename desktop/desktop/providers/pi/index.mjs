@@ -28,7 +28,8 @@ import { buildInventory, resolvePrompt } from "../commands.mjs";
 import { SessionStore, resumeOrRecover, serversWithTokens, uuidFor } from "../sessions.mjs";
 import { skillChoices, skillSupport } from "../skills.mjs";
 import { displayValue } from "../../display.mjs";
-import { DirectMcpOAuth } from "./direct-mcp-oauth.mjs";
+import { scrub } from "../../link/credentials.mjs";
+import { DirectMcpOAuth, needsDirectMcpProxy } from "./direct-mcp-oauth.mjs";
 import { describeToolCall } from "./permissions.mjs";
 import { permissionName } from "../permission-request.mjs";
 import { describeRequest } from "../copilot/permissions.mjs";
@@ -289,9 +290,10 @@ const textOf = (content) =>
 const folderOf = (server) => server.cwd ?? server.workingDirectory;
 /** A Botkins MCP server record as Pi's, with SSE adapted when the process is configured. */
 function piServer(server) {
-  if (server.type === "stdio") return { command: server.command, args: server.args ?? [], ...(server.env && { env: server.env }), ...(folderOf(server) && { cwd: folderOf(server) }), exposure: "direct" };
+  const exposure = server.exposure ?? "direct";
+  if (server.type === "stdio") return { command: server.command, args: server.args ?? [], ...(server.env && { env: server.env }), ...(folderOf(server) && { cwd: folderOf(server) }), exposure };
   if (!server.url) return null;
-  return { ...(server.type === "sse" && { type: "sse" }), url: server.url, ...(server.headers && { headers: server.headers }), exposure: "direct" };
+  return { ...(server.type === "sse" && { type: "sse" }), url: server.url, ...(server.headers && { headers: server.headers }), exposure };
 }
 /** A Botkins MCP server record in OMP's native mcp.json format. */
 function ompServer(server) {
@@ -517,6 +519,8 @@ class PiSession extends ProviderSession {
       ...(this.hook("onPreToolUse") && { preToolUse: true }),
       // And its postToolUse / postToolUseFailure hook every result.
       ...((this.hook("onPostToolUse") || this.hook("onPostToolUseFailure")) && { postToolUse: true }),
+      // Host-side backstop redaction of tool output before the result reaches the model or session jsonl.
+      ...(this.hasScrubSecrets() && { redactToolResult: true }),
     };
   }
   /** The handler Botkins runs for a plugin hook event (plugin-runtime.mjs), or null. */
@@ -929,7 +933,8 @@ class PiSession extends ProviderSession {
         return;
       }
       case "tool_execution_update": {
-        const partial = textOf(event.partialResult?.content) || (event.partialResult?.details ? displayValue(event.partialResult.details, 12000) : "");
+        const rawPartial = textOf(event.partialResult?.content) || (event.partialResult?.details ? displayValue(event.partialResult.details, 12000) : "");
+        const partial = this.scrubText(rawPartial);
         this.emit("tool.execution_partial_result", { toolCallId: event.toolCallId, partialOutput: partial });
         return;
       }
@@ -946,7 +951,8 @@ class PiSession extends ProviderSession {
             this.syncFromOmpPhases(details.phases, { emit: true, allowEmpty: true });
           }
         }
-        const output = textOf(event.result?.content) || (event.result?.details ? displayValue(event.result.details, 12000) : "");
+        const rawOutput = textOf(event.result?.content) || (event.result?.details ? displayValue(event.result.details, 12000) : "");
+        const output = this.scrubText(rawOutput);
         const success = !event.isError;
         this.emit("tool.execution_complete", { toolCallId: event.toolCallId, success, ...(output && { result: { content: output } }), ...(!success && { error: { message: output || "Failed" } }) });
         return;
@@ -1017,10 +1023,12 @@ class PiSession extends ProviderSession {
     if (server && server !== BRIDGE && this.given(server) && !Object.hasOwn(this.spec.mcpServers ?? {}, server)) return false;
     // A plugin server this session wasn't given (its plugin was switched off or removed) does nothing either.
     if (server && PLUGIN_ALIAS.test(server)) return false;
-    // A direct OAuth server's call needs a single-use grant (direct-mcp-oauth.mjs). Reserve the tool
-    // call ID before anything asks; repeated UI requests cannot mint extra grants.
-    const oauth = this.spec.mcpServers?.[server]?.oauthId ? turn.oauth : undefined;
-    if (this.spec.mcpServers?.[server]?.oauthId) {
+    // A proxied HTTP server's call (OAuth or static-header auth) needs a single-use grant
+    // (direct-mcp-oauth.mjs). Reserve the tool call ID before anything asks; repeated UI requests
+    // cannot mint extra grants.
+    const needsProxy = needsDirectMcpProxy(this.spec.mcpServers?.[server]);
+    const oauth = needsProxy ? turn.oauth : undefined;
+    if (needsProxy) {
       if (!oauth || typeof call.toolCallId !== "string" || !call.toolCallId || oauth.pending.has(call.toolCallId) ||
         (call.input !== undefined && (!call.input || typeof call.input !== "object" || Array.isArray(call.input)))) return false;
       oauth.pending.set(call.toolCallId, OAUTH_ASKING);
@@ -1191,31 +1199,61 @@ class PiSession extends ProviderSession {
   async errorOccurred(message) {
     await this.runHook("onErrorOccurred", { error: errorText(message) || "The model request failed.", errorContext: "model_call", recoverable: true });
   }
+  /** Active host-side secrets (vault, gateway, bridge) used only inside the host process for redaction. */
+  scrubSecrets() {
+    const out = [];
+    const fromSpec = typeof this.spec.scrubSecrets === "function" ? this.spec.scrubSecrets() : this.spec.scrubSecrets;
+    if (Array.isArray(fromSpec)) for (const s of fromSpec) if (typeof s === "string" && s.length >= 6) out.push(s);
+    if (this.provider.bridge?.secrets) for (const s of this.provider.bridge.secrets()) out.push(s);
+    if (this.live?.sse?.bridge?.secrets) for (const s of this.live.sse.bridge.secrets()) out.push(s);
+    for (const provider of this.spec.inference?.providers ?? []) {
+      const apiKey = provider?.config?.apiKey;
+      if (typeof apiKey === "string" && apiKey.length >= 6) out.push(apiKey);
+    }
+    return out;
+  }
+  hasScrubSecrets() {
+    return typeof this.spec.scrubSecrets === "function" || (Array.isArray(this.spec.scrubSecrets) && this.spec.scrubSecrets.length > 0);
+  }
+  scrubText(text) {
+    if (typeof text !== "string" || !text) return text;
+    const secrets = this.scrubSecrets();
+    return secrets.length ? scrub(text, secrets) : text;
+  }
   /**
    * postToolUse / postToolUseFailure, once for each call that ran (not one that was refused or
-   * stopped, as on Copilot). Answers `{ text }` for the model in place of the tool's result, or null.
+   * stopped, as on Copilot), plus host-side secret redaction before the result reaches the model
+   * or session jsonl. Answers `{ text }` for the model in place of the tool's result, or null.
    */
   async postToolUse(call) {
     const turn = this.turn;
     const id = String(call.toolCallId ?? "");
-    if (!turn || this.stopRequested || !id || turn.posted.has(id) || turn.refused.has(id)) return null;
+    const rawText = String(call.text ?? "");
+    const redactedText = this.scrubText(rawText);
+    const redacted = redactedText !== rawText;
+    const hasHook = !!(this.hook("onPostToolUse") || this.hook("onPostToolUseFailure"));
+    if (!hasHook || !turn || this.stopRequested || !id || turn.posted.has(id) || turn.refused.has(id)) {
+      return redacted ? { text: redactedText } : null;
+    }
     turn.posted.add(id);
     const { name, server } = toolIdentity(call, this.aliases);
     const toolName = server && server !== BRIDGE ? server + "-" + name : name;
     const toolArgs = call.input && typeof call.input === "object" && !Array.isArray(call.input) ? call.input : {};
-    const text = String(call.text ?? "");
     const extra = (out) => (typeof out?.additionalContext === "string" && out.additionalContext.trim() ? out.additionalContext.trim() : "");
     if (call.isError) {
-      const added = extra(await this.runHook("onPostToolUseFailure", { toolCallId: id, toolName, toolArgs, error: text }));
-      return added ? { text: text + "\n\nTool " + JSON.stringify(name) + " failed. Additional guidance from postToolUseFailure hooks:\n" + added } : null;
+      const added = extra(await this.runHook("onPostToolUseFailure", { toolCallId: id, toolName, toolArgs, error: redactedText }));
+      const outText = added ? redactedText + "\n\nTool " + JSON.stringify(name) + " failed. Additional guidance from postToolUseFailure hooks:\n" + added : null;
+      const finalText = outText !== null ? this.scrubText(outText) : (redacted ? redactedText : null);
+      return finalText !== null ? { text: finalText } : null;
     }
-    const out = await this.runHook("onPostToolUse", { toolCallId: id, toolName, toolArgs, toolResult: { textResultForLlm: text, resultType: "success" } });
-    if (!out) return null;
+    const out = await this.runHook("onPostToolUse", { toolCallId: id, toolName, toolArgs, toolResult: { textResultForLlm: redactedText, resultType: "success" } });
+    if (!out) return redacted ? { text: redactedText } : null;
     const changed = out.modifiedResult;
     let next = typeof changed === "string" ? changed : changed && typeof changed.textResultForLlm === "string" ? changed.textResultForLlm : null;
     const added = extra(out);
-    if (added) next = (next ?? text) + "\n\nTool " + JSON.stringify(name) + " succeeded. Additional guidance from postToolUse hooks:\n" + added;
-    return next === null ? null : { text: next };
+    if (added) next = (next ?? redactedText) + "\n\nTool " + JSON.stringify(name) + " succeeded. Additional guidance from postToolUse hooks:\n" + added;
+    if (next !== null) return { text: this.scrubText(next) };
+    return redacted ? { text: redactedText } : null;
   }
   /** Whether Botkins gave this process the server (by its Botkins name). */
   given(server) {
@@ -1916,19 +1954,24 @@ export class PiProvider extends ModelProvider {
   /** Writes the files the extension and OMP read, each containing session secrets and user-only. */
   async write(live, described) {
     const servers = Object.entries(described.servers);
-    if (servers.some(([, server]) => server.oauthId)) {
+    // Track unprojected configs so inventory's staleConfig() compares against the same serverRecord() shape.
+    live.pendingConfigs = new Map(servers.map(([name, cfg]) => [name, JSON.stringify(cfg)]));
+    if (servers.some(([name, server]) => name !== BRIDGE && needsDirectMcpProxy(server))) {
       live.oauth ??= await DirectMcpOAuth.listen();
     }
     if (live.oauth) {
-      described = { ...described, servers: live.oauth.project(servers, {
+      const bridgeEntry = described.servers[BRIDGE];
+      const external = servers.filter(([name]) => name !== BRIDGE);
+      const projected = live.oauth.project(external, {
         // Sign-in is asked for by Botkins' own server name, not a plugin server's alias.
         auth: (request) => live.session?.spec.mcpAuth?.({ ...request, server: live.session.realServerName(request.server) }),
         takeGrant: (server, params, id) => live.session?.takeOAuthGrant(server, params, id),
-      }) };
+      });
+      if (bridgeEntry !== undefined) projected[BRIDGE] = bridgeEntry;
+      described = { ...described, servers: projected };
     }
     // Every server Botkins gave this process (PiSession.permission).
     live.given = new Set([...(live.given ?? []), ...Object.keys(described.servers ?? {})]);
-    live.pendingConfigs = new Map(Object.entries(described.servers ?? {}).map(([name, cfg]) => [name, JSON.stringify(cfg)]));
     mkdirSync(live.agentDir, { recursive: true, mode: 0o700 });
     if (this.runtime === PI_ID && (live.sse || Object.values(described.servers).some(server => server.type === "sse"))) {
       live.sse ??= new PiSse();

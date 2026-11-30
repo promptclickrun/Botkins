@@ -8,7 +8,7 @@
 //
 // A secret (an environment value, a header's value, a client secret) goes in through these calls
 // and never comes out: every answer names the keys that have a value, not the values.
-import { parseServers } from "../integrations.mjs";
+import { MCP_EXPOSURES, parseServers } from "../integrations.mjs";
 import { botSkillRows } from "../link/bot-skills.mjs";
 import { cleanScriptCommand, scriptRevision, whatRuns } from "../script-commands.mjs";
 import { thingForLog } from "./coverage.mjs";
@@ -90,6 +90,7 @@ export function toolsApi({ workspace, handlers, bot, signIns, log }) {
     kind: runs(server) ? "command" : "web",
     type: server.type,
     enabled: server.enabled !== false,
+    ...(server.exposure && { exposure: server.exposure }),
     ...(runs(server) ? { command: server.command, args: server.args ?? [], ...(server.cwd && { cwd: server.cwd }), runs: runs(server) } : { url: server.url }),
     env: server.env ?? [],
     headers: server.headers ?? [],
@@ -101,8 +102,8 @@ export function toolsApi({ workspace, handlers, bot, signIns, log }) {
     const raw = (state().mcpServers ?? []).find((entry) => entry.id === id);
     const kept = (map) => Object.fromEntries(Object.keys(map ?? {}).map((key) => [key, null]));
     return raw.type === "stdio"
-      ? { id, name: raw.name, type: "stdio", enabled: raw.enabled, command: raw.command, args: [...(raw.args ?? [])], env: kept(raw.env), ...(raw.cwd && { cwd: raw.cwd }) }
-      : { id, name: raw.name, type: raw.type, enabled: raw.enabled, url: raw.url, headers: kept(raw.headers), ...(raw.oauth && { oauth: { clientId: raw.oauth.clientId, scope: raw.oauth.scope, clientSecret: raw.oauth.clientSecret ? null : undefined } }) };
+      ? { id, name: raw.name, type: "stdio", enabled: raw.enabled, ...(raw.exposure && { exposure: raw.exposure }), command: raw.command, args: [...(raw.args ?? [])], env: kept(raw.env), ...(raw.cwd && { cwd: raw.cwd }) }
+      : { id, name: raw.name, type: raw.type, enabled: raw.enabled, ...(raw.exposure && { exposure: raw.exposure }), url: raw.url, headers: kept(raw.headers), ...(raw.oauth && { oauth: { clientId: raw.oauth.clientId, scope: raw.oauth.scope, clientSecret: raw.oauth.clientSecret ? null : undefined } }) };
   };
   const skillList = () => handlers.skills();
   /** What a file of tools holds, before anything is saved. */
@@ -129,10 +130,21 @@ export function toolsApi({ workspace, handlers, bot, signIns, log }) {
   /** Which workspace tools and skills and which bundled skills a bot has on. */
   const botTools = (entry) => {
     const all = servers();
+    const overrides = entry.mcpExposure ?? {};
     return {
       id: entry.id,
       name: entry.name,
-      tools: all.map((server) => ({ id: server.id, name: server.name, on: !(entry.mcpOff ?? []).includes(server.id), enabled: server.enabled !== false })),
+      tools: all.map((server) => {
+        const ownExposure = MCP_EXPOSURES.includes(overrides[server.id]) ? overrides[server.id] : undefined;
+        return {
+          id: server.id,
+          name: server.name,
+          on: !(entry.mcpOff ?? []).includes(server.id),
+          enabled: server.enabled !== false,
+          exposure: ownExposure ?? server.exposure ?? "direct",
+          ...(ownExposure && { exposureOverride: ownExposure }),
+        };
+      }),
       skills: botSkillRows(skillList().skills, entry).map((item) => ({
         name: item.name, on: !(entry.skillsOff ?? []).includes(item.name), enabled: item.enabled, ...(!item.shared && { bundled: true }),
       })),
@@ -183,7 +195,7 @@ export function toolsApi({ workspace, handlers, bot, signIns, log }) {
         }
         return out;
       };
-      for (const key of ["name", "command", "args", "cwd", "url", "type"]) if (patch[key] !== undefined) input[key] = patch[key];
+      for (const key of ["name", "command", "args", "cwd", "url", "type", "exposure"]) if (patch[key] !== undefined) input[key] = patch[key];
       if (input.type === "stdio") input.env = merge(input.env, patch.env, "environment values");
       else input.headers = merge(input.headers, patch.headers, "headers");
       if (patch.oauth !== undefined) input.oauth = patch.oauth === null ? null : { ...(input.oauth ?? {}), ...patch.oauth };
@@ -323,7 +335,7 @@ export function toolsApi({ workspace, handlers, bot, signIns, log }) {
     // ── A bot's tools, skills and access ──
     /** What a bot has on and off: each tool and each skill, by name. */
     "bots.tools": ([ref]) => botTools(bot(ref)),
-    /** Turns tools and skills on and off for one bot: { toolsOn?, toolsOff?, skillsOn?, skillsOff? }, each a list of names. */
+    /** Turns tools and skills on and off for one bot: { toolsOn?, toolsOff?, toolsExposure?, skillsOn?, skillsOff? }. */
     async "bots.tools.set"([ref, patch]) {
       const found = bot(ref);
       {
@@ -332,6 +344,21 @@ export function toolsApi({ workspace, handlers, bot, signIns, log }) {
         const toolIds = (list) => names(list, "Tools")?.map((name) => tool(name).id);
         const next = {};
         if (patch.toolsOn !== undefined || patch.toolsOff !== undefined) next.mcpOff = off(found.mcpOff ?? [], toolIds(patch.toolsOff), toolIds(patch.toolsOn));
+        if (patch.toolsExposure !== undefined) {
+          if (!patch.toolsExposure || typeof patch.toolsExposure !== "object" || Array.isArray(patch.toolsExposure)) {
+            throw new ControlError("Give toolsExposure as a map of tool name to direct, deferred, codemode, or default.", "BAD_ARGUMENT");
+          }
+          const byId = {};
+          for (const [name, value] of Object.entries(patch.toolsExposure)) {
+            const target = tool(name);
+            const clean = value === null || value === "" ? null : String(value).trim().toLowerCase();
+            if (clean !== null && clean !== "default" && !MCP_EXPOSURES.includes(clean)) {
+              throw new ControlError("Choose direct, deferred, codemode, or default for exposure.", "BAD_ARGUMENT");
+            }
+            byId[target.id] = clean === "default" ? null : clean;
+          }
+          next.mcpExposure = byId;
+        }
         if (patch.skillsOn !== undefined || patch.skillsOff !== undefined) {
           const rows = botSkillRows(skillList().skills, found);
           const skillNames = (list) => names(list, "Skills")?.map((name) => skill(name, rows, "botkins bots skills " + found.id).name);

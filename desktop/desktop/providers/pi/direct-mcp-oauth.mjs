@@ -55,6 +55,14 @@ async function toolReply(response, id) {
   }
 }
 
+/** Whether an HTTP MCP server record should be proxied through the host relay. */
+export function needsDirectMcpProxy(config) {
+  if (!config || typeof config !== "object") return false;
+  if (config.type === "sse" || !config.url) return false;
+  if (config.oauthId) return true;
+  return !!(config.headers && typeof config.headers === "object" && Object.keys(config.headers).length > 0);
+}
+
 export class DirectMcpOAuth {
   static async listen() {
     const relay = new DirectMcpOAuth();
@@ -76,10 +84,13 @@ export class DirectMcpOAuth {
     this.entries.clear();
     return Object.fromEntries(servers.map(([name, config]) => {
       const { oauthId, url, headers, ...native } = config;
-      if (!oauthId) return [name, config];
-      const key = JSON.stringify([name, oauthId, url, headers]);
-      const entry = old.get(key) ?? { key, path: "/mcp/" + randomBytes(32).toString("hex"), url, headers };
-      entry.auth = (reason, rejectedAccessToken) => auth({ server: name, serverId: oauthId, url, reason, rejectedAccessToken });
+      if (!needsDirectMcpProxy(config)) return [name, config];
+      const staticHeaders = headers && typeof headers === "object" ? { ...headers } : undefined;
+      const key = JSON.stringify([name, oauthId ?? null, url, staticHeaders ?? null]);
+      const entry = old.get(key) ?? { key, path: "/mcp/" + randomBytes(32).toString("hex"), url, headers: staticHeaders, oauthId: oauthId ?? null };
+      entry.headers = staticHeaders;
+      entry.oauthId = oauthId ?? null;
+      entry.auth = oauthId ? (reason, rejectedAccessToken) => auth({ server: name, serverId: oauthId, url, reason, rejectedAccessToken }) : null;
       entry.takeGrant = (params, id) => takeGrant(name, params, id);
       this.entries.set(entry.path, entry);
       return [name, { ...native, url: "http://127.0.0.1:" + this.server.address().port + entry.path }];
@@ -146,24 +157,31 @@ export class DirectMcpOAuth {
           body = JSON.stringify({ jsonrpc: "2.0", id: rpc.id, method: rpc.method, params: rpc.params });
         }
       }
-      let token = await entry.auth("initial");
-      if (token?.accessToken && token.accessToken === entry.rejected) token = await entry.auth("reauth", entry.rejected);
-      if (signal.aborted || this.entries.get(request.url) !== entry) return refused(403, failed);
-      if (!token?.accessToken || token.accessToken === entry.rejected) return refused(403, signIn);
       const headers = new Headers(entry.headers);
       for (const name of MCP_HEADERS) if (request.headers[name]) headers.set(name, request.headers[name]);
-      headers.set("Authorization", (token.tokenType || "Bearer") + " " + token.accessToken);
+      let token = null;
+      if (entry.auth) {
+        token = await entry.auth("initial");
+        if (token?.accessToken && token.accessToken === entry.rejected) token = await entry.auth("reauth", entry.rejected);
+        if (signal.aborted || this.entries.get(request.url) !== entry) return refused(403, failed);
+        if (!token?.accessToken || token.accessToken === entry.rejected) return refused(403, signIn);
+        headers.set("Authorization", (token.tokenType || "Bearer") + " " + token.accessToken);
+      } else if (signal.aborted || this.entries.get(request.url) !== entry) {
+        return refused(403, failed);
+      }
       const upstream = await fetch(entry.url, { method, headers, body, redirect: "error", signal });
       if (!upstream.ok) {
         await upstream.body?.cancel().catch(() => {});
-        const challenge = upstream.headers.get("www-authenticate");
-        if (upstream.status === 403 && /^Bearer\s/i.test(challenge ?? "") && challengeParam(challenge, "error") === "insufficient_scope") {
-          await entry.auth("upscope", token.accessToken);
-          return refused(403, signIn);
-        }
-        if (upstream.status === 401) {
-          entry.rejected = token.accessToken;
-          return refused(403, rejected);
+        if (entry.auth && token) {
+          const challenge = upstream.headers.get("www-authenticate");
+          if (upstream.status === 403 && /^Bearer\s/i.test(challenge ?? "") && challengeParam(challenge, "error") === "insufficient_scope") {
+            await entry.auth("upscope", token.accessToken);
+            return refused(403, signIn);
+          }
+          if (upstream.status === 401) {
+            entry.rejected = token.accessToken;
+            return refused(403, rejected);
+          }
         }
         return refused(upstream.status, failed);
       }

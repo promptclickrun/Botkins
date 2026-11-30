@@ -42,6 +42,8 @@ export class Vault {
     // True when a vault exists here that this run can't open. It is then left exactly as it is:
     // nothing is read from it, written to it or removed from it until the person resets it.
     this.locked = false;
+    // Monotonic counter bumped whenever entries or lock state change (lets caches invalidate cheaply).
+    this.revision = 0;
     this.load();
   }
   /** "keychain" when the operating system guards the vault key, "file" for a development run. */
@@ -60,6 +62,7 @@ export class Vault {
     if (key && saved.entries && typeof saved.entries === "object") {
       this.key = key;
       this.entries = saved.entries;
+      this.revision++;
       if (this.keyStore && saved.key?.by === "os" && typeof saved.key.data === "string") {
         const own = typeof saved.key.botkins === "string";
         const helped = this.keyStore.earlier?.(saved.key.data) === true;
@@ -88,6 +91,7 @@ export class Vault {
     this.locked = true;
     this.reason = !saved ? "damaged" : saved.key?.by === "os" && !this.keyStore ? "installed-app" : "key";
     this.entries = saved?.entries && typeof saved.entries === "object" ? saved.entries : {};
+    this.revision++;
   }
   /** Starts an empty vault with a new key. When that can't be saved, the vault stays locked. */
   fresh() {
@@ -103,6 +107,7 @@ export class Vault {
       this.reason = "key";
       console.error("Credential vault:", error.message);
     }
+    this.revision++;
   }
   /**
    * Sets a vault that can't be opened aside (it is renamed, not deleted) and starts an empty one.
@@ -194,6 +199,7 @@ export class Vault {
       data: data.toString("base64"),
     };
     this.save();
+    this.revision++;
     return this.ref(id);
   }
   /** The secret behind a reference, or null when there is none or it can't be read. */
@@ -225,6 +231,7 @@ export class Vault {
       this.entries[id] = entry;
       throw error;
     }
+    this.revision++;
     return true;
   }
   /** Removes every entry of an owner that `keep` (a set of references) doesn't name. */
@@ -236,7 +243,10 @@ export class Vault {
         delete this.entries[id];
         removed++;
       }
-    if (removed) this.save();
+    if (removed) {
+      this.save();
+      this.revision++;
+    }
     return removed;
   }
   /** What the app's page may see: every entry without its secret. */

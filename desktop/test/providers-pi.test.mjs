@@ -80,8 +80,11 @@ test("a turn starts Pi in RPC mode on Botkins' own folder, streams the reply, an
   assert.deepEqual(started.args.slice(started.args.indexOf("--thinking"), started.args.indexOf("--thinking") + 2), ["--thinking", "high"]);
   assert.equal(started.args[started.args.indexOf("--session-id") + 1], "chat-1");
   // The extension is given the connection, the servers Pi can reach, and the bot's instructions.
+  // Static-header HTTP servers are proxied through the host relay so upstream headers stay out of the run file.
   assert.deepEqual(started.described.providers, [CONNECTION]);
-  assert.deepEqual(started.described.servers.files, { url: "https://mcp.example/x", headers: { A: "b" }, exposure: "direct" });
+  assert.match(started.described.servers.files.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp\//);
+  assert.equal(started.described.servers.files.headers, undefined);
+  assert.equal(started.described.servers.files.exposure, "direct");
   assert.match(started.described.servers.old.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp\//);
   assert.match(started.described.servers.old.headers.Authorization, /^Bearer /);
   assert.equal(started.described.prompt, "You are Testy.");
@@ -152,15 +155,15 @@ test("Botkins' own tools never ask, and MCP tools ask as MCP tools", { skip }, a
   const { provider } = setup();
   const asked = [];
   const session = await provider.openSession(spec({ handlers: { permission: async (request) => (asked.push(request), { allow: true }) } }));
-  session.turn = {};
-  assert.equal(await session.permission({ toolName: "mcp__botkins__wiki_read", input: {} }), false, "a name alone is not the bridge");
+  session.turn = { calls: new Map(), oauth: { controller: new AbortController(), pending: new Map(), requests: new Map() } };
+  assert.equal(await session.permission({ toolCallId: "c1", toolName: "mcp__botkins__wiki_read", input: {} }), false, "a name alone is not the bridge");
   session.bridge = {};
-  assert.equal(await session.permission({ toolName: "mcp__botkins__wiki_read", registryServer: "botkins", input: {} }), true);
+  assert.equal(await session.permission({ toolCallId: "c2", toolName: "mcp__botkins__wiki_read", registryServer: "botkins", input: {} }), true);
   session.bridge = null;
   assert.equal(asked.length, 0);
-  assert.equal(await session.permission({ toolName: "mcp__files__get", registryServer: "files", registryTool: "get", input: { id: 1 } }), true);
+  assert.equal(await session.permission({ toolCallId: "c3", toolName: "mcp__files__get", registryServer: "files", registryTool: "get", input: { id: 1 } }), true);
   assert.deepEqual([asked[0].kind, asked[0].label, asked[0].remember], ["mcp", "files / get", ["MCP tool files/get", "files", "get"]]);
-  assert.equal(await session.permission({ toolName: "read", native: true, input: { path: "/x" } }), true);
+  assert.equal(await session.permission({ toolCallId: "c4", toolName: "read", native: true, input: { path: "/x" } }), true);
   assert.deepEqual([asked[1].kind, asked[1].readOnly], ["read", true]);
   // With no turn, or no one to ask, nothing runs.
   session.turn = null;

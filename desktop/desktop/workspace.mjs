@@ -106,6 +106,7 @@ import {
   validateAttachments,
 } from "./canvas.mjs";
 import { holderSessions, migrateChatSessions, migrateSessionHolder } from "./providers/sessions.mjs";
+import { scrub } from "./link/credentials.mjs";
 import { Agents, bubbleColorField, instructionsField, migrateAgents, summaryField } from "./agents.mjs";
 import { linkLooks, lookField, migrateLooks, nextLook } from "./looks.mjs";
 import { starterById } from "./starters.mjs";
@@ -297,7 +298,10 @@ export class Workspace {
     this.storage = useSqlite ? "sqlite" : "json";
     if (useSqlite) {
       try {
-        this.sqlite = new SqliteWorkspaceStore(dir, { lazySteps: options?.lazySteps !== false });
+        this.sqlite = new SqliteWorkspaceStore(dir, {
+          lazySteps: options?.lazySteps !== false,
+          scrubStepOutput: (text) => this.scrubOutput(text),
+        });
         this.writer = this.sqlite;
         this.file = this.dbFile;
       } catch (error) {
@@ -2401,7 +2405,7 @@ export class Workspace {
         return;
       }
       if (run) {
-        recordActivity(run, event, () => this.notify({ kind: "tool-step", runId: run.id, stepId: event?.data?.toolCallId }));
+        recordActivity(run, event, () => this.notify({ kind: "tool-step", runId: run.id, stepId: event?.data?.toolCallId }), { scrubText: (text) => this.scrubOutput(text) });
         if (event.type === "tool.execution_start" || event.type === "tool.execution_complete") {
           this.artifactEvents.tool(chat, bot.id, run, event);
           this.saveSoon(run);
@@ -2823,6 +2827,8 @@ export class Workspace {
       mcpServers,
       // A remote MCP server that signs in with OAuth gets its token from the vault when it asks.
       mcpAuth: async (request) => allowMcp && allowPlugins && fullPlugins && Object.hasOwn(pluginSpec.mcpServers, request.server) ? this.plugins.token(bot.id, request) : this.integrations.mcpAuth(request),
+      // Active host-side secrets for backstop redaction before tool outputs reach the model or session logs.
+      scrubSecrets: () => this.activeSecrets(),
       // Only what Botkins itself wrote for the session from installed plugins (desktop/plugin-runtime.mjs).
       // A plugin's own folder is never handed on: the runtime would read its hooks and tools by itself.
       plugins: [...(allowPlugins ? pluginSpec.directories : [])],
@@ -3034,6 +3040,60 @@ export class Workspace {
    * Closes a bot's sessions so their next turn opens with its current memory. An idle session
    * closes now. With `busy`, one in a turn closes when the turn ends; otherwise it stays warm.
    */
+  /**
+   * Active secrets held by the host process (vault secrets, gateway secret, active ToolBridge
+   * secrets). Used strictly on the host side as a redaction backstop — never passed to a harness.
+   * Vault decryption is cached by `(vault, vault.revision, vault.locked)` so frequent scrub calls
+   * across tool updates and step upserts do not re-decrypt the entire vault each time.
+   */
+  vaultSecrets() {
+    const vault = this.vault;
+    if (!vault || vault.locked) {
+      this._vaultSecretsCache = null;
+      return [];
+    }
+    const rev = vault.revision ?? -1;
+    if (this._vaultSecretsCache && this._vaultSecretsCache.vault === vault && this._vaultSecretsCache.revision === rev) {
+      return this._vaultSecretsCache.values;
+    }
+    const out = new Set();
+    const add = (value) => {
+      if (typeof value === "string" && value.length >= 6) out.add(value);
+    };
+    for (const entry of vault.list()) {
+      const value = vault.get(entry.id);
+      add(value);
+      if (typeof value === "string") {
+        const bearer = /^Bearer\s+(\S+)$/i.exec(value.trim())?.[1];
+        if (bearer) add(bearer);
+        if (value.startsWith("{")) {
+          try {
+            const parsed = JSON.parse(value);
+            add(parsed?.accessToken);
+            add(parsed?.refreshToken);
+          } catch {}
+        }
+      }
+    }
+    const values = [...out];
+    if (rev >= 0) this._vaultSecretsCache = { vault, revision: rev, values };
+    return values;
+  }
+  activeSecrets() {
+    const out = new Set(this.vaultSecrets());
+    const add = (value) => {
+      if (typeof value === "string" && value.length >= 6) out.add(value);
+    };
+    add(this.harness?.gateway?.secret);
+    for (const s of this.harness?.bridge?.secrets?.() ?? []) add(s);
+    return [...out];
+  }
+  /** Redacts any active host secret from `text` before persisting step output or returning to a model. */
+  scrubOutput(text) {
+    if (typeof text !== "string" || !text) return text;
+    const secrets = this.activeSecrets();
+    return secrets.length ? scrub(text, secrets) : text;
+  }
   /** Open sessions reconnect to their MCP servers: a sign-in changed, so what they hold is out of date. */
   releaseServerSessions() {
     this.clearCatalogs();
@@ -3615,7 +3675,7 @@ export class Workspace {
           }
           this.notify();
         } else {
-          recordActivity(run, event, () => this.notify({ kind: "tool-step", runId: run.id, stepId: data.toolCallId }));
+          recordActivity(run, event, () => this.notify({ kind: "tool-step", runId: run.id, stepId: data.toolCallId }), { scrubText: (text) => this.scrubOutput(text) });
           const step = data?.toolCallId && run.steps?.find((s) => s.id === data.toolCallId);
           if (step) {
             step.botId ??= bot.id;
@@ -3860,7 +3920,7 @@ export class Workspace {
         else recordActivity(run, event, () => {
           if (event.type === "tool.execution_start" || event.type === "tool.execution_complete") this.saveSoon(run);
           else this.notify({ kind: "tool-step", runId: run.id, stepId: event.data.toolCallId });
-        });
+        }, { scrubText: (text) => this.scrubOutput(text) });
       };
       task.emitInnerToolEvent = handleTurnEvent;
       const unsubTurnRaw = this.listen(session, run, handleTurnEvent);
