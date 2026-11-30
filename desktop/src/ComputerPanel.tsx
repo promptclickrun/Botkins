@@ -5,7 +5,7 @@
 import { useEffect, useState } from "react";
 import { Monitor } from "lucide-react";
 import ComputerScreen, { ComputerScreenGate } from "./ComputerScreen";
-import { ComputerUseSection } from "./AccessSettings";
+import { ComputerUseSection, NativeBrowserSection } from "./AccessSettings";
 import { ScreenPanel } from "./ScreenSettings";
 import type { State } from "./types";
 
@@ -49,6 +49,7 @@ export default function ComputerPanel({
       </div>
       <h3 className="group-label">What bots may do</h3>
       <ComputerUseSection enabled={state.settings.computerUse === true} />
+      <NativeBrowserSection enabled={state.settings.nativeBrowser === true} />
       <h3 className="group-label">From your phone</h3>
       <ScreenPanel state={state} note="Whether a paired phone may see or use this screen is your choice." />
     </div>

@@ -45,6 +45,8 @@ import { performSecureUse } from "./secure-input.mjs";
 import { CredentialGrants } from "./credential-grants.mjs";
 import { releasePage, scheduleUpdateChecks } from "./updates.mjs";
 import { Workspace } from "./workspace.mjs";
+import { NativeBrowserEngine } from "./browser/native-engine.mjs";
+import { BrowserRouter } from "./browser/router.mjs";
 import { liveContextFor } from "./live-context.mjs";
 import { PHONE_PATIENCE_MS, SignIns } from "./terminal/signin.mjs";
 import {
@@ -150,7 +152,7 @@ export const A2UI_CAPABILITY = "a2ui-v1";
 export const WORKSPACE_PRUNE = "workspace-prune-v1";
 /** Per-bot tool policy (Always / On demand / Off) and catalog inspection (`tool-policy-v1`). */
 export const TOOL_POLICY = "tool-policy-v1";
-export const CAPABILITIES = ["main-chat-v1", "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "models-v2", "fast-mode-v1", LOOKS_CAPABILITY, ...headCapabilities, BOT_VOICE, ROUTINE_DELIVERY, "routine-no-output-v1", ROUTINE_OWNER, ROUTINE_SCRIPTS, ROUTINE_MODELS, ROUTINE_SILENT, ROUTINE_NOTIFY_TARGETS, WORKFLOWS, CHANNELS, CHANNEL_NOTIFY, A2UI_CAPABILITY, WORKSPACE_PRUNE, TOOL_POLICY, PROACTIVE, PROACTIVE_LEARNING, PROACTIVE_TEAM, SELF_IMPROVEMENT, BOARD_MENTIONS, PROVIDER_USAGE, SIDE_PANE, REMOTE_HOSTS, FILES, FOLDERS, ARTIFACTS, PROJECT_ARTIFACTS, "project-folders-v1", "project-mode-v1", "project-clone-v1", PROJECT_JOBS, "secure-input-v1", "turn-timeline-v1", PLUGINS, PLUGIN_STARTS, PROVIDER_SIGNIN, SPACES, AGENT_TEMPLATES, "agent-template-bundles-v1", COMPOSIO_APPS, MARKET_REFRESH, MCP_APPS, "pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", MARKETPLACE_V2, SCRIPT_COMMANDS_CAPABILITY, MCP_CATALOG_CAPABILITY, CHAT_TITLE_REGENERATION, MARK_CHATS_READ, STOP_HELPER, KEYED_PROVIDERS, CLAUDE_ARTIFACTS_CAPABILITY];
+export const CAPABILITIES = ["main-chat-v1", "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "models-v2", "fast-mode-v1", LOOKS_CAPABILITY, ...headCapabilities, BOT_VOICE, ROUTINE_DELIVERY, "routine-no-output-v1", ROUTINE_OWNER, ROUTINE_SCRIPTS, ROUTINE_MODELS, ROUTINE_SILENT, ROUTINE_NOTIFY_TARGETS, WORKFLOWS, CHANNELS, CHANNEL_NOTIFY, A2UI_CAPABILITY, WORKSPACE_PRUNE, TOOL_POLICY, PROACTIVE, PROACTIVE_LEARNING, PROACTIVE_TEAM, SELF_IMPROVEMENT, BOARD_MENTIONS, PROVIDER_USAGE, SIDE_PANE, REMOTE_HOSTS, FILES, FOLDERS, ARTIFACTS, PROJECT_ARTIFACTS, "project-folders-v1", "project-mode-v1", "project-clone-v1", PROJECT_JOBS, "secure-input-v1", "native-browser-v1", "turn-timeline-v1", PLUGINS, PLUGIN_STARTS, PROVIDER_SIGNIN, SPACES, AGENT_TEMPLATES, "agent-template-bundles-v1", COMPOSIO_APPS, MARKET_REFRESH, MCP_APPS, "pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", MARKETPLACE_V2, SCRIPT_COMMANDS_CAPABILITY, MCP_CATALOG_CAPABILITY, CHAT_TITLE_REGENERATION, MARK_CHATS_READ, STOP_HELPER, KEYED_PROVIDERS, CLAUDE_ARTIFACTS_CAPABILITY];
 /**
  * What a paired device is told this app supports. A feature whose calls the link does not carry
  * (desktop/link/methods.mjs) is left out, so a device never asks for what it cannot reach.
@@ -333,6 +335,25 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
   const loginLookups = splitHost ? new LoginLookups() : null;
   const spaceEvents = splitHost ? spaceEventQueue() : null;
   const credentialGrants = new CredentialGrants({ dir: dataDir, onChange: () => notify() });
+  const nativeBrowser = new NativeBrowserEngine({
+    dataDir,
+    saveScreenshot: (bytes, { chatId } = {}) => {
+      const folder = chatId && /^[\w-]{1,80}$/.test(chatId) ? join(dataDir, "files", chatId) : join(dataDir, "browser-shots");
+      mkdirSync(folder, { recursive: true, mode: 0o700 });
+      const file = join(folder, `browser-shot-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`);
+      return writeFile(file, bytes, { mode: 0o600 }).then(() => file);
+    },
+  });
+  const browserRouter = new BrowserRouter({
+    extension: () => (link ? {
+      tools: () => link.browserTools(),
+      call: (name, args, options) => link.callBrowserTool(name, args, options),
+      devices: () => link.browserDevices(),
+      secureFill: (deviceId, payload, options) => link.secureFillBrowser(deviceId, payload, options),
+    } : null),
+    nativeEngine: nativeBrowser,
+    nativeEnabled: () => workspace?.state?.settings?.nativeBrowser === true,
+  });
   const told = heldTeam && teamFromCut(heldTeam, (chatId) => workspace.state.chats.find((chat) => chat.id === chatId));
   workspace = new Workspace(dataDir, providers, notify, {
     updates,
@@ -392,13 +413,8 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     ...(host.headless && { macTools: { platform: "headless" } }),
     // Tools a bot runs on a paired phone (desktop/phonetools.mjs). The link is made further down.
     phoneTools: () => (link ? { tools: () => link.deviceTools(), call: (name, args, options) => link.callDeviceTool(name, args, options) } : null),
-    // Tools a bot runs on a paired Chromium browser extension (desktop/browsertools.mjs).
-    browserTools: () => (link ? {
-      tools: () => link.browserTools(),
-      call: (name, args, options) => link.callBrowserTool(name, args, options),
-      devices: () => link.browserDevices(),
-      secureFill: (deviceId, payload, options) => link.secureFillBrowser(deviceId, payload, options),
-    } : null),
+    // Tools a bot runs on paired Chromium extensions or the built-in isolated Chromium browser (desktop/browser/router.mjs).
+    browserTools: () => browserRouter,
   });
   // Conversations from builds that shared ~/.copilot keep their history.
   copilot.adoptSessions(workspace.sessionIds());
@@ -569,7 +585,14 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     setModel: (scope, id, value, fastMode) => workspace.setModel(scope, id, value, fastMode),
     setPreferences: (patch) => {
       const before = workspace.state.settings.background;
+      const hadNativeBrowser = workspace.state.settings.nativeBrowser === true;
       workspace.setPreferences(patch);
+      if (hadNativeBrowser && workspace.state.settings.nativeBrowser !== true) {
+        void nativeBrowser.close().catch(() => {});
+      }
+      if (hadNativeBrowser !== (workspace.state.settings.nativeBrowser === true)) {
+        workspace.rebuildToolCatalog?.();
+      }
       host.theme.set(workspace.state.settings.appearance.theme);
       try {
         host.background.apply(workspace.state.settings.background);
@@ -1374,6 +1397,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     grantMacTool: (permission) => workspace.mac.grant(permission),
     computerUseStatus: () => workspace.computerUse.status(),
     requestComputerUsePermission: (permission) => workspace.computerUse.requestPermission(permission),
+    nativeBrowserStatus: () => nativeBrowser.status({ enabled: workspace?.state?.settings?.nativeBrowser === true }),
     // Voice (Settings › Voice, desktop/voicedesk.mjs). Only this window may call these: none is in
     // REMOTE_METHODS (a phone reaches voice through the link's own calls). No key ever comes back.
     voiceSettings: () => voiceDesk.settings(),
@@ -1815,7 +1839,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       for (const timer of checking) clearTimeout(timer);
       voiceDesk.close();
       workspace.flushSave();
-      return Promise.allSettled([formBrowser?.stop(), signIns.close(), providers.stop(), workspace.harness.stop(), bridge.stop(), link.stop(), codexVoice?.close()]).then((results) => {
+      return Promise.allSettled([formBrowser?.stop(), nativeBrowser.close(), signIns.close(), providers.stop(), workspace.harness.stop(), bridge.stop(), link.stop(), codexVoice?.close()]).then((results) => {
         // Turns that ended while everything stopped wrote with `save`; anything still waiting goes now.
         workspace.close();
         return results;

@@ -1,11 +1,10 @@
-// Tools a bot runs on a paired Chromium browser extension (Chrome or Edge).
+// Tools a bot runs on a paired Chromium browser extension (Chrome or Edge) or the built-in
+// isolated Chromium engine (`desktop/browser/router.mjs`).
 //
-// The extension connects over Botkins Link as a device of kind `"browser"` (desktop/link/browser.mjs).
-// Tools are exposed while at least one paired browser extension is enabled. Because the user
-// explicitly installed and enabled the extension so bots can drive their browser unattended
-// (including from a phone while away from the desk), browser tools run directly without extra
-// per-click approval friction and remain available across turns.
+// Tools are exposed while at least one paired browser extension is enabled or `settings.nativeBrowser`
+// is switched on (interactive owner turns only for the native engine).
 import { defineTool } from "./providers/index.mjs";
+import { turnAccess } from "./team-turn.mjs";
 
 const NAME = /^browser_[a-z_]{1,42}$/;
 const WATCH_MS = 500;
@@ -21,19 +20,32 @@ export function listedBrowserTools(list) {
   });
 }
 
+function isUnattendedTurn(chat, run, task) {
+  return Boolean(
+    chat?.helper ||
+      chat?.channel ||
+      run?.panelId ||
+      run?.routineId ||
+      run?.taskId ||
+      run?.workflowId ||
+      run?.reaction ||
+      task?.subagent,
+  );
+}
+
 export class BrowserExtensionTools {
   /**
    * @param ws      The workspace.
-   * @param source  () => { tools(), call(name, args, { signal, botId, chatId }) } | null
+   * @param source  () => { tools(ctx), call(name, args, { signal, botId, chatId, unattended, member }) } | null
    */
   constructor(ws, source = () => null) {
     this.ws = ws;
     this.source = typeof source === "function" ? source : () => source;
   }
 
-  listed() {
+  listed(context = {}) {
     try {
-      return listedBrowserTools(this.source()?.tools?.());
+      return listedBrowserTools(this.source()?.tools?.(context));
     } catch {
       return [];
     }
@@ -45,7 +57,10 @@ export class BrowserExtensionTools {
   }
 
   tools(bot, chat, run, task) {
-    return this.listed().map((tool) =>
+    const access = turnAccess(chat, task);
+    if (access.member) return [];
+    const unattended = isUnattendedTurn(chat, run, task);
+    return this.listed({ unattended, member: false }).map((tool) =>
       defineTool(tool.name, {
         family: "browser",
         description: tool.description,
@@ -55,11 +70,17 @@ export class BrowserExtensionTools {
           const active = () => !(task?.stopped || this.ws.closing || !run || this.ws.active?.get(chat.id) !== task);
           if (!active()) throw new Error("This turn is no longer active");
           const link = this.source();
-          if (!link?.call) throw new Error("The browser extension link isn't running.");
+          if (!link?.call) throw new Error("The browser link isn't running.");
           const gone = new AbortController();
           const watch = setInterval(() => !active() && gone.abort(), WATCH_MS);
           try {
-            const result = await link.call(tool.name, args && typeof args === "object" ? args : {}, { signal: gone.signal, botId: bot?.id, chatId: chat.id });
+            const result = await link.call(tool.name, args && typeof args === "object" ? args : {}, {
+              signal: gone.signal,
+              botId: bot?.id,
+              chatId: chat.id,
+              unattended,
+              member: false,
+            });
             const raw = typeof result === "string" ? result : JSON.stringify(result ?? null);
             return this.ws.secureInputs?.scrubRecent ? this.ws.secureInputs.scrubRecent(raw) : raw;
           } finally {

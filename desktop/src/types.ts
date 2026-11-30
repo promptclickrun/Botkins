@@ -2266,6 +2266,8 @@ declare global {
       computerUseStatus(): Promise<ComputerUseStatus>;
       /** Asks macOS for Accessibility or Screen Recording for native computer use and opens System Settings. */
       requestComputerUsePermission(kind: "accessibility" | "screenRecording"): Promise<ComputerUseStatus>;
+      /** Built-in isolated Chromium browser availability and running status on this computer. */
+      nativeBrowserStatus(): Promise<NativeBrowserStatus>;
       /** Opens the page of System Settings where macOS lets Botkins use the local network. */
       allowLocalNetwork(): Promise<PhoneLink>;
       // iMessage and Mail tools for bots (Settings › MCP servers › On this Mac). Only this window can make these calls.
@@ -3133,6 +3135,19 @@ export type MacToolsStatus = {
   permissions: { fullDisk?: boolean; messagesAutomation?: boolean; mailAutomation?: boolean };
 };
 
+export type NativeBrowserStatus = {
+  id: string;
+  name: string;
+  kind: "native";
+  enabled: boolean;
+  available: boolean;
+  executable: string | null;
+  running: boolean;
+  tabs: number;
+  headless: boolean;
+  transport: string;
+};
+
 export type ComputerUseStatus = {
   enabled: boolean;
   bundled: boolean;
@@ -3188,6 +3203,8 @@ export type Preferences = {
   access?: { allBots: boolean };
   /** Off by default: allows owner-chat bots (and approved node jobs) to inspect and act on native apps via bundled CUA Driver. */
   computerUse?: boolean;
+  /** Off by default: allows interactive owner-chat bots to browse public web pages with the built-in isolated Chromium engine. */
+  nativeBrowser?: boolean;
   /** iMessage and Mail as bot tools, on a Mac. Only the app's own window changes it (setMacTool); a phone can read it to say "set up on your Mac". */
   macTools?: MacToolLevels;
   /**

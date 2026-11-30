@@ -1,0 +1,1087 @@
+// Built-in native Chromium browser engine powered by CDP over `--remote-debugging-pipe`
+// and @browser_use/pi-derived accessibility snapshots, action highlights, and event settling.
+//
+// Security invariants:
+// - Pipe transport only (`--remote-debugging-pipe`, FDs 3/4). Never opens a localhost TCP port.
+// - Never attaches to a user's live Chrome profile / DevToolsActivePort.
+// - Fresh private `0700` temp profile per session, removed on exit.
+// - Blocks non-http(s) schemes and private/loopback/link-local/metadata IPs on direct navigations,
+//   iframes, popups, and HTTP redirects via pre-flight DNS checks + CDP Fetch.enable.
+// - Denies downloads by default and pauses on unexpected JavaScript dialogs instead of auto-accepting.
+// - `browser_batch` uses a closed typed action schema (no eval / no raw CDP).
+// - `browser_cdp` blocks browser-level escape hatches (Browser.*, Fetch.disable, Storage.*, etc.).
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { attachPipeClient } from "./cdp-pipe.mjs";
+import { buildChromiumArgs, createPrivateProfileDir, findChromiumExecutable, removePrivateProfileDir } from "./chromium.mjs";
+import { assertSafeNavigationUrl, installNavigationGuard } from "./policy.mjs";
+import { buildCompactAxState, readPageSummary, resolveBackendNode, settlePage, showActionHighlight } from "./ax.mjs";
+
+const IDLE_REAP_MS = 10 * 60_000;
+const MAX_BATCH_STEPS = 15;
+const MAX_BATCH_MS = 45_000;
+const MAX_WAIT_MS = 15_000;
+const MAX_WAIT_TIMEOUT_MS = 25_000;
+const BATCH_ALLOWED_ACTIONS = new Set(["click", "type", "select", "press", "scroll", "wait", "navigate"]);
+
+const BLOCKED_CDP_PREFIXES = ["Browser.", "Storage.", "SystemInfo.", "IO.", "ServiceWorker.", "FileSystem."];
+const BLOCKED_CDP_METHODS = new Set([
+  "Fetch.disable",
+  "Fetch.enable",
+  "Fetch.continueRequest",
+  "Fetch.fulfillRequest",
+  "Network.getCookies",
+  "Network.getAllCookies",
+  "Network.setCookie",
+  "Network.setCookies",
+  "Network.deleteCookies",
+  "Network.clearBrowserCookies",
+  "Page.navigate",
+  "Page.setDownloadBehavior",
+  "Target.createTarget",
+  "Target.attachToTarget",
+  "Target.createBrowserContext",
+  "Target.disposeBrowserContext",
+  "Target.setAutoAttach",
+  "Security.setIgnoreCertificateErrors",
+  "Page.setDownloadBehavior",
+]);
+
+const SPECIAL_KEYS = {
+  Enter: { key: "Enter", code: "Enter", keyCode: 13, text: "\r" },
+  Tab: { key: "Tab", code: "Tab", keyCode: 9 },
+  Escape: { key: "Escape", code: "Escape", keyCode: 27 },
+  Backspace: { key: "Backspace", code: "Backspace", keyCode: 8 },
+  Delete: { key: "Delete", code: "Delete", keyCode: 46 },
+  Space: { key: " ", code: "Space", keyCode: 32, text: " " },
+  " ": { key: " ", code: "Space", keyCode: 32, text: " " },
+  ArrowUp: { key: "ArrowUp", code: "ArrowUp", keyCode: 38 },
+  ArrowDown: { key: "ArrowDown", code: "ArrowDown", keyCode: 40 },
+  ArrowLeft: { key: "ArrowLeft", code: "ArrowLeft", keyCode: 37 },
+  ArrowRight: { key: "ArrowRight", code: "ArrowRight", keyCode: 39 },
+  Home: { key: "Home", code: "Home", keyCode: 36 },
+  End: { key: "End", code: "End", keyCode: 35 },
+  PageUp: { key: "PageUp", code: "PageUp", keyCode: 33 },
+  PageDown: { key: "PageDown", code: "PageDown", keyCode: 34 },
+};
+
+function parseKeyCombo(spec) {
+  const raw = String(spec || "").trim();
+  if (!raw) throw new Error("Key must be a non-empty string.");
+  const parts = raw.split("+").map((p) => p.trim()).filter(Boolean);
+  let modifiers = 0;
+  let mainKey = parts[parts.length - 1] || raw;
+  for (let i = 0; i < parts.length - 1; i++) {
+    const m = parts[i].toLowerCase();
+    if (m === "alt" || m === "option") modifiers |= 1;
+    else if (m === "control" || m === "ctrl") modifiers |= 2;
+    else if (m === "meta" || m === "command" || m === "cmd") modifiers |= 4;
+    else if (m === "shift") modifiers |= 8;
+  }
+  const known = SPECIAL_KEYS[mainKey] ?? SPECIAL_KEYS[mainKey[0]?.toUpperCase() + mainKey.slice(1)];
+  if (known) return { ...known, modifiers };
+  if (mainKey.length === 1) {
+    const upper = mainKey.toUpperCase();
+    const code = /^[A-Z]$/.test(upper) ? `Key${upper}` : /^\d$/.test(mainKey) ? `Digit${mainKey}` : "";
+    return {
+      key: mainKey,
+      code,
+      keyCode: upper.charCodeAt(0),
+      text: modifiers & 6 ? undefined : mainKey,
+      modifiers,
+    };
+  }
+  return { key: mainKey, code: mainKey, keyCode: 0, modifiers };
+}
+
+export function isBlockedCdpMethod(method) {
+  const m = String(method || "").trim();
+  if (!m || !m.includes(".")) return true;
+  if (BLOCKED_CDP_METHODS.has(m)) return true;
+  return BLOCKED_CDP_PREFIXES.some((prefix) => m.startsWith(prefix));
+}
+
+export function validateBatchSteps(steps) {
+  if (!Array.isArray(steps) || steps.length === 0) {
+    throw new Error("browser_batch requires a non-empty `steps` array.");
+  }
+  if (steps.length > MAX_BATCH_STEPS) {
+    throw new Error(`browser_batch allows at most ${MAX_BATCH_STEPS} steps per call.`);
+  }
+  const normalized = [];
+  for (let i = 0; i < steps.length; i++) {
+    const step = steps[i];
+    if (!step || typeof step !== "object" || Array.isArray(step)) {
+      throw new Error(`Batch step ${i + 1} must be an object.`);
+    }
+    const action = typeof step.action === "string" ? step.action.trim().toLowerCase() : "";
+    if (!BATCH_ALLOWED_ACTIONS.has(action)) {
+      throw new Error(
+        `Batch step ${i + 1} has disallowed action "${action || "(empty)"}". Allowed actions: ${[...BATCH_ALLOWED_ACTIONS].join(", ")}.`,
+      );
+    }
+    normalized.push({ ...step, action });
+  }
+  return normalized;
+}
+
+export class NativeBrowserEngine {
+  /**
+   * @param options.dataDir         Directory for saving screenshots if saveScreenshot is not supplied.
+   * @param options.saveScreenshot  (bytes, { chatId }) => string (absolute file path)
+   * @param options.executable      Optional override path to Chromium binary.
+   * @param options.headless        Whether to run headless (default true).
+   * @param options.idleMs          Idle shutdown timeout (default 10 min).
+   * @param options.lookup          Optional DNS lookup override for tests.
+   * @param options.allowPrivate    Allow loopback/private IPs (ONLY for local unit/integration tests).
+   * @param options.spawnProcess    Optional spawn override for tests.
+   * @param options.now             Clock override for tests.
+   */
+  constructor(options = {}) {
+    this.dataDir = options.dataDir ?? null;
+    this.saveScreenshot = options.saveScreenshot ?? null;
+    this.executableOverride = options.executable ?? null;
+    this.headless = options.headless !== false;
+    this.idleMs = Number.isFinite(options.idleMs) ? options.idleMs : IDLE_REAP_MS;
+    this.lookup = options.lookup;
+    this.allowPrivate = options.allowPrivate === true;
+    this.spawnProcess = options.spawnProcess ?? spawn;
+    this.now = options.now ?? Date.now;
+    this.extraArgs = Array.isArray(options.extraArgs) ? options.extraArgs : [];
+
+    this.child = null;
+    this.cdp = null;
+    this.profileDir = null;
+    this.starting = null;
+    this.tabsById = new Map(); // numericTabId -> TabState
+    this.tabIdByTarget = new Map(); // targetId -> numericTabId
+    this.nextTabId = 1;
+    this.activeTabId = null;
+    this.inFlight = 0;
+    this.lastUsedAt = 0;
+    this.idleTimer = null;
+  }
+
+  executable() {
+    return this.executableOverride ?? findChromiumExecutable();
+  }
+
+  status({ enabled = false } = {}) {
+    const executable = this.executable();
+    return {
+      id: "native",
+      name: "Built-in Chromium",
+      kind: "native",
+      enabled: Boolean(enabled),
+      available: Boolean(executable),
+      executable: executable || null,
+      running: Boolean(this.cdp && !this.cdp.closed),
+      tabs: this.tabsById.size,
+      headless: this.headless,
+      transport: "pipe",
+    };
+  }
+
+  _touch() {
+    this.lastUsedAt = this.now();
+    this._scheduleIdleReap();
+  }
+
+  _scheduleIdleReap() {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+    if (!this.cdp || this.cdp.closed || this.idleMs <= 0) return;
+    this.idleTimer = setTimeout(() => {
+      if (this.inFlight > 0) {
+        this._scheduleIdleReap();
+        return;
+      }
+      if (this.now() - this.lastUsedAt >= this.idleMs) {
+        void this.close();
+      } else {
+        this._scheduleIdleReap();
+      }
+    }, Math.min(this.idleMs, 60_000));
+    this.idleTimer.unref?.();
+  }
+
+  async ensureStarted(signal) {
+    if (this.cdp && !this.cdp.closed) return;
+    if (this.starting) {
+      await this.starting;
+      return;
+    }
+    this.starting = this._launch(signal);
+    try {
+      await this.starting;
+    } finally {
+      this.starting = null;
+    }
+  }
+
+  async _launch(signal) {
+    const executable = this.executable();
+    if (!executable) {
+      throw new Error(
+        "No Chromium, Google Chrome, Edge, or Brave executable was found on this computer. Install Chrome or Chromium, or set BOTKINS_CHROMIUM_PATH.",
+      );
+    }
+
+    const profileDir = createPrivateProfileDir();
+    const args = buildChromiumArgs({
+      profileDir,
+      headless: this.headless,
+      extraArgs: this.extraArgs,
+    });
+
+    const child = this.spawnProcess(executable, args, {
+      stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    this.child = child;
+    this.profileDir = profileDir;
+
+    let cdp;
+    try {
+      cdp = attachPipeClient(child);
+    } catch (err) {
+      try { child.kill("SIGKILL"); } catch {}
+      this.child = null;
+      this.profileDir = null;
+      removePrivateProfileDir(profileDir);
+      throw err;
+    }
+    this.cdp = cdp;
+    this.tabsById.clear();
+    this.tabIdByTarget.clear();
+    this.activeTabId = null;
+
+    cdp.onClose(() => {
+      if (this.cdp === cdp) {
+        this.cdp = null;
+        this.child = null;
+        this.tabsById.clear();
+        this.tabIdByTarget.clear();
+        this.activeTabId = null;
+      }
+      if (this.idleTimer) {
+        clearTimeout(this.idleTimer);
+        this.idleTimer = null;
+      }
+      removePrivateProfileDir(profileDir);
+    });
+
+    try {
+      // Deny all file downloads by default.
+      await cdp.send("Browser.setDownloadBehavior", { behavior: "deny" }, { signal }).catch(() => {});
+
+      // Watch target creation / destruction so popups also receive the SSRF guard immediately.
+      await cdp.send("Target.setDiscoverTargets", { discover: true }, { signal });
+      cdp.onEvent((method, params) => {
+        if (method === "Target.targetDestroyed" && params?.targetId) {
+          const tabId = this.tabIdByTarget.get(params.targetId);
+          if (tabId != null) this._dropTab(tabId);
+        } else if (method === "Target.targetCreated" && params?.targetInfo?.type === "page") {
+          const info = params.targetInfo;
+          if (!this.tabIdByTarget.has(info.targetId) && this.tabsById.size > 0) {
+            void this._attachPageTarget(info.targetId, { makeActive: false }).catch(() => {});
+          }
+        }
+      });
+
+      // Wait for the initial blank page target.
+      let initialTarget = null;
+      const deadline = Date.now() + 12_000;
+      while (!initialTarget && Date.now() < deadline && !signal?.aborted) {
+        const { targetInfos } = await cdp.send("Target.getTargets", {}, { signal });
+        initialTarget = (targetInfos || []).find((t) => t.type === "page");
+        if (!initialTarget) await new Promise((r) => setTimeout(r, 60));
+      }
+      if (!initialTarget) {
+        throw new Error("Built-in Chromium started without an initial page target.");
+      }
+      await this._attachPageTarget(initialTarget.targetId, { makeActive: true, signal });
+      this._touch();
+    } catch (err) {
+      await this.close();
+      throw err;
+    }
+  }
+
+  async _attachPageTarget(targetId, { makeActive = false, signal } = {}) {
+    if (!this.cdp || this.cdp.closed) throw new Error("Built-in Chromium is not running.");
+    const existingId = this.tabIdByTarget.get(targetId);
+    if (existingId != null && this.tabsById.has(existingId)) {
+      if (makeActive) this.activeTabId = existingId;
+      return this.tabsById.get(existingId);
+    }
+
+    const { sessionId } = await this.cdp.send("Target.attachToTarget", { targetId, flatten: true }, { signal });
+    const tabId = this.nextTabId++;
+    const tab = {
+      id: tabId,
+      targetId,
+      sessionId,
+      url: "about:blank",
+      title: "",
+      refMap: new Map(),
+      prevRefKeys: new Set(),
+      navigationVersion: 0,
+      pendingDialog: null,
+      lastBlocked: null,
+      cleanup: [],
+    };
+    this.tabsById.set(tabId, tab);
+    this.tabIdByTarget.set(targetId, tabId);
+    if (makeActive || this.activeTabId == null) this.activeTabId = tabId;
+
+    await Promise.all([
+      this.cdp.send("Page.enable", {}, { sessionId, signal }),
+      this.cdp.send("DOM.enable", {}, { sessionId, signal }),
+      this.cdp.send("Runtime.enable", {}, { sessionId, signal }),
+      this.cdp.send("Network.enable", {}, { sessionId, signal }),
+      this.cdp.send("Accessibility.enable", {}, { sessionId, signal }).catch(() => {}),
+    ]);
+
+    const offEvents = this.cdp.onEvent(
+      (method, params) => {
+        if (method === "Page.frameNavigated" && !params?.frame?.parentId) {
+          tab.url = params.frame.url || tab.url;
+          tab.refMap.clear();
+          tab.navigationVersion++;
+          tab.pendingDialog = null;
+        } else if (method === "Page.navigatedWithinDocument") {
+          if (params?.url) tab.url = params.url;
+          tab.refMap.clear();
+          tab.navigationVersion++;
+        } else if (method === "Page.javascriptDialogOpening") {
+          tab.pendingDialog = {
+            type: params.type || "alert",
+            message: String(params.message || "").slice(0, 500),
+            defaultPrompt: params.defaultPrompt ? String(params.defaultPrompt).slice(0, 200) : undefined,
+            url: params.url || tab.url,
+          };
+        } else if (method === "Page.javascriptDialogClosed") {
+          tab.pendingDialog = null;
+        }
+      },
+      { sessionId },
+    );
+    tab.cleanup.push(offEvents);
+
+    const offGuard = await installNavigationGuard(this.cdp, sessionId, {
+      lookup: this.lookup,
+      allowPrivate: this.allowPrivate,
+      onBlocked: (url, reason) => {
+        tab.lastBlocked = { url, reason, at: this.now() };
+      },
+    });
+    tab.cleanup.push(offGuard);
+
+    return tab;
+  }
+
+  _dropTab(tabId) {
+    const tab = this.tabsById.get(tabId);
+    if (!tab) return;
+    for (const fn of tab.cleanup) {
+      try { fn(); } catch {}
+    }
+    this.tabsById.delete(tabId);
+    this.tabIdByTarget.delete(tab.targetId);
+    if (this.activeTabId === tabId) {
+      const next = this.tabsById.keys().next();
+      this.activeTabId = next.done ? null : next.value;
+    }
+  }
+
+  async _resolveTab(tabId, signal) {
+    await this.ensureStarted(signal);
+    if (tabId != null) {
+      const id = Number(tabId);
+      const tab = this.tabsById.get(id);
+      if (!tab) throw new Error(`Tab ${id} is not open in the built-in browser.`);
+      return tab;
+    }
+    if (this.activeTabId != null && this.tabsById.has(this.activeTabId)) {
+      return this.tabsById.get(this.activeTabId);
+    }
+    const first = this.tabsById.values().next();
+    if (!first.done) {
+      this.activeTabId = first.value.id;
+      return first.value;
+    }
+    const { targetId } = await this.cdp.send("Target.createTarget", { url: "about:blank" }, { signal });
+    return await this._attachPageTarget(targetId, { makeActive: true, signal });
+  }
+
+  async _refreshTabMeta(tab, signal) {
+    try {
+      const res = await this.cdp.send(
+        "Runtime.evaluate",
+        { expression: "({ url: location.href, title: document.title || '' })", returnByValue: true },
+        { sessionId: tab.sessionId, signal, timeoutMs: 2500 },
+      );
+      if (res?.result?.value) {
+        tab.url = res.result.value.url || tab.url;
+        tab.title = res.result.value.title || "";
+      }
+    } catch {}
+    return { id: tab.id, title: tab.title, url: tab.url, active: tab.id === this.activeTabId };
+  }
+
+  _assertNoBlockingDialog(tab) {
+    if (tab.pendingDialog) {
+      throw new Error(
+        `A browser ${tab.pendingDialog.type} dialog is open ("${tab.pendingDialog.message}"). Inspect it or press Escape before continuing.`,
+      );
+    }
+  }
+
+  async _locateElement(tab, { ref, selector, text }, signal) {
+    if (ref) {
+      const key = String(ref).trim();
+      const entry = tab.refMap.get(key);
+      if (!entry) {
+        throw new Error(`Ref "${key}" is stale or unknown (page navigated or not yet snapshotted). Run browser_snapshot first.`);
+      }
+      const { objectId, box } = await resolveBackendNode(this.cdp, tab.sessionId, entry.backendNodeId, { signal });
+      return { objectId, box, label: entry.ref };
+    }
+
+    if (selector) {
+      const expr = `document.querySelector(${JSON.stringify(String(selector))})`;
+      const res = await this.cdp.send("Runtime.evaluate", { expression: expr, returnByValue: false }, { sessionId: tab.sessionId, signal });
+      const objectId = res?.result?.objectId;
+      if (!objectId) throw new Error(`No element matched selector "${selector}".`);
+      const box = await this._scrollAndRect(tab, objectId, signal);
+      return { objectId, box, label: String(selector).slice(0, 24) };
+    }
+
+    if (text) {
+      const needle = JSON.stringify(String(text).trim().toLowerCase());
+      const expr = `(() => {
+        const needle = ${needle};
+        const candidates = document.querySelectorAll("a, button, [role=button], [role=link], [role=tab], [role=menuitem], input[type=submit], input[type=button], label");
+        let partial = null;
+        for (const el of candidates) {
+          const s = getComputedStyle(el);
+          if (s.display === "none" || s.visibility === "hidden" || parseFloat(s.opacity || "1") === 0) continue;
+          const t = (el.innerText || el.textContent || el.value || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim().toLowerCase();
+          if (!t) continue;
+          if (t === needle) return el;
+          if (!partial && t.includes(needle)) partial = el;
+        }
+        return partial;
+      })()`;
+      const res = await this.cdp.send("Runtime.evaluate", { expression: expr, returnByValue: false }, { sessionId: tab.sessionId, signal });
+      const objectId = res?.result?.objectId;
+      if (!objectId) throw new Error(`No visible button or link matched text "${text}".`);
+      const box = await this._scrollAndRect(tab, objectId, signal);
+      return { objectId, box, label: String(text).slice(0, 24) };
+    }
+
+    return { objectId: null, box: null, label: "" };
+  }
+
+  async _scrollAndRect(tab, objectId, signal) {
+    const res = await this.cdp.send(
+      "Runtime.callFunctionOn",
+      {
+        objectId,
+        functionDeclaration: `function() {
+          try { this.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }); } catch {}
+          const r = this.getBoundingClientRect();
+          return { x: r.left, y: r.top, width: r.width, height: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
+        }`,
+        returnByValue: true,
+      },
+      { sessionId: tab.sessionId, signal },
+    );
+    return res?.result?.value ?? null;
+  }
+
+  async call(name, args = {}, { chatId, signal } = {}) {
+    this.inFlight++;
+    this._touch();
+    try {
+      switch (name) {
+        case "browser_tabs":
+          return await this._tabs(signal);
+        case "browser_open":
+          return await this._open(args, signal);
+        case "browser_navigate":
+          return await this._navigate(args, signal);
+        case "browser_close_tab":
+          return await this._closeTab(args, signal);
+        case "browser_snapshot":
+          return await this._snapshot(args, signal);
+        case "browser_screenshot":
+          return await this._screenshot(args, { chatId, signal });
+        case "browser_click":
+          return await this._click(args, { settle: true, signal });
+        case "browser_type":
+          return await this._type(args, { settle: true, signal });
+        case "browser_select":
+          return await this._select(args, { settle: true, signal });
+        case "browser_press":
+          return await this._press(args, { settle: true, signal });
+        case "browser_scroll":
+          return await this._scroll(args, signal);
+        case "browser_wait":
+          return await this._wait(args, signal);
+        case "browser_batch":
+          return await this._batch(args, signal);
+        case "browser_eval":
+          return await this._eval(args, signal);
+        case "browser_cdp":
+          return await this._cdp(args, signal);
+        default:
+          throw new Error(`Unsupported browser tool "${name}".`);
+      }
+    } finally {
+      this.inFlight = Math.max(0, this.inFlight - 1);
+      this._touch();
+    }
+  }
+
+  async _tabs(signal) {
+    await this.ensureStarted(signal);
+    const tabs = [];
+    for (const tab of this.tabsById.values()) {
+      tabs.push(await this._refreshTabMeta(tab, signal));
+    }
+    return { browser: "native", kind: "native", tabs };
+  }
+
+  async _open(args, signal) {
+    const safeUrl = await assertSafeNavigationUrl(args?.url, { lookup: this.lookup, allowPrivate: this.allowPrivate });
+    await this.ensureStarted(signal);
+    const active = args?.active !== false;
+    const { targetId } = await this.cdp.send("Target.createTarget", { url: "about:blank" }, { signal });
+    const tab = await this._attachPageTarget(targetId, { makeActive: active, signal });
+    tab.lastBlocked = null;
+    const nav = await this.cdp.send("Page.navigate", { url: safeUrl }, { sessionId: tab.sessionId, signal });
+    if (nav?.errorText) {
+      throw new Error(tab.lastBlocked ? tab.lastBlocked.reason : `Navigation failed: ${nav.errorText}`);
+    }
+    await settlePage(this.cdp, tab.sessionId, { signal });
+    const meta = await this._refreshTabMeta(tab, signal);
+    return {
+      ...meta,
+      ...(tab.pendingDialog && { dialog: tab.pendingDialog }),
+    };
+  }
+
+  async _navigate(args, signal) {
+    const tab = await this._resolveTab(args?.tabId, signal);
+    this._assertNoBlockingDialog(tab);
+    const action = args?.action || (args?.url ? "goto" : "reload");
+    tab.lastBlocked = null;
+
+    if (action === "goto") {
+      const safeUrl = await assertSafeNavigationUrl(args?.url, { lookup: this.lookup, allowPrivate: this.allowPrivate });
+      const nav = await this.cdp.send("Page.navigate", { url: safeUrl }, { sessionId: tab.sessionId, signal });
+      if (nav?.errorText) {
+        throw new Error(tab.lastBlocked ? tab.lastBlocked.reason : `Navigation failed: ${nav.errorText}`);
+      }
+    } else if (action === "reload") {
+      await this.cdp.send("Page.reload", {}, { sessionId: tab.sessionId, signal });
+    } else if (action === "back" || action === "forward") {
+      const history = await this.cdp.send("Page.getNavigationHistory", {}, { sessionId: tab.sessionId, signal });
+      const idx = history.currentIndex + (action === "back" ? -1 : 1);
+      const target = history.entries?.[idx];
+      if (!target) throw new Error(`Cannot go ${action}: no history entry.`);
+      if (target.url && target.url !== "about:blank") {
+        await assertSafeNavigationUrl(target.url, { lookup: this.lookup, allowPrivate: this.allowPrivate });
+      }
+      await this.cdp.send("Page.navigateToHistoryEntry", { entryId: target.id }, { sessionId: tab.sessionId, signal });
+    } else {
+      throw new Error(`Unknown navigate action "${action}".`);
+    }
+
+    tab.refMap.clear();
+    await settlePage(this.cdp, tab.sessionId, { signal });
+    const meta = await this._refreshTabMeta(tab, signal);
+    return {
+      ...meta,
+      ...(tab.pendingDialog && { dialog: tab.pendingDialog }),
+    };
+  }
+
+  async _closeTab(args, signal) {
+    const tab = await this._resolveTab(args?.tabId, signal);
+    await this.cdp.send("Target.closeTarget", { targetId: tab.targetId }, { signal });
+    this._dropTab(tab.id);
+    return { closed: true, tabId: tab.id };
+  }
+
+  async _snapshot(args, signal) {
+    const tab = await this._resolveTab(args?.tabId, signal);
+    const summary = await readPageSummary(this.cdp, tab.sessionId, { maxChars: args?.maxChars, signal });
+    tab.url = summary.url || tab.url;
+    tab.title = summary.title || "";
+
+    let axNodes = [];
+    try {
+      const axRes = await this.cdp.send("Accessibility.getFullAXTree", {}, { sessionId: tab.sessionId, signal });
+      axNodes = axRes?.nodes || [];
+    } catch {}
+
+    const ax = buildCompactAxState(axNodes, { prevRefKeys: tab.prevRefKeys });
+    tab.refMap = ax.refMap;
+    tab.prevRefKeys = ax.refKeys;
+
+    return {
+      tabId: tab.id,
+      url: tab.url,
+      title: tab.title,
+      headings: summary.headings,
+      elements: ax.elements,
+      interactiveTree: ax.compactLines.join("\n"),
+      text: summary.text,
+      truncated: summary.truncated,
+      scroll: summary.scroll,
+      ...(tab.pendingDialog && { dialog: tab.pendingDialog }),
+    };
+  }
+
+  async _screenshot(args, { chatId, signal } = {}) {
+    const tab = await this._resolveTab(args?.tabId, signal);
+    const quality = Math.max(20, Math.min(90, Math.round(Number(args?.quality) || 70)));
+    const fullPage = args?.fullPage === true;
+    const shot = await this.cdp.send(
+      "Page.captureScreenshot",
+      { format: "jpeg", quality, captureBeyondViewport: fullPage, fromSurface: true },
+      { sessionId: tab.sessionId, signal, timeoutMs: 25_000 },
+    );
+    const bytes = Buffer.from(shot.data || "", "base64");
+    if (!bytes.length) throw new Error("Failed to capture browser screenshot.");
+
+    let path;
+    if (typeof this.saveScreenshot === "function") {
+      path = await this.saveScreenshot(bytes, { chatId, tabId: tab.id });
+    } else if (this.dataDir) {
+      const folder = join(this.dataDir, "browser-shots");
+      mkdirSync(folder, { recursive: true, mode: 0o700 });
+      path = join(folder, `shot-${Date.now()}-${randomBytes(4).toString("hex")}.jpg`);
+      writeFileSync(path, bytes, { mode: 0o600 });
+    } else {
+      throw new Error("No screenshot storage directory is configured.");
+    }
+
+    const meta = await this._refreshTabMeta(tab, signal);
+    return {
+      tabId: tab.id,
+      path,
+      url: meta.url,
+      title: meta.title,
+      bytes: bytes.length,
+      format: "jpeg",
+      fullPage,
+    };
+  }
+
+  async _click(args, { settle = true, signal } = {}) {
+    const tab = await this._resolveTab(args?.tabId, signal);
+    this._assertNoBlockingDialog(tab);
+    const clickCount = args?.doubleClick ? 2 : 1;
+    let x = Number(args?.x);
+    let y = Number(args?.y);
+    let box = null;
+    let label = "";
+
+    if (args?.ref || args?.selector || args?.text) {
+      const found = await this._locateElement(tab, args, signal);
+      box = found.box;
+      label = found.label;
+      if (box && Number.isFinite(box.cx) && Number.isFinite(box.cy)) {
+        x = box.cx;
+        y = box.cy;
+      } else if (found.objectId) {
+        await this.cdp.send(
+          "Runtime.callFunctionOn",
+          { objectId: found.objectId, functionDeclaration: "function() { this.click(); }" },
+          { sessionId: tab.sessionId, signal },
+        );
+        if (settle) await settlePage(this.cdp, tab.sessionId, { signal });
+        return { clicked: true, tabId: tab.id, ...(tab.pendingDialog && { dialog: tab.pendingDialog }) };
+      }
+    }
+
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      throw new Error("browser_click requires `ref`, `selector`, `text`, or numeric `x` and `y` coordinates.");
+    }
+
+    if (box) await showActionHighlight(this.cdp, tab.sessionId, box, label, { signal });
+    await this.cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }, { sessionId: tab.sessionId, signal });
+    await this.cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount }, { sessionId: tab.sessionId, signal });
+    await this.cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount }, { sessionId: tab.sessionId, signal });
+
+    if (settle) await settlePage(this.cdp, tab.sessionId, { signal });
+    const meta = await this._refreshTabMeta(tab, signal);
+    return {
+      clicked: true,
+      tabId: tab.id,
+      x: Math.round(x),
+      y: Math.round(y),
+      url: meta.url,
+      ...(tab.pendingDialog && { dialog: tab.pendingDialog }),
+    };
+  }
+
+  async _type(args, { settle = true, signal } = {}) {
+    const tab = await this._resolveTab(args?.tabId, signal);
+    this._assertNoBlockingDialog(tab);
+    if (typeof args?.text !== "string") throw new Error("browser_type requires a `text` string.");
+
+    if (args?.ref || args?.selector) {
+      const found = await this._locateElement(tab, args, signal);
+      if (found.box) await showActionHighlight(this.cdp, tab.sessionId, found.box, found.label, { signal });
+      if (found.objectId) {
+        await this.cdp.send(
+          "Runtime.callFunctionOn",
+          {
+            objectId: found.objectId,
+            functionDeclaration: `function(clear) {
+              this.focus();
+              if (clear) {
+                if ("value" in this && typeof this.value === "string") {
+                  this.value = "";
+                  this.dispatchEvent(new Event("input", { bubbles: true }));
+                } else if (this.isContentEditable) {
+                  this.textContent = "";
+                }
+              }
+            }`,
+            arguments: [{ value: Boolean(args.clear) }],
+          },
+          { sessionId: tab.sessionId, signal },
+        );
+      }
+    } else if (args?.clear) {
+      await this._press({ tabId: tab.id, key: process.platform === "darwin" ? "Meta+a" : "Control+a" }, { settle: false, signal });
+      await this._press({ tabId: tab.id, key: "Backspace" }, { settle: false, signal });
+    }
+
+    if (args.text.length > 0) {
+      await this.cdp.send("Input.insertText", { text: args.text }, { sessionId: tab.sessionId, signal });
+    }
+    if (args?.submit) {
+      await this._press({ tabId: tab.id, key: "Enter" }, { settle: false, signal });
+    }
+    if (settle) await settlePage(this.cdp, tab.sessionId, { signal });
+    return {
+      typed: true,
+      tabId: tab.id,
+      length: args.text.length,
+      submitted: Boolean(args?.submit),
+      ...(tab.pendingDialog && { dialog: tab.pendingDialog }),
+    };
+  }
+
+  async _select(args, { settle = true, signal } = {}) {
+    const tab = await this._resolveTab(args?.tabId, signal);
+    this._assertNoBlockingDialog(tab);
+    if (!args?.ref && !args?.selector) {
+      throw new Error("browser_select requires `ref` or `selector`.");
+    }
+    const found = await this._locateElement(tab, args, signal);
+    if (!found.objectId) throw new Error("Select element not found.");
+    if (found.box) await showActionHighlight(this.cdp, tab.sessionId, found.box, found.label, { signal });
+
+    const res = await this.cdp.send(
+      "Runtime.callFunctionOn",
+      {
+        objectId: found.objectId,
+        functionDeclaration: `function(opts) {
+          if (this.tagName !== "SELECT") return { error: "Element is not a <select>." };
+          const options = Array.from(this.options || []);
+          let idx = -1;
+          if (typeof opts.index === "number" && Number.isInteger(opts.index) && opts.index >= 0 && opts.index < options.length) {
+            idx = opts.index;
+          } else if (typeof opts.value === "string") {
+            idx = options.findIndex((o) => o.value === opts.value);
+          } else if (typeof opts.label === "string") {
+            const target = opts.label.trim().toLowerCase();
+            idx = options.findIndex((o) => (o.textContent || "").trim().toLowerCase() === target);
+            if (idx === -1) idx = options.findIndex((o) => (o.textContent || "").trim().toLowerCase().includes(target));
+          }
+          if (idx === -1) return { error: "No matching option found in <select>." };
+          this.selectedIndex = idx;
+          this.dispatchEvent(new Event("input", { bubbles: true }));
+          this.dispatchEvent(new Event("change", { bubbles: true }));
+          return { selectedIndex: idx, value: options[idx].value, label: (options[idx].textContent || "").trim() };
+        }`,
+        arguments: [{ value: { value: args?.value, label: args?.label, index: args?.index } }],
+        returnByValue: true,
+      },
+      { sessionId: tab.sessionId, signal },
+    );
+    const out = res?.result?.value;
+    if (out?.error) throw new Error(out.error);
+    if (settle) await settlePage(this.cdp, tab.sessionId, { signal });
+    return { selected: true, tabId: tab.id, ...out };
+  }
+
+  async _press(args, { settle = true, signal } = {}) {
+    const tab = await this._resolveTab(args?.tabId, signal);
+    const parsed = parseKeyCombo(args?.key);
+
+    // Allow explicit Escape to dismiss an open dialog safely.
+    if (tab.pendingDialog && parsed.key === "Escape") {
+      await this.cdp.send("Page.handleJavaScriptDialog", { accept: false }, { sessionId: tab.sessionId, signal });
+      tab.pendingDialog = null;
+      return { pressed: parsed.key, dismissedDialog: true, tabId: tab.id };
+    }
+    this._assertNoBlockingDialog(tab);
+
+    await this.cdp.send(
+      "Input.dispatchKeyEvent",
+      {
+        type: parsed.text ? "keyDown" : "rawKeyDown",
+        key: parsed.key,
+        code: parsed.code,
+        windowsVirtualKeyCode: parsed.keyCode,
+        nativeVirtualKeyCode: parsed.keyCode,
+        modifiers: parsed.modifiers,
+        ...(parsed.text && { text: parsed.text, unmodifiedText: parsed.text }),
+      },
+      { sessionId: tab.sessionId, signal },
+    );
+    await this.cdp.send(
+      "Input.dispatchKeyEvent",
+      {
+        type: "keyUp",
+        key: parsed.key,
+        code: parsed.code,
+        windowsVirtualKeyCode: parsed.keyCode,
+        nativeVirtualKeyCode: parsed.keyCode,
+        modifiers: parsed.modifiers,
+      },
+      { sessionId: tab.sessionId, signal },
+    );
+    if (settle) await settlePage(this.cdp, tab.sessionId, { signal });
+    return {
+      pressed: args.key,
+      tabId: tab.id,
+      ...(tab.pendingDialog && { dialog: tab.pendingDialog }),
+    };
+  }
+
+  async _scroll(args, signal) {
+    const tab = await this._resolveTab(args?.tabId, signal);
+    this._assertNoBlockingDialog(tab);
+    const direction = args?.direction || "down";
+    const amount = Math.max(50, Math.min(10_000, Number(args?.amount) || 600));
+    const selector = args?.selector ? JSON.stringify(String(args.selector)) : "null";
+
+    const expression = `(() => {
+      const sel = ${selector};
+      const el = sel ? document.querySelector(sel) : (document.scrollingElement || document.documentElement);
+      if (!el) return { error: "Scroll target not found." };
+      const dir = ${JSON.stringify(direction)};
+      const amt = ${amount};
+      if (dir === "top") el.scrollTo({ top: 0, behavior: "instant" });
+      else if (dir === "bottom") el.scrollTo({ top: el.scrollHeight, behavior: "instant" });
+      else if (dir === "up") el.scrollBy({ top: -amt, behavior: "instant" });
+      else el.scrollBy({ top: amt, behavior: "instant" });
+      return { scrollX: Math.round(el.scrollLeft || window.scrollX || 0), scrollY: Math.round(el.scrollTop || window.scrollY || 0), scrollHeight: Math.round(el.scrollHeight || 0) };
+    })()`;
+    const res = await this.cdp.send("Runtime.evaluate", { expression, returnByValue: true }, { sessionId: tab.sessionId, signal });
+    const out = res?.result?.value;
+    if (out?.error) throw new Error(out.error);
+    return { scrolled: true, tabId: tab.id, direction, ...out };
+  }
+
+  async _wait(args, signal) {
+    const tab = await this._resolveTab(args?.tabId, signal);
+    const hasCondition = Boolean(args?.selector || args?.text || args?.urlContains);
+    if (!hasCondition) {
+      const ms = Math.max(0, Math.min(MAX_WAIT_MS, Number(args?.ms ?? 1000) || 0));
+      await new Promise((resolve, reject) => {
+        if (signal?.aborted) return reject(new Error("Stopped."));
+        const t = setTimeout(resolve, ms);
+        t.unref?.();
+        signal?.addEventListener("abort", () => { clearTimeout(t); reject(new Error("Stopped.")); }, { once: true });
+      });
+      return { waited: true, ms, tabId: tab.id };
+    }
+
+    const timeoutMs = Math.max(250, Math.min(MAX_WAIT_TIMEOUT_MS, Number(args?.timeoutMs) || 10_000));
+    const deadline = Date.now() + timeoutMs;
+    const selector = args?.selector ? JSON.stringify(String(args.selector)) : "null";
+    const text = args?.text ? JSON.stringify(String(args.text)) : "null";
+    const urlContains = args?.urlContains ? JSON.stringify(String(args.urlContains)) : "null";
+
+    while (Date.now() < deadline) {
+      if (signal?.aborted) throw new Error("Stopped.");
+      const expr = `(() => {
+        const sel = ${selector};
+        const txt = ${text};
+        const urlSub = ${urlContains};
+        if (sel && !document.querySelector(sel)) return false;
+        if (txt && !(document.body?.innerText || "").includes(txt)) return false;
+        if (urlSub && !location.href.includes(urlSub)) return false;
+        return true;
+      })()`;
+      const res = await this.cdp.send("Runtime.evaluate", { expression: expr, returnByValue: true }, { sessionId: tab.sessionId, signal });
+      if (res?.result?.value === true) {
+        const meta = await this._refreshTabMeta(tab, signal);
+        return { matched: true, tabId: tab.id, url: meta.url };
+      }
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    throw new Error(`Timed out after ${timeoutMs}ms waiting for page condition.`);
+  }
+
+  async _batch(args, signal) {
+    const steps = validateBatchSteps(args?.steps);
+    const tab = await this._resolveTab(args?.tabId, signal);
+    const stopOnError = args?.stopOnError !== false;
+    const deadline = Date.now() + MAX_BATCH_MS;
+    const results = [];
+
+    for (let i = 0; i < steps.length; i++) {
+      if (signal?.aborted) throw new Error("Stopped.");
+      if (Date.now() > deadline) {
+        return {
+          ok: false,
+          tabId: tab.id,
+          completedSteps: results.length,
+          failedStep: i + 1,
+          error: `Batch exceeded ${MAX_BATCH_MS}ms time limit.`,
+          results,
+        };
+      }
+      if (tab.pendingDialog && !(steps[i].action === "press" && steps[i].key === "Escape")) {
+        return {
+          ok: false,
+          tabId: tab.id,
+          completedSteps: results.length,
+          failedStep: i + 1,
+          error: `Paused on browser ${tab.pendingDialog.type} dialog: "${tab.pendingDialog.message}".`,
+          dialog: tab.pendingDialog,
+          results,
+        };
+      }
+
+      const step = steps[i];
+      const stepArgs = { ...step, tabId: tab.id };
+      try {
+        let out;
+        switch (step.action) {
+          case "click":
+            out = await this._click(stepArgs, { settle: false, signal });
+            break;
+          case "type":
+            out = await this._type(stepArgs, { settle: false, signal });
+            break;
+          case "select":
+            out = await this._select(stepArgs, { settle: false, signal });
+            break;
+          case "press":
+            out = await this._press(stepArgs, { settle: false, signal });
+            break;
+          case "scroll":
+            out = await this._scroll(stepArgs, signal);
+            break;
+          case "wait":
+            out = await this._wait(stepArgs, signal);
+            break;
+          case "navigate":
+            out = await this._navigate(stepArgs, signal);
+            break;
+        }
+        results.push({ step: i + 1, action: step.action, ok: true, result: out });
+      } catch (err) {
+        const message = err?.message || String(err);
+        results.push({ step: i + 1, action: step.action, ok: false, error: message });
+        if (stopOnError) {
+          return {
+            ok: false,
+            tabId: tab.id,
+            completedSteps: i,
+            failedStep: i + 1,
+            error: message,
+            results,
+          };
+        }
+      }
+    }
+
+    await settlePage(this.cdp, tab.sessionId, { signal });
+    const response = {
+      ok: results.every((r) => r.ok),
+      tabId: tab.id,
+      completedSteps: results.filter((r) => r.ok).length,
+      results,
+      ...(tab.pendingDialog && { dialog: tab.pendingDialog }),
+    };
+    if (args?.snapshot === true) {
+      response.snapshot = await this._snapshot({ tabId: tab.id, maxChars: args?.maxChars }, signal);
+    }
+    return response;
+  }
+
+  async _eval(args, signal) {
+    const tab = await this._resolveTab(args?.tabId, signal);
+    this._assertNoBlockingDialog(tab);
+    const expression = String(args?.expression || "");
+    if (!expression.trim()) throw new Error("browser_eval requires a JavaScript `expression`.");
+    const res = await this.cdp.send(
+      "Runtime.evaluate",
+      {
+        expression,
+        returnByValue: true,
+        awaitPromise: args?.awaitPromise !== false,
+      },
+      { sessionId: tab.sessionId, signal },
+    );
+    if (res?.exceptionDetails) {
+      const desc = res.exceptionDetails.exception?.description || res.exceptionDetails.text || "JavaScript evaluation error";
+      throw new Error(String(desc).slice(0, 600));
+    }
+    return { tabId: tab.id, value: res?.result?.value ?? null };
+  }
+
+  async _cdp(args, signal) {
+    const tab = await this._resolveTab(args?.tabId, signal);
+    const method = String(args?.method || "").trim();
+    if (isBlockedCdpMethod(method)) {
+      throw new Error(`CDP method "${method}" is blocked on the built-in browser for security.`);
+    }
+    const params = args?.params && typeof args.params === "object" && !Array.isArray(args.params) ? args.params : {};
+    if (method === "Page.navigate" && params.url) {
+      await assertSafeNavigationUrl(params.url, { lookup: this.lookup, allowPrivate: this.allowPrivate });
+    }
+    const result = await this.cdp.send(method, params, { sessionId: tab.sessionId, signal });
+    return { tabId: tab.id, method, result };
+  }
+
+  async close() {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+    const cdp = this.cdp;
+    const child = this.child;
+    const profileDir = this.profileDir;
+    this.cdp = null;
+    this.child = null;
+    this.profileDir = null;
+    for (const tabId of [...this.tabsById.keys()]) this._dropTab(tabId);
+    if (cdp && !cdp.closed) {
+      try { await cdp.send("Browser.close", {}, { timeoutMs: 2000 }); } catch {}
+      cdp.close("Built-in browser closed.");
+    }
+    if (child && !child.killed) {
+      try { child.kill("SIGTERM"); } catch {}
+    }
+    if (profileDir) removePrivateProfileDir(profileDir);
+  }
+}

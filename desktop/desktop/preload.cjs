@@ -507,6 +507,7 @@ for (const name of [
   "grantMacTool",
   "computerUseStatus",
   "requestComputerUsePermission",
+  "nativeBrowserStatus",
   "voiceSettings",
   "setVoice",
   "setVoiceKey",
