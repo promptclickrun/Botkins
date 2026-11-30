@@ -27,11 +27,11 @@ export function fileDetails(raw) {
     const group = mime.split("/")[0];
     const kind = stat.isDirectory() ? "folder" : ["image", "audio", "video"].includes(group) ? group : "file";
     return { path, name: basename(path) || path, kind, mime, size: stat.isDirectory() ? null : Number(stat.size),
-      identity: stat.dev + ":" + stat.ino, links: Number(stat.nlink), mode: Number(stat.mode) };
+      identity: stat.dev + ":" + stat.ino, links: Number(stat.nlink), mode: Number(stat.mode), mtime: Number(stat.mtimeMs) };
   } catch { return null; }
 }
 
-export function publicFile({ identity, links, mode, ...fields }) { return fields; }
+export function publicFile({ identity, links, mode, mtime, ...fields }) { return fields; }
 
 function withFile(info, fn) {
   const fd = openSync(info.path, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));

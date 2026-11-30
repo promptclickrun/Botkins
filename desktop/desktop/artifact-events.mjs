@@ -133,9 +133,8 @@ export function normalizeMedia(text, folder) {
 // 2: loosely written attachments in the bot's own folder count (normalizeMedia).
 // 3: a picture, sound or video counts wherever it is on the computer.
 // 4: bare MEDIA: lines with spaces (e.g. macOS Application Support paths) resolve to end of line.
-const MEDIA_PASS = 4;
-/** The kinds of file a `MEDIA:` line may show from anywhere (fileDetails' kind, from the file's type). */
-const MEDIA_KINDS = new Set(["image", "audio", "video"]);
+// 5: in the owner's own chat, any non-folder file counts wherever it is on the computer.
+const MEDIA_PASS = 5;
 
 export class ArtifactEvents {
   constructor(ws) {
@@ -203,13 +202,12 @@ export class ArtifactEvents {
         for (const { path, media } of findPathSpans(message.text)) {
           if (!media) continue;
           const file = fileDetails(path);
-          // In the owner's own chat a picture, sound or video shows wherever it is on the computer: a
-          // bot often makes one with a tool that saves it somewhere of its own. Any other file a reply
-          // names (a key, a document, a config), and anything in a chat a team member started (who
-          // could ask a bot to name the owner's photos), needs to be in the bot's own folders for this
-          // chat (its project or files folder, and the chat's session folder) or to come from an
-          // upload or a write.
-          const anywhere = ownerChat && MEDIA_KINDS.has(file?.kind);
+          // In the owner's own chat any file a bot sends via MEDIA: shows wherever it is on the
+          // computer (no workspace-only restriction for reading files). In a chat a team member
+          // started, files stay within the bot's own folders for this chat (its project, files, or
+          // session folder) or prior uploads/writes so a member can't ask a bot to surface
+          // arbitrary host files.
+          const anywhere = ownerChat;
           if (file && file.kind !== "folder" && (anywhere || roots.some((root) => contained(root, file.path)) || this.ws.artifacts.rows.some((r) => r.botId === botId && r.path === file.path && r.identity === file.identity))) {
             this.ws.artifacts.record(file.path, { ...context, source: "media" });
           }
