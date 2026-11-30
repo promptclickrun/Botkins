@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { SIDEBAR, SIDEBAR_USUAL, sidebarField } from "../desktop/preferences.mjs";
-import { hiddenPlaces, isUsual, menuPlaces, pinned, placeOrder, PLACES, stepped, unpinned, USUAL_MENU, usualArrangement } from "../src/places.ts";
+import { hiddenPlaces, isUsual, menuPlaces, moved, pinned, placeOrder, PLACES, shifted, stepped, unpinned, USUAL_MENU, usualArrangement } from "../src/places.ts";
 
 const usual = sidebarField();
 
@@ -67,8 +67,24 @@ test("a step moves a place past the next one this person sees, and stops at eith
   assert.deepEqual(up.hidden, usual.hidden);
 });
 
+test("a tile moved on All changes the one order and pins nothing", () => {
+  const front = moved(usual, "Wiki", "Home");
+  assert.deepEqual(front.order.slice(0, 2), ["Wiki", "Home"]);
+  assert.deepEqual(front.hidden, usual.hidden, "Wiki stays off the menu");
+  assert.deepEqual(menuPlaces(front), ["Home", "Chats", "Work"]);
+  // A tile that is on the menu moves its row too.
+  assert.deepEqual(menuPlaces(moved(usual, "Work", "Home")), ["Work", "Home", "Chats"]);
+  assert.equal(moved(usual, "Home").order.at(-1), "Home", "with nothing after it, it goes last");
+  assert.deepEqual(moved(usual, "Home", "Home"), { order: placeOrder(usual.order), hidden: usual.hidden });
+  const tiles = ["Home", "Chats", "Work", "Wiki"];
+  assert.equal(shifted(usual, "Home", -1, tiles), null);
+  assert.equal(shifted(usual, "Wiki", 1, tiles), null);
+  assert.deepEqual(shifted(usual, "Wiki", -1, tiles).order.filter((p) => tiles.includes(p)), ["Home", "Chats", "Wiki", "Work"]);
+  assert.deepEqual(shifted(usual, "Home", 1, tiles).order.filter((p) => tiles.includes(p)), ["Chats", "Home", "Work", "Wiki"]);
+});
+
 test("what the window saves is what the computer keeps", () => {
-  for (const next of [pinned(usual, "Wiki"), pinned(usual, "Market", "Chats"), unpinned(usual, "Home"), stepped(usual, "Home", 1, ["Home", "Chats", "Work"]), usualArrangement()]) {
+  for (const next of [pinned(usual, "Wiki"), pinned(usual, "Market", "Chats"), unpinned(usual, "Home"), stepped(usual, "Home", 1, ["Home", "Chats", "Work"]), moved(usual, "Usage", "Home"), usualArrangement()]) {
     const kept = sidebarField(next, usual);
     assert.deepEqual({ order: kept.order, hidden: kept.hidden }, next);
   }

@@ -58,6 +58,26 @@ export function pinned(sidebar: Saved, place: Place, before?: Place): Arranged {
   return { order, hidden };
 }
 
+/**
+ * `place` moved before `before` in the one order (to the end without one), on the menu or off it as
+ * it was. A tile dragged among All's tiles saves this; the menu's rows follow the same order.
+ */
+export function moved(sidebar: Saved, place: Place, before?: Place): Arranged {
+  if (before === place) return { order: placeOrder(sidebar?.order), hidden: hiddenPlaces(sidebar) };
+  const order = placeOrder(sidebar?.order).filter((p) => p !== place);
+  const target = before ? order.indexOf(before) : -1;
+  order.splice(target >= 0 ? target : order.length, 0, place);
+  return { order, hidden: hiddenPlaces(sidebar) };
+}
+
+/** `place` one step earlier (-1) or later (1) among All's tiles as this person sees them (`shown`), or null at that end. */
+export function shifted(sidebar: Saved, place: Place, by: -1 | 1, shown: readonly Place[]): Arranged | null {
+  const at = shown.indexOf(place);
+  const to = at + by;
+  if (at < 0 || to < 0 || to >= shown.length) return null;
+  return moved(sidebar, place, by < 0 ? shown[to] : shown[to + 1]);
+}
+
 /** `place` off the menu: a tile on All, and nothing else. */
 export function unpinned(sidebar: Saved, place: Place): Arranged {
   const hidden = hiddenPlaces(sidebar);
