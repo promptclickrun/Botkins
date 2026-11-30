@@ -1095,6 +1095,11 @@ export function rescopeMobileResult<T>(method: string, result: T, hostId: string
           : p,
       ) as unknown as T;
     }
+    if (method === "channelNotifyDestinations") {
+      return (result as unknown as Array<Record<string, unknown>>).map((d) =>
+        d && typeof d === "object" ? { ...d, ...(typeof d.connectionId === "string" && d.connectionId ? { connectionId: s(d.connectionId) } : {}) } : d,
+      ) as unknown as T;
+    }
     if (method === "channelLogs") {
       return (result as unknown as ChannelAuditEntry[]).map((entry) => ({
         ...entry,

@@ -103,7 +103,8 @@ export function exportWorkflow(workflow, bots = [], appVersion = "0.17.17") {
       }
       delete cfg.botId;
     }
-    // Strip local-only IDs and secrets
+    // Strip local-only IDs and secrets. Channel destinations name this computer's own connections and people.
+    if (node.kind === "output") delete cfg.channels;
     if (node.kind === "trigger" && node.triggerKind === "webhook") {
       delete cfg.secretRef;
       delete cfg.secret;

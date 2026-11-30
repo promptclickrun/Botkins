@@ -50,6 +50,12 @@ export const ROUTINE_SCRIPTS = "routine-scripts-v1";
  * its chat) and that setModel takes the scope "routines" (the Default routines model).
  */
 export const ROUTINE_MODELS = "routine-models-v1";
+/**
+ * A routine or a workflow Notification step may also notify the owner's Channel Hooks (Telegram, iMessage,
+ * Slack, Discord): `notifyChannels` on the routine, `config.channels` on the step. Only the owner chooses
+ * them, only conversations a connection already serves, and never a bot (desktop/channels/index.mjs).
+ */
+export const CHANNEL_NOTIFY = "channel-notify-v1";
 /** Where a routine's result can land. "routine" is its own chat and the historical default. */
 export const DELIVER_TARGETS = ["none", "routine", "chat", ...BOARD_KINDS];
 const DAY_NAMES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
@@ -437,6 +443,23 @@ export class Routines {
     return { notify, notifyTargets: undefined };
   }
   /**
+   * Resolves `notifyChannels` input: undefined leaves it, null or [] removes it, a list is checked
+   * against the conversations each connection serves. Only the owner chooses channel destinations.
+   */
+  channelsChange(data, actor = "owner", entry = null) {
+    if (data?.notifyChannels === undefined) return undefined;
+    const wants = Array.isArray(data.notifyChannels) && data.notifyChannels.length > 0;
+    if (actor !== "owner" && wants) throw new Error("Only the computer's owner can send a routine's notifications to a channel.");
+    if (!wants) return null;
+    if (!this.ws.channels?.checkNotifyTargets) throw new Error("Channels aren't available on this computer.");
+    return this.ws.channels.checkNotifyTargets(data.notifyChannels, { keep: entry?.notifyChannels });
+  }
+  setNotifyChannels(entry, change) {
+    if (change === undefined) return;
+    if (change?.length) entry.notifyChannels = change;
+    else delete entry.notifyChannels;
+  }
+  /**
    * Makes a routine. `createdBy` is the team member who made it (never taken from `data`): it is
    * kept on the routine and on its chat, so the routine's turns run under that member's limits
    * and its result is theirs to hear of.
@@ -456,6 +479,7 @@ export class Routines {
     const fields = this.fields(data, now);
     const deliver = deliveryField(data.deliver, this.ws, data.botId, personOf(createdBy));
     const notifyChange = this.notifyChange(data.botId, data, personOf(createdBy), opts);
+    const channels = this.channelsChange(data, personOf(createdBy));
     const chat = this.ws.buildChat(data.botId, "Routine · " + fields.name, undefined, createdBy);
     chat.lastScheduleId = 1;
     chat.schedules = [
@@ -471,6 +495,7 @@ export class Routines {
         ...(deliver && { deliver }),
         ...(notifyChange.notify === false && { notify: false }),
         ...(notifyChange.notifyTargets && { notifyTargets: notifyChange.notifyTargets }),
+        ...(channels?.length && { notifyChannels: channels }),
         ...(data.allowReadyTasks === true && { allowReadyTasks: true }),
       },
     ];
@@ -482,11 +507,13 @@ export class Routines {
     // Whoever changes it, the result may only go to a chat of the routine's creator.
     const deliver = data.deliver === undefined ? undefined : (deliveryField(data.deliver, this.ws, chat.botId, personOf(entry.createdBy)) ?? null);
     const notifyChange = this.notifyChange(chat.botId, data, actor, opts);
+    const channels = this.channelsChange(data, actor, entry);
     if (actor !== "owner" && data.allowReadyTasks === true) throw new Error("Only the computer's owner can let a routine create Ready tasks.");
     // A change of destination, of notifying or of the model alone leaves the schedule as it is, so a finished one-time routine can still take it.
     if (["name", "prompt", "cadence", "timezone", "script", "followUp"].every((k) => data[k] === undefined)) {
       this.setDeliver(entry, deliver);
       this.setNotifyTargets(entry, notifyChange);
+      this.setNotifyChannels(entry, channels);
       this.setAllowReadyTasks(entry, data.allowReadyTasks);
       this.ws.save();
       return entry;
@@ -510,6 +537,7 @@ export class Routines {
     Object.assign(entry, fields);
     this.setDeliver(entry, deliver);
     this.setNotifyTargets(entry, notifyChange);
+    this.setNotifyChannels(entry, channels);
     this.setAllowReadyTasks(entry, data.allowReadyTasks);
     delete entry.finishedAt;
     chat.title = "Routine · " + entry.name;
@@ -608,6 +636,8 @@ export class Routines {
         deliver,
         ...(entry.notify === false && { notify: false }),
         ...(notifyTargets && { notifyTargets }),
+        // Channel destinations are the owner's: a member's copy has none.
+        ...(entry.notifyChannels?.length && !createdBy && { notifyChannels: entry.notifyChannels }),
         ...(entry.script && { script: entry.script, followUp: entry.followUp === true }),
         ...(entry.allowReadyTasks === true && !createdBy && { allowReadyTasks: true }),
       },
@@ -646,6 +676,10 @@ export class Routines {
       ...(entry.notifyTargets && {
         notifyTargets: entry.notifyTargets,
         notifySummary: summarizeNotifyTargets(entry.notifyTargets, this.ws.notifyTargetsContext(chat.botId)),
+      }),
+      ...(entry.notifyChannels?.length && {
+        notifyChannels: entry.notifyChannels,
+        notifyChannelsSummary: this.ws.channels?.describeNotifyTargets?.(entry.notifyChannels) ?? [],
       }),
       ...(entry.script && { script: entry.script, followUp: entry.followUp === true }),
       ...(entry.allowReadyTasks === true && { allowReadyTasks: true }),

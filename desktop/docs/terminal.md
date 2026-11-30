@@ -1082,6 +1082,8 @@ botkins channels bind <connection> <bot> [--bot-host <remote-host-id>]
 botkins channels policy <connection> --dm pairing --groups off --tool-profile restricted
 botkins channels pair list --json
 botkins channels pair approve <CODE>
+botkins channels destinations --json        # conversations a routine or workflow may notify
+botkins routines edit <routine> --channel <connection>:<conversation>   # repeat for more; --no-channels clears
 botkins channels pause <connection>
 botkins channels resume <connection>
 botkins channels test <connection>

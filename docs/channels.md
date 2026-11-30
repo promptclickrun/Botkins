@@ -125,6 +125,23 @@ Workflows support a **`channel`** trigger kind (`workflows.mjs`) that fires when
 
 ---
 
+## Channels as notification destinations
+
+A routine, or a workflow **Notification** step, can also send its result to a channel conversation. Pick the conversations in the routine editor (**Channels**) or on the Notification step (**Also send to channels**), on the computer or the owner's phone, or with the CLI.
+
+- **Only approved conversations.** A destination is a DM with someone you paired or allowlisted, or a group channel the connection already listens in. `botkins channels destinations` lists them. Botkins checks each one again before every send, so taking someone off the allowlist also stops the notifications to them.
+- **Only the owner picks.** The destination is fixed when the routine or workflow is set up. A bot never chooses one at run time: its routine and workflow tools can keep or remove the owner's destinations, never add one. A team member can't set them, and doesn't see them. A workflow you export or import never carries them.
+- **The usual notification rules apply.** Quiet hours and the bot filter in **Settings › Notifications** hold back channel notifications too. A quiet routine, or one with no output, sends nothing. A paused or disabled connection is skipped.
+- **Nothing is lost silently.** Each send, skip and failure is a metadata-only line in the channel audit log (`notify_sent`, `notify_skipped`, `error`), and the routine run or workflow step keeps what happened to each destination. An iMessage connection through a Mac node host that is offline fails the send and records the error.
+
+```sh
+botkins channels destinations --json
+botkins routines edit "Morning brief" --channel "Home Telegram:123456789" --channel "Team Slack:C0123ABCD"
+botkins routines edit "Morning brief" --no-channels
+```
+
+---
+
 ## Managing channels from the CLI
 
 See `desktop/docs/terminal.md` for full CLI flags. Every command supports `--json`, and secrets are read only from a hidden prompt or standard input:
@@ -142,5 +159,6 @@ botkins channels pause <connection>
 botkins channels resume <connection>
 botkins channels test <connection>
 botkins channels logs <connection> --limit 25 --json
+botkins channels destinations [<connection>] --json
 botkins channels remove <connection> --yes
 ```

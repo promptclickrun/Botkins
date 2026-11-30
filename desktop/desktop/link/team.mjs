@@ -439,6 +439,7 @@ const POLICY = {
   channelPairDeny: "owner",
   channelTest: "owner",
   channelLogs: "owner",
+  channelNotifyDestinations: "owner",
 };
 
 export const TEAM_METHODS = Object.freeze(Object.fromEntries(Object.entries(POLICY).map(([name, value]) => [name, value === "owner" ? "owner" : Object.freeze(value)])));
@@ -1054,6 +1055,18 @@ function roleFor(principal, team) {
   const group = team?.groups?.find((item) => item.id === groupId);
   return team?.roles?.find((item) => item.id === group?.roleId) ?? null;
 }
+const channelKey = (t) => String(t?.connectionId ?? "") + "\u0000" + String(t?.conversationId ?? "") + "\u0000" + String(t?.threadId ?? "");
+/** Whether every channel destination in `next` is already in `prev` (kept in step with desktop/channels/types.mjs). */
+function onlyKeepsNotifyChannels(prev, next) {
+  const had = new Set((prev ?? []).map(channelKey));
+  return (next ?? []).every((t) => had.has(channelKey(t)));
+}
+/** Whether `nodes` give an Output step a channel destination its saved step (in `workflow`) doesn't have. */
+function addsWorkflowChannels(workflow, nodes) {
+  if (!Array.isArray(nodes)) return false;
+  const saved = new Map((workflow?.nodes ?? []).map((node) => [node?.id, Array.isArray(node?.config?.channels) ? node.config.channels : []]));
+  return nodes.some((node) => node?.kind === "output" && Array.isArray(node?.config?.channels) && node.config.channels.length && !onlyKeepsNotifyChannels(saved.get(node.id) ?? [], node.config.channels));
+}
 function lookup(kind, value, lookups) {
   const source = lookups?.[kind];
   if (typeof source === "function") return source(value);
@@ -1175,6 +1188,9 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
     return "Only the owner can remove, turn off, replace or edit a script command.";
   // A routine's script runs on the owner's computer, so only the owner writes or changes one ("routine-scripts-v1").
   if ((method === "createRoutine" && args[0]?.script != null) || (method === "updateRoutine" && args[1]?.script !== undefined)) return "Only the owner can add or change a routine's script.";
+  // Channel destinations reach the owner's Telegram, iMessage, Slack and Discord ("channel-notify-v1"): only the owner chooses them.
+  if ((method === "createRoutine" && args[0]?.notifyChannels != null) || (method === "updateRoutine" && args[1]?.notifyChannels !== undefined)) return "Only the owner can send a routine's notifications to a channel.";
+  if ((method === "workflowCreate" || method === "workflowUpdate") && addsWorkflowChannels(method === "workflowCreate" ? null : lookup("workflow", args[0], lookups), (method === "workflowCreate" ? args[0] : args[1])?.nodes)) return "Only the owner can send a workflow's notifications to a channel.";
   // Overriding an uncertain GitHub write (githubUncertain) can double-post on GitHub, so only the owner may force it.
   if (method === "workflowRetryRun" && args[2]?.allowUncertainRetry === true) return "Only the owner can retry an uncertain GitHub action.";
   if (((method === "skills.upload" && args[0]?.replace?.length) || (method === "skillsCatalog.install" && args[1]?.length)) && !hasAction(role.perms, "skills", "manage")) return "Your team role cannot replace skills.";
@@ -1428,6 +1444,8 @@ export function filterParts(parts, principal, team, extra = {}) {
     const mine = chat.createdBy === me;
     const fresh = !isRoutineChat(chat) && (own?.unread === true || (own?.seen !== undefined ? chat.time > own.seen : mine ? !!unread : chat.count > 0));
     const people = chatPeople(team, chat);
+    // A routine's channel destinations ("channel-notify-v1") are the owner's Channel Hooks: never a member's to see.
+    if (Array.isArray(rest.schedules) && rest.schedules.some((entry) => entry?.notifyChannels)) rest.schedules = rest.schedules.map(({ notifyChannels: _channels, ...entry }) => entry);
     return { ...rest, ...(own?.pinned && { pinned: true }), ...(own?.archived && { archived: true }), ...(fresh && { unread: true }), ...(people.invited.length && { invited: people.invited }) };
   });
   // The member's own sections, and which of their chats is in which: never the owner's.

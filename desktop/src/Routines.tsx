@@ -21,7 +21,7 @@ import { BotAvatar } from "./Avatar";
 import { useAsk, type PageActions } from "./Pages";
 import { Choices } from "./Preferences";
 import { categories as goalCategories } from "./Board";
-import type { Bot, Cadence, Chat, ChatSchedule, ModelChoice, PhoneLink, Run, RoutineDelivery, State } from "./types";
+import type { Bot, Cadence, ChannelNotifyTarget, Chat, ChatSchedule, ModelChoice, PhoneLink, Run, RoutineDelivery, State } from "./types";
 import { BotChips, Folded, WorkBar, WorkNeeds, type WorkNav } from "./WorkBar";
 import ModelPicker, { ModelBadge } from "./ModelPicker";
 import {
@@ -38,6 +38,7 @@ import {
   type TargetPersonOption,
 } from "./notifyTargets";
 import { WorkflowsView } from "./Workflows";
+import { canPickChannels, ChannelTargetsPicker, useChannelDestinations } from "./ChannelTargetsPicker";
 import "./routines.css";
 import "./workflows.css";
 
@@ -895,6 +896,12 @@ function RoutineEditor({
   // The routine's own model; undefined uses the Default routines model.
   const [model, setModel] = useState<ModelChoice | undefined>(item?.chat.model);
   const [allowReadyTasks, setAllowReadyTasks] = useState(item?.entry.allowReadyTasks === true);
+  // The owner's Channel Hooks as notification destinations ("channel-notify-v1").
+  const channelsAllowed = canPickChannels(state);
+  const savedChannels = item?.entry.notifyChannels ?? [];
+  const [channels, setChannels] = useState<ChannelNotifyTarget[]>(savedChannels);
+  const channelDestinations = useChannelDestinations(channelsAllowed, bot);
+  const channelsChanged = JSON.stringify(channels) !== JSON.stringify(savedChannels);
   const scripted = runs === "script";
   const needsPrompt = !scripted || followUp;
   const selectedBot = state.bots.find((b) => b.id === bot);
@@ -965,6 +972,7 @@ function RoutineEditor({
               : {}),
             ...(scripted ? { script, followUp } : item?.entry.script ? { script: null } : {}),
             ...(!using?.member && { allowReadyTasks }),
+            ...(channelsAllowed && (item ? channelsChanged : channels.length > 0) && { notifyChannels: channels.length ? channels : null }),
             ...(modelsAllowed && modelChanged && { model: model ?? null }),
           };
           if (item) {
@@ -1198,6 +1206,17 @@ function RoutineEditor({
                 </small>
               </label>
             </div>
+          )}
+          {channelsAllowed && (
+            <fieldset className="cadence routine-notify-fieldset" disabled={to === "none" || effectiveNotifyMode === "quiet"}>
+              <legend>Channels</legend>
+              <small className="muted">
+                {to === "none" || effectiveNotifyMode === "quiet"
+                  ? "A quiet routine sends nothing to a channel."
+                  : "Also send the result to these approved Telegram, iMessage, Slack or Discord conversations. Quiet hours apply."}
+              </small>
+              <ChannelTargetsPicker destinations={channelDestinations.list} loaded={channelDestinations.loaded} value={channels} onChange={setChannels} />
+            </fieldset>
           )}
           {!using?.member && (
             <div className="routine-notify">

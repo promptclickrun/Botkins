@@ -4,7 +4,7 @@ import { Bell, Check, CornerDownRight, MessageCircle, Minus, Monitor, Play, Send
 import { useMemo, useState } from "react";
 import { Alert, View } from "react-native";
 import { openChat as openChatRoute } from "@/features/chat/navigate";
-import type { ModelChoice } from "@/link/types";
+import type { ChannelNotifyTarget, ModelChoice } from "@/link/types";
 import { defaultProviderOf, describeChoice } from "@/features/models/shared";
 import { type RoutineEntry, useBots, useCan, useMember, useModels, usePart, useProviders, useRoutines, useSettings } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
@@ -12,6 +12,8 @@ import { routineDefault } from "@/state/models";
 import { useApp } from "@/state/store";
 import { Badge, EmptyState, Field, Group, IconTile, Label, Loading, ProviderIcon, radius, Row, Segmented, Sheet, space, T, Tap, useTheme } from "@/ui";
 import { holdRoutineModel } from "./routineModel";
+import { ChannelTargets, useChannelDestinations } from "./ChannelTargets";
+import { canPickChannels, channelsToSave } from "./channelNotify";
 import { BotChips, routineName } from "./bits";
 import { type CadenceDraft, CadenceFields, cadenceOf, draftOfCadence, phoneZone, scheduleOk, usePreview } from "./Cadence";
 import { canNotify, DELIVERY, deliveryToSave, firstPlace, NOTIFY_TARGETS, notifyLine, type Place, placeOf, placesFor } from "./delivery";
@@ -50,6 +52,8 @@ type Draft = CadenceDraft & {
   followUp: boolean;
   allowReadyTasks: boolean;
   model: ModelChoice | null;
+  /** Approved channel conversations also notified ("channel-notify-v1"). */
+  channels: ChannelNotifyTarget[];
 };
 
 function draftOf(routine: RoutineEntry | undefined, botId: string | null, capabilities: string[] | undefined): Draft {
@@ -68,6 +72,7 @@ function draftOf(routine: RoutineEntry | undefined, botId: string | null, capabi
     followUp: false,
     allowReadyTasks: false,
     model: null,
+    channels: [],
   };
   if (!routine) return base;
   const { entry } = routine;
@@ -87,6 +92,7 @@ function draftOf(routine: RoutineEntry | undefined, botId: string | null, capabi
     followUp: entry.followUp === true,
     allowReadyTasks: entry.allowReadyTasks === true,
     model: routine.chat.model ?? null,
+    channels: entry.notifyChannels ?? [],
   };
 }
 
@@ -148,6 +154,8 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
   // Scripts run on the computer, so only its owner writes one; an older computer has neither scripts nor routine models.
   const member = useMember();
   const scriptsAllowed = !!capabilities?.includes("routine-scripts-v1") && !member;
+  const channelsAllowed = canPickChannels(capabilities, member);
+  const channelDestinations = useChannelDestinations(channelsAllowed, draft.botId ?? undefined);
   const modelsAllowed = !!capabilities?.includes("routine-models-v1");
   const scripted = draft.runs === "script";
   const needsPrompt = !scripted || draft.followUp;
@@ -210,6 +218,7 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
       ...(canDeliver && { deliver: deliveryToSave(draft.place, routine?.entry.deliver), ...notifyPayload }),
       ...(scripted ? { script: draft.script, followUp: draft.followUp } : routine?.entry.script ? { script: null } : {}),
       ...(!member && { allowReadyTasks: draft.allowReadyTasks }),
+      ...(channelsAllowed && channelsToSave(draft.channels, routine?.entry.notifyChannels, !routine)),
       ...(modelsAllowed && modelChanged && { model: draft.model }),
     };
     const ok = routine ? await attempt(api.updateRoutine(routine.id, fields).then(() => true), "Saved") : await attempt(api.createRoutine({ botId: draft.botId, ...fields }), "Routine created");
@@ -447,6 +456,22 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
               )}
             </View>
           )}
+        </View>
+      )}
+      {channelsAllowed && (
+        <View style={{ gap: space.sm }}>
+          <Label>Channels</Label>
+          <ChannelTargets
+            destinations={channelDestinations.list}
+            loaded={channelDestinations.loaded}
+            value={draft.channels}
+            onChange={(channels) => set({ channels })}
+            note={
+              canDeliver && (!canNotify(draft.place) || (canTargetNotify ? effectiveNotifyMode === "quiet" : !draft.notify))
+                ? "A quiet routine sends nothing to a channel."
+                : "Also send the result to these approved Telegram, iMessage, Slack or Discord conversations. Quiet hours apply."
+            }
+          />
         </View>
       )}
       {!member && (

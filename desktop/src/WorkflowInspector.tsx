@@ -33,6 +33,7 @@ import {
 import { categories as goalCategories } from "./Board";
 import { useAsk } from "./Pages";
 import { WorkflowFieldInput } from "./WorkflowFieldInput";
+import { ChannelTargetsPicker, useChannelDestinations } from "./ChannelTargetsPicker";
 import type {
   Bot,
   Chat,
@@ -1483,6 +1484,10 @@ export function WorkflowInspector({
     }
   };
 
+  // A Notification step's channel destinations ("channel-notify-v1"): the owner's to choose.
+  const notifyStep = node?.kind === "output" && node.config?.destination === "notification";
+  const channelDestinations = useChannelDestinations(isOwner && notifyStep, workflow.id);
+
   const setConfig = (patch: Record<string, any>) => {
     if (!node) return;
     onChangeNode(node.id, (prev) => ({ ...prev, config: { ...prev.config, ...patch } }));
@@ -2083,7 +2088,7 @@ export function WorkflowInspector({
                             a2ui: undefined,
                           });
                         } else {
-                          setConfig(destination === "chat" ? { destination } : { destination, card: undefined, a2ui: undefined });
+                          setConfig(destination === "chat" ? { destination, channels: undefined } : { destination, card: undefined, a2ui: undefined, ...(destination !== "notification" && { channels: undefined }) });
                         }
                       }}
                     >
@@ -2095,6 +2100,19 @@ export function WorkflowInspector({
                       <option value="github">GitHub (comment, label, assign, review, close, issue)</option>
                     </select>
                   </div>
+                  {node.config.destination === "notification" && (isOwner || (Array.isArray(node.config.channels) && node.config.channels.length > 0)) && (
+                    <div className="wf-field-group">
+                      <label className="wf-label">Also send to channels</label>
+                      <small className="muted">Approved Telegram, iMessage, Slack or Discord conversations. Only the owner chooses them.</small>
+                      <ChannelTargetsPicker
+                        destinations={channelDestinations.list}
+                        loaded={channelDestinations.loaded || !isOwner}
+                        value={Array.isArray(node.config.channels) ? node.config.channels : []}
+                        disabled={!isOwner}
+                        onChange={(next) => setConfig({ channels: next.length ? next : undefined })}
+                      />
+                    </div>
+                  )}
                   {(node.config.destination || "chat") === "chat" && (
                     <>
                       <div className="wf-field-group">

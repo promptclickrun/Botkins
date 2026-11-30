@@ -168,6 +168,7 @@ export const WORKSPACE = {
   channelPairDeny: cmd("channels pair deny"),
   channelTest: cmd("channels test"),
   channelLogs: cmd("channels logs"),
+  channelNotifyDestinations: cmd("channels destinations"),
   // ── Plugins ──
   "skills.upload": cmd("skills upload"),
   // A script command (desktop/script-commands.mjs): `skills add-script` shows the whole script and needs a yes; `skills show` prints it.
@@ -855,7 +856,7 @@ export const MORE_READS = {
   // (Connected computers & unified view, control-hosts.mjs)
   hosts: ["hosts.status"],
   // (Channel Hooks, control-channels.mjs)
-  channels: ["channels.list", "channels.remoteBots", "channels.pair.list", "channels.test", "channels.logs"],
+  channels: ["channels.list", "channels.remoteBots", "channels.pair.list", "channels.test", "channels.logs", "channels.destinations"],
 };
 READS.push(...Object.values(MORE_READS).flat());
 

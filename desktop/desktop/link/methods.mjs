@@ -92,7 +92,7 @@ export const CHANNEL_METHODS = [
   "channelsList", "channelRemoteBots", "channelAdd", "channelUpdate", "channelRemove", "channelBind",
   "channelSetPolicy", "channelPause", "channelResume",
   "channelPairList", "channelPairApprove", "channelPairDeny",
-  "channelTest", "channelLogs",
+  "channelTest", "channelLogs", "channelNotifyDestinations",
 ];
 /** How a new panel may start, and the limits of what people write into a space. */
 export const PANEL_STARTS = ["checklist", "tracker", "chart", "table", "notes", "app"];
@@ -946,6 +946,8 @@ function providerArgs(method, args) {
     case "channelPairApprove":
     case "channelPairDeny":
       return [typeof args[0] === "string" ? args[0].slice(0, 32) : "", typeof args[1] === "string" && args[1] ? args[1].slice(0, 120) : null];
+    case "channelNotifyDestinations":
+      return [typeof args[0] === "string" && args[0] ? args[0].slice(0, 120) : null];
     case "channelLogs":
       return [
         typeof args[0] === "string" && args[0] ? args[0].slice(0, 120) : null,

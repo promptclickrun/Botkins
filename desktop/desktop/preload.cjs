@@ -345,6 +345,7 @@ for (const name of [
   "channelPairDeny",
   "channelTest",
   "channelLogs",
+  "channelNotifyDestinations",
   "testNotification",
   "viewing",
   "usage",
