@@ -3,6 +3,7 @@
 // what to do with its words, then when it was sent. A reaction is one tap: it is sent at once and the
 // drawer closes. The desktop's menu is the same (desktop/src/messageMenu.ts).
 // Plain logic, tested by tests/message-menu.test.ts; the drawer is opened by messageMenuOpen.ts.
+import type { CopyFormat } from "./messageExport";
 
 /** The eleven reactions in the drawer's first rows, in order. The twelfth place opens the rest. */
 export const QUICK_REACTIONS = ["👍", "👎", "❤️", "😂", "🎉", "😮", "🔥", "👏", "🙏", "🤔", "👀"] as const;
@@ -25,6 +26,10 @@ export type MessageMenuActions = {
   markUnread?: () => void;
   pin?: () => void;
   copy: () => void;
+  /** Copy the message in a chosen format (Markdown, iMessage, PDF, TXT) when holding "Copy message". */
+  copyFormat?: (format: CopyFormat) => void;
+  /** Save the held A2UI or rich card to Photos as a PNG image. */
+  saveCardImage?: () => void;
   read?: () => void;
   stop?: () => void;
   select?: () => void;
@@ -61,6 +66,9 @@ export function messageMenuGroups(target: MessageMenuTarget): MenuItem[][] {
       { id: "link-copy", label: "Copy link", run: link.copy },
       { id: "link-share", label: "Share link", run: link.share },
     ]);
+  }
+  if (a.saveCardImage) {
+    groups.push([{ id: "save-card-image", label: "Save card as image", run: a.saveCardImage }]);
   }
   const chat: MenuItem[] = [];
   if (a.reply) chat.push({ id: "reply", label: "Reply", run: a.reply });

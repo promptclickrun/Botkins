@@ -111,7 +111,12 @@ export function McpAppCard({ chatId, card }: { chatId: string; card: Card }) {
 
   const name = card.title || card.tool;
   return (
-    <section className={"chat-card mcp-app-card" + (view?.prefersBorder === false ? " borderless" : "")} aria-label={name + " from " + card.server}>
+    <section
+      className={"chat-card mcp-app-card" + (view?.prefersBorder === false ? " borderless" : "")}
+      data-card-capture="true"
+      data-card-title={name}
+      aria-label={name + " from " + card.server}
+    >
       <header className="mcp-app-head">
         <AppWindow size={15} aria-hidden="true" />
         <strong>{name}</strong>

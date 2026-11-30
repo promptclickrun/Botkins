@@ -1828,6 +1828,14 @@ declare global {
       /** Steers the running turn if supported, otherwise moves this message to the front of the queue. */
       sendNow(chatId: string, itemId: string): Promise<void>;
       copyText(text: string): Promise<void>;
+      saveCardImage(
+        rect: { x: number; y: number; width: number; height: number },
+        suggestedName?: string,
+      ): Promise<{ saved: boolean; path?: string }>;
+      saveMessagePdf(
+        html: string,
+        title?: string,
+      ): Promise<{ saved: boolean; path?: string }>;
       // Skills and MCP servers for every bot (Settings)
       /** Adds a server, or changes one when `id` is set. Returns its id. */
       saveMcpServer(data: McpServerInput): Promise<string>;

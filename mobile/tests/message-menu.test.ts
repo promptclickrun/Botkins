@@ -38,6 +38,27 @@ test("a hold on a link puts the link's choices first; one that can't be opened h
   assert.deepEqual(ids({ copy: nothing, link: { ...link, open: undefined } })[0], ["link-copy", "link-share"]);
 });
 
+test("a hold on a card puts Save card as image prominently in its own group", () => {
+  const groups = ids({ copy: nothing, reply: nothing, saveCardImage: nothing });
+  assert.deepEqual(groups, [["save-card-image"], ["reply"], ["copy"]]);
+  assert.equal(label({ copy: nothing, saveCardImage: nothing }, "save-card-image"), "Save card as image");
+  // With both a link and a card, link choices stay first and card save follows immediately.
+  const link = { title: "example.com", open: nothing, copy: nothing, share: nothing };
+  assert.deepEqual(ids({ copy: nothing, link, saveCardImage: nothing }), [
+    ["link-open", "link-copy", "link-share"],
+    ["save-card-image"],
+    ["copy"],
+  ]);
+});
+
+test("copyFormat action is accepted alongside Copy message without altering groups", () => {
+  const seen: string[] = [];
+  const actions: MessageMenuActions = { copy: nothing, copyFormat: (fmt) => seen.push(fmt) };
+  assert.deepEqual(ids(actions), [["copy"]]);
+  actions.copyFormat?.("imessage");
+  assert.deepEqual(seen, ["imessage"]);
+});
+
 test("Copy message is always there, and an empty group is left out", () => {
   assert.deepEqual(ids({ copy: nothing }), [["copy"]]);
 });

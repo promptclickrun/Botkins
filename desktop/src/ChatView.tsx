@@ -70,6 +70,13 @@ import { thoughtParts, type IslandUpdate } from "./island";
 import { clearReadingError, readAloud, useReading } from "./voice";
 import MessageDrawer from "./MessageDrawer";
 import type { MessageMenuTarget } from "./messageMenu";
+import {
+  formatAsPlainText,
+  formatForIMessage,
+  formatMessageHtmlForPdf,
+  shareableMarkdown,
+  type CopyFormat,
+} from "./messageExport";
 import { keptUnread } from "./unread";
 import ContextDetails from "./ContextDetails";
 import { BotAvatar, activityLabel, botActivity, chatActivity, useOutcome } from "./Avatar";
@@ -314,7 +321,11 @@ function ChatViewBody({
   const [drawer, setDrawer] = useState<"" | "tasks">("");
   const screenMenu = useMenu();
   // The message whose drawer is open (MessageDrawer.tsx).
-  const [menu, setMenu] = useState<{ index: number; message: Message }>();
+  const [menu, setMenu] = useState<{
+    index: number;
+    message: Message;
+    cardCapture?: { el: HTMLElement; rect: { x: number; y: number; width: number; height: number }; title?: string };
+  }>();
   const [notice, setNotice] = useState("");
   const [showChanges, setShowChanges] = useState(false);
   const [choosingProject, setChoosingProject] = useState(false);
@@ -696,6 +707,38 @@ function ChatViewBody({
         .copyText(m.text)
         .then(() => setNotice("Copied"))
         .catch((e) => setNotice(e.message)),
+    copyFormat: (m: Message, format: CopyFormat) => {
+      const text = m.text ?? "";
+      if (format === "markdown") {
+        void window.botkins
+          .copyText(shareableMarkdown(text))
+          .then(() => setNotice("Copied Markdown"))
+          .catch((e) => setNotice(e.message));
+        return;
+      }
+      if (format === "imessage") {
+        void window.botkins
+          .copyText(formatForIMessage(text))
+          .then(() => setNotice("Copied for iMessage"))
+          .catch((e) => setNotice(e.message));
+        return;
+      }
+      if (format === "txt") {
+        void window.botkins
+          .copyText(formatAsPlainText(text))
+          .then(() => setNotice("Copied plain text"))
+          .catch((e) => setNotice(e.message));
+        return;
+      }
+      const title = chat.title && chat.title !== "New chat" ? chat.title : nameOf(m);
+      const html = formatMessageHtmlForPdf(text, title);
+      void window.botkins
+        .saveMessagePdf(html, title)
+        .then((res) => {
+          if (res?.saved) setNotice("Saved PDF");
+        })
+        .catch((e) => setNotice(e instanceof Error ? e.message : String(e)));
+    },
     reply: (m: Message) => {
       setQuote(m.text.trim().slice(0, 1200));
       focusComposer();
@@ -704,6 +747,20 @@ function ChatViewBody({
       ? window.botkins.changeMainFork(chat.id, "fork", i, chat.activeFork)
       : forkThread(i)
     ).catch(e => setNotice(e.message)),
+  };
+  const saveCard = async (capture: { el: HTMLElement; rect: { x: number; y: number; width: number; height: number }; title?: string }) => {
+    // Wait two frames so the drawer scrim unmounts before Electron captures the page region.
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    const liveRect = capture.el.isConnected ? capture.el.getBoundingClientRect() : null;
+    const rect = liveRect && liveRect.width >= 2 && liveRect.height >= 2
+      ? { x: liveRect.left, y: liveRect.top, width: liveRect.width, height: liveRect.height }
+      : capture.rect;
+    try {
+      const res = await window.botkins.saveCardImage(rect, capture.title);
+      if (res?.saved) setNotice("Saved card image");
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : String(e));
+    }
   };
   // What a message's drawer offers (MessageDrawer.tsx, messageMenu.ts). A reaction is sent at once.
   const reactionsOn = !state.remote?.using || state.remote.using.capabilities.includes("message-reactions-v1");
@@ -721,17 +778,21 @@ function ChatViewBody({
       setNotice(error instanceof Error ? error.message : String(error));
     }
   };
-  const drawerFor = (m: Message, index: number): MessageMenuTarget => ({
-    mine: m.reactions?.find((r) => r.actor === me)?.emoji,
+  const drawerFor = (
+    m: Message,
+    index: number,
+    cardCapture?: { el: HTMLElement; rect: { x: number; y: number; width: number; height: number }; title?: string },
+  ): MessageMenuTarget => ({
+    mine: index >= 0 ? m.reactions?.find((r) => r.actor === me)?.emoji : undefined,
     time: m.time,
     pinned: !!chat.pinned,
-    reading: reading.key === readKey(index),
+    reading: index >= 0 && reading.key === readKey(index),
     actions: {
-      react: reactionsOn ? (emoji) => void reactNow(index, m.time ?? null, emoji) : undefined,
-      reply: () => act.reply(m),
-      fork: group ? undefined : () => act.fork(index),
+      react: index >= 0 && reactionsOn ? (emoji) => void reactNow(index, m.time ?? null, emoji) : undefined,
+      reply: m.text ? () => act.reply(m) : undefined,
+      fork: index >= 0 && !group ? () => act.fork(index) : undefined,
       forkLabel,
-      newChatFork: ownMain ? () => void forkThread(index).catch((e) => setNotice(e.message)) : undefined,
+      newChatFork: index >= 0 && ownMain ? () => void forkThread(index).catch((e) => setNotice(e.message)) : undefined,
       busy,
       // The chat stays unread while it is open (it would be read again at once); opening another chat ends that.
       markUnread: () => {
@@ -740,10 +801,12 @@ function ChatViewBody({
       },
       pin: () => void window.botkins.setChatFlags(chat.id, { pinned: !chat.pinned }).then(() => setNotice(chat.pinned ? "Unpinned" : "Pinned")).catch((e) => setNotice(e.message)),
       copy: () => act.copy(m),
-      read: m.role !== "user" && m.text ? () => void readAloud(readKey(index), m.text, m.botId ?? bot.id) : undefined,
-      stop: () => void readAloud(readKey(index), m.text, m.botId ?? bot.id),
+      copyFormat: m.text ? (format) => act.copyFormat(m, format) : undefined,
+      saveCardImage: cardCapture ? () => void saveCard(cardCapture) : undefined,
+      read: index >= 0 && m.role !== "user" && m.text ? () => void readAloud(readKey(index), m.text, m.botId ?? bot.id) : undefined,
+      stop: index >= 0 ? () => void readAloud(readKey(index), m.text, m.botId ?? bot.id) : undefined,
       // The words become the browser's own selection, so they can be copied in part.
-      select: m.text
+      select: index >= 0 && m.text
         ? () => {
             const text = document.getElementById(`message-${chat.id}-${index}`)?.querySelector(".md, .command-output") ?? document.getElementById(`message-${chat.id}-${index}`);
             if (text) window.getSelection()?.selectAllChildren(text);
@@ -846,10 +909,21 @@ function ChatViewBody({
   }
 
   const timelineBusy = latest?.status === "Working";
+  function cardCaptureFromEvent(e: React.MouseEvent) {
+    const el = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-card-capture]");
+    if (!el) return undefined;
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return undefined;
+    return {
+      el,
+      rect: { x: r.left, y: r.top, width: r.width, height: r.height },
+      title: el.getAttribute("data-card-title") || undefined,
+    };
+  }
   function messageMenu(e: React.MouseEvent, message: Message, index: number) {
     if (window.getSelection()?.toString()) return;
     e.preventDefault();
-    setMenu({ message, index });
+    setMenu({ message, index, cardCapture: cardCaptureFromEvent(e) });
   }
   const accessibleChatIds = useMemo(() => new Set(state.chats.map((c) => c.id)), [state.chats]);
   const timelineMessage = (m: Message, index: number) =>
@@ -1083,7 +1157,28 @@ function ChatViewBody({
         ) : !live && group && (folded || hasActivity) && fold}
         {group && !live && crewRunning && crewCard}
         <AgentMessageRail run={run} bots={state.bots} tasks={state.tasks} openChat={openChat} />
-        <RunCards run={run} prefill={prefill} pickModel={canManageAgents ? pickModel : undefined} />
+        <RunCards
+          run={run}
+          prefill={prefill}
+          pickModel={canManageAgents ? pickModel : undefined}
+          onContextMenu={(e) => {
+            if (window.getSelection()?.toString()) return;
+            const cardCapture = cardCaptureFromEvent(e);
+            if (!cardCapture) return;
+            e.preventDefault();
+            const lastReply = reply.at(-1);
+            const fallbackMessage: Message = {
+              role: "assistant",
+              text: cardCapture.title || "",
+              time: run.time,
+            };
+            setMenu({
+              message: lastReply?.message ?? fallbackMessage,
+              index: lastReply ? loadedFrom + lastReply.index : -1,
+              cardCapture,
+            });
+          }}
+        />
         {!live && (failed.includes(run.status) || !!groupFailure) && (
           <div className="error run-error"><span>{groupFailure || (run.ending === "timed-out" ? "Timed out" : run.status) + " · " + (run.detail || "Reply stopped.")}</span>{!groupFailure && run.id === lastUserRun && !busy && <button className="secondary" onClick={() => void window.botkins.retry(run.id).catch((e) => setNotice(e.message))}><RotateCcw size={13} />Try again</button>}</div>
         )}
@@ -1665,7 +1760,7 @@ function ChatViewBody({
         )}
         <QuoteContext.Provider value={{ quote, setQuote }}>{composer}</QuoteContext.Provider>
       </div>
-      {menu && <MessageDrawer key={menu.index} target={drawerFor(menu.message, menu.index)} close={() => setMenu(undefined)} />}
+      {menu && <MessageDrawer key={`${menu.index}-${menu.cardCapture?.title ?? ""}`} target={drawerFor(menu.message, menu.index, menu.cardCapture)} close={() => setMenu(undefined)} />}
       </div>
       {paneShown && narrow && <div className="pane-scrim" aria-hidden="true" onClick={closePane} />}
       {paneShown && (

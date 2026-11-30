@@ -22,6 +22,23 @@ test("the person's own Main chat forks two ways, and a turn under way holds both
   assert.deepEqual(items.map((item) => [item.label, !!item.disabled]), [["Reply", false], ["Fork in Main chat", true], ["Fork as new chat", true], ["Copy message", false]]);
 });
 
+test("a right-click on a card puts Save card as image first in its own group", () => {
+  const groups = ids({ copy: nothing, reply: nothing, saveCardImage: nothing });
+  assert.deepEqual(groups, [["save-card-image"], ["reply"], ["copy"]]);
+  const saveItem = messageMenuGroups({ actions: { copy: nothing, saveCardImage: nothing } })
+    .flat()
+    .find((item) => item.id === "save-card-image");
+  assert.equal(saveItem?.label, "Save card as image");
+});
+
+test("copyFormat action is accepted alongside Copy message without altering groups", () => {
+  const seen = [];
+  const actions = { copy: nothing, copyFormat: (fmt) => seen.push(fmt) };
+  assert.deepEqual(ids(actions), [["copy"]]);
+  actions.copyFormat("pdf");
+  assert.deepEqual(seen, ["pdf"]);
+});
+
 test("a typed emoji is sent as soon as there is one", () => {
   assert.equal(firstEmoji(""), null);
   assert.equal(firstEmoji("ab"), null);

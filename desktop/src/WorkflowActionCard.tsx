@@ -46,7 +46,7 @@ export default function WorkflowActionCard({
 
   if (card.state === "dismissed") {
     return (
-      <section className="wf-action-card dismissed" aria-label={card.title}>
+      <section className="wf-action-card dismissed" data-card-capture="true" data-card-title={card.title} aria-label={card.title}>
         <div className="wf-action-card-dismissed-row">
           <div className="wf-action-card-dismissed-main">
             <span className="wf-action-badge muted">Dismissed</span>
@@ -95,6 +95,8 @@ export default function WorkflowActionCard({
   return (
     <section
       className={"wf-action-card" + (card.needsYou ? " needs-you" : "")}
+      data-card-capture="true"
+      data-card-title={card.title}
       aria-label={card.title}
     >
       <div className="wf-action-card-head">{badge}</div>

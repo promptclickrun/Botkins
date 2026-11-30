@@ -1099,15 +1099,17 @@ export function RunCards({
   run,
   prefill,
   pickModel,
+  onContextMenu,
 }: {
   run: Run;
   prefill: (s: string) => void;
   pickModel?: () => void;
+  onContextMenu?: (e: React.MouseEvent) => void;
 }) {
   return (
-    <>
+    <div onContextMenu={onContextMenu} style={{ display: "contents" }}>
       {run.apps?.map((app) => (
-        <section className="chat-card app-card" key={app.id} aria-label={app.title}>
+        <section className="chat-card app-card" key={app.id} data-card-capture="true" data-card-title={app.title} aria-label={app.title}>
           <span className="app-card-icon" aria-hidden="true">
             <AppWindow size={20} />
           </span>
@@ -1122,7 +1124,7 @@ export function RunCards({
         </section>
       ))}
       {run.claudeArtifacts?.map((artifact) => (
-        <section className="chat-card app-card claude-artifact-card" key={artifact.id} aria-label={artifact.title}>
+        <section className="chat-card app-card claude-artifact-card" key={artifact.id} data-card-capture="true" data-card-title={artifact.title} aria-label={artifact.title}>
           <span className="app-card-icon" aria-hidden="true">
             <Sparkles size={20} />
           </span>
@@ -1148,7 +1150,7 @@ export function RunCards({
         <A2uiSurface key={surface.surfaceId} chatId={run.chatId} surface={surface} />
       ))}
       {run.cards?.map((card) => (
-        <section className="chat-card" key={card.id} aria-label={card.title}>
+        <section className="chat-card" key={card.id} data-card-capture="true" data-card-title={card.title || "Card"} aria-label={card.title}>
           <h3>{card.title}</h3>
           <div className="panel-blocks">
             {card.blocks.map((b, i) => (
@@ -1180,6 +1182,6 @@ export function RunCards({
           Choose chat model
         </button>
       )}
-    </>
+    </div>
   );
 }
