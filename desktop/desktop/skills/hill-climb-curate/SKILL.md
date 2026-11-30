@@ -1,0 +1,20 @@
+---
+name: hill-climb-curate
+description: Use when the person asks to clean up, prune, dedupe or audit your memory or profile, when AGENTS.md or USER.md has grown past its budget, or after several retros. Keeps self-improvement from turning into clutter.
+---
+
+Learning helps only if what you keep stays short, current and loadable. This pass removes, merges and sharpens. It adds nothing new.
+
+1. **Inventory.** `memory_read`; `profile_read` AGENTS.md, USER.md and IDENTITY.md; `hill_score` for the changes still being watched. Changes scored `revert` go first: undo them as hill-climb-retro says and record `hill_verdict` reverted. Lines that were kept earned their place: cut them only when they repeat something.
+2. **Find the waste.**
+   - Duplicates: the same rule in memory and AGENTS.md.
+   - Contradictions: an older line the person later reversed. The newer evidence wins.
+   - Stale facts: a finished project, an old address, a tool that's gone.
+   - Vague rules that change nothing ("be careful", "be thorough").
+   - Files over budget: AGENTS.md about 60 lines, USER.md about 40.
+3. **Plan** a short list of edits: merge, cut, sharpen, move to a better home.
+4. **Apply** only what is clearly safe and yours: merging duplicates you added, taking back a line a logged change added, tightening wording without changing meaning. Removing a rule the person set, deleting a skill, or changing IDENTITY.md needs the person's yes: ask in a chat, or `hill_propose` in a review nobody watches.
+5. **Verify** each file reads cleanly and still says everything it needs to.
+6. **Log** each change with `hill_log` (with undo), then report: line counts before and after, what moved or went, and what you left for the person.
+
+Never rewrite a whole file just to restyle it. Never delete what another bot or the person owns.

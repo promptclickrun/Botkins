@@ -39,6 +39,7 @@ Pair the phone app, and your team goes with you.
 - **Make it yours in Bot Studio.** Pick 1 of 30 characters, 7 palettes, 6 eye styles, or 4 colors of your own. The Botkin acts out the work: it thinks, plans, codes, browses, waits and celebrates.
 - **Give every bot a memory.** Each bot keeps a `MEMORY.md` of facts and preferences. It reads the file at the start of every chat. You can read, edit or clear it.
 - **Shape how a bot works.** Each bot can keep its own `AGENTS.md`, `USER.md` and `IDENTITY.md`.
+- **Bots get better on their own.** On every harness, a bot notes when you correct it, state a rule, or one of its tools fails. When a pattern comes back, it quietly improves its own memory and instructions, measures whether that helped, and takes back what didn't. Anything other bots read comes to you as an idea first.
 - **Save and share templates.** Export a bot as a `.json` file. Templates never include chats, folders or credentials.
 
 ### Chats that do real work

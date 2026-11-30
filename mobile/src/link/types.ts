@@ -208,6 +208,8 @@ export type Bot = {
   skillsOff?: string[];
   mcpOff?: string[];
   teamwork?: boolean;
+  /** Self-improvement: only an off is kept; on is the default (the computer's desktop/hill-climber.mjs). */
+  learning?: { on?: false; report?: false };
   avatar?: BotAvatarSpec;
   /** The Botkin chosen for this bot on a phone. Without one, the bot shows its default character. */
   look?: BotkinLook;
@@ -1419,6 +1421,8 @@ export type Preferences = {
   /** The side menu of the computer's own window: the order of its places, and icons only. */
   sidebar?: { order: string[]; collapsed: boolean; picked?: boolean };
   teamwork?: boolean;
+  /** On (the default): bots learn from the owner's corrections and their own failures. Each bot has its own switch too. Missing on an older computer. */
+  selfImprovement?: boolean;
   /** Turns between a chat's summaries into a new title, on the Default routines model: 5 to 30, or 0 for off. Missing on an older computer. */
   autoSummarize?: number;
   /** Settings › Experimental › Proactive agent: the computer's switch. Each bot's own is the `proactive` part. Missing on a computer without "proactive-agent-v2". */
@@ -2502,6 +2506,9 @@ export type Calls = {
   proactiveAct(botId: string, runId: string, action: "take" | "later"): { chatId?: string; until?: number };
   botMemory(botId: string): string;
   setBotMemory(botId: string, text: string): void;
+  /** What a bot learned, and its switch. Needs "self-improvement-v1". */
+  botLearning(botId: string): BotLearning;
+  setBotLearning(botId: string, patch: { on?: boolean; report?: boolean; reset?: true }): BotLearning;
   saveTemplate(botId: string, name?: string): string;
   deleteTemplate(id: string): void;
   /** A template, or a bot as one, as the text of its file. Needs "files-v1". */
@@ -3065,3 +3072,23 @@ export type WikiPage = WikiPageInfo & {
 };
 /** An earlier version: the page as it was until `by` changed it at `time`. */
 export type WikiVersion = { id: string; time: number; by: string };
+
+/** A pattern of friction a bot noted and has not reviewed yet (the computer's desktop/hill-climber.mjs). */
+export type LearningPattern = { key: string; kind: "correction" | "preference" | "tool_failure" | "error"; count: number; chats: string[]; first: string; last: string; samples: string[]; rule?: boolean; costly?: boolean };
+/** A change a bot made to improve, with its verdict: keep, revert or wait while it is watched; kept or reverted once decided. */
+export type LearningChange = { id: string; at: string; target: string; change: string; undo?: string; scope: "own" | "shared"; verdict: "keep" | "revert" | "wait" | "kept" | "reverted"; reason?: string; note?: string };
+/** A bot's self-improvement, as `botLearning` answers it. */
+export type BotLearning = {
+  id: string;
+  name: string;
+  on: boolean;
+  report: boolean;
+  hostOn: boolean;
+  running: boolean;
+  turns30: number;
+  pending: LearningPattern[];
+  open: LearningChange[];
+  recent: LearningChange[];
+  lastRetro?: { at: string; mode: "quick" | "full"; reasons: string[]; status: string; changes?: number; error?: string };
+  reviewedThrough?: string;
+};

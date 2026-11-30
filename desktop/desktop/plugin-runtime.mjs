@@ -284,7 +284,9 @@ function makeHandlers(plugin, context, hooks, { builtins, expand }, secrets, run
         if (plugin.intact?.() === false) break;
         // Built-ins are present in the child environment. Leave their shell placeholders intact
         // so a reviewed command can quote them correctly when paths contain spaces or metacharacters.
-        const output = await run(hook.command, currentInput, { cwd: plugin.folder, env: hookEnvironment(expand, builtins, hook.env), timeoutMs: hook.timeoutMs });
+        // BOTKINS_CORE_HILL_CLIMBER=1: Botkins records this bot's self-improvement signals itself (desktop/hill-climber.mjs), so a plugin that does the same can stand down.
+        const env = { ...hookEnvironment(expand, builtins, hook.env), ...(context.coreHillClimber && { BOTKINS_CORE_HILL_CLIMBER: "1" }) };
+        const output = await run(hook.command, currentInput, { cwd: plugin.folder, env, timeoutMs: hook.timeoutMs });
         const parsed = parseHookOutput(output, event, secrets);
         combined = mergeHookOutput(event, combined, parsed);
         if (parsed?.modifiedPrompt) currentInput = { ...currentInput, prompt: parsed.modifiedPrompt };
@@ -535,6 +537,7 @@ export function pluginSession(plugins, context = {}, { run = runHook } = {}) {
     dir,
     chatId: text(String(context.chatId ?? ""), 200) ?? "",
     botId: text(String(context.botId ?? ""), 200) ?? "",
+    coreHillClimber: context.coreHillClimber === true,
     // One line for the turn's activity, when Botkins itself stops something of a plugin.
     note: typeof context.note === "function" ? context.note : null,
     // The count of blocks of this chat's turn. The manager keeps one for each chat; with none, this session has its own.

@@ -35,7 +35,7 @@ import { Button, Input } from "glisse";
 import { GlassTabBar } from "./GlisseUI";
 import type { AppUpdate, AppInfo, Bot, Catalog, MarketAgentTemplate, Preferences, State, NotificationSettings } from "./types";
 import ModelPicker from "./ModelPicker";
-import { AppearanceSettings, BehaviorSettings, ChatDisplaySettings, BackgroundSettings, HarnessSettings, SummarySettings, TaskSettings } from "./Preferences";
+import { AppearanceSettings, BehaviorSettings, ChatDisplaySettings, BackgroundSettings, HarnessSettings, SelfImprovementSettings, SummarySettings, TaskSettings } from "./Preferences";
 import Usage from "./Usage";
 import { ComputersAndTeams } from "./RemoteHosts";
 import AccessSettings from "./AccessSettings";
@@ -499,6 +499,7 @@ export default function Settings({
             <ChatDisplaySettings settings={{ ...settings, showUpdates: preferences.showUpdates, showRoutineChats: preferences.showRoutineChats }} change={changePreferences} chatMode={state.proactive?.chatMode} mainChats={!state.remote?.using || state.remote.using.capabilities.includes("main-chat-v1")} fail={fail} />
             {(!memberHost || teamCan(state, "settings", "manage")) && <>
               <SummarySettings settings={preferences} change={changePreferences} fail={fail} />
+              <SelfImprovementSettings settings={preferences} change={changePreferences} fail={fail} />
               <BehaviorSettings settings={preferences} change={changePreferences} fail={fail} />
             </>}
           </>}

@@ -96,6 +96,8 @@ export type Bot = {
   mcpOff?: string[];
   /** false keeps this bot out of Teamwork: it neither asks teammates nor is asked. */
   teamwork?: boolean;
+  /** Self-improvement (desktop/hill-climber.mjs): only an off is kept; on is the default. */
+  learning?: { on?: false; report?: false };
   /** From earlier versions (a Lottie face and a silhouette). Still in the file; nothing draws them. */
   face?: string;
   avatar?: unknown;
@@ -2018,6 +2020,9 @@ declare global {
       /** A bot's persistent memory (its MEMORY.md), as text. */
       botMemory(botId: string): Promise<string>;
       setBotMemory(botId: string, text: string): Promise<void>;
+      /** What a bot learned (desktop/hill-climber.mjs), and its switch. */
+      botLearning(botId: string): Promise<BotLearning>;
+      setBotLearning(botId: string, patch: { on?: boolean; report?: boolean; reset?: true }): Promise<BotLearning>;
       // ---- Html blocks (frames). The frame's page asks through postMessage; the app's page relays here.
       /** Puts text from a frame into its chat's message box (the app then opens that chat). Not sent by itself. */
       frameAnswer(frame: string, text: string): Promise<void>;
@@ -3136,6 +3141,8 @@ export type Preferences = {
   background?: { keepRunning: boolean; runAtStartup: boolean };
   /** On (the default): a bot in a one-bot chat may ask other bots for help (desktop/teamwork.mjs). */
   teamwork?: boolean;
+  /** On (the default): bots learn from the owner's corrections and their own failures (desktop/hill-climber.mjs). Each bot has its own switch too. Missing on an older computer. */
+  selfImprovement?: boolean;
   /** On (the default): ask providers that support it to keep a chat's prompt cache for about an hour instead of five minutes. Missing on an older computer. */
   longPromptCache?: boolean;
   /** Stop a tool that runs longer than this many minutes without progress (default 15, 0 = off). Missing on an older computer. */
@@ -3591,3 +3598,23 @@ export type LiveVoiceEvent = { sessionId: string } & (
   /** Words to put into the session for the voice to say: the bot's answer to a request that outlasted its tool call. */
   | { type: "say"; text: string }
 );
+
+/** A pattern of friction a bot noted and has not reviewed yet (desktop/hill-climber.mjs). */
+export type LearningPattern = { key: string; kind: "correction" | "preference" | "tool_failure" | "error"; count: number; chats: string[]; first: string; last: string; samples: string[]; rule?: boolean; costly?: boolean };
+/** A change a bot made to improve, with its verdict: keep, revert or wait while it is watched; kept or reverted once decided. */
+export type LearningChange = { id: string; at: string; target: string; change: string; undo?: string; scope: "own" | "shared"; verdict: "keep" | "revert" | "wait" | "kept" | "reverted"; reason?: string; note?: string };
+/** A bot's self-improvement, as `botLearning` answers it. */
+export type BotLearning = {
+  id: string;
+  name: string;
+  on: boolean;
+  report: boolean;
+  hostOn: boolean;
+  running: boolean;
+  turns30: number;
+  pending: LearningPattern[];
+  open: LearningChange[];
+  recent: LearningChange[];
+  lastRetro?: { at: string; mode: "quick" | "full"; reasons: string[]; status: string; changes?: number; error?: string };
+  reviewedThrough?: string;
+};

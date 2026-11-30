@@ -248,6 +248,7 @@ export class Agents {
     this.ws.apps?.removeChats([...chatIds]);
     this.ws.tasks?.removeBot(id);
     this.ws.memory?.remove(id);
+    this.ws.hillClimber?.removeBot(id);
     // What its sessions began with (its memory among it) goes with it (desktop/session-prompts.mjs).
     this.ws.sessionPrompts?.forget((record) => record.botId === id || chatIds.has(record.chatId));
     // The bot's Proactive agent goes with it (desktop/proactive.mjs).

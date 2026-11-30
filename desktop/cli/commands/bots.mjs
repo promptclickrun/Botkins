@@ -2,7 +2,7 @@
 // `botsCommands` maps a top-level word to a group `{ summary, commands }`. A group whose word is there
 // already (`bots`, `routines`, `providers`, …) gets these commands added to its own.
 //
-// Here: `botkins bots duplicate|order|primary|flags|memory|sections|import` and `botkins templates`.
+// Here: `botkins bots duplicate|order|primary|flags|memory|learning|sections|import` and `botkins templates`.
 //
 // Three rules hold in this file:
 //  - A long text (a bot's memory, a template) comes from `--file <path>`, or `-` for standard
@@ -55,6 +55,19 @@ const placeText = (bot) =>
     "Teamwork: " + (bot.teamwork ? "on (other bots may ask it for help)" : "off (it is left out when bots ask each other for help)"),
     "Section: " + (bot.section ? named(bot.section.name) : "none"),
   ].join("\n");
+
+/** A bot's self-improvement as `bots learning` shows it. */
+const learningText = (view) => {
+  const state = !view.hostOn ? "off on this computer (`botkins preferences set selfImprovement on`)" : view.on ? "on" + (view.running ? ", reviewing now" : "") : "off";
+  const lines = [named(view.name) + ": self-improvement is " + state + ". " + count(view.turns30, "turn") + " in the last 30 days." + (view.report ? "" : " Feed posts are off.")];
+  if (view.lastRetro) lines.push("Last review: " + view.lastRetro.at.slice(0, 16).replace("T", " ") + " (" + view.lastRetro.mode + ", " + (view.lastRetro.status ?? "done") + ")" + (view.lastRetro.error ? ": " + safe(view.lastRetro.error) : "") + ".");
+  lines.push("", view.pending.length ? "Waiting to review:" : "Nothing waiting to review.");
+  if (view.pending.length) lines.push(table(["PATTERN", "KIND", "TIMES", "CHATS", "LAST"], view.pending.slice(0, 10).map((p) => [safe(p.key).slice(0, 48), p.kind, String(p.count), String(p.chats.length), p.last.slice(0, 10)])));
+  lines.push("", view.open.length ? "Changes being watched:" : "No changes being watched.");
+  if (view.open.length) lines.push(table(["ID", "TARGET", "VERDICT", "CHANGE"], view.open.map((c) => [c.id, safe(c.target).slice(0, 20), c.verdict + " (" + safe(c.reason) + ")", safe(c.change).slice(0, 60)])));
+  if (view.recent.length) lines.push("", "Recently decided:", table(["ID", "TARGET", "VERDICT", "CHANGE"], view.recent.map((c) => [c.id, safe(c.target).slice(0, 20), c.verdict, safe(c.change).slice(0, 60)])));
+  return lines.join("\n");
+};
 
 /** A bot's Proactive agent as `bots proactive` shows it. */
 const proactiveText = (view) =>
@@ -310,6 +323,36 @@ export const botsCommands = {
           // A memory with nothing in it loses nothing; one with text is replaced for good.
           if (before.characters && !(await confirm(context, "Replace the memory of " + named(before.name) + " (" + count(before.characters, "character") + ") with " + (text.trim() ? count(text.trim().length, "character") : "nothing") + "?"))) return EXIT.failed;
           context.print(await call(context, "bots.memory.set", ref, text), (done) => (done.characters ? "Saved the memory of " + named(done.name) + " (" + count(done.characters, "character") + ")." : "The memory of " + named(done.name) + " is clear."));
+        },
+      },
+      learning: {
+        summary: "Show what a bot learned from your corrections and its failures, or turn it on or off",
+        usage: "botkins bots learning <bot> [--on | --off] [--feed <on|off>] [--reset] [--yes]",
+        options: {
+          on: { type: "boolean", about: "Turn the bot's self-improvement on" },
+          off: { type: "boolean", about: "Turn it off: nothing is recorded and no review runs" },
+          feed: { type: "string", value: "on|off", about: "Post one Feed item when a review changes something" },
+          reset: { type: "boolean", about: "Forget every signal, change and count it kept" },
+          ...YES,
+        },
+        details: "Each bot notes the times you correct it, state a rule, or one of its tools fails, with no model. When a pattern comes back (3 times in 2 chats within 30 days), when you state a rule outright, or when an earlier change can be judged, it reviews itself quietly and changes only its own memory, USER.md or AGENTS.md, at most 3 changes at a time, each with how to undo it. Anything other bots read comes to you as an Idea. With no option this shows the patterns waiting, the changes being watched with their verdicts (keep, revert or wait), and the latest decided. The computer's switch is the preference `selfImprovement`. --reset asks first (--yes with no terminal).",
+        async run(context) {
+          const ref = one(context, "Name the bot (its name or id).");
+          const o = context.options;
+          if (o.on && o.off) throw usage("Give --on or --off, not both.");
+          if (o.feed !== undefined && !["on", "off"].includes(o.feed)) throw usage("--feed is on or off.");
+          const patch = {
+            ...(o.on && { on: true }),
+            ...(o.off && { on: false }),
+            ...(o.feed !== undefined && { report: o.feed === "on" }),
+          };
+          if (o.reset) {
+            const before = await call(context, "bots.learning", ref);
+            if (!(await confirm(context, "Forget everything " + named(before.name) + " noted for self-improvement (" + count(before.pending.length, "pattern") + " waiting, " + count(before.open.length, "change") + " being watched)? Its memory and profile stay as they are."))) return EXIT.failed;
+            patch.reset = true;
+          }
+          const view = Object.keys(patch).length ? await call(context, "bots.learning.set", ref, patch) : await call(context, "bots.learning", ref);
+          context.print(view, learningText);
         },
       },
       sections: {

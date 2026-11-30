@@ -286,6 +286,8 @@ for (const name of [
   "setBotIntegrations",
   "botMemory",
   "setBotMemory",
+  "botLearning",
+  "setBotLearning",
   "mentionables",
   "link.pullRequests",
   "link.pullRequest",

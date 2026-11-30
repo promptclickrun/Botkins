@@ -248,6 +248,18 @@ export function botsApi({ workspace, handlers, bot }) {
       return { id: found.id, name: found.name, characters: (await handlers.botMemory(found.id)).length };
     },
 
+    // ── A bot's self-improvement (desktop/hill-climber.mjs) ──
+    /** What a bot learned: its switch, the patterns waiting, its changes being watched with their verdicts, and the latest decided. */
+    async "bots.learning"([ref]) {
+      return handlers.botLearning(bot(ref).id);
+    },
+    /** Changes a bot's self-improvement: { on?, report?, reset? }. `reset` forgets its signals, changes and counts (the command line asks first). */
+    async "bots.learning.set"([ref, patch]) {
+      const found = bot(ref);
+      if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new ControlError("Give what to change: on, report or reset.", "BAD_ARGUMENT");
+      return handlers.setBotLearning(found.id, patch);
+    },
+
     // ── The sections that group the bots ──
     "bots.sections": () => sections().map(sectionView),
     /** One section. With `{ exact: true }` a name is taken only in full (the command line asks before a removal with this). */

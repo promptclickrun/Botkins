@@ -208,6 +208,8 @@ export const defaultSettings = {
   access: { allBots: true },
   // Bots may ask each other for help from a chat (desktop/teamwork.mjs).
   teamwork: true,
+  // Each bot learns from the owner's corrections and its own failures (desktop/hill-climber.mjs). Each bot has its own switch too.
+  selfImprovement: true,
   // Off by default: native desktop computer use via bundled cua-driver (desktop/computer-use.mjs).
   // Owner chats only; turns on curated computer_apps / computer_observe / computer_act / computer_desktop tools.
   computerUse: false,
@@ -340,6 +342,7 @@ export function changeSettings(settings, patch) {
       case "readAloud":
       case "showRoutineChats":
       case "teamwork":
+      case "selfImprovement":
       case "computerUse":
       case "longPromptCache":
         if (typeof value !== "boolean") throw new Error("Choose on or off");

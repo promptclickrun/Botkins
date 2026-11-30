@@ -780,7 +780,7 @@ export class Plugins {
     const rows = sound.filter((r) => this.public(r).status === "ready");
     if (!rows.length) return { directories: [], mcpServers: {}, hooks: undefined };
     const plugins = rows.map((row) => (skillsOnly ? { id: row.preview.id, folder: row.folder } : this.runtimeRecord(row)));
-    const spec = pluginSession(plugins, { dir: this.ws.dir, botId: bot.id, chatId: chat.id, skillsOnly, note: (line) => this.ws.pluginNote?.(chat.id, line), stops: this.stopsFor(chat.id) });
+    const spec = pluginSession(plugins, { dir: this.ws.dir, botId: bot.id, chatId: chat.id, skillsOnly, coreHillClimber: !!this.ws.hillClimber?.enabled(bot.id), note: (line) => this.ws.pluginNote?.(chat.id, line), stops: this.stopsFor(chat.id) });
     if (liveOAuth && !skillsOnly) {
       for (const row of rows) {
         for (const credential of this.knownOAuthServers(row)) {

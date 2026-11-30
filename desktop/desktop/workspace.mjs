@@ -115,6 +115,7 @@ import { ArtifactEvents } from "./artifact-events.mjs";
 import { Tasks } from "./tasks.mjs";
 import { taskLimits } from "./task-limits.mjs";
 import { Proactive } from "./proactive.mjs";
+import { HillClimber } from "./hill-climber.mjs";
 import { Reminders } from "./reminders.mjs";
 import { proposalsFrom } from "./proactive-learning.mjs";
 import { Templates } from "./templates.mjs";
@@ -412,6 +413,8 @@ export class Workspace {
     this.mentions = new Mentions(this);
     // Auto-summarize: a chat is named from its first message, then again every few turns (desktop/summaries.mjs).
     this.summaries = new Summaries(this);
+    // Each bot's self-improvement on every harness: signals, a free gate and a silent retro (desktop/hill-climber.mjs).
+    this.hillClimber = new HillClimber(this);
     // The shared wiki of goals, projects and people (desktop/wiki.mjs)
     this.wiki = new Wiki(this);
     // Working notes that bots leave each other on a task or in a project (desktop/notes.mjs)
@@ -1850,6 +1853,8 @@ export class Workspace {
       ...this.sessionSearch.tools(bot, chat, run, task),
       // How Botkins works, from its live FAQ (desktop/how-to-botkins.mjs). Read-only.
       ...this.howTo.tools(bot, chat, run, task),
+      // Self-improvement (desktop/hill-climber.mjs): only in the owner's own turns.
+      ...this.hillClimber.tools(bot, chat, run, task),
     ];
     // A helping teammate reads records and keeps its memory; it changes nothing else in the app.
     if (chat.helper) return records;

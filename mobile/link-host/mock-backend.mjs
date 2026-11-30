@@ -517,6 +517,8 @@ export function seed() {
       // Every place in order, and the ones kept off the menu, as tiles on the computer's All page (the desktop's desktop/preferences.mjs).
       sidebar: { order: [...SIDEBAR], hidden: SIDEBAR.filter((place) => !["Home", "Chats", "Work"].includes(place)), collapsed: true },
       teamwork: true,
+      // Bots learn from the owner's corrections and their own failures (the desktop's desktop/hill-climber.mjs).
+      selfImprovement: true,
       // Turns between a chat's summaries into a new title: 5 to 30, or 0 for off (the desktop's desktop/summaries.mjs).
       autoSummarize: 10,
       proactive: { enabled: true },
@@ -1521,7 +1523,7 @@ export class MockBackend {
     // What this stand-in app supports itself, beyond the link's own list.
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
-    this.capabilities = ["main-chat-v1", "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "routine-silent-v1", "routine-notify-targets-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
+    this.capabilities = ["main-chat-v1", "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "routine-silent-v1", "routine-notify-targets-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "self-improvement-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
     this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1");
     // "project-jobs-v1": BOTKINS_DEV_JOBS=off is a computer from before jobs.
     if (process.env.BOTKINS_DEV_JOBS !== "off") this.capabilities.push("project-jobs-v1");
@@ -2807,6 +2809,28 @@ export class MockBackend {
     },
     setBotMemory(id, value) {
       this.memory.set(id, String(value ?? ""));
+    },
+    // A bot's self-improvement (the desktop's desktop/hill-climber.mjs): a sample of what one notes and changes.
+    botLearning(id) {
+      const bot = this.bot(id);
+      const fresh = !this.learningReset?.has(id);
+      const day = (n) => new Date(Date.now() - n * 86_400_000).toISOString();
+      return {
+        id, name: bot.name, on: bot.learning?.on !== false, report: bot.learning?.report !== false, hostOn: this.state.settings.selfImprovement !== false, running: false, turns30: fresh ? 42 : 0,
+        pending: fresh ? [{ key: "said:correction:central-time", kind: "correction", count: 3, chats: ["a", "b"], first: day(9), last: day(1), samples: ["No, I told you to use Central time."], rule: false }] : [],
+        open: fresh ? [{ id: "c1", at: day(5), target: "AGENTS.md", change: "Give times in Central", undo: "remove the line 'Give times in Central'", scope: "own", verdict: "wait", reason: "18/30 turns since the change" }] : [],
+        recent: fresh ? [{ id: "c0", at: day(20), target: "memory", change: "Prefers short lists", scope: "own", verdict: "kept" }] : [],
+        ...(fresh && { lastRetro: { at: day(1), mode: "full", reasons: ["recurring"], status: "done", changes: 1 } }),
+      };
+    },
+    setBotLearning(id, patch) {
+      const bot = this.bot(id);
+      const next = { ...bot.learning };
+      for (const key of ["on", "report"]) if (typeof patch?.[key] === "boolean") next[key] = patch[key];
+      for (const key of ["on", "report"]) if (next[key] !== false) delete next[key];
+      bot.learning = Object.keys(next).length ? next : undefined;
+      if (patch?.reset === true) (this.learningReset ??= new Set()).add(id);
+      return this.handlers.botLearning.call(this, id);
     },
     addSection(name) {
       const section = { id: "sec-" + randomUUID().slice(0, 6), name: text(name, 40, "name") };

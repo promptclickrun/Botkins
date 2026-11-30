@@ -30,8 +30,9 @@ import { isRoutineChat } from "../desktop/link/routine-chat.mjs";
 import { BotRoutines } from "./Routines";
 import BotAccess from "./BotAccess";
 import BotProactive, { showsProactive } from "./BotProactive";
+import BotLearning, { hasLearning } from "./BotLearning";
 import BotVoiceCard from "./BotVoiceCard";
-import { teamCan } from "./teamAccess";
+import { memberTeam, teamCan } from "./teamAccess";
 import { openBotViewNext } from "./Settings";
 import "./integrations.css";
 import type { Bot, BotLook, State } from "./types";
@@ -508,6 +509,8 @@ export default function BotProfile({
           {/* A role that manages bots sets a bot's Proactive agent up; anyone it looks out for has their own alerts there. */}
           {showsProactive(state, bot) && <BotProactive state={state} bot={bot} setUpNow={proactiveSetup} />}
           <MemoryCard state={state} bot={bot} actions={actions} />
+          {/* What the bot learned is the owner's, as its memory is. */}
+          {hasLearning(state) && !memberTeam(state) && <BotLearning state={state} bot={bot} />}
           <section className="profile-card">
             <h2>Today</h2>
             <p className="muted profile-stat">
