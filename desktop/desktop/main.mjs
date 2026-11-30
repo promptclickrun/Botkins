@@ -17,7 +17,7 @@ import { chunk, fileDetails, openChatPath, publicFile } from "./artifact-files.m
 import { copyArtifact, safeFileName } from "./artifact-download.mjs";
 import { ArtifactMedia } from "./artifact-media.mjs";
 import { downloadedFaces } from "./downloaded-faces.mjs";
-import { HERE, RemoteHosts, splitPreferences } from "./remotehosts.mjs";
+import { HERE, RemoteHosts, SYNCED_SETTINGS, splitPreferences } from "./remotehosts.mjs";
 import {
   combineMergedDesktopSpaceContent,
   composeUnifiedDesktopState,
@@ -130,6 +130,7 @@ const appSnapshot = () => {
   const using = remote?.inUse() ?? null;
   const unified = remote?.isUnified() ?? false;
   const localName = link?.status?.().name || computerName() || "This computer";
+  const localServerId = link?.store?.data?.serverId || undefined;
   if (unified) {
     const localView = withOwnerChatSections(ownerWindowView(withLocalHostMeta(workspace.snapshot()), link, adminMode?.get() === true), link);
     const remotes = remote.unifiedEntries(workspace.state.settings);
@@ -146,6 +147,7 @@ const appSnapshot = () => {
         unified: true,
         unifiedEnabled: true,
         localName,
+        localServerId,
         settingsHost: activeSettingsHost,
         unifiedHosts: [
           { id: LOCAL_HOST_ID, name: localName, state: "online", local: true, bots: localBots, requests: localRequests },
@@ -164,7 +166,7 @@ const appSnapshot = () => {
     ...(using ? remote.snapshot(workspace.state.settings) : withOwnerChatSections(ownerWindowView(withLocalHostMeta(workspace.snapshot()), link, adminMode?.get() === true), link)),
     ...(!using && link ? { team: link.team() } : {}),
     phones: { revision: runtime.phoneRevision() },
-    remote: { using, unified: false, unifiedEnabled: remote?.unifiedEnabled() ?? false, localName, settingsHost: LOCAL_HOST_ID, unifiedHosts: [], hosts: remote?.list() ?? [] },
+    remote: { using, unified: false, unifiedEnabled: remote?.unifiedEnabled() ?? false, localName, localServerId, settingsHost: LOCAL_HOST_ID, unifiedHosts: [], hosts: remote?.list() ?? [] },
     ...(profile && { profile: profile.status({ existing: !!workspace?.state?.bots?.length || !!workspace?.state?.chats?.length || !!workspace?.nodeHost?.enabled || !!remote?.list?.().length }) }),
   };
 };
@@ -590,6 +592,7 @@ else
       installedFaces: faces.installed,
       faceCatalog: faces.browse,
       installFace: faces.install,
+      ensureFaces: faces.ensure,
       removeFace: faces.remove,
       purgeFaces: faces.purge,
       saveCardImage: async (rect, suggestedName) => {
@@ -1023,22 +1026,51 @@ else
         )
           throw new Error("Unknown window");
         // While another computer is in use, the window's calls go there. Calls about this window
-        // itself stay here, and so does how the window looks.
+        // itself stay here; synced settings update both local and remote hosts.
         if (remote.inUse() && !HERE.has(name)) {
           if (name !== "setPreferences") return remote.call(name, args);
           const { own, theirs } = splitPreferences(args[0]);
           if (own) fn(own);
-          return theirs ? remote.call(name, [theirs]) : undefined;
+          if (!theirs) return undefined;
+          // Older remote hosts may not support newer synced fields (chatDisplay, carouselOrder); keep local save if remote rejects them.
+          const remoteOnlyKeys = Object.keys(theirs).filter((k) => !SYNCED_SETTINGS.includes(k));
+          try {
+            return await remote.call(name, [theirs]);
+          } catch (err) {
+            if (remoteOnlyKeys.length) throw err;
+            return undefined;
+          }
         }
         // In unified mode, route each call to the host that owns the referenced scoped ID (or the
         // selected target host for host-scoped Settings / creation calls), unscoping arguments and
         // rescoping the result seamlessly.
         if (remote.isUnified() && !HERE.has(name)) {
           if (name === "setPreferences") {
-            if (settingsHost === LOCAL_HOST_ID) return fn(...asPerson(name, args));
-            const { own, theirs } = splitPreferences(args[0]);
+            const patch = args[0] && typeof args[0] === "object" ? args[0] : {};
+            const syncedPatch = Object.fromEntries(Object.entries(patch).filter(([k]) => SYNCED_SETTINGS.includes(k)));
+            const hasSynced = Object.keys(syncedPatch).length > 0;
+            if (settingsHost === LOCAL_HOST_ID) {
+              const res = await fn(...asPerson(name, args));
+              if (hasSynced) {
+                await Promise.allSettled(
+                  [...remote.pool.entries()]
+                    .filter(([, slot]) => slot.state === "online")
+                    .map(([hostId]) => remote.callHost(hostId, name, [syncedPatch])),
+                );
+              }
+              return res;
+            }
+            const { own, theirs } = splitPreferences(patch);
             if (own) fn(own);
-            return theirs ? remote.callHost(settingsHost, name, [theirs]) : undefined;
+            const res = theirs ? await remote.callHost(settingsHost, name, [theirs]) : undefined;
+            if (hasSynced) {
+              await Promise.allSettled(
+                [...remote.pool.entries()]
+                  .filter(([hostId, slot]) => hostId !== settingsHost && slot.state === "online")
+                  .map(([hostId]) => remote.callHost(hostId, name, [syncedPatch])),
+              );
+            }
+            return res;
           }
           if (
             name === "link.spaces.arrange" ||

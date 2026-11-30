@@ -28,6 +28,7 @@ import { baseParts, CHAT_PAGE, CHUNK_HOLD_MAX_MS, CHUNK_LIVE_MS, CHUNK_MS, chatP
 import { runRowsFor } from "./run-step-delta.mjs";
 import { jsonFragments, sameFragments } from "./json-cache.mjs";
 import { reasoningPreview } from "./reasoning-preview.mjs";
+import { carouselOrderField, chatDisplayField } from "./settings-sync.mjs";
 import { PullRequests } from "./prs.mjs";
 import { Push } from "./push.mjs";
 import { cleanRelayUrl, RelayHost, roomOf, signWithRelayKey, validRelayKey } from "./relay.mjs";
@@ -2042,7 +2043,12 @@ export class LinkHost extends EventEmitter {
       }
       if (!changed) return null;
     } else if (method === "setPreferences") {
-      view = { ...view, showRoutineChats: args[0].showRoutineChats };
+      const patch = args[0] ?? {};
+      const nextView = { ...view };
+      if ("showRoutineChats" in patch) nextView.showRoutineChats = patch.showRoutineChats;
+      if ("chatDisplay" in patch) nextView.chatDisplay = chatDisplayField(patch.chatDisplay, view.chatDisplay);
+      if ("carouselOrder" in patch) nextView.carouselOrder = carouselOrderField(patch.carouselOrder);
+      view = nextView;
     }
     this.setTeam({ ...team, views: { ...(team.views ?? {}), [principal.memberId]: view } });
     return null;
@@ -2468,12 +2474,27 @@ export class LinkHost extends EventEmitter {
       // Archiving their own Main chat retires it for everyone it belongs to (only them): the app does that.
       const retiring = method === "setChatFlags" && args[1]?.archived === true && state.chats?.some(c => c.id === args[0] && c.main && c.createdBy === principal.memberId);
       if (!retiring && (method === "setChatFlags" || method === "markChatsRead" || method === "reorderBots")) return this.memberView(principal, method, args, state);
-      if (method === "setPreferences" && args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) && Object.hasOwn(args[0], "showRoutineChats")) {
-        if (typeof args[0].showRoutineChats !== "boolean") throw new Failure("Choose on or off");
-        this.memberView(principal, method, [{ showRoutineChats: args[0].showRoutineChats }], state);
-        const { showRoutineChats: _own, ...rest } = args[0];
-        if (!Object.keys(rest).length) return null;
-        forApp = [rest];
+      if (method === "setPreferences" && args[0] && typeof args[0] === "object" && !Array.isArray(args[0])) {
+        const ownPatch = {};
+        const rest = { ...args[0] };
+        if (Object.hasOwn(rest, "showRoutineChats")) {
+          if (typeof rest.showRoutineChats !== "boolean") throw new Failure("Choose on or off");
+          ownPatch.showRoutineChats = rest.showRoutineChats;
+          delete rest.showRoutineChats;
+        }
+        if (Object.hasOwn(rest, "chatDisplay")) {
+          try { ownPatch.chatDisplay = chatDisplayField(rest.chatDisplay); } catch (e) { throw new Failure(e instanceof Error ? e.message : "Invalid chat display setting"); }
+          delete rest.chatDisplay;
+        }
+        if (Object.hasOwn(rest, "carouselOrder")) {
+          try { ownPatch.carouselOrder = carouselOrderField(rest.carouselOrder); } catch (e) { throw new Failure(e instanceof Error ? e.message : "Invalid carousel order"); }
+          delete rest.carouselOrder;
+        }
+        if (Object.keys(ownPatch).length) {
+          this.memberView(principal, method, [ownPatch], state);
+          if (!Object.keys(rest).length) return null;
+          forApp = [rest];
+        }
       }
       if (method === "setBotFlags") {
         this.memberView(principal, method, args, state);

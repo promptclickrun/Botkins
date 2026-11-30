@@ -25,6 +25,7 @@ import { findMainChat, makeMainChat, migrateMainChats, changeMainContext, visibl
 import { Failure } from "./tools.mjs";
 import { PROTON_DOWNLOADS, PROTON_GUIDE } from "./proton-install.mjs";
 import { PINS, VERSION } from "./proton-pins.mjs";
+import { carouselOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY, SYNC_SETTINGS_CAP } from "./settings-sync.mjs";
 
 const now = () => Date.now();
 
@@ -516,6 +517,8 @@ export function seed() {
       background: { keepRunning: true, runAtStartup: false },
       // Every place in order, and the ones kept off the menu, as tiles on the computer's All page (the desktop's desktop/preferences.mjs).
       sidebar: { order: [...SIDEBAR], hidden: SIDEBAR.filter((place) => !["Home", "Chats", "Work"].includes(place)), collapsed: true },
+      chatDisplay: { ...DEFAULT_CHAT_DISPLAY },
+      carouselOrder: [],
       teamwork: true,
       // Bots learn from the owner's corrections and their own failures (the desktop's desktop/hill-climber.mjs).
       selfImprovement: true,
@@ -1524,7 +1527,7 @@ export class MockBackend {
     // What this stand-in app supports itself, beyond the link's own list.
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
-    this.capabilities = ["main-chat-v1", "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "routine-silent-v1", "routine-notify-targets-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "self-improvement-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
+    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "routine-silent-v1", "routine-notify-targets-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "self-improvement-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
     this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1");
     // "project-jobs-v1": BOTKINS_DEV_JOBS=off is a computer from before jobs.
     if (process.env.BOTKINS_DEV_JOBS !== "off") this.capabilities.push("project-jobs-v1");
@@ -2668,6 +2671,15 @@ export class MockBackend {
         const named = [...new Set((rest.sidebar.order ?? settings.sidebar.order).filter((place) => SIDEBAR.includes(place)))];
         const hidden = rest.sidebar.hidden ?? settings.sidebar.hidden;
         rest.sidebar = { order: [...named, ...SIDEBAR.filter((place) => !named.includes(place))], hidden: SIDEBAR.filter((place) => hidden.includes(place)), collapsed: rest.sidebar.collapsed ?? settings.sidebar.collapsed };
+      }
+      if (rest.chatDisplay) {
+        rest.chatDisplay = chatDisplayField(rest.chatDisplay, settings.chatDisplay);
+        if ("updates" in patch.chatDisplay) rest.showUpdates = rest.chatDisplay.updates;
+        if ("thinking" in patch.chatDisplay) rest.showThinking = rest.chatDisplay.thinking !== "hidden";
+        if ("foldFinishedSteps" in patch.chatDisplay) rest.foldTools = rest.chatDisplay.foldFinishedSteps;
+      }
+      if (rest.carouselOrder !== undefined) {
+        rest.carouselOrder = carouselOrderField(rest.carouselOrder);
       }
       if (rest.background) {
         const next = { ...settings.background, ...rest.background };

@@ -1,0 +1,358 @@
+// Shared cross-device sync logic for Botkins desktop and mobile:
+// 1. Downloadable avatar faces referenced by bots (auto-install missing face-<sha256> IDs)
+// 2. Menu layout / All-page arrangement mapping between desktop `settings.sidebar` and mobile `bar`/`allOrder`/`allHidden`
+// 3. Appearance mapping between desktop `settings.appearance` and mobile `Prefs`
+// 4. Chat display mapping between host `settings.chatDisplay` and desktop/mobile chat display preferences
+// 5. Carousel order normalization (including unified cross-host canonical bot refs)
+//
+// No Node-only or React Native imports so both desktop and mobile (and tests) can import this directly.
+
+import { isFaceId } from "./face-market.mjs";
+
+export const SYNC_SETTINGS_CAP = "sync-settings-v1";
+
+// ── Chat Display ────────────────────────────────────────────────────────────────────────────────
+
+export const CHAT_STEPS = ["open", "folded", "failed"];
+export const CHAT_THINKING = ["open", "folded", "hidden"];
+export const CHAT_COMPLETION_POSITIONS = ["latest", "beginning"];
+export const CHAT_BOT_TAPS = ["main", "latest", "new"];
+
+export const DEFAULT_CHAT_DISPLAY = Object.freeze({
+  steps: "open",
+  thinking: "open",
+  updates: true,
+  foldFinishedSteps: true,
+  completionPosition: "latest",
+  botTap: "main",
+  richCards: true,
+  markdown: true,
+  highlight: true,
+  wrapCode: false,
+  timestamps: false,
+});
+
+/** Validates and merges a partial `settings.chatDisplay` patch against `current`. */
+export function chatDisplayField(value, current = DEFAULT_CHAT_DISPLAY) {
+  const base = { ...DEFAULT_CHAT_DISPLAY, ...(current && typeof current === "object" && !Array.isArray(current) ? current : {}) };
+  if (value === undefined || value === null) return base;
+  if (typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid chat display setting");
+  const next = { ...base };
+  for (const [key, entry] of Object.entries(value)) {
+    if (entry === undefined) continue;
+    switch (key) {
+      case "steps": {
+        const normalized = entry === "show" ? "open" : entry;
+        if (!CHAT_STEPS.includes(normalized)) throw new Error("Choose open, folded, or failed for steps");
+        next.steps = normalized;
+        break;
+      }
+      case "thinking": {
+        const normalized = entry === "show" ? "open" : entry === "hide" ? "hidden" : entry;
+        if (!CHAT_THINKING.includes(normalized)) throw new Error("Choose open, folded, or hidden for thinking");
+        next.thinking = normalized;
+        break;
+      }
+      case "completionPosition":
+        if (!CHAT_COMPLETION_POSITIONS.includes(entry)) throw new Error("Choose latest or beginning");
+        next.completionPosition = entry;
+        break;
+      case "botTap":
+        if (!CHAT_BOT_TAPS.includes(entry)) throw new Error("Choose main, latest, or new");
+        next.botTap = entry;
+        break;
+      case "updates":
+      case "foldFinishedSteps":
+      case "richCards":
+      case "markdown":
+      case "highlight":
+      case "wrapCode":
+      case "timestamps":
+        if (typeof entry !== "boolean") throw new Error("Choose on or off for " + key);
+        next[key] = entry;
+        break;
+      default:
+        throw new Error("Unknown chat display setting: " + key);
+    }
+  }
+  return next;
+}
+
+/** Leniently reads a saved `chatDisplay` record without throwing. */
+export function cleanChatDisplay(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const out = {};
+  if (value.steps !== undefined) {
+    const v = value.steps === "show" ? "open" : value.steps;
+    if (CHAT_STEPS.includes(v)) out.steps = v;
+  }
+  if (value.thinking !== undefined) {
+    const v = value.thinking === "show" ? "open" : value.thinking === "hide" ? "hidden" : value.thinking;
+    if (CHAT_THINKING.includes(v)) out.thinking = v;
+  }
+  if (CHAT_COMPLETION_POSITIONS.includes(value.completionPosition)) out.completionPosition = value.completionPosition;
+  if (CHAT_BOT_TAPS.includes(value.botTap)) out.botTap = value.botTap;
+  for (const key of ["updates", "foldFinishedSteps", "richCards", "markdown", "highlight", "wrapCode", "timestamps"]) {
+    if (typeof value[key] === "boolean") out[key] = value[key];
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+// ── Carousel Order ──────────────────────────────────────────────────────────────────────────────
+
+const MAX_CAROUSEL_ENTRIES = 400;
+const MAX_CAROUSEL_ID_LEN = 350;
+
+/** Validates a carousel order list (an array of bot IDs or canonical `hostId::botId` refs). */
+export function carouselOrderField(value) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length > MAX_CAROUSEL_ENTRIES) throw new Error("Invalid carousel order");
+  const seen = new Set();
+  const out = [];
+  for (const item of value) {
+    if (typeof item !== "string" || !item || item.length > MAX_CAROUSEL_ID_LEN || /[\u0000-\u001f\u007f]/.test(item)) {
+      throw new Error("Invalid bot id in carousel order");
+    }
+    if (!seen.has(item)) {
+      seen.add(item);
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+export function cleanCarouselOrder(value) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of value) {
+    if (typeof item !== "string" || !item || item.length > MAX_CAROUSEL_ID_LEN || /[\u0000-\u001f\u007f]/.test(item)) continue;
+    if (!seen.has(item)) {
+      seen.add(item);
+      out.push(item);
+      if (out.length >= MAX_CAROUSEL_ENTRIES) break;
+    }
+  }
+  return out;
+}
+
+/**
+ * Canonical cross-host bot reference for synced unified carousel order:
+ * `<serverId>::<rawBotId>` so desktop and phone agree on the same identifier
+ * regardless of which computer is local/primary on each device.
+ */
+export function canonicalBotRef(serverId, rawBotId) {
+  if (!rawBotId) return "";
+  return serverId ? `${serverId}::${rawBotId}` : rawBotId;
+}
+
+/** Reorders `items` by `savedOrder` (which may hold raw IDs or `serverId::rawBotId` refs). */
+export function applyCanonicalCarouselOrder(items, savedOrder, refOf, keepFirst = false) {
+  if (!Array.isArray(savedOrder) || !savedOrder.length || items.length < 2) return items;
+  const rank = new Map();
+  savedOrder.forEach((entry, index) => {
+    if (!rank.has(entry)) rank.set(entry, index);
+  });
+  const rankOf = (item) => {
+    const refs = refOf(item);
+    let best = Infinity;
+    for (const ref of refs) {
+      const r = rank.get(ref);
+      if (r !== undefined && r < best) best = r;
+    }
+    return best;
+  };
+  if (keepFirst) {
+    const [first, ...rest] = items;
+    return [first, ...rest.sort((a, b) => rankOf(a) - rankOf(b))];
+  }
+  return [...items].sort((a, b) => rankOf(a) - rankOf(b));
+}
+
+// ── Menu / Sidebar <-> Mobile Bar & All Layout Mapping ──────────────────────────────────────────
+
+const DESKTOP_TO_MOBILE_PLACE = {
+  Chats: "chats",
+  Work: "work",
+  Spaces: "spaces",
+  Market: "market",
+  Projects: "projects",
+  Tasks: "tasks",
+  Routines: "routines",
+  Activity: "activity",
+  Wiki: "wiki",
+  Usage: "usage",
+};
+
+const MOBILE_TO_DESKTOP_PLACE = {
+  chats: "Chats",
+  work: "Work",
+  spaces: "Spaces",
+  market: "Market",
+  projects: "Projects",
+  tasks: "Tasks",
+  routines: "Routines",
+  activity: "Activity",
+  wiki: "Wiki",
+  usage: "Usage",
+};
+
+const MOBILE_PINNABLE = new Set(["chats", "spaces", "work", "market"]);
+const MOBILE_BAR_MAX = 3;
+
+/**
+ * Derives mobile `{ bar, allOrder }` from desktop `settings.sidebar` (`{ order, hidden }`).
+ * Preserves mobile-only places (`models`, `tools`, `skills`, `settings`) in their existing relative order,
+ * and preserves `allHidden` as a phone-local All-grid hiding list (since desktop `hidden` means "off menu / in All").
+ */
+export function sidebarToMobileMenu(sidebar, current = {}) {
+  if (!sidebar || !Array.isArray(sidebar.order)) return null;
+  const hiddenSet = new Set(Array.isArray(sidebar.hidden) ? sidebar.hidden : []);
+  const mappedOrder = [];
+  for (const place of sidebar.order) {
+    const mobileId = DESKTOP_TO_MOBILE_PLACE[place];
+    if (mobileId && !mappedOrder.includes(mobileId)) mappedOrder.push(mobileId);
+  }
+  // Pinned mobile tabs = pinnable places that are NOT hidden on desktop sidebar, in sidebar order, capped at 3.
+  const bar = mappedOrder.filter((id) => MOBILE_PINNABLE.has(id) && !hiddenSet.has(MOBILE_TO_DESKTOP_PLACE[id])).slice(0, MOBILE_BAR_MAX);
+  // Keep any mobile-only places (models, tools, skills, settings) in their prior relative positions after mapped places.
+  const prevOrder = Array.isArray(current.allOrder) ? current.allOrder : [];
+  const mobileOnly = prevOrder.filter((id) => !MOBILE_TO_DESKTOP_PLACE[id]);
+  const allOrder = [...mappedOrder, ...mobileOnly.filter((id) => !mappedOrder.includes(id))];
+  return { bar, allOrder };
+}
+
+/**
+ * Applies a mobile `{ bar, allOrder }` change onto desktop `settings.sidebar`, returning `{ order, hidden }`.
+ * Desktop-only places (`Home`, `Today`) and non-pinnable desktop places keep their pinned/hidden state
+ * while the shared order and the 4 pinnable places (`Chats`, `Spaces`, `Work`, `Market`) stay in sync.
+ */
+export function mobileMenuToSidebar(mobile, currentSidebar = {}) {
+  const currentOrder = Array.isArray(currentSidebar?.order) ? currentSidebar.order : ["Home", "Today", "Chats", "Work", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Market", "Activity", "Usage"];
+  const currentHidden = new Set(Array.isArray(currentSidebar?.hidden) ? currentSidebar.hidden : ["Today", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Market", "Activity", "Usage"]);
+  const bar = Array.isArray(mobile?.bar) ? mobile.bar : [];
+  const allOrder = Array.isArray(mobile?.allOrder) ? mobile.allOrder : [];
+
+  // Build desired desktop order: keep desktop-only places (Home, Today) anchored at front in their existing order,
+  // then pinned mobile bar places in bar order, then remaining mapped allOrder places, then any leftover desktop places.
+  const ordered = [];
+  const push = (place) => {
+    if (place && !ordered.includes(place)) ordered.push(place);
+  };
+  for (const place of currentOrder) {
+    if (!DESKTOP_TO_MOBILE_PLACE[place]) push(place);
+  }
+  for (const id of bar) push(MOBILE_TO_DESKTOP_PLACE[id]);
+  for (const id of allOrder) push(MOBILE_TO_DESKTOP_PLACE[id]);
+  for (const place of currentOrder) push(place);
+
+  // Update hidden for the 4 pinnable places based on mobile `bar`.
+  const nextHidden = new Set(currentHidden);
+  for (const mobileId of MOBILE_PINNABLE) {
+    const desktopPlace = MOBILE_TO_DESKTOP_PLACE[mobileId];
+    if (bar.includes(mobileId)) nextHidden.delete(desktopPlace);
+    else nextHidden.add(desktopPlace);
+  }
+  return {
+    order: ordered,
+    hidden: currentOrder.filter((place) => nextHidden.has(place)).concat([...nextHidden].filter((p) => !currentOrder.includes(p))),
+  };
+}
+
+// ── Appearance Mapping (Desktop <-> Mobile) ─────────────────────────────────────────────────────
+
+const DESKTOP_SIZE_TO_MOBILE = { small: 14, default: 16, large: 18, larger: 20 };
+
+export function desktopTextSizeToMobile(size) {
+  return DESKTOP_SIZE_TO_MOBILE[size] ?? 16;
+}
+
+export function mobileTextSizeToDesktop(size) {
+  if (typeof size !== "number" || !Number.isFinite(size)) return "default";
+  if (size <= 14) return "small";
+  if (size <= 16) return "default";
+  if (size <= 18) return "large";
+  return "larger";
+}
+
+/**
+ * Converts host `settings.appearance` into a mobile `Prefs` patch.
+ * Returns only the synced appearance fields.
+ */
+export function hostAppearanceToMobilePrefs(appearance) {
+  if (!appearance || typeof appearance !== "object") return null;
+  const patch = {};
+  if (appearance.theme === "system" || appearance.theme === "light" || appearance.theme === "dark") {
+    patch.mode = appearance.theme;
+  }
+  if (typeof appearance.colorTheme === "string" && appearance.colorTheme) {
+    patch.lightTheme = appearance.colorTheme;
+    patch.darkTheme = typeof appearance.darkColorTheme === "string" && appearance.darkColorTheme ? appearance.darkColorTheme : appearance.colorTheme;
+    patch.themePicked = appearance.themePicked === true || appearance.colorTheme !== "botkins";
+  }
+  if (typeof appearance.backdrop === "string" && ["clean", "mesh", "botkins", "grid"].includes(appearance.backdrop)) {
+    patch.backdrop = appearance.backdrop;
+  }
+  if (typeof appearance.font === "string" && appearance.font) {
+    patch.font = appearance.font;
+    patch.fontPicked = appearance.fontPicked === true || appearance.font !== "botkins";
+  }
+  if (typeof appearance.textSize === "string" && appearance.textSize in DESKTOP_SIZE_TO_MOBILE) {
+    patch.textSize = desktopTextSizeToMobile(appearance.textSize);
+  }
+  if (appearance.agentMessages === "canvas" || appearance.agentMessages === "bubbles") {
+    patch.agentMessages = appearance.agentMessages;
+  }
+  if (typeof appearance.agentBubble === "string" && (appearance.agentBubble === "theme" || /^#[0-9a-f]{6}$/i.test(appearance.agentBubble))) {
+    patch.agentBubbleColor = appearance.agentBubble === "theme" ? "theme" : appearance.agentBubble.toLowerCase();
+  }
+  if (typeof appearance.avatarAnimations === "boolean") {
+    patch.avatarAnimations = appearance.avatarAnimations;
+  }
+  return Object.keys(patch).length ? patch : null;
+}
+
+/**
+ * Converts a mobile `Prefs` patch into a host `settings.appearance` patch.
+ * Returns null if the mobile patch contains no synced appearance keys.
+ */
+export function mobilePrefsToHostAppearance(patch, currentMobile = {}) {
+  if (!patch || typeof patch !== "object") return null;
+  const out = {};
+  if (patch.mode !== undefined) out.theme = patch.mode;
+  if (patch.lightTheme !== undefined || patch.darkTheme !== undefined) {
+    const light = patch.lightTheme ?? currentMobile.lightTheme;
+    const dark = patch.darkTheme ?? currentMobile.darkTheme;
+    if (typeof light === "string" && light) out.colorTheme = light;
+    if (typeof light === "string" && typeof dark === "string") {
+      out.darkColorTheme = dark === light ? null : dark;
+    }
+  }
+  if (patch.backdrop !== undefined) out.backdrop = patch.backdrop;
+  if (patch.font !== undefined) out.font = patch.font;
+  if (patch.textSize !== undefined) out.textSize = mobileTextSizeToDesktop(patch.textSize);
+  if (patch.agentMessages !== undefined) out.agentMessages = patch.agentMessages;
+  if (patch.agentBubbleColor !== undefined) out.agentBubble = patch.agentBubbleColor;
+  if (patch.avatarAnimations !== undefined) out.avatarAnimations = patch.avatarAnimations;
+  return Object.keys(out).length ? out : null;
+}
+
+// ── Missing Downloadable Faces Discovery ────────────────────────────────────────────────────────
+
+/**
+ * Extracts unique downloadable `face-<sha256>` IDs referenced by `bots` that are not yet in `installedIds`.
+ */
+export function missingDownloadedFaceIds(bots, installedIds) {
+  if (!Array.isArray(bots) || !bots.length) return [];
+  const has = installedIds instanceof Set ? (id) => installedIds.has(id) : installedIds instanceof Map ? (id) => installedIds.has(id) : (id) => Array.isArray(installedIds) && installedIds.includes(id);
+  const missing = [];
+  const seen = new Set();
+  for (const bot of bots) {
+    const head = bot?.look?.head;
+    if (isFaceId(head) && !has(head) && !seen.has(head)) {
+      seen.add(head);
+      missing.push(head);
+    }
+  }
+  return missing;
+}

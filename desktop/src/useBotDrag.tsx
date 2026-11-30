@@ -33,7 +33,11 @@ export function useBotDrag(bots: Bot[], fail: (error: unknown) => void) {
         void (async () => {
           if (!!bot.pinned !== place.pinned || (bot.sectionId ?? null) !== place.sectionId)
             await window.botkins.setBotFlags(id, move.flags);
-          if (move.ids.some((value, index) => value !== bots[index].id)) await window.botkins.reorderBots(move.ids);
+          if (move.ids.some((value, index) => value !== bots[index].id)) {
+            await window.botkins.reorderBots(move.ids);
+            // Keep synced carouselOrder aligned with explicit single-host bot reorders.
+            await window.botkins.setPreferences({ carouselOrder: move.ids }).catch(() => {});
+          }
         })().catch(fail);
       },
     };

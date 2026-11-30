@@ -21,10 +21,34 @@ export function downloadedFaces(dataDir) {
       : [];
   let catalog = [];
   let tail = Promise.resolve();
+  const attempted = new Set();
   function change(action) {
     const result = tail.then(action).then(installed);
     tail = result.catch(() => {});
     return result;
+  }
+  async function installFromItem(id, item) {
+    if (read(id)) return;
+    const doc = await readFace(item, sha256);
+    const bytes = await faceFile(doc, doc.vector, sha256);
+    const row = {
+      id,
+      name: doc.name,
+      shell: doc.colors.shell,
+      own: doc.colors.own,
+      geometry: doc.geometry,
+      ink: doc.colors.ink,
+      source: new TextDecoder().decode(bytes),
+    };
+    // A face is visible only after every byte has been verified and written.
+    mkdirSync(dir, { recursive: true });
+    const tmp = join(dir, randomUUID() + ".tmp");
+    try {
+      writeFileSync(tmp, JSON.stringify(row), { mode: 0o600 });
+      renameSync(tmp, join(dir, id + ".json"));
+    } finally {
+      rmSync(tmp, { force: true });
+    }
   }
   return {
     installed,
@@ -38,32 +62,47 @@ export function downloadedFaces(dataDir) {
         if (read(id)) return;
         const item = catalog.find((face) => face.key === id);
         if (!item) throw new Error("Open More faces to select a download.");
-        const doc = await readFace(item, sha256);
-        const bytes = await faceFile(doc, doc.vector, sha256);
-        const row = {
-          id,
-          name: doc.name,
-          shell: doc.colors.shell,
-          own: doc.colors.own,
-          geometry: doc.geometry,
-          ink: doc.colors.ink,
-          source: new TextDecoder().decode(bytes),
-        };
-        // A face is visible only after every byte has been verified and written.
-        mkdirSync(dir, { recursive: true });
-        const tmp = join(dir, randomUUID() + ".tmp");
-        try {
-          writeFileSync(tmp, JSON.stringify(row), { mode: 0o600 });
-          renameSync(tmp, join(dir, id + ".json"));
-        } finally {
-          rmSync(tmp, { force: true });
+        await installFromItem(id, item);
+      }),
+    /**
+     * Automatically fetches and verifies any missing downloadable face IDs referenced by synced bots.
+     * Deduplicates attempts per session so offline/delisted IDs do not hammer the face store.
+     */
+    ensure: (ids) =>
+      change(async () => {
+        const wanted = [...new Set((Array.isArray(ids) ? ids : []).filter((id) => isFaceId(id) && !read(id) && !attempted.has(id)))];
+        if (!wanted.length) return;
+        for (const id of wanted) attempted.add(id);
+        let items = wanted.map((id) => catalog.find((face) => face.key === id)).filter(Boolean);
+        if (items.length < wanted.length) {
+          try {
+            catalog = await listFaces(sha256);
+            items = wanted.map((id) => catalog.find((face) => face.key === id)).filter(Boolean);
+          } catch {
+            // Offline or store unreachable: allow retry on a future sync.
+            for (const id of wanted) attempted.delete(id);
+            return;
+          }
+        }
+        for (const item of items) {
+          try {
+            await installFromItem(item.key, item);
+          } catch {
+            // Allow retry if a transient network error occurred.
+            attempted.delete(item.key);
+          }
         }
       }),
     remove: (id) =>
       change(() => {
         if (!isFaceId(id)) throw new Error("Invalid downloadable face.");
+        attempted.delete(id);
         rmSync(join(dir, id + ".json"), { force: true });
       }),
-    purge: () => change(() => rmSync(dir, { force: true, recursive: true })),
+    purge: () =>
+      change(() => {
+        attempted.clear();
+        rmSync(dir, { force: true, recursive: true });
+      }),
   };
 }

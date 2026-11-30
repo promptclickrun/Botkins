@@ -1499,6 +1499,7 @@ export type Appearance = {
   agentMessages?: "canvas" | "bubbles";
   agentBubble?: string;
   colorTheme?: string;
+  darkColorTheme?: string | null;
   themePicked?: boolean;
   font?: string;
   fontPicked?: boolean;
@@ -1546,8 +1547,24 @@ export type Preferences = {
   access?: { allBots: boolean };
   /** The computer's app: keep running when its window is closed, and start with the computer. Missing on an older computer. */
   background?: { keepRunning: boolean; runAtStartup: boolean };
-  /** The side menu of the computer's own window: the order of its places, and icons only. */
-  sidebar?: { order: string[]; collapsed: boolean; picked?: boolean };
+  /** The side menu of the computer's own window: the order of its places, hidden places, and icons only. */
+  sidebar?: { order: string[]; hidden?: string[]; collapsed: boolean; picked?: boolean };
+  /** Synced chat display choices across desktop and mobile ("sync-settings-v1"). */
+  chatDisplay?: {
+    steps?: "open" | "folded" | "failed";
+    thinking?: "open" | "folded" | "hidden";
+    updates?: boolean;
+    foldFinishedSteps?: boolean;
+    completionPosition?: "latest" | "beginning";
+    botTap?: "main" | "latest" | "new";
+    richCards?: boolean;
+    markdown?: boolean;
+    highlight?: boolean;
+    wrapCode?: boolean;
+    timestamps?: boolean;
+  };
+  /** Synced agent carousel order ("sync-settings-v1"): bot IDs or canonical `serverId::botId` refs. */
+  carouselOrder?: string[];
   teamwork?: boolean;
   /** On (the default): bots learn from the owner's corrections and their own failures. Each bot has its own switch too. Missing on an older computer. */
   selfImprovement?: boolean;
@@ -2644,7 +2661,7 @@ export type BotToolsSummary = {
 
 /** The desktop's calls a phone may make (link-host/methods.mjs), with their arguments and answers. */
 export type Calls = {
-  setPreferences(patch: Partial<Omit<Preferences, "model" | "appearance" | "providers" | "proactive" | "workspacePrune">> & { appearance?: Partial<Appearance>; proactive?: Partial<ProactiveSettings>; workspacePrune?: Partial<WorkspacePruneSettings> }): void;
+  setPreferences(patch: Partial<Omit<Preferences, "model" | "appearance" | "sidebar" | "providers" | "proactive" | "workspacePrune">> & { appearance?: Partial<Appearance>; sidebar?: Partial<NonNullable<Preferences["sidebar"]>>; proactive?: Partial<ProactiveSettings>; workspacePrune?: Partial<WorkspacePruneSettings> }): void;
   appInfo(): { version: string; electron: string; chrome: string; platform: string };
   // ---- The computer's own updates ("app-update-v1"; the owner's devices only). None takes a version or an address.
   appUpdateStatus(): AppUpdate;

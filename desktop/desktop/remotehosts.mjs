@@ -46,7 +46,7 @@ export function isSkippedMarkReadError(message) {
 
 /** Calls about this window and this computer: they run here whichever host is shown. */
 export const HERE = new Set([
-  "installedFaces", "faceCatalog", "installFace", "removeFace", "purgeFaces",
+  "installedFaces", "faceCatalog", "installFace", "ensureFaces", "removeFace", "purgeFaces",
   "snapshot", "appInfo", "sendFeedback", "appUpdateStatus", "checkAppUpdate", "installAppUpdate", "setAppUpdateAuto", "openAppRelease",
   "viewing",
   "chooseFiles",
@@ -95,17 +95,29 @@ export const HERE = new Set([
 ]);
 /** Window calls that are the link's own on another computer, by the name the link knows them. */
 const LINK_NAMES = { inviteToChat: "link.team.inviteToChat", removeFromChat: "link.team.removeFromChat", voiceOptions: "link.voice.options" };
-/** Settings that belong to the window a person sits at, not to the computer whose bots it shows. */
-const OWN_SETTINGS = ["appearance", "sidebar", "background", "onboarded"];
+/** Settings that belong only to this local computer, never synced to or from another host. */
+const OWN_SETTINGS = ["background", "onboarded"];
+/** Settings synced across devices: written to both the active host and local workspace when connected remotely. */
+export const SYNCED_SETTINGS = ["appearance", "sidebar", "chatDisplay", "carouselOrder"];
 
 /**
- * A settings change made while another computer is in use, in two: what is this window's own
- * (applied here) and what is the other computer's (sent there). Either may be null.
+ * A settings change made while another computer is in use, in two: what applies to this computer
+ * (`own`) and what is sent to the remote host (`theirs`). Synced settings (`SYNCED_SETTINGS`) go
+ * to both so local and remote stay aligned across desktop and mobile. Either may be null.
  */
 export function splitPreferences(patch) {
   const own = {};
   const theirs = {};
-  for (const [key, value] of Object.entries(patch && typeof patch === "object" ? patch : {})) (OWN_SETTINGS.includes(key) ? own : theirs)[key] = value;
+  for (const [key, value] of Object.entries(patch && typeof patch === "object" ? patch : {})) {
+    if (OWN_SETTINGS.includes(key)) {
+      own[key] = value;
+    } else if (SYNCED_SETTINGS.includes(key)) {
+      own[key] = value;
+      theirs[key] = value;
+    } else {
+      theirs[key] = value;
+    }
+  }
   return { own: Object.keys(own).length ? own : null, theirs: Object.keys(theirs).length ? theirs : null };
 }
 
@@ -139,6 +151,8 @@ export function snapshotOf(parts, own = {}) {
   const runs = [...listed.map((run) => detailed.get(run.id) ?? run), ...[...detailed.values()].filter((run) => !seen.has(run.id))];
   const settings = { ...(parts.settings ?? {}) };
   for (const key of OWN_SETTINGS) if (own[key] !== undefined) settings[key] = own[key];
+  // Synced settings come from the host when present; fall back to local only if the host predates a field.
+  for (const key of SYNCED_SETTINGS) if (settings[key] === undefined && own[key] !== undefined) settings[key] = own[key];
   return {
     settings,
     ...(parts.team && { team: parts.team }),

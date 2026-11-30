@@ -42,6 +42,15 @@
 .botrow-face:hover {
   transform: scale(1.18);
 }
+.botrow-face.dragging,
+.botrow-on.dragging {
+  opacity: 0.45;
+}
+.botrow-face[data-drag-over],
+.botrow-on[data-drag-over] {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .botrow-dot {
   position: absolute;
   right: -2px;

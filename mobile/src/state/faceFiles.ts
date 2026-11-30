@@ -1,7 +1,7 @@
 import { Directory, File, Paths } from "expo-file-system";
 import { CryptoDigestAlgorithm, digest } from "expo-crypto";
 import { faceFile, isFaceId, listFaces, readFace, type Digest, type FaceManifest, type MarketFace } from "../../link-host/face-market.mjs";
-import { setFaces, type FaceLayers, type InstalledFace } from "@/data/downloadedFaces";
+import { setFaces, getFaces, type FaceLayers, type InstalledFace } from "@/data/downloadedFaces";
 
 const root = () => new Directory(Paths.document, "downloaded-faces");
 const sha256: Digest = async (bytes) =>
@@ -40,56 +40,92 @@ export function loadFaces() {
 
 // Serializing mutations makes a purge requested during an install take effect after that install.
 let tail = Promise.resolve();
+let cachedCatalog: MarketFace[] = [];
+const attempted = new Set<string>();
 function change(action: () => Promise<void> | void) {
   const result = tail.then(action).then(loadFaces);
   tail = result.catch(() => {});
   return result;
 }
+async function writeFaceItem(item: MarketFace) {
+  if (!isFaceId(item.key)) throw Error("Invalid face.");
+  const folder = root();
+  folder.create({ idempotent: true, intermediates: true });
+  const dest = new Directory(folder, item.key);
+  if (dest.exists) {
+    try {
+      load(dest);
+      return;
+    } catch {
+      dest.delete();
+    }
+  }
+  // A terminated install can only leave this unlisted scratch directory. Reuse it on retry.
+  const temp = new Directory(folder, "installing");
+  if (temp.exists) temp.delete();
+  temp.create();
+  try {
+    const doc = await readFace(item, sha256);
+    for (const name of [doc.original, ...Object.values(doc.layers)]) {
+      const bytes = await faceFile(doc, name, sha256);
+      const file = new File(temp, name.split("/").pop()!);
+      file.create();
+      await file.write(bytes);
+    }
+    const manifest = new File(temp, "manifest.json");
+    manifest.create();
+    await manifest.write(JSON.stringify(doc));
+    await temp.move(dest);
+  } finally {
+    const scratch = new Directory(folder, "installing");
+    if (scratch.exists) scratch.delete();
+  }
+}
 export function installFace(item: MarketFace) {
+  return change(() => writeFaceItem(item));
+}
+/**
+ * Automatically downloads and verifies any missing downloadable face IDs referenced by synced bots.
+ * Deduplicates attempts per session so offline or removed catalog IDs don't cause repeated fetches.
+ */
+export function ensureFaces(ids: readonly string[]) {
+  const installed = getFaces();
+  const wanted = [...new Set(ids.filter((id) => isFaceId(id) && !installed.has(id) && !attempted.has(id)))];
+  if (!wanted.length) return Promise.resolve();
   return change(async () => {
-    if (!isFaceId(item.key)) throw Error("Invalid face.");
-    const folder = root();
-    folder.create({ idempotent: true, intermediates: true });
-    const dest = new Directory(folder, item.key);
-    if (dest.exists) {
+    const stillWanted = wanted.filter((id) => !getFaces().has(id) && !attempted.has(id));
+    if (!stillWanted.length) return;
+    for (const id of stillWanted) attempted.add(id);
+    let items = stillWanted.map((id) => cachedCatalog.find((face) => face.key === id)).filter((item): item is MarketFace => !!item);
+    if (items.length < stillWanted.length) {
       try {
-        load(dest);
-        return;
+        cachedCatalog = await listFaces(sha256);
+        items = stillWanted.map((id) => cachedCatalog.find((face) => face.key === id)).filter((item): item is MarketFace => !!item);
       } catch {
-        dest.delete();
+        for (const id of stillWanted) attempted.delete(id);
+        return;
       }
     }
-    // A terminated install can only leave this unlisted scratch directory. Reuse it on retry.
-    const temp = new Directory(folder, "installing");
-    if (temp.exists) temp.delete();
-    temp.create();
-    try {
-      const doc = await readFace(item, sha256);
-      for (const name of [doc.original, ...Object.values(doc.layers)]) {
-        const bytes = await faceFile(doc, name, sha256);
-        const file = new File(temp, name.split("/").pop()!);
-        file.create();
-        await file.write(bytes);
+    for (const item of items) {
+      try {
+        await writeFaceItem(item);
+      } catch {
+        attempted.delete(item.key);
       }
-      const manifest = new File(temp, "manifest.json");
-      manifest.create();
-      await manifest.write(JSON.stringify(doc));
-      await temp.move(dest);
-    } finally {
-      const scratch = new Directory(folder, "installing");
-      if (scratch.exists) scratch.delete();
     }
   });
 }
 export function removeFace(id: string) {
   return change(() => {
     if (!isFaceId(id)) throw Error("Invalid face.");
+    attempted.delete(id);
     const face = new Directory(root(), id);
     if (face.exists) face.delete();
   });
 }
 export const purgeFaces = () =>
   change(() => {
+    attempted.clear();
     const folder = root();
     if (folder.exists) folder.delete();
   });

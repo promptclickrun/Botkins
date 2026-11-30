@@ -1,0 +1,270 @@
+// Cross-device settings sync on mobile:
+// 1. Downloadable avatar faces referenced by bots (auto-install missing face-<sha256> IDs)
+// 2. Appearance (mode, lightTheme, darkTheme, backdrop, font, textSize, agentMessages, agentBubbleColor, avatarAnimations)
+// 3. Menu layout / All-page arrangement (`bar`, `allOrder` <-> host `settings.sidebar`)
+// 4. Chat display (`steps`, `thinking`, `updates`, `foldFinishedSteps`, `completionPosition`, `botTap`, `richCards`, `markdown`, `highlight`, `wrapCode`, `timestamps`)
+// 5. Agent carousel order (single-host and unified cross-host canonical `<serverId>::<rawBotId>` refs)
+//
+// Outgoing changes push to the connected host (or all online hosts in unified mode for synced settings).
+// Incoming host `parts.settings` updates reconcile into local `usePrefs` / `useChatPrefs` without echoing back.
+import type { Appearance, Preferences } from "@/link/types";
+import { getFaces } from "@/data/downloadedFaces";
+import { ensureFaces } from "@/state/faceFiles";
+import { api, callHost, pooledEntries } from "@/state/link";
+import { onPrefsPatch, type Prefs, setPrefs, usePrefs } from "@/state/prefs";
+import { onChatPrefsPatch, type ChatPrefs, setChatPrefs, useChatPrefs } from "@/state/chatPrefs";
+import { useApp } from "@/state/store";
+import { unscopeId } from "@/state/unified";
+import {
+  canonicalBotRef,
+  cleanCarouselOrder,
+  cleanChatDisplay,
+  hostAppearanceToMobilePrefs,
+  missingDownloadedFaceIds,
+  mobileMenuToSidebar,
+  mobilePrefsToHostAppearance,
+  sidebarToMobileMenu,
+  SYNC_SETTINGS_CAP,
+} from "../../link-host/settings-sync.mjs";
+import { barOf } from "@/state/tabs";
+import { placeOrder } from "@/features/all/places";
+
+let applyingRemote = false;
+
+/** Returns true when currently applying a host-pushed settings update (prevents push-back loops). */
+export function isApplyingRemoteSync(): boolean {
+  return applyingRemote;
+}
+
+function canSyncToHost(): boolean {
+  const state = useApp.getState();
+  if (!state.synced || state.link !== "online") return false;
+  return true;
+}
+
+function canWriteOwnerSettings(): boolean {
+  const meta = useApp.getState().parts.meta;
+  return meta?.you?.kind !== "member";
+}
+
+function hostSupportsSync(): boolean {
+  const caps = useApp.getState().parts.meta?.capabilities;
+  return Array.isArray(caps) && caps.includes(SYNC_SETTINGS_CAP);
+}
+
+/** Sends a synced preferences patch to the active host, or to all online hosts when unified. */
+export function pushSyncedPreferences(patch: Parameters<typeof api.setPreferences>[0]) {
+  if (applyingRemote || !canSyncToHost()) return;
+  const state = useApp.getState();
+  if (state.unified) {
+    const entries = pooledEntries().filter((e) => e.link === "online");
+    for (const entry of entries) {
+      void callHost(entry.pairing.serverId, "setPreferences", patch).catch(() => {});
+    }
+    return;
+  }
+  void api.setPreferences(patch).catch(() => {});
+}
+
+/** Pushes a mobile `Prefs` change to the host when it touches synced appearance or menu keys. */
+export function pushMobilePrefsPatch(patch: Partial<Prefs>, before: Prefs) {
+  if (applyingRemote || !canSyncToHost()) return;
+  const out: Parameters<typeof api.setPreferences>[0] = {};
+  const appearance = mobilePrefsToHostAppearance(patch as Record<string, unknown>, before) as Partial<Appearance> | null;
+  if (appearance && canWriteOwnerSettings()) {
+    out.appearance = appearance;
+  }
+  if ((patch.bar !== undefined || patch.allOrder !== undefined) && canWriteOwnerSettings()) {
+    const currentSidebar = useApp.getState().parts.settings?.sidebar;
+    const after = { bar: patch.bar ?? before.bar, allOrder: patch.allOrder ?? before.allOrder };
+    out.sidebar = mobileMenuToSidebar(after, currentSidebar);
+  }
+  if (Object.keys(out).length > 0) {
+    pushSyncedPreferences(out);
+  }
+}
+
+/** Pushes a mobile `ChatPrefs` change to the host (`settings.chatDisplay` + legacy flags). */
+export function pushMobileChatPrefsPatch(patch: Partial<ChatPrefs>) {
+  if (applyingRemote || !canSyncToHost() || !hostSupportsSync()) return;
+  const display: NonNullable<Preferences["chatDisplay"]> = {};
+  if (patch.steps !== undefined) display.steps = patch.steps === "show" ? "open" : patch.steps;
+  if (patch.thinking !== undefined) display.thinking = patch.thinking === "show" ? "open" : patch.thinking === "hide" ? "hidden" : patch.thinking;
+  if (patch.updates !== undefined) display.updates = patch.updates;
+  if (patch.foldFinishedSteps !== undefined) display.foldFinishedSteps = patch.foldFinishedSteps;
+  if (patch.completionPosition !== undefined) display.completionPosition = patch.completionPosition;
+  if (patch.botTap !== undefined) display.botTap = patch.botTap;
+  if (patch.richCards !== undefined) display.richCards = patch.richCards;
+  if (patch.markdown !== undefined) display.markdown = patch.markdown;
+  if (patch.highlight !== undefined) display.highlight = patch.highlight;
+  if (patch.wrapCode !== undefined) display.wrapCode = patch.wrapCode;
+  if (patch.timestamps !== undefined) display.timestamps = patch.timestamps;
+  if (!Object.keys(display).length) return;
+  const out: Parameters<typeof api.setPreferences>[0] = { chatDisplay: display };
+  if (canWriteOwnerSettings() && patch.updates !== undefined) out.showUpdates = patch.updates;
+  pushSyncedPreferences(out);
+}
+
+/** Pushes the canonical carousel order to the host (`settings.carouselOrder`). */
+export function pushCarouselOrder(canonicalIds: string[]) {
+  if (applyingRemote || !canSyncToHost() || !hostSupportsSync()) return;
+  const clean = cleanCarouselOrder(canonicalIds);
+  pushSyncedPreferences({ carouselOrder: clean });
+}
+
+/** Builds the canonical `<serverId>::<rawBotId>` ref for a bot on mobile. */
+export function mobileBotCanonicalRef(bot: { id: string; hostId?: string }, fallbackServerId?: string | null): string {
+  const hostId = bot.hostId ?? fallbackServerId;
+  const rawId = unscopeId(bot.id);
+  return canonicalBotRef(hostId, rawId);
+}
+
+/** Returns all lookup keys that match a mobile bot against a synced carousel order. */
+export function mobileBotCarouselRefs(bot: { id: string; hostId?: string }, fallbackServerId?: string | null): string[] {
+  const rawId = unscopeId(bot.id);
+  const canonical = mobileBotCanonicalRef(bot, fallbackServerId);
+  return canonical && canonical !== rawId ? [canonical, rawId, bot.id] : [rawId, bot.id];
+}
+
+// Track the last seen JSON snapshots from the host so we only reconcile when host values actually change.
+let lastAppearanceJson = "";
+let lastSidebarJson = "";
+let lastChatDisplayJson = "";
+let lastBotFaceKey = "";
+
+export function resetSettingsSyncCursors() {
+  lastAppearanceJson = "";
+  lastSidebarJson = "";
+  lastChatDisplayJson = "";
+  lastBotFaceKey = "";
+}
+
+/** Applies incoming host `settings` and `bots` changes onto mobile state and triggers missing face downloads. */
+export function applyHostSettingsSync(state: ReturnType<typeof useApp.getState>) {
+  // 1. Auto-download missing downloadable faces referenced by any bot.
+  const bots = state.parts.bots;
+  if (Array.isArray(bots) && bots.length) {
+    const faceKey = bots
+      .map((b) => b.look?.head ?? "")
+      .filter((h) => h.startsWith("face-"))
+      .sort()
+      .join(",");
+    if (faceKey && faceKey !== lastBotFaceKey) {
+      lastBotFaceKey = faceKey;
+      const missing = missingDownloadedFaceIds(bots, getFaces());
+      if (missing.length) {
+        void ensureFaces(missing).catch(() => {});
+      }
+    }
+  }
+
+  if (!state.synced) return;
+  const settings = state.parts.settings;
+  if (!settings) return;
+  const isOwner = state.parts.meta?.you?.kind !== "member";
+
+  // 2. Sync Appearance (owner)
+  if (isOwner && settings.appearance) {
+    const json = JSON.stringify(settings.appearance);
+    if (json !== lastAppearanceJson) {
+      lastAppearanceJson = json;
+      const patch = hostAppearanceToMobilePrefs(settings.appearance as Record<string, unknown>);
+      if (patch) {
+        const cur = usePrefs.getState();
+        const diff: Partial<Prefs> = {};
+        for (const [k, v] of Object.entries(patch)) {
+          if ((cur as Record<string, unknown>)[k] !== v) {
+            (diff as Record<string, unknown>)[k] = v;
+          }
+        }
+        if (Object.keys(diff).length) {
+          applyingRemote = true;
+          try {
+            setPrefs(diff);
+          } finally {
+            applyingRemote = false;
+          }
+        }
+      }
+    }
+  }
+
+  // 3. Sync Menu Layout / Sidebar (owner)
+  if (isOwner && settings.sidebar && Array.isArray(settings.sidebar.order) && Array.isArray(settings.sidebar.hidden)) {
+    const json = JSON.stringify({ order: settings.sidebar.order, hidden: settings.sidebar.hidden });
+    if (json !== lastSidebarJson) {
+      lastSidebarJson = json;
+      const cur = usePrefs.getState();
+      const mapped = sidebarToMobileMenu(settings.sidebar, { allOrder: cur.allOrder });
+      if (mapped) {
+        const nextBar = barOf(mapped.bar);
+        const nextOrder = placeOrder(mapped.allOrder);
+        const diff: Partial<Prefs> = {};
+        if (nextBar.join() !== cur.bar.join()) diff.bar = nextBar;
+        if (nextOrder.join() !== placeOrder(cur.allOrder).join()) diff.allOrder = nextOrder;
+        if (Object.keys(diff).length) {
+          applyingRemote = true;
+          try {
+            setPrefs(diff);
+          } finally {
+            applyingRemote = false;
+          }
+        }
+      }
+    }
+  }
+
+  // 4. Sync Chat Display (owner and member)
+  if (settings.chatDisplay) {
+    const clean = cleanChatDisplay(settings.chatDisplay);
+    const json = JSON.stringify(clean);
+    if (clean && json !== lastChatDisplayJson) {
+      lastChatDisplayJson = json;
+      const cur = useChatPrefs.getState();
+      const diff: Partial<ChatPrefs> = {};
+      if (clean.steps !== undefined) {
+        const mapped = clean.steps === "open" ? "show" : clean.steps;
+        if (cur.steps !== mapped) diff.steps = mapped;
+      }
+      if (clean.thinking !== undefined) {
+        const mapped = clean.thinking === "open" ? "show" : clean.thinking === "hidden" ? "hide" : clean.thinking;
+        if (cur.thinking !== mapped) diff.thinking = mapped;
+      }
+      if (typeof clean.updates === "boolean" && cur.updates !== clean.updates) diff.updates = clean.updates;
+      if (typeof clean.foldFinishedSteps === "boolean" && cur.foldFinishedSteps !== clean.foldFinishedSteps) diff.foldFinishedSteps = clean.foldFinishedSteps;
+      if (clean.completionPosition !== undefined && cur.completionPosition !== clean.completionPosition) diff.completionPosition = clean.completionPosition;
+      if (clean.botTap !== undefined && cur.botTap !== clean.botTap) diff.botTap = clean.botTap;
+      if (typeof clean.richCards === "boolean" && cur.richCards !== clean.richCards) diff.richCards = clean.richCards;
+      if (typeof clean.markdown === "boolean" && cur.markdown !== clean.markdown) diff.markdown = clean.markdown;
+      if (typeof clean.highlight === "boolean" && cur.highlight !== clean.highlight) diff.highlight = clean.highlight;
+      if (typeof clean.wrapCode === "boolean" && cur.wrapCode !== clean.wrapCode) diff.wrapCode = clean.wrapCode;
+      if (typeof clean.timestamps === "boolean" && cur.timestamps !== clean.timestamps) diff.timestamps = clean.timestamps;
+      if (Object.keys(diff).length) {
+        applyingRemote = true;
+        try {
+          setChatPrefs(diff);
+        } finally {
+          applyingRemote = false;
+        }
+      }
+    }
+  }
+}
+
+let started = false;
+/** Starts bidirectional settings & downloadable face sync with the connected host(s). Safe to call multiple times. */
+export function startSettingsSync() {
+  if (started) return;
+  started = true;
+  onPrefsPatch(pushMobilePrefsPatch);
+  onChatPrefsPatch(pushMobileChatPrefsPatch);
+  applyHostSettingsSync(useApp.getState());
+  useApp.subscribe((state, prev) => {
+    if (state.pairing?.serverId !== prev.pairing?.serverId) {
+      resetSettingsSyncCursors();
+    }
+    if (state.synced !== prev.synced || state.parts.settings !== prev.parts.settings || state.parts.bots !== prev.parts.bots) {
+      applyHostSettingsSync(state);
+    }
+  });
+}

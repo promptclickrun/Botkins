@@ -1,0 +1,340 @@
+// Cross-device settings sync on mobile:
+// - Host -> phone sync for appearance, menu layout (sidebar <-> bar/allOrder), chatDisplay, and downloadable faces
+// - Phone -> host sync without echo loops
+// - Unified multi-host fan-out for synced preferences
+// - Member-safe per-person storage for chatDisplay and carouselOrder over LinkHost
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, existsSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { tmpdir } from "node:os";
+import { test } from "node:test";
+import { create } from "zustand";
+import {
+  applyCanonicalCarouselOrder,
+  canonicalBotRef,
+  hostAppearanceToMobilePrefs,
+  missingDownloadedFaceIds,
+  mobileMenuToSidebar,
+  mobilePrefsToHostAppearance,
+  sidebarToMobileMenu,
+  SYNC_SETTINGS_CAP,
+} from "../link-host/settings-sync.mjs";
+import { LinkHost } from "../link-host/index.mjs";
+import { MockBackend } from "../link-host/mock-backend.mjs";
+import { type FetchLike, LinkClient, pair } from "../src/link/client";
+import { routeMobileCall } from "../src/state/unified";
+import { useApp } from "../src/state/store";
+import { getFaces, setFaces } from "../src/data/downloadedFaces";
+import { phoneModule } from "./render-phone";
+
+test("mobile unified routing fans out synced preferences to all pooled hosts", () => {
+  const routed = routeMobileCall("setPreferences", [{ appearance: { theme: "dark" }, approval: "read" }], {
+    primaryId: "hostA",
+    settingsHostId: "hostB",
+    poolIds: ["hostA", "hostB"],
+  });
+  assert.equal(routed.kind, "fanout");
+  assert.deepEqual(routed.calls, [
+    { hostId: "hostA", args: [{ appearance: { theme: "dark" } }] },
+    { hostId: "hostB", args: [{ appearance: { theme: "dark" }, approval: "read" }] },
+  ]);
+
+  const carouselRouted = routeMobileCall("setPreferences", [{ carouselOrder: ["hostB::b1", "hostA::a1"] }], {
+    primaryId: "hostA",
+    settingsHostId: null,
+    poolIds: ["hostA", "hostB"],
+  });
+  assert.equal(carouselRouted.kind, "fanout");
+  assert.deepEqual(carouselRouted.calls, [
+    { hostId: "hostA", args: [{ carouselOrder: ["hostB::b1", "hostA::a1"] }] },
+    { hostId: "hostB", args: [{ carouselOrder: ["hostB::b1", "hostA::a1"] }] },
+  ]);
+});
+
+test("mobile settingsSync reconciles incoming host settings, auto-downloads missing faces, and pushes local changes without echo loops", async (t) => {
+  const pushed: unknown[] = [];
+  const ensured: string[][] = [];
+  const prefsStore = create(() => ({
+    mode: "system" as "system" | "light" | "dark",
+    lightTheme: "ink",
+    darkTheme: "ink",
+    themePicked: false,
+    backdrop: "clean" as const,
+    textSize: 16,
+    font: "system" as const,
+    fontPicked: false,
+    agentMessages: "canvas" as "canvas" | "bubbles",
+    agentBubbleColor: "theme",
+    avatarAnimations: true,
+    bar: ["chats", "work"] as ("chats" | "spaces" | "work" | "market")[],
+    allOrder: ["chats", "work", "spaces", "market", "projects", "tasks", "routines", "activity", "models", "tools", "skills", "wiki", "usage", "settings"],
+    allHidden: [] as string[],
+  }));
+  const chatStore = create(() => ({
+    steps: "show" as "show" | "folded" | "failed",
+    thinking: "show" as "show" | "folded" | "hide",
+    updates: true,
+    foldFinishedSteps: true,
+    completionPosition: "latest" as "latest" | "beginning",
+    botTap: "main" as "main" | "latest" | "new",
+    richCards: true,
+    markdown: true,
+    highlight: true,
+    wrapCode: false,
+    timestamps: false,
+  }));
+  const prefsListeners = new Set<(patch: Record<string, unknown>, before: Record<string, unknown>) => void>();
+  const chatListeners = new Set<(patch: Record<string, unknown>) => void>();
+  const prefsStub = {
+    usePrefs: prefsStore,
+    setPrefs: (patch: Record<string, unknown>) => {
+      const before = prefsStore.getState();
+      prefsStore.setState(patch);
+      for (const l of prefsListeners) l(patch, before);
+    },
+    onPrefsPatch: (l: (patch: Record<string, unknown>, before: Record<string, unknown>) => void) => {
+      prefsListeners.add(l);
+      return () => prefsListeners.delete(l);
+    },
+  };
+  const chatStub = {
+    useChatPrefs: chatStore,
+    setChatPrefs: (patch: Record<string, unknown>) => {
+      chatStore.setState(patch);
+      for (const l of chatListeners) l(patch);
+    },
+    onChatPrefsPatch: (l: (patch: Record<string, unknown>) => void) => {
+      chatListeners.add(l);
+      return () => chatListeners.delete(l);
+    },
+  };
+  const syncMod = phoneModule("../src/state/settingsSync", {
+    "@/data/downloadedFaces": { getFaces: () => new Map() },
+    "@/state/faceFiles": { ensureFaces: async (ids: string[]) => void ensured.push(ids) },
+    "@/state/link": {
+      api: { setPreferences: async (patch: unknown) => void pushed.push(patch) },
+      callHost: async () => {},
+      pooledEntries: () => [],
+    },
+    "@/state/prefs": prefsStub,
+    "@/state/chatPrefs": chatStub,
+    "@/state/store": { useApp },
+  }) as typeof import("../src/state/settingsSync");
+
+  t.after(() => {
+    useApp.setState({ synced: false, link: "offline", parts: {} } as never);
+    syncMod.resetSettingsSyncCursors();
+  });
+
+  const faceKey = "face-" + "a".repeat(64);
+  syncMod.startSettingsSync();
+
+  // Incoming host update applies appearance, sidebar -> bar/allOrder, chatDisplay, and triggers missing face download without pushing back.
+  useApp.setState({
+    synced: true,
+    link: "online",
+    unified: false,
+    pairing: { serverId: "srv1" } as never,
+    parts: {
+      meta: { capabilities: [SYNC_SETTINGS_CAP], you: { kind: "owner" } },
+      bots: [{ id: "pip", name: "Pip", look: { head: faceKey, palette: "original" } }],
+      settings: {
+        appearance: {
+          theme: "dark",
+          colorTheme: "fern",
+          darkColorTheme: "bluebell",
+          themePicked: true,
+          backdrop: "mesh",
+          font: "lora",
+          fontPicked: true,
+          textSize: "large",
+          agentMessages: "bubbles",
+          agentBubble: "#2563eb",
+          avatarAnimations: false,
+        },
+        sidebar: {
+          order: ["Home", "Market", "Chats", "Work", "Spaces", "Wiki", "Projects", "Tasks", "Routines", "Activity", "Usage", "Today"],
+          hidden: ["Today", "Work", "Spaces", "Wiki", "Projects", "Tasks", "Routines", "Activity", "Usage"],
+          collapsed: true,
+        },
+        chatDisplay: {
+          steps: "folded",
+          thinking: "hidden",
+          updates: false,
+          foldFinishedSteps: false,
+          completionPosition: "beginning",
+          botTap: "new",
+          richCards: false,
+          markdown: false,
+          highlight: false,
+          wrapCode: true,
+          timestamps: true,
+        },
+      },
+    },
+  } as never);
+
+  assert.deepEqual(ensured, [[faceKey]], "missing downloadable face is queued for automatic install");
+  assert.equal(pushed.length, 0, "applying host settings must not echo back to host");
+  assert.equal(prefsStore.getState().mode, "dark");
+  assert.equal(prefsStore.getState().lightTheme, "fern");
+  assert.equal(prefsStore.getState().darkTheme, "bluebell");
+  assert.equal(prefsStore.getState().backdrop, "mesh");
+  assert.equal(prefsStore.getState().textSize, 18);
+  assert.equal(prefsStore.getState().agentMessages, "bubbles");
+  assert.equal(prefsStore.getState().agentBubbleColor, "#2563eb");
+  assert.equal(prefsStore.getState().avatarAnimations, false);
+  assert.deepEqual(prefsStore.getState().bar, ["market", "chats"]);
+  assert.equal(chatStore.getState().steps, "folded");
+  assert.equal(chatStore.getState().thinking, "hide");
+  assert.equal(chatStore.getState().updates, false);
+  assert.equal(chatStore.getState().botTap, "new");
+  assert.equal(chatStore.getState().timestamps, true);
+
+  // User changes on mobile push back to the host.
+  prefsStub.setPrefs({ mode: "light", backdrop: "grid" });
+  chatStub.setChatPrefs({ steps: "failed", updates: true });
+  assert.equal(pushed.length, 2);
+  assert.deepEqual(pushed[0], { appearance: { theme: "light", backdrop: "grid" } });
+  assert.deepEqual(pushed[1], { chatDisplay: { steps: "failed", updates: true }, showUpdates: true });
+});
+
+test("mobile ensureFaces downloads missing faces once and works offline afterward", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "botkins-mobile-ensure-"));
+  t.after(() => {
+    rmSync(home, { recursive: true, force: true });
+    setFaces([]);
+  });
+  class Path {
+    uri: string;
+    constructor(dir: string | Path, name: string) {
+      this.uri = join(typeof dir === "string" ? dir : dir.uri, name);
+    }
+    get name() { return basename(this.uri); }
+    get exists() { return existsSync(this.uri); }
+    delete() { rmSync(this.uri, { recursive: true, force: true }); }
+  }
+  class Directory extends Path {
+    create() { mkdirSync(this.uri, { recursive: true }); }
+    list() { return readdirSync(this.uri).map((name) => new Directory(this, name)); }
+    async move(dest: Directory) { renameSync(this.uri, dest.uri); this.uri = dest.uri; }
+  }
+  class File extends Path {
+    create() { writeFileSync(this.uri, ""); }
+    async write(bytes: string | Uint8Array) { writeFileSync(this.uri, bytes); }
+    textSync() { return readFileSync(this.uri, "utf8"); }
+  }
+  const key = "face-" + "b".repeat(64);
+  let listCalls = 0;
+  let fileCalls = 0;
+  const store = phoneModule("../src/state/faceFiles", {
+    "expo-file-system": { Directory, File, Paths: { document: home } },
+    "expo-crypto": {},
+    "../../link-host/face-market.mjs": {
+      isFaceId: (v: string) => /^face-[0-9a-f]{64}$/.test(v),
+      listFaces: async () => {
+        listCalls++;
+        return [{ key, slug: "bud", name: "Bud", collection: "Bloubs", preview: "https://example/p.webp", manifest: {} }];
+      },
+      readFace: async () => ({
+        name: "Bud",
+        geometry: { tx: 0, ty: 0, scale: 1, left: 90, right: 140, y: 120 },
+        colors: { ink: "#111111", shell: "#555555", own: ["#111111", "#222222", "#333333", "#444444"] },
+        original: "original.webp",
+        layers: { shell: "layers/shell.webp" },
+      }),
+      faceFile: async () => {
+        fileCalls++;
+        return new Uint8Array([1, 2, 3]);
+      },
+    },
+    "@/data/downloadedFaces": { getFaces, setFaces },
+  }) as typeof import("../src/state/faceFiles");
+
+  await store.ensureFaces([key]);
+  assert.equal(listCalls, 1);
+  assert.equal(fileCalls, 2);
+  assert.equal(getFaces().get(key)?.head.name, "Bud");
+
+  // Re-ensuring an already installed face makes zero network requests.
+  await store.ensureFaces([key]);
+  assert.equal(listCalls, 1);
+  assert.equal(fileCalls, 2);
+});
+
+test("end-to-end LinkHost syncs appearance, sidebar, chatDisplay, and carouselOrder across two paired owner clients", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "botkins-sync-e2e-"));
+  const backend = new MockBackend({ speed: 0.05 });
+  const host = new LinkHost({ relay: false, dir, port: 0, backend, extraHosts: ["127.0.0.1"] });
+  await host.setEnabled(true);
+  t.after(async () => {
+    await host.stop();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const fetcher = fetch as unknown as FetchLike;
+  const loopback = "127.0.0.1:" + host.port;
+
+  const pairDevice = async (name: string, platform: string) => {
+    const code = host.startPairing().code;
+    return pair(fetcher, { hosts: [loopback], code }, { name, platform });
+  };
+  const phonePairing = await pairDevice("Colt iPhone", "ios");
+  const desktopPairing = await pairDevice("Colt Mac", "darwin");
+
+  const phoneParts: Record<string, unknown> = {};
+  const desktopParts: Record<string, unknown> = {};
+  const phone = new LinkClient(phonePairing, {
+    fetch: fetcher,
+    onParts: (p) => Object.assign(phoneParts, p),
+    onState: () => {},
+  });
+  const desktop = new LinkClient(desktopPairing, {
+    fetch: fetcher,
+    onParts: (p) => Object.assign(desktopParts, p),
+    onState: () => {},
+  });
+  t.after(() => {
+    phone.stop();
+    desktop.stop();
+  });
+  phone.start();
+  desktop.start();
+
+  const waitFor = async (check: () => boolean) => {
+    const deadline = Date.now() + 5000;
+    while (!check()) {
+      if (Date.now() > deadline) throw new Error("Timed out waiting for sync");
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  };
+
+  await waitFor(() => !!phoneParts.settings && !!desktopParts.settings);
+
+  // Phone changes appearance, menu sidebar, chatDisplay, and carouselOrder -> desktop receives all four.
+  await phone.call("setPreferences", {
+    appearance: { theme: "dark", colorTheme: "fern", backdrop: "mesh" },
+    sidebar: { order: ["Home", "Market", "Work", "Chats", "Today", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Activity", "Usage"], hidden: ["Today", "Chats", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Activity", "Usage"] },
+    chatDisplay: { steps: "folded", thinking: "hidden", botTap: "latest", timestamps: true },
+    carouselOrder: [canonicalBotRef("srv1", "scout"), canonicalBotRef("srv1", "pip")],
+  });
+
+  await waitFor(() => {
+    const s = desktopParts.settings as Record<string, any> | undefined;
+    return (
+      s?.appearance?.theme === "dark" &&
+      s?.appearance?.colorTheme === "fern" &&
+      s?.sidebar?.order?.[1] === "Market" &&
+      s?.chatDisplay?.steps === "folded" &&
+      s?.chatDisplay?.botTap === "latest" &&
+      s?.carouselOrder?.[0] === "srv1::scout"
+    );
+  });
+
+  // Verify pure shared helper exports stay consistent.
+  assert.ok(Array.isArray(missingDownloadedFaceIds([], new Set())));
+  assert.ok(hostAppearanceToMobilePrefs({ theme: "dark" })?.mode === "dark");
+  assert.ok(mobilePrefsToHostAppearance({ mode: "light" })?.theme === "light");
+  assert.ok(sidebarToMobileMenu({ order: ["Home", "Work"], hidden: [] })?.bar.includes("work"));
+  assert.ok(mobileMenuToSidebar({ bar: ["work"], allOrder: ["work"] }).order.includes("Work"));
+  assert.deepEqual(applyCanonicalCarouselOrder(["a", "b"], ["b", "a"], (x) => [x]), ["b", "a"]);
+});

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { random } from "./crypto.mjs";
 import { SILENT } from "./silent-reply.mjs";
 import { isRoutineChat } from "./routine-chat.mjs";
+import { carouselOrderField, chatDisplayField } from "./settings-sync.mjs";
 
 export const SCOPE_ACTIONS = Object.freeze({
   agents: Object.freeze(["view", "chat", "create", "manage", "delete"]),
@@ -21,7 +22,9 @@ export const BUILTIN_ROLES = Object.freeze([
 ]);
 export const EVERYONE_GROUP = Object.freeze({ id: "g_everyone", name: "Everyone", roleId: "r_guest" });
 
-export const MEMBER_PREFERENCE_FIELDS = Object.freeze(["appearance", "foldTools", "showThinking", "linkPreviews", "readAloud", "showRoutineChats"]);
+export const MEMBER_PREFERENCE_FIELDS = Object.freeze(["appearance", "foldTools", "showThinking", "linkPreviews", "readAloud", "showRoutineChats", "chatDisplay", "carouselOrder"]);
+/** Preference fields stored per member in `team.views[memberId]` rather than mutating the owner's workspace. */
+export const MEMBER_VIEW_PREFERENCE_FIELDS = Object.freeze(["showRoutineChats", "chatDisplay", "carouselOrder"]);
 
 const POLICY = {
   setPreferences: ["settings", "manage"],
@@ -596,7 +599,17 @@ export const MAX_CHAT_PEOPLE = 20;
  */
 export function viewOf(team, memberId) {
   const view = team?.views?.[memberId];
-  return { bots: view?.bots ?? {}, order: Array.isArray(view?.order) ? view.order : [], chats: view?.chats ?? {}, ...(view?.spaces && { spaces: view.spaces }), ...(view?.chatSections && { chatSections: view.chatSections }), ...(view?.messagePins && { messagePins: view.messagePins }), ...(typeof view?.showRoutineChats === "boolean" && { showRoutineChats: view.showRoutineChats }) };
+  return {
+    bots: view?.bots ?? {},
+    order: Array.isArray(view?.order) ? view.order : [],
+    chats: view?.chats ?? {},
+    ...(view?.spaces && { spaces: view.spaces }),
+    ...(view?.chatSections && { chatSections: view.chatSections }),
+    ...(view?.messagePins && { messagePins: view.messagePins }),
+    ...(typeof view?.showRoutineChats === "boolean" && { showRoutineChats: view.showRoutineChats }),
+    ...(view?.chatDisplay && typeof view.chatDisplay === "object" && { chatDisplay: view.chatDisplay }),
+    ...(Array.isArray(view?.carouselOrder) && { carouselOrder: view.carouselOrder }),
+  };
 }
 
 // ── Sections on the Chats screen ("chat-sections-v1") ───────────────────────────────────────
@@ -1091,10 +1104,18 @@ function isMarkReadOnly(patch) {
   const keys = Object.keys(patch);
   return keys.length === 1 && keys[0] === "unread" && patch.unread === false;
 }
-function isShowRoutineChatsOnly(patch) {
+function isMemberViewPrefsOnly(patch) {
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) return false;
   const keys = Object.keys(patch);
-  return keys.length === 1 && keys[0] === "showRoutineChats" && typeof patch.showRoutineChats === "boolean";
+  if (!keys.length || !keys.every((k) => MEMBER_VIEW_PREFERENCE_FIELDS.includes(k))) return false;
+  if ("showRoutineChats" in patch && typeof patch.showRoutineChats !== "boolean") return false;
+  if ("chatDisplay" in patch) {
+    try { chatDisplayField(patch.chatDisplay); } catch { return false; }
+  }
+  if ("carouselOrder" in patch) {
+    try { carouselOrderField(patch.carouselOrder); } catch { return false; }
+  }
+  return true;
 }
 function botIdOf(method, args) {
   if (BOT_METHODS.has(method)) {
@@ -1179,7 +1200,7 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
   else if (method === "routine" && args[1]?.action === "remove") action = "delete";
   else if (method === "saveSkill" && args[0]?.original) action = "manage";
   else if (method === "setChatFlags" && isMarkReadOnly(args[1])) action = "view";
-  else if (method === "setPreferences" && isShowRoutineChatsOnly(args[0])) {
+  else if (method === "setPreferences" && isMemberViewPrefsOnly(args[0])) {
     scope = "agents";
     action = "view";
   }
@@ -1510,6 +1531,10 @@ export function filterParts(parts, principal, team, extra = {}) {
   out.settings = can("settings") ? Object.fromEntries(Object.entries(parts.settings ?? {}).filter(([name]) => MEMBER_PREFERENCE_FIELDS.includes(name))) : {};
   if ((can("agents") || can("settings")) && (typeof view.showRoutineChats === "boolean" || Object.hasOwn(parts.settings ?? {}, "showRoutineChats"))) {
     out.settings.showRoutineChats = view.showRoutineChats === true;
+  }
+  if (can("agents") || can("settings")) {
+    if (view.chatDisplay) out.settings.chatDisplay = view.chatDisplay;
+    if (Array.isArray(view.carouselOrder)) out.settings.carouselOrder = view.carouselOrder;
   }
   if (mayManage && parts.settings?.fastMode) out.settings.fastMode = parts.settings.fastMode;
   out.revs = {};

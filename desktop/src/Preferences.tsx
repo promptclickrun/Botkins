@@ -499,16 +499,26 @@ const approvalHelp: Record<Values["approval"], string> = {
 export function ChatDisplaySettings({ settings, change, chatMode, mainChats = true, fail }: Pick<Props, "settings" | "change" | "fail"> & { chatMode?: "main" | "new"; mainChats?: boolean }) {
   // With Steps or Thinking Open, a finished turn always folds into the island's receipt.
   const island = settings.steps === "open" || settings.thinking === "open";
+  const syncDisplay = (localPatch: Parameters<typeof saveChatDisplay>[0], hostPatch: NonNullable<Patch["chatDisplay"]>) => {
+    saveChatDisplay(localPatch);
+    void change({ chatDisplay: hostPatch }).catch(() => {});
+  };
   return (
     <Group title="Chat">
       <Row label="Steps" help={({folded:"Folded: steps stay in the working line under the turn", open:"Open: a live window of the newest steps", failed:"Failed only: only failed steps show in the chat"})[settings.steps ?? "open"]}>
-        {(id, desc) => <select id={id} aria-describedby={desc} value={settings.steps ?? "open"} onChange={e => saveChatDisplay({steps:e.target.value as Values["steps"], stepsPicked:true, foldFinishedSteps: settings.foldFinishedSteps ?? true})}>
+        {(id, desc) => <select id={id} aria-describedby={desc} value={settings.steps ?? "open"} onChange={e => {
+          const steps = e.target.value as NonNullable<Values["steps"]>;
+          syncDisplay({ steps, stepsPicked: true, foldFinishedSteps: settings.foldFinishedSteps ?? true }, { steps, foldFinishedSteps: settings.foldFinishedSteps ?? true });
+        }}>
           <option value="folded">Folded</option><option value="open">Open</option><option value="failed">Failed only</option>
         </select>}
       </Row>
-      {!island && <SwitchRow label="Fold finished steps" help="Collapse finished work into one expandable line with its time and step count." checked={settings.foldFinishedSteps ?? true} onChange={(on) => saveChatDisplay({ foldFinishedSteps: on })} />}
+      {!island && <SwitchRow label="Fold finished steps" help="Collapse finished work into one expandable line with its time and step count." checked={settings.foldFinishedSteps ?? true} onChange={(on) => syncDisplay({ foldFinishedSteps: on }, { foldFinishedSteps: on })} />}
       <Row label="Thinking" help={({ folded: "Folded: thinking stays in the working line under the turn", open: "Open: the latest lines of thought, in the same window", hidden: "Hidden: no thinking in the chat or the working line" })[settings.thinking ?? "open"]}>
-        {(id, desc) => <select id={id} aria-describedby={desc} value={settings.thinking ?? "open"} onChange={e => saveChatDisplay({thinking:e.target.value as Values["thinking"], thinkingPicked:true})}>
+        {(id, desc) => <select id={id} aria-describedby={desc} value={settings.thinking ?? "open"} onChange={e => {
+          const thinking = e.target.value as NonNullable<Values["thinking"]>;
+          syncDisplay({ thinking, thinkingPicked: true }, { thinking });
+        }}>
           <option value="folded">Folded</option><option value="open">Open</option><option value="hidden">Hidden</option>
         </select>}
       </Row>
@@ -516,7 +526,7 @@ export function ChatDisplaySettings({ settings, change, chatMode, mainChats = tr
         label="Updates"
         help="Interim messages land in the chat, whatever Thinking is set to."
         checked={settings.showUpdates !== false}
-        onChange={(on) => void change({ showUpdates: on }).catch(fail)}
+        onChange={(on) => void change({ showUpdates: on, chatDisplay: { updates: on } }).catch(fail)}
       />
       <SwitchRow
         label="Show routine chats"
@@ -525,13 +535,19 @@ export function ChatDisplaySettings({ settings, change, chatMode, mainChats = tr
         onChange={(on) => void change({ showRoutineChats: on }).catch(fail)}
       />
       <Row label="Position after response completes">
-        {(id) => <select className="completion-position" id={id} value={settings.completionPosition ?? "latest"} onChange={e => saveChatDisplay({ completionPosition: e.target.value === "beginning" ? "beginning" : "latest" })}>
+        {(id) => <select className="completion-position" id={id} value={settings.completionPosition ?? "latest"} onChange={e => {
+          const completionPosition = e.target.value === "beginning" ? "beginning" : "latest";
+          syncDisplay({ completionPosition }, { completionPosition });
+        }}>
           <option value="latest">Keep at latest content</option>
           <option value="beginning">Show beginning of completed response</option>
         </select>}
       </Row>
       <Row label="When you select a bot">
-        {(id) => <select className="bot-tap" id={id} value={settings.botTap === "main" && !mainChats ? "latest" : settings.botTap ?? (mainChats ? "main" : "latest")} onChange={e => saveChatDisplay({ botTap: e.target.value as Values["botTap"] })}>
+        {(id) => <select className="bot-tap" id={id} value={settings.botTap === "main" && !mainChats ? "latest" : settings.botTap ?? (mainChats ? "main" : "latest")} onChange={e => {
+          const botTap = e.target.value as NonNullable<Values["botTap"]>;
+          syncDisplay({ botTap }, { botTap });
+        }}>
           {mainChats && <option value="main">Open Main chat</option>}
           <option value="latest">Open the latest chat</option>
           <option value="new">Start a new chat</option>

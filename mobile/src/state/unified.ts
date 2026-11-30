@@ -924,11 +924,32 @@ export type MobileRouteResult =
   | { kind: "single"; hostId: string; args: unknown[] }
   | { kind: "fanout"; calls: { hostId: string; args: unknown[] }[] };
 
+const SYNCED_PREFERENCE_KEYS = new Set(["appearance", "sidebar", "chatDisplay", "carouselOrder"]);
+
 export function routeMobileCall(
   method: string,
   args: unknown[],
   ctx: { primaryId: string; settingsHostId: string | null; poolIds: string[] },
 ): MobileRouteResult {
+  // Synced cross-device preferences fan out to all pooled hosts so every computer stays aligned.
+  if (method === "setPreferences" && args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) && ctx.poolIds.length > 1) {
+    const patch = args[0] as Record<string, unknown>;
+    const synced: Record<string, unknown> = {};
+    const hostSpecific: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(patch)) {
+      if (SYNCED_PREFERENCE_KEYS.has(k)) synced[k] = v;
+      else hostSpecific[k] = v;
+    }
+    if (Object.keys(synced).length > 0) {
+      const targetHost = ctx.settingsHostId && ctx.poolIds.includes(ctx.settingsHostId) ? ctx.settingsHostId : ctx.primaryId;
+      const calls: { hostId: string; args: unknown[] }[] = [];
+      for (const hostId of ctx.poolIds) {
+        const hostPatch = hostId === targetHost ? { ...synced, ...hostSpecific } : synced;
+        if (Object.keys(hostPatch).length > 0) calls.push({ hostId, args: [hostPatch] });
+      }
+      return { kind: "fanout", calls };
+    }
+  }
   // Channel security & host-affinity checks: secrets never cross hosts; only iMessage supports remote-host bots.
   if (method === "channelRemoteBots") {
     const firstArg = args[0];
