@@ -314,7 +314,7 @@ export function createIMessageAdapter(deps = {}) {
   const launch = deps.launch ?? launchProgram;
   const spawnProcess = deps.spawnProcess ?? spawn;
   const sendTimeoutMs = deps.sendTimeoutMs ?? 15000;
-  const pollIntervalMs = deps.pollIntervalMs ?? 1500;
+  const pollIntervalMs = deps.pollIntervalMs ?? 4000;
   const reconnectBaseMs = deps.reconnectBaseMs ?? 1000;
   const reconnectMaxMs = deps.reconnectMaxMs ?? 30000;
 
@@ -618,18 +618,31 @@ export function createIMessageAdapter(deps = {}) {
  * Builds a node-host bridge over the workspace's encrypted same-owner `teamwork-peers` transport
  * so iMessage channels can run `channel.imessage.watch` and `channel.imessage.send` on a bound Mac node.
  */
-export function createNodeChannelBridge(workspace, { pollMs = 150, timeoutMs = 30000 } = {}) {
-  const resolvePeer = async (nodeHostId) => {
+export function createNodeChannelBridge(
+  workspace,
+  { pollMs = 500, retryBaseMs = 1000, maxRetryMs = 5000, timeoutMs = 30000 } = {},
+) {
+  const resolvePeer = async (nodeHostId, deadline) => {
     const peers = workspace?.teamworkPeers;
     if (!peers) throw new Error("Teamwork peers transport is unavailable on this host.");
-    const hosts = await peers.hosts(true);
-    const host = hosts.find((item) => item.serverId === nodeHostId);
-    if (!host) throw new Error(`Mac node host "${nodeHostId}" is not linked to this account.`);
-    return { peers, host };
+    let retryDelay = 0;
+    while (true) {
+      try {
+        const hosts = await peers.hosts(true);
+        const host = hosts.find((item) => item.serverId === nodeHostId);
+        if (!host) throw new Error(`Mac node host "${nodeHostId}" is not linked to this account.`);
+        return { peers, host };
+      } catch (err) {
+        if (err?.code !== "TEAMWORK_OFFLINE" || !deadline || Date.now() >= deadline) throw err;
+        retryDelay = Math.min(maxRetryMs, Math.max(retryBaseMs, retryDelay * 2));
+        await new Promise((r) => setTimeout(r, Math.min(retryDelay, Math.max(0, deadline - Date.now()))));
+      }
+    }
   };
 
   const runJob = async (nodeHostId, operation, { botId = "", params = {} } = {}) => {
-    const { peers, host } = await resolvePeer(nodeHostId);
+    const deadline = Date.now() + timeoutMs;
+    const { peers, host } = await resolvePeer(nodeHostId, deadline);
     const bot = botId ? workspace.bot?.(botId) : null;
     const jobId = randomUUID();
     const submit = {
@@ -642,15 +655,34 @@ export function createNodeChannelBridge(workspace, { pollMs = 150, timeoutMs = 3
       params,
       createdAt: Date.now(),
     };
-    const deadline = Date.now() + timeoutMs;
-    let res = await peers.call(host.serverId, "job.submit", submit, host.pin);
-    while (res && (res.status === "pending" || res.status === "working")) {
+    let op = "job.submit";
+    let retryDelay = 0;
+    let res = null;
+    while (true) {
       if (Date.now() > deadline) {
         await peers.call(host.serverId, "job.cancel", { id: jobId }, host.pin).catch(() => {});
         throw new Error(`Timed out waiting for ${operation} on node ${host.name || host.serverId}.`);
       }
-      await new Promise((r) => setTimeout(r, pollMs));
-      res = await peers.call(host.serverId, "job.status", { id: jobId }, host.pin);
+      try {
+        res = await peers.call(host.serverId, op, op === "job.submit" ? submit : { id: jobId }, host.pin);
+        retryDelay = 0;
+      } catch (err) {
+        if (err?.code !== "TEAMWORK_OFFLINE") throw err;
+        retryDelay = Math.min(maxRetryMs, Math.max(retryBaseMs, retryDelay * 2));
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) {
+          await peers.call(host.serverId, "job.cancel", { id: jobId }, host.pin).catch(() => {});
+          throw new Error(`Timed out waiting for ${operation} on node ${host.name || host.serverId}.`);
+        }
+        await new Promise((r) => setTimeout(r, Math.min(retryDelay, remaining)));
+        continue;
+      }
+      if (res && (res.status === "pending" || res.status === "working")) {
+        op = "job.status";
+        await new Promise((r) => setTimeout(r, pollMs));
+        continue;
+      }
+      break;
     }
     if (!res || res.status !== "completed") {
       throw new Error(res?.error || `Node ${host.name || host.serverId} did not complete ${operation}.`);

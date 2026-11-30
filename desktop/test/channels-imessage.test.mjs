@@ -765,4 +765,252 @@ describe("iMessage remote primary agent across paired hosts", () => {
       await vpsManager.stopAll();
     }
   });
+
+  it("retries transient TEAMWORK_OFFLINE errors during hosts, submit (idempotently), and status polling and still delivers the iMessage reply", async () => {
+    const offlineErr = () =>
+      Object.assign(new Error("The computer or profile service is temporarily unreachable."), {
+        code: "TEAMWORK_OFFLINE",
+      });
+
+    const events = new EventEmitter();
+    const chats = new Map();
+    let runSeq = 0;
+    const submitted = [];
+    const vpsWs = {
+      events,
+      state: { bots: [{ id: "bot-gordie", name: "Gordie" }], chats: [], channels: [] },
+      save: () => {},
+      notify: () => {},
+      bot: (id) => (id === "bot-gordie" ? { id: "bot-gordie", name: "Gordie" } : null),
+      chat: (id) => chats.get(id) ?? null,
+      createChat: (botId, title) => {
+        const id = `chat-vps-${chats.size + 1}`;
+        const chatObj = { id, botId, title, messages: [] };
+        chats.set(id, chatObj);
+        vpsWs.state.chats.push(chatObj);
+        return id;
+      },
+      submit: async (chatId, text, options = {}) => {
+        const c = chats.get(chatId);
+        const run = { id: `run-vps-${++runSeq}`, status: "Done" };
+        submitted.push({ chatId, text, clientMessageId: options.clientMessageId });
+        c.messages.push({ role: "user", text, runId: run.id, clientMessageId: options.clientMessageId });
+        // Simulate a slower turn (e.g. waiting on tool approval) so several status polls hit TEAMWORK_OFFLINE first.
+        setTimeout(() => {
+          c.messages.push({ role: "assistant", text: "Yep! Running on the Linux Hostinger VM.", runId: run.id });
+          events.emit("turn", { chat: c, run });
+        }, 90);
+      },
+      stop: () => {},
+    };
+    const vpsManager = new ChannelManager({ workspace: vpsWs, vault: makeFakeVault() });
+
+    const peerFromMac = {
+      profileId: "profile-colt",
+      serverId: "mac-host-1",
+      serverKey: "pub-key-mac",
+      targetId: "vps-host-1",
+      targetKey: "pub-key-vps",
+      targetName: "Hostinger VPS",
+    };
+
+    let hostsAttempts = 0;
+    let submitAttempts = 0;
+    let statusAttempts = 0;
+    const macWs = makeHostWorkspace({
+      hostId: "mac-host-1",
+      hostName: "Mac Studio",
+      bots: [{ id: "bot-local", name: "Local" }],
+    });
+    macWs.teamworkPeers = {
+      available: () => true,
+      selfId: () => "mac-host-1",
+      hosts: async () => {
+        hostsAttempts += 1;
+        // First hosts() lookup during runTurn fails with TEAMWORK_OFFLINE (after bind/test calls)
+        if (hostsAttempts === 2) throw offlineErr();
+        return [{ serverId: "vps-host-1", name: "Hostinger VPS", pin: "pin-vps" }];
+      },
+      call: async (hostId, operation, payload) => {
+        assert.equal(hostId, "vps-host-1");
+        if (operation === "channel.submit") {
+          submitAttempts += 1;
+          if (submitAttempts === 1) {
+            // Simulate response lost AFTER the remote host already accepted the turn
+            await vpsManager.receiveRemoteTurn(peerFromMac, operation, payload);
+            throw offlineErr();
+          }
+        }
+        if (operation === "channel.status") {
+          statusAttempts += 1;
+          // Simulate two transient offline/429 blips while waiting for the turn to complete
+          if (statusAttempts <= 2) throw offlineErr();
+        }
+        return vpsManager.receiveRemoteTurn(peerFromMac, operation, payload);
+      },
+    };
+
+    let pushInbound = null;
+    const sentReplies = [];
+    const macManager = new ChannelManager({
+      workspace: macWs,
+      vault: makeFakeVault(),
+      remoteTurnBridge: createRemoteTurnBridge(macWs, {
+        pollMs: 15,
+        maxPollMs: 30,
+        retryBaseMs: 15,
+        maxRetryMs: 40,
+        timeoutMs: 5000,
+      }),
+    });
+    macManager.registerAdapter("imessage", () => ({
+      start: async ({ onMessage }) => {
+        pushInbound = onMessage;
+      },
+      stop: async () => {},
+      test: async () => ({ ok: true, detail: "imsg ready" }),
+      send: async (msg) => {
+        sentReplies.push(msg);
+      },
+    }));
+
+    try {
+      const conn = await macManager.add({
+        kind: "imessage",
+        label: "Colt iMessage",
+        botId: "bot-gordie",
+        botHostId: "vps-host-1",
+        policy: { dm: "open", toolProfile: "standard" },
+      });
+
+      await macManager.startConnection(conn.id);
+      await pushInbound({
+        sender: { id: "+15551234567", display: "Colt" },
+        conversationId: "3",
+        isDirect: true,
+        text: "Is this Gordie on the Hostinger VM??",
+        attachments: [],
+      });
+
+      const deadline = Date.now() + 2500;
+      while (sentReplies.length === 0 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+
+      // Remote submit was retried with the same UUID, so the VPS ran Gordie ONLY ONCE
+      assert.equal(submitted.length, 1);
+      assert.ok(submitAttempts >= 2, `expected idempotent channel.submit retry, got ${submitAttempts}`);
+      assert.ok(statusAttempts >= 3, `expected channel.status retry after offline blips, got ${statusAttempts}`);
+      assert.equal(sentReplies.length, 1);
+      assert.equal(sentReplies[0].conversationId, "3");
+      assert.equal(sentReplies[0].text, "Yep! Running on the Linux Hostinger VM.");
+
+      // Non-TEAMWORK_OFFLINE errors still fail immediately without retrying
+      let hardFailCalls = 0;
+      const failBridge = createRemoteTurnBridge(
+        {
+          teamworkPeers: {
+            available: () => true,
+            hosts: async () => [{ serverId: "vps-host-1", name: "Hostinger VPS", pin: "pin-vps" }],
+            call: async () => {
+              hardFailCalls += 1;
+              throw new Error("These computers must both belong to the same Botkins profile.");
+            },
+          },
+        },
+        { pollMs: 10, retryBaseMs: 10, maxRetryMs: 20, timeoutMs: 2000 },
+      );
+      await assert.rejects(
+        failBridge.runTurn("vps-host-1", { kind: "imessage" }),
+        /same Botkins profile/i,
+      );
+      assert.equal(hardFailCalls, 1);
+    } finally {
+      await macManager.stopAll();
+      await vpsManager.stopAll();
+    }
+  });
+
+  it("correlates remote turns by clientMessageId so manual host turns do not steal replies and joined messages resolve once", async () => {
+    const events = new EventEmitter();
+    const chats = new Map();
+    const queuedCalls = [];
+    const vpsWs = {
+      events,
+      state: { bots: [{ id: "bot-gordie", name: "Gordie" }], chats: [], channels: [] },
+      save: () => {},
+      notify: () => {},
+      bot: (id) => (id === "bot-gordie" ? { id: "bot-gordie", name: "Gordie" } : null),
+      chat: (id) => chats.get(id) ?? null,
+      createChat: (botId, title) => {
+        const id = `chat-vps-${chats.size + 1}`;
+        const chatObj = { id, botId, title, messages: [] };
+        chats.set(id, chatObj);
+        vpsWs.state.chats.push(chatObj);
+        return id;
+      },
+      submit: async (chatId, text, options = {}) => {
+        queuedCalls.push({ chatId, text, clientMessageId: options.clientMessageId });
+      },
+      stop: () => {},
+    };
+    const vpsManager = new ChannelManager({ workspace: vpsWs, vault: makeFakeVault() });
+    const peer = {
+      profileId: "profile-colt",
+      serverId: "mac-host-1",
+      serverKey: "pub-key-mac",
+      targetId: "vps-host-1",
+      targetKey: "pub-key-vps",
+      targetName: "Hostinger VPS",
+    };
+
+    const id1 = "11111111-1111-4111-8111-111111111111";
+    const id2 = "22222222-2222-4222-8222-222222222222";
+    const basePayload = {
+      connectionId: "ch-1",
+      kind: "imessage",
+      label: "Colt iMessage",
+      botId: "bot-gordie",
+      conversationId: "3",
+      sender: { id: "+15551234567", display: "Colt" },
+      isDirect: true,
+      mentionsBot: false,
+      toolProfile: "standard",
+    };
+
+    await vpsManager.receiveRemoteTurn(peer, "channel.submit", { ...basePayload, id: id1, text: "First question" });
+    await vpsManager.receiveRemoteTurn(peer, "channel.submit", { ...basePayload, id: id2, text: "Second question" });
+    assert.equal(queuedCalls.length, 2);
+    assert.equal(queuedCalls[0].clientMessageId, id1);
+    assert.equal(queuedCalls[1].clientMessageId, id2);
+
+    const chat = vpsWs.state.chats[0];
+
+    // An unrelated manual turn typed directly in the VPS chat must NOT resolve id1 or id2
+    const manualRun = { id: "run-manual", status: "Done" };
+    chat.messages.push({ role: "user", text: "Manual UI message", runId: manualRun.id });
+    chat.messages.push({ role: "assistant", text: "Manual UI reply", runId: manualRun.id });
+    events.emit("turn", { chat, run: manualRun });
+
+    const s1Before = await vpsManager.receiveRemoteTurn(peer, "channel.status", { id: id1 });
+    const s2Before = await vpsManager.receiveRemoteTurn(peer, "channel.status", { id: id2 });
+    assert.equal(s1Before.status, "working");
+    assert.equal(s2Before.status, "working");
+
+    // Now a single joined run processes both id1 (runId) and id2 (steeredRunId)
+    const joinedRun = { id: "run-joined", status: "Done" };
+    chat.messages.push({ role: "user", text: queuedCalls[0].text, runId: joinedRun.id, clientMessageId: id1 });
+    chat.messages.push({ role: "user", text: queuedCalls[1].text, steeredRunId: joinedRun.id, joined: true, clientMessageId: id2 });
+    chat.messages.push({ role: "assistant", text: "Combined answer to both!", runId: joinedRun.id });
+    events.emit("turn", { chat, run: joinedRun });
+
+    const s1After = await vpsManager.receiveRemoteTurn(peer, "channel.status", { id: id1 });
+    const s2After = await vpsManager.receiveRemoteTurn(peer, "channel.status", { id: id2 });
+    assert.equal(s1After.status, "done");
+    assert.equal(s1After.silent, true);
+    assert.equal(s2After.status, "done");
+    assert.equal(s2After.reply, "Combined answer to both!");
+
+    await vpsManager.stopAll();
+  });
 });
