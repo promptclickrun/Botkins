@@ -1,8 +1,9 @@
 // Native iOS Share Extension for Botkins.
 // Accepts links, text, photos, videos, and arbitrary files from any app's Share Sheet, lets the
-// person pick which Botkin to send to and add optional context, stages the payload into the shared
-// App Group container (`group.app.botkins.mobile/shares/<id>/`), and opens `botkins://open/share?id=<id>`
-// so the main app uploads any files and sends the message cleanly in that bot's chat.
+// person pick which Botkin to send to and add optional context, and sends directly over the
+// encrypted Botkins Link protocol (direct LAN/tailnet HTTP or relay WebSocket) without launching
+// the main app. Falls back to staging in the App Group and opening `botkins://open/share?id=<id>`
+// only when share pairing credentials are unavailable or the person explicitly chooses "Open in Botkins".
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -16,6 +17,7 @@ private struct ShareSnapshot: Decodable {
   struct Computer: Decodable {
     let name: String
     let bots: [Bot]
+    let chats: [String: [Chat]]?
   }
 
   struct Bot: Decodable, Identifiable, Hashable {
@@ -25,10 +27,15 @@ private struct ShareSnapshot: Decodable {
     let pinned: Bool?
   }
 
+  struct Chat: Decodable, Hashable {
+    let id: String
+  }
+
   struct Choice: Identifiable, Hashable {
     let hostId: String
     let hostName: String
     let bot: Bot
+    let fallbackChatId: String?
     var id: String { "\(hostId):\(bot.id)" }
   }
 
@@ -50,7 +57,8 @@ private struct ShareSnapshot: Decodable {
     for hostId in orderedHosts {
       guard let computer = snap.computers[hostId] else { continue }
       for bot in computer.bots {
-        out.append(Choice(hostId: hostId, hostName: computer.name, bot: bot))
+        let fallbackChatId = computer.chats?[bot.id]?.first?.id
+        out.append(Choice(hostId: hostId, hostName: computer.name, bot: bot, fallbackChatId: fallbackChatId))
       }
     }
     return (out, snap.inUse)
@@ -104,7 +112,8 @@ final class ShareViewController: UIViewController {
       appGroup: appGroup,
       choices: choices,
       extensionItems: (extensionContext?.inputItems as? [NSExtensionItem]) ?? [],
-      onSend: { [weak self] url in self?.openMainAppAndFinish(url) },
+      onCompleteDirect: { [weak self] in self?.completeDirectAndCleanUp() },
+      onOpenMainApp: { [weak self] url in self?.openMainAppAndFinish(url) },
       onCancel: { [weak self] in self?.cancelAndCleanUp() }
     )
 
@@ -122,6 +131,13 @@ final class ShareViewController: UIViewController {
     ])
     host.didMove(toParent: self)
     hosting = host
+  }
+
+  private func completeDirectAndCleanUp() {
+    if let dir = Self.shareDirectory(group: appGroup, id: shareId, create: false) {
+      try? FileManager.default.removeItem(at: dir)
+    }
+    extensionContext?.completeRequest(returningItems: [], completionHandler: nil)
   }
 
   private func openMainAppAndFinish(_ url: URL) {
@@ -173,19 +189,25 @@ private final class ShareViewModel: ObservableObject {
   @Published var note: String = ""
   @Published var loading: Bool = true
   @Published var sending: Bool = false
+  @Published var sent: Bool = false
+  @Published var statusMessage: String = ""
   @Published var errorMessage: String?
+  @Published var showOpenAppFallback: Bool = false
   @Published var content = ExtractedContent()
 
   private let extensionItems: [NSExtensionItem]
-  private let onSend: (URL) -> Void
+  private let onCompleteDirect: () -> Void
+  private let onOpenMainApp: (URL) -> Void
   private let onCancel: () -> Void
+  private var sendTask: Task<Void, Never>?
 
   init(
     shareId: String,
     appGroup: String,
     choices: [ShareSnapshot.Choice],
     extensionItems: [NSExtensionItem],
-    onSend: @escaping (URL) -> Void,
+    onCompleteDirect: @escaping () -> Void,
+    onOpenMainApp: @escaping (URL) -> Void,
     onCancel: @escaping () -> Void
   ) {
     self.shareId = shareId
@@ -193,7 +215,8 @@ private final class ShareViewModel: ObservableObject {
     self.choices = choices
     self.selectedChoiceId = choices.first?.id
     self.extensionItems = extensionItems
-    self.onSend = onSend
+    self.onCompleteDirect = onCompleteDirect
+    self.onOpenMainApp = onOpenMainApp
     self.onCancel = onCancel
     Task { await self.extract() }
   }
@@ -207,7 +230,7 @@ private final class ShareViewModel: ObservableObject {
   }
 
   var canSend: Bool {
-    !loading && !sending && (
+    !loading && !sending && !sent && (
       !content.attachments.isEmpty ||
       !content.urls.isEmpty ||
       !content.texts.isEmpty ||
@@ -216,15 +239,34 @@ private final class ShareViewModel: ObservableObject {
   }
 
   func cancel() {
+    sendTask?.cancel()
+    sendTask = nil
     onCancel()
   }
 
   func send() {
     guard canSend else { return }
+    errorMessage = nil
+    showOpenAppFallback = false
+
+    // Send directly over Link whenever a bot is selected and its host pairing is in the Share Keychain.
+    if let choice = selectedChoice, let pairing = SharePairingStore.load(serverId: choice.hostId) {
+      sendDirect(choice: choice, pairing: pairing)
+      return
+    }
+
+    // No direct pairing available yet (e.g. before first launch after update, or empty bot list): hand off to Botkins.
+    openInBotkins()
+  }
+
+  func openInBotkins() {
+    guard !sending && !sent else { return }
     sending = true
+    statusMessage = "Opening Botkins…"
     errorMessage = nil
     guard let dir = ShareViewController.shareDirectory(group: appGroup, id: shareId, create: true) else {
       sending = false
+      statusMessage = ""
       errorMessage = "Could not access shared storage."
       return
     }
@@ -251,13 +293,69 @@ private final class ShareViewModel: ObservableObject {
       comps.queryItems = [URLQueryItem(name: "id", value: shareId)]
       guard let url = comps.url else {
         sending = false
+        statusMessage = ""
         errorMessage = "Could not open Botkins."
         return
       }
-      onSend(url)
+      onOpenMainApp(url)
     } catch {
       sending = false
+      statusMessage = ""
       errorMessage = "Could not prepare shared content."
+    }
+  }
+
+  private func sendDirect(choice: ShareSnapshot.Choice, pairing: SharePairing) {
+    sending = true
+    statusMessage = "Connecting…"
+
+    let dir = ShareViewController.shareDirectory(group: appGroup, id: shareId, create: false)
+    let files: [ShareFileInput] = content.attachments.compactMap { item in
+      guard let dir else { return nil }
+      return ShareFileInput(
+        name: item.name,
+        fileURL: dir.appendingPathComponent(item.relativePath),
+        size: item.size
+      )
+    }
+    let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+    let joinedText = content.texts
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+      .joined(separator: "\n\n")
+    let urls = content.urls
+
+    sendTask = Task { [weak self] in
+      guard let self else { return }
+      let client = ShareLinkClient(pairing: pairing)
+      do {
+        _ = try await client.sendShare(
+          botId: choice.bot.id,
+          fallbackChatId: choice.fallbackChatId,
+          note: trimmedNote,
+          text: joinedText.isEmpty ? nil : joinedText,
+          urls: urls,
+          files: files,
+          onStatus: { [weak self] msg in
+            self?.statusMessage = msg
+          }
+        )
+        await client.close()
+        guard !Task.isCancelled else { return }
+        self.sending = false
+        self.sent = true
+        self.statusMessage = "Sent to \(choice.bot.name)"
+        try? await Task.sleep(nanoseconds: 650_000_000)
+        guard !Task.isCancelled else { return }
+        self.onCompleteDirect()
+      } catch {
+        await client.close()
+        guard !Task.isCancelled else { return }
+        self.sending = false
+        self.statusMessage = ""
+        self.errorMessage = error.localizedDescription
+        self.showOpenAppFallback = true
+      }
     }
   }
 
@@ -503,12 +601,14 @@ private struct ShareSheetView: View {
               }
             }
             .pickerStyle(.menu)
+            .disabled(model.sending || model.sent)
           }
         }
 
         Section("Context (optional)") {
           TextField("Add instructions or a note…", text: $model.note, axis: .vertical)
             .lineLimit(3...6)
+            .disabled(model.sending || model.sent)
         }
 
         Section("Shared items") {
@@ -552,11 +652,33 @@ private struct ShareSheetView: View {
           }
         }
 
+        if model.sending || model.sent {
+          Section {
+            HStack(spacing: 10) {
+              if model.sent {
+                Image(systemName: "checkmark.circle.fill")
+                  .foregroundStyle(.green)
+              } else {
+                ProgressView()
+              }
+              Text(model.statusMessage.isEmpty ? "Sending…" : model.statusMessage)
+                .font(.subheadline)
+                .foregroundStyle(model.sent ? .primary : .secondary)
+            }
+          }
+        }
+
         if let err = model.errorMessage {
           Section {
             Text(err)
               .font(.footnote)
               .foregroundStyle(.red)
+            if model.showOpenAppFallback {
+              Button("Open in Botkins instead") {
+                model.openInBotkins()
+              }
+              .font(.subheadline.weight(.medium))
+            }
           }
         }
       }
@@ -565,10 +687,10 @@ private struct ShareSheetView: View {
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("Cancel") { model.cancel() }
-            .disabled(model.sending)
+            .disabled(model.sent)
         }
         ToolbarItem(placement: .confirmationAction) {
-          Button(model.sending ? "Opening…" : "Send") { model.send() }
+          Button(model.sent ? "Sent" : (model.sending ? "Sending…" : "Send")) { model.send() }
             .fontWeight(.semibold)
             .disabled(!model.canSend)
         }

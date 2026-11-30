@@ -6,6 +6,23 @@
   <string>Botkins</string>
   <key>BotkinsAppGroup</key>
   <string>group.app.botkins.mobile</string>
+  <key>BotkinsShareKeychainGroup</key>
+  <string>$(AppIdentifierPrefix)app.botkins.mobile.share</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Botkins sends shared items directly to your computer on your local network.</string>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+    <key>NSExceptionDomains</key>
+    <dict>
+      <key>100.64.0.0/10</key>
+      <dict>
+        <key>NSExceptionAllowsInsecureHTTPLoads</key>
+        <true/>
+      </dict>
+    </dict>
+  </dict>
   <key>NSExtension</key>
   <dict>
     <key>NSExtensionAttributes</key>

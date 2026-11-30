@@ -67,6 +67,11 @@ type Native = {
   readShare?(id: string): Promise<string | null>;
   /** Removes a staged iOS Share Extension directory after it has been sent or dismissed. */
   clearShare?(id: string): Promise<void>;
+  /**
+   * Mirrors minimal Link pairing credentials (JSON array of SharePairingRecord) into the
+   * isolated Share Extension Keychain group so BotkinsShare can send directly over Link.
+   */
+  setSharePairings?(json: string): Promise<void>;
   /** An answer was given while the app runs. */
   addListener(name: "answer", listener: (answer: QueuedAnswer) => void): EventSubscription;
   /** An activity got the token Apple delivers its updates to. `chatId` is the card's key: a chat's id, or "bot:" + a Botkin's. */

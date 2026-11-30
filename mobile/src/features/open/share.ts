@@ -73,6 +73,74 @@ export function parseSharedPayload(raw: string | null | undefined): SharedPayloa
   };
 }
 
+export type SharePairingRecord = {
+  serverId: string;
+  serverKey: string;
+  deviceId: string;
+  secretKey: string;
+  hosts: string[];
+  name: string;
+};
+
+type PairingLike = {
+  serverId: string;
+  serverKey: string;
+  deviceId: string;
+  secretKey: string;
+  hosts: string[];
+  name?: string;
+};
+
+/**
+ * Projects Link pairings down to the minimal fields the iOS Share Extension needs to send
+ * directly over the encrypted Link protocol (no presence tags or local-only metadata).
+ * When an active profile pairing shares a serverId with a manual pairing, the active pairing wins.
+ */
+export function serializeSharePairings(pairings: readonly PairingLike[], activePairing?: PairingLike | null): string {
+  const seen = new Set<string>();
+  const ordered = activePairing ? [activePairing, ...pairings] : [...pairings];
+  const out: SharePairingRecord[] = [];
+  for (const item of ordered) {
+    const serverId = item?.serverId?.trim() ?? "";
+    const serverKey = item?.serverKey?.trim() ?? "";
+    const deviceId = item?.deviceId?.trim() ?? "";
+    const secretKey = item?.secretKey?.trim() ?? "";
+    if (!serverId || !serverKey || !deviceId || !secretKey || seen.has(serverId)) continue;
+    const hosts = [...new Set((Array.isArray(item.hosts) ? item.hosts : []).map((h) => String(h ?? "").trim()).filter(Boolean))];
+    if (!hosts.length) continue;
+    seen.add(serverId);
+    out.push({
+      serverId,
+      serverKey,
+      deviceId,
+      secretKey,
+      hosts,
+      name: (item.name ?? "").trim(),
+    });
+  }
+  return JSON.stringify(out);
+}
+
+/**
+ * Whether the fallback in-app OpenShare screen should send immediately without asking the person
+ * to tap Send a second time (true when they already picked a bot in the Share Sheet and the
+ * app is online with chat permission and something to send).
+ */
+export function shouldAutoSendSharedPayload(
+  payload: Pick<SharedPayload, "botId" | "note" | "text" | "urls" | "attachments"> | null,
+  selectedBotId: string,
+  online: boolean,
+  canChat: boolean,
+): boolean {
+  if (!payload || !payload.botId || !selectedBotId || !online || !canChat) return false;
+  return Boolean(
+    payload.attachments.length > 0 ||
+      payload.urls.length > 0 ||
+      (payload.text && payload.text.trim()) ||
+      payload.note.trim(),
+  );
+}
+
 /**
  * Builds the chat message text from a shared payload's user context, shared links, and shared text.
  * Falls back to a plain attachment note when only files/media were shared with no text.
