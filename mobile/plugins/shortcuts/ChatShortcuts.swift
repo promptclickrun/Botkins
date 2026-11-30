@@ -147,7 +147,7 @@ struct SendBotkinsChat: AppIntent {
   @Parameter(title: "Prompt", requestValueDialog: "What would you like to send?", inputConnectionBehavior: .connectToPreviousIntentResult)
   var prompt: String
   @Parameter(title: "Agent") var agent: ShortcutAgent
-  @Parameter(title: "Attachments", description: "Photos, videos, or files to send with the prompt.", supportedContentTypes: [.item])
+  @Parameter(title: "Attachments", description: "Photos, videos, or files to send with the prompt.", supportedTypeIdentifiers: ["public.item"])
   var attachments: [IntentFile]?
   @Parameter(title: "Model", description: "Leave empty to use the bot’s model.")
   var model: ShortcutModel?
