@@ -21,12 +21,13 @@ public final class BotkinsCallRoutesModule: Module {
       }?.uid
     }
 
-    // WebRTC owns the audio engine. Select the port without touching its taps or activation.
+    // WebRTC owns the audio engine. Select the port and ensure the session stays active in background.
     Function("setSpeaker") { (speaker: Bool) in
       let session = AVAudioSession.sharedInstance()
       var options: AVAudioSession.CategoryOptions = [.allowBluetooth]
       if speaker { options.insert(.defaultToSpeaker) }
       try session.setCategory(.playAndRecord, mode: .voiceChat, options: options)
+      try? session.setActive(true)
       try session.overrideOutputAudioPort(speaker ? .speaker : .none)
     }
 

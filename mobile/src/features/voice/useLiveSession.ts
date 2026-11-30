@@ -1,23 +1,24 @@
 // React adapter for the shared live-voice controller. The Watch companion uses the same controller
 // with a WatchConnectivity audio endpoint instead of this phone's native duplex endpoint.
 import { useEffect, useRef, useState } from "react";
-import { Animated, AppState } from "react-native";
+import { Animated } from "react-native";
+import { colorsOf, lookOf } from "@/data/botLook";
 import { type AvatarState, useCapability } from "@/state/hooks";
 import { trackResource } from "@/state/ledger";
 import { showToast, useApp } from "@/state/store";
-import { haptic } from "@/ui";
+import { useAppActive } from "@/state/useAppActive";
+import { haptic, useTheme } from "@/ui";
 import { useReducedMotion } from "@/ui/BotAvatar";
 import { endLiveCall } from "./liveCall";
 import { LiveSessionController, type LiveSessionState, phoneLiveKit } from "./live/session";
 import type { LiveStatus } from "./live/types";
 import { effectiveLive } from "./botVoice";
-import { callRoutes } from "../../../modules/botkins-audio";
+import { createVoicePiPBridge, resolveBotPiPColors } from "./pip";
+import { callRoutes, voicePiP } from "../../../modules/botkins-audio";
 import { audioModule, keepAwakeModule } from "./native";
 import { useVoiceSupported, useVoiceSettings } from "./state";
 
 const UPDATE_APP = "Update the app to use this live voice.";
-/** How long an iPhone-owned call may sit in the background. A Watch-owned call uses reachability. */
-const BACKGROUND_LIMIT = 30_000;
 
 const AVATAR: Record<LiveStatus, AvatarState> = {
   connecting: "pending",
@@ -60,15 +61,19 @@ const display = (state: LiveSessionState) => ({
 export function useLiveSession({ chatId, botId, computer }: { chatId: string; botId: string; computer?: string }) {
   const supported = useVoiceSupported();
   const voice = useVoiceSettings();
-  const own = useApp((state) => state.parts.bots?.find((bot) => bot.id === botId)?.voice?.live);
+  const bot = useApp((state) => state.parts.bots?.find((item) => item.id === botId));
+  const own = bot?.voice?.live;
   const provider = voice ? effectiveLive(voice.live, own).provider : null;
   const savesTurns = useCapability("voice-turns-v1");
   const savesHistory = useCapability("voice-history-v1");
   const request = useApp((state) => state.parts.live?.requests.find((item) => item.chatId === chatId));
+  const { dark } = useTheme();
   const [state, setState] = useState(() => display({ ...INITIAL, savesTurns, savesHistory }));
   const [levels, setLevels] = useState(false);
   const [level] = useState(() => new Animated.Value(0));
   const controller = useRef<LiveSessionController | null>(null);
+  const pipMeta = useRef({ name: bot?.name ?? "Botkin", look: bot?.look, dark });
+  pipMeta.current = { name: bot?.name ?? "Botkin", look: bot?.look, dark };
   const still = useReducedMotion();
   const stillNow = useRef(true);
   useEffect(() => {
@@ -88,8 +93,23 @@ export function useLiveSession({ chatId, botId, computer }: { chatId: string; bo
     });
     const next = new LiveSessionController({ chatId, botId, computer, provider, kit, savesTurns, savesHistory });
     controller.current = next;
+    const { name, look, dark: isDark } = pipMeta.current;
+    const pip = createVoicePiPBridge({
+      native: voicePiP,
+      name,
+      dark: isDark,
+      colors: resolveBotPiPColors(look, colorsOf(lookOf(look ? { id: botId, look } : { id: botId }))),
+      onToggleMute: () => {
+        if (controller.current === next) next.toggleMute();
+      },
+      onClose: () => {
+        if (controller.current === next) endLiveCall();
+      },
+    });
+    pip.start({ status: INITIAL.status, muted: INITIAL.muted });
     let old = display(INITIAL);
     const off = next.subscribe((value) => {
+      pip.update({ status: value.status, muted: value.muted, level: value.level });
       if (value.metered && !stillNow.current) {
         setLevels(true);
         Animated.timing(level, {
@@ -108,6 +128,7 @@ export function useLiveSession({ chatId, botId, computer }: { chatId: string; bo
     const micHandle = trackResource("mic", "useLiveSession", `live-voice:${provider}`, computer);
     void next.start();
     return () => {
+      pip.stop();
       micHandle.release();
       off();
       controller.current = null;
@@ -116,7 +137,7 @@ export function useLiveSession({ chatId, botId, computer }: { chatId: string; bo
     };
   }, [ready, chatId, botId, provider, savesHistory, savesTurns, computer, level]);
 
-  const keepAwake = ready && state.started && state.status !== "ended";
+  const keepAwake = useAppActive(ready && state.started && state.status !== "ended");
   useEffect(() => {
     if (!keepAwake) return;
     const awakeHandle = trackResource("keep-awake", "useLiveSession", "live-voice", computer ?? undefined);
@@ -127,22 +148,6 @@ export function useLiveSession({ chatId, botId, computer }: { chatId: string; bo
       void module?.deactivateKeepAwake("live-voice").catch(() => {});
     };
   }, [keepAwake, computer]);
-
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const subscription = AppState.addEventListener("change", (next) => {
-      if (next === "active") {
-        if (timer) clearTimeout(timer);
-        timer = null;
-      } else if (!timer) {
-        timer = setTimeout(endLiveCall, BACKGROUND_LIMIT);
-      }
-    });
-    return () => {
-      if (timer) clearTimeout(timer);
-      subscription.remove();
-    };
-  }, []);
 
   const blocked = !supported ? UPDATE_APP + "." : state.problem;
   const failed = !!blocked && (state.status === "ended" || state.status === "connecting" || !controller.current);

@@ -223,6 +223,26 @@ public final class BotkinsAudioModule: Module {
         do { try self.wire() } catch { self.fail() }
       }
     })
+    // If iOS resets media services (e.g. while backgrounded), the existing AVAudioEngine and
+    // AVAudioSession state are invalidated; rebuild from scratch or fail cleanly.
+    observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: nil) { [weak self] _ in
+      self?.queue.async {
+        guard let self, self.running else { return }
+        let now = Date()
+        self.restarts = self.restarts.filter { now.timeIntervalSince($0) < 10 }
+        guard self.restarts.count < 2 else { return self.fail() }
+        self.restarts.append(now)
+        let wasMuted = self.muted
+        let savedRestarts = self.restarts
+        do {
+          try self.begin()
+          self.muted = wasMuted
+          self.restarts = savedRestarts
+        } catch {
+          self.fail()
+        }
+      }
+    })
   }
 
   /// A piece of microphone sound as 16-bit mono PCM at the wire rate.
