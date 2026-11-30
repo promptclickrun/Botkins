@@ -804,7 +804,11 @@ export class BrowserController {
       documentId: entry.documentId,
     };
 
-    const currentUrl = tab.url || "";
+    const liveTab =
+      typeof chrome !== "undefined" && typeof chrome.tabs?.get === "function"
+        ? await chrome.tabs.get(tab.id).catch(() => tab)
+        : tab;
+    const currentUrl = liveTab?.url || "";
     const currentOrigin = urlOrigin(currentUrl);
     if (currentOrigin && entry.origin && currentOrigin !== entry.origin) {
       await this.clearSecretTab(tab.id, expected);
@@ -2660,6 +2664,9 @@ export class BrowserController {
               frameTargetOptions(frame),
             );
             const res = frames[0]?.result;
+            if (!frame.documentId && typeof frames[0]?.documentId === "string" && frames[0].documentId) {
+              frame.documentId = frames[0].documentId;
+            }
             if (res?.ok === true && Array.isArray(res.fields) && res.fields.length > 0) {
               inspected.push({ frame, fields: res.fields });
             }
@@ -3065,7 +3072,8 @@ export class BrowserController {
         const tabs = [];
         for (const t of eligible) {
           const item = await this.locks.withTabLock(t.id, async () => {
-            const fresh = await chrome.tabs.get(t.id).catch(() => t);
+            const fresh = await chrome.tabs.get(t.id).catch(() => null);
+            if (!fresh || !isEligibleTab(fresh, settings, groupId)) return null;
             const locked = await this.isTabPaymentLocked(fresh);
             return {
               id: fresh.id,
@@ -3078,7 +3086,7 @@ export class BrowserController {
               ...(locked ? { paymentLocked: true } : {}),
             };
           });
-          tabs.push(item);
+          if (item) tabs.push(item);
         }
         return { mode: settings.mode, tabs };
       }

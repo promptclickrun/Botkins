@@ -1243,7 +1243,9 @@ export class LinkWallet {
         let candidate = dup;
         if (!spendRequestTermsMatch(candidate, input) && isSparseSpendRequest(candidate)) {
           const fetched = await this.retrieveSpendRequest(dup.id, { signal }).catch(() => null);
-          if (isPlainObject(fetched)) candidate = fetched;
+          if (isPlainObject(fetched) && String(fetched.id || "").trim() === dup.id.trim()) {
+            candidate = fetched;
+          }
         }
         if (!spendRequestTermsMatch(candidate, input)) {
           throw new LinkWalletError(

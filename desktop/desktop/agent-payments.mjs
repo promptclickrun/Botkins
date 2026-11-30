@@ -1452,7 +1452,14 @@ export class AgentPayments {
             secretTabProtected: actualLocked,
           });
         } catch (err) {
-          throw this.#scrubError(err, activeSecrets, activeCvcs);
+          const scrubbed = this.#scrubError(err, activeSecrets, activeCvcs);
+          if (err?.secretTabProtected === true) {
+            scrubbed.secretTabProtected = true;
+            if (!scrubbed.message.includes("payment tab remains locked")) {
+              scrubbed.message = `${scrubbed.message} (The payment tab remains locked and protected.)`;
+            }
+          }
+          throw scrubbed;
         } finally {
           token = "";
           zeroCardObject(cardPayload);
