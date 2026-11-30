@@ -118,6 +118,7 @@ process.stdin.on("end", () => process.exit(0));
   });
 
   const botId = ws.addBot({ name: "Alfie", role: "Chief", instructions: "Test", model: { model: "opus", provider: "claude" } });
+  ws.setBotToolPolicy(botId, "profile", "always", { scope: "family" });
   const chatId = ws.createChat(botId);
 
   await ws.send(chatId, "update profile");

@@ -163,11 +163,13 @@ export function nextExpiry(rows, linger = CARD_LINGER_MS) {
   return ends.length ? Math.min(...ends) : null;
 }
 
-const running = (run) => [...(run?.steps ?? [])].reverse().find((step) => step.status === "Running");
+const HIDDEN_STEP = /^(tool_search|tool_get|toolsearch|tool_call)$/i;
+const cardSteps = (run) => (run?.steps ?? []).filter((step) => !HIDDEN_STEP.test(String(step?.name ?? "").trim()));
+const running = (run) => [...cardSteps(run)].reverse().find((step) => step.status === "Running");
 function rowPhase(row, state) {
   if (row.request) return "needs-you";
   if (!row.working) return row.run.status === "Completed" ? "done" : "failed";
-  if (state.streams?.[row.chat.id] || (row.run.steps?.length ?? 0) > 0 || state.intents?.[row.chat.id]) return "working";
+  if (state.streams?.[row.chat.id] || cardSteps(row.run).length > 0 || state.intents?.[row.chat.id]) return "working";
   return "thinking";
 }
 const PLAIN = { "needs-you": "Needs you", thinking: "Thinking", working: "Working", done: "Done", failed: "Stopped" };
@@ -186,7 +188,8 @@ function rowLabel(row, state) {
   if (step) return clip(firstLine(step.label || step.name), 60) || "Working…";
   const intent = firstLine(state.intents?.[row.chat.id]);
   if (intent) return clip(intent, 60);
-  const last = row.run.steps?.[row.run.steps.length - 1];
+  const visible = cardSteps(row.run);
+  const last = visible[visible.length - 1];
   if (last) return clip(firstLine(last.label || last.name), 60) || "Working…";
   return "Thinking…";
 }
@@ -242,7 +245,7 @@ export function botCard(state, botId, { previews = true, now = Date.now(), linge
     return {
       id: row.chat.id,
       phase,
-      steps: row.run?.steps?.length ?? 0,
+      steps: cardSteps(row.run).length,
       startedAt: secs(row.run?.time ?? now),
       ...(row.ended !== undefined && { finishedAt: Math.max(secs(row.run.time), secs(row.ended)) }),
       ...(typeof model?.provider === "string" && model.provider && { provider: model.provider }),
@@ -272,7 +275,7 @@ export function botCard(state, botId, { previews = true, now = Date.now(), linge
         if (all && botOf(row)?.name) out.b = clip(botOf(row).name, 40);
         if (typeof model?.model === "string" && model.model) out.m = clip(model.model, 60);
         if (single && row.run) {
-          const steps = (row.run.steps ?? []).slice(-3).map((step) => ({ k: stepKind(step.name), l: clip(firstLine(step.label || step.name), 60) || "Step", d: step.status === "Running" ? 0 : /fail|error/i.test(step.status) ? 2 : 1, ...(step.started && { at: secs(step.started) }) }));
+          const steps = cardSteps(row.run).slice(-3).map((step) => ({ k: stepKind(step.name), l: clip(firstLine(step.label || step.name), 60) || "Step", d: step.status === "Running" ? 0 : /fail|error/i.test(step.status) ? 2 : 1, ...(step.started && { at: secs(step.started) }) }));
           if (steps.length) out.s = steps;
           if (row.working && !row.request) {
             const thought = latestThought(state.thinking?.[row.chat.id]);

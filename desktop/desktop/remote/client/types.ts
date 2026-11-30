@@ -693,6 +693,8 @@ export type Step = {
   agentId?: string;
   /** The step has a longer input or output than it carries here ("step-details-v1"): `link.step` reads them. */
   more?: boolean;
+  /** How this step was invoked when run through a deferral bridge (e.g. "tool_call"). */
+  via?: string;
 };
 /** One step's input and output, read when the step is opened (`link.step`). */
 export type StepDetail = { input?: string; output?: string };

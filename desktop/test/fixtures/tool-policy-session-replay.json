@@ -1,0 +1,63 @@
+{
+  "name": "Recorded 6-turn household & workspace session",
+  "description": "Replays a realistic 6-turn Botkins session across casual Q&A, calendar lookup, routine creation, workflow inspection, Today panel publishing, and a batched multi-tool call.",
+  "turns": [
+    {
+      "turn": 1,
+      "label": "Casual question (no deferred tools needed)",
+      "userPrompt": "Quick gut check — what's the best way to structure our Friday release checklist?",
+      "searches": [],
+      "gets": [],
+      "calls": []
+    },
+    {
+      "turn": 2,
+      "label": "Check calendar & weather/schedule",
+      "userPrompt": "What is on my calendar tomorrow morning?",
+      "searches": [
+        { "query": "calendar events", "family": "phone" }
+      ],
+      "gets": ["phone_calendar_events"],
+      "calls": ["phone_calendar_events"]
+    },
+    {
+      "turn": 3,
+      "label": "Inspect and create a routine",
+      "userPrompt": "List my routines and add a weekday 8:30am reminder to review open PRs.",
+      "searches": [
+        { "query": "list create routine schedule", "family": "routines" }
+      ],
+      "gets": ["routine_list", "routine_create"],
+      "calls": ["routine_list", "routine_create"]
+    },
+    {
+      "turn": 4,
+      "label": "Inspect workflows and publish Today panel",
+      "userPrompt": "Check active workflows and update my Today panel with the release status.",
+      "searches": [
+        { "query": "workflow list" },
+        { "query": "publish today panel", "family": "panels" }
+      ],
+      "gets": ["workflow_list", "today_publish"],
+      "calls": ["workflow_list", "today_publish"]
+    },
+    {
+      "turn": 5,
+      "label": "Follow-up using core always tools only (memory/wiki)",
+      "userPrompt": "Remember that I prefer Friday releases before 2pm, and check the release wiki page.",
+      "searches": [],
+      "gets": [],
+      "calls": ["memory_save", "wiki_search"]
+    },
+    {
+      "turn": 6,
+      "label": "Batched lookup across board & tasks",
+      "userPrompt": "Give me a quick snapshot of my Today board posts and open tasks.",
+      "searches": [
+        { "query": "board list tasks" }
+      ],
+      "gets": ["board_list", "task_list"],
+      "calls": ["board_list", "task_list"]
+    }
+  ]
+}

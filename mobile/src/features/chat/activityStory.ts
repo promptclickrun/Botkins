@@ -2,7 +2,7 @@
 // (the helpers and background commands a turn started) and the crew's lanes over time. Plain logic
 // with no imports from either app's framework: the same file is in desktop/src/ and in
 // mobile/src/features/chat/, and desktop/test/activity-story.test.mjs checks the two are equal.
-import { classifyStep, isStepCoveredByRail, parseStepInput, summarizeSteps, type StepKind } from "./activityModel";
+import { classifyStep, formatLookupLine, isLookupStep, isStepCoveredByRail, parseStepInput, summarizeSteps, type StepKind } from "./activityModel";
 
 /** What this file reads of a step. Both apps' `Step` fits it. */
 export type StoryStep = {
@@ -20,6 +20,8 @@ export type StoryStep = {
   background?: boolean;
   /** The computer can stop this one on its own ("stop-helper-v1"). */
   stoppable?: boolean;
+  /** How this step was invoked when delegated through a bridge (e.g. "tool_call"). */
+  via?: string;
 };
 export type StoryThought = { id: string; text: string; started: number; finished?: number };
 export type StoryHelper = {
@@ -102,10 +104,10 @@ export function isBackground(step: StoryStep): boolean {
   }
 }
 
-/** The bot's own steps for the story: not a helper's, not a background command's, not quiet bookkeeping, and not already drawn by an agent-message rail card. */
+/** The bot's own steps for the story: not a helper's, not a background command's, not quiet bookkeeping (lookups stay visible in the inspector), and not already drawn by an agent-message rail card. */
 export const storySteps = <S extends StoryStep>(steps: S[] | undefined, run?: Pick<StoryRun<S>, "steps" | "teamwork" | "taskHandoffs">): S[] => {
   const runWithSteps = run && !run.steps && steps ? { ...run, steps } : run;
-  return (steps ?? []).filter((step) => !step.agentId && !isBackground(step) && !!classifyStep(step) && !isStepCoveredByRail(step, runWithSteps));
+  return (steps ?? []).filter((step) => !step.agentId && !isBackground(step) && (!!classifyStep(step) || isLookupStep(step)) && !isStepCoveredByRail(step, runWithSteps));
 };
 function countKinds(steps: StoryStep[]): { kind: StepKind; count: number }[] {
   const counts = new Map<StepKind, number>();
@@ -162,10 +164,11 @@ export function storyChapters<S extends StoryStep>(run: StoryRun<S>, updates: St
       const parts = text ? thoughtHeading(chapter.thoughts[0].text) : undefined;
       const rest = chapter.thoughts.slice(1).map((thought) => flat(thought.text));
       const running = steps.some((step) => step.status === "Running");
+      const lookupCount = steps.filter((step) => isLookupStep(step)).length;
       return {
         key: chapter.key,
         at: chapter.at,
-        heading: parts?.heading || summarizeSteps(steps, { running }) || (chapter.items.length ? "Update" : "Working"),
+        heading: parts?.heading || summarizeSteps(steps, { running }) || (lookupCount ? formatLookupLine(lookupCount, { running }) : chapter.items.length ? "Update" : "Working"),
         ...(parts && { thought: { ids: chapter.thoughts.map((thought) => thought.id), text, snippet: [parts.snippet, ...rest].filter(Boolean).join(" ") } }),
         items: chapter.items,
         steps,

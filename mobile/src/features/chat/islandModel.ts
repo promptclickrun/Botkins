@@ -8,7 +8,7 @@
 // ended they fold into the receipt with the thinking, in the order they came.
 // No React Native imports, so tests/island.test.ts runs it. Island.tsx draws it.
 import type { Reasoning, Run, Step } from "@/link/types";
-import { isStepCoveredByRail } from "./activityModel";
+import { isBridgeWrapperTool, isLookupStep, isStepCoveredByRail } from "./activityModel";
 import { spentTime, stepCount } from "./fold";
 
 type IslandPrefs = { steps: string; thinking: string };
@@ -51,7 +51,7 @@ export function islandLines(run: Pick<Run, "steps" | "reasoning" | "teamwork" | 
   if (!run) return [];
   const lines: { at: number; order: number; line: IslandLine }[] = [];
   if (steps) for (const step of run.steps ?? []) {
-    if (isStepCoveredByRail(step, run)) continue;
+    if (isStepCoveredByRail(step, run) || isBridgeWrapperTool(step.name) || (isLookupStep(step) && step.status !== "Failed")) continue;
     lines.push({ at: step.started, order: 1, line: { kind: "step", key: "s:" + step.id, step } });
   }
   if (thoughts)

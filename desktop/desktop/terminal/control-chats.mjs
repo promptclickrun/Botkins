@@ -12,6 +12,7 @@ import { ControlError } from "./socket.mjs";
 import { isRoutineChat } from "../link/routine-chat.mjs";
 import { isSilentMessage } from "../link/silent-reply.mjs";
 import { withoutProactiveAlerts } from "../link/team.mjs";
+import { toolKind } from "../tool-kind.mjs";
 
 const MODES = ["default", "plan", "yolo"];
 const FLAGS = ["pinned", "archived", "unread"];
@@ -146,7 +147,7 @@ export function chatsApi({ workspace, handlers, bot }) {
       return { ...view(found, held()), ...(latest && { latestTurn: { id: latest.id, status: latest.status ?? null, ...(latest.time && { time: new Date(latest.time).toISOString() }) } }) };
     },
     /**
-     * A chat's latest messages, oldest first: { chatId, title, working, count, messages: [{ index, role, text, time }] }. `options`:
+     * A chat's latest messages, oldest first: { chatId, title, working, count, messages: [{ index, role, text, time, tools? }] }. `options`:
      * { last?: 1 to 100 (10), role?: "user" | "assistant" }. What a routine's script reads to see whether the person answered.
      */
     "chats.messages"([ref, options = {}]) {
@@ -155,8 +156,41 @@ export function chatsApi({ workspace, handlers, bot }) {
       const role = options?.role;
       if (role !== undefined && role !== "user" && role !== "assistant") throw new ControlError("A role is user or assistant.", "BAD_ARGUMENT");
       const shown = workspace.inChat(found.id, "owner") ? found : withoutProactiveAlerts(found);
+      const runById = new Map((state().runs ?? []).filter((run) => run?.chatId === found.id).map((run) => [run.id, run]));
+      const toolsOf = (runId) => {
+        if (!runId) return [];
+        const run = runById.get(runId);
+        if (!run) return [];
+        const seen = new Set();
+        const names = [];
+        for (const step of run.steps ?? []) {
+          const name = String(step?.name ?? "").trim();
+          if (!name || toolKind(name) === null || seen.has(name)) continue;
+          seen.add(name);
+          names.push(name);
+        }
+        if (!names.length && Array.isArray(run.usedTools)) {
+          for (const raw of run.usedTools) {
+            const name = String(raw ?? "").trim();
+            if (!name || toolKind(name) === null || seen.has(name)) continue;
+            seen.add(name);
+            names.push(name);
+          }
+        }
+        return names;
+      };
       const messages = shown.messages
-        .map((message, index) => ({ index, role: message.role, text: message.text ?? "", ...(message.time && { time: new Date(message.time).toISOString() }), interim: message.interim }))
+        .map((message, index) => {
+          const tools = message.role === "assistant" ? toolsOf(message.runId) : [];
+          return {
+            index,
+            role: message.role,
+            text: message.text ?? "",
+            ...(message.time && { time: new Date(message.time).toISOString() }),
+            ...(tools.length && { tools }),
+            interim: message.interim,
+          };
+        })
         .filter((message) => !message.interim && !isSilentMessage(message) && (message.role === "user" || message.role === "assistant") && (!role || message.role === role))
         .slice(-last)
         .map(({ interim, ...message }) => message);

@@ -22,6 +22,51 @@ const owners = new WeakMap();
 const pendingOwners = new WeakMap();
 // Pending rail entries whose tool handler ran over MCP without a toolCallId (matched on next start/complete).
 const pendingRailEntries = new WeakMap();
+// Runs whose tool_call bridge emits synthetic inner tool.execution_start/complete events directly.
+// On those runs, outer tool_call wrapper events are ignored so steps are never double-recorded.
+const bridgeManagedRuns = new WeakSet();
+// For non-bridge-managed runs (e.g. replays or tests), track synthetic inner step IDs expanded from an outer tool_call.
+const expandedOuterCalls = new WeakMap();
+const LOOKUP_TOOLS = new Set(["tool_search", "tool_get", "toolsearch"]);
+
+export function markBridgeManaged(run) {
+  if (run) bridgeManagedRuns.add(run);
+}
+export function isLookupToolName(name) {
+  return LOOKUP_TOOLS.has(String(name || "").toLowerCase());
+}
+function isToolCallWrapper(name, source) {
+  return !source && String(name || "").toLowerCase() === "tool_call";
+}
+function unpackToolCallArgs(args) {
+  if (!args || typeof args !== "object") return [];
+  if (Array.isArray(args.calls) && args.calls.length > 0) {
+    return args.calls
+      .filter((entry) => entry && typeof entry.name === "string" && entry.name.trim())
+      .map((entry) => ({
+        name: entry.name.trim(),
+        args: entry.args && typeof entry.args === "object" && !Array.isArray(entry.args) ? entry.args : {},
+      }));
+  }
+  if (typeof args.name === "string" && args.name.trim()) {
+    return [{
+      name: args.name.trim(),
+      args: args.args && typeof args.args === "object" && !Array.isArray(args.args) ? args.args : {},
+    }];
+  }
+  return [];
+}
+function parseBatchOutputs(rawOutput, count) {
+  if (rawOutput == null) return [];
+  let parsed = rawOutput;
+  if (typeof rawOutput === "string") {
+    try { parsed = JSON.parse(rawOutput); } catch { return []; }
+  }
+  if (parsed && typeof parsed === "object" && Array.isArray(parsed.results)) {
+    return parsed.results.slice(0, count);
+  }
+  return [];
+}
 export function associateHelper(run, instance, toolCallId) {
   if (!instance || !toolCallId) return;
   if (!owners.has(run)) owners.set(run, new Map());
@@ -97,6 +142,72 @@ export function recordActivity(run, { type, data, agentId }, notify) {
   const id = data?.toolCallId;
   if (!id || !type.startsWith("tool.")) return;
   run.steps ??= [];
+
+  // Never record raw `tool_call` wrapper steps. When the live bridge is active on this run,
+  // it emits synthetic inner events with `via: "tool_call"`. Otherwise (replays/tests),
+  // unwrap single and batched `tool_call` events into one step per inner call here.
+  const rawName = data.mcpToolName || data.toolName;
+  if (isToolCallWrapper(rawName, data.mcpServerName)) {
+    if (bridgeManagedRuns.has(run)) return;
+    let map = expandedOuterCalls.get(run);
+    if (type === "tool.execution_start") {
+      const innerCalls = unpackToolCallArgs(data.arguments);
+      if (!innerCalls.length) return;
+      if (!map) { map = new Map(); expandedOuterCalls.set(run, map); }
+      const existing = map.get(id);
+      if (existing) return;
+      const innerIds = [];
+      const owner = data.parentToolCallId ?? (agentId && helperId(run, agentId));
+      const now = Date.now();
+      for (let i = 0; i < innerCalls.length; i++) {
+        const inner = innerCalls[i];
+        const innerId = innerCalls.length === 1 ? `${id}:inner` : `${id}:inner:${i}`;
+        innerIds.push(innerId);
+        const step = {
+          id: innerId,
+          ...(owner && { agentId: owner }),
+          name: inner.name,
+          via: "tool_call",
+          ...(backgroundShell(inner.name, undefined, inner.args) && { background: true }),
+          label: toolLabel(inner.name, inner.args),
+          input: displayValue(inner.args, 12000),
+          status: "Running",
+          started: now,
+          lastActivity: now,
+        };
+        if (!owner && agentId) pendingOwners.set(step, agentId);
+        run.steps.push(step);
+        resolvePendingRailEntries(run, step);
+      }
+      map.set(id, innerIds);
+      notify();
+      return;
+    }
+    const innerIds = map?.get(id);
+    if (!innerIds?.length) return;
+    if (type === "tool.execution_complete") {
+      const rawOut = data.error?.message ?? data.result?.content ?? data.result?.detailedContent;
+      const batchResults = innerIds.length > 1 ? parseBatchOutputs(rawOut, innerIds.length) : [];
+      const now = Date.now();
+      for (let i = 0; i < innerIds.length; i++) {
+        const step = run.steps.find((s) => s.id === innerIds[i]);
+        if (!step || step.status === "Stopped") continue;
+        const item = batchResults[i];
+        const ok = item ? item.ok !== false : !!data.success;
+        step.status = ok ? "Done" : data.stopped ? "Stopped" : "Failed";
+        step.finished = now;
+        const itemOut = item ? (item.error ?? item.result) : rawOut;
+        if (itemOut != null && !step.output) step.output = displayValue(itemOut, 12000);
+        if (ok && !isLookupToolName(step.name)) {
+          run.usedTools ??= [];
+          if (!run.usedTools.includes(step.name)) run.usedTools.push(step.name);
+        }
+      }
+      notify();
+    }
+    return;
+  }
+
   let step = run.steps.find((s) => s.id === id);
   if (type === "tool.execution_start") {
     if (step) {
@@ -107,8 +218,9 @@ export function recordActivity(run, { type, data, agentId }, notify) {
       const args = data.arguments && typeof data.arguments === "object" && Object.keys(data.arguments).length ? data.arguments : null;
       const input = args ? displayValue(args, 12000) : step.input;
       const source = data.mcpServerName ?? step.source;
-      if (name === step.name && source === step.source && input === step.input) return;
-      Object.assign(step, { name, source, input, label: args ? toolLabel(name, args) : step.label, lastActivity: Date.now() });
+      const via = data.via ?? step.via;
+      if (name === step.name && source === step.source && input === step.input && via === step.via) return;
+      Object.assign(step, { name, source, ...(via && { via }), input, label: args ? toolLabel(name, args) : step.label, lastActivity: Date.now() });
       resolvePendingRailEntries(run, step);
       notify();
       return;
@@ -121,6 +233,7 @@ export function recordActivity(run, { type, data, agentId }, notify) {
       ...(owner && {agentId:owner}),
       name,
       source: data.mcpServerName,
+      ...(data.via && { via: data.via }),
       ...(backgroundShell(name, data.mcpServerName, data.arguments) && { background: true }),
       label: toolLabel(name, data.arguments),
       input: displayValue(data.arguments, 12000),
@@ -158,7 +271,7 @@ export function recordActivity(run, { type, data, agentId }, notify) {
       data.result?.content ??
       data.result?.detailedContent;
     if (output && !step.output) step.output = displayValue(output, 12000);
-    if (data.success) {
+    if (data.success && !isLookupToolName(step.name)) {
       run.usedTools ??= [];
       if (!run.usedTools.includes(step.name)) run.usedTools.push(step.name);
     }

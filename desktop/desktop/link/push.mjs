@@ -179,7 +179,7 @@ export function isCreatorReviewedWorkerRun(run, chat, state) {
 /** What a chat's Live Activity shows now. `previews` off keeps step names out of it. */
 export function activityState(state, chatId, run, previews) {
   const asked = (state.requests ?? []).some((request) => request.chatId === chatId);
-  const steps = run?.steps ?? [];
+  const steps = (run?.steps ?? []).filter((step) => !/^(tool_search|tool_get|toolsearch|tool_call)$/i.test(String(step?.name ?? "").trim()));
   const current = [...steps].reverse().find((step) => step.status === "Running") ?? steps[steps.length - 1];
   const startedAt = Math.floor((run?.time ?? Date.now()) / 1000);
   const base = { steps: steps.length, startedAt };

@@ -42,10 +42,13 @@ import {
   type ParsedStepInput,
   type StepKind,
   clipLines,
+  formatLookupLine,
   formatWorkingDuration,
   groupForOpenMode,
   isCodingKind,
+  isLookupStep,
   isStepCoveredByRail,
+  lookupSteps,
   parseStepInput,
   partitionForFoldMode,
   stepHeadline,
@@ -363,6 +366,7 @@ export function StepList({ steps, chatId, runId }: { steps: Step[]; chatId?: str
               <span>
                 <strong>{stepHeadline(s)}</strong>
                 {s.source && <small>{s.source}</small>}
+                {s.via && <small>via {s.via}</small>}
               </span>
               <em>
                 {s.status}
@@ -423,6 +427,7 @@ const KIND_ICONS: Record<string, typeof Wrench> = {
 /** The icon for what a step did: a server's tool, or a kind without its own icon, is a wrench. */
 export function stepIcon(step: Step) {
   if (step.source) return Wrench;
+  if (isLookupStep(step)) return Search;
   return KIND_ICONS[toolKind(step.name) ?? ""] ?? Wrench;
 }
 
@@ -895,9 +900,13 @@ export function ToolTrail({
   const hasSteps = (run.steps?.length ?? 0) > 0;
   const rawSteps = (run.steps ?? []).filter((step) => !isStepCoveredByRail(step, run));
   const shownSteps = visibleSteps(rawSteps);
-  const legacyTools = hasSteps ? undefined : run.usedTools;
+  const lookups = lookupSteps(rawSteps);
+  const legacyTools = hasSteps ? undefined : run.usedTools?.filter((name) => toolKind(name) !== null);
   const count = shownSteps.length || legacyTools?.length || 0;
-  if (!count) return null;
+  if (!count && !lookups.length) return null;
+  const lookupLine = lookups.length
+    ? formatLookupLine(lookups.length, { running: lookups.some((s) => s.status === "Running") })
+    : "";
 
   if (!fold) {
     const groups = groupForOpenMode(rawSteps);
@@ -941,6 +950,16 @@ export function ToolTrail({
     }
     return (
       <section className="tool-trail tool-trail-open" aria-label="Tool activity">
+        {lookupLine && (
+          <div className="open-work-group open-work-quiet">
+            <div className="open-work-head">
+              <span className="open-work-icon" aria-hidden="true">
+                <Search size={13} />
+              </span>
+              <span className="open-work-label">{lookupLine}</span>
+            </div>
+          </div>
+        )}
         {groups.map((g) => (
           <OpenWorkGroupRow key={g.id} group={g} chatId={run.chatId} runId={run.id} onToggle={onToggle} />
         ))}
@@ -979,7 +998,7 @@ export function ToolTrail({
 
     return (
       <section className="tool-trail tool-trail-fold work-live" aria-label="Tool activity">
-        {foldedSteps.length > 0 && (
+        {foldedSteps.length > 0 ? (
           <>
             <button className="fold-tool-line" aria-expanded={expanded} onClick={toggle}>
               <IconStack kinds={foldedKinds} size={11} />
@@ -992,6 +1011,14 @@ export function ToolTrail({
             </button>
             {expanded && <FoldBlockList blocks={partitionForFoldMode(foldedSteps)} chatId={run.chatId} runId={run.id} onToggle={onToggle} />}
           </>
+        ) : (
+          lookupLine && (
+            <div className="fold-tool-line quiet">
+              <Search size={12} aria-hidden="true" />
+              <span className="fold-line-label">{lookupLine}</span>
+              <span className="fold-line-meta">{duration(now - run.time)}</span>
+            </div>
+          )
         )}
         {liveCodingSteps.map((s) => {
           const parsed = parseStepInput(s);
@@ -1009,6 +1036,17 @@ export function ToolTrail({
   const blocks = partitionForFoldMode(rawSteps);
   const last = Math.max(run.time, ...rawSteps.map((s) => s.finished ?? s.started));
   const elapsed = (run.finished ?? last) - run.time;
+  if (!count && lookupLine) {
+    return (
+      <section className="tool-trail tool-trail-fold work-done" aria-label="Tool activity">
+        <div className="fold-tool-line quiet">
+          <Search size={12} aria-hidden="true" />
+          <span className="fold-line-label">{lookupLine}</span>
+          <span className="fold-line-meta">{duration(elapsed)}</span>
+        </div>
+      </section>
+    );
+  }
   const summary =
     run.summary ||
     summarizeSteps(shownSteps) ||

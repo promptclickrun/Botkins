@@ -53,8 +53,16 @@ import {
   normalizeFamilyId,
   normalizeToolSetting,
   policyFor as computeToolPolicy,
+  resolveBotToolSetting,
   summarizeBotTools,
 } from "./tool-policy.mjs";
+import {
+  BRIDGE_TOOL_NAMES,
+  createDeferralBridge,
+  formatDeferredPromptLine,
+  recentToolsForRun,
+  resolveDeferralMode,
+} from "./tool-defer.mjs";
 import { Vault } from "./vault.mjs";
 import { Frames } from "./frames.mjs";
 import { ClaudeArtifacts } from "./claude-artifacts.mjs";
@@ -833,6 +841,9 @@ export class Workspace {
     if (patch && Object.hasOwn(patch, "proactive")) this.proactive.sync();
     if (patch && Object.hasOwn(patch, "tasksCreatorReviewExisting") && patch.tasksCreatorReviewExisting === true) {
       this.tasks?.applyCreatorReviewMigration(true);
+    }
+    if (patch && Object.hasOwn(patch, "modelToolLoading")) {
+      this.sessionPrompts?.staleWhere(() => true);
     }
     this.save();
   }
@@ -1812,7 +1823,7 @@ export class Workspace {
    * changes in its turn's message. Nothing here depends on the turn: a session's turns (a person's,
    * a routine's) share one prompt. A panel's own chat and a helper are sessions of their own.
    */
-  instructionParts(chat, bot) {
+  instructionParts(chat, bot, { deferredToolsLine = "" } = {}) {
     const interactive = !chat.helper && !chat.panelId;
     const folder = this.artifactEvents.folder(chat, bot.id);
     const head =
@@ -1835,6 +1846,7 @@ export class Workspace {
     return {
       fixed: {
         head,
+        deferredTools: deferredToolsLine ? "\n" + deferredToolsLine : "",
         group: chat.groupInstructions || "",
         sessions: this.sessionSearch.context() + this.howTo.context(),
         extra: chat.extraInstructions || "",
@@ -1861,7 +1873,7 @@ export class Workspace {
   /** The instructions a session is given, from instructionParts (without the memory, which is the session's `context`). */
   composeInstructions({ fixed, live }) {
     // (A record from before working notes has no `notes` part: its session is told of it as a change.)
-    return fixed.head + live.project + live.space + fixed.group + live.team + live.subagents + live.wiki + (live.notes ?? "") + (fixed.sessions ?? "") + fixed.extra + (fixed.channel ?? "") + fixed.profile + fixed.own;
+    return fixed.head + (fixed.deferredTools ?? "") + live.project + live.space + fixed.group + live.team + live.subagents + live.wiki + (live.notes ?? "") + (fixed.sessions ?? "") + fixed.extra + (fixed.channel ?? "") + fixed.profile + fixed.own;
   }
   /** What a bot is told at the start of a conversation, as it is now. */
   instructionsFor(chat, bot) {
@@ -2103,6 +2115,8 @@ export class Workspace {
 
     if (!this.sqlite) this.save();
     else this.notify?.();
+    // Policy changes alter which tools are always loaded vs deferred (and the fixed deferred prompt line).
+    this.sessionPrompts?.staleWhere((record) => record.botId === bot.id);
     return this.botTools(bot.id);
   }
 
@@ -2199,6 +2213,129 @@ export class Workspace {
       return decision === "always" || decision === "deferred";
     });
     return this.wrapToolsForUsage(bot, allowed);
+  }
+
+  /**
+   * Cache-stable list of deferred tool families for this bot's fixed prompt line.
+   * Derived from the bot's saved policy over the tool catalog (plus any dynamic deferred family
+   * present in this turn) so the fixed prompt stays byte-identical across turns and changes only
+   * when the bot's tool policy changes.
+   */
+  deferredFamiliesForBot(bot, chat, deferredTools = []) {
+    if (!deferredTools.length) return [];
+    const families = new Set();
+    const policy = this.getBotToolPolicy(bot.id);
+    const catalog = this.toolCatalogEntries();
+    if (!chat?.helper && !chat?.panelId && catalog.length) {
+      for (const entry of catalog) {
+        if (!entry?.name || BRIDGE_TOOL_NAMES.has(entry.name)) continue;
+        const fam = this.toolFamilyFor(entry.name, entry.family);
+        const { setting } = resolveBotToolSetting(policy, entry.name, fam);
+        if (setting === "deferred" && fam) families.add(fam);
+      }
+    }
+    for (const tool of deferredTools) {
+      const fam = this.toolFamilyFor(tool.name, tool.family);
+      if (fam) families.add(fam);
+    }
+    return [...families].sort();
+  }
+
+  /**
+   * Partition this turn's allowed tools into `always` vs `deferred` and choose how deferred tools
+   * are exposed to `provider`:
+   *   - `"all"`: small/local models or explicit `modelToolLoading: "all"` — send all directly
+   *   - `"native-copilot"` / `"native-claude"`: native deferral (`defer: "never"` vs `"auto"`), no bridge
+   *   - `"bridge"`: send `"always"` tools directly + `tool_search` / `tool_get` / `tool_call`
+   * Never offers both native deferral and the bridge for the same tools.
+   */
+  prepareTurnTools(bot, chat, run, task, { provider = null, model = null, mcpTools = [] } = {}) {
+    const allTurnTools = [...this.sessionTools(bot, chat, run, task), ...mcpTools];
+    const pinnedTools = recentToolsForRun(this.state, { chat, run, task });
+    const alwaysTools = [];
+    const deferredTools = [];
+
+    for (const tool of allTurnTools) {
+      const decision = this.policyFor(bot, chat, run, task, tool.name, { tool, family: tool.family });
+      if (decision !== "always" && decision !== "deferred") continue;
+      if (decision === "always" || pinnedTools.has(tool.name)) {
+        alwaysTools.push(tool);
+      } else {
+        deferredTools.push(tool);
+      }
+    }
+
+    const mode = resolveDeferralMode({
+      providerId: provider?.id ?? "",
+      model,
+      settings: this.state.settings,
+      hasDeferred: deferredTools.length > 0,
+    });
+
+    if (mode === "all") {
+      return {
+        mode,
+        alwaysTools,
+        deferredTools,
+        pinnedTools,
+        allTurnTools,
+        deferredPromptLine: "",
+        exposed: [...alwaysTools, ...deferredTools].map((t) => ({ ...t, defer: "never" })),
+      };
+    }
+
+    if (mode === "native-copilot" || mode === "native-claude") {
+      return {
+        mode,
+        alwaysTools,
+        deferredTools,
+        pinnedTools,
+        allTurnTools,
+        deferredPromptLine: "",
+        exposed: [
+          ...alwaysTools.map((t) => ({ ...t, defer: "never" })),
+          ...deferredTools.map((t) => ({ ...t, defer: "auto" })),
+        ],
+      };
+    }
+
+    // Bridge mode: send only always tools directly + tool_search / tool_get / tool_call.
+    const onInnerEvent = (event) => {
+      if (task?.emitInnerToolEvent) {
+        task.emitInnerToolEvent(event);
+        return;
+      }
+      if (run) {
+        recordActivity(run, event, () => this.notify({ kind: "tool-step", runId: run.id, stepId: event?.data?.toolCallId }));
+        if (event.type === "tool.execution_start" || event.type === "tool.execution_complete") {
+          this.artifactEvents.tool(chat, bot.id, run, event);
+          this.saveSoon(run);
+        }
+      }
+    };
+    const bridgeTools = createDeferralBridge({
+      ws: this,
+      bot,
+      chat,
+      run,
+      task,
+      turnTools: allTurnTools,
+      deferredTools,
+      onInnerEvent,
+    });
+    const families = this.deferredFamiliesForBot(bot, chat, deferredTools);
+    return {
+      mode,
+      alwaysTools,
+      deferredTools,
+      pinnedTools,
+      allTurnTools,
+      deferredPromptLine: formatDeferredPromptLine(families),
+      exposed: [
+        ...alwaysTools.map((t) => ({ ...t, defer: "never" })),
+        ...bridgeTools,
+      ],
+    };
   }
   /**
    * The people a bot's turn works for, as far as spaces go: the chat's starter, and whoever wrote
@@ -2523,25 +2660,12 @@ export class Workspace {
     // Whether this turn's plugins may still run, asked by a hook that fires after the turn moved on.
     const pluginAuthorized = hooks ? () => this.plugins.authorizes(bot.id, pluginSpec.ids ?? []) : undefined;
     if (task && !chat.helper) Object.assign(task, { pluginHooks: hooks ?? null, pluginAuthorized: pluginAuthorized ?? null });
-    // What the session was told when it began, or what it begins with now (desktop/session-prompts.mjs).
-    const prompt = this.sessionPrompt(chat, bot, provider, hosted?.model ?? choice, providerSessionId, providerEstablished);
     // Servers with views (and the Composio tool) are run by Botkins, when they answer; their tools
     // come with Botkins' own below, and the harness doesn't get them (desktop/mcp-apps.mjs). Each
     // stays on the side it began the session on: one that doesn't answer now isn't handed to the
     // harness, where its tools would have other names. Its tools say so when they are called.
     const routed = allowMcp ? await (routing ?? this.mcpApps.prepare(bot)) : new Map();
     const ownServers = allowMcp ? this.integrations.serversFor(bot, { liveOAuth }) : {};
-    // (A server that isn't Botkins' yet, one that wasn't ready when the session began, goes to the
-    // harness until it is; it then stays Botkins', which changes the tool list once.)
-    const routes = prompt.record.routes;
-    const routesBefore = JSON.stringify(routes);
-    for (const name of routed.keys()) routes[name] = "botkins";
-    for (const name of Object.keys(ownServers)) if (routes[name] === "botkins") delete ownServers[name];
-    if (JSON.stringify(routes) !== routesBefore) this.sessionPrompts.save(prompt.key, prompt.record);
-    const mcpServers = {
-      ...ownServers,
-      ...(allowMcp && fullPlugins ? pluginSpec.mcpServers : {}),
-    };
     if (run && !run.panelId && !chat.helper && !access.member && !channelRestricted) {
       await this.claudeArtifacts.primeAvailability().catch(() => {});
     }
@@ -2554,7 +2678,27 @@ export class Workspace {
           }),
         )
       : [];
-    const current = [...this.sessionTools(bot, chat, run, task), ...mcpTools];
+    const prepared = this.prepareTurnTools(bot, chat, run, task, {
+      provider,
+      model: hosted?.model ?? choice,
+      mcpTools,
+    });
+    // What the session was told when it began, or what it begins with now (desktop/session-prompts.mjs).
+    const prompt = this.sessionPrompt(chat, bot, provider, hosted?.model ?? choice, providerSessionId, providerEstablished, {
+      deferredToolsLine: prepared.deferredPromptLine,
+    });
+    // (A server that isn't Botkins' yet, one that wasn't ready when the session began, goes to the
+    // harness until it is; it then stays Botkins', which changes the tool list once.)
+    const routes = prompt.record.routes;
+    const routesBefore = JSON.stringify(routes);
+    for (const name of routed.keys()) routes[name] = "botkins";
+    for (const name of Object.keys(ownServers)) if (routes[name] === "botkins") delete ownServers[name];
+    if (JSON.stringify(routes) !== routesBefore) this.sessionPrompts.save(prompt.key, prompt.record);
+    const mcpServers = {
+      ...ownServers,
+      ...(allowMcp && fullPlugins ? pluginSpec.mcpServers : {}),
+    };
+    const current = prepared.exposed;
     // Which of its tools are new to the session, and which this turn hasn't, said with the turn's message (tellSession).
     const listed = prompt.record.tools.map((tool) => tool.name);
     const tools = this.stableTools(prompt, current, allowMcp);
@@ -2626,9 +2770,9 @@ export class Workspace {
    * profile or the model changed. Returns { key, record, instructions, live, note }: `note` tells
    * the session what changed in the live parts since it was last told, or is "".
    */
-  sessionPrompt(chat, bot, provider, model, sessionId = chat.sessionId ?? chat.id, established = !!chat.established) {
+  sessionPrompt(chat, bot, provider, model, sessionId = chat.sessionId ?? chat.id, established = !!chat.established, { deferredToolsLine = "" } = {}) {
     const key = provider.id + ":" + sessionId;
-    const parts = this.instructionParts(chat, bot);
+    const parts = this.instructionParts(chat, bot, { deferredToolsLine });
     const basis = digest([
       parts.fixed, provider.id, model?.model ?? "", model?.source ?? "",
       // A space's panels are listed as the turn's people may see them: other people, another prompt.
@@ -3334,7 +3478,7 @@ export class Workspace {
       session = await this.openSession(view, bot, run, task);
       task.session = session;
       if (task.stopped) return "";
-      unsubscribe = this.listen(session, run, (event) => {
+      const handleMemberEvent = (event) => {
         const { type, data, agentId } = event;
         this.compacted(session, event);
         if (!event.agentId && !event.data?.parentToolCallId) {
@@ -3382,7 +3526,13 @@ export class Workspace {
             if (type === "tool.execution_start" || type === "tool.execution_complete") this.saveSoon(run);
           }
         }
-      });
+      };
+      task.emitInnerToolEvent = handleMemberEvent;
+      const unsubRaw = this.listen(session, run, handleMemberEvent);
+      unsubscribe = () => {
+        if (task.emitInnerToolEvent === handleMemberEvent) delete task.emitInnerToolEvent;
+        unsubRaw();
+      };
       const handoff = task.recovering ? "" : await this.todoHandoff(session, chat);
       if (task.stopped || this.closing) return "";
       const memberProviderId = session.providerId ?? member.sessionProvider;
@@ -3576,7 +3726,7 @@ export class Workspace {
         proposals ??= { candidates: [] };
         return;
       }
-      unsubscribe = this.listen(session, run, (event) => {
+      const handleTurnEvent = (event) => {
         this.compacted(session, event);
         if (!event.agentId && !event.data?.parentToolCallId) {
           if (event.type === "tool.execution_start") {
@@ -3615,7 +3765,13 @@ export class Workspace {
           if (event.type === "tool.execution_start" || event.type === "tool.execution_complete") this.saveSoon(run);
           else this.notify({ kind: "tool-step", runId: run.id, stepId: event.data.toolCallId });
         });
-      });
+      };
+      task.emitInnerToolEvent = handleTurnEvent;
+      const unsubTurnRaw = this.listen(session, run, handleTurnEvent);
+      unsubscribe = () => {
+        if (task.emitInnerToolEvent === handleTurnEvent) delete task.emitInnerToolEvent;
+        unsubTurnRaw();
+      };
       if (task.stopped) return;
       await this.applyChatMode(session, chat);
       let effect;

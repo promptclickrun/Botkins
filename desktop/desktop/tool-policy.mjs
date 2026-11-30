@@ -517,17 +517,31 @@ export function shortDescription(description, maxLen = 160) {
 export function buildCatalogEntry(tool, now = Date.now()) {
   const name = String(tool?.name ?? "").trim();
   const family = familyForTool(name, tool);
-  const description = typeof tool?.description === "string" ? tool.description : "";
-  const parameters = tool?.parameters && typeof tool.parameters === "object"
-    ? tool.parameters
-    : { type: "object", properties: {} };
-  const fullDefinition = { name, family, description, parameters };
+  const shortDesc = typeof tool?.shortDescription === "string" && tool.shortDescription.trim()
+    ? shortDescription(tool.shortDescription)
+    : shortDescription(typeof tool?.description === "string" ? tool.description : "");
+  const description = typeof tool?.fullDescription === "string" && tool.fullDescription.trim()
+    ? tool.fullDescription
+    : (typeof tool?.description === "string" ? tool.description : "");
+  const parameters = tool?.fullParameters && typeof tool.fullParameters === "object"
+    ? tool.fullParameters
+    : (tool?.parameters && typeof tool.parameters === "object"
+      ? tool.parameters
+      : { type: "object", properties: {} });
+  const inputExamples = Array.isArray(tool?.inputExamples) && tool.inputExamples.length ? tool.inputExamples : undefined;
+  const fullDefinition = {
+    name,
+    family,
+    description,
+    parameters,
+    ...(inputExamples && { input_examples: inputExamples }),
+  };
   const full_definition_json = JSON.stringify(fullDefinition);
   const hash = createHash("sha256").update(full_definition_json).digest("hex");
   return {
     name,
     family,
-    short_description: shortDescription(description),
+    short_description: shortDesc,
     full_definition_json,
     hash,
     updated_at: now,

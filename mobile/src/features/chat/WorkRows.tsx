@@ -10,6 +10,7 @@ import { View } from "react-native";
 import type { Step } from "@/link/types";
 import { T, Tap, useTheme } from "@/ui";
 import { Shimmer } from "@/ui/Shimmer";
+import { isLookupStep } from "./activityModel";
 import { stepKind, stepLabel } from "./turn";
 
 const ICONS: Record<string, LucideIcon> = {
@@ -28,9 +29,11 @@ const ICONS: Record<string, LucideIcon> = {
   panel: PanelsTopLeft,
 };
 
-/** The icon for a step: a server's tool is a plug, a kind without its own icon a wrench. */
+/** The icon for a step: a server's tool is a plug, a lookup is a magnifying glass, a kind without its own icon a wrench. */
 export function stepIcon(step: Pick<Step, "name" | "source">): LucideIcon {
-  return step.source ? Plug : (ICONS[stepKind(step)] ?? Wrench);
+  if (step.source) return Plug;
+  if (isLookupStep(step)) return Search;
+  return ICONS[stepKind(step)] ?? Wrench;
 }
 
 /** A step's row height. */

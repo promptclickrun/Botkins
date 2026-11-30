@@ -117,3 +117,45 @@ test("formatFeedWork works on linked run summaries and MockBackend supports fold
   assert.equal(backend.state.settings.foldThinking, false);
   await assert.rejects(backend.call("setPreferences", [{ foldThinking: "nope" }]));
 });
+
+test("mobile hides tool_call and folds tool_search/tool_get while displaying the 5 real deferred tools", () => {
+  assert.equal(toolKind("tool_call"), null);
+  assert.equal(toolKind("tool_search"), null);
+  assert.equal(toolKind("tool_get"), null);
+
+  const steps: Step[] = [
+    step("lu1", "tool_search", { input: JSON.stringify({ query: "routine calendar" }) }),
+    step("lu2", "tool_get", { input: JSON.stringify({ name: "routine_create" }) }),
+    step("wrap", "tool_call", { input: JSON.stringify({ name: "phone_calendar_events" }) }),
+    step("s1", "phone_calendar_events", { via: "tool_call" }),
+    step("s2", "routine_list", { via: "tool_call" }),
+    step("s3", "routine_create", { via: "tool_call" }),
+    step("s4", "workflow_list", { via: "tool_call" }),
+    step("s5", "today_publish", { via: "tool_call" }),
+  ];
+
+  const openGroups = groupForOpenMode(steps);
+  const shown = openGroups.flatMap((g) => g.steps.map((s) => s.name));
+  assert.deepEqual(shown, ["phone_calendar_events", "routine_list", "routine_create", "workflow_list", "today_publish"]);
+  assert.ok(!shown.includes("tool_call"));
+  assert.ok(!shown.includes("tool_search"));
+
+  const linked = baseParts(
+    {
+      runs: [
+        {
+          id: "r-mob-defer",
+          chatId: "c1",
+          title: "Weekly setup",
+          time: 1_795_000_003_000,
+          status: "Completed",
+          steps,
+        },
+      ],
+    },
+    {},
+  ).runs[0];
+  assert.equal(linked.stepCount, 5);
+  assert.ok(!linked.summary.includes("tool_call"));
+});
+

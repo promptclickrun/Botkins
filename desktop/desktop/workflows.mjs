@@ -2966,7 +2966,7 @@ export class Workflows {
       return await fn(args);
     };
 
-    const nodeSchema = {
+    const nodeSchemaFull = {
       type: "object",
       properties: {
         id: { type: "string", description: "Short unique node ID (e.g. 't1', 'agent1', 'cond1', 'out1')." },
@@ -2986,6 +2986,25 @@ export class Workflows {
       required: ["id", "kind"],
     };
 
+    const nodeSchemaCompact = {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        kind: { type: "string", enum: NODE_KINDS },
+        triggerKind: { type: "string", enum: TRIGGER_KINDS },
+        label: { type: "string" },
+        position: {
+          type: "object",
+          properties: { x: { type: "number" }, y: { type: "number" } },
+        },
+        config: {
+          type: "object",
+          description: "Kind-specific step config (call tool_get for full per-kind config fields and trigger variables).",
+        },
+      },
+      required: ["id", "kind"],
+    };
+
     const edgeSchema = {
       type: "object",
       properties: {
@@ -2996,6 +3015,23 @@ export class Workflows {
       },
       required: ["from", "to"],
     };
+
+    const WORKFLOW_CREATE_FULL_DESC =
+      "Create an event-based Workflow graph and show it live on the Routines › Workflows canvas. Rejects invalid graphs or broken/ambiguous {{field}} references; trigger fields are fixed per trigger kind (task: id,title,bot,from,to,result,problem,priority; schedule: local_date,local_time,weekday,run_time,timezone; manual: run_time,triggered_by; routine: routine_id,routine_name,bot,status,result,run_id,finished_at; chat: chat_id,chat_title,bot,sender,text,time; webhook: body,payload,method,received_at; github: event,repository,number,pull_request,title,body,url,state,author,sender,author_association,labels,added_label,assignees,base_branch,head_branch,head_sha,merged,review_state,review_body,comment_body,comment_url,check_conclusion,mention; channel: channel,connection,conversation,sender,text,isDirect,mentionsBot).";
+    const WORKFLOW_CREATE_EXAMPLES = [
+      {
+        name: "Triage new GitHub issues",
+        nodes: [
+          { id: "t1", kind: "trigger", triggerKind: "github", config: { repos: ["owner/repo"], events: ["issue.opened"] } },
+          { id: "a1", kind: "agent", config: { botName: "Glory", prompt: "Summarize issue #{{number}}: {{title}}", outputKey: "summary" } },
+          { id: "o1", kind: "output", config: { destination: "chat", botName: "Glory", template: "{{summary}}" } },
+        ],
+        edges: [
+          { from: "t1", to: "a1", branch: "default" },
+          { from: "a1", to: "o1", branch: "default" },
+        ],
+      },
+    ];
 
     tools.push(
       defineTool("workflow_list", {
@@ -3037,25 +3073,43 @@ export class Workflows {
       }),
       defineTool("workflow_create", {
         family: "workflows",
+        shortDescription: "Create an event-based Workflow graph on the Routines › Workflows canvas.",
         description:
-          "Create an event-based Workflow graph and show it live on the Routines › Workflows canvas. Rejects invalid graphs or broken/ambiguous {{field}} references; trigger fields are fixed per trigger kind (task: id,title,bot,from,to,result,problem,priority; schedule: local_date,local_time,weekday,run_time,timezone; manual: run_time,triggered_by; routine: routine_id,routine_name,bot,status,result,run_id,finished_at; chat: chat_id,chat_title,bot,sender,text,time; webhook: body,payload,method,received_at; github: event,repository,number,pull_request,title,body,url,state,author,sender,author_association,labels,added_label,assignees,base_branch,head_branch,head_sha,merged,review_state,review_body,comment_body,comment_url,check_conclusion,mention; channel: channel,connection,conversation,sender,text,isDirect,mentionsBot).",
+          "Create an event-based Workflow graph on the Routines › Workflows canvas. Rejects invalid graphs or broken/ambiguous {{field}} references. GitHub trigger fields include event, repository, number, author, author_association, labels, base_branch, head_branch, review_state, check_conclusion, mention.",
+        fullDescription: WORKFLOW_CREATE_FULL_DESC,
         parameters: {
           type: "object",
           properties: {
             name: { type: "string" },
             description: { type: "string" },
-            enabled: { type: "boolean", description: "Set false to create paused. Defaults to true." },
-            nodes: { type: "array", items: nodeSchema },
+            enabled: { type: "boolean", description: "Defaults to true." },
+            nodes: { type: "array", items: nodeSchemaCompact },
             edges: { type: "array", items: edgeSchema },
           },
           required: ["name", "nodes", "edges"],
         },
+        fullParameters: {
+          type: "object",
+          properties: {
+            name: { type: "string" },
+            description: { type: "string" },
+            enabled: { type: "boolean", description: "Set false to create paused. Defaults to true." },
+            nodes: { type: "array", items: nodeSchemaFull },
+            edges: { type: "array", items: edgeSchema },
+          },
+          required: ["name", "nodes", "edges"],
+        },
+        inputExamples: WORKFLOW_CREATE_EXAMPLES,
         handler: record("workflow_create", async (args) => wf.create(args, { strictFields: true })),
       }),
       defineTool("workflow_update", {
         family: "workflows",
+        shortDescription: "Update an existing workflow's name, nodes, edges, or enabled state.",
         description:
-          "Update an existing workflow's name, description, nodes, edges, or enabled state; updates the open canvas live and rejects broken or ambiguous {{field}} references.",
+          "Update an existing workflow's name, description, nodes, edges, or enabled state; updates the open canvas live and rejects broken {{field}} references.",
+        fullDescription:
+          "Update an existing workflow's name, description, nodes, edges, or enabled state; updates the open canvas live and rejects broken or ambiguous {{field}} references. " +
+          WORKFLOW_CREATE_FULL_DESC,
         parameters: {
           type: "object",
           properties: {
@@ -3063,11 +3117,24 @@ export class Workflows {
             name: { type: "string" },
             description: { type: "string" },
             enabled: { type: "boolean" },
-            nodes: { type: "array", items: nodeSchema },
+            nodes: { type: "array", items: nodeSchemaCompact },
             edges: { type: "array", items: edgeSchema },
           },
           required: ["id"],
         },
+        fullParameters: {
+          type: "object",
+          properties: {
+            id: { type: "string", description: "Workflow ID from workflow_list." },
+            name: { type: "string" },
+            description: { type: "string" },
+            enabled: { type: "boolean" },
+            nodes: { type: "array", items: nodeSchemaFull },
+            edges: { type: "array", items: edgeSchema },
+          },
+          required: ["id"],
+        },
+        inputExamples: [{ id: "wf_123", enabled: false }],
         handler: record("workflow_update", async ({ id, ...patch }) => wf.update(id, patch, { strictFields: true })),
       }),
       defineTool("workflow_run", {

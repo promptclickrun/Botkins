@@ -77,6 +77,36 @@ const blockSchema = {
     ),
   ],
 };
+const TODAY_PUBLISH_SHORT_DESC =
+  "Create or update a persistent panel on a space (this chat's space or the person's Today, not an inline chat card, launched app, or side pane tab). Reuse a stable key; omit revision to create, pass current revision to update.";
+const TODAY_PUBLISH_FULL_DESC =
+  "Create or update a persistent panel on a space (this chat's space or the person's Today, not an inline chat card, launched app, or side pane tab). Reuse a stable key; omit revision to create, pass current revision to update, and pass space (see space_list) for another space. For a custom view (a chart, a dashboard, a timeline, anything interactive) use an html block: one self-contained HTML page or fragment with inline CSS and JavaScript. It has no network, so use inline SVG or data: URLs. It is drawn inside the panel and should use the app's colors through the CSS variables --ink, --muted, --line, --paper and --accent, which follow light and dark. Put changing values in the block's `data` and read them with `await botkins.getData()`; on a later update send the html block with only `data` to keep the page. `botkins.sendAnswer(text)` puts text in the person's message box and `botkins.openLink(url)` asks to open a web page. A page people use together (a checklist, a tracker, a vote) keeps what they change with `botkins.state`: `await botkins.state.get()` answers the saved object, `botkins.state.set({ key: value }, \"Ticked Press kit\")` merges top-level keys for everyone (null removes one; the second argument is a few words that say what the person did), and `botkins.state.onChange(fn)` hears what someone else changed. Updating the panel keeps that state; pass `state` only to replace it. `asks` is an optional list of up to three short things (60 characters at most, plain words) that a person may want to ask you next about this panel; the app shows them under the panel. Leave `asks` out to keep the ones the panel has, or send an empty list to clear them. A key is yours within one space.";
+const RENDER_CARD_SHORT_DESC =
+  "Display a non-persistent inline card inside this chat message (not a persistent Today panel, side pane tab, or launched app window) with metrics, tables, bars, lists, Markdown or html blocks, plus optional reply buttons.";
+const RENDER_CARD_FULL_DESC =
+  "Display a non-persistent inline card inside this chat message (not a persistent Today panel, side pane tab, or launched app window) with metrics, tables, bars, lists, Markdown, progress, badges, line charts, or an html block (a self-contained page with inline CSS/JS and no network, as in today_publish). Optional reply buttons (up to 6) place a suggested reply in the composer.";
+const TODAY_PUBLISH_EXAMPLES = [
+  {
+    key: "sprint-status",
+    title: "Sprint Status",
+    blocks: [
+      { type: "metric", label: "Completed", value: "14 / 18", note: "2 days left" },
+      { type: "progress", label: "Release readiness", value: 78, max: 100 },
+      { type: "list", items: ["API tests passing", "Docs pending"] },
+    ],
+    asks: ["What is still blocking release?"],
+  },
+];
+const RENDER_CARD_EXAMPLES = [
+  {
+    title: "Deploy Check",
+    blocks: [
+      { type: "badges", items: [{ label: "CI Green", tone: "positive" }, { label: "Staging", tone: "accent" }] },
+      { type: "table", columns: ["Service", "Version"], rows: [["api", "2.4.1"], ["web", "2.4.1"]] },
+    ],
+    replies: ["Ship to production", "Hold for review"],
+  },
+];
 export const TONES = ["neutral", "positive", "warning", "negative", "accent"];
 export function textField(value, max, name) {
   if (typeof value !== "string" || !value.trim() || value.length > max)
@@ -553,13 +583,14 @@ export class Panels {
       if (!p || !mine().includes(p)) throw new Error("Unknown panel for this bot");
       return p;
     };
-    const tool = (name, description, properties, required, handler) =>
+    const tool = (name, description, properties, required, handler, extra = {}) =>
       defineTool(name, {
         family: "panels",
         description,
         parameters: object(properties, required),
         skipPermission: true,
         defer: "never",
+        ...extra,
         handler: (args) => {
           if (
             task.stopped ||
@@ -609,7 +640,7 @@ export class Panels {
       ),
       tool(
         "today_publish",
-"Create or update a persistent panel on a space (this chat's space or the person's Today, not an inline chat card, launched app, or side pane tab). Reuse a stable key; omit revision to create, pass current revision to update, and pass space (see space_list) for another space. For a custom view (a chart, a dashboard, a timeline, anything interactive) use an html block: one self-contained HTML page or fragment with inline CSS and JavaScript. It has no network, so use inline SVG or data: URLs. It is drawn inside the panel and should use the app's colors through the CSS variables --ink, --muted, --line, --paper and --accent, which follow light and dark. Put changing values in the block's `data` and read them with `await botkins.getData()`; on a later update send the html block with only `data` to keep the page. `botkins.sendAnswer(text)` puts text in the person's message box and `botkins.openLink(url)` asks to open a web page. A page people use together (a checklist, a tracker, a vote) keeps what they change with `botkins.state`: `await botkins.state.get()` answers the saved object, `botkins.state.set({ key: value }, \"Ticked Press kit\")` merges top-level keys for everyone (null removes one; the second argument is a few words that say what the person did), and `botkins.state.onChange(fn)` hears what someone else changed. Updating the panel keeps that state; pass `state` only to replace it. `asks` is an optional list of up to three short things (60 characters at most, plain words) that a person may want to ask you next about this panel; the app shows them under the panel. Leave `asks` out to keep the ones the panel has, or send an empty list to clear them. A key is yours within one space.",
+        TODAY_PUBLISH_SHORT_DESC,
         {
           key: string,
           space: string,
@@ -621,13 +652,18 @@ export class Panels {
         },
         ["key", "title", "blocks"],
         (args) => this.write(bot.id, chat.id, args, run, turn),
+        {
+          shortDescription: "Create or update a persistent panel on Today or a space.",
+          fullDescription: TODAY_PUBLISH_FULL_DESC,
+          inputExamples: TODAY_PUBLISH_EXAMPLES,
+        },
       ),
     ];
     if (!run?.panelId)
       tools.push(
         tool(
           "render_card",
-"Display a non-persistent inline card inside this chat message (not a persistent Today panel, side pane tab, or launched app window) with metrics, tables, bars, lists, Markdown or an html block (a self-contained page, as in today_publish). Optional reply buttons place a suggested reply in the composer.",
+          RENDER_CARD_SHORT_DESC,
           {
             title: string,
             blocks: { type: "array", items: blockSchema },
@@ -652,6 +688,11 @@ export class Panels {
             (run.cards ??= []).push(card);
             this.ws.save();
             return { displayed: card.title };
+          },
+          {
+            shortDescription: "Display a non-persistent inline card with metrics, tables, charts, or HTML inside this chat message.",
+            fullDescription: RENDER_CARD_FULL_DESC,
+            inputExamples: RENDER_CARD_EXAMPLES,
           },
         ),
         tool(

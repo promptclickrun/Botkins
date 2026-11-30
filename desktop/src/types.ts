@@ -3306,6 +3306,8 @@ export type Step = {
   stoppable?: boolean;
   /** The step's full input or output lives in SQLite and is read on demand when opened. */
   more?: boolean;
+  /** How this step was invoked when run through a deferral bridge (e.g. "tool_call"). */
+  via?: string;
 };
 export type Card = {
   id: string;

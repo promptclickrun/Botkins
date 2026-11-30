@@ -995,7 +995,11 @@ export function handleChatA2uiAction(ws, chatId, rawPayload, actor = "owner") {
   return { ...res, turn };
 }
 
-const RENDER_UI_DESCRIPTION =
+const RENDER_UI_SHORT_DESCRIPTION =
+  "Render or update an interactive A2UI v1.0 UI surface inline inside this chat message (inputs, forms, Tabs, Modals, live data, clickable Actions). Choose render_ui over render_card for interactive UIs; pass A2UI v1.0 envelope messages. " +
+  `Catalogs: Basic (${A2UI_BASIC_CATALOG_ID}), Botkins (${A2UI_BOTKINS_CATALOG_ID}).`;
+
+const RENDER_UI_FULL_DESCRIPTION =
   "Render or update an interactive A2UI v1.0 UI surface inline inside this chat message (works natively on desktop and mobile). " +
   "Choose render_ui over render_card when you want interactive inputs (TextField, CheckBox, ChoicePicker, Slider, DateTimeInput), " +
   "multi-step forms, Tabs, Modals, live data-bound updates, rich Botkins operational components, two-way function calls, or Action buttons whose clicks return structured action events + dataModel back to you. " +
@@ -1008,6 +1012,28 @@ const RENDER_UI_DESCRIPTION =
   "Dynamic bindings use {\"@path\": \"/pointer\"} or {\"@call\": \"formatString\", \"args\": {...}}. " +
   "Do NOT include \"theme\" on createSurface. By default only the host owner can trigger follow-up turns on a surface; pass allowMembers: true to opt shared chat members in (rate-limited).";
 
+const RENDER_UI_EXAMPLES = [
+  {
+    messages: [
+      {
+        version: "1.0",
+        createSurface: {
+          surfaceId: "poll-1",
+          catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+          sendDataModel: true,
+          components: [
+            { id: "root", component: "Column", children: ["q", "btn"] },
+            { id: "q", component: "Text", text: "Deploy now?" },
+            { id: "btn", component: "Button", child: "btn_t", variant: "primary", action: { event: { name: "confirm" } } },
+            { id: "btn_t", component: "Text", text: "Deploy" },
+          ],
+          dataModel: {},
+        },
+      },
+    ],
+  },
+];
+
 const A2UI_RESPOND_DESCRIPTION =
   "Respond to an A2UI v1.0 `callAgentFunction` request from a surface in this chat. " +
   "Provide the exact `functionCallId` and either `value` (validated against the function's declared catalog returnType) or `error` ({ code, message }).";
@@ -1018,15 +1044,37 @@ export function a2uiTools(ws, bot, chat, run, task) {
   return [
     defineTool("render_ui", {
       family: "a2ui",
-      description: RENDER_UI_DESCRIPTION,
+      shortDescription: "Render or update an interactive A2UI v1.0 UI surface inline in chat (forms, inputs, tabs, live data, actions).",
+      description: RENDER_UI_SHORT_DESCRIPTION,
+      fullDescription: RENDER_UI_FULL_DESCRIPTION,
       parameters: {
         type: "object",
         properties: {
           messages: {
             type: "array",
+            description: "Array of A2UI v1.0 envelope messages (createSurface, updateComponents, updateDataModel, deleteSurface, callRendererFunction, agentFunctionResponse).",
+            items: { type: "object" },
+          },
+          allowMembers: {
+            type: "boolean",
+            description: "Allow non-owner shared chat members to trigger follow-up turns (default false).",
+          },
+          inlineCatalogs: {
+            type: "array",
+            description: "Optional inline A2UI v1.0 catalog definitions.",
+            items: { type: "object" },
+          },
+        },
+        required: ["messages"],
+        additionalProperties: false,
+      },
+      fullParameters: {
+        type: "object",
+        properties: {
+          messages: {
+            type: "array",
             description:
-              "Array of A2UI v1.0 agent-to-renderer messages. Example: " +
-              '[{"version":"1.0","createSurface":{"surfaceId":"poll-1","catalogId":"https://botkins.app/a2ui/catalog/v1.json","sendDataModel":true,"components":[{"id":"root","component":"Column","children":["q","btn"]},{"id":"q","component":"Text","text":"Deploy now?"},{"id":"btn","component":"Button","child":"btn_t","variant":"primary","action":{"event":{"name":"confirm"}}},{"id":"btn_t","component":"Text","text":"Deploy"}],"dataModel":{}}}]',
+              "Array of A2UI v1.0 agent-to-renderer messages (version: \"1.0\" with createSurface, updateComponents, updateDataModel, deleteSurface, callRendererFunction, or agentFunctionResponse).",
             items: { type: "object" },
           },
           allowMembers: {
@@ -1042,6 +1090,7 @@ export function a2uiTools(ws, bot, chat, run, task) {
         required: ["messages"],
         additionalProperties: false,
       },
+      inputExamples: RENDER_UI_EXAMPLES,
       skipPermission: true,
       defer: "never",
       handler: (args) => {
