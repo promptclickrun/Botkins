@@ -1,0 +1,135 @@
+/* Per-bot Tools policy screen (Settings › Bots & capabilities › Tools). */
+
+.bot-tools-family-row {
+  appearance: none;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.bot-tools-family-row:hover {
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+
+.bot-tools-family-row:active {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+
+.bot-tools-family-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.bot-tools-family-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bot-tools-back-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.bot-tools-back {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px 5px 6px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.bot-tools-back:hover {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+
+.bot-tools-back:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.bot-tools-header-count {
+  font-size: 12.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.bot-tools-name {
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.bot-tools-segment {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.bot-tools-segment button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 5px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 110ms ease, color 110ms ease, box-shadow 110ms ease;
+}
+
+.bot-tools-segment button:hover {
+  color: var(--ink);
+}
+
+.bot-tools-segment button.active {
+  background: var(--paper, var(--surface));
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+}
+
+.bot-tools-segment button.active.off {
+  color: var(--danger, #c53030);
+}
+
+.bot-tools-segment button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.bot-tools-error {
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--danger, #c53030) 10%, transparent);
+  color: var(--danger, #c53030);
+  font-size: 13px;
+}

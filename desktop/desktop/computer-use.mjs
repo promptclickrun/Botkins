@@ -900,10 +900,12 @@ export class ComputerUse {
    * Curated local computer-use tools. Only exposed when `settings.computerUse === true`
    * and the turn belongs to an owner chat (never member/shared chats or helper chats).
    */
-  tools(bot, chat, run, task) {
-    if (!this.enabled()) return [];
-    if (!chat || chat.helper) return [];
-    if (this.ws.accessForTurn(chat, task).member) return [];
+  tools(bot, chat, run, task, { catalog = false } = {}) {
+    if (!catalog) {
+      if (!this.enabled()) return [];
+      if (!chat || chat.helper) return [];
+      if (this.ws.accessForTurn(chat, task).member) return [];
+    }
     const isActive = () =>
       !(task?.stopped || task?.ended || this.ws.closing || (run && this.ws.active?.get(chat.id) !== task));
     const checkActive = () => {
@@ -930,6 +932,7 @@ export class ComputerUse {
 
     return [
       defineTool("computer_apps", {
+        family: "computerUse",
         description:
           "List running desktop applications and their PIDs/windows on this computer. Read-only. Call this first to find an app's pid before computer_observe.",
         parameters: {
@@ -947,6 +950,7 @@ export class ComputerUse {
           }),
       }),
       defineTool("computer_observe", {
+        family: "computerUse",
         description:
           "Inspect one native desktop app window via accessibility tree (get_window_state) and return element_token handles for computer_act. Omits screenshot pixels by default to save context; pass include_screenshot: true only when you need to visually verify layout.",
         parameters: {
@@ -969,6 +973,7 @@ export class ComputerUse {
           }),
       }),
       defineTool("computer_act", {
+        family: "computerUse",
         description:
           "Perform one native desktop UI action on an app window (click, double_click, right_click, type_text, press_key, hotkey, scroll, drag, set_value). Prefer element_token from computer_observe over raw x/y pixels. Defaults to delivery_mode: \"background\" so the person's mouse and focus stay untouched. Never use type_text on password/secure fields — use request_secure_input with operation: \"native_fill\" instead. Returns cua-driver effect and escalation fields verbatim.",
         parameters: {
@@ -1027,6 +1032,7 @@ export class ComputerUse {
           }),
       }),
       defineTool("computer_desktop", {
+        family: "computerUse",
         description:
           "Read the current desktop overview (visible windows, active app, displays) via get_desktop_state. Read-only. Omits screenshot pixels by default unless include_screenshot: true.",
         parameters: {

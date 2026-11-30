@@ -637,6 +637,7 @@ export class Tasks {
     let created = 0;
     const tool = (name, description, properties, required, handler) =>
       defineTool(name, {
+        family: "tasks",
         description,
         parameters: { type: "object", properties, required, additionalProperties: false },
         skipPermission: true,

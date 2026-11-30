@@ -76,10 +76,11 @@ export class Connects {
   }
 
   /** The bot's tool, in a turn that may use the computer's Composio tool. */
-  tools(bot, chat, run, task) {
-    if (!run || run.panelId || !this.serverFor(bot, chat, task)) return [];
+  tools(bot, chat, run, task, { catalog = false } = {}) {
+    if (!catalog && (!run || run.panelId || !this.serverFor(bot, chat, task))) return [];
     return [
       defineTool("request_app_connection", {
+        family: "composio",
         description:
           "Show a Botkins Connect card in chat to authorize a Composio app (overrides upstream Composio redirect-link instructions; never share a raw connection URL or secrets in chat). Pass the Composio toolkit slug (github, gmail, slack, …). When the status is \"connected\" or \"ready\", use the app's tools now. When it is \"needed\", end your reply by telling the person to press Connect; the chat continues by itself once the app is connected. When it is \"sign_in\", tell the person to sign in with Composio in Marketplace › Apps first.",
         parameters: { type: "object", properties: { app: { type: "string" } }, required: ["app"], additionalProperties: false },

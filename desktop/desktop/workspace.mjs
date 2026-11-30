@@ -15,10 +15,12 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
 
 import { Panels, textField } from "./panels.mjs";
 import { isSilent, mayBeSilent, visibleStream } from "./link/silent-reply.mjs";
@@ -42,6 +44,17 @@ import { Notes } from "./notes.mjs";
 import { MacTools, macToolsField } from "./mactools.mjs";
 import { PhoneTools } from "./phonetools.mjs";
 import { BrowserExtensionTools } from "./browsertools.mjs";
+import { DEVICE_TOOLS } from "./link/device.mjs";
+import { BROWSER_TOOLS } from "./link/browser.mjs";
+import {
+  TOOL_FAMILIES,
+  buildCatalogEntry,
+  familyForTool,
+  normalizeFamilyId,
+  normalizeToolSetting,
+  policyFor as computeToolPolicy,
+  summarizeBotTools,
+} from "./tool-policy.mjs";
 import { Vault } from "./vault.mjs";
 import { Frames } from "./frames.mjs";
 import { ClaudeArtifacts } from "./claude-artifacts.mjs";
@@ -201,6 +214,17 @@ function mergeMessages(first, all) {
     context: all.map((each) => each.refs.context).filter(Boolean).join("") || undefined,
   };
 }
+
+const WRAPPED_USAGE_HANDLERS = new WeakSet();
+const WORKSPACE_APP_VERSION = (() => {
+  try {
+    const pkgPath = join(dirname(fileURLToPath(import.meta.url)), "..", "package.json");
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+    return typeof pkg?.version === "string" && pkg.version ? pkg.version : "0.0.0";
+  } catch {
+    return "0.0.0";
+  }
+})();
 
 export class Workspace {
   /**
@@ -517,6 +541,10 @@ export class Workspace {
       this.watchdogTimer = setInterval(() => this.checkWatchdog(), this.watchdogIntervalMs);
       this.watchdogTimer.unref?.();
     }
+    this.appVersion = options?.appVersion ?? WORKSPACE_APP_VERSION;
+    this.toolCatalog = [];
+    this.toolCatalogByName = new Map();
+    this.rebuildToolCatalog({ version: this.appVersion });
     this.save();
   }
 
@@ -1836,6 +1864,273 @@ export class Workspace {
   instructionsFor(chat, bot) {
     return this.composeInstructions(this.instructionParts(chat, bot));
   }
+  /**
+   * Collect live tool definitions from all Botkins tool modules for `tool_catalog` rebuilding.
+   * The live modules are the source of truth; SQLite `tool_catalog` is a cache rebuilt at startup
+   * and on version change.
+   */
+  collectLiveToolDefinitions() {
+    const probeBot = this.state.bots[0] ?? { id: "__catalog__", name: "Catalog" };
+    const probeChat = { id: "__catalog_chat__", botId: probeBot.id, messages: [] };
+    const probeRun = { id: "__catalog_run__", chatId: probeChat.id, status: "Working" };
+    const probeTask = { stopped: true, ended: true };
+    const safe = (fn) => {
+      try {
+        const list = fn();
+        return Array.isArray(list) ? list : [];
+      } catch {
+        return [];
+      }
+    };
+    const raw = [
+      ...safe(() => this.projects.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
+      ...safe(() => this.memory.tools(probeBot, probeChat, probeRun, probeTask)),
+      ...safe(() => this.wiki.tools(probeBot, probeChat, probeRun, probeTask)),
+      ...safe(() => this.notes.tools(probeBot, probeChat, probeRun, probeTask)),
+      ...safe(() => this.sessionSearch.tools(probeBot, probeChat, probeRun, probeTask)),
+      ...safe(() => this.howTo.tools(probeBot, probeChat, probeRun, probeTask)),
+      ...safe(() => pluginTools(this, probeBot, probeChat, probeRun, probeTask)),
+      ...safe(() => scriptCommandTools(this, probeBot, probeChat, probeRun, probeTask)),
+      ...safe(() => this.secureInputs.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
+      ...safe(() => updateTools(this.updates, probeChat, probeRun, probeTask, () => probeTask, { catalog: true })),
+      ...safe(() => this.panels.tools(probeBot, probeChat, probeRun, probeTask)),
+      ...safe(() => a2uiTools(this, probeBot, probeChat, probeRun, probeTask)),
+      ...safe(() => this.panels.routines.tools(probeBot, probeChat, probeRun, probeTask)),
+      ...safe(() => this.workflows.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
+      ...safe(() => this.mac.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
+      ...DEVICE_TOOLS.map((t) => ({ name: t.name, family: "phone", description: t.description, parameters: t.parameters })),
+      ...safe(() => this.phone.listed()).map((t) => ({ name: t.name, family: "phone", description: t.description, parameters: t.parameters })),
+      ...BROWSER_TOOLS.map((t) => ({ name: t.name, family: "browser", description: t.description, parameters: t.parameters })),
+      ...safe(() => this.browser.listed()).map((t) => ({ name: t.name, family: "browser", description: t.description, parameters: t.parameters })),
+      ...safe(() => this.computerUse.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
+      ...safe(() => this.board.tools(probeBot, probeChat, probeRun, probeTask)),
+      ...safe(() => this.apps.tools(probeBot, probeChat, probeRun, probeTask)),
+      ...safe(() => this.claudeArtifacts.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
+      ...safe(() => this.connects.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
+      ...safe(() => reactionTool(this, probeBot, probeChat, probeRun, probeTask)),
+      ...safe(() => this.sidepane.tools(probeBot, probeChat, probeRun, probeTask)),
+      ...safe(() => this.tasks.tools(probeBot, probeChat, probeRun, probeTask)),
+      ...safe(() => this.teamwork.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
+      ...safe(() => this.subagents.tools(probeBot, probeChat, probeRun, probeTask)),
+    ];
+    const byName = new Map();
+    for (const tool of raw) {
+      if (!tool?.name || byName.has(tool.name)) continue;
+      byName.set(tool.name, tool);
+    }
+    return [...byName.values()];
+  }
+
+  /**
+   * Rebuild the tool catalog cache from the live tool modules.
+   * Called automatically on workspace startup and whenever the app version changes.
+   */
+  rebuildToolCatalog({ version = this.appVersion, now = Date.now(), extraTools = [] } = {}) {
+    const live = this.collectLiveToolDefinitions();
+    const seen = new Set(live.map((t) => t.name));
+    for (const tool of extraTools ?? []) {
+      if (tool?.name && !seen.has(tool.name)) {
+        seen.add(tool.name);
+        live.push(tool);
+      }
+    }
+    const entries = live.map((tool) => buildCatalogEntry(tool, now));
+    this.toolCatalog = entries;
+    this.toolCatalogByName = new Map(entries.map((entry) => [entry.name, entry]));
+    if (this.sqlite) {
+      return this.sqlite.rebuildToolCatalog(entries, { version: version ?? this.appVersion, now });
+    }
+    return { total: entries.length, added: entries.length, updated: 0, removed: 0, unchanged: 0 };
+  }
+
+  /** Current catalog entries (from SQLite when active, else in-memory cache). */
+  toolCatalogEntries() {
+    if (this.sqlite) {
+      const rows = this.sqlite.listToolCatalog();
+      if (rows.length) return rows;
+    }
+    return this.toolCatalog ?? [];
+  }
+
+  /** Resolve a tool's canonical family from the live catalog or static fallback. */
+  toolFamilyFor(toolName, explicitFamily = null) {
+    if (explicitFamily) return normalizeFamilyId(explicitFamily) ?? explicitFamily;
+    const entry = this.toolCatalogByName?.get(toolName);
+    if (entry?.family) return entry.family;
+    return familyForTool(toolName);
+  }
+
+  /** Read a bot's persisted tool policy overrides (`{ families, tools }`). */
+  getBotToolPolicy(botId) {
+    if (this.sqlite) return this.sqlite.getBotToolPolicy(botId);
+    const stored = this.state.toolPolicies?.[botId];
+    return {
+      families: { ...(stored?.families ?? {}) },
+      tools: { ...(stored?.tools ?? {}) },
+    };
+  }
+
+  /** Read a bot's tool usage counters (`{ [toolName]: { count, lastUsed } }`). */
+  getToolUsage(botId) {
+    if (this.sqlite) return this.sqlite.getToolUsage(botId);
+    const stored = this.state.toolUsage?.[botId];
+    if (!stored || typeof stored !== "object") return {};
+    const out = {};
+    for (const [tool, stats] of Object.entries(stored)) {
+      if (!stats || typeof stats !== "object") continue;
+      out[tool] = { count: Number(stats.count) || 0, lastUsed: Number(stats.lastUsed ?? stats.last_used) || 0 };
+    }
+    return out;
+  }
+
+  /**
+   * Record one execution of `toolName` by `botId` in `tool_usage` (SQLite) and JSON state fallback.
+   */
+  recordToolUsage(botId, toolName, at = Date.now()) {
+    if (!botId || !toolName) return;
+    const ts = Math.floor(Number(at) || Date.now());
+    if (this.sqlite) {
+      this.sqlite.incrementToolUsage(botId, toolName, ts);
+      return;
+    }
+    const all = (this.state.toolUsage ??= {});
+    const perBot = (all[botId] ??= {});
+    const prev = perBot[toolName] ?? { count: 0, lastUsed: 0 };
+    perBot[toolName] = { count: (Number(prev.count) || 0) + 1, lastUsed: Math.max(Number(prev.lastUsed) || 0, ts) };
+    this.saveSoon();
+  }
+
+  /** Wrap each tool's handler once to increment `tool_usage` on every invocation. */
+  wrapToolsForUsage(bot, tools) {
+    if (!bot?.id || !Array.isArray(tools) || !tools.length) return tools;
+    return tools.map((tool) => {
+      if (!tool || typeof tool.handler !== "function" || WRAPPED_USAGE_HANDLERS.has(tool.handler)) return tool;
+      const origHandler = tool.handler;
+      const wrapped = (...args) => {
+        try {
+          this.recordToolUsage(bot.id, tool.name);
+        } catch {
+          // Usage accounting must never fail a tool call.
+        }
+        return origHandler(...args);
+      };
+      WRAPPED_USAGE_HANDLERS.add(wrapped);
+      return { ...tool, handler: wrapped };
+    });
+  }
+
+  /**
+   * Single-source tool policy decision for PR 1 (`sessionTools`/`openSession`) and PR 2 (`tool_call`).
+   * Combines the bot's saved tool policy with turn-kind cuts (helper, routine, task, panel, member,
+   * channel) and member roles (`team-turn.mjs:turnAccess`).
+   *
+   * @returns {"always" | "deferred" | "off" | "denied"}
+   */
+  policyFor(bot, chat, run, task, toolName, opts = {}) {
+    const botObj = typeof bot === "string" ? this.state.bots.find((b) => b.id === bot) ?? { id: bot } : bot;
+    const family = this.toolFamilyFor(toolName, opts.family);
+    const tool = opts.tool ?? (family ? { name: toolName, family } : null);
+    return computeToolPolicy(this, botObj, chat, run, task, toolName, { tool });
+  }
+
+  /** Structured per-bot tool policy overview grouped by family for desktop, mobile and CLI. */
+  botTools(botId) {
+    const bot = this.bot(botId);
+    const catalog = this.toolCatalogEntries();
+    const policy = this.getBotToolPolicy(bot.id);
+    const usage = this.getToolUsage(bot.id);
+    return summarizeBotTools(bot, catalog, policy, usage);
+  }
+
+  /**
+   * Set a bot's tool policy for a family or a single tool (`always`, `deferred`, or `off`).
+   * Stored in SQLite `bot_tool_policy` (or `state.toolPolicies` on the JSON backend), never AGENTS.md.
+   */
+  setBotToolPolicy(botId, target, setting, { scope } = {}) {
+    const bot = this.bot(botId);
+    const rawTarget = String(target ?? "").trim();
+    if (!rawTarget) throw new Error("Choose a tool family or tool name.");
+    const clear = setting === null || setting === undefined || setting === "default";
+    const normalized = clear ? null : normalizeToolSetting(setting);
+    if (!clear && !normalized) {
+      throw new Error(`Invalid tool setting "${setting}". Use always, deferred, or off.`);
+    }
+
+    const catalog = this.toolCatalogEntries();
+    const catalogNames = new Set(catalog.map((e) => e.name));
+    const catalogFamilies = new Set([...TOOL_FAMILIES.map((f) => f.id), ...catalog.map((e) => e.family)]);
+
+    let resolvedScope = scope === "family" || scope === "tool" ? scope : null;
+    let resolvedTarget = rawTarget;
+
+    if (resolvedScope === "family") {
+      const fam = normalizeFamilyId(rawTarget) ?? (catalogFamilies.has(rawTarget) ? rawTarget : null);
+      if (!fam || !catalogFamilies.has(fam)) throw new Error(`Unknown tool family "${rawTarget}".`);
+      resolvedTarget = fam;
+    } else if (resolvedScope === "tool") {
+      if (!catalogNames.has(rawTarget) && !/^[a-z0-9_.:-]+$/i.test(rawTarget)) {
+        throw new Error(`Unknown tool "${rawTarget}".`);
+      }
+      resolvedTarget = rawTarget;
+    } else {
+      const fam = normalizeFamilyId(rawTarget) ?? (catalogFamilies.has(rawTarget) ? rawTarget : null);
+      if (fam && catalogFamilies.has(fam) && !catalogNames.has(rawTarget)) {
+        resolvedScope = "family";
+        resolvedTarget = fam;
+      } else if (catalogNames.has(rawTarget)) {
+        resolvedScope = "tool";
+        resolvedTarget = rawTarget;
+      } else {
+        throw new Error(`Unknown tool or family "${rawTarget}".`);
+      }
+    }
+
+    if (this.sqlite) {
+      this.sqlite.setBotToolPolicy(bot.id, resolvedScope, resolvedTarget, normalized);
+    }
+    const all = (this.state.toolPolicies ??= {});
+    const entry = (all[bot.id] ??= { families: {}, tools: {} });
+    const bucket = resolvedScope === "family" ? (entry.families ??= {}) : (entry.tools ??= {});
+    if (normalized === null) delete bucket[resolvedTarget];
+    else bucket[resolvedTarget] = normalized;
+    if (!Object.keys(entry.families ?? {}).length && !Object.keys(entry.tools ?? {}).length) {
+      delete all[bot.id];
+    }
+    if (!Object.keys(all).length) delete this.state.toolPolicies;
+
+    if (!this.sqlite) this.save();
+    else this.notify?.();
+    return this.botTools(bot.id);
+  }
+
+  /** Clean up saved tool policies and usage when a bot is deleted. */
+  deleteBotToolPolicies(botId) {
+    if (!botId) return;
+    if (this.sqlite) this.sqlite.deleteBotToolPolicies(botId);
+    if (this.state.toolPolicies) {
+      delete this.state.toolPolicies[botId];
+      if (!Object.keys(this.state.toolPolicies).length) delete this.state.toolPolicies;
+    }
+    if (this.state.toolUsage) {
+      delete this.state.toolUsage[botId];
+      if (!Object.keys(this.state.toolUsage).length) delete this.state.toolUsage;
+    }
+  }
+
+  /** Duplicate saved tool policies when a bot is cloned. */
+  copyBotToolPolicies(fromBotId, toBotId) {
+    if (!fromBotId || !toBotId) return;
+    if (this.sqlite) this.sqlite.copyBotToolPolicies(fromBotId, toBotId);
+    const src = this.state.toolPolicies?.[fromBotId];
+    if (src) {
+      this.state.toolPolicies[toBotId] = {
+        families: { ...(src.families ?? {}) },
+        tools: { ...(src.tools ?? {}) },
+      };
+      if (!this.sqlite) this.save();
+    }
+  }
+
   /** Botkins' own tools for one turn. */
   sessionTools(bot, chat, run, task) {
     const access = this.accessForTurn(chat, task);
@@ -1852,45 +2147,53 @@ export class Workspace {
       ...this.howTo.tools(bot, chat, run, task),
     ];
     // A helping teammate reads records and keeps its memory; it changes nothing else in the app.
-    if (chat.helper) return records;
-    const all = [
-      ...(access.plugins ? pluginTools(this, bot, chat, run, task) : []),
-      // A script command that a bot proposes: the person is shown the whole script (desktop/script-commands.mjs). The owner's alone.
-      ...(access.member ? [] : scriptCommandTools(this, bot, chat, run, task)),
-      ...this.secureInputs.tools(bot, chat, run, task),
-      ...updateTools(this.updates, chat, run, task, () => this.active.get(chat.id)),
-      ...this.panels.tools(bot, chat, run, task),
-      ...a2uiTools(this, bot, chat, run, task),
-      ...this.panels.routines.tools(bot, chat, run, task),
-      ...this.workflows.tools(bot, chat, run, task),
-      ...records,
-      // iMessage and Mail, for what the person switched on (a turn nobody watches only reads).
-      ...this.mac.tools(bot, chat, run, task),
-      // The phone's calendar, contacts, health, location, photos, music and mail, for what the person switched on there.
-      ...this.phone.tools(bot, chat, run, task),
-      // Paired Chromium browser extensions (Chrome / Edge), for driving the person's signed-in browser profile.
-      ...(access.member ? [] : this.browser.tools(bot, chat, run, task)),
-      // Native desktop computer use (bundled MIT cua-driver), only when enabled in Settings and in owner chats.
-      ...(access.member ? [] : this.computerUse.tools(bot, chat, run, task)),
-      // A panel refresh only updates its panel; other turns can post to Today's board, show apps and ask teammates.
-      ...(run?.panelId
-        ? []
-        : [
-            ...this.board.tools(bot, chat, run, task),
-            ...this.apps.tools(bot, chat, run, task),
-            // Publish/update/list/read private Claude artifacts from any harness (desktop/claude-artifacts.mjs).
-            ...this.claudeArtifacts.tools(bot, chat, run, task),
-            // Connect cards for the apps of the computer's Composio account (desktop/connects.mjs).
-            ...this.connects.tools(bot, chat, run, task),
-            ...reactionTool(this, bot, chat, run, task),
-            // The chat's side pane, in a turn the person is there for.
-            ...this.sidepane.tools(bot, chat, run, task),
-            ...this.tasks.tools(bot, chat, run, task),
-            ...this.teamwork.tools(bot, chat, run, task),
-            ...this.subagents.tools(bot, chat, run, task),
-          ]),
-    ];
-    return chat.channel ? this.channels.filterToolsForChat(chat, all) : all;
+    const candidates = chat.helper
+      ? records
+      : [
+          ...(access.plugins ? pluginTools(this, bot, chat, run, task) : []),
+          // A script command that a bot proposes: the person is shown the whole script (desktop/script-commands.mjs). The owner's alone.
+          ...(access.member ? [] : scriptCommandTools(this, bot, chat, run, task)),
+          ...this.secureInputs.tools(bot, chat, run, task),
+          ...updateTools(this.updates, chat, run, task, () => this.active.get(chat.id)),
+          ...this.panels.tools(bot, chat, run, task),
+          ...a2uiTools(this, bot, chat, run, task),
+          ...this.panels.routines.tools(bot, chat, run, task),
+          ...this.workflows.tools(bot, chat, run, task),
+          ...records,
+          // iMessage and Mail, for what the person switched on (a turn nobody watches only reads).
+          ...this.mac.tools(bot, chat, run, task),
+          // The phone's calendar, contacts, health, location, photos, music and mail, for what the person switched on there.
+          ...this.phone.tools(bot, chat, run, task),
+          // Paired Chromium browser extensions (Chrome / Edge), for driving the person's signed-in browser profile.
+          ...(access.member ? [] : this.browser.tools(bot, chat, run, task)),
+          // Native desktop computer use (bundled MIT cua-driver), only when enabled in Settings and in owner chats.
+          ...(access.member ? [] : this.computerUse.tools(bot, chat, run, task)),
+          // A panel refresh only updates its panel; other turns can post to Today's board, show apps and ask teammates.
+          ...(run?.panelId
+            ? []
+            : [
+                ...this.board.tools(bot, chat, run, task),
+                ...this.apps.tools(bot, chat, run, task),
+                // Publish/update/list/read private Claude artifacts from any harness (desktop/claude-artifacts.mjs).
+                ...this.claudeArtifacts.tools(bot, chat, run, task),
+                // Connect cards for the apps of the computer's Composio account (desktop/connects.mjs).
+                ...this.connects.tools(bot, chat, run, task),
+                ...reactionTool(this, bot, chat, run, task),
+                // The chat's side pane, in a turn the person is there for.
+                ...this.sidepane.tools(bot, chat, run, task),
+                ...this.tasks.tools(bot, chat, run, task),
+                ...this.teamwork.tools(bot, chat, run, task),
+                ...this.subagents.tools(bot, chat, run, task),
+              ]),
+        ];
+    const turnAllowed = chat.channel ? this.channels.filterToolsForChat(chat, candidates) : candidates;
+    // Per-bot tool policy enforcement: in PR 1, `always` and `deferred` are both sent while
+    // `off` and `denied` omit the tool. Turn-kind and channel cuts always win over bot settings.
+    const allowed = turnAllowed.filter((tool) => {
+      const decision = this.policyFor(bot, chat, run, task, tool.name, { family: tool.family });
+      return decision === "always" || decision === "deferred";
+    });
+    return this.wrapToolsForUsage(bot, allowed);
   }
   /**
    * The people a bot's turn works for, as far as spaces go: the chat's starter, and whoever wrote
@@ -2237,7 +2540,16 @@ export class Workspace {
     if (run && !run.panelId && !chat.helper && !access.member && !channelRestricted) {
       await this.claudeArtifacts.primeAvailability().catch(() => {});
     }
-    const current = [...this.sessionTools(bot, chat, run, task), ...(allowMcp ? this.mcpApps.tools(bot, chat, run, task, routed) : [])];
+    const mcpTools = allowMcp
+      ? this.wrapToolsForUsage(
+          bot,
+          this.mcpApps.tools(bot, chat, run, task, routed).filter((tool) => {
+            const decision = this.policyFor(bot, chat, run, task, tool.name, { family: tool.family });
+            return decision === "always" || decision === "deferred";
+          }),
+        )
+      : [];
+    const current = [...this.sessionTools(bot, chat, run, task), ...mcpTools];
     // Which of its tools are new to the session, and which this turn hasn't, said with the turn's message (tellSession).
     const listed = prompt.record.tools.map((tool) => tool.name);
     const tools = this.stableTools(prompt, current, allowMcp);

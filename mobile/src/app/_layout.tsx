@@ -157,6 +157,8 @@ export default function RootLayout() {
               <Stack.Screen name="bot/[id]/memory" options={tall} />
               <Stack.Screen name="bot/[id]/voice" options={tall} />
               <Stack.Screen name="bot/[id]/capabilities" />
+              <Stack.Screen name="bot/[id]/tools/index" />
+              <Stack.Screen name="bot/[id]/tools/[family]" />
               <Stack.Screen name="bot/[id]/proactive" />
               <Stack.Screen name="bot/[id]/proactive-setup" options={tall} />
               <Stack.Screen name="bot/access" />

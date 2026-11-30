@@ -2466,6 +2466,43 @@ export type LiveSession =
   | { id: string; kind: "gemini-ws"; url: string; expiresAt: number; setup: Record<string, unknown>; input: { sampleRate: number }; output: { sampleRate: number } }
   | { id: string; kind: "elevenlabs-ws"; url: string; init: Record<string, unknown>; input: { sampleRate: number }; output: { sampleRate: number } };
 
+export type BotToolSetting = "always" | "deferred" | "off";
+
+export type BotToolEntry = {
+  name: string;
+  family: string;
+  shortDescription: string;
+  setting: BotToolSetting;
+  defaultSetting: BotToolSetting;
+  source: "tool" | "family" | "default";
+  usageCount: number;
+  lastUsed: number | null;
+};
+
+export type BotToolFamilySummary = {
+  id: string;
+  label: string;
+  setting: BotToolSetting | null;
+  counts: {
+    total: number;
+    always: number;
+    deferred: number;
+    off: number;
+  };
+  tools: BotToolEntry[];
+};
+
+export type BotToolsSummary = {
+  botId: string;
+  families: BotToolFamilySummary[];
+  counts: {
+    total: number;
+    always: number;
+    deferred: number;
+    off: number;
+  };
+};
+
 /** The desktop's calls a phone may make (link-host/methods.mjs), with their arguments and answers. */
 export type Calls = {
   setPreferences(patch: Partial<Omit<Preferences, "model" | "appearance" | "providers" | "proactive" | "workspacePrune">> & { appearance?: Partial<Appearance>; proactive?: Partial<ProactiveSettings>; workspacePrune?: Partial<WorkspacePruneSettings> }): void;
@@ -2486,6 +2523,8 @@ export type Calls = {
   duplicateBot(id: string): string;
   setBotAccess(botId: string, grant: BotAccessGrant): void;
   setBotIntegrations(botId: string, off: { skillsOff?: string[]; mcpOff?: string[] }): void;
+  botTools(botId: string): BotToolsSummary;
+  setBotToolPolicy(botId: string, target: string, setting: BotToolSetting | "default" | null, options?: { scope?: "family" | "tool" }): BotToolsSummary;
   /**
    * Changes what a bot's Proactive agent is set to (only what `patch` names), or with null forgets it. Needs "proactive-agent-v2";
    * `setUp` and `people` need "proactive-team-v1". The computer checks who calls: the owner changes anything and adds or takes out

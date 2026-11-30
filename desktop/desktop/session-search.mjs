@@ -206,6 +206,7 @@ export class SessionSearch {
     const scope = () => ({ bot, people: people() });
     const tool = (name, description, properties, required, handler) =>
       defineTool(name, {
+        family: "sessions",
         description,
         parameters: { type: "object", properties, required, additionalProperties: false },
         handler: (args) => {

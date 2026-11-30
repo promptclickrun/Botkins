@@ -496,6 +496,20 @@ export default function BotProfile({
             />
           </section>
           <section className="profile-card">
+            <h2>Tools</h2>
+            <p className="muted">Choose which tool families {bot.name} loads always, on demand, or leaves off.</p>
+            <button
+              className="secondary"
+              onClick={() => {
+                openBotViewNext("tools");
+                actions.capabilities(bot.id);
+              }}
+            >
+              <Puzzle size={14} />
+              Manage tools
+            </button>
+          </section>
+          <section className="profile-card">
             <h2>Capabilities</h2>
             <p className="muted">{capabilitySummary(bot)}</p>
             <button className="secondary" onClick={() => actions.capabilities(bot.id)}>

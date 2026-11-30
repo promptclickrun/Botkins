@@ -1303,12 +1303,15 @@ export class ClaudeArtifacts {
    * Returns the `claude_artifact` host tool when Claude Code is installed and signed in with
    * a claude.ai subscription. Offered to every bot regardless of harness (owner turns only).
    */
-  tools(bot, chat, run, task) {
-    if (!run || run.panelId || chat.helper) return [];
-    if (this.ws.accessForTurn(chat, task).member) return [];
-    if (!this.isAvailableSync()) return [];
+  tools(bot, chat, run, task, { catalog = false } = {}) {
+    if (!catalog) {
+      if (!run || run.panelId || chat.helper) return [];
+      if (this.ws.accessForTurn(chat, task).member) return [];
+      if (!this.isAvailableSync()) return [];
+    }
     return [
       defineTool("claude_artifact", {
+        family: "claudeArtifacts",
         description:
           "Use for a design, mockup, prototype, one-pager or dashboard the person wants as a shareable link; for a quick look in the app use side_pane_show/render_card. Publishes, updates, lists, or reads private Claude artifacts on claude.ai using the person's Claude subscription. Actions: publish {title, html | path, icon?}, update {url, html | path, title?}, list {limit?}, read {url}. Pass anchors: true to include HTML #id anchors. Artifacts are private by default (sharing is done in the claude.ai header); never include secrets.",
         parameters: {

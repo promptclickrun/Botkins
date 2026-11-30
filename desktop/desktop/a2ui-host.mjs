@@ -1017,6 +1017,7 @@ export function a2uiTools(ws, bot, chat, run, task) {
   if (run?.panelId) return [];
   return [
     defineTool("render_ui", {
+      family: "a2ui",
       description: RENDER_UI_DESCRIPTION,
       parameters: {
         type: "object",
@@ -1056,6 +1057,7 @@ export function a2uiTools(ws, bot, chat, run, task) {
       },
     }),
     defineTool("a2ui_respond", {
+      family: "a2ui",
       description: A2UI_RESPOND_DESCRIPTION,
       parameters: {
         type: "object",

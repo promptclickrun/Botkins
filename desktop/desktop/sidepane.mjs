@@ -203,6 +203,7 @@ export class SidePane {
     const string = { type: "string" };
     const tool = (name, description, properties, required, handler, skipPermission = true) =>
       defineTool(name, {
+        family: "sidepane",
         description,
         parameters: { type: "object", properties, required, additionalProperties: false },
         skipPermission,
