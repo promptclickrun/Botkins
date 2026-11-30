@@ -79,6 +79,7 @@ import {
   isSafeA2uiUrl,
   lookupCatalogFunction,
   normalizeA2uiTable,
+  stackA2uiTable,
   resolveActionEvent,
   resolveDynamicBoolean,
   resolveDynamicNumber,
@@ -770,13 +771,14 @@ export default function A2uiSurface({
         const colsRaw = resolveDynamicValue(comp.columns, dataModel, ctx);
         const rowsRaw = resolveDynamicValue(comp.rows, dataModel, ctx);
         const { columns, rows, compactFirst } = normalizeA2uiTable(colsRaw, rowsRaw);
+        const stacked = stackA2uiTable(columns, rows);
         return (
           <div className="a2ui-table-wrap" style={weightStyle} aria-label={a11yLabel || title || "Table"}>
             {title && <div className="a2ui-chart-title">{title}</div>}
             {rows.length === 0 ? (
               <p className="a2ui-text caption">{emptyText}</p>
             ) : (
-              <div className="a2ui-table-frame">
+              <div className={`a2ui-table-frame${stacked ? " has-stacked" : ""}`}>
                 <table className={`a2ui-table${compactFirst ? " compact-first" : ""}`}>
                   {columns.length > 0 && (
                     <thead>
@@ -797,6 +799,23 @@ export default function A2uiSurface({
                     ))}
                   </tbody>
                 </table>
+              </div>
+            )}
+            {rows.length > 0 && stacked && (
+              <div className="a2ui-table-stacked">
+                {stacked.map((group, gi) => (
+                  <section className="a2ui-table-group" key={gi}>
+                    <strong className="a2ui-table-group-title">{group.title}</strong>
+                    <dl>
+                      {group.items.map((item, ii) => (
+                        <div key={ii}>
+                          <dt>{item.label}</dt>
+                          <dd>{item.value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </section>
+                ))}
               </div>
             )}
           </div>

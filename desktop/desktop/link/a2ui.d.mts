@@ -130,6 +130,10 @@ export function normalizeA2uiTable(
   compactFirst: boolean;
   weights: number[];
 };
+export function stackA2uiTable(
+  columns: string[],
+  rows: string[][],
+): { title: string; items: { label: string; value: string }[] }[] | null;
 export function evaluateChecks(component: any, dataModel: unknown, ctx?: Record<string, any>): string[];
 export function resolveActionEvent(action: any, dataModel: unknown, ctx?: Record<string, any>): {
   name: string;
