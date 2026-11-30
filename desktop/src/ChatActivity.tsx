@@ -792,6 +792,9 @@ export function TimelineFold({
   onDetails,
   onToggle,
   todoRail,
+  inline = false,
+  failed = false,
+  inlineActions,
 }: {
   line: string;
   live?: boolean;
@@ -806,6 +809,12 @@ export function TimelineFold({
   /** The fold opened or closed in place. */
   onToggle?: () => void;
   todoRail?: ReactNode;
+  /** Render compactly inside the final reply's footer alongside message actions. */
+  inline?: boolean;
+  /** A step failed in this turn: show a subtle alert icon instead of the check mark. */
+  failed?: boolean;
+  /** Hover message actions rendered on the same baseline when `inline` is set. */
+  inlineActions?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const toggle = () => {
@@ -817,18 +826,21 @@ export function TimelineFold({
     setOpen((value) => !value);
   };
   return (
-    <section className={"timeline-fold" + (live ? " live" : "")} aria-label={live ? "Turn status" : "Turn activity"}>
+    <section className={"timeline-fold" + (live ? " live" : "") + (inline ? " inline" : "")} aria-label={live ? "Turn status" : "Turn activity"}>
       <div className="turn-rails">
-        <button className="timeline-fold-line" aria-expanded={live ? undefined : open} onClick={toggle}>
-          {!live && avatar}
+        <button className={"timeline-fold-line" + (failed ? " failed" : "")} aria-expanded={live ? undefined : open} onClick={toggle}>
+          {!live && (inline ? (
+            failed ? <CircleAlert size={13} className="fold-status-icon failed" aria-hidden="true" /> : <Check size={13} className="fold-status-icon" aria-hidden="true" />
+          ) : avatar)}
           <span>
             {line}
             {live && since !== undefined && <> · <Elapsed since={since} /></>}
             {count && " · " + count}
           </span>
-          {!live && <ChevronRight size={14} className="fold-chevron" aria-hidden="true" />}
+          {!live && <ChevronRight size={inline ? 12 : 14} className="fold-chevron" aria-hidden="true" />}
         </button>
         {todoRail}
+        {inline && inlineActions}
       </div>
       {open && !live && (
         <div className="timeline-fold-body">

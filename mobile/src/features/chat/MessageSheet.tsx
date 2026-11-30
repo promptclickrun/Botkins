@@ -4,7 +4,7 @@
 // emoji from the keyboard and sends it as soon as one is typed.
 import { requireNativeView, requireOptionalNativeModule } from "expo";
 import { router } from "expo-router";
-import { AlignLeft, ChevronDown, ChevronRight, Copy, ExternalLink, FileCode2, FileText, GitFork, ImageDown, Link, type LucideIcon, MailPlus, MessageSquare, Pin, PinOff, Reply, Share, SmilePlus, Square, TextCursor, Volume2 } from "lucide-react-native";
+import { Activity, AlignLeft, ChevronDown, ChevronRight, CircleAlert, Copy, ExternalLink, FileCode2, FileText, GitFork, ImageDown, Link, type LucideIcon, MailPlus, MessageSquare, Pin, PinOff, Reply, Share, SmilePlus, Square, TextCursor, Volume2 } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { Platform, ScrollView, TextInput, View, type ViewProps } from "react-native";
 import { Group, haptic, Row, space, T, Tap, useTheme } from "@/ui";
@@ -19,6 +19,7 @@ const EmojiField = Platform.OS === "ios" && requireOptionalNativeModule("Botkins
 const ICONS: Record<string, LucideIcon> = {
   "link-open": ExternalLink, "link-copy": Copy, "link-share": Link,
   "save-card-image": ImageDown,
+  activity: Activity,
   reply: Reply, fork: GitFork, "main-fork": GitFork, unread: MailPlus,
   copy: Copy, read: Volume2, stop: Square, select: TextCursor, share: Share,
 };
@@ -125,20 +126,24 @@ function Drawer({ target }: { target: MessageMenuTarget }) {
       {groups.map((group) => (
         <Group key={group[0]!.id}>
           {group.flatMap((item) => {
-            const Icon = item.id === "pin" ? (target.pinned ? PinOff : Pin) : (ICONS[item.id] ?? Copy);
+            const Icon = item.id === "pin" ? (target.pinned ? PinOff : Pin) : item.id === "activity" && item.tone === "danger" ? CircleAlert : (ICONS[item.id] ?? Copy);
             const isCopy = item.id === "copy" && !!copyFormat;
+            const isActivity = item.id === "activity";
+            const iconColor = item.disabled ? colors.faint : item.tone === "danger" ? colors.danger : colors.ink;
             const mainRow = (
               <Row
                 key={item.id}
                 title={item.label}
-                subtitle={isCopy ? (showFormats ? "Choose a format" : "Hold for formats") : undefined}
+                subtitle={isCopy ? (showFormats ? "Choose a format" : "Hold for formats") : item.subtitle}
                 disabled={item.disabled}
-                leading={<Icon size={20} color={item.disabled ? colors.faint : colors.ink} strokeWidth={1.9} />}
+                leading={<Icon size={20} color={iconColor} strokeWidth={1.9} />}
                 trailing={
                   isCopy ? (
                     showFormats
                       ? <ChevronDown size={16} color={colors.muted} strokeWidth={2.2} />
                       : <ChevronRight size={16} color={colors.faint} strokeWidth={2.2} />
+                  ) : isActivity ? (
+                    <ChevronRight size={16} color={item.tone === "danger" ? colors.danger : colors.faint} strokeWidth={2.2} />
                   ) : undefined
                 }
                 onPress={item.disabled ? undefined : () => run(item.run)}

@@ -57,6 +57,8 @@ export type Item =
       latest: boolean;
       /** This user message is a quiet answer receipt ("You answered · Allow once"). */
       receipt?: boolean;
+      /** Finished folded turn attached inline onto its final assistant reply footer. */
+      fold?: Extract<Item, { kind: "fold" }>;
     }
   | { kind: "activity"; key: string; runId: string; /** Optional label when finished helpers/commands fold into it. */ label?: string }
   /** What the bot did between two things it said or the person said: steps, and its thinking while the turn runs. */
@@ -849,6 +851,35 @@ const sameValue = (a: unknown, b: unknown): boolean => {
   return shallow(a, b);
 };
 /**
+ * Merge finished fold rows into the final assistant reply immediately preceding them so the
+ * completion summary sits inline in the reply footer without adding a separate list item or gap.
+ * Live folds and reply-less turns remain standalone rows.
+ */
+export function inlineFinishedFolds(items: Item[]): Item[] {
+  const out: Item[] = [];
+  for (const item of items) {
+    if (item.kind === "fold" && !item.live) {
+      const prev = out.at(-1);
+      if (prev && prev.kind === "message" && prev.end && prev.message.role === "assistant" && prev.run?.id === item.run.id) {
+        out[out.length - 1] = { ...prev, fold: item };
+        continue;
+      }
+    }
+    out.push(item);
+  }
+  return out;
+}
+
+const sameFold = (a: Extract<Item, { kind: "fold" }> | undefined, b: Extract<Item, { kind: "fold" }> | undefined): boolean => {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) =>
+    sameValue((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]),
+  );
+};
+
+/**
  * The list again, with each row that didn't change kept as the same object, so a row drawn from it
  * isn't drawn again while the reply streams. `held` is the rows of the last list, by key.
  */
@@ -863,6 +894,9 @@ export function reuseItems(held: Map<string, Item> | undefined, next: Item[]): {
       // A work row draws its own steps and reads only its run's id (LiveTurn.tsx). The run under way
       // is a new object with every step, so by the object each of its rows would be drawn again.
       if (key === "run" && item.kind === "work") return (now as Run | undefined)?.id === (was as Run | undefined)?.id;
+      if (key === "fold" && item.kind === "message") {
+        return sameFold(now as Extract<Item, { kind: "fold" }> | undefined, was as Extract<Item, { kind: "fold" }> | undefined);
+      }
       return sameValue(now, was);
     });
     const kept = same ? before : item;

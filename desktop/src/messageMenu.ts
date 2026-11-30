@@ -32,6 +32,8 @@ export type MessageMenuActions = {
   copyFormat?: (format: CopyFormat) => void;
   /** Save a right-clicked A2UI surface or rich card as a PNG image. */
   saveCardImage?: () => void;
+  /** Open the turn's full activity drawer — always available on replies with run activity. */
+  activity?: { detail?: string; failed?: boolean; run: () => void };
   read?: () => void;
   stop?: () => void;
   select?: () => void;
@@ -48,13 +50,22 @@ export type MessageMenuTarget = {
   actions: MessageMenuActions;
 };
 
-export type MenuItem = { id: string; label: string; disabled?: boolean; run: () => void };
+export type MenuItem = { id: string; label: string; subtitle?: string; tone?: "danger"; disabled?: boolean; run: () => void };
 
 /** The drawer's groups, top to bottom. A group with nothing in it is left out. */
 export function messageMenuGroups(target: MessageMenuTarget): MenuItem[][] {
   const a = target.actions;
   const groups: MenuItem[][] = [];
   if (a.saveCardImage) groups.push([{ id: "save-card-image", label: "Save card as image", run: a.saveCardImage }]);
+  if (a.activity) {
+    groups.push([{
+      id: "activity",
+      label: "Turn activity",
+      subtitle: a.activity.detail,
+      tone: a.activity.failed ? "danger" : undefined,
+      run: a.activity.run,
+    }]);
+  }
   const chat: MenuItem[] = [];
   if (a.reply) chat.push({ id: "reply", label: "Reply", run: a.reply });
   if (a.fork) chat.push({ id: "fork", label: a.forkLabel ?? "Fork from here", disabled: a.busy, run: a.fork });

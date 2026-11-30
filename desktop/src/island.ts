@@ -120,3 +120,49 @@ export function receiptLabel(ms: number | undefined, steps: number) {
   if (ms === undefined) return count || "Worked";
   return "Worked " + duration(ms) + (count ? " · " + count : "");
 }
+
+/**
+ * Compact summary for the always-on "Turn activity" message menu item, independent of Steps/Thinking display settings.
+ * Returns undefined when the run has no inspectable activity.
+ */
+export function runActivityMenuSummary(
+  run: {
+    time: number;
+    finished?: number;
+    usage?: { durationMs?: number };
+    steps?: Step[];
+    reasoning?: Reasoning[];
+    agents?: unknown[];
+    todos?: unknown[];
+    teamwork?: unknown[];
+    taskHandoffs?: unknown[];
+    summary?: string;
+    usedTools?: string[];
+  },
+  hasInterimUpdates = false,
+): { detail?: string; failed: boolean } | undefined {
+  const steps = run.steps ?? [];
+  const hasWork =
+    steps.length > 0 ||
+    !!run.reasoning?.some((r) => r.text.trim()) ||
+    !!run.agents?.length ||
+    !!run.todos?.length ||
+    !!run.teamwork?.length ||
+    !!run.taskHandoffs?.length ||
+    !!run.summary ||
+    !!run.usedTools?.length ||
+    hasInterimUpdates;
+  if (!hasWork) return undefined;
+  const elapsed = run.finished === undefined ? run.usage?.durationMs : run.finished - run.time;
+  const timeText = elapsed !== undefined ? duration(elapsed) : undefined;
+  const ownSteps = steps.filter((step) => !step.agentId && !step.background);
+  const failedSteps = steps.filter((step) => step.status === "Failed").length;
+  const stepCount = ownSteps.length || steps.length || (run.usedTools?.length ?? 0);
+  if (failedSteps > 0) {
+    const failedText = failedSteps === 1 ? "1 step failed" : `${failedSteps} steps failed`;
+    return { detail: [failedText, timeText].filter(Boolean).join(" · "), failed: true };
+  }
+  const countText = stepCount ? `${stepCount} ${stepCount === 1 ? "step" : "steps"}` : undefined;
+  const detail = [timeText, countText].filter(Boolean).join(" · ") || undefined;
+  return { detail, failed: false };
+}
