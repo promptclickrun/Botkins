@@ -680,3 +680,106 @@ test("unified built-in spaces: offline host drops out cleanly with quiet note an
   assert.equal(partial.offlineCount, 1);
   assert.equal(offlineComputersNote(partial.offlineCount ?? 0), "1 computer offline");
 });
+
+test("mobile unified layer rescopes artifacts.* and projectArtifacts results and aggregates revs.artifacts", () => {
+  const ctx: RouteContext = {
+    primaryId: "host-a",
+    settingsHostId: "host-a",
+    poolIds: ["host-a", "host-b"],
+  };
+  const chatB = scopeId("host-b", "chat-b1");
+  const botB = scopeId("host-b", "bot-b1");
+
+  // 1. artifacts.resolve in a secondary-host chat returns scoped artifact IDs so tapping to read routes back to host-b.
+  assert.deepEqual(routeMobileCall("artifacts.resolve", [{ chatId: chatB, paths: ["/tmp/report.pdf"] }], ctx), {
+    kind: "single",
+    hostId: "host-b",
+    args: [{ chatId: "chat-b1", paths: ["/tmp/report.pdf"] }],
+  });
+  const resolved = rescopeMobileResult(
+    "artifacts.resolve",
+    {
+      items: [
+        { id: "art-99", botId: "bot-b1", chatId: "chat-b1", path: "/tmp/report.pdf", name: "report.pdf", kind: "file", mime: "application/pdf", size: 123, source: "media", time: 10 },
+        null,
+      ],
+    },
+    "host-b",
+    "host-a",
+  );
+  assert.equal(resolved.items[0]?.id, scopeId("host-b", "art-99"));
+  assert.equal(resolved.items[0]?.botId, botB);
+  assert.equal(resolved.items[0]?.chatId, chatB);
+  assert.equal(resolved.items[1], null);
+
+  // Subsequent artifacts.read and artifacts.thumbnail route to host-b with the unscoped ID (not primary host-a).
+  assert.deepEqual(routeMobileCall("artifacts.read", [resolved.items[0]!.id, { length: 1 }], ctx), {
+    kind: "single",
+    hostId: "host-b",
+    args: ["art-99", { length: 1 }],
+  });
+  assert.deepEqual(routeMobileCall("artifacts.thumbnail", [resolved.items[0]!.id, { size: 160 }], ctx), {
+    kind: "single",
+    hostId: "host-b",
+    args: ["art-99", { size: 160 }],
+  });
+
+  // 2. artifacts.read, artifacts.list, projectArtifacts, and removeProjectArtifact all rescope IDs.
+  const readRes = rescopeMobileResult(
+    "artifacts.read",
+    { artifact: { id: "/tmp/report.pdf", botId: "bot-b1", chatId: "chat-b1", path: "/tmp/report.pdf", name: "report.pdf" }, data: "AA==", encoding: "base64", offset: 0, nextOffset: null },
+    "host-b",
+    "host-a",
+  );
+  assert.equal(readRes.artifact.id, scopeId("host-b", "/tmp/report.pdf"));
+  assert.deepEqual(routeMobileCall("artifacts.read", [readRes.artifact.id, { offset: 0, length: 64 }], ctx), {
+    kind: "single",
+    hostId: "host-b",
+    args: ["/tmp/report.pdf", { offset: 0, length: 64 }],
+  });
+
+  const listRes = rescopeMobileResult(
+    "artifacts.list",
+    { items: [{ id: "child:abc", botId: "bot-b1", chatId: "chat-b1", path: "/tmp/dir/a.txt", name: "a.txt" }], nextCursor: null },
+    "host-b",
+    "host-a",
+  );
+  assert.equal(listRes.items[0]?.id, scopeId("host-b", "child:abc"));
+  assert.equal(listRes.items[0]?.botId, botB);
+
+  const projRes = rescopeMobileResult(
+    "projectArtifacts",
+    { items: [{ id: "art-7", botId: "bot-b1", chatId: "chat-b1", path: "/tmp/x.md", name: "x.md" }] },
+    "host-b",
+    "host-a",
+  );
+  assert.equal(projRes.items[0]?.id, scopeId("host-b", "art-7"));
+  assert.deepEqual(rescopeMobileResult("removeProjectArtifact", ["art-7"], "host-b", "host-a"), [scopeId("host-b", "art-7")]);
+
+  // 3. mergeUnifiedParts aggregates revs.artifacts across synced hosts so secondary-host updates trigger mobile refresh.
+  const merged = mergeUnifiedParts(
+    [
+      {
+        pairing: { serverId: "host-a", name: "Mac" } as any,
+        link: "online",
+        synced: true,
+        parts: { revs: { wiki: 1, providers: 1, artifacts: 3 } },
+        chats: {},
+        running: {},
+        texts: {},
+      },
+      {
+        pairing: { serverId: "host-b", name: "Cloud" } as any,
+        link: "online",
+        synced: true,
+        parts: { revs: { wiki: 1, providers: 1, artifacts: 5 } },
+        chats: {},
+        running: {},
+        texts: {},
+      },
+    ],
+    "host-a",
+    "host-a",
+  );
+  assert.equal(merged.revs?.artifacts, 8);
+});

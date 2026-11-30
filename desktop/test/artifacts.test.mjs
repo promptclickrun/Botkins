@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
@@ -54,7 +54,12 @@ test("artifact provenance survives a restart, filters by bot, chat and media, an
   assert.deepEqual(all.map((i) => i.name), ["cat.jpg", "brief.pdf"]);
   assert.deepEqual(after.list({ botId: "pip", kind: "media" }).items.map((i) => i.kind), ["image"]);
   assert.deepEqual(after.list({ botId: "pip", chatId: "a", kind: "files" }).items.map((i) => i.chatTitle), ["Brief"]);
+  // In an owner chat, existing host files resolve directly by path even when another bot created them; missing files return null.
+  assert.deepEqual(after.resolve({ chatId: "c", paths: [pdf, image, join(ws.dir, "missing.pdf")] }).items.map((i) => i?.name ?? null), ["brief.pdf", "cat.jpg", null]);
+  // In a chat a team member started, resolve stays restricted to indexed artifacts for that bot/chat.
+  ws.state.chats.find((c) => c.id === "c").createdBy = "m_1";
   assert.deepEqual(after.resolve({ chatId: "c", paths: [pdf, image] }).items, [null, null]);
+  delete ws.state.chats.find((c) => c.id === "c").createdBy;
   assert.equal(after.read(all[1].id, { offset: 1, length: 2 }).data, Buffer.from("am").toString("base64"));
   assert.equal(after.read(all[1].path, { offset: 1, length: 2 }).nextOffset, 3);
   renameSync(put("edited.pdf", "updated"), pdf);
@@ -83,7 +88,13 @@ test("folder browsing pages children without adding them to the top level or fol
   assert.equal(new Set([...first.items, ...rest.items].map((i) => i.id)).size, 52);
   assert.equal(index.read(first.items[0].id).data, Buffer.from("hello").toString("base64"));
   assert.equal(index.list({ botId: "pip" }).items.length, 1);
-  assert.throws(() => index.read(secret));
+  // Owner reads and folder browsing work on any existing file/folder on the computer (no workspace-only gate),
+  // while missing paths and symlinks outside a folder stay rejected.
+  assert.equal(Buffer.from(index.read(secret).data, "base64").toString(), "private");
+  assert.throws(() => index.read(join(dir, "does-not-exist.txt")), /unavailable/);
+  writeFileSync(join(elsewhere, "note.txt"), "outside");
+  symlinkSync(secret, join(elsewhere, "link.txt"));
+  assert.deepEqual(index.list({ botId: "pip", folder: elsewhere }).items.map((i) => i.name), ["note.txt"]);
   assert.throws(() => index.list({ botId: "ivy", folder: id }));
 });
 
@@ -123,9 +134,9 @@ test("an actual workspace turn records uploads, successful tool writes and MEDIA
   await ws.send(chatId, "Make a photo", { attachments: [upload] });
   const items = ws.artifacts.list({ botId: "pip", chatId }).items;
   assert.deepEqual(items.map((a) => [a.source, a.messageIndex, a.name]).sort(), [
-    ["media", 1, "photo.png"], ["tool", 0, "photo.png"], ["upload", 0, "given.txt"],
+    ["media", 1, "photo.png"], ["media", 1, "unrelated.txt"], ["tool", 0, "photo.png"], ["upload", 0, "given.txt"],
   ]);
-  assert.deepEqual(ws.artifacts.resolve({ chatId, paths: [secret] }).items, [null]);
+  assert.equal(ws.artifacts.resolve({ chatId, paths: [secret] }).items[0]?.name, "unrelated.txt");
 });
 
 test("a picture a small model names loosely still shows: a relative path, a Markdown image or a bold label, buried in a long reply", async (t) => {
@@ -163,7 +174,7 @@ test("a picture a small model names loosely still shows: a relative path, a Mark
   assert.match(text, /```\nMEDIA: chart\.png\n```/, "a code block is left alone");
   const shown = ws.artifacts.list({ botId: "pip", chatId }).items.filter((a) => a.source === "media").map((a) => a.name).sort();
   assert.deepEqual(shown, ["chart.png", "three.png", "two.png"]);
-  assert.deepEqual(ws.artifacts.resolve({ chatId, paths: [elsewhere] }).items, [null]);
+  assert.equal(ws.artifacts.resolve({ chatId, paths: [elsewhere] }).items[0]?.name, "elsewhere.png");
 });
 
 test("every chat's instructions say how to write MEDIA:, with the bot's own folder", (t) => {
@@ -178,7 +189,7 @@ test("every chat's instructions say how to write MEDIA:, with the bot's own fold
   assert.match(head, /any other file as a card that opens it/);
   assert.match(head, /Never send a bare path, a relative path, a Markdown link or a Markdown image instead/);
   assert.ok(head.includes("Save what you make in " + folder));
-  assert.match(head, /Pictures, audio and video show from anywhere on this computer/);
+  assert.match(head, /Any file you send with MEDIA: shows from anywhere on this computer/);
   // A chat a team member started keeps every file to the bot's own folders (desktop/artifact-events.mjs).
   const member = ws.instructionParts({ ...chat, createdBy: "m_1" }, ws.bot("pip")).fixed.head;
   assert.doesNotMatch(member, /show from anywhere/);
@@ -209,9 +220,12 @@ test("a paired client pages and reads indexed artifacts over the link", async (t
     assert.equal(page.items[0].id, item.id);
     assert.equal((await phone.call("artifacts.read", item.id, { length: 2 })).nextOffset, 2);
     assert.equal(await phone.call("artifacts.thumbnail", item.id, { size: 160 }), null, "text uses the file icon");
-    const privateFile = put("not-shared.txt");
-    assert.deepEqual((await phone.call("artifacts.resolve", { chatId, paths: [item.path, privateFile] })).items.map((i) => i?.id ?? null), [item.id, null]);
-    await assert.rejects(phone.call("artifacts.read", privateFile), /unavailable/);
+    const outsideFile = put("outside-doc.txt", "readable anywhere");
+    const missingFile = join(dir, "missing-doc.txt");
+    const resolved = await phone.call("artifacts.resolve", { chatId, paths: [item.path, outsideFile, missingFile] });
+    assert.deepEqual(resolved.items.map((i) => i?.id ?? null), [item.id, realpathSync(outsideFile), null]);
+    assert.equal(Buffer.from((await phone.call("artifacts.read", outsideFile)).data, "base64").toString(), "readable anywhere");
+    await assert.rejects(phone.call("artifacts.read", missingFile), /unavailable/);
     await assert.rejects(phone.call("openChatPath", item.path, "open"));
   } finally { phone?.stop(); await host.stop(); }
 });
@@ -280,13 +294,13 @@ test("a picture that a bot wrote into its own session's folder shows in that cha
   assert.deepEqual(shown(ws, other), [["media", "private.png"]]);
   assert.deepEqual(shown(ws, chatId), [["media", "01-anatomy.png"], ["media", "02-layers.png"]], "and still not in the member's chat");
 
-  // In the owner's own chat a picture shows from anywhere on the computer; a document still doesn't.
+  // In the owner's own chat any file (media or document) shows from anywhere on the computer.
   const owners = ws.createChat("pip");
   const notes = put("notes.txt", "private notes");
   reply = ["MEDIA:" + unrelated, "MEDIA:" + theirs, "MEDIA:" + notes].join("\n");
   await ws.send(owners, "Show them");
-  assert.deepEqual(shown(ws, owners), [["media", "private.png"], ["media", "unrelated.png"]]);
-  assert.deepEqual(ws.artifacts.resolve({ chatId: owners, paths: [notes] }).items, [null], "a non-media file outside the bot's folders stays text");
+  assert.deepEqual(shown(ws, owners), [["media", "notes.txt"], ["media", "private.png"], ["media", "unrelated.png"]]);
+  assert.equal(ws.artifacts.resolve({ chatId: owners, paths: [notes] }).items[0]?.name, "notes.txt", "a non-media file outside the bot's folders resolves in owner chats");
   // A session id is one name. Nothing that is a path, or empty, names a folder.
   const provider = new CopilotProvider({ connect: fake.client, baseDirectory: base });
   assert.equal(provider.sessionFiles(chatId), sessionFiles(chatId));
@@ -303,11 +317,12 @@ test("a picture that a bot wrote into its own session's folder shows in that cha
   const names = (id) => shown(ws, id).map(([, name]) => name);
   assert.deepEqual(names(chatId).filter((name) => name !== "private.png" && name !== "unrelated.png"), ["01-anatomy.png", "02-layers.png"]);
   assert.deepEqual(names(other), ["private.png"]);
+  assert.deepEqual(names(owners), ["notes.txt", "private.png", "unrelated.png"]);
   // (The older rule stands beside the new one: a file that the bot already has a row for can be
   // named in another chat of that bot. So the first chat, which also named the other's picture,
   // may show it after this look, once that picture is the bot's by its own chat.)
   // That look happens once: the next start reads nothing again.
-  assert.equal(ws.state.mediaPass, 4);
+  assert.equal(ws.state.mediaPass, 5);
   ws.artifacts.rows.splice(0);
   ws.artifacts.save();
   ws.save();
@@ -422,8 +437,8 @@ test("interim assistant messages record and normalize MEDIA: both during and aft
   assert.ok(liveInterim.text.includes("MEDIA: " + shot), "relative MEDIA: is normalized while Working: " + liveInterim.text);
   assert.deepEqual(
     ws.artifacts.resolve({ chatId: ownerChat, paths: [shot, elsewhereImage, secretDoc] }).items.map((item) => item?.name ?? null),
-    ["chart.png", "elsewhere.png", null],
-    "owner chat indexes bot-folder and MEDIA_KINDS files immediately on commitInterim during Working, and still rejects off-folder non-media docs",
+    ["chart.png", "elsewhere.png", "secret.txt"],
+    "owner chat indexes bot-folder and off-folder files immediately on commitInterim during Working",
   );
   ws.save();
 
@@ -437,7 +452,7 @@ test("interim assistant messages record and normalize MEDIA: both during and aft
   assert.equal(msgs[1].text, "All done.");
   assert.deepEqual(
     ws.artifacts.resolve({ chatId: ownerChat, paths: [shot, elsewhereImage, secretDoc] }).items.map((item) => item?.name ?? null),
-    ["chart.png", "elsewhere.png", null],
+    ["chart.png", "elsewhere.png", "secret.txt"],
   );
 
   // 2) Team member chat: interim MEDIA: only resolves files in the bot's own folders, not off-folder images.

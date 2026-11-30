@@ -496,6 +496,8 @@ export function mergeUnifiedParts(
   const proactiveBots: ProactivePart["bots"] = {};
   let proactiveChatMode: ProactivePart["chatMode"];
   const phones: NonNullable<Parts["phones"]> = {};
+  let artifactsRev = 0;
+  let hasArtifactsRev = false;
 
   for (const h of hosts) {
     if (!h.synced) continue;
@@ -532,6 +534,10 @@ export function mergeUnifiedParts(
       live.requests.push(...(p.live.requests ?? []));
       live.active.push(...(p.live.active ?? []));
     }
+    if (typeof p.revs?.artifacts === "number" && Number.isFinite(p.revs.artifacts)) {
+      artifactsRev += p.revs.artifacts;
+      hasArtifactsRev = true;
+    }
   }
 
   chats.sort((a, b) => (b.time ?? 0) - (a.time ?? 0));
@@ -567,6 +573,9 @@ export function mergeUnifiedParts(
   }
   if (Object.keys(proactiveBots).length || anyProactiveEnabled) {
     merged.proactive = { enabled: anyProactiveEnabled, ...(proactiveChatMode && { chatMode: proactiveChatMode }), bots: proactiveBots };
+  }
+  if (hasArtifactsRev) {
+    merged.revs = { ...(merged.revs ?? { wiki: 0, providers: 0 }), artifacts: artifactsRev };
   }
   return merged;
 }
@@ -894,6 +903,7 @@ const STRING_ID_METHODS = new Set([
 const STRING_ARRAY_ID_METHODS = new Set([
   "importAgents",
   "addProjectArtifact",
+  "removeProjectArtifact",
   "startProjectJob",
 ]);
 
@@ -1083,6 +1093,33 @@ export function rescopeMobileResult<T>(method: string, result: T, hostId: string
     return result;
   }
   if (typeof result !== "object") return result;
+  const scopeArtifact = (item: unknown) =>
+    item && typeof item === "object"
+      ? {
+          ...(item as Record<string, unknown>),
+          ...(typeof (item as Record<string, unknown>).id === "string" && (item as Record<string, unknown>).id
+            ? { id: s((item as Record<string, unknown>).id as string) }
+            : {}),
+          ...(typeof (item as Record<string, unknown>).botId === "string" && (item as Record<string, unknown>).botId
+            ? { botId: s((item as Record<string, unknown>).botId as string) }
+            : {}),
+          ...(typeof (item as Record<string, unknown>).chatId === "string" && (item as Record<string, unknown>).chatId
+            ? { chatId: s((item as Record<string, unknown>).chatId as string) }
+            : {}),
+        }
+      : item;
+  if (method === "artifacts.list" || method === "artifacts.resolve" || method === "projectArtifacts") {
+    const res = result as Record<string, unknown>;
+    if (Array.isArray(res.items)) {
+      return { ...res, items: res.items.map(scopeArtifact) } as unknown as T;
+    }
+  }
+  if (method === "artifacts.read") {
+    const res = result as Record<string, unknown>;
+    if (res.artifact && typeof res.artifact === "object") {
+      return { ...res, artifact: scopeArtifact(res.artifact) } as unknown as T;
+    }
+  }
   if (method === "link.messages") {
     return scopeChatDetail(result as unknown as ChatDetail, hostId, primaryId) as unknown as T;
   }

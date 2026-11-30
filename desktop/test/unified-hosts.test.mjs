@@ -629,3 +629,17 @@ test("unified desktop spaces.read combine interleaves cards newest-first, routes
   assert.equal(partial.contributingHosts, 1);
   assert.equal(partial.offlineCount, 1);
 });
+
+test("unified desktop rescopes projectArtifacts and add/removeProjectArtifact IDs for remote hosts", () => {
+  const res = rescopeResult("projectArtifacts", "srv-a", {
+    items: [{ id: "art-1", botId: "bot-ops", chatId: "chat-1", name: "report.pdf", path: "/tmp/report.pdf" }],
+  });
+  assert.equal(res.items[0].id, scopeId("srv-a", "art-1"));
+  assert.equal(res.items[0].botId, scopeId("srv-a", "bot-ops"));
+  assert.equal(res.items[0].chatId, scopeId("srv-a", "chat-1"));
+  assert.deepEqual(rescopeResult("addProjectArtifact", "srv-a", ["art-1", "art-2"]), [
+    scopeId("srv-a", "art-1"),
+    scopeId("srv-a", "art-2"),
+  ]);
+  assert.deepEqual(rescopeResult("removeProjectArtifact", "srv-a", ["art-2"]), [scopeId("srv-a", "art-2")]);
+});

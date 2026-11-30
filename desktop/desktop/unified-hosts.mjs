@@ -714,11 +714,14 @@ export function rescopeResult(name, hostId, result) {
     ...(hasText(item.botId) && { botId: s(item.botId) }),
     ...(hasText(item.chatId) && { chatId: s(item.chatId) }),
   } : item;
-  if ((name === "artifacts.list" || name === "artifacts.resolve") && result && typeof result === "object" && Array.isArray(result.items)) {
+  if ((name === "artifacts.list" || name === "artifacts.resolve" || name === "projectArtifacts") && result && typeof result === "object" && Array.isArray(result.items)) {
     return { ...result, items: result.items.map(scopeArtifact) };
   }
   if (name === "artifacts.read" && result && typeof result === "object" && result.artifact) {
     return { ...result, artifact: scopeArtifact(result.artifact) };
+  }
+  if ((name === "addProjectArtifact" || name === "removeProjectArtifact") && Array.isArray(result)) {
+    return result.map((item) => (hasText(item) ? s(item) : item));
   }
   if (name === "chat.cardAction" && result && typeof result === "object") {
     return {

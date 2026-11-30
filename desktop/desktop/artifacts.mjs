@@ -147,6 +147,24 @@ export class Artifacts {
     return null;
   }
 
+  /** Direct owner-only access to any readable file or folder on the computer by absolute path. */
+  direct(raw, chat, botId) {
+    const path = absoluteFilePath(raw);
+    if (!path) return null;
+    const info = fileDetails(path);
+    if (!info) return null;
+    const resolvedBotId = botId ?? chat?.botId ?? this.ws.state.bots[0]?.id ?? "";
+    const artifact = {
+      id: info.path,
+      botId: resolvedBotId,
+      ...(chat && { chatId: chat.id, chatTitle: chat.title }),
+      source: "tool",
+      time: Number.isFinite(info.mtime) ? Math.floor(info.mtime) : 0,
+      ...publicFile(info),
+    };
+    return { info, artifact };
+  }
+
   /**
    * A test for whether an id still names something in the index: (id) => boolean. It reads no
    * file, so it is cheap enough for every snapshot; `entry` is the check that looks at the disk.
@@ -167,14 +185,24 @@ export class Artifacts {
     const items = [];
     if (folder) {
       const parent = this.entry(folder, allowed);
-      if (parent?.info.kind !== "folder") throw unavailable();
-      const id = parent.artifact.id;
-      const rootId = id.startsWith("child:") ? fromKey(id.slice(6))[0] : id;
-      const row = allowed.find((r) => r.id === rootId);
-      for (const dirent of readdirSync(parent.info.path, { withFileTypes: true })) {
-        if (!dirent.isFile() && !dirent.isDirectory()) continue;
-        const item = this.child(row, join(parent.info.path, dirent.name));
-        if (item) items.push(item.artifact);
+      if (parent?.info.kind === "folder") {
+        const id = parent.artifact.id;
+        const rootId = id.startsWith("child:") ? fromKey(id.slice(6))[0] : id;
+        const row = allowed.find((r) => r.id === rootId);
+        for (const dirent of readdirSync(parent.info.path, { withFileTypes: true })) {
+          if (!dirent.isFile() && !dirent.isDirectory()) continue;
+          const item = this.child(row, join(parent.info.path, dirent.name));
+          if (item) items.push(item.artifact);
+        }
+      } else {
+        const directParent = this.direct(folder, chatId ? this.chat(chatId) : undefined, botId);
+        if (directParent?.info.kind !== "folder") throw unavailable();
+        for (const dirent of readdirSync(directParent.info.path, { withFileTypes: true })) {
+          if (!dirent.isFile() && !dirent.isDirectory()) continue;
+          const childPath = join(directParent.info.path, dirent.name);
+          const item = this.direct(childPath, chatId ? this.chat(chatId) : undefined, botId);
+          if (item && item.info.path === childPath) items.push(item.artifact);
+        }
       }
     } else {
       const gone = new Set();
@@ -204,13 +232,13 @@ export class Artifacts {
   }
 
   read(id, options) {
-    const entry = this.entry(id);
+    const entry = this.entry(id) ?? this.direct(id);
     if (!entry) throw unavailable();
     return chunk(entry.info, entry.artifact, options);
   }
 
   thumbnail(id, options, nativeImage) {
-    const entry = this.entry(id);
+    const entry = this.entry(id) ?? this.direct(id);
     return entry ? thumbnail(entry.info, options?.size ?? 160, nativeImage) : null;
   }
 
@@ -218,6 +246,13 @@ export class Artifacts {
     const chat = this.chat(chatId);
     if (!chat || !Array.isArray(paths) || paths.length < 1 || paths.length > 20) throw new Error("Choose a chat and up to 20 paths.");
     const allowed = this.rows.filter((r) => belongs(chat, r.botId)).sort((a, b) => Number(b.chatId === chatId) - Number(a.chatId === chatId) || byTime(a, b));
-    return { items: paths.map((path) => this.entry(path, allowed, chatId)?.artifact ?? null) };
+    const ownerChat = !chat.createdBy || chat.createdBy === "owner";
+    return {
+      items: paths.map((path) => {
+        const indexed = this.entry(path, allowed, chatId);
+        if (indexed) return indexed.artifact;
+        return ownerChat ? this.direct(path, chat)?.artifact ?? null : null;
+      }),
+    };
   }
 }
