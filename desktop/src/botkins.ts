@@ -1,6 +1,7 @@
 // Desktop and phone use the design kit's characters, palettes, eye styles and activity clips.
 // The kit draws the colored shell and expression. Avatar.tsx plays the catalog's poses.
 import { STATE_META } from "./avatarEngine";
+import { activeEmoteState, busyStateFromIntent, requestAvatarState } from "../desktop/link/avatar-activity.mjs";
 import { isFaceId } from "../desktop/link/face-market.mjs";
 import { getFaces } from "./downloadedFaces";
 import { Botkins, BotkinsMotion, BotkinsMotionCatalog } from "virtual:botkins-kit";
@@ -156,13 +157,13 @@ export const colorOf = (bot: Looked) => {
 export type AvatarState =
   | "idle" | "listening" | "thinking" | "planning" | "browsing" | "coding" | "working" | "needs-input" | "retrying"
   | "completed" | "error" | "like" | "love" | "laugh" | "sad"
-  | "waiting" | "pending" | "talking" | "happy" | "sleeping";
+  | "waiting" | "pending" | "talking" | "happy" | "sleeping" | "wave";
 
 /** The kit's state for each. */
 const CLIP: Record<AvatarState, string> = {
   idle: "Idle", listening: "Listening", thinking: "Thinking", planning: "Planning", browsing: "Browsing", coding: "Coding", working: "Working",
   "needs-input": "Needs input", retrying: "Retrying", completed: "Completed", error: "Error", like: "Like", love: "Love", laugh: "Laugh", sad: "Sad",
-  waiting: "Needs input", pending: "Waiting", talking: "Listening", happy: "Completed", sleeping: "Waiting",
+  waiting: "Needs input", pending: "Waiting", talking: "Listening", happy: "Completed", sleeping: "Waiting", wave: "Like",
 };
 // The catalog uses a 256-unit artboard. Percent translations scale with the picture even when
 // a responsive layout resizes it. The kit eases each segment separately.
@@ -244,11 +245,21 @@ function drawFace(look: BotLook, state: AvatarState) {
     faceTemplates.set(head.id, template);
   }
   const clip = CLIP[state];
+  const seed = [...head.name].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 0);
+  if (typeof DOMParser === "undefined") {
+    return {
+      expression: "",
+      blinkDuration: 3800 + seed % 1201,
+      blinkDelay: -(seed % 2200),
+      eyeAnchors: { left: 96, right: 160, y: 148 },
+      placement: "",
+      seed,
+    };
+  }
   const options = kitOptions(look, BotkinsMotionCatalog.states[clip].eyes, Botkins.palettes);
   const svg = BotkinsMotion.render(template, clip, { ...options, reducedMotion: true });
   const root = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
   const headLayer = root.querySelector("g")!;
-  const seed = [...head.name].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 0);
   const eyeEl = headLayer.querySelector('[data-layer="eyes"]');
   const rawAnchors = eyeEl?.getAttribute("data-anchors")?.split(",").map(Number);
   const eyeAnchors = rawAnchors && rawAnchors.length === 3 && rawAnchors.every(Number.isFinite)
@@ -278,21 +289,18 @@ export function botkinFace(look: BotLook, state: AvatarState) {
   return face;
 }
 
-type Live = Pick<State, "requests" | "streams" | "chats"> & Partial<Pick<State, "speakers" | "intents">>;
+type Live = Pick<State, "requests" | "streams" | "chats"> & Partial<Pick<State, "speakers" | "intents" | "emotes" | "typing">>;
 
-/** What a bot at work is busy with, read from its own one-line note about it ("Searching the wiki"). */
-function busyWith(intent: string | undefined): AvatarState {
-  const text = (intent ?? "").toLowerCase();
-  if (/\b(search|brows|look(ing)? (up|for)|fetch|web|navigat|read(ing)? (the )?(page|site|docs?|wiki))/.test(text)) return "browsing";
-  if (/\b(cod(e|ing)|edit|patch|run(ning)? |command|shell|test|build|debug|commit|refactor|install|writ\w* (the )?(file|code|script))/.test(text)) return "coding";
-  if (/\b(plan|outlin|organi[sz]|to-?do|schedul|break(ing)? .* down)/.test(text)) return "planning";
-  if (!text || /\b(think|consider|reason|ponder)/.test(text)) return "thinking";
-  return "working";
-}
-
-/** What a bot is doing right now: waiting for the person, writing a reply, some kind of work, or nothing. */
+/** What a bot is doing right now: waiting for the person, expressing an emote, writing a reply, some kind of work, or nothing. */
 export function botActivity(state: Live, botId: string): AvatarState {
-  if (state.requests?.some((r) => r.botId === botId)) return "waiting";
+  const reqState = requestAvatarState(state.requests?.filter((r) => r.botId === botId));
+  if (reqState) return reqState as AvatarState;
+  for (const [chatId, entry] of Object.entries(state.emotes ?? {})) {
+    const emote = activeEmoteState(entry);
+    if (!emote) continue;
+    const targetBot = entry.botId ?? state.chats.find((c) => c.id === chatId)?.botId;
+    if (targetBot === botId) return emote as AvatarState;
+  }
   let busy: AvatarState = "idle";
   // Few chats stream at once, so walk the streams rather than every chat.
   for (const [chatId, text] of Object.entries(state.streams ?? {})) {
@@ -300,17 +308,29 @@ export function botActivity(state: Live, botId: string): AvatarState {
     const who = state.speakers?.[chatId] ?? state.chats.find((c) => c.id === chatId)?.botId;
     if (who !== botId) continue;
     if (text) return "talking";
-    busy = busyWith(state.intents?.[chatId]);
+    busy = busyStateFromIntent(state.intents?.[chatId]) as AvatarState;
   }
-  return busy;
+  if (busy !== "idle") return busy;
+  for (const [chatId, people] of Object.entries(state.typing ?? {})) {
+    if (!people?.length) continue;
+    const chat = state.chats.find((c) => c.id === chatId);
+    if (chat && !chat.botIds?.length && chat.botId === botId) return "listening";
+  }
+  return "idle";
 }
 
 /** The same, for one chat. Chat rows use this so a row only moves when its own chat is busy. */
 export function chatActivity(state: Live, chatId: string): AvatarState {
-  if (state.requests?.some((r) => r.chatId === chatId)) return "waiting";
+  const reqState = requestAvatarState(state.requests?.filter((r) => r.chatId === chatId));
+  if (reqState) return reqState as AvatarState;
+  const emote = activeEmoteState(state.emotes?.[chatId]);
+  if (emote) return emote as AvatarState;
   const text = state.streams?.[chatId];
-  if (text === undefined) return "idle";
-  return text ? "talking" : busyWith(state.intents?.[chatId]);
+  if (text === undefined) {
+    if (state.typing?.[chatId]?.length) return "listening";
+    return "idle";
+  }
+  return text ? "talking" : (busyStateFromIntent(state.intents?.[chatId]) as AvatarState);
 }
 
 /** A few words for what a bot is doing, or "" when it is idle. */
@@ -321,6 +341,8 @@ export function activityLabel(state: AvatarState): string {
       return "Needs you";
     case "talking":
       return "Replying…";
+    case "listening":
+      return "Listening…";
     case "thinking":
       return "Thinking…";
     case "planning":

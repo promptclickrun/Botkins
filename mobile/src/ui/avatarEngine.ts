@@ -23,7 +23,8 @@ export type EngineAvatarState =
   | "pending"
   | "talking"
   | "happy"
-  | "sleeping";
+  | "sleeping"
+  | "wave";
 
 export interface AvatarPose {
   /** Horizontal translation in 256-artboard units. */
@@ -139,6 +140,7 @@ export const AVATAR_STATES: readonly EngineAvatarState[] = [
   "love",
   "laugh",
   "sad",
+  "wave",
 ] as const;
 
 export const STATE_META: Record<EngineAvatarState, StateMeta> = {
@@ -162,6 +164,7 @@ export const STATE_META: Record<EngineAvatarState, StateMeta> = {
   love: { durationMs: 1650, mode: "once", fxPrimary: "#E05A7A", fxSecondary: "#F598AE", fxSpark: "#FFDCE6" },
   laugh: { durationMs: 1450, mode: "once", fxPrimary: "#F0AF3A", fxSecondary: "#F27D52", fxSpark: "#FFF0B8" },
   sad: { durationMs: 1850, mode: "once", fxPrimary: "#5886A8", fxSecondary: "#95BDD9", fxSpark: "#DCEEFF" },
+  wave: { durationMs: 1650, mode: "once", fxPrimary: "#F0A842", fxSecondary: "#62C2A2", fxSpark: "#FFF5D4" },
 };
 
 const TAU = Math.PI * 2;
@@ -1386,6 +1389,74 @@ export function sampleAvatarFrame(
             stroke: spark,
             strokeWidth: 1.2,
             opacity: round1(0.92 * df * 100) / 100,
+          });
+        }
+      }
+      break;
+    }
+
+    case "wave": {
+      // Friendly hello hop + enthusiastic side-to-side wave sway + shimmering greeting arcs & stars!
+      const env = Math.sin(clamp(progress / 0.94, 0, 1) * Math.PI);
+      const sway = Math.sin(progress * Math.PI * 4.5) * env;
+      const hop = Math.sin(clamp(progress / 0.42, 0, 1) * Math.PI);
+      pose.tx = 6.5 * sway;
+      pose.ty = -14 * hop - 3 * Math.abs(sway);
+      pose.rot = 11.5 * sway;
+      pose.scaleX = 1 - 0.065 * hop + 0.03 * Math.abs(sway);
+      pose.scaleY = 1 + 0.08 * hop - 0.025 * Math.abs(sway);
+      pose.eyeX = 4.5 * sway;
+      pose.eyeY = -2.2 * hop;
+      pose.blush = 0.46 * env;
+
+      if (progress < 0.95) {
+        const fade = Math.sin(clamp(progress / 0.95, 0, 1) * Math.PI);
+        // Warm greeting halo behind the Botkin.
+        fx.push({
+          kind: "circle",
+          layer: "back",
+          cx: 128,
+          cy: 128,
+          r: round1(66 + easeOutCubic(progress) * 48),
+          fill: "none",
+          stroke: secondary,
+          strokeWidth: round1(5 * (1 - progress * 0.7) + 1.2),
+          opacity: round1(0.68 * fade * 100) / 100,
+        });
+        // Concentric animated waving arcs sweeping on the upper right!
+        const wag = Math.sin(progress * Math.PI * 6) * 8;
+        for (let i = 0; i < 3; i++) {
+          const offset = i * 14;
+          const x0 = round1(194 + offset * 0.55);
+          const y0 = round1(52 + offset * 0.45 + wag * (0.4 + i * 0.2));
+          const cx = round1(214 + offset * 0.75);
+          const cy = round1(76 + offset * 0.45 + wag * (0.4 + i * 0.2));
+          const x1 = round1(198 + offset * 0.55);
+          const y1 = round1(104 + offset * 0.4 + wag * (0.4 + i * 0.2));
+          fx.push({
+            kind: "path",
+            layer: "front",
+            d: `M${x0} ${y0}Q${cx} ${cy} ${x1} ${y1}`,
+            stroke: i === 1 ? secondary : primary,
+            fill: "none",
+            strokeWidth: round1(5.2 - i * 0.9),
+            opacity: round1((0.92 - i * 0.16) * fade * 100) / 100,
+            lineCap: "round",
+          });
+        }
+        // Twinkling welcome sparkles around the crown.
+        for (let i = 0; i < 4; i++) {
+          const p = clamp((progress - i * 0.08) / 0.76, 0, 1);
+          if (p <= 0 || p >= 1) continue;
+          const sf = Math.sin(p * Math.PI);
+          const angle = -2.55 + i * 0.72;
+          const dist = 74 + easeOutCubic(p) * 34;
+          fx.push({
+            kind: "path",
+            layer: i % 2 === 0 ? "front" : "back",
+            d: starPath(round1(128 + Math.cos(angle) * dist), round1(112 + Math.sin(angle) * dist - p * 14), round1(7.8 * sf + 1.4), p * 3 + i),
+            fill: i % 2 === 0 ? primary : spark,
+            opacity: round1(0.94 * sf * 100) / 100,
           });
         }
       }

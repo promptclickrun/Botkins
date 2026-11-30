@@ -278,7 +278,7 @@ export async function startWatchCompanion() {
       const activity = oldActivity !== undefined && id ? chatActivity(state.parts.live, id) : undefined;
       const activityChanged = oldActivity !== activity;
       const milestone = selectionChanged || state.link !== before.link || (activityChanged &&
-        (activity === "waiting" || oldActivity === "waiting" || activity === "idle" || oldActivity === "idle"));
+        (activity === "waiting" || oldActivity === "waiting" || activity === "needs-input" || oldActivity === "needs-input" || activity === "idle" || oldActivity === "idle"));
       if (selectionChanged || selected?.count !== beforeSelected?.count || state.link !== before.link) void refreshPage(false, milestone);
       if (milestone || activityChanged || selected !== beforeSelected || state.parts.bots !== before.parts.bots ||
           (id && (state.chats[id] !== before.chats[id] || state.texts[id]?.stream !== before.texts[id]?.stream))) publishSoon(milestone);

@@ -9,6 +9,8 @@
 // identical validation, JSON Pointer resolution, catalog checks, function return-type checks,
 // and fallback semantics.
 
+import { AVATAR_EXPRESSIONS, normalizeAvatarState } from "./avatar-activity.mjs";
+
 export const A2UI_VERSION = "1.0";
 export const A2UI_BASIC_CATALOG_ID = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 export const A2UI_BOTKINS_CATALOG_ID = "https://botkins.app/a2ui/catalog/v1.json";
@@ -593,7 +595,7 @@ const BASIC_COMPONENT_ALLOWED_PROPS = {
 };
 
 const BOTKINS_COMPONENT_ALLOWED_PROPS = {
-  BotAvatar: new Set([...COMMON_PROPS, "botId", "name", "role", "status", "size"]),
+  BotAvatar: new Set([...COMMON_PROPS, "botId", "name", "role", "status", "expression", "state", "animated", "action", "size"]),
   Badge: new Set([...COMMON_PROPS, "label", "tone", "icon"]),
   StatusBadge: new Set([...COMMON_PROPS, "label", "tone", "pulse"]),
   Metric: new Set([...COMMON_PROPS, "label", "value", "note", "delta", "tone"]),
@@ -625,6 +627,20 @@ function validateBotkinsComponent(comp, where) {
       if (comp.status !== undefined && !["idle", "working", "online", "offline", "error"].includes(comp.status)) {
         throw new Error(`${where} (BotAvatar) invalid status "${comp.status}".`);
       }
+      if (comp.expression !== undefined) {
+        validateDynamic(comp.expression, "string", `${where}.expression`);
+        if (typeof comp.expression === "string" && !normalizeAvatarState(comp.expression)) {
+          throw new Error(`${where} (BotAvatar) invalid expression "${comp.expression}". Expected one of: ${AVATAR_EXPRESSIONS.join(", ")}.`);
+        }
+      }
+      if (comp.state !== undefined) {
+        validateDynamic(comp.state, "string", `${where}.state`);
+        if (typeof comp.state === "string" && !normalizeAvatarState(comp.state)) {
+          throw new Error(`${where} (BotAvatar) invalid state "${comp.state}". Expected one of: ${AVATAR_EXPRESSIONS.join(", ")}.`);
+        }
+      }
+      if (comp.animated !== undefined) validateDynamic(comp.animated, "boolean", `${where}.animated`);
+      if (comp.action !== undefined) validateAction(comp.action, `${where}.action`);
       if (comp.size !== undefined && !["sm", "md", "lg"].includes(comp.size)) {
         throw new Error(`${where} (BotAvatar) invalid size "${comp.size}".`);
       }

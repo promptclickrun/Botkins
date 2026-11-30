@@ -10,7 +10,7 @@ test("desktop and mobile avatar engines are byte-for-byte identical", () => {
 });
 
 test("every AvatarState produces expressive motion and finite geometry", () => {
-  assert.equal(AVATAR_STATES.length, 20);
+  assert.equal(AVATAR_STATES.length, 21);
   const signatures = new Set();
 
   for (const state of AVATAR_STATES) {
@@ -41,7 +41,7 @@ test("every AvatarState produces expressive motion and finite geometry", () => {
     signatures.add(sigParts.join("|"));
   }
 
-  assert.equal(signatures.size, AVATAR_STATES.length, "each of the 20 states has its own distinct choreography");
+  assert.equal(signatures.size, AVATAR_STATES.length, "each of the 21 states has its own distinct choreography");
 });
 
 test("3D orbital states split depth cleanly across back and front layers", () => {
@@ -61,7 +61,7 @@ test("3D orbital states split depth cleanly across back and front layers", () =>
 
 test("one-shot outcomes and reactions settle cleanly at durationMs", () => {
   const onceStates = AVATAR_STATES.filter((s) => STATE_META[s].mode === "once");
-  assert.deepEqual(onceStates.sort(), ["completed", "error", "happy", "laugh", "like", "love", "sad"]);
+  assert.deepEqual(onceStates.sort(), ["completed", "error", "happy", "laugh", "like", "love", "sad", "wave"]);
 
   for (const state of onceStates) {
     const meta = STATE_META[state];

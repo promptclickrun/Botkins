@@ -20,7 +20,7 @@ test("only working states loop, resting states pause, and outcomes play once", (
     assert.equal(avatarMotion[state], "loop", state);
   for (const state of ["idle", "waiting", "needs-input", "pending", "sleeping"] as const)
     assert.equal(avatarMotion[state], "rest", state);
-  for (const state of ["completed", "happy", "error", "like", "love", "laugh", "sad"] as const)
+  for (const state of ["completed", "happy", "error", "like", "love", "laugh", "sad", "wave"] as const)
     assert.equal(avatarMotion[state], "once", state);
 });
 
@@ -112,6 +112,7 @@ test("a rest pass that starts a little late still plays", (t) => {
 // pickers, message and reply rows) holds its state's pose. Add a place only with the owner's word.
 const MOVING_SCREENS = ["src/features/bots/BotPage.tsx"];
 const MOVING_FACES = [
+  "src/features/chat/A2uiSurface.tsx", // expressive BotAvatar inside A2UI cards (owner request, 2026-11-30)
   "src/features/chat/ChatScreen.tsx", // the chat's header face (one bot, or a group's two)
   "src/features/voice/VoiceDock.tsx", // live voice
   "src/features/bots/LookStage.tsx", // the look editor's preview: part of the bot's own page, as on the desktop

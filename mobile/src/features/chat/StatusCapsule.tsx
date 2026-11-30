@@ -71,7 +71,7 @@ export function StatusCapsule({ chatId, bot, group, bots, run }: { chatId: strin
         accessibilityLabel={name + (facts ? ", " + facts : "") + (run ? ", show activity" : "")}
         style={{ height: CAPSULE, paddingHorizontal: space.md, flexDirection: "row", alignItems: "center", gap: 8 }}
       >
-        <StatusDot color={state === "waiting" ? colors.warning : colors.accent} />
+        <StatusDot color={state === "waiting" || state === "needs-input" ? colors.warning : colors.accent} />
         <T variant="footnote" color="muted" numberOfLines={1} style={{ flex: 1 }}>
           {doing}
         </T>

@@ -1386,6 +1386,8 @@ export type State = {
   queued: Record<string, QueuedMessage[]>;
   /** In a group chat, the member replying right now. */
   speakers?: Record<string, string>;
+  /** Ephemeral avatar emotes per chat (bot `emote` tool, emoji reactions, greetings). */
+  emotes?: Record<string, { state: string; botId?: string; at: number; seq: number; ttlMs?: number }>;
   /** People currently typing in a chat, per chat ("chat-typing-v1"). */
   typing?: Record<string, { id: string; name: string }[]>;
   /** The number this whole state was sent under (desktop/window-push.mjs); the small updates name the one they apply to. */

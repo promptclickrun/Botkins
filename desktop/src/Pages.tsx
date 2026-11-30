@@ -899,13 +899,14 @@ export function SidebarBots({ state, actions, compact, selectedBotId }: { state:
     const last = chat?.messages.at(-1)?.text;
     const line = status || (last ? previewOf(last) : b.role);
     const lineId = "botnav-line-" + b.id;
+    const needsYou = activity === "waiting" || activity === "needs-input";
     return (
       <div {...drag.row(b)} className={"botnav-item" + (b.id === selectedBotId ? " selected" : "")} key={b.id} onContextMenu={(e) => menu.show(e, b.name, items())}>
         <button
           onClick={() => actions.botChat(b)}
           aria-label={b.name}
           aria-describedby={compact ? undefined : lineId}
-          title={compact ? b.name + (activity === "waiting" ? " · needs you" : "") : undefined}
+          title={compact ? b.name + (needsYou ? " · needs you" : "") : undefined}
         >
           <BotAvatar bot={b} state={activity} size={compact ? 32 : 24} />
           <span className="botnav-text">
@@ -921,12 +922,12 @@ export function SidebarBots({ state, actions, compact, selectedBotId }: { state:
             </span>
             {/* The row is one line: what the bot is doing, else nothing (the unread dot is beside the name). */}
             {status && (
-              <span className={"botnav-meta " + (activity === "waiting" ? "waiting" : "busy")} aria-hidden="true">
-                {activity === "waiting" ? "Needs you" : "Working"}
+              <span className={"botnav-meta " + (needsYou ? "waiting" : "busy")} aria-hidden="true">
+                {needsYou ? "Needs you" : "Working"}
               </span>
             )}
           </span>
-          {activity === "waiting" && <i className="botnav-alert" aria-label="Needs you" />}
+          {needsYou && <i className="botnav-alert" aria-label="Needs you" />}
         </button>
         <button
           className="menu-button"

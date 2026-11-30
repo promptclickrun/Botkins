@@ -191,7 +191,7 @@ const ChatRow = memo(function ChatRow({
             </View>
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
               {live ? (
-                <T variant="subhead" weight="600" color={state === "waiting" ? "warning" : "accentText"} numberOfLines={1} style={{ flex: 1 }}>
+                <T variant="subhead" weight="600" color={state === "waiting" || state === "needs-input" ? "warning" : "accentText"} numberOfLines={1} style={{ flex: 1 }}>
                   {live}
                 </T>
               ) : (

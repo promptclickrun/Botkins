@@ -335,6 +335,7 @@ export function scopeRemoteSnapshot(snap, { hostId, hostName, member = false, te
     thinking: mapKeys(snap.thinking, s),
     intents: mapKeys(snap.intents, s),
     speakers: mapKeys(snap.speakers, s, (botId) => (hasText(botId) ? s(botId) : botId)),
+    emotes: mapKeys(snap.emotes, s, (e) => (e && typeof e === "object" ? { ...e, ...(hasText(e.botId) ? { botId: s(e.botId) } : {}) } : e)),
     typing: mapKeys(snap.typing, s),
     queued: mapKeys(snap.queued, s),
     ...(snap.steerable && { steerable: mapKeys(snap.steerable, s) }),
@@ -376,6 +377,7 @@ export function composeUnifiedDesktopState(localSnap, { localName = "This comput
   const thinking = { ...(local.thinking ?? {}) };
   const intents = { ...(local.intents ?? {}) };
   const speakers = { ...(local.speakers ?? {}) };
+  const emotes = { ...(local.emotes ?? {}) };
   const typing = { ...(local.typing ?? {}) };
   const queued = { ...(local.queued ?? {}) };
   const steerable = local.steerable ? { ...local.steerable } : {};
@@ -422,6 +424,7 @@ export function composeUnifiedDesktopState(localSnap, { localName = "This comput
     Object.assign(thinking, remote.thinking ?? {});
     Object.assign(intents, remote.intents ?? {});
     Object.assign(speakers, remote.speakers ?? {});
+    Object.assign(emotes, remote.emotes ?? {});
     Object.assign(typing, remote.typing ?? {});
     Object.assign(queued, remote.queued ?? {});
     if (remote.steerable) Object.assign(steerable, remote.steerable);
@@ -465,6 +468,7 @@ export function composeUnifiedDesktopState(localSnap, { localName = "This comput
     thinking,
     intents,
     speakers,
+    emotes,
     typing,
     queued,
     ...(Object.keys(steerable).length > 0 && { steerable }),

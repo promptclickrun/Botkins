@@ -13,7 +13,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Bot, ChatContext, ChatSummary, Message, MessagePin, Preferences, Project, QueuedMessage, Run } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
-import { type AvatarState, useBot, useBots, useCan, useCapability, useChat, useChatActivity, useModels, usePart, useSettings, useWatchedChat } from "@/state/hooks";
+import { type AvatarState, useBot, useBots, useCan, useCapability, useChat, useChatActivity, useChatAvatarState, useModels, usePart, useSettings, useWatchedChat } from "@/state/hooks";
 import { api, attempt, loadEarlier, reactToMessage } from "@/state/link";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { effectiveModel, effortLabel, findModel, modelName } from "@/state/models";
@@ -813,6 +813,11 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   }, [paneId, chatId]);
   // A draft goes with the chat between the pane and its own page (folding or unfolding the phone).
   const [text, setText] = useState(draft ?? drafts.get(chatId)?.text ?? "");
+  const headerAvatarState = useChatAvatarState(chatId, {
+    failed: !!runPart && (runPart.status === "Needs you" || runPart.status === "Interrupted" || runPart.status === "Stopped"),
+    idleSince: view?.messages?.length ? chat?.time : undefined,
+    composerTyping: text.trim().length > 0,
+  });
   useEffect(() => {
     keepDraft(chatId, { text });
   }, [chatId, text]);
@@ -1167,7 +1172,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: onList ? space.sm : space.lg, paddingRight: space.sm }}>
           {threadsButton}
           <View style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}>
-            <ChatTitle chat={chat} bot={bot} bots={bots} state={state} model={model.name} room={260} docked={docked} />
+            <ChatTitle chat={chat} bot={bot} bots={bots} state={headerAvatarState} model={model.name} room={260} docked={docked} />
           </View>
           {barEnd}
         </View>
@@ -1176,7 +1181,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   ) : (
     <Stack.Screen
       options={{
-        headerTitle: () => <ChatTitle chat={chat} bot={bot} bots={bots} state={state} model={model.name} room={measured ? 206 : 150} docked={docked} />,
+        headerTitle: () => <ChatTitle chat={chat} bot={bot} bots={bots} state={headerAvatarState} model={model.name} room={measured ? 206 : 150} docked={docked} />,
         headerRight: () => barEnd,
         headerTransparent: false,
         headerStyle: { backgroundColor: colors.canvas },

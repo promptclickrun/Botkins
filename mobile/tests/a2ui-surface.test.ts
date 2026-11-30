@@ -62,6 +62,12 @@ function loadSurface(calls: Calls) {
       View: "View",
       useWindowDimensions: () => windowSize,
     },
+    "@/state/hooks": {
+      useBots: () => [
+        { id: "bot-alfie", name: "Alfie", role: "Chief of Staff" },
+        { id: "bot-gordie", name: "Gordie", role: "Household" },
+      ],
+    },
     "@/state/link": {
       chatA2uiAction: (...args: unknown[]) => {
         calls.actions.push(args);
@@ -77,6 +83,7 @@ function loadSurface(calls: Calls) {
     },
     "@/ui": {
       Badge: "Badge",
+      BotAvatar: "BotAvatar",
       Button: "Button",
       T: "T",
       Tap: "Tap",

@@ -36,7 +36,7 @@
   "components": {
     "BotAvatar": {
       "type": "object",
-      "description": "Displays a Botkins bot avatar with optional name and role subtitle.",
+      "description": "Displays an animated Botkins avatar with optional expression/emote, status badge, name, role subtitle, and tap/click action.",
       "properties": {
         "component": { "const": "BotAvatar" },
         "botId": { "$ref": "common_types.json#/$defs/DynamicString" },
@@ -45,6 +45,22 @@
         "status": {
           "type": "string",
           "enum": ["idle", "working", "online", "offline", "error"]
+        },
+        "expression": {
+          "description": "Avatar expression or emote animation (e.g. wave, happy, like, love, laugh, sad, completed, thinking, working, coding, browsing, planning, listening, waiting, needs-input, retrying, pending, talking, sleeping, error, idle).",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "state": {
+          "description": "Alias for expression.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "animated": {
+          "description": "Whether to animate the avatar (defaults to true for non-idle expressions or working status).",
+          "$ref": "common_types.json#/$defs/DynamicBoolean"
+        },
+        "action": {
+          "description": "Optional action fired when the avatar is clicked or tapped.",
+          "$ref": "common_types.json#/$defs/Action"
         },
         "size": {
           "type": "string",

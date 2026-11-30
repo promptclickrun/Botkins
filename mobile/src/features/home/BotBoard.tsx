@@ -133,7 +133,7 @@ export function BotRow({ bot, chat, unread, actions }: { bot: Bot; chat?: ChatSu
             )}
           </View>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-            <T variant="subhead" color={state === "waiting" ? "warning" : busy ? "accentText" : "muted"} numberOfLines={1} style={{ flex: 1 }}>
+            <T variant="subhead" color={state === "waiting" || state === "needs-input" ? "warning" : busy ? "accentText" : "muted"} numberOfLines={1} style={{ flex: 1 }}>
               {line}
             </T>
             {unread && <Dot />}

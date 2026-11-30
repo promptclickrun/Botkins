@@ -2,6 +2,7 @@ import { useFaces } from "./downloadedFaces";
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { type AvatarState, botkinArt, botkinFace, clipDuration, colorOf, lookKey, lookOf } from "./botkins";
 import { type FxPrimitive, isWorkingState, NEUTRAL_POSE, sampleAvatarFrame, STATE_META, typingDotSize } from "./avatarEngine";
+import { IDLE_SLEEP_MS } from "../desktop/link/avatar-activity.mjs";
 import { observeVisibleAnimation } from "./visibleAnimation";
 import type { BotLook } from "./types";
 import "./agents.css";
@@ -257,13 +258,18 @@ export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "id
 });
 
 /**
- * Shows an outcome for a moment after work ends: the Botkin's Completed (or Error) clip, then idle.
+ * Shows an outcome for a moment after work ends: the Botkin's Completed (or Error) clip, then idle
+ * (or "sleeping" when a chat has been quiet for 15+ minutes, or "listening" while composing).
  * `activity` is what the bot is doing now; `failed` says how the work that just ended went.
  */
-export function useOutcome(activity: AvatarState, failed = false): AvatarState {
+export function useOutcome(
+  activity: AvatarState,
+  failed = false,
+  opts?: { idleSince?: number; composerTyping?: boolean },
+): AvatarState {
   const [shown, setShown] = useState<{ after: AvatarState; outcome: AvatarState | null }>({ after: activity, outcome: null });
   if (shown.after !== activity) {
-    const worked = shown.after !== "idle" && shown.after !== "waiting";
+    const worked = isWorkingState(shown.after) || shown.after === "talking";
     setShown({ after: activity, outcome: activity === "idle" && worked ? (failed ? "error" : "completed") : null });
   }
   const outcome = shown.outcome;
@@ -272,5 +278,20 @@ export function useOutcome(activity: AvatarState, failed = false): AvatarState {
     const timer = setTimeout(() => setShown((s) => ({ ...s, outcome: null })), clipDuration(outcome) + 1800);
     return () => clearTimeout(timer);
   }, [outcome, shown.after]);
-  return activity === "idle" && outcome ? outcome : activity;
+
+  const idleSince = opts?.idleSince;
+  const [sleepTick, setSleepTick] = useState(0);
+  useEffect(() => {
+    if (activity !== "idle" || outcome || !idleSince) return;
+    const remaining = IDLE_SLEEP_MS - (Date.now() - idleSince);
+    if (remaining <= 0) return;
+    const timer = setTimeout(() => setSleepTick((n) => n + 1), remaining + 250);
+    return () => clearTimeout(timer);
+  }, [activity, outcome, idleSince, sleepTick]);
+
+  if (activity !== "idle") return activity;
+  if (outcome) return outcome;
+  if (opts?.composerTyping) return "listening";
+  if (idleSince && Date.now() - idleSince >= IDLE_SLEEP_MS) return "sleeping";
+  return "idle";
 }

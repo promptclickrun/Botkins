@@ -1114,6 +1114,8 @@ export type Live = {
   intents: Record<string, string>;
   thinking: Record<string, string>;
   speakers: Record<string, string>;
+  /** Ephemeral avatar emotes per chat (bot `emote` tool, emoji reactions, greetings). */
+  emotes?: Record<string, { state: string; botId?: string; at: number; seq: number; ttlMs?: number }>;
   /** People currently typing in a chat, per chat ("chat-typing-v1"). */
   typing?: Record<string, { id: string; name: string }[]>;
   queued: Record<string, QueuedMessage[]>;

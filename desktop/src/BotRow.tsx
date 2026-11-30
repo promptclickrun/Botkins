@@ -48,7 +48,7 @@ export function BotRow({
   const unread = unreadBotIds(state.chats);
   const small = (b: Bot) => {
     const activity = botActivity(state, b.id);
-    const waiting = activity === "waiting";
+    const waiting = activity === "waiting" || activity === "needs-input";
     const note = waiting ? "needs you" : activityLabel(activity) || (unread.has(b.id) ? "unread" : "");
     return (
       <button key={b.id} type="button" className="botrow-face" aria-label={b.name + (note ? ", " + note.toLowerCase() : "")} title={b.name + (note ? " · " + note : "")} onClick={() => actions.botChat(b)}>
