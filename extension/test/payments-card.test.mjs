@@ -16,11 +16,12 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   BrowserController,
+  TabLockRegistry,
   evaluateCardFillFrameUrl,
   isAllowedCardFillFrameUrl,
   isAllowedPaymentIframeHost,
 } from "../src/browser-controller.mjs";
-import { DRIVER_VERSION } from "../src/dom-driver.mjs";
+import { DRIVER_VERSION, createDomDriver } from "../src/dom-driver.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const extRoot = join(__dirname, "..");
@@ -742,3 +743,356 @@ test(
     }
   },
 );
+
+test("Sentinel/Alfie #2, #3, #4, #5, #6 regressions: lock-before-PAN, frame/documentId pinning, formaction & live total, shared registry & SW hydration, tabs/wait lock", async () => {
+  const prevChrome = globalThis.chrome;
+  try {
+    // --- #4 & #3 DOM driver checks: ungrouped 4+ digits, disappearing live total (no preVerifiedTotal),
+    //     conflicting button vs summary totals, form/container scoping, and cross-origin formaction + iframe submit ---
+    const makeEl = ({ tag = "div", attrs = {}, text = "", value = "", form = null, children = [], onClick } = {}) => {
+      const map = new Map(Object.entries(attrs));
+      return {
+        nodeType: 1,
+        tagName: tag.toUpperCase(),
+        id: attrs.id || "",
+        type: attrs.type || "",
+        value,
+        innerText: text,
+        textContent: text,
+        disabled: false,
+        readOnly: false,
+        isConnected: true,
+        children,
+        childNodes: children,
+        parentElement: null,
+        ownerDocument: null,
+        getAttribute: (k) => (map.has(k) ? map.get(k) : null),
+        hasAttribute: (k) => map.has(k),
+        setAttribute: (k, v) => map.set(k, String(v)),
+        getBoundingClientRect: () => ({ left: 10, top: 10, width: 120, height: 40 }),
+        closest: (sel) => (sel === "form" ? form : null),
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        focus: () => {},
+        scrollIntoView: () => {},
+        click: () => {
+          if (onClick) onClick();
+        },
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: (ev) => {
+          if (ev?.type === "click" && onClick) onClick();
+          return true;
+        },
+      };
+    };
+
+    // 4a. Ungrouped 4+ digit amount ($1000.00 -> 100000 cents, NOT 10000) & disappearing total refuses submit
+    let submitted4 = false;
+    const form4 = makeEl({ tag: "form", attrs: { id: "checkout-form", action: "https://shop.example/pay" } });
+    const totalEl4 = makeEl({ tag: "div", attrs: { "data-checkout-total": "100000" }, text: "Total: $1000.00", form: form4 });
+    const payBtn4 = makeEl({
+      tag: "button",
+      attrs: { type: "submit" },
+      text: "Pay $1000.00",
+      form: form4,
+      onClick: () => {
+        submitted4 = true;
+      },
+    });
+    form4.children = [totalEl4, payBtn4];
+    form4.querySelector = (sel) => (sel.includes("data-checkout-total") ? totalEl4 : sel.includes("button") ? payBtn4 : null);
+    form4.querySelectorAll = (sel) => (sel.includes("button") ? [payBtn4] : sel.includes("data-checkout-total") ? [totalEl4] : []);
+
+    const doc4 = {
+      title: "Checkout",
+      URL: "https://shop.example/checkout",
+      baseURI: "https://shop.example/checkout",
+      documentElement: { children: [form4] },
+      body: { children: [form4] },
+      getElementById: (id) => (id === "checkout-form" ? form4 : null),
+      querySelector: (sel) => form4.querySelector(sel),
+      querySelectorAll: (sel) => (sel.includes("button") ? [payBtn4] : sel.includes("data-checkout-total") ? [totalEl4] : []),
+    };
+    const win4 = {
+      location: { protocol: "https:", hostname: "shop.example", origin: "https://shop.example", href: doc4.URL },
+      document: doc4,
+      Event: globalThis.Event,
+      getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }),
+    };
+    win4.top = win4;
+    doc4.defaultView = win4;
+    for (const el of [form4, totalEl4, payBtn4]) el.ownerDocument = doc4;
+    const driver4 = createDomDriver(win4);
+
+    // Parses $1000.00 (ungrouped 4 digits) cleanly as 100000 cents
+    const ok1000 = driver4.submitCheckoutVerified({
+      expectedAmount: 100000,
+      currency: "usd",
+      expectedFrameOrigin: "https://shop.example",
+    });
+    assert.equal(ok1000.submitted, true, "$1000.00 ungrouped total must parse as 100000 and submit");
+    assert.equal(ok1000.pageTotal, 100000);
+    assert.equal(submitted4, true);
+
+    // Conflicting button total ($1200.00) vs summary total ($1000.00) MUST refuse submit
+    submitted4 = false;
+    payBtn4.innerText = "Pay $1200.00";
+    payBtn4.textContent = "Pay $1200.00";
+    const conflictRes = driver4.submitCheckoutVerified({
+      expectedAmount: 100000,
+      currency: "usd",
+      expectedFrameOrigin: "https://shop.example",
+    });
+    assert.equal(conflictRes.submitted, false, "conflicting summary vs button total must refuse submit");
+    assert.equal(submitted4, false);
+
+    // Disappearing live total MUST refuse submit even if a caller passes a stale preVerifiedTotal field
+    totalEl4.setAttribute("data-checkout-total", "");
+    totalEl4.innerText = "";
+    totalEl4.textContent = "";
+    payBtn4.innerText = "Pay now";
+    payBtn4.textContent = "Pay now";
+    const missingRes = driver4.submitCheckoutVerified({
+      expectedAmount: 100000,
+      currency: "usd",
+      preVerifiedTotal: 100000,
+      expectedFrameOrigin: "https://shop.example",
+    });
+    assert.equal(missingRes.submitted, false, "disappearing live total must refuse submit (no preVerifiedTotal fallback)");
+    assert.equal(missingRes.submitRefused, "total_unreadable");
+    assert.equal(submitted4, false);
+
+    // #3: Clicked submitter with cross-origin formaction (even with same-origin form action) MUST refuse submit
+    totalEl4.setAttribute("data-checkout-total", "100000");
+    totalEl4.innerText = "Total: $1000.00";
+    totalEl4.textContent = "Total: $1000.00";
+    payBtn4.innerText = "Pay $1000.00";
+    payBtn4.textContent = "Pay $1000.00";
+    payBtn4.setAttribute("formaction", "https://evil.attacker.example/steal");
+    const badFormAction = driver4.submitCheckoutVerified({
+      expectedAmount: 100000,
+      currency: "usd",
+      expectedFrameOrigin: "https://shop.example",
+    });
+    assert.equal(badFormAction.submitted, false, "cross-origin formaction on submit button must refuse submit");
+    assert.equal(badFormAction.submitRefused, "cross_site_action");
+    assert.equal(submitted4, false);
+
+    // #3: Iframe submit with wrong expectedFrameOrigin MUST refuse
+    payBtn4.setAttribute("formaction", "https://shop.example/pay");
+    const wrongOrigin = driver4.submitCheckoutVerified({
+      expectedAmount: 100000,
+      currency: "usd",
+      expectedFrameOrigin: "https://js.stripe.com",
+    });
+    assert.equal(wrongOrigin.submitted, false);
+    assert.equal(wrongOrigin.submitRefused, "origin_changed");
+    assert.equal(submitted4, false);
+
+    // --- #2, #3, #5, #6 BrowserController tests ---
+    let sessionStore = {};
+    let storageDelayMs = 0;
+    const callOrder = [];
+    const onUpdatedListeners = [];
+    const onCommittedListeners = [];
+    const onRemovedListeners = [];
+
+    let tabUrl = "https://shop.example/checkout";
+    let frame1DocId = "doc_f1_v1";
+    let frame2DocId = "doc_f2_v1";
+    let frame0DocId = "doc_f0_v1";
+    let frame2Behavior = "cross_site_action";
+    let usedDocumentIds = [];
+
+    globalThis.chrome = {
+      storage: {
+        session: {
+          get: async () => {
+            if (storageDelayMs > 0) await new Promise((r) => setTimeout(r, storageDelayMs));
+            return { ...sessionStore };
+          },
+          set: async (obj) => {
+            callOrder.push("storage.set");
+            Object.assign(sessionStore, obj);
+          },
+          remove: async (k) => {
+            delete sessionStore[k];
+          },
+        },
+      },
+      tabs: {
+        get: async (id) => ({ id, url: tabUrl, title: "Secret Checkout $35.00", active: true, windowId: 1 }),
+        query: async () => [
+          { id: 7, url: tabUrl, title: "Secret Checkout $35.00", active: true, windowId: 1 },
+          { id: 8, url: "https://news.example/", title: "Public News", active: false, windowId: 1 },
+        ],
+        onRemoved: { addListener: (fn) => onRemovedListeners.push(fn), removeListener: () => {} },
+        onUpdated: { addListener: (fn) => onUpdatedListeners.push(fn), removeListener: () => {} },
+      },
+      webNavigation: {
+        getAllFrames: async () => [
+          { frameId: 0, documentId: frame0DocId, url: tabUrl },
+          { frameId: 1, documentId: frame1DocId, url: "https://js.stripe.com/v3/elements-inner-card-number.html" },
+          { frameId: 2, documentId: frame2DocId, url: "https://js.stripe.com/v3/elements-inner-card-cvc.html" },
+        ],
+        onCommitted: { addListener: (fn) => onCommittedListeners.push(fn), removeListener: () => {} },
+      },
+      debugger: { onDetach: { addListener: () => {} } },
+      scripting: {
+        executeScript: async ({ target, files, args }) => {
+          if (target.documentIds) usedDocumentIds.push(...target.documentIds);
+          if (files) return [{ frameId: target.frameIds?.[0] ?? 0, result: null }];
+          const [method] = args || [];
+          const docId = target.documentIds?.[0];
+          const fid = docId === frame1DocId ? 1 : docId === frame2DocId ? 2 : target.frameIds?.[0] ?? 0;
+
+          if (method === "inspectCardFields") {
+            if (fid === 0) return [{ frameId: 0, result: { ok: true, isTop: true, fields: [], hasSubmit: true, pageTotal: 3500 } }];
+            if (fid === 1) return [{ frameId: 1, result: { ok: true, isTop: false, fields: ["number"], hasSubmit: false } }];
+            if (fid === 2) return [{ frameId: 2, result: { ok: true, isTop: false, fields: ["cvc"], hasSubmit: false } }];
+          }
+          if (method === "verifyCheckoutTotal") {
+            return [{ frameId: 0, result: { ok: true, pageTotal: 3500 } }];
+          }
+          if (method === "markPaymentLocked") {
+            callOrder.push(`markPaymentLocked:f${fid}`);
+            return [{ frameId: fid, result: { ok: true, docToken: `tok_${frame0DocId}` } }];
+          }
+          if (method === "fillCardFields") {
+            callOrder.push(`fillCardFields:f${fid}`);
+            if (fid === 1) return [{ frameId: 1, result: { ok: true, filled: true, filledFields: ["number"] } }];
+            if (fid === 2) {
+              if (frame2Behavior === "cross_site_action") {
+                return [{ frameId: 2, result: { ok: true, filled: false, submitRefused: "cross_site_action" } }];
+              }
+              return [{ frameId: 2, result: { ok: true, filled: true, filledFields: ["cvc"] } }];
+            }
+          }
+          if (method === "checkSecretState") {
+            return [{ frameId: 0, result: { sameDoc: true, hasFilled: true } }];
+          }
+          if (method === "snapshot") {
+            return [{ frameId: 0, result: { title: "Secret", url: tabUrl, tree: [] } }];
+          }
+          return [{ frameId: fid, result: { ok: true } }];
+        },
+      },
+    };
+
+    const sharedRegistry = new TabLockRegistry();
+    const ctrlA = new BrowserController({
+      getSettings: async () => ({ enabled: true, mode: "all", pausedTabIds: [] }),
+      uploadScreenshot: async () => ({ path: "/tmp/x.jpg" }),
+      tabLockRegistry: sharedRegistry,
+    });
+    const ctrlB = new BrowserController({
+      getSettings: async () => ({ enabled: true, mode: "all", pausedTabIds: [] }),
+      uploadScreenshot: async () => ({ path: "/tmp/x.jpg" }),
+      tabLockRegistry: sharedRegistry,
+    });
+
+    // #2: Frame 1 writes PAN, frame 2 returns cross_site_action -> lock persisted BEFORE frame 1 write AND retained!
+    const partialRes = await ctrlA.runPaymentCardFill({
+      tabId: 7,
+      origin: "https://shop.example",
+      expectedAmount: 3500,
+      currency: "usd",
+      submit: true,
+      card: { number: "4242424242424242", expMonth: 4, expYear: 2028, cvc: "739" },
+    });
+    assert.equal(partialRes.secretTabProtected, true, "partial write must report secretTabProtected: true");
+    assert.equal(partialRes.submitRefused, "cross_site_action");
+    const lockIdx = callOrder.indexOf("storage.set");
+    const firstFillIdx = callOrder.indexOf("fillCardFields:f1");
+    assert.ok(lockIdx >= 0 && firstFillIdx > lockIdx, `lock persistence (${lockIdx}) must occur BEFORE first fillCardFields (${firstFillIdx})`);
+    assert.ok(usedDocumentIds.includes("doc_f1_v1"), "executeScript must pin target.documentIds when available");
+
+    // #5: Shared TabLockRegistry blocks a SECOND paired-host controller immediately
+    await assert.rejects(
+      () => ctrlB.run("browser_snapshot", { tabId: 7 }),
+      /payment-locked|payment credential|locked/i,
+      "paired-host controller B must enforce lock set by controller A",
+    );
+
+    // #6: browser_tabs redacts locked tab 7 while leaving unlocked tab 8 readable
+    const tabsOut = await ctrlB.run("browser_tabs", {});
+    const lockedTab = tabsOut.tabs.find((t) => t.id === 7);
+    const publicTab = tabsOut.tabs.find((t) => t.id === 8);
+    assert.equal(lockedTab.paymentLocked, true);
+    assert.equal(lockedTab.title, "[Redacted]");
+    assert.equal(lockedTab.url, "");
+    assert.equal(publicTab.title, "Public News");
+    assert.equal(publicTab.url, "https://news.example/");
+
+    // #6: browser_wait refuses payment-locked tab immediately
+    await assert.rejects(
+      () => ctrlB.run("browser_wait", { tabId: 7, text: "Receipt", timeoutMs: 200 }),
+      /payment-locked|payment credential|locked/i,
+    );
+
+    // #5: Same-document SPA URL change (path/query) must NOT clear the payment lock
+    tabUrl = "https://shop.example/checkout/confirm?step=2";
+    for (const fn of onUpdatedListeners) fn(7, { url: tabUrl }, { id: 7, url: tabUrl });
+    await assert.rejects(
+      () => ctrlA.run("browser_snapshot", { tabId: 7 }),
+      /payment-locked|payment credential|locked/i,
+      "same-document SPA URL path/query change must NOT clear payment lock",
+    );
+
+    // #5: Slow chrome.storage.session hydration on SW restart is awaited before gating
+    storageDelayMs = 40;
+    const coldRegistry = new TabLockRegistry();
+    const coldCtrl = new BrowserController({
+      getSettings: async () => ({ enabled: true, mode: "all", pausedTabIds: [] }),
+      uploadScreenshot: async () => ({ path: "/tmp/x.jpg" }),
+      tabLockRegistry: coldRegistry,
+    });
+    await assert.rejects(
+      () => coldCtrl.run("browser_snapshot", { tabId: 7 }),
+      /payment-locked|payment credential|locked/i,
+      "fresh SW controller must await storage.session hydration before allowing snapshot",
+    );
+    storageDelayMs = 0;
+
+    // #5: Confirmed document replacement via webNavigation.onCommitted (frame 0) DOES clear the lock
+    frame0DocId = "doc_f0_v2";
+    for (const fn of onCommittedListeners) {
+      fn({ tabId: 7, frameId: 0, documentId: frame0DocId, url: "https://shop.example/thank-you" });
+    }
+    await new Promise((r) => setTimeout(r, 10));
+    const snapAfterNav = await ctrlA.run("browser_snapshot", { tabId: 7 });
+    assert.ok(snapAfterNav, "confirmed document replacement should unlock tab 7");
+
+    // #3: Pinned iframe documentId drift between inspect and fill MUST refuse without writing PAN
+    frame2Behavior = "ok";
+    const origGetAllFrames = globalThis.chrome.webNavigation.getAllFrames;
+    let framesCallCount = 0;
+    globalThis.chrome.webNavigation.getAllFrames = async () => {
+      framesCallCount += 1;
+      const f1Doc = framesCallCount >= 2 ? "doc_f1_HIJACKED" : frame1DocId;
+      return [
+        { frameId: 0, documentId: frame0DocId, url: "https://shop.example/checkout" },
+        { frameId: 1, documentId: f1Doc, url: "https://js.stripe.com/v3/elements-inner-card-number.html" },
+      ];
+    };
+    tabUrl = "https://shop.example/checkout";
+    await assert.rejects(
+      () =>
+        ctrlA.runPaymentCardFill({
+          tabId: 7,
+          origin: "https://shop.example",
+          expectedAmount: 3500,
+          currency: "usd",
+          submit: true,
+          card: { number: "4242424242424242", expMonth: 4, expYear: 2028, cvc: "739" },
+        }),
+      (err) => err.secureCode === "origin_changed" || /changed/i.test(err.message),
+      "iframe documentId drift between inspect and fill must refuse",
+    );
+    globalThis.chrome.webNavigation.getAllFrames = origGetAllFrames;
+  } finally {
+    if (prevChrome === undefined) delete globalThis.chrome;
+    else globalThis.chrome = prevChrome;
+  }
+});

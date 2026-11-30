@@ -244,7 +244,22 @@ export const BROWSER_TOOLS = [
 ];
 
 const BY_NAME = new Map(BROWSER_TOOLS.map((tool) => [tool.name, tool]));
-const SAFE_SECURE_CODES = new Set(["origin_mismatch", "password_type_mismatch", "type_mismatch", "disallowed_payment_iframe"]);
+const SAFE_SECURE_CODES = new Set(["origin_mismatch", "password_type_mismatch", "type_mismatch", "disallowed_payment_iframe", "frame_changed"]);
+const SAFE_PAYMENT_ERROR_MESSAGES = new Map([
+  ["origin_mismatch", "Refused payment action: tab origin does not match the approved merchant origin."],
+  ["disallowed_payment_iframe", "Refused virtual card fill: checkout contains a payment iframe from a host outside the allow-list."],
+  ["password_type_mismatch", "Refused payment action: target input type mismatch."],
+  ["type_mismatch", "Refused payment action: target field type mismatch."],
+  ["frame_changed", "Refused payment action: payment frame identity changed before filling."],
+  ["cross_site_action", "Refused payment action: checkout form targets an unapproved site."],
+  ["origin_changed", "Refused payment action: page origin changed during checkout."],
+  ["amount_mismatch", "Refused payment action: checkout total did not match the approved amount."],
+  ["total_unreadable", "Refused payment action: could not verify the live checkout total."],
+  ["no_submit_button", "Refused payment action: no checkout submit button was found."],
+  ["tab_locked", "Refused payment action: tab is locked."],
+  ["not_supported", "This checkout page does not support the requested payment method."],
+]);
+const SECRET_ASK_TOOLS = new Set(["payment.cardFill", "payment.lptFill", "secure.fill"]);
 const SAFE_SUBMIT_REFUSALS = new Set(["cross_site_action", "origin_changed", "amount_mismatch", "total_unreadable", "no_submit_button"]);
 const SAFE_CARD_FILL_FIELDS = new Set([
   "number",
@@ -270,16 +285,25 @@ const ALLOWED_SECURE_KINDS = new Set([
 
 function zeroCardPayload(card) {
   if (!card || typeof card !== "object") return;
-  card.number = "";
-  card.cvc = "";
-  card.cardholderName = "";
-  card.postalCode = "";
-  card.expMonth = 0;
-  card.expYear = 0;
-  delete card.number;
-  delete card.cvc;
-  delete card.cardholderName;
-  delete card.postalCode;
+  for (const field of ["number", "cvc", "cvv", "cardholderName", "postalCode", "last4", "brand"]) {
+    if (field in card) {
+      card[field] = "";
+      delete card[field];
+    }
+  }
+  for (const field of ["expMonth", "expYear", "exp_month", "exp_year"]) {
+    if (field in card) {
+      card[field] = 0;
+      delete card[field];
+    }
+  }
+  if (card.billing_address && typeof card.billing_address === "object") {
+    for (const k of Object.keys(card.billing_address)) {
+      if (typeof card.billing_address[k] === "string") card.billing_address[k] = "";
+      delete card.billing_address[k];
+    }
+    delete card.billing_address;
+  }
 }
 
 function zeroSecureFields(fields) {
@@ -320,6 +344,7 @@ export class BrowserTools {
     Object.assign(this, { store, uploads, isLive, changed, onTools, now });
     this.pending = new Map(); // askId -> { ask, tool, resolve, reject, timers }
     this.views = new Map(); // deviceId -> Map(partName -> { json, v })
+    this.secretAskVersions = new Map(); // deviceId -> { sig, v } (non-secret version tracking)
   }
 
   /** Paired owner devices of kind "browser". */
@@ -368,6 +393,7 @@ export class BrowserTools {
   /**
    * Lean sync view for a browser extension device: only `meta` and its own `asks`.
    * This prevents chat/run/space streaming from ever crossing the relay to an idle browser extension.
+   * Secret-bearing asks (virtual card, Link Pay Token, secure fill) are NEVER cached in `this.views`.
    */
   view(device, parts, nextVersion) {
     const view = this.views.get(device.id) ?? new Map();
@@ -386,10 +412,30 @@ export class BrowserTools {
       capabilities: meta.capabilities ?? [],
       you: { kind: "browser", deviceId: device.id },
     });
-    put("asks", this.asksFor(device.id));
     view.names = ["meta", "asks"];
     view.texts = new Set();
     this.views.set(device.id, view);
+
+    const asks = this.asksFor(device.id);
+    if (asks.some((ask) => SECRET_ASK_TOOLS.has(ask.tool))) {
+      // Never retain serialized secret payloads (PAN, CVC, tokens, passwords) in `this.views`.
+      view.delete("asks");
+      const sig = asks.map((a) => `${a.id}:${a.tool}:${a.at || 0}`).join(",");
+      let tracked = this.secretAskVersions.get(device.id);
+      if (!tracked || tracked.sig !== sig) {
+        tracked = { sig, v: nextVersion() };
+        this.secretAskVersions.set(device.id, tracked);
+      }
+      const transient = new Map();
+      transient.set("meta", view.get("meta"));
+      transient.set("asks", { json: JSON.stringify(asks), v: tracked.v });
+      transient.names = ["meta", "asks"];
+      transient.texts = new Set();
+      return transient;
+    }
+
+    this.secretAskVersions.delete(device.id);
+    put("asks", asks);
     return view;
   }
 
@@ -796,12 +842,21 @@ export class BrowserTools {
     const entry = this.pending.get(String(id));
     if (!entry || entry.ask.deviceId !== deviceId) throw new Failure("That browser request is no longer open.");
     if (answer?.ok !== true) {
+      const isPaymentAsk = Boolean(entry.tool.paymentCardFill || entry.tool.paymentLptFill || entry.tool.paymentInspect);
+      if (isPaymentAsk) {
+        // Return only fixed allow-listed error codes/messages on payment asks so arbitrary extension
+        // text can never leak credentials before scrubbing.
+        const rawCode = typeof answer?.code === "string" ? answer.code : "";
+        const safeMessage =
+          SAFE_PAYMENT_ERROR_MESSAGES.get(rawCode) || "The browser extension couldn't complete that payment action.";
+        const error = new Error(safeMessage);
+        if (SAFE_SECURE_CODES.has(rawCode) || SAFE_PAYMENT_ERROR_MESSAGES.has(rawCode)) {
+          error.secureCode = rawCode;
+        }
+        return entry.reject(error);
+      }
       const error = new Error(typeof answer?.error === "string" && answer.error ? answer.error.slice(0, 600) : "The browser extension couldn't complete that action.");
-      if (
-        (entry.tool.secure || entry.tool.paymentCardFill || entry.tool.paymentLptFill) &&
-        typeof answer?.code === "string" &&
-        SAFE_SECURE_CODES.has(answer.code)
-      ) {
+      if (entry.tool.secure && typeof answer?.code === "string" && SAFE_SECURE_CODES.has(answer.code)) {
         error.secureCode = answer.code;
       }
       return entry.reject(error);
@@ -815,6 +870,7 @@ export class BrowserTools {
           : [],
         frameCount: Number.isInteger(result?.frameCount) ? result.frameCount : 0,
         submitted: result?.submitted === true,
+        secretTabProtected: result?.secretTabProtected === true,
       };
       if (Number.isInteger(result?.pageTotal)) out.pageTotal = result.pageTotal;
       if (SAFE_SUBMIT_REFUSALS.has(result?.submitRefused)) out.submitRefused = result.submitRefused;
@@ -825,6 +881,7 @@ export class BrowserTools {
         filled: result?.filled === true,
         method: result?.method === "stripe_dom" ? "stripe_dom" : "webmcp",
         submitted: result?.submitted === true,
+        secretTabProtected: result?.secretTabProtected === true,
       };
       if (Number.isInteger(result?.pageTotal)) out.pageTotal = result.pageTotal;
       if (SAFE_SUBMIT_REFUSALS.has(result?.submitRefused)) out.submitRefused = result.submitRefused;
@@ -872,6 +929,7 @@ export class BrowserTools {
 
   forget(deviceId) {
     this.views.delete(deviceId);
+    this.secretAskVersions.delete(deviceId);
     for (const entry of [...this.pending.values()]) {
       if (entry.ask.deviceId === deviceId) entry.reject(new Error("That browser extension was removed."));
     }
@@ -879,6 +937,7 @@ export class BrowserTools {
   }
 
   dispose() {
+    this.secretAskVersions.clear();
     for (const entry of [...this.pending.values()]) entry.reject(new Error("Botkins is closing."));
   }
 }

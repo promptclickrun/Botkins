@@ -13,7 +13,7 @@ import {
   profileConnect,
   relayFetch,
 } from "./link-bridge.mjs";
-import { BrowserController } from "./browser-controller.mjs";
+import { BrowserController, TabLockRegistry } from "./browser-controller.mjs";
 import {
   DEFAULT_SETTINGS,
   defaultDeviceName,
@@ -29,6 +29,7 @@ const ENROLL_POLL_ALARM = "botkins-enroll-poll";
 const clients = new Map(); // serverId -> BrowserHostClient
 const hostStatus = new Map(); // serverId -> { state, route, error }
 const handledAsks = new Set();
+const tabLockRegistry = new TabLockRegistry();
 
 function makeDeviceDescriptor(settings) {
   return {
@@ -79,6 +80,7 @@ async function ensureHostConnected(serverId, pairing) {
   if (clients.has(serverId)) return clients.get(serverId);
   const controller = new BrowserController({
     getSettings: async () => (await loadState()).settings,
+    lockRegistry: tabLockRegistry,
     uploadScreenshot: async (b64, name, mime) => {
       const client = clients.get(serverId);
       if (!client) throw new Error("Host disconnected during screenshot upload.");

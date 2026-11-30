@@ -405,10 +405,237 @@ function stripDataUrlPrefix(dataUrl) {
   return idx >= 0 ? str.slice(idx + 7) : str;
 }
 
+function frameTargetOptions(frame) {
+  if (frame && typeof frame.documentId === "string" && frame.documentId) {
+    return { documentIds: [frame.documentId] };
+  }
+  return { frameIds: [typeof frame?.frameId === "number" ? frame.frameId : 0] };
+}
+
+export class TabLockRegistry {
+  constructor() {
+    this.secretTabs = new Map(); // tabId -> { origin, urlNoHash, docToken, documentId, paymentToken, navigating }
+    this.tabQueues = new Map(); // tabId -> Promise
+    this.tabNavGen = new Map(); // tabId -> number
+    this.hydrated = false;
+    this.hydratePromise = null;
+    this.persistChain = Promise.resolve();
+    this._watchersAttached = false;
+    this._removedAttached = false;
+
+    this._onTabUpdated = (tabId, changeInfo) => {
+      if (typeof tabId !== "number") return;
+      if (changeInfo?.status === "loading") {
+        this.tabNavGen.set(tabId, (this.tabNavGen.get(tabId) || 0) + 1);
+      }
+      const entry = this.secretTabs.get(tabId);
+      if (!entry) return;
+      if (entry.paymentToken) {
+        // Never clear a payment lock on same-document SPA path/query changes or loading ticks;
+        // only clear on a confirmed cross-origin URL change here (same-origin document replacement
+        // is handled via webNavigation.onCommitted or docToken/documentId verification).
+        if (typeof changeInfo?.url === "string") {
+          const nextOrigin = urlOrigin(changeInfo.url);
+          if (nextOrigin && entry.origin && nextOrigin !== entry.origin) {
+            void this.clear(tabId);
+          }
+        }
+        return;
+      }
+      if (typeof changeInfo?.url === "string") {
+        const nextOrigin = urlOrigin(changeInfo.url);
+        const nextUrlNoHash = stripUrlHash(changeInfo.url);
+        if ((nextOrigin && nextOrigin !== entry.origin) || (entry.urlNoHash && nextUrlNoHash && nextUrlNoHash !== entry.urlNoHash)) {
+          void this.clear(tabId);
+          return;
+        }
+      }
+      if (changeInfo?.status === "loading") {
+        entry.navigating = true;
+        void this.persist();
+        return;
+      }
+      if (changeInfo?.status === "complete" && entry.navigating) {
+        void this.clear(tabId);
+      }
+    };
+
+    this._onWebNavCommitted = (details) => {
+      if (details?.frameId !== 0 || typeof details.tabId !== "number") return;
+      this.tabNavGen.set(details.tabId, (this.tabNavGen.get(details.tabId) || 0) + 1);
+      const entry = this.secretTabs.get(details.tabId);
+      if (!entry) return;
+      if (
+        entry.paymentToken &&
+        entry.documentId &&
+        typeof details.documentId === "string" &&
+        details.documentId &&
+        details.documentId === entry.documentId
+      ) {
+        return;
+      }
+      void this.clear(details.tabId);
+    };
+
+    this._onTabRemoved = (tabId) => {
+      this.tabNavGen.delete(tabId);
+      void this.clear(tabId);
+    };
+
+    if (typeof chrome !== "undefined" && chrome.tabs?.onRemoved) {
+      chrome.tabs.onRemoved.addListener(this._onTabRemoved);
+      this._removedAttached = true;
+    }
+  }
+
+  syncWatchers() {
+    if (typeof chrome === "undefined") return;
+    const need = this.secretTabs.size > 0;
+    if (need && !this._watchersAttached) {
+      chrome.tabs?.onUpdated?.addListener?.(this._onTabUpdated);
+      chrome.webNavigation?.onCommitted?.addListener?.(this._onWebNavCommitted);
+      this._watchersAttached = true;
+    } else if (!need && this._watchersAttached) {
+      chrome.tabs?.onUpdated?.removeListener?.(this._onTabUpdated);
+      chrome.webNavigation?.onCommitted?.removeListener?.(this._onWebNavCommitted);
+      this._watchersAttached = false;
+    }
+  }
+
+  async hydrate() {
+    if (this.hydrated) return;
+    if (!this.hydratePromise) {
+      this.hydratePromise = (async () => {
+        if (typeof chrome === "undefined" || typeof chrome.storage?.session?.get !== "function") {
+          return;
+        }
+        try {
+          const data = await chrome.storage.session.get(SECRET_TABS_SESSION_KEY);
+          const saved = data?.[SECRET_TABS_SESSION_KEY];
+          if (!saved || typeof saved !== "object") return;
+          for (const [k, v] of Object.entries(saved)) {
+            const tabId = Number(k);
+            if (!Number.isInteger(tabId)) continue;
+            if (!v || typeof v !== "object" || typeof v.origin !== "string") continue;
+            const existing = this.secretTabs.get(tabId);
+            if (existing) {
+              // Never downgrade an existing in-memory payment lock during hydration.
+              if (!existing.paymentToken && v.paymentToken === true) {
+                this.secretTabs.set(tabId, {
+                  origin: v.origin || existing.origin,
+                  urlNoHash: typeof v.urlNoHash === "string" ? v.urlNoHash : existing.urlNoHash || "",
+                  docToken: typeof v.docToken === "string" ? v.docToken : existing.docToken || "",
+                  documentId: typeof v.documentId === "string" ? v.documentId : existing.documentId || "",
+                  paymentToken: true,
+                });
+              }
+              continue;
+            }
+            this.secretTabs.set(tabId, {
+              origin: v.origin,
+              urlNoHash: typeof v.urlNoHash === "string" ? v.urlNoHash : "",
+              docToken: typeof v.docToken === "string" ? v.docToken : "",
+              ...(typeof v.documentId === "string" && v.documentId ? { documentId: v.documentId } : {}),
+              ...(v.paymentToken === true && { paymentToken: true }),
+              ...(v.navigating === true && v.paymentToken !== true && { navigating: true }),
+            });
+          }
+          this.syncWatchers();
+        } catch {}
+      })().finally(() => {
+        this.hydrated = true;
+        this.hydratePromise = null;
+      });
+    }
+    await this.hydratePromise;
+  }
+
+  persist() {
+    if (typeof chrome === "undefined" || typeof chrome.storage?.session?.set !== "function") {
+      return Promise.resolve();
+    }
+    const write = async () => {
+      const obj = {};
+      for (const [tabId, entry] of this.secretTabs.entries()) {
+        obj[String(tabId)] = entry;
+      }
+      try {
+        await chrome.storage.session.set({ [SECRET_TABS_SESSION_KEY]: obj });
+      } catch {}
+    };
+    const next = this.persistChain.then(write, write);
+    this.persistChain = next.catch(() => {});
+    return next;
+  }
+
+  async mark(tabId, info) {
+    await this.hydrate();
+    const existing = this.secretTabs.get(tabId);
+    let nextEntry;
+    if (existing?.paymentToken === true && info?.paymentToken !== true) {
+      // Never downgrade an active payment lock to a weaker secret-tab lock.
+      nextEntry = {
+        ...existing,
+        origin: existing.origin || info?.origin || "",
+        urlNoHash: existing.urlNoHash || info?.urlNoHash || "",
+        docToken: existing.docToken || info?.docToken || "",
+        ...(existing.documentId || info?.documentId ? { documentId: existing.documentId || info.documentId } : {}),
+        paymentToken: true,
+      };
+    } else {
+      nextEntry = {
+        origin: typeof info?.origin === "string" ? info.origin : "",
+        urlNoHash: typeof info?.urlNoHash === "string" ? info.urlNoHash : "",
+        docToken: typeof info?.docToken === "string" ? info.docToken : "",
+        ...(typeof info?.documentId === "string" && info.documentId ? { documentId: info.documentId } : {}),
+        ...(info?.paymentToken === true && { paymentToken: true }),
+      };
+    }
+    this.secretTabs.set(tabId, nextEntry);
+    this.syncWatchers();
+    await this.persist();
+  }
+
+  async clear(tabId) {
+    await this.hydrate();
+    if (this.secretTabs.delete(tabId)) {
+      this.syncWatchers();
+      await this.persist();
+    }
+  }
+
+  async waitForIdle(tabId) {
+    if (typeof tabId !== "number") return;
+    const prev = this.tabQueues.get(tabId);
+    if (prev) {
+      await prev.catch(() => {});
+    }
+  }
+
+  async withTabLock(tabId, fn) {
+    if (typeof tabId !== "number") return await fn();
+    const prev = this.tabQueues.get(tabId) || Promise.resolve();
+    let release;
+    const current = new Promise((r) => (release = r));
+    const tail = prev.then(() => current, () => current);
+    this.tabQueues.set(tabId, tail);
+    await prev.catch(() => {});
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (this.tabQueues.get(tabId) === tail) {
+        this.tabQueues.delete(tabId);
+      }
+    }
+  }
+}
+
 export class BrowserController {
-  constructor({ getSettings, uploadScreenshot, testPaymentIframeOrigins = [] }) {
+  constructor({ getSettings, uploadScreenshot, testPaymentIframeOrigins = [], lockRegistry = null }) {
     this.getSettings = getSettings;
     this.uploadScreenshot = uploadScreenshot;
+    this.locks = lockRegistry || new TabLockRegistry();
     // Test-only constructor override for loopback cross-origin payment iframes; never populated from wire args.
     this.testPaymentIframeOrigins = Array.isArray(testPaymentIframeOrigins)
       ? testPaymentIframeOrigins
@@ -427,40 +654,6 @@ export class BrowserController {
     this.attached = new Set(); // active ephemeral debugger sessions
     this.cdpQueues = new Map(); // tabId -> Promise chain
     this.tabRefs = new Map(); // tabId -> Map<globalRef, { frameId, localRef, tag, type, role }>
-    this.secretTabs = new Map(); // tabId -> { origin, urlNoHash, navGen, docToken }
-    this.tabNavGen = new Map(); // tabId -> number
-    this.secretTabsHydrated = false;
-    this._secretWatchersAttached = false;
-    this._onSecretTabUpdated = (tabId, changeInfo) => {
-      if (typeof tabId !== "number") return;
-      if (changeInfo?.status === "loading") {
-        this.tabNavGen.set(tabId, (this.tabNavGen.get(tabId) || 0) + 1);
-      }
-      const entry = this.secretTabs.get(tabId);
-      if (!entry) return;
-      if (typeof changeInfo?.url === "string") {
-        const nextOrigin = urlOrigin(changeInfo.url);
-        const nextUrlNoHash = stripUrlHash(changeInfo.url);
-        if ((nextOrigin && nextOrigin !== entry.origin) || (entry.urlNoHash && nextUrlNoHash && nextUrlNoHash !== entry.urlNoHash)) {
-          this.clearSecretTab(tabId);
-          return;
-        }
-      }
-      if (changeInfo?.status === "loading") {
-        entry.navigating = true;
-        this.persistSecretTabs();
-        return;
-      }
-      if (changeInfo?.status === "complete" && entry.navigating) {
-        this.clearSecretTab(tabId);
-      }
-    };
-    this._onSecretWebNav = (details) => {
-      if (details?.frameId === 0 && typeof details.tabId === "number") {
-        this.tabNavGen.set(details.tabId, (this.tabNavGen.get(details.tabId) || 0) + 1);
-        this.clearSecretTab(details.tabId);
-      }
-    };
 
     if (typeof chrome !== "undefined" && chrome.debugger?.onDetach) {
       chrome.debugger.onDetach.addListener((source) => {
@@ -473,74 +666,37 @@ export class BrowserController {
       chrome.tabs.onRemoved.addListener((tabId) => {
         this.tabRefs.delete(tabId);
         this.attached.delete(tabId);
-        this.tabNavGen.delete(tabId);
-        this.clearSecretTab(tabId);
+        void this.clearSecretTab(tabId);
       });
     }
   }
 
+  get secretTabs() {
+    return this.locks.secretTabs;
+  }
+
+  get tabNavGen() {
+    return this.locks.tabNavGen;
+  }
+
   syncSecretWatchers() {
-    if (typeof chrome === "undefined") return;
-    const need = this.secretTabs.size > 0;
-    if (need && !this._secretWatchersAttached) {
-      chrome.tabs?.onUpdated?.addListener?.(this._onSecretTabUpdated);
-      chrome.webNavigation?.onCommitted?.addListener?.(this._onSecretWebNav);
-      this._secretWatchersAttached = true;
-    } else if (!need && this._secretWatchersAttached) {
-      chrome.tabs?.onUpdated?.removeListener?.(this._onSecretTabUpdated);
-      chrome.webNavigation?.onCommitted?.removeListener?.(this._onSecretWebNav);
-      this._secretWatchersAttached = false;
-    }
+    this.locks.syncWatchers();
   }
 
   async hydrateSecretTabs() {
-    if (this.secretTabsHydrated) return;
-    this.secretTabsHydrated = true;
-    if (typeof chrome === "undefined" || typeof chrome.storage?.session?.get !== "function") return;
-    try {
-      const data = await chrome.storage.session.get(SECRET_TABS_SESSION_KEY);
-      const saved = data?.[SECRET_TABS_SESSION_KEY];
-      if (!saved || typeof saved !== "object") return;
-      for (const [k, v] of Object.entries(saved)) {
-        const tabId = Number(k);
-        if (!Number.isInteger(tabId) || this.secretTabs.has(tabId)) continue;
-        if (v && typeof v === "object" && typeof v.origin === "string") {
-          this.secretTabs.set(tabId, {
-            origin: v.origin,
-            urlNoHash: typeof v.urlNoHash === "string" ? v.urlNoHash : "",
-            docToken: typeof v.docToken === "string" ? v.docToken : "",
-            ...(v.paymentToken === true && { paymentToken: true }),
-            ...(v.navigating === true && { navigating: true }),
-          });
-        }
-      }
-      this.syncSecretWatchers();
-    } catch {}
+    await this.locks.hydrate();
   }
 
   persistSecretTabs() {
-    if (typeof chrome === "undefined" || typeof chrome.storage?.session?.set !== "function") return;
-    const obj = {};
-    for (const [tabId, entry] of this.secretTabs.entries()) {
-      obj[String(tabId)] = entry;
-    }
-    try {
-      const res = chrome.storage.session.set({ [SECRET_TABS_SESSION_KEY]: obj });
-      if (res && typeof res.catch === "function") res.catch(() => {});
-    } catch {}
+    return this.locks.persist();
   }
 
-  markSecretTab(tabId, info) {
-    this.secretTabs.set(tabId, info);
-    this.syncSecretWatchers();
-    this.persistSecretTabs();
+  async markSecretTab(tabId, info) {
+    await this.locks.mark(tabId, info);
   }
 
-  clearSecretTab(tabId) {
-    if (this.secretTabs.delete(tabId)) {
-      this.syncSecretWatchers();
-      this.persistSecretTabs();
-    }
+  async clearSecretTab(tabId) {
+    await this.locks.clear(tabId);
   }
 
   async isTabSecretBearing(tab) {
@@ -551,24 +707,26 @@ export class BrowserController {
 
     const currentUrl = tab.url || "";
     const currentOrigin = urlOrigin(currentUrl);
-    if (currentOrigin && currentOrigin !== entry.origin) {
-      this.clearSecretTab(tab.id);
-      return false;
-    }
-    const currentUrlNoHash = stripUrlHash(currentUrl);
-    if (entry.urlNoHash && currentUrlNoHash && currentUrlNoHash !== entry.urlNoHash) {
-      this.clearSecretTab(tab.id);
-      return false;
-    }
-
-    if (entry.navigating && tab.status === "complete") {
-      this.clearSecretTab(tab.id);
+    if (currentOrigin && entry.origin && currentOrigin !== entry.origin) {
+      await this.clearSecretTab(tab.id);
       return false;
     }
 
     if (entry.paymentToken) {
-      // Survives MV3 SW restart: validate against persisted origin, urlNoHash, and document marker
-      // (docToken) rather than an in-memory navigation generation counter.
+      // Survives MV3 SW restart and same-document SPA URL rewrites: clear ONLY on confirmed
+      // cross-origin navigation (above), top-frame documentId change, or docToken change.
+      if (entry.documentId && typeof chrome !== "undefined" && typeof chrome.webNavigation?.getAllFrames === "function") {
+        try {
+          const listed = await chrome.webNavigation.getAllFrames({ tabId: tab.id });
+          const topFrame = Array.isArray(listed) ? listed.find((f) => f?.frameId === 0) : null;
+          if (topFrame && typeof topFrame.documentId === "string" && topFrame.documentId && topFrame.documentId !== entry.documentId) {
+            await this.clearSecretTab(tab.id);
+            return false;
+          }
+        } catch {
+          return true;
+        }
+      }
       if (entry.docToken && this.hasScripting()) {
         try {
           const { frames } = await this.execDriver(
@@ -579,7 +737,7 @@ export class BrowserController {
           );
           const status = frames[0]?.result;
           if (status?.ok === true && status.sameDoc === false) {
-            this.clearSecretTab(tab.id);
+            await this.clearSecretTab(tab.id);
             return false;
           }
         } catch {
@@ -588,6 +746,17 @@ export class BrowserController {
         }
       }
       return true;
+    }
+
+    const currentUrlNoHash = stripUrlHash(currentUrl);
+    if (entry.urlNoHash && currentUrlNoHash && currentUrlNoHash !== entry.urlNoHash) {
+      await this.clearSecretTab(tab.id);
+      return false;
+    }
+
+    if (entry.navigating && tab.status === "complete") {
+      await this.clearSecretTab(tab.id);
+      return false;
     }
 
     if (this.hasScripting()) {
@@ -601,7 +770,7 @@ export class BrowserController {
         const status = frames[0]?.result;
         if (status?.ok === true) {
           if (!status.sameDoc || status.active === false) {
-            this.clearSecretTab(tab.id);
+            await this.clearSecretTab(tab.id);
             return false;
           }
           return true;
@@ -778,12 +947,20 @@ export class BrowserController {
 
   // Runs a DOM driver action in the target frame(s), automatically injecting
   // `dist/dom-driver.js` whenever a frame does not yet have the current driver installed.
-  async execDriver(tabId, action, payload = {}, { allFrames = false, frameIds = null } = {}) {
-    let target = frameIds ? { tabId, frameIds } : allFrames ? { tabId, allFrames: true } : { tabId, frameIds: [0] };
-    let usedAllFrames = Boolean(allFrames && !frameIds);
+  async execDriver(tabId, action, payload = {}, { allFrames = false, frameIds = null, documentIds = null } = {}) {
+    const pinnedDocumentIds = Array.isArray(documentIds) && documentIds.length > 0 ? documentIds : null;
+    let target = pinnedDocumentIds
+      ? { tabId, documentIds: pinnedDocumentIds }
+      : frameIds
+        ? { tabId, frameIds }
+        : allFrames
+          ? { tabId, allFrames: true }
+          : { tabId, frameIds: [0] };
+    let usedAllFrames = Boolean(allFrames && !frameIds && !pinnedDocumentIds);
     const canFallbackToTop = (tgt) =>
-      Boolean(tgt?.allFrames) ||
-      (usedAllFrames && Array.isArray(tgt?.frameIds) && !(tgt.frameIds.length === 1 && tgt.frameIds[0] === 0));
+      !pinnedDocumentIds &&
+      (Boolean(tgt?.allFrames) ||
+        (usedAllFrames && Array.isArray(tgt?.frameIds) && !(tgt.frameIds.length === 1 && tgt.frameIds[0] === 0)));
 
     const invoke = async (tgt, act, data) => {
       try {
@@ -808,11 +985,20 @@ export class BrowserController {
     const needingInstall = results.filter((r) => r?.result?.__needInstall === true);
 
     if (needingInstall.length > 0) {
-      const installFrameIds = needingInstall
-        .map((r) => r.frameId)
-        .filter((id) => typeof id === "number");
+      const installDocumentIds = pinnedDocumentIds
+        ? needingInstall.map((r) => r.documentId).filter((id) => typeof id === "string" && id)
+        : [];
+      const installFrameIds = !pinnedDocumentIds
+        ? needingInstall.map((r) => r.frameId).filter((id) => typeof id === "number")
+        : [];
       let installTarget =
-        installFrameIds.length > 0 ? { tabId, frameIds: installFrameIds } : target;
+        installDocumentIds.length > 0
+          ? { tabId, documentIds: installDocumentIds }
+          : pinnedDocumentIds
+            ? target
+            : installFrameIds.length > 0
+              ? { tabId, frameIds: installFrameIds }
+              : target;
       try {
         await this.executeScripting(installTarget, { files: [DOM_DRIVER_FILE] });
       } catch (err) {
@@ -829,16 +1015,20 @@ export class BrowserController {
           ? { ...payload, traverseSameOriginIframes: true }
           : payload;
       const rerunResults = (await invoke(installTarget, action, rerunPayload)) || [];
-      const rerunByFrame = new Map(rerunResults.map((r) => [r?.frameId ?? 0, r]));
+      const rerunByFrame = new Map(rerunResults.map((r) => [r?.documentId || (r?.frameId ?? 0), r]));
       results = results.map((r) => {
-        const fid = r?.frameId ?? 0;
-        return r?.result?.__needInstall && rerunByFrame.has(fid) ? rerunByFrame.get(fid) : r;
+        const key = r?.documentId || (r?.frameId ?? 0);
+        return r?.result?.__needInstall && rerunByFrame.has(key) ? rerunByFrame.get(key) : r;
       });
     }
 
     const normalized = results
       .filter((r) => r && r.result != null && r.result.__needInstall !== true)
-      .map((r) => ({ frameId: typeof r.frameId === "number" ? r.frameId : 0, result: r.result }))
+      .map((r) => ({
+        frameId: typeof r.frameId === "number" ? r.frameId : 0,
+        ...(typeof r.documentId === "string" && r.documentId ? { documentId: r.documentId } : {}),
+        result: r.result,
+      }))
       .sort((a, b) => (a.frameId === 0 ? -1 : b.frameId === 0 ? 1 : a.frameId - b.frameId));
 
     return { frames: normalized, usedAllFrames };
@@ -1612,6 +1802,8 @@ export class BrowserController {
   }
 
   async runWait(tab, args) {
+    await this.locks.waitForIdle(tab.id);
+    await this.assertNotPaymentLocked(tab);
     const hasCondition = Boolean(args.selector || args.text || args.urlContains);
     if (!hasCondition) {
       const ms = Math.min(Math.max(Number(args.ms) || 1000, 50), 15_000);
@@ -1621,8 +1813,10 @@ export class BrowserController {
     const timeoutMs = Math.min(Math.max(Number(args.timeoutMs) || 10_000, 200), 25_000);
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
+      await this.locks.waitForIdle(tab.id);
+      const current = await chrome.tabs.get(tab.id).catch(() => tab);
+      await this.assertNotPaymentLocked(current);
       if (args.urlContains) {
-        const current = await chrome.tabs.get(tab.id);
         if ((current.url || "").includes(args.urlContains)) {
           return { matched: "url", tabId: tab.id, url: current.url };
         }
@@ -1639,6 +1833,7 @@ export class BrowserController {
             );
             matched = frames.some((f) => f.result?.matched === true);
           } catch {
+            await this.assertNotSecretBearing(current);
             matched = Boolean(
               await this.evaluateCdp(
                 tab.id,
@@ -1655,6 +1850,7 @@ export class BrowserController {
             );
           }
         } else {
+          await this.assertNotSecretBearing(current);
           matched = Boolean(
             await this.evaluateCdp(
               tab.id,
@@ -1744,11 +1940,20 @@ export class BrowserController {
     }
     const webMcpFrameIds = [];
     const stripeFrameIds = [];
+    const frameMetaById = new Map();
     const seenWebMcp = new Set();
     const seenStripe = new Set();
     for (const f of rawFrames) {
       if (typeof f?.frameId !== "number" || f.frameId < 0) continue;
       const frameUrl = typeof f.url === "string" && f.url ? f.url : f.frameId === 0 ? tab.url || "" : "";
+      const meta = {
+        frameId: f.frameId,
+        documentId: typeof f.documentId === "string" ? f.documentId : "",
+        url: frameUrl,
+        origin: urlOrigin(frameUrl),
+        isTopFrame: f.frameId === 0,
+      };
+      if (!frameMetaById.has(f.frameId)) frameMetaById.set(f.frameId, meta);
       if (isAllowedWebMcpFrameUrl(frameUrl, currentOrigin, allowLocalHttp) && !seenWebMcp.has(f.frameId)) {
         seenWebMcp.add(f.frameId);
         webMcpFrameIds.push(f.frameId);
@@ -1758,7 +1963,50 @@ export class BrowserController {
         stripeFrameIds.push(f.frameId);
       }
     }
-    return { webMcpFrameIds, stripeFrameIds };
+    return { webMcpFrameIds, stripeFrameIds, frameMetaById };
+  }
+
+  async verifyPinnedFramesUnchanged(tabId, pinnedFrames, expectedTopOrigin = "") {
+    const list = Array.isArray(pinnedFrames) ? pinnedFrames.filter(Boolean) : [];
+    if (list.length === 0) return { ok: false, reason: "no_pinned_frames" };
+    let currentTab = null;
+    try {
+      currentTab = await chrome.tabs.get(tabId);
+    } catch {
+      return { ok: false, reason: "tab_unavailable" };
+    }
+    const tabOrigin = urlOrigin(currentTab?.url || "");
+    const pendingOrigin = currentTab?.pendingUrl ? urlOrigin(currentTab.pendingUrl) : "";
+    if (expectedTopOrigin && ((tabOrigin && tabOrigin !== expectedTopOrigin) || (pendingOrigin && pendingOrigin !== expectedTopOrigin))) {
+      return { ok: false, reason: "top_origin_changed" };
+    }
+    if (typeof chrome !== "undefined" && typeof chrome.webNavigation?.getAllFrames === "function") {
+      let currentFrames = null;
+      try {
+        const listed = await chrome.webNavigation.getAllFrames({ tabId });
+        if (Array.isArray(listed) && listed.length > 0) currentFrames = listed;
+      } catch {
+        return { ok: false, reason: "frames_unavailable" };
+      }
+      if (!currentFrames) return { ok: false, reason: "frames_unavailable" };
+      const byId = new Map();
+      for (const f of currentFrames) {
+        if (typeof f?.frameId === "number") byId.set(f.frameId, f);
+      }
+      for (const pinned of list) {
+        const cur = byId.get(pinned.frameId);
+        if (!cur) return { ok: false, reason: "frame_missing" };
+        const curUrl = typeof cur.url === "string" && cur.url ? cur.url : cur.frameId === 0 ? currentTab?.url || "" : "";
+        const curOrigin = urlOrigin(curUrl);
+        if (pinned.origin && curOrigin !== pinned.origin) {
+          return { ok: false, reason: "frame_origin_changed" };
+        }
+        if (pinned.documentId && typeof cur.documentId === "string" && cur.documentId && cur.documentId !== pinned.documentId) {
+          return { ok: false, reason: "frame_document_changed" };
+        }
+      }
+    }
+    return { ok: true };
   }
 
   // Internal Link Pay Token inspection (`payment.inspect`).
@@ -1846,237 +2094,293 @@ export class BrowserController {
 
   // Dedicated internal Link Pay Token fill handler (`payment.lptFill`).
   // Never exposed via bot-callable `browser_*` tools.
-  // Enumerates verified frames first, checks checkout total equality (±0) BEFORE injecting the token
-  // when submit: true, injects the token into ONLY the single verified target frame (never allFrames),
-  // locks the tab against further bot observation/interaction, and zeroes the token in finally.
+  // Serializes per tab, enumerates and pins frame identity (frameId + documentId + origin),
+  // verifies checkout total equality (±0) BEFORE locking/injecting when submit: true,
+  // persists the payment lock BEFORE writing the token, drops stale preVerifiedTotal at submit,
+  // and zeroes the token in finally.
   async runPaymentLptFill(args = {}) {
-    let token = typeof args?.token === "string" ? args.token : "";
-    try {
-      const settings = await this.getSettings();
-      if (settings.enabled === false) {
-        throw new Error("Botkins Browser Control is paused in the extension popup.");
-      }
-      const tabId = Number(args?.tabId);
-      if (!Number.isInteger(tabId) || tabId < 0) {
-        throw new Error("Payment fill requires a valid tabId.");
-      }
-      if (!token) {
-        throw new Error("Payment fill requires a Link Pay Token.");
-      }
-      const tab = await this.resolveTab(tabId);
-      const approvedOrigin = args?.origin ? urlOrigin(String(args.origin)) : "";
-      const currentOrigin = urlOrigin(tab.url || "");
-      if (approvedOrigin && currentOrigin && approvedOrigin !== currentOrigin) {
-        const err = new Error("Refused payment fill: tab origin does not match the approved checkout origin.");
-        err.secureCode = "origin_mismatch";
-        throw err;
-      }
-      if (!this.hasScripting()) {
-        throw new Error("Payment fill requires chrome.scripting and will not fall back to CDP.");
-      }
-      const allowLocalHttp = args?.allowLocalHttp === true || /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(currentOrigin);
-      const expectedAmount = Number.isInteger(args?.expectedAmount) ? args.expectedAmount : null;
-      const currency = typeof args?.currency === "string" ? args.currency : "usd";
-      const submit = args?.submit === true;
-
-      const { webMcpFrameIds, stripeFrameIds } = await this.getVerifiedPaymentFrames(tab, {
-        currentOrigin,
-        allowLocalHttp,
-      });
-
-      // Phase 1: Locate the single verified target frame WITHOUT sending the plaintext token.
-      let targetMethod = null;
-      let targetFrameId = null;
-
-      if (webMcpFrameIds.length > 0) {
-        try {
-          const mcInspect = await this.executeScripting(
-            { tabId: tab.id, frameIds: webMcpFrameIds },
-            { world: "MAIN", func: WEBMCP_INSPECT_LPT_FUNC, args: [] },
-          );
-          const hit = (mcInspect || []).find(
-            (f) => f?.result?.webmcp && (f.result.supported || f.result.hasSetLpt),
-          );
-          if (hit) {
-            targetMethod = "webmcp";
-            targetFrameId = typeof hit.frameId === "number" ? hit.frameId : webMcpFrameIds[0];
-          }
-        } catch {}
-      }
-
-      if (targetMethod === null && stripeFrameIds.length > 0) {
-        const { frames } = await this.execDriver(
-          tab.id,
-          "inspectLinkPayDom",
-          { allowLocalHttp, currency },
-          { frameIds: stripeFrameIds },
-        );
-        const hit = frames.find((f) => f?.result?.ok && f.result.isStripeFrame && f.result.hasLptInput);
-        if (hit) {
-          targetMethod = "stripe_dom";
-          targetFrameId = typeof hit.frameId === "number" ? hit.frameId : stripeFrameIds[0];
-        }
-      }
-
-      if (targetMethod === null || targetFrameId === null) {
-        throw new Error("Could not find a verified WebMCP or Stripe checkout frame for Link Pay Token fill.");
-      }
-
-      // Phase 2: When submit: true, verify ±0 checkout total equality BEFORE injecting the token.
-      let preVerifiedTotal = null;
-      if (submit) {
-        const checkTotalInFrame = async (frameId) => {
-          try {
-            const { frames } = await this.execDriver(
-              tab.id,
-              "verifyCheckoutTotal",
-              { expectedAmount, currency },
-              { frameIds: [frameId] },
-            );
-            return frames[0]?.result || null;
-          } catch {
-            return null;
-          }
-        };
-        let totalCheck = await checkTotalInFrame(targetFrameId);
-        if ((totalCheck?.pageTotal == null) && targetFrameId !== 0) {
-          const topCheck = await checkTotalInFrame(0);
-          if (topCheck?.pageTotal != null) totalCheck = topCheck;
-        }
-        if (!totalCheck?.ok || totalCheck.pageTotal == null) {
-          return {
-            filled: false,
-            method: targetMethod,
-            submitted: false,
-            submitRefused: "total_unreadable",
-            pageTotal: null,
-          };
-        }
-        if (expectedAmount !== null && totalCheck.pageTotal !== expectedAmount) {
-          return {
-            filled: false,
-            method: targetMethod,
-            submitted: false,
-            submitRefused: "amount_mismatch",
-            pageTotal: totalCheck.pageTotal,
-          };
-        }
-        preVerifiedTotal = totalCheck.pageTotal;
-      }
-
-      // Phase 3: Inject the Link Pay Token ONLY into the single verified targetFrameId.
-      let filled = false;
-      let docToken = "";
-
-      if (targetMethod === "webmcp") {
-        const mcResults = await this.executeScripting(
-          { tabId: tab.id, frameIds: [targetFrameId] },
-          { world: "MAIN", func: WEBMCP_SET_LPT_FUNC, args: [token] },
-        );
-        const hit = (mcResults || []).find((f) => f?.result?.ok === true && f.result.filled === true);
-        if (!hit) {
-          throw new Error("WebMCP set_link_pay_token failed in the verified checkout frame.");
-        }
-        filled = true;
-      } else {
-        const { frames } = await this.execDriver(
-          tab.id,
-          "fillLinkPayDom",
-          {
-            token,
-            allowLocalHttp,
-            expectedAmount,
-            currency,
-            merchantAccountId: args?.merchantAccountId || "",
-            submit: false,
-            skipPreVerify: true,
-          },
-          { frameIds: [targetFrameId] },
-        );
-        const hit = frames.find((f) => f?.result?.ok === true && f.result.filled === true);
-        if (!hit) {
-          const errRes = frames.find((f) => f?.result?.error)?.result;
-          throw new Error(errRes?.error || "Could not apply Link Pay Token in the verified Stripe checkout frame.");
-        }
-        filled = true;
-        if (targetFrameId === 0 && typeof hit.result.docToken === "string") {
-          docToken = hit.result.docToken;
-        }
-      }
-
-      // Stamp top-frame docToken so the payment lock survives MV3 service-worker restarts.
-      if (!docToken) {
-        try {
-          const { frames } = await this.execDriver(tab.id, "markPaymentLocked", {}, { frameIds: [0] });
-          if (typeof frames[0]?.result?.docToken === "string") {
-            docToken = frames[0].result.docToken;
-          }
-        } catch {}
-      }
-
-      // Mark tab as payment-locked immediately so no subsequent bot tool can read or click on it.
-      this.markSecretTab(tab.id, {
-        origin: currentOrigin || approvedOrigin,
-        urlNoHash: stripUrlHash(tab.url || ""),
-        docToken,
-        paymentToken: true,
-      });
-
-      // Phase 4: When submit: true, submit in the verified checkout frame (falling back to top frame
-      // only if the pay button is in the outer checkout shell).
-      let pageTotal = preVerifiedTotal !== null ? preVerifiedTotal : undefined;
-      let submitted = false;
-      let submitRefused = null;
-
-      if (submit) {
-        const runSubmitInFrame = async (frameId) => {
-          try {
-            const { frames } = await this.execDriver(
-              tab.id,
-              "submitCheckoutVerified",
-              {
-                expectedAmount,
-                currency,
-                ...(preVerifiedTotal !== null && { preVerifiedTotal }),
-              },
-              { frameIds: [frameId] },
-            );
-            return frames[0]?.result || null;
-          } catch {
-            return null;
-          }
-        };
-        let subRes = await runSubmitInFrame(targetFrameId);
-        if (
-          targetFrameId !== 0 &&
-          (!subRes?.ok || subRes.submitRefused === "no_submit_button" || subRes.submitRefused === "total_unreadable")
-        ) {
-          const topRes = await runSubmitInFrame(0);
-          if (topRes?.ok) subRes = topRes;
-        }
-        if (subRes?.ok) {
-          submitted = subRes.submitted === true;
-          if (subRes.pageTotal !== undefined) pageTotal = subRes.pageTotal;
-          if (subRes.submitRefused) submitRefused = subRes.submitRefused;
-        } else {
-          submitRefused = "no_submit_button";
-        }
-      }
-
-      return {
-        filled,
-        method: targetMethod,
-        submitted,
-        ...(pageTotal !== undefined && { pageTotal }),
-        ...(submitRefused && { submitRefused }),
-      };
-    } finally {
-      token = "";
+    const rawTabId = Number(args?.tabId);
+    if (!Number.isInteger(rawTabId) || rawTabId < 0) {
       if (args && typeof args === "object") {
         args.token = "";
         delete args.token;
       }
+      throw new Error("Payment fill requires a valid tabId.");
     }
+    return await this.locks.withTabLock(rawTabId, async () => {
+      let token = typeof args?.token === "string" ? args.token : "";
+      let paymentLocked = false;
+      try {
+        const settings = await this.getSettings();
+        if (settings.enabled === false) {
+          throw new Error("Botkins Browser Control is paused in the extension popup.");
+        }
+        if (!token) {
+          throw new Error("Payment fill requires a Link Pay Token.");
+        }
+        const tab = await this.resolveTab(rawTabId);
+        const approvedOrigin = args?.origin ? urlOrigin(String(args.origin)) : "";
+        const currentOrigin = urlOrigin(tab.url || "");
+        const pendingOrigin = tab.pendingUrl ? urlOrigin(tab.pendingUrl) : "";
+        if (approvedOrigin && ((currentOrigin && approvedOrigin !== currentOrigin) || (pendingOrigin && approvedOrigin !== pendingOrigin))) {
+          const err = new Error("Refused payment fill: tab origin does not match the approved checkout origin.");
+          err.secureCode = "origin_mismatch";
+          throw err;
+        }
+        if (!this.hasScripting()) {
+          throw new Error("Payment fill requires chrome.scripting and will not fall back to CDP.");
+        }
+        const allowLocalHttp = args?.allowLocalHttp === true || /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(currentOrigin);
+        const expectedAmount = Number.isInteger(args?.expectedAmount) ? args.expectedAmount : null;
+        const currency = typeof args?.currency === "string" ? args.currency : "usd";
+        const submit = args?.submit === true;
+
+        const { webMcpFrameIds, stripeFrameIds, frameMetaById } = await this.getVerifiedPaymentFrames(tab, {
+          currentOrigin,
+          allowLocalHttp,
+        });
+        const topFrameMeta = frameMetaById.get(0) || {
+          frameId: 0,
+          documentId: "",
+          url: tab.url || "",
+          origin: currentOrigin,
+          isTopFrame: true,
+        };
+
+        // Phase 1: Locate the single verified target frame WITHOUT sending the plaintext token.
+        let targetMethod = null;
+        let targetFrameId = null;
+
+        if (webMcpFrameIds.length > 0) {
+          try {
+            const mcInspect = await this.executeScripting(
+              { tabId: tab.id, frameIds: webMcpFrameIds },
+              { world: "MAIN", func: WEBMCP_INSPECT_LPT_FUNC, args: [] },
+            );
+            const hit = (mcInspect || []).find(
+              (f) => f?.result?.webmcp && (f.result.supported || f.result.hasSetLpt),
+            );
+            if (hit) {
+              targetMethod = "webmcp";
+              targetFrameId = typeof hit.frameId === "number" ? hit.frameId : webMcpFrameIds[0];
+            }
+          } catch {}
+        }
+
+        if (targetMethod === null && stripeFrameIds.length > 0) {
+          const { frames } = await this.execDriver(
+            tab.id,
+            "inspectLinkPayDom",
+            { allowLocalHttp, currency },
+            { frameIds: stripeFrameIds },
+          );
+          const hit = frames.find((f) => f?.result?.ok && f.result.isStripeFrame && f.result.hasLptInput);
+          if (hit) {
+            targetMethod = "stripe_dom";
+            targetFrameId = typeof hit.frameId === "number" ? hit.frameId : stripeFrameIds[0];
+          }
+        }
+
+        if (targetMethod === null || targetFrameId === null) {
+          throw new Error("Could not find a verified WebMCP or Stripe checkout frame for Link Pay Token fill.");
+        }
+
+        const targetFrameMeta = frameMetaById.get(targetFrameId) || {
+          frameId: targetFrameId,
+          documentId: "",
+          url: targetFrameId === 0 ? tab.url || "" : "",
+          origin: targetFrameId === 0 ? currentOrigin : "",
+          isTopFrame: targetFrameId === 0,
+        };
+        const pinnedFrames = targetFrameId === 0 ? [topFrameMeta] : [topFrameMeta, targetFrameMeta];
+
+        // Phase 2: When submit: true, verify ±0 checkout total equality BEFORE injecting the token.
+        if (submit) {
+          const checkTotalInFrame = async (frameMeta) => {
+            try {
+              const { frames } = await this.execDriver(
+                tab.id,
+                "verifyCheckoutTotal",
+                { expectedAmount, currency },
+                frameTargetOptions(frameMeta),
+              );
+              return frames[0]?.result || null;
+            } catch {
+              return null;
+            }
+          };
+          let totalCheck = await checkTotalInFrame(targetFrameMeta);
+          if (totalCheck?.pageTotal == null && targetFrameMeta.frameId !== 0) {
+            const topCheck = await checkTotalInFrame(topFrameMeta);
+            if (topCheck?.pageTotal != null) totalCheck = topCheck;
+          }
+          if (!totalCheck?.ok || totalCheck.pageTotal == null) {
+            return {
+              filled: false,
+              method: targetMethod,
+              submitted: false,
+              submitRefused: "total_unreadable",
+              pageTotal: null,
+              secretTabProtected: false,
+            };
+          }
+          if (expectedAmount !== null && totalCheck.pageTotal !== expectedAmount) {
+            return {
+              filled: false,
+              method: targetMethod,
+              submitted: false,
+              submitRefused: "amount_mismatch",
+              pageTotal: totalCheck.pageTotal,
+              secretTabProtected: false,
+            };
+          }
+        }
+
+        // Re-verify pinned frame identity right before locking & writing the token.
+        const preFillPin = await this.verifyPinnedFramesUnchanged(tab.id, pinnedFrames, currentOrigin || approvedOrigin);
+        if (!preFillPin.ok) {
+          const err = new Error("Refused payment fill: target frame identity changed before filling Link Pay Token.");
+          err.secureCode = "origin_mismatch";
+          throw err;
+        }
+
+        // Stamp docToken and persist the payment lock BEFORE the first secret write so partial/error
+        // exits never leave a written credential on an unlocked tab.
+        let docToken = "";
+        try {
+          const { frames } = await this.execDriver(
+            tab.id,
+            "markPaymentLocked",
+            {},
+            frameTargetOptions(topFrameMeta),
+          );
+          if (typeof frames[0]?.result?.docToken === "string") {
+            docToken = frames[0].result.docToken;
+          }
+        } catch {}
+        await this.markSecretTab(tab.id, {
+          origin: currentOrigin || approvedOrigin,
+          urlNoHash: stripUrlHash(tab.url || ""),
+          docToken,
+          documentId: topFrameMeta.documentId || "",
+          paymentToken: true,
+        });
+        paymentLocked = true;
+
+        // Phase 3: Inject the Link Pay Token ONLY into the single pinned target frame.
+        let filled = false;
+        const targetScriptOpts = targetFrameMeta.documentId
+          ? { tabId: tab.id, documentIds: [targetFrameMeta.documentId] }
+          : { tabId: tab.id, frameIds: [targetFrameMeta.frameId] };
+
+        if (targetMethod === "webmcp") {
+          const mcResults = await this.executeScripting(targetScriptOpts, {
+            world: "MAIN",
+            func: WEBMCP_SET_LPT_FUNC,
+            args: [token],
+          });
+          const hit = (mcResults || []).find((f) => f?.result?.ok === true && f.result.filled === true);
+          if (!hit) {
+            throw new Error("WebMCP set_link_pay_token failed in the verified checkout frame.");
+          }
+          filled = true;
+        } else {
+          const { frames } = await this.execDriver(
+            tab.id,
+            "fillLinkPayDom",
+            {
+              token,
+              allowLocalHttp,
+              expectedAmount,
+              currency,
+              merchantAccountId: args?.merchantAccountId || "",
+              ...(targetFrameMeta.origin ? { expectedFrameOrigin: targetFrameMeta.origin } : {}),
+              submit: false,
+              skipPreVerify: true,
+            },
+            frameTargetOptions(targetFrameMeta),
+          );
+          const hit = frames.find((f) => f?.result?.ok === true && f.result.filled === true);
+          if (!hit) {
+            const refusedRes = frames.find((f) => f?.result?.submitRefused)?.result;
+            if (refusedRes?.submitRefused) {
+              return {
+                filled: false,
+                method: targetMethod,
+                submitted: false,
+                submitRefused: refusedRes.submitRefused,
+                secretTabProtected: paymentLocked,
+              };
+            }
+            const errRes = frames.find((f) => f?.result?.error)?.result;
+            throw new Error(errRes?.error || "Could not apply Link Pay Token in the verified Stripe checkout frame.");
+          }
+          filled = true;
+        }
+
+        // Phase 4: When submit: true, re-verify frame identity and require a fresh live total on the
+        // submitting frame (no stale preVerifiedTotal fallback).
+        let pageTotal;
+        let submitted = false;
+        let submitRefused = null;
+
+        if (submit) {
+          const preSubmitPin = await this.verifyPinnedFramesUnchanged(tab.id, pinnedFrames, currentOrigin || approvedOrigin);
+          if (!preSubmitPin.ok) {
+            submitRefused = "origin_changed";
+          } else {
+            const runSubmitInFrame = async (frameMeta) => {
+              try {
+                const { frames } = await this.execDriver(
+                  tab.id,
+                  "submitCheckoutVerified",
+                  {
+                    expectedAmount,
+                    currency,
+                    ...(frameMeta.origin ? { expectedFrameOrigin: frameMeta.origin } : {}),
+                    ...(frameMeta.isTopFrame ? { expectedTopOrigin: currentOrigin, allowLocalHttp } : {}),
+                  },
+                  frameTargetOptions(frameMeta),
+                );
+                return frames[0]?.result || null;
+              } catch {
+                return null;
+              }
+            };
+            let subRes = await runSubmitInFrame(targetFrameMeta);
+            if (
+              targetFrameMeta.frameId !== 0 &&
+              (!subRes?.ok || subRes.submitRefused === "no_submit_button" || subRes.submitRefused === "total_unreadable")
+            ) {
+              const topRes = await runSubmitInFrame(topFrameMeta);
+              if (topRes?.ok) subRes = topRes;
+            }
+            if (subRes?.ok) {
+              submitted = subRes.submitted === true;
+              if (subRes.pageTotal !== undefined) pageTotal = subRes.pageTotal;
+              if (subRes.submitRefused) submitRefused = subRes.submitRefused;
+            } else {
+              submitRefused = "no_submit_button";
+            }
+          }
+        }
+
+        return {
+          filled,
+          method: targetMethod,
+          submitted,
+          secretTabProtected: paymentLocked,
+          ...(pageTotal !== undefined && { pageTotal }),
+          ...(submitRefused && { submitRefused }),
+        };
+      } finally {
+        token = "";
+        if (args && typeof args === "object") {
+          args.token = "";
+          delete args.token;
+        }
+      }
+    });
   }
 
   async getVerifiedCardFrames(tab, { allowLocalHttp }) {
@@ -2107,6 +2411,7 @@ export class BrowserController {
       if (verdict.allowed) {
         allowedFrames.push({
           frameId: f.frameId,
+          documentId: typeof f.documentId === "string" ? f.documentId : "",
           url: frameUrl,
           origin: verdict.origin,
           isTopFrame,
@@ -2115,6 +2420,7 @@ export class BrowserController {
       } else {
         rejectedFrames.push({
           frameId: f.frameId,
+          documentId: typeof f.documentId === "string" ? f.documentId : "",
           url: frameUrl,
           reason: verdict.reason,
         });
@@ -2125,345 +2431,372 @@ export class BrowserController {
 
   // Dedicated internal virtual-card fill handler (`payment.cardFill`).
   // Never exposed via bot-callable `browser_*` tools.
-  // Phase 1: Enumerate frames via webNavigation and inspect ONLY top frame + allow-listed payment
-  //          iframes without transmitting any card digits.
+  // Phase 1: Enumerate and pin frames (frameId + documentId + origin) via webNavigation and inspect
+  //          ONLY top frame + allow-listed payment iframes without transmitting any card digits.
   // Phase 2: When submit: true, verify ±0 checkout total equality BEFORE injecting card digits.
-  // Phase 3: Deliver ONLY the minimal field subset needed by each matched frame (so a card-number
-  //          iframe never receives CVC, and an unrelated frame never receives any card data).
-  // Phase 4: Payment-lock the tab (persisted across SW restarts), zero every card value in finally,
-  //          and optionally perform total-verified checkout submission.
+  // Phase 3: Re-verify pinned frame identity, stamp docToken & persist payment lock BEFORE writing
+  //          the first secret field, and deliver ONLY the minimal field subset needed by each frame.
+  // Phase 4: Re-verify pinned frame identity & live checkout total (no stale preVerifiedTotal),
+  //          validate submit destination (form action + formaction), and zero every card value in finally.
   async runPaymentCardFill(args = {}) {
     const rawCard = args?.card && typeof args.card === "object" ? args.card : null;
-    const card = rawCard
-      ? {
-          number: typeof rawCard.number === "string" ? rawCard.number.replace(/\D/g, "") : "",
-          expMonth: Number(rawCard.expMonth),
-          expYear: Number(rawCard.expYear),
-          ...(typeof rawCard.cvc === "string" && rawCard.cvc.trim() ? { cvc: rawCard.cvc.trim() } : {}),
-          ...(typeof rawCard.cardholderName === "string" && rawCard.cardholderName.trim()
-            ? { cardholderName: rawCard.cardholderName.trim() }
-            : {}),
-          ...(typeof rawCard.postalCode === "string" && rawCard.postalCode.trim()
-            ? { postalCode: rawCard.postalCode.trim() }
-            : {}),
-        }
-      : null;
-
     const zeroLocalCard = (obj) => {
       if (!obj || typeof obj !== "object") return;
-      if ("number" in obj) {
-        obj.number = "";
-        delete obj.number;
-      }
-      if ("cvc" in obj) {
-        obj.cvc = "";
-        delete obj.cvc;
-      }
-      if ("cardholderName" in obj) {
-        obj.cardholderName = "";
-        delete obj.cardholderName;
-      }
-      if ("postalCode" in obj) {
-        obj.postalCode = "";
-        delete obj.postalCode;
+      for (const k of ["number", "cvc", "cardholderName", "postalCode"]) {
+        if (k in obj) {
+          obj[k] = "";
+          delete obj[k];
+        }
       }
       if ("expMonth" in obj) obj.expMonth = 0;
       if ("expYear" in obj) obj.expYear = 0;
     };
 
-    try {
-      const settings = await this.getSettings();
-      if (settings.enabled === false) {
-        throw new Error("Botkins Browser Control is paused in the extension popup.");
-      }
-      const tabId = Number(args?.tabId);
-      if (!Number.isInteger(tabId) || tabId < 0) {
-        throw new Error("Virtual card fill requires a valid tabId.");
-      }
-      if (
-        !card ||
-        card.number.length < 12 ||
-        card.number.length > 19 ||
-        !Number.isInteger(card.expMonth) ||
-        card.expMonth < 1 ||
-        card.expMonth > 12 ||
-        !Number.isInteger(card.expYear) ||
-        card.expYear < 2000
-      ) {
-        throw new Error("Virtual card fill requires valid card credentials.");
-      }
+    const rawTabId = Number(args?.tabId);
+    if (!Number.isInteger(rawTabId) || rawTabId < 0) {
+      zeroLocalCard(rawCard);
+      if (args && typeof args === "object") delete args.card;
+      throw new Error("Virtual card fill requires a valid tabId.");
+    }
 
-      const tab = await this.resolveTab(tabId);
-      const approvedOrigin = args?.origin ? urlOrigin(String(args.origin)) : "";
-      const currentOrigin = urlOrigin(tab.url || "");
-      const pendingOrigin = tab.pendingUrl ? urlOrigin(tab.pendingUrl) : "";
-      if (approvedOrigin && ((currentOrigin && approvedOrigin !== currentOrigin) || (pendingOrigin && approvedOrigin !== pendingOrigin))) {
-        const err = new Error("Refused virtual card fill: tab origin does not match the approved checkout origin.");
-        err.secureCode = "origin_mismatch";
-        throw err;
-      }
-      if (!this.hasScripting()) {
-        throw new Error("Virtual card fill requires chrome.scripting and will not fall back to CDP.");
-      }
-
-      const allowLocalHttp =
-        args?.allowLocalHttp === true ||
-        /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(currentOrigin);
-      const expectedAmount = Number.isInteger(args?.expectedAmount) ? args.expectedAmount : null;
-      const currency = typeof args?.currency === "string" ? args.currency : "usd";
-      const submit = args?.submit === true;
-
-      const { allowedFrames, rejectedFrames } = await this.getVerifiedCardFrames(tab, { allowLocalHttp });
-      if (allowedFrames.length === 0) {
-        const err = new Error("Refused virtual card fill: no allow-listed checkout frame was found on this tab.");
-        err.secureCode = "disallowed_payment_iframe";
-        throw err;
-      }
-
-      // Phase 1: Inspect allowed frames WITHOUT sending any card secrets.
-      const inspected = [];
-      for (const frame of allowedFrames) {
-        try {
-          const { frames } = await this.execDriver(
-            tab.id,
-            "inspectCardFields",
-            {
-              allowLocalHttp,
-              currency,
-              ...(frame.isTopFrame ? { expectedTopOrigin: currentOrigin } : {}),
-              ...(frame.reason === "test_loopback_allowlist" ? { allowedLoopbackOrigin: frame.origin } : {}),
-            },
-            { frameIds: [frame.frameId] },
-          );
-          const res = frames[0]?.result;
-          if (res?.ok === true && Array.isArray(res.fields) && res.fields.length > 0) {
-            inspected.push({ frame, fields: res.fields });
+    return await this.locks.withTabLock(rawTabId, async () => {
+      const card = rawCard
+        ? {
+            number: typeof rawCard.number === "string" ? rawCard.number.replace(/\D/g, "") : "",
+            expMonth: Number(rawCard.expMonth),
+            expYear: Number(rawCard.expYear),
+            ...(typeof rawCard.cvc === "string" && rawCard.cvc.trim() ? { cvc: rawCard.cvc.trim() } : {}),
+            ...(typeof rawCard.cardholderName === "string" && rawCard.cardholderName.trim()
+              ? { cardholderName: rawCard.cardholderName.trim() }
+              : {}),
+            ...(typeof rawCard.postalCode === "string" && rawCard.postalCode.trim()
+              ? { postalCode: rawCard.postalCode.trim() }
+              : {}),
           }
-        } catch {
-          // Skip unreachable or mid-navigation frames; fail closed below if card number isn't found.
+        : null;
+      let paymentLocked = false;
+
+      try {
+        const settings = await this.getSettings();
+        if (settings.enabled === false) {
+          throw new Error("Botkins Browser Control is paused in the extension popup.");
         }
-      }
+        if (
+          !card ||
+          card.number.length < 12 ||
+          card.number.length > 19 ||
+          !Number.isInteger(card.expMonth) ||
+          card.expMonth < 1 ||
+          card.expMonth > 12 ||
+          !Number.isInteger(card.expYear) ||
+          card.expYear < 2000
+        ) {
+          throw new Error("Virtual card fill requires valid card credentials.");
+        }
 
-      // Prefer allow-listed payment iframes over top frame when both expose a field.
-      const ordered = [
-        ...inspected.filter((item) => !item.frame.isTopFrame),
-        ...inspected.filter((item) => item.frame.isTopFrame),
-      ];
+        const tab = await this.resolveTab(rawTabId);
+        const approvedOrigin = args?.origin ? urlOrigin(String(args.origin)) : "";
+        const currentOrigin = urlOrigin(tab.url || "");
+        const pendingOrigin = tab.pendingUrl ? urlOrigin(tab.pendingUrl) : "";
+        if (approvedOrigin && ((currentOrigin && approvedOrigin !== currentOrigin) || (pendingOrigin && approvedOrigin !== pendingOrigin))) {
+          const err = new Error("Refused virtual card fill: tab origin does not match the approved checkout origin.");
+          err.secureCode = "origin_mismatch";
+          throw err;
+        }
+        if (!this.hasScripting()) {
+          throw new Error("Virtual card fill requires chrome.scripting and will not fall back to CDP.");
+        }
 
-      const fieldAssignment = new Map(); // fieldName -> frameMeta
-      const wantedFields = ["number", "expiry", "expMonth", "expYear", "cvc", "cardholderName", "postalCode"];
-      for (const fieldName of wantedFields) {
-        if (fieldName === "cvc" && !card.cvc) continue;
-        if (fieldName === "cardholderName" && !card.cardholderName) continue;
-        if (fieldName === "postalCode" && !card.postalCode) continue;
-        // Prefer combined expiry if found; skip split month/year if combined already matched.
-        if ((fieldName === "expMonth" || fieldName === "expYear") && fieldAssignment.has("expiry")) continue;
-        const hit = ordered.find((item) => item.fields.includes(fieldName));
-        if (hit) fieldAssignment.set(fieldName, hit.frame);
-      }
+        const allowLocalHttp =
+          args?.allowLocalHttp === true ||
+          /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(currentOrigin);
+        const expectedAmount = Number.isInteger(args?.expectedAmount) ? args.expectedAmount : null;
+        const currency = typeof args?.currency === "string" ? args.currency : "usd";
+        const submit = args?.submit === true;
 
-      if (!fieldAssignment.has("number")) {
-        if (rejectedFrames.length > 0) {
-          const err = new Error(
-            "Refused virtual card fill: no card number field was found in the top frame or an allow-listed payment iframe (other cross-origin iframes on this tab are not on the payment allow-list).",
-          );
+        const { allowedFrames, rejectedFrames } = await this.getVerifiedCardFrames(tab, { allowLocalHttp });
+        if (allowedFrames.length === 0) {
+          const err = new Error("Refused virtual card fill: no allow-listed checkout frame was found on this tab.");
           err.secureCode = "disallowed_payment_iframe";
           throw err;
         }
-        throw new Error("Could not find a visible card number input in the top frame or any allow-listed payment iframe.");
-      }
+        const topFrame = allowedFrames.find((f) => f.isTopFrame) || {
+          frameId: 0,
+          documentId: "",
+          url: tab.url || "",
+          origin: currentOrigin,
+          isTopFrame: true,
+          reason: "top_frame",
+        };
 
-      const primaryCardFrame = fieldAssignment.get("number");
-
-      // Phase 2: When submit: true, verify ±0 checkout total equality BEFORE injecting any card digits.
-      let preVerifiedTotal = null;
-      if (submit) {
-        const checkTotalInFrame = async (frameId) => {
+        // Phase 1: Inspect allowed frames WITHOUT sending any card secrets.
+        const inspected = [];
+        for (const frame of allowedFrames) {
           try {
             const { frames } = await this.execDriver(
               tab.id,
-              "verifyCheckoutTotal",
-              { expectedAmount, currency },
-              { frameIds: [frameId] },
+              "inspectCardFields",
+              {
+                allowLocalHttp,
+                currency,
+                expectedFrameOrigin: frame.origin,
+                ...(frame.isTopFrame ? { expectedTopOrigin: currentOrigin } : {}),
+                ...(frame.reason === "test_loopback_allowlist" ? { allowedLoopbackOrigin: frame.origin } : {}),
+              },
+              frameTargetOptions(frame),
             );
-            return frames[0]?.result || null;
+            const res = frames[0]?.result;
+            if (res?.ok === true && Array.isArray(res.fields) && res.fields.length > 0) {
+              inspected.push({ frame, fields: res.fields });
+            }
           } catch {
-            return null;
+            // Skip unreachable or mid-navigation frames; fail closed below if card number isn't found.
           }
-        };
-        let totalCheck = await checkTotalInFrame(0);
-        if (totalCheck?.pageTotal == null && primaryCardFrame.frameId !== 0) {
-          const iframeCheck = await checkTotalInFrame(primaryCardFrame.frameId);
-          if (iframeCheck?.pageTotal != null) totalCheck = iframeCheck;
         }
-        if (!totalCheck?.ok || totalCheck.pageTotal == null) {
-          return {
-            filled: false,
-            filledFields: [],
-            frameCount: 0,
-            submitted: false,
-            submitRefused: "total_unreadable",
-            pageTotal: null,
+
+        // Prefer allow-listed payment iframes over top frame when both expose a field.
+        const ordered = [
+          ...inspected.filter((item) => !item.frame.isTopFrame),
+          ...inspected.filter((item) => item.frame.isTopFrame),
+        ];
+
+        const fieldAssignment = new Map(); // fieldName -> frameMeta
+        const wantedFields = ["number", "expiry", "expMonth", "expYear", "cvc", "cardholderName", "postalCode"];
+        for (const fieldName of wantedFields) {
+          if (fieldName === "cvc" && !card.cvc) continue;
+          if (fieldName === "cardholderName" && !card.cardholderName) continue;
+          if (fieldName === "postalCode" && !card.postalCode) continue;
+          // Prefer combined expiry if found; skip split month/year if combined already matched.
+          if ((fieldName === "expMonth" || fieldName === "expYear") && fieldAssignment.has("expiry")) continue;
+          const hit = ordered.find((item) => item.fields.includes(fieldName));
+          if (hit) fieldAssignment.set(fieldName, hit.frame);
+        }
+
+        if (!fieldAssignment.has("number")) {
+          if (rejectedFrames.length > 0) {
+            const err = new Error(
+              "Refused virtual card fill: no card number field was found in the top frame or an allow-listed payment iframe (other cross-origin iframes on this tab are not on the payment allow-list).",
+            );
+            err.secureCode = "disallowed_payment_iframe";
+            throw err;
+          }
+          throw new Error("Could not find a visible card number input in the top frame or any allow-listed payment iframe.");
+        }
+
+        const primaryCardFrame = fieldAssignment.get("number");
+
+        // Phase 2: When submit: true, verify ±0 checkout total equality BEFORE injecting any card digits.
+        if (submit) {
+          const checkTotalInFrame = async (frame) => {
+            try {
+              const { frames } = await this.execDriver(
+                tab.id,
+                "verifyCheckoutTotal",
+                { expectedAmount, currency },
+                frameTargetOptions(frame),
+              );
+              return frames[0]?.result || null;
+            } catch {
+              return null;
+            }
           };
+          let totalCheck = await checkTotalInFrame(topFrame);
+          if (totalCheck?.pageTotal == null && primaryCardFrame.frameId !== 0) {
+            const iframeCheck = await checkTotalInFrame(primaryCardFrame);
+            if (iframeCheck?.pageTotal != null) totalCheck = iframeCheck;
+          }
+          if (!totalCheck?.ok || totalCheck.pageTotal == null) {
+            return {
+              filled: false,
+              filledFields: [],
+              frameCount: 0,
+              submitted: false,
+              submitRefused: "total_unreadable",
+              pageTotal: null,
+              secretTabProtected: false,
+            };
+          }
+          if (expectedAmount !== null && totalCheck.pageTotal !== expectedAmount) {
+            return {
+              filled: false,
+              filledFields: [],
+              frameCount: 0,
+              submitted: false,
+              submitRefused: "amount_mismatch",
+              pageTotal: totalCheck.pageTotal,
+              secretTabProtected: false,
+            };
+          }
         }
-        if (expectedAmount !== null && totalCheck.pageTotal !== expectedAmount) {
-          return {
-            filled: false,
-            filledFields: [],
-            frameCount: 0,
-            submitted: false,
-            submitRefused: "amount_mismatch",
-            pageTotal: totalCheck.pageTotal,
-          };
+
+        // Phase 3: Group fields by target frame and pin every recipient frame + top frame.
+        const byFrame = new Map(); // frameId -> { frame, fields: Set<string> }
+        for (const [fieldName, frame] of fieldAssignment.entries()) {
+          if (!byFrame.has(frame.frameId)) byFrame.set(frame.frameId, { frame, fields: new Set() });
+          byFrame.get(frame.frameId).fields.add(fieldName);
         }
-        preVerifiedTotal = totalCheck.pageTotal;
-      }
+        const pinnedById = new Map();
+        pinnedById.set(topFrame.frameId, topFrame);
+        for (const { frame } of byFrame.values()) pinnedById.set(frame.frameId, frame);
+        const pinnedFrames = [...pinnedById.values()];
 
-      // Phase 3: Group fields by target frame and send ONLY each frame's matched subset.
-      const byFrame = new Map(); // frameId -> { frame, fields: Set<string> }
-      for (const [fieldName, frame] of fieldAssignment.entries()) {
-        if (!byFrame.has(frame.frameId)) byFrame.set(frame.frameId, { frame, fields: new Set() });
-        byFrame.get(frame.frameId).fields.add(fieldName);
-      }
-
-      const filledFields = [];
-      const filledFrameIds = new Set();
-      let docToken = "";
-
-      for (const { frame, fields } of byFrame.values()) {
-        const frameCard = {};
-        if (fields.has("number")) frameCard.number = card.number;
-        if (fields.has("expiry") || fields.has("expMonth") || fields.has("expYear")) {
-          frameCard.expMonth = card.expMonth;
-          frameCard.expYear = card.expYear;
+        // Re-verify pinned frame identities (frameId + documentId + origin) right before locking & writing PAN.
+        const preFillPin = await this.verifyPinnedFramesUnchanged(tab.id, pinnedFrames, currentOrigin || approvedOrigin);
+        if (!preFillPin.ok) {
+          const err = new Error("Refused virtual card fill: target frame identity changed before filling card.");
+          err.secureCode = "origin_mismatch";
+          throw err;
         }
-        if (fields.has("cvc") && card.cvc) frameCard.cvc = card.cvc;
-        if (fields.has("cardholderName") && card.cardholderName) frameCard.cardholderName = card.cardholderName;
-        if (fields.has("postalCode") && card.postalCode) frameCard.postalCode = card.postalCode;
 
+        // Stamp top-frame docToken and persist the payment lock BEFORE the first secret execDriver call
+        // so any frame-2 error or cross_site_action never leaves frame-1 PAN unlocked.
+        let docToken = "";
         try {
           const { frames } = await this.execDriver(
             tab.id,
-            "fillCardFields",
-            {
-              card: frameCard,
-              allowLocalHttp,
-              ...(frame.isTopFrame ? { expectedTopOrigin: currentOrigin } : {}),
-              ...(frame.reason === "test_loopback_allowlist" ? { allowedLoopbackOrigin: frame.origin } : {}),
-            },
-            { frameIds: [frame.frameId] },
+            "markPaymentLocked",
+            {},
+            frameTargetOptions(topFrame),
           );
-          const res = frames[0]?.result;
-          if (!res) {
-            throw new Error("Virtual card fill could not run in the verified payment frame.");
-          }
-          if (res.ok !== true) {
-            const err = new Error(res.error || "Virtual card fill failed in the verified payment frame.");
-            if (res.code) err.secureCode = res.code;
-            throw err;
-          }
-          if (res.submitRefused === "cross_site_action") {
-            return {
-              filled: filledFields.length > 0,
-              filledFields,
-              frameCount: filledFrameIds.size,
-              submitted: false,
-              submitRefused: "cross_site_action",
-            };
-          }
-          if (Array.isArray(res.filledFields) && res.filledFields.length > 0) {
-            filledFrameIds.add(frame.frameId);
-            for (const f of res.filledFields) {
-              if (!filledFields.includes(f)) filledFields.push(f);
-            }
-          }
-          if (frame.isTopFrame && typeof res.docToken === "string" && res.docToken) {
-            docToken = res.docToken;
-          }
-        } finally {
-          zeroLocalCard(frameCard);
-        }
-      }
-
-      if (!filledFields.includes("number")) {
-        throw new Error("Could not fill the virtual card number into the verified payment frame.");
-      }
-
-      // Stamp top-frame docToken so the payment lock survives MV3 service-worker restarts.
-      if (!docToken) {
-        try {
-          const { frames } = await this.execDriver(tab.id, "markPaymentLocked", {}, { frameIds: [0] });
           if (typeof frames[0]?.result?.docToken === "string") {
             docToken = frames[0].result.docToken;
           }
         } catch {}
-      }
+        await this.markSecretTab(tab.id, {
+          origin: currentOrigin || approvedOrigin,
+          urlNoHash: stripUrlHash(tab.url || ""),
+          docToken,
+          documentId: topFrame.documentId || "",
+          paymentToken: true,
+        });
+        paymentLocked = true;
 
-      // Mark tab as payment-locked immediately so no subsequent bot tool can read or click on it.
-      this.markSecretTab(tab.id, {
-        origin: currentOrigin || approvedOrigin,
-        urlNoHash: stripUrlHash(tab.url || ""),
-        docToken,
-        paymentToken: true,
-      });
+        const filledFields = [];
+        const filledFrameIds = new Set();
 
-      // Phase 4: When submit: true, click Pay in the top frame (or primary card frame fallback)
-      // after re-verifying the displayed total equals the approved amount (±0).
-      let pageTotal = preVerifiedTotal !== null ? preVerifiedTotal : undefined;
-      let submitted = false;
-      let submitRefused = null;
+        for (const { frame, fields } of byFrame.values()) {
+          const frameCard = {};
+          if (fields.has("number")) frameCard.number = card.number;
+          if (fields.has("expiry") || fields.has("expMonth") || fields.has("expYear")) {
+            frameCard.expMonth = card.expMonth;
+            frameCard.expYear = card.expYear;
+          }
+          if (fields.has("cvc") && card.cvc) frameCard.cvc = card.cvc;
+          if (fields.has("cardholderName") && card.cardholderName) frameCard.cardholderName = card.cardholderName;
+          if (fields.has("postalCode") && card.postalCode) frameCard.postalCode = card.postalCode;
 
-      if (submit) {
-        const runSubmitInFrame = async (frameId, isTop) => {
           try {
             const { frames } = await this.execDriver(
               tab.id,
-              "submitCheckoutVerified",
+              "fillCardFields",
               {
-                expectedAmount,
-                currency,
-                ...(preVerifiedTotal !== null && { preVerifiedTotal }),
-                ...(isTop ? { expectedTopOrigin: currentOrigin, allowLocalHttp } : {}),
+                card: frameCard,
+                allowLocalHttp,
+                expectedFrameOrigin: frame.origin,
+                ...(frame.isTopFrame ? { expectedTopOrigin: currentOrigin } : {}),
+                ...(frame.reason === "test_loopback_allowlist" ? { allowedLoopbackOrigin: frame.origin } : {}),
               },
-              { frameIds: [frameId] },
+              frameTargetOptions(frame),
             );
-            return frames[0]?.result || null;
-          } catch {
-            return null;
+            const res = frames[0]?.result;
+            if (!res) {
+              throw new Error("Virtual card fill could not run in the verified payment frame.");
+            }
+            if (res.ok !== true) {
+              const err = new Error(res.error || "Virtual card fill failed in the verified payment frame.");
+              if (res.code) err.secureCode = res.code;
+              throw err;
+            }
+            if (res.submitRefused === "cross_site_action") {
+              // Retain the payment lock if frame 1 (or any earlier frame) was already written.
+              return {
+                filled: filledFields.length > 0,
+                filledFields,
+                frameCount: filledFrameIds.size,
+                submitted: false,
+                submitRefused: "cross_site_action",
+                secretTabProtected: paymentLocked,
+              };
+            }
+            if (Array.isArray(res.filledFields) && res.filledFields.length > 0) {
+              filledFrameIds.add(frame.frameId);
+              for (const f of res.filledFields) {
+                if (!filledFields.includes(f)) filledFields.push(f);
+              }
+            }
+          } finally {
+            zeroLocalCard(frameCard);
           }
-        };
-        let subRes = await runSubmitInFrame(0, true);
-        if (
-          primaryCardFrame.frameId !== 0 &&
-          (!subRes?.ok || subRes.submitRefused === "no_submit_button" || subRes.submitRefused === "total_unreadable")
-        ) {
-          const iframeSub = await runSubmitInFrame(primaryCardFrame.frameId, false);
-          if (iframeSub?.ok) subRes = iframeSub;
         }
-        if (subRes?.ok) {
-          submitted = subRes.submitted === true;
-          if (subRes.pageTotal !== undefined) pageTotal = subRes.pageTotal;
-          if (subRes.submitRefused) submitRefused = subRes.submitRefused;
-        } else {
-          submitRefused = "no_submit_button";
-        }
-      }
 
-      return {
-        filled: true,
-        filledFields,
-        frameCount: filledFrameIds.size,
-        submitted,
-        ...(pageTotal !== undefined && { pageTotal }),
-        ...(submitRefused && { submitRefused }),
-      };
-    } finally {
-      zeroLocalCard(card);
-      zeroLocalCard(rawCard);
-      if (args && typeof args === "object") {
-        delete args.card;
+        if (!filledFields.includes("number")) {
+          throw new Error("Could not fill the virtual card number into the verified payment frame.");
+        }
+
+        // Phase 4: When submit: true, re-verify pinned frames and require a fresh live total on the
+        // submitting checkout form/container (never fall back to preVerifiedTotal).
+        let pageTotal;
+        let submitted = false;
+        let submitRefused = null;
+
+        if (submit) {
+          const preSubmitPin = await this.verifyPinnedFramesUnchanged(tab.id, pinnedFrames, currentOrigin || approvedOrigin);
+          if (!preSubmitPin.ok) {
+            submitRefused = "origin_changed";
+          } else {
+            const runSubmitInFrame = async (frame) => {
+              try {
+                const { frames } = await this.execDriver(
+                  tab.id,
+                  "submitCheckoutVerified",
+                  {
+                    expectedAmount,
+                    currency,
+                    expectedFrameOrigin: frame.origin,
+                    ...(frame.isTopFrame ? { expectedTopOrigin: currentOrigin, allowLocalHttp } : {}),
+                  },
+                  frameTargetOptions(frame),
+                );
+                return frames[0]?.result || null;
+              } catch {
+                return null;
+              }
+            };
+            let subRes = await runSubmitInFrame(topFrame);
+            if (
+              primaryCardFrame.frameId !== 0 &&
+              (!subRes?.ok || subRes.submitRefused === "no_submit_button" || subRes.submitRefused === "total_unreadable")
+            ) {
+              const iframeSub = await runSubmitInFrame(primaryCardFrame);
+              if (iframeSub?.ok) subRes = iframeSub;
+            }
+            if (subRes?.ok) {
+              submitted = subRes.submitted === true;
+              if (subRes.pageTotal !== undefined) pageTotal = subRes.pageTotal;
+              if (subRes.submitRefused) submitRefused = subRes.submitRefused;
+            } else {
+              submitRefused = "no_submit_button";
+            }
+          }
+        }
+
+        return {
+          filled: true,
+          filledFields,
+          frameCount: filledFrameIds.size,
+          submitted,
+          secretTabProtected: paymentLocked,
+          ...(pageTotal !== undefined && { pageTotal }),
+          ...(submitRefused && { submitRefused }),
+        };
+      } finally {
+        zeroLocalCard(card);
+        zeroLocalCard(rawCard);
+        if (args && typeof args === "object") {
+          delete args.card;
+        }
       }
-    }
+    });
   }
 
   // Dedicated secure-fill handler invoked ONLY for internal `secure.fill` asks from the
@@ -2472,17 +2805,23 @@ export class BrowserController {
   // never echoes values, never logs or persists values, and zeroes all field values after use.
   async runSecureFill(args = {}) {
     const rawFields = Array.isArray(args?.fields) ? args.fields : [];
-    const fields = [];
-    const allowedKeys = new Set();
-    try {
-      const settings = await this.getSettings();
-      if (settings.enabled === false) {
-        throw new Error("Botkins Browser Control is paused in the extension popup.");
+    const rawTabId = Number(args?.tabId);
+    if (!Number.isInteger(rawTabId) || rawTabId < 0) {
+      for (const item of rawFields) {
+        if (item && typeof item === "object") item.value = "";
       }
-      const tabId = Number(args?.tabId);
-      if (!Number.isInteger(tabId) || tabId < 0) {
-        throw new Error("Secure fill requires a valid target tabId.");
-      }
+      if (Array.isArray(args?.fields)) args.fields.length = 0;
+      throw new Error("Secure fill requires a valid target tabId.");
+    }
+    return await this.locks.withTabLock(rawTabId, async () => {
+      const fields = [];
+      const allowedKeys = new Set();
+      try {
+        const settings = await this.getSettings();
+        if (settings.enabled === false) {
+          throw new Error("Botkins Browser Control is paused in the extension popup.");
+        }
+        const tabId = rawTabId;
       const approvedOrigin = urlOrigin(String(args?.origin || "").trim());
       if (!approvedOrigin || !/^https?:\/\//i.test(approvedOrigin)) {
         throw new Error("Secure fill requires a valid approved origin.");
@@ -2561,7 +2900,7 @@ export class BrowserController {
       const filled = Array.isArray(res.filled) ? res.filled.filter((k) => allowedKeys.has(k)) : [];
       const missing = Array.isArray(res.missing) ? res.missing.filter((k) => allowedKeys.has(k)) : [];
       if (filled.length > 0 && res.secretActive !== false) {
-        this.markSecretTab(tab.id, {
+        await this.markSecretTab(tab.id, {
           origin: approvedOrigin,
           urlNoHash: stripUrlHash(tab.url || ""),
           docToken: typeof res.docToken === "string" ? res.docToken : "",
@@ -2583,6 +2922,7 @@ export class BrowserController {
       }
       if (Array.isArray(args?.fields)) args.fields.length = 0;
     }
+    });
   }
 
   async run(toolName, args = {}) {
@@ -2593,21 +2933,26 @@ export class BrowserController {
 
     switch (toolName) {
       case "browser_tabs": {
+        await this.hydrateSecretTabs();
         const groupId = await this.findBotkinsGroup();
         const all = await chrome.tabs.query({});
         const eligible = all.filter((tab) => isEligibleTab(tab, settings, groupId));
-        return {
-          mode: settings.mode,
-          tabs: eligible.map((t) => ({
+        const tabs = [];
+        for (const t of eligible) {
+          await this.locks.waitForIdle(t.id);
+          const locked = await this.isTabPaymentLocked(t);
+          tabs.push({
             id: t.id,
             windowId: t.windowId,
-            title: t.title || "",
-            url: t.url || t.pendingUrl || "",
+            title: locked ? "[Redacted]" : t.title || "",
+            url: locked ? "" : t.url || t.pendingUrl || "",
             active: t.active === true,
             pinned: t.pinned === true,
             inGroup: groupId != null && t.groupId === groupId,
-          })),
-        };
+            ...(locked ? { paymentLocked: true } : {}),
+          });
+        }
+        return { mode: settings.mode, tabs };
       }
 
       case "browser_open": {
@@ -2628,81 +2973,113 @@ export class BrowserController {
 
       case "browser_navigate": {
         const tab = await this.resolveTab(args.tabId);
-        const prevUrlNoHash = stripUrlHash(tab.url || "");
-        this.tabRefs.delete(tab.id);
-        const action = args.action || (args.url ? "goto" : "reload");
-        let isHashOnlyGoto = false;
-        if (action === "goto") {
-          const url = String(args.url || "").trim();
-          if (!url || !isEligibleUrl(url)) throw new Error("Provide a valid http:// or https:// URL.");
-          isHashOnlyGoto = url.includes("#") && stripUrlHash(url) === prevUrlNoHash;
-          await chrome.tabs.update(tab.id, { url });
-        } else if (action === "back") {
-          await chrome.tabs.goBack(tab.id);
-        } else if (action === "forward") {
-          await chrome.tabs.goForward(tab.id);
-        } else if (action === "reload") {
-          await chrome.tabs.reload(tab.id);
-        }
-        const settled = await this.waitForLoad(tab.id, 10_000);
-        const nextUrlNoHash = stripUrlHash(settled?.url || "");
-        if (action === "reload" || (action === "goto" && !isHashOnlyGoto) || (nextUrlNoHash && nextUrlNoHash !== prevUrlNoHash)) {
-          this.tabNavGen.set(tab.id, (this.tabNavGen.get(tab.id) || 0) + 1);
-          this.clearSecretTab(tab.id);
-        }
-        return { tabId: tab.id, title: settled?.title || "", url: settled?.url || "" };
+        return await this.locks.withTabLock(tab.id, async () => {
+          await this.hydrateSecretTabs();
+          const wasPaymentLocked = Boolean(this.secretTabs.get(tab.id)?.paymentToken);
+          const prevUrlNoHash = stripUrlHash(tab.url || "");
+          this.tabRefs.delete(tab.id);
+          const action = args.action || (args.url ? "goto" : "reload");
+          let isHashOnlyGoto = false;
+          if (action === "goto") {
+            const url = String(args.url || "").trim();
+            if (!url || !isEligibleUrl(url)) throw new Error("Provide a valid http:// or https:// URL.");
+            isHashOnlyGoto = url.includes("#") && stripUrlHash(url) === prevUrlNoHash;
+            await chrome.tabs.update(tab.id, { url });
+          } else if (action === "back") {
+            await chrome.tabs.goBack(tab.id);
+          } else if (action === "forward") {
+            await chrome.tabs.goForward(tab.id);
+          } else if (action === "reload") {
+            await chrome.tabs.reload(tab.id);
+          }
+          const settled = await this.waitForLoad(tab.id, 10_000);
+          const nextUrlNoHash = stripUrlHash(settled?.url || "");
+          if (wasPaymentLocked) {
+            // Only clear a payment lock if the document itself was actually replaced or changed origin.
+            await this.isTabSecretBearing(settled || tab);
+          } else if (
+            action === "reload" ||
+            (action === "goto" && !isHashOnlyGoto) ||
+            (nextUrlNoHash && nextUrlNoHash !== prevUrlNoHash)
+          ) {
+            this.tabNavGen.set(tab.id, (this.tabNavGen.get(tab.id) || 0) + 1);
+            await this.clearSecretTab(tab.id);
+          }
+          const stillLocked = await this.isTabPaymentLocked(settled || tab);
+          return {
+            tabId: tab.id,
+            title: stillLocked ? "[Redacted]" : settled?.title || "",
+            url: stillLocked ? "" : settled?.url || "",
+          };
+        });
       }
 
       case "browser_close_tab": {
         const tab = await this.resolveTab(args.tabId);
-        this.tabRefs.delete(tab.id);
-        this.tabNavGen.delete(tab.id);
-        this.clearSecretTab(tab.id);
-        await this.detach(tab.id);
-        await chrome.tabs.remove(tab.id);
-        return { closed: true, tabId: tab.id };
+        return await this.locks.withTabLock(tab.id, async () => {
+          this.tabRefs.delete(tab.id);
+          this.tabNavGen.delete(tab.id);
+          await this.clearSecretTab(tab.id);
+          await this.detach(tab.id);
+          await chrome.tabs.remove(tab.id);
+          return { closed: true, tabId: tab.id };
+        });
       }
 
       case "browser_snapshot": {
         const tab = await this.resolveTab(args.tabId);
-        await this.assertNotPaymentLocked(tab);
-        return await this.runSnapshot(tab, args);
+        return await this.locks.withTabLock(tab.id, async () => {
+          await this.assertNotPaymentLocked(tab);
+          return await this.runSnapshot(tab, args);
+        });
       }
 
       case "browser_screenshot": {
         const tab = await this.resolveTab(args.tabId);
-        await this.assertNotPaymentLocked(tab);
-        return await this.runScreenshot(tab, args);
+        return await this.locks.withTabLock(tab.id, async () => {
+          await this.assertNotPaymentLocked(tab);
+          return await this.runScreenshot(tab, args);
+        });
       }
 
       case "browser_click": {
         const tab = await this.resolveTab(args.tabId);
-        await this.assertNotPaymentLocked(tab);
-        return await this.runClick(tab, args);
+        return await this.locks.withTabLock(tab.id, async () => {
+          await this.assertNotPaymentLocked(tab);
+          return await this.runClick(tab, args);
+        });
       }
 
       case "browser_type": {
         const tab = await this.resolveTab(args.tabId);
-        await this.assertNotPaymentLocked(tab);
-        return await this.runType(tab, args);
+        return await this.locks.withTabLock(tab.id, async () => {
+          await this.assertNotPaymentLocked(tab);
+          return await this.runType(tab, args);
+        });
       }
 
       case "browser_select": {
         const tab = await this.resolveTab(args.tabId);
-        await this.assertNotPaymentLocked(tab);
-        return await this.runSelect(tab, args);
+        return await this.locks.withTabLock(tab.id, async () => {
+          await this.assertNotPaymentLocked(tab);
+          return await this.runSelect(tab, args);
+        });
       }
 
       case "browser_press": {
         const tab = await this.resolveTab(args.tabId);
-        await this.assertNotPaymentLocked(tab);
-        return await this.runPress(tab, args);
+        return await this.locks.withTabLock(tab.id, async () => {
+          await this.assertNotPaymentLocked(tab);
+          return await this.runPress(tab, args);
+        });
       }
 
       case "browser_scroll": {
         const tab = await this.resolveTab(args.tabId);
-        await this.assertNotPaymentLocked(tab);
-        return await this.runScroll(tab, args);
+        return await this.locks.withTabLock(tab.id, async () => {
+          await this.assertNotPaymentLocked(tab);
+          return await this.runScroll(tab, args);
+        });
       }
 
       case "browser_wait": {
@@ -2712,22 +3089,26 @@ export class BrowserController {
 
       case "browser_eval": {
         const tab = await this.resolveTab(args.tabId);
-        await this.assertNotPaymentLocked(tab);
-        return await this.runEval(tab, args);
+        return await this.locks.withTabLock(tab.id, async () => {
+          await this.assertNotPaymentLocked(tab);
+          return await this.runEval(tab, args);
+        });
       }
 
       case "browser_cdp": {
         const tab = await this.resolveTab(args.tabId);
-        await this.assertNotSecretBearing(tab);
-        const method = String(args.method || "").trim();
-        if (!method) throw new Error("CDP `method` is required.");
-        const result = await this.cdp(
-          tab.id,
-          method,
-          args.params && typeof args.params === "object" ? args.params : {},
-          `raw CDP command "${method}"`,
-        );
-        return { tabId: tab.id, result: result ?? null };
+        return await this.locks.withTabLock(tab.id, async () => {
+          await this.assertNotSecretBearing(tab);
+          const method = String(args.method || "").trim();
+          if (!method) throw new Error("CDP `method` is required.");
+          const result = await this.cdp(
+            tab.id,
+            method,
+            args.params && typeof args.params === "object" ? args.params : {},
+            `raw CDP command "${method}"`,
+          );
+          return { tabId: tab.id, result: result ?? null };
+        });
       }
 
       default:

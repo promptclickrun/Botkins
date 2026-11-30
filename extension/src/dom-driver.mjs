@@ -1573,12 +1573,35 @@ export function createDomDriver(win = globalThis) {
 
   // Read attributes and form ownership through the prototypes so a page cannot clobber
   // `form.action` (e.g. with <input name="action">) to hide an off-site destination.
-  const secureGetAttr = (el, name) => (el ? Element.prototype.getAttribute.call(el, name) : null);
-  const secureHasAttr = (el, name) => Boolean(el && Element.prototype.hasAttribute.call(el, name));
+  const elementProto = (typeof Element !== "undefined" ? Element.prototype : null) || win?.Element?.prototype || null;
+  const secureGetAttr = (el, name) => {
+    if (!el) return null;
+    if (elementProto && typeof elementProto.getAttribute === "function") {
+      try {
+        return elementProto.getAttribute.call(el, name);
+      } catch {}
+    }
+    return typeof el.getAttribute === "function" ? el.getAttribute(name) : null;
+  };
+  const secureHasAttr = (el, name) => {
+    if (!el) return false;
+    if (elementProto && typeof elementProto.hasAttribute === "function") {
+      try {
+        return Boolean(elementProto.hasAttribute.call(el, name));
+      } catch {}
+    }
+    if (typeof el.hasAttribute === "function") return Boolean(el.hasAttribute(name));
+    return secureGetAttr(el, name) !== null;
+  };
   const secureTagOf = (el) => {
     if (!el) return "";
-    const getter = Object.getOwnPropertyDescriptor(Element.prototype, "tagName")?.get;
-    return String(getter ? getter.call(el) : el.tagName || "").toLowerCase();
+    const getter = elementProto ? Object.getOwnPropertyDescriptor(elementProto, "tagName")?.get : null;
+    if (getter) {
+      try {
+        return String(getter.call(el) || "").toLowerCase();
+      } catch {}
+    }
+    return String(el.tagName || "").toLowerCase();
   };
 
   function isSameSiteSubmitDestination(rawAttr, targetDoc, expectedOrigin) {
@@ -1612,7 +1635,13 @@ export function createDomDriver(win = globalThis) {
       const own = getter.call(el);
       if (own && secureTagOf(own) === "form") return own;
     }
-    const closest = Element.prototype.closest.call(el, "form");
+    if (elementProto && typeof elementProto.closest === "function") {
+      try {
+        const closest = elementProto.closest.call(el, "form");
+        return closest && secureTagOf(closest) === "form" ? closest : null;
+      } catch {}
+    }
+    const closest = typeof el.closest === "function" ? el.closest("form") : null;
     return closest && secureTagOf(closest) === "form" ? closest : null;
   }
 
@@ -1871,6 +1900,33 @@ export function createDomDriver(win = globalThis) {
   ]);
   const ISO_CODES_RE = /\b(USD|CAD|AUD|MXN|SGD|EUR|GBP|JPY|CHF|HKD|NZD|SEK|NOK|DKK|PLN|BRL|INR|CNY|KRW)\b/gi;
 
+  const AMOUNT_NUM_SRC = "(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\\.[0-9]{1,2})?(?![0-9.,])";
+  const SYM_AMOUNT_RE = new RegExp(
+    `(?<![A-Za-z0-9])(US\\$|CA\\$|AU\\$|MX\\$|SG\\$|HK\\$|NZ\\$|A\\$|C\\$|S\\$|[$€£¥])\\s*(${AMOUNT_NUM_SRC})`,
+    "gi",
+  );
+  const AFTER_CODE_RE = new RegExp(
+    `(?<![0-9.,])(${AMOUNT_NUM_SRC})\\s*(USD|CAD|AUD|MXN|SGD|EUR|GBP|JPY|CHF|HKD|NZD|SEK|NOK|DKK|PLN|BRL|INR|CNY|KRW)\\b`,
+    "gi",
+  );
+  const BEFORE_CODE_RE = new RegExp(
+    `\\b(USD|CAD|AUD|MXN|SGD|EUR|GBP|JPY|CHF|HKD|NZD|SEK|NOK|DKK|PLN|BRL|INR|CNY|KRW)\\s*(${AMOUNT_NUM_SRC})`,
+    "gi",
+  );
+
+  function minorUnitsFromNumberString(numStr, cur) {
+    if (!numStr) return null;
+    const stripped = numStr.replace(/,/g, "");
+    if (!/^\d+(?:\.\d{1,2})?$/.test(stripped)) return null;
+    const val = Number(stripped);
+    if (!Number.isFinite(val) || val < 0) return null;
+    if (ZERO_DECIMAL_CURRENCIES.has(cur)) {
+      if (/\.\d*[1-9]/.test(stripped)) return null;
+      return Math.round(val);
+    }
+    return Math.round(val * 100);
+  }
+
   function parseMinorUnitsFromText(raw, currency = "usd") {
     if (typeof raw !== "string") return null;
     const cleaned = raw.replace(/\s+/g, " ").trim();
@@ -1883,13 +1939,12 @@ export function createDomDriver(win = globalThis) {
       return null;
     }
 
-    // 1. Prefixed or single currency symbol followed by amount (e.g. $35.00, US$1,234.56, €19.99, ¥500)
-    const symMatch = cleaned.match(
-      /(US\$|CA\$|AU\$|MX\$|SG\$|HK\$|NZ\$|A\$|C\$|S\$|[$€£¥])\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)/i,
-    );
-    let numStr = null;
-    if (symMatch) {
-      const sym = symMatch[1].toLowerCase();
+    const foundValues = new Set();
+
+    // 1. Prefixed or single currency symbol followed by full amount (e.g. $35.00, $1000.00, US$1,234.56, €19.99, ¥500)
+    const symMatches = [...cleaned.matchAll(SYM_AMOUNT_RE)];
+    for (const m of symMatches) {
+      const sym = m[1].toLowerCase();
       if (sym in PREFIXED_SYMBOL_TO_CURRENCY) {
         if (PREFIXED_SYMBOL_TO_CURRENCY[sym] !== cur) return null;
       } else if (sym in SYMBOL_TO_CURRENCIES) {
@@ -1897,26 +1952,35 @@ export function createDomDriver(win = globalThis) {
       } else {
         return null;
       }
-      numStr = symMatch[2];
-    } else {
-      // 2. Explicit ISO code after or before amount (e.g. "35.00 USD" or "USD 35.00" or "500 JPY")
-      const afterCode = cleaned.match(
-        /\b([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\s*(USD|CAD|AUD|MXN|SGD|EUR|GBP|JPY|CHF|HKD|NZD|SEK|NOK|DKK|PLN|BRL|INR|CNY|KRW)\b/i,
-      );
-      const beforeCode = cleaned.match(
-        /\b(USD|CAD|AUD|MXN|SGD|EUR|GBP|JPY|CHF|HKD|NZD|SEK|NOK|DKK|PLN|BRL|INR|CNY|KRW)\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\b/i,
-      );
-      if (afterCode && afterCode[2].toLowerCase() === cur) {
-        numStr = afterCode[1];
-      } else if (beforeCode && beforeCode[1].toLowerCase() === cur) {
-        numStr = beforeCode[2];
+      const minor = minorUnitsFromNumberString(m[2], cur);
+      if (minor === null) return null;
+      foundValues.add(minor);
+    }
+
+    // Also reject malformed symbol-prefixed amounts (e.g. "$12.345" or "$1,23.45") that failed AMOUNT_NUM_SRC.
+    if (symMatches.length === 0 && /(?:US\$|CA\$|AU\$|MX\$|SG\$|HK\$|NZ\$|A\$|C\$|S\$|[$€£¥])\s*[0-9]/i.test(cleaned)) {
+      return null;
+    }
+
+    // 2. Explicit ISO code after or before amount (e.g. "35.00 USD", "1000.00 USD", "USD 35.00", "500 JPY")
+    if (foundValues.size === 0) {
+      for (const m of cleaned.matchAll(AFTER_CODE_RE)) {
+        if (m[2].toLowerCase() !== cur) return null;
+        const minor = minorUnitsFromNumberString(m[1], cur);
+        if (minor === null) return null;
+        foundValues.add(minor);
+      }
+      for (const m of cleaned.matchAll(BEFORE_CODE_RE)) {
+        if (m[1].toLowerCase() !== cur) return null;
+        const minor = minorUnitsFromNumberString(m[2], cur);
+        if (minor === null) return null;
+        foundValues.add(minor);
       }
     }
 
-    if (!numStr) return null;
-    const val = Number(numStr.replace(/,/g, ""));
-    if (!Number.isFinite(val) || val < 0) return null;
-    return ZERO_DECIMAL_CURRENCIES.has(cur) ? Math.round(val) : Math.round(val * 100);
+    // Require an unambiguous single currency amount in this element.
+    if (foundValues.size !== 1) return null;
+    return [...foundValues][0];
   }
 
   function isSubtotalElement(el) {
@@ -1942,24 +2006,39 @@ export function createDomDriver(win = globalThis) {
     return false;
   }
 
-  function queryElements(doc, sel) {
+  function queryElements(root, sel) {
+    if (!root) return [];
     try {
-      if (typeof doc.querySelectorAll === "function") {
-        const list = Array.from(doc.querySelectorAll(sel) || []);
+      if (typeof root.querySelectorAll === "function") {
+        const list = Array.from(root.querySelectorAll(sel) || []);
         if (list.length > 0) return list;
       }
     } catch {}
     try {
-      const single = doc.querySelector?.(sel);
+      const single = root.querySelector?.(sel);
       return single ? [single] : [];
     } catch {
       return [];
     }
   }
 
-  function readCheckoutTotal(doc, currency = "usd") {
-    if (!doc) return null;
-    // 1. Explicit structured data attributes (data-stripe-total-amount / data-checkout-total / data-amount-cents)
+  function isElementHiddenForTotal(el) {
+    if (!el) return true;
+    if (el.hidden) return true;
+    if (typeof el.getBoundingClientRect === "function") {
+      try {
+        return !isElementVisible(el, win);
+      } catch {}
+    }
+    return false;
+  }
+
+  function collectTotalsInScope(scope, currency, { includeButtons = true, specificButton = null } = {}) {
+    const values = new Set();
+    const seen = new Set();
+    let hasStructuredOrContainer = false;
+    let conflict = false;
+
     const attrSelectors = [
       "[data-stripe-total-amount]",
       "[data-checkout-total]",
@@ -1969,21 +2048,6 @@ export function createDomDriver(win = globalThis) {
       "[data-testid='checkout-total']",
       "[data-testid='payment-total']",
     ];
-    for (const sel of attrSelectors) {
-      for (const el of queryElements(doc, sel)) {
-        if (!el || isSubtotalElement(el) || hasConflictingCurrencyAttr(el, currency)) continue;
-        for (const attr of ["data-stripe-total-amount", "data-checkout-total", "data-total-cents", "data-amount-cents"]) {
-          const rawAttr = el.getAttribute?.(attr);
-          if (rawAttr !== null && rawAttr !== undefined && /^\d+$/.test(rawAttr.trim())) {
-            return Number(rawAttr.trim());
-          }
-        }
-        const parsed = parseMinorUnitsFromText(el.innerText || el.textContent || "", currency);
-        if (parsed !== null) return parsed;
-      }
-    }
-
-    // 2. Stripe Checkout / common total containers (excluding subtotal / sub-total elements)
     const commonSelectors = [
       ".OrderSummary-totalAmount",
       ".ProductSummary-totalAmount",
@@ -1994,28 +2058,122 @@ export function createDomDriver(win = globalThis) {
       "#total-amount",
       "#order-total",
     ];
+
+    const inspectTotalEl = (el, allowStructuredAttr) => {
+      if (!el || seen.has(el) || isSubtotalElement(el)) return;
+      seen.add(el);
+      if (hasConflictingCurrencyAttr(el, currency)) {
+        conflict = true;
+        return;
+      }
+      let structuredVal = null;
+      if (allowStructuredAttr) {
+        for (const attr of ["data-stripe-total-amount", "data-checkout-total", "data-total-cents", "data-amount-cents"]) {
+          const rawAttr = el.getAttribute?.(attr);
+          if (rawAttr !== null && rawAttr !== undefined && /^\d+$/.test(rawAttr.trim())) {
+            structuredVal = Number(rawAttr.trim());
+            break;
+          }
+        }
+      }
+      const rawText = String(el.innerText || el.textContent || "").trim();
+      if (structuredVal === null && isElementHiddenForTotal(el)) return;
+      const textVal = rawText ? parseMinorUnitsFromText(rawText, currency) : null;
+      if (structuredVal !== null) {
+        if (textVal !== null && textVal !== structuredVal) {
+          conflict = true;
+          return;
+        }
+        // Reject structured attribute whose visible text shows a conflicting currency symbol/code.
+        if (
+          rawText &&
+          textVal === null &&
+          (/(?:US\$|CA\$|AU\$|MX\$|SG\$|HK\$|NZ\$|A\$|C\$|S\$|[$€£¥])\s*[0-9]/i.test(rawText) || ISO_CODES_RE.test(rawText))
+        ) {
+          ISO_CODES_RE.lastIndex = 0;
+          conflict = true;
+          return;
+        }
+        ISO_CODES_RE.lastIndex = 0;
+        hasStructuredOrContainer = true;
+        values.add(structuredVal);
+        return;
+      }
+      if (textVal !== null) {
+        hasStructuredOrContainer = true;
+        values.add(textVal);
+      }
+    };
+
+    for (const sel of attrSelectors) {
+      for (const el of queryElements(scope, sel)) inspectTotalEl(el, true);
+    }
     for (const sel of commonSelectors) {
-      for (const el of queryElements(doc, sel)) {
-        if (!el || isSubtotalElement(el) || hasConflictingCurrencyAttr(el, currency)) continue;
-        const parsed = parseMinorUnitsFromText(el.innerText || el.textContent || "", currency);
-        if (parsed !== null) return parsed;
+      for (const el of queryElements(scope, sel)) inspectTotalEl(el, false);
+    }
+
+    const inspectButton = (btn) => {
+      if (!btn || seen.has(btn) || isSubtotalElement(btn)) return;
+      if (isElementHiddenForTotal(btn)) return;
+      if (hasConflictingCurrencyAttr(btn, currency)) {
+        conflict = true;
+        return;
+      }
+      const txt = cleanText(btn.innerText || btn.textContent || btn.value || "", 120);
+      if (/\b(pay|subscribe|place order|complete)\b/i.test(txt)) {
+        const parsed = parseMinorUnitsFromText(txt, currency);
+        if (parsed !== null) values.add(parsed);
+      }
+    };
+
+    if (specificButton) {
+      inspectButton(specificButton);
+    } else if (includeButtons) {
+      for (const btn of queryElements(scope, "button, input[type='submit']")) {
+        inspectButton(btn);
       }
     }
 
-    // 3. Submit button text containing an explicit amount (e.g. "Pay $35.00")
-    try {
-      const buttons = doc.querySelectorAll("button, input[type='submit']");
-      for (const btn of buttons) {
-        if (isSubtotalElement(btn)) continue;
-        const txt = cleanText(btn.innerText || btn.textContent || btn.value || "", 120);
-        if (/\b(pay|subscribe|place order|complete)\b/i.test(txt)) {
-          const parsed = parseMinorUnitsFromText(txt, currency);
-          if (parsed !== null) return parsed;
+    return { values, hasStructuredOrContainer, conflict };
+  }
+
+  function isButtonLike(el) {
+    if (!el || !el.tagName) return false;
+    const tag = String(el.tagName).toLowerCase();
+    return tag === "button" || (tag === "input" && String(el.type || "").toLowerCase() === "submit") || el.getAttribute?.("role") === "button";
+  }
+
+  function readCheckoutTotal(doc, currency = "usd", submitTarget = null) {
+    if (!doc) return null;
+    const specificButton = isButtonLike(submitTarget) ? submitTarget : null;
+
+    if (submitTarget) {
+      const form = secureFormOf(submitTarget, doc, win) || submitTarget.closest?.("form") || null;
+      if (form) {
+        const formRes = collectTotalsInScope(form, currency, { includeButtons: false, specificButton });
+        if (formRes.conflict) return null;
+        if (formRes.hasStructuredOrContainer) {
+          return formRes.values.size === 1 ? [...formRes.values][0] : null;
         }
       }
-    } catch {}
+      const container =
+        (form || submitTarget).closest?.("[data-testid*='checkout' i], [class*='checkout' i], [id*='checkout' i], main, [role='main']") ||
+        doc;
+      const containerRes = collectTotalsInScope(container, currency, { includeButtons: false, specificButton });
+      if (containerRes.conflict) return null;
+      if (containerRes.values.size === 1) return [...containerRes.values][0];
+      if (containerRes.values.size > 1) return null;
+      if (container !== doc) {
+        const docRes = collectTotalsInScope(doc, currency, { includeButtons: false, specificButton });
+        if (docRes.conflict) return null;
+        return docRes.values.size === 1 ? [...docRes.values][0] : null;
+      }
+      return null;
+    }
 
-    return null;
+    const docRes = collectTotalsInScope(doc, currency, { includeButtons: true, specificButton: null });
+    if (docRes.conflict) return null;
+    return docRes.values.size === 1 ? [...docRes.values][0] : null;
   }
 
   function findPaySubmitButton(doc) {
@@ -2137,11 +2295,20 @@ export function createDomDriver(win = globalThis) {
         error: "Refused virtual card fill: frame origin is not on the payment iframe allow-list.",
       };
     }
+    let currentOrigin = "";
+    try {
+      currentOrigin = String(win.location?.origin || "");
+    } catch {}
+    if (typeof opts.expectedFrameOrigin === "string" && opts.expectedFrameOrigin) {
+      if (currentOrigin !== opts.expectedFrameOrigin) {
+        return {
+          ok: false,
+          code: "origin_mismatch",
+          error: "Frame origin changed before filling virtual card.",
+        };
+      }
+    }
     if (isTopFrame && typeof opts.expectedTopOrigin === "string" && opts.expectedTopOrigin) {
-      let currentOrigin = "";
-      try {
-        currentOrigin = String(win.location?.origin || "");
-      } catch {}
       if (currentOrigin !== opts.expectedTopOrigin) {
         return {
           ok: false,
@@ -2150,20 +2317,17 @@ export function createDomDriver(win = globalThis) {
         };
       }
     }
-    return { ok: true, isTopFrame, reason: verdict.reason };
+    return { ok: true, isTopFrame, reason: verdict.reason, origin: currentOrigin };
   }
 
-  function cardSubmitDestinationOk(el, expectedOrigin) {
-    if (secureSubmitDestinationOk(el, expectedOrigin)) return true;
-    // Allow top-frame forms whose action submits directly to an allow-listed payment processor host.
-    const elDoc = el.ownerDocument;
+  function cardSubmitDestinationOk(el, expectedOrigin, clickedSubmitter = null) {
+    if (!el || !expectedOrigin) return false;
+    const elDoc = el.ownerDocument || win.document;
     const elWin = getWin(el, win);
-    const form = secureFormOf(el, elDoc, elWin);
-    if (!form) return false;
     const checkUrl = (raw) => {
       try {
         const trimmed = raw === null || raw === undefined ? "" : String(raw).trim();
-        const docUrl = elDoc?.URL || "";
+        const docUrl = elDoc?.URL || win.location?.href || "";
         const resolved = trimmed ? new URL(trimmed, elDoc?.baseURI || docUrl) : new URL(docUrl);
         if (isSameSite(resolved, expectedOrigin)) return true;
         return (
@@ -2177,6 +2341,19 @@ export function createDomDriver(win = globalThis) {
         return false;
       }
     };
+    const submitter = clickedSubmitter || el;
+    if (submitter && secureHasAttr(submitter, "formaction") && !checkUrl(secureGetAttr(submitter, "formaction"))) {
+      return false;
+    }
+    if (el !== submitter && secureHasAttr(el, "formaction") && !checkUrl(secureGetAttr(el, "formaction"))) {
+      return false;
+    }
+    const formAttr = secureHasAttr(submitter, "form") ? String(secureGetAttr(submitter, "form") || "").trim() : "";
+    const form = secureFormOf(submitter, elDoc, elWin);
+    if (formAttr && !form) return false;
+    if (!form) {
+      return checkUrl("");
+    }
     if (!checkUrl(secureGetAttr(form, "action"))) return false;
     for (const ctrl of secureSubmittersOf(form, elDoc, elWin)) {
       if (secureHasAttr(ctrl, "formaction") && !checkUrl(secureGetAttr(ctrl, "formaction"))) return false;
@@ -2482,20 +2659,20 @@ export function createDomDriver(win = globalThis) {
         return { ok: true, filled: false, filledFields: [], docToken, secretActive: hasActiveSecretFields() };
       }
 
-      // On top-frame card forms, verify form action stays same-site (or an allow-listed payment host)
+      // Verify form action and submitter formaction in EVERY frame (top frame and payment iframes)
       // before writing any card digits.
-      if (guard.isTopFrame) {
-        for (const item of plan) {
-          if (!cardSubmitDestinationOk(item.control.el, frameOrigin)) {
-            return {
-              ok: true,
-              filled: false,
-              filledFields: [],
-              submitted: false,
-              submitRefused: "cross_site_action",
-              docToken,
-            };
-          }
+      const expectedFrameOrigin =
+        (typeof opts.expectedFrameOrigin === "string" && opts.expectedFrameOrigin) || frameOrigin;
+      for (const item of plan) {
+        if (!cardSubmitDestinationOk(item.control.el, expectedFrameOrigin)) {
+          return {
+            ok: true,
+            filled: false,
+            filledFields: [],
+            submitted: false,
+            submitRefused: "cross_site_action",
+            docToken,
+          };
         }
       }
 
@@ -2622,6 +2799,17 @@ export function createDomDriver(win = globalThis) {
       }
       const doc = win.document;
       if (!doc?.documentElement) return { ok: false, code: "no_document", error: "No document available." };
+      let frameOrigin = "";
+      try {
+        frameOrigin = String(win.location?.origin || "");
+      } catch {}
+      if (typeof opts.expectedFrameOrigin === "string" && opts.expectedFrameOrigin && frameOrigin !== opts.expectedFrameOrigin) {
+        return {
+          ok: false,
+          code: "origin_mismatch",
+          error: "Frame origin changed before filling Link Pay Token.",
+        };
+      }
 
       const merchantEl = doc.querySelector("[data-stripe-merchant-account]");
       const pageMerchant = merchantEl?.getAttribute("data-stripe-merchant-account")?.trim() || "";
@@ -2639,9 +2827,19 @@ export function createDomDriver(win = globalThis) {
       if (!input) {
         return { ok: false, code: "no_lpt_input", error: "No link_pay_token input found in this frame." };
       }
+      const btn = findPaySubmitButton(doc);
+      if (frameOrigin && !cardSubmitDestinationOk(input, frameOrigin, btn || input)) {
+        return {
+          ok: true,
+          filled: false,
+          method: "stripe_dom",
+          submitted: false,
+          submitRefused: "cross_site_action",
+        };
+      }
 
       // Verify ±0 checkout total BEFORE injecting the Link Pay Token when submit is requested.
-      const pageTotal = readCheckoutTotal(doc, currency);
+      const pageTotal = readCheckoutTotal(doc, currency, btn || input);
       if (opts.submit === true && opts.skipPreVerify !== true) {
         if (pageTotal === null) {
           return {
@@ -2677,10 +2875,13 @@ export function createDomDriver(win = globalThis) {
       let submitted = false;
       let submitRefused = "";
       if (opts.submit === true) {
-        const btn = findPaySubmitButton(doc);
         if (btn) {
-          dispatchPointerClickSequence(btn, elWin, null, false);
-          submitted = true;
+          if (frameOrigin && !cardSubmitDestinationOk(btn, frameOrigin, btn)) {
+            submitRefused = "cross_site_action";
+          } else {
+            dispatchPointerClickSequence(btn, elWin, null, false);
+            submitted = true;
+          }
         } else if (dispatchSubmitOnForm(input)) {
           submitted = true;
         } else {
@@ -2708,45 +2909,52 @@ export function createDomDriver(win = globalThis) {
     const currency = opts.currency || "usd";
     const expectedAmount = Number.isInteger(opts.expectedAmount) ? opts.expectedAmount : null;
     if (!doc?.documentElement) return { ok: false, error: "No document available." };
-    if (
-      isFrameTopWindow() &&
-      typeof opts.expectedTopOrigin === "string" &&
-      opts.expectedTopOrigin &&
-      !secureFrameOriginOk(opts.expectedTopOrigin, opts.allowLocalHttp === true)
-    ) {
-      return { ok: true, submitted: false, submitRefused: "origin_changed" };
-    }
-    const localTotal = readCheckoutTotal(doc, currency);
-    let pageTotal = localTotal;
-    if (localTotal !== null) {
-      if (expectedAmount !== null && localTotal !== expectedAmount) {
-        return { ok: true, submitted: false, submitRefused: "amount_mismatch", pageTotal: localTotal };
-      }
-    } else if (
-      Number.isInteger(opts.preVerifiedTotal) &&
-      (expectedAmount === null || opts.preVerifiedTotal === expectedAmount)
-    ) {
-      pageTotal = opts.preVerifiedTotal;
-    } else {
-      return { ok: true, submitted: false, submitRefused: "total_unreadable", pageTotal: null };
-    }
+
     let frameOrigin = "";
     try {
       frameOrigin = String(win.location?.origin || "");
     } catch {}
+    const expectedOrigin =
+      (typeof opts.expectedFrameOrigin === "string" && opts.expectedFrameOrigin) ||
+      (isFrameTopWindow() && typeof opts.expectedTopOrigin === "string" && opts.expectedTopOrigin) ||
+      "";
+    if (expectedOrigin) {
+      if (frameOrigin !== expectedOrigin) {
+        return { ok: true, submitted: false, submitRefused: "origin_changed" };
+      }
+      if (isFrameTopWindow() && !secureFrameOriginOk(expectedOrigin, opts.allowLocalHttp === true)) {
+        return { ok: true, submitted: false, submitRefused: "origin_changed" };
+      }
+    }
+
     const btn = findPaySubmitButton(doc);
+    const formTarget = !btn
+      ? doc.querySelector(
+          "input[name='link_pay_token'], input[data-stripe-link-pay-token], input#link_pay_token, input[autocomplete*='cc-number'], input[data-elements-stable-field-name='cardNumber']",
+        )
+      : null;
+    const submitTarget = btn || formTarget || null;
+
+    // Require a fresh, unambiguous live amount + currency tied to the submitting checkout form/container.
+    // Never fall back to a stale preVerifiedTotal if the live total disappears or becomes ambiguous.
+    const pageTotal = readCheckoutTotal(doc, currency, submitTarget);
+    if (pageTotal === null) {
+      return { ok: true, submitted: false, submitRefused: "total_unreadable", pageTotal: null };
+    }
+    if (expectedAmount !== null && pageTotal !== expectedAmount) {
+      return { ok: true, submitted: false, submitRefused: "amount_mismatch", pageTotal };
+    }
+
+    const destinationOrigin = expectedOrigin || frameOrigin;
     if (btn) {
-      if (isFrameTopWindow() && frameOrigin && !cardSubmitDestinationOk(btn, frameOrigin)) {
+      if (destinationOrigin && !cardSubmitDestinationOk(btn, destinationOrigin, btn)) {
         return { ok: true, submitted: false, submitRefused: "cross_site_action", pageTotal };
       }
       dispatchPointerClickSequence(btn, win, null, false);
       return { ok: true, submitted: true, pageTotal };
     }
-    const formTarget = doc.querySelector(
-      "input[name='link_pay_token'], input[data-stripe-link-pay-token], input#link_pay_token, input[autocomplete*='cc-number'], input[data-elements-stable-field-name='cardNumber']",
-    );
     if (formTarget) {
-      if (isFrameTopWindow() && frameOrigin && !cardSubmitDestinationOk(formTarget, frameOrigin)) {
+      if (destinationOrigin && !cardSubmitDestinationOk(formTarget, destinationOrigin)) {
         return { ok: true, submitted: false, submitRefused: "cross_site_action", pageTotal };
       }
       if (dispatchSubmitOnForm(formTarget)) {

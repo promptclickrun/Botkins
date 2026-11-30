@@ -171,17 +171,58 @@ export function formatMinorUnits(amount, currency = "usd") {
   }
 }
 
+export const VALID_CARD_BRANDS = new Set([
+  "visa",
+  "mastercard",
+  "amex",
+  "discover",
+  "diners",
+  "jcb",
+  "unionpay",
+  "cartes_bancaires",
+  "eftpos_au",
+  "maestro",
+  "unknown",
+]);
+
+const CARD_BRAND_ALIASES = {
+  american_express: "amex",
+  diners_club: "diners",
+  master_card: "mastercard",
+  china_unionpay: "unionpay",
+};
+
+/** Validates and normalizes a card brand string against the known allow-list; returns null if unrecognized. */
+export function normalizeCardBrand(raw) {
+  if (typeof raw !== "string") return null;
+  const norm = raw.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (!norm) return null;
+  const mapped = CARD_BRAND_ALIASES[norm] || norm;
+  return VALID_CARD_BRANDS.has(mapped) ? mapped : null;
+}
+
+function escapeRegExp(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 /**
  * Redacts Link OAuth tokens, Link Pay Tokens, and PAN/CVC-like fields from strings or objects
  * before logging or returning metadata.
+ * `extraCvcs` accepts 3- and 4-digit CVCs for targeted payment error scrubbing without registering
+ * short numbers globally.
  */
-export function redactPaymentSecrets(value, extraSecrets = []) {
+export function redactPaymentSecrets(value, extraSecrets = [], extraCvcs = []) {
   const secrets = (Array.isArray(extraSecrets) ? extraSecrets : [])
     .filter((s) => typeof s === "string" && s.length >= 6);
+  const cvcs = (Array.isArray(extraCvcs) ? extraCvcs : [])
+    .filter((s) => typeof s === "string" && /^\d{3,4}$/.test(s));
   const scrubString = (input) => {
     let out = String(input);
     for (const secret of secrets) {
       if (out.includes(secret)) out = out.split(secret).join("[REDACTED]");
+    }
+    for (const cvc of cvcs) {
+      out = out.replace(new RegExp(`(?<!\\d)${escapeRegExp(cvc)}(?!\\d)`, "g"), "[REDACTED]");
     }
     // Redact known Link OAuth / token prefixes
     out = out.replace(/\b(?:liwltoken|liwlrefresh|lpt|spt)_[A-Za-z0-9._-]{6,}\b/g, "[REDACTED_TOKEN]");
@@ -189,7 +230,7 @@ export function redactPaymentSecrets(value, extraSecrets = []) {
   };
   if (typeof value === "string") return scrubString(value);
   if (value === null || value === undefined || typeof value !== "object") return value;
-  if (Array.isArray(value)) return value.map((v) => redactPaymentSecrets(v, secrets));
+  if (Array.isArray(value)) return value.map((v) => redactPaymentSecrets(v, secrets, cvcs));
   const out = {};
   for (const [k, v] of Object.entries(value)) {
     const low = k.toLowerCase();
@@ -209,7 +250,7 @@ export function redactPaymentSecrets(value, extraSecrets = []) {
     ) {
       continue;
     }
-    out[k] = redactPaymentSecrets(v, secrets);
+    out[k] = redactPaymentSecrets(v, secrets, cvcs);
   }
   return out;
 }
@@ -238,12 +279,11 @@ export function sanitizeSpendRequestForModel(
 ) {
   if (!req || typeof req !== "object") return null;
   const card = req.card && typeof req.card === "object" ? req.card : null;
+  const panDigits = typeof card?.number === "string" ? card.number.replace(/\D/g, "") : "";
   const last4 =
-    (typeof card?.last4 === "string" && card.last4) ||
-    (typeof card?.number === "string" && card.number.replace(/\D/g, "").length >= 4
-      ? card.number.replace(/\D/g, "").slice(-4)
-      : undefined);
-  const brand = typeof card?.brand === "string" ? card.brand : undefined;
+    (panDigits.length >= 4 ? panDigits.slice(-4) : undefined) ||
+    (typeof card?.last4 === "string" && /^\d{4}$/.test(card.last4) ? card.last4 : undefined);
+  const brand = normalizeCardBrand(card?.brand) || undefined;
 
   const out = {
     ...(handle && { handle }),
@@ -370,8 +410,11 @@ export function validateSpendRequestInput(input = {}) {
     } catch {
       throw new LinkWalletError("merchantUrl must be a valid https:// URL.", { code: "invalid_merchant_url" });
     }
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-      throw new LinkWalletError("merchantUrl must use https:// (or http:// for local tests).", { code: "invalid_merchant_url" });
+    if (parsed.username || parsed.password) {
+      throw new LinkWalletError("merchantUrl must not include embedded credentials.", { code: "invalid_merchant_url" });
+    }
+    if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLoopbackHost(parsed.hostname))) {
+      throw new LinkWalletError("merchantUrl must use https:// (or http:// on localhost for local tests).", { code: "invalid_merchant_url" });
     }
     if (input.tabId !== undefined) {
       if (!Number.isInteger(input.tabId) || input.tabId < 1) {
@@ -571,6 +614,67 @@ function normalizeUserInfo(raw, { allowLoopback = false } = {}) {
     ...(raw.agent_wallet_spend_limits ? { spendLimits: raw.agent_wallet_spend_limits } : {}),
     ...(verification ? { verificationRequirement: { status: verification.status, actionUrl: safeVerificationUrl } } : {}),
   };
+}
+
+function spendRequestTermsMatch(req, expected) {
+  if (!isPlainObject(req)) return false;
+  if (req.amount !== undefined && Number(req.amount) !== Number(expected.amount)) return false;
+  if (req.currency !== undefined && String(req.currency).toLowerCase() !== String(expected.currency).toLowerCase()) {
+    return false;
+  }
+  const reqType = req.credential_type || (req.merchant_account_id ? "link_pay_token" : undefined);
+  if (reqType && expected.credentialType && reqType !== expected.credentialType) return false;
+  if (expected.credentialType === "card" && req.merchant_url && expected.merchantUrl) {
+    try {
+      const a = new URL(req.merchant_url);
+      const b = new URL(expected.merchantUrl);
+      if (a.origin !== b.origin) return false;
+    } catch {
+      return false;
+    }
+  }
+  if (expected.credentialType === "link_pay_token" && req.merchant_account_id && expected.merchantAccountId) {
+    if (String(req.merchant_account_id) !== String(expected.merchantAccountId)) return false;
+  }
+  const expectedTest = expected.test === true;
+  if (typeof req.test === "boolean" && req.test !== expectedTest) return false;
+  if (typeof req.livemode === "boolean" && req.livemode === expectedTest) return false;
+  return true;
+}
+
+const SAFE_CREDENTIAL_RETRIEVE_CODES = new Set([
+  "invalid_token",
+  "expired_token",
+  "access_denied",
+  "insufficient_scope",
+  "rate_limit_exceeded",
+  "not_found",
+  "invalid_request",
+]);
+
+function safeCredentialRetrieveError(status, data) {
+  const oauthCode = extractOAuthErrorCode(data);
+  const code = oauthCode && SAFE_CREDENTIAL_RETRIEVE_CODES.has(oauthCode)
+    ? oauthCode
+    : status === 401
+      ? "unauthorized"
+      : status === 403
+        ? "forbidden"
+        : status === 429
+          ? "rate_limited"
+          : status >= 500
+            ? "upstream_unavailable"
+            : "retrieve_spend_request_failed";
+  const message = status === 401
+    ? "Link session expired. Reconnect Link in Settings > Payments."
+    : status === 403
+      ? "Link denied access to retrieve this payment credential."
+      : status === 429
+        ? "Link rate limited the credential retrieval request. Try again shortly."
+        : status >= 500
+          ? "Link is temporarily unavailable while retrieving the payment credential."
+          : "Link could not retrieve the approved payment credential.";
+  return new LinkWalletError(message, { code, status });
 }
 
 export class LinkWallet {
@@ -1100,6 +1204,12 @@ export class LinkWallet {
     if (status < 200 || status >= 300 || !isPlainObject(data)) {
       const dup = data?.error?.duplicate_spend_request;
       if (isPlainObject(dup) && typeof dup.id === "string") {
+        if (!spendRequestTermsMatch(dup, input)) {
+          throw new LinkWalletError(
+            "An existing spend request with this ID has conflicting payment terms.",
+            { code: "duplicate_spend_request_conflict", status: 409 },
+          );
+        }
         return { request: dup, idempotencyKey, duplicate: true };
       }
       throw new LinkWalletError(`Failed to create spend request (${status}): ${extractApiError(data, rawBody)}`, {
@@ -1107,6 +1217,12 @@ export class LinkWallet {
         status,
         details: redactPaymentSecrets(data),
       });
+    }
+    if (!spendRequestTermsMatch(data, input)) {
+      throw new LinkWalletError(
+        "Link returned a spend request whose terms do not match the requested payment.",
+        { code: "spend_request_terms_mismatch", status: 409 },
+      );
     }
     return { request: data, idempotencyKey, duplicate: false };
   }
@@ -1139,14 +1255,34 @@ export class LinkWallet {
   async retrieveSpendRequest(id, { include = [], signal } = {}) {
     const cleanId = cleanLine(id, 120);
     if (!cleanId) throw new LinkWalletError("Spend request ID is required.", { code: "invalid_id" });
-    const query = Array.isArray(include) && include.length ? { include: include.join(",") } : undefined;
-    const { status, data, rawBody } = await this.#apiFetch(
-      "GET",
-      `/spend_requests/${encodeURIComponent(cleanId)}`,
-      { query, signal },
-    );
+    const includeList = Array.isArray(include) ? include : [];
+    const requestsCredential = includeList.some((x) => x === "card" || x === "link_pay_token");
+    const query = includeList.length ? { include: includeList.join(",") } : undefined;
+    let status;
+    let data;
+    let rawBody;
+    try {
+      ({ status, data, rawBody } = await this.#apiFetch(
+        "GET",
+        `/spend_requests/${encodeURIComponent(cleanId)}`,
+        { query, signal },
+      ));
+    } catch (err) {
+      if (requestsCredential) {
+        if (err instanceof LinkWalletError && (err.code === "not_connected" || err.code === "vault_locked" || err.code === "token_refresh_failed")) {
+          throw err;
+        }
+        throw new LinkWalletError("Link could not retrieve the approved payment credential.", {
+          code: "retrieve_spend_request_failed",
+        });
+      }
+      throw err;
+    }
     if (status === 404) return null;
     if (status < 200 || status >= 300 || !isPlainObject(data)) {
+      if (requestsCredential) {
+        throw safeCredentialRetrieveError(status, data);
+      }
       throw new LinkWalletError(`Failed to retrieve spend request (${status}): ${extractApiError(data, rawBody)}`, {
         code: extractOAuthErrorCode(data) || "retrieve_spend_request_failed",
         status,
@@ -1323,7 +1459,8 @@ export class LinkWallet {
       ...(entry.botId && { botId: cleanLine(entry.botId, 120) }),
       ...(entry.botName && { botName: cleanLine(entry.botName, 80) }),
       ...(entry.cardLast4 && /^\d{4}$/.test(String(entry.cardLast4)) && { cardLast4: String(entry.cardLast4) }),
-      ...(entry.cardBrand && { cardBrand: cleanLine(entry.cardBrand, 32) }),
+      ...(normalizeCardBrand(entry.cardBrand) && { cardBrand: normalizeCardBrand(entry.cardBrand) }),
+      test: entry.test === true,
       ...(entry.note && { note: cleanLine(redactPaymentSecrets(entry.note), 240) }),
       at: Number.isFinite(entry.at) ? entry.at : this.now(),
     };

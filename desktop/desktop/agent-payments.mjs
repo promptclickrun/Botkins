@@ -20,13 +20,13 @@ import { randomUUID } from "node:crypto";
 import { defineTool } from "./providers/provider.mjs";
 import { applyBotA2uiMessages } from "./a2ui-host.mjs";
 import { A2UI_BOTKINS_CATALOG_ID, A2UI_VERSION } from "./link/a2ui.mjs";
-import { siteMatchScore } from "./link/domain-match.mjs";
 import {
   CARD_VALIDITY_MS,
   LINK_APPROVAL_HOSTS,
   LINK_EXTERNAL_HOSTS,
   LPT_VALIDITY_MS,
   formatMinorUnits,
+  normalizeCardBrand,
   redactPaymentSecrets,
   sanitizeSpendRequestForModel,
   shouldContinuePolling,
@@ -44,45 +44,45 @@ function isLoopbackHost(hostname) {
   return h === "localhost" || h === "127.0.0.1" || h === "::1";
 }
 
-function urlOrigin(rawUrl) {
-  if (typeof rawUrl !== "string" || !rawUrl.trim()) return "";
+function parseExactAllowedOrigin(rawUrl) {
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) return null;
+  let parsed;
   try {
-    const parsed = new URL(rawUrl.trim());
-    return parsed.origin && parsed.origin !== "null" ? parsed.origin : "";
+    parsed = new URL(rawUrl.trim());
   } catch {
-    return "";
+    return null;
   }
+  if (!parsed.origin || parsed.origin === "null") return null;
+  if (parsed.username || parsed.password) return null;
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+  return parsed;
+}
+
+function urlOrigin(rawUrl) {
+  const parsed = parseExactAllowedOrigin(rawUrl);
+  return parsed ? parsed.origin : "";
 }
 
 /**
  * Verifies that a target browser tab is permitted to receive a virtual card for this spend request:
- * - If a tab origin was pinned at request time, requires exact origin match.
- * - Otherwise requires matching scheme (https for public sites; http only when both are loopback)
- *   and same registrable site (or exact origin for loopback/IP hosts) against `merchantUrl`.
+ * - Compares exact parsed origin (`scheme + host + port`), rejecting URL credentials, sibling
+ *   subdomains, different ports, and credential aliases.
+ * - Allows `https:` only, or loopback `http:` only when both tab and approved origin are loopback.
+ * - Any separate checkout origin must have been explicitly pinned at approval time (`pinnedTabOrigin`).
  */
 export function isCardCheckoutTabAllowed(tabUrl, merchantUrl, pinnedTabOrigin = null) {
-  if (!tabUrl) return false;
-  const tabOrigin = urlOrigin(tabUrl);
-  if (!tabOrigin) return false;
-  if (pinnedTabOrigin) {
-    return tabOrigin === pinnedTabOrigin;
-  }
-  if (!merchantUrl) return false;
-  let parsedTab;
-  let parsedMerchant;
-  try {
-    parsedTab = new URL(tabUrl);
-    parsedMerchant = new URL(merchantUrl);
-  } catch {
+  const parsedTab = parseExactAllowedOrigin(tabUrl);
+  if (!parsedTab) return false;
+  const expectedRaw = pinnedTabOrigin || merchantUrl;
+  const parsedExpected = parseExactAllowedOrigin(expectedRaw);
+  if (!parsedExpected) return false;
+  if (parsedTab.protocol !== parsedExpected.protocol) return false;
+  if (parsedTab.protocol === "http:") {
+    if (!isLoopbackHost(parsedTab.hostname) || !isLoopbackHost(parsedExpected.hostname)) return false;
+  } else if (parsedTab.protocol !== "https:") {
     return false;
   }
-  if (parsedTab.protocol !== parsedMerchant.protocol) return false;
-  if (parsedTab.protocol === "http:") {
-    if (!isLoopbackHost(parsedTab.hostname) || !isLoopbackHost(parsedMerchant.hostname)) return false;
-    return parsedTab.origin === parsedMerchant.origin;
-  }
-  if (parsedTab.protocol !== "https:") return false;
-  return siteMatchScore(parsedTab.href, [parsedMerchant.href]) >= 1;
+  return parsedTab.origin === parsedExpected.origin;
 }
 
 function buildPanScrubVariants(panDigits) {
@@ -112,26 +112,91 @@ function computeCardSecretTtlMs(validUntil, now) {
   return CARD_VALIDITY_MS;
 }
 
-function zeroCardObject(card) {
+export function zeroCardObject(card) {
   if (!card || typeof card !== "object") return;
-  if ("number" in card) {
-    card.number = "";
-    delete card.number;
+  const stringFields = [
+    "number",
+    "cvc",
+    "cvv",
+    "security_code",
+    "cardholderName",
+    "cardholder_name",
+    "postalCode",
+    "postal_code",
+    "last4",
+    "brand",
+    "valid_until",
+  ];
+  for (const field of stringFields) {
+    if (field in card) {
+      card[field] = "";
+      delete card[field];
+    }
   }
-  if ("cvc" in card) {
-    card.cvc = "";
-    delete card.cvc;
+  const numFields = ["expMonth", "expYear", "exp_month", "exp_year"];
+  for (const field of numFields) {
+    if (field in card) {
+      card[field] = 0;
+      delete card[field];
+    }
   }
-  if ("cardholderName" in card) {
-    card.cardholderName = "";
-    delete card.cardholderName;
+  if (card.billing_address && typeof card.billing_address === "object") {
+    for (const key of Object.keys(card.billing_address)) {
+      const val = card.billing_address[key];
+      if (typeof val === "string") card.billing_address[key] = "";
+      else if (typeof val === "number") card.billing_address[key] = 0;
+      delete card.billing_address[key];
+    }
+    delete card.billing_address;
   }
-  if ("postalCode" in card) {
-    card.postalCode = "";
-    delete card.postalCode;
+}
+
+function verifyApprovedSpendRequestMatchesState(retrieved, state) {
+  if (!retrieved || typeof retrieved !== "object") {
+    throw new Error("Spend request was not found in Link.");
   }
-  if ("expMonth" in card) card.expMonth = 0;
-  if ("expYear" in card) card.expYear = 0;
+  if (retrieved.id && String(retrieved.id) !== String(state.spendRequestId)) {
+    throw new Error("Refused payment fill: retrieved spend request ID does not match the approved handle.");
+  }
+  if (retrieved.status !== "approved") {
+    throw new Error(`Cannot fill checkout: spend request status is "${retrieved.status}", expected "approved".`);
+  }
+  const retrievedType = retrieved.credential_type || (retrieved.merchant_account_id ? "link_pay_token" : state.credentialType);
+  if (retrievedType !== state.credentialType) {
+    throw new Error("Refused payment fill: retrieved credential type does not match the approved spend request.");
+  }
+  if (!Number.isInteger(Number(retrieved.amount)) || Number(retrieved.amount) !== Number(state.amount)) {
+    throw new Error("Refused payment fill: retrieved approved amount does not match local spend request state.");
+  }
+  if (typeof retrieved.currency !== "string" || retrieved.currency.trim().toLowerCase() !== state.currency) {
+    throw new Error("Refused payment fill: retrieved approved currency does not match local spend request state.");
+  }
+  if (state.credentialType === "card") {
+    if (retrieved.merchant_url && state.merchantUrl) {
+      const retrievedOrigin = urlOrigin(retrieved.merchant_url);
+      const stateOrigin = urlOrigin(state.merchantUrl);
+      if (!retrievedOrigin || !stateOrigin || retrievedOrigin !== stateOrigin) {
+        throw new Error("Refused payment fill: retrieved merchant URL does not match the approved merchant origin.");
+      }
+    }
+  } else if (retrieved.merchant_account_id && state.merchantAccountId) {
+    if (String(retrieved.merchant_account_id) !== String(state.merchantAccountId)) {
+      throw new Error("Refused payment fill: retrieved merchant account ID does not match the approved spend request.");
+    }
+  }
+  const expectedTest = state.test === true;
+  const hasExplicitTest = typeof retrieved.test === "boolean";
+  const hasExplicitLivemode = typeof retrieved.livemode === "boolean";
+  if (hasExplicitTest && retrieved.test !== expectedTest) {
+    throw new Error("Refused payment fill: retrieved test mode flag does not match the approved spend request.");
+  }
+  if (hasExplicitLivemode && retrieved.livemode === expectedTest) {
+    throw new Error("Refused payment fill: retrieved livemode flag does not match the approved spend request.");
+  }
+  if (expectedTest && !hasExplicitTest && !hasExplicitLivemode) {
+    throw new Error("Refused payment fill: Link did not confirm test mode on the retrieved spend request.");
+  }
+  return expectedTest;
 }
 
 const text = { type: "string" };
@@ -485,9 +550,9 @@ export class AgentPayments {
     }
   }
 
-  #scrubError(err, extraSecrets = []) {
+  #scrubError(err, extraSecrets = [], extraCvcs = []) {
     const rawMsg = err instanceof Error ? err.message : String(err);
-    let msg = redactPaymentSecrets(rawMsg, extraSecrets);
+    let msg = redactPaymentSecrets(rawMsg, extraSecrets, extraCvcs);
     if (this.ws.secureInputs?.scrubRecent) {
       msg = this.ws.secureInputs.scrubRecent(msg);
     }
@@ -662,6 +727,31 @@ export class AgentPayments {
 
           const handle = `pay_${randomUUID()}`;
           const surfaceId = `payment_approval_${created.id}`;
+          const nextMerchantUrl = validated.merchantUrl || created.merchant_url || tabInfo?.tabUrl || "";
+          const nextMerchantAccountId = merchantAccountId || created.merchant_account_id || "";
+          const nextTest = validated.test === true;
+
+          // Reject conflicting duplicate spendRequestId against existing handles.
+          for (const existing of this.#handles.values()) {
+            if (existing.expiresAt <= this.now()) continue;
+            if (existing.spendRequestId !== created.id) continue;
+            const sameOrigin =
+              validated.credentialType !== "card" ||
+              urlOrigin(existing.merchantUrl) === urlOrigin(nextMerchantUrl);
+            if (
+              existing.credentialType !== validated.credentialType ||
+              existing.amount !== validated.amount ||
+              existing.currency !== validated.currency ||
+              existing.test !== nextTest ||
+              !sameOrigin ||
+              (validated.credentialType === "link_pay_token" && existing.merchantAccountId !== nextMerchantAccountId)
+            ) {
+              throw new Error(
+                "Refused duplicate spend request: an active handle for this spendRequestId has conflicting payment terms.",
+              );
+            }
+          }
+
           const state = {
             handle,
             spendRequestId: created.id,
@@ -672,8 +762,8 @@ export class AgentPayments {
             amount: validated.amount,
             currency: validated.currency,
             merchantName: merchantLabel || created.merchant_name || merchantAccountId || "Merchant",
-            merchantUrl: validated.merchantUrl || created.merchant_url || tabInfo?.tabUrl || "",
-            merchantAccountId: merchantAccountId || created.merchant_account_id || "",
+            merchantUrl: nextMerchantUrl,
+            merchantAccountId: nextMerchantAccountId,
             tabId: tabInfo?.tabId ?? validated.tabId ?? null,
             browserDeviceId: tabInfo?.deviceId ?? null,
             tabOrigin: tabInfo?.tabOrigin ?? null,
@@ -682,9 +772,9 @@ export class AgentPayments {
             actionUrl: null,
             context: validated.context,
             status: created.status || "pending_approval",
-            cardBrand: created.card?.brand ?? null,
-            cardLast4: created.card?.last4 ?? null,
-            test: validated.test === true,
+            cardBrand: normalizeCardBrand(created.card?.brand) ?? null,
+            cardLast4: typeof created.card?.last4 === "string" && /^\d{4}$/.test(created.card.last4) ? created.card.last4 : null,
+            test: nextTest,
             note: null,
             createdAt: this.now(),
             expiresAt: this.now() + HANDLE_TTL_MS,
@@ -703,6 +793,7 @@ export class AgentPayments {
             chatId: chat.id,
             botId: bot.id,
             botName: bot.name,
+            test: state.test,
           });
 
           // Render inline A2UI approval card with Open in Link button.
@@ -734,8 +825,10 @@ export class AgentPayments {
             if (pollResult.request) {
               finalReq = pollResult.request;
               state.status = finalReq.status;
-              state.cardBrand = finalReq.card?.brand ?? state.cardBrand;
-              state.cardLast4 = finalReq.card?.last4 ?? state.cardLast4;
+              state.cardBrand = normalizeCardBrand(finalReq.card?.brand) ?? state.cardBrand;
+              state.cardLast4 =
+                (typeof finalReq.card?.last4 === "string" && /^\d{4}$/.test(finalReq.card.last4) ? finalReq.card.last4 : null) ??
+                state.cardLast4;
               if (finalReq.status === "requires_action" && finalReq.status_details?.requires_action?.next_action?.action_url) {
                 state.actionUrl = validateLinkExternalUrl(
                   finalReq.status_details.requires_action.next_action.action_url,
@@ -777,6 +870,7 @@ export class AgentPayments {
                 botName: bot.name,
                 cardBrand: state.cardBrand ?? undefined,
                 cardLast4: state.cardLast4 ?? undefined,
+                test: state.test,
               });
             }
           }
@@ -853,6 +947,7 @@ export class AgentPayments {
               chatId: chat.id,
               botId: bot.id,
               botName: bot.name,
+              test: state.test,
             });
             this.#postApprovalCard(bot, chat, run, state, { isUpdate: true });
           }
@@ -884,8 +979,10 @@ export class AgentPayments {
           }
 
           state.status = req.status;
-          state.cardBrand = req.card?.brand ?? state.cardBrand;
-          state.cardLast4 = req.card?.last4 ?? state.cardLast4;
+          state.cardBrand = normalizeCardBrand(req.card?.brand) ?? state.cardBrand;
+          state.cardLast4 =
+            (typeof req.card?.last4 === "string" && /^\d{4}$/.test(req.card.last4) ? req.card.last4 : null) ??
+            state.cardLast4;
           if (req.status === "requires_action" && req.status_details?.requires_action?.next_action?.action_url) {
             state.actionUrl = validateLinkExternalUrl(
               req.status_details.requires_action.next_action.action_url,
@@ -959,6 +1056,7 @@ export class AgentPayments {
             chatId: chat.id,
             botId: bot.id,
             botName: bot.name,
+            test: state.test,
           });
 
           return JSON.stringify(
@@ -1033,6 +1131,8 @@ export class AgentPayments {
         let cardPayload = null;
         let retrievedCard = null;
         let activeSecrets = [];
+        let activeCvcs = [];
+        let verifiedTest = state.test === true;
         try {
           let outcome;
           if (isCard) {
@@ -1041,13 +1141,9 @@ export class AgentPayments {
               include: ["card"],
               signal: controller.signal,
             });
-            if (!retrieved) {
-              throw new Error("Spend request was not found in Link.");
-            }
-            if (retrieved.status !== "approved") {
-              throw new Error(`Cannot fill checkout: spend request status is "${retrieved.status}", expected "approved".`);
-            }
-            retrievedCard = retrieved.card && typeof retrieved.card === "object" ? retrieved.card : null;
+            retrievedCard = retrieved?.card && typeof retrieved.card === "object" ? retrieved.card : null;
+            verifiedTest = verifyApprovedSpendRequestMatchesState(retrieved, state);
+
             const panDigits = typeof retrievedCard?.number === "string"
               ? retrievedCard.number.replace(/\D/g, "")
               : "";
@@ -1058,12 +1154,9 @@ export class AgentPayments {
               throw new Error("Link did not return complete virtual card credentials for this approved spend request.");
             }
 
-            if (typeof retrievedCard.brand === "string" && retrievedCard.brand) {
-              state.cardBrand = retrievedCard.brand;
-            }
-            state.cardLast4 = typeof retrievedCard.last4 === "string" && retrievedCard.last4
-              ? retrievedCard.last4
-              : panDigits.slice(-4);
+            // Validate brand against known enum and always derive last4 from panDigits.slice(-4).
+            state.cardBrand = normalizeCardBrand(retrievedCard.brand) ?? null;
+            state.cardLast4 = panDigits.slice(-4);
 
             const billing = retrievedCard.billing_address && typeof retrievedCard.billing_address === "object"
               ? retrievedCard.billing_address
@@ -1075,7 +1168,11 @@ export class AgentPayments {
               ...buildPanScrubVariants(panDigits),
               ...(cvc.length >= 4 ? [cvc] : []),
             ];
+            if (/^\d{3,4}$/.test(cvc)) {
+              activeCvcs = [cvc];
+            }
             const scrubTtlMs = computeCardSecretTtlMs(retrievedCard.valid_until, this.now());
+            // Do not globally redact standalone last4; remember only PAN variants (and 4-digit CVC).
             this.ws.secureInputs?.rememberSecrets?.(activeSecrets, scrubTtlMs);
 
             cardPayload = {
@@ -1112,12 +1209,7 @@ export class AgentPayments {
               include: ["link_pay_token"],
               signal: controller.signal,
             });
-            if (!retrieved) {
-              throw new Error("Spend request was not found in Link.");
-            }
-            if (retrieved.status !== "approved") {
-              throw new Error(`Cannot fill checkout: spend request status is "${retrieved.status}", expected "approved".`);
-            }
+            verifiedTest = verifyApprovedSpendRequestMatchesState(retrieved, state);
             token = typeof retrieved.link_pay_token === "string" ? retrieved.link_pay_token : "";
             if (!token) {
               throw new Error("Link did not return a Link Pay Token for this approved spend request. Check status or re-request.");
@@ -1146,6 +1238,7 @@ export class AgentPayments {
             token = "";
           }
 
+          const actualLocked = outcome?.secretTabProtected === true;
           const credentialLabel = isCard ? "virtual card" : "Link Pay Token";
           const safeCardMeta = isCard
             ? {
@@ -1181,6 +1274,7 @@ export class AgentPayments {
               botName: bot.name,
               cardBrand: state.cardBrand ?? undefined,
               cardLast4: state.cardLast4 ?? undefined,
+              test: verifiedTest,
               note: `Page total ${pageTotal ?? "unknown"} != approved ${state.amount}`,
             });
             return JSON.stringify({
@@ -1191,6 +1285,7 @@ export class AgentPayments {
               approvedAmount: state.amount,
               pageTotal: outcome.pageTotal ?? null,
               currency: state.currency,
+              secretTabProtected: actualLocked,
               message:
                 `Final submit refused${outcome.filled === true ? "" : ` (${credentialLabel} was not injected)`}: the checkout page total (${pageTotal != null ? formatMinorUnits(pageTotal, state.currency) : "unreadable"}) does not equal the approved amount (${formatMinorUnits(state.amount, state.currency)}). ` +
                 "Update the spend request with payment_status { handle, updateAmount } and obtain re-approval from the user before submitting.",
@@ -1212,6 +1307,7 @@ export class AgentPayments {
               botName: bot.name,
               cardBrand: state.cardBrand ?? undefined,
               cardLast4: state.cardLast4 ?? undefined,
+              test: verifiedTest,
             });
             return JSON.stringify({
               applied: outcome.filled === true,
@@ -1220,6 +1316,7 @@ export class AgentPayments {
               submitRefused: "total_unreadable",
               approvedAmount: state.amount,
               currency: state.currency,
+              secretTabProtected: actualLocked,
               message:
                 `${outcome.filled === true ? `${isCard ? "Virtual card" : "Token"} filled, but final` : "Final"} submit was refused${outcome.filled === true ? "" : ` without injecting the ${credentialLabel}`} because Botkins could not verify the checkout page total against the approved amount. Ask the user to verify and click Pay, or confirm the page total.`,
             });
@@ -1240,6 +1337,7 @@ export class AgentPayments {
               botName: bot.name,
               cardBrand: state.cardBrand ?? undefined,
               cardLast4: state.cardLast4 ?? undefined,
+              test: verifiedTest,
             });
             return JSON.stringify({
               applied: outcome.filled === true,
@@ -1250,7 +1348,7 @@ export class AgentPayments {
               currency: state.currency,
               formattedAmount: formatMinorUnits(state.amount, state.currency),
               ...(outcome?.pageTotal !== undefined && { pageTotal: outcome.pageTotal }),
-              secretTabProtected: outcome.filled === true,
+              secretTabProtected: actualLocked,
               message:
                 outcome.submitRefused === "cross_site_action"
                   ? "Refused to submit the checkout form because its form action points to a different unapproved site. Ask the user to verify before submitting."
@@ -1275,6 +1373,7 @@ export class AgentPayments {
               botName: bot.name,
               cardBrand: state.cardBrand ?? undefined,
               cardLast4: state.cardLast4 ?? undefined,
+              test: verifiedTest,
             });
             return JSON.stringify({
               applied: outcome.filled === true,
@@ -1285,7 +1384,7 @@ export class AgentPayments {
               currency: state.currency,
               formattedAmount: formatMinorUnits(state.amount, state.currency),
               ...(outcome?.pageTotal !== undefined && { pageTotal: outcome.pageTotal }),
-              secretTabProtected: true,
+              secretTabProtected: actualLocked,
               message:
                 `${isCard ? "Virtual card" : "Link Pay Token"} applied and page total matched, but Botkins could not find a Pay/Submit button in the verified checkout frame. Ask the user to click Pay to finish.`,
             });
@@ -1312,6 +1411,7 @@ export class AgentPayments {
             botName: bot.name,
             cardBrand: state.cardBrand ?? undefined,
             cardLast4: state.cardLast4 ?? undefined,
+            test: verifiedTest,
           });
 
           return JSON.stringify({
@@ -1322,15 +1422,16 @@ export class AgentPayments {
             currency: state.currency,
             formattedAmount: formatMinorUnits(state.amount, state.currency),
             ...(outcome?.pageTotal !== undefined && { pageTotal: outcome.pageTotal }),
-            secretTabProtected: true,
+            secretTabProtected: actualLocked,
           });
         } catch (err) {
-          throw this.#scrubError(err, activeSecrets);
+          throw this.#scrubError(err, activeSecrets, activeCvcs);
         } finally {
           token = "";
           zeroCardObject(cardPayload);
           zeroCardObject(retrievedCard);
           activeSecrets = [];
+          activeCvcs = [];
           this.#inFlight.delete(controller);
         }
       },

@@ -107,7 +107,18 @@ function makeFakeCheckoutWindow({ hostname = "checkout.stripe.com", protocol = "
   doc.defaultView = win;
   for (const el of [merchantEl, lptInput, totalEl, payBtn]) el.ownerDocument = doc;
 
-  return { win, lptInput, isSubmitted: () => submitted, setTotal: (c) => totalEl.setAttribute("data-stripe-total-amount", String(c)) };
+  return {
+    win,
+    lptInput,
+    isSubmitted: () => submitted,
+    setTotal: (c) => {
+      totalEl.setAttribute("data-stripe-total-amount", String(c));
+      totalEl.innerText = `$${(c / 100).toFixed(2)}`;
+      totalEl.textContent = totalEl.innerText;
+      payBtn.innerText = `Pay $${(c / 100).toFixed(2)}`;
+      payBtn.textContent = payBtn.innerText;
+    },
+  };
 }
 
 test("DOM driver Link Pay Token fallback enforces *.stripe.com frame allowlist, total equality, and zeroes token", () => {
