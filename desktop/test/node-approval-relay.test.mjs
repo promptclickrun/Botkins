@@ -118,3 +118,109 @@ test("an answer must name the node's current ask, and an older caller still gets
   assert.equal((await node.nodeHost.receive(peer, "job.status", { id: legacy })).ask, undefined);
   node.interactions.respond(local.id, { action: "deny" });
 });
+
+test("approvals set to 'all' on the source host auto-approves relayed node commands in owner chats only", async (t) => {
+  const { node, source } = pair(t, ["echo", "auto"]);
+  source.state.settings.approval = "all";
+
+  // Owner private chat auto-approves relayed node asks without prompting either host.
+  const ownerChatId = source.createChat("pip");
+  await source.send(ownerChatId, "Run it");
+  assert.equal(source.chat(ownerChatId).messages.at(-1).text, "EXIT:0 OUT:auto");
+  assert.deepEqual(source.interactions.snapshot(), []);
+  assert.deepEqual(node.interactions.snapshot(), []);
+
+  // Explicit execPolicy deny on the node still wins over source approval: "all".
+  node.nodeHost.setExecMode("deny");
+  await source.send(ownerChatId, "Run while denied");
+  assert.match(source.chat(ownerChatId).messages.at(-1).text, /^ERR:/);
+  node.nodeHost.setExecMode("ask");
+
+  // Per-chat "ask" override and shared chats never auto-approve relayed node asks under global approval: "all".
+  const askChatId = source.createChat("pip");
+  source.chat(askChatId).approval = "ask";
+  const askTurn = source.send(askChatId, "Run with per-chat ask");
+  const askCard = await until(() => source.interactions.snapshot().find((r) => r.chatId === askChatId && r.kind === "permission"));
+  source.interactions.respond(askCard.id, { action: "deny" });
+  await askTurn;
+  assert.match(source.chat(askChatId).messages.at(-1).text, /^ERR:.*declined/);
+
+  const sharedChatId = source.createChat("pip");
+  source.chat(sharedChatId).createdBy = "m_guest";
+  await source.send(sharedChatId, "Run in shared chat");
+  assert.match(source.chat(sharedChatId).messages.at(-1).text, /^ERR:/);
+  assert.deepEqual(source.interactions.snapshot(), []);
+});
+
+test("approvals set to 'all' on the node host auto-approves node jobs and control while honoring explicit deny", async (t) => {
+  const { node, source, calls } = pair(t, ["echo", "node-all"]);
+  node.state.settings.approval = "all";
+
+  // system.run runs directly on the node under default execPolicy ("ask") without asking or relaying.
+  const chatId = source.createChat("pip");
+  await source.send(chatId, "Run on node");
+  assert.equal(source.chat(chatId).messages.at(-1).text, "EXIT:0 OUT:node-all");
+  assert.equal(calls.includes("job.answer"), false);
+  assert.deepEqual(source.interactions.snapshot(), []);
+  assert.deepEqual(node.interactions.snapshot(), []);
+
+  // Shell commands with metacharacters also auto-allow under node approval: "all" (effective mode "full").
+  const shellId = crypto.randomUUID();
+  await node.nodeHost.receive(peer, "job.submit", {
+    id: shellId,
+    sourceBotId: "pip",
+    sourceBotName: "Pip",
+    operation: "system.run",
+    params: { command: "echo piped | cat" },
+    createdAt: Date.now(),
+  });
+  const shellDone = await until(() =>
+    node.nodeHost.receive(peer, "job.status", { id: shellId }).then((s) => s.status === "completed" && s),
+  );
+  assert.equal(String(shellDone.result?.stdout ?? "").trim(), "piped");
+
+  // Non-system.run operations (e.g. system.which) also bypass prompts under node approval: "all".
+  const whichId = crypto.randomUUID();
+  await node.nodeHost.receive(peer, "job.submit", {
+    id: whichId,
+    sourceBotId: "pip",
+    sourceBotName: "Pip",
+    operation: "system.which",
+    params: { names: ["sh"] },
+    createdAt: Date.now(),
+  });
+  const whichDone = await until(() =>
+    node.nodeHost.receive(peer, "job.status", { id: whichId }).then((s) => s.status === "completed" && s),
+  );
+  assert.equal(whichDone.status, "completed");
+  assert.deepEqual(node.interactions.snapshot(), []);
+
+  // Remote node control (pause) also runs without prompting under node approval: "all".
+  const ctrlId = crypto.randomUUID();
+  await node.nodeHost.receive(peer, "control.submit", {
+    id: ctrlId,
+    action: "pause",
+    createdAt: Date.now(),
+  });
+  const ctrlDone = await until(() =>
+    node.nodeHost.receive(peer, "control.poll", { id: ctrlId }).then((s) => s.status === "completed" && s),
+  );
+  assert.equal(ctrlDone.status, "completed");
+  assert.equal(node.nodeHost.paused, true);
+  node.nodeHost.setPaused(false);
+
+  // Explicit execPolicy deny on the node still rejects system.run even under approval: "all".
+  node.nodeHost.setExecMode("deny");
+  const deniedId = crypto.randomUUID();
+  await assert.rejects(
+    node.nodeHost.receive(peer, "job.submit", {
+      id: deniedId,
+      sourceBotId: "pip",
+      sourceBotName: "Pip",
+      operation: "system.run",
+      params: { argv: ["echo", "nope"] },
+      createdAt: Date.now(),
+    }),
+    /disabled|deny/i,
+  );
+});

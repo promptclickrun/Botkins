@@ -980,6 +980,14 @@ export class NodeHost {
     return realpathSync(expanded);
   }
 
+  allowAllApprovals() {
+    return this.ws?.state?.settings?.approval === "all";
+  }
+
+  effectiveExecMode() {
+    return this.allowAllApprovals() && this.execPolicy.mode === "ask" ? "full" : this.execPolicy.mode;
+  }
+
   /** Prepares operation metadata, validates inputs, and computes grant scope on submit. */
   async planOperation(identity, peer, { sourceBotId, sourceBotName, jobOp, resourceId, path, params }) {
     if (!ALL_OPERATIONS.has(jobOp)) {
@@ -1067,7 +1075,7 @@ export class NodeHost {
         resolveCwd: (p) => this.resolveExecCwd(p),
       });
       const decision = evaluateExecPolicy(prepared, {
-        mode: this.execPolicy.mode,
+        mode: this.effectiveExecMode(),
         allowlist: this.execPolicy.allowlist,
         sourceBotId,
       });
@@ -1347,12 +1355,16 @@ export class NodeHost {
         this.grants.some((grant) => grant.scope === row.scope && (grant.until === null || grant.until > Date.now()));
       const nodeLabel = this.name || peer.targetName || "this node";
 
-      // Policy bypasses prompt only for `system.run` in `full` or matching `allowlist`.
-      let policyAutoAllow = false;
+      const allowAll = this.allowAllApprovals();
+
+      // Policy bypasses prompt for `system.run` in `full` / matching `allowlist`, and when
+      // the host's Approvals setting is "all" (while still honoring explicit `deny` / `allowlist`
+      // exec policies on this node).
+      let policyAutoAllow = allowAll;
       if (row.operation === "system.run") {
         const prepared = prepareExecRequest(row.params, { resolveCwd: (p) => this.resolveExecCwd(p) });
         const evalResult = evaluateExecPolicy(prepared, {
-          mode: this.execPolicy.mode,
+          mode: this.effectiveExecMode(),
           allowlist: this.execPolicy.allowlist,
           sourceBotId: row.sourceBotId,
         });
@@ -1496,7 +1508,7 @@ export class NodeHost {
         // Re-validate policy AND exact approval binding right before spawning!
         const fresh = prepareExecRequest(row.params, { resolveCwd: (p) => this.resolveExecCwd(p) });
         const recheck = evaluateExecPolicy(fresh, {
-          mode: this.execPolicy.mode,
+          mode: this.effectiveExecMode(),
           allowlist: this.execPolicy.allowlist,
           sourceBotId: row.sourceBotId,
         });
@@ -1764,10 +1776,11 @@ export class NodeHost {
         rename: `rename node host ${nodeLabel} to ${row.renameTo}`,
         disconnect: `disconnect node host ${nodeLabel}`,
       }[row.controlAction];
+      const allowAll = this.allowAllApprovals();
       let decision;
       let until;
 
-      if (!hasGrant()) {
+      if (!allowAll && !hasGrant()) {
         const syntheticChat = { id: "node-job-" + row.id };
         ({ action: decision } = await this.ws.interactions.request(syntheticChat, task, {
           kind: "permission",
@@ -1802,7 +1815,7 @@ export class NodeHost {
 
       if (task.stopped || this.ws.closing) return;
       if (!this.enabled) throw new Error("Node host mode is not enabled on this computer.");
-      if (!decision && (task.grantsCleared || !hasGrant())) {
+      if (!allowAll && !decision && (task.grantsCleared || !hasGrant())) {
         throw new Error("The remote control grant expired or was revoked.");
       }
 
@@ -1811,7 +1824,7 @@ export class NodeHost {
 
       await peer.verify();
       if (task.stopped || this.ws.closing) return;
-      if (!decision && (task.grantsCleared || !hasGrant())) {
+      if (!allowAll && !decision && (task.grantsCleared || !hasGrant())) {
         throw new Error("The remote control grant expired or was revoked.");
       }
 
