@@ -1,6 +1,7 @@
 // Files a person attaches to a message: picked on the phone, sent to the computer in parts of at
 // most 3 MB with `link.upload`, then named in `send`'s attachments.
 import { File, FileMode } from "expo-file-system";
+import type { LinkClient } from "@/link/client";
 import type { UploadedFile } from "@/link/types";
 import { api, holdBackgroundLink } from "@/state/link";
 
@@ -58,6 +59,39 @@ export function sizeOf(uri: string): number {
     return new File(uri).size;
   } catch {
     return 0;
+  }
+}
+
+type UploadLink = Pick<LinkClient, "call">;
+
+/** Sends a file over a specific LinkClient in parts without mutating foreground app state. */
+export async function uploadWithLink(
+  link: UploadLink,
+  uri: string,
+  name: string,
+  signal?: AbortSignal,
+  onProgress?: (fraction: number) => void,
+): Promise<UploadedFile> {
+  signal?.throwIfAborted();
+  const handle = new File(uri).open(FileMode.ReadOnly);
+  try {
+    const total = handle.size ?? 0;
+    if (total > MAX_BYTES) throw new Error(`"${name}" is too large. Files can be up to 25 MB.`);
+    let sent = 0;
+    let id: string | undefined;
+    for (;;) {
+      const bytes = await handle.readBytes(PART);
+      const last = bytes.length < PART || (total > 0 && sent + bytes.length >= total);
+      signal?.throwIfAborted();
+      if (sent + bytes.length > MAX_BYTES) throw new Error(`"${name}" is too large. Files can be up to 25 MB.`);
+      const result = await link.call<UploadedFile>("link.upload", { ...(id ? { id } : {}), name, data: toBase64(bytes), last });
+      id = result.id;
+      sent += bytes.length;
+      onProgress?.(total ? Math.min(1, sent / total) : 1);
+      if (last) return result;
+    }
+  } finally {
+    handle.close();
   }
 }
 
