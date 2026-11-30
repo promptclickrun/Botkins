@@ -139,3 +139,73 @@ test("a declined secure input says so and keeps nothing", async () => {
     await link.stop();
   }
 });
+
+test("payment-card and id-card secure inputs resolve per-field vault references and keep values off disk and wire", async () => {
+  const setup = await paired();
+  const { backend, link, client, parts, sent, until, dir } = setup;
+  const markers = { pan: "4111222233339876", cvv: "947", dl: "MARKER-DL-88412" };
+  try {
+    const payId: string = await client.call("link.credentials.save", {
+      name: "Work Visa",
+      kind: "payment-card",
+      card: { cardType: "credit", cardholderName: "Jane Doe", expiryMonth: "10", expiryYear: "2029", billingZip: "78701" },
+      fields: { number: markers.pan, cvv: markers.cvv },
+    });
+    const idCardId: string = await client.call("link.credentials.save", {
+      name: "State DL",
+      kind: "id-card",
+      idCard: { idType: "drivers-license", holderName: "Jane Doe", state: "TX", expiryDate: "2031-01-01" },
+      fields: { number: markers.dl },
+    });
+
+    const payReq = await ask(setup, "secure payment form");
+    assert.equal(payReq.request.preset, "payment-card");
+    await client.call("respond", payReq.request.id, {
+      action: "accept",
+      content: {
+        cardholder: { $credential: payId, field: "cardholderName" },
+        cardNumber: { $credential: payId, field: "number" },
+        expiry: { $credential: payId, field: "expiry" },
+        cvv: { $credential: payId, field: "cvv" },
+      },
+    });
+    await until(() => !!replyOf(parts, payReq.chatId), "the payment reply");
+    assert.equal(
+      replyOf(parts, payReq.chatId),
+      "I have 4 values: Cardholder name, Card number, Expiry (MM/YY), Security code (CVV). I can use them without seeing them.",
+    );
+
+    const idReq = await ask(setup, "secure id form");
+    assert.equal(idReq.request.preset, "id-card");
+    await client.call("respond", idReq.request.id, {
+      action: "accept",
+      content: {
+        holderName: { $credential: idCardId, field: "holderName" },
+        idNumber: { $credential: idCardId, field: "number" },
+        state: { $credential: idCardId, field: "state" },
+      },
+    });
+    await until(() => !!replyOf(parts, idReq.chatId), "the id reply");
+    assert.equal(
+      replyOf(parts, idReq.chatId),
+      "I have 3 values: Full name, License / ID number, State. I can use them without seeing them.",
+    );
+
+    await until(() => !(parts.live as Live).active?.length && !Object.keys((parts.live as Live).streams).length, "turns to finish");
+    await new Promise((resolve) => setTimeout(resolve, 250));
+
+    const places: [string, string][] = [
+      ["the parts sent to the phone", sent.join("\n")],
+      ["the demo's state", JSON.stringify(backend.state)],
+      ...filesUnder(dir).map((file): [string, string] => ["the saved file " + file.path, file.text]),
+    ];
+    for (const [where, text] of places) {
+      for (const secret of [markers.pan, markers.dl]) {
+        assert.equal(text.includes(secret), false, secret + " leaked into " + where);
+      }
+    }
+  } finally {
+    client.stop();
+    await link.stop();
+  }
+});

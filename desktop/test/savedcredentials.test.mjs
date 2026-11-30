@@ -208,3 +208,122 @@ test("errors arrive as one plain sentence; what a store adds beyond labels is dr
   await assert.rejects(locked.save({ name: "x", value: "y" }), { message: LOCKED });
   await assert.rejects(locked.remove("c1"), { message: LOCKED });
 });
+
+test("payment-card and id-card entries save multi-field secrets encrypted, expose only safe metadata, and resolve per-field references", async (t) => {
+  const { dir, store, saved } = real(t);
+  const PAN = "4111222233334444";
+  const CVV = "842";
+  const PIN = "5931";
+  const DL_NUM = "TX-99441122";
+  const DOC_NUM = "AUDIT-887766";
+
+  // Save a payment card
+  const payId = clean(
+    await saved.save({
+      name: "Personal Visa",
+      kind: "payment-card",
+      card: {
+        cardType: "credit",
+        cardholderName: "Jane Doe",
+        expiryMonth: "08",
+        expiryYear: "2029",
+        billingZip: "78701",
+      },
+      fields: { number: "4111 2222 3333 4444", cvv: CVV, pin: PIN },
+    }),
+    PAN,
+    CVV,
+    PIN,
+  );
+  // Save an ID card
+  const idCardId = clean(
+    await saved.save({
+      name: "Texas Driver's License",
+      kind: "id-card",
+      idCard: {
+        idType: "drivers-license",
+        holderName: "Jane Doe",
+        issuer: "Texas DPS",
+        state: "TX",
+        country: "US",
+        issueDate: "2022-05-01",
+        expiryDate: "2030-05-01",
+        dateOfBirth: "1990-04-12",
+      },
+      fields: { number: DL_NUM, documentNumber: DOC_NUM },
+    }),
+    DL_NUM,
+    DOC_NUM,
+  );
+
+  // Neither PAN, CVV, PIN, DL number, nor audit number appear in disk JSON or list()
+  const rawDisk = readFileSync(join(dir, "credentials.json"), "utf8");
+  for (const secret of [PAN, CVV, PIN, DL_NUM, DOC_NUM]) {
+    assert.ok(!rawDisk.includes(secret), "credentials.json must not contain plaintext " + secret);
+  }
+  const listed = clean(await saved.list(), PAN, CVV, PIN, DL_NUM, DOC_NUM);
+  const payEntry = listed.entries.find((e) => e.id === payId);
+  const idEntry = listed.entries.find((e) => e.id === idCardId);
+  assert.equal(payEntry.kind, "payment-card");
+  assert.equal(payEntry.card.brand, "Visa");
+  assert.equal(payEntry.card.last4, "4444");
+  assert.equal(payEntry.card.cardType, "credit");
+  assert.ok(payEntry.fields.includes("number") && payEntry.fields.includes("cvv") && payEntry.fields.includes("expiry"));
+  assert.equal(idEntry.kind, "id-card");
+  assert.equal(idEntry.idCard.idType, "drivers-license");
+  assert.equal(idEntry.idCard.last4, "1122");
+  assert.ok(idEntry.fields.includes("number") && idEntry.fields.includes("documentNumber") && idEntry.fields.includes("expiryDate"));
+
+  // Per-field references resolve accurately on the computer
+  const [, payAnswer] = await saved.respondArgs([
+    "req-pay",
+    {
+      action: "accept",
+      content: {
+        cardNumber: { $credential: payId, field: "number" },
+        cvv: { $credential: payId, field: "cvv" },
+        expiry: { $credential: payId, field: "expiry" },
+        holder: { $credential: payId, field: "cardholderName" },
+      },
+    },
+  ]);
+  assert.deepEqual(payAnswer.content, {
+    cardNumber: PAN,
+    cvv: CVV,
+    expiry: "08/29",
+    holder: "Jane Doe",
+  });
+
+  const [, idAnswer] = await saved.respondArgs([
+    "req-id",
+    {
+      action: "accept",
+      content: {
+        dl: { $credential: idCardId, field: "number" },
+        doc: { $credential: idCardId, field: "documentNumber" },
+        state: { $credential: idCardId, field: "state" },
+        exp: { $credential: idCardId, field: "expiryDate" },
+      },
+    },
+  ]);
+  assert.deepEqual(idAnswer.content, {
+    dl: DL_NUM,
+    doc: DOC_NUM,
+    state: "TX",
+    exp: "2030-05-01",
+  });
+
+  // Updating metadata preserves sealed secrets
+  await saved.save({ id: payId, name: "Personal Visa (Updated)", kind: "payment-card", card: { billingZip: "78702" } });
+  assert.equal(await store.readField(payId, "number"), PAN);
+  assert.equal(await store.readField(payId, "cvv"), CVV);
+  assert.equal(await store.readField(payId, "billingZip"), "78702");
+
+  // findForSite filters by kind without leaking secrets
+  const foundCards = clean(await store.findForSite({ kind: "payment-card" }), PAN, CVV, PIN);
+  assert.equal(foundCards.length, 1);
+  assert.equal(foundCards[0].id, payId);
+  const foundIds = clean(await store.findForSite({ kind: "id-card", query: "Texas" }), DL_NUM, DOC_NUM);
+  assert.equal(foundIds.length, 1);
+  assert.equal(foundIds[0].id, idCardId);
+});

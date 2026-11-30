@@ -1903,10 +1903,12 @@ export class LinkHost extends EventEmitter {
     if (createdBy !== OWNER || invited.length) return [];
     const url = options.url ?? (typeof origin === "string" && origin.startsWith("https://") ? origin : undefined);
     const query = typeof options.query === "string" ? options.query : undefined;
-    if (!url && !query) return [];
+    const kind = typeof options.kind === "string" ? options.kind : undefined;
+    if (!url && !query && !kind) return [];
     return this.credentials.findForSite({
       url,
       query,
+      kind,
       includeManagers: options.includeManagers !== false,
     });
   }

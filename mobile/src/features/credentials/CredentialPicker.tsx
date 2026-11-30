@@ -6,21 +6,25 @@ import { useState } from "react";
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, View } from "react-native";
 import Animated, { SlideInDown } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import type { CredentialRef } from "@/link/types";
+import type { Credential, CredentialKind, CredentialRef } from "@/link/types";
 import { usePart } from "@/state/hooks";
 import { Field, Group, IconButton, IconTile, lift, radius, Row, space, T, Tap, useTheme } from "@/ui";
 import { byName, CredentialMark, credentialLine, useSupported } from "./shared";
 
 export type CredentialPickerProps = {
-  /** Called with a reference to the chosen credential. The computer fills the value in. */
-  onPick: (ref: CredentialRef, name: string) => void;
+  /** Called with a reference to the chosen credential (and the credential metadata). The computer fills the value in. */
+  onPick: (ref: CredentialRef, name: string, credential?: Credential) => void;
+  /** Optional kind filter (e.g. "payment-card" or "id-card" for structured secure input autofill). */
+  kind?: CredentialKind;
+  /** Optional logical field name on a payment-card or id-card entry (attaches `field` to the returned CredentialRef). */
+  fieldName?: string;
   /** The button's words. Defaults to "Use a saved credential". */
   label?: string;
   disabled?: boolean;
 };
 
 /** A quiet button that opens the list of saved credentials and reports the one chosen. */
-export function CredentialPicker({ onPick, label = "Use a saved credential", disabled }: CredentialPickerProps) {
+export function CredentialPicker({ onPick, kind, fieldName, label = "Use a saved credential", disabled }: CredentialPickerProps) {
   const { colors } = useTheme();
   const supported = useSupported();
   const [open, setOpen] = useState(false);
@@ -41,10 +45,12 @@ export function CredentialPicker({ onPick, label = "Use a saved credential", dis
       </Tap>
       {open && (
         <PickerSheet
+          kind={kind}
+          fieldName={fieldName}
           onClose={() => setOpen(false)}
-          onPick={(ref, name) => {
+          onPick={(ref, name, credential) => {
             setOpen(false);
-            onPick(ref, name);
+            onPick(ref, name, credential);
           }}
         />
       )}
@@ -52,22 +58,42 @@ export function CredentialPicker({ onPick, label = "Use a saved credential", dis
   );
 }
 
-function PickerSheet({ onClose, onPick }: { onClose: () => void; onPick: (ref: CredentialRef, name: string) => void }) {
+function PickerSheet({ kind, fieldName, onClose, onPick }: { kind?: CredentialKind; fieldName?: string; onClose: () => void; onPick: (ref: CredentialRef, name: string, credential: Credential) => void }) {
   const theme = useTheme();
   const { colors } = theme;
   const insets = useSafeAreaInsets();
   const credentials = usePart("credentials");
   const [query, setQuery] = useState("");
 
-  const all = [...(credentials ?? [])].sort(byName);
+  const all = [...(credentials ?? [])].filter((c) => !kind || c.kind === kind).sort(byName);
   const text = query.trim().toLowerCase();
-  const shown = text ? all.filter((credential) => [credential.name, credential.username, credential.website, credential.reference].some((part) => part?.toLowerCase().includes(text))) : all;
+  const shown = text
+    ? all.filter((credential) =>
+        [
+          credential.name,
+          credential.username,
+          credential.website,
+          credential.reference,
+          credential.card?.brand,
+          credential.card?.last4,
+          credential.card?.cardholderName,
+          credential.idCard?.idType,
+          credential.idCard?.issuer,
+          credential.idCard?.state,
+          credential.idCard?.last4,
+          credential.idCard?.holderName,
+        ].some((part) => part?.toLowerCase().includes(text)),
+      )
+    : all;
   const searchable = all.length > 8;
 
   const add = () => {
     onClose();
     router.push({ pathname: "/credentials/[id]", params: { id: "new" } });
   };
+
+  const title = kind === "payment-card" ? "Saved payment cards" : kind === "id-card" ? "Saved ID cards" : "Saved credentials";
+  const emptyAction = kind === "payment-card" ? "Add a payment card" : kind === "id-card" ? "Add an ID card" : "Add a credential";
 
   return (
     <Modal visible transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
@@ -83,7 +109,7 @@ function PickerSheet({ onClose, onPick }: { onClose: () => void; onPick: (ref: C
           </View>
           <View style={{ height: 56, flexDirection: "row", alignItems: "center", paddingLeft: space.xl, paddingRight: space.md, gap: space.sm }}>
             <T variant="headline" style={{ flex: 1 }} accessibilityRole="header" numberOfLines={1}>
-              Saved credentials
+              {title}
             </T>
             <IconButton icon={X} label="Close" size={44} variant="plain" color={colors.ink2} onPress={onClose} />
           </View>
@@ -98,11 +124,25 @@ function PickerSheet({ onClose, onPick }: { onClose: () => void; onPick: (ref: C
                 </View>
               )}
               <Group>
-                {shown.map((credential) => (
-                  <Row key={credential.id} leading={<CredentialMark credential={credential} />} title={credential.name} subtitle={credentialLine(credential)} onPress={() => onPick({ $credential: credential.id }, credential.name)} />
-                ))}
+                {shown.map((credential) => {
+                  const useField =
+                    fieldName &&
+                    (credential.kind === "payment-card" || credential.kind === "id-card") &&
+                    credential.fields?.includes(fieldName)
+                      ? fieldName
+                      : undefined;
+                  return (
+                    <Row
+                      key={credential.id}
+                      leading={<CredentialMark credential={credential} />}
+                      title={credential.name}
+                      subtitle={credentialLine(credential)}
+                      onPress={() => onPick({ $credential: credential.id, ...(useField && { field: useField }) }, credential.name, credential)}
+                    />
+                  );
+                })}
                 {all.length > 0 && shown.length === 0 && <Row title="Nothing matches" />}
-                {all.length === 0 && <Row leading={<IconTile icon={Plus} color={colors.accent} size={36} />} title="Add a credential" tone="accent" onPress={add} />}
+                {all.length === 0 && <Row leading={<IconTile icon={Plus} color={colors.accent} size={36} />} title={emptyAction} tone="accent" onPress={add} />}
               </Group>
             </ScrollView>
           </View>

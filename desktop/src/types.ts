@@ -2461,7 +2461,43 @@ export type Credential = {
 // Saved credentials (the phone link's store, desktop/link/credentials.mjs), shown in Settings ›
 // Credentials and offered where a bot asks for a secret. Not the MCP vault above. Never a value.
 export type CredentialSource = "vault" | "onepassword" | "bitwarden" | "protonpass";
-export type CredentialKind = "api-key" | "login" | "note" | "totp";
+export type CredentialKind = "api-key" | "login" | "note" | "totp" | "payment-card" | "id-card";
+export type PaymentCardType = "credit" | "debit" | "prepaid" | "other";
+export type IdCardType = "drivers-license" | "state-id" | "passport" | "national-id" | "other";
+export type PaymentCardMeta = {
+  cardType?: PaymentCardType;
+  brand?: string;
+  cardholderName?: string;
+  expiryMonth?: string;
+  expiryYear?: string;
+  billingZip?: string;
+  billingAddress?: string;
+  last4?: string;
+};
+export type IdCardMeta = {
+  idType?: IdCardType;
+  holderName?: string;
+  issuer?: string;
+  state?: string;
+  country?: string;
+  issueDate?: string;
+  expiryDate?: string;
+  dateOfBirth?: string;
+  address?: string;
+  last4?: string;
+};
+export type SecureFieldKind =
+  | "password"
+  | "code"
+  | "secret"
+  | "text"
+  | "card-number"
+  | "card-expiry"
+  | "card-cvv"
+  | "card-holder"
+  | "id-number"
+  | "date";
+export type SecurePreset = "payment-card" | "id-card";
 export type CredentialGrantLevel = "ask" | "today" | "always" | "deny";
 export type CredentialGrant = {
   id: string;
@@ -2506,6 +2542,12 @@ export type SavedCredential = {
   reference?: string;
   /** True when this entry has an associated TOTP secret for 2FA code generation. */
   hasTotp?: boolean;
+  /** Non-secret display metadata for payment-card entries (never PAN, CVV, or PIN). */
+  card?: PaymentCardMeta;
+  /** Non-secret display metadata for id-card entries (never full license/ID/passport number). */
+  idCard?: IdCardMeta;
+  /** Available logical field names for multi-field payment-card / id-card entries. */
+  fields?: string[];
   /** True when this entry was explicitly copied into the Botkins vault from a password manager. */
   copied?: boolean;
   copiedFrom?: { manager: string; reference: string };
@@ -2523,6 +2565,9 @@ export type SavedCredentialInput = {
   notes?: string;
   value?: string | null;
   totpSecret?: string | null;
+  card?: PaymentCardMeta;
+  idCard?: IdCardMeta;
+  fields?: Record<string, string | null | undefined>;
 };
 export type PasswordManagerId = Exclude<CredentialSource, "vault">;
 export type PasswordManagerStatus = ProtonStatusFields & {
@@ -2540,8 +2585,8 @@ export type PasswordManagerStatus = ProtonStatusFields & {
 };
 export type PasswordManagerVault = { id: string; name: string; count?: number };
 export type PasswordManagerItem = { id: string; title: string; subtitle?: string; fields?: { id: string; label: string; secret: boolean }[] };
-/** Stands in for a saved credential's value in an answer. The computer puts the value in. */
-export type CredentialRef = { $credential: string; prefix?: string };
+/** Stands in for a saved credential's value (or one field of a payment/ID card) in an answer. The computer puts the value in. */
+export type CredentialRef = { $credential: string; field?: string; prefix?: string };
 
 export type Credentials = {
   /** "keychain": the vault's key is guarded by the operating system. "file": a development run. */
@@ -3409,7 +3454,8 @@ export type AgentRequest = {
   chatId: string;
   botId: string;
   kind: "permission" | "question" | "form" | "secure";
-  fields?: { key: string; label: string; kind: "password" | "code" | "secret" | "text"; hint?: string; optional?: true }[];
+  preset?: SecurePreset;
+  fields?: { key: string; label: string; kind: SecureFieldKind; hint?: string; optional?: true; credentialField?: string }[];
   title: string;
   label?: string;
   preview?: string;

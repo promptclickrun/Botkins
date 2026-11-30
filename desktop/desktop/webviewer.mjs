@@ -216,8 +216,24 @@ function browserForm(action, url, fields, values, token, submit) {
   };
 
   const setNative = (input, val) => {
+    const tag = tagOf(input);
     const prev = input.value;
-    const proto = tagOf(input) === "textarea" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    if (tag === "select") {
+      const options = [...(input.options || [])];
+      const needle = String(val ?? "").trim().toLowerCase();
+      const match =
+        options.find((o) => String(o.value ?? "") === String(val ?? "")) ||
+        options.find((o) => String(o.value ?? "").trim().toLowerCase() === needle) ||
+        options.find((o) => String(o.text ?? "").trim().toLowerCase() === needle) ||
+        options.find((o) => /^\d+$/.test(needle) && /^\d+$/.test(String(o.value ?? "").trim()) && Number(o.value) === Number(needle));
+      if (!match || match.disabled) return false;
+      const desc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value");
+      if (desc && typeof desc.set === "function") desc.set.call(input, match.value);
+      else input.value = match.value;
+      match.selected = true;
+      return true;
+    }
+    const proto = tag === "textarea" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     const desc = Object.getOwnPropertyDescriptor(proto, "value");
     if (desc && typeof desc.set === "function") desc.set.call(input, val);
     else input.value = val;
@@ -226,16 +242,19 @@ function browserForm(action, url, fields, values, token, submit) {
         input._valueTracker.setValue(prev);
       } catch {}
     }
+    return true;
   };
 
   const inputs = new Map();
-  for (const input of document.querySelectorAll("input, textarea")) {
+  for (const input of document.querySelectorAll("input, textarea, select")) {
     const key = getAttr(input, "name") || getAttr(input, "id") || "";
-    const isTextarea = tagOf(input) === "textarea";
-    const inputType = isTextarea ? "textarea" : (getAttr(input, "type") || "text").trim().toLowerCase();
+    const tag = tagOf(input);
+    const isTextarea = tag === "textarea";
+    const isSelect = tag === "select";
+    const inputType = isTextarea ? "textarea" : isSelect ? "select" : (getAttr(input, "type") || "text").trim().toLowerCase();
     if (!/^[A-Za-z](?:[A-Za-z0-9_-]|\.(?=[A-Za-z0-9_-])){0,127}$/.test(key) || key in Object.prototype || input.disabled || input.readOnly ||
         !input.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ||
-        (!isTextarea && !["text", "email", "password", "tel", "search", "number"].includes(inputType))) continue;
+        (!isTextarea && !isSelect && !["text", "email", "password", "tel", "search", "number", "date", "month"].includes(inputType))) continue;
     inputs.set(key, inputs.has(key) ? null : input);
   }
   if (action === "inspect") {
@@ -252,7 +271,10 @@ function browserForm(action, url, fields, values, token, submit) {
     }
     return {
       url: address,
-      fields: [...inputs].filter(([, input]) => input).slice(0, 64).map(([key, input]) => ({ key, type: tagOf(input) === "textarea" ? "textarea" : (getAttr(input, "type") || "text").toLowerCase() })),
+      fields: [...inputs].filter(([, input]) => input).slice(0, 64).map(([key, input]) => {
+        const t = tagOf(input);
+        return { key, type: t === "textarea" ? "textarea" : t === "select" ? "select" : (getAttr(input, "type") || "text").toLowerCase() };
+      }),
       ...(buttons.length > 0 && { buttons }),
     };
   }
@@ -319,7 +341,9 @@ function browserForm(action, url, fields, values, token, submit) {
     if (!preSubmit.ok) return preSubmit;
   }
 
-  for (const [input, value] of selected) setNative(input, value);
+  for (const [input, value] of selected) {
+    if (setNative(input, value) === false) return { ok: false, reason: "unavailable" };
+  }
   for (const [input] of selected) {
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));

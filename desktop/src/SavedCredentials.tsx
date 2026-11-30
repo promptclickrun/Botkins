@@ -10,8 +10,10 @@ import {
   ChevronLeft,
   Clock,
   Copy,
+  CreditCard,
   ExternalLink,
   History,
+  IdCard,
   KeyRound,
   Lock,
   LockKeyhole,
@@ -31,10 +33,12 @@ import type {
   CredentialAuditEntry,
   CredentialGrant,
   CredentialKind,
+  IdCardType,
   PasswordManagerId,
   PasswordManagerItem,
   PasswordManagerStatus,
   PasswordManagerVault,
+  PaymentCardType,
   SavedCredential,
   SavedCredentialInput,
 } from "./types";
@@ -49,9 +53,59 @@ const api = window.botkins;
 export const MANAGER_NAMES: Record<PasswordManagerId, string> = { onepassword: "1Password", bitwarden: "Bitwarden", protonpass: "Proton Pass" };
 // Simple glyphs of our own, never the companies' logos.
 const MANAGER_ICON: Record<PasswordManagerId, LucideIcon> = { onepassword: Vault, bitwarden: ShieldCheck, protonpass: LockKeyhole };
-const KIND_ICON: Record<CredentialKind, LucideIcon> = { "api-key": KeyRound, login: User, note: StickyNote, totp: Clock };
-const KIND_LABEL: Record<CredentialKind, string> = { "api-key": "API key", login: "Login", note: "Note", totp: "2FA / TOTP" };
-const VALUE_LABEL: Record<CredentialKind, string> = { "api-key": "Key", login: "Password", note: "Note", totp: "2FA secret (Base32 or otpauth://)" };
+const KIND_ICON: Record<CredentialKind, LucideIcon> = {
+  "api-key": KeyRound,
+  login: User,
+  note: StickyNote,
+  totp: Clock,
+  "payment-card": CreditCard,
+  "id-card": IdCard,
+};
+const KIND_LABEL: Record<CredentialKind, string> = {
+  "api-key": "API key",
+  login: "Login",
+  note: "Note",
+  totp: "2FA / TOTP",
+  "payment-card": "Payment card",
+  "id-card": "ID card",
+};
+const VALUE_LABEL: Record<CredentialKind, string> = {
+  "api-key": "Key",
+  login: "Password",
+  note: "Note",
+  totp: "2FA secret (Base32 or otpauth://)",
+  "payment-card": "Card number",
+  "id-card": "ID number",
+};
+const PAYMENT_CARD_TYPE_LABEL: Record<PaymentCardType, string> = {
+  credit: "Credit card",
+  debit: "Debit card",
+  prepaid: "Prepaid card",
+  other: "Other card",
+};
+const ID_CARD_TYPE_LABEL: Record<IdCardType, string> = {
+  "drivers-license": "Driver's license",
+  "state-id": "State ID",
+  passport: "Passport",
+  "national-id": "National ID",
+  other: "Other ID",
+};
+function structuredFacts(c: SavedCredential): string | undefined {
+  if (c.kind === "payment-card" && c.card) {
+    const typeText = c.card.cardType ? PAYMENT_CARD_TYPE_LABEL[c.card.cardType] : undefined;
+    const tail = c.card.last4 ? `•••• ${c.card.last4}` : undefined;
+    const exp = c.card.expiryMonth && c.card.expiryYear ? `Exp ${c.card.expiryMonth}/${c.card.expiryYear.slice(-2)}` : undefined;
+    return [c.card.brand ?? typeText, tail, exp, c.card.cardholderName].filter(Boolean).join(" · ") || undefined;
+  }
+  if (c.kind === "id-card" && c.idCard) {
+    const typeText = c.idCard.idType ? ID_CARD_TYPE_LABEL[c.idCard.idType] : undefined;
+    const place = [c.idCard.state, c.idCard.country].filter(Boolean).join(", ") || c.idCard.issuer;
+    const tail = c.idCard.last4 ? `•••• ${c.idCard.last4}` : undefined;
+    const exp = c.idCard.expiryDate ? `Exp ${c.idCard.expiryDate}` : undefined;
+    return [typeText, place, tail, exp].filter(Boolean).join(" · ") || undefined;
+  }
+  return undefined;
+}
 const GRANT_LABEL: Record<string, { label: string; tone: string }> = {
   always: { label: "Always allow", tone: "ok" },
   today: { label: "Allow for today", tone: "warn" },
@@ -293,7 +347,7 @@ export default function SavedCredentials() {
             const aliasHosts = (c.aliases ?? []).map((a) => hostOf(a)).filter(Boolean);
             const facts =
               c.source === "vault"
-                ? [c.username, hostOf(c.website), aliasHosts.length ? `+${aliasHosts.length} alias${aliasHosts.length > 1 ? "es" : ""}` : undefined].filter(Boolean).join(" · ")
+                ? (structuredFacts(c) ?? [c.username, hostOf(c.website), aliasHosts.length ? `+${aliasHosts.length} alias${aliasHosts.length > 1 ? "es" : ""}` : undefined].filter(Boolean).join(" · "))
                 : [c.reference, c.username, hostOf(c.website)].filter(Boolean).join(" · ");
             const state = checks[c.id];
             const originText =
@@ -618,7 +672,7 @@ function Unlock({ status, unlocked }: { status: PasswordManagerStatus; unlocked:
   );
 }
 
-/** Add one typed in by hand, or change one: name, kind, username, website, notes, and its value. */
+/** Add one typed in by hand, or change one: name, kind, structured fields (for payment or ID cards), and secret values. */
 function CredentialSheet({ credential, close, saved }: { credential?: SavedCredential; close: () => void; saved: (name: string, added: boolean) => void }) {
   const linked = !!credential && credential.source !== "vault";
   const [name, setName] = useState(credential?.name ?? "");
@@ -631,9 +685,37 @@ function CredentialSheet({ credential, close, saved }: { credential?: SavedCrede
   const [totpSecret, setTotpSecret] = useState("");
   const [replacingTotp, setReplacingTotp] = useState(false);
   const [replacing, setReplacing] = useState(!credential);
+  // Payment card metadata & secret fields
+  const [cardType, setCardType] = useState<PaymentCardType>(credential?.card?.cardType ?? "credit");
+  const [cardBrand, setCardBrand] = useState(credential?.card?.brand ?? "");
+  const [cardholderName, setCardholderName] = useState(credential?.card?.cardholderName ?? "");
+  const [expiryMonth, setExpiryMonth] = useState(credential?.card?.expiryMonth ?? "");
+  const [expiryYear, setExpiryYear] = useState(credential?.card?.expiryYear ?? "");
+  const [billingZip, setBillingZip] = useState(credential?.card?.billingZip ?? "");
+  const [billingAddress, setBillingAddress] = useState(credential?.card?.billingAddress ?? "");
+  const [cardCvv, setCardCvv] = useState("");
+  const [cardPin, setCardPin] = useState("");
+  // ID card metadata & secret fields
+  const [idType, setIdType] = useState<IdCardType>(credential?.idCard?.idType ?? "drivers-license");
+  const [holderName, setHolderName] = useState(credential?.idCard?.holderName ?? "");
+  const [idIssuer, setIdIssuer] = useState(credential?.idCard?.issuer ?? "");
+  const [idState, setIdState] = useState(credential?.idCard?.state ?? "");
+  const [idCountry, setIdCountry] = useState(credential?.idCard?.country ?? "");
+  const [issueDate, setIssueDate] = useState(credential?.idCard?.issueDate ?? "");
+  const [expiryDate, setExpiryDate] = useState(credential?.idCard?.expiryDate ?? "");
+  const [dateOfBirth, setDateOfBirth] = useState(credential?.idCard?.dateOfBirth ?? "");
+  const [idAddress, setIdAddress] = useState(credential?.idCard?.address ?? "");
+  const [documentNumber, setDocumentNumber] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const valueId = useRef("scred-value-" + Math.random().toString(36).slice(2)).current;
+  const isPayment = kind === "payment-card";
+  const isId = kind === "id-card";
+  const isStructured = isPayment || isId;
+  const hasSavedCvv = Boolean(credential?.fields?.includes("cvv"));
+  const hasSavedPin = Boolean(credential?.fields?.includes("pin"));
+  const hasSavedDocNum = Boolean(credential?.fields?.includes("documentNumber"));
+
   async function submit() {
     if (busy) return;
     if (!name.trim()) return setError("Give it a name.");
@@ -646,26 +728,74 @@ function CredentialSheet({ credential, close, saved }: { credential?: SavedCrede
       ...(credential && { id: credential.id }),
       name: name.trim(),
       ...(!linked && { kind }),
-      username: username.trim(),
-      website: website.trim(),
-      aliases,
       notes: notes.trim(),
-      value: !linked && replacing && value ? value : null,
-      ...(!linked && kind !== "totp" && (replacingTotp || (!credential?.hasTotp && totpSecret.trim())) ? { totpSecret: totpSecret.trim() || "" } : {}),
+      ...(isStructured
+        ? {}
+        : {
+            username: username.trim(),
+            website: website.trim(),
+            aliases,
+          }),
+      value: !linked && !isStructured && replacing && value ? value : null,
+      ...(!linked && !isStructured && kind !== "totp" && (replacingTotp || (!credential?.hasTotp && totpSecret.trim()))
+        ? { totpSecret: totpSecret.trim() || "" }
+        : {}),
+      ...(isPayment && !linked
+        ? {
+            card: {
+              cardType,
+              brand: cardBrand.trim(),
+              cardholderName: cardholderName.trim(),
+              expiryMonth: expiryMonth.trim(),
+              expiryYear: expiryYear.trim(),
+              billingZip: billingZip.trim(),
+              billingAddress: billingAddress.trim(),
+            },
+            fields: {
+              ...(replacing && value.trim() ? { number: value.trim() } : {}),
+              ...(cardCvv.trim() ? { cvv: cardCvv.trim() } : {}),
+              ...(cardPin.trim() ? { pin: cardPin.trim() } : {}),
+            },
+          }
+        : {}),
+      ...(isId && !linked
+        ? {
+            idCard: {
+              idType,
+              holderName: holderName.trim(),
+              issuer: idIssuer.trim(),
+              state: idState.trim(),
+              country: idCountry.trim(),
+              issueDate: issueDate.trim(),
+              expiryDate: expiryDate.trim(),
+              dateOfBirth: dateOfBirth.trim(),
+              address: idAddress.trim(),
+            },
+            fields: {
+              ...(replacing && value.trim() ? { number: value.trim() } : {}),
+              ...(documentNumber.trim() ? { documentNumber: documentNumber.trim() } : {}),
+            },
+          }
+        : {}),
     };
-    // The value leaves the field as soon as it is on its way, and is never shown again.
+    // Secret values leave the fields as soon as they are on their way, and are never shown again.
     setValue("");
     setTotpSecret("");
+    setCardCvv("");
+    setCardPin("");
+    setDocumentNumber("");
     setBusy(true);
     setError("");
     try {
       await api.saveSavedCredential(input);
       input.value = null;
       input.totpSecret = null;
+      if (input.fields) input.fields = {};
       saved(name.trim(), !credential);
     } catch (e) {
       input.value = null;
       input.totpSecret = null;
+      if (input.fields) input.fields = {};
       setError(errorText(e));
       setBusy(false);
     }
@@ -673,6 +803,7 @@ function CredentialSheet({ credential, close, saved }: { credential?: SavedCrede
   return (
     <Sheet
       title={credential ? "Edit " + credential.name : "Add credential"}
+      wide={isStructured}
       close={close}
       submit={() => void submit()}
       footer={
@@ -693,7 +824,14 @@ function CredentialSheet({ credential, close, saved }: { credential?: SavedCrede
     >
       <label>
         Name
-        <input required autoFocus maxLength={80} placeholder="GitHub token" value={name} onChange={(e) => setName(e.target.value)} />
+        <input
+          required
+          autoFocus
+          maxLength={80}
+          placeholder={isPayment ? "Personal Visa" : isId ? "Driver's License" : "GitHub token"}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
         <small className="int-hint">Bots and your phones show it by this name.</small>
       </label>
       {!linked && (
@@ -702,7 +840,7 @@ function CredentialSheet({ credential, close, saved }: { credential?: SavedCrede
             Kind
           </span>
           <div className="int-kind">
-            <div className="segmented" role="radiogroup" aria-labelledby="scred-kind">
+            <div className="segmented scred-kind-grid" role="radiogroup" aria-labelledby="scred-kind">
               {(Object.keys(KIND_LABEL) as CredentialKind[]).map((k) => (
                 <button key={k} type="button" role="radio" aria-checked={kind === k} onClick={() => setKind(k)}>
                   {KIND_LABEL[k]}
@@ -712,24 +850,140 @@ function CredentialSheet({ credential, close, saved }: { credential?: SavedCrede
           </div>
         </div>
       )}
-      <label>
-        Username <span className="int-hint">(optional)</span>
-        <input maxLength={200} spellCheck={false} autoComplete="off" value={username} onChange={(e) => setUsername(e.target.value)} />
-      </label>
-      <label>
-        Website <span className="int-hint">(optional)</span>
-        <input maxLength={300} spellCheck={false} placeholder="https://github.com" value={website} onChange={(e) => setWebsite(e.target.value)} />
-      </label>
-      <label>
-        Other domains / aliases <span className="int-hint">(optional, comma-separated)</span>
-        <input maxLength={600} spellCheck={false} placeholder="login.example.com, app.example.com" value={aliasesText} onChange={(e) => setAliasesText(e.target.value)} />
-        <small className="int-hint">Matches subdomains and saved aliases when a bot looks up logins for a site.</small>
-      </label>
+      {!isStructured && (
+        <>
+          <label>
+            Username <span className="int-hint">(optional)</span>
+            <input maxLength={200} spellCheck={false} autoComplete="off" value={username} onChange={(e) => setUsername(e.target.value)} />
+          </label>
+          <label>
+            Website <span className="int-hint">(optional)</span>
+            <input maxLength={300} spellCheck={false} placeholder="https://github.com" value={website} onChange={(e) => setWebsite(e.target.value)} />
+          </label>
+          <label>
+            Other domains / aliases <span className="int-hint">(optional, comma-separated)</span>
+            <input maxLength={600} spellCheck={false} placeholder="login.example.com, app.example.com" value={aliasesText} onChange={(e) => setAliasesText(e.target.value)} />
+            <small className="int-hint">Matches subdomains and saved aliases when a bot looks up logins for a site.</small>
+          </label>
+        </>
+      )}
+      {isPayment && !linked && (
+        <>
+          <div className="scred-row-2">
+            <label>
+              Card type
+              <select value={cardType} onChange={(e) => setCardType(e.target.value as PaymentCardType)}>
+                {(Object.keys(PAYMENT_CARD_TYPE_LABEL) as PaymentCardType[]).map((t) => (
+                  <option key={t} value={t}>
+                    {PAYMENT_CARD_TYPE_LABEL[t]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Brand <span className="int-hint">(auto-detected)</span>
+              <input maxLength={40} placeholder="Visa, Mastercard…" value={cardBrand} onChange={(e) => setCardBrand(e.target.value)} />
+            </label>
+          </div>
+          <label>
+            Cardholder name <span className="int-hint">(optional)</span>
+            <input maxLength={120} autoComplete="off" placeholder="Jane Doe" value={cardholderName} onChange={(e) => setCardholderName(e.target.value)} />
+          </label>
+          <div className="scred-row-2">
+            <label>
+              Expiry month <span className="int-hint">(MM)</span>
+              <input maxLength={2} inputMode="numeric" placeholder="08" value={expiryMonth} onChange={(e) => setExpiryMonth(e.target.value)} />
+            </label>
+            <label>
+              Expiry year <span className="int-hint">(YYYY)</span>
+              <input maxLength={4} inputMode="numeric" placeholder="2029" value={expiryYear} onChange={(e) => setExpiryYear(e.target.value)} />
+            </label>
+          </div>
+          <div className="scred-row-2">
+            <label>
+              Security code (CVV) <span className="int-hint">{hasSavedCvv ? "(saved; enter to replace)" : "(optional)"}</span>
+              <input type="password" inputMode="numeric" maxLength={4} autoComplete="off" spellCheck={false} placeholder={hasSavedCvv ? "•••" : "123"} value={cardCvv} onChange={(e) => setCardCvv(e.target.value)} />
+            </label>
+            <label>
+              PIN <span className="int-hint">{hasSavedPin ? "(saved; enter to replace)" : "(optional)"}</span>
+              <input type="password" inputMode="numeric" maxLength={12} autoComplete="off" spellCheck={false} placeholder={hasSavedPin ? "••••" : "Optional"} value={cardPin} onChange={(e) => setCardPin(e.target.value)} />
+            </label>
+          </div>
+          <div className="scred-row-2">
+            <label>
+              Billing ZIP / postal code <span className="int-hint">(optional)</span>
+              <input maxLength={32} autoComplete="off" value={billingZip} onChange={(e) => setBillingZip(e.target.value)} />
+            </label>
+            <label>
+              Billing address <span className="int-hint">(optional)</span>
+              <input maxLength={300} autoComplete="off" value={billingAddress} onChange={(e) => setBillingAddress(e.target.value)} />
+            </label>
+          </div>
+        </>
+      )}
+      {isId && !linked && (
+        <>
+          <div className="scred-row-2">
+            <label>
+              ID type
+              <select value={idType} onChange={(e) => setIdType(e.target.value as IdCardType)}>
+                {(Object.keys(ID_CARD_TYPE_LABEL) as IdCardType[]).map((t) => (
+                  <option key={t} value={t}>
+                    {ID_CARD_TYPE_LABEL[t]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Full name <span className="int-hint">(optional)</span>
+              <input maxLength={120} autoComplete="off" placeholder="Jane Doe" value={holderName} onChange={(e) => setHolderName(e.target.value)} />
+            </label>
+          </div>
+          <div className="scred-row-2">
+            <label>
+              State / province <span className="int-hint">(optional)</span>
+              <input maxLength={64} autoComplete="off" placeholder="TX" value={idState} onChange={(e) => setIdState(e.target.value)} />
+            </label>
+            <label>
+              Country <span className="int-hint">(optional)</span>
+              <input maxLength={64} autoComplete="off" placeholder="US" value={idCountry} onChange={(e) => setIdCountry(e.target.value)} />
+            </label>
+          </div>
+          <label>
+            Issuing authority <span className="int-hint">(optional)</span>
+            <input maxLength={120} autoComplete="off" placeholder="Department of Motor Vehicles" value={idIssuer} onChange={(e) => setIdIssuer(e.target.value)} />
+          </label>
+          <div className="scred-row-2">
+            <label>
+              Issue date <span className="int-hint">(optional)</span>
+              <input type="date" value={issueDate} onChange={(e) => setIssueDate(e.target.value)} />
+            </label>
+            <label>
+              Expiry date <span className="int-hint">(optional)</span>
+              <input type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} />
+            </label>
+          </div>
+          <div className="scred-row-2">
+            <label>
+              Date of birth <span className="int-hint">(optional)</span>
+              <input type="date" value={dateOfBirth} onChange={(e) => setDateOfBirth(e.target.value)} />
+            </label>
+            <label>
+              Document / audit number <span className="int-hint">{hasSavedDocNum ? "(saved; enter to replace)" : "(optional)"}</span>
+              <input type="password" maxLength={120} autoComplete="off" spellCheck={false} placeholder={hasSavedDocNum ? "••••" : "Optional"} value={documentNumber} onChange={(e) => setDocumentNumber(e.target.value)} />
+            </label>
+          </div>
+          <label>
+            Address on ID <span className="int-hint">(optional)</span>
+            <input maxLength={300} autoComplete="off" value={idAddress} onChange={(e) => setIdAddress(e.target.value)} />
+          </label>
+        </>
+      )}
       <label>
         Notes <span className="int-hint">(optional)</span>
         <textarea maxLength={2000} rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
       </label>
-      {!linked && kind !== "totp" && (
+      {!linked && !isStructured && kind !== "totp" && (
         credential?.hasTotp && !replacingTotp ? (
           <div className="int-field">
             <span className="int-field-label">2FA / TOTP secret</span>
@@ -767,7 +1021,17 @@ function CredentialSheet({ credential, close, saved }: { credential?: SavedCrede
           {kind === "note" ? (
             <textarea id={valueId} className="scred-masked" rows={3} spellCheck={false} autoComplete="off" maxLength={16000} value={value} onChange={(e) => setValue(e.target.value)} />
           ) : (
-            <input id={valueId} type="password" spellCheck={false} autoComplete="off" maxLength={16000} value={value} onChange={(e) => setValue(e.target.value)} />
+            <input
+              id={valueId}
+              type="password"
+              inputMode={isPayment ? "numeric" : undefined}
+              spellCheck={false}
+              autoComplete="off"
+              maxLength={isPayment ? 32 : isId ? 120 : 16000}
+              placeholder={isPayment ? "4111 1111 1111 1111" : isId ? "License or ID number" : undefined}
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+            />
           )}
           <small className="int-hint">
             {credential ? "Leave it empty to keep the saved one. " : ""}Kept encrypted on this computer. It is never shown again and never sent to a phone.
@@ -777,9 +1041,15 @@ function CredentialSheet({ credential, close, saved }: { credential?: SavedCrede
         <div className="int-field">
           <span className="int-field-label">{VALUE_LABEL[kind]}</span>
           <span className="scred-kept">
-            <small className="int-hint">Saved on this computer. It isn't shown.</small>
+            <small className="int-hint">
+              {isPayment && credential?.card?.last4
+                ? `Saved ending in ${credential.card.last4}. Full number isn't shown.`
+                : isId && credential?.idCard?.last4
+                  ? `Saved ending in ${credential.idCard.last4}. Full number isn't shown.`
+                  : "Saved on this computer. It isn't shown."}
+            </small>
             <button type="button" className="set-button scred-small" onClick={() => setReplacing(true)}>
-              Replace value
+              Replace {isPayment ? "card number" : isId ? "ID number" : "value"}
             </button>
           </span>
         </div>

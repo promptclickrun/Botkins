@@ -1128,3 +1128,74 @@ test(
   },
 );
 
+test(
+  "secureFill fills payment-card & id-card inputs (including <select> expiry/state and <input type=date>) and redacts card/ID numbers in snapshots",
+  { skip: !chromeBin ? "No Chromium/Chrome binary available on this host" : false },
+  async () => {
+    const driverCode = readFileSync(driverBundlePath, "utf8");
+    const html = `<!doctype html><html><body>
+      <form id="checkout">
+        <input id="cardNumber" name="card_number" type="tel" />
+        <select id="expMonth" name="exp_month"><option value="">MM</option><option value="8">08</option><option value="11">11</option></select>
+        <input id="cvv" name="card_cvv" type="tel" />
+        <input id="dlNumber" name="dl_number" type="text" />
+        <input id="dob" name="dob" type="date" />
+      </form>
+    </body></html>`;
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(html);
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const browser = await launchChromium(chromeBin);
+    const PAN = "4111222233334444";
+    const CVV = "842";
+    const DL = "TX-55443322";
+    try {
+      await browser.navigate(`${origin}/checkout`);
+      const frameTree = await browser.cdp.send("Page.getFrameTree");
+      const isolated = await browser.cdp.send("Page.createIsolatedWorld", {
+        frameId: frameTree.frameTree.frame.id,
+        worldName: "botkins-pay-id",
+      });
+      const contextId = isolated.executionContextId;
+      await browser.cdp.evalInContext(driverCode, { contextId });
+
+      const payload = {
+        origin,
+        allowLocalHttp: true,
+        fields: [
+          { key: "card_number", kind: "card-number", value: PAN },
+          { key: "exp_month", kind: "card-expiry", value: "08" },
+          { key: "card_cvv", kind: "card-cvv", value: CVV },
+          { key: "dl_number", kind: "id-number", value: DL },
+          { key: "dob", kind: "date", value: "1990-04-12" },
+        ],
+      };
+      const res = await browser.cdp.evalInContext(
+        `window.__botkinsDomDriver.dispatch("secureFill", ${JSON.stringify(payload)})`,
+        { contextId },
+      );
+      assert.equal(res.ok, true);
+      assert.deepEqual(res.filled, ["card_number", "exp_month", "card_cvv", "dl_number", "dob"]);
+      assert.equal(res.secretActive, true);
+
+      const vals = await browser.cdp.evalInContext(
+        `({ pan: document.getElementById("cardNumber").value, m: document.getElementById("expMonth").value, cvv: document.getElementById("cvv").value, dl: document.getElementById("dlNumber").value, dob: document.getElementById("dob").value })`,
+      );
+      assert.deepEqual(vals, { pan: PAN, m: "8", cvv: CVV, dl: DL, dob: "1990-04-12" });
+
+      // Snapshot must redact card-number, card-cvv, and id-number values
+      const snap = await browser.cdp.evalInContext(`window.__botkinsDomDriver.dispatch("snapshot", {})`, { contextId });
+      const snapText = JSON.stringify(snap);
+      assert.equal(snapText.includes(PAN), false, "card number must be redacted in snapshot");
+      assert.equal(snapText.includes(CVV), false, "CVV must be redacted in snapshot");
+      assert.equal(snapText.includes(DL), false, "ID number must be redacted in snapshot");
+    } finally {
+      await browser.close();
+      server.close();
+    }
+  },
+);
+

@@ -25,14 +25,39 @@ import { PROTON_CALLS, ProtonSetup } from "./proton-setup.mjs";
 import { generateTotp, parseTotpSpec } from "./totp.mjs";
 import { Failure, searchDirs } from "./tools.mjs";
 
-const KINDS = ["api-key", "login", "note", "totp"];
+const KINDS = ["api-key", "login", "note", "totp", "payment-card", "id-card"];
+const STRUCTURED_KINDS = new Set(["payment-card", "id-card"]);
 const MAX_ENTRIES = 300;
 const MAX_VALUE = 16_000;
 const MAX_READ = 64 * 1024;
 const STATUS_TTL = 10_000;
 const LOCKED = "The saved credentials are locked on this computer.";
 
-const PUBLIC = ["id", "name", "kind", "username", "website", "aliases", "notes", "source", "reference", "copied", "copiedFrom", "hasTotp", "createdAt", "updatedAt"];
+/**
+ * Schema for structured multi-field credential kinds (`payment-card`, `id-card`).
+ * `secretFields` are encrypted per-field in `entry.sealedFields` (AES-256-GCM with AAD `${id}:field:${key}`)
+ * and never returned in `list()` or `findForSite()`.
+ * `metaFields` are non-secret display/discovery attributes kept on `entry.card` / `entry.idCard`
+ * (e.g. brand, cardType, last4, expiryMonth, expiryYear, cardholderName, billingZip, idType, issuer, country, expiryDate, holderName).
+ */
+export const PAYMENT_CARD_TYPES = ["credit", "debit", "prepaid", "other"];
+export const ID_CARD_TYPES = ["drivers-license", "state-id", "passport", "national-id", "other"];
+export const PAYMENT_CARD_FIELDS = {
+  secret: ["number", "cvv", "pin"],
+  // Publicly displayable metadata (never PAN, CVV, or PIN).
+  meta: ["cardType", "brand", "cardholderName", "expiryMonth", "expiryYear", "billingZip", "billingAddress", "last4"],
+  // All logical field sources bots and secure inputs may reference on a payment-card entry.
+  all: ["number", "cvv", "pin", "cardholderName", "expiryMonth", "expiryYear", "expiry", "billingZip", "billingAddress", "brand", "cardType", "last4"],
+};
+export const ID_CARD_FIELDS = {
+  secret: ["number", "documentNumber"],
+  // Publicly displayable metadata (never full ID/license/passport number).
+  meta: ["idType", "holderName", "issuer", "state", "country", "issueDate", "expiryDate", "dateOfBirth", "address", "last4"],
+  // All logical field sources bots and secure inputs may reference on an id-card entry.
+  all: ["number", "documentNumber", "idType", "holderName", "issuer", "state", "country", "issueDate", "expiryDate", "dateOfBirth", "address", "last4"],
+};
+
+const PUBLIC = ["id", "name", "kind", "username", "website", "aliases", "notes", "source", "reference", "copied", "copiedFrom", "hasTotp", "card", "idCard", "fields", "createdAt", "updatedAt"];
 
 class Vault {
   constructor(dir, { protect, reveal } = {}) {
@@ -93,14 +118,18 @@ class Vault {
   }
   open(entry, field = "secret", aadSuffix = "") {
     if (!this.key) throw new Failure(LOCKED);
-    const cipherText = entry?.[field];
+    const cipherText = typeof field === "string" ? entry?.[field] : null;
+    return this.openCiphertext(entry?.id, cipherText, aadSuffix);
+  }
+  openCiphertext(id, cipherText, aadSuffix = "") {
+    if (!this.key) throw new Failure(LOCKED);
     if (typeof cipherText !== "string" || !cipherText) throw new Failure("The saved value can't be opened.");
     let bytes;
     let plain;
     try {
       bytes = unb64u(cipherText);
       const decipher = createDecipheriv("aes-256-gcm", this.key, bytes.subarray(0, 12), { authTagLength: 16 });
-      decipher.setAAD(Buffer.from(entry.id + aadSuffix, "utf8"));
+      decipher.setAAD(Buffer.from(String(id) + aadSuffix, "utf8"));
       decipher.setAuthTag(bytes.subarray(bytes.length - 16));
       plain = Buffer.concat([decipher.update(bytes.subarray(12, bytes.length - 16)), decipher.final()]);
       return plain.toString("utf8");
@@ -113,6 +142,97 @@ class Vault {
   }
 }
 
+/** Detect common card network from digits only (for display metadata; never stores PAN). */
+export function detectCardBrand(digits) {
+  if (/^4\d{12}(\d{3})?(\d{3})?$/.test(digits)) return "Visa";
+  if (/^(5[1-5]\d{14}|2(2[2-9]\d|2[3-9]\d|[3-6]\d{2}|7[01]\d|720)\d{12})$/.test(digits)) return "Mastercard";
+  if (/^3[47]\d{13}$/.test(digits)) return "American Express";
+  if (/^(6011\d{12}|65\d{14}|64[4-9]\d{13})$/.test(digits)) return "Discover";
+  if (/^35(2[89]|[3-8]\d)\d{12}$/.test(digits)) return "JCB";
+  if (/^3(0[0-5]|[68]\d)\d{11}$/.test(digits)) return "Diners Club";
+  return undefined;
+}
+
+/** Last 4 visible characters for display (digits for cards, alphanumeric tail for IDs). */
+function tailLast4(raw, digitsOnly = false) {
+  const s = digitsOnly ? String(raw ?? "").replace(/\D+/g, "") : String(raw ?? "").replace(/[^A-Za-z0-9]+/g, "");
+  return s.length >= 4 ? s.slice(-4) : undefined;
+}
+
+function cleanMetaText(value, limit, label) {
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  if (typeof value !== "string" || value.trim().length > limit) throw new Failure("Use up to " + limit + " characters for the " + label + ".");
+  return value.trim();
+}
+
+function cleanMonth(value) {
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  const s = String(value).trim();
+  const n = Number(s);
+  if (!/^\d{1,2}$/.test(s) || !Number.isInteger(n) || n < 1 || n > 12) throw new Failure("Enter an expiry month between 01 and 12.");
+  return String(n).padStart(2, "0");
+}
+
+function cleanYear(value) {
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  const s = String(value).trim();
+  if (/^\d{2}$/.test(s)) return "20" + s;
+  if (/^\d{4}$/.test(s)) return s;
+  throw new Failure("Enter a 2- or 4-digit expiry year.");
+}
+
+function cleanIsoDate(value, label) {
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  const s = String(value).trim();
+  if (s.length > 32) throw new Failure("Use up to 32 characters for the " + label + ".");
+  return s;
+}
+
+/** Which logical field names are available on a vault entry (safe metadata for bots & UI). */
+export function availableFieldsOf(entry) {
+  if (!entry) return [];
+  const out = [];
+  if (entry.kind === "payment-card") {
+    const sealed = entry.sealedFields ?? {};
+    const meta = entry.card ?? {};
+    if (sealed.number || entry.secret) out.push("number");
+    if (sealed.cvv) out.push("cvv");
+    if (sealed.pin) out.push("pin");
+    if (meta.cardholderName) out.push("cardholderName");
+    if (meta.expiryMonth) out.push("expiryMonth");
+    if (meta.expiryYear) out.push("expiryYear");
+    if (meta.expiryMonth && meta.expiryYear) out.push("expiry");
+    if (meta.billingZip) out.push("billingZip");
+    if (meta.billingAddress) out.push("billingAddress");
+    if (meta.brand) out.push("brand");
+    if (meta.cardType) out.push("cardType");
+    if (meta.last4) out.push("last4");
+    return out;
+  }
+  if (entry.kind === "id-card") {
+    const sealed = entry.sealedFields ?? {};
+    const meta = entry.idCard ?? {};
+    if (sealed.number || entry.secret) out.push("number");
+    if (sealed.documentNumber) out.push("documentNumber");
+    if (meta.idType) out.push("idType");
+    if (meta.holderName) out.push("holderName");
+    if (meta.issuer) out.push("issuer");
+    if (meta.state) out.push("state");
+    if (meta.country) out.push("country");
+    if (meta.issueDate) out.push("issueDate");
+    if (meta.expiryDate) out.push("expiryDate");
+    if (meta.dateOfBirth) out.push("dateOfBirth");
+    if (meta.address) out.push("address");
+    if (meta.last4) out.push("last4");
+    return out;
+  }
+  return out;
+}
+
 /** An optional text field: absent keeps what there is, empty clears it. */
 function optional(input, key, before, limit, label) {
   const value = input[key];
@@ -122,16 +242,21 @@ function optional(input, key, before, limit, label) {
   return value.trim();
 }
 
-// A reference is { "$credential": id }, or that plus `prefix`: a scheme word and a space put in
-// front of the value, as an Authorization header needs ("Bearer ").
+// A reference is { "$credential": id }, optionally with `field` (for multi-field payment-card /
+// id-card entries, e.g. "number", "cvv", "expiry", "cardholderName") and/or `prefix` (a scheme
+// word and a space put in front of the value, as an Authorization header needs ("Bearer ")).
 const PREFIX = /^[A-Za-z][A-Za-z0-9-]{0,19} $/;
+const REF_FIELD_RE = /^[A-Za-z][A-Za-z0-9_]{0,31}$/;
 const isPlain = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 /** Anything that claims to be a reference, whether or not it is shaped right. */
 const claimsRef = (value) => isPlain(value) && Object.hasOwn(value, "$credential");
 const isRef = (value) => {
   if (!claimsRef(value) || typeof value.$credential !== "string") return false;
   const keys = Object.keys(value);
-  return keys.length === 1 || (keys.length === 2 && typeof value.prefix === "string" && PREFIX.test(value.prefix));
+  if (keys.some((k) => k !== "$credential" && k !== "prefix" && k !== "field")) return false;
+  if (Object.hasOwn(value, "prefix") && (typeof value.prefix !== "string" || !PREFIX.test(value.prefix))) return false;
+  if (Object.hasOwn(value, "field") && (typeof value.field !== "string" || !REF_FIELD_RE.test(value.field))) return false;
+  return true;
 };
 /** The value as the call gets it. A prefix isn't repeated when the saved value already starts with that scheme. */
 const filled = (ref, value) => (ref.prefix && !value.toLowerCase().startsWith(ref.prefix.toLowerCase()) ? ref.prefix + value : value);
@@ -249,6 +374,7 @@ export class Credentials {
     return this.vault.entries.map((entry) => {
       const out = Object.fromEntries(PUBLIC.filter((key) => entry[key] !== undefined).map((key) => [key, entry[key]]));
       if (entry.totpSecret || entry.kind === "totp" || entry.ref?.totp || entry.ref?.fieldId === "totp") out.hasTotp = true;
+      if (STRUCTURED_KINDS.has(entry.kind)) out.fields = availableFieldsOf(entry);
       return out;
     });
   }
@@ -321,10 +447,136 @@ export class Credentials {
       }
     }
     if (before && before.source !== "vault") {
-      if (value != null) throw new Failure("A linked credential is read from its password manager. Change it there.");
+      if (value != null || input.card !== undefined || input.idCard !== undefined || input.fields !== undefined) {
+        throw new Failure("A linked credential is read from its password manager. Change it there.");
+      }
+    } else if (kind === "payment-card") {
+      const prevMeta = before?.kind === "payment-card" ? (before.card ?? {}) : {};
+      const prevSealed = before?.kind === "payment-card" ? { ...(before.sealedFields ?? {}) } : {};
+      const cardIn = isPlain(input.card) ? input.card : {};
+      const fieldsIn = isPlain(input.fields) ? input.fields : {};
+
+      const cardTypeRaw = cardIn.cardType ?? fieldsIn.cardType;
+      const cardType = cardTypeRaw === undefined ? (prevMeta.cardType ?? "credit") : (cardTypeRaw === null || cardTypeRaw === "" ? "credit" : String(cardTypeRaw).trim().toLowerCase());
+      if (!PAYMENT_CARD_TYPES.includes(cardType)) throw new Failure("Card type must be credit, debit, prepaid, or other.");
+
+      const nextMeta = { ...prevMeta, cardType };
+      const applyMeta = (key, cleaned) => {
+        if (cleaned === undefined) return;
+        if (cleaned === null) delete nextMeta[key];
+        else nextMeta[key] = cleaned;
+      };
+      applyMeta("brand", cleanMetaText(cardIn.brand ?? fieldsIn.brand, 40, "card brand"));
+      applyMeta("cardholderName", cleanMetaText(cardIn.cardholderName ?? fieldsIn.cardholderName, 120, "cardholder name"));
+      applyMeta("expiryMonth", cleanMonth(cardIn.expiryMonth ?? fieldsIn.expiryMonth));
+      applyMeta("expiryYear", cleanYear(cardIn.expiryYear ?? fieldsIn.expiryYear));
+      applyMeta("billingZip", cleanMetaText(cardIn.billingZip ?? fieldsIn.billingZip, 32, "billing ZIP / postal code"));
+      applyMeta("billingAddress", cleanMetaText(cardIn.billingAddress ?? fieldsIn.billingAddress, 300, "billing address"));
+
+      const rawNumber = fieldsIn.number ?? cardIn.number ?? (typeof value === "string" ? value : undefined);
+      const rawCvv = fieldsIn.cvv ?? cardIn.cvv;
+      const rawPin = fieldsIn.pin ?? cardIn.pin;
+
+      if (typeof rawNumber === "string" && rawNumber.trim()) {
+        const digits = rawNumber.replace(/[\s-]+/g, "");
+        if (!/^\d{12,19}$/.test(digits)) throw new Failure("Enter a valid payment card number (12 to 19 digits).");
+        prevSealed.number = this.vault.seal(entry.id + ":field:number", digits);
+        entry.secret = this.vault.seal(entry.id, digits);
+        nextMeta.last4 = digits.slice(-4);
+        if (!nextMeta.brand) {
+          const detected = detectCardBrand(digits);
+          if (detected) nextMeta.brand = detected;
+        }
+      } else if (rawNumber != null && rawNumber !== "") {
+        throw new Failure("That card number can't be saved.");
+      } else if (!prevSealed.number && !before?.secret) {
+        throw new Failure("Enter the card number to save.");
+      }
+
+      if (rawCvv === "" || rawCvv === null) {
+        delete prevSealed.cvv;
+      } else if (typeof rawCvv === "string" && rawCvv.trim()) {
+        const cvvClean = rawCvv.trim();
+        if (!/^\d{3,4}$/.test(cvvClean)) throw new Failure("Enter a 3- or 4-digit security code (CVV/CVC).");
+        prevSealed.cvv = this.vault.seal(entry.id + ":field:cvv", cvvClean);
+      } else if (rawCvv !== undefined) {
+        throw new Failure("That security code can't be saved.");
+      }
+
+      if (rawPin === "" || rawPin === null) {
+        delete prevSealed.pin;
+      } else if (typeof rawPin === "string" && rawPin.trim()) {
+        const pinClean = rawPin.trim();
+        if (!/^\d{4,12}$/.test(pinClean)) throw new Failure("Enter a 4- to 12-digit card PIN.");
+        prevSealed.pin = this.vault.seal(entry.id + ":field:pin", pinClean);
+      } else if (rawPin !== undefined) {
+        throw new Failure("That card PIN can't be saved.");
+      }
+
+      entry.card = nextMeta;
+      entry.sealedFields = prevSealed;
+      delete entry.idCard;
+    } else if (kind === "id-card") {
+      const prevMeta = before?.kind === "id-card" ? (before.idCard ?? {}) : {};
+      const prevSealed = before?.kind === "id-card" ? { ...(before.sealedFields ?? {}) } : {};
+      const idIn = isPlain(input.idCard) ? input.idCard : {};
+      const fieldsIn = isPlain(input.fields) ? input.fields : {};
+
+      const idTypeRaw = idIn.idType ?? fieldsIn.idType;
+      const idType = idTypeRaw === undefined ? (prevMeta.idType ?? "drivers-license") : (idTypeRaw === null || idTypeRaw === "" ? "drivers-license" : String(idTypeRaw).trim().toLowerCase());
+      if (!ID_CARD_TYPES.includes(idType)) throw new Failure("ID type must be drivers-license, state-id, passport, national-id, or other.");
+
+      const nextMeta = { ...prevMeta, idType };
+      const applyMeta = (key, cleaned) => {
+        if (cleaned === undefined) return;
+        if (cleaned === null) delete nextMeta[key];
+        else nextMeta[key] = cleaned;
+      };
+      applyMeta("holderName", cleanMetaText(idIn.holderName ?? fieldsIn.holderName, 120, "full name"));
+      applyMeta("issuer", cleanMetaText(idIn.issuer ?? fieldsIn.issuer, 120, "issuing authority"));
+      applyMeta("state", cleanMetaText(idIn.state ?? fieldsIn.state, 64, "state or province"));
+      applyMeta("country", cleanMetaText(idIn.country ?? fieldsIn.country, 64, "country"));
+      applyMeta("issueDate", cleanIsoDate(idIn.issueDate ?? fieldsIn.issueDate, "issue date"));
+      applyMeta("expiryDate", cleanIsoDate(idIn.expiryDate ?? fieldsIn.expiryDate, "expiry date"));
+      applyMeta("dateOfBirth", cleanIsoDate(idIn.dateOfBirth ?? fieldsIn.dateOfBirth, "date of birth"));
+      applyMeta("address", cleanMetaText(idIn.address ?? fieldsIn.address, 300, "address"));
+
+      const rawNumber = fieldsIn.number ?? idIn.number ?? (typeof value === "string" ? value : undefined);
+      const rawDocNum = fieldsIn.documentNumber ?? idIn.documentNumber;
+
+      if (typeof rawNumber === "string" && rawNumber.trim()) {
+        const cleanNum = rawNumber.trim();
+        if (cleanNum.length > 120) throw new Failure("Use up to 120 characters for the ID number.");
+        prevSealed.number = this.vault.seal(entry.id + ":field:number", cleanNum);
+        entry.secret = this.vault.seal(entry.id, cleanNum);
+        const last4 = tailLast4(cleanNum, false);
+        if (last4) nextMeta.last4 = last4;
+        else delete nextMeta.last4;
+      } else if (rawNumber != null && rawNumber !== "") {
+        throw new Failure("That ID number can't be saved.");
+      } else if (!prevSealed.number && !before?.secret) {
+        throw new Failure("Enter the ID number to save.");
+      }
+
+      if (rawDocNum === "" || rawDocNum === null) {
+        delete prevSealed.documentNumber;
+      } else if (typeof rawDocNum === "string" && rawDocNum.trim()) {
+        const cleanDoc = rawDocNum.trim();
+        if (cleanDoc.length > 120) throw new Failure("Use up to 120 characters for the document number.");
+        prevSealed.documentNumber = this.vault.seal(entry.id + ":field:documentNumber", cleanDoc);
+      } else if (rawDocNum !== undefined) {
+        throw new Failure("That document number can't be saved.");
+      }
+
+      entry.idCard = nextMeta;
+      entry.sealedFields = prevSealed;
+      delete entry.card;
     } else if (typeof value === "string") {
       if (!value.trim() || value.length > MAX_VALUE) throw new Failure("A value is up to " + MAX_VALUE.toLocaleString("en-US") + " characters.");
       entry.secret = this.vault.seal(entry.id, value);
+      delete entry.card;
+      delete entry.idCard;
+      delete entry.sealedFields;
     } else if (value == null) {
       if (!before) throw new Failure("Enter the value to save.");
     } else throw new Failure("That value can't be saved.");
@@ -343,10 +595,74 @@ export class Credentials {
   /** The value of a credential, read now. Only LinkHost's own code calls this; no answer to a phone holds it. */
   async read(id) {
     const entry = this.find(id);
-    const value = entry.source === "vault" ? this.vault.open(entry) : await this.driver(entry.source).read(entry.ref ?? {});
+    const value = entry.source === "vault"
+      ? (entry.sealedFields?.number ? this.vault.openCiphertext(entry.id, entry.sealedFields.number, ":field:number") : this.vault.open(entry))
+      : await this.driver(entry.source).read(entry.ref ?? {});
     if (typeof value !== "string" || !value) throw new Failure("The value is empty.");
     if (value.length > MAX_READ) throw new Failure("The value is too long to use.");
     return value;
+  }
+  /**
+   * Read one logical field of a credential on the computer (supports payment-card and id-card
+   * multi-field entries, plus username/value/totp on standard credentials). Never sent to phones.
+   */
+  async readField(id, field) {
+    const key = String(field ?? "value").trim();
+    if (!key || key === "value") return this.read(id);
+    if (key === "totp") {
+      const totp = await this.readTotp(id);
+      return typeof totp === "string" ? totp : totp.code;
+    }
+    const entry = this.find(id);
+    if (key === "username") {
+      if (!entry.username) throw new Failure("That credential does not have a username saved.");
+      return entry.username;
+    }
+    if (entry.kind === "payment-card") {
+      if (key === "number") {
+        if (entry.sealedFields?.number) return this.vault.openCiphertext(entry.id, entry.sealedFields.number, ":field:number");
+        return this.read(id);
+      }
+      if (key === "cvv" || key === "pin") {
+        const cipher = entry.sealedFields?.[key];
+        if (!cipher) throw new Failure(`That payment card does not have a ${key.toUpperCase()} saved.`);
+        return this.vault.openCiphertext(entry.id, cipher, ":field:" + key);
+      }
+      const meta = entry.card ?? {};
+      if (key === "expiry") {
+        if (!meta.expiryMonth || !meta.expiryYear) throw new Failure("That payment card does not have an expiry date saved.");
+        return `${meta.expiryMonth}/${meta.expiryYear.slice(-2)}`;
+      }
+      if (key === "expiryYearShort") {
+        if (!meta.expiryYear) throw new Failure("That payment card does not have an expiry year saved.");
+        return meta.expiryYear.slice(-2);
+      }
+      if (PAYMENT_CARD_FIELDS.meta.includes(key)) {
+        const val = meta[key];
+        if (typeof val !== "string" || !val) throw new Failure(`That payment card does not have "${key}" saved.`);
+        return val;
+      }
+      throw new Failure(`Unknown payment card field "${key}".`);
+    }
+    if (entry.kind === "id-card") {
+      if (key === "number") {
+        if (entry.sealedFields?.number) return this.vault.openCiphertext(entry.id, entry.sealedFields.number, ":field:number");
+        return this.read(id);
+      }
+      if (key === "documentNumber") {
+        const cipher = entry.sealedFields?.documentNumber;
+        if (!cipher) throw new Failure("That ID card does not have a document number saved.");
+        return this.vault.openCiphertext(entry.id, cipher, ":field:documentNumber");
+      }
+      const meta = entry.idCard ?? {};
+      if (ID_CARD_FIELDS.meta.includes(key)) {
+        const val = meta[key];
+        if (typeof val !== "string" || !val) throw new Failure(`That ID card does not have "${key}" saved.`);
+        return val;
+      }
+      throw new Failure(`Unknown ID card field "${key}".`);
+    }
+    throw new Failure(`Field "${key}" is not available on this credential.`);
   }
   /** Generate or fetch a live TOTP code for a vault or linked credential. Value is never logged. */
   async readTotp(id, { now = this.now() } = {}) {
@@ -365,15 +681,36 @@ export class Credentials {
    * password managers. Matches by registrable domain (eTLD+1), saved URL aliases, and query text.
    * Returns metadata only — never secret values.
    */
-  async findForSite({ url = "", query = "", includeManagers = false } = {}) {
+  async findForSite({ url = "", query = "", kind = "", includeManagers = false } = {}) {
     const cleanUrl = String(url ?? "").trim();
     const cleanQuery = String(query ?? "").trim().toLowerCase();
+    const cleanKind = String(kind ?? "").trim().toLowerCase();
     const results = [];
 
     for (const entry of this.vault.entries) {
+      if (cleanKind && entry.kind !== cleanKind) continue;
       const sites = [entry.website, ...(Array.isArray(entry.aliases) ? entry.aliases : [])].filter(Boolean);
       const siteScore = cleanUrl ? siteMatchScore(cleanUrl, sites) : 0;
-      const hay = [entry.name, entry.username, entry.website, ...(entry.aliases ?? []), entry.reference, entry.notes]
+      const metaParts = [
+        entry.name,
+        entry.kind,
+        entry.username,
+        entry.website,
+        ...(entry.aliases ?? []),
+        entry.reference,
+        entry.notes,
+        entry.card?.brand,
+        entry.card?.cardType,
+        entry.card?.cardholderName,
+        entry.card?.last4,
+        entry.idCard?.idType,
+        entry.idCard?.holderName,
+        entry.idCard?.issuer,
+        entry.idCard?.state,
+        entry.idCard?.country,
+        entry.idCard?.last4,
+      ];
+      const hay = metaParts
         .filter(Boolean)
         .join(" ")
         .toLowerCase();
@@ -399,11 +736,14 @@ export class Credentials {
         ...(entry.aliases?.length && { aliases: [...entry.aliases] }),
         ...(entry.reference && { reference: entry.reference }),
         ...((entry.totpSecret || entry.kind === "totp" || entry.ref?.totp || entry.ref?.fieldId === "totp") && { hasTotp: true }),
+        ...(entry.card && { card: { ...entry.card } }),
+        ...(entry.idCard && { idCard: { ...entry.idCard } }),
+        ...(STRUCTURED_KINDS.has(entry.kind) && { fields: availableFieldsOf(entry) }),
         _score: siteScore * 10 + (queryHit ? 3 : 0),
       });
     }
 
-    if (includeManagers && (cleanUrl || cleanQuery)) {
+    if (includeManagers && !STRUCTURED_KINDS.has(cleanKind) && (cleanUrl || cleanQuery)) {
       const linkedKeys = new Set(
         this.vault.entries
           .filter((e) => e.ref?.manager && e.ref?.vaultId && e.ref?.itemId)
@@ -491,9 +831,10 @@ export class Credentials {
     if (!slots.length) return { args, secrets: [] };
     const values = new Map();
     for (const { ref } of slots) {
-      if (values.has(ref.$credential)) continue;
+      const cacheKey = ref.$credential + "\0" + (ref.field ?? "");
+      if (values.has(cacheKey)) continue;
       try {
-        values.set(ref.$credential, await this.read(ref.$credential));
+        values.set(cacheKey, ref.field ? await this.readField(ref.$credential, ref.field) : await this.read(ref.$credential));
       } catch (error) {
         throw new Failure("That credential can't be read right now: " + reason(error));
       }
@@ -501,7 +842,7 @@ export class Credentials {
     const next = structuredClone(args);
     const secrets = new Set();
     for (const { path, ref, prefix } of slots) {
-      const raw = values.get(ref.$credential);
+      const raw = values.get(ref.$credential + "\0" + (ref.field ?? ""));
       const value = filled(prefix ? ref : {}, raw);
       at(next, path.slice(0, -1))[path.at(-1)] = value;
       secrets.add(raw).add(value);

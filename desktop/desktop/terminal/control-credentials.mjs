@@ -21,10 +21,10 @@
 import { holdsReference } from "../savedcredentials.mjs";
 import { ControlError } from "./socket.mjs";
 
-const KINDS = ["api-key", "login", "note"];
+const KINDS = ["api-key", "login", "note", "totp", "payment-card", "id-card"];
 const NOT_FROM_HERE = "A saved credential gets another name, website or kind in the app's window or on a paired phone. From here you can give it a new value, or remove it and save it again.";
 // Each field that the app's save takes for a credential that exists, and that is not its value.
-const SHOWN_AS = ["name", "kind", "username", "website", "notes"];
+const SHOWN_AS = ["name", "kind", "username", "website", "notes", "card", "idCard"];
 const REFUSED = "A saved credential is chosen in the app's window or on a paired phone. From the command line, give the value itself.";
 
 const text = (value, max, what) => {
@@ -58,6 +58,13 @@ const credentialView = (entry) => ({
   source: entry.source ?? "vault",
   ...(entry.reference && { reference: entry.reference }),
   ...(entry.website && { website: entry.website }),
+  ...(entry.card && {
+    card: keep(entry.card, ["cardType", "brand", "last4", "expiryMonth", "expiryYear"]),
+  }),
+  ...(entry.idCard && {
+    idCard: keep(entry.idCard, ["idType", "issuer", "state", "country", "last4", "expiryDate"]),
+  }),
+  ...(Array.isArray(entry.fields) && entry.fields.length > 0 && { fields: entry.fields }),
   createdAt: iso(entry.createdAt),
   updatedAt: iso(entry.updatedAt),
 });
@@ -130,15 +137,30 @@ export function credentialsApi({ workspace, handlers, signIns }) {
     },
     /** A new credential. `value` is its text, and it is dropped once it is stored. Answers the credential without it. */
     async "credentials.save"([input = {}]) {
-      if (input === null || typeof input !== "object" || Array.isArray(input)) throw new ControlError("Give the credential as an object: { name, value, kind?, username?, website?, notes? }.", "BAD_ARGUMENT");
+      if (input === null || typeof input !== "object" || Array.isArray(input)) throw new ControlError("Give the credential as an object: { name, value, kind?, username?, website?, notes?, card?, idCard?, fields? }.", "BAD_ARGUMENT");
       const name = text(input.name, 80, "the credential a name");
       const kind = input.kind === undefined ? "api-key" : input.kind;
       if (!KINDS.includes(kind)) throw new ControlError("A credential's kind is one of: " + KINDS.join(", ") + ".", "BAD_ARGUMENT");
-      if (typeof input.value !== "string" || !input.value.trim()) throw new ControlError("Give the value to save, as text.", "BAD_ARGUMENT");
+      const hasStructuredNumber =
+        (kind === "payment-card" || kind === "id-card") &&
+        typeof input.fields?.number === "string" &&
+        input.fields.number.trim().length > 0;
+      if (!hasStructuredNumber && (typeof input.value !== "string" || !input.value.trim())) {
+        throw new ControlError("Give the value to save, as text.", "BAD_ARGUMENT");
+      }
       const fields = { username: optionalText(input.username, 200, "user name"), website: optionalText(input.website, 300, "website"), notes: optionalText(input.notes, 2000, "notes") };
       // Two with one name could not be told apart by name.
       if ((await saved()).some((entry) => String(entry.name).toLowerCase() === name.toLowerCase())) throw new ControlError("A saved credential is called " + name + " already. Give it a new value with `botkins credentials edit`, or use another name.", "EXISTS");
-      const id = await handlers.saveSavedCredential({ name, kind, value: input.value, ...Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) });
+      const payload = {
+        name,
+        kind,
+        ...(typeof input.value === "string" && { value: input.value }),
+        ...Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)),
+        ...(input.card && typeof input.card === "object" && !Array.isArray(input.card) && { card: input.card }),
+        ...(input.idCard && typeof input.idCard === "object" && !Array.isArray(input.idCard) && { idCard: input.idCard }),
+        ...(input.fields && typeof input.fields === "object" && !Array.isArray(input.fields) && { fields: input.fields }),
+      };
+      const id = await handlers.saveSavedCredential(payload);
       return credentialView((await saved()).find((entry) => entry.id === id) ?? { id, name, kind });
     },
     /** Gives one a new value. `patch` is `{ value }` and nothing else: the name, kind, user name, website and notes of a credential that exists are not for the socket. */

@@ -294,7 +294,7 @@ function cssPathWithinRoot(el) {
   return parts.join(" > ");
 }
 
-const SENSITIVE_FIELD_KINDS = new Set(["password", "secret", "code"]);
+const SENSITIVE_FIELD_KINDS = new Set(["password", "secret", "code", "card-number", "card-cvv", "id-number"]);
 const SECRET_INPUT_REFUSED_ERROR = "This input holds a securely filled value. Submit the form or navigate first.";
 
 function getSecretStore(el, fallbackWin) {
@@ -820,6 +820,7 @@ function selectOptionOnElement(el, opts, win) {
     const needle = cleanText(wantValue).toLowerCase();
     match =
       options.find((o) => cleanText(o.text).toLowerCase() === needle) ||
+      options.find((o) => /^\d+$/.test(needle) && /^\d+$/.test(cleanText(o.value)) && Number(o.value) === Number(needle)) ||
       options.find((o) => cleanText(o.text).toLowerCase().includes(needle)) ||
       null;
   }
@@ -1506,6 +1507,9 @@ export function createDomDriver(win = globalThis) {
 
   function isSecureFieldTypeCompatible(el, kind) {
     const tag = el.tagName.toLowerCase();
+    if (tag === "select") {
+      return ["text", "card-expiry", "card-holder", "date"].includes(kind);
+    }
     if (tag !== "input" && tag !== "textarea") return false;
     const inputType = tag === "input" ? (el.type || "text").toLowerCase() : "";
     const disallowed = new Set([
@@ -1519,9 +1523,7 @@ export function createDomDriver(win = globalThis) {
       "radio",
       "range",
       "color",
-      "date",
       "datetime-local",
-      "month",
       "time",
       "week",
     ]);
@@ -1529,13 +1531,25 @@ export function createDomDriver(win = globalThis) {
     if (kind === "password") {
       return tag === "input" && inputType === "password";
     }
-    if (kind === "code") {
+    if (kind === "code" || kind === "card-cvv") {
       return tag === "input" && ["text", "tel", "number", "password", "search"].includes(inputType);
+    }
+    if (kind === "card-number") {
+      return tag === "input" && ["text", "tel", "number", "password", "search"].includes(inputType);
+    }
+    if (kind === "card-expiry") {
+      return tag === "input" && ["text", "tel", "number", "month", "search"].includes(inputType);
+    }
+    if (kind === "id-number") {
+      return tag === "input" && ["text", "tel", "number", "password", "search"].includes(inputType);
+    }
+    if (kind === "date") {
+      return tag === "input" && ["date", "month", "text", "tel", "number"].includes(inputType);
     }
     if (kind === "secret") {
       return tag === "textarea" || (tag === "input" && ["password", "text", "search"].includes(inputType));
     }
-    // kind === "text" (default)
+    // kind === "text" or "card-holder" (default)
     return tag === "textarea" || (tag === "input" && ["text", "email", "tel", "search", "url", "number"].includes(inputType));
   }
 
@@ -1676,7 +1690,7 @@ export function createDomDriver(win = globalThis) {
       const candidates = [];
       walkSecureTree(doc.documentElement, doc, expectedOrigin, (el, ownerDoc) => {
         const tag = el.tagName.toLowerCase();
-        if (tag !== "input" && tag !== "textarea") return true;
+        if (tag !== "input" && tag !== "textarea" && tag !== "select") return true;
         if (tag === "input" && (el.type || "").toLowerCase() === "hidden") return true;
         if (el.disabled || el.readOnly) return true;
         const elWin = getWin(el, win);
@@ -1754,6 +1768,18 @@ export function createDomDriver(win = globalThis) {
           try {
             el.focus({ preventScroll: true });
           } catch {}
+        }
+        if (el.tagName.toLowerCase() === "select") {
+          const selRes = selectOptionOnElement(el, { value: item.value, text: item.value }, elWin);
+          if (!selRes.ok) {
+            return {
+              ok: false,
+              code: "type_mismatch",
+              error: `Refused to fill select field "${item.key}": matching option not found.`,
+            };
+          }
+          filled.push(item.key);
+          continue;
         }
         setNativeValue(el, item.value, elWin);
         const meta = { kind: item.kind, wasPassword: isPasswordInput(el) };
