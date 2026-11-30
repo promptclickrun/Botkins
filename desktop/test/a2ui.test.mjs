@@ -33,6 +33,7 @@ import {
   isSafeA2uiMediaUrl,
   isSafeA2uiUrl,
   normalizeA2uiTable,
+  stackA2uiTable,
   resolveDynamicString,
   summarizeA2uiSurface,
   validateA2uiActionPayload,
@@ -1744,4 +1745,16 @@ test("normalizeA2uiTable handles canonical arrays, object rows/columns, missing 
   const derivedCols = normalizeA2uiTable([], [{ env: "prod", status: "ok" }]);
   assert.deepEqual(derivedCols.columns, ["env", "status"]);
   assert.deepEqual(derivedCols.rows, [["prod", "ok"]]);
+});
+
+test("stackA2uiTable stacks comparisons by option and other tables by row, and leaves two columns alone", () => {
+  const cmp = stackA2uiTable(["Criterion", "Firebase", "Play"], [["Install today", "Yes", "No"], ["Limit", "500", "100"]]);
+  assert.deepEqual(cmp, [
+    { title: "Firebase", items: [{ label: "Install today", value: "Yes" }, { label: "Limit", value: "500" }] },
+    { title: "Play", items: [{ label: "Install today", value: "No" }, { label: "Limit", value: "100" }] },
+  ]);
+  const byRow = stackA2uiTable(["Env", "Status", "Owner"], [["prod", "ok", "Alfie"]]);
+  assert.deepEqual(byRow, [{ title: "prod", items: [{ label: "Status", value: "ok" }, { label: "Owner", value: "Alfie" }] }]);
+  assert.equal(stackA2uiTable(["Key", "Value"], [["a", "b"]]), null);
+  assert.equal(stackA2uiTable(["A", "B", "C"], []), null);
 });

@@ -57,7 +57,7 @@ import {
   X,
 } from "lucide-react-native";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Image, Modal as RNModal, ScrollView, StyleSheet, Switch, TextInput, View } from "react-native";
+import { Image, Modal as RNModal, ScrollView, StyleSheet, Switch, TextInput, useWindowDimensions, View } from "react-native";
 import { Svg, Circle, Line, Polyline } from "react-native-svg";
 import type { A2uiActionPayload, A2uiComponent, A2uiFunctionRpcPayload, A2uiSurface as A2uiSurfaceData } from "@/link/types";
 import { chatA2uiAction, chatA2uiFunction } from "@/state/link";
@@ -75,6 +75,7 @@ import {
   isSafeA2uiUrl,
   lookupCatalogFunction,
   normalizeA2uiTable,
+  stackA2uiTable,
   resolveActionEvent,
   resolveDynamicBoolean,
   resolveDynamicNumber,
@@ -412,6 +413,8 @@ function MobileInlineVideoPlayer({ url, posterUrl, description }: { url: string;
 
 export function A2uiSurface({ chatId, surface, rich, onOpenChat, onAction, onFunctionRpc }: Props) {
   const { colors, dark } = useTheme();
+  const screen = useWindowDimensions();
+  const portrait = screen.height >= screen.width;
   const [dataModel, setDataModel] = useState<Record<string, unknown>>(() => structuredClone(surface.dataModel ?? {}));
   const [tabSelection, setTabSelection] = useState<Record<string, number>>({});
   const [openModalId, setOpenModalId] = useState<string | null>(null);
@@ -897,6 +900,45 @@ export function A2uiSurface({ chatId, surface, rich, onOpenChat, onAction, onFun
         const rowsRaw = resolveDynamicValue(comp.rows, dataModel, ctx);
         const { columns, rows, maxLens, compactFirst, weights } = normalizeA2uiTable(colsRaw, rowsRaw);
         const colCount = Math.max(columns.length, rows.reduce((m, r) => Math.max(m, r.length), 0));
+        // Portrait: stack the data as label/value groups. Landscape: the matrix.
+        const stacked = portrait ? stackA2uiTable(columns, rows) : null;
+        if (stacked && rows.length > 0) {
+          return (
+            <View accessibilityLabel={a11yLabel || title || "Table"} style={[{ gap: space.sm }, flexStyle]}>
+              {!!title && (
+                <T variant="footnote" weight="600">
+                  {title}
+                </T>
+              )}
+              {stacked.map((group, gi) => (
+                <View
+                  key={gi}
+                  style={{
+                    borderRadius: radius.sm,
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: colors.line,
+                    padding: space.sm,
+                    gap: space.xs,
+                  }}
+                >
+                  <T variant="footnote" weight="600">
+                    {group.title}
+                  </T>
+                  {group.items.map((item, ii) => (
+                    <View key={ii} style={{ flexDirection: "row", gap: space.sm, alignItems: "flex-start" }}>
+                      <T variant="caption" color="muted" style={{ width: "38%", minWidth: 84 }}>
+                        {item.label}
+                      </T>
+                      <T variant="footnote" style={{ flex: 1, minWidth: 0 }}>
+                        {item.value}
+                      </T>
+                    </View>
+                  ))}
+                </View>
+              ))}
+            </View>
+          );
+        }
         const horizontalScroll = colCount >= 4;
         const compactFirstWidth = Math.max(88, Math.min(132, Math.ceil((maxLens[0] || 8) * 8 + 20)));
         const cellStyleFor = (ci: number) => {

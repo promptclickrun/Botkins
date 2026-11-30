@@ -1609,6 +1609,29 @@ export function normalizeA2uiTable(columnsRaw, rowsRaw) {
   return { columns, rows, maxLens, compactFirst, weights };
 }
 
+const COMPARISON_HEADER = /^(criteri(on|a)|features?|attributes?|aspects?|factors?|compare|comparison|vs\.?)$/i;
+
+/**
+ * Restacks a normalized table as label/value groups for a narrow or portrait screen, so it reads
+ * without sideways scrolling. A comparison (blank or "Criterion"/"Feature" first header) becomes one
+ * group per option column; any other table becomes one group per row, titled by its first cell.
+ * Returns null when the table already fits as is (fewer than three columns, or no header).
+ */
+export function stackA2uiTable(columns, rows) {
+  if (!Array.isArray(columns) || columns.length < 3 || !Array.isArray(rows) || rows.length === 0) return null;
+  const comparison = COMPARISON_HEADER.test(String(columns[0] ?? "").trim()) || String(columns[0] ?? "").trim() === "";
+  if (comparison) {
+    return columns.slice(1).map((option, oi) => ({
+      title: option || `Option ${oi + 1}`,
+      items: rows.map((r) => ({ label: r[0] ?? "", value: r[oi + 1] ?? "" })),
+    }));
+  }
+  return rows.map((r, ri) => ({
+    title: r[0] || `Row ${ri + 1}`,
+    items: columns.slice(1).map((label, ci) => ({ label, value: r[ci + 1] ?? "" })),
+  }));
+}
+
 function evaluateFunctionCall(call, dataModel, ctx, depth) {
   const name = call["@call"];
   const args = call.args || {};

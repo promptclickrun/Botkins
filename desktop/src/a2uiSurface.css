@@ -476,6 +476,53 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  container-type: inline-size;
+}
+/* Wide: the matrix. Narrow (under 480px, e.g. the chat in a 760px window): the same data stacked as
+   label/value groups, so nothing scrolls sideways. */
+.a2ui-table-stacked {
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+}
+@container (max-width: 479px) {
+  .a2ui-table-frame.has-stacked {
+    display: none;
+  }
+  .a2ui-table-stacked {
+    display: flex;
+  }
+}
+.a2ui-table-group {
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) - 2px);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.a2ui-table-group-title {
+  font-size: calc(13px * var(--text-scale));
+  color: var(--ink);
+}
+.a2ui-table-group dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(84px, 38%) minmax(0, 1fr);
+  gap: 4px 10px;
+  font-size: calc(12.5px * var(--text-scale));
+}
+.a2ui-table-group dl > div {
+  display: contents;
+}
+.a2ui-table-group dt {
+  color: var(--muted);
+  overflow-wrap: break-word;
+}
+.a2ui-table-group dd {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: break-word;
 }
 .a2ui-table-frame {
   overflow-x: auto;
