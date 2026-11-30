@@ -18,6 +18,23 @@ private struct Catalog: Decodable {
   }
 }
 
+private struct WorkflowCatalog: Decodable {
+  struct Item: Decodable {
+    let id, name: String
+    let description: String?
+    let enabled: Bool
+  }
+  let host, name: String
+  let workflows: [Item]
+
+  static func load(host: String? = nil) async throws -> Self {
+    var fields = ["action": "workflows"]
+    fields["host"] = host
+    let json = try await runShortcut(fields)
+    return try JSONDecoder().decode(Self.self, from: Data(json.utf8))
+  }
+}
+
 private func hosts(in identifiers: [String]) -> Set<String> {
   Set(identifiers.compactMap { id in id.firstIndex(of: "|").map { String(id[..<$0]) } })
 }
@@ -178,6 +195,60 @@ struct ShortcutModel: AppEntity {
       return try identifiers.map { id in
         guard let model = options.first(where: { $0.id == id }) else { throw ShortcutError.message("Choose an available model in the shortcut.") }
         return model
+      }
+    }
+  }
+}
+
+@available(iOS 17.0, *)
+struct ShortcutWorkflow: AppEntity {
+  static let typeDisplayRepresentation: TypeDisplayRepresentation = "Workflow"
+  static let defaultQuery = WorkflowQuery()
+  let host: String
+  let workflowId: String
+  let name: String
+  let summary: String?
+  let computer: String?
+  var id: String { host + "|" + workflowId }
+  var displayRepresentation: DisplayRepresentation {
+    let trimmed = summary?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let subtitle = (trimmed?.isEmpty == false ? trimmed : nil) ?? computer
+    return DisplayRepresentation(
+      title: "\(name)",
+      subtitle: subtitle.map { "\($0)" },
+      image: .init(systemName: "arrow.triangle.branch")
+    )
+  }
+
+  struct WorkflowQuery: EntityQuery {
+    @IntentParameterDependency<RunBotkinsWorkflow>(\.$computer) var intent
+    private func host() -> String? {
+      guard let id = intent?.computer.id, id != ShortcutHost.current.id else { return nil }
+      return id
+    }
+    private func workflows(on host: String?) async throws -> [ShortcutWorkflow] {
+      let catalog = try await WorkflowCatalog.load(host: host)
+      return catalog.workflows.map {
+        ShortcutWorkflow(
+          host: catalog.host,
+          workflowId: $0.id,
+          name: $0.name,
+          summary: $0.description,
+          computer: catalog.name
+        )
+      }
+    }
+    func suggestedEntities() async throws -> [ShortcutWorkflow] {
+      try await workflows(on: host())
+    }
+    func entities(for identifiers: [String]) async throws -> [ShortcutWorkflow] {
+      var options: [ShortcutWorkflow] = []
+      for host in hosts(in: identifiers) { options += try await workflows(on: host) }
+      return try identifiers.map { id in
+        guard let workflow = options.first(where: { $0.id == id }) else {
+          throw ShortcutError.message("Choose a workflow that is still available on the selected computer.")
+        }
+        return workflow
       }
     }
   }

@@ -8,7 +8,21 @@ type Link = Pick<LinkClient, "call">;
 type News = { epoch: string; v: Record<string, number> | null; parts: Record<string, unknown> };
 type Context = { bots?: Bot[]; settings?: Preferences; meta?: Meta };
 
-export type ShortcutSend = { bot?: string; prompt: string; model?: string; effort?: string; wait: boolean; notify: boolean };
+export const MAX_SHORTCUT_ATTACHMENTS = 10;
+export type ShortcutAttachment = { name: string; uri: string };
+export type ShortcutUploadedAttachment = { name: string; path: string };
+export type ShortcutUploader = (link: Link, item: ShortcutAttachment, signal: AbortSignal) => Promise<ShortcutUploadedAttachment>;
+
+export type ShortcutSend = {
+  bot?: string;
+  prompt: string;
+  model?: string;
+  effort?: string;
+  wait: boolean;
+  notify: boolean;
+  attachments?: ShortcutAttachment[];
+  upload?: ShortcutUploader;
+};
 const sync = (link: Link, options = {}) => link.call<News>("link.sync", { steps: "light", appends: {}, ...options });
 
 function selectedBot(bots: Bot[] = [], id?: string) {
@@ -46,12 +60,18 @@ export function shortcutReply(detail: ChatDetail, runId: string): string | undef
 }
 
 export async function sendShortcut(link: Link, input: ShortcutSend, signal: AbortSignal): Promise<string> {
-  if (!input.prompt.trim()) throw new Error("Enter a prompt for the bot.");
+  const attachments = input.attachments ?? [];
+  if (attachments.length > MAX_SHORTCUT_ATTACHMENTS) throw new Error("Attach up to 10 files at a time.");
+  const trimmed = input.prompt.trim();
+  if (!trimmed && !attachments.length) throw new Error("Enter a prompt for the bot.");
   if (input.prompt.length > 32_000) throw new Error("Use a prompt of up to 32,000 characters.");
+  // The computer requires non-empty text with a message, so attachments alone get a plain line.
+  const prompt = trimmed || (attachments.length === 1 ? "See the attached file." : "See the attached files.");
   const initial = await sync(link);
   const { bots, settings, meta } = initial.parts as Context;
   const bot = selectedBot(bots, input.bot);
   if (!input.notify && !meta?.capabilities.includes("quiet-replies-v1")) throw new Error("Update Botkins on your computer to send without a reply notification.");
+  if (attachments.length && meta && !meta.capabilities.includes("uploads-v1")) throw new Error("Update Botkins on your computer to send attachments.");
   let choice;
   if (input.model || input.effort) {
     const { models, defaultProvider } = await modelOptions(link);
@@ -60,12 +80,31 @@ export async function sendShortcut(link: Link, input: ShortcutSend, signal: Abor
     if (input.effort && !model.efforts.includes(input.effort)) throw new Error("Choose a thinking level this model supports.");
     choice = chooseModel(model, input.effort);
   }
+  const uploaded: ShortcutUploadedAttachment[] = [];
+  if (attachments.length) {
+    const uploader: ShortcutUploader =
+      input.upload ??
+      (async (uploadLink, item, uploadSignal) => {
+        const { uploadWithLink } = await import("@/features/chat/uploads");
+        const file = await uploadWithLink(uploadLink, item.uri, item.name, uploadSignal);
+        return { name: file.name, path: file.path };
+      });
+    for (const item of attachments) {
+      signal.throwIfAborted();
+      const file = await uploader(link, item, signal);
+      uploaded.push({ name: file.name || item.name, path: file.path });
+    }
+  }
   signal.throwIfAborted();
   const chat = await link.call<string>("createChat", bot.id);
   signal.throwIfAborted();
   if (choice) await link.call("setModel", "chat", chat, choice);
   signal.throwIfAborted();
-  await link.call("send", chat, input.prompt, input.notify ? {} : { notify: false });
+  const sendOptions = {
+    ...(uploaded.length ? { attachments: uploaded } : {}),
+    ...(!input.notify ? { notify: false as const } : {}),
+  };
+  await link.call("send", chat, prompt, sendOptions);
   if (!input.wait) return "";
 
   // The first user message identifies this turn even if another device starts the next one.

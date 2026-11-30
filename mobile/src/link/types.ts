@@ -1971,6 +1971,7 @@ export type WorkflowStepRun = {
   startedAt?: number | null;
   finishedAt?: number | null;
   summary?: string;
+  outputs?: Record<string, unknown>;
   error?: string;
   errorCode?: string | null;
   githubUncertain?: WorkflowGithubUncertainInfo | null;
@@ -1990,6 +1991,7 @@ export type WorkflowRun = {
   error?: string | null;
   errorCode?: string | null;
   githubUncertain?: WorkflowGithubUncertainInfo | null;
+  context?: Record<string, unknown>;
   steps: Record<string, WorkflowStepRun>;
   pendingApproval?: { nodeId: string; label: string; message: string; noteField?: string | null } | null;
 };

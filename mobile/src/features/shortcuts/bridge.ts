@@ -1,9 +1,10 @@
 import { requireOptionalNativeModule, type EventSubscription } from "expo-modules-core";
 import { AppState } from "react-native";
+import type { ShortcutAttachment } from "./chat";
 
 type Fields = {
   id: string;
-  action: "hosts" | "catalog" | "send" | "voice" | "open";
+  action: "hosts" | "catalog" | "send" | "voice" | "open" | "workflows" | "workflow";
   host?: string;
   bot?: string;
   botHost?: string;
@@ -12,6 +13,9 @@ type Fields = {
   model?: string;
   effort?: string;
   prompt?: string;
+  attachments?: string;
+  workflow?: string;
+  inputs?: string;
   wait?: string;
   notify?: string;
   models?: string;
@@ -23,6 +27,26 @@ type Native = {
   addListener(name: "changed", fn: (event: { finished: string }) => void): EventSubscription;
 };
 const native = requireOptionalNativeModule<Native>("BotkinsShortcuts");
+
+function parseAttachments(raw?: string): ShortcutAttachment[] {
+  if (!raw?.trim()) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("The shortcut attachments could not be read.");
+  }
+  if (!Array.isArray(parsed)) throw new Error("The shortcut attachments could not be read.");
+  const items: ShortcutAttachment[] = [];
+  for (const entry of parsed) {
+    if (!entry || typeof entry !== "object") continue;
+    const { name, uri } = entry as Record<string, unknown>;
+    if (typeof uri === "string" && uri.trim()) {
+      items.push({ name: typeof name === "string" && name.trim() ? name.trim() : "attachment", uri });
+    }
+  }
+  return items;
+}
 
 async function run(fields: Fields, signal: AbortSignal): Promise<string> {
   if (fields.action === "hosts") {
@@ -40,13 +64,31 @@ async function run(fields: Fields, signal: AbortSignal): Promise<string> {
     return "";
   }
   const { shortcutLink } = await import("@/state/link");
-  const { sendShortcut, shortcutCatalog } = await import("./chat");
   const { host, name, link } = await shortcutLink(fields.host);
   try {
     signal.throwIfAborted();
+    if (fields.action === "workflows") {
+      const { shortcutWorkflows } = await import("./workflow");
+      return JSON.stringify({ host, name, ...(await shortcutWorkflows(link)) });
+    }
+    if (fields.action === "workflow") {
+      const { runWorkflowShortcut } = await import("./workflow");
+      return await runWorkflowShortcut(link, { workflow: fields.workflow ?? "", inputs: fields.inputs, wait: fields.wait === "yes" }, signal);
+    }
+    const { sendShortcut, shortcutCatalog } = await import("./chat");
     if (fields.action === "catalog") return JSON.stringify({ host, name, ...(await shortcutCatalog(link, fields.models === "yes")) });
     if (fields.modelHost && fields.modelHost !== host) throw new Error("Choose a model from the agent’s computer.");
-    return await sendShortcut(link, { ...fields, prompt: fields.prompt ?? "", wait: fields.wait === "yes", notify: fields.notify !== "no" }, signal);
+    return await sendShortcut(
+      link,
+      {
+        ...fields,
+        prompt: fields.prompt ?? "",
+        attachments: parseAttachments(fields.attachments),
+        wait: fields.wait === "yes",
+        notify: fields.notify !== "no",
+      },
+      signal,
+    );
   } finally {
     link.stop();
   }
