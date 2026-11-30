@@ -707,6 +707,19 @@ export function rescopeResult(name, hostId, result) {
     };
   }
   if (name === "forkChat" && typeof result === "string") return s(result);
+  // Artifacts keep their host's IDs scoped, so a later read, thumbnail or copy goes back to it.
+  const scopeArtifact = (item) => item && typeof item === "object" ? {
+    ...item,
+    ...(hasText(item.id) && { id: s(item.id) }),
+    ...(hasText(item.botId) && { botId: s(item.botId) }),
+    ...(hasText(item.chatId) && { chatId: s(item.chatId) }),
+  } : item;
+  if ((name === "artifacts.list" || name === "artifacts.resolve") && result && typeof result === "object" && Array.isArray(result.items)) {
+    return { ...result, items: result.items.map(scopeArtifact) };
+  }
+  if (name === "artifacts.read" && result && typeof result === "object" && result.artifact) {
+    return { ...result, artifact: scopeArtifact(result.artifact) };
+  }
   if (name === "chat.cardAction" && result && typeof result === "object") {
     return {
       ...result,

@@ -147,6 +147,7 @@ for (const name of [
   "thumbnailChatPath",
   "artifactMedia",
   "closeArtifactMedia",
+  "artifactCopy",
   "models",
   "setModel",
   "setPreferences",

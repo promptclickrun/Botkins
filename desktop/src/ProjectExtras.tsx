@@ -195,11 +195,9 @@ export function ProjectArtifacts({ state, project, openChat }: { state: State; p
                 {paged.visible.map((item) => (
                   <li key={item.id}>
                     <ArtifactLine state={state} item={item} />
-                    {(!remote || item.url) && (
-                      <button type="button" className="secondary" aria-label={"Open " + item.name} onClick={() => act(item.url ? api.openLink(item.url) : api.openChatPath(item.path, "open"))}>
-                        {item.url ? "Open on claude.ai" : "Open"}
-                      </button>
-                    )}
+                    <button type="button" className="secondary" aria-label={"Open " + item.name} onClick={() => act(item.url ? api.openLink(item.url) : remote || item.id.startsWith("rh~") ? api.artifactCopy(item.id, "open") : api.openChatPath(item.path, "open"))}>
+                      {item.url ? "Open on claude.ai" : "Open"}
+                    </button>
                     {item.chatId && state.chats.some((c) => c.id === item.chatId) && (
                       <button type="button" className="icon-button" aria-label={"Go to the chat of " + item.name} title="Go to chat" onClick={() => openChat(item.chatId!, item.messageIndex)}>
                         <MessageCircle size={16} />

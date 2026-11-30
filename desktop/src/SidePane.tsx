@@ -555,8 +555,12 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; cha
     for (const item of items.filter((i) => (i.kind === "image" || i.kind === "video" || i.mime === "application/pdf") && !thumbs[i.id])) artifactThumbnail(item.id, { size: 160 }).then((image) => image && setThumbs((old) => ({ ...old, [item.id]: `data:${image.mime};base64,${image.data}` }))).catch(() => {});
   }, [items]);
   const enterFolder = (item: Artifact) => { setSelected(item); setSelectedLocal(false); setFolder(item); };
-  const open = (item: Artifact) => void (item.url ? artifactApi().openLink(item.url) : artifactApi().openChatPath(item.path, "open")).catch(() => {});
-  const reveal = (item: Artifact) => void artifactApi().openChatPath(item.path, "reveal").catch(() => {});
+  // A file on another computer is copied here to open or save; its path means nothing on this one.
+  const elsewhere = (item: Artifact) => !!state.remote?.using || item.id.startsWith("rh~");
+  const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
+  const open = (item: Artifact) => void (item.url ? artifactApi().openLink(item.url) : elsewhere(item) ? artifactApi().artifactCopy(item.id, "open") : artifactApi().openChatPath(item.path, "open")).catch(fail);
+  const reveal = (item: Artifact) => void artifactApi().openChatPath(item.path, "reveal").catch(fail);
+  const save = (item: Artifact) => void artifactApi().artifactCopy(item.id, "save").catch(fail);
   const hasMore = botIds.some((botId) => !!nextCursors[botId]);
   const rows = items.map((item) => (
     <ArtifactRow
@@ -566,7 +570,8 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; cha
       thumbnail={thumbs[item.id]}
       onSelect={() => item.kind === "folder" ? enterFolder(item) : (setSelected(item), setSelectedLocal(false))}
       onOpen={() => open(item)}
-      onReveal={() => reveal(item)}
+      onReveal={elsewhere(item) ? undefined : () => reveal(item)}
+      onSave={item.url ? undefined : () => save(item)}
       onChat={item.chatId && openChat ? () => openChat(item.chatId!, item.messageIndex) : undefined}
       onProject={projectsOffered ? () => setToProject(item) : undefined}
       onContextMenu={(event) => {
@@ -608,7 +613,8 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; cha
           menu={contextMenu}
           onClose={() => setContextMenu(null)}
           onOpen={() => { open(contextMenu.item); setContextMenu(null); }}
-          onReveal={() => { reveal(contextMenu.item); setContextMenu(null); }}
+          onReveal={elsewhere(contextMenu.item) ? undefined : () => { reveal(contextMenu.item); setContextMenu(null); }}
+          onSave={contextMenu.item.url ? undefined : () => { save(contextMenu.item); setContextMenu(null); }}
           onProject={projectsOffered ? () => { setToProject(contextMenu.item); setContextMenu(null); } : undefined}
         />
       )}
@@ -617,7 +623,7 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; cha
   );
 }
 
-function ArtifactRow({ item, selected, thumbnail, onSelect, onOpen, onReveal, onChat, onProject, onContextMenu }: { item: Artifact; selected: boolean; thumbnail?: string; onSelect: () => void; onOpen: () => void; onReveal: () => void; onChat?: () => void; onProject?: () => void; onContextMenu: (event: React.MouseEvent<HTMLLIElement>) => void }) {
+function ArtifactRow({ item, selected, thumbnail, onSelect, onOpen, onReveal, onSave, onChat, onProject, onContextMenu }: { item: Artifact; selected: boolean; thumbnail?: string; onSelect: () => void; onOpen: () => void; onReveal?: () => void; onSave?: () => void; onChat?: () => void; onProject?: () => void; onContextMenu: (event: React.MouseEvent<HTMLLIElement>) => void }) {
   const Icon = artifactIcon(item);
   return <li className={selected ? "selected" : ""} onDoubleClick={onOpen} onContextMenu={onContextMenu}>
     <button type="button" className="artifact-row" onClick={onSelect}>
@@ -627,15 +633,16 @@ function ArtifactRow({ item, selected, thumbnail, onSelect, onOpen, onReveal, on
         <small>{[artifactSourceLabel[item.source], readableSize(item.size), readableTime(item.time), item.chatTitle].filter(Boolean).join(" · ")}</small>
       </span>
     </button>
-    {selected && <div className="artifact-actions"><button type="button" onClick={onOpen}>{item.url ? "Open on claude.ai" : "Open"}</button><button type="button" onClick={onReveal}>Show in folder</button>{onChat && <button type="button" onClick={onChat}>Go to message</button>}{onProject && <button type="button" onClick={onProject}>Add to a project…</button>}</div>}
+    {selected && <div className="artifact-actions"><button type="button" onClick={onOpen}>{item.url ? "Open on claude.ai" : "Open"}</button>{onSave && item.kind !== "folder" && <button type="button" onClick={onSave}>Save a copy…</button>}{onReveal && <button type="button" onClick={onReveal}>Show in folder</button>}{onChat && <button type="button" onClick={onChat}>Go to message</button>}{onProject && <button type="button" onClick={onProject}>Add to a project…</button>}</div>}
   </li>;
 }
 
-function ArtifactMenu({ menu, onClose, onOpen, onReveal, onProject }: { menu: { item: Artifact; x: number; y: number }; onClose: () => void; onOpen: () => void; onReveal: () => void; onProject?: () => void }) {
+function ArtifactMenu({ menu, onClose, onOpen, onReveal, onSave, onProject }: { menu: { item: Artifact; x: number; y: number }; onClose: () => void; onOpen: () => void; onReveal?: () => void; onSave?: () => void; onProject?: () => void }) {
   return <div className="artifact-menu" role="menu" style={{ left: menu.x, top: menu.y }} onMouseLeave={onClose}>
     <button type="button" role="menuitem" onClick={onOpen}>Open</button>
     <button type="button" role="menuitem" onClick={() => { void navigator.clipboard?.writeText(menu.item.path); onClose(); }}>Copy path</button>
-    <button type="button" role="menuitem" onClick={onReveal}>Show in folder</button>
+    {onSave && menu.item.kind !== "folder" && <button type="button" role="menuitem" onClick={onSave}>Save a copy…</button>}
+    {onReveal && <button type="button" role="menuitem" onClick={onReveal}>Show in folder</button>}
     <button type="button" role="menuitem" onClick={onClose}>Preview in Artifacts</button>
     {onProject && <button type="button" role="menuitem" onClick={onProject}>Add to a project…</button>}
   </div>;
