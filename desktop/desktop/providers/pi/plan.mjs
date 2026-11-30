@@ -173,6 +173,7 @@ export function planFromOmpPhases(phases, existingPlan = null, { allowEmpty = fa
 /** The `update_plan` tool for Pi and OMP sessions: saves rows + explicit dependencies and notifies Botkins. */
 export function updatePlanTool(session) {
   return defineTool("update_plan", {
+    family: "projects",
     description:
       "Update this chat's in-turn progress checklist only; does not create, queue, or start Task Board jobs (use task_create for board tasks). Send the whole list of steps each time (up to " + PLAN_LIMIT + "), with each step's status: pending, in_progress or completed, and optional dependsOn step ids for real prerequisites (never invent dependencies). Update it as you finish steps. An empty list clears the plan.",
     parameters: {

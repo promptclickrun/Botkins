@@ -106,7 +106,7 @@ test("the skill teaches the rule for a yes and the rule for secrets, and only co
       continue;
     }
     const found = find(path);
-    assert.ok(found && !found.command.commands, "`botkins " + words.join(" ") + "` is a command (" + (found ? found.path.join(" ") : "none") + ")");
+    assert.ok(found && typeof found.command.run === "function", "`botkins " + words.join(" ") + "` is a command (" + (found ? found.path.join(" ") : "none") + ")");
     seen.push(found.path.join(" "));
   }
   for (const needed of ["status", "logs", "bots list", "bots tools", "routines add", "plugins install", "plugins show", "credentials save", "sharing link", "team invite"])

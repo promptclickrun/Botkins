@@ -341,6 +341,27 @@ export function toolsApi({ workspace, handlers, bot, signIns, log }) {
       }
       return botTools(bot(found.id));
     },
+    /** Per-bot tool policy grouped by family (`botkins bots tools list <bot>`). */
+    async "bots.toolPolicy.list"([ref]) {
+      const found = bot(ref);
+      const summary = await handlers.botTools(found.id);
+      return { id: found.id, name: found.name, ...summary };
+    },
+    /** Sets a bot's tool policy for a family or tool (`botkins bots tools set <bot> <family|tool> <always|deferred|off>`). */
+    async "bots.toolPolicy.set"([ref, target, setting, options]) {
+      const found = bot(ref);
+      const cleanTarget = text(target, 120, "a tool name or family");
+      const cleanSetting = setting === null ? null : text(setting, 32, "a setting (always, deferred, off, or default)").toLowerCase();
+      if (cleanSetting !== null && !["always", "deferred", "off", "default"].includes(cleanSetting)) {
+        throw new ControlError("Setting must be always, deferred, off, or default.", "BAD_ARGUMENT");
+      }
+      try {
+        const summary = await handlers.setBotToolPolicy(found.id, cleanTarget, cleanSetting, options && typeof options === "object" ? options : {});
+        return { id: found.id, name: found.name, target: cleanTarget, setting: cleanSetting ?? "default", ...summary };
+      } catch (error) {
+        throw new ControlError(String(error?.message ?? error), "BAD_ARGUMENT");
+      }
+    },
     /** Which projects a bot may use. */
     "bots.access": ([ref]) => access(bot(ref)),
     /** Sets which projects a bot may use: { all: true }, or { projects: [name or id…] }. */

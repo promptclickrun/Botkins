@@ -1,0 +1,298 @@
+import { type Href, router, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { useCallback, useEffect, useState } from "react";
+import { View } from "react-native";
+import type { BotToolFamilySummary, BotToolSetting, BotToolsSummary } from "@/link/types";
+import { useBot, useCapability } from "@/state/hooks";
+import { api, attempt } from "@/state/link";
+import { EmptyState, Group, Label, LoadingGrid, Page, Row, Segmented, space, T, useTheme } from "@/ui";
+
+export const TOOL_POLICY_CAPABILITY = "tool-policy-v1";
+
+const CHOICES: { value: BotToolSetting; label: string }[] = [
+  { value: "always", label: "Always" },
+  { value: "deferred", label: "On demand" },
+  { value: "off", label: "Off" },
+];
+
+// Shared per-bot cache so pushing into a family or popping back renders instantaneously with no flicker.
+const summaryCache = new Map<string, BotToolsSummary>();
+const listeners = new Set<() => void>();
+const notify = () => {
+  for (const listener of listeners) listener();
+};
+
+function familySubtitle(family: BotToolFamilySummary): string {
+  const { total, always, deferred, off } = family.counts;
+  if (total === 0) return "No tools";
+  if (always === total) return "Always";
+  if (deferred === total) return "On demand";
+  if (off === total) return "Off";
+  const parts: string[] = [];
+  if (always) parts.push(`${always} always`);
+  if (deferred) parts.push(`${deferred} on demand`);
+  if (off) parts.push(`${off} off`);
+  return parts.join(" · ");
+}
+
+function applyOptimistic(
+  summary: BotToolsSummary,
+  scope: "family" | "tool",
+  target: string,
+  setting: BotToolSetting,
+): BotToolsSummary {
+  const families = summary.families.map((fam) => {
+    if (scope === "family" && fam.id !== target) return fam;
+    const tools = fam.tools.map((tool) => {
+      if (scope === "tool") {
+        if (tool.name !== target) return tool;
+        return { ...tool, setting, source: "tool" as const };
+      }
+      if (tool.source === "tool") return tool;
+      return { ...tool, setting, source: "family" as const };
+    });
+    const counts = tools.reduce(
+      (acc, t) => ({
+        total: acc.total + 1,
+        always: acc.always + (t.setting === "always" ? 1 : 0),
+        deferred: acc.deferred + (t.setting === "deferred" ? 1 : 0),
+        off: acc.off + (t.setting === "off" ? 1 : 0),
+      }),
+      { total: 0, always: 0, deferred: 0, off: 0 },
+    );
+    return {
+      ...fam,
+      setting: scope === "family" ? setting : fam.setting,
+      counts,
+      tools,
+    };
+  });
+  const counts = families.reduce(
+    (acc, f) => ({
+      total: acc.total + f.counts.total,
+      always: acc.always + f.counts.always,
+      deferred: acc.deferred + f.counts.deferred,
+      off: acc.off + f.counts.off,
+    }),
+    { total: 0, always: 0, deferred: 0, off: 0 },
+  );
+  return { ...summary, families, counts };
+}
+
+function useBotToolsSummary(botId: string | undefined, supported: boolean) {
+  const [summary, setSummary] = useState<BotToolsSummary | null>(() => (botId ? summaryCache.get(botId) ?? null : null));
+  const [loading, setLoading] = useState<boolean>(() => !summary);
+
+  useEffect(() => {
+    const sync = () => {
+      if (!botId) return;
+      const cached = summaryCache.get(botId) ?? null;
+      setSummary(cached);
+      if (cached) setLoading(false);
+    };
+    listeners.add(sync);
+    sync();
+    return () => {
+      listeners.delete(sync);
+    };
+  }, [botId]);
+
+  const refresh = useCallback(async () => {
+    if (!botId || !supported) {
+      setLoading(false);
+      return;
+    }
+    if (!summaryCache.has(botId)) setLoading(true);
+    const data = await attempt(api.botTools(botId));
+    if (data) {
+      summaryCache.set(botId, data);
+      notify();
+    }
+    setLoading(false);
+  }, [botId, supported]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void refresh();
+    }, [refresh]),
+  );
+
+  const setPolicy = useCallback(
+    (scope: "family" | "tool", target: string, setting: BotToolSetting) => {
+      if (!botId) return;
+      const previous = summaryCache.get(botId);
+      if (previous) {
+        summaryCache.set(botId, applyOptimistic(previous, scope, target, setting));
+        notify();
+      }
+      void attempt(api.setBotToolPolicy(botId, target, setting, { scope })).then((fresh) => {
+        if (fresh) {
+          summaryCache.set(botId, fresh);
+          notify();
+        } else if (previous) {
+          summaryCache.set(botId, previous);
+          notify();
+        }
+      });
+    },
+    [botId],
+  );
+
+  return { summary, loading, setPolicy };
+}
+
+/** Per-bot Tools screen: one short grouped list of tool families with counts and chevrons. */
+export default function BotToolsScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const bot = useBot(id);
+  const supported = useCapability(TOOL_POLICY_CAPABILITY);
+  const { summary, loading } = useBotToolsSummary(bot?.id, supported);
+
+  if (!bot) {
+    return (
+      <Page title="Tools">
+        <EmptyState title="This bot is gone" />
+      </Page>
+    );
+  }
+
+  if (!supported) {
+    return (
+      <Page title="Tools" caption={bot.name}>
+        <EmptyState title="Update your computer" text="Update Botkins on your computer to manage per-bot tool policy." />
+      </Page>
+    );
+  }
+
+  return (
+    <Page title="Tools" caption={bot.name}>
+      {loading && !summary ? (
+        <LoadingGrid label="Loading tools" />
+      ) : !summary || summary.families.length === 0 ? (
+        <EmptyState title="No tools found" text="No tools are registered in this workspace catalog yet." />
+      ) : (
+        <View>
+          <Label>Tool families</Label>
+          <Group>
+            {summary.families.map((family) => (
+              <Row
+                key={family.id}
+                title={family.label}
+                subtitle={familySubtitle(family)}
+                value={String(family.counts.total)}
+                chevron
+                onPress={() =>
+                  router.push(
+                    (`/bot/${encodeURIComponent(bot.id)}/tools/${encodeURIComponent(family.id)}`) as Href,
+                  )
+                }
+              />
+            ))}
+          </Group>
+          <T variant="footnote" color="muted" style={{ marginTop: space.sm, paddingHorizontal: space.xs }}>
+            Choose which tool families {bot.name} loads always, on demand, or leaves off.
+          </T>
+        </View>
+      )}
+    </Page>
+  );
+}
+
+/** Family detail screen: lists every tool in a family with an immediate Always / On demand / Off control. */
+export function BotToolsFamilyScreen() {
+  const { id, family: familyId } = useLocalSearchParams<{ id: string; family: string }>();
+  const bot = useBot(id);
+  const supported = useCapability(TOOL_POLICY_CAPABILITY);
+  const { colors } = useTheme();
+  const { summary, loading, setPolicy } = useBotToolsSummary(bot?.id, supported);
+
+  if (!bot) {
+    return (
+      <Page title="Tools">
+        <EmptyState title="This bot is gone" />
+      </Page>
+    );
+  }
+
+  if (loading && !summary) {
+    return (
+      <Page title="Tools" caption={bot.name}>
+        <LoadingGrid label="Loading tools" />
+      </Page>
+    );
+  }
+
+  const family = summary?.families.find((entry) => entry.id === familyId);
+  if (!family) {
+    return (
+      <Page title="Tools" caption={bot.name}>
+        <EmptyState title="Family not found" action="Go back" onAction={() => router.back()} />
+      </Page>
+    );
+  }
+
+  const familyUniform: BotToolSetting =
+    family.counts.always === family.counts.total
+      ? "always"
+      : family.counts.off === family.counts.total
+        ? "off"
+        : family.setting ?? "deferred";
+
+  return (
+    <Page title={family.label} caption={`${bot.name} · ${family.counts.total} ${family.counts.total === 1 ? "tool" : "tools"}`}>
+      {family.tools.length > 1 && (
+        <View>
+          <Label>Family default</Label>
+          <Group>
+            <View style={{ padding: space.md, gap: space.sm }}>
+              <T variant="footnote" color="muted">
+                Applies to tools in {family.label} without a per-tool override.
+              </T>
+              <Segmented
+                options={CHOICES}
+                value={familyUniform}
+                onChange={(setting) => setPolicy("family", family.id, setting)}
+              />
+            </View>
+          </Group>
+        </View>
+      )}
+
+      <View>
+        <Label>Tools</Label>
+        <Group>
+          {family.tools.map((tool, index) => (
+            <View
+              key={tool.name}
+              style={{
+                padding: space.md,
+                gap: space.sm,
+                borderTopWidth: index === 0 ? 0 : 1,
+                borderTopColor: colors.line,
+              }}
+            >
+              <View style={{ gap: 2 }}>
+                <T variant="callout" weight="600" numberOfLines={1}>
+                  {tool.name}
+                </T>
+                {!!tool.shortDescription && (
+                  <T variant="footnote" color="muted" numberOfLines={2}>
+                    {tool.shortDescription}
+                  </T>
+                )}
+              </View>
+              <Segmented
+                options={CHOICES}
+                value={tool.setting}
+                onChange={(setting) => setPolicy("tool", tool.name, setting)}
+              />
+            </View>
+          ))}
+        </Group>
+      </View>
+    </Page>
+  );
+}

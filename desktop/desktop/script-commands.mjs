@@ -271,6 +271,7 @@ export function scriptCommandTools(ws, bot, chat, run, task) {
   const string = { type: "string" };
   return [
     defineTool("script_command_list", {
+      family: "scriptCommands",
       description: "List the script commands on this computer: slash commands that run a script with no model. Each has its name, what it is for, whether it is on, and its script.",
       parameters: { type: "object", properties: {}, additionalProperties: false },
       handler: () => {
@@ -281,6 +282,7 @@ export function scriptCommandTools(ws, bot, chat, run, task) {
       },
     }),
     defineTool("script_command_create", {
+      family: "scriptCommands",
       description:
         "Propose a script command: a slash command that runs a script on this computer with no model, for a workflow that repeats. The person is shown the command's name and the whole script and decides; nothing is saved until they approve. " +
         "The script is a shell script (PowerShell on Windows) that runs in the chat's project folder, or in your own folder. The words typed after the command's name are in $BOTKINS_ARGS and on standard input. Print what the person should see. " +

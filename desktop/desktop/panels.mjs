@@ -555,6 +555,7 @@ export class Panels {
     };
     const tool = (name, description, properties, required, handler) =>
       defineTool(name, {
+        family: "panels",
         description,
         parameters: object(properties, required),
         skipPermission: true,

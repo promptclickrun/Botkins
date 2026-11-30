@@ -63,6 +63,7 @@ export class PhoneTools {
       .filter((tool) => tool.readOnly === true || attended)
       .map((tool) =>
         defineTool(tool.name, {
+          family: "phone",
           description: tool.description,
           parameters: tool.parameters,
           // Only a tool the link itself marks as looking skips the approval.

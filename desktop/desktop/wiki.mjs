@@ -1062,6 +1062,7 @@ export class Wiki {
     let changes = 0;
     const tool = (name, description, properties, required, handler) =>
       defineTool(name, {
+        family: "wiki",
         description,
         parameters: { type: "object", properties, required, additionalProperties: false },
         handler: (args) => {

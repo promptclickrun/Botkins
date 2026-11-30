@@ -463,8 +463,8 @@ export class Projects {
     };
   }
   /** todo_list, todo_add, todo_update and project_info, for a chat in a project the bot may use. */
-  tools(bot, chat, run, task) {
-    if (!this.projectOf(chat)) return [];
+  tools(bot, chat, run, task, { catalog = false } = {}) {
+    if (!catalog && !this.projectOf(chat)) return [];
     const current = () => {
       const p = this.projectOf(chat);
       if (!p) throw new Error("This chat is no longer in a project.");
@@ -473,6 +473,7 @@ export class Projects {
     };
     const tool = (name, description, properties, required, handler) =>
       defineTool(name, {
+        family: "projects",
         description,
         parameters: { type: "object", properties, required, additionalProperties: false },
         skipPermission: true,

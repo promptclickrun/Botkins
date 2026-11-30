@@ -284,6 +284,8 @@ for (const name of [
   "removeSkillFolder",
   "revealSkill",
   "setBotIntegrations",
+  "botTools",
+  "setBotToolPolicy",
   "botMemory",
   "setBotMemory",
   "mentionables",

@@ -202,6 +202,7 @@ export class Board {
     };
     const tool = (name, description, properties, required, handler) =>
       defineTool(name, {
+        family: "board",
         description,
         parameters: { type: "object", properties, required, additionalProperties: false },
         skipPermission: true,

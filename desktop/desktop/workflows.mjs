@@ -2921,19 +2921,19 @@ export class Workflows {
   }
 
   /** Bot tools for building, editing, pausing, resuming, and running workflows live. */
-  tools(bot, chat, run, task) {
+  tools(bot, chat, run, task, { catalog = false } = {}) {
     const wf = this;
     const tools = [];
 
     // When this turn IS a workflow agent step with declared output fields, expose `workflow_answer`.
-    if (run?.workflowRunId && run?.workflowNodeId) {
-      const waiter = this.waitingTurns.get(run.id);
-      const workflow = this.all.find((w) => w.id === this.runs.find((r) => r.id === run.workflowRunId)?.workflowId);
+    if (catalog || (run?.workflowRunId && run?.workflowNodeId)) {
+      const workflow = catalog ? null : this.all.find((w) => w.id === this.runs.find((r) => r.id === run.workflowRunId)?.workflowId);
       const stepNode = workflow?.nodes.find((n) => n.id === run.workflowNodeId);
       const declared = Array.isArray(stepNode?.config?.outputFields) ? stepNode.config.outputFields : [];
-      if (declared.length) {
+      if (catalog || declared.length) {
         tools.push(
           defineTool("workflow_answer", {
+            family: "workflows",
             description:
               "Submit the structured output fields for the current workflow step. Call once when you have the required fields.",
             parameters: {
@@ -2999,6 +2999,7 @@ export class Workflows {
 
     tools.push(
       defineTool("workflow_list", {
+        family: "workflows",
         description:
           "List all event-based Workflows with their paused/active state, trigger kinds, step counts, and latest run status.",
         parameters: { type: "object", properties: {} },
@@ -3018,6 +3019,7 @@ export class Workflows {
         ),
       }),
       defineTool("workflow_get", {
+        family: "workflows",
         description: "Inspect one workflow's nodes, edges, available fields per step, and recent runs.",
         parameters: {
           type: "object",
@@ -3034,6 +3036,7 @@ export class Workflows {
         }),
       }),
       defineTool("workflow_create", {
+        family: "workflows",
         description:
           "Create an event-based Workflow graph and show it live on the Routines › Workflows canvas. Rejects invalid graphs or broken/ambiguous {{field}} references; trigger fields are fixed per trigger kind (task: id,title,bot,from,to,result,problem,priority; schedule: local_date,local_time,weekday,run_time,timezone; manual: run_time,triggered_by; routine: routine_id,routine_name,bot,status,result,run_id,finished_at; chat: chat_id,chat_title,bot,sender,text,time; webhook: body,payload,method,received_at; github: event,repository,number,pull_request,title,body,url,state,author,sender,author_association,labels,added_label,assignees,base_branch,head_branch,head_sha,merged,review_state,review_body,comment_body,comment_url,check_conclusion,mention; channel: channel,connection,conversation,sender,text,isDirect,mentionsBot).",
         parameters: {
@@ -3050,6 +3053,7 @@ export class Workflows {
         handler: record("workflow_create", async (args) => wf.create(args, { strictFields: true })),
       }),
       defineTool("workflow_update", {
+        family: "workflows",
         description:
           "Update an existing workflow's name, description, nodes, edges, or enabled state; updates the open canvas live and rejects broken or ambiguous {{field}} references.",
         parameters: {
@@ -3067,6 +3071,7 @@ export class Workflows {
         handler: record("workflow_update", async ({ id, ...patch }) => wf.update(id, patch, { strictFields: true })),
       }),
       defineTool("workflow_run", {
+        family: "workflows",
         description:
           "Start a manual run of a workflow immediately (works even when the workflow is paused) and return the new run ID.",
         parameters: {
@@ -3083,6 +3088,7 @@ export class Workflows {
         }),
       }),
       defineTool("workflow_pause", {
+        family: "workflows",
         description:
           "Pause a workflow so event and schedule triggers stop firing (manual runs still work; missed schedule runs are skipped on resume).",
         parameters: {
@@ -3096,6 +3102,7 @@ export class Workflows {
         }),
       }),
       defineTool("workflow_resume", {
+        family: "workflows",
         description: "Resume a paused workflow so event and schedule triggers fire again (missed schedule occurrences during pause are skipped).",
         parameters: {
           type: "object",
@@ -3108,6 +3115,7 @@ export class Workflows {
         }),
       }),
       defineTool("workflow_delete", {
+        family: "workflows",
         description: "Delete a workflow permanently when the person asks.",
         parameters: {
           type: "object",

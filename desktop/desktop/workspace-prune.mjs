@@ -538,6 +538,7 @@ export function runWorkspacePrune(ws, rawOptions = {}, { now = Date.now() } = {}
     try {
       ws.sqlite.db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
       ws.sqlite.db.exec("VACUUM;");
+      ws.sqlite.db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
     } catch {
       // Best-effort compaction; freed pages remain reusable even if VACUUM is skipped.
     }

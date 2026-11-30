@@ -26,7 +26,7 @@ import { isBackgroundStep } from "./link/activity-steps.mjs";
 import { readWorkspace } from "./workspace-file.mjs";
 
 export const WORKSPACE_DB_FILENAME = "workspace.db";
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 /** Steps whose input/output are small or rendered inline in the chat transcript. */
 const KEEPS_STEP_TEXT = /^(ask_user|ask)$/i;
@@ -191,14 +191,47 @@ CREATE INDEX IF NOT EXISTS idx_workflow_runs_status ON workflow_runs(status);
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_created ON workflow_runs(created_at);
 `;
 
+const MIGRATION_V2_SQL = `
+CREATE TABLE IF NOT EXISTS tool_catalog (
+  name TEXT PRIMARY KEY,
+  family TEXT NOT NULL,
+  short_description TEXT NOT NULL,
+  full_definition_json TEXT NOT NULL,
+  hash TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS bot_tool_policy (
+  bot_id TEXT NOT NULL,
+  scope TEXT NOT NULL CHECK (scope IN ('family', 'tool')),
+  target TEXT NOT NULL,
+  setting TEXT NOT NULL CHECK (setting IN ('always', 'deferred', 'off')),
+  PRIMARY KEY (bot_id, scope, target)
+);
+
+CREATE TABLE IF NOT EXISTS tool_usage (
+  bot_id TEXT NOT NULL,
+  tool TEXT NOT NULL,
+  count INTEGER NOT NULL DEFAULT 0,
+  last_used INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (bot_id, tool)
+);
+
+CREATE INDEX IF NOT EXISTS idx_tool_catalog_family ON tool_catalog(family);
+CREATE INDEX IF NOT EXISTS idx_bot_tool_policy_bot ON bot_tool_policy(bot_id);
+CREATE INDEX IF NOT EXISTS idx_tool_usage_bot ON tool_usage(bot_id);
+`;
+
 const TABLE_COLLECTION_KEYS = new Set([
   "bots", "chats", "runs", "tasks", "notes", "projects", "spaces", "panels", "workflows", "workflowRuns",
 ]);
 
-/** Keys that are transient / never persisted into kv. */
+/** Keys that are transient / stored in dedicated tables rather than kv. */
 const SKIP_KV_KEYS = new Set([
   ...TABLE_COLLECTION_KEYS,
   "turnCheckpointBase",
+  "toolPolicies",
+  "toolUsage",
 ]);
 
 function setPrivateMode(filePath) {
@@ -323,7 +356,25 @@ export function openWorkspaceDb(dbPath) {
   db.exec("PRAGMA foreign_keys = ON;");
   db.exec("PRAGMA busy_timeout = 5000;");
   db.exec(SCHEMA_SQL);
-  db.prepare("INSERT OR IGNORE INTO kv (key, value) VALUES ('__schema_version', ?)").run(String(SCHEMA_VERSION));
+  const verRow = db.prepare("SELECT value FROM kv WHERE key = '__schema_version'").get();
+  const currentVersion = verRow ? Number(verRow.value) || 1 : 0;
+  if (currentVersion < SCHEMA_VERSION) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      if (currentVersion < 2) {
+        db.exec(MIGRATION_V2_SQL);
+      }
+      db.prepare("INSERT OR REPLACE INTO kv (key, value) VALUES ('__schema_version', ?)").run(String(SCHEMA_VERSION));
+      db.exec("COMMIT");
+    } catch (error) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {}
+      throw error;
+    }
+  } else {
+    db.exec(MIGRATION_V2_SQL);
+  }
   setPrivateMode(dbPath);
   setPrivateMode(dbPath + "-wal");
   setPrivateMode(dbPath + "-shm");
@@ -462,6 +513,8 @@ function importStateIntoDb(db, state) {
   const insNote = db.prepare("INSERT INTO notes (id, sort_order, task_id, project_id, bot_id, kind, created_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
   const insWorkflow = db.prepare("INSERT INTO workflows (id, sort_order, name, enabled, created_at, data) VALUES (?, ?, ?, ?, ?, ?)");
   const insWorkflowRun = db.prepare("INSERT INTO workflow_runs (id, sort_order, workflow_id, status, created_at, data) VALUES (?, ?, ?, ?, ?, ?)");
+  const insToolPolicy = db.prepare("INSERT OR REPLACE INTO bot_tool_policy (bot_id, scope, target, setting) VALUES (?, ?, ?, ?)");
+  const insToolUsage = db.prepare("INSERT OR REPLACE INTO tool_usage (bot_id, tool, count, last_used) VALUES (?, ?, ?, ?)");
 
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -480,6 +533,8 @@ function importStateIntoDb(db, state) {
       DELETE FROM spaces;
       DELETE FROM projects;
       DELETE FROM bots;
+      DELETE FROM bot_tool_policy;
+      DELETE FROM tool_usage;
       DELETE FROM kv WHERE key NOT LIKE '\\_\\_%' ESCAPE '\\';
     `);
 
@@ -665,6 +720,32 @@ function importStateIntoDb(db, state) {
       if (SKIP_KV_KEYS.has(key) || value === undefined) continue;
       insKv.run(key, JSON.stringify(value));
     }
+    if (state.toolPolicies && typeof state.toolPolicies === "object") {
+      for (const [botId, entry] of Object.entries(state.toolPolicies)) {
+        if (!botId || !entry || typeof entry !== "object") continue;
+        for (const [target, setting] of Object.entries(entry.families ?? {})) {
+          if (setting === "always" || setting === "deferred" || setting === "off") {
+            insToolPolicy.run(botId, "family", target, setting);
+          }
+        }
+        for (const [target, setting] of Object.entries(entry.tools ?? {})) {
+          if (setting === "always" || setting === "deferred" || setting === "off") {
+            insToolPolicy.run(botId, "tool", target, setting);
+          }
+        }
+      }
+    }
+    if (state.toolUsage && typeof state.toolUsage === "object") {
+      for (const [botId, perTool] of Object.entries(state.toolUsage)) {
+        if (!botId || !perTool || typeof perTool !== "object") continue;
+        for (const [tool, stats] of Object.entries(perTool)) {
+          if (!tool || !stats || typeof stats !== "object") continue;
+          const count = Math.max(0, Math.floor(Number(stats.count) || 0));
+          const lastUsed = Math.max(0, Math.floor(Number(stats.lastUsed ?? stats.last_used) || 0));
+          insToolUsage.run(botId, tool, count, lastUsed);
+        }
+      }
+    }
     // Preserve empty-array presence for optional table collections so export/load round-trips cleanly.
     for (const col of ["projects", "spaces", "panels", "tasks", "workflows", "workflowRuns"]) {
       if (Array.isArray(state[col]) && state[col].length === 0) {
@@ -755,6 +836,7 @@ export function migrateWorkspaceFile(dir, { dryRun = false, now = Date.now } = {
     try {
       mem.exec("PRAGMA foreign_keys = ON;");
       mem.exec(SCHEMA_SQL);
+      mem.exec(MIGRATION_V2_SQL);
       mem.prepare("INSERT OR IGNORE INTO kv (key, value) VALUES ('__schema_version', ?)").run(String(SCHEMA_VERSION));
       const counts = importStateIntoDb(mem, state);
       const importMs = performance.now() - importStart;
@@ -966,6 +1048,57 @@ export class SqliteWorkspaceStore {
 
       selectStepDetail: db.prepare("SELECT input, output FROM run_steps WHERE run_id = ? AND id = ?"),
       selectRunStepsFull: db.prepare("SELECT id, input, output, data FROM run_steps WHERE run_id = ? ORDER BY seq"),
+
+      // Tool catalog, per-bot tool policy, and tool usage counters (schema v2)
+      selectKv: db.prepare("SELECT value FROM kv WHERE key = ?"),
+      selectAllCatalog: db.prepare(
+        "SELECT name, family, short_description, full_definition_json, hash, updated_at FROM tool_catalog ORDER BY family, name",
+      ),
+      selectCatalogEntry: db.prepare(
+        "SELECT name, family, short_description, full_definition_json, hash, updated_at FROM tool_catalog WHERE name = ?",
+      ),
+      upsertCatalogEntry: db.prepare(
+        `INSERT INTO tool_catalog (name, family, short_description, full_definition_json, hash, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(name) DO UPDATE SET
+           family = excluded.family,
+           short_description = excluded.short_description,
+           full_definition_json = excluded.full_definition_json,
+           hash = excluded.hash,
+           updated_at = excluded.updated_at`,
+      ),
+      deleteCatalogEntry: db.prepare("DELETE FROM tool_catalog WHERE name = ?"),
+
+      selectBotToolPolicies: db.prepare(
+        "SELECT scope, target, setting FROM bot_tool_policy WHERE bot_id = ? ORDER BY scope, target",
+      ),
+      selectAllToolPolicies: db.prepare(
+        "SELECT bot_id, scope, target, setting FROM bot_tool_policy ORDER BY bot_id, scope, target",
+      ),
+      upsertBotToolPolicy: db.prepare(
+        `INSERT INTO bot_tool_policy (bot_id, scope, target, setting)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(bot_id, scope, target) DO UPDATE SET setting = excluded.setting`,
+      ),
+      deleteBotToolPolicyRow: db.prepare(
+        "DELETE FROM bot_tool_policy WHERE bot_id = ? AND scope = ? AND target = ?",
+      ),
+      deleteBotToolPoliciesForBot: db.prepare("DELETE FROM bot_tool_policy WHERE bot_id = ?"),
+
+      incrementToolUsage: db.prepare(
+        `INSERT INTO tool_usage (bot_id, tool, count, last_used)
+         VALUES (?, ?, 1, ?)
+         ON CONFLICT(bot_id, tool) DO UPDATE SET
+           count = count + 1,
+           last_used = CASE WHEN excluded.last_used > tool_usage.last_used THEN excluded.last_used ELSE tool_usage.last_used END`,
+      ),
+      selectBotToolUsage: db.prepare(
+        "SELECT tool, count, last_used FROM tool_usage WHERE bot_id = ? ORDER BY count DESC, tool ASC",
+      ),
+      selectAllToolUsage: db.prepare(
+        "SELECT bot_id, tool, count, last_used FROM tool_usage ORDER BY bot_id, count DESC, tool ASC",
+      ),
+      deleteBotToolUsageForBot: db.prepare("DELETE FROM tool_usage WHERE bot_id = ?"),
     };
   }
 
@@ -1270,6 +1403,11 @@ export class SqliteWorkspaceStore {
       }
     }
 
+    const policies = this.getAllBotToolPolicies();
+    if (Object.keys(policies).length) state.toolPolicies = policies;
+    const usage = this.getAllToolUsage();
+    if (Object.keys(usage).length) state.toolUsage = usage;
+
     return state;
   }
 
@@ -1363,6 +1501,10 @@ export class SqliteWorkspaceStore {
       if (row.output !== null) step.output = row.output;
       (run.steps ??= []).push(step);
     }
+    const policies = this.getAllBotToolPolicies();
+    if (Object.keys(policies).length) state.toolPolicies = policies;
+    const usage = this.getAllToolUsage();
+    if (Object.keys(usage).length) state.toolUsage = usage;
     return state;
   }
 
@@ -2205,6 +2347,209 @@ export class SqliteWorkspaceStore {
       throw error;
     }
     return { trimmed, deleted };
+  }
+
+  /**
+   * Read the last recorded catalog version string (from kv), or null if never built.
+   */
+  getToolCatalogVersion() {
+    if (this.closed) return null;
+    const row = this._stmt.selectKv.get("__tool_catalog_version");
+    return row ? String(row.value) : null;
+  }
+
+  /**
+   * List all rows from `tool_catalog`, ordered by family and name.
+   */
+  listToolCatalog() {
+    if (this.closed) return [];
+    return this._stmt.selectAllCatalog.all().map((row) => ({
+      name: row.name,
+      family: row.family,
+      short_description: row.short_description,
+      full_definition_json: row.full_definition_json,
+      hash: row.hash,
+      updated_at: Number(row.updated_at) || 0,
+    }));
+  }
+
+  /**
+   * Read one row from `tool_catalog` by tool name, or null.
+   */
+  getToolCatalogEntry(name) {
+    if (this.closed || !name) return null;
+    const row = this._stmt.selectCatalogEntry.get(String(name));
+    if (!row) return null;
+    return {
+      name: row.name,
+      family: row.family,
+      short_description: row.short_description,
+      full_definition_json: row.full_definition_json,
+      hash: row.hash,
+      updated_at: Number(row.updated_at) || 0,
+    };
+  }
+
+  /**
+   * Synchronize `tool_catalog` with the live tool definitions.
+   * Compares per-tool hashes so unchanged definitions keep their timestamps, upserts new/changed
+   * rows, removes stale rows, and records `version` in kv (`__tool_catalog_version`).
+   */
+  rebuildToolCatalog(entries, { version = null, now = Date.now() } = {}) {
+    if (this.closed) return { total: 0, added: 0, updated: 0, removed: 0, unchanged: 0 };
+    const list = Array.isArray(entries) ? entries : [];
+    const existing = new Map();
+    for (const row of this._stmt.selectAllCatalog.all()) {
+      existing.set(row.name, row);
+    }
+    const seen = new Set();
+    let added = 0;
+    let updated = 0;
+    let removed = 0;
+    let unchanged = 0;
+
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const entry of list) {
+        if (!entry?.name || seen.has(entry.name)) continue;
+        seen.add(entry.name);
+        const prev = existing.get(entry.name);
+        if (prev && prev.hash === entry.hash && prev.family === entry.family) {
+          unchanged++;
+          continue;
+        }
+        this._stmt.upsertCatalogEntry.run(
+          entry.name,
+          entry.family,
+          entry.short_description,
+          entry.full_definition_json,
+          entry.hash,
+          Number.isFinite(entry.updated_at) ? entry.updated_at : now,
+        );
+        if (prev) updated++;
+        else added++;
+      }
+      for (const oldName of existing.keys()) {
+        if (!seen.has(oldName)) {
+          this._stmt.deleteCatalogEntry.run(oldName);
+          removed++;
+        }
+      }
+      if (version != null) {
+        this._stmt.upsertKv.run("__tool_catalog_version", String(version));
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {}
+      throw error;
+    }
+    return { total: seen.size, added, updated, removed, unchanged };
+  }
+
+  /**
+   * Read per-bot tool policy rows as `{ families: Record<string, Setting>, tools: Record<string, Setting> }`.
+   */
+  getBotToolPolicy(botId) {
+    const out = { families: {}, tools: {} };
+    if (this.closed || !botId) return out;
+    for (const row of this._stmt.selectBotToolPolicies.all(String(botId))) {
+      if (row.scope === "family") out.families[row.target] = row.setting;
+      else if (row.scope === "tool") out.tools[row.target] = row.setting;
+    }
+    return out;
+  }
+
+  /**
+   * Read all bots' tool policies keyed by botId.
+   */
+  getAllBotToolPolicies() {
+    const out = {};
+    if (this.closed) return out;
+    for (const row of this._stmt.selectAllToolPolicies.all()) {
+      const entry = (out[row.bot_id] ??= { families: {}, tools: {} });
+      if (row.scope === "family") entry.families[row.target] = row.setting;
+      else if (row.scope === "tool") entry.tools[row.target] = row.setting;
+    }
+    return out;
+  }
+
+  /**
+   * Set or clear one per-bot tool policy row (`scope` is `'family'` or `'tool'`).
+   * Passing `setting == null` removes the override so it falls back to default/family.
+   */
+  setBotToolPolicy(botId, scope, target, setting) {
+    if (this.closed || !botId || !target) return;
+    if (scope !== "family" && scope !== "tool") throw new Error("Invalid tool policy scope: " + scope);
+    if (setting == null) {
+      this._stmt.deleteBotToolPolicyRow.run(String(botId), scope, String(target));
+    } else {
+      this._stmt.upsertBotToolPolicy.run(String(botId), scope, String(target), String(setting));
+    }
+  }
+
+  /**
+   * Remove all tool policy and usage rows belonging to a deleted bot.
+   */
+  deleteBotToolPolicies(botId) {
+    if (this.closed || !botId) return;
+    this._stmt.deleteBotToolPoliciesForBot.run(String(botId));
+    this._stmt.deleteBotToolUsageForBot.run(String(botId));
+  }
+
+  /**
+   * Duplicate one bot's tool policies to a newly cloned bot.
+   */
+  copyBotToolPolicies(fromBotId, toBotId) {
+    if (this.closed || !fromBotId || !toBotId) return;
+    const rows = this._stmt.selectBotToolPolicies.all(String(fromBotId));
+    if (!rows.length) return;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const row of rows) {
+        this._stmt.upsertBotToolPolicy.run(String(toBotId), row.scope, row.target, row.setting);
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {}
+      throw error;
+    }
+  }
+
+  /**
+   * Atomically increment a bot's tool usage counter and update `last_used`.
+   */
+  incrementToolUsage(botId, tool, at = Date.now()) {
+    if (this.closed || !botId || !tool) return;
+    this._stmt.incrementToolUsage.run(String(botId), String(tool), Math.floor(Number(at) || Date.now()));
+  }
+
+  /**
+   * Read one bot's tool usage counters as `{ [toolName]: { count, lastUsed } }`.
+   */
+  getToolUsage(botId) {
+    const out = {};
+    if (this.closed || !botId) return out;
+    for (const row of this._stmt.selectBotToolUsage.all(String(botId))) {
+      out[row.tool] = { count: Number(row.count) || 0, lastUsed: Number(row.last_used) || 0 };
+    }
+    return out;
+  }
+
+  /**
+   * Read all bots' tool usage counters as `{ [botId]: { [toolName]: { count, lastUsed } } }`.
+   */
+  getAllToolUsage() {
+    const out = {};
+    if (this.closed) return out;
+    for (const row of this._stmt.selectAllToolUsage.all()) {
+      const perBot = (out[row.bot_id] ??= {});
+      perBot[row.tool] = { count: Number(row.count) || 0, lastUsed: Number(row.last_used) || 0 };
+    }
+    return out;
   }
 
   /**

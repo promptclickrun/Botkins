@@ -16,6 +16,7 @@ export function pluginTools(ws, bot, chat, run, task) {
   const string = { type: "string" };
   return [
     defineTool("search_plugins", {
+      family: "plugins",
       description: "Search the computer's plugin marketplaces by name or purpose. Use propose_plugin for a change.",
       parameters: { type: "object", properties: { query: string }, required: ["query"], additionalProperties: false },
       handler: async ({ query }) => {
@@ -25,6 +26,7 @@ export function pluginTools(ws, bot, chat, run, task) {
       },
     }),
     defineTool("propose_plugin", {
+      family: "plugins",
       description:
         "Propose a marketplace plugin change for the person to review. An install applies to this bot. Configure opens private fields for the person. Never include credentials in tool arguments.",
       parameters: {

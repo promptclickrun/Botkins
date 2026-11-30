@@ -386,16 +386,17 @@ export class MacTools {
    * The tools for what is switched on. A turn nobody is watching (a routine, a panel refresh, a task)
    * and a teammate's help only read: a send there would wait for an approval nobody can give.
    */
-  tools(bot, chat, run, task) {
-    if (!this.available()) return [];
-    const levels = this.levels();
-    if (levels.imessage === "off" && levels.mail === "off") return [];
-    const attended = !(chat.helper || run?.panelId || run?.scheduleId || run?.taskId || run?.workflowRunId);
+  tools(bot, chat, run, task, { catalog = false } = {}) {
+    if (!catalog && !this.available()) return [];
+    const levels = catalog ? { imessage: "interact", mail: "interact" } : this.levels();
+    if (!catalog && levels.imessage === "off" && levels.mail === "off") return [];
+    const attended = catalog ? true : !(chat.helper || run?.panelId || run?.scheduleId || run?.taskId || run?.workflowRunId);
     let changes = 0;
     const str = { type: "string" };
     const whole = (description) => ({ type: "integer", description });
     const tool = (name, description, properties, required, handler, { skipPermission = true } = {}) =>
       defineTool(name, {
+        family: "mac",
         description,
         parameters: { type: "object", properties, required, additionalProperties: false },
         skipPermission,

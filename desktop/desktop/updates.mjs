@@ -361,9 +361,10 @@ export class AppUpdates {
   }
 }
 
-export function updateTools(updates, chat, run, task, currentTask) {
-  if (!updates || chat.helper || run?.scheduleId != null || run?.panelId || run?.taskId) return [];
+export function updateTools(updates, chat, run, task, currentTask, { catalog = false } = {}) {
+  if (!catalog && (!updates || chat.helper || run?.scheduleId != null || run?.panelId || run?.taskId)) return [];
   const tool = (name, description, action, skipPermission) => defineTool(name, {
+    family: "updates",
     description, skipPermission, parameters: { type: "object", properties: {}, additionalProperties: false },
     handler: async () => {
       if (!run || task.stopped || currentTask() !== task) throw new Error("This turn has ended.");
@@ -371,7 +372,7 @@ export function updateTools(updates, chat, run, task, currentTask) {
     },
   });
   return [
-    tool("check_app_update", updates.words?.check ?? "Check the installed Botkins version against the latest stable GitHub release.", () => updates.check(), true),
-    tool("install_app_update", updates.words?.install ?? "When the person asks to update Botkins, install its signed update and restart after this reply.", () => updates.install(task.done), false),
+    tool("check_app_update", updates?.words?.check ?? "Check the installed Botkins version against the latest stable GitHub release.", () => updates.check(), true),
+    tool("install_app_update", updates?.words?.install ?? "When the person asks to update Botkins, install its signed update and restart after this reply.", () => updates.install(task.done), false),
   ];
 }

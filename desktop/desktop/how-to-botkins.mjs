@@ -189,6 +189,7 @@ export class HowToBotkins {
   tools(bot, chat, run, task) {
     return [
       defineTool("how_to_botkins", {
+        family: "help",
         description:
           "Look up how Botkins works in its live FAQ (botkins.app/faq): features, setup, AI providers and cost, memory, routines, tasks, the phone app and relay, privacy and security, limits and what Botkins can't do, and fixes for common problems. Give `query` in plain words to get the best answers with deep links; give `id` for one answer; give neither for the list of every question.",
         parameters: {

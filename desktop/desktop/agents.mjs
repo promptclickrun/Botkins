@@ -204,6 +204,7 @@ export class Agents {
     if (!from || !existsSync(from)) delete copy.catalogSkills;
     const copyId = this.ws.installBot(copy, this.ws.bundleForBot(source, person), this.state.bots.indexOf(source) + 1);
     if (copy.catalogSkills) cpSync(from, this.ws.integrations.botCatalogDirectory(copy), { recursive: true, filter: (path) => !lstatSync(path).isSymbolicLink() });
+    this.ws.copyBotToolPolicies?.(source.id, copyId);
     return copyId;
   }
   async deleteBot(id) {
@@ -233,6 +234,7 @@ export class Agents {
     const chatIds = new Set(chats.map((c) => c.id));
     // The views of MCP Apps in those chats are kept by their turns: removed before the turns are (desktop/mcp-apps.mjs).
     this.ws.mcpApps?.removeChats([...chatIds]);
+    this.ws.deleteBotToolPolicies?.(id);
     this.state.bots = this.state.bots.filter((b) => b !== bot);
     this.state.chats = this.state.chats.filter((c) => !chatIds.has(c.id));
     this.state.runs = this.state.runs.filter((r) => !chatIds.has(r.chatId));
