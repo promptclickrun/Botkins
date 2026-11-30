@@ -1411,6 +1411,8 @@ export type Preferences = {
   appearance: Appearance;
   /** Off by default: lets bots in owner chats inspect and click native apps on this computer via CUA driver. */
   computerUse?: boolean;
+  /** Off by default: lets bots in interactive owner chats browse public web pages with the built-in isolated Chromium engine. */
+  nativeBrowser?: boolean;
   foldTools: boolean;
   showThinking: boolean;
   foldThinking?: boolean;

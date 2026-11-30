@@ -1,0 +1,494 @@
+import assert from "node:assert/strict";
+import http from "node:http";
+import { mkdtemp, rm, stat } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { PassThrough } from "node:stream";
+import { describe, it } from "node:test";
+import { CdpPipeClient } from "../desktop/browser/cdp-pipe.mjs";
+import {
+  isPrivateOrReservedIp,
+  parseAllowedUrl,
+  assertSafeNavigationUrl,
+  installNavigationGuard,
+} from "../desktop/browser/policy.mjs";
+import { buildCompactAxState } from "../desktop/browser/ax.mjs";
+import {
+  isBlockedCdpMethod,
+  validateBatchSteps,
+  NativeBrowserEngine,
+} from "../desktop/browser/native-engine.mjs";
+import { BrowserRouter } from "../desktop/browser/router.mjs";
+import { findChromiumExecutable } from "../desktop/browser/chromium.mjs";
+import { isDeniedByTurn } from "../desktop/tool-policy.mjs";
+
+describe("CdpPipeClient (NUL-delimited pipe transport)", () => {
+  it("frames requests/responses across split chunks and filters events by sessionId", async () => {
+    const toBrowser = new PassThrough();
+    const fromBrowser = new PassThrough();
+    const client = new CdpPipeClient(toBrowser, fromBrowser);
+
+    const written = [];
+    toBrowser.on("data", (chunk) => {
+      written.push(chunk);
+      const raw = Buffer.concat(written).toString("utf8");
+      if (raw.includes("\0")) {
+        const msg = JSON.parse(raw.split("\0")[0]);
+        // Deliver response split across two chunks to test buffering.
+        const payload = JSON.stringify({ id: msg.id, result: { ok: true, echo: msg.method } }) + "\0";
+        fromBrowser.write(payload.slice(0, 12));
+        fromBrowser.write(payload.slice(12));
+      }
+    });
+
+    const eventsS1 = [];
+    const eventsAll = [];
+    client.onEvent((method, p) => { if (method === "Page.loadEventFired") eventsS1.push(p); }, { sessionId: "S1" });
+    client.onEvent((method, p) => { if (method === "Page.loadEventFired") eventsAll.push(p); });
+
+    const res = await client.send("Runtime.evaluate", { expression: "1+1" }, { sessionId: "S1" });
+    assert.deepEqual(res, { ok: true, echo: "Runtime.evaluate" });
+
+    fromBrowser.write(JSON.stringify({ method: "Page.loadEventFired", sessionId: "S1", params: { ts: 1 } }) + "\0");
+    fromBrowser.write(JSON.stringify({ method: "Page.loadEventFired", sessionId: "S2", params: { ts: 2 } }) + "\0");
+    assert.equal(eventsS1.length, 1);
+    assert.equal(eventsS1[0].ts, 1);
+    assert.equal(eventsAll.length, 2);
+
+    client.close();
+  });
+
+  it("rejects when aborted via AbortSignal", async () => {
+    const toBrowser = new PassThrough();
+    const fromBrowser = new PassThrough();
+    const client = new CdpPipeClient(toBrowser, fromBrowser);
+    const ac = new AbortController();
+    const pending = client.send("Page.navigate", { url: "https://example.com" }, { signal: ac.signal, timeoutMs: 10_000 });
+    ac.abort();
+    await assert.rejects(pending, /stopped|aborted/i);
+    client.close();
+  });
+
+  it("enforces max inbound buffer cap without OOM", () => {
+    const toBrowser = new PassThrough();
+    const fromBrowser = new PassThrough();
+    const client = new CdpPipeClient(toBrowser, fromBrowser, { maxBufferBytes: 64 });
+    let closed = false;
+    client.onClose(() => {
+      closed = true;
+    });
+    fromBrowser.write("a".repeat(128));
+    assert.equal(closed, true);
+  });
+});
+
+describe("Native browser navigation & SSRF policy", () => {
+  it("detects private, loopback, link-local, metadata, and IPv4-mapped IPv6 addresses", () => {
+    for (const ip of [
+      "127.0.0.1",
+      "10.0.0.5",
+      "172.16.1.1",
+      "192.168.1.25",
+      "169.254.169.254",
+      "100.64.0.1",
+      "0.0.0.0",
+      "::1",
+      "fc00::1",
+      "fe80::1",
+      "::ffff:127.0.0.1",
+      "::ffff:169.254.169.254",
+      "::ffff:7f00:1",
+      "::ffff:a9fe:a9fe",
+    ]) {
+      assert.equal(isPrivateOrReservedIp(ip), true, `expected ${ip} to be private/reserved`);
+    }
+    for (const ip of ["93.184.216.34", "1.1.1.1", "2606:2800:220:1:248:1893:25c8:1946"]) {
+      assert.equal(isPrivateOrReservedIp(ip), false, `expected ${ip} to be public`);
+    }
+  });
+
+  it("blocks non-http schemes, localhost, internal TLDs, and numeric/octal IPs", () => {
+    for (const bad of [
+      "file:///etc/passwd",
+      "chrome://settings",
+      "chrome-extension://abc/index.html",
+      "javascript:alert(1)",
+      "data:text/html,<h1>hi</h1>",
+      "http://localhost:3000",
+      "http://foo.localhost/",
+      "http://printer.local/",
+      "http://metadata.google.internal/",
+      "http://127.0.0.1:8080",
+      "http://169.254.169.254/latest/meta-data/",
+      "http://2130706433/",
+      "http://0x7f000001/",
+      "http://[::1]:8000/",
+      "http://[::ffff:127.0.0.1]/",
+    ]) {
+      assert.throws(() => parseAllowedUrl(bad), `expected ${bad} to be rejected`);
+    }
+    const ok = parseAllowedUrl("https://example.com/path?a=1");
+    assert.equal(ok.hostname, "example.com");
+  });
+
+  it("blocks DNS rebinding / hostnames resolving to private IPs", async () => {
+    const fakeLookup = async (host) => {
+      if (host === "rebind.example.com") return [{ address: "10.0.0.42", family: 4 }];
+      if (host === "public.example.com") return [{ address: "93.184.216.34", family: 4 }];
+      throw new Error("ENOTFOUND");
+    };
+    await assert.rejects(
+      assertSafeNavigationUrl("https://rebind.example.com/secret", { lookup: fakeLookup }),
+      /private or reserved/i,
+    );
+    const ok = await assertSafeNavigationUrl("https://public.example.com/", { lookup: fakeLookup });
+    assert.equal(ok, "https://public.example.com/");
+  });
+
+  it("fails CDP Fetch.requestPaused on redirect to private IP and continues safe requests", async () => {
+    const calls = [];
+    let eventHandler = null;
+    const fakeCdp = {
+      send: async (method, params) => {
+        calls.push({ method, params });
+        return {};
+      },
+      onEvent: (fn) => {
+        eventHandler = fn;
+        return () => {};
+      },
+    };
+    const blocked = [];
+    const lookup = async (h) =>
+      h === "good.example.com" ? [{ address: "93.184.216.34", family: 4 }] : [{ address: "127.0.0.1", family: 4 }];
+
+    await installNavigationGuard(fakeCdp, "S1", { lookup, onBlocked: (b) => blocked.push(b) });
+    assert.equal(calls[0].method, "Fetch.enable");
+
+    const tick = () => new Promise((r) => setTimeout(r, 15));
+    eventHandler("Fetch.requestPaused", { requestId: "r1", resourceType: "Document", request: { url: "https://good.example.com/" } });
+    await tick();
+    assert.equal(calls.at(-1).method, "Fetch.continueRequest");
+
+    eventHandler("Fetch.requestPaused", { requestId: "r2", resourceType: "Document", request: { url: "http://169.254.169.254/latest/meta-data" } });
+    await tick();
+    assert.equal(calls.at(-1).method, "Fetch.failRequest");
+    assert.equal(blocked.length, 1);
+
+    eventHandler("Fetch.requestPaused", { requestId: "r3", resourceType: "Document", request: { url: "https://evil.example.com/ssrf" } });
+    await tick();
+    assert.equal(calls.at(-1).method, "Fetch.failRequest");
+    assert.equal(blocked.length, 2);
+  });
+});
+
+describe("Compact AX snapshot & diffing", () => {
+  it("assigns [eN] refs to interactive nodes and marks newly-appeared elements with *", () => {
+    const nodes1 = [
+      { nodeId: "1", role: { value: "RootWebArea" }, name: { value: "Home" }, backendDOMNodeId: 10 },
+      { nodeId: "2", role: { value: "textbox" }, name: { value: "Email" }, value: { value: "a@b.com" }, backendDOMNodeId: 11 },
+      { nodeId: "3", role: { value: "button" }, name: { value: "Continue" }, backendDOMNodeId: 12 },
+      { nodeId: "4", role: { value: "generic" }, name: { value: "" }, ignored: true, backendDOMNodeId: 13 },
+    ];
+    const snap1 = buildCompactAxState(nodes1);
+    assert.equal(snap1.elements.length, 2);
+    assert.equal(snap1.refMap.get("e1")?.backendNodeId, 11);
+    assert.equal(snap1.refMap.get("e2")?.backendNodeId, 12);
+    const text1 = snap1.compactLines.join("\n");
+    assert.match(text1, /\[e1\] textbox "Email" \(value="a@b\.com"\)/);
+    assert.doesNotMatch(text1, /^\*/m);
+
+    const nodes2 = [
+      ...nodes1,
+      { nodeId: "5", role: { value: "button" }, name: { value: "Confirm order" }, backendDOMNodeId: 14 },
+    ];
+    const snap2 = buildCompactAxState(nodes2, { prevRefKeys: snap1.refKeys });
+    assert.equal(snap2.elements.length, 3);
+    const text2 = snap2.compactLines.join("\n");
+    assert.match(text2, /\*\[e3\] button "Confirm order"/);
+    assert.doesNotMatch(text2, /\*\[e1\]/);
+  });
+});
+
+describe("Batch step validation & CDP method blocklist", () => {
+  it("accepts closed typed actions and rejects eval/cdp/oversized batches", () => {
+    const steps = validateBatchSteps([
+      { action: "type", ref: "e1", text: "hello" },
+      { action: "click", ref: "e2" },
+      { action: "wait", ms: 200 },
+    ]);
+    assert.equal(steps.length, 3);
+
+    assert.throws(() => validateBatchSteps([]), /non-empty/i);
+    assert.throws(() => validateBatchSteps([{ action: "eval", expression: "1" }]), /disallowed/i);
+    assert.throws(() => validateBatchSteps([{ action: "cdp", method: "Page.navigate" }]), /disallowed/i);
+    assert.throws(
+      () => validateBatchSteps(Array.from({ length: 16 }, () => ({ action: "wait", ms: 10 }))),
+      /at most 15/i,
+    );
+  });
+
+  it("blocks dangerous CDP domains and methods", () => {
+    for (const m of [
+      "Browser.setDownloadBehavior",
+      "Fetch.enable",
+      "Network.getCookies",
+      "Network.getAllCookies",
+      "Storage.getCookies",
+      "Target.createTarget",
+      "SystemInfo.getInfo",
+    ]) {
+      assert.equal(isBlockedCdpMethod(m), true, `expected ${m} to be blocked`);
+    }
+    assert.equal(isBlockedCdpMethod("DOM.getDocument"), false);
+    assert.equal(isBlockedCdpMethod("Page.getLayoutMetrics"), false);
+  });
+});
+
+describe("BrowserRouter (extension-first, native fallback, trust & vault isolation)", () => {
+  function makeStubExtension(connected = true) {
+    const calls = [];
+    const ext = {
+      connected: () => connected,
+      devices: () => (connected ? [{ id: "ext-1", name: "Chrome", kind: "extension" }] : []),
+      tools: () =>
+        connected
+          ? [
+              { name: "browser_list" },
+              { name: "browser_open" },
+              { name: "browser_click" },
+              { name: "browser_type" },
+              { name: "browser_batch" },
+              { name: "browser_eval" },
+              { name: "browser_cdp" },
+            ]
+          : [],
+      call: async (name, input) => {
+        calls.push({ name, input });
+        if (name === "browser_click" && input.ref === "bad") throw new Error("not found");
+        return { ok: true, via: "extension", name, input };
+      },
+      secureFill: async (deviceId, args) => ({ ok: true, deviceId, args }),
+    };
+    return { ext, calls };
+  }
+
+  function makeStubNative() {
+    const calls = [];
+    const native = {
+      id: "native",
+      name: "Built-in Chromium",
+      call: async (name, input, ctx) => {
+        calls.push({ name, input, ctx });
+        return { ok: true, via: "native", name, input };
+      },
+      status: () => ({ id: "native", name: "Built-in Chromium", kind: "native", available: true, running: false, tabs: 0 }),
+    };
+    return { native, calls };
+  }
+
+  it("defaults to paired extension even when nativeBrowser is enabled, and routes explicit browser:'native' to native", async () => {
+    const { ext, calls: extCalls } = makeStubExtension(true);
+    const { native, calls: nativeCalls } = makeStubNative();
+    const router = new BrowserRouter({
+      extension: ext,
+      nativeEngine: native,
+      nativeEnabled: () => true,
+    });
+
+    const r1 = await router.call("browser_open", { url: "https://example.com" });
+    assert.equal(r1.via, "extension");
+    assert.equal(extCalls.length, 1);
+
+    const r2 = await router.call("browser_open", { browser: "native", url: "https://example.com" });
+    assert.equal(r2.via, "native");
+    assert.equal(nativeCalls.length, 1);
+  });
+
+  it("falls back to native when no extension is connected and nativeBrowser is enabled", async () => {
+    const { ext } = makeStubExtension(false);
+    const { native } = makeStubNative();
+    const router = new BrowserRouter({ extension: ext, nativeEngine: native, nativeEnabled: () => true });
+
+    assert.ok(router.tools().length > 0);
+    const res = await router.call("browser_open", { url: "https://example.com" });
+    assert.equal(res.via, "native");
+  });
+
+  it("never exposes native to secureFill or devices() (vault isolation)", async () => {
+    const { ext } = makeStubExtension(false);
+    const { native } = makeStubNative();
+    const router = new BrowserRouter({ extension: ext, nativeEngine: native, nativeEnabled: () => true });
+
+    assert.deepEqual(router.devices(), []);
+    await assert.rejects(
+      router.secureFill("native", { url: "https://example.com" }),
+      /not the built-in browser/i,
+    );
+  });
+
+  it("blocks native browser, browser_eval, and browser_cdp in unattended turns and blocks all browser tools in member chats", async () => {
+    const { ext } = makeStubExtension(true);
+    const { native } = makeStubNative();
+    const router = new BrowserRouter({ extension: ext, nativeEngine: native, nativeEnabled: () => true });
+
+    assert.deepEqual(router.tools({ member: true }), []);
+    await assert.rejects(
+      router.call("browser_open", { url: "https://example.com" }, { member: true }),
+      /restricted to the host owner/i,
+    );
+
+    const unattendedNames = router.tools({ unattended: true }).map((t) => t.name);
+    assert.equal(unattendedNames.includes("browser_eval"), false);
+    assert.equal(unattendedNames.includes("browser_cdp"), false);
+
+    await assert.rejects(
+      router.call("browser_open", { browser: "native", url: "https://example.com" }, { unattended: true }),
+      /only available in interactive owner chats/i,
+    );
+    await assert.rejects(
+      router.call("browser_eval", { expression: "1" }, { unattended: true }),
+      /only available in interactive owner chats/i,
+    );
+  });
+
+  it("executes browser_batch sequentially against extension and stops on first failure", async () => {
+    const { ext, calls } = makeStubExtension(true);
+    const { native } = makeStubNative();
+    const router = new BrowserRouter({ extension: ext, nativeEngine: native, nativeEnabled: () => false });
+
+    const out = await router.call("browser_batch", {
+      steps: [
+        { action: "type", ref: "e1", text: "hi" },
+        { action: "click", ref: "bad" },
+        { action: "click", ref: "e3" },
+      ],
+    });
+    assert.equal(out.ok, false);
+    assert.equal(out.completedSteps, 1);
+    assert.equal(out.results.length, 2);
+    assert.equal(calls.length, 2);
+  });
+});
+
+describe("Tool policy browser guardrails", () => {
+  it("denies browser_eval and browser_cdp in unattended runs and denies browser family on panel refreshes", () => {
+    const bot = { id: "bot-1" };
+    const chat = { id: "chat-1", personId: "owner" };
+    const routineRun = { scheduleId: "r-1" };
+    const panelRun = { panelId: "p-1" };
+
+    assert.equal(isDeniedByTurn({}, bot, chat, routineRun, null, "browser_eval", "browser"), true);
+    assert.equal(isDeniedByTurn({}, bot, chat, routineRun, null, "browser_cdp", "browser"), true);
+    assert.equal(isDeniedByTurn({}, bot, chat, routineRun, null, "browser_open", "browser"), false);
+
+    assert.equal(isDeniedByTurn({}, bot, chat, panelRun, null, "browser_open", "browser"), true);
+    assert.equal(isDeniedByTurn({}, bot, chat, panelRun, null, "browser_snapshot", "browser"), true);
+
+    assert.equal(isDeniedByTurn({}, bot, chat, null, null, "browser_open", "browser"), false);
+    assert.equal(isDeniedByTurn({}, bot, chat, null, null, "browser_eval", "browser"), false);
+  });
+});
+
+describe("NativeBrowserEngine live Chromium pipe smoke test", () => {
+  const exe = findChromiumExecutable();
+  it("launches headless Chromium over --remote-debugging-pipe and enforces SSRF block by default", { skip: !exe }, async () => {
+    const engine = new NativeBrowserEngine({
+      executable: exe,
+      allowPrivate: false,
+      idleMs: 60_000,
+    });
+    try {
+      await assert.rejects(
+        engine.call("browser_open", { url: "http://127.0.0.1:1/" }),
+        /private or reserved/i,
+      );
+      const list = await engine.call("browser_tabs", {});
+      assert.ok(Array.isArray(list.tabs));
+      assert.equal(engine.status().running, true);
+      assert.equal(engine.status().transport, "pipe");
+    } finally {
+      await engine.close();
+      assert.equal(engine.status().running, false);
+    }
+  });
+
+  it("drives a real page end-to-end (open, snapshot + * diff, batch type/select/click, screenshot)", { skip: !exe }, async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "botkins-nb-test-"));
+    const html = `<!doctype html>
+      <html><head><title>Botkins Browser Test</title></head><body>
+        <h1>Checkout Form</h1>
+        <label for="name">Full Name</label>
+        <input id="name" type="text" aria-label="Full Name" />
+        <label for="plan">Plan</label>
+        <select id="plan" aria-label="Plan">
+          <option value="free">Free</option>
+          <option value="pro">Pro</option>
+        </select>
+        <button id="go" type="button" onclick="
+          const p = document.createElement('button');
+          p.id = 'confirm';
+          p.textContent = 'Confirm ' + document.getElementById('name').value + ' ' + document.getElementById('plan').value;
+          document.body.appendChild(p);
+        ">Continue</button>
+      </body></html>`;
+
+    const server = http.createServer((req, res) => {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(html);
+    });
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    const { port } = server.address();
+
+    const engine = new NativeBrowserEngine({
+      executable: exe,
+      allowPrivate: true,
+      idleMs: 60_000,
+      saveScreenshot: async (bytes) => {
+        const filePath = path.join(tmpDir, "shot.jpg");
+        const { writeFile } = await import("node:fs/promises");
+        await writeFile(filePath, bytes);
+        return filePath;
+      },
+    });
+
+    try {
+      const opened = await engine.call("browser_open", { url: `http://127.0.0.1:${port}/` });
+      assert.equal(opened.title, "Botkins Browser Test");
+
+      const snap1 = await engine.call("browser_snapshot", { tabId: opened.tabId });
+      assert.match(snap1.interactiveTree, /textbox "Full Name"/);
+      assert.match(snap1.interactiveTree, /combobox "Plan"/);
+      assert.match(snap1.interactiveTree, /button "Continue"/);
+
+      const findRef = (snap, role, name) => snap.elements.find((e) => e.role === role && e.name === name)?.ref;
+      const nameRef = findRef(snap1, "textbox", "Full Name");
+      const planRef = findRef(snap1, "combobox", "Plan");
+      const goRef = findRef(snap1, "button", "Continue");
+      assert.ok(nameRef && planRef && goRef);
+
+      const batch = await engine.call("browser_batch", {
+        tabId: opened.tabId,
+        steps: [
+          { action: "type", ref: nameRef, text: "Colt" },
+          { action: "select", ref: planRef, value: "pro" },
+          { action: "click", ref: goRef },
+        ],
+      });
+      assert.equal(batch.ok, true);
+      assert.equal(batch.completedSteps, 3);
+
+      const snap2 = await engine.call("browser_snapshot", { tabId: opened.tabId });
+      assert.match(snap2.interactiveTree, /\*\[e\d+\] button "Confirm Colt pro"/);
+
+      const shot = await engine.call("browser_screenshot", { tabId: opened.tabId });
+      assert.ok(shot.path && shot.bytes > 100);
+      const st = await stat(shot.path);
+      assert.equal(st.size, shot.bytes);
+    } finally {
+      await engine.close();
+      await new Promise((r) => server.close(r));
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+});

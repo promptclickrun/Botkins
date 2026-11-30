@@ -58,6 +58,7 @@ export const PREFERENCES = {
   showRoutineChats: switches("Show routine-owned chats in the chat list"),
   teamwork: switches("Bots may ask each other for help from a chat"),
   selfImprovement: switches("Bots learn from your corrections and their own failures (each bot's own switch is `botkins bots learning`)"),
+  nativeBrowser: switches("Allow interactive owner chats to use the built-in isolated Chromium browser"),
   selfImprovementMaxChanges: { type: "count", min: 1, max: 10, about: "Changes one self-improvement review may make, for bots without their own number (`botkins bots learning <bot> --max-changes`): 1 to 10, or default (3)" },
   longPromptCache: switches("Keep a chat's prompt cache for about an hour where the provider supports it"),
   toolCallTimeoutMinutes: { type: "minutes", min: 1, max: TOOL_CALL_TIMEOUT_MAX, about: "Stop a tool that runs longer than this many minutes without progress: off, or 1 to " + TOOL_CALL_TIMEOUT_MAX },
@@ -110,6 +111,7 @@ export const WIDENS = {
   approval: (now, next) => (APPROVAL_ORDER.indexOf(next) > APPROVAL_ORDER.indexOf(now) ? "The approval level " + next + " is looser than " + now + ": bots get more room, and some of their requests get a yes with no question to the person." : null),
   "access.allBots": (now, next) => (next === true && now !== true ? "Turning on access for all bots lets every bot use every project: the grant that each bot has no longer limits it, so bots get more room." : null),
   teamwork: (now, next) => (next === true && now !== true ? "Turning teamwork on lets a bot bring other bots into a chat to work for it: bots get more room." : null),
+  nativeBrowser: (now, next) => (next === true && now !== true ? "Turning on the built-in browser lets interactive owner-chat bots drive an isolated Chromium instance on this computer to browse public web pages." : null),
   // It makes a login item on this computer (desktop/runtime.mjs, setPreferences): a program that starts at each login.
   // An unattended bot that wakes on its own, reads the person's sources and spends their model.
   "proactive.enabled": (now, next) => (next === true && now !== true ? "Turning on the Proactive agent for this computer lets every bot that has its own Proactive agent switched on wake on its own, read what its tools reach (such as your inbox and calendar) and message you, with nobody watching. Each wake uses the model." : null),

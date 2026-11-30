@@ -1,5 +1,5 @@
 import { router } from "expo-router";
-import { Eraser, HardDrive, LogIn, MonitorCog, MonitorSmartphone, QrCode, RefreshCw, ScreenShare, SquareSlash, Unplug } from "lucide-react-native";
+import { Eraser, Globe, HardDrive, LogIn, MonitorCog, MonitorSmartphone, QrCode, RefreshCw, ScreenShare, SquareSlash, Unplug } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { Alert, View } from "react-native";
 import { isRelayHost } from "@/link/relay";
@@ -25,6 +25,9 @@ function Background({ name }: { name: string }) {
   const [background, hold] = useHeld(settings?.background);
   const [computerUse, setComputerUseBusy] = useState<boolean | null>(null);
   const computerUseOn = computerUse ?? settings?.computerUse === true;
+  const hasNativeBrowser = useCapability("native-browser-v1");
+  const [nativeBrowser, setNativeBrowserBusy] = useState<boolean | null>(null);
+  const nativeBrowserOn = nativeBrowser ?? settings?.nativeBrowser === true;
   // An older computer has no such setting.
   if (!background) return null;
   // The computer puts a choice back when the system refuses it, and says why; the switch then shows what it kept.
@@ -39,6 +42,16 @@ function Background({ name }: { name: string }) {
       setComputerUseBusy(null);
     }
   };
+  const toggleNativeBrowser = async (next: boolean) => {
+    setNativeBrowserBusy(next);
+    try {
+      await api.setPreferences({ nativeBrowser: next });
+    } catch {
+      // Revert optimistic state on failure
+    } finally {
+      setNativeBrowserBusy(null);
+    }
+  };
   return (
     <View>
       <Label>{"Botkins on " + name}</Label>
@@ -46,6 +59,9 @@ function Background({ name }: { name: string }) {
         <Row leading={<IconTile icon={MonitorCog} color={colors.ink2} />} title="Keep running with its window closed" titleLines={2} subtitle="Routines keep running, and your phones can reach it" subtitleLines={2} toggled={background.keepRunning} disabled={!online} onToggle={(keepRunning) => set({ keepRunning })} />
         <Row leading={<IconTile icon={LogIn} color={colors.ink2} />} title="Start when the computer starts" titleLines={2} subtitle="Opens quietly when you sign in to it" subtitleLines={2} toggled={background.runAtStartup} disabled={!online} onToggle={(runAtStartup) => set({ runAtStartup })} />
         <Row leading={<IconTile icon={ScreenShare} color={colors.ink2} />} title="Computer use on this computer" titleLines={2} subtitle="Let bots inspect and click native apps (background mode by default; permissions are granted on the computer)" subtitleLines={3} toggled={computerUseOn} disabled={!online || computerUse !== null} onToggle={(next) => void toggleComputerUse(next)} />
+        {hasNativeBrowser && (
+          <Row leading={<IconTile icon={Globe} color={colors.ink2} />} title="Built-in browser on this computer" titleLines={2} subtitle="Let interactive owner-chat bots browse public web pages in an isolated Chromium instance" subtitleLines={3} toggled={nativeBrowserOn} disabled={!online || nativeBrowser !== null} onToggle={(next) => void toggleNativeBrowser(next)} />
+        )}
       </Group>
       <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs, paddingTop: space.sm }}>
         These change the app on your computer, not on this phone.

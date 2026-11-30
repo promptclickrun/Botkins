@@ -49,7 +49,7 @@ export const TOOL_FAMILIES = [
   { id: "workflows", label: "Workflows", description: "Build and run event-based workflow graphs." },
   { id: "phone", label: "Phone", description: "Calendar, contacts, health, location, photos, music, and mail on a paired phone." },
   { id: "mac", label: "Mac", description: "iMessage and Mail on a Mac host." },
-  { id: "browser", label: "Browser", description: "Control a paired Chromium browser extension." },
+  { id: "browser", label: "Browser", description: "Control paired Chromium extensions or the built-in browser." },
   { id: "computerUse", label: "Computer use", description: "Inspect and interact with native desktop apps.", aliases: ["computer_use"] },
   { id: "composio", label: "Connected apps", description: "Connect and call Composio and MCP app tools.", aliases: ["connects", "mcp"] },
   { id: "secureInputs", label: "Vault & passwords", description: "Saved credentials and secure input prompts.", aliases: ["vault", "secure_inputs"] },
@@ -262,6 +262,9 @@ const UNATTENDED_DENIED_TOOLS = new Set([
   "phone_music_add_playlist",
   "phone_music_add_library",
   "phone_mail_compose",
+  // browser code-exec / raw CDP tools
+  "browser_eval",
+  "browser_cdp",
 ]);
 
 /** Families omitted completely in unattended runs (helper, panel refresh, routine, task, workflow). */
@@ -288,6 +291,7 @@ const PANEL_REFRESH_DENIED_FAMILIES = new Set([
   "scriptCommands",
   "plugins",
   "notes",
+  "browser",
 ]);
 
 const PANEL_REFRESH_DENIED_TOOLS = new Set(["render_card", "today_routine", "today_remove", "ask_user"]);

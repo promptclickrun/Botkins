@@ -689,12 +689,12 @@ export class SecureInputs {
     if (!bridge) return [];
     if (typeof bridge.devices === "function") {
       const list = bridge.devices() || [];
-      return list.filter((d) => d && d.connected && d.enabled !== false);
+      return list.filter((d) => d && d.kind !== "native" && d.connected && d.enabled !== false);
     }
     if (typeof bridge.tools === "function" && bridge.tools().length > 0 && typeof bridge.call === "function") {
       try {
         const res = await bridge.call("browser_list", {});
-        return (res?.browsers || []).filter((d) => d && d.connected && d.enabled !== false);
+        return (res?.browsers || []).filter((d) => d && d.kind !== "native" && d.connected && d.enabled !== false);
       } catch {
         return [];
       }
