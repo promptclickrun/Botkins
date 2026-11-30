@@ -15,6 +15,7 @@ class PiPStartOptions : Record {
   @Field val muted: Boolean = false
   @Field val dark: Boolean = false
   @Field val colors: List<String> = emptyList()
+  @Field val eyeStyle: String = "oval"
 }
 
 class PiPUpdateOptions : Record {

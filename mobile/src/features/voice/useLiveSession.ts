@@ -94,11 +94,13 @@ export function useLiveSession({ chatId, botId, computer }: { chatId: string; bo
     const next = new LiveSessionController({ chatId, botId, computer, provider, kit, savesTurns, savesHistory });
     controller.current = next;
     const { name, look, dark: isDark } = pipMeta.current;
+    const resolvedLook = lookOf(look ? { id: botId, look } : { id: botId });
     const pip = createVoicePiPBridge({
       native: voicePiP,
       name,
       dark: isDark,
-      colors: resolveBotPiPColors(look, colorsOf(lookOf(look ? { id: botId, look } : { id: botId }))),
+      colors: resolveBotPiPColors(look, colorsOf(resolvedLook)),
+      ...(resolvedLook.eyes ? { eyeStyle: resolvedLook.eyes } : {}),
       onToggleMute: () => {
         if (controller.current === next) next.toggleMute();
       },

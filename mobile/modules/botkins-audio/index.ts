@@ -57,6 +57,7 @@ export type VoicePiPStartOptions = {
   muted: boolean;
   dark: boolean;
   colors: [string, string, string, string];
+  eyeStyle?: string;
 };
 
 export type VoicePiPUpdateOptions = {

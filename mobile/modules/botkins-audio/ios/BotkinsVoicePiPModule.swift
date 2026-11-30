@@ -2,12 +2,13 @@
 //
 // Uses AVPictureInPictureController with an AVSampleBufferDisplayLayer (iOS 15+, requires only
 // UIBackgroundModes: ["audio"] — no CallKit or VoIP entitlements). While a live voice session is
-// active, a 1x1 invisible host view feeds crisp 360x360 animated CoreGraphics frames of the bot's
-// Bloub character with audio-reactive glow rings, natural eye blinks, and live status pill.
+// active, a 1x1 invisible host view feeds Retina-resolution (720-1440px, dynamically adapted via
+// didTransitionToRenderSize) vector CoreGraphics frames of the bot's Bloub character with
+// audio-reactive glow rings, natural eye blinks, and live status pill.
 // Swiping home or switching apps automatically pops the floating square avatar window into PiP.
 //
 //   isSupported() -> Bool
-//   start({ name, status, muted, dark, colors })
+//   start({ name, status, muted, dark, colors, eyeStyle? })
 //   update({ status, muted, level })
 //   enter()
 //   stop()
@@ -26,6 +27,7 @@ struct PiPStartOptions: Record {
   @Field var muted: Bool = false
   @Field var dark: Bool = false
   @Field var colors: [String] = []
+  @Field var eyeStyle: String = "oval"
 }
 
 struct PiPUpdateOptions: Record {
@@ -167,12 +169,15 @@ private struct PiPRenderState {
   var accent: RGBA = RGBA(0.47, 0.52, 0.29)     // #788449
   var faceplate: RGBA = RGBA(1.0, 0.90, 0.72)   // #ffe5b7
   var eyes: RGBA = RGBA(0.31, 0.18, 0.12)       // #502e1e
+  var eyeStyle: String = "oval"
   var targetLevel: Double = 0
 }
 
 @available(iOS 15.0, *)
 private final class VoicePiPController: NSObject, AVPictureInPictureControllerDelegate, AVPictureInPictureSampleBufferPlaybackDelegate {
-  private static let frameSize = 360
+  private static let designSize: CGFloat = 360
+  private static let minFrameSize = 720
+  private static let maxFrameSize = 1440
   private static let fps = 15
 
   private let onAction: ([String: Any]) -> Void
@@ -193,8 +198,15 @@ private final class VoicePiPController: NSObject, AVPictureInPictureControllerDe
   private var renderLayer: AVSampleBufferDisplayLayer?
   private var renderTimebase: CMTimebase?
   private var pixelBufferPool: CVPixelBufferPool?
+  private var renderScale: CGFloat = 3.0
+  private var pixelSize: Int = 1088
   private var startTime: CFAbsoluteTime = 0
   private var smoothedLevel: Double = 0
+
+  private static func alignedPixelSize(_ raw: CGFloat) -> Int {
+    let clamped = max(CGFloat(minFrameSize), min(CGFloat(maxFrameSize), raw))
+    return ((Int(ceil(clamped)) + 15) / 16) * 16
+  }
 
   init(onAction: @escaping ([String: Any]) -> Void) {
     self.onAction = onAction
@@ -207,6 +219,8 @@ private final class VoicePiPController: NSObject, AVPictureInPictureControllerDe
     guard let window = Self.keyWindow() else { return }
 
     let palette = Self.parsePalette(options.colors)
+    let screenScale = max(2.0, min(3.0, window.screen.scale))
+    let cleanEyeStyle = options.eyeStyle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     stateLock.lock()
     state = PiPRenderState(
       name: options.name.isEmpty ? "Botkin" : options.name,
@@ -217,6 +231,7 @@ private final class VoicePiPController: NSObject, AVPictureInPictureControllerDe
       accent: palette.1,
       faceplate: palette.2,
       eyes: palette.3,
+      eyeStyle: cleanEyeStyle.isEmpty ? "oval" : cleanEyeStyle,
       targetLevel: 0
     )
     stateLock.unlock()
@@ -231,6 +246,7 @@ private final class VoicePiPController: NSObject, AVPictureInPictureControllerDe
     window.addSubview(host)
 
     let displayLayer = host.displayLayer
+    displayLayer.contentsScale = screenScale
     displayLayer.videoGravity = .resizeAspect
     displayLayer.isOpaque = true
 
@@ -261,11 +277,15 @@ private final class VoicePiPController: NSObject, AVPictureInPictureControllerDe
     self.restoring = false
 
     let createdTimebase = tb
-    // Establish 1:1 aspect ratio immediately before backgrounding.
+    let initialPixelSize = Self.alignedPixelSize(Self.designSize * screenScale)
+    // Establish 1:1 Retina aspect ratio immediately before backgrounding.
     renderQueue.async { [weak self] in
       guard let self else { return }
       self.renderLayer = displayLayer
       self.renderTimebase = createdTimebase
+      self.renderScale = screenScale
+      self.pixelSize = initialPixelSize
+      self.pixelBufferPool = nil
       self.startTime = CFAbsoluteTimeGetCurrent()
       self.smoothedLevel = 0
       self.ensurePixelBufferPool()
@@ -412,7 +432,22 @@ private final class VoicePiPController: NSObject, AVPictureInPictureControllerDe
     return muted
   }
 
-  func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, didTransitionToRenderSize newRenderSize: CMVideoDimensions) {}
+  func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, didTransitionToRenderSize newRenderSize: CMVideoDimensions) {
+    let maxDim = CGFloat(max(newRenderSize.width, newRenderSize.height))
+    guard maxDim > 0 else { return }
+    renderQueue.async { [weak self] in
+      guard let self else { return }
+      // iOS can report logical points (e.g. 200-400) or physical pixels depending on device/OS;
+      // scale point-range dimensions by screenScale so expanded PiP boxes stay Retina-crisp.
+      let targetPixels = maxDim <= 512 ? maxDim * self.renderScale : maxDim
+      let nextSize = Self.alignedPixelSize(max(targetPixels, Self.designSize * self.renderScale))
+      guard abs(nextSize - self.pixelSize) >= 32 else { return }
+      self.pixelSize = nextSize
+      self.pixelBufferPool = nil
+      self.ensurePixelBufferPool()
+      self.renderFrame()
+    }
+  }
 
   func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, skipByInterval skipInterval: CMTime, completion completionHandler: @escaping () -> Void) {
     completionHandler()
@@ -424,8 +459,8 @@ private final class VoicePiPController: NSObject, AVPictureInPictureControllerDe
     guard pixelBufferPool == nil else { return }
     let attributes: [CFString: Any] = [
       kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
-      kCVPixelBufferWidthKey: Self.frameSize,
-      kCVPixelBufferHeightKey: Self.frameSize,
+      kCVPixelBufferWidthKey: pixelSize,
+      kCVPixelBufferHeightKey: pixelSize,
       kCVPixelBufferCGImageCompatibilityKey: true,
       kCVPixelBufferCGBitmapContextCompatibilityKey: true,
       kCVPixelBufferIOSurfacePropertiesKey: [:] as [String: Any],
@@ -516,26 +551,37 @@ private final class VoicePiPController: NSObject, AVPictureInPictureControllerDe
     defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
 
     guard let baseAddress = CVPixelBufferGetBaseAddress(pixelBuffer) else { return }
-    let size = Self.frameSize
+    let pixelWidth = CVPixelBufferGetWidth(pixelBuffer)
+    let pixelHeight = CVPixelBufferGetHeight(pixelBuffer)
     let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
     let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
-    guard let ctx = CGContext(
+    guard pixelWidth > 0, pixelHeight > 0, let ctx = CGContext(
       data: baseAddress,
-      width: size,
-      height: size,
+      width: pixelWidth,
+      height: pixelHeight,
       bitsPerComponent: 8,
       bytesPerRow: bytesPerRow,
       space: colorSpace,
       bitmapInfo: bitmapInfo
     ) else { return }
 
-    // Flip to top-left origin so geometry and UIKit text drawing share the same coordinate space.
-    ctx.translateBy(x: 0, y: CGFloat(size))
-    ctx.scaleBy(x: 1, y: -1)
+    // Flip to top-left origin and scale the logical 360x360 vector canvas to full Retina pixel density.
+    let vectorScale = CGFloat(pixelWidth) / Self.designSize
+    ctx.translateBy(x: 0, y: CGFloat(pixelHeight))
+    ctx.scaleBy(x: vectorScale, y: -vectorScale)
+    ctx.interpolationQuality = .high
+    ctx.setFlatness(0.25)
     ctx.setAllowsAntialiasing(true)
     ctx.setShouldAntialias(true)
+    ctx.setAllowsFontSmoothing(true)
+    ctx.setShouldSmoothFonts(true)
+    ctx.setAllowsFontSubpixelPositioning(true)
+    ctx.setShouldSubpixelPositionFonts(true)
+    ctx.setAllowsFontSubpixelQuantization(true)
+    ctx.setShouldSubpixelQuantizeFonts(true)
 
-    let rect = CGRect(x: 0, y: 0, width: size, height: size)
+    let canvas = Self.designSize
+    let rect = CGRect(x: 0, y: 0, width: canvas, height: canvas)
     let center = CGPoint(x: 180, y: 150)
     let t = CGFloat(elapsed)
     let lvl = CGFloat(max(0, min(1, level)))
@@ -685,15 +731,40 @@ private final class VoicePiPController: NSObject, AVPictureInPictureControllerDe
     ctx.setFillColor((state.dark ? RGBA(0, 0, 0, 0.38) : RGBA(0.26, 0.16, 0.12, 0.14)).cgColor(colorSpace))
     ctx.fillEllipse(in: CGRect(x: -60, y: 66, width: 120, height: 22))
 
-    // Top-side Bloub ear / sprout accents
+    // Top-side Bloub ear / sprout accents with smooth gradient shading
+    let accentLight = state.accent.mixed(with: RGBA(1, 1, 1), amount: 0.22)
+    let accentDark = state.accent.mixed(with: RGBA(0.10, 0.06, 0.04), amount: 0.20)
+    let drawShadedKnob: (CGRect) -> Void = { knobRect in
+      ctx.saveGState()
+      let knobPath = UIBezierPath(ovalIn: knobRect).cgPath
+      ctx.addPath(knobPath)
+      ctx.clip()
+      if let knobGrad = CGGradient(
+        colorsSpace: self.colorSpace,
+        colors: [accentLight.cgColor(self.colorSpace), state.accent.cgColor(self.colorSpace), accentDark.cgColor(self.colorSpace)] as CFArray,
+        locations: [0, 0.55, 1]
+      ) {
+        ctx.drawLinearGradient(
+          knobGrad,
+          start: CGPoint(x: knobRect.minX, y: knobRect.minY),
+          end: CGPoint(x: knobRect.maxX, y: knobRect.maxY),
+          options: []
+        )
+      }
+      ctx.restoreGState()
+      ctx.addPath(knobPath)
+      ctx.setStrokeColor(state.eyes.alpha(0.14).cgColor(self.colorSpace))
+      ctx.setLineWidth(1.5)
+      ctx.strokePath()
+    }
+
     ctx.saveGState()
-    ctx.setFillColor(state.accent.cgColor(colorSpace))
-    ctx.fillEllipse(in: CGRect(x: -66, y: -68, width: 32, height: 32))
-    ctx.fillEllipse(in: CGRect(x: 34, y: -68, width: 32, height: 32))
+    drawShadedKnob(CGRect(x: -66, y: -68, width: 32, height: 32))
+    drawShadedKnob(CGRect(x: 34, y: -68, width: 32, height: 32))
     // Top crest nub
     let nubTilt = sin(t * 2.6) * 0.10
     ctx.rotate(by: nubTilt)
-    ctx.fillEllipse(in: CGRect(x: -14, y: -88, width: 28, height: 26))
+    drawShadedKnob(CGRect(x: -14, y: -88, width: 28, height: 26))
     ctx.restoreGState()
 
     // Main rounded Bloub shell body
@@ -703,30 +774,48 @@ private final class VoicePiPController: NSObject, AVPictureInPictureControllerDe
     ctx.addPath(shellPath)
     ctx.clip()
 
-    let shellLight = state.shell.mixed(with: RGBA(1, 1, 1), amount: 0.18)
-    let shellDark = state.shell.mixed(with: RGBA(0.12, 0.07, 0.05), amount: 0.22)
+    let shellLight = state.shell.mixed(with: RGBA(1, 1, 1), amount: 0.22)
+    let shellDark = state.shell.mixed(with: RGBA(0.12, 0.07, 0.05), amount: 0.24)
     if let shellGrad = CGGradient(
       colorsSpace: colorSpace,
       colors: [shellLight.cgColor(colorSpace), state.shell.cgColor(colorSpace), shellDark.cgColor(colorSpace)] as CFArray,
-      locations: [0, 0.55, 1]
+      locations: [0, 0.52, 1]
     ) {
-      ctx.drawLinearGradient(shellGrad, start: CGPoint(x: -20, y: -74), end: CGPoint(x: 24, y: 74), options: [])
+      ctx.drawLinearGradient(shellGrad, start: CGPoint(x: -24, y: -74), end: CGPoint(x: 26, y: 74), options: [])
     }
 
     // Subtle specular sheen on upper-left of shell
-    ctx.setFillColor(RGBA(1, 1, 1, 0.16).cgColor(colorSpace))
-    ctx.fillEllipse(in: CGRect(x: -54, y: -56, width: 52, height: 24))
+    ctx.setFillColor(RGBA(1, 1, 1, 0.18).cgColor(colorSpace))
+    ctx.fillEllipse(in: CGRect(x: -54, y: -56, width: 52, height: 22))
     ctx.restoreGState()
 
-    // Warm faceplate oval
+    // Crisp vector contour around shell
+    ctx.saveGState()
+    ctx.addPath(shellPath)
+    ctx.setStrokeColor(state.eyes.alpha(0.16).cgColor(colorSpace))
+    ctx.setLineWidth(1.8)
+    ctx.strokePath()
+    ctx.restoreGState()
+
+    // Warm faceplate oval with subtle inner highlight
     let faceRect = CGRect(x: -54, y: -38, width: 108, height: 84)
     let facePath = UIBezierPath(roundedRect: faceRect, cornerRadius: 40).cgPath
     ctx.saveGState()
     ctx.addPath(facePath)
-    ctx.setFillColor(state.faceplate.cgColor(colorSpace))
-    ctx.fillPath()
+    ctx.clip()
+    let faceTop = state.faceplate.mixed(with: RGBA(1, 1, 1), amount: 0.14)
+    let faceBottom = state.faceplate.mixed(with: state.shell, amount: 0.08)
+    if let faceGrad = CGGradient(
+      colorsSpace: colorSpace,
+      colors: [faceTop.cgColor(colorSpace), state.faceplate.cgColor(colorSpace), faceBottom.cgColor(colorSpace)] as CFArray,
+      locations: [0, 0.65, 1]
+    ) {
+      ctx.drawLinearGradient(faceGrad, start: CGPoint(x: 0, y: faceRect.minY), end: CGPoint(x: 0, y: faceRect.maxY), options: [])
+    }
+    ctx.restoreGState()
+    ctx.saveGState()
     ctx.addPath(facePath)
-    ctx.setStrokeColor(state.eyes.alpha(0.12).cgColor(colorSpace))
+    ctx.setStrokeColor(state.eyes.alpha(0.14).cgColor(colorSpace))
     ctx.setLineWidth(2.0)
     ctx.strokePath()
     ctx.restoreGState()
@@ -745,36 +834,49 @@ private final class VoicePiPController: NSObject, AVPictureInPictureControllerDe
     let gazeX: CGFloat = (effectiveStatus == "thinking" || effectiveStatus == "connecting") ? sin(t * 1.8) * 5.0 : 0
     let gazeY: CGFloat = (effectiveStatus == "thinking" || effectiveStatus == "connecting") ? -3.0 : 0
 
-    // Eyes
-    let eyeBaseW: CGFloat = 14
-    let eyeBaseH: CGFloat = effectiveStatus == "muted" ? 11 : 18
+    // Eyes (honoring configured eyeStyle)
+    let eyeBaseW: CGFloat = state.eyeStyle == "button" ? 16 : 14
+    let eyeBaseH: CGFloat = effectiveStatus == "muted"
+      ? 11
+      : (state.eyeStyle == "button" ? 16 : (state.eyeStyle == "sleepy" ? 11 : 18))
     let eyeH = max(2.5, eyeBaseH * (1 - blinkAmount * 0.88))
     let eyeY: CGFloat = -6 + gazeY
     let leftX: CGFloat = -22 + gazeX
     let rightX: CGFloat = 22 + gazeX
 
-    ctx.setFillColor(state.eyes.cgColor(colorSpace))
-    if effectiveStatus == "talking" && level > 0.45 && blinkAmount < 0.2 {
-      // Expressive happy talking eyes (curved arcs)
-      ctx.setStrokeColor(state.eyes.cgColor(colorSpace))
+    let drawHappyArc: (CGFloat) -> Void = { ex in
+      ctx.setStrokeColor(state.eyes.cgColor(self.colorSpace))
       ctx.setLineWidth(4.5)
       ctx.setLineCap(.round)
-      for ex in [leftX, rightX] {
-        ctx.beginPath()
-        ctx.move(to: CGPoint(x: ex - 8, y: eyeY + 2))
-        ctx.addQuadCurve(to: CGPoint(x: ex + 8, y: eyeY + 2), control: CGPoint(x: ex, y: eyeY - 9))
-        ctx.strokePath()
+      ctx.beginPath()
+      ctx.move(to: CGPoint(x: ex - 8, y: eyeY + 2))
+      ctx.addQuadCurve(to: CGPoint(x: ex + 8, y: eyeY + 2), control: CGPoint(x: ex, y: eyeY - 9))
+      ctx.strokePath()
+    }
+
+    let drawOvalEye: (CGFloat, CGFloat, CGFloat) -> Void = { ex, w, h in
+      ctx.setFillColor(state.eyes.cgColor(self.colorSpace))
+      ctx.fillEllipse(in: CGRect(x: ex - w / 2, y: eyeY - h / 2, width: w, height: h))
+      if h > 8 {
+        ctx.setFillColor(RGBA(1, 1, 1, 0.78).cgColor(self.colorSpace))
+        ctx.fillEllipse(in: CGRect(x: ex - w * 0.26, y: eyeY - h / 2 + 2.2, width: 4.6, height: 4.6))
+        ctx.setFillColor(RGBA(1, 1, 1, 0.42).cgColor(self.colorSpace))
+        ctx.fillEllipse(in: CGRect(x: ex + w * 0.06, y: eyeY + h * 0.12, width: 2.4, height: 2.4))
       }
+    }
+
+    if (effectiveStatus == "talking" && level > 0.45 && blinkAmount < 0.2) || state.eyeStyle == "smile" {
+      drawHappyArc(leftX)
+      drawHappyArc(rightX)
+    } else if state.eyeStyle == "wink" && blinkAmount < 0.2 {
+      drawOvalEye(leftX, eyeBaseW, eyeH)
+      drawHappyArc(rightX)
+    } else if state.eyeStyle == "curious" {
+      drawOvalEye(leftX, eyeBaseW * 0.92, eyeH * 0.92)
+      drawOvalEye(rightX, eyeBaseW * 1.15, eyeH * 1.12)
     } else {
-      for ex in [leftX, rightX] {
-        ctx.fillEllipse(in: CGRect(x: ex - eyeBaseW / 2, y: eyeY - eyeH / 2, width: eyeBaseW, height: eyeH))
-        if eyeH > 8 {
-          // Tiny highlight glint
-          ctx.setFillColor(RGBA(1, 1, 1, 0.72).cgColor(colorSpace))
-          ctx.fillEllipse(in: CGRect(x: ex - 3.5, y: eyeY - eyeH / 2 + 2.5, width: 4.5, height: 4.5))
-          ctx.setFillColor(state.eyes.cgColor(colorSpace))
-        }
-      }
+      drawOvalEye(leftX, eyeBaseW, eyeH)
+      drawOvalEye(rightX, eyeBaseW, eyeH)
     }
 
     // Soft rosy cheek dots
@@ -895,7 +997,13 @@ private final class VoicePiPController: NSObject, AVPictureInPictureControllerDe
     let title = "\(trimmedName) · \(statusLabel)"
     let textColor = state.dark ? RGBA(0.96, 0.94, 0.90).uiColor() : RGBA(0.24, 0.16, 0.12).uiColor()
     let font = UIFont.systemFont(ofSize: 18, weight: .semibold)
-    let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: textColor]
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.lineBreakMode = .byTruncatingTail
+    let attrs: [NSAttributedString.Key: Any] = [
+      .font: font,
+      .foregroundColor: textColor,
+      .paragraphStyle: paragraph,
+    ]
     let attributed = NSAttributedString(string: title, attributes: attrs)
     let textSize = attributed.size()
 
