@@ -123,7 +123,7 @@ try {
   console.log("A right-click on a row moves it or takes it off the menu.");
 
   // ---- Tiles are dragged among themselves to reorder All; a pinned tile's row follows.
-  await tile("Usage").dragTo(tile("Home"), { targetPosition: { x: 4, y: 40 } });
+  await tile("Usage").dragTo(tile((await tiles())[0]), { targetPosition: { x: 4, y: 40 } });
   await expect.poll(async () => (await tiles())[0]).toBe("Usage");
   assert.ok((await hidden()).includes("Usage"), "moving a tile does not pin it");
   const menuBefore = await menu();
