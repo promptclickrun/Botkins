@@ -3043,30 +3043,47 @@ export class Workspace {
   /**
    * Active secrets held by the host process (vault secrets, gateway secret, active ToolBridge
    * secrets). Used strictly on the host side as a redaction backstop — never passed to a harness.
+   * Vault decryption is cached by `(vault, vault.revision, vault.locked)` so frequent scrub calls
+   * across tool updates and step upserts do not re-decrypt the entire vault each time.
    */
-  activeSecrets() {
+  vaultSecrets() {
+    const vault = this.vault;
+    if (!vault || vault.locked) {
+      this._vaultSecretsCache = null;
+      return [];
+    }
+    const rev = vault.revision ?? -1;
+    if (this._vaultSecretsCache && this._vaultSecretsCache.vault === vault && this._vaultSecretsCache.revision === rev) {
+      return this._vaultSecretsCache.values;
+    }
     const out = new Set();
     const add = (value) => {
       if (typeof value === "string" && value.length >= 6) out.add(value);
     };
-    const vault = this.vault;
-    if (vault && !vault.locked) {
-      for (const entry of vault.list()) {
-        const value = vault.get(entry.id);
-        add(value);
-        if (typeof value === "string") {
-          const bearer = /^Bearer\s+(\S+)$/i.exec(value.trim())?.[1];
-          if (bearer) add(bearer);
-          if (value.startsWith("{")) {
-            try {
-              const parsed = JSON.parse(value);
-              add(parsed?.accessToken);
-              add(parsed?.refreshToken);
-            } catch {}
-          }
+    for (const entry of vault.list()) {
+      const value = vault.get(entry.id);
+      add(value);
+      if (typeof value === "string") {
+        const bearer = /^Bearer\s+(\S+)$/i.exec(value.trim())?.[1];
+        if (bearer) add(bearer);
+        if (value.startsWith("{")) {
+          try {
+            const parsed = JSON.parse(value);
+            add(parsed?.accessToken);
+            add(parsed?.refreshToken);
+          } catch {}
         }
       }
     }
+    const values = [...out];
+    if (rev >= 0) this._vaultSecretsCache = { vault, revision: rev, values };
+    return values;
+  }
+  activeSecrets() {
+    const out = new Set(this.vaultSecrets());
+    const add = (value) => {
+      if (typeof value === "string" && value.length >= 6) out.add(value);
+    };
     add(this.harness?.gateway?.secret);
     for (const s of this.harness?.bridge?.secrets?.() ?? []) add(s);
     return [...out];

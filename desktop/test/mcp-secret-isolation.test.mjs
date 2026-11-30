@@ -496,3 +496,47 @@ test("MCP exposure defaults to direct, passes through Pi & PiSse, and is configu
   assert.equal((await botkins(["bots", "tools", "Gordie", "--exposure", "exa=default"])).exit, 0);
   assert.equal(ws.integrations.serversFor(gordie).exa.exposure, "codemode");
 });
+
+test("Workspace.activeSecrets caches decrypted vault entries and invalidates on vault mutation or lock", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "bk-vault-cache-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ws = new Workspace(join(root, "ws"), fakeClient().client, () => {});
+  t.after(() => ws.sqlite?.close());
+
+  const s1 = "vault-cached-secret-one-111111";
+  const s2 = "vault-cached-secret-two-222222";
+  const ref1 = ws.vault.put("Bearer " + s1, { owner: "mcp:test", label: "s1", kind: "header" });
+
+  let decrypts = 0;
+  const origGet = ws.vault.get.bind(ws.vault);
+  ws.vault.get = (...args) => {
+    decrypts++;
+    return origGet(...args);
+  };
+
+  const first = ws.activeSecrets();
+  assert.ok(first.includes(s1));
+  assert.equal(decrypts, 1);
+
+  // Repeated calls reuse the cached vault decryption without calling vault.get again.
+  const second = ws.activeSecrets();
+  assert.ok(second.includes(s1));
+  assert.equal(decrypts, 1);
+
+  // Adding a secret bumps vault.revision and refreshes the cache.
+  ws.vault.put(s2, { owner: "mcp:test", label: "s2", kind: "header" });
+  const third = ws.activeSecrets();
+  assert.ok(third.includes(s1) && third.includes(s2));
+  assert.equal(decrypts, 3);
+
+  // Removing a secret invalidates the cache.
+  ws.vault.remove(ref1);
+  const fourth = ws.activeSecrets();
+  assert.equal(fourth.includes(s1), false);
+  assert.ok(fourth.includes(s2));
+
+  // Locking the vault immediately clears the cached secrets.
+  ws.vault.locked = true;
+  const locked = ws.activeSecrets();
+  assert.equal(locked.includes(s2), false);
+});

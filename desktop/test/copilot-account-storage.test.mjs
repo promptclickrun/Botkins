@@ -20,7 +20,10 @@ test("the native SDK can disconnect one Botkins host while its saved Copilot acc
     response.end(JSON.stringify({ login: "fixture", id: 101, copilot_plan: "free", chat_enabled: true }));
   });
   await new Promise((resolve) => api.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise((resolve) => api.close(resolve)));
+  t.after(() => {
+    api.closeAllConnections();
+    return new Promise((resolve) => api.close(resolve));
+  });
   const endpoint = "http://127.0.0.1:" + api.address().port;
   const env = {
     HOME: home, USERPROFILE: home, PATH: "", COPILOT_DISABLE_KEYTAR: "1",
