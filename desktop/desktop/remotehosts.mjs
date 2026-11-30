@@ -46,6 +46,8 @@ export const HERE = new Set([
   "viewing",
   "openLink",
   "copyText",
+  "saveCardImage",
+  "saveMessagePdf",
   "showEmojiPanel",
   "artifactMessagePage",
   "artifactMedia",

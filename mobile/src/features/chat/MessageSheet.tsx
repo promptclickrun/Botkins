@@ -4,10 +4,11 @@
 // emoji from the keyboard and sends it as soon as one is typed.
 import { requireNativeView, requireOptionalNativeModule } from "expo";
 import { router } from "expo-router";
-import { Copy, ExternalLink, GitFork, Link, type LucideIcon, MailPlus, Pin, PinOff, Reply, Share, SmilePlus, Square, TextCursor, Volume2 } from "lucide-react-native";
+import { AlignLeft, ChevronDown, ChevronRight, Copy, ExternalLink, FileCode2, FileText, GitFork, ImageDown, Link, type LucideIcon, MailPlus, MessageSquare, Pin, PinOff, Reply, Share, SmilePlus, Square, TextCursor, Volume2 } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { Platform, ScrollView, TextInput, View, type ViewProps } from "react-native";
 import { Group, haptic, Row, space, T, Tap, useTheme } from "@/ui";
+import { COPY_FORMATS, type CopyFormat } from "./messageExport";
 import { MORE_REACTIONS, messageMenuGroups, type MessageMenuTarget, QUICK_REACTIONS, sentLine } from "./messageMenu";
 import { useMessageMenu } from "./messageMenuOpen";
 
@@ -17,8 +18,16 @@ const EmojiField = Platform.OS === "ios" && requireOptionalNativeModule("Botkins
 
 const ICONS: Record<string, LucideIcon> = {
   "link-open": ExternalLink, "link-copy": Copy, "link-share": Link,
+  "save-card-image": ImageDown,
   reply: Reply, fork: GitFork, "main-fork": GitFork, unread: MailPlus,
   copy: Copy, read: Volume2, stop: Square, select: TextCursor, share: Share,
+};
+
+const FORMAT_ICONS: Record<CopyFormat, LucideIcon> = {
+  markdown: FileCode2,
+  imessage: MessageSquare,
+  pdf: FileText,
+  txt: AlignLeft,
 };
 
 /** One emoji, typed: the first emoji in what the keyboard gave, or nothing. */
@@ -54,8 +63,10 @@ export default function MessageSheet() {
 function Drawer({ target }: { target: MessageMenuTarget }) {
   const { colors } = useTheme();
   const [more, setMore] = useState(false);
+  const [showFormats, setShowFormats] = useState(false);
   const [typed, setTyped] = useState("");
   const react = target.actions.react;
+  const copyFormat = target.actions.copyFormat;
   // The drawer goes first, then the action runs on the chat under it (a reply focuses its box).
   const run = (action: () => void) => {
     router.back();
@@ -113,17 +124,54 @@ function Drawer({ target }: { target: MessageMenuTarget }) {
       )}
       {groups.map((group) => (
         <Group key={group[0]!.id}>
-          {group.map((item) => {
+          {group.flatMap((item) => {
             const Icon = item.id === "pin" ? (target.pinned ? PinOff : Pin) : (ICONS[item.id] ?? Copy);
-            return (
+            const isCopy = item.id === "copy" && !!copyFormat;
+            const mainRow = (
               <Row
                 key={item.id}
                 title={item.label}
+                subtitle={isCopy ? (showFormats ? "Choose a format" : "Hold for formats") : undefined}
                 disabled={item.disabled}
                 leading={<Icon size={20} color={item.disabled ? colors.faint : colors.ink} strokeWidth={1.9} />}
+                trailing={
+                  isCopy ? (
+                    showFormats
+                      ? <ChevronDown size={16} color={colors.muted} strokeWidth={2.2} />
+                      : <ChevronRight size={16} color={colors.faint} strokeWidth={2.2} />
+                  ) : undefined
+                }
                 onPress={item.disabled ? undefined : () => run(item.run)}
+                onLongPress={
+                  isCopy && !item.disabled
+                    ? () => {
+                        haptic.select();
+                        setShowFormats((open) => !open);
+                      }
+                    : undefined
+                }
               />
             );
+            if (!isCopy || !showFormats) return [mainRow];
+            return [
+              mainRow,
+              ...COPY_FORMATS.map((fmt) => {
+                const FormatIcon = FORMAT_ICONS[fmt.id];
+                return (
+                  <Row
+                    key={`copy-format-${fmt.id}`}
+                    title={fmt.label}
+                    subtitle={fmt.description}
+                    leading={
+                      <View style={{ paddingLeft: space.md }}>
+                        <FormatIcon size={18} color={colors.muted} strokeWidth={1.9} />
+                      </View>
+                    }
+                    onPress={() => run(() => copyFormat(fmt.id))}
+                  />
+                );
+              }),
+            ];
           })}
         </Group>
       ))}

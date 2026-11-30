@@ -1290,7 +1290,12 @@ export default function A2uiSurface({
   }
 
   return (
-    <section className="a2ui-surface" aria-label={`Interactive UI ${surface.surfaceId}`}>
+    <section
+      className="a2ui-surface"
+      data-card-capture="true"
+      data-card-title={surface.surfaceId}
+      aria-label={`Interactive UI ${surface.surfaceId}`}
+    >
       {renderNode("root", { scopePath: "" }, 0)}
       {surface.state === "dispatched" && (
         <div className="a2ui-status-row">

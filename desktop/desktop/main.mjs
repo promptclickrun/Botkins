@@ -9,6 +9,7 @@ import {
   nativeTheme,
   session,
 } from "electron";
+import { writeFile } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { chunk, fileDetails, publicFile } from "./artifact-files.mjs";
@@ -568,6 +569,46 @@ else
       installFace: faces.install,
       removeFace: faces.remove,
       purgeFaces: faces.purge,
+      saveCardImage: async (rect, suggestedName) => {
+        if (!win || win.isDestroyed()) throw new Error("Window is unavailable.");
+        const x = Math.max(0, Math.round(Number(rect?.x ?? 0)));
+        const y = Math.max(0, Math.round(Number(rect?.y ?? 0)));
+        const width = Math.max(1, Math.round(Number(rect?.width ?? 0)));
+        const height = Math.max(1, Math.round(Number(rect?.height ?? 0)));
+        const image = await win.webContents.capturePage({ x, y, width, height });
+        const png = image.toPNG();
+        const slug = String(suggestedName ?? "")
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "")
+          .slice(0, 64) || "card";
+        const filePath = await host.dialogs.save({
+          title: "Save card as image",
+          defaultPath: join(host.paths.documents(), `${slug}.png`),
+          filters: [{ name: "PNG Image", extensions: ["png"] }],
+        });
+        if (!filePath) return { saved: false };
+        await writeFile(filePath, png);
+        return { saved: true, path: filePath };
+      },
+      saveMessagePdf: async (htmlContent, title) => {
+        const pdf = await host.pdf(String(htmlContent ?? ""));
+        const slug = String(title ?? "")
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "")
+          .slice(0, 64) || "message";
+        const filePath = await host.dialogs.save({
+          title: "Save message as PDF",
+          defaultPath: join(host.paths.documents(), `${slug}.pdf`),
+          filters: [{ name: "PDF Document", extensions: ["pdf"] }],
+        });
+        if (!filePath) return { saved: false };
+        await writeFile(filePath, pdf);
+        return { saved: true, path: filePath };
+      },
       "link.pullRequests": (where, query) => runtime.link.prs.lookup(where, query),
       "link.pullRequest": (input) => runtime.link.prs.panel(input),
       "link.pullRequestDiff": (input) => runtime.link.prs.panel(input, true),

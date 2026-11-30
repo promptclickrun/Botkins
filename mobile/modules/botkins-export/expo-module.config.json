@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["BotkinsExportModule"]
+  },
+  "android": {
+    "modules": ["app.botkins.export.BotkinsExportModule"]
+  }
+}

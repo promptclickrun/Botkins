@@ -5,7 +5,7 @@ import { type StyleProp, StyleSheet, Switch, View, type ViewStyle } from "react-
 import { usePrefs } from "@/state/prefs";
 import { Glass } from "./Glass";
 import { haptic } from "./haptics";
-import { Tap } from "./Tap";
+import { HOLD_MS, Tap } from "./Tap";
 import { T } from "./Text";
 import { radius, space, tint, useTheme } from "./theme";
 import { type Colors, contrast } from "./themes";
@@ -92,6 +92,7 @@ export type RowProps = {
   trailing?: ReactNode;
   chevron?: boolean;
   onPress?: () => void;
+  onLongPress?: () => void;
   /** Makes the row a switch. */
   toggled?: boolean;
   onToggle?: (next: boolean) => void;
@@ -103,7 +104,7 @@ export type RowProps = {
   titleLines?: number;
 };
 
-export function Row({ title, subtitle, leading, value, trailing, chevron, onPress, toggled, onToggle, tone, disabled, subtitleLines = 1, titleLines = 1 }: RowProps) {
+export function Row({ title, subtitle, leading, value, trailing, chevron, onPress, onLongPress, toggled, onToggle, tone, disabled, subtitleLines = 1, titleLines = 1 }: RowProps) {
   const { colors, control } = useTheme();
   const isSwitch = toggled !== undefined;
   const content = (
@@ -141,9 +142,18 @@ export function Row({ title, subtitle, leading, value, trailing, chevron, onPres
       {chevron && <ChevronRight size={18} color={colors.faint} strokeWidth={2.2} />}
     </View>
   );
-  if (!onPress) return <View style={disabled ? { opacity: 0.5 } : undefined}>{content}</View>;
+  if (!onPress && !onLongPress) return <View style={disabled ? { opacity: 0.5 } : undefined}>{content}</View>;
   return (
-    <Tap onPress={onPress} disabled={disabled} sink={1} feel="select" hitSlop={0} accessibilityLabel={subtitle ? title + ", " + subtitle : title}>
+    <Tap
+      onPress={onPress}
+      onLongPress={onLongPress}
+      delayLongPress={onLongPress ? HOLD_MS : undefined}
+      disabled={disabled}
+      sink={1}
+      feel="select"
+      hitSlop={0}
+      accessibilityLabel={subtitle ? title + ", " + subtitle : title}
+    >
       {content}
     </Tap>
   );

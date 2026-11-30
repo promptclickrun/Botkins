@@ -1,11 +1,13 @@
 // One row of the chat: a person's bubble, a bot's reply on the canvas, its work line, cards and suggested replies,
 // and the line for a turn that ended without finishing. Which rows there are, in which order, is turn.ts.
 import * as Clipboard from "expo-clipboard";
+import * as MediaLibrary from "expo-media-library";
 import { router } from "expo-router";
 import { BookOpen, ChevronRight, CircleAlert, CirclePause, CornerDownRight, ExternalLink, FileText, FolderKanban, LayoutGrid, Sparkles, Square, TimerOff, Volume2 } from "lucide-react-native";
-import { memo, useContext, type ComponentRef, type ReactNode, type RefObject } from "react";
-import { ScrollView, Share, StyleSheet, Text, View } from "react-native";
+import { memo, useContext, useRef, type ComponentRef, type ReactNode, type RefObject } from "react";
+import { findNodeHandle, Platform, ScrollView, Share, StyleSheet, Text, View } from "react-native";
 import { GestureDetector, useTapGesture } from "react-native-gesture-handler";
+import { captureViewToFile, exportMessagePdf, hasNativeExport } from "../../../modules/botkins-export";
 import type { Artifact, Bot, Message, Run, Step } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { useChat, usePart } from "@/state/hooks";
@@ -37,6 +39,7 @@ import { FACE_INDENT, mostIcon } from "./WorkRows";
 import { openLink } from "@/ui/LinkHold";
 import { Blocks, BotAvatar, Button, Chip, IconButton, linkChoices, Markdown, MessageHold, type PathLinks, radius, SelectableText, space, T, Tap, useMessageLink, useTheme } from "@/ui";
 import type { MessageMenuActions } from "./messageMenu";
+import { formatAsPlainText, formatForIMessage, shareableMarkdown, type CopyFormat } from "./messageExport";
 import { openMessageMenu } from "./messageMenuOpen";
 export type { Item };
 
@@ -78,6 +81,98 @@ function holdMenu(message: Message, index: number, actions: MessageActions | und
   });
 }
 const copyText = (text: string) => () => void Clipboard.setStringAsync(text).then(() => showToast("Copied", "success"));
+
+function copyInFormat(text: string, title: string) {
+  return (format: CopyFormat) => {
+    void (async () => {
+      try {
+        if (format === "markdown") {
+          await Clipboard.setStringAsync(shareableMarkdown(text));
+          showToast("Copied Markdown", "success");
+        } else if (format === "imessage") {
+          await Clipboard.setStringAsync(formatForIMessage(text));
+          showToast("Copied for iMessage", "success");
+        } else if (format === "txt") {
+          await Clipboard.setStringAsync(formatAsPlainText(text));
+          showToast("Copied plain text", "success");
+        } else if (format === "pdf") {
+          if (!hasNativeExport) {
+            showToast("PDF export requires an updated app build", "error");
+            return;
+          }
+          const copyToClipboard = Platform.OS === "ios";
+          const pdfUri = await exportMessagePdf(title, text, copyToClipboard);
+          if (copyToClipboard) {
+            showToast("Copied PDF", "success");
+          } else {
+            await Share.share({ url: pdfUri, title, message: formatAsPlainText(text) }).catch(() => {});
+          }
+        }
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Could not export message", "error");
+      }
+    })();
+  };
+}
+
+async function saveCardViewToPhotos(ref: RefObject<ComponentRef<typeof View> | null>, backgroundHex: string) {
+  try {
+    if (!hasNativeExport) {
+      showToast("Saving cards as images requires an updated app build", "error");
+      return;
+    }
+    const tag = ref.current ? findNodeHandle(ref.current) : null;
+    if (!tag) {
+      showToast("Card is no longer visible", "error");
+      return;
+    }
+    const uri = await captureViewToFile(tag, backgroundHex, 16);
+    const perm = await MediaLibrary.requestPermissionsAsync(true);
+    if (!perm.granted) {
+      showToast("Allow Photos access to save card images", "error");
+      return;
+    }
+    await MediaLibrary.saveToLibraryAsync(uri);
+    showToast("Saved card to Photos", "success");
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : "Could not save card image", "error");
+  }
+}
+
+/** Wraps an A2UI or rich card so long-pressing opens the message menu with "Save card as image". */
+function CardHold({
+  message,
+  index,
+  actions,
+  copyContent,
+  title,
+  children,
+}: {
+  message: Message;
+  index: number;
+  actions?: MessageActions;
+  copyContent: string;
+  title: string;
+  children: ReactNode;
+}) {
+  const { colors } = useTheme();
+  const cardRef = useRef<ComponentRef<typeof View>>(null);
+  return (
+    <MessageHold
+      onHold={() =>
+        holdMenu(message, index, actions, {
+          copy: copyText(copyContent),
+          copyFormat: copyContent ? copyInFormat(copyContent, title) : undefined,
+          saveCardImage: () => void saveCardViewToPhotos(cardRef, colors.surface),
+        })
+      }
+    >
+      <View ref={cardRef} collapsable={false}>
+        {children}
+      </View>
+    </MessageHold>
+  );
+}
 
 /**
  * Where a turn's work is shown: "Ran 2 commands ›", a quiet row on the chat with the icon of the
@@ -130,7 +225,27 @@ function Replies({ replies, onSend }: { replies: string[]; onSend: (text: string
   );
 }
 
-function Cards({ run, latest, rich, onSend, onDraft }: { run: Run; latest: boolean; rich: boolean; onSend: (text: string) => void; onDraft?: (text: string) => void }) {
+function Cards({
+  run,
+  latest,
+  rich,
+  onSend,
+  onDraft,
+  message,
+  index,
+  actions,
+  title,
+}: {
+  run: Run;
+  latest: boolean;
+  rich: boolean;
+  onSend: (text: string) => void;
+  onDraft?: (text: string) => void;
+  message: Message;
+  index: number;
+  actions?: MessageActions;
+  title: string;
+}) {
   const { colors } = useTheme();
   // Published Claude artifact link cards show whether rich cards are on or off.
   const claudeArtifacts = run.claudeArtifacts?.map((artifact) => (
@@ -165,9 +280,15 @@ function Cards({ run, latest, rich, onSend, onDraft }: { run: Run; latest: boole
   // A Connect card is an action, not a picture: it shows with rich cards off too.
   const connects = run.connects?.map((card) => <ConnectCard key={card.id} chatId={run.chatId} card={card} />);
   // An MCP App's view; with rich cards off, its saved summary.
-  const views = run.mcpApps?.map((card) => <McpAppCard key={card.id} chatId={run.chatId} card={card} rich={rich} />);
+  const views = run.mcpApps?.map((card) => (
+    <CardHold key={card.id} message={message} index={index} actions={actions} copyContent={message.text || card.title || card.tool} title={card.title || title}>
+      <McpAppCard chatId={run.chatId} card={card} rich={rich} />
+    </CardHold>
+  ));
   const a2uiViews = run.a2uiSurfaces?.map((surface) => (
-    <A2uiSurface key={surface.surfaceId} chatId={run.chatId} surface={surface} rich={rich} />
+    <CardHold key={surface.surfaceId} message={message} index={index} actions={actions} copyContent={message.text || ""} title={title}>
+      <A2uiSurface chatId={run.chatId} surface={surface} rich={rich} />
+    </CardHold>
   ));
   if (!rich)
     return (
@@ -194,10 +315,12 @@ function Cards({ run, latest, rich, onSend, onDraft }: { run: Run; latest: boole
       {a2uiViews}
       {run.cards?.map((card) => (
         <View key={card.id} style={{ gap: space.md }}>
-          <View style={{ backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, padding: space.lg, gap: space.md }}>
-            {!!card.title && <T variant="headline">{card.title}</T>}
-            <Blocks blocks={card.blocks} title={card.title} onAnswer={onDraft} />
-          </View>
+          <CardHold message={message} index={index} actions={actions} copyContent={message.text || card.title || ""} title={card.title || title}>
+            <View style={{ backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, padding: space.lg, gap: space.md }}>
+              {!!card.title && <T variant="headline">{card.title}</T>}
+              <Blocks blocks={card.blocks} title={card.title} onAnswer={onDraft} />
+            </View>
+          </CardHold>
           {latest && card.replies.length > 0 && <Replies replies={card.replies} onSend={onSend} />}
         </View>
       ))}
@@ -305,7 +428,7 @@ export function UserBubble({ message, index, timestamps, id, actions, paths, med
             <SelectableText text={rest} markdown={false} color={colors.onBubble} onDone={() => useSelecting.getState().id === id && select(null)} />
           </View>
         ) : (
-          <MessageHold onHold={(link) => holdMenu(message, index, actions, { copy: copyText(rest), select: () => select(id), link: link ? linkChoices(link, open) : undefined })}>
+          <MessageHold onHold={(link) => holdMenu(message, index, actions, { copy: copyText(rest), copyFormat: copyInFormat(rest, speaker ? "Message from " + speaker : "Message"), select: () => select(id), link: link ? linkChoices(link, open) : undefined })}>
             <DoubleTap id={id}>
               <View style={{ backgroundColor: colors.bubble, borderRadius: 20, ...corner, paddingHorizontal: 15, paddingVertical: 10 }}>
                 <Markdown text={rest} inline color={colors.onBubble} paths={paths} />
@@ -329,7 +452,8 @@ export function UserBubble({ message, index, timestamps, id, actions, paths, med
   );
   // A message with no words of its own (a file, a card) still opens the drawer, to react or reply.
   if (rest || !actions) return bubble;
-  return <MessageHold onHold={() => holdMenu(message, index, actions, { copy: copyText(message.text ?? "") })}>{bubble}</MessageHold>;
+  const fallbackText = message.text ?? "";
+  return <MessageHold onHold={() => holdMenu(message, index, actions, { copy: copyText(fallbackText), copyFormat: fallbackText ? copyInFormat(fallbackText, speaker ? "Message from " + speaker : "Message") : undefined })}>{bubble}</MessageHold>;
 }
 
 function CommandBlock({ message }: { message: Message }) {
@@ -371,7 +495,7 @@ function ReadAloud({ id, text, botId }: { id: string; text: string; botId?: stri
 }
 
 /** A bot's reply. A hold opens its drawer: reactions, Reply, Fork from here, Mark unread, Pin message, Copy message, Read aloud (or Stop reading), Select text and Share. */
-function Reply({ message, index, id, botId, markdown, actions, paths, parts }: { message: Message; index: number; id: string; /** The bot that wrote it, for its own voice. */ botId?: string; markdown: boolean; actions?: MessageActions; paths?: PathLinks; /** The text and its MEDIA: attachments in order, when it has any the computer knows. */ parts?: MessagePart[] }) {
+function Reply({ message, index, id, botId, title, markdown, actions, paths, parts }: { message: Message; index: number; id: string; /** The bot that wrote it, for its own voice. */ botId?: string; title?: string; markdown: boolean; actions?: MessageActions; paths?: PathLinks; /** The text and its MEDIA: attachments in order, when it has any the computer knows. */ parts?: MessagePart[] }) {
   const reading = useSpeakingNow((state) => state.id === id);
   const selecting = useSelecting((state) => state.id === id);
   const open = useMessageLink();
@@ -388,6 +512,7 @@ function Reply({ message, index, id, botId, markdown, actions, paths, parts }: {
       onHold={(link) =>
         holdMenu(message, index, actions, {
           copy: copyText(message.text),
+          copyFormat: copyInFormat(message.text, title || "Message"),
           select: () => select(id),
           read: () => speakText(id, message.text, { botId }),
           stop: stopSpeech,
@@ -446,30 +571,35 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
     return <UserBubble message={message} index={item.index} timestamps={timestamps} id={chatId + ":" + item.key} actions={actions} paths={links.paths} media={links.media} side={side} speaker={personTag(message, run, me, people)} person={person} first={!continues} />;
   }
   if (message.role === "command") return (
-    <MessageHold onHold={() => holdMenu(message, item.index, actions, { copy: copyText(message.text) })}>
+    <MessageHold onHold={() => holdMenu(message, item.index, actions, { copy: copyText(message.text), copyFormat: copyInFormat(message.text, "Command output") })}>
       <View><CommandBlock message={message} /><Reactions message={message} /></View>
     </MessageHold>
   );
+  const speakerBot = speaker ? bots.get(speaker) : undefined;
+  const exportTitle = speakerBot?.name ? `Message from ${speakerBot.name}` : "Message";
   // A group chat's turn keeps its work line under its last reply; any other turn draws its work in place (turn.ts).
   return (
     <View ref={replyRef} collapsable={replyRef ? false : undefined} style={{ gap: space.sm }}>
       {group && <Speaker bot={message.botId ? bots.get(message.botId) : undefined} />}
       {message.actionCard ? (
-        <WorkflowActionCard chatId={chatId} card={message.actionCard} rich={rich} onOpenChat={onOpenChat} />
+        <CardHold message={message} index={item.index} actions={actions} copyContent={message.text || message.actionCard.title} title={message.actionCard.title || exportTitle}>
+          <WorkflowActionCard chatId={chatId} card={message.actionCard} rich={rich} onOpenChat={onOpenChat} />
+        </CardHold>
       ) : message.voiceCaption ? (
-        <Reply message={{ ...message, text: message.voiceCaption }} index={item.index} id={chatId + ":" + item.key} botId={speaker} markdown={markdown} actions={actions} />
+        <Reply message={{ ...message, text: message.voiceCaption }} index={item.index} id={chatId + ":" + item.key} botId={speaker} title={exportTitle} markdown={markdown} actions={actions} />
       ) : message.textFromCards && message.a2uiSurfaces?.length ? null : (
-        <Reply message={message} index={item.index} id={chatId + ":" + item.key} botId={speaker} markdown={markdown} actions={actions} paths={links.paths} parts={links.parts} />
+        <Reply message={message} index={item.index} id={chatId + ":" + item.key} botId={speaker} title={exportTitle} markdown={markdown} actions={actions} paths={links.paths} parts={links.parts} />
       )}
       {!!message.a2uiSurfaces?.length &&
         message.a2uiSurfaces.map((surface) => (
-          <A2uiSurface
-            key={surface.surfaceId}
-            chatId={chatId}
-            surface={surface}
-            rich={rich}
-            onOpenChat={onOpenChat}
-          />
+          <CardHold key={surface.surfaceId} message={message} index={item.index} actions={actions} copyContent={message.text || ""} title={exportTitle}>
+            <A2uiSurface
+              chatId={chatId}
+              surface={surface}
+              rich={rich}
+              onOpenChat={onOpenChat}
+            />
+          </CardHold>
         ))}
       <Reactions message={message} />
       {/* A proactive alert: what the bot offers to do, and "Not now". */}
@@ -481,7 +611,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
         </View>
       )}
       {(message.actionCard || !message.text.trim()) && timestamps && <Stamp time={message.time} align="flex-start" />}
-      {end && run && <Cards run={run} latest={latest} rich={rich} onSend={onSend} onDraft={onDraft} />}
+      {end && run && <Cards run={run} latest={latest} rich={rich} onSend={onSend} onDraft={onDraft} message={message} index={item.index} actions={actions} title={exportTitle} />}
     </View>
   );
 });

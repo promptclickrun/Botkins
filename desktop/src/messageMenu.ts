@@ -4,6 +4,8 @@
 // then what to do with the message in the chat, then what to do with its words, then when it was
 // sent. A reaction is one click: it is sent at once and the drawer closes.
 
+import type { CopyFormat } from "./messageExport";
+
 /** The eleven reactions in the drawer's first rows, in order. The twelfth place opens the rest. */
 export const QUICK_REACTIONS = ["👍", "👎", "❤️", "😂", "🎉", "😮", "🔥", "👏", "🙏", "🤔", "👀"];
 /** The rest, behind the twelfth place. */
@@ -26,6 +28,10 @@ export type MessageMenuActions = {
   markUnread?: () => void;
   pin?: () => void;
   copy: () => void;
+  /** Copy in a chosen format (Markdown, iMessage, PDF, TXT) when holding "Copy message". */
+  copyFormat?: (format: CopyFormat) => void;
+  /** Save a right-clicked A2UI surface or rich card as a PNG image. */
+  saveCardImage?: () => void;
   read?: () => void;
   stop?: () => void;
   select?: () => void;
@@ -48,6 +54,7 @@ export type MenuItem = { id: string; label: string; disabled?: boolean; run: () 
 export function messageMenuGroups(target: MessageMenuTarget): MenuItem[][] {
   const a = target.actions;
   const groups: MenuItem[][] = [];
+  if (a.saveCardImage) groups.push([{ id: "save-card-image", label: "Save card as image", run: a.saveCardImage }]);
   const chat: MenuItem[] = [];
   if (a.reply) chat.push({ id: "reply", label: "Reply", run: a.reply });
   if (a.fork) chat.push({ id: "fork", label: a.forkLabel ?? "Fork from here", disabled: a.busy, run: a.fork });

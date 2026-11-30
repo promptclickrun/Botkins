@@ -431,6 +431,8 @@ for (const name of [
   "retry",
   "compact",
   "copyText",
+  "saveCardImage",
+  "saveMessagePdf",
   "auth",
   "signIn",
   "cancelSignIn",
