@@ -11,12 +11,14 @@
 // The turn's live line shimmers while the bot is on it and nothing waits for the person: the running
 // step, or "Coding" beside the face while no step runs (T3 Code's look, the owner's pick 2026-11-23).
 import { memo } from "react";
-import { View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import type { Bot, Run, Step } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { activityLabel, type AvatarState, useChatActivity } from "@/state/hooks";
+import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
-import { BotAvatar, Markdown, space, T } from "@/ui";
+import { BotAvatar, Markdown, space, T, useTheme } from "@/ui";
+import { resolveAgentBubble } from "./agentBubble";
 import { Aside } from "./Aside";
 import { workWidth } from "./bits";
 import { islandOn } from "./islandModel";
@@ -79,14 +81,38 @@ export function TurnText({ chatId, item }: { chatId?: string; item: Extract<Item
 
 /** The newest part of the turn under way: the bot and what it is doing, its steps, and the reply as it streams in. Rendered only while a reply is under way. */
 export function LiveTurn({ chatId, bot, group, bots, item }: { chatId: string; bot?: Bot; group: boolean; bots: Map<string, Bot>; item: Extract<Item, { kind: "live" }> }) {
+  const { colors } = useTheme();
   const intent = useApp((state) => state.parts.live?.intents[chatId]);
   const speakerId = useApp((state) => state.parts.live?.speakers[chatId]);
   const thinkingMode = useChatPrefs((prefs) => prefs.thinking);
   const showUpdates = useChatPrefs((prefs) => prefs.updates);
   const markdown = useChatPrefs((prefs) => prefs.markdown);
+  const agentMessages = usePrefs((prefs) => prefs.agentMessages);
+  const agentBubbleColor = usePrefs((prefs) => prefs.agentBubbleColor);
   const doing = useDoing(chatId);
   const onIt = useOnIt(chatId);
   const speaker = (speakerId ? bots.get(speakerId) : undefined) ?? bot;
+  const bubble = agentMessages === "bubbles" ? resolveAgentBubble(speaker?.bubbleColor, agentBubbleColor, colors.surface, colors.ink) : null;
+  const streamTextColor = bubble?.isCustom ? bubble.textColor : undefined;
+  const streamNode = (text: string) =>
+    bubble ? (
+      <View
+        style={{
+          alignSelf: "flex-start",
+          maxWidth: "88%",
+          borderRadius: 20,
+          borderTopLeftRadius: 6,
+          paddingHorizontal: 15,
+          paddingVertical: 10,
+          backgroundColor: bubble.backgroundColor,
+          ...(!bubble.isCustom ? { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line } : null),
+        }}
+      >
+        <Markdown text={text} plain={!markdown} color={streamTextColor} streaming />
+      </View>
+    ) : (
+      <Markdown text={text} plain={!markdown} streaming />
+    );
   // Only this row needs new words. Markdown reuses completed blocks and formats the growing tail when a chunk arrives.
   const body = useApp((state) => state.texts[chatId]);
   const latestRun = useApp((state) => state.running[chatId]);
@@ -124,11 +150,11 @@ export function LiveTurn({ chatId, bot, group, bots, item }: { chatId: string; b
         // Laid out as the reply will be (MessageRow): the empty row is where Read aloud will be, so
         // the text stays where it is when it becomes the reply and the status line becomes the fold line.
         <View style={{ gap: space.sm }}>
-          <Markdown text={stream} plain={!markdown} streaming />
+          {streamNode(stream)}
           <View style={{ height: READ_ALOUD_ROW }} />
         </View>
       ) : stream ? (
-        <Markdown text={stream} plain={!markdown} streaming />
+        streamNode(stream)
       ) : (
         !item.run && (thinkingMode === "show" || (showUpdates && !!visible.intent)) &&
         !lead && (

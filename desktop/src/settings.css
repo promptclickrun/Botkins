@@ -337,6 +337,39 @@ p.set-status.error-text {
   display: block;
   font-size: calc(11px * var(--text-scale));
 }
+.bubble-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.bubble-swatch {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14);
+  cursor: pointer;
+}
+.bubble-swatch.on {
+  border-color: var(--canvas);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.set-preview .agent-msg-preview {
+  font-size: calc(13.5px * var(--text-scale));
+  line-height: 1.45;
+  color: var(--ink);
+}
+.set-preview .agent-msg-preview.is-bubble {
+  padding: 7px 13px;
+  border-radius: 16px 16px 16px 5px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.set-preview .agent-msg-preview.is-bubble.is-custom {
+  box-shadow: none;
+}
 .set-times {
   gap: 12px;
 }

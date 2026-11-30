@@ -121,6 +121,7 @@ export function controlApi(service) {
     instructions: entry.instructions,
     ...(entry.model && { model: entry.model }),
     ...(entry.voice && { voice: entry.voice }),
+    ...(entry.bubbleColor && { bubbleColor: entry.bubbleColor }),
     ...(entry.primary && { primary: true }),
     chats: state().chats.filter((chat) => chat.botId === entry.id && !chat.temporary).length,
     working: state().chats.some((chat) => chat.botId === entry.id && workspace.active.has(chat.id)),
@@ -456,6 +457,7 @@ export function controlApi(service) {
             role: entry.role ?? "",
             ...(entry.model && { model: entry.model }),
             ...(entry.voice && { voice: entry.voice }),
+            ...(entry.bubbleColor && { bubbleColor: entry.bubbleColor }),
             ...(entry.primary && { primary: true }),
             chats: (snapshot.chats ?? []).filter((chat) => chat.botId === entry.id && !chat.temporary).length,
             working: (snapshot.chats ?? []).some((chat) => chat.botId === entry.id && Boolean(snapshot.active?.[chat.id])),
@@ -475,6 +477,7 @@ export function controlApi(service) {
         name,
         role: typeof data.role === "string" && data.role.trim() ? data.role : "Assistant",
         instructions: typeof data.instructions === "string" && data.instructions.trim() ? data.instructions : "Help with what you are asked, clearly and briefly.",
+        ...(data.bubbleColor !== undefined && { bubbleColor: data.bubbleColor }),
       });
       if (model) await workspace.setModel("bot", id, model);
       return botView(bot(id));
@@ -482,7 +485,7 @@ export function controlApi(service) {
     async "bots.edit"([ref, patch = {}]) {
       const found = bot(ref);
       const fields = {};
-      for (const key of ["name", "role", "instructions"]) if (patch[key] !== undefined) fields[key] = patch[key];
+      for (const key of ["name", "role", "instructions", "bubbleColor"]) if (patch[key] !== undefined) fields[key] = patch[key];
       // A voice of its own: what is named changes and the rest stays; "" goes back to Settings › Voice; null clears it all.
       if (patch.voice !== undefined) fields.voice = patch.voice === null ? null : mergeVoice(found.voice, patch.voice);
       if (Object.keys(fields).length) handlers.updateBot(found.id, fields);

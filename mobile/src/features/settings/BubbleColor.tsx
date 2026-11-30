@@ -1,8 +1,9 @@
 // Your computer's window › Your messages › Bubble color: the color of the person's own messages in
 // the app on the computer. It is sent when a color is settled on (the finger lifts, a swatch, a hex).
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { View } from "react-native";
+import { AGENT_BUBBLE_SWATCHES } from "@/features/chat/agentBubble";
 import { useSettings } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { ColorPicker, Loading, Sheet, space, THEMES } from "@/ui";
@@ -10,21 +11,36 @@ import { isHexColor } from "./computer";
 
 // The themes' own bubbles, light and dark, as swatches.
 const SWATCHES = [...new Set(THEMES.flatMap((theme) => [theme.light.bubble, theme.dark.bubble]))];
+const AGENT_SWATCHES = AGENT_BUBBLE_SWATCHES.map((swatch) => swatch.hex);
 
 export default function BubbleColor() {
-  const bubble = useSettings()?.appearance.bubble;
+  const { target } = useLocalSearchParams<{ target?: string }>();
+  const isAgent = target === "agent";
+  const appearance = useSettings()?.appearance;
+  const bubble = isAgent ? appearance?.agentBubble : appearance?.bubble;
   const [hex, setHex] = useState<string>();
+  const title = isAgent ? "Default agent bubble color" : "Bubble color";
   if (bubble === undefined)
     return (
-      <Sheet title="Bubble color">
+      <Sheet title={title}>
         <Loading />
       </Sheet>
     );
-  const shown = hex ?? (isHexColor(bubble) ? bubble : SWATCHES[0]);
+  const swatches = isAgent ? AGENT_SWATCHES : SWATCHES;
+  const shown = hex ?? (isHexColor(bubble) ? bubble : swatches[0]);
   return (
-    <Sheet title="Bubble color" action="Done" onAction={() => router.back()} scroll={false}>
+    <Sheet title={title} action="Done" onAction={() => router.back()} scroll={false}>
       <View style={{ gap: space.lg }}>
-        <ColorPicker label="Bubble color" value={shown} swatches={SWATCHES} onChange={setHex} onCommit={(next) => next.toLowerCase() !== bubble.toLowerCase() && void attempt(api.setPreferences({ appearance: { bubble: next } }))} />
+        <ColorPicker
+          label={title}
+          value={shown}
+          swatches={swatches}
+          onChange={setHex}
+          onCommit={(next) =>
+            next.toLowerCase() !== bubble.toLowerCase() &&
+            void attempt(api.setPreferences({ appearance: isAgent ? { agentBubble: next } : { bubble: next } }))
+          }
+        />
       </View>
     </Sheet>
   );

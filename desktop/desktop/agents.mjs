@@ -38,6 +38,16 @@ export function summaryField(value) {
   return value.trim();
 }
 
+export function bubbleColorField(value) {
+  if (value === null || value === "") return null;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    if (/^#[0-9a-f]{6}$/i.test(trimmed)) return trimmed.toLowerCase();
+  }
+  throw new Error("Choose a bubble color as #rrggbb, or leave it empty for default.");
+}
+
 /** Brings older workspace files up to the agent-management model. Runs on every load. */
 export function migrateAgents(state) {
   state.sections ??= [];

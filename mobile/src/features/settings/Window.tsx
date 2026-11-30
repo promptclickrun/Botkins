@@ -18,6 +18,10 @@ const MODES: { value: Appearance["theme"]; label: string }[] = [
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
 ];
+const AGENT_MESSAGES: { value: NonNullable<Appearance["agentMessages"]>; label: string }[] = [
+  { value: "canvas", label: "Canvas" },
+  { value: "bubbles", label: "Bubbles" },
+];
 
 /** A theme as the desktop's card draws it: its page, a line of ink, your bubble and its action color. */
 function Swatch({ theme, dark }: { theme: ThemeDef; dark: boolean }) {
@@ -156,6 +160,37 @@ export default function Window() {
           )}
         </Group>
       </View>
+
+      {look.agentMessages !== undefined && (
+        <View style={{ gap: space.md }}>
+          <Label style={{ marginBottom: 0 }}>Agent messages</Label>
+          <Segmented
+            options={AGENT_MESSAGES}
+            value={look.agentMessages === "bubbles" ? "bubbles" : "canvas"}
+            onChange={(agentMessages) => setLook({ agentMessages })}
+          />
+          {look.agentBubble !== undefined && (
+            <Group>
+              <Row
+                title="Use the theme's color"
+                toggled={look.agentBubble === "theme"}
+                disabled={!online}
+                onToggle={(on) => setLook({ agentBubble: on ? "theme" : "#2563eb" })}
+              />
+              {look.agentBubble !== "theme" && (
+                <Row
+                  title="Default bubble color"
+                  leading={<View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: look.agentBubble, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong }} />}
+                  value={look.agentBubble.toUpperCase()}
+                  chevron
+                  disabled={!online}
+                  onPress={() => router.push("/settings/bubble?target=agent" as Href)}
+                />
+              )}
+            </Group>
+          )}
+        </View>
+      )}
 
       {(prefs.linkPreviews !== undefined || prefs.readAloud !== undefined) && (
         <View>

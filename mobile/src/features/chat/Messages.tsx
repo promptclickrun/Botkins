@@ -12,7 +12,9 @@ import type { Artifact, Bot, Message, Run, Step } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { useChat, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
+import { usePrefs } from "@/state/prefs";
 import { showToast } from "@/state/store";
+import { resolveAgentBubble } from "./agentBubble";
 import { MessageTimestamp } from "./MessageDates";
 import { speakText, stopSpeech, useSpeakingNow } from "@/features/voice/tts";
 import { ArtifactChips, InlineMedia } from "@/features/artifacts/ArtifactBits";
@@ -495,16 +497,48 @@ function ReadAloud({ id, text, botId }: { id: string; text: string; botId?: stri
 }
 
 /** A bot's reply. A hold opens its drawer: reactions, Reply, Fork from here, Mark unread, Pin message, Copy message, Read aloud (or Stop reading), Select text and Share. */
-function Reply({ message, index, id, botId, title, markdown, actions, paths, parts }: { message: Message; index: number; id: string; /** The bot that wrote it, for its own voice. */ botId?: string; title?: string; markdown: boolean; actions?: MessageActions; paths?: PathLinks; /** The text and its MEDIA: attachments in order, when it has any the computer knows. */ parts?: MessagePart[] }) {
+function Reply({ message, index, id, botId, bot, title, markdown, actions, paths, parts }: { message: Message; index: number; id: string; /** The bot that wrote it, for its own voice. */ botId?: string; bot?: Bot; title?: string; markdown: boolean; actions?: MessageActions; paths?: PathLinks; /** The text and its MEDIA: attachments in order, when it has any the computer knows. */ parts?: MessagePart[] }) {
+  const { colors } = useTheme();
+  const agentMessages = usePrefs((prefs) => prefs.agentMessages);
+  const agentBubbleColor = usePrefs((prefs) => prefs.agentBubbleColor);
   const reading = useSpeakingNow((state) => state.id === id);
   const selecting = useSelecting((state) => state.id === id);
   const open = useMessageLink();
+  const asBubble = agentMessages === "bubbles" && !!message.text.trim();
+  const bubble = asBubble ? resolveAgentBubble(bot?.bubbleColor, agentBubbleColor, colors.surface, colors.ink) : null;
+  const textColor = bubble?.isCustom ? bubble.textColor : undefined;
+  const wrapBubble = (body: ReactNode) =>
+    bubble ? (
+      <View
+        style={{
+          alignSelf: "flex-start",
+          maxWidth: "88%",
+          borderRadius: 20,
+          borderTopLeftRadius: 6,
+          paddingHorizontal: 15,
+          paddingVertical: 10,
+          backgroundColor: bubble.backgroundColor,
+          ...(!bubble.isCustom ? { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line } : null),
+        }}
+      >
+        {body}
+      </View>
+    ) : (
+      body
+    );
   // While its text is being selected the message is one native text view, outside the menu: a
   // hold there belongs to the selection.
   if (selecting)
     return (
       <View {...selectionTouch}>
-        <SelectableText text={message.text} markdown={markdown} onDone={() => useSelecting.getState().id === id && select(null)} />
+        {wrapBubble(
+          <SelectableText
+            text={message.text}
+            markdown={markdown}
+            color={bubble ? bubble.textColor : undefined}
+            onDone={() => useSelecting.getState().id === id && select(null)}
+          />,
+        )}
       </View>
     );
   return (
@@ -522,13 +556,15 @@ function Reply({ message, index, id, botId, title, markdown, actions, paths, par
       }
     >
       <DoubleTap id={id}>
-        {parts ? (
-          // Each attachment is drawn where it was written, and its raw MEDIA: line is not shown.
-          <View style={{ gap: space.md }}>
-            {parts.map((part, at) => (part.kind === "text" ? <Markdown key={at} text={part.text} plain={!markdown} paths={paths} /> : <InlineMedia key={part.artifact.id} artifact={part.artifact} />))}
-          </View>
-        ) : (
-          <Markdown text={message.text} plain={!markdown} paths={paths} />
+        {wrapBubble(
+          parts ? (
+            // Each attachment is drawn where it was written, and its raw MEDIA: line is not shown.
+            <View style={{ gap: space.md }}>
+              {parts.map((part, at) => (part.kind === "text" ? <Markdown key={at} text={part.text} plain={!markdown} color={textColor} paths={paths} /> : <InlineMedia key={part.artifact.id} artifact={part.artifact} />))}
+            </View>
+          ) : (
+            <Markdown text={message.text} plain={!markdown} color={textColor} paths={paths} />
+          ),
         )}
       </DoubleTap>
     </MessageHold>
@@ -586,9 +622,9 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
           <WorkflowActionCard chatId={chatId} card={message.actionCard} rich={rich} onOpenChat={onOpenChat} />
         </CardHold>
       ) : message.voiceCaption ? (
-        <Reply message={{ ...message, text: message.voiceCaption }} index={item.index} id={chatId + ":" + item.key} botId={speaker} title={exportTitle} markdown={markdown} actions={actions} />
+        <Reply message={{ ...message, text: message.voiceCaption }} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} />
       ) : message.textFromCards && message.a2uiSurfaces?.length ? null : (
-        <Reply message={message} index={item.index} id={chatId + ":" + item.key} botId={speaker} title={exportTitle} markdown={markdown} actions={actions} paths={links.paths} parts={links.parts} />
+        <Reply message={message} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} paths={links.paths} parts={links.parts} />
       )}
       {!!message.a2uiSurfaces?.length &&
         message.a2uiSurfaces.map((surface) => (

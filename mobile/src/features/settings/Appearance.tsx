@@ -2,12 +2,14 @@
 // Every choice applies at once.
 import { MenuView } from "@react-native-menu/menu";
 import { type Href, router } from "expo-router";
-import { Check, ChevronsUpDown, Monitor, Moon, PanelBottom, Sun, SunMoon, Tag, Vibrate } from "lucide-react-native";
+import { Check, ChevronsUpDown, Monitor, Moon, PanelBottom, Sun, Tag, Vibrate } from "lucide-react-native";
+import { useEffect, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
+import { AGENT_BUBBLE_SWATCHES, contrastInk, isValidHexColor, resolveAgentBubble } from "@/features/chat/agentBubble";
 import { useMember, useSettings } from "@/state/hooks";
 import { AVATAR_ANIMATIONS_WARNING } from "@/state/avatarPrefs";
 import { type Prefs, setPrefs, usePrefs } from "@/state/prefs";
-import { BACKDROPS, type BackdropDef, BackdropLayer, BotAvatar, brand, Button, type Colors, DEFAULT_FONT, type FontId, fontsFor, Glass, Group, IconTile, Label, Page, radius, Row, Segmented, Slider, space, T, Tap, TEXT_SIZES, THEMES, type ThemeDef, themeById, tint, useTheme } from "@/ui";
+import { BACKDROPS, type BackdropDef, BackdropLayer, BotAvatar, brand, Button, type Colors, DEFAULT_FONT, Field, type FontId, fontsFor, Glass, Group, IconTile, Label, Page, radius, Row, Segmented, Slider, space, T, Tap, TEXT_SIZES, THEMES, type ThemeDef, themeById, tint, useTheme } from "@/ui";
 
 const MODES: { value: Prefs["mode"]; label: string }[] = [
   { value: "system", label: "System" },
@@ -310,17 +312,43 @@ function BackdropCard({ choice, selected }: { choice: BackdropDef; selected: boo
   );
 }
 
-/** A short chat at the chosen text size. */
+const AGENT_MESSAGES: { value: Prefs["agentMessages"]; label: string }[] = [
+  { value: "canvas", label: "Canvas" },
+  { value: "bubbles", label: "Bubbles" },
+];
+
+/** A short chat at the chosen text size and agent message style. */
 function TextPreview() {
   const { colors, dark } = useTheme();
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
+  const agentMessages = usePrefs((prefs) => prefs.agentMessages);
+  const agentBubbleColor = usePrefs((prefs) => prefs.agentBubbleColor);
+  const bubble = resolveAgentBubble(undefined, agentBubbleColor, colors.surface, colors.ink);
   const content = (
     <>
       <View style={{ flexDirection: "row", gap: space.sm }}>
         <BotAvatar look={{ head: "sprig", palette: "original" }} size={32} badge={false} />
-        <View style={{ flex: 1, gap: 2 }}>
+        <View style={{ flex: 1, gap: 4 }}>
           <T variant="name">Sprig</T>
-          <T variant="body">Your plan for today is ready.</T>
+          {agentMessages === "bubbles" ? (
+            <View
+              style={{
+                alignSelf: "flex-start",
+                paddingHorizontal: 14,
+                paddingVertical: 9,
+                borderRadius: 18,
+                borderTopLeftRadius: 6,
+                backgroundColor: bubble.backgroundColor,
+                ...(!bubble.isCustom ? { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line } : null),
+              }}
+            >
+              <T variant="body" style={{ color: bubble.textColor }}>
+                Your plan for today is ready.
+              </T>
+            </View>
+          ) : (
+            <T variant="body">Your plan for today is ready.</T>
+          )}
         </View>
       </View>
       <View style={{ alignSelf: "flex-end", maxWidth: "80%", paddingHorizontal: 14, paddingVertical: 9, borderRadius: radius.lg, backgroundColor: colors.bubble }}>
@@ -374,9 +402,12 @@ const MAIN_CHAT: { value: "carousel" | "list"; label: string }[] = [
 ];
 
 export default function Appearance() {
+  const { colors } = useTheme();
   const mode = usePrefs((prefs) => prefs.mode);
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const textSize = usePrefs((prefs) => prefs.textSize);
+  const agentMessages = usePrefs((prefs) => prefs.agentMessages);
+  const agentBubbleColor = usePrefs((prefs) => prefs.agentBubbleColor);
   const controlSize = usePrefs((prefs) => prefs.controlSize);
   const haptics = usePrefs((prefs) => prefs.haptics);
   const nameTag = usePrefs((prefs) => prefs.nameTag);
@@ -385,6 +416,22 @@ export default function Appearance() {
   const paired = !!useSettings();
   const member = useMember();
   const fixed = { maxFontSizeMultiplier: 1 } as const;
+  const [hexDraft, setHexDraft] = useState(agentBubbleColor === "theme" ? "" : agentBubbleColor.toUpperCase());
+
+  useEffect(() => {
+    setHexDraft(agentBubbleColor === "theme" ? "" : agentBubbleColor.toUpperCase());
+  }, [agentBubbleColor]);
+
+  const onHexChange = (value: string) => {
+    setHexDraft(value);
+    const trimmed = value.trim();
+    if (!trimmed) {
+      setPrefs({ agentBubbleColor: "theme" });
+      return;
+    }
+    const candidate = trimmed.startsWith("#") ? trimmed : "#" + trimmed;
+    if (isValidHexColor(candidate)) setPrefs({ agentBubbleColor: candidate.toLowerCase() });
+  };
 
   return (
     <Page title="Appearance" quietLink>
@@ -451,13 +498,84 @@ export default function Appearance() {
       </View>
 
       <View style={{ gap: space.md }}>
+        <Label style={{ marginBottom: 0 }}>Agent messages</Label>
+        <Segmented options={AGENT_MESSAGES} value={agentMessages} onChange={(next) => setPrefs({ agentMessages: next })} />
+        {agentMessages === "bubbles" && (
+          <Group>
+            <View style={{ paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.md }}>
+              <View style={{ gap: 2 }}>
+                <T variant="body">Default bubble color</T>
+                <T variant="footnote" color="muted">
+                  Used unless an agent sets its own bubble color.
+                </T>
+              </View>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}>
+                <Tap
+                  onPress={() => setPrefs({ agentBubbleColor: "theme" })}
+                  feel="select"
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: agentBubbleColor === "theme" }}
+                  accessibilityLabel="Theme default color"
+                  style={{
+                    height: 32,
+                    paddingHorizontal: 12,
+                    borderRadius: radius.pill,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    backgroundColor: colors.sunken,
+                    borderWidth: 2,
+                    borderColor: agentBubbleColor === "theme" ? colors.accent : "transparent",
+                  }}
+                >
+                  <T variant="footnote" weight="600">
+                    Theme
+                  </T>
+                </Tap>
+                {AGENT_BUBBLE_SWATCHES.map((swatch) => {
+                  const selected = agentBubbleColor.toLowerCase() === swatch.hex.toLowerCase();
+                  return (
+                    <Tap
+                      key={swatch.hex}
+                      onPress={() => setPrefs({ agentBubbleColor: swatch.hex })}
+                      feel="select"
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: selected }}
+                      accessibilityLabel={swatch.name}
+                      style={{
+                        width: 32,
+                        height: 32,
+                        borderRadius: 16,
+                        backgroundColor: swatch.hex,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        borderWidth: selected ? 2 : StyleSheet.hairlineWidth,
+                        borderColor: selected ? colors.ink : "rgba(0,0,0,0.16)",
+                      }}
+                    >
+                      {selected && <Check size={15} color={contrastInk(swatch.hex)} strokeWidth={2.8} />}
+                    </Tap>
+                  );
+                })}
+              </View>
+              <Field
+                label="Custom hex"
+                value={hexDraft}
+                onChangeText={onHexChange}
+                placeholder="#2563EB (leave blank for Theme)"
+                autoCapitalize="characters"
+                autoCorrect={false}
+                maxLength={7}
+              />
+            </View>
+          </Group>
+        )}
+      </View>
+
+      <View style={{ gap: space.md }}>
         <Label style={{ marginBottom: 0 }}>Controls</Label>
         <Segmented options={CONTROL_SIZES} value={controlSize} onChange={(next) => setPrefs({ controlSize: next })} />
         <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ gap: space.md }}>
           <Button title="Button" wide />
-          <Group>
-            <Row leading={<IconTile icon={SunMoon} color={brand.rose} />} title="Row" chevron onPress={() => {}} />
-          </Group>
         </View>
       </View>
 

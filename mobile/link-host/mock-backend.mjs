@@ -499,7 +499,7 @@ export function seed() {
     proactive: { enabled: true, bots: {} },
     settings: {
       model: { model: "auto" },
-      appearance: { theme: "system", lightBackground: "cream", darkBackground: "charcoal", bubble: "theme", colorTheme: "ink", themePicked: false, font: "system", fontPicked: false, textSize: "default", avatarAnimations: true },
+      appearance: { theme: "system", lightBackground: "cream", darkBackground: "charcoal", bubble: "theme", agentMessages: "canvas", agentBubble: "theme", colorTheme: "ink", themePicked: false, font: "system", fontPicked: false, textSize: "default", avatarAnimations: true },
       foldTools: true,
       showThinking: true,
       foldThinking: true,
@@ -2620,6 +2620,8 @@ export class MockBackend {
       if ("showRoutineChats" in rest && typeof rest.showRoutineChats !== "boolean") throw new Error("Choose on or off");
       if (typeof rest.clarificationInstructions === "string" && rest.clarificationInstructions.length > 4000) throw new Error("Keep the instructions under 4,000 characters.");
       if (appearance?.bubble !== undefined && !(appearance.bubble === "theme" || /^#[0-9a-f]{6}$/i.test(appearance.bubble))) throw new Error("Invalid appearance choice");
+      if (appearance?.agentMessages !== undefined && !["canvas", "bubbles"].includes(appearance.agentMessages)) throw new Error("Invalid appearance choice");
+      if (appearance?.agentBubble !== undefined && !(appearance.agentBubble === "theme" || /^#[0-9a-f]{6}$/i.test(appearance.agentBubble))) throw new Error("Invalid appearance choice");
       if (appearance?.avatarAnimations !== undefined && typeof appearance.avatarAnimations !== "boolean") throw new Error("Invalid appearance choice");
       const settings = this.state.settings;
       // The side menu and Background take part of their setting, as the desktop's do (its desktop/preferences.mjs).
@@ -2665,13 +2667,18 @@ export class MockBackend {
       if (patch.bundle !== undefined) throw new Error("A template bundle is installed when a bot is created.");
       const bot = this.bot(id);
       // A bot's own voice ("bot-voice-v1"): checked as the desktop app checks it, and null clears it.
-      const { voice, ...rest } = patch;
+      const { voice, bubbleColor, ...rest } = patch;
       if (voice !== undefined && !this.botVoice) throw new Error("This computer doesn't keep a voice for each bot.");
       Object.assign(bot, rest);
       if (voice !== undefined) {
         const next = botVoiceField(voice);
         if (next) bot.voice = next;
         else delete bot.voice;
+      }
+      if (bubbleColor !== undefined) {
+        if (bubbleColor === null || bubbleColor === "") delete bot.bubbleColor;
+        else if (typeof bubbleColor === "string" && /^#[0-9a-f]{6}$/i.test(bubbleColor.trim())) bot.bubbleColor = bubbleColor.trim().toLowerCase();
+        else throw new Error("Choose a bubble color as #rrggbb, or leave it empty for default.");
       }
     },
     setBotFlags(id, flags) {

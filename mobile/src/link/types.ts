@@ -213,6 +213,8 @@ export type Bot = {
   look?: BotkinLook;
   /** A voice of this bot's own ("bot-voice-v1"). A field it leaves out is the same as Settings › Voice. */
   voice?: BotVoice;
+  /** Optional per-agent message bubble color (#rrggbb). */
+  bubbleColor?: string;
   summary?: string;
   pinned?: boolean;
   hidden?: boolean;
@@ -228,7 +230,7 @@ export type Bot = {
   hostName?: string;
 };
 /** `starter` names the starter the bot was made from; an older computer leaves it out. */
-export type BotInput = Pick<Bot, "name" | "role" | "instructions" | "face"> & Partial<Pick<Bot, "avatar" | "summary" | "starter" | "bundle">> & { hostId?: string };
+export type BotInput = Pick<Bot, "name" | "role" | "instructions" | "face"> & Partial<Pick<Bot, "avatar" | "summary" | "starter" | "bundle">> & { hostId?: string; bubbleColor?: string | null };
 /** An agent the person already has in a provider's own tool (a Copilot or Codex agent), which can become a bot. */
 export type ImportableAgent = {
   key: string;
@@ -1366,6 +1368,8 @@ export type Appearance = {
   lightBackground: string;
   darkBackground: string;
   bubble: string;
+  agentMessages?: "canvas" | "bubbles";
+  agentBubble?: string;
   colorTheme?: string;
   themePicked?: boolean;
   font?: string;
@@ -2470,7 +2474,7 @@ export type Calls = {
   /** Installing by itself, on a host that can (`auto` present). Refused elsewhere. */
   setAppUpdateAuto(on: boolean): AppUpdate;
   addBot(bot: BotInput): string;
-  updateBot(id: string, patch: Partial<Pick<Bot, "role" | "instructions" | "name" | "clarificationInstructions" | "summary" | "avatar">> & { voice?: BotVoice | null }): void;
+  updateBot(id: string, patch: Partial<Pick<Bot, "role" | "instructions" | "name" | "clarificationInstructions" | "summary" | "avatar">> & { voice?: BotVoice | null; bubbleColor?: string | null }): void;
   setBotFlags(id: string, flags: Partial<Pick<Bot, "pinned" | "hidden" | "sectionId" | "teamwork">>): void;
   makePrimary(id: string): void;
   reorderBots(ids: string[]): void;

@@ -119,6 +119,7 @@ const { Aside, UpdateBody } = phoneModule("../src/features/chat/Aside", {
 const { TurnText } = phoneModule("../src/features/chat/LiveTurn", {
   "react-native": native,
   "@/state/chatPrefs": prefs,
+  "@/state/prefs": { usePrefs: (sel: (p: { agentMessages: string; agentBubbleColor: string }) => unknown) => sel({ agentMessages: "canvas", agentBubbleColor: "theme" }) },
   "@/state/hooks": { useChatActivity: () => "talking", activityLabel: () => "Working" },
   "@/state/store": { useApp: (sel: (s: Record<string, unknown>) => unknown) => sel({ parts: {}, texts: {}, running: {} }) },
   "@/ui": uiStub,

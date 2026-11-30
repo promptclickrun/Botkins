@@ -34,7 +34,8 @@ const countedStore = {
   },
 };
 const { LiveTurn } = phoneModule("../src/features/chat/LiveTurn", {
-  "@/state/store": countedStore, "react-native": native, "@/ui": { Markdown, T: "T", space: { sm: 8 } }, "@/state/chatPrefs": prefs,
+  "@/state/store": countedStore, "react-native": native, "@/ui": { Markdown, T: "T", space: { sm: 8 }, useTheme: () => ({ colors: { surface: "#ffffff", ink: "#111111", line: "#e5e5e5" } }) }, "@/state/chatPrefs": prefs,
+  "@/state/prefs": { usePrefs: (sel: (p: { agentMessages: string; agentBubbleColor: string }) => unknown) => sel({ agentMessages: "canvas", agentBubbleColor: "theme" }) },
   "@/state/hooks": { useChatActivity: () => "talking", activityLabel: () => "Replying" }, "./bits": {}, "./Aside": { Aside: "Aside" }, "./WorkRows": {},
 });
 

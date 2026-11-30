@@ -3,13 +3,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { BACKDROPS, DEFAULT_BACKDROP, DEFAULT_FONT, DEFAULT_THEME, FONT_IDS, THEME_IDS, appearanceField, canvasColor, changeSettings, defaultSettings } from "../desktop/preferences.mjs";
+import { AGENT_MESSAGE_MODES, BACKDROPS, DEFAULT_AGENT_MESSAGES, DEFAULT_BACKDROP, DEFAULT_FONT, DEFAULT_THEME, FONT_IDS, THEME_IDS, appearanceField, canvasColor, changeSettings, defaultSettings } from "../desktop/preferences.mjs";
+import { bubbleColorField } from "../desktop/agents.mjs";
+import { remoteArgs } from "../desktop/link/methods.mjs";
+import { Workspace } from "./starter.mjs";
 
 const catalog = JSON.parse(readFileSync(new URL("../desktop/themes.json", import.meta.url), "utf8"));
 const theme = (id) => catalog.themes.find((t) => t.id === id);
-const usual = { theme: "system", colorTheme: "ink", themePicked: false, darkColorTheme: null, backdrop: "clean", contrast: 0, textSize: "default", font: "system", fontPicked: false, bubble: "theme", avatarAnimations: true, lightBackground: "cream", darkBackground: "charcoal" };
+const usual = { theme: "system", colorTheme: "ink", themePicked: false, darkColorTheme: null, backdrop: "clean", contrast: 0, textSize: "default", font: "system", fontPicked: false, bubble: "theme", agentMessages: "canvas", agentBubble: "theme", avatarAnimations: true, lightBackground: "cream", darkBackground: "charcoal" };
 
 test("the themes are Botkins, the six named after the kit's palettes, Paper and Ink; Ink is what a new person sees", () => {
   assert.deepEqual(THEME_IDS, ["botkins", "honey", "fern", "tidepool", "bluebell", "fig", "paper", "ink"]);
@@ -231,3 +234,69 @@ test("appearance backdrop defaults to clean, accepts the four backdrops, and rej
   // No font is loaded from the network.
   assert.ok(!/url\(["']?https?:/i.test(styles));
 });
+
+test("agentMessages and agentBubble default to canvas/theme, accept valid values, and reject invalid ones", () => {
+  assert.deepEqual(AGENT_MESSAGE_MODES, ["canvas", "bubbles"]);
+  assert.equal(DEFAULT_AGENT_MESSAGES, "canvas");
+  assert.equal(defaultSettings.appearance.agentMessages, "canvas");
+  assert.equal(defaultSettings.appearance.agentBubble, "theme");
+  assert.equal(appearanceField(undefined).agentMessages, "canvas");
+  assert.equal(appearanceField(undefined).agentBubble, "theme");
+  assert.equal(appearanceField({ agentMessages: "cards", agentBubble: "blue" }).agentMessages, "canvas");
+  assert.equal(appearanceField({ agentMessages: "bubbles", agentBubble: "#2563EB" }).agentMessages, "bubbles");
+  assert.equal(appearanceField({ agentMessages: "bubbles", agentBubble: "#2563EB" }).agentBubble, "#2563EB");
+
+  let settings = structuredClone(defaultSettings);
+  settings = changeSettings(settings, { appearance: { agentMessages: "bubbles", agentBubble: "#0d9488" } });
+  assert.equal(settings.appearance.agentMessages, "bubbles");
+  assert.equal(settings.appearance.agentBubble, "#0d9488");
+  settings = changeSettings(settings, { appearance: { agentMessages: "canvas", agentBubble: "theme" } });
+  assert.equal(settings.appearance.agentMessages, "canvas");
+  assert.equal(settings.appearance.agentBubble, "theme");
+
+  for (const bad of ["cards", "", null, 42]) {
+    assert.throws(() => changeSettings(settings, { appearance: { agentMessages: bad } }), /Invalid appearance/);
+  }
+  for (const bad of ["blue", "#fff", "#12345g", "", null, 42]) {
+    assert.throws(() => changeSettings(settings, { appearance: { agentBubble: bad } }), /Invalid appearance/);
+  }
+});
+
+test("per-bot bubbleColor sets, normalizes, validates, clears, and forwards over Link", async (t) => {
+  assert.equal(bubbleColorField("#2563EB"), "#2563eb");
+  assert.equal(bubbleColorField(""), null);
+  assert.equal(bubbleColorField(null), null);
+  assert.throws(() => bubbleColorField(undefined), /#rrggbb/);
+  assert.throws(() => bubbleColorField("blue"), /#rrggbb/);
+  assert.throws(() => bubbleColorField("#fff"), /#rrggbb/);
+
+  // Link RPC argument validation
+  assert.deepEqual(remoteArgs("updateBot", ["pip", { bubbleColor: "#2563EB" }]), ["pip", { bubbleColor: "#2563eb" }]);
+  assert.deepEqual(remoteArgs("updateBot", ["pip", { bubbleColor: "" }]), ["pip", { bubbleColor: null }]);
+  assert.deepEqual(remoteArgs("updateBot", ["pip", { bubbleColor: null }]), ["pip", { bubbleColor: null }]);
+  assert.throws(() => remoteArgs("updateBot", ["pip", { bubbleColor: "not-a-hex" }]), /#rrggbb/);
+
+  const dir = mkdtempSync(fileURLToPath(new URL("./.tmp-bubble-", import.meta.url)));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const ws = new Workspace(dir, async () => ({}), () => {});
+  const id = ws.addBot({ name: "BubbleBot", role: "Helper", instructions: "Help.", bubbleColor: "#7C3AED" });
+  assert.equal(ws.snapshot().bots.find((b) => b.id === id)?.bubbleColor, "#7c3aed");
+
+  ws.updateBot(id, { bubbleColor: "#0D9488" });
+  assert.equal(ws.snapshot().bots.find((b) => b.id === id)?.bubbleColor, "#0d9488");
+
+  // Survives workspace reload from disk
+  const reopened = new Workspace(dir, async () => ({}), () => {});
+  assert.equal(reopened.snapshot().bots.find((b) => b.id === id)?.bubbleColor, "#0d9488");
+
+  assert.throws(() => ws.updateBot(id, { bubbleColor: "nope" }), /#rrggbb/);
+  assert.equal(ws.snapshot().bots.find((b) => b.id === id)?.bubbleColor, "#0d9488");
+
+  ws.updateBot(id, { bubbleColor: "" });
+  assert.equal(ws.snapshot().bots.find((b) => b.id === id)?.bubbleColor, undefined);
+
+  ws.updateBot(id, { bubbleColor: "#15803d" });
+  ws.updateBot(id, { bubbleColor: null });
+  assert.equal(ws.snapshot().bots.find((b) => b.id === id)?.bubbleColor, undefined);
+});
+

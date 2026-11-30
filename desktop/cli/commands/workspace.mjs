@@ -42,12 +42,18 @@ function voiceOf(options) {
 function botFields(options) {
   if (options.instructions !== undefined && options["instructions-file"] !== undefined) throw usage("Give --instructions or --instructions-file, not both.");
   const voice = voiceOf(options);
+  let bubbleColor;
+  if (options["bubble-color"] !== undefined) {
+    const raw = String(options["bubble-color"]).trim();
+    bubbleColor = raw === "" || raw.toLowerCase() === "default" ? "" : raw;
+  }
   return {
     ...(options.name !== undefined && { name: options.name }),
     ...(options.role !== undefined && { role: options.role }),
     ...(options.instructions !== undefined && { instructions: options.instructions }),
     ...(options["instructions-file"] !== undefined && { instructions: fileText(options["instructions-file"]) }),
     ...(options.model !== undefined && { model: options.model }),
+    ...(bubbleColor !== undefined && { bubbleColor }),
     ...(voice !== undefined && { voice }),
   };
 }
@@ -56,6 +62,7 @@ const BOT_OPTIONS = {
   instructions: { type: "string", value: "text", about: "How the bot should work" },
   "instructions-file": { type: "string", value: "path", about: "The same, from a file" },
   model: { type: "string", value: "provider/model", about: "Its model, as `botkins models` names it (\"\" for the default)" },
+  "bubble-color": { type: "string", value: "hex|default", about: "Message bubble color for this bot (#rrggbb, or \"default\" to reset)" },
 };
 /** The options that give a bot a voice of its own. Only `bots edit` has them. */
 const VOICE_OPTIONS = {
@@ -308,7 +315,7 @@ export const workspace = {
       },
       add: {
         summary: "Add a bot",
-        usage: "botkins bots add <name> [--role <text>] [--instructions <text> | --instructions-file <path>] [--model <provider/model>]",
+        usage: "botkins bots add <name> [--role <text>] [--instructions <text> | --instructions-file <path>] [--model <provider/model>] [--bubble-color <hex|default>]",
         options: BOT_OPTIONS,
         async run(context) {
           if (context.args.length !== 1) throw usage("Give the bot a name.");
@@ -317,7 +324,7 @@ export const workspace = {
       },
       edit: {
         summary: "Change a bot",
-        usage: "botkins bots edit <bot> [--name <text>] [--role <text>] [--instructions <text> | --instructions-file <path>] [--model <provider/model>] [--reading-provider <provider>] [--reading-model <model>] [--reading-voice <voice>] [--reading-speed <0.5-2>] [--live-provider <provider>] [--live-model <model>] [--live-voice <voice>] [--same-voice]",
+        usage: "botkins bots edit <bot> [--name <text>] [--role <text>] [--instructions <text> | --instructions-file <path>] [--model <provider/model>] [--bubble-color <hex|default>] [--reading-provider <provider>] [--reading-model <model>] [--reading-voice <voice>] [--reading-speed <0.5-2>] [--live-provider <provider>] [--live-model <model>] [--live-voice <voice>] [--same-voice]",
         options: { name: { type: "string", value: "text", about: "A new name" }, ...BOT_OPTIONS, ...VOICE_OPTIONS },
         details: "With no option, the bot opens in your editor ($VISUAL, $EDITOR, else vi) as JSON: change its name, role, instructions or model and save. The voice options give the bot a voice of its own, over Settings › Voice: only what you name changes, and an empty value goes back to Settings. The keys stay in Settings › Voice.",
         async run(context) {

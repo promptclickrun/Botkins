@@ -35,6 +35,8 @@ const KEYS = [
   ["appearance.textSize", "small | default | large | larger", "The size of the text"],
   ["appearance.font", list(THEMES.fonts.map((font) => font.id)), "The font"],
   ["appearance.bubble", "theme | #rrggbb", "The color of your messages"],
+  ["appearance.agentMessages", "canvas | bubbles", "How agent messages are shown"],
+  ["appearance.agentBubble", "theme | #rrggbb", "The default color of agent message bubbles"],
   ["appearance.avatarAnimations", "on | off", "Animate bot avatars while they work"],
   ["foldTools", "on | off", "Fold the steps of a finished reply into one line"],
   ["showThinking", "on | off", "Show the bot's thinking"],

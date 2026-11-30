@@ -10,6 +10,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
 } from "react";
 import {
@@ -41,6 +42,7 @@ import { isSilentMessage } from "../desktop/link/silent-reply.mjs";
 import { pullRequestUrl } from "../desktop/link/pr-url.mjs";
 import { RichText } from "./RichText";
 import { StreamingText } from "./StreamingText";
+import { inkOn } from "./themes";
 import { useStableFunctions } from "./stable";
 import type { WindowState } from "./hotState";
 import type { ChatFiles, FilePreview } from "./ChatFileLink";
@@ -926,6 +928,24 @@ function ChatViewBody({
     setMenu({ message, index, cardCapture: cardCaptureFromEvent(e) });
   }
   const accessibleChatIds = useMemo(() => new Set(state.chats.map((c) => c.id)), [state.chats]);
+  const speakerOf = (botId?: string) => (botId ? state.bots.find((b) => b.id === botId) : undefined) ?? bot;
+  const bubbleProps = (who?: Bot) => {
+    const color = who?.bubbleColor;
+    if (!color) return {};
+    return {
+      "data-custom-bubble": "true",
+      style: {
+        "--bot-bubble-color": color,
+        "--bot-bubble-ink": inkOn(color),
+      } as CSSProperties,
+    };
+  };
+  const renderAssistantBody = (who: Bot | undefined, body: ReactNode) => (
+    <div className="assistant-bubble" {...bubbleProps(who)}>
+      {body}
+    </div>
+  );
+
   const timelineMessage = (m: Message, index: number) =>
     isAgentMessage(m) ? (
       <IncomingAgentRail
@@ -972,7 +992,11 @@ function ChatViewBody({
         />
       ) : m.role === "command" && m.plain ? (
         <pre className="command-output">{m.text}</pre>
-      ) : m.textFromCards && m.a2uiSurfaces?.length ? null : (
+      ) : m.textFromCards && m.a2uiSurfaces?.length ? null : m.role === "assistant" ? (
+        (m.voiceCaption ?? m.text).trim()
+          ? renderAssistantBody(speakerOf(m.botId), <RichText text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />)
+          : null
+      ) : (
         <RichText text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />
       )}
       {!!m.a2uiSurfaces?.length &&
@@ -1135,7 +1159,7 @@ function ChatViewBody({
                 <span className="speaker-name">{currentBot.name}</span>
               </b>
             )}
-            <LiveReply updates={updates} files={files} follow={follow} />
+            {renderAssistantBody(currentBot ?? bot, <LiveReply updates={updates} files={files} follow={follow} />)}
           </article>
         )}
         {islandMode && !live && <IslandReceipt run={orderedRun} thoughts={showThinking} updates={receiptUpdates} files={files} extra={crewFinished} onToggle={disclosed} onOpen={openerFor(run.id)} />}
@@ -1448,7 +1472,11 @@ function ChatViewBody({
                   readOnly={!!(state.team && "me" in state.team)}
                   openChat={openChat}
                 />
-              ) : message.textFromCards && message.a2uiSurfaces?.length ? null : (
+              ) : message.textFromCards && message.a2uiSurfaces?.length ? null : message.role === "assistant" ? (
+                message.text.trim()
+                  ? renderAssistantBody(speakerOf(message.botId), <RichText text={message.text} files={files} mentions={mentions} />)
+                  : null
+              ) : (
                 <RichText text={message.text} files={files} mentions={mentions} />
               )}
               {!!message.a2uiSurfaces?.length &&
@@ -1532,7 +1560,11 @@ function ChatViewBody({
                         />
                       ) : m.role === "command" && m.plain ? (
                         <pre className="command-output">{m.text}</pre>
-                      ) : m.textFromCards && m.a2uiSurfaces?.length ? null : (
+                      ) : m.textFromCards && m.a2uiSurfaces?.length ? null : m.role === "assistant" ? (
+                        (m.voiceCaption ?? m.text).trim()
+                          ? renderAssistantBody(speakerOf(m.botId), <RichText text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />)
+                          : null
+                      ) : (
                         <RichText text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />
                       )}
                       {!!m.a2uiSurfaces?.length &&
@@ -1581,7 +1613,7 @@ function ChatViewBody({
                   <span className="speaker-name">{speaker.name}</span>
                 </b>
               )}
-              <LiveReply updates={updates} files={files} follow={follow} />
+              {renderAssistantBody(speaker ?? bot, <LiveReply updates={updates} files={files} follow={follow} />)}
             </article>
           )}
           {busy && !timelineBusy && !group && hasText && showUpdates && (
@@ -1592,7 +1624,7 @@ function ChatViewBody({
                   <span className="speaker-name">{bot.name}</span>
                 </b>
               )}
-              <LiveReply updates={updates} files={files} follow={follow} />
+              {renderAssistantBody(bot, <LiveReply updates={updates} files={files} follow={follow} />)}
             </article>
           )}
           {panels.filter(panel => panel.kind === "screen").map(panel => (
