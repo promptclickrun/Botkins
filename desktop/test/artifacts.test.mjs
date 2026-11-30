@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
@@ -223,7 +223,7 @@ test("a paired client pages and reads indexed artifacts over the link", async (t
     const outsideFile = put("outside-doc.txt", "readable anywhere");
     const missingFile = join(dir, "missing-doc.txt");
     const resolved = await phone.call("artifacts.resolve", { chatId, paths: [item.path, outsideFile, missingFile] });
-    assert.deepEqual(resolved.items.map((i) => i?.id ?? null), [item.id, outsideFile, null]);
+    assert.deepEqual(resolved.items.map((i) => i?.id ?? null), [item.id, realpathSync(outsideFile), null]);
     assert.equal(Buffer.from((await phone.call("artifacts.read", outsideFile)).data, "base64").toString(), "readable anywhere");
     await assert.rejects(phone.call("artifacts.read", missingFile), /unavailable/);
     await assert.rejects(phone.call("openChatPath", item.path, "open"));
