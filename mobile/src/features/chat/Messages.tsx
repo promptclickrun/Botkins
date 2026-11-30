@@ -1,7 +1,6 @@
 // One row of the chat: a person's bubble, a bot's reply on the canvas, its work line, cards and suggested replies,
 // and the line for a turn that ended without finishing. Which rows there are, in which order, is turn.ts.
 import * as Clipboard from "expo-clipboard";
-import * as MediaLibrary from "expo-media-library";
 import { router } from "expo-router";
 import { BookOpen, ChevronRight, CircleAlert, CirclePause, CornerDownRight, ExternalLink, FileText, FolderKanban, LayoutGrid, Sparkles, Square, TimerOff, Volume2 } from "lucide-react-native";
 import { memo, useContext, useRef, type ComponentRef, type ReactNode, type RefObject } from "react";
@@ -18,7 +17,7 @@ import { resolveAgentBubble } from "./agentBubble";
 import { MessageTimestamp } from "./MessageDates";
 import { speakText, stopSpeech, useSpeakingNow } from "@/features/voice/tts";
 import { ArtifactChips, InlineMedia } from "@/features/artifacts/ArtifactBits";
-import { useMessageLinks } from "@/features/artifacts/data";
+import { saveToPhotos, useMessageLinks } from "@/features/artifacts/data";
 import type { MessagePart } from "@/features/artifacts/logic";
 import { workWidth } from "./bits";
 import { CONTINUE_OPEN_STEPS } from "./keep";
@@ -129,12 +128,7 @@ async function saveCardViewToPhotos(ref: RefObject<ComponentRef<typeof View> | n
       return;
     }
     const uri = await captureViewToFile(tag, backgroundHex, 16);
-    const perm = await MediaLibrary.requestPermissionsAsync(true);
-    if (!perm.granted) {
-      showToast("Allow Photos access to save card images", "error");
-      return;
-    }
-    await MediaLibrary.saveToLibraryAsync(uri);
+    await saveToPhotos(uri);
     showToast("Saved card to Photos", "success");
   } catch (err) {
     showToast(err instanceof Error ? err.message : "Could not save card image", "error");
