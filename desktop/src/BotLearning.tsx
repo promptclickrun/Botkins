@@ -3,18 +3,19 @@
 // The phone has the same card (mobile/src/features/bots/BotLearning.tsx), in the same words.
 import { useEffect, useId, useRef, useState } from "react";
 import { Switch } from "glisse";
-import { ChevronRight, Eye, History, ListChecks, X } from "lucide-react";
+import { BookOpen, ChevronRight, Eye, History, ListChecks, Minus, Plus, X } from "lucide-react";
 import LoadingGrid from "./LoadingGrid";
 import { useAsk } from "./Pages";
 import { errorText } from "./SettingsRows";
-import type { Bot, BotLearning as Learning, LearningChange, LearningPattern, State } from "./types";
+import type { Bot, BotLearning as Learning, LearningChange, LearningPatch, LearningPattern, LearnedSkill, State } from "./types";
 import "./access.css";
 
 /** Whether the computer this window uses has per-bot self-improvement. */
 export const hasLearning = (state: State) => !state.remote?.using || !!state.remote.using.capabilities?.includes("self-improvement-v1");
 
-type Detail = "pending" | "open" | "recent";
-const TITLES: Record<Detail, string> = { pending: "Waiting to review", open: "Changes being watched", recent: "Recently decided" };
+type Detail = "pending" | "open" | "recent" | "skills";
+const TITLES: Record<Detail, string> = { pending: "Waiting to review", open: "Changes being watched", recent: "Recently decided", skills: "Learned skills" };
+const FROM = { bot: "This bot's own number.", computer: "The computer's default.", default: "The default." } as const;
 const KIND: Record<LearningPattern["kind"], string> = { correction: "Correction", preference: "Preference", tool_failure: "Tool failed", error: "Turn failed" };
 const VERDICT: Record<LearningChange["verdict"], string> = { keep: "Keep", revert: "Take back", wait: "Watching", kept: "Kept", reverted: "Taken back" };
 
@@ -36,10 +37,17 @@ export default function BotLearning({ state, bot }: { state: State; bot: Bot }) 
       live = false;
     };
   }, [bot.id, turns]);
-  const set = (patch: { on?: boolean; report?: boolean; reset?: true }) => {
+  const set = (patch: LearningPatch) => {
     setError("");
-    // The switch moves at once; the computer's answer then replaces it.
-    if (view) setView({ ...view, ...(patch.on !== undefined && { on: patch.on }), ...(patch.report !== undefined && { report: patch.report }) });
+    // The control moves at once; the computer's answer then replaces it.
+    if (view)
+      setView({
+        ...view,
+        ...(patch.on !== undefined && { on: patch.on }),
+        ...(patch.report !== undefined && { report: patch.report }),
+        ...(typeof patch.maxChanges === "number" && { maxChanges: patch.maxChanges, maxChangesFrom: "bot" }),
+        ...(patch.forgetSkill && { learnedSkills: view.learnedSkills?.filter((s) => s.name !== patch.forgetSkill) }),
+      });
     void window.botkins
       .setBotLearning(bot.id, patch)
       .then(setView)
@@ -49,13 +57,19 @@ export default function BotLearning({ state, bot }: { state: State; bot: Bot }) 
     const yes = await dialogs.ask({ title: "Reset what " + bot.name + " noted?", body: "This forgets every correction, failure, change and count it kept for self-improvement. Its memory and profile stay as they are.", confirm: "Reset", danger: true });
     if (yes) set({ reset: true });
   };
+  const forget = async (skill: LearnedSkill) => {
+    const yes = await dialogs.ask({ title: "Remove the skill " + skill.name + "?", body: bot.name + " stops using what it learned here. Its other skills, memory and profile stay as they are.", confirm: "Remove", danger: true });
+    if (yes) set({ forgetSkill: skill.name });
+  };
   const rows: { key: Detail; icon: typeof Eye; title: string; count: number }[] = view
     ? [
         { key: "pending", icon: ListChecks, title: TITLES.pending, count: view.pending.length },
         { key: "open", icon: Eye, title: TITLES.open, count: view.open.length },
         { key: "recent", icon: History, title: TITLES.recent, count: view.recent.length },
+        ...(view.learnedSkills ? [{ key: "skills" as const, icon: BookOpen, title: TITLES.skills, count: view.learnedSkills.length }] : []),
       ]
     : [];
+  const max = view?.maxChanges;
   return (
     <section className="profile-card profile-manage" aria-labelledby={id + "-title"}>
       <h2 id={id + "-title"}>Self-improvement</h2>
@@ -80,6 +94,23 @@ export default function BotLearning({ state, bot }: { state: State; bot: Bot }) 
             </label>
             <Switch id={id + "-feed"} aria-label="Tell me in Feed" checked={view.report} disabled={!view.on || !view.hostOn} onCheckedChange={(report) => set({ report })} />
           </div>
+          {max !== undefined && (
+            <div className="switch-row compact">
+              <label>
+                <strong>Changes per review</strong>
+                <small>{FROM[view.maxChangesFrom ?? "default"]} Up to this many changes each time it reviews itself.</small>
+              </label>
+              <span className="learning-stepper" role="group" aria-label="Changes per review">
+                <button type="button" aria-label="Fewer" disabled={max <= 1 || !view.on} onClick={() => set({ maxChanges: max - 1 })}>
+                  <Minus size={14} />
+                </button>
+                <output aria-live="polite">{max}</output>
+                <button type="button" aria-label="More" disabled={max >= 10 || !view.on} onClick={() => set({ maxChanges: max + 1 })}>
+                  <Plus size={14} />
+                </button>
+              </span>
+            </div>
+          )}
           <div className="group">
             {rows.map(({ key, icon: Icon, title, count }) => (
               <button key={key} type="button" className="group-row" disabled={!count} onClick={() => setDetail(key)}>
@@ -100,13 +131,14 @@ export default function BotLearning({ state, bot }: { state: State; bot: Bot }) 
           )}
         </>
       )}
-      {detail && view && <LearningDetail title={TITLES[detail]} view={view} detail={detail} close={() => setDetail(undefined)} />}
+      {detail && view && <LearningDetail title={TITLES[detail]} view={view} detail={detail} forget={forget} close={() => setDetail(undefined)} />}
       {dialogs.node}
     </section>
   );
 }
 
-function LearningDetail({ title, view, detail, close }: { title: string; view: Learning; detail: Detail; close: () => void }) {
+function LearningDetail({ title, view, detail, forget, close }: { title: string; view: Learning; detail: Detail; forget: (skill: LearnedSkill) => void; close: () => void }) {
+  const [open, setOpen] = useState<string>();
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (!ref.current?.open) ref.current?.showModal();
@@ -120,7 +152,26 @@ function LearningDetail({ title, view, detail, close }: { title: string; view: L
         </button>
       </div>
       <ul className="learning-list">
-        {detail === "pending"
+        {detail === "skills"
+          ? (view.learnedSkills ?? []).map((s) => (
+              <li key={s.name}>
+                <strong>
+                  {s.name}
+                  {s.verdict && <span className="muted"> · {s.verdict === "watching" ? "Watching" : s.verdict === "kept" ? "Kept" : "Taken back"}</span>}
+                </strong>
+                <p className="muted">{s.description}</p>
+                {open === s.name && <pre className="memory-peek">{s.instructions}</pre>}
+                <span className="learning-actions">
+                  <button type="button" className="textbutton" onClick={() => setOpen(open === s.name ? undefined : s.name)}>
+                    {open === s.name ? "Hide" : "View"}
+                  </button>
+                  <button type="button" className="textbutton danger" onClick={() => forget(s)}>
+                    Remove…
+                  </button>
+                </span>
+              </li>
+            ))
+          : detail === "pending"
           ? view.pending.map((p) => (
               <li key={p.key}>
                 <strong>

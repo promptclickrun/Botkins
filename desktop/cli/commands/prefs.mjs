@@ -46,6 +46,7 @@ const KEYS = [
   ["showRoutineChats", "on | off", "Show routine-owned chats in the chat list"],
   ["teamwork", "on | off", "Bots may ask each other for help from a chat"],
   ["selfImprovement", "on | off", "Bots learn from your corrections and their own failures (each bot's own switch is `botkins bots learning`)"],
+  ["selfImprovementMaxChanges", "1 to 10 | default", "Changes one self-improvement review may make, for bots without their own number (default 3)"],
   ["longPromptCache", "on | off", "Keep a chat's prompt cache for about an hour where the provider supports it"],
   ["toolCallTimeoutMinutes", "off | 1 to 240", "Stop a tool that runs longer than this many minutes without progress"],
   ["autoSummarize", "off | 5 to 30", "Turns between a chat's summaries into a new title, on the Default routines model"],

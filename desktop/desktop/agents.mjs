@@ -1,7 +1,7 @@
 // Bot and chat management: primary bot, pins, hiding, sections, duplication and deletion.
 // How a bot looks is in desktop/looks.mjs.
 import { randomUUID } from "node:crypto";
-import { cpSync, existsSync, lstatSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, rmSync } from "node:fs";
 import { conversations, makeMainChat, retireMainChat } from "./link/main-chat.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
 import { textField } from "./panels.mjs";
@@ -202,6 +202,9 @@ export class Agents {
     // The copy gets its own copy of the source's marketplace skills.
     const from = source.catalogSkills?.length ? this.ws.integrations.botCatalogDirectory(source) : null;
     if (!from || !existsSync(from)) delete copy.catalogSkills;
+    // What a bot learned on its own stays with it: a copy starts without its learned skills and their settings.
+    delete copy.learnedSkills;
+    delete copy.learning;
     const copyId = this.ws.installBot(copy, this.ws.bundleForBot(source, person), this.state.bots.indexOf(source) + 1);
     if (copy.catalogSkills) cpSync(from, this.ws.integrations.botCatalogDirectory(copy), { recursive: true, filter: (path) => !lstatSync(path).isSymbolicLink() });
     this.ws.copyBotToolPolicies?.(source.id, copyId);
@@ -251,6 +254,7 @@ export class Agents {
     this.ws.tasks?.removeBot(id);
     this.ws.memory?.remove(id);
     this.ws.hillClimber?.removeBot(id);
+    if (bot.learnedSkills) rmSync(this.ws.integrations.learnedSkillDirectory(bot), { recursive: true, force: true });
     // What its sessions began with (its memory among it) goes with it (desktop/session-prompts.mjs).
     this.ws.sessionPrompts?.forget((record) => record.botId === id || chatIds.has(record.chatId));
     // The bot's Proactive agent goes with it (desktop/proactive.mjs).

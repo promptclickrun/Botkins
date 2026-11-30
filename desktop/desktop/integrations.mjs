@@ -698,6 +698,93 @@ export class Integrations {
   removeBotSkills(bot) {
     rmSync(this.botSkillDirectory(bot), { recursive: true, force: true });
   }
+  // Learned skills (desktop/hill-climber.mjs): a bot's own SKILL.md files that its self-improvement wrote. They are kept
+  // on the bot as `learnedSkills`, apart from its template bundle, so they never travel in a template or a copy.
+  /** Where one bot's learned skills are projected: apart from every shared folder and from its template's skills. */
+  learnedSkillDirectory(bot) {
+    const root = join(this.ws.dir, ".agent-learned-skills");
+    if (lstatSync(root, { throwIfNoEntry: false })?.isSymbolicLink())
+      throw new Error("The learned skills folder cannot be a symbolic link.");
+    return join(root, createHash("sha256").update(bot.id).digest("hex"));
+  }
+  /** Writes the bot's learned skills folder again from `bot.learnedSkills`, whole, then swaps it in. */
+  installLearnedSkills(bot) {
+    const dir = this.learnedSkillDirectory(bot);
+    const skills = bot.learnedSkills ?? [];
+    if (!skills.length) return void rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
+    if (lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error("The learned skills folder cannot be a symbolic link.");
+    const next = dir + "." + randomUUID().slice(0, 8) + ".new";
+    mkdirSync(next, { mode: 0o700 });
+    try {
+      for (const skill of skills) {
+        mkdirSync(join(next, skill.name), { mode: 0o700 });
+        writeFileSync(join(next, skill.name, "SKILL.md"), skillFile(skill), { flag: "wx", mode: 0o600 });
+      }
+      const old = dir + "." + randomUUID().slice(0, 8) + ".old";
+      if (existsSync(dir)) renameSync(dir, old);
+      renameSync(next, dir);
+      rmSync(old, { recursive: true, force: true });
+    } catch (error) {
+      rmSync(next, { recursive: true, force: true });
+      throw error;
+    }
+    return dir;
+  }
+  /** Why a name can't be a learned skill of this bot, or null: a command's name, or a skill the person switched off. */
+  learnedSkillRefusal(bot, name) {
+    if (!SKILL_NAME.test(name ?? "")) return "Name the skill with lowercase letters, numbers and dashes (up to 64).";
+    if (name === COMMAND_SKILL || Object.hasOwn(this.skillState.scripts ?? {}, name)) return name + " is a command on this computer, not a skill to change.";
+    if (this.skillState.disabled.includes(name) || bot.skillsOff?.includes(name)) return "The person switched " + name + " off. Leave it off.";
+    return null;
+  }
+  /** Creates or replaces one learned skill of a bot. Returns the previous one, or null. */
+  saveLearnedSkill(bot, { name, description, instructions, at = new Date().toISOString() }) {
+    const refused = this.learnedSkillRefusal(bot, name);
+    if (refused) throw new Error(refused);
+    const list = bot.learnedSkills ?? [];
+    const previous = list.find((s) => s.name === name) ?? null;
+    if (!previous && list.length >= 20) throw new Error("A bot keeps up to 20 learned skills. Improve or remove one first.");
+    bot.learnedSkills = [...list.filter((s) => s.name !== name), { name, description, instructions, at }].sort((a, b) => a.name.localeCompare(b.name));
+    try {
+      this.installLearnedSkills(bot);
+    } catch (error) {
+      bot.learnedSkills = list;
+      throw error;
+    }
+    this.changed();
+    return previous;
+  }
+  /** Removes one learned skill of a bot. Returns it, or null when there was none. */
+  removeLearnedSkill(bot, name) {
+    const list = bot.learnedSkills ?? [];
+    const gone = list.find((s) => s.name === name) ?? null;
+    if (!gone) return null;
+    const rest = list.filter((s) => s.name !== name);
+    if (rest.length) bot.learnedSkills = rest;
+    else delete bot.learnedSkills;
+    this.installLearnedSkills(bot);
+    this.changed();
+    return gone;
+  }
+  /**
+   * Every skill a bot's sessions see, first one of a name winning, with where it comes from: "learned", "private"
+   * (its template's), "marketplace" (its own), "shared" (Botkins' or a linked folder) or "built-in".
+   */
+  effectiveSkills(bot) {
+    const out = [];
+    const seen = new Set();
+    const add = (list, source) => {
+      for (const s of list) if (!seen.has(s.name)) (seen.add(s.name), out.push({ ...s, source }));
+    };
+    add((bot.learnedSkills ?? []).map((s) => ({ name: s.name, description: s.description, path: join(this.learnedSkillDirectory(bot), s.name) })), "learned");
+    add((bot.bundle?.skills ?? []).map((s) => ({ name: s.name, description: s.description, path: join(this.botSkillDirectory(bot), s.name) })), "private");
+    if (bot.catalogSkills?.length) add(skillsIn(this.botCatalogDirectory(bot), "marketplace"), "marketplace");
+    add(this.skills().filter((s) => !s.command).map((s) => ({ name: s.name, description: s.description, path: s.path })).filter((s) => s.path && !s.path.startsWith(bundledSkills)), "shared");
+    add(skillsIn(bundledSkills, "built-in"), "built-in");
+    const off = new Set([...this.skillState.disabled, ...(bot.skillsOff ?? [])]);
+    return out.map((s) => ({ ...s, ...(off.has(s.name) && { off: true }) }));
+  }
   /** Where one bot's own marketplace skills are (desktop/catalog-v2.mjs): beside its private skills, apart from the shared ones. */
   botCatalogDirectory(bot) {
     const root = join(this.ws.dir, ".agent-catalog-skills");
@@ -1074,6 +1161,14 @@ export class Integrations {
       if (!info) this.installBotSkills(bot); // A restored workspace file carries its skill definitions.
       else if (!info.isDirectory()) throw new Error("The agent skills folder must be a plain directory.");
       // A private skill wins a shared name only in this bot's sessions.
+      base.unshift(dir);
+    }
+    // A learned skill (desktop/hill-climber.mjs) wins every other of its name, in this bot's sessions only.
+    if (bot?.learnedSkills?.length) {
+      const dir = this.learnedSkillDirectory(bot);
+      const info = lstatSync(dir, { throwIfNoEntry: false });
+      if (!info) this.installLearnedSkills(bot);
+      else if (!info.isDirectory()) throw new Error("The learned skills folder must be a plain directory.");
       base.unshift(dir);
     }
     return {

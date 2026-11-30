@@ -3,14 +3,15 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import { Alert, View } from "react-native";
-import type { BotLearning as Learning, LearningChange, LearningPattern } from "@/link/types";
+import type { BotLearning as Learning, LearningChange, LearningPatch, LearningPattern } from "@/link/types";
 import { useBot, useCapability, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { EmptyState, Group, Label, Loading, Page, Row, space, T } from "@/ui";
 
 export const SELF_IMPROVEMENT = "self-improvement-v1";
-type Detail = "pending" | "open" | "recent";
-const TITLES: Record<Detail, string> = { pending: "Waiting to review", open: "Changes being watched", recent: "Recently decided" };
+type Detail = "pending" | "open" | "recent" | "skills";
+const TITLES: Record<Detail, string> = { pending: "Waiting to review", open: "Changes being watched", recent: "Recently decided", skills: "Learned skills" };
+const FROM = { bot: "This bot's own number", computer: "The computer's default", default: "The default" } as const;
 const KIND: Record<LearningPattern["kind"], string> = { correction: "Correction", preference: "Preference", tool_failure: "Tool failed", error: "Turn failed" };
 const VERDICT: Record<LearningChange["verdict"], string> = { keep: "Keep", revert: "Take back", wait: "Watching", kept: "Kept", reverted: "Taken back" };
 
@@ -30,11 +31,23 @@ export default function BotLearning() {
       live = false;
     };
   }, [id, supported, turns]);
-  const set = (patch: { on?: boolean; report?: boolean; reset?: true }) => {
-    // The switch moves at once; the computer's answer then replaces it.
-    if (view) setView({ ...view, ...(patch.on !== undefined && { on: patch.on }), ...(patch.report !== undefined && { report: patch.report }) });
-    void attempt(api.setBotLearning(id, patch), patch.reset ? "Reset" : undefined).then((v) => v && setView(v));
+  const set = (patch: LearningPatch) => {
+    // The control moves at once; the computer's answer then replaces it.
+    if (view)
+      setView({
+        ...view,
+        ...(patch.on !== undefined && { on: patch.on }),
+        ...(patch.report !== undefined && { report: patch.report }),
+        ...(typeof patch.maxChanges === "number" && { maxChanges: patch.maxChanges, maxChangesFrom: "bot" as const }),
+        ...(patch.forgetSkill && { learnedSkills: view.learnedSkills?.filter((s) => s.name !== patch.forgetSkill) }),
+      });
+    void attempt(api.setBotLearning(id, patch), patch.reset ? "Reset" : patch.forgetSkill ? "Skill removed" : undefined).then((v) => v && setView(v));
   };
+  const forget = (name: string) =>
+    Alert.alert("Remove the skill " + name + "?", (bot?.name ?? "This bot") + " stops using what it learned here. Its other skills, memory and profile stay as they are.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Remove", style: "destructive", onPress: () => set({ forgetSkill: name }) },
+    ]);
   const reset = () =>
     Alert.alert("Reset what " + (bot?.name ?? "this bot") + " noted?", "This forgets every correction, failure, change and count it kept for self-improvement. Its memory and profile stay as they are.", [
       { text: "Cancel", style: "cancel" },
@@ -52,8 +65,9 @@ export default function BotLearning() {
     );
   if (view === undefined) return <Page title={title}><Loading /></Page>;
   if (view === null) return <Page title={title}><EmptyState title="Self-improvement didn't load" /></Page>;
-  if (show) return <Page title={title}><DetailList view={view} detail={show} /></Page>;
-  const rows: [Detail, number][] = [["pending", view.pending.length], ["open", view.open.length], ["recent", view.recent.length]];
+  if (show) return <Page title={title}><DetailList view={view} detail={show} forget={forget} /></Page>;
+  const rows: [Detail, number][] = [["pending", view.pending.length], ["open", view.open.length], ["recent", view.recent.length], ...(view.learnedSkills ? [["skills", view.learnedSkills.length] as [Detail, number]] : [])];
+  const max = view.maxChanges;
   return (
     <Page title="Self-improvement">
       <T color="muted" style={{ paddingHorizontal: space.xs }}>
@@ -69,6 +83,13 @@ export default function BotLearning() {
         />
         <Row title="Tell me in Feed" subtitle="One post when a review changes something" toggled={view.report} disabled={!view.on || !view.hostOn} onToggle={(report) => set({ report })} />
       </Group>
+      {max !== undefined && (
+        <Group>
+          <Row title="Changes per review" subtitle={FROM[view.maxChangesFrom ?? "default"]} value={String(max)} />
+          <Row title="Fewer" tone="accent" disabled={max <= 1 || !view.on} onPress={() => set({ maxChanges: max - 1 })} />
+          <Row title="More" tone="accent" disabled={max >= 10 || !view.on} onPress={() => set({ maxChanges: max + 1 })} />
+        </Group>
+      )}
       <Group>
         {rows.map(([key, count]) => (
           <Row key={key} title={TITLES[key]} value={String(count)} chevron={!!count} disabled={!count} onPress={() => router.push({ pathname: "/bot/[id]/learning", params: { id: bot.id, show: key } })} />
@@ -81,7 +102,21 @@ export default function BotLearning() {
   );
 }
 
-function DetailList({ view, detail }: { view: Learning; detail: Detail }) {
+function DetailList({ view, detail, forget }: { view: Learning; detail: Detail; forget: (name: string) => void }) {
+  if (detail === "skills")
+    return (
+      <View style={{ gap: space.md }}>
+        {(view.learnedSkills ?? []).map((s) => (
+          <View key={s.name}>
+            <Label>{s.name + (s.verdict ? " · " + (s.verdict === "watching" ? "Watching" : s.verdict === "kept" ? "Kept" : "Taken back") : "")}</Label>
+            <Group>
+              <Row title={s.description} titleLines={3} subtitle={s.instructions} subtitleLines={12} />
+              <Row title="Remove…" tone="danger" onPress={() => forget(s.name)} />
+            </Group>
+          </View>
+        ))}
+      </View>
+    );
   if (detail === "pending")
     return (
       <Group>

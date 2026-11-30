@@ -1400,7 +1400,8 @@ export function filterParts(parts, principal, team, extra = {}) {
   if (sharedVoice) out.voice = sharedVoice;
   const seen = (bot) => {
     // What the owner wrote for the bot (both of its prompts) is for a role that manages bots; where it came from is the owner's alone.
-    const { hidden: _hidden, pinned: _pinned, sectionId: _section, origin: _origin, bundle, skillsOff, instructions, clarificationInstructions, ...rest } = bot;
+    // What a bot learned on its own (desktop/hill-climber.mjs) is the owner's, as its memory is.
+    const { hidden: _hidden, pinned: _pinned, sectionId: _section, origin: _origin, learnedSkills: _learned, learning: _learning, bundle, skillsOff, instructions, clarificationInstructions, ...rest } = bot;
     const own = view.bots[bot.id] ?? {};
     const privateNames = new Set(bundle?.skills?.map(skill => skill.name));
     return {

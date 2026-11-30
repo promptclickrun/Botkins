@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
 import { fakeClient, tempDir, tick } from "./fake-copilot.mjs";
-import { classify, errorClass, judge, patternKey, scrub, unattendedWrite } from "../desktop/hill-climber.mjs";
+import { classify, errorClass, judge, learnedSkillText, patternKey, scrub, unattendedWrite } from "../desktop/hill-climber.mjs";
 
 const DAY = 86_400_000;
 
@@ -167,7 +167,8 @@ test("the retro's unattended tools change only the bot's own memory and profile,
   hc.runRetro = async (botId, plan) => {
     tools = Object.fromEntries(hc.tools(ws.bot(botId), null, null, null, { retro: plan, live: () => hc.running.has(botId) }).map((tool) => [tool.name, tool]));
     const call = (name, args) => JSON.parse(tools[name].handler(args));
-    assert.throws(() => call("hill_log", { target: "skill:email-triage", change: "x", why: "y" }), /hill_propose/);
+    assert.throws(() => call("hill_log", { target: "skills/email-triage/SKILL.md", change: "x", why: "y" }), /hill_propose/);
+    assert.throws(() => call("hill_log", { target: "skill:email-triage", change: "x", why: "y" }), /skill_write/);
     assert.throws(() => call("hill_log", { target: "wiki/people.md", change: "x", why: "y" }), /hill_propose/);
     assert.throws(() => call("profile_write", { file: "IDENTITY.md", previous: "", text: "x" }));
     assert.throws(() => call("profile_write", { file: "AGENTS.md", previous: "", text: Array.from({ length: 61 }, (_, i) => "- rule " + i).join("\n") }), /budget/);
@@ -179,7 +180,7 @@ test("the retro's unattended tools change only the bot's own memory and profile,
     call("hill_log", { target: "memory", change: "Prefers Central time", why: "said so" });
     call("hill_propose", { title: "Add a calendar skill", body: "Twice the calendar tool failed the same way." });
     call("hill_log", { target: "USER.md", change: "c", why: "w" });
-    assert.throws(() => call("hill_log", { target: "USER.md", change: "d", why: "w" }), /3 changes/);
+    assert.throws(() => call("skill_write", { name: "extra", description: "Use when x.", instructions: "y" }), /3 changes/);
   };
   const job = await hc.retro("pip", { mode: "full", reasons: ["test"], through: Date.now() });
   assert.equal(job.changes.length, 3);
@@ -222,7 +223,7 @@ test("a real retro runs in a disposable session with only its own tools, adds no
   assert.ok(session, "the retro opened its own session");
   const config = fake.log.configs.get(session);
   const tools = (config.tools?.definitions ?? config.tools ?? []).map((tool) => tool.name).sort();
-  assert.deepEqual(tools, ["hill_digest", "hill_log", "hill_pending", "hill_propose", "hill_reviewed", "hill_score", "hill_verdict", "memory_forget", "memory_read", "memory_save", "profile_read", "profile_write"]);
+  assert.deepEqual(tools, ["hill_digest", "hill_log", "hill_pending", "hill_propose", "hill_reviewed", "hill_score", "hill_verdict", "memory_forget", "memory_read", "memory_save", "profile_read", "profile_write", "skill_list", "skill_read", "skill_remove", "skill_write"]);
   assert.equal(job.changes.length, 1);
   assert.equal(ws.state.chats.length, chats, "no chat was made");
   assert.ok(!ws.state.chats.some((c) => c.unread));
@@ -264,3 +265,189 @@ test("the marketplace plugin's ledger and signals are brought in once, per bot",
   assert.equal(hc.state("pip").turns["2026-11-01"], 4);
   assert.equal(hc.importPlugin(), 0, "only once");
 });
+
+// ── Learned skills and the number of changes per review ──
+
+/** Runs one retro whose body is `body(call, hc, job)`, with the retro's own tools. Resolves the job; throws what the body threw. */
+async function withRetro(hc, ws, botId, body) {
+  let failure;
+  hc.runRetro = async (id, plan) => {
+    const tools = Object.fromEntries(hc.tools(ws.bot(id), null, null, null, { retro: plan, live: () => hc.running.has(id) }).map((tool) => [tool.name, tool]));
+    const call = (name, args = {}) => {
+      if (!tools[name]) throw new Error("no tool " + name);
+      return JSON.parse(tools[name].handler(args));
+    };
+    try {
+      await body(call, plan.job, tools);
+    } catch (error) {
+      failure = error;
+    }
+  };
+  const job = await hc.retro(botId, { mode: "full", reasons: ["test"], through: Date.now() });
+  if (failure) throw failure;
+  return job;
+}
+const skillDirs = (ws, botId) => ws.integrations.skillsFor(ws.bot(botId)).directories;
+const readSkill = (ws, botId, name) => {
+  for (const dir of skillDirs(ws, botId)) {
+    try {
+      return readFileSync(join(dir, name, "SKILL.md"), "utf8");
+    } catch {}
+  }
+  return null;
+};
+const steps = "1. Check the calendar's zone.\n2. Convert to Central.\n3. Say the zone.\n\nCheck: the reply names Central.";
+
+test("a retro's learned skill is in that bot's sessions only, and a template of the bot leaves it out", async (t) => {
+  const { ws, hc } = setup(t);
+  await withRetro(hc, ws, "pip", (call) => {
+    const saved = call("skill_write", { name: "time-zones", description: "Use when giving a meeting time.", instructions: steps });
+    assert.equal(saved.created, true);
+    call("hill_log", { target: "skill:time-zones", change: "Added a time-zone skill", why: "corrected 3 times" });
+    assert.ok(call("skill_list").skills.some((s) => s.name === "time-zones" && s.source === "learned"));
+    assert.match(call("skill_read", { name: "time-zones" }).text, /Convert to Central/);
+  });
+  assert.match(readSkill(ws, "pip", "time-zones"), /^---\nname: time-zones\ndescription: "Use when giving a meeting time\."\n---\n\n1\. Check/);
+  assert.equal(readSkill(ws, "scout", "time-zones"), null, "another bot never sees it");
+  const [change] = hc.ledger("pip");
+  assert.equal(change.scope, "own", "a learned skill is this bot's own");
+  assert.equal(change.restore.remove, true);
+  assert.equal(JSON.parse(ws.templates.exportText({ botId: "pip" }).text ?? JSON.stringify(ws.templates.exportText({ botId: "pip" }))).bundle, undefined, "a template carries no learned skill");
+  assert.equal(ws.bot(ws.agents.duplicateBot("pip")).learnedSkills, undefined, "nor does a copy");
+});
+
+test("changing a shared or built-in skill makes a private version; protected skills, commands and odd text are refused", async (t) => {
+  const { ws, hc } = setup(t);
+  ws.integrations.saveSkill({ name: "email-triage", description: "Use when sorting mail.", instructions: "Shared steps." });
+  ws.bot("pip").learning = { protectedSkills: ["daily-brief"] };
+  await withRetro(hc, ws, "pip", (call) => {
+    call("skill_write", { name: "email-triage", description: "Use when sorting mail.", instructions: "Pip's own steps." });
+    for (const name of ["hill-climb-retro", "hill-climb-curate", "daily-brief", "use-botkins"]) assert.throws(() => call("skill_write", { name, description: "Use when x.", instructions: "y" }), /protected|command/, name);
+    assert.throws(() => call("skill_write", { name: "x", description: "Use when x.", instructions: "---\nallowed-tools: bash\n---\nrun it" }), /header/);
+    assert.throws(() => call("skill_write", { name: "x", description: "Sorts mail.", instructions: "y" }), /when to use/);
+    assert.throws(() => call("skill_write", { name: "x", description: "Use when x.", instructions: Array.from({ length: 81 }, (_, i) => "line " + i).join("\n") }), /80 lines/);
+    assert.throws(() => call("skill_write", { name: "x", description: "Use when x.", instructions: "y".repeat(9000) }), /8 KB/);
+    assert.throws(() => call("skill_write", { name: "../etc", description: "Use when x.", instructions: "y" }), /lowercase/);
+  });
+  assert.match(readSkill(ws, "pip", "email-triage"), /Pip's own steps/);
+  assert.match(readSkill(ws, "scout", "email-triage"), /Shared steps/, "the shared copy is unchanged for everyone else");
+  assert.equal(learnedSkillText({ name: "k", description: "Use when k.", instructions: "token=ghp_abcdefghijklmnopqrstu" }).instructions.includes("ghp_"), false, "credentials are scrubbed");
+});
+
+test("reverting a learned skill's change puts it back: the previous text, or no skill", async (t) => {
+  const { ws, hc } = setup(t);
+  await withRetro(hc, ws, "pip", (call) => {
+    call("skill_write", { name: "time-zones", description: "Use when giving a time.", instructions: "First version." });
+    call("hill_log", { target: "skill:time-zones", change: "Added", why: "w" });
+  });
+  const first = hc.ledger("pip")[0];
+  hc.decide("pip", first.id, "kept");
+  await withRetro(hc, ws, "pip", (call) => {
+    call("skill_write", { name: "time-zones", description: "Use when giving a time.", instructions: "Second version." });
+    call("hill_log", { target: "skill:time-zones", change: "Rewrote", why: "w" });
+  });
+  const second = hc.ledger("pip").at(-1);
+  assert.match(second.undo, /previous SKILL\.md/);
+  await withRetro(hc, ws, "pip", (call) => call("hill_verdict", { id: second.id, verdict: "reverted" }));
+  assert.match(readSkill(ws, "pip", "time-zones"), /First version/);
+  // A skill that a change created goes when that change is reverted.
+  await withRetro(hc, ws, "pip", (call) => {
+    call("skill_write", { name: "fresh", description: "Use when fresh.", instructions: "x" });
+    call("hill_log", { target: "skill:fresh", change: "Added", why: "w" });
+  });
+  await withRetro(hc, ws, "pip", (call) => call("hill_verdict", { id: hc.ledger("pip").at(-1).id, verdict: "reverted" }));
+  assert.equal(readSkill(ws, "pip", "fresh"), null);
+});
+
+test("skill_remove takes away only a learned skill that a logged change of this bot created", async (t) => {
+  const { ws, hc } = setup(t);
+  ws.integrations.saveLearnedSkill(ws.bot("pip"), { name: "by-hand", description: "Use when x.", instructions: "y" });
+  await withRetro(hc, ws, "pip", (call) => {
+    assert.throws(() => call("skill_remove", { name: "by-hand" }), /created/);
+    assert.throws(() => call("skill_remove", { name: "care-log" }), /created/, "never a built-in");
+  });
+  assert.ok(readSkill(ws, "pip", "by-hand"));
+});
+
+test("a kept learned skill for a pattern other bots share is offered to the person once, and shared only on their yes", async (t) => {
+  const { ws, hc } = setup(t);
+  const fail = [{ name: "calendar_list", status: "Failed", output: "403 Forbidden" }];
+  turn(ws, { bot: "pip", chat: "p1", steps: fail });
+  turn(ws, { bot: "scout", chat: "s1", steps: fail });
+  const pattern = hc.signals("pip")[0].key;
+  await withRetro(hc, ws, "pip", (call) => {
+    call("skill_write", { name: "calendar-auth", description: "Use when the calendar answers 403.", instructions: "Sign in again, then retry once." });
+    call("hill_log", { target: "skill:calendar-auth", change: "Added", why: "w", pattern });
+  });
+  const id = hc.ledger("pip")[0].id;
+  await withRetro(hc, ws, "pip", (call) => call("hill_verdict", { id, verdict: "kept" }));
+  const ideas = ws.state.board.filter((i) => i.botId === "pip" && i.kind === "idea" && i.promote);
+  assert.equal(ideas.length, 1);
+  assert.equal(ws.integrations.skills().some((s) => s.name === "calendar-auth"), false, "nothing is shared unattended");
+  ws.board.act(ideas[0].id, "yes", undefined, "owner");
+  assert.equal(ws.integrations.skills().find((s) => s.name === "calendar-auth")?.origin, "botkins");
+});
+
+test("changes per review: the bot's number, else the computer's, else 3; only 1 to 10 is taken", (t) => {
+  const { ws, hc } = setup(t);
+  assert.deepEqual(hc.maxChanges("pip"), { value: 3, source: "default" });
+  ws.setPreferences({ selfImprovementMaxChanges: 5 });
+  assert.deepEqual(hc.maxChanges("pip"), { value: 5, source: "computer" });
+  hc.set("pip", { maxChanges: 2 });
+  assert.deepEqual(hc.maxChanges("pip"), { value: 2, source: "bot" });
+  assert.equal(hc.maxChanges("scout").value, 5);
+  for (const bad of [0, 11, 2.5, "4", -1]) {
+    assert.throws(() => hc.set("pip", { maxChanges: bad }), /1 to 10/, String(bad));
+    assert.throws(() => ws.setPreferences({ selfImprovementMaxChanges: bad }), /1 to 10/, String(bad));
+  }
+  assert.equal(hc.maxChanges("pip").value, 2, "a refused value changes nothing");
+  hc.set("pip", { maxChanges: null });
+  assert.equal(hc.maxChanges("pip").value, 5);
+});
+
+test("a review holds to its bot's number: with 1, a second profile file can't be written, and it proposes at most 1 thing", async (t) => {
+  const { ws, hc } = setup(t);
+  ws.board.post = (botId, item) => ({ id: "card", ...item });
+  hc.set("pip", { maxChanges: 1 });
+  let prompt;
+  const job = await withRetro(hc, ws, "pip", (call, job) => {
+    prompt = hc.retroInstructions(ws.bot("pip"), { mode: "full", job });
+    call("profile_write", { file: "AGENTS.md", previous: "", text: "- One\n" });
+    call("hill_log", { target: "AGENTS.md", change: "- One", why: "w" });
+    assert.throws(() => call("profile_write", { file: "USER.md", previous: "", text: "- Two\n" }), /1 change/);
+    call("hill_propose", { title: "a", body: "b" });
+    assert.throws(() => call("hill_propose", { title: "c", body: "d" }), /at most 1 thing/);
+  });
+  assert.equal(job.limit, 1);
+  assert.match(prompt, /At most 1 change\b/);
+});
+
+test("hill_settings is the owner's turn's alone: never in a retro, a helper's, a routine's or a member's turn", async (t) => {
+  const { ws, hc } = setup(t);
+  const id = ws.createChat("pip");
+  await ws.send(id, "hi");
+  await tick();
+  const chat = ws.chat(id);
+  const run = ws.state.runs.find((r) => r.chatId === id);
+  const tools = (c, r, task) => hc.tools(ws.bot("pip"), c, r, task);
+  const has = (list) => list.some((tool) => tool.name === "hill_settings");
+  const task = { stopped: false };
+  const own = tools(chat, run, task);
+  assert.ok(has(own));
+  assert.ok(!has(tools({ ...chat, helper: true }, run, task)));
+  assert.ok(!has(tools({ ...chat, subagent: true }, run, task)));
+  assert.ok(!has(tools(chat, { ...run, scheduleId: "s" }, task)));
+  assert.ok(!has(tools(chat, { ...run, panelId: "p" }, task)));
+  assert.ok(!has(tools(chat, { ...run, proactive: true }, task)));
+  assert.ok(!has(tools(chat, run, { ...task, author: { memberId: "m_1" } })));
+  await withRetro(hc, ws, "pip", (call, job, retroTools) => assert.ok(!("hill_settings" in retroTools)));
+  // In the owner's turn it changes this bot, or another one by name, and answers what is in force.
+  ws.active.set(id, task);
+  const settings = own.find((tool) => tool.name === "hill_settings");
+  assert.equal(JSON.parse(settings.handler({ maxChanges: 4 })).maxChanges, 4);
+  assert.equal(JSON.parse(settings.handler({ bot: "Scout", maxChanges: 6 })).maxChanges, 6);
+  assert.equal(hc.maxChanges("scout").value, 6);
+  assert.throws(() => settings.handler({ maxChanges: 12 }), /1 to 10/);
+  ws.active.delete(id);
+});
+
