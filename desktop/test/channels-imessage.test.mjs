@@ -1076,7 +1076,7 @@ describe("iMessage on the IMCore bridge — typing, read receipts and live inter
       if (!children.length) await manager.startConnection(conn.id);
       children.at(-1).stdout.emit("data", JSON.stringify({ chat_id: 55, sender: "friend-1", text: "Am I free today?", is_from_me: false }) + "\n");
       const deadline = Date.now() + 2000;
-      while (calls.filter((a) => a[0] === "send").length < (policy.interimMessages === false ? 1 : 2) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+      while (calls.filter((a) => a[0] === "send").length < (policy.interimMessages === true ? 2 : 1) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
       await new Promise((r) => setTimeout(r, 30));
       const chat = [...chats.values()][0];
       return { calls, prompt: manager.systemInstructionsForChat(chat), caps: manager.running.get(conn.id)?.adapter.capabilities };
@@ -1087,30 +1087,36 @@ describe("iMessage on the IMCore bridge — typing, read receipts and live inter
 
   const sends = (calls) => calls.filter((a) => a[0] === "send").map((a) => a[a.indexOf("--text") + 1]);
 
-  it("on the bridge: marks read, shows typing, sends the interim line live and the final reply once, then stops typing", async () => {
+  it("on the bridge: marks read, shows typing, sends only the final reply by default, then stops typing", async () => {
     const { calls, prompt, caps } = await runTurn({ status: bridgeStatus });
     assert.equal(caps.typing, true);
     assert.equal(caps.readReceipts, true);
     assert.deepEqual(calls.find((a) => a[0] === "read"), ["read", "--chat-id", "55", "--json"]);
     assert.deepEqual(calls.find((a) => a[0] === "typing"), ["typing", "--chat-id", "55", "--duration", "6s", "--json"]);
-    assert.deepEqual(sends(calls), ["Checking your calendar.", "You're free at 3."]);
+    assert.deepEqual(sends(calls), ["You're free at 3."]);
     assert.ok(calls.indexOf(calls.find((a) => a[0] === "read")) < calls.indexOf(calls.find((a) => a[0] === "send")));
     assert.deepEqual(calls.findLast((a) => a[0] === "typing"), ["typing", "--chat-id", "55", "--stop", "true", "--json"]);
-    assert.match(prompt, /sent to the person as its own iMessage/);
+    assert.match(prompt, /Only your final reply is sent/);
     assert.match(prompt, /IMCore bridge/);
   });
 
-  it("with interim messages off, only the final reply goes out; the interim line stays in Botkins", async () => {
-    const { calls, prompt } = await runTurn({ status: bridgeStatus, policy: { interimMessages: false } });
+  it("with interim messages on, the interim line goes out live and the final reply once", async () => {
+    const { calls, prompt } = await runTurn({ status: bridgeStatus, policy: { interimMessages: true } });
+    assert.deepEqual(sends(calls), ["Checking your calendar.", "You're free at 3."]);
+    assert.match(prompt, /sent to the person as its own iMessage/);
+  });
+
+  it("with interim messages explicitly off, only the final reply goes out", async () => {
+    const { calls } = await runTurn({ status: bridgeStatus, policy: { interimMessages: false } });
     assert.deepEqual(sends(calls), ["You're free at 3."]);
-    assert.match(prompt, /Only your final reply is sent/);
   });
 
   it("on Basic: no read receipt or typing is attempted", async () => {
     const { calls, prompt, caps } = await runTurn({ status: basicStatus });
     assert.equal(caps.typing, false);
     assert.ok(!calls.some((a) => a[0] === "read" || a[0] === "typing"));
-    assert.deepEqual(sends(calls), ["Checking your calendar.", "You're free at 3."]);
+    assert.deepEqual(sends(calls), ["You're free at 3."]);
+    assert.match(prompt, /Only your final reply is sent/);
     assert.match(prompt, /Basic \(no IMCore bridge\)/);
   });
 

@@ -733,7 +733,7 @@ export default function ChannelsSettings({ state }: { state: State }) {
               <SwitchRow
                 label="Interim messages"
                 help="Send the bot's short updates (the lines before it uses a tool) as their own messages while it works. Off: only the final reply is sent."
-                checked={typeof conn.policy.interimMessages === "boolean" ? conn.policy.interimMessages : conn.kind === "imessage"}
+                checked={conn.policy.interimMessages === true}
                 disabled={busy}
                 onChange={(checked) =>
                   void runAction(

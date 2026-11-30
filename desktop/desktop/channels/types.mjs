@@ -133,12 +133,11 @@ export function normalizePolicy(raw = {}, base = defaultPolicy()) {
 
 /**
  * Whether a bot's interim messages (the lines it writes before and between tool calls) go out as
- * their own messages while it works. Off: only the final reply is sent. iMessage defaults to on;
- * the other channels keep sending one reply at the end unless the person turns it on.
+ * their own messages while it works. Off by default on every channel, iMessage included: only the
+ * final reply is sent unless the person turns it on.
  */
 export function interimSendsLive(conn) {
-  const chosen = conn?.policy?.interimMessages;
-  return typeof chosen === "boolean" ? chosen : conn?.kind === "imessage";
+  return conn?.policy?.interimMessages === true;
 }
 
 export function normalizeInboundEvent(raw = {}) {

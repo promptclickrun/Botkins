@@ -861,8 +861,7 @@ export function initialsOf(name: string): string {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
-/** Whether a connection sends interim messages live: the person's choice, else on for iMessage only (desktop/channels/types.mjs). */
+/** Whether a connection sends interim messages live: only when the person turned it on; off by default everywhere (desktop/channels/types.mjs). */
 export function interimSendsLive(conn: Pick<ChannelConnection, "kind" | "policy"> | undefined): boolean {
-  const chosen = conn?.policy?.interimMessages;
-  return typeof chosen === "boolean" ? chosen : conn?.kind === "imessage";
+  return conn?.policy?.interimMessages === true;
 }
