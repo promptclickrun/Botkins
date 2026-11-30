@@ -591,6 +591,12 @@ form.botform .botform-face small {
   color: var(--muted);
 }
 
+/* Self-improvement's detail list (BotLearning.tsx). */
+.learning-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; max-height: 60vh; overflow: auto; }
+.learning-list li { display: grid; gap: 4px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.learning-list li:last-child { border-bottom: none; }
+.learning-list p { margin: 0; overflow-wrap: anywhere; }
+
 .face-market { margin-block: 12px; }
 .face-market-row { display:flex; gap:10px; align-items:center; padding:6px 0; border-bottom:1px solid var(--line); }
 .face-market-row span { flex:1; } .face-market-row small { display:block; opacity:.72; }

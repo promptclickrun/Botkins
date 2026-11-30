@@ -288,6 +288,8 @@ for (const name of [
   "setBotToolPolicy",
   "botMemory",
   "setBotMemory",
+  "botLearning",
+  "setBotLearning",
   "mentionables",
   "link.pullRequests",
   "link.pullRequest",

@@ -601,6 +601,16 @@ export function SummarySettings({ settings, change, fail }: Props) {
   );
 }
 
+/** Settings › Chat › Self-improvement: the computer's switch (desktop/hill-climber.mjs). Each bot's own is on its page. Hidden for an older computer. */
+export function SelfImprovementSettings({ settings, change, fail }: Props) {
+  if (settings.selfImprovement === undefined) return null;
+  return (
+    <Group title="Self-improvement" footer="Bots note your corrections and their own failures, and quietly improve their own memory and instructions. Each bot's switch and what it changed are on its page.">
+      <SwitchRow label="Bots learn from chats" checked={settings.selfImprovement !== false} onChange={(selfImprovement) => void change({ selfImprovement }).catch(fail)} />
+    </Group>
+  );
+}
+
 /** Settings › Chats & approvals: the global tool approval level and when bots ask clarifying questions. */
 export function BehaviorSettings({ settings, change, fail }: Props) {
   const [instructions, setInstructions] = useState(settings.clarificationInstructions),

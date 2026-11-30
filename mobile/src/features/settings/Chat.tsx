@@ -167,6 +167,24 @@ export default function Chat() {
         </View>
       )}
 
+      {settings?.selfImprovement !== undefined && (
+        <View>
+          <Label>Self-improvement</Label>
+          <Group>
+            <Row
+              title="Bots learn from chats"
+              subtitle={canManage && online ? "Each bot's switch is on its page" : canManage ? "Change it when your computer is back" : "The computer's owner changes it"}
+              toggled={settings.selfImprovement !== false}
+              disabled={!canManage || !online}
+              onToggle={(selfImprovement) => void attempt(api.setPreferences({ selfImprovement }))}
+            />
+          </Group>
+          <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs, paddingTop: space.sm }}>
+            Bots note your corrections and their own failures, and quietly improve their own memory and instructions.
+          </T>
+        </View>
+      )}
+
       <View>
         <Label>On your computer too</Label>
         <Group>
