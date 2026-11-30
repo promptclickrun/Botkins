@@ -8,7 +8,7 @@ import { GlassSegmented, tabWidthFor } from "./GlisseUI";
 import { ProviderInstall } from "./ProviderSetup";
 import { Group, Row, SwitchRow, ValueRow } from "./SettingsRows";
 import { modeOf, previewContrast } from "./appearance";
-import { BACKDROPS, backdropOf, type Mode, TEXT_SIZES, THEMES, type ThemeColors, fontShown, fontsHere, themeFor, themeOf } from "./themes";
+import { AGENT_BUBBLE_SWATCHES, BACKDROPS, backdropOf, inkOn, type Mode, TEXT_SIZES, THEMES, type ThemeColors, fontShown, fontsHere, themeFor, themeOf } from "./themes";
 
 type Patch = Parameters<typeof window.botkins.setPreferences>[0];
 type Props = {
@@ -187,6 +187,9 @@ export function AppearanceSettings({ settings, change, fail }: Props) {
   const picking: Mode = separate ? target : mode;
   const pickedFor = (m: Mode) => (m === "dark" && darkTheme) || a.colorTheme;
   const [hex, setHex] = useState(a.bubble === "theme" ? themeFor(a, mode)[mode].bubble : a.bubble);
+  const agentMessages: "canvas" | "bubbles" = a.agentMessages === "bubbles" ? "bubbles" : "canvas";
+  const agentBubble = a.agentBubble && a.agentBubble !== "theme" ? a.agentBubble : "theme";
+  const [agentHex, setAgentHex] = useState(agentBubble === "theme" ? AGENT_BUBBLE_SWATCHES[1].hex : agentBubble);
   const [contrast, setContrast] = useState(a.contrast ?? 0);
   // The slider draws as it moves and saves once it rests. While a save waits, an older saved value
   // coming back never moves the slider under the person's hand.
@@ -208,6 +211,9 @@ export function AppearanceSettings({ settings, change, fail }: Props) {
   useEffect(() => {
     if (a.bubble !== "theme") setHex(a.bubble);
   }, [a.bubble]);
+  useEffect(() => {
+    if (a.agentBubble && a.agentBubble !== "theme") setAgentHex(a.agentBubble);
+  }, [a.agentBubble]);
   useEffect(() => {
     if (!pending.current) setContrast(a.contrast ?? 0);
   }, [a.contrast]);
@@ -372,6 +378,83 @@ export function AppearanceSettings({ settings, change, fail }: Props) {
           <span className="set-name">Preview</span>
           <div className="bubble-preview">
             <article className="user">Message preview</article>
+          </div>
+        </div>
+      </Group>
+      <Group title="Agent messages">
+        <div className="set-row">
+          <div className="set-label">
+            <span>Display style</span>
+            <small>Show agent replies directly on the canvas or inside message bubbles.</small>
+          </div>
+          <div className="set-control">
+            <Choices
+              label="Agent message style"
+              value={agentMessages}
+              options={[
+                { id: "canvas", name: "Canvas" },
+                { id: "bubbles", name: "Bubbles" },
+              ]}
+              onChange={(next) => void update({ agentMessages: next })}
+            />
+          </div>
+        </div>
+        <SwitchRow
+          label="Use the theme's color"
+          help="Default color for agent bubbles unless an agent sets its own."
+          checked={agentBubble === "theme"}
+          onChange={(on) => void update({ agentBubble: on ? "theme" : agentHex })}
+        />
+        {agentBubble !== "theme" && (
+          <div className="set-row stacked">
+            <div className="set-label">
+              <span>Default bubble color</span>
+            </div>
+            <div className="bubble-swatches">
+              {AGENT_BUBBLE_SWATCHES.map((swatch) => {
+                const on = agentBubble.toLowerCase() === swatch.hex.toLowerCase();
+                return (
+                  <button
+                    key={swatch.hex}
+                    type="button"
+                    className={"bubble-swatch" + (on ? " on" : "")}
+                    title={swatch.name}
+                    aria-label={swatch.name}
+                    aria-pressed={on}
+                    style={{ background: swatch.hex }}
+                    onClick={() => {
+                      setAgentHex(swatch.hex);
+                      void update({ agentBubble: swatch.hex });
+                    }}
+                  />
+                );
+              })}
+              <input
+                type="color"
+                aria-label="Custom default agent bubble color"
+                className="set-color"
+                value={agentHex}
+                onChange={(e) => {
+                  setAgentHex(e.target.value);
+                  void update({ agentBubble: e.target.value });
+                }}
+              />
+            </div>
+          </div>
+        )}
+        <div className="set-row set-preview" aria-hidden="true">
+          <span className="set-name">Preview</span>
+          <div className="bubble-preview">
+            <div
+              className={"agent-msg-preview" + (agentMessages === "bubbles" ? " is-bubble" : "") + (agentBubble !== "theme" ? " is-custom" : "")}
+              style={
+                agentMessages === "bubbles" && agentBubble !== "theme"
+                  ? { background: agentBubble, color: inkOn(agentBubble) }
+                  : undefined
+              }
+            >
+              Your plan for today is ready.
+            </div>
           </div>
         </div>
       </Group>

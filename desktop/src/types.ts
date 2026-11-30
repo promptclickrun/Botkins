@@ -114,6 +114,8 @@ export type Bot = {
   suggestProactive?: boolean;
   /** A voice of this bot's own ("bot-voice-v1"). A field it leaves out is the same as Settings › Voice. */
   voice?: BotVoice;
+  /** Optional per-agent message bubble color (#rrggbb) used when agent messages render as bubbles. */
+  bubbleColor?: string;
   /** Unified multi-host mode: which computer owns this bot ("local" or remote host id). */
   hostId?: string;
   hostName?: string;
@@ -1597,6 +1599,7 @@ declare global {
       addBot(
         bot: Pick<Bot, "name" | "role" | "instructions"> &
           Partial<Pick<Bot, "look" | "summary" | "bundle">> & {
+            bubbleColor?: string | null;
             /** The key of the existing agent the form started from. */
             agent?: string;
             /** The starter the form started from (desktop/starters.mjs). */
@@ -1664,7 +1667,7 @@ declare global {
             | "summary"
             | "look"
           >
-        > & { /** A voice of its own for this bot; null clears it. */ voice?: BotVoice | null },
+        > & { /** A voice of its own for this bot; null clears it. */ voice?: BotVoice | null; /** Per-bot message bubble color (#rrggbb); empty string or null resets to default. */ bubbleColor?: string | null },
       ): Promise<void>;
       // Agent management
       setBotFlags(
@@ -3026,6 +3029,10 @@ export type Appearance = {
   backdrop?: BackdropId;
   /** "theme", or a hex color for the person's own messages. */
   bubble: string;
+  /** How agent messages display in chats: "canvas" (default) or "bubbles". */
+  agentMessages?: "canvas" | "bubbles";
+  /** "theme", or a hex color for agent message bubbles by default. */
+  agentBubble?: string;
   /** Missing on an older computer means the usual desktop default: on. */
   avatarAnimations?: boolean;
   /** Background presets from before themes; kept as saved and no longer drawn. */

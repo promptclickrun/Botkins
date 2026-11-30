@@ -152,6 +152,7 @@ export default function RootLayout() {
               <Stack.Screen name="bot/[id]/index" />
               <Stack.Screen name="bot/[id]/edit" options={tall} />
               <Stack.Screen name="bot/[id]/look" options={tall} />
+              <Stack.Screen name="bot/[id]/bubble" options={tall} />
               <Stack.Screen name="bot/[id]/instructions" options={tall} />
               <Stack.Screen name="bot/[id]/memory" options={tall} />
               <Stack.Screen name="bot/[id]/voice" options={tall} />

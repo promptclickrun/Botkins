@@ -85,7 +85,7 @@ import {
   validateAttachments,
 } from "./canvas.mjs";
 import { holderSessions, migrateChatSessions, migrateSessionHolder } from "./providers/sessions.mjs";
-import { Agents, instructionsField, migrateAgents, summaryField } from "./agents.mjs";
+import { Agents, bubbleColorField, instructionsField, migrateAgents, summaryField } from "./agents.mjs";
 import { linkLooks, lookField, migrateLooks, nextLook } from "./looks.mjs";
 import { starterById } from "./starters.mjs";
 import { botVoiceField } from "./link/voice.mjs";
@@ -954,6 +954,10 @@ export class Workspace {
     // A voice of the bot's own (desktop/link/voice.mjs, botVoiceField): checked here, and kept only when something is set.
     const voice = data.voice === undefined ? null : botVoiceField(data.voice);
     if (voice) bot.voice = voice;
+    if (data.bubbleColor !== undefined) {
+      const bubbleColor = bubbleColorField(data.bubbleColor);
+      if (bubbleColor) bot.bubbleColor = bubbleColor;
+    }
     if (person !== "owner") bot.createdBy = person;
     return this.installBot(bot, data.bundle, undefined, opts);
   }
@@ -1009,6 +1013,11 @@ export class Workspace {
       const voice = botVoiceField(data.voice);
       if (voice) bot.voice = voice;
       else delete bot.voice;
+    }
+    if (data.bubbleColor !== undefined) {
+      const bubbleColor = bubbleColorField(data.bubbleColor);
+      if (bubbleColor) bot.bubbleColor = bubbleColor;
+      else delete bot.bubbleColor;
     }
     this.save();
   }

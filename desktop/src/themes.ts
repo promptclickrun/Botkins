@@ -96,3 +96,15 @@ export function inkOn(hex: string) {
   });
   return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? "#000" : "#fff";
 }
+
+/** Curated swatches for agent message bubbles (default and per-agent). */
+export const AGENT_BUBBLE_SWATCHES: { name: string; hex: string }[] = [
+  { name: "Slate", hex: "#475569" },
+  { name: "Cobalt", hex: "#2563eb" },
+  { name: "Teal", hex: "#0d9488" },
+  { name: "Forest", hex: "#15803d" },
+  { name: "Amber", hex: "#b45309" },
+  { name: "Coral", hex: "#dc2626" },
+  { name: "Rose", hex: "#be185d" },
+  { name: "Plum", hex: "#7c3aed" },
+];

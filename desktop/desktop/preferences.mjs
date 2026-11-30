@@ -18,6 +18,8 @@ export const DEFAULT_FONT = THEMES.defaultFont;
 export const TEXT_SIZES = ["small", "default", "large", "larger"];
 export const BACKDROPS = ["clean", "mesh", "botkins", "grid"];
 export const DEFAULT_BACKDROP = "clean";
+export const AGENT_MESSAGE_MODES = ["canvas", "bubbles"];
+export const DEFAULT_AGENT_MESSAGES = "canvas";
 // The theme everyone had before Ink became the usual one. It was saved for everyone, picked or
 // not, so by itself it doesn't show that a person chose it.
 const OLD_DEFAULT = "botkins";
@@ -62,6 +64,8 @@ export function appearanceField(saved) {
   appearance.font = fontPick ?? DEFAULT_FONT;
   appearance.fontPicked = fontPick != null;
   if (!(appearance.bubble === "theme" || /^#[0-9a-f]{6}$/i.test(appearance.bubble))) appearance.bubble = "theme";
+  if (!AGENT_MESSAGE_MODES.includes(appearance.agentMessages)) appearance.agentMessages = DEFAULT_AGENT_MESSAGES;
+  if (!(appearance.agentBubble === "theme" || /^#[0-9a-f]{6}$/i.test(appearance.agentBubble))) appearance.agentBubble = "theme";
   if (typeof appearance.avatarAnimations !== "boolean") appearance.avatarAnimations = true;
   return appearance;
 }
@@ -178,6 +182,10 @@ export const defaultSettings = {
     font: "system",
     fontPicked: false,
     bubble: "theme",
+    // How agent messages are displayed in chats: "canvas" (default) or "bubbles".
+    agentMessages: DEFAULT_AGENT_MESSAGES,
+    // Default color for agent message bubbles: "theme" or a #rrggbb hex color.
+    agentBubble: "theme",
     // Large avatars draw a still pose while idle; active and outcome states can move.
     avatarAnimations: true,
     // Background presets from before themes. Kept as saved, for an earlier version to read.
@@ -284,6 +292,11 @@ export function changeSettings(settings, patch) {
           !(
             appearance.bubble === "theme" ||
             /^#[0-9a-f]{6}$/i.test(appearance.bubble)
+          ) ||
+          !AGENT_MESSAGE_MODES.includes(appearance.agentMessages) ||
+          !(
+            appearance.agentBubble === "theme" ||
+            /^#[0-9a-f]{6}$/i.test(appearance.agentBubble)
           )
         )
           throw new Error("Invalid appearance choice");

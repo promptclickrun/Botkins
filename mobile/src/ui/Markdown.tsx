@@ -109,7 +109,7 @@ function fenceClosed(raw: string): boolean {
 export type PathLinks = { has: (path: string) => boolean; find: (text: string) => { start: number; end: number; path: string }[]; open: (path: string) => void };
 
 /** `scale` is the type scale at the person's text size and in their font. */
-type Ctx = { colors: Colors; scale: TypeScale; base: TextStyle; highlight: boolean; wrap: boolean; foldCode: boolean; notes: Map<string, number>; onLink: (url: string) => void; hold: LinkHoldApi | null; paths?: PathLinks; /** A chat's "@Name" tags. */ tags: InlineTags | null };
+type Ctx = { colors: Colors; scale: TypeScale; base: TextStyle; customInk?: string; highlight: boolean; wrap: boolean; foldCode: boolean; notes: Map<string, number>; onLink: (url: string) => void; hold: LinkHoldApi | null; paths?: PathLinks; /** A chat's "@Name" tags. */ tags: InlineTags | null };
 
 /** Text with the paths in it that open something drawn as links. Without any, the text as it is. */
 function withPaths(text: string, paths: PathLinks | undefined, color: string, k: string): ReactNode {
@@ -165,10 +165,16 @@ function inline(tokens: Token[] | undefined, ctx: Ctx, key = "i"): ReactNode[] {
         const code = unescape((token as Tokens.Codespan).text);
         // Code that is one whole path the chat links opens it.
         const linked = !!ctx.paths?.has(code);
+        const codeBg = ctx.customInk
+          ? ctx.customInk.toUpperCase() === "#FFFFFF"
+            ? "rgba(255,255,255,0.16)"
+            : "rgba(17,24,39,0.1)"
+          : ctx.colors.sunken;
+        const codeFg = ctx.customInk ? ctx.customInk : linked ? ctx.colors.accentText : ctx.colors.ink;
         return (
           <Text
             key={k}
-            style={[ctx.scale.mono, { fontSize: (ctx.base.fontSize ?? ctx.scale.callout.fontSize) - 2, lineHeight: undefined, backgroundColor: ctx.colors.sunken, color: linked ? ctx.colors.accentText : ctx.colors.ink }, linked && { textDecorationLine: "underline" }]}
+            style={[ctx.scale.mono, { fontSize: (ctx.base.fontSize ?? ctx.scale.callout.fontSize) - 2, lineHeight: undefined, backgroundColor: codeBg, color: codeFg }, linked && { textDecorationLine: "underline" }]}
             {...(linked && { onPress: () => ctx.paths?.open(code), accessibilityRole: "link" as const })}
           >
             {/* No-break spaces: an ordinary one is left behind as an empty box when the code wraps to the next line. */}
@@ -179,7 +185,7 @@ function inline(tokens: Token[] | undefined, ctx: Ctx, key = "i"): ReactNode[] {
       case "link": {
         const link = token as Tokens.Link;
         return (
-          <Text key={k} style={{ color: ctx.colors.accentText, textDecorationLine: "underline" }} {...linkPress(ctx.hold, link.href, () => ctx.onLink(link.href))} accessibilityRole="link">
+          <Text key={k} style={{ color: ctx.customInk ?? ctx.colors.accentText, textDecorationLine: "underline" }} {...linkPress(ctx.hold, link.href, () => ctx.onLink(link.href))} accessibilityRole="link">
             {inline(link.tokens, ctx, k)}
           </Text>
         );
@@ -187,7 +193,7 @@ function inline(tokens: Token[] | undefined, ctx: Ctx, key = "i"): ReactNode[] {
       case "image": {
         const image = token as Tokens.Image;
         return (
-          <Text key={k} style={{ color: ctx.colors.accentText, textDecorationLine: "underline" }} {...linkPress(ctx.hold, image.href, () => ctx.onLink(image.href))} accessibilityRole="link">
+          <Text key={k} style={{ color: ctx.customInk ?? ctx.colors.accentText, textDecorationLine: "underline" }} {...linkPress(ctx.hold, image.href, () => ctx.onLink(image.href))} accessibilityRole="link">
             {image.text || image.href}
           </Text>
         );
@@ -195,7 +201,7 @@ function inline(tokens: Token[] | undefined, ctx: Ctx, key = "i"): ReactNode[] {
       case "footnoteRef": {
         const number = ctx.notes.get((token as Tokens.Generic).id as string);
         return (
-          <Text key={k} style={[ctx.scale.caption, { color: ctx.colors.accentText }]} accessibilityLabel={"Footnote " + (number ?? "")}>
+          <Text key={k} style={[ctx.scale.caption, { color: ctx.customInk ?? ctx.colors.accentText }]} accessibilityLabel={"Footnote " + (number ?? "")}>
             {"[" + (number ?? "?") + "]"}
           </Text>
         );
@@ -204,7 +210,7 @@ function inline(tokens: Token[] | undefined, ctx: Ctx, key = "i"): ReactNode[] {
         return "\n";
       case "text": {
         const text = token as Tokens.Text;
-        return text.tokens ? inline(text.tokens, ctx, k) : withTags(unescape(text.text), ctx.tags, ctx.base.color as string | undefined, k, (piece, at) => withPaths(piece, ctx.paths, ctx.colors.accentText, at));
+        return text.tokens ? inline(text.tokens, ctx, k) : withTags(unescape(text.text), ctx.tags, ctx.base.color as string | undefined, k, (piece, at) => withPaths(piece, ctx.paths, ctx.customInk ?? ctx.colors.accentText, at));
       }
       case "escape":
         return (token as Tokens.Escape).text;
@@ -452,18 +458,18 @@ function block(token: Token, ctx: Ctx, k: string): ReactNode {
     case "blockquote": {
       const quote = token as Tokens.Blockquote;
       const kind = CALLOUT.exec(quote.text)?.[1]?.toUpperCase() as CalloutKind | undefined;
-      const tone = kind ? calloutColor(colors, kind) : colors.lineStrong;
+      const tone = ctx.customInk ? ctx.customInk : kind ? calloutColor(colors, kind) : colors.lineStrong;
       const inner = kind ? lex(quote.text.replace(CALLOUT, "")) : quote.tokens;
       const Icon = kind ? CALLOUT_ICON[kind] : undefined;
       return (
-        <View key={k} style={{ borderLeftWidth: 3, borderLeftColor: tone, paddingLeft: space.md, gap: 6 }}>
+        <View key={k} style={{ borderLeftWidth: 3, borderLeftColor: tone, paddingLeft: space.md, gap: 6, ...(ctx.customInk ? { opacity: 0.9 } : null) }}>
           {kind && Icon && (
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
               <Icon size={15} color={tone} strokeWidth={2.4} />
               <Text style={[scale.label, { color: tone }]}>{kind.charAt(0) + kind.slice(1).toLowerCase()}</Text>
             </View>
           )}
-          {blocks(inner, { ...ctx, base: { ...base, color: kind ? colors.ink : colors.ink2 } }, k)}
+          {blocks(inner, { ...ctx, base: { ...base, color: ctx.customInk ?? (kind ? colors.ink : colors.ink2) } }, k)}
         </View>
       );
     }
@@ -482,7 +488,7 @@ function block(token: Token, ctx: Ctx, k: string): ReactNode {
                   {item.checked && <Check size={12} color={colors.onAccent} strokeWidth={3} />}
                 </View>
               ) : (
-                <Text style={[base, { color: colors.muted, minWidth: list.ordered ? 22 : 12, textAlign: list.ordered ? "right" : "center" }]}>{list.ordered ? start + i + "." : "•"}</Text>
+                <Text style={[base, { color: ctx.customInk ?? colors.muted, opacity: ctx.customInk ? 0.78 : 1, minWidth: list.ordered ? 22 : 12, textAlign: list.ordered ? "right" : "center" }]}>{list.ordered ? start + i + "." : "•"}</Text>
               )}
               <View style={{ flex: 1, minWidth: 0, gap: 6 }}>{blocks(item.tokens, ctx, k + "-" + i)}</View>
             </View>
@@ -493,7 +499,7 @@ function block(token: Token, ctx: Ctx, k: string): ReactNode {
     case "table":
       return <TableBlock key={k} table={token as Tokens.Table} ctx={ctx} k={k} />;
     case "hr":
-      return <View key={k} style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.lineStrong, marginVertical: 4 }} />;
+      return <View key={k} style={{ height: StyleSheet.hairlineWidth, backgroundColor: ctx.customInk ?? colors.lineStrong, opacity: ctx.customInk ? 0.28 : 1, marginVertical: 4 }} />;
     default:
       // Block HTML and anything unknown stays as the text that was written.
       if ("raw" in token && String(token.raw).trim())
@@ -512,10 +518,10 @@ const Block = memo(function Block({ token, ctx, index }: { token: Token; ctx: Ct
 });
 
 const Footnotes = memo(function Footnotes({ notes, ctx }: { notes: Footnote[]; ctx: Ctx }) {
-  const small: Ctx = { ...ctx, base: { ...ctx.base, ...ctx.scale.footnote, color: ctx.colors.muted } };
+  const small: Ctx = { ...ctx, base: { ...ctx.base, ...ctx.scale.footnote, color: ctx.customInk ?? ctx.colors.muted } };
   const ordered = [...notes].sort((a, b) => (ctx.notes.get(a.id) ?? 0) - (ctx.notes.get(b.id) ?? 0));
   return (
-    <View style={{ gap: 6, paddingTop: space.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ctx.colors.line }} accessibilityLabel="Footnotes">
+    <View style={{ gap: 6, paddingTop: space.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ctx.customInk ?? ctx.colors.line, ...(ctx.customInk ? { opacity: 0.85 } : null) }} accessibilityLabel="Footnotes">
       {ordered.map((note) => (
         <View key={note.id} style={{ flexDirection: "row", gap: 6 }}>
           <Text style={[small.base, { minWidth: 20 }]}>{(ctx.notes.get(note.id) ?? "?") + "."}</Text>
@@ -629,16 +635,17 @@ export const Markdown = memo(function Markdown({ text, color, size = "body", pla
   }, [text, plain, inlineOnly, streaming]);
   // The numbering changes only when a new footnote appears, so blocks keep their memo while text streams.
   const noteKey = parsed ? [...parsed.numbers.keys()].join("\u0000") : "";
+  const customInk = color && color !== colors.ink ? color : undefined;
   const ctx = useMemo<Ctx>(() => {
     const notes = new Map<string, number>(noteKey ? noteKey.split("\u0000").map((id, index) => [id, index + 1]) : []);
-    return { colors, scale, base, highlight: doHighlight, wrap, foldCode, notes, onLink: openLink, hold, paths, tags };
-  }, [colors, scale, base, doHighlight, wrap, foldCode, noteKey, hold, paths, openLink, tags]);
+    return { colors, scale, base, customInk, highlight: doHighlight, wrap, foldCode, notes, onLink: openLink, hold, paths, tags };
+  }, [colors, scale, base, customInk, doHighlight, wrap, foldCode, noteKey, hold, paths, openLink, tags]);
 
   if (inlineOnly || (plain && openLink !== defaultOpenLink)) return <InlineOnly text={text} base={base} paths={paths} plain={!inlineOnly && plain} />;
   if (!parsed)
     return (
       <Text selectable maxFontSizeMultiplier={1.35} style={base}>
-        {withTags(text, tags, base.color as string | undefined, "plain", (piece, at) => withPaths(piece, paths, colors.accentText, at))}
+        {withTags(text, tags, base.color as string | undefined, "plain", (piece, at) => withPaths(piece, paths, customInk ?? colors.accentText, at))}
       </Text>
     );
   return (

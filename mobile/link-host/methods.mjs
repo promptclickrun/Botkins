@@ -672,14 +672,29 @@ export function remoteArgs(method, args, { deviceId, uploads } = {}) {
     args = [{ ...args[0], bundle: templateBundle(args[0].bundle) }];
   }
   if (method === "updateBot" && args[1]?.bundle !== undefined) throw new Error("A template bundle is installed when a bot is created.");
-  // A bot's own voice ("bot-voice-v1"): only the shape the computer keeps; null clears it. Anything else is refused with a sentence.
-  if ((method === "updateBot" || method === "addBot") && args[method === "addBot" ? 0 : 1]?.voice !== undefined) {
+  // A bot's own voice ("bot-voice-v1") and bubble color: only the shapes the computer keeps; null/"" clears them.
+  if (method === "updateBot" || method === "addBot") {
     const at = method === "addBot" ? 0 : 1;
     const data = args[at];
-    if (data === null || typeof data !== "object" || Array.isArray(data)) return args;
-    const next = [...args];
-    next[at] = { ...data, voice: botVoiceField(data.voice) };
-    return next;
+    if (data && typeof data === "object" && !Array.isArray(data) && (data.voice !== undefined || data.bubbleColor !== undefined)) {
+      const next = [...args];
+      const patched = { ...data };
+      if (data.voice !== undefined) patched.voice = botVoiceField(data.voice);
+      if (data.bubbleColor !== undefined) {
+        if (data.bubbleColor === null || data.bubbleColor === "") {
+          patched.bubbleColor = null;
+        } else if (typeof data.bubbleColor === "string") {
+          const trimmed = data.bubbleColor.trim();
+          if (!trimmed) patched.bubbleColor = null;
+          else if (/^#[0-9a-f]{6}$/i.test(trimmed)) patched.bubbleColor = trimmed.toLowerCase();
+          else throw new Error("Choose a bubble color as #rrggbb, or leave it empty for default.");
+        } else {
+          throw new Error("Choose a bubble color as #rrggbb, or leave it empty for default.");
+        }
+      }
+      next[at] = patched;
+      return next;
+    }
   }
   return fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? spaceArgs(method, args) ?? args;
 }

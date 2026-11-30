@@ -2,7 +2,8 @@ import { MenuView } from "@react-native-menu/menu";
 import { type Href, router, Stack, useLocalSearchParams } from "expo-router";
 import { AudioLines, Bell, BellOff, BookmarkPlus, Brain, Copy, Download, Eye, EyeOff, Folder, FolderKanban, MessageCircle, Palette, Pin, Plus, Repeat, ScreenShare, ScrollText, Sparkles, SquarePen, Star, Trash2, Users, Wrench } from "lucide-react-native";
 import { useMemo, useState } from "react";
-import { Alert, View } from "react-native";
+import { Alert, StyleSheet, View } from "react-native";
+import { bubbleLabelFor, isValidHexColor } from "@/features/chat/agentBubble";
 import { openChat } from "@/features/chat/navigate";
 import { newBotChat, openBotChat } from "@/features/chat/open";
 import { describeChoice, useDefaultProvider } from "@/features/models/shared";
@@ -160,6 +161,21 @@ function BotDetail({ bot }: { bot: Bot }) {
         />
         {canManage && <Row leading={<IconTile icon={ScrollText} color={colors.info} />} title="Instructions" subtitle={firstLine ?? "None yet"} chevron onPress={() => router.push({ pathname: "/bot/[id]/instructions", params: { id: bot.id } })} />}
         {canManage && <Row leading={<IconTile icon={Palette} color={colors.accent} />} title="Look" chevron onPress={() => router.push({ pathname: "/bot/[id]/look", params: { id: bot.id } })} />}
+        {canManage && (
+          <Row
+            leading={
+              isValidHexColor(bot.bubbleColor) ? (
+                <View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: bot.bubbleColor, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong }} />
+              ) : (
+                <IconTile icon={MessageCircle} color={colors.muted} />
+              )
+            }
+            title="Message bubble"
+            value={bubbleLabelFor(bot.bubbleColor)}
+            chevron
+            onPress={() => router.push(("/bot/" + encodeURIComponent(bot.id) + "/bubble") as Href)}
+          />
+        )}
         {/* A role that manages bots sets a bot's voice. The shared settings are sent to it without keys or addresses; an older computer sends a member none, and then there is nothing to choose from. */}
         {canManage && (!member || !!sharedVoice) && <Row leading={<IconTile icon={AudioLines} color={colors.ink2} />} title="Voice" subtitle={botVoice ? botVoiceSummary(bot.voice, sharedVoice, phoneVoice) : "Update the app on your computer"} chevron={botVoice} disabled={!botVoice} onPress={botVoice ? () => router.push({ pathname: "/bot/[id]/voice", params: { id: bot.id } }) : undefined} />}
         {/* The route is new: typed routes learn it the next time Metro starts. A role that manages bots sets a bot's Proactive agent up; anyone it looks out for has their own alerts there. */}

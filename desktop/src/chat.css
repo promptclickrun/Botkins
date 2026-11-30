@@ -618,3 +618,53 @@
 .context-details .cd-buttons {
   margin-left: auto;
 }
+
+/* ---- Agent message bubbles mode (Appearance -> Agent messages -> Bubbles) ------------------- */
+.conversation article.assistant .assistant-bubble {
+  min-width: 0;
+}
+:root[data-agent-messages="bubbles"] .conversation article.assistant .assistant-bubble {
+  background: var(--bot-bubble-color, var(--agent-bubble-color, var(--surface)));
+  color: var(--bot-bubble-ink, var(--agent-bubble-ink, var(--ink)));
+  border-radius: 18px 18px 18px 6px;
+  padding: 10px 15px;
+  width: fit-content;
+  max-width: min(85%, 680px);
+}
+:root[data-agent-messages="bubbles"][data-agent-bubble="theme"] .conversation article.assistant .assistant-bubble:not([data-custom-bubble="true"]) {
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+:root[data-agent-messages="bubbles"] .conversation article.assistant .assistant-bubble[data-custom-bubble="true"] a,
+:root[data-agent-messages="bubbles"][data-agent-bubble="custom"] .conversation article.assistant .assistant-bubble a {
+  color: currentColor;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+:root[data-agent-messages="bubbles"] .conversation article.assistant .assistant-bubble[data-custom-bubble="true"] :not(pre) > code,
+:root[data-agent-messages="bubbles"][data-agent-bubble="custom"] .conversation article.assistant .assistant-bubble :not(pre) > code {
+  color: currentColor;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+:root[data-agent-messages="bubbles"] .conversation article.assistant .assistant-bubble[data-custom-bubble="true"] li::marker,
+:root[data-agent-messages="bubbles"][data-agent-bubble="custom"] .conversation article.assistant .assistant-bubble li::marker,
+:root[data-agent-messages="bubbles"] .conversation article.assistant .assistant-bubble[data-custom-bubble="true"] blockquote,
+:root[data-agent-messages="bubbles"][data-agent-bubble="custom"] .conversation article.assistant .assistant-bubble blockquote,
+:root[data-agent-messages="bubbles"] .conversation article.assistant .assistant-bubble[data-custom-bubble="true"] h5,
+:root[data-agent-messages="bubbles"][data-agent-bubble="custom"] .conversation article.assistant .assistant-bubble h5,
+:root[data-agent-messages="bubbles"] .conversation article.assistant .assistant-bubble[data-custom-bubble="true"] h6,
+:root[data-agent-messages="bubbles"][data-agent-bubble="custom"] .conversation article.assistant .assistant-bubble h6 {
+  color: color-mix(in srgb, currentColor 82%, transparent);
+}
+:root[data-agent-messages="bubbles"] .conversation article.assistant .assistant-bubble[data-custom-bubble="true"] blockquote,
+:root[data-agent-messages="bubbles"][data-agent-bubble="custom"] .conversation article.assistant .assistant-bubble blockquote {
+  border-left-color: color-mix(in srgb, currentColor 35%, transparent);
+}
+:root[data-agent-messages="bubbles"] .conversation article.assistant .assistant-bubble[data-custom-bubble="true"] hr,
+:root[data-agent-messages="bubbles"][data-agent-bubble="custom"] .conversation article.assistant .assistant-bubble hr {
+  border-top-color: color-mix(in srgb, currentColor 25%, transparent);
+}
+:root[data-agent-messages="bubbles"] .conversation article.assistant .assistant-bubble pre {
+  color: var(--ink);
+  background: var(--sunken);
+}
+

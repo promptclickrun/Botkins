@@ -22,6 +22,7 @@ import {
 import { BotAvatar, activityLabel, botActivity } from "./Avatar";
 import { BotStudio } from "./BotStudio";
 import { availableHeads, lookOf, sameLook } from "./botkins";
+import { AGENT_BUBBLE_SWATCHES, inkOn } from "./themes";
 import ModelPicker from "./ModelPicker";
 import { openProviderSettings } from "./providers";
 import { ChatRow, deleteBot, keepsMainChats, useAsk, type PageActions } from "./Pages";
@@ -123,8 +124,10 @@ export default function BotProfile({
     role: bot.role,
     summary: bot.summary ?? "",
     instructions: bot.instructions,
+    bubbleColor: bot.bubbleColor ?? "",
   };
   const [draft, setDraft] = useState(initial);
+  const [customBubbleHex, setCustomBubbleHex] = useState(bot.bubbleColor || AGENT_BUBBLE_SWATCHES[1].hex);
   const [look, setLook] = useState<BotLook>(() => lookOf(bot));
   const [editAvatar, setEditAvatar] = useState(false);
   const [avatarSaving, setAvatarSaving] = useState(false);
@@ -142,9 +145,11 @@ export default function BotProfile({
   const panels = state.panels.filter((p) => p.botId === bot.id && !p.hidden).length;
   const own = lookOf(bot);
   const lookChanged = !sameLook(look, own);
+  const bubbleColorChanged = draft.bubbleColor.trim().toLowerCase() !== initial.bubbleColor.trim().toLowerCase();
   const dirty =
     lookChanged ||
-    (Object.keys(initial) as (keyof typeof initial)[]).some((k) => draft[k].trim() !== initial[k].trim());
+    bubbleColorChanged ||
+    (["name", "role", "summary", "instructions"] as const).some((k) => draft[k].trim() !== initial[k].trim());
   const valid = draft.name.trim() && draft.role.trim() && draft.instructions.trim();
   const field = (k: keyof typeof draft) => ({
     value: draft[k],
@@ -163,6 +168,7 @@ export default function BotProfile({
         summary: draft.summary.trim(),
         instructions: draft.instructions.trim(),
         ...(lookChanged ? { look } : {}),
+        ...(bubbleColorChanged ? { bubbleColor: draft.bubbleColor.trim() || null } : {}),
       });
       setSaved(true);
       setEditAvatar(false);
@@ -296,6 +302,63 @@ export default function BotProfile({
                 Instructions
                 <textarea rows={6} required maxLength={30000} {...field("instructions")} />
               </label>
+              <div className="profile-bubble-field">
+                <div className="profile-bubble-head">
+                  <span>Message bubble color</span>
+                  <small>Used when Agent messages are set to Bubbles in Appearance.</small>
+                </div>
+                <div className="bubble-swatches">
+                  <button
+                    type="button"
+                    className={"bubble-default-btn" + (!draft.bubbleColor ? " on" : "")}
+                    aria-pressed={!draft.bubbleColor}
+                    onClick={() => {
+                      setSaved(false);
+                      setDraft((d) => ({ ...d, bubbleColor: "" }));
+                    }}
+                  >
+                    Default
+                  </button>
+                  {AGENT_BUBBLE_SWATCHES.map((swatch) => {
+                    const on = draft.bubbleColor.toLowerCase() === swatch.hex.toLowerCase();
+                    return (
+                      <button
+                        key={swatch.hex}
+                        type="button"
+                        className={"bubble-swatch" + (on ? " on" : "")}
+                        title={swatch.name}
+                        aria-label={swatch.name}
+                        aria-pressed={on}
+                        style={{ background: swatch.hex }}
+                        onClick={() => {
+                          setSaved(false);
+                          setCustomBubbleHex(swatch.hex);
+                          setDraft((d) => ({ ...d, bubbleColor: swatch.hex }));
+                        }}
+                      />
+                    );
+                  })}
+                  <input
+                    type="color"
+                    aria-label="Custom message bubble color"
+                    className="set-color"
+                    value={draft.bubbleColor || customBubbleHex}
+                    onChange={(e) => {
+                      setSaved(false);
+                      setCustomBubbleHex(e.target.value);
+                      setDraft((d) => ({ ...d, bubbleColor: e.target.value }));
+                    }}
+                  />
+                  {draft.bubbleColor && (
+                    <span
+                      className="profile-bubble-chip"
+                      style={{ background: draft.bubbleColor, color: inkOn(draft.bubbleColor) }}
+                    >
+                      {draft.bubbleColor.toUpperCase()}
+                    </span>
+                  )}
+                </div>
+              </div>
               <div className="profile-save">
                 <button className="btn primary" disabled={!dirty || !valid || saving}>
                   {saving ? "Saving…" : "Save"}
@@ -306,6 +369,7 @@ export default function BotProfile({
                     className="btn soft"
                     onClick={() => {
                       setDraft(initial);
+                      setCustomBubbleHex(bot.bubbleColor || AGENT_BUBBLE_SWATCHES[1].hex);
                       setLook(lookOf(bot));
                       setEditAvatar(false);
                     }}

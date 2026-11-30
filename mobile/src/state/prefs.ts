@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { type BackdropId, DEFAULT_BACKDROP, isBackdrop } from "@/ui/backdrops";
 import { DEFAULT_FONT, FONT_IDS, type FontId } from "@/ui/fonts";
 import { DEFAULT_THEME, THEMES } from "@/ui/themes";
+import { normalizeAgentBubbleColor } from "@/features/chat/agentBubble";
 import { DEFAULT_AVATAR_ANIMATIONS, readAvatarAnimations } from "./avatarPrefs";
 import { barFromOrder, barOf, type PinId, USUAL_BAR } from "./tabs";
 
@@ -65,9 +66,13 @@ export type Prefs = {
   excludedUnifiedHosts: string[];
   /** Target computer for host-scoped settings while unified mode is active. */
   settingsHost: string | null;
+  /** How agent replies render in chat: directly on the canvas or inside message bubbles. */
+  agentMessages: "canvas" | "bubbles";
+  /** Default bubble fill for agent replies ("theme" or #rrggbb). */
+  agentBubbleColor: string;
 };
 export type PanelPin = { spaceId: string; panelId: string };
-const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, textSize: 16, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, foldedProviders: [], toldNotices: [], bar: USUAL_BAR, allOrder: [], allHidden: [], homeBot: null, carouselOrders: {}, nameTag: true, mainChat: "carousel", openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null };
+const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, textSize: 16, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, foldedProviders: [], toldNotices: [], bar: USUAL_BAR, allOrder: [], allHidden: [], homeBot: null, carouselOrders: {}, nameTag: true, mainChat: "carousel", openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme" };
 
 export const usePrefs = create<Prefs>(() => defaults);
 
@@ -80,7 +85,7 @@ const ids = (saved: unknown) => (Array.isArray(saved) ? saved.filter(isId).slice
 const isTheme = (id: unknown): id is string => typeof id === "string" && THEMES.some((theme) => theme.id === id);
 
 /** Saved choices, checked one by one; anything unknown falls back to its default. Reads the old `appearance` too. */
-function read(saved: Record<string, unknown>): Prefs {
+export function readPrefs(saved: Record<string, unknown>): Prefs {
   const mode = saved.mode ?? saved.appearance;
   const size = typeof saved.textSize === "number" && Number.isFinite(saved.textSize) ? Math.round(saved.textSize) : defaults.textSize;
   // A saved theme counts when the person picked it. Before that was recorded, the old default
@@ -122,13 +127,15 @@ function read(saved: Record<string, unknown>): Prefs {
     settingsHost: isId(saved.settingsHost) ? saved.settingsHost : null,
     homePanels: Array.isArray(saved.homePanels) ? saved.homePanels.filter((pin): pin is PanelPin => !!pin && isId((pin as PanelPin).spaceId) && isId((pin as PanelPin).panelId)).map(({ spaceId, panelId }) => ({ spaceId, panelId })).slice(0, 24) : defaults.homePanels,
     foldedProviders: Array.isArray(saved.foldedProviders) ? saved.foldedProviders.filter((id): id is string => typeof id === "string" && id.length <= 100).slice(0, 100) : defaults.foldedProviders,
+    agentMessages: saved.agentMessages === "bubbles" ? "bubbles" : defaults.agentMessages,
+    agentBubbleColor: normalizeAgentBubbleColor(saved.agentBubbleColor),
   };
 }
 
 export async function loadPrefs() {
   try {
     const saved = await readKept(KEY);
-    if (saved) usePrefs.setState(read(JSON.parse(saved) as Record<string, unknown>), true);
+    if (saved) usePrefs.setState(readPrefs(JSON.parse(saved) as Record<string, unknown>), true);
   } catch {
     // Unreadable choices fall back to the defaults.
   }

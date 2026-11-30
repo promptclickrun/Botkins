@@ -10,7 +10,7 @@
 //    and got a yes. The command line does that (`--yes`, or the question at a terminal). A caller that is the
 //    person gives the mark itself.
 import { backgroundField } from "../startup.mjs";
-import { appearanceField, BACKDROPS, clarificationPrompts, defaultSettings, FONT_IDS, sidebarField, SIDEBAR, TEXT_SIZES, THEME_IDS, TOOL_CALL_TIMEOUT_MAX } from "../preferences.mjs";
+import { AGENT_MESSAGE_MODES, appearanceField, BACKDROPS, clarificationPrompts, defaultSettings, FONT_IDS, sidebarField, SIDEBAR, TEXT_SIZES, THEME_IDS, TOOL_CALL_TIMEOUT_MAX } from "../preferences.mjs";
 import { HARNESSES } from "../harness/index.mjs";
 import { AUTO_SUMMARIZE_MAX, AUTO_SUMMARIZE_MIN } from "../summaries.mjs";
 import { MAC_LEVELS, MAC_TOOLS } from "../mactools.mjs";
@@ -45,6 +45,8 @@ export const PREFERENCES = {
   "appearance.textSize": choice(TEXT_SIZES, "The size of the text"),
   "appearance.font": choice(FONT_IDS, "The font"),
   "appearance.bubble": { type: "color", about: "The color of your messages: theme, or a color such as #3366cc" },
+  "appearance.agentMessages": choice(AGENT_MESSAGE_MODES, "How agent messages are shown: canvas or bubbles"),
+  "appearance.agentBubble": { type: "color", about: "The default color of agent message bubbles: theme, or a color such as #3366cc" },
   "appearance.avatarAnimations": switches("Animate bot avatars while they work"),
   foldTools: switches("For older apps: fold the steps of a finished reply into one line (each window's Steps setting is in Settings › Chat)"),
   showThinking: switches("Show the bot's thinking; off hides it in each window where nobody picked Thinking in Settings › Chat"),

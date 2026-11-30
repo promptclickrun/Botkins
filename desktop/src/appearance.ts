@@ -11,9 +11,28 @@ const KEY = "botkins.appearance";
 export const APPEARANCE_EVENT = "botkins-appearance";
 const system = matchMedia("(prefers-color-scheme: dark)");
 
-type Chosen = Pick<Appearance, "theme" | "colorTheme" | "darkColorTheme" | "contrast" | "textSize" | "font" | "bubble"> & { backdrop?: BackdropId };
-const usual: Chosen & { backdrop: BackdropId } = { theme: "system", colorTheme: DEFAULT_THEME, darkColorTheme: null, contrast: 0, textSize: "default", font: DEFAULT_FONT, bubble: "theme", backdrop: DEFAULT_BACKDROP };
-let current: Chosen & { backdrop: BackdropId } = usual;
+type Chosen = Pick<Appearance, "theme" | "colorTheme" | "darkColorTheme" | "contrast" | "textSize" | "font" | "bubble"> & {
+  backdrop?: BackdropId;
+  agentMessages?: "canvas" | "bubbles";
+  agentBubble?: string;
+};
+const usual: Chosen & { backdrop: BackdropId; agentMessages: "canvas" | "bubbles"; agentBubble: string } = {
+  theme: "system",
+  colorTheme: DEFAULT_THEME,
+  darkColorTheme: null,
+  contrast: 0,
+  textSize: "default",
+  font: DEFAULT_FONT,
+  bubble: "theme",
+  agentMessages: "canvas",
+  agentBubble: "theme",
+  backdrop: DEFAULT_BACKDROP,
+};
+let current: Chosen & { backdrop: BackdropId; agentMessages: "canvas" | "bubbles"; agentBubble: string } = usual;
+
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+const cleanAgentMessages = (value: unknown): "canvas" | "bubbles" => (value === "bubbles" ? "bubbles" : "canvas");
+const cleanAgentBubble = (value: unknown): string => (typeof value === "string" && (value === "theme" || HEX_COLOR.test(value)) ? value : "theme");
 
 export const modeOf = (choice: Appearance["theme"]): Mode => (choice === "system" ? (system.matches ? "dark" : "light") : choice);
 
@@ -34,6 +53,17 @@ function draw() {
     root.style.setProperty("--bubble-color", current.bubble);
     root.style.setProperty("--bubble-ink", inkOn(current.bubble));
   }
+  root.dataset.agentMessages = cleanAgentMessages(current.agentMessages);
+  const agentBubble = cleanAgentBubble(current.agentBubble);
+  if (agentBubble === "theme") {
+    root.dataset.agentBubble = "theme";
+    root.style.removeProperty("--agent-bubble-color");
+    root.style.removeProperty("--agent-bubble-ink");
+  } else {
+    root.dataset.agentBubble = "custom";
+    root.style.setProperty("--agent-bubble-color", agentBubble);
+    root.style.setProperty("--agent-bubble-ink", inkOn(agentBubble));
+  }
   root.dataset.theme = theme.id;
   root.dataset.backdrop = backdropOf(current.backdrop);
   if (root.dataset.mode !== mode) {
@@ -44,8 +74,19 @@ function draw() {
 
 /** Applies an appearance and remembers it for the next launch. */
 export function applyAppearance(appearance: Chosen) {
-  const { theme, colorTheme, darkColorTheme = null, contrast = 0, textSize, font, bubble, backdrop } = appearance;
-  current = { theme, colorTheme, darkColorTheme, contrast, textSize, font, bubble, backdrop: backdropOf(backdrop) };
+  const { theme, colorTheme, darkColorTheme = null, contrast = 0, textSize, font, bubble, backdrop, agentMessages, agentBubble } = appearance;
+  current = {
+    theme,
+    colorTheme,
+    darkColorTheme,
+    contrast,
+    textSize,
+    font,
+    bubble,
+    agentMessages: cleanAgentMessages(agentMessages),
+    agentBubble: cleanAgentBubble(agentBubble),
+    backdrop: backdropOf(backdrop),
+  };
   draw();
   try {
     localStorage.setItem(KEY, JSON.stringify(current));
@@ -64,7 +105,15 @@ export function previewContrast(contrast: number) {
 export function startAppearance() {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? "null");
-    if (saved && typeof saved === "object") current = { ...usual, ...saved, backdrop: backdropOf(saved.backdrop) };
+    if (saved && typeof saved === "object") {
+      current = {
+        ...usual,
+        ...saved,
+        backdrop: backdropOf(saved.backdrop),
+        agentMessages: cleanAgentMessages(saved.agentMessages),
+        agentBubble: cleanAgentBubble(saved.agentBubble),
+      };
+    }
   } catch {
     // Unreadable: the usual look.
   }
