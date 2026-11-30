@@ -433,33 +433,34 @@
   padding: 0;
   display: flex;
   flex-direction: column;
+  gap: 2px;
 }
 .chat-side-todos li {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 10px;
-  padding: 6px 0;
+  padding: 6px 8px;
+  border-radius: 8px;
   font-size: calc(13.5px * var(--text-scale));
 }
 .chat-side-todos li > svg {
   flex: none;
-  margin-top: 2px;
   color: var(--muted);
 }
-.chat-side-todos li > span {
+.chat-side-todos li > span.todo-title {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.chat-side-todos li.done > span {
+.chat-side-todos li.done > span.todo-title {
   color: var(--muted);
   text-decoration: line-through;
 }
 .chat-side-todos li.done > svg {
   color: var(--success);
 }
-.chat-side-todos li.in_progress > span {
-  font-weight: 600;
+.chat-side-todos li.in_progress > span.todo-title {
+  font-weight: 700;
 }
 .chat-side-todos li em {
   font-style: normal;

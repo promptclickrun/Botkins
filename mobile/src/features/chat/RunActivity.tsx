@@ -22,7 +22,7 @@ import { CommandCard, DiffCard, KindIcon, StepDetailView } from "./ActivityWidge
 import { formatLookupLine, isCodingKind, isLookupStep, lookupSteps, parseStepInput, stepHeadline, summarizeSteps, visibleSteps } from "./activityModel";
 import { type Chapter, crewOf, isLive, storyChapters, type StoryUpdate } from "./activityStory";
 import { clockOffset, countWords, failedTail, openChapters } from "./crew";
-import { TodoList } from "./TodoList";
+import { TodoList, TodoSummaryLine } from "./TodoList";
 import { StepMark } from "./bits";
 import { commandSheet, helperSheet } from "./HelperRail";
 import { isVoiceTranscriptInterim } from "./turn";
@@ -351,7 +351,12 @@ export default function RunActivity() {
 
       {!!run.todos?.length && (
         <View>
-          <Label>Tasks</Label>
+          <View style={{ flexDirection: "row", alignItems: "baseline", gap: space.sm, flexWrap: "wrap", paddingHorizontal: space.xs, marginBottom: space.sm }}>
+            <T variant="label" color="muted" style={{ textTransform: "uppercase" }} accessibilityRole="header">
+              Tasks
+            </T>
+            <TodoSummaryLine todos={run.todos} />
+          </View>
           <TodoList todos={run.todos} />
         </View>
       )}

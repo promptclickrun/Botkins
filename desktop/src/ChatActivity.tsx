@@ -53,6 +53,7 @@ import {
   partitionForFoldMode,
   stepHeadline,
   summarizeSteps,
+  summarizeTodos,
   summarizeToolNames,
   uniqueKinds,
   visibleSteps,
@@ -1092,6 +1093,18 @@ function TodoGlyph({ status }: { status: Todo["status"] }) {
   return <Circle size={14} aria-label="Pending" />;
 }
 
+function TodoSummaryHeader({ todos }: { todos: Todo[] }) {
+  const summary = summarizeTodos(todos);
+  if (!summary.text) return null;
+  const isIssueSingle = summary.lead === "Blocked:" || summary.lead === "Failed:";
+  return (
+    <div className="todo-summary">
+      <b>{summary.lead}</b>
+      {!!summary.detail && <span>{isIssueSingle ? ` ${summary.detail}` : ` · ${summary.detail}`}</span>}
+    </div>
+  );
+}
+
 /** The session’s tracked todos, including the closed count. */
 export function TaskChip({
   todos,
@@ -1112,16 +1125,28 @@ export function TaskChip({
 }
 
 export function TodoItems({ todos }: { todos: Todo[] }) {
+  const runningCount = todos.filter((t) => t.status === "in_progress").length;
   return (
     <ol>
-      {todos.map((t) => (
-        <li key={t.id} className={"todo " + t.status}>
-          <TodoGlyph status={t.status} />
-          <span>{t.title}</span>
-          {t.status === "blocked" && <em>Blocked</em>}
-          {t.status === "failed" && <em>Failed</em>}
-        </li>
-      ))}
+      {todos.map((t) => {
+        const current = t.status === "in_progress";
+        const statusText = t.status.replace("_", " ");
+        const label = `${t.title}, ${statusText}`;
+        return (
+          <li
+            key={t.id}
+            className={"todo " + t.status}
+            aria-current={current && runningCount === 1 ? "step" : undefined}
+            aria-label={current && runningCount !== 1 ? label : undefined}
+          >
+            <TodoGlyph status={t.status} />
+            <span className="todo-title">{t.title}</span>
+            {current && <span className="todo-pill now">Now</span>}
+            {t.status === "blocked" && <span className="todo-pill blocked">Blocked</span>}
+            {t.status === "failed" && <span className="todo-pill failed">Failed</span>}
+          </li>
+        );
+      })}
     </ol>
   );
 }
@@ -1129,6 +1154,7 @@ export function TodoItems({ todos }: { todos: Todo[] }) {
 export function TaskDrawer({ todos, transfer }: { todos: Todo[]; transfer?: () => void }) {
   return (
     <section className="canvas-drawer" id="task-drawer" aria-label="Tasks">
+      <TodoSummaryHeader todos={todos} />
       <TodoItems todos={todos} />
       {transfer && <button className="secondary" onClick={transfer}>Transfer and continue todos</button>}
     </section>

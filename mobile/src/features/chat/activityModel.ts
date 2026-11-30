@@ -1,6 +1,6 @@
 // Pure presentation model for mobile chat & activity displays (Open-mode T3 Code grouping,
 // Fold-mode OpenBot partitioning, command/diff parsing, and Activity feed summaries).
-import type { Run, RunSummary, Step } from "@/link/types";
+import type { Run, RunSummary, Step, Todo } from "@/link/types";
 
 export type StepKind =
   | "command"
@@ -706,4 +706,85 @@ export function formatFeedWork(
     summary = summarizeToolNames(legacyTools);
   }
   return { kinds, summary, stepCount, failedCount };
+}
+
+export type TodoSummary = {
+  lead: string;
+  detail?: string;
+  text: string;
+};
+
+/**
+ * Summarize a plan/todo list into one scannable line:
+ * - 1 in_progress: "Step N of M · <title>" (1-based position N)
+ * - 2+ in_progress: "K running · D of M done"
+ * - 0 in_progress with blocked or failed:
+ *   - 1 blocked/failed: "Blocked: <title>" or "Failed: <title>"
+ *   - 2+ blocked (or failed when no blocked): "K blocked · D of M done" / "K failed · D of M done"
+ *   - mixed blocked + failed: prefers blocked if any blocked, else failed
+ * - 0 in_progress and all done: "All M done"
+ * - Otherwise (pending/cancelled only): "D of M done"
+ */
+export function summarizeTodos(todos: readonly Pick<Todo, "title" | "status">[]): TodoSummary {
+  const total = todos.length;
+  if (total === 0) return { lead: "", text: "" };
+
+  const doneCount = todos.filter((todo) => todo.status === "done").length;
+  const runningIndexes: number[] = [];
+  const blocked: Pick<Todo, "title" | "status">[] = [];
+  const failed: Pick<Todo, "title" | "status">[] = [];
+
+  for (let i = 0; i < total; i++) {
+    const todo = todos[i];
+    if (todo.status === "in_progress") runningIndexes.push(i);
+    else if (todo.status === "blocked") blocked.push(todo);
+    else if (todo.status === "failed") failed.push(todo);
+  }
+
+  if (runningIndexes.length === 1) {
+    const idx = runningIndexes[0];
+    const lead = `Step ${idx + 1} of ${total}`;
+    const detail = todos[idx].title;
+    return { lead, detail, text: detail ? `${lead} · ${detail}` : lead };
+  }
+
+  if (runningIndexes.length >= 2) {
+    const lead = `${runningIndexes.length} running`;
+    const detail = `${doneCount} of ${total} done`;
+    return { lead, detail, text: `${lead} · ${detail}` };
+  }
+
+  const issueCount = blocked.length + failed.length;
+  if (issueCount > 0) {
+    if (blocked.length > 0 && failed.length === 0) {
+      if (blocked.length === 1) {
+        const text = `Blocked: ${blocked[0].title}`;
+        return { lead: "Blocked:", detail: blocked[0].title, text };
+      }
+      const lead = `${blocked.length} blocked`;
+      const detail = `${doneCount} of ${total} done`;
+      return { lead, detail, text: `${lead} · ${detail}` };
+    }
+    if (failed.length > 0 && blocked.length === 0) {
+      if (failed.length === 1) {
+        const text = `Failed: ${failed[0].title}`;
+        return { lead: "Failed:", detail: failed[0].title, text };
+      }
+      const lead = `${failed.length} failed`;
+      const detail = `${doneCount} of ${total} done`;
+      return { lead, detail, text: `${lead} · ${detail}` };
+    }
+    // Both blocked and failed exist (so issueCount >= 2).
+    const lead = `${blocked.length} blocked, ${failed.length} failed`;
+    const detail = `${doneCount} of ${total} done`;
+    return { lead, detail, text: `${lead} · ${detail}` };
+  }
+
+  if (doneCount === total) {
+    const lead = `All ${total} done`;
+    return { lead, text: lead };
+  }
+
+  const lead = `${doneCount} of ${total} done`;
+  return { lead, text: lead };
 }
