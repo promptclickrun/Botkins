@@ -1506,6 +1506,7 @@ export class ChannelManager {
       id: payload.id,
       hostHash,
       fingerprint,
+      framedText: framed,
       chatId: chat.id,
       status: "working",
       reply: "",
@@ -1535,6 +1536,7 @@ export class ChannelManager {
     try {
       const submitPromise = this.workspace.submit(chat.id, framed, {
         title: `${label}: ${senderDisplay}`.slice(0, 100),
+        clientMessageId: payload.id,
       });
       if (submitPromise && typeof submitPromise.catch === "function") {
         submitPromise.catch(failRow);
@@ -1558,23 +1560,72 @@ export class ChannelManager {
     if (chat.channel.remoteHostId) {
       const queue = this.remoteTurnQueue.get(chat.id);
       if (!queue?.length) return;
-      const row = queue.shift();
+
+      const runUserMessages = (chat.messages ?? []).filter(
+        (m) => m.role === "user" && (m.runId === run.id || m.steeredRunId === run.id),
+      );
+      const taggedIds = new Set(
+        runUserMessages
+          .map((m) => (typeof m.clientMessageId === "string" ? m.clientMessageId : ""))
+          .filter(Boolean),
+      );
+
+      let matched = [];
+      if (taggedIds.size > 0) {
+        matched = queue.filter((r) => taggedIds.has(r.id));
+      } else if (runUserMessages.length > 0) {
+        const textMatches = queue.filter((r) =>
+          runUserMessages.some((m) => typeof m.text === "string" && m.text === r.framedText),
+        );
+        if (textMatches.length > 0) {
+          matched = [textMatches[0]];
+        } else if (runUserMessages.some((m) => typeof m.text === "string" && m.text.startsWith("[UNTRUSTED_CHANNEL_MESSAGE "))) {
+          matched = [queue[0]];
+        }
+      } else {
+        matched = [queue[0]];
+      }
+
+      if (!matched.length) return;
+      for (const item of matched) {
+        const idx = queue.indexOf(item);
+        if (idx >= 0) queue.splice(idx, 1);
+      }
       if (queue.length === 0) this.remoteTurnQueue.delete(chat.id);
-      if (!row || (row.status !== "pending" && row.status !== "working")) return;
-      row.turnId = run.id || "";
-      row.updatedAt = this.now();
+
+      const activeMatched = matched.filter((r) => r && (r.status === "pending" || r.status === "working"));
+      if (!activeMatched.length) return;
+
+      const now = this.now();
+      const primary = activeMatched[activeMatched.length - 1];
+      for (const item of activeMatched.slice(0, -1)) {
+        item.turnId = run.id || "";
+        item.updatedAt = now;
+        if (run.status === "Stopped") {
+          item.status = "cancelled";
+        } else if (run.status === "Error" || run.error) {
+          item.status = "failed";
+          item.error = scrubSecrets(run.error || run.detail || "Remote agent turn failed.", this.allSecretValues());
+        } else {
+          item.status = "done";
+          item.silent = true;
+        }
+      }
+
+      primary.turnId = run.id || "";
+      primary.updatedAt = now;
       if (run.status === "Stopped") {
-        row.status = "cancelled";
+        primary.status = "cancelled";
         return;
       }
       if (run.status === "Error" || run.error) {
-        row.status = "failed";
-        row.error = scrubSecrets(run.error || run.detail || "Remote agent turn failed.", this.allSecretValues());
+        primary.status = "failed";
+        primary.error = scrubSecrets(run.error || run.detail || "Remote agent turn failed.", this.allSecretValues());
         return;
       }
       if (run.silent || run.noOutput) {
-        row.status = "done";
-        row.silent = true;
+        primary.status = "done";
+        primary.silent = true;
         return;
       }
       const replies = (chat.messages ?? []).filter(
@@ -1582,9 +1633,9 @@ export class ChannelManager {
       );
       const rawText = replies.map((m) => m.text.trim()).join("\n\n").trim();
       const safeText = scrubSecrets(rawText, this.allSecretValues());
-      row.status = "done";
-      row.reply = safeText;
-      row.silent = !safeText;
+      primary.status = "done";
+      primary.reply = safeText;
+      primary.silent = !safeText;
       return;
     }
 

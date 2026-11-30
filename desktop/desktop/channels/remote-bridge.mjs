@@ -4,8 +4,10 @@
 
 import { randomUUID } from "node:crypto";
 
-const DEFAULT_POLL_MS = 350;
-const MAX_POLL_MS = 1_000;
+const DEFAULT_POLL_MS = 1_000;
+const MAX_POLL_MS = 2_500;
+const DEFAULT_RETRY_BASE_MS = 1_500;
+const MAX_RETRY_MS = 15_000;
 const DEFAULT_TIMEOUT_MS = 10 * 60_000;
 
 function sleep(ms, signal) {
@@ -75,7 +77,16 @@ async function fetchBotsFromHost(peers, host) {
 /**
  * Builds the remote-turn bridge over `workspace.teamworkPeers`.
  */
-export function createRemoteTurnBridge(workspace, { pollMs = DEFAULT_POLL_MS, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+export function createRemoteTurnBridge(
+  workspace,
+  {
+    pollMs = DEFAULT_POLL_MS,
+    maxPollMs = pollMs === DEFAULT_POLL_MS ? MAX_POLL_MS : Math.max(pollMs, Math.min(MAX_POLL_MS, pollMs * 3)),
+    retryBaseMs = DEFAULT_RETRY_BASE_MS,
+    maxRetryMs = MAX_RETRY_MS,
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+  } = {},
+) {
   const getPeers = () => workspace?.teamworkPeers ?? null;
 
   return {
@@ -133,29 +144,83 @@ export function createRemoteTurnBridge(workspace, { pollMs = DEFAULT_POLL_MS, ti
       if (!peers?.available?.()) {
         throw new Error("Remote host teamwork transport is unavailable on this computer.");
       }
-      const hosts = await peers.hosts(true);
-      const host = hosts.find((h) => h.serverId === hostId);
-      if (!host) {
-        throw new Error(`Remote computer "${hostId}" is not linked to this account.`);
-      }
+
       const id = randomUUID();
-      let state = await peers.call(host.serverId, "channel.submit", { id, ...payload }, host.pin);
       const startedAt = Date.now();
       const deadline = startedAt + timeoutMs;
+      let host = null;
+      let submitted = false;
+      let operation = "channel.submit";
+      let retryDelay = 0;
 
-      while (state?.status === "pending" || state?.status === "working") {
-        if (Date.now() >= deadline) {
-          await peers.call(host.serverId, "channel.cancel", { id }, host.pin).catch(() => {});
-          throw new Error(`Remote agent on ${host.name || hostId} timed out before replying.`);
+      const cancelBestEffort = async () => {
+        if (!host || !submitted) return;
+        await peers.call(host.serverId, "channel.cancel", { id }, host.pin).catch(() => {});
+      };
+
+      const sleepOrCancel = async (ms) => {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) {
+          await cancelBestEffort();
+          throw new Error(`Remote agent on ${host?.name || hostId} timed out before replying.`);
         }
-        const waitMs = Date.now() - startedAt > 5_000 ? MAX_POLL_MS : pollMs;
         try {
-          await sleep(waitMs, signal);
+          await sleep(Math.min(ms, remaining), signal);
         } catch (err) {
-          await peers.call(host.serverId, "channel.cancel", { id }, host.pin).catch(() => {});
+          await cancelBestEffort();
           throw err;
         }
-        state = await peers.call(host.serverId, "channel.status", { id }, host.pin);
+      };
+
+      while (!host) {
+        if (Date.now() >= deadline) {
+          throw new Error(`Remote agent on ${hostId} timed out before replying.`);
+        }
+        try {
+          const hosts = await peers.hosts(true);
+          host = hosts.find((h) => h.serverId === hostId) ?? null;
+          if (!host) {
+            throw new Error(`Remote computer "${hostId}" is not linked to this account.`);
+          }
+          retryDelay = 0;
+        } catch (err) {
+          if (err?.code !== "TEAMWORK_OFFLINE") throw err;
+          retryDelay = Math.min(maxRetryMs, Math.max(retryBaseMs, retryDelay * 2));
+          await sleepOrCancel(retryDelay);
+        }
+      }
+
+      let state = null;
+      while (true) {
+        if (Date.now() >= deadline) {
+          await cancelBestEffort();
+          throw new Error(`Remote agent on ${host.name || hostId} timed out before replying.`);
+        }
+        try {
+          if (operation === "channel.submit") {
+            submitted = true;
+            state = await peers.call(host.serverId, "channel.submit", { id, ...payload }, host.pin);
+          } else {
+            state = await peers.call(host.serverId, "channel.status", { id }, host.pin);
+          }
+          retryDelay = 0;
+        } catch (err) {
+          if (err?.code !== "TEAMWORK_OFFLINE") throw err;
+          // Retry transient relay/profile/network blips with bounded backoff, matching remote-teamwork.mjs.
+          // Retrying channel.submit with the same id is idempotent on the receiver.
+          retryDelay = Math.min(maxRetryMs, Math.max(retryBaseMs, retryDelay * 2));
+          await sleepOrCancel(retryDelay);
+          continue;
+        }
+
+        if (state?.status === "pending" || state?.status === "working") {
+          operation = "channel.status";
+          const waitMs = Date.now() - startedAt > 5_000 ? maxPollMs : pollMs;
+          await sleepOrCancel(waitMs);
+          continue;
+        }
+
+        break;
       }
 
       if (state?.status === "failed") {
