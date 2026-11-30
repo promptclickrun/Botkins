@@ -1773,8 +1773,412 @@ test("Sentinel/Alfie #1, #7, #8, #9 regressions: exact origin, safe error allow-
   assert.equal(fillAudit.test, true, "audit entry must record verified test flag");
   assert.equal(fillAudit.cardLast4, "9876");
   assert.equal(fillAudit.cardBrand, undefined);
+  assert.equal(fillAudit.providerModeConfirmed, true);
+  assert.equal(fillAudit.mode, "test");
   assert.equal(okOut.secretTabProtected, true);
 });
+
+test("Round-2 #1, #5, #7 regressions: sparse duplicate retrieval, strict approved terms, providerModeConfirmed audit, fixed status/refresh errors, secretTabProtected error propagation", async (t) => {
+  // ── #1: BrowserTools propagates payment_lock_failed fixed message + secretTabProtected: true ─
+  {
+    const fakeDevice = { id: "ext_r2", kind: "browser", browser: { enabled: true } };
+    const bt = new BrowserTools({
+      store: { data: { devices: [fakeDevice] } },
+      uploads: null,
+      isLive: (id) => id === "ext_r2",
+    });
+    const p1 = bt.paymentCardFill("ext_r2", {
+      tabId: 10,
+      origin: "https://shop.example",
+      expectedAmount: 3500,
+      currency: "usd",
+      card: { number: "4242424242429876", expMonth: 4, expYear: 2028, cvc: "739" },
+    });
+    const ask1 = bt.asksFor("ext_r2")[0];
+    bt.answer("ext_r2", ask1.id, {
+      ok: false,
+      code: "payment_lock_failed",
+      error: "raw secret 4242424242429876",
+    });
+    await assert.rejects(
+      () => p1,
+      (err) =>
+        err.secureCode === "payment_lock_failed" &&
+        !err.message.includes("4242424242429876") &&
+        /could not persist the payment tab lock/i.test(err.message),
+    );
+
+    const p2 = bt.paymentCardFill("ext_r2", {
+      tabId: 10,
+      origin: "https://shop.example",
+      expectedAmount: 3500,
+      currency: "usd",
+      card: { number: "4242424242429876", expMonth: 4, expYear: 2028, cvc: "739" },
+    });
+    const ask2 = bt.asksFor("ext_r2")[0];
+    bt.answer("ext_r2", ask2.id, {
+      ok: false,
+      code: "fill_failed",
+      secretTabProtected: true,
+      error: "raw frame 2 failure 4242424242429876",
+    });
+    await assert.rejects(
+      () => p2,
+      (err) => err.secretTabProtected === true && !err.message.includes("4242424242429876"),
+    );
+  }
+
+  // ── #5 + #7: Sparse duplicate_spend_request, strict approved terms, mode audit, fixed errors ─
+  let duplicateMode = "sparse_match"; // sparse_match | sparse_conflict | sparse_incomplete
+  let retrieveOverride = null;
+  let force401AndRefreshFail = false;
+
+  const customServer = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const bodyText = Buffer.concat(chunks).toString("utf8");
+    const url = new URL(req.url, "http://127.0.0.1");
+
+    if (req.method === "POST" && url.pathname === "/device/code") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          device_code: "dev_r2",
+          user_code: "R2-1234",
+          verification_uri: "https://login.link.com/device",
+          verification_uri_complete: "https://login.link.com/device?user_code=R2-1234",
+          expires_in: 600,
+          interval: 1,
+        }),
+      );
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/device/token") {
+      const params = new URLSearchParams(bodyText);
+      if (params.get("grant_type") === "refresh_token" && force401AndRefreshFail) {
+        res.writeHead(500, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "refresh_failed", error_description: "UPSTREAM_LEAK_TOKEN_999" }));
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          access_token: "link_at_fresh",
+          refresh_token: "link_rt_fresh",
+          token_type: "Bearer",
+          expires_in: 3600,
+        }),
+      );
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/userinfo") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          id: "usr_r2",
+          email: "colt@example.com",
+          name: "Colt",
+          default_spend_request_currency: "usd",
+          agent_wallet_spend_limits: {
+            per_transaction: { limit: 50000 },
+            daily: { limit: 500000, used: 0, remaining: 500000 },
+            thirty_day: { limit: 2000000, used: 0, remaining: 2000000 },
+          },
+          agent_wallet_step_up: { status: "complete", action_url: null },
+        }),
+      );
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/spend_requests") {
+      if (duplicateMode) {
+        res.writeHead(409, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            error: {
+              code: "duplicate_spend_request",
+              duplicate_spend_request: { id: "lsrq_sparse_1" },
+            },
+          }),
+        );
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          id: "lsrq_live_1",
+          status: "approved",
+          amount: 3500,
+          currency: "usd",
+          credential_type: "card",
+          merchant_url: "https://shop.example/checkout",
+          merchant_name: "Shop",
+        }),
+      );
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname.startsWith("/spend_requests/")) {
+      if (force401AndRefreshFail) {
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "expired" } }));
+        return;
+      }
+      const id = url.pathname.split("/").pop();
+      if (retrieveOverride) {
+        const out = retrieveOverride(id, url);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(out));
+        return;
+      }
+      if (duplicateMode === "sparse_match") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            id,
+            status: "approved",
+            amount: 3500,
+            currency: "usd",
+            credential_type: "card",
+            merchant_url: "https://shop.example/checkout",
+            test: true,
+          }),
+        );
+        return;
+      }
+      if (duplicateMode === "sparse_conflict") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            id,
+            status: "approved",
+            amount: 9900,
+            currency: "usd",
+            credential_type: "card",
+            merchant_url: "https://shop.example/checkout",
+            test: true,
+          }),
+        );
+        return;
+      }
+      if (duplicateMode === "sparse_incomplete") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ id, status: "approved", amount: 3500, currency: "usd", test: true }));
+        return;
+      }
+    }
+
+    res.writeHead(404);
+    res.end("not found");
+  });
+
+  await new Promise((resolve) => customServer.listen(0, "127.0.0.1", resolve));
+  const { port } = customServer.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const dir = mkdtempSync(join(tmpdir(), "botkins-pay-r2-"));
+  t.after(() => {
+    customServer.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const vault = new Vault(dir);
+  const wallet = new LinkWallet({
+    dir,
+    vault,
+    authBaseUrl: baseUrl,
+    apiBaseUrl: baseUrl,
+  });
+  const conn = await wallet.startConnect();
+  await wallet.pollConnect(conn.id);
+
+  // #5a: Sparse duplicate_spend_request fetches authoritative terms and passes when matching
+  duplicateMode = "sparse_match";
+  const dupOk = await wallet.createSpendRequest({
+    amount: 3500,
+    currency: "usd",
+    merchantName: "Shop",
+    merchantUrl: "https://shop.example/checkout",
+    credentialType: "card",
+    test: true,
+    context: LONG_CONTEXT,
+  });
+  assert.equal(dupOk.request?.id, "lsrq_sparse_1");
+  assert.equal(dupOk.duplicate, true);
+
+  // #5b: Sparse duplicate_spend_request rejects on conflict OR incomplete terms
+  duplicateMode = "sparse_conflict";
+  await assert.rejects(
+    () =>
+      wallet.createSpendRequest({
+        amount: 3500,
+        currency: "usd",
+        merchantName: "Shop",
+        merchantUrl: "https://shop.example/checkout",
+        credentialType: "card",
+        test: true,
+        context: LONG_CONTEXT,
+      }),
+    (err) => err.code === "duplicate_spend_request_conflict",
+  );
+
+  duplicateMode = "sparse_incomplete";
+  await assert.rejects(
+    () =>
+      wallet.createSpendRequest({
+        amount: 3500,
+        currency: "usd",
+        merchantName: "Shop",
+        merchantUrl: "https://shop.example/checkout",
+        credentialType: "card",
+        test: true,
+        context: LONG_CONTEXT,
+      }),
+    (err) => err.code === "duplicate_spend_request_conflict",
+  );
+
+  // #7b: token_refresh_failed during credential retrieval uses fixed safe message (no upstream leak)
+  force401AndRefreshFail = true;
+  await assert.rejects(
+    () => wallet.retrieveSpendRequest("lsrq_sparse_1", { include: ["card"] }),
+    (err) =>
+      err.code === "token_refresh_failed" &&
+      !err.message.includes("UPSTREAM_LEAK_TOKEN_999") &&
+      /could not be refreshed/i.test(err.message),
+  );
+  force401AndRefreshFail = false;
+
+  // #5c + #5d + #7a: Test AgentPayments verifyApprovedSpendRequestMatchesState & unconfirmed_live audit
+  duplicateMode = null;
+  const bot = { id: "bot-r2", name: "Glory" };
+  const chat = { id: "chat-r2", messages: [] };
+  const run = { chatId: chat.id, a2uiSurfaces: [] };
+  const task = { stopped: false, ended: false };
+  const fakeWs = {
+    closing: false,
+    active: new Map([[chat.id, task]]),
+    state: { runs: [run] },
+    save: () => {},
+    chat: () => chat,
+    accessForTurn: () => ({ member: false }),
+    peopleOf: () => ({ invited: [] }),
+    secureInputs: {
+      rememberSecrets: () => {},
+      scrubRecent: (text) => String(text),
+    },
+  };
+  const fakeBridge = {
+    devices: () => [{ id: "ext_r2", name: "Chrome", connected: true, enabled: true }],
+    call: async (name) =>
+      name === "browser_tabs"
+        ? { tabs: [{ id: 10, url: "https://shop.example/checkout", title: "Shop Checkout" }] }
+        : {},
+    paymentCardFill: async () => ({
+      filled: true,
+      filledFields: ["number", "expiry", "cvc"],
+      frameCount: 1,
+      submitted: true,
+      secretTabProtected: true,
+      pageTotal: 3500,
+    }),
+  };
+  const payments = new AgentPayments(fakeWs, {
+    linkWallet: () => wallet,
+    browserTools: () => fakeBridge,
+    pollIntervalMs: 1,
+    pollTimeoutMs: 5000,
+  });
+  const tools = Object.fromEntries(payments.tools(bot, chat, run, task).map((tool) => [tool.name, tool]));
+
+  const reqOut = JSON.parse(
+    await tools.payment_request.handler({
+      amount: 3500,
+      currency: "usd",
+      merchantName: "Shop",
+      merchantUrl: "https://shop.example/checkout",
+      credentialType: "card",
+      test: false,
+      context: LONG_CONTEXT,
+    }),
+  );
+
+  // #7a: non-approved status MUST use fixed message (never echo upstream retrieved.status)
+  retrieveOverride = () => ({
+    id: "lsrq_live_1",
+    status: "denied: UPSTREAM_SECRET_STATUS_LEAK",
+    amount: 3500,
+    currency: "usd",
+    credential_type: "card",
+    merchant_url: "https://shop.example/checkout",
+  });
+  await assert.rejects(
+    () => tools.payment_fill.handler({ handle: reqOut.handle, tabId: 10, submit: true }),
+    (err) =>
+      err.message === "Cannot fill checkout: spend request is not approved." &&
+      !err.message.includes("UPSTREAM_SECRET_STATUS_LEAK"),
+  );
+
+  // #5c: Missing id, missing credential_type, or missing merchant_url MUST reject
+  for (const broken of [
+    {
+      status: "approved",
+      amount: 3500,
+      currency: "usd",
+      credential_type: "card",
+      merchant_url: "https://shop.example/checkout",
+      card: { number: "4242424242429876", exp_month: 4, exp_year: 2028, cvc: "739" },
+    },
+    {
+      id: "lsrq_live_1",
+      status: "approved",
+      amount: 3500,
+      currency: "usd",
+      merchant_url: "https://shop.example/checkout",
+      card: { number: "4242424242429876", exp_month: 4, exp_year: 2028, cvc: "739" },
+    },
+    {
+      id: "lsrq_live_1",
+      status: "approved",
+      amount: 3500,
+      currency: "usd",
+      credential_type: "card",
+      card: { number: "4242424242429876", exp_month: 4, exp_year: 2028, cvc: "739" },
+    },
+  ]) {
+    retrieveOverride = () => broken;
+    await assert.rejects(
+      () => tools.payment_fill.handler({ handle: reqOut.handle, tabId: 10, submit: true }),
+      /does not match/i,
+    );
+  }
+
+  // #5d: Live request without provider livemode/test flag records providerModeConfirmed: false, mode: "unconfirmed_live"
+  retrieveOverride = () => ({
+    id: "lsrq_live_1",
+    status: "approved",
+    amount: 3500,
+    currency: "usd",
+    credential_type: "card",
+    merchant_url: "https://shop.example/checkout",
+    card: { number: "4242424242429876", exp_month: 4, exp_year: 2028, cvc: "739" },
+  });
+  const liveOut = JSON.parse(await tools.payment_fill.handler({ handle: reqOut.handle, tabId: 10, submit: true }));
+  assert.equal(liveOut.applied, true);
+
+  const auditLines = readFileSync(join(dir, "payments-audit.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  const liveAudit = auditLines.find(
+    (e) => e.action === "filled_and_submitted" && e.spendRequestId === "lsrq_live_1",
+  );
+  assert.ok(liveAudit, "live audit entry must exist");
+  assert.equal(liveAudit.test, false);
+  assert.equal(liveAudit.providerModeConfirmed, false);
+  assert.equal(liveAudit.mode, "unconfirmed_live");
+});
+
 
 
 

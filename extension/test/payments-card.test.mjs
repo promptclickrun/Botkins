@@ -20,6 +20,7 @@ import {
   evaluateCardFillFrameUrl,
   isAllowedCardFillFrameUrl,
   isAllowedPaymentIframeHost,
+  wipeAskSecrets,
 } from "../src/browser-controller.mjs";
 import { DRIVER_VERSION, createDomDriver } from "../src/dom-driver.mjs";
 
@@ -922,7 +923,10 @@ test("Sentinel/Alfie #2, #3, #4, #5, #6 regressions: lock-before-PAN, frame/docu
         },
       },
       tabs: {
-        get: async (id) => ({ id, url: tabUrl, title: "Secret Checkout $35.00", active: true, windowId: 1 }),
+        get: async (id) =>
+          id === 8
+            ? { id: 8, url: "https://news.example/", title: "Public News", active: false, windowId: 1 }
+            : { id, url: tabUrl, title: "Secret Checkout $35.00", active: true, windowId: 1 },
         query: async () => [
           { id: 7, url: tabUrl, title: "Secret Checkout $35.00", active: true, windowId: 1 },
           { id: 8, url: "https://news.example/", title: "Public News", active: false, windowId: 1 },
@@ -1096,3 +1100,521 @@ test("Sentinel/Alfie #2, #3, #4, #5, #6 regressions: lock-before-PAN, frame/docu
     else globalThis.chrome = prevChrome;
   }
 });
+
+test("Round-2 #1, #2, #3, #4, #6, #7 regressions: durable lock, hydration/close, nested iframe & exact origin, checkout-scoped total, atomic tabs/wait, duplicate-ask wipe", async () => {
+  // ── #3a + #3b + #4: DOM-driver regressions ──────────────────────────────────────────────────
+  {
+    const nestedNumberInput = {
+      nodeType: 1,
+      tagName: "INPUT",
+      type: "text",
+      name: "cardnumber",
+      autocomplete: "cc-number",
+      id: "nested-cc",
+      value: "",
+      disabled: false,
+      readOnly: false,
+      style: {},
+      dataset: {},
+      attributes: new Map([["autocomplete", "cc-number"]]),
+      getAttribute(k) {
+        return this.attributes.get(k) ?? null;
+      },
+      closest() {
+        return null;
+      },
+      getBoundingClientRect: () => ({ width: 200, height: 32, top: 10, left: 10 }),
+      dispatchEvent() {},
+      focus() {},
+      blur() {},
+    };
+    const nestedIframeDoc = {
+      nodeType: 9,
+      body: {
+        tagName: "BODY",
+        children: [nestedNumberInput],
+        getAttribute: () => null,
+        getBoundingClientRect: () => ({ width: 300, height: 60 }),
+      },
+      querySelectorAll: () => [],
+    };
+    const nestedIframeEl = {
+      nodeType: 1,
+      tagName: "IFRAME",
+      contentDocument: nestedIframeDoc,
+      children: [],
+      getAttribute: () => null,
+      getBoundingClientRect: () => ({ width: 300, height: 60 }),
+    };
+
+    const makeTextNode = (text, opts = {}) => {
+      const el = {
+        nodeType: 1,
+        tagName: opts.tagName || "DIV",
+        type: opts.type || "",
+        id: opts.id || "",
+        className: opts.className || "",
+        textContent: text,
+        innerText: text,
+        children: opts.children || [],
+        parentElement: null,
+        form: opts.form || null,
+        disabled: false,
+        style: {},
+        dataset: {},
+        attributes: new Map(Object.entries(opts.attrs || {})),
+        getAttribute(k) {
+          return this.attributes.get(k) ?? null;
+        },
+        closest(sel) {
+          if (sel === "form") return this.form || (this.tagName === "FORM" ? this : null);
+          if (sel.includes("checkout") && /checkout/i.test(this.className || "")) return this;
+          return this.parentElement ? this.parentElement.closest?.(sel) ?? null : null;
+        },
+        matches(sel) {
+          if (sel === "button[type='submit']" || sel === "button, [role='button']") {
+            return this.tagName === "BUTTON";
+          }
+          if (sel === "button, input[type='submit'], input[type='button'], [role='button']") {
+            return this.tagName === "BUTTON" || (this.tagName === "INPUT" && this.type === "submit");
+          }
+          if (sel.includes("total") && /total/i.test(this.className || "")) return true;
+          return false;
+        },
+        querySelectorAll(sel) {
+          const out = [];
+          const walk = (n) => {
+            if (!n) return;
+            for (const c of n.children || []) {
+              if (c.matches?.(sel)) out.push(c);
+              walk(c);
+            }
+          };
+          walk(this);
+          return out;
+        },
+        getBoundingClientRect: () => ({ width: 120, height: 32, top: 10, left: 10 }),
+        click() {
+          this.clicked = true;
+        },
+        dispatchEvent() {},
+        addEventListener() {},
+        removeEventListener() {},
+        focus() {},
+      };
+      for (const c of el.children) c.parentElement = el;
+      return el;
+    };
+
+    // Unrelated form carries $35.00, while submitting checkout form has NO total (and button has no price)
+    const unrelatedForm = makeTextNode("", { tagName: "FORM" });
+    const unrelatedTotal = makeTextNode("Total $35.00 USD", {
+      tagName: "DIV",
+      className: "order-total",
+      form: unrelatedForm,
+    });
+    unrelatedForm.children = [unrelatedTotal];
+    unrelatedTotal.parentElement = unrelatedForm;
+
+    const checkoutForm = makeTextNode("", {
+      tagName: "FORM",
+      attrs: { action: "https://shop.example/checkout/pay" },
+    });
+    const payButton = makeTextNode("Pay now", {
+      tagName: "BUTTON",
+      type: "submit",
+      form: checkoutForm,
+    });
+    checkoutForm.children = [payButton];
+    payButton.parentElement = checkoutForm;
+
+    const checkoutWrapper = makeTextNode("", {
+      tagName: "DIV",
+      className: "checkout-wrapper",
+      children: [unrelatedForm, checkoutForm, nestedIframeEl],
+    });
+    const docLevelTotal = makeTextNode("Total $35.00 USD", {
+      tagName: "DIV",
+      className: "grand-total",
+    });
+
+    const fakeBody = makeTextNode("", { tagName: "BODY", children: [checkoutWrapper, docLevelTotal] });
+    const fakeDoc = {
+      nodeType: 9,
+      readyState: "complete",
+      baseURI: "https://shop.example/checkout",
+      documentElement: fakeBody,
+      body: fakeBody,
+      getElementsByTagName: () => [],
+      querySelector: () => null,
+      querySelectorAll(sel) {
+        return this.body.querySelectorAll(sel);
+      },
+    };
+    const fakeWin = {
+      top: null,
+      isSecureContext: true,
+      location: { href: "https://shop.example/checkout", origin: "https://shop.example", protocol: "https:" },
+      document: fakeDoc,
+      getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }),
+      Element: Object,
+      HTMLElement: Object,
+      HTMLInputElement: class {},
+      HTMLTextAreaElement: class {},
+      HTMLSelectElement: class {},
+      HTMLButtonElement: class {},
+      HTMLFormElement: class {},
+      HTMLIFrameElement: class {},
+      Event: class {
+        constructor(t) {
+          this.type = t;
+        }
+      },
+      MouseEvent: class {
+        constructor(t) {
+          this.type = t;
+        }
+      },
+      PointerEvent: class {
+        constructor(t) {
+          this.type = t;
+        }
+      },
+      InputEvent: class {
+        constructor(t) {
+          this.type = t;
+        }
+      },
+    };
+    fakeWin.top = fakeWin;
+    const driver = createDomDriver(fakeWin, fakeDoc);
+
+    // #3a: inspectCardFields must NOT recurse into nested same-origin <iframe> elements
+    const inspected = driver.inspectCardFields({ expectedFrameOrigin: "https://shop.example" });
+    assert.equal(inspected.ok, true);
+    assert.deepEqual(inspected.fields, [], "nested same-origin iframe inputs must NOT be traversed");
+
+    // #4: submitCheckoutVerified must refuse (total_unreadable) — must NOT fall back to unrelated form or doc total
+    const noTotalRes = driver.submitCheckoutVerified({
+      expectedAmount: 3500,
+      currency: "usd",
+      expectedTopOrigin: "https://shop.example",
+      expectedFrameOrigin: "https://shop.example",
+    });
+    assert.equal(noTotalRes.submitted, false);
+    assert.equal(noTotalRes.submitRefused, "total_unreadable", "must refuse when checkout form has no total");
+    assert.equal(payButton.clicked, undefined);
+
+    // #3b: Add unambiguous total inside checkoutForm, then test sibling-subdomain & different-port rejection
+    const formTotal = makeTextNode("Total $35.00 USD", {
+      tagName: "DIV",
+      className: "order-total",
+      form: checkoutForm,
+    });
+    checkoutForm.children.push(formTotal);
+    formTotal.parentElement = checkoutForm;
+
+    checkoutForm.attributes.set("action", "https://sub.shop.example/pay");
+    const subRes = driver.submitCheckoutVerified({
+      expectedAmount: 3500,
+      currency: "usd",
+      expectedTopOrigin: "https://shop.example",
+      expectedFrameOrigin: "https://shop.example",
+    });
+    assert.equal(subRes.submitted, false);
+    assert.equal(subRes.submitRefused, "cross_site_action", "sibling subdomain form action must be refused");
+
+    checkoutForm.attributes.set("action", "https://shop.example:8443/pay");
+    const portRes = driver.submitCheckoutVerified({
+      expectedAmount: 3500,
+      currency: "usd",
+      expectedTopOrigin: "https://shop.example",
+      expectedFrameOrigin: "https://shop.example",
+    });
+    assert.equal(portRes.submitted, false);
+    assert.equal(portRes.submitRefused, "cross_site_action", "different-port form action must be refused");
+
+    // Exact origin passes
+    checkoutForm.attributes.set("action", "https://shop.example/checkout/pay");
+    const exactRes = driver.submitCheckoutVerified({
+      expectedAmount: 3500,
+      currency: "usd",
+      expectedTopOrigin: "https://shop.example",
+      expectedFrameOrigin: "https://shop.example",
+    });
+    assert.equal(exactRes.submitted, true, "exact merchant origin form action must succeed");
+  }
+
+  // ── #1, #2, #6: BrowserController / TabLockRegistry regressions ──────────────────────────────
+  const prevChrome = globalThis.chrome;
+  try {
+    let sessionStore = {};
+    let failSet = false;
+    let failGet = false;
+    let failCloseTab = false;
+    let failFrame2Fill = false;
+    let fillCalls = [];
+    let removeCalls = 0;
+    let onRemovedListeners = [];
+    let onUpdatedListeners = [];
+    let onCommittedListeners = [];
+
+    globalThis.chrome = {
+      runtime: { id: "botkins-test-ext-id", lastError: null },
+      storage: {
+        session: {
+          get: async (key) => {
+            if (failGet) throw new Error("transient storage.session.get failure");
+            return { [key]: sessionStore[key] };
+          },
+          set: async (obj) => {
+            if (failSet) throw new Error("storage.session.set quota/write failure");
+            Object.assign(sessionStore, obj);
+          },
+          remove: async (key) => {
+            delete sessionStore[key];
+          },
+        },
+      },
+      tabs: {
+        get: async (id) => ({ id, url: "https://shop.example/checkout", title: "Checkout $35", active: true, windowId: 1 }),
+        query: async () => [{ id: 11, url: "https://shop.example/checkout", title: "Checkout $35", active: true, windowId: 1 }],
+        remove: async () => {
+          removeCalls += 1;
+          if (failCloseTab) throw new Error("chrome.tabs.remove rejected");
+        },
+        onRemoved: { addListener: (fn) => onRemovedListeners.push(fn), removeListener: () => {} },
+        onUpdated: { addListener: (fn) => onUpdatedListeners.push(fn), removeListener: () => {} },
+      },
+      webNavigation: {
+        getAllFrames: async () => [
+          { frameId: 0, documentId: "doc_top_1", url: "https://shop.example/checkout" },
+          { frameId: 1, documentId: "doc_f1_1", url: "https://js.stripe.com/v3/elements-inner-card-number.html" },
+          { frameId: 2, documentId: "doc_f2_1", url: "https://js.stripe.com/v3/elements-inner-card-cvc.html" },
+        ],
+        onCommitted: { addListener: (fn) => onCommittedListeners.push(fn), removeListener: () => {} },
+      },
+      debugger: { onDetach: { addListener: () => {} } },
+      scripting: {
+        executeScript: async ({ target, files, args }) => {
+          if (files) return [{ frameId: target.frameIds?.[0] ?? 0, result: null }];
+          const [method] = args || [];
+          const docId = target.documentIds?.[0];
+          const fid = docId === "doc_f1_1" ? 1 : docId === "doc_f2_1" ? 2 : target.frameIds?.[0] ?? 0;
+          if (method === "inspectCardFields") {
+            if (fid === 0) return [{ frameId: 0, result: { ok: true, isTop: true, fields: [], hasSubmit: true, pageTotal: 3500 } }];
+            if (fid === 1) return [{ frameId: 1, result: { ok: true, isTop: false, fields: ["number"], hasSubmit: false } }];
+            if (fid === 2) return [{ frameId: 2, result: { ok: true, isTop: false, fields: ["cvc"], hasSubmit: false } }];
+          }
+          if (method === "verifyCheckoutTotal") {
+            return [{ frameId: fid, result: { ok: true, pageTotal: 3500 } }];
+          }
+          if (method === "markPaymentLocked") {
+            return [{ frameId: fid, result: { ok: true, docToken: "tok_top_1" } }];
+          }
+          if (method === "fillCardFields") {
+            fillCalls.push(fid);
+            if (failFrame2Fill && fid === 2) throw new Error("injected frame 2 failure");
+            return [{ frameId: fid, result: { ok: true, filledKinds: fid === 1 ? ["number"] : ["cvc"] } }];
+          }
+          if (method === "submitCheckoutVerified") {
+            return [{ frameId: 0, result: { ok: true, submitted: true, pageTotal: 3500 } }];
+          }
+          if (method === "checkSecretState") {
+            return [{ frameId: 0, result: { present: true, paymentLocked: true, docToken: "tok_top_1" } }];
+          }
+          if (method === "snapshot") {
+            return [{ frameId: 0, result: { text: "Checkout $35", url: "https://shop.example/checkout", title: "Checkout" } }];
+          }
+          return [{ frameId: fid, result: { ok: true } }];
+        },
+      },
+    };
+
+    const getSettings = async () => ({ enabled: true, mode: "all", pausedTabIds: [] });
+    const registry = new TabLockRegistry();
+    const ctrl = new BrowserController({ getSettings, lockRegistry: registry });
+
+    // #1a: storage.session.set failure MUST fail closed BEFORE dispatching any PAN
+    failSet = true;
+    fillCalls = [];
+    await assert.rejects(
+      () =>
+        ctrl.runPaymentCardFill({
+          tabId: 11,
+          origin: "https://shop.example",
+          expectedAmount: 3500,
+          currency: "usd",
+          submit: true,
+          card: { number: "4242424242424242", expMonth: 4, expYear: 2028, cvc: "739" },
+        }),
+      (err) => err.secureCode === "payment_lock_failed",
+      "storage.session.set failure must fail closed with payment_lock_failed",
+    );
+    assert.deepEqual(fillCalls, [], "NO fillCardFields call may run when durable lock persistence fails");
+    assert.equal(registry.secretTabs.get(11), undefined, "failed mark must not leave stale in-memory entry");
+
+    // #1b: missing chrome.storage.session in MV3 runtime (chrome.runtime.id present) MUST also fail closed
+    const savedSession = globalThis.chrome.storage.session;
+    delete globalThis.chrome.storage.session;
+    const regNoSession = new TabLockRegistry();
+    const ctrlNoSession = new BrowserController({ getSettings, lockRegistry: regNoSession });
+    await assert.rejects(
+      () =>
+        ctrlNoSession.runPaymentCardFill({
+          tabId: 11,
+          origin: "https://shop.example",
+          expectedAmount: 3500,
+          currency: "usd",
+          submit: true,
+          card: { number: "4242424242424242", expMonth: 4, expYear: 2028, cvc: "739" },
+        }),
+      (err) => err.secureCode === "payment_lock_failed",
+      "missing chrome.storage.session in MV3 runtime must fail closed",
+    );
+    assert.deepEqual(fillCalls, [], "NO fillCardFields call may run without chrome.storage.session in MV3");
+    globalThis.chrome.storage.session = savedSession;
+
+    // #1c: Post-lock failure retains payment lock AND propagates secretTabProtected: true
+    failSet = false;
+    failFrame2Fill = true;
+    fillCalls = [];
+    let postLockErr = null;
+    try {
+      await ctrl.runPaymentCardFill({
+        tabId: 11,
+        origin: "https://shop.example",
+        expectedAmount: 3500,
+        currency: "usd",
+        submit: true,
+        card: { number: "4242424242424242", expMonth: 4, expYear: 2028, cvc: "739" },
+      });
+    } catch (e) {
+      postLockErr = e;
+    }
+    assert.ok(postLockErr, "post-lock failure must reject");
+    assert.equal(postLockErr.secretTabProtected, true, "post-lock error must propagate secretTabProtected: true");
+    assert.equal(registry.secretTabs.get(11)?.paymentToken, true, "payment lock must be retained after post-lock failure");
+
+    // #2a: Stale generation clear CANNOT wipe current lock
+    const currentGen = registry.secretTabs.get(11).lockGen;
+    await registry.clear(11, { lockGen: currentGen - 1 });
+    assert.equal(registry.secretTabs.get(11)?.paymentToken, true, "stale lockGen must NOT clear a newer lock");
+
+    // #2b: SW restart with transient storage.session.get failure must leave hydrated=false and DENY reads
+    failGet = true;
+    const restartedRegistry = new TabLockRegistry();
+    const restartedCtrl = new BrowserController({ getSettings, lockRegistry: restartedRegistry });
+    await assert.rejects(
+      () => restartedCtrl.run("browser_snapshot", { tabId: 11 }),
+      /storage|hydrat|lock|secret|payment/i,
+      "transient storage read failure on SW restart must fail closed, never unlock",
+    );
+    assert.equal(restartedRegistry.hydrated, false, "hydrated must remain false after read failure");
+
+    // Once storage recovers, hydration succeeds and enforces persisted payment lock
+    failGet = false;
+    await assert.rejects(
+      () => restartedCtrl.run("browser_snapshot", { tabId: 11 }),
+      /payment|locked/i,
+      "persisted payment lock must be enforced once hydration recovers",
+    );
+    assert.equal(restartedRegistry.hydrated, true);
+
+    // #2c: browser_close_tab must NOT clear payment lock if chrome.tabs.remove fails
+    failCloseTab = true;
+    await assert.rejects(
+      () => restartedCtrl.run("browser_close_tab", { tabId: 11 }),
+      /chrome\.tabs\.remove rejected/,
+    );
+    assert.equal(restartedRegistry.secretTabs.get(11)?.paymentToken, true, "lock must stay active when tabs.remove fails");
+
+    failCloseTab = false;
+    const closed = await restartedCtrl.run("browser_close_tab", { tabId: 11 });
+    assert.equal(closed.closed, true);
+    assert.equal(restartedRegistry.secretTabs.get(11), undefined, "lock clears only after confirmed chrome.tabs.remove success");
+
+    // #6: browser_tabs and browser_wait run per-tab check+read atomically inside withTabLock(tabId)
+    let holdLockRelease = null;
+    const holdLockStarted = new Promise((resolve) => {
+      void restartedRegistry.withTabLock(11, async () => {
+        resolve();
+        await new Promise((r) => {
+          holdLockRelease = r;
+        });
+        await restartedRegistry.mark(11, {
+          origin: "https://shop.example",
+          paymentToken: true,
+          docToken: "tok_atomic",
+          documentId: "doc_top_1",
+        });
+      });
+    });
+    await holdLockStarted;
+
+    // Launch browser_tabs and browser_wait while withTabLock(11) is held (before mark completes)
+    let tabsResolvedBeforeUnlock = false;
+    const tabsPromise = restartedCtrl.run("browser_tabs", {}).then((res) => {
+      tabsResolvedBeforeUnlock = true;
+      return res;
+    });
+    const waitResultPromise = restartedCtrl
+      .run("browser_wait", { tabId: 11, text: "Checkout", timeoutMs: 1000 })
+      .then(
+        (res) => ({ ok: true, res }),
+        (err) => ({ ok: false, err }),
+      );
+
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(tabsResolvedBeforeUnlock, false, "browser_tabs must wait for in-flight withTabLock(11)");
+
+    // Release the lock AFTER marking tab 11 payment-locked; both tabs & wait must observe the lock
+    holdLockRelease();
+    const tabsRes = await tabsPromise;
+    assert.equal(tabsRes.tabs[0].title, "[Redacted]", "browser_tabs must observe lock committed in withTabLock");
+    assert.equal(tabsRes.tabs[0].url, "", "browser_tabs must redact URL on locked payment tab");
+    const waitOutcome = await waitResultPromise;
+    assert.equal(waitOutcome.ok, false, "browser_wait poll must observe lock committed in withTabLock");
+    assert.match(String(waitOutcome.err?.message || ""), /payment|locked/i);
+  } finally {
+    if (prevChrome === undefined) delete globalThis.chrome;
+    else globalThis.chrome = prevChrome;
+  }
+
+  // ── #7: Duplicate-ask wipe helper & background.mjs skip-path wiring ─────────────────────────
+  const cardAsk = {
+    id: "ask_dup_1",
+    tool: "payment.cardFill",
+    args: {
+      tabId: 11,
+      card: {
+        number: "4242424242429876",
+        cvc: "739",
+        cardholderName: "Colt Coan",
+        postalCode: "78701",
+        expMonth: 4,
+        expYear: 2028,
+        billing_address: { postal_code: "78701", line1: "123 Main" },
+      },
+    },
+  };
+  const cardRef = cardAsk.args.card;
+  wipeAskSecrets(cardAsk);
+  assert.equal(cardAsk.args.card, undefined);
+  assert.equal(cardRef.number, undefined);
+  assert.equal(cardRef.cvc, undefined);
+  assert.equal(cardRef.expMonth, 0);
+  assert.equal(cardRef.billing_address, undefined);
+
+  const lptAsk = { id: "ask_dup_2", tool: "payment.lptFill", args: { token: "lpt_secret_123" } };
+  wipeAskSecrets(lptAsk);
+  assert.equal(lptAsk.args.token, undefined);
+
+  const bgSrc = readFileSync(join(extRoot, "src", "background.mjs"), "utf8");
+  assert.match(
+    bgSrc,
+    /if\s*\(!ask\?\.id\s*\|\|\s*handledAsks\.has\(ask\.id\)\)\s*\{\s*wipeAskSecrets\(ask\);/,
+    "background.mjs must wipe ask secrets on the duplicate-ask skip path",
+  );
+});
+

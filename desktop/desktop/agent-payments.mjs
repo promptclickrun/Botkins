@@ -155,32 +155,45 @@ function verifyApprovedSpendRequestMatchesState(retrieved, state) {
   if (!retrieved || typeof retrieved !== "object") {
     throw new Error("Spend request was not found in Link.");
   }
-  if (retrieved.id && String(retrieved.id) !== String(state.spendRequestId)) {
+  if (typeof retrieved.id !== "string" || !retrieved.id.trim() || retrieved.id.trim() !== String(state.spendRequestId)) {
     throw new Error("Refused payment fill: retrieved spend request ID does not match the approved handle.");
   }
   if (retrieved.status !== "approved") {
-    throw new Error(`Cannot fill checkout: spend request status is "${retrieved.status}", expected "approved".`);
+    // Fixed error message so arbitrary upstream status strings cannot leak pre-registration.
+    throw new Error("Cannot fill checkout: spend request is not approved.");
   }
-  const retrievedType = retrieved.credential_type || (retrieved.merchant_account_id ? "link_pay_token" : state.credentialType);
+  const retrievedType = typeof retrieved.credential_type === "string" ? retrieved.credential_type.trim() : "";
   if (retrievedType !== state.credentialType) {
     throw new Error("Refused payment fill: retrieved credential type does not match the approved spend request.");
   }
-  if (!Number.isInteger(Number(retrieved.amount)) || Number(retrieved.amount) !== Number(state.amount)) {
+  if (
+    retrieved.amount === null ||
+    retrieved.amount === undefined ||
+    retrieved.amount === "" ||
+    !Number.isInteger(Number(retrieved.amount)) ||
+    Number(retrieved.amount) !== Number(state.amount)
+  ) {
     throw new Error("Refused payment fill: retrieved approved amount does not match local spend request state.");
   }
   if (typeof retrieved.currency !== "string" || retrieved.currency.trim().toLowerCase() !== state.currency) {
     throw new Error("Refused payment fill: retrieved approved currency does not match local spend request state.");
   }
   if (state.credentialType === "card") {
-    if (retrieved.merchant_url && state.merchantUrl) {
-      const retrievedOrigin = urlOrigin(retrieved.merchant_url);
-      const stateOrigin = urlOrigin(state.merchantUrl);
-      if (!retrievedOrigin || !stateOrigin || retrievedOrigin !== stateOrigin) {
-        throw new Error("Refused payment fill: retrieved merchant URL does not match the approved merchant origin.");
-      }
+    if (typeof retrieved.merchant_url !== "string" || !retrieved.merchant_url.trim() || !state.merchantUrl) {
+      throw new Error("Refused payment fill: retrieved merchant URL is missing or does not match the approved merchant origin.");
     }
-  } else if (retrieved.merchant_account_id && state.merchantAccountId) {
-    if (String(retrieved.merchant_account_id) !== String(state.merchantAccountId)) {
+    const retrievedOrigin = urlOrigin(retrieved.merchant_url);
+    const stateOrigin = urlOrigin(state.merchantUrl);
+    if (!retrievedOrigin || !stateOrigin || retrievedOrigin !== stateOrigin) {
+      throw new Error("Refused payment fill: retrieved merchant URL does not match the approved merchant origin.");
+    }
+  } else if (state.credentialType === "link_pay_token") {
+    if (
+      typeof retrieved.merchant_account_id !== "string" ||
+      !retrieved.merchant_account_id.trim() ||
+      !state.merchantAccountId ||
+      retrieved.merchant_account_id.trim() !== String(state.merchantAccountId).trim()
+    ) {
       throw new Error("Refused payment fill: retrieved merchant account ID does not match the approved spend request.");
     }
   }
@@ -196,7 +209,9 @@ function verifyApprovedSpendRequestMatchesState(retrieved, state) {
   if (expectedTest && !hasExplicitTest && !hasExplicitLivemode) {
     throw new Error("Refused payment fill: Link did not confirm test mode on the retrieved spend request.");
   }
-  return expectedTest;
+  const providerModeConfirmed = hasExplicitTest || hasExplicitLivemode;
+  const mode = providerModeConfirmed ? (expectedTest ? "test" : "live") : "unconfirmed_live";
+  return { test: expectedTest, providerModeConfirmed, mode };
 }
 
 const text = { type: "string" };
@@ -558,6 +573,8 @@ export class AgentPayments {
     }
     const out = new Error(msg);
     if (err && typeof err === "object" && "code" in err) out.code = err.code;
+    if (err && typeof err === "object" && "secureCode" in err) out.secureCode = err.secureCode;
+    if (err && typeof err === "object" && err.secretTabProtected === true) out.secretTabProtected = true;
     return out;
   }
 
@@ -1132,7 +1149,7 @@ export class AgentPayments {
         let retrievedCard = null;
         let activeSecrets = [];
         let activeCvcs = [];
-        let verifiedTest = state.test === true;
+        let modeInfo = { test: state.test === true, providerModeConfirmed: false, mode: state.test === true ? "test" : "unconfirmed_live" };
         try {
           let outcome;
           if (isCard) {
@@ -1142,7 +1159,7 @@ export class AgentPayments {
               signal: controller.signal,
             });
             retrievedCard = retrieved?.card && typeof retrieved.card === "object" ? retrieved.card : null;
-            verifiedTest = verifyApprovedSpendRequestMatchesState(retrieved, state);
+            modeInfo = verifyApprovedSpendRequestMatchesState(retrieved, state);
 
             const panDigits = typeof retrievedCard?.number === "string"
               ? retrievedCard.number.replace(/\D/g, "")
@@ -1209,7 +1226,7 @@ export class AgentPayments {
               include: ["link_pay_token"],
               signal: controller.signal,
             });
-            verifiedTest = verifyApprovedSpendRequestMatchesState(retrieved, state);
+            modeInfo = verifyApprovedSpendRequestMatchesState(retrieved, state);
             token = typeof retrieved.link_pay_token === "string" ? retrieved.link_pay_token : "";
             if (!token) {
               throw new Error("Link did not return a Link Pay Token for this approved spend request. Check status or re-request.");
@@ -1274,7 +1291,9 @@ export class AgentPayments {
               botName: bot.name,
               cardBrand: state.cardBrand ?? undefined,
               cardLast4: state.cardLast4 ?? undefined,
-              test: verifiedTest,
+              test: modeInfo.test,
+              providerModeConfirmed: modeInfo.providerModeConfirmed,
+              mode: modeInfo.mode,
               note: `Page total ${pageTotal ?? "unknown"} != approved ${state.amount}`,
             });
             return JSON.stringify({
@@ -1307,7 +1326,9 @@ export class AgentPayments {
               botName: bot.name,
               cardBrand: state.cardBrand ?? undefined,
               cardLast4: state.cardLast4 ?? undefined,
-              test: verifiedTest,
+              test: modeInfo.test,
+              providerModeConfirmed: modeInfo.providerModeConfirmed,
+              mode: modeInfo.mode,
             });
             return JSON.stringify({
               applied: outcome.filled === true,
@@ -1337,7 +1358,9 @@ export class AgentPayments {
               botName: bot.name,
               cardBrand: state.cardBrand ?? undefined,
               cardLast4: state.cardLast4 ?? undefined,
-              test: verifiedTest,
+              test: modeInfo.test,
+              providerModeConfirmed: modeInfo.providerModeConfirmed,
+              mode: modeInfo.mode,
             });
             return JSON.stringify({
               applied: outcome.filled === true,
@@ -1373,7 +1396,9 @@ export class AgentPayments {
               botName: bot.name,
               cardBrand: state.cardBrand ?? undefined,
               cardLast4: state.cardLast4 ?? undefined,
-              test: verifiedTest,
+              test: modeInfo.test,
+              providerModeConfirmed: modeInfo.providerModeConfirmed,
+              mode: modeInfo.mode,
             });
             return JSON.stringify({
               applied: outcome.filled === true,
@@ -1411,7 +1436,9 @@ export class AgentPayments {
             botName: bot.name,
             cardBrand: state.cardBrand ?? undefined,
             cardLast4: state.cardLast4 ?? undefined,
-            test: verifiedTest,
+            test: modeInfo.test,
+            providerModeConfirmed: modeInfo.providerModeConfirmed,
+            mode: modeInfo.mode,
           });
 
           return JSON.stringify({

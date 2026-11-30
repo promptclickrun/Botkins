@@ -13,7 +13,7 @@ import {
   profileConnect,
   relayFetch,
 } from "./link-bridge.mjs";
-import { BrowserController, TabLockRegistry } from "./browser-controller.mjs";
+import { BrowserController, TabLockRegistry, wipeAskSecrets } from "./browser-controller.mjs";
 import {
   DEFAULT_SETTINGS,
   defaultDeviceName,
@@ -109,7 +109,10 @@ async function ensureHostConnected(serverId, pairing) {
     },
     onAsks: (asks) => {
       for (const ask of asks) {
-        if (!ask?.id || handledAsks.has(ask.id)) continue;
+        if (!ask?.id || handledAsks.has(ask.id)) {
+          wipeAskSecrets(ask);
+          continue;
+        }
         handledAsks.add(ask.id);
         if (handledAsks.size > 500) {
           const oldest = handledAsks.values().next().value;
@@ -145,42 +148,12 @@ async function executeAsk(serverId, client, controller, ask) {
     if (err && typeof err === "object" && typeof err.secureCode === "string") {
       payload.code = err.secureCode;
     }
+    if (err && typeof err === "object" && err.secretTabProtected === true) {
+      payload.secretTabProtected = true;
+    }
     await client.answerAsk(ask.id, payload).catch(() => {});
   } finally {
-    if (ask.tool === "secure.fill" && Array.isArray(ask.args?.fields)) {
-      for (const f of ask.args.fields) {
-        if (f && typeof f === "object") f.value = "";
-      }
-      ask.args.fields.length = 0;
-    }
-    if (ask.tool === "payment.lptFill" && ask.args && typeof ask.args === "object") {
-      ask.args.token = "";
-      delete ask.args.token;
-    }
-    if (ask.tool === "payment.cardFill" && ask.args && typeof ask.args === "object") {
-      const card = ask.args.card;
-      if (card && typeof card === "object") {
-        if ("number" in card) {
-          card.number = "";
-          delete card.number;
-        }
-        if ("cvc" in card) {
-          card.cvc = "";
-          delete card.cvc;
-        }
-        if ("cardholderName" in card) {
-          card.cardholderName = "";
-          delete card.cardholderName;
-        }
-        if ("postalCode" in card) {
-          card.postalCode = "";
-          delete card.postalCode;
-        }
-        if ("expMonth" in card) card.expMonth = 0;
-        if ("expYear" in card) card.expYear = 0;
-      }
-      delete ask.args.card;
-    }
+    wipeAskSecrets(ask);
   }
 }
 

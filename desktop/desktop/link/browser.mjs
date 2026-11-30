@@ -244,13 +244,21 @@ export const BROWSER_TOOLS = [
 ];
 
 const BY_NAME = new Map(BROWSER_TOOLS.map((tool) => [tool.name, tool]));
-const SAFE_SECURE_CODES = new Set(["origin_mismatch", "password_type_mismatch", "type_mismatch", "disallowed_payment_iframe", "frame_changed"]);
+const SAFE_SECURE_CODES = new Set([
+  "origin_mismatch",
+  "password_type_mismatch",
+  "type_mismatch",
+  "disallowed_payment_iframe",
+  "frame_changed",
+  "payment_lock_failed",
+]);
 const SAFE_PAYMENT_ERROR_MESSAGES = new Map([
   ["origin_mismatch", "Refused payment action: tab origin does not match the approved merchant origin."],
   ["disallowed_payment_iframe", "Refused virtual card fill: checkout contains a payment iframe from a host outside the allow-list."],
   ["password_type_mismatch", "Refused payment action: target input type mismatch."],
   ["type_mismatch", "Refused payment action: target field type mismatch."],
   ["frame_changed", "Refused payment action: payment frame identity changed before filling."],
+  ["payment_lock_failed", "Refused payment action: browser could not persist the payment tab lock."],
   ["cross_site_action", "Refused payment action: checkout form targets an unapproved site."],
   ["origin_changed", "Refused payment action: page origin changed during checkout."],
   ["amount_mismatch", "Refused payment action: checkout total did not match the approved amount."],
@@ -852,6 +860,9 @@ export class BrowserTools {
         const error = new Error(safeMessage);
         if (SAFE_SECURE_CODES.has(rawCode) || SAFE_PAYMENT_ERROR_MESSAGES.has(rawCode)) {
           error.secureCode = rawCode;
+        }
+        if (answer?.secretTabProtected === true) {
+          error.secretTabProtected = true;
         }
         return entry.reject(error);
       }

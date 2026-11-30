@@ -618,13 +618,28 @@ function normalizeUserInfo(raw, { allowLoopback = false } = {}) {
 
 function spendRequestTermsMatch(req, expected) {
   if (!isPlainObject(req)) return false;
-  if (req.amount !== undefined && Number(req.amount) !== Number(expected.amount)) return false;
-  if (req.currency !== undefined && String(req.currency).toLowerCase() !== String(expected.currency).toLowerCase()) {
+  if (typeof req.id !== "string" || !req.id.trim()) return false;
+  if (
+    req.amount === null ||
+    req.amount === undefined ||
+    req.amount === "" ||
+    !Number.isInteger(Number(req.amount)) ||
+    Number(req.amount) !== Number(expected.amount)
+  ) {
     return false;
   }
-  const reqType = req.credential_type || (req.merchant_account_id ? "link_pay_token" : undefined);
-  if (reqType && expected.credentialType && reqType !== expected.credentialType) return false;
-  if (expected.credentialType === "card" && req.merchant_url && expected.merchantUrl) {
+  if (
+    typeof req.currency !== "string" ||
+    !req.currency.trim() ||
+    req.currency.trim().toLowerCase() !== String(expected.currency || "").trim().toLowerCase()
+  ) {
+    return false;
+  }
+  const expectedType = typeof expected.credentialType === "string" ? expected.credentialType.trim() : "";
+  const reqType = typeof req.credential_type === "string" ? req.credential_type.trim() : "";
+  if (!expectedType || reqType !== expectedType) return false;
+  if (expectedType === "card") {
+    if (typeof req.merchant_url !== "string" || !req.merchant_url.trim() || !expected.merchantUrl) return false;
     try {
       const a = new URL(req.merchant_url);
       const b = new URL(expected.merchantUrl);
@@ -632,14 +647,35 @@ function spendRequestTermsMatch(req, expected) {
     } catch {
       return false;
     }
-  }
-  if (expected.credentialType === "link_pay_token" && req.merchant_account_id && expected.merchantAccountId) {
-    if (String(req.merchant_account_id) !== String(expected.merchantAccountId)) return false;
+  } else if (expectedType === "link_pay_token") {
+    if (
+      typeof req.merchant_account_id !== "string" ||
+      !req.merchant_account_id.trim() ||
+      !expected.merchantAccountId ||
+      req.merchant_account_id.trim() !== String(expected.merchantAccountId).trim()
+    ) {
+      return false;
+    }
+  } else {
+    return false;
   }
   const expectedTest = expected.test === true;
-  if (typeof req.test === "boolean" && req.test !== expectedTest) return false;
-  if (typeof req.livemode === "boolean" && req.livemode === expectedTest) return false;
+  const hasTest = typeof req.test === "boolean";
+  const hasLivemode = typeof req.livemode === "boolean";
+  if (hasTest && req.test !== expectedTest) return false;
+  if (hasLivemode && req.livemode === expectedTest) return false;
+  if (expectedTest && !hasTest && !hasLivemode) return false;
   return true;
+}
+
+function isSparseSpendRequest(req) {
+  if (!isPlainObject(req)) return false;
+  return (
+    req.amount === undefined ||
+    req.currency === undefined ||
+    req.credential_type === undefined ||
+    (req.merchant_url === undefined && req.merchant_account_id === undefined)
+  );
 }
 
 const SAFE_CREDENTIAL_RETRIEVE_CODES = new Set([
@@ -1203,14 +1239,19 @@ export class LinkWallet {
     const { status, data, rawBody } = await this.#apiFetch("POST", "/spend_requests", { body, signal });
     if (status < 200 || status >= 300 || !isPlainObject(data)) {
       const dup = data?.error?.duplicate_spend_request;
-      if (isPlainObject(dup) && typeof dup.id === "string") {
-        if (!spendRequestTermsMatch(dup, input)) {
+      if (isPlainObject(dup) && typeof dup.id === "string" && dup.id.trim()) {
+        let candidate = dup;
+        if (!spendRequestTermsMatch(candidate, input) && isSparseSpendRequest(candidate)) {
+          const fetched = await this.retrieveSpendRequest(dup.id, { signal }).catch(() => null);
+          if (isPlainObject(fetched)) candidate = fetched;
+        }
+        if (!spendRequestTermsMatch(candidate, input)) {
           throw new LinkWalletError(
-            "An existing spend request with this ID has conflicting payment terms.",
+            "An existing spend request with this ID has conflicting or unverified payment terms.",
             { code: "duplicate_spend_request_conflict", status: 409 },
           );
         }
-        return { request: dup, idempotencyKey, duplicate: true };
+        return { request: candidate, idempotencyKey, duplicate: true };
       }
       throw new LinkWalletError(`Failed to create spend request (${status}): ${extractApiError(data, rawBody)}`, {
         code: extractOAuthErrorCode(data) || "create_spend_request_failed",
@@ -1269,8 +1310,21 @@ export class LinkWallet {
       ));
     } catch (err) {
       if (requestsCredential) {
-        if (err instanceof LinkWalletError && (err.code === "not_connected" || err.code === "vault_locked" || err.code === "token_refresh_failed")) {
-          throw err;
+        if (err instanceof LinkWalletError && err.code === "not_connected") {
+          throw new LinkWalletError("Link wallet is not connected.", { code: "not_connected" });
+        }
+        if (err instanceof LinkWalletError && err.code === "vault_locked") {
+          throw new LinkWalletError("Vault is locked. Unlock Botkins to retrieve the approved payment credential.", {
+            code: "vault_locked",
+          });
+        }
+        if (
+          err instanceof LinkWalletError &&
+          (err.code === "token_refresh_failed" || err.code === "refresh_failed" || err.code === "invalid_grant")
+        ) {
+          throw new LinkWalletError("Link wallet session could not be refreshed. Reconnect Link in Settings.", {
+            code: err.code === "invalid_grant" ? "invalid_grant" : "token_refresh_failed",
+          });
         }
         throw new LinkWalletError("Link could not retrieve the approved payment credential.", {
           code: "retrieve_spend_request_failed",
@@ -1461,6 +1515,8 @@ export class LinkWallet {
       ...(entry.cardLast4 && /^\d{4}$/.test(String(entry.cardLast4)) && { cardLast4: String(entry.cardLast4) }),
       ...(normalizeCardBrand(entry.cardBrand) && { cardBrand: normalizeCardBrand(entry.cardBrand) }),
       test: entry.test === true,
+      ...(typeof entry.providerModeConfirmed === "boolean" && { providerModeConfirmed: entry.providerModeConfirmed }),
+      ...(typeof entry.mode === "string" && ["test", "live", "unconfirmed_live"].includes(entry.mode) && { mode: entry.mode }),
       ...(entry.note && { note: cleanLine(redactPaymentSecrets(entry.note), 240) }),
       at: Number.isFinite(entry.at) ? entry.at : this.now(),
     };

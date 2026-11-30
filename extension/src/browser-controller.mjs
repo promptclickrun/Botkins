@@ -412,6 +412,42 @@ function frameTargetOptions(frame) {
   return { frameIds: [typeof frame?.frameId === "number" ? frame.frameId : 0] };
 }
 
+export function wipeAskSecrets(ask) {
+  if (!ask || typeof ask !== "object" || !ask.args || typeof ask.args !== "object") return;
+  if (ask.tool === "secure.fill" && Array.isArray(ask.args.fields)) {
+    for (const f of ask.args.fields) {
+      if (f && typeof f === "object") f.value = "";
+    }
+    ask.args.fields.length = 0;
+  }
+  if (ask.tool === "payment.lptFill") {
+    ask.args.token = "";
+    delete ask.args.token;
+  }
+  if (ask.tool === "payment.cardFill") {
+    const card = ask.args.card;
+    if (card && typeof card === "object") {
+      for (const field of ["number", "cvc", "cvv", "cardholderName", "postalCode", "last4", "brand"]) {
+        if (field in card) {
+          card[field] = "";
+          delete card[field];
+        }
+      }
+      for (const field of ["expMonth", "expYear", "exp_month", "exp_year"]) {
+        if (field in card) card[field] = 0;
+      }
+      if (card.billing_address && typeof card.billing_address === "object") {
+        for (const k of Object.keys(card.billing_address)) {
+          if (typeof card.billing_address[k] === "string") card.billing_address[k] = "";
+          delete card.billing_address[k];
+        }
+        delete card.billing_address;
+      }
+    }
+    delete ask.args.card;
+  }
+}
+
 export class TabLockRegistry {
   constructor() {
     this.secretTabs = new Map(); // tabId -> { origin, urlNoHash, docToken, documentId, paymentToken, navigating }
@@ -420,8 +456,15 @@ export class TabLockRegistry {
     this.hydrated = false;
     this.hydratePromise = null;
     this.persistChain = Promise.resolve();
+    this._lockGen = 0;
     this._watchersAttached = false;
     this._removedAttached = false;
+
+    const expectedOf = (entry) => ({
+      lockGen: entry.lockGen,
+      docToken: entry.docToken,
+      documentId: entry.documentId,
+    });
 
     this._onTabUpdated = (tabId, changeInfo) => {
       if (typeof tabId !== "number") return;
@@ -437,7 +480,7 @@ export class TabLockRegistry {
         if (typeof changeInfo?.url === "string") {
           const nextOrigin = urlOrigin(changeInfo.url);
           if (nextOrigin && entry.origin && nextOrigin !== entry.origin) {
-            void this.clear(tabId);
+            void this.clear(tabId, expectedOf(entry)).catch(() => {});
           }
         }
         return;
@@ -446,17 +489,17 @@ export class TabLockRegistry {
         const nextOrigin = urlOrigin(changeInfo.url);
         const nextUrlNoHash = stripUrlHash(changeInfo.url);
         if ((nextOrigin && nextOrigin !== entry.origin) || (entry.urlNoHash && nextUrlNoHash && nextUrlNoHash !== entry.urlNoHash)) {
-          void this.clear(tabId);
+          void this.clear(tabId, expectedOf(entry)).catch(() => {});
           return;
         }
       }
       if (changeInfo?.status === "loading") {
         entry.navigating = true;
-        void this.persist();
+        void this.persist().catch(() => {});
         return;
       }
       if (changeInfo?.status === "complete" && entry.navigating) {
-        void this.clear(tabId);
+        void this.clear(tabId, expectedOf(entry)).catch(() => {});
       }
     };
 
@@ -474,12 +517,12 @@ export class TabLockRegistry {
       ) {
         return;
       }
-      void this.clear(details.tabId);
+      void this.clear(details.tabId, expectedOf(entry)).catch(() => {});
     };
 
     this._onTabRemoved = (tabId) => {
       this.tabNavGen.delete(tabId);
-      void this.clear(tabId);
+      void this.clear(tabId).catch(() => {});
     };
 
     if (typeof chrome !== "undefined" && chrome.tabs?.onRemoved) {
@@ -502,17 +545,26 @@ export class TabLockRegistry {
     }
   }
 
+  _isMv3BrowserRuntime() {
+    return typeof chrome !== "undefined" && Boolean(chrome.runtime?.id || chrome.storage);
+  }
+
   async hydrate() {
     if (this.hydrated) return;
     if (!this.hydratePromise) {
       this.hydratePromise = (async () => {
         if (typeof chrome === "undefined" || typeof chrome.storage?.session?.get !== "function") {
+          if (this._isMv3BrowserRuntime()) {
+            const err = new Error("Cannot verify tab lock state: chrome.storage.session is unavailable.");
+            err.secureCode = "payment_lock_failed";
+            throw err;
+          }
+          this.hydrated = true;
           return;
         }
-        try {
-          const data = await chrome.storage.session.get(SECRET_TABS_SESSION_KEY);
-          const saved = data?.[SECRET_TABS_SESSION_KEY];
-          if (!saved || typeof saved !== "object") return;
+        const data = await chrome.storage.session.get(SECRET_TABS_SESSION_KEY);
+        const saved = data?.[SECRET_TABS_SESSION_KEY];
+        if (saved && typeof saved === "object") {
           for (const [k, v] of Object.entries(saved)) {
             const tabId = Number(k);
             if (!Number.isInteger(tabId)) continue;
@@ -527,6 +579,7 @@ export class TabLockRegistry {
                   docToken: typeof v.docToken === "string" ? v.docToken : existing.docToken || "",
                   documentId: typeof v.documentId === "string" ? v.documentId : existing.documentId || "",
                   paymentToken: true,
+                  lockGen: ++this._lockGen,
                 });
               }
               continue;
@@ -538,39 +591,59 @@ export class TabLockRegistry {
               ...(typeof v.documentId === "string" && v.documentId ? { documentId: v.documentId } : {}),
               ...(v.paymentToken === true && { paymentToken: true }),
               ...(v.navigating === true && v.paymentToken !== true && { navigating: true }),
+              lockGen: ++this._lockGen,
             });
           }
           this.syncWatchers();
-        } catch {}
-      })().finally(() => {
+        }
+        // Only mark hydrated once the session read has actually succeeded; on read failure,
+        // hydrated remains false so callers fail closed and retry on the next turn.
         this.hydrated = true;
+      })().finally(() => {
         this.hydratePromise = null;
       });
     }
     await this.hydratePromise;
   }
 
-  persist() {
+  persist({ requireDurable = false } = {}) {
     if (typeof chrome === "undefined" || typeof chrome.storage?.session?.set !== "function") {
+      if (requireDurable && this._isMv3BrowserRuntime()) {
+        const err = new Error("Cannot persist payment lock: chrome.storage.session is unavailable.");
+        err.secureCode = "payment_lock_failed";
+        return Promise.reject(err);
+      }
       return Promise.resolve();
     }
     const write = async () => {
       const obj = {};
       for (const [tabId, entry] of this.secretTabs.entries()) {
-        obj[String(tabId)] = entry;
+        const { lockGen: _lockGen, ...persisted } = entry;
+        obj[String(tabId)] = persisted;
       }
-      try {
-        await chrome.storage.session.set({ [SECRET_TABS_SESSION_KEY]: obj });
-      } catch {}
+      if (requireDurable) {
+        try {
+          await chrome.storage.session.set({ [SECRET_TABS_SESSION_KEY]: obj });
+        } catch {
+          const err = new Error("Failed to persist payment tab lock to chrome.storage.session.");
+          err.secureCode = "payment_lock_failed";
+          throw err;
+        }
+      } else {
+        try {
+          await chrome.storage.session.set({ [SECRET_TABS_SESSION_KEY]: obj });
+        } catch {}
+      }
     };
     const next = this.persistChain.then(write, write);
     this.persistChain = next.catch(() => {});
     return next;
   }
 
-  async mark(tabId, info) {
+  async mark(tabId, info, { requireDurable = false } = {}) {
     await this.hydrate();
     const existing = this.secretTabs.get(tabId);
+    const lockGen = ++this._lockGen;
     let nextEntry;
     if (existing?.paymentToken === true && info?.paymentToken !== true) {
       // Never downgrade an active payment lock to a weaker secret-tab lock.
@@ -581,6 +654,7 @@ export class TabLockRegistry {
         docToken: existing.docToken || info?.docToken || "",
         ...(existing.documentId || info?.documentId ? { documentId: existing.documentId || info.documentId } : {}),
         paymentToken: true,
+        lockGen,
       };
     } else {
       nextEntry = {
@@ -589,19 +663,39 @@ export class TabLockRegistry {
         docToken: typeof info?.docToken === "string" ? info.docToken : "",
         ...(typeof info?.documentId === "string" && info.documentId ? { documentId: info.documentId } : {}),
         ...(info?.paymentToken === true && { paymentToken: true }),
+        lockGen,
       };
     }
     this.secretTabs.set(tabId, nextEntry);
     this.syncWatchers();
-    await this.persist();
+    try {
+      await this.persist({ requireDurable });
+    } catch (err) {
+      if (existing) {
+        this.secretTabs.set(tabId, existing);
+      } else {
+        this.secretTabs.delete(tabId);
+      }
+      this.syncWatchers();
+      throw err;
+    }
   }
 
-  async clear(tabId) {
+  async clear(tabId, expected = null) {
     await this.hydrate();
+    const current = this.secretTabs.get(tabId);
+    if (!current) return false;
+    if (expected && typeof expected === "object") {
+      if (expected.lockGen !== undefined && current.lockGen !== expected.lockGen) return false;
+      if (expected.docToken !== undefined && current.docToken !== expected.docToken) return false;
+      if (expected.documentId !== undefined && current.documentId !== expected.documentId) return false;
+    }
     if (this.secretTabs.delete(tabId)) {
       this.syncWatchers();
       await this.persist();
+      return true;
     }
+    return false;
   }
 
   async waitForIdle(tabId) {
@@ -687,16 +781,16 @@ export class BrowserController {
     await this.locks.hydrate();
   }
 
-  persistSecretTabs() {
-    return this.locks.persist();
+  persistSecretTabs(opts) {
+    return this.locks.persist(opts);
   }
 
-  async markSecretTab(tabId, info) {
-    await this.locks.mark(tabId, info);
+  async markSecretTab(tabId, info, opts) {
+    await this.locks.mark(tabId, info, opts);
   }
 
-  async clearSecretTab(tabId) {
-    await this.locks.clear(tabId);
+  async clearSecretTab(tabId, expected) {
+    await this.locks.clear(tabId, expected);
   }
 
   async isTabSecretBearing(tab) {
@@ -704,24 +798,30 @@ export class BrowserController {
     await this.hydrateSecretTabs();
     const entry = this.secretTabs.get(tab.id);
     if (!entry) return false;
+    const expected = {
+      lockGen: entry.lockGen,
+      docToken: entry.docToken,
+      documentId: entry.documentId,
+    };
 
     const currentUrl = tab.url || "";
     const currentOrigin = urlOrigin(currentUrl);
     if (currentOrigin && entry.origin && currentOrigin !== entry.origin) {
-      await this.clearSecretTab(tab.id);
+      await this.clearSecretTab(tab.id, expected);
       return false;
     }
 
     if (entry.paymentToken) {
       // Survives MV3 SW restart and same-document SPA URL rewrites: clear ONLY on confirmed
-      // cross-origin navigation (above), top-frame documentId change, or docToken change.
+      // cross-origin navigation (above), top-frame documentId change, or docToken change —
+      // and ONLY if the checked lock generation/token still matches.
       if (entry.documentId && typeof chrome !== "undefined" && typeof chrome.webNavigation?.getAllFrames === "function") {
         try {
           const listed = await chrome.webNavigation.getAllFrames({ tabId: tab.id });
           const topFrame = Array.isArray(listed) ? listed.find((f) => f?.frameId === 0) : null;
           if (topFrame && typeof topFrame.documentId === "string" && topFrame.documentId && topFrame.documentId !== entry.documentId) {
-            await this.clearSecretTab(tab.id);
-            return false;
+            const cleared = await this.locks.clear(tab.id, expected);
+            return cleared ? false : Boolean(this.secretTabs.get(tab.id));
           }
         } catch {
           return true;
@@ -737,8 +837,8 @@ export class BrowserController {
           );
           const status = frames[0]?.result;
           if (status?.ok === true && status.sameDoc === false) {
-            await this.clearSecretTab(tab.id);
-            return false;
+            const cleared = await this.locks.clear(tab.id, expected);
+            return cleared ? false : Boolean(this.secretTabs.get(tab.id));
           }
         } catch {
           // Fail closed while the tab is payment-locked.
@@ -750,13 +850,13 @@ export class BrowserController {
 
     const currentUrlNoHash = stripUrlHash(currentUrl);
     if (entry.urlNoHash && currentUrlNoHash && currentUrlNoHash !== entry.urlNoHash) {
-      await this.clearSecretTab(tab.id);
-      return false;
+      const cleared = await this.locks.clear(tab.id, expected);
+      return cleared ? false : Boolean(this.secretTabs.get(tab.id));
     }
 
     if (entry.navigating && tab.status === "complete") {
-      await this.clearSecretTab(tab.id);
-      return false;
+      const cleared = await this.locks.clear(tab.id, expected);
+      return cleared ? false : Boolean(this.secretTabs.get(tab.id));
     }
 
     if (this.hasScripting()) {
@@ -770,8 +870,8 @@ export class BrowserController {
         const status = frames[0]?.result;
         if (status?.ok === true) {
           if (!status.sameDoc || status.active === false) {
-            await this.clearSecretTab(tab.id);
-            return false;
+            const cleared = await this.locks.clear(tab.id, expected);
+            return cleared ? false : Boolean(this.secretTabs.get(tab.id));
           }
           return true;
         }
@@ -1813,26 +1913,43 @@ export class BrowserController {
     const timeoutMs = Math.min(Math.max(Number(args.timeoutMs) || 10_000, 200), 25_000);
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      await this.locks.waitForIdle(tab.id);
-      const current = await chrome.tabs.get(tab.id).catch(() => tab);
-      await this.assertNotPaymentLocked(current);
-      if (args.urlContains) {
-        if ((current.url || "").includes(args.urlContains)) {
-          return { matched: "url", tabId: tab.id, url: current.url };
+      const pollResult = await this.locks.withTabLock(tab.id, async () => {
+        const current = await chrome.tabs.get(tab.id).catch(() => tab);
+        await this.assertNotPaymentLocked(current);
+        if (args.urlContains) {
+          if ((current.url || "").includes(args.urlContains)) {
+            return { matched: "url", tabId: tab.id, url: current.url };
+          }
         }
-      }
-      if (args.selector || args.text) {
-        let matched = false;
-        if (this.hasScripting()) {
-          try {
-            const { frames } = await this.execDriver(
-              tab.id,
-              "checkWait",
-              { selector: args.selector || "", text: args.text || "" },
-              { allFrames: true },
-            );
-            matched = frames.some((f) => f.result?.matched === true);
-          } catch {
+        if (args.selector || args.text) {
+          let matched = false;
+          if (this.hasScripting()) {
+            try {
+              const { frames } = await this.execDriver(
+                tab.id,
+                "checkWait",
+                { selector: args.selector || "", text: args.text || "" },
+                { allFrames: true },
+              );
+              matched = frames.some((f) => f.result?.matched === true);
+            } catch {
+              await this.assertNotSecretBearing(current);
+              matched = Boolean(
+                await this.evaluateCdp(
+                  tab.id,
+                  `(() => {
+                    const sel = ${JSON.stringify(args.selector || "")};
+                    const txt = ${JSON.stringify(args.text || "")};
+                    if (sel && !document.querySelector(sel)) return false;
+                    if (txt && !(document.body?.innerText || '').includes(txt)) return false;
+                    return true;
+                  })()`,
+                  false,
+                  "wait condition fallback",
+                ),
+              );
+            }
+          } else {
             await this.assertNotSecretBearing(current);
             matched = Boolean(
               await this.evaluateCdp(
@@ -1845,29 +1962,15 @@ export class BrowserController {
                   return true;
                 })()`,
                 false,
-                "wait condition fallback",
+                "wait condition",
               ),
             );
           }
-        } else {
-          await this.assertNotSecretBearing(current);
-          matched = Boolean(
-            await this.evaluateCdp(
-              tab.id,
-              `(() => {
-                const sel = ${JSON.stringify(args.selector || "")};
-                const txt = ${JSON.stringify(args.text || "")};
-                if (sel && !document.querySelector(sel)) return false;
-                if (txt && !(document.body?.innerText || '').includes(txt)) return false;
-                return true;
-              })()`,
-              false,
-              "wait condition",
-            ),
-          );
+          if (matched) return { matched: args.selector ? "selector" : "text", tabId: tab.id };
         }
-        if (matched) return { matched: args.selector ? "selector" : "text", tabId: tab.id };
-      }
+        return null;
+      });
+      if (pollResult) return pollResult;
       await sleep(250);
     }
     throw new Error(`Timed out after ${timeoutMs}ms waiting for page condition.`);
@@ -2258,15 +2361,20 @@ export class BrowserController {
             docToken = frames[0].result.docToken;
           }
         } catch {}
-        await this.markSecretTab(tab.id, {
-          origin: currentOrigin || approvedOrigin,
-          urlNoHash: stripUrlHash(tab.url || ""),
-          docToken,
-          documentId: topFrameMeta.documentId || "",
-          paymentToken: true,
-        });
+        await this.markSecretTab(
+          tab.id,
+          {
+            origin: currentOrigin || approvedOrigin,
+            urlNoHash: stripUrlHash(tab.url || ""),
+            docToken,
+            documentId: topFrameMeta.documentId || "",
+            paymentToken: true,
+          },
+          { requireDurable: true },
+        );
         paymentLocked = true;
 
+        try {
         // Phase 3: Inject the Link Pay Token ONLY into the single pinned target frame.
         let filled = false;
         const targetScriptOpts = targetFrameMeta.documentId
@@ -2373,6 +2481,12 @@ export class BrowserController {
           ...(pageTotal !== undefined && { pageTotal }),
           ...(submitRefused && { submitRefused }),
         };
+        } catch (err) {
+          if (paymentLocked && err && typeof err === "object") {
+            err.secretTabProtected = true;
+          }
+          throw err;
+        }
       } finally {
         token = "";
         if (args && typeof args === "object") {
@@ -2662,15 +2776,20 @@ export class BrowserController {
             docToken = frames[0].result.docToken;
           }
         } catch {}
-        await this.markSecretTab(tab.id, {
-          origin: currentOrigin || approvedOrigin,
-          urlNoHash: stripUrlHash(tab.url || ""),
-          docToken,
-          documentId: topFrame.documentId || "",
-          paymentToken: true,
-        });
+        await this.markSecretTab(
+          tab.id,
+          {
+            origin: currentOrigin || approvedOrigin,
+            urlNoHash: stripUrlHash(tab.url || ""),
+            docToken,
+            documentId: topFrame.documentId || "",
+            paymentToken: true,
+          },
+          { requireDurable: true },
+        );
         paymentLocked = true;
 
+        try {
         const filledFields = [];
         const filledFrameIds = new Set();
 
@@ -2789,6 +2908,12 @@ export class BrowserController {
           ...(pageTotal !== undefined && { pageTotal }),
           ...(submitRefused && { submitRefused }),
         };
+        } catch (err) {
+          if (paymentLocked && err && typeof err === "object") {
+            err.secretTabProtected = true;
+          }
+          throw err;
+        }
       } finally {
         zeroLocalCard(card);
         zeroLocalCard(rawCard);
@@ -2939,18 +3064,21 @@ export class BrowserController {
         const eligible = all.filter((tab) => isEligibleTab(tab, settings, groupId));
         const tabs = [];
         for (const t of eligible) {
-          await this.locks.waitForIdle(t.id);
-          const locked = await this.isTabPaymentLocked(t);
-          tabs.push({
-            id: t.id,
-            windowId: t.windowId,
-            title: locked ? "[Redacted]" : t.title || "",
-            url: locked ? "" : t.url || t.pendingUrl || "",
-            active: t.active === true,
-            pinned: t.pinned === true,
-            inGroup: groupId != null && t.groupId === groupId,
-            ...(locked ? { paymentLocked: true } : {}),
+          const item = await this.locks.withTabLock(t.id, async () => {
+            const fresh = await chrome.tabs.get(t.id).catch(() => t);
+            const locked = await this.isTabPaymentLocked(fresh);
+            return {
+              id: fresh.id,
+              windowId: fresh.windowId,
+              title: locked ? "[Redacted]" : fresh.title || "",
+              url: locked ? "" : fresh.url || fresh.pendingUrl || "",
+              active: fresh.active === true,
+              pinned: fresh.pinned === true,
+              inGroup: groupId != null && fresh.groupId === groupId,
+              ...(locked ? { paymentLocked: true } : {}),
+            };
           });
+          tabs.push(item);
         }
         return { mode: settings.mode, tabs };
       }
@@ -3017,11 +3145,13 @@ export class BrowserController {
       case "browser_close_tab": {
         const tab = await this.resolveTab(args.tabId);
         return await this.locks.withTabLock(tab.id, async () => {
+          await this.detach(tab.id);
+          // Wait for confirmed chrome.tabs.remove success BEFORE clearing the lock so a failed
+          // close never leaves a payment-bearing tab unlocked.
+          await chrome.tabs.remove(tab.id);
           this.tabRefs.delete(tab.id);
           this.tabNavGen.delete(tab.id);
           await this.clearSecretTab(tab.id);
-          await this.detach(tab.id);
-          await chrome.tabs.remove(tab.id);
           return { closed: true, tabId: tab.id };
         });
       }

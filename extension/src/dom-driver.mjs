@@ -1479,29 +1479,31 @@ export function createDomDriver(win = globalThis) {
     return false;
   }
 
-  function walkSecureTree(root, doc, expectedOrigin, visitor) {
+  function walkSecureTree(root, doc, expectedOrigin, visitor, opts = {}) {
     if (!root) return;
+    const traverseIframes = opts.traverseIframes !== false;
     const children = root.children || [];
     for (let i = 0; i < children.length; i++) {
       const el = children[i];
       if (!el || el.nodeType !== 1) continue;
       const tag = el.tagName.toLowerCase();
       if (tag === "iframe") {
+        if (!traverseIframes) continue;
         if (isBlockedIframe(el)) continue;
         try {
           const subDoc = el.contentDocument;
           if (subDoc && subDoc.documentElement && isSameOriginSecureDoc(subDoc, expectedOrigin, doc)) {
-            walkSecureTree(subDoc.documentElement, subDoc, expectedOrigin, visitor);
+            walkSecureTree(subDoc.documentElement, subDoc, expectedOrigin, visitor, opts);
           }
         } catch {}
         continue;
       }
       if (visitor(el, doc) === false) continue;
       if (el.shadowRoot) {
-        walkSecureTree(el.shadowRoot, doc, expectedOrigin, visitor);
+        walkSecureTree(el.shadowRoot, doc, expectedOrigin, visitor, opts);
       }
       if (el.children && el.children.length > 0) {
-        walkSecureTree(el, doc, expectedOrigin, visitor);
+        walkSecureTree(el, doc, expectedOrigin, visitor, opts);
       }
     }
   }
@@ -2033,7 +2035,11 @@ export function createDomDriver(win = globalThis) {
     return false;
   }
 
-  function collectTotalsInScope(scope, currency, { includeButtons = true, specificButton = null } = {}) {
+  function collectTotalsInScope(
+    scope,
+    currency,
+    { includeButtons = true, specificButton = null, excludeOtherForms = false, targetForm = null } = {},
+  ) {
     const values = new Set();
     const seen = new Set();
     let hasStructuredOrContainer = false;
@@ -2061,6 +2067,10 @@ export function createDomDriver(win = globalThis) {
 
     const inspectTotalEl = (el, allowStructuredAttr) => {
       if (!el || seen.has(el) || isSubtotalElement(el)) return;
+      if (excludeOtherForms) {
+        const elForm = secureFormOf(el, el.ownerDocument || win.document, win) || el.closest?.("form") || null;
+        if (elForm && elForm !== targetForm) return;
+      }
       seen.add(el);
       if (hasConflictingCurrencyAttr(el, currency)) {
         conflict = true;
@@ -2149,25 +2159,49 @@ export function createDomDriver(win = globalThis) {
 
     if (submitTarget) {
       const form = secureFormOf(submitTarget, doc, win) || submitTarget.closest?.("form") || null;
+      const container =
+        (form || submitTarget).closest?.(
+          "[data-testid*='checkout' i], [class*='checkout' i], [id*='checkout' i], [data-testid*='order-summary' i], [class*='order-summary' i], [id*='order-summary' i], [data-testid*='payment' i], [class*='payment' i], [id*='payment' i]",
+        ) || null;
+
       if (form) {
         const formRes = collectTotalsInScope(form, currency, { includeButtons: false, specificButton });
         if (formRes.conflict) return null;
         if (formRes.hasStructuredOrContainer) {
           return formRes.values.size === 1 ? [...formRes.values][0] : null;
         }
+        if (container && container !== form) {
+          const containerRes = collectTotalsInScope(container, currency, {
+            includeButtons: false,
+            specificButton,
+            excludeOtherForms: true,
+            targetForm: form,
+          });
+          if (containerRes.conflict) return null;
+          if (containerRes.values.size === 1) return [...containerRes.values][0];
+          if (containerRes.values.size > 1) return null;
+        }
+        return formRes.values.size === 1 ? [...formRes.values][0] : null;
       }
-      const container =
-        (form || submitTarget).closest?.("[data-testid*='checkout' i], [class*='checkout' i], [id*='checkout' i], main, [role='main']") ||
-        doc;
-      const containerRes = collectTotalsInScope(container, currency, { includeButtons: false, specificButton });
-      if (containerRes.conflict) return null;
-      if (containerRes.values.size === 1) return [...containerRes.values][0];
-      if (containerRes.values.size > 1) return null;
-      if (container !== doc) {
-        const docRes = collectTotalsInScope(doc, currency, { includeButtons: false, specificButton });
-        if (docRes.conflict) return null;
-        return docRes.values.size === 1 ? [...docRes.values][0] : null;
+
+      if (container) {
+        const containerRes = collectTotalsInScope(container, currency, {
+          includeButtons: false,
+          specificButton,
+          excludeOtherForms: true,
+          targetForm: null,
+        });
+        if (containerRes.conflict) return null;
+        return containerRes.values.size === 1 ? [...containerRes.values][0] : null;
       }
+
+      if (specificButton) {
+        const btnRes = collectTotalsInScope(specificButton, currency, { includeButtons: false, specificButton });
+        if (btnRes.conflict) return null;
+        return btnRes.values.size === 1 ? [...btnRes.values][0] : null;
+      }
+
+      // Never fall back to document-wide scanning when a submit target is present.
       return null;
     }
 
@@ -2329,11 +2363,11 @@ export function createDomDriver(win = globalThis) {
         const trimmed = raw === null || raw === undefined ? "" : String(raw).trim();
         const docUrl = elDoc?.URL || win.location?.href || "";
         const resolved = trimmed ? new URL(trimmed, elDoc?.baseURI || docUrl) : new URL(docUrl);
-        if (isSameSite(resolved, expectedOrigin)) return true;
+        if (resolved.username || resolved.password) return false;
+        // Require exact origin match (scheme + host + port) or an allow-listed HTTPS payment iframe origin.
+        if (resolved.origin === expectedOrigin) return true;
         return (
           resolved.protocol === "https:" &&
-          !resolved.username &&
-          !resolved.password &&
           (!resolved.port || resolved.port === "443") &&
           isAllowedPaymentIframeHost(resolved.hostname)
         );
@@ -2482,20 +2516,28 @@ export function createDomDriver(win = globalThis) {
     const bestByField = new Map();
     const usedEls = new Set();
     const scored = [];
-    walkSecureTree(doc.documentElement, doc, frameOrigin, (el, ownerDoc) => {
-      const tag = el.tagName.toLowerCase();
-      if (tag !== "input" && tag !== "select") return true;
-      if (tag === "input" && (el.type || "").toLowerCase() === "hidden") return true;
-      if (el.disabled || el.readOnly) return true;
-      const elWin = getWin(el, win);
-      if (!isElementVisible(el, elWin)) return true;
-      const match = classifyCardControl(el, ownerDoc, { inPaymentIframe });
-      if (!match) return true;
-      const kind = CARD_FIELD_KINDS[match.field];
-      if (!kind || !isSecureFieldTypeCompatible(el, kind)) return true;
-      scored.push({ field: match.field, kind, score: match.score, el, ownerDoc });
-      return true;
-    });
+    // Never recurse into nested <iframe> elements during card inspect/fill: each recipient frame
+    // must be enumerated and pinned individually by documentId via webNavigation.getAllFrames.
+    walkSecureTree(
+      doc.documentElement,
+      doc,
+      frameOrigin,
+      (el, ownerDoc) => {
+        const tag = el.tagName.toLowerCase();
+        if (tag !== "input" && tag !== "select") return true;
+        if (tag === "input" && (el.type || "").toLowerCase() === "hidden") return true;
+        if (el.disabled || el.readOnly) return true;
+        const elWin = getWin(el, win);
+        if (!isElementVisible(el, elWin)) return true;
+        const match = classifyCardControl(el, ownerDoc, { inPaymentIframe });
+        if (!match) return true;
+        const kind = CARD_FIELD_KINDS[match.field];
+        if (!kind || !isSecureFieldTypeCompatible(el, kind)) return true;
+        scored.push({ field: match.field, kind, score: match.score, el, ownerDoc });
+        return true;
+      },
+      { traverseIframes: false },
+    );
     scored.sort((a, b) => b.score - a.score);
     for (const item of scored) {
       if (bestByField.has(item.field) || usedEls.has(item.el)) continue;
@@ -2934,9 +2976,12 @@ export function createDomDriver(win = globalThis) {
         )
       : null;
     const submitTarget = btn || formTarget || null;
+    if (!submitTarget) {
+      return { ok: true, submitted: false, submitRefused: "no_submit_button" };
+    }
 
     // Require a fresh, unambiguous live amount + currency tied to the submitting checkout form/container.
-    // Never fall back to a stale preVerifiedTotal if the live total disappears or becomes ambiguous.
+    // Never fall back to a stale preVerifiedTotal or document-wide scan.
     const pageTotal = readCheckoutTotal(doc, currency, submitTarget);
     if (pageTotal === null) {
       return { ok: true, submitted: false, submitRefused: "total_unreadable", pageTotal: null };
