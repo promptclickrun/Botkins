@@ -58,14 +58,47 @@ function Line({ line }: { line: RowLine }) {
   );
 }
 
+const FULL_LIST_PAGE = 60;
+
+/** A row that opens its details in place. The details mount only while open: a closed step
+ * must not fetch its full input and output. */
+function DetailsItem({ line, chatId, runId, onToggle }: { line: Exclude<IslandLine, { kind: "update" }>; chatId?: string; runId?: string; onToggle?: () => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details
+      className="island-item"
+      role="listitem"
+      onToggle={(e) => {
+        setOpen(e.currentTarget.open);
+        onToggle?.();
+      }}
+    >
+      <summary>
+        <Line line={line} />
+        {line.kind === "step" && <span className="island-seconds">{stepSeconds(line.step)}</span>}
+        <ChevronRight size={13} className="island-item-chevron" aria-hidden="true" />
+      </summary>
+      {open && (line.kind === "step" ? <StepDetailBody step={line.step} chatId={chatId} runId={runId} /> : <p className="island-thought">{line.snippet || line.heading}</p>)}
+    </details>
+  );
+}
+
 /** Every line, each step or thought opening the side pane's Activity on it (or, without `onOpen`, its details in place). Interim updates show in full directly. Stays pinned to the newest. */
 export function IslandFullList({ lines, chatId, runId, files, close, onToggle, onOpen }: { lines: IslandLine[]; chatId?: string; runId?: string; files?: ChatFiles; close: () => void; onToggle?: () => void; onOpen?: (key?: string) => void }) {
   const list = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
+  // A long turn has hundreds of lines: mount only the newest, and more as the list scrolls up.
+  const [limit, setLimit] = useState(FULL_LIST_PAGE);
+  const growFrom = useRef<number | null>(null);
+  const shown = useMemo(() => (lines.length > limit ? lines.slice(-limit) : lines), [lines, limit]);
   useLayoutEffect(() => {
     const el = list.current;
-    if (el && pinned.current) el.scrollTop = el.scrollHeight;
-  }, [lines.length]);
+    if (!el) return;
+    if (growFrom.current !== null) {
+      el.scrollTop += el.scrollHeight - growFrom.current;
+      growFrom.current = null;
+    } else if (pinned.current) el.scrollTop = el.scrollHeight;
+  }, [lines.length, shown.length]);
   return (
     <>
       <div
@@ -76,9 +109,13 @@ export function IslandFullList({ lines, chatId, runId, files, close, onToggle, o
         onScroll={(e) => {
           const el = e.currentTarget;
           pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+          if (el.scrollTop < 80 && shown.length < lines.length && growFrom.current === null) {
+            growFrom.current = el.scrollHeight;
+            setLimit((n) => n + FULL_LIST_PAGE);
+          }
         }}
       >
-        {lines.map((line) => line.kind === "update" ? (
+        {shown.map((line) => line.kind === "update" ? (
           <div key={line.key} className="island-item island-update" role="listitem">
             <span className="island-icon" aria-hidden="true"><MessageSquareText size={14} /></span>
             <div className="island-update-body">
@@ -94,14 +131,7 @@ export function IslandFullList({ lines, chatId, runId, files, close, onToggle, o
             </button>
           </div>
         ) : (
-          <details key={line.key} className="island-item" role="listitem" onToggle={onToggle}>
-            <summary>
-              <Line line={line} />
-              {line.kind === "step" && <span className="island-seconds">{stepSeconds(line.step)}</span>}
-              <ChevronRight size={13} className="island-item-chevron" aria-hidden="true" />
-            </summary>
-            {line.kind === "step" ? <StepDetailBody step={line.step} chatId={chatId} runId={runId} /> : <p className="island-thought">{line.snippet || line.heading}</p>}
-          </details>
+          <DetailsItem key={line.key} line={line} chatId={chatId} runId={runId} onToggle={onToggle} />
         ))}
       </div>
       <button className="island-less" onClick={close}>
