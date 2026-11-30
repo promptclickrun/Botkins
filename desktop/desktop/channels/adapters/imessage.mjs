@@ -19,6 +19,7 @@ import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { findImsgProgram, IMSG_MISSING, launchProgram, NO_DISK_ACCESS, option } from "../../mactools.mjs";
 import { peerCapabilities } from "../../remote-teamwork.mjs";
+import { ImsgStatusCache, probeImsgStatus, supports, unknownStatus } from "../../imsg-capabilities.mjs";
 import { formatForChannel, splitMessage } from "../format.mjs";
 
 export const IMESSAGE_CAPABILITIES = Object.freeze({
@@ -27,7 +28,45 @@ export const IMESSAGE_CAPABILITIES = Object.freeze({
   threads: false,
   files: true,
   typing: false,
+  readReceipts: false,
 });
+
+/** How long one typing ping shows the bubble. The manager pings every 4 s, so it stays up while the bot works. */
+const TYPING_DURATION = "6s";
+
+/** The channel capabilities for an imsg tier: typing bubbles and read receipts only with the IMCore bridge. */
+export function imessageChannelCapabilities(status) {
+  return {
+    ...IMESSAGE_CAPABILITIES,
+    typing: supports(status, "typing"),
+    readReceipts: supports(status, "read"),
+    tier: status?.tier === "advanced" ? "advanced" : "basic",
+  };
+}
+
+/** The imsg arguments for a presence signal on one chat: typing on or off, or marking it read. */
+export function presenceArgs(action, chatId) {
+  const id = String(chatId ?? "").trim();
+  if (!/^\d{1,12}$/.test(id)) throw new Error("iMessage presence needs a chat number.");
+  if (action === "typing") return ["typing", "--chat-id", id, "--duration", TYPING_DURATION, "--json"];
+  if (action === "typing_stop") return ["typing", "--chat-id", id, "--stop", "true", "--json"];
+  if (action === "read") return ["read", "--chat-id", id, "--json"];
+  throw new Error("Unknown iMessage presence action.");
+}
+const PRESENCE_COMMAND = { typing: "typing", typing_stop: "typing", read: "read" };
+
+/** Runs a presence signal with imsg, if this Mac's status allows it. Never throws: a missed typing bubble is not an error. */
+export async function runImsgPresence({ action, chatId, status, findImsg = findImsgProgram, launch = launchProgram, timeout = 10000 } = {}) {
+  if (!supports(status, PRESENCE_COMMAND[action])) return { ok: false, skipped: true };
+  const program = findImsg();
+  if (!program) return { ok: false, skipped: true };
+  try {
+    const run = await launch(program, presenceArgs(action, chatId), { timeout });
+    return { ok: run.code === 0 && !run.timedOut };
+  } catch {
+    return { ok: false };
+  }
+}
 
 const AUTOMATION_BLOCK_RE =
   /-1743|not authori[sz]ed to send apple events|apple events|automation|waiting for macos permission|control messages/i;
@@ -306,8 +345,16 @@ export function startImsgWatcherProcess({
   };
 }
 
+/** "IMCore bridge" or "Basic", for a status line. */
+export const tierLabel = (status) => (status?.tier === "advanced" ? "IMCore bridge" : "Basic");
+
+const isNodeModeOf = (connection) =>
+  Boolean(connection?.nodeHostId) || connection?.transport === "imsg_node";
+
 /**
  * Creates an iMessage Channel Adapter supporting both local `imsg` and Mac node host execution.
+ * Its `capabilities` follow the Mac's imsg tier: typing bubbles and read receipts appear only when
+ * SIP is off and the IMCore bridge is up (desktop/imsg-capabilities.mjs).
  */
 export function createIMessageAdapter(deps = {}) {
   const findImsg = deps.findImsg ?? findImsgProgram;
@@ -326,6 +373,10 @@ export function createIMessageAdapter(deps = {}) {
   let cursor = 0;
   let backoffAttempt = 0;
   let nodeLabel = "";
+  // Local: this Mac's imsg status. Via a node: what the node last reported with a watch poll.
+  const localStatus = deps.imsgStatus ?? new ImsgStatusCache({ probe: () => probeImsgStatus({ findImsg, launch }) });
+  let nodeStatus = unknownStatus("not_checked");
+  const currentStatus = () => (ctx && isNodeModeOf(ctx.connection) ? nodeStatus : localStatus.peek());
 
   const clearTimer = () => {
     if (timer) {
@@ -340,8 +391,7 @@ export function createIMessageAdapter(deps = {}) {
     return delay;
   };
 
-  const isNodeMode = (connection) =>
-    Boolean(connection?.nodeHostId) || connection?.transport === "imsg_node";
+  const isNodeMode = isNodeModeOf;
 
   const startLocalWatcher = () => {
     if (stopped || !ctx) return;
@@ -429,6 +479,8 @@ export function createIMessageAdapter(deps = {}) {
         });
       }
 
+      if (res?.imsg && typeof res.imsg === "object") nodeStatus = res.imsg;
+
       if (typeof res?.cursor === "number" && res.cursor > cursor) {
         cursor = res.cursor;
       }
@@ -474,8 +526,46 @@ export function createIMessageAdapter(deps = {}) {
     }
   };
 
+  /** A typing bubble or a read receipt, locally or on the node. Best effort. */
+  const presence = async (action, conversationId) => {
+    if (!ctx || !supports(currentStatus(), PRESENCE_COMMAND[action])) return { ok: false, skipped: true };
+    const conn = ctx.connection;
+    if (isNodeMode(conn)) {
+      const bridge = deps.nodeBridge ?? ctx.nodeBridge;
+      if (typeof bridge?.presence !== "function") return { ok: false, skipped: true };
+      try {
+        return await bridge.presence(conn.nodeHostId, { connectionId: conn.id, botId: conn.botId, chatId: String(conversationId), action });
+      } catch {
+        return { ok: false };
+      }
+    }
+    return runImsgPresence({ action, chatId: conversationId, status: currentStatus(), findImsg, launch });
+  };
+
   return {
-    capabilities: IMESSAGE_CAPABILITIES,
+    get capabilities() {
+      return imessageChannelCapabilities(currentStatus());
+    },
+
+    /** The imsg status the capabilities come from. */
+    imsgStatus() {
+      return currentStatus();
+    },
+
+    /** Shows the typing bubble while the bot works (the manager pings every few seconds). Bridge only. */
+    async typing({ conversationId }) {
+      await presence("typing", conversationId);
+    },
+
+    /** Takes the typing bubble down at once, rather than waiting for it to time out. */
+    async stopTyping({ conversationId }) {
+      await presence("typing_stop", conversationId);
+    },
+
+    /** Marks the chat read (a read receipt where the person has those on). Bridge only. */
+    async markRead({ conversationId }) {
+      await presence("read", conversationId);
+    },
 
     async start(startCtx) {
       ctx = startCtx;
@@ -497,6 +587,7 @@ export function createIMessageAdapter(deps = {}) {
         }
         await pollNodeOnce("start");
       } else {
+        await localStatus.refresh();
         startLocalWatcher();
       }
     },
@@ -609,7 +700,8 @@ export function createIMessageAdapter(deps = {}) {
       if (run.code !== 0) {
         return { ok: false, state: "disconnected", detail: combined.trim().slice(0, 200) || "imsg check failed." };
       }
-      return { ok: true, state: "connected", detail: `imsg ready at ${program}.` };
+      const status = await localStatus.refresh();
+      return { ok: true, state: "connected", detail: `imsg ready at ${program} (${tierLabel(status)}).`, imsg: status };
     },
   };
 }
@@ -705,6 +797,14 @@ export function createNodeChannelBridge(
       });
     },
 
+    /** A typing bubble or read receipt on the node, when it advertises the operation. */
+    async presence(nodeHostId, { connectionId, botId, chatId, action } = {}) {
+      return runJob(nodeHostId, "channel.imessage.presence", {
+        botId,
+        params: { connectionId, chatId, action },
+      });
+    },
+
     async checkNode(nodeHostId) {
       const peers = workspace?.teamworkPeers;
       if (!peers) return { ok: false, state: "disconnected", detail: "Teamwork peers transport is unavailable." };
@@ -720,7 +820,8 @@ export function createNodeChannelBridge(
           detail: `Node ${info.host.name} does not advertise iMessage channel operations (check macOS & exec policy).`,
         };
       }
-      return { ok: true, state: "connected", detail: `Node ${info.host.name} ready for iMessage.` };
+      const imsg = info.capabilities?.imessage;
+      return { ok: true, state: "connected", detail: `Node ${info.host.name} ready for iMessage${imsg?.tier ? ` (${tierLabel(imsg)})` : ""}.` };
     },
   };
 }

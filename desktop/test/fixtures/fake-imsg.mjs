@@ -9,6 +9,7 @@
 //   FAKE_IMSG_COUNT   how many history lines and search hits to print (default 3)
 //   FAKE_IMSG_LENGTH  characters in each message text (default 20)
 //   FAKE_IMSG_PLAIN   print this text instead of JSON
+//   FAKE_IMSG_STATUS  what `imsg status --json` prints
 import { appendFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
@@ -43,6 +44,22 @@ switch (args[0]) {
     break;
   case "send":
     process.stdout.write(lines([{ status: "sent", id: 501 }]));
+    break;
+  case "status":
+    // FAKE_IMSG_STATUS: the JSON to print; without it, a Mac with SIP on.
+    process.stdout.write((process.env.FAKE_IMSG_STATUS ?? JSON.stringify({ version: "0.21.1", sip: "enabled", basic_features: true, advanced_features: false })) + "\n");
+    break;
+  case "group":
+    process.stdout.write(lines([{ id: Number(args[args.indexOf("--chat-id") + 1]), guid: "iMessage;-;+15550100" }]));
+    break;
+  case "tapback":
+  case "send-rich":
+  case "poll":
+  case "edit":
+  case "unsend":
+  case "read":
+  case "typing":
+    process.stdout.write(lines([{ ok: true, command: args[0] }]));
     break;
   default:
     process.stderr.write("unknown command " + args[0] + "\n");

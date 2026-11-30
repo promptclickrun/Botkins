@@ -28,6 +28,7 @@ import {
   defaultPolicy,
   MAX_PENDING_PAIRINGS,
   normalizeInboundEvent,
+  interimSendsLive,
   normalizePolicy,
   PAIRING_TTL_MS,
   publicConnection,
@@ -96,6 +97,10 @@ export class ChannelManager {
     this.remoteTurnQueue = new Map();
     /** @type {Map<string, Set<AbortController>>} Active outbound remote turn requests per connection id */
     this.activeOutboundRemoteTurns = new Map();
+    /** Interim messages already sent to their channel, so the final reply doesn't send them again. */
+    this.sentInterims = new WeakSet();
+    /** @type {Map<string, Promise<void>>} Each chat's channel sends, in order: an interim is out before the reply after it. */
+    this.sendChains = new Map();
 
     this.sandboxDir = workspace?.dir ? join(workspace.dir, "channel-attachments") : null;
     this.audit = new ChannelAudit(workspace?.dir ?? null, {
@@ -213,7 +218,7 @@ export class ChannelManager {
   systemInstructionsForChat(chat) {
     if (!chat?.channel) return "";
     const conn = this.connectionForChat(chat);
-    if (conn) return channelSystemInstructions(conn);
+    if (conn) return channelSystemInstructions(conn) + this.imessageNotes(conn);
     if (chat.channel.remoteHostId) {
       return channelSystemInstructions({
         id: chat.channel.connectionId,
@@ -223,6 +228,21 @@ export class ChannelManager {
       });
     }
     return "";
+  }
+
+  /** What a bot on an iMessage channel should know: whether lines before a tool call reach the person, and what the Mac's imsg can show. */
+  imessageNotes(conn) {
+    if (conn?.kind !== "imessage") return "";
+    const caps = this.running.get(conn.id)?.adapter?.capabilities ?? {};
+    const lines = [
+      interimSendsLive(conn)
+        ? "- Each line you write before a tool call is sent to the person as its own iMessage right away. Keep those short, and don't repeat them in your final reply."
+        : "- Only your final reply is sent to the person; lines before tool calls stay in Botkins.",
+      caps.tier === "advanced"
+        ? "- This Mac's iMessage runs through the IMCore bridge: the person sees a typing bubble while you work and a read receipt when you pick up their message."
+        : "- This Mac's iMessage is Basic (no IMCore bridge): plain text replies only, with no typing bubble or read receipt.",
+    ];
+    return "\n" + lines.join("\n");
   }
 
   /** Filters tools for a channel chat. */
@@ -937,6 +957,56 @@ export class ChannelManager {
     if (!info) return;
     clearInterval(info.timer);
     this.typingTimers.delete(chatId);
+    // An adapter whose bubble outlives a ping (iMessage) takes it down at once.
+    const live = this.running.get(info.connectionId);
+    if (typeof live?.adapter?.stopTyping === "function")
+      live.adapter.stopTyping({ conversationId: info.conversationId, threadId: info.threadId }).catch(() => {});
+  }
+
+  /** Marks an accepted message read on the channel (a read receipt), where the adapter can. */
+  markRead(connectionId, event) {
+    const live = this.running.get(connectionId);
+    if (typeof live?.adapter?.markRead !== "function") return;
+    live.adapter.markRead({ conversationId: event.conversationId, threadId: event.threadId }).catch(() => {});
+  }
+
+  /** Runs one send for a chat after the ones before it. */
+  chainSend(chatId, send) {
+    const next = (this.sendChains.get(chatId) ?? Promise.resolve()).then(send, send);
+    const settled = next.catch(() => {});
+    this.sendChains.set(chatId, settled);
+    settled.then(() => {
+      if (this.sendChains.get(chatId) === settled) this.sendChains.delete(chatId);
+    });
+    return next;
+  }
+
+  /**
+   * Called when a turn commits an interim message (the text before a tool call). With interim
+   * messages on for the connection, each goes out as its own message right away.
+   */
+  handleInterim(chat, run) {
+    if (!chat?.channel?.connectionId || chat.channel.remoteHostId || !run || run.noOutput) return;
+    const conn = this.connections().find((c) => c.id === chat.channel.connectionId);
+    if (!conn || !conn.enabled || conn.paused || !interimSendsLive(conn)) return;
+    const live = this.running.get(conn.id);
+    if (!live?.adapter?.send) return;
+    const fresh = (chat.messages ?? []).filter(
+      (m) => m.role === "assistant" && m.interim && m.runId === run.id && typeof m.text === "string" && m.text.trim() && !this.sentInterims.has(m),
+    );
+    if (!fresh.length) return;
+    for (const m of fresh) this.sentInterims.add(m);
+    const meta = this.pendingReplies.get(chat.id) ?? { conversationId: chat.channel.conversationId, threadId: chat.channel.threadId, senderId: "" };
+    const text = scrubSecrets(fresh.map((m) => m.text.trim()).join("\n\n"), this.allSecretValues());
+    return this.chainSend(chat.id, async () => {
+      const chunks = prepareOutboundChunks(text, live.adapter.capabilities);
+      try {
+        for (const chunk of chunks) await live.adapter.send({ conversationId: meta.conversationId, threadId: meta.threadId, text: chunk });
+        this.audit.record({ connectionId: conn.id, kind: conn.kind, senderId: meta.senderId, conversationId: meta.conversationId, threadId: meta.threadId, decision: "interim_sent", turnId: run.id, replyParts: chunks.length });
+      } catch (error) {
+        this.audit.record({ connectionId: conn.id, kind: conn.kind, senderId: meta.senderId, conversationId: meta.conversationId, threadId: meta.threadId, decision: "error", reason: scrubSecrets(error?.message || "interim_send_failed", this.allSecretValues()), turnId: run.id });
+      }
+    });
   }
 
   /**
@@ -1183,6 +1253,7 @@ export class ChannelManager {
       threadId: event.threadId,
       senderId: event.sender.id,
     });
+    this.markRead(conn.id, event);
     this.startTyping(chat.id, conn.id, event.conversationId, event.threadId);
 
     // Submit through workspace's existing send/queue path.
@@ -1239,6 +1310,7 @@ export class ChannelManager {
     });
 
     const typingKey = `remote:${conn.id}:${event.conversationId}:${event.threadId || ""}`;
+    this.markRead(conn.id, event);
     this.startTyping(typingKey, conn.id, event.conversationId, event.threadId);
 
     const controller = new AbortController();
@@ -1654,10 +1726,15 @@ export class ChannelManager {
 
     if (run.silent || run.noOutput) return;
 
-    // Find assistant messages committed during this run.
-    const replies = (chat.messages ?? []).filter(
-      (m) => m.role === "assistant" && m.runId === run.id && typeof m.text === "string" && m.text.trim(),
+    // Find assistant messages committed during this run. Interim ones already sent live are not sent again,
+    // and with interim messages turned off they stay in Botkins: only the final reply goes out.
+    const own = (chat.messages ?? []).filter(
+      (m) => m.role === "assistant" && m.runId === run.id && typeof m.text === "string" && m.text.trim() && !this.sentInterims.has(m),
     );
+    const dropInterims = conn.policy?.interimMessages === false || (conn.kind === "imessage" && !interimSendsLive(conn));
+    let replies = dropInterims ? own.filter((m) => !m.interim) : own;
+    // A turn that ended (failed or stopped) with only interim text still answers, with its last line.
+    if (dropInterims && !replies.length && own.length) replies = [own.at(-1)];
     const rawText = replies.map((m) => m.text.trim()).join("\n\n").trim();
     if (!rawText) return;
 
@@ -1666,6 +1743,11 @@ export class ChannelManager {
     const chunks = prepareOutboundChunks(safeText, live.adapter.capabilities);
     if (!chunks.length) return;
 
+    await this.chainSend(chat.id, () => this.sendReply(conn, live, meta, run, chunks));
+  }
+
+  /** Sends a turn's final reply and records it. */
+  async sendReply(conn, live, meta, run, chunks) {
     try {
       for (const chunk of chunks) {
         await live.adapter.send({

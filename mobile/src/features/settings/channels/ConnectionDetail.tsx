@@ -42,6 +42,7 @@ import {
   formatClock,
   GROUP_MODE_OPTIONS,
   groupSummary,
+  interimSendsLive,
   limitsSummary,
   localBotsForConnection,
   resolveChannelBotName,
@@ -186,6 +187,16 @@ export default function ChannelDetail() {
     setBusy("notify");
     try {
       await attempt(api.channelSetPolicy(conn.id, { notifyPhone }));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function setInterim(interimMessages: boolean) {
+    if (!conn) return;
+    setBusy("interim");
+    try {
+      await attempt(api.channelSetPolicy(conn.id, { interimMessages }));
     } finally {
       setBusy(null);
     }
@@ -468,6 +479,13 @@ export default function ChannelDetail() {
           toggled={Boolean(policy.notifyPhone)}
           disabled={!online || busy === "notify"}
           onToggle={(next) => void setNotifyPhone(next)}
+        />
+        <Row
+          title="Interim messages"
+          subtitle="Send updates while the bot works · off sends only the final reply"
+          toggled={interimSendsLive(conn)}
+          disabled={!online || busy === "interim"}
+          onToggle={(next) => void setInterim(next)}
         />
       </Group>
 

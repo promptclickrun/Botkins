@@ -70,6 +70,15 @@ Botkins runs `imsg` directly with an argument array (never a shell), reusing bin
 4. Approve the node grant for `channel.imessage.watch` / `channel.imessage.send`. Inbound events stream over the same-owner encrypted `teamwork-peers` transport and replies run `imsg send --chat-id` on the Mac node.
 5. If macOS has not yet granted Messages Automation on that Mac, Botkins shows **`waiting_permission`** (*"waiting for macOS permission on <node>"*) until you click **Allow** on the Mac.
 
+#### What the Mac's `imsg` can do
+
+Botkins reads `imsg status --json` on the Mac that runs `imsg` (this computer, or the Mac node host) and fits the channel to it (`desktop/desktop/imsg-capabilities.mjs`):
+
+- **Basic** (SIP on, or SIP off with Messages not started by `imsg launch`): plain text replies, the same as before.
+- **IMCore bridge** (SIP off and `imsg launch`, or `imsg launch --install-agent` to keep it running after login): the person also sees a read receipt when the bot picks up their message, and a typing bubble while it works. The bubble comes down when the reply is sent. A Mac node host advertises its tier as `imessage` in its capability document, and adds `channel.imessage.presence` (typing and read) only when the bridge's `typing` or `read` selector is there. It also reports its status with each watch poll.
+
+**Interim messages.** By default an iMessage channel sends only the bot's final reply: the lines it writes before tool calls stay in the Botkins chat and are not sent. Turn **Interim messages** on for the connection (Desktop or Phone, or `interimMessages: true` in its policy) to send each of those lines as its own text, right away, while the bot works; the final reply then carries only what came after. Other channels keep one reply at the end (with interim lines joined into it, as before) unless you set the toggle; off there drops them the same way.
+
 #### Option 3: Local Mac iMessage with a primary agent on a paired remote host
 
 If Messages runs on your Mac, you can assign a primary bot that runs on another paired Botkins host (for example a cloud VPS) instead of a bot running locally on the Mac:

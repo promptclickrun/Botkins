@@ -1209,6 +1209,8 @@ export interface ChannelPolicy {
   toolProfile: ChannelToolProfile;
   ignoreBots?: boolean;
   notifyPhone?: boolean;
+  /** Send the bot's lines before tool calls as their own messages. Off by default on every channel. */
+  interimMessages?: boolean;
   limits?: {
     senderPerMinute?: number;
     connectionPerMinute?: number;

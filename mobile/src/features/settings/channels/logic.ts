@@ -151,6 +151,7 @@ export function effectivePolicy(conn: ChannelConnection | undefined): ChannelPol
     toolProfile,
     ignoreBots: raw?.ignoreBots !== false,
     notifyPhone: Boolean(raw?.notifyPhone),
+    ...(typeof raw?.interimMessages === "boolean" && { interimMessages: raw.interimMessages }),
     limits: {
       senderPerMinute: rawLimits?.senderPerMinute ?? DEFAULT_CHANNEL_LIMITS.senderPerMinute,
       connectionPerMinute: rawLimits?.connectionPerMinute ?? DEFAULT_CHANNEL_LIMITS.connectionPerMinute,
@@ -858,4 +859,9 @@ export function initialsOf(name: string): string {
   if (parts.length === 0) return "?";
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+/** Whether a connection sends interim messages live: only when the person turned it on; off by default everywhere (desktop/channels/types.mjs). */
+export function interimSendsLive(conn: Pick<ChannelConnection, "kind" | "policy"> | undefined): boolean {
+  return conn?.policy?.interimMessages === true;
 }
