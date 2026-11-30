@@ -1390,27 +1390,41 @@ article:focus-within .msg-actions {
   overflow: auto;
   overscroll-behavior: contain;
 }
+.canvas-drawer .todo-summary {
+  padding: 10px 14px 4px;
+  font-size: calc(12.5px * var(--text-scale));
+  line-height: 1.4;
+  color: var(--muted);
+}
+.canvas-drawer .todo-summary b {
+  font-weight: 700;
+  color: var(--ink);
+}
 .canvas-drawer ol,
 .run-lead > ol:not(.work-steps) {
   list-style: none;
   margin: 0;
-  padding: 4px 14px;
+  padding: 4px 8px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 .canvas-drawer li,
 .run-lead > ol:not(.work-steps) > li {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 9px;
-  padding: 7px 0;
+  padding: 6px 8px;
+  border-radius: 8px;
   font-size: calc(13px * var(--text-scale));
 }
 .canvas-drawer li > svg,
 .run-lead li > svg {
   flex-shrink: 0;
-  margin-top: 2px;
   color: var(--muted);
 }
-.canvas-drawer li > span,
+.canvas-drawer li > span.todo-title,
+.canvas-drawer li > span:not(.todo-pill),
 .run-lead li > span,
 .helper-info {
   flex: 1;
@@ -1430,22 +1444,69 @@ article:focus-within .msg-actions {
   color: var(--muted);
   white-space: nowrap;
 }
-.todo.done > span {
+.todo.done > span.todo-title {
   color: var(--muted);
 }
-.todo.cancelled > span,
-.todo.blocked > span {
+.todo.cancelled > span.todo-title {
   text-decoration: line-through;
   color: var(--muted);
 }
 .todo.done > svg {
   color: var(--success);
 }
-.todo.blocked > em {
+.todo.in_progress {
+  background: var(--accent-soft);
+}
+.todo.in_progress > svg {
+  color: var(--accent);
+}
+.todo.in_progress > span.todo-title {
+  font-weight: 700;
+  color: var(--ink);
+}
+.todo.blocked {
+  background: var(--warning-soft);
+}
+.todo.blocked > svg {
   color: var(--warning);
 }
-.todo.in_progress > span {
-  font-weight: 600;
+.todo.blocked > span.todo-title {
+  font-weight: 700;
+  color: var(--ink);
+}
+.todo.failed {
+  background: var(--danger-soft);
+}
+.todo.failed > svg {
+  color: var(--danger);
+}
+.todo.failed > span.todo-title {
+  font-weight: 700;
+  color: var(--ink);
+}
+.todo-pill {
+  flex: none;
+  margin-left: auto;
+  padding: 4px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 1;
+  font-weight: 700;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.todo-pill.now {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.todo-pill.blocked {
+  background: var(--warning);
+  color: var(--surface);
+}
+.todo-pill.failed {
+  background: var(--danger);
+  color: var(--surface);
 }
 .helper.done > svg {
   color: var(--success);

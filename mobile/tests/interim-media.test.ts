@@ -329,7 +329,7 @@ test("mobile RunActivity sheet renders InlineMedia for MEDIA: in interim updates
     "./Aside": { UpdateBody },
     "./useWatchedReasoning": { useWatchedReasoning: () => {} },
     "./ActivityWidgets": { CommandCard: "CommandCard", DiffCard: "DiffCard", KindIcon: "KindIcon", StepDetailView: "StepDetailView" },
-    "./TodoList": { TodoList: "TodoList" },
+    "./TodoList": { TodoList: "TodoList", TodoSummaryLine: "TodoSummaryLine" },
     "./bits": { StepMark: "StepMark" },
     "./HelperRail": { commandSheet: () => "", helperSheet: () => "" },
   });
