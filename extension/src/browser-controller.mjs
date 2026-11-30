@@ -18,13 +18,27 @@
 //              in the group.
 
 import { DRIVER_VERSION } from "./dom-driver.mjs";
+import {
+  PAYMENT_IFRAME_EXACT_HOSTS,
+  evaluateCardFillFrameUrl,
+  isAllowedCardFillFrameUrl,
+  isAllowedPaymentIframeHost,
+  isLoopbackHostname,
+} from "./payment-allowlist.mjs";
+
+export {
+  PAYMENT_IFRAME_EXACT_HOSTS,
+  evaluateCardFillFrameUrl,
+  isAllowedCardFillFrameUrl,
+  isAllowedPaymentIframeHost,
+};
 
 const BLOCKED_SCHEMES = ["chrome:", "edge:", "chrome-extension:", "devtools:", "view-source:", "chrome-untrusted:"];
 const CDP_VERSION = "1.3";
 const DOM_DRIVER_FILE = "dist/dom-driver.js";
 const SECRET_TAB_ERROR = "This tab holds a securely filled value. Submit the form or navigate first.";
 const PAYMENT_LOCKED_ERROR =
-  "This tab holds an active Link Pay Token and is payment-locked until navigation or close. Use payment_fill with submit: true for verified checkout submission.";
+  "This tab holds an active payment credential and is payment-locked until navigation or close. Use payment_fill with submit: true for verified checkout submission.";
 const SECRET_TABS_SESSION_KEY = "botkinsSecretTabs";
 
 function isLoopbackHost(hostname) {
@@ -392,9 +406,24 @@ function stripDataUrlPrefix(dataUrl) {
 }
 
 export class BrowserController {
-  constructor({ getSettings, uploadScreenshot }) {
+  constructor({ getSettings, uploadScreenshot, testPaymentIframeOrigins = [] }) {
     this.getSettings = getSettings;
     this.uploadScreenshot = uploadScreenshot;
+    // Test-only constructor override for loopback cross-origin payment iframes; never populated from wire args.
+    this.testPaymentIframeOrigins = Array.isArray(testPaymentIframeOrigins)
+      ? testPaymentIframeOrigins
+          .map((raw) => {
+            try {
+              const p = new URL(String(raw || "").trim());
+              return (p.protocol === "http:" || p.protocol === "https:") && isLoopbackHostname(p.hostname)
+                ? p.origin
+                : "";
+            } catch {
+              return "";
+            }
+          })
+          .filter(Boolean)
+      : [];
     this.attached = new Set(); // active ephemeral debugger sessions
     this.cdpQueues = new Map(); // tabId -> Promise chain
     this.tabRefs = new Map(); // tabId -> Map<globalRef, { frameId, localRef, tag, type, role }>
@@ -2046,6 +2075,393 @@ export class BrowserController {
       if (args && typeof args === "object") {
         args.token = "";
         delete args.token;
+      }
+    }
+  }
+
+  async getVerifiedCardFrames(tab, { allowLocalHttp }) {
+    let rawFrames = null;
+    if (typeof chrome !== "undefined" && typeof chrome.webNavigation?.getAllFrames === "function") {
+      try {
+        const listed = await chrome.webNavigation.getAllFrames({ tabId: tab.id });
+        if (Array.isArray(listed) && listed.length > 0) rawFrames = listed;
+      } catch {}
+    }
+    if (!rawFrames) {
+      // Fail closed to top frame only when frame enumeration is unavailable; never broadcast allFrames.
+      rawFrames = [{ frameId: 0, url: tab.url || "" }];
+    }
+    const allowedFrames = [];
+    const rejectedFrames = [];
+    const seen = new Set();
+    for (const f of rawFrames) {
+      if (typeof f?.frameId !== "number" || f.frameId < 0 || seen.has(f.frameId)) continue;
+      seen.add(f.frameId);
+      const isTopFrame = f.frameId === 0;
+      const frameUrl = typeof f.url === "string" && f.url ? f.url : isTopFrame ? tab.url || "" : "";
+      const verdict = evaluateCardFillFrameUrl(frameUrl, {
+        isTopFrame,
+        allowLocalHttp,
+        extraTestOrigins: this.testPaymentIframeOrigins,
+      });
+      if (verdict.allowed) {
+        allowedFrames.push({
+          frameId: f.frameId,
+          url: frameUrl,
+          origin: verdict.origin,
+          isTopFrame,
+          reason: verdict.reason,
+        });
+      } else {
+        rejectedFrames.push({
+          frameId: f.frameId,
+          url: frameUrl,
+          reason: verdict.reason,
+        });
+      }
+    }
+    return { allowedFrames, rejectedFrames };
+  }
+
+  // Dedicated internal virtual-card fill handler (`payment.cardFill`).
+  // Never exposed via bot-callable `browser_*` tools.
+  // Phase 1: Enumerate frames via webNavigation and inspect ONLY top frame + allow-listed payment
+  //          iframes without transmitting any card digits.
+  // Phase 2: When submit: true, verify ±0 checkout total equality BEFORE injecting card digits.
+  // Phase 3: Deliver ONLY the minimal field subset needed by each matched frame (so a card-number
+  //          iframe never receives CVC, and an unrelated frame never receives any card data).
+  // Phase 4: Payment-lock the tab (persisted across SW restarts), zero every card value in finally,
+  //          and optionally perform total-verified checkout submission.
+  async runPaymentCardFill(args = {}) {
+    const rawCard = args?.card && typeof args.card === "object" ? args.card : null;
+    const card = rawCard
+      ? {
+          number: typeof rawCard.number === "string" ? rawCard.number.replace(/\D/g, "") : "",
+          expMonth: Number(rawCard.expMonth),
+          expYear: Number(rawCard.expYear),
+          ...(typeof rawCard.cvc === "string" && rawCard.cvc.trim() ? { cvc: rawCard.cvc.trim() } : {}),
+          ...(typeof rawCard.cardholderName === "string" && rawCard.cardholderName.trim()
+            ? { cardholderName: rawCard.cardholderName.trim() }
+            : {}),
+          ...(typeof rawCard.postalCode === "string" && rawCard.postalCode.trim()
+            ? { postalCode: rawCard.postalCode.trim() }
+            : {}),
+        }
+      : null;
+
+    const zeroLocalCard = (obj) => {
+      if (!obj || typeof obj !== "object") return;
+      if ("number" in obj) {
+        obj.number = "";
+        delete obj.number;
+      }
+      if ("cvc" in obj) {
+        obj.cvc = "";
+        delete obj.cvc;
+      }
+      if ("cardholderName" in obj) {
+        obj.cardholderName = "";
+        delete obj.cardholderName;
+      }
+      if ("postalCode" in obj) {
+        obj.postalCode = "";
+        delete obj.postalCode;
+      }
+      if ("expMonth" in obj) obj.expMonth = 0;
+      if ("expYear" in obj) obj.expYear = 0;
+    };
+
+    try {
+      const settings = await this.getSettings();
+      if (settings.enabled === false) {
+        throw new Error("Botkins Browser Control is paused in the extension popup.");
+      }
+      const tabId = Number(args?.tabId);
+      if (!Number.isInteger(tabId) || tabId < 0) {
+        throw new Error("Virtual card fill requires a valid tabId.");
+      }
+      if (
+        !card ||
+        card.number.length < 12 ||
+        card.number.length > 19 ||
+        !Number.isInteger(card.expMonth) ||
+        card.expMonth < 1 ||
+        card.expMonth > 12 ||
+        !Number.isInteger(card.expYear) ||
+        card.expYear < 2000
+      ) {
+        throw new Error("Virtual card fill requires valid card credentials.");
+      }
+
+      const tab = await this.resolveTab(tabId);
+      const approvedOrigin = args?.origin ? urlOrigin(String(args.origin)) : "";
+      const currentOrigin = urlOrigin(tab.url || "");
+      const pendingOrigin = tab.pendingUrl ? urlOrigin(tab.pendingUrl) : "";
+      if (approvedOrigin && ((currentOrigin && approvedOrigin !== currentOrigin) || (pendingOrigin && approvedOrigin !== pendingOrigin))) {
+        const err = new Error("Refused virtual card fill: tab origin does not match the approved checkout origin.");
+        err.secureCode = "origin_mismatch";
+        throw err;
+      }
+      if (!this.hasScripting()) {
+        throw new Error("Virtual card fill requires chrome.scripting and will not fall back to CDP.");
+      }
+
+      const allowLocalHttp =
+        args?.allowLocalHttp === true ||
+        /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(currentOrigin);
+      const expectedAmount = Number.isInteger(args?.expectedAmount) ? args.expectedAmount : null;
+      const currency = typeof args?.currency === "string" ? args.currency : "usd";
+      const submit = args?.submit === true;
+
+      const { allowedFrames, rejectedFrames } = await this.getVerifiedCardFrames(tab, { allowLocalHttp });
+      if (allowedFrames.length === 0) {
+        const err = new Error("Refused virtual card fill: no allow-listed checkout frame was found on this tab.");
+        err.secureCode = "disallowed_payment_iframe";
+        throw err;
+      }
+
+      // Phase 1: Inspect allowed frames WITHOUT sending any card secrets.
+      const inspected = [];
+      for (const frame of allowedFrames) {
+        try {
+          const { frames } = await this.execDriver(
+            tab.id,
+            "inspectCardFields",
+            {
+              allowLocalHttp,
+              currency,
+              ...(frame.isTopFrame ? { expectedTopOrigin: currentOrigin } : {}),
+              ...(frame.reason === "test_loopback_allowlist" ? { allowedLoopbackOrigin: frame.origin } : {}),
+            },
+            { frameIds: [frame.frameId] },
+          );
+          const res = frames[0]?.result;
+          if (res?.ok === true && Array.isArray(res.fields) && res.fields.length > 0) {
+            inspected.push({ frame, fields: res.fields });
+          }
+        } catch {
+          // Skip unreachable or mid-navigation frames; fail closed below if card number isn't found.
+        }
+      }
+
+      // Prefer allow-listed payment iframes over top frame when both expose a field.
+      const ordered = [
+        ...inspected.filter((item) => !item.frame.isTopFrame),
+        ...inspected.filter((item) => item.frame.isTopFrame),
+      ];
+
+      const fieldAssignment = new Map(); // fieldName -> frameMeta
+      const wantedFields = ["number", "expiry", "expMonth", "expYear", "cvc", "cardholderName", "postalCode"];
+      for (const fieldName of wantedFields) {
+        if (fieldName === "cvc" && !card.cvc) continue;
+        if (fieldName === "cardholderName" && !card.cardholderName) continue;
+        if (fieldName === "postalCode" && !card.postalCode) continue;
+        // Prefer combined expiry if found; skip split month/year if combined already matched.
+        if ((fieldName === "expMonth" || fieldName === "expYear") && fieldAssignment.has("expiry")) continue;
+        const hit = ordered.find((item) => item.fields.includes(fieldName));
+        if (hit) fieldAssignment.set(fieldName, hit.frame);
+      }
+
+      if (!fieldAssignment.has("number")) {
+        if (rejectedFrames.length > 0) {
+          const err = new Error(
+            "Refused virtual card fill: no card number field was found in the top frame or an allow-listed payment iframe (other cross-origin iframes on this tab are not on the payment allow-list).",
+          );
+          err.secureCode = "disallowed_payment_iframe";
+          throw err;
+        }
+        throw new Error("Could not find a visible card number input in the top frame or any allow-listed payment iframe.");
+      }
+
+      const primaryCardFrame = fieldAssignment.get("number");
+
+      // Phase 2: When submit: true, verify ±0 checkout total equality BEFORE injecting any card digits.
+      let preVerifiedTotal = null;
+      if (submit) {
+        const checkTotalInFrame = async (frameId) => {
+          try {
+            const { frames } = await this.execDriver(
+              tab.id,
+              "verifyCheckoutTotal",
+              { expectedAmount, currency },
+              { frameIds: [frameId] },
+            );
+            return frames[0]?.result || null;
+          } catch {
+            return null;
+          }
+        };
+        let totalCheck = await checkTotalInFrame(0);
+        if (totalCheck?.pageTotal == null && primaryCardFrame.frameId !== 0) {
+          const iframeCheck = await checkTotalInFrame(primaryCardFrame.frameId);
+          if (iframeCheck?.pageTotal != null) totalCheck = iframeCheck;
+        }
+        if (!totalCheck?.ok || totalCheck.pageTotal == null) {
+          return {
+            filled: false,
+            filledFields: [],
+            frameCount: 0,
+            submitted: false,
+            submitRefused: "total_unreadable",
+            pageTotal: null,
+          };
+        }
+        if (expectedAmount !== null && totalCheck.pageTotal !== expectedAmount) {
+          return {
+            filled: false,
+            filledFields: [],
+            frameCount: 0,
+            submitted: false,
+            submitRefused: "amount_mismatch",
+            pageTotal: totalCheck.pageTotal,
+          };
+        }
+        preVerifiedTotal = totalCheck.pageTotal;
+      }
+
+      // Phase 3: Group fields by target frame and send ONLY each frame's matched subset.
+      const byFrame = new Map(); // frameId -> { frame, fields: Set<string> }
+      for (const [fieldName, frame] of fieldAssignment.entries()) {
+        if (!byFrame.has(frame.frameId)) byFrame.set(frame.frameId, { frame, fields: new Set() });
+        byFrame.get(frame.frameId).fields.add(fieldName);
+      }
+
+      const filledFields = [];
+      const filledFrameIds = new Set();
+      let docToken = "";
+
+      for (const { frame, fields } of byFrame.values()) {
+        const frameCard = {};
+        if (fields.has("number")) frameCard.number = card.number;
+        if (fields.has("expiry") || fields.has("expMonth") || fields.has("expYear")) {
+          frameCard.expMonth = card.expMonth;
+          frameCard.expYear = card.expYear;
+        }
+        if (fields.has("cvc") && card.cvc) frameCard.cvc = card.cvc;
+        if (fields.has("cardholderName") && card.cardholderName) frameCard.cardholderName = card.cardholderName;
+        if (fields.has("postalCode") && card.postalCode) frameCard.postalCode = card.postalCode;
+
+        try {
+          const { frames } = await this.execDriver(
+            tab.id,
+            "fillCardFields",
+            {
+              card: frameCard,
+              allowLocalHttp,
+              ...(frame.isTopFrame ? { expectedTopOrigin: currentOrigin } : {}),
+              ...(frame.reason === "test_loopback_allowlist" ? { allowedLoopbackOrigin: frame.origin } : {}),
+            },
+            { frameIds: [frame.frameId] },
+          );
+          const res = frames[0]?.result;
+          if (!res) {
+            throw new Error("Virtual card fill could not run in the verified payment frame.");
+          }
+          if (res.ok !== true) {
+            const err = new Error(res.error || "Virtual card fill failed in the verified payment frame.");
+            if (res.code) err.secureCode = res.code;
+            throw err;
+          }
+          if (res.submitRefused === "cross_site_action") {
+            return {
+              filled: filledFields.length > 0,
+              filledFields,
+              frameCount: filledFrameIds.size,
+              submitted: false,
+              submitRefused: "cross_site_action",
+            };
+          }
+          if (Array.isArray(res.filledFields) && res.filledFields.length > 0) {
+            filledFrameIds.add(frame.frameId);
+            for (const f of res.filledFields) {
+              if (!filledFields.includes(f)) filledFields.push(f);
+            }
+          }
+          if (frame.isTopFrame && typeof res.docToken === "string" && res.docToken) {
+            docToken = res.docToken;
+          }
+        } finally {
+          zeroLocalCard(frameCard);
+        }
+      }
+
+      if (!filledFields.includes("number")) {
+        throw new Error("Could not fill the virtual card number into the verified payment frame.");
+      }
+
+      // Stamp top-frame docToken so the payment lock survives MV3 service-worker restarts.
+      if (!docToken) {
+        try {
+          const { frames } = await this.execDriver(tab.id, "markPaymentLocked", {}, { frameIds: [0] });
+          if (typeof frames[0]?.result?.docToken === "string") {
+            docToken = frames[0].result.docToken;
+          }
+        } catch {}
+      }
+
+      // Mark tab as payment-locked immediately so no subsequent bot tool can read or click on it.
+      this.markSecretTab(tab.id, {
+        origin: currentOrigin || approvedOrigin,
+        urlNoHash: stripUrlHash(tab.url || ""),
+        docToken,
+        paymentToken: true,
+      });
+
+      // Phase 4: When submit: true, click Pay in the top frame (or primary card frame fallback)
+      // after re-verifying the displayed total equals the approved amount (±0).
+      let pageTotal = preVerifiedTotal !== null ? preVerifiedTotal : undefined;
+      let submitted = false;
+      let submitRefused = null;
+
+      if (submit) {
+        const runSubmitInFrame = async (frameId, isTop) => {
+          try {
+            const { frames } = await this.execDriver(
+              tab.id,
+              "submitCheckoutVerified",
+              {
+                expectedAmount,
+                currency,
+                ...(preVerifiedTotal !== null && { preVerifiedTotal }),
+                ...(isTop ? { expectedTopOrigin: currentOrigin, allowLocalHttp } : {}),
+              },
+              { frameIds: [frameId] },
+            );
+            return frames[0]?.result || null;
+          } catch {
+            return null;
+          }
+        };
+        let subRes = await runSubmitInFrame(0, true);
+        if (
+          primaryCardFrame.frameId !== 0 &&
+          (!subRes?.ok || subRes.submitRefused === "no_submit_button" || subRes.submitRefused === "total_unreadable")
+        ) {
+          const iframeSub = await runSubmitInFrame(primaryCardFrame.frameId, false);
+          if (iframeSub?.ok) subRes = iframeSub;
+        }
+        if (subRes?.ok) {
+          submitted = subRes.submitted === true;
+          if (subRes.pageTotal !== undefined) pageTotal = subRes.pageTotal;
+          if (subRes.submitRefused) submitRefused = subRes.submitRefused;
+        } else {
+          submitRefused = "no_submit_button";
+        }
+      }
+
+      return {
+        filled: true,
+        filledFields,
+        frameCount: filledFrameIds.size,
+        submitted,
+        ...(pageTotal !== undefined && { pageTotal }),
+        ...(submitRefused && { submitRefused }),
+      };
+    } finally {
+      zeroLocalCard(card);
+      zeroLocalCard(rawCard);
+      if (args && typeof args === "object") {
+        delete args.card;
       }
     }
   }

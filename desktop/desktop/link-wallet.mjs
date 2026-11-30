@@ -29,6 +29,7 @@ export const MAX_USD_SPEND_CENTS = 50_000;
 export const MIN_CONTEXT_LENGTH = 100;
 export const APPROVAL_WINDOW_MS = 30 * 60_000;
 export const LPT_VALIDITY_MS = 30 * 60_000;
+export const CARD_VALIDITY_MS = 60 * 60_000;
 const EXPIRY_BUFFER_MS = 60_000;
 
 export const LINK_APPROVAL_HOSTS = Object.freeze(new Set(["app.link.com", "link.com"]));
@@ -200,6 +201,8 @@ export function redactPaymentSecrets(value, extraSecrets = []) {
       low === "shared_payment_token" ||
       low === "cvc" ||
       low === "cvv" ||
+      low === "card_cvv" ||
+      low === "security_code" ||
       low === "pan" ||
       low === "card_number" ||
       (low === "number" && typeof v === "string" && v.replace(/\D/g, "").length >= 12)
@@ -339,6 +342,13 @@ export function validateSpendRequestInput(input = {}) {
     throw new LinkWalletError("context must be at most 2000 characters.", { code: "context_too_long" });
   }
 
+  const testMode = input.test === true;
+  if (testMode && credentialType === "link_pay_token") {
+    throw new LinkWalletError("Link test mode (test: true) is only supported for virtual cards, not Link Pay Tokens.", {
+      code: "test_mode_unsupported",
+    });
+  }
+
   let merchantName;
   let merchantUrl;
   let merchantAccountId;
@@ -362,6 +372,15 @@ export function validateSpendRequestInput(input = {}) {
     }
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
       throw new LinkWalletError("merchantUrl must use https:// (or http:// for local tests).", { code: "invalid_merchant_url" });
+    }
+    if (input.tabId !== undefined) {
+      if (!Number.isInteger(input.tabId) || input.tabId < 1) {
+        throw new LinkWalletError("tabId must be a positive integer.", { code: "invalid_tab_id" });
+      }
+      tabId = input.tabId;
+    }
+    if (input.browser !== undefined) {
+      browser = cleanLine(input.browser, 120) || undefined;
     }
   } else {
     // link_pay_token: host reads merchant account ID from the browser tab (or accepts explicit override in tests/CLI).
@@ -455,6 +474,7 @@ export function validateSpendRequestInput(input = {}) {
     amount,
     currency,
     context,
+    ...(testMode && { test: true }),
     ...(merchantName && { merchantName }),
     ...(merchantUrl && { merchantUrl }),
     ...(merchantAccountId && { merchantAccountId }),
@@ -1067,6 +1087,7 @@ export class LinkWallet {
       currency: input.currency,
       context: input.context,
       idempotency_key: idempotencyKey,
+      ...(input.test === true && { test: true }),
       ...(input.credentialType === "card"
         ? { merchant_name: input.merchantName, merchant_url: input.merchantUrl }
         : { merchant_account_id: input.merchantAccountId }),

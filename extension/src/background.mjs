@@ -133,7 +133,9 @@ async function executeAsk(serverId, client, controller, ask) {
           ? await controller.runPaymentInspect(ask.args || {})
           : ask.tool === "payment.lptFill"
             ? await controller.runPaymentLptFill(ask.args || {})
-            : await controller.run(ask.tool, ask.args || {});
+            : ask.tool === "payment.cardFill"
+              ? await controller.runPaymentCardFill(ask.args || {})
+              : await controller.run(ask.tool, ask.args || {});
     await client.answerAsk(ask.id, { ok: true, result });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err || "Browser tool failed.");
@@ -152,6 +154,30 @@ async function executeAsk(serverId, client, controller, ask) {
     if (ask.tool === "payment.lptFill" && ask.args && typeof ask.args === "object") {
       ask.args.token = "";
       delete ask.args.token;
+    }
+    if (ask.tool === "payment.cardFill" && ask.args && typeof ask.args === "object") {
+      const card = ask.args.card;
+      if (card && typeof card === "object") {
+        if ("number" in card) {
+          card.number = "";
+          delete card.number;
+        }
+        if ("cvc" in card) {
+          card.cvc = "";
+          delete card.cvc;
+        }
+        if ("cardholderName" in card) {
+          card.cardholderName = "";
+          delete card.cardholderName;
+        }
+        if ("postalCode" in card) {
+          card.postalCode = "";
+          delete card.postalCode;
+        }
+        if ("expMonth" in card) card.expMonth = 0;
+        if ("expYear" in card) card.expYear = 0;
+      }
+      delete ask.args.card;
     }
   }
 }

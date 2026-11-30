@@ -355,6 +355,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       secureFill: (deviceId, payload, options) => link.secureFillBrowser(deviceId, payload, options),
       paymentInspect: (deviceId, payload, options) => link.paymentInspectBrowser(deviceId, payload, options),
       paymentLptFill: (deviceId, payload, options) => link.paymentLptFillBrowser(deviceId, payload, options),
+      paymentCardFill: (deviceId, payload, options) => link.paymentCardFillBrowser(deviceId, payload, options),
     } : null),
     nativeEngine: nativeBrowser,
     nativeEnabled: () => workspace?.state?.settings?.nativeBrowser === true,

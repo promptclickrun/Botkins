@@ -4,8 +4,9 @@
 // work normally.
 
 import { isSameSite } from "./site.mjs";
+import { evaluateCardFillFrameUrl, isAllowedPaymentIframeHost } from "./payment-allowlist.mjs";
 
-export const DRIVER_VERSION = "0.4.0";
+export const DRIVER_VERSION = "0.5.0";
 
 const BLOCKED_IFRAME_SCHEMES = [
   "chrome-extension:",
@@ -2092,6 +2093,516 @@ export function createDomDriver(win = globalThis) {
     return { ok: true, docToken };
   }
 
+  const CARD_FIELD_KINDS = {
+    number: "card-number",
+    expiry: "card-expiry",
+    expMonth: "card-expiry",
+    expYear: "card-expiry",
+    cvc: "card-cvv",
+    cardholderName: "card-holder",
+    postalCode: "text",
+  };
+
+  function isFrameTopWindow() {
+    try {
+      return win === win.top;
+    } catch {
+      return false;
+    }
+  }
+
+  function isAllowedCardFillFrame(opts = {}) {
+    const isTopFrame = isFrameTopWindow();
+    const allowLocalHttp = opts.allowLocalHttp === true;
+    const extraTestOrigins =
+      allowLocalHttp && typeof opts.allowedLoopbackOrigin === "string" && opts.allowedLoopbackOrigin
+        ? [opts.allowedLoopbackOrigin]
+        : [];
+    const href = (() => {
+      try {
+        return String(win.location?.href || "");
+      } catch {
+        return "";
+      }
+    })();
+    const verdict = evaluateCardFillFrameUrl(href, {
+      isTopFrame,
+      allowLocalHttp,
+      extraTestOrigins,
+    });
+    if (!verdict.allowed) {
+      return {
+        ok: false,
+        code: "disallowed_payment_iframe",
+        error: "Refused virtual card fill: frame origin is not on the payment iframe allow-list.",
+      };
+    }
+    if (isTopFrame && typeof opts.expectedTopOrigin === "string" && opts.expectedTopOrigin) {
+      let currentOrigin = "";
+      try {
+        currentOrigin = String(win.location?.origin || "");
+      } catch {}
+      if (currentOrigin !== opts.expectedTopOrigin) {
+        return {
+          ok: false,
+          code: "origin_mismatch",
+          error: "Tab origin changed before filling virtual card.",
+        };
+      }
+    }
+    return { ok: true, isTopFrame, reason: verdict.reason };
+  }
+
+  function cardSubmitDestinationOk(el, expectedOrigin) {
+    if (secureSubmitDestinationOk(el, expectedOrigin)) return true;
+    // Allow top-frame forms whose action submits directly to an allow-listed payment processor host.
+    const elDoc = el.ownerDocument;
+    const elWin = getWin(el, win);
+    const form = secureFormOf(el, elDoc, elWin);
+    if (!form) return false;
+    const checkUrl = (raw) => {
+      try {
+        const trimmed = raw === null || raw === undefined ? "" : String(raw).trim();
+        const docUrl = elDoc?.URL || "";
+        const resolved = trimmed ? new URL(trimmed, elDoc?.baseURI || docUrl) : new URL(docUrl);
+        if (isSameSite(resolved, expectedOrigin)) return true;
+        return (
+          resolved.protocol === "https:" &&
+          !resolved.username &&
+          !resolved.password &&
+          (!resolved.port || resolved.port === "443") &&
+          isAllowedPaymentIframeHost(resolved.hostname)
+        );
+      } catch {
+        return false;
+      }
+    };
+    if (!checkUrl(secureGetAttr(form, "action"))) return false;
+    for (const ctrl of secureSubmittersOf(form, elDoc, elWin)) {
+      if (secureHasAttr(ctrl, "formaction") && !checkUrl(secureGetAttr(ctrl, "formaction"))) return false;
+    }
+    return true;
+  }
+
+  function labelTextForControl(el, ownerDoc) {
+    const parts = [];
+    try {
+      const id = el.id;
+      if (id && ownerDoc?.querySelectorAll) {
+        for (const lbl of ownerDoc.querySelectorAll("label[for]")) {
+          if (lbl.getAttribute("for") === id) {
+            parts.push(cleanText(lbl.textContent || "", 80));
+          }
+        }
+      }
+      const wrapping = el.closest?.("label");
+      if (wrapping) parts.push(cleanText(wrapping.textContent || "", 80));
+    } catch {}
+    return parts.filter(Boolean).join(" ");
+  }
+
+  function classifyCardControl(el, ownerDoc, { inPaymentIframe }) {
+    const rawAc = String(el.getAttribute("autocomplete") || "").trim().toLowerCase();
+    const acTokens = rawAc ? rawAc.split(/\s+/) : [];
+    const hasAc = (tok) => acTokens.includes(tok);
+
+    // 1. Standard HTML autocomplete tokens (highest confidence, score 100)
+    if (hasAc("cc-number")) return { field: "number", score: 100 };
+    if (hasAc("cc-exp")) return { field: "expiry", score: 100 };
+    if (hasAc("cc-exp-month")) return { field: "expMonth", score: 100 };
+    if (hasAc("cc-exp-year")) return { field: "expYear", score: 100 };
+    if (hasAc("cc-csc")) return { field: "cvc", score: 100 };
+    if (hasAc("cc-name")) return { field: "cardholderName", score: 100 };
+    if (hasAc("postal-code")) return { field: "postalCode", score: 90 };
+
+    // 2. Payment processor stable attributes (Stripe Elements, Adyen, Braintree, Square)
+    const stable = [
+      el.getAttribute("data-elements-stable-field-name"),
+      el.getAttribute("data-fieldtype"),
+      el.getAttribute("data-braintree-name"),
+      el.getAttribute("data-testid"),
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .trim()
+      .toLowerCase();
+
+    if (stable) {
+      if (/\b(cardnumber|encryptedcardnumber|credit-card-number|card-number)\b/.test(stable)) {
+        return { field: "number", score: 95 };
+      }
+      if (/\b(encryptedexpirymonth|expiration-month|exp-month|expmonth)\b/.test(stable)) {
+        return { field: "expMonth", score: 95 };
+      }
+      if (/\b(encryptedexpiryyear|expiration-year|exp-year|expyear)\b/.test(stable)) {
+        return { field: "expYear", score: 95 };
+      }
+      if (/\b(cardexpiry|encryptedexpirydate|expiration-date|expiration|card-expiry)\b/.test(stable)) {
+        return { field: "expiry", score: 95 };
+      }
+      if (/\b(cardcvc|encryptedsecuritycode|cvv|cvc|security-code)\b/.test(stable)) {
+        return { field: "cvc", score: 95 };
+      }
+      if (/\b(cardholder|card-holder|cardholdername|holdername)\b/.test(stable)) {
+        return { field: "cardholderName", score: 95 };
+      }
+      if (/\b(postalcode|postal-code|zip)\b/.test(stable)) {
+        return { field: "postalCode", score: 85 };
+      }
+    }
+
+    // 3. Name, id, aria-label, placeholder, and associated label
+    const name = String(el.getAttribute("name") || "").trim();
+    const id = String(el.id || "").trim();
+    const aria = String(el.getAttribute("aria-label") || "").trim();
+    const placeholder = String(el.getAttribute("placeholder") || "").trim();
+    const label = labelTextForControl(el, ownerDoc);
+    const ident = `${name} ${id}`.toLowerCase();
+    const desc = `${name} ${id} ${aria} ${placeholder} ${label}`.toLowerCase();
+
+    if (
+      /\b(card[-_\s]?num(?:ber)?|cc[-_\s]?num(?:ber)?|credit[-_\s]?card[-_\s]?num(?:ber)?|cardnumber|pan)\b/.test(desc) ||
+      (inPaymentIframe && /^(number|card|card_number|cardnumber)$/i.test(name || id))
+    ) {
+      return { field: "number", score: 80 };
+    }
+    if (
+      /\b(exp(?:iry|iration)?[-_\s]?month|cc[-_\s]?exp[-_\s]?month|card[-_\s]?exp[-_\s]?month|expmonth|exp_month)\b/.test(desc) ||
+      (inPaymentIframe && /^(month|mm)$/i.test(name || id))
+    ) {
+      return { field: "expMonth", score: 80 };
+    }
+    if (
+      /\b(exp(?:iry|iration)?[-_\s]?year|cc[-_\s]?exp[-_\s]?year|card[-_\s]?exp[-_\s]?year|expyear|exp_year)\b/.test(desc) ||
+      (inPaymentIframe && /^(year|yy|yyyy)$/i.test(name || id))
+    ) {
+      return { field: "expYear", score: 80 };
+    }
+    if (
+      /\b(card[-_\s]?exp(?:iry|iration)?|cc[-_\s]?exp(?:iry|iration)?|exp(?:iry|iration)[-_\s]?date|expdate|expiry|expiration)\b/.test(desc) ||
+      /^mm\s*\/\s*yy(?:yy)?$/i.test(placeholder)
+    ) {
+      return { field: "expiry", score: 80 };
+    }
+    if (
+      /\b(cvc|cvv|cvv2|csc|security[-_\s]?code|verification[-_\s]?value|card[-_\s]?code)\b/.test(desc)
+    ) {
+      return { field: "cvc", score: 80 };
+    }
+    if (
+      /\b(card[-_\s]?holder|cardholder|name[-_\s]?on[-_\s]?card|cc[-_\s]?name|holder[-_\s]?name)\b/.test(desc) ||
+      (inPaymentIframe && /^(name|card_name)$/i.test(ident.trim()))
+    ) {
+      return { field: "cardholderName", score: 75 };
+    }
+    if (/\b(billing[-_\s]?zip|billing[-_\s]?postal|postal[-_\s]?code|zip[-_\s]?code|postcode)\b/.test(desc)) {
+      return { field: "postalCode", score: 70 };
+    }
+    return null;
+  }
+
+  function findCardControls(doc, frameOrigin, { inPaymentIframe }) {
+    const bestByField = new Map();
+    const usedEls = new Set();
+    const scored = [];
+    walkSecureTree(doc.documentElement, doc, frameOrigin, (el, ownerDoc) => {
+      const tag = el.tagName.toLowerCase();
+      if (tag !== "input" && tag !== "select") return true;
+      if (tag === "input" && (el.type || "").toLowerCase() === "hidden") return true;
+      if (el.disabled || el.readOnly) return true;
+      const elWin = getWin(el, win);
+      if (!isElementVisible(el, elWin)) return true;
+      const match = classifyCardControl(el, ownerDoc, { inPaymentIframe });
+      if (!match) return true;
+      const kind = CARD_FIELD_KINDS[match.field];
+      if (!kind || !isSecureFieldTypeCompatible(el, kind)) return true;
+      scored.push({ field: match.field, kind, score: match.score, el, ownerDoc });
+      return true;
+    });
+    scored.sort((a, b) => b.score - a.score);
+    for (const item of scored) {
+      if (bestByField.has(item.field) || usedEls.has(item.el)) continue;
+      bestByField.set(item.field, item);
+      usedEls.add(item.el);
+    }
+    return bestByField;
+  }
+
+  function formatCardExpiryForControl(el, expMonth, expYear) {
+    const mm = String(expMonth).padStart(2, "0");
+    const yyyy = String(expYear);
+    const yy = yyyy.slice(-2);
+    const inputType = String(el.type || "text").toLowerCase();
+    if (inputType === "month") return `${yyyy}-${mm}`;
+    const placeholder = String(el.getAttribute("placeholder") || "");
+    const maxLen = Number(el.maxLength);
+    if (/yyyy/i.test(placeholder) && !/\byy\b/i.test(placeholder.replace(/yyyy/gi, ""))) {
+      return `${mm}/${yyyy}`;
+    }
+    if (Number.isInteger(maxLen) && maxLen >= 7 && !/mm\s*\/\s*yy\b/i.test(placeholder)) {
+      return `${mm}/${yyyy}`;
+    }
+    return `${mm}/${yy}`;
+  }
+
+  function selectCardMonth(el, expMonth, elWin) {
+    const mm = String(expMonth).padStart(2, "0");
+    const m = String(expMonth);
+    const candidates = [
+      { value: mm },
+      { value: m },
+      { text: mm },
+      { text: m },
+    ];
+    for (const c of candidates) {
+      const res = selectOptionOnElement(el, c, elWin);
+      if (res.ok) return true;
+    }
+    // Fallback: prefix match like "04 - April" or "4 - Apr"
+    const options = Array.from(el.options || []);
+    const hit = options.find((opt) => {
+      const v = String(opt.value || "").trim();
+      const t = String(opt.textContent || "").trim();
+      return v === mm || v === m || new RegExp(`^0?${m}\\b`).test(t);
+    });
+    if (hit) {
+      return selectOptionOnElement(el, { value: hit.value }, elWin).ok;
+    }
+    return false;
+  }
+
+  function selectCardYear(el, expYear, elWin) {
+    const yyyy = String(expYear);
+    const yy = yyyy.slice(-2);
+    for (const c of [{ value: yyyy }, { value: yy }, { text: yyyy }, { text: yy }]) {
+      const res = selectOptionOnElement(el, c, elWin);
+      if (res.ok) return true;
+    }
+    return false;
+  }
+
+  // Phase 1 (no secrets sent): inspect an allow-listed frame for matching card fields.
+  function inspectCardFields(opts = {}) {
+    const guard = isAllowedCardFillFrame(opts);
+    if (!guard.ok) return guard;
+    const doc = win.document;
+    if (!doc?.documentElement) {
+      return { ok: true, fields: [], isTopFrame: guard.isTopFrame };
+    }
+    let frameOrigin = "";
+    try {
+      frameOrigin = String(win.location?.origin || "");
+    } catch {}
+    const controls = findCardControls(doc, frameOrigin, { inPaymentIframe: !guard.isTopFrame });
+    const fields = [...controls.keys()];
+    const pageTotal = readCheckoutTotal(doc, opts.currency || "usd");
+    return {
+      ok: true,
+      isTopFrame: guard.isTopFrame,
+      fields,
+      ...(pageTotal !== null && { pageTotal }),
+    };
+  }
+
+  // Phase 3: fill ONLY the subset of card fields sent to this verified frame.
+  // Never persists or echoes card values; marks sensitive inputs (card-number, card-cvv)
+  // and zeroes the card payload in finally.
+  function fillCardFields(opts = {}) {
+    const card = opts.card && typeof opts.card === "object" ? opts.card : null;
+    const resolved = [];
+    try {
+      const guard = isAllowedCardFillFrame(opts);
+      if (!guard.ok) return guard;
+      if (!card) {
+        return { ok: false, code: "missing_card", error: "Virtual card payload is required." };
+      }
+      const doc = win.document;
+      if (!doc?.documentElement) {
+        return { ok: false, code: "no_document", error: "No document available." };
+      }
+      let frameOrigin = "";
+      try {
+        frameOrigin = String(win.location?.origin || "");
+      } catch {}
+
+      const controls = findCardControls(doc, frameOrigin, { inPaymentIframe: !guard.isTopFrame });
+
+      const plan = [];
+      if (typeof card.number === "string" && card.number && controls.has("number")) {
+        plan.push({ field: "number", value: card.number, control: controls.get("number") });
+      }
+      const hasExpMonth = Number.isInteger(card.expMonth) && card.expMonth >= 1 && card.expMonth <= 12;
+      const hasExpYear = Number.isInteger(card.expYear) && card.expYear >= 2000;
+      if (hasExpMonth && hasExpYear) {
+        if (controls.has("expiry")) {
+          const ctrl = controls.get("expiry");
+          plan.push({
+            field: "expiry",
+            value: formatCardExpiryForControl(ctrl.el, card.expMonth, card.expYear),
+            control: ctrl,
+          });
+        } else {
+          if (controls.has("expMonth")) {
+            plan.push({
+              field: "expMonth",
+              expMonth: card.expMonth,
+              value: String(card.expMonth).padStart(2, "0"),
+              control: controls.get("expMonth"),
+            });
+          }
+          if (controls.has("expYear")) {
+            const ctrl = controls.get("expYear");
+            const yyyy = String(card.expYear);
+            const yy = yyyy.slice(-2);
+            const maxLen = Number(ctrl.el.maxLength);
+            const placeholder = String(ctrl.el.getAttribute("placeholder") || "");
+            const useTwoDigit =
+              (Number.isInteger(maxLen) && maxLen === 2) ||
+              (/^yy$/i.test(placeholder.trim()) && !/yyyy/i.test(placeholder));
+            plan.push({
+              field: "expYear",
+              expYear: card.expYear,
+              value: useTwoDigit ? yy : yyyy,
+              control: ctrl,
+            });
+          }
+        }
+      }
+      if (typeof card.cvc === "string" && card.cvc && controls.has("cvc")) {
+        plan.push({ field: "cvc", value: card.cvc, control: controls.get("cvc") });
+      }
+      if (typeof card.cardholderName === "string" && card.cardholderName && controls.has("cardholderName")) {
+        plan.push({ field: "cardholderName", value: card.cardholderName, control: controls.get("cardholderName") });
+      }
+      if (typeof card.postalCode === "string" && card.postalCode && controls.has("postalCode")) {
+        plan.push({ field: "postalCode", value: card.postalCode, control: controls.get("postalCode") });
+      }
+
+      if (plan.length === 0) {
+        return { ok: true, filled: false, filledFields: [], docToken, secretActive: hasActiveSecretFields() };
+      }
+
+      // On top-frame card forms, verify form action stays same-site (or an allow-listed payment host)
+      // before writing any card digits.
+      if (guard.isTopFrame) {
+        for (const item of plan) {
+          if (!cardSubmitDestinationOk(item.control.el, frameOrigin)) {
+            return {
+              ok: true,
+              filled: false,
+              filledFields: [],
+              submitted: false,
+              submitRefused: "cross_site_action",
+              docToken,
+            };
+          }
+        }
+      }
+
+      const filledFields = [];
+      for (const item of plan) {
+        const el = item.control.el;
+        const ownerDoc = item.control.ownerDoc;
+        const kind = item.control.kind;
+        if (!isSameOriginSecureDoc(ownerDoc, frameOrigin, doc)) {
+          return {
+            ok: false,
+            code: "origin_mismatch",
+            error: "Frame origin no longer matches the allowed origin.",
+          };
+        }
+        const elWin = getWin(el, win);
+        resolved.push(item);
+
+        if (typeof el.scrollIntoView === "function") {
+          try {
+            el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+          } catch {}
+        }
+        if (typeof el.focus === "function") {
+          try {
+            el.focus({ preventScroll: true });
+          } catch {}
+        }
+
+        if (el.tagName.toLowerCase() === "select") {
+          const ok =
+            item.field === "expMonth"
+              ? selectCardMonth(el, item.expMonth, elWin)
+              : item.field === "expYear"
+                ? selectCardYear(el, item.expYear, elWin)
+                : selectOptionOnElement(el, { value: item.value, text: item.value }, elWin).ok;
+          if (!ok) {
+            return {
+              ok: false,
+              code: "type_mismatch",
+              error: `Refused to fill card select field "${item.field}": matching option not found.`,
+            };
+          }
+          filledFields.push(item.field);
+          continue;
+        }
+
+        setNativeValue(el, item.value, elWin);
+        const meta = { kind, wasPassword: isPasswordInput(el) };
+        secretEntries.set(el, meta);
+        if (isSensitiveSecretMeta(meta)) {
+          docHadSensitiveFill = true;
+          markSecretElement(el, meta, elWin);
+        }
+        el.dispatchEvent(
+          makeInputEvent(elWin, "input", {
+            bubbles: true,
+            composed: true,
+            inputType: "insertText",
+          }),
+        );
+        el.dispatchEvent(new (elWin?.Event || Event)("change", { bubbles: true }));
+        filledFields.push(item.field);
+      }
+
+      return {
+        ok: true,
+        filled: filledFields.length > 0,
+        filledFields,
+        docToken,
+        secretActive: hasActiveSecretFields(),
+      };
+    } finally {
+      for (const item of resolved) {
+        item.value = "";
+        if (item.control) {
+          item.control.el = null;
+          item.control.ownerDoc = null;
+        }
+      }
+      resolved.length = 0;
+      if (card) {
+        if ("number" in card) {
+          card.number = "";
+          delete card.number;
+        }
+        if ("cvc" in card) {
+          card.cvc = "";
+          delete card.cvc;
+        }
+        if ("cardholderName" in card) {
+          card.cardholderName = "";
+          delete card.cardholderName;
+        }
+        if ("postalCode" in card) {
+          card.postalCode = "";
+          delete card.postalCode;
+        }
+        if ("expMonth" in card) card.expMonth = 0;
+        if ("expYear" in card) card.expYear = 0;
+      }
+      if (opts && typeof opts === "object") {
+        delete opts.card;
+      }
+    }
+  }
+
   function fillLinkPayDom(opts = {}) {
     const token = typeof opts.token === "string" ? opts.token : "";
     const allowLocalHttp = opts.allowLocalHttp === true;
@@ -2197,6 +2708,14 @@ export function createDomDriver(win = globalThis) {
     const currency = opts.currency || "usd";
     const expectedAmount = Number.isInteger(opts.expectedAmount) ? opts.expectedAmount : null;
     if (!doc?.documentElement) return { ok: false, error: "No document available." };
+    if (
+      isFrameTopWindow() &&
+      typeof opts.expectedTopOrigin === "string" &&
+      opts.expectedTopOrigin &&
+      !secureFrameOriginOk(opts.expectedTopOrigin, opts.allowLocalHttp === true)
+    ) {
+      return { ok: true, submitted: false, submitRefused: "origin_changed" };
+    }
     const localTotal = readCheckoutTotal(doc, currency);
     let pageTotal = localTotal;
     if (localTotal !== null) {
@@ -2211,16 +2730,28 @@ export function createDomDriver(win = globalThis) {
     } else {
       return { ok: true, submitted: false, submitRefused: "total_unreadable", pageTotal: null };
     }
+    let frameOrigin = "";
+    try {
+      frameOrigin = String(win.location?.origin || "");
+    } catch {}
     const btn = findPaySubmitButton(doc);
     if (btn) {
+      if (isFrameTopWindow() && frameOrigin && !cardSubmitDestinationOk(btn, frameOrigin)) {
+        return { ok: true, submitted: false, submitRefused: "cross_site_action", pageTotal };
+      }
       dispatchPointerClickSequence(btn, win, null, false);
       return { ok: true, submitted: true, pageTotal };
     }
-    const lptInput = doc.querySelector(
-      "input[name='link_pay_token'], input[data-stripe-link-pay-token], input#link_pay_token",
+    const formTarget = doc.querySelector(
+      "input[name='link_pay_token'], input[data-stripe-link-pay-token], input#link_pay_token, input[autocomplete*='cc-number'], input[data-elements-stable-field-name='cardNumber']",
     );
-    if (lptInput && dispatchSubmitOnForm(lptInput)) {
-      return { ok: true, submitted: true, pageTotal };
+    if (formTarget) {
+      if (isFrameTopWindow() && frameOrigin && !cardSubmitDestinationOk(formTarget, frameOrigin)) {
+        return { ok: true, submitted: false, submitRefused: "cross_site_action", pageTotal };
+      }
+      if (dispatchSubmitOnForm(formTarget)) {
+        return { ok: true, submitted: true, pageTotal };
+      }
     }
     return { ok: true, submitted: false, submitRefused: "no_submit_button", pageTotal };
   }
@@ -2255,6 +2786,10 @@ export function createDomDriver(win = globalThis) {
         return markPaymentLocked(payload);
       case "fillLinkPayDom":
         return fillLinkPayDom(payload);
+      case "inspectCardFields":
+        return inspectCardFields(payload);
+      case "fillCardFields":
+        return fillCardFields(payload);
       case "submitCheckoutVerified":
         return submitCheckoutVerified(payload);
       default:
@@ -2280,6 +2815,8 @@ export function createDomDriver(win = globalThis) {
     verifyCheckoutTotal,
     markPaymentLocked,
     fillLinkPayDom,
+    inspectCardFields,
+    fillCardFields,
     submitCheckoutVerified,
     readCheckoutTotal,
     parseMinorUnitsFromText,
