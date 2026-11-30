@@ -26,11 +26,11 @@ function setup(t) {
     },
   };
   const client = async () => ({ createSession: async () => session, resumeSession: async () => session, deleteSession: async () => {} });
-  return { ws: new Workspace(dir, client, () => {}, () => ({ kind: "reject" })), script };
+  return { ws: new Workspace(dir, client, () => {}, () => ({ kind: "reject" })), script, session };
 }
 
 test("a routine that replies [SILENT] completes with no message, delivery or notification", async (t) => {
-  const { ws, script } = setup(t);
+  const { ws, script, session } = setup(t);
   const target = ws.createChat("pip");
   script.reply = "  [SILENT]\n";
   const routine = ws.panels.routines.create({ botId: "pip", name: "Watcher", prompt: "Check for news.", cadence: DAILY, deliver: { to: "chat", chatId: target } }, T0);
@@ -46,6 +46,30 @@ test("a routine that replies [SILENT] completes with no message, delivery or not
   await ws.panels.routines.run(routine);
   assert.equal(ws.state.runs[0].silent, undefined, "only the bare word is silent");
   assert.equal(ws.chat(target).messages.length, 1);
+
+  // Even if a routine emitted interim status text before a tool call, ending with [SILENT] keeps it quiet.
+  const beforeTarget = ws.chat(target).messages.length;
+  const emit = (event) => { for (const handler of script.handlers) handler(event); };
+  const origSend = session.send;
+  session.send = async ({ prompt }) => {
+    const id = "message:" + prompt;
+    emit({ type: "user.message", id, data: { messageId: id } });
+    emit({ type: "assistant.message", data: { messageId: id + ":1", content: "Checking inbox..." } });
+    emit({ type: "tool.execution_start", data: { toolCallId: "t1", toolName: "bash" } });
+    emit({ type: "tool.execution_complete", data: { toolCallId: "t1", success: true } });
+    emit({ type: "assistant.message", data: { messageId: id + ":2", content: "[SILENT]" } });
+    emit({ type: "session.idle", data: { mode: "interactive" } });
+    return id;
+  };
+  try {
+    await ws.panels.routines.run(routine);
+  } finally {
+    session.send = origSend;
+  }
+  assert.equal(ws.state.runs[0].silent, true, "routine ending in [SILENT] stays silent after interim status");
+  assert.equal(ws.state.runs[0].noOutput, true);
+  assert.equal(ws.chat(target).messages.length, beforeTarget, "no delivery to target chat");
+  assert.equal(decide({ type: "turn", bot: ws.bot("pip"), chat: ws.chat(routine), run: ws.state.runs[0] }, { settings: ws.state.settings, focused: false }), null);
 });
 
 test("a no-output routine completes on idle without publishing or notifying its reply", async (t) => {
@@ -79,3 +103,37 @@ test("a no-output routine completes on idle without publishing or notifying its 
   await ws.active.get(ordinary)?.done;
   assert.equal(ws.state.runs[0].status, "Needs you", "empty interactive turns retain reply validation");
 });
+
+test("a routine delivered to chat carries unique MEDIA lines and A2UI surfaces from interim messages", async (t) => {
+  const { ws, script, session } = setup(t);
+  const target = ws.createChat("pip");
+  const routine = ws.panels.routines.create({
+    botId: "pip",
+    name: "Chart brief",
+    prompt: "Send today's chart.",
+    cadence: DAILY,
+    deliver: { to: "chat", chatId: target },
+  }, T0);
+  const emit = (event) => { for (const handler of script.handlers) handler(event); };
+  const origSend = session.send;
+  session.send = async ({ prompt }) => {
+    const id = "message:" + prompt;
+    emit({ type: "user.message", id, data: { messageId: id } });
+    emit({ type: "assistant.message", data: { messageId: id + ":1", content: "Built the chart.\nMEDIA: /tmp/brief-chart.png" } });
+    emit({ type: "tool.execution_start", data: { toolCallId: "t1", toolName: "bash" } });
+    emit({ type: "tool.execution_complete", data: { toolCallId: "t1", success: true } });
+    emit({ type: "assistant.message", data: { messageId: id + ":2", content: "Here is your morning summary." } });
+    emit({ type: "session.idle", data: { mode: "interactive" } });
+    return id;
+  };
+  try {
+    await ws.panels.routines.run(routine);
+  } finally {
+    session.send = origSend;
+  }
+  const delivered = ws.chat(target).messages.at(-1);
+  assert.ok(delivered, "routine delivered a message to the target chat");
+  assert.match(delivered.text, /MEDIA: \/tmp\/brief-chart\.png/);
+  assert.match(delivered.text, /Here is your morning summary\./);
+});
+

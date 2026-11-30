@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { chatDisplayEntries, isVoiceTranscriptInterim, orderedRunEvents } from "../src/chatTimeline.ts";
+import { collectReplyMediaAndSurfaces, interimCanvasPayload } from "../src/interimMedia.ts";
 
 const run = {
   id: "run-1",
@@ -150,3 +151,52 @@ test("a finished run without a reply stays between mid-turn and post-turn voice 
     ],
   );
 });
+
+test("interim MEDIA lines, A2UI surfaces, and action cards surface to canvas without duplicating final replies", () => {
+  const surfaceA = { surfaceId: "s-a", catalogId: "cat", components: [], dataModel: {} };
+  const surfaceB = { surfaceId: "s-b", catalogId: "cat", components: [], dataModel: {} };
+  const actionCard = { kind: "workflow", id: "ac-1", title: "Approve deploy" };
+  const messages = [
+    { role: "user", text: "Render report", runId: "run-1", time: 100 },
+    {
+      role: "assistant",
+      text: "Drafting chart...\nMEDIA: /tmp/chart.png\nMEDIA: /tmp/shared.png",
+      runId: "run-1",
+      interim: true,
+      time: 120,
+      a2uiSurfaces: [surfaceA, surfaceB],
+      actionCard,
+    },
+    {
+      role: "assistant",
+      text: "All done.\nMEDIA: /tmp/shared.png",
+      runId: "run-1",
+      time: 180,
+      a2uiSurfaces: [surfaceB],
+    },
+  ];
+  const interimEvent = orderedRunEvents(run, messages).find((e) => e.kind === "interim");
+  assert.equal(interimEvent?.index, 1);
+
+  const seen = collectReplyMediaAndSurfaces(messages);
+  const foldedPayload = interimCanvasPayload(messages[1], seen.mediaPaths, seen.surfaceIds, { includeMedia: true });
+  assert.deepEqual(foldedPayload, {
+    mediaText: "MEDIA: /tmp/chart.png",
+    a2uiSurfaces: [surfaceA],
+    actionCard,
+  });
+
+  // Duplicate call on the same seen sets does not re-emit already surfaced MEDIA or A2UI.
+  const duplicate = interimCanvasPayload(messages[1], seen.mediaPaths, seen.surfaceIds, { includeMedia: true });
+  assert.deepEqual(duplicate, { mediaText: "", a2uiSurfaces: [], actionCard });
+
+  // When inline InterimUpdate is already visible on the canvas, omit MEDIA (drawn inline) but keep A2UI/actionCard.
+  const seenInline = collectReplyMediaAndSurfaces(messages);
+  const inlinePayload = interimCanvasPayload(messages[1], seenInline.mediaPaths, seenInline.surfaceIds, { includeMedia: false });
+  assert.deepEqual(inlinePayload, {
+    mediaText: "",
+    a2uiSurfaces: [surfaceA],
+    actionCard,
+  });
+});
+

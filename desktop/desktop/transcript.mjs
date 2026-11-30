@@ -26,21 +26,34 @@ export function commitInterim(chat, run, task) {
   if (run.recovery) delete run.recovery.draft;
 }
 
+export function committedInterims(chat, run, task) {
+  if (!chat?.messages || !run) return [];
+  const from = task?.replyFrom ?? 0;
+  return chat.messages.filter((m, i) => i >= from && !m.voiceId && m.interim && m.runId === run.id && m.botId === task?.speaker);
+}
+
+export function hasCommittedInterim(chat, run, task) {
+  return committedInterims(chat, run, task).length > 0;
+}
+
 export function finishReply(chat, run, task, final) {
   if (run.noOutput) return;
   // A continuation of the turn (desktop/keep-moving.mjs) is its own reply: it is not made of the text before it.
-  const from = task.replyFrom ?? 0;
-  const segments = chat.messages.filter((m, i) => i >= from && !m.voiceId && m.interim && m.runId === run.id && m.botId === task.speaker);
+  const segments = committedInterims(chat, run, task);
   const last = segments.at(-1);
   let text = final?.trim() || "";
+  if (isSilent(text)) text = "";
   if (last) {
+    const live = task.stream?.trim() || "";
+    const liveText = isSilent(live) ? "" : live;
     const prefixes = [...new Set([segments.map(rawSegmentText).join("\n\n"), segments.map(m => m.text).join("\n\n")])];
     const lastTexts = new Set([rawSegmentText(last), last.text]);
     const matchedPrefix = prefixes.find(prefix => text.startsWith(prefix) && text.length > prefix.length);
-    if (task.stream?.trim()) text = task.stream.trim();
+    if (liveText) text = liveText;
     else if (matchedPrefix) text = text.slice(matchedPrefix.length).trim();
     else if (!text || lastTexts.has(text) || prefixes.includes(text)) {
       delete last.interim;
+      task.stream = "";
       return;
     }
   }

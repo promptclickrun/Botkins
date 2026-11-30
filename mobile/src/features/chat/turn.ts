@@ -19,6 +19,7 @@ import { crewOf, finishedCrewLine } from "./activityStory";
 import { isAnswerReceipt } from "./agentRailModel";
 import { crewFace } from "./crew";
 import { type FoldEntry, foldLine, foldParts, liveLine, type StepsChoice, stepCount } from "./fold";
+import { collectReplyMediaAndSurfaces, interimCanvasPayload } from "./interimMedia";
 import { receiptLine } from "./islandModel";
 import { keptLine, openLine } from "./keep";
 
@@ -456,6 +457,37 @@ export function chatTimeline(input: TimelineInput): Item[] {
     const receipt = isAnswerReceipt(message, index > 0 ? messages[index - 1] : undefined) || undefined;
     return { kind: "message", key: "m" + (from + index), message, index: from + index, run: legacyVoice ? undefined : runOf(message.runId), end: false, latest: index === messages.length - 1, ...(receipt && { receipt }), ...more };
   };
+  const surfacedInterimItem = (
+    index: number,
+    seenMedia: Set<string>,
+    seenSurfaces: Set<string>,
+    includeMedia: boolean,
+  ): (Item & { kind: "message" }) | null => {
+    const raw = messages[index];
+    const payload = interimCanvasPayload(raw, seenMedia, seenSurfaces, { includeMedia });
+    if (!payload) return null;
+    const reuseSurfaces =
+      raw.a2uiSurfaces &&
+      payload.a2uiSurfaces.length === raw.a2uiSurfaces.length &&
+      payload.a2uiSurfaces.every((s, n) => s === raw.a2uiSurfaces![n]);
+    const surfaced: Message = {
+      ...raw,
+      interim: undefined,
+      text: payload.mediaText,
+      a2uiSurfaces: payload.a2uiSurfaces.length ? (reuseSurfaces ? raw.a2uiSurfaces : payload.a2uiSurfaces) : undefined,
+      actionCard: payload.actionCard,
+      textFromCards: !payload.mediaText && payload.a2uiSurfaces.length > 0 ? true : undefined,
+    };
+    return {
+      kind: "message",
+      key: "im" + (from + index),
+      message: surfaced,
+      index: from + index,
+      run: runOf(raw.runId),
+      end: false,
+      latest: index === messages.length - 1,
+    };
+  };
   // With the island, Open's steps and thoughts are in the island, never in the chat, and a finished turn is its receipt.
   const island = !!prefs.island;
   const foldFinished = prefs.foldFinishedSteps || island;
@@ -514,12 +546,18 @@ export function chatTimeline(input: TimelineInput): Item[] {
     if (run && foldFinished && !isLive) return foldTurn(run, replies, inside, early, kept, note);
 
     if (!run) {
+      const seen = collectReplyMediaAndSurfaces(replies.map((i) => messages[i]));
       for (const i of mine) {
         if (i === start) continue;
         const message = messages[i];
         if (isProtocol(i)) continue;
         if (!message.interim) items.push(messageItem(i, { end: i === replies.at(-1) }));
-        else if (openUpdates && clean(message.text)) items.push({ kind: "text", key: "i" + (from + i), text: clean(message.text) });
+        else {
+          const showInline = Boolean(openUpdates && clean(message.text));
+          if (showInline) items.push({ kind: "text", key: "i" + (from + i), text: clean(message.text) });
+          const surfaced = surfacedInterimItem(i, seen.mediaPaths, seen.surfaceIds, !showInline);
+          if (surfaced) items.push(surfaced);
+        }
       }
       return;
     }
@@ -584,6 +622,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
       offset = mark;
     };
 
+    const seenInterim = collectReplyMediaAndSurfaces(replies.map((i) => messages[i]));
     for (const entry of entries) {
       if (entry.kind === "step" || entry.kind === "thought") {
         textUpTo(entry.key);
@@ -605,10 +644,13 @@ export function chatTimeline(input: TimelineInput): Item[] {
         const message = messages[entry.index];
         // An interim text is drawn as the bot's update (Thinking and updates says how), not as a reply.
         if (message.interim) {
-          if (!inlineUpdates || !clean(message.text)) continue;
+          const showInline = Boolean(inlineUpdates && clean(message.text));
+          const surfaced = surfacedInterimItem(entry.index, seenInterim.mediaPaths, seenInterim.surfaceIds, !showInline);
+          if (!showInline && !surfaced) continue;
           flush();
           parts++;
-          items.push({ kind: "text", key: "i" + (from + entry.index), text: clean(message.text) });
+          if (showInline) items.push({ kind: "text", key: "i" + (from + entry.index), text: clean(message.text) });
+          if (surfaced) items.push(surfaced);
           continue;
         }
         textUpTo(personKey(message));
@@ -674,6 +716,8 @@ export function chatTimeline(input: TimelineInput): Item[] {
     const reply = replies.map((i) => messages[i].text).join("\n\n");
     const fold: FoldEntry[] = [];
     const shown: Item[] = [];
+    const groupSurfaced = new Map<number, Item>();
+    const seenFold = collectReplyMediaAndSurfaces(replies.map((i) => messages[i]));
     let offset = 0;
     // The bot's updates fold with its thinking, in the order they came: into the fold, or the island's receipt.
     const update = (entry: Extract<FoldEntry, { kind: "text" }>) => fold.push(entry);
@@ -698,6 +742,11 @@ export function chatTimeline(input: TimelineInput): Item[] {
         if (message.interim) {
           const said = clean(message.text);
           if (showUpdates && said) update({ kind: "text", key: "i" + (from + entry.index), text: said });
+          const surfaced = surfacedInterimItem(entry.index, seenFold.mediaPaths, seenFold.surfaceIds, true);
+          if (surfaced) {
+            if (group) groupSurfaced.set(entry.index, surfaced);
+            else shown.push(surfaced);
+          }
           continue;
         }
         textUpTo(personKey(message));
@@ -712,8 +761,12 @@ export function chatTimeline(input: TimelineInput): Item[] {
     const rest = text.slice(offset).replace(/^\s+/, "");
     if (showUpdates && noted && !replies.length && clean(rest)) update({ kind: "text", key: "t" + run.id + ":" + offset, text: clean(rest) });
     if (group) {
-      const said = [...inside, ...replies].filter((i) => !isProtocol(i) && !messages[i].interim).sort((a, b) => a - b);
-      for (const i of said) items.push(messageItem(i, { end: i === replies.at(-1) }));
+      const said = [...inside, ...replies].filter((i) => !isProtocol(i) && (!messages[i].interim || groupSurfaced.has(i))).sort((a, b) => a - b);
+      for (const i of said) {
+        const surfaced = groupSurfaced.get(i);
+        if (surfaced) items.push(surfaced);
+        else items.push(messageItem(i, { end: i === replies.at(-1) }));
+      }
     } else {
       items.push(...shown, ...kept());
       replies.forEach((i, n) => items.push(messageItem(i, { end: n === replies.length - 1 })));
@@ -781,13 +834,17 @@ export function chatTimeline(input: TimelineInput): Item[] {
     else anchorsAt.set(anchor, [runId]);
   }
 
+  const seenStandalone = collectReplyMediaAndSurfaces(messages);
   for (let i = 0; i < messages.length; i++) {
     const owner = owners[i];
     const run = runOf(owner);
     if (!owner || !run) {
       if (!isA2uiProtocolPrompt(messages[i]) && !isSilentMessage(messages[i])) {
         if (messages[i].interim && !isVoiceTranscriptInterim(messages[i])) {
-          if (openUpdates && clean(messages[i].text)) items.push({ kind: "text", key: "i" + (from + i), text: clean(messages[i].text) });
+          const showInline = Boolean(openUpdates && clean(messages[i].text));
+          if (showInline) items.push({ kind: "text", key: "i" + (from + i), text: clean(messages[i].text) });
+          const surfaced = surfacedInterimItem(i, seenStandalone.mediaPaths, seenStandalone.surfaceIds, !showInline);
+          if (surfaced) items.push(surfaced);
         } else {
           const end = !!owner && i === lastNoRunReplyByRun.get(owner);
           items.push(messageItem(i, end ? { end: true } : {}));

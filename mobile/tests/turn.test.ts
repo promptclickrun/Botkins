@@ -769,3 +769,107 @@ test("an answer's bubble does not repeat the request's title that is drawn above
   // A message that is no answer is never cut.
   assert.equal(answerText({ text: "Sign in to the registry · Provided Password" }), "Sign in to the registry · Provided Password");
 });
+
+test("interim MEDIA lines and A2UI surfaces land on the chat canvas when folded, hidden, or in group chats", () => {
+  const surfaceA = { surfaceId: "s-a", catalogId: "cat", components: [], dataModel: {} };
+  const surfaceB = { surfaceId: "s-b", catalogId: "cat", components: [], dataModel: {} };
+  const run: Run = {
+    id: "r-media",
+    botId: "alfie",
+    status: "Completed",
+    time: 100,
+    finished: 200,
+    steps: [{ id: "st1", name: "bash", status: "Done", started: 140 }],
+  };
+  const messages: Message[] = [
+    { role: "user", text: "Make a mockup", runId: "r-media", time: 100 },
+    {
+      role: "assistant",
+      botId: "alfie",
+      text: "Working on it...\nMEDIA: /tmp/mockup.png\nMEDIA: /tmp/final.png",
+      runId: "r-media",
+      interim: true,
+      time: 120,
+      a2uiSurfaces: [surfaceA, surfaceB],
+    },
+    {
+      role: "assistant",
+      botId: "alfie",
+      text: "Done!\nMEDIA: /tmp/final.png",
+      runId: "r-media",
+      time: 190,
+      a2uiSurfaces: [surfaceB],
+    },
+  ];
+
+  // 1. Folded finished turn: interim prose stays in the fold, while unique MEDIA + A2UI surface onto the canvas.
+  const folded = chatTimeline({
+    messages,
+    from: 0,
+    runs: { "r-media": run },
+    running: null,
+    live: {},
+    timeline: true,
+    group: false,
+    screens: [],
+    prefs: { steps: "folded", thinking: "folded", updates: true, foldFinishedSteps: true },
+  });
+  const surfacedFolded = folded.find((item) => item.kind === "message" && item.key === "im1");
+  assert.ok(surfacedFolded && surfacedFolded.kind === "message", "folded interim MEDIA/A2UI surfaces as canvas message");
+  assert.equal(surfacedFolded.message.interim, undefined);
+  assert.equal(surfacedFolded.message.text, "MEDIA: /tmp/mockup.png");
+  assert.deepEqual(surfacedFolded.message.a2uiSurfaces, [surfaceA]);
+
+  // 2. Unfolded turn with updates visible: UpdateBody already renders MEDIA inline, so only A2UI surfaces separately.
+  const unfoldedOpen = chatTimeline({
+    messages,
+    from: 0,
+    runs: { "r-media": run },
+    running: null,
+    live: {},
+    timeline: true,
+    group: false,
+    screens: [],
+    prefs: { steps: "show", thinking: "show", updates: true, foldFinishedSteps: false },
+  });
+  const surfacedInline = unfoldedOpen.find((item) => item.kind === "message" && item.key === "im1");
+  assert.ok(surfacedInline && surfacedInline.kind === "message", "A2UI still surfaces when updates are shown inline");
+  assert.equal(surfacedInline.message.text, "");
+  assert.equal(surfacedInline.message.textFromCards, true);
+  assert.deepEqual(surfacedInline.message.a2uiSurfaces, [surfaceA]);
+
+  // 3. Unfolded turn with updates hidden: both unique MEDIA and A2UI surface onto the canvas.
+  const unfoldedHidden = chatTimeline({
+    messages,
+    from: 0,
+    runs: { "r-media": run },
+    running: null,
+    live: {},
+    timeline: true,
+    group: false,
+    screens: [],
+    prefs: { steps: "show", thinking: "hide", updates: false, foldFinishedSteps: false },
+  });
+  const surfacedHidden = unfoldedHidden.find((item) => item.kind === "message" && item.key === "im1");
+  assert.ok(surfacedHidden && surfacedHidden.kind === "message", "hidden interim MEDIA/A2UI surfaces onto canvas");
+  assert.equal(surfacedHidden.message.text, "MEDIA: /tmp/mockup.png");
+  assert.deepEqual(surfacedHidden.message.a2uiSurfaces, [surfaceA]);
+
+  // 4. Folded group chat: unique interim MEDIA + A2UI still surface in chronological order.
+  const foldedGroup = chatTimeline({
+    messages,
+    from: 0,
+    runs: { "r-media": run },
+    running: null,
+    live: {},
+    timeline: true,
+    group: true,
+    screens: [],
+    prefs: { steps: "folded", thinking: "folded", updates: true, foldFinishedSteps: true },
+  });
+  const surfacedGroup = foldedGroup.find((item) => item.kind === "message" && item.key === "im1");
+  assert.ok(surfacedGroup && surfacedGroup.kind === "message", "group folded interim MEDIA/A2UI surfaces onto canvas");
+  assert.equal(surfacedGroup.message.text, "MEDIA: /tmp/mockup.png");
+  assert.deepEqual(surfacedGroup.message.a2uiSurfaces, [surfaceA]);
+});
+

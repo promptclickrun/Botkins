@@ -4,7 +4,7 @@ import type { Message, Reasoning, Run, Step } from "./types";
 export type RunTimelineEvent =
   | { kind: "reasoning"; at: number; order: number; sequence: number; key: string; value: Reasoning }
   | { kind: "step"; at: number; order: number; sequence: number; key: string; value: Step }
-  | { kind: "interim"; at: number; order: number; sequence: number; key: string; value: Message }
+  | { kind: "interim"; at: number; order: number; sequence: number; key: string; value: Message; index: number }
   | { kind: "command"; at: number; order: number; sequence: number; key: string; value: Message; index: number }
   | { kind: "person"; at: number; order: number; sequence: number; key: string; value: Message; index: number }
   | { kind: "reply"; at: number; order: number; sequence: number; key: string; value: Message; index: number };
@@ -127,7 +127,7 @@ export function orderedRunEvents(
     const belongs = messageTimelineOwner(message) === run.id;
     if (!belongs || isSilentMessage(message)) return;
     if (message.interim) {
-      events.push({ kind: "interim", at: message.time ?? Number.POSITIVE_INFINITY, order: 2, sequence: index, key: "interim-" + index, value: message });
+      events.push({ kind: "interim", at: message.time ?? Number.POSITIVE_INFINITY, order: 2, sequence: index, key: "interim-" + index, value: message, index });
       return;
     }
     if (message.role === "command" && message.runId === run.id) {
