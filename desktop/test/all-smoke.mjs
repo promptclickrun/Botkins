@@ -122,6 +122,18 @@ try {
   await expect.poll(async () => (await menu()).includes("Market")).toBe(false);
   console.log("A right-click on a row moves it or takes it off the menu.");
 
+  // ---- Tiles are dragged among themselves to reorder All; a pinned tile's row follows.
+  await tile("Usage").dragTo(tile("Home"), { targetPosition: { x: 4, y: 40 } });
+  await expect.poll(async () => (await tiles())[0]).toBe("Usage");
+  assert.ok((await hidden()).includes("Usage"), "moving a tile does not pin it");
+  const menuBefore = await menu();
+  await tile("Work").dragTo(tile(menuBefore[0]), { targetPosition: { x: 4, y: 40 } });
+  await expect.poll(async () => (await menu())[0]).toBe("Work");
+  await tile("Usage").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Move later" }).click();
+  await expect.poll(async () => (await tiles()).indexOf("Usage")).toBe(1);
+  console.log("Tiles on All are reordered by dragging or a right-click, and the menu keeps the same order.");
+
   // ---- A tile opens its place; a page under Work that is on the menu is its own current place.
   await tile("Tasks").hover();
   await tile("Tasks").getByRole("button", { name: "Pin Tasks to the side menu" }).click();

@@ -24,6 +24,13 @@
 .all-tile.dragging {
   opacity: 0.45;
 }
+/* A tile moved among the tiles lands where the line shows: before this tile, or after the last. */
+.all-tile.drop-before {
+  box-shadow: -3px 0 0 0 var(--ink);
+}
+.all-tile.drop-after {
+  box-shadow: 3px 0 0 0 var(--ink);
+}
 .all-open {
   width: 100%;
   min-height: 104px;
