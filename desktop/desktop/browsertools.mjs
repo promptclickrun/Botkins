@@ -47,6 +47,7 @@ export class BrowserExtensionTools {
   tools(bot, chat, run, task) {
     return this.listed().map((tool) =>
       defineTool(tool.name, {
+        family: "browser",
         description: tool.description,
         parameters: tool.parameters,
         skipPermission: true,

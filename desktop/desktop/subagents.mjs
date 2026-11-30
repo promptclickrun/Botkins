@@ -114,6 +114,7 @@ export class Subagents {
     if (chat?.helper || chat?.subagent || run?.panelId) return [];
     return [
       defineTool("subagent_run", {
+        family: "subagents",
         description:
           "Run one or more isolated Botkins subagents using Botkins' configured providers and models. " +
           "Pass `task` for a single child, or `tasks` (up to 8) to run independent children in parallel. " +
@@ -153,6 +154,7 @@ export class Subagents {
         handler: (args) => this.runTool(chat, bot, run, task, args ?? {}),
       }),
       defineTool("subagent_status", {
+        family: "subagents",
         description: "Check the status and latest output of one or all Botkins subagents spawned in this turn.",
         parameters: {
           type: "object",
@@ -164,6 +166,7 @@ export class Subagents {
         handler: (args) => this.statusTool(run, args ?? {}),
       }),
       defineTool("subagent_wait", {
+        family: "subagents",
         description: "Wait for one or all running Botkins subagents in this turn to finish and return their results.",
         parameters: {
           type: "object",
@@ -176,6 +179,7 @@ export class Subagents {
         handler: (args) => this.waitTool(run, task, args ?? {}),
       }),
       defineTool("subagent_stop", {
+        family: "subagents",
         description: "Abort a running Botkins subagent in this turn.",
         parameters: {
           type: "object",

@@ -778,12 +778,52 @@ export const botTools = {
     summary: "Show or change which tools one bot has",
     usage: "botkins bots tools <bot> [--on <tool>]… [--off <tool>]…",
     options: { on: MANY("Give this bot the tool again"), off: MANY("Take the tool from this bot") },
-    details: "Every bot has each tool that is on (`botkins tools list`). --off takes one from this bot only.",
+    details: "Every bot has each tool that is on (`botkins tools list`). --off takes one from this bot only. Use `botkins bots tools list <bot>` and `botkins bots tools set <bot> <family|tool> <always|deferred|off>` for per-bot tool policy.",
     async run(context) {
       const ref = one(context, "Name the bot (its name or id).");
       const { on, off } = context.options;
       const now = on?.length || off?.length ? await context.client.call("bots.tools.set", ref, { ...(on && { toolsOn: on }), ...(off && { toolsOff: off }) }) : await context.client.call("bots.tools", ref);
       context.print(now, (bot) => (bot.tools.length ? table(["TOOL", "FOR " + bot.name.toUpperCase(), "FOR EVERY BOT"], bot.tools.map((tool) => [tool.name, tool.on ? "on" : "off", tool.enabled ? "on" : "off"])) : "No tools yet. Add one with `botkins tools add`."));
+    },
+    commands: {
+      list: {
+        summary: "List a bot's tool policy by family and tool",
+        usage: "botkins bots tools list <bot>",
+        details: "Shows each tool family and tool with its effective setting (always, deferred, or off), override source, and usage count.",
+        async run(context) {
+          const ref = one(context, "Name the bot (its name or id).");
+          const result = await context.client.call("bots.toolPolicy.list", ref);
+          context.print(result, (data) => {
+            const rows = [];
+            for (const family of data.families ?? []) {
+              for (const tool of family.tools ?? []) {
+                rows.push([family.id, tool.name, tool.setting, tool.source, String(tool.usageCount ?? 0)]);
+              }
+            }
+            if (!rows.length) return "No tools in the catalog yet.";
+            const counts = data.totals ?? data.counts ?? { total: rows.length, always: 0, deferred: 0, off: 0 };
+            return `${data.name}: ${counts.total} tools (${counts.always} always, ${counts.deferred} deferred, ${counts.off} off)\n\n` + table(["FAMILY", "TOOL", "SETTING", "SOURCE", "USES"], rows);
+          });
+        },
+      },
+      set: {
+        summary: "Set a bot's policy for a tool family or individual tool",
+        usage: "botkins bots tools set <bot> <family|tool> <always|deferred|off>",
+        details: "Applies always, deferred (On demand), off, or default (clears an override) to a whole tool family or a single tool for one bot.",
+        async run(context) {
+          if (context.args.length !== 3) throw usage("Give the bot, a family or tool name, and always, deferred, or off.");
+          const [ref, target, setting] = context.args;
+          const cleanSetting = String(setting).trim().toLowerCase();
+          if (!["always", "deferred", "off", "default"].includes(cleanSetting)) {
+            throw usage("Choose always, deferred, off, or default.");
+          }
+          const result = await context.client.call("bots.toolPolicy.set", ref, target, cleanSetting);
+          context.print(result, (data) => {
+            const counts = data.counts ?? { always: 0, deferred: 0, off: 0 };
+            return `${data.name}: ${data.target} -> ${data.setting} (${counts.always} always, ${counts.deferred} deferred, ${counts.off} off)`;
+          });
+        },
+      },
     },
   },
   skills: {

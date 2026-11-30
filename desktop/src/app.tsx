@@ -18,7 +18,7 @@ import {
   X,
   ShieldCheck,
 } from "lucide-react";
-import { MOD, PLACES, menuPlaces, type Arranged, type Place } from "./places";
+import { MOD, menuPlaces, placeOrder, type Arranged, type Place } from "./places";
 import { PlaceIcon } from "./PlaceIcon";
 import Composer from "./Composer";
 import Today from "./Today";
@@ -973,7 +973,7 @@ function App() {
   // The places this person may open, in their order: All's tiles. The menu's rows are the ones on
   // the menu; its section of spaces is drawn under them.
   // All keeps one order, so a tile is where it was after it is pinned or moved on the menu.
-  const allowedPlaces = PLACES.filter(placeAllowed);
+  const allowedPlaces = placeOrder(state.settings.sidebar?.order).filter(placeAllowed);
   const menuRows = menuPlaces(state.settings.sidebar).filter(placeAllowed);
   // Main is the bot you are with: its chat, with your other bots beside it. It comes back to the bot
   // it last showed, else the primary one. With no bot to show, or no right to chat, it is the bots page.

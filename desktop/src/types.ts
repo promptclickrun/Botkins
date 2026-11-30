@@ -1546,6 +1546,43 @@ export type NotificationSettings = {
   mutedBots?: string[];
 };
 
+export type BotToolSetting = "always" | "deferred" | "off";
+
+export type BotToolEntry = {
+  name: string;
+  family: string;
+  shortDescription: string;
+  setting: BotToolSetting;
+  defaultSetting: BotToolSetting;
+  source: "tool" | "family" | "default";
+  usageCount: number;
+  lastUsed: number | null;
+};
+
+export type BotToolFamilySummary = {
+  id: string;
+  label: string;
+  setting: BotToolSetting | null;
+  counts: {
+    total: number;
+    always: number;
+    deferred: number;
+    off: number;
+  };
+  tools: BotToolEntry[];
+};
+
+export type BotToolsSummary = {
+  botId: string;
+  families: BotToolFamilySummary[];
+  counts: {
+    total: number;
+    always: number;
+    deferred: number;
+    off: number;
+  };
+};
+
 declare global {
   interface Window {
     /** The same bridge under the app's earlier name. Still there, so nothing that says it breaks. */
@@ -1938,6 +1975,10 @@ declare global {
       revealSkill(name: string): Promise<void>;
       /** Which skills (names) and MCP servers (ids) one bot leaves out. */
       setBotIntegrations(botId: string, patch: { skillsOff?: string[]; mcpOff?: string[] }): Promise<void>;
+      /** Per-bot tool catalog grouped by family with effective Always / On demand / Off settings. */
+      botTools(botId: string): Promise<BotToolsSummary>;
+      /** Sets a bot's tool policy for a family or individual tool (always, deferred, off, or default/null to clear). */
+      setBotToolPolicy(botId: string, target: string, setting: BotToolSetting | "default" | null, options?: { scope?: "family" | "tool" }): Promise<BotToolsSummary>;
       /**
        * Changes what a bot's Proactive agent is set to (only what `patch` names), or with null forgets it. Needs "proactive-agent-v2";
        * `setUp` and `people` need "proactive-team-v1". The computer checks who calls (desktop/link/proactive-rules.mjs).

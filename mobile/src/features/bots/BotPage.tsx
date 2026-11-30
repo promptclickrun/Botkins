@@ -1,6 +1,6 @@
 import { MenuView } from "@react-native-menu/menu";
 import { type Href, router, Stack, useLocalSearchParams } from "expo-router";
-import { AudioLines, Bell, BellOff, BookmarkPlus, Brain, Copy, Download, Eye, EyeOff, Folder, FolderKanban, MessageCircle, Palette, Pin, Plus, Repeat, ScreenShare, ScrollText, Sparkles, SquarePen, Star, Trash2, TrendingUp, Users, Wrench } from "lucide-react-native";
+import { AudioLines, Bell, BellOff, BookmarkPlus, Brain, Copy, Download, Eye, EyeOff, Folder, FolderKanban, MessageCircle, Palette, Pin, Plus, Repeat, ScreenShare, ScrollText, SlidersHorizontal, Sparkles, SquarePen, Star, Trash2, TrendingUp, Users, Wrench } from "lucide-react-native";
 import { useMemo, useState } from "react";
 import { Alert, StyleSheet, View } from "react-native";
 import { bubbleLabelFor, isValidHexColor } from "@/features/chat/agentBubble";
@@ -26,6 +26,7 @@ import { botSkills } from "@/features/skills/shared";
 import { myself } from "@/features/chat/people";
 import { peopleOf, PROACTIVE_CAPABILITY, proactiveStanding } from "./proactive";
 import { SELF_IMPROVEMENT } from "./BotLearning";
+import { TOOL_POLICY_CAPABILITY } from "./BotTools";
 import { moveToSection, runSectionChoice, toggleHidden } from "./menus";
 
 function BotPageScreen() {
@@ -78,6 +79,7 @@ function BotDetail({ bot }: { bot: Bot }) {
   const mainChats = useCapability("main-chat-v1");
   const proactiveSupported = useCapability(PROACTIVE_CAPABILITY);
   const learningSupported = useCapability(SELF_IMPROVEMENT);
+  const toolPolicySupported = useCapability(TOOL_POLICY_CAPABILITY);
   const proactivePart = usePart("proactive");
   const me = myself(usePart("meta"));
   const online = useOnline();
@@ -189,6 +191,16 @@ function BotDetail({ bot }: { bot: Bot }) {
             value={standing === "setup" ? "Set up" : standing === "on" ? "On" : standing === "out" ? undefined : "Off"}
             chevron
             onPress={() => router.push(("/bot/" + encodeURIComponent(bot.id) + "/proactive") as Href)}
+          />
+        )}
+        {!member && (
+          <Row
+            leading={<IconTile icon={SlidersHorizontal} color={brand.tide} />}
+            title="Tools"
+            subtitle={toolPolicySupported ? "Always, on demand, or off" : "Update the app on your computer"}
+            chevron={toolPolicySupported}
+            disabled={!toolPolicySupported}
+            onPress={toolPolicySupported ? () => router.push(("/bot/" + encodeURIComponent(bot.id) + "/tools") as Href) : undefined}
           />
         )}
         {!member && <Row leading={<IconTile icon={Wrench} color={colors.success} />} title="Skills & tools" value={capabilities} chevron onPress={() => router.push({ pathname: "/bot/[id]/capabilities", params: { id: bot.id } })} />}

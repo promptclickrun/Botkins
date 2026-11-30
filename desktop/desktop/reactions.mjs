@@ -3,6 +3,7 @@ import { defineTool } from "./providers/index.mjs";
 export function reactionTool(ws, bot, chat, run, task) {
   if (!run || chat.helper || run.panelId || run.taskId || run.scheduleId) return [];
   return [defineTool("react", {
+    family: "reactions",
     description: run?.reaction
       ? "React with one emoji to the person's latest message in this chat, as your answer to their reaction. Repeating replaces your reaction. You may then finish with [SILENT]."
       : "Acknowledge the most recent person message in this turn with one emoji. Repeating replaces your reaction. You may finish without a text reply.",

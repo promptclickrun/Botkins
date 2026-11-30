@@ -133,6 +133,10 @@ const partsBatcher = createPartsBatcher(applyParts, {
 });
 onComputerChange(() => partsBatcher.clear());
 let savedStorageLocked = false;
+/** True when SecureStore could not be read on boot because the device was locked. */
+export function isSavedStorageLocked(): boolean {
+  return savedStorageLocked;
+}
 // A profile pairing is a separate trust path from the phone's manual pairings. While one is in
 // use it may temporarily be the active link, but it never replaces the local pairing in `kept`.
 let activeProfilePairing: Pairing | null = null;
@@ -442,6 +446,8 @@ async function startApp() {
   void import("./push").then((push) => push.startPush()).catch(() => {});
   // The Home Screen and Lock Screen widgets read what the app last saw (src/state/widgets.ts).
   void import("./widgets").then((widgets) => widgets.startWidgets()).catch(() => {});
+  // The iOS Share Extension reads pairing credentials from its isolated keychain group (src/state/shareSync.ts).
+  void import("./shareSync").then((shareSync) => shareSync.startShareSync()).catch(() => {});
   void import("./device").then((device) => device.startDeviceAnswers()).catch(() => {});
   void import("./watch").then((watch) => watch.startWatchCompanion()).catch(() => {});
   AppState.addEventListener("change", (state) => {

@@ -100,6 +100,7 @@ export class Apps {
     const string = { type: "string" };
     const tool = (name, description, properties, required, handler) =>
       defineTool(name, {
+        family: "apps",
         description,
         parameters: { type: "object", properties, required, additionalProperties: false },
         skipPermission: true,

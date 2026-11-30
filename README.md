@@ -71,6 +71,7 @@ Pair the phone app, and your team goes with you.
 
 ### Tools and connections
 
+- **Per-bot tool policy.** Choose **Always**, **On demand**, or **Off** per tool family or individual tool in each bot's **Tools** settings (desktop and phone), or from a terminal with `botkins bots tools list <bot>` and `botkins bots tools set <bot> <family|tool> <always|deferred|off>`.
 - **Skills.** Teach every bot a task once with a `SKILL.md` folder.
 - **MCP servers.** Add local or remote servers. Sign in with a key, a header or OAuth.
 - **Plugins.** Browse GitHub plugin catalogs. Review what a plugin declares before you install it.

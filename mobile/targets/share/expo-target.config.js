@@ -10,5 +10,7 @@ module.exports = {
   entitlements: {
     // Shared with the app and widgets: reads widgets.json for the agent list and writes the staged share bundle.
     "com.apple.security.application-groups": ["group.app.botkins.mobile"],
+    // Isolated keychain group shared only with the main app: holds Link pairing credentials for direct Share Sheet sending.
+    "keychain-access-groups": ["$(AppIdentifierPrefix)app.botkins.mobile.share"],
   },
 };

@@ -130,6 +130,7 @@ export class Memory {
     let changes = 0;
     const tool = (name, description, properties, required, handler) =>
       defineTool(name, {
+        family: name.startsWith("profile_") ? "profile" : "memory",
         description,
         parameters: { type: "object", properties, required, additionalProperties: false },
         handler: (args) => {

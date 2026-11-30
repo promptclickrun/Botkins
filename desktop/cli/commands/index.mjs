@@ -77,12 +77,7 @@ export function help(found) {
   const { command, path } = found;
   const name = "botkins " + path.join(" ");
   const lines = [command.summary, ""];
-  if (command.commands) {
-    lines.push("Usage: " + name + " <command>", "");
-    const names = Object.keys(command.commands);
-    const pad = Math.max(...names.map((sub) => sub.length)) + 2;
-    for (const sub of names) lines.push("  " + sub.padEnd(pad) + command.commands[sub].summary);
-  } else {
+  if (command.run) {
     lines.push("Usage: " + (command.usage ?? name));
     const options = Object.entries(command.options ?? {});
     if (options.length) {
@@ -91,6 +86,13 @@ export function help(found) {
       const pad = Math.max(...shown.map(([flag]) => flag.length)) + 2;
       for (const [flag, about] of shown) lines.push("  " + flag.padEnd(pad) + about);
     }
+  }
+  if (command.commands) {
+    if (command.run) lines.push("", "Subcommands:");
+    else lines.push("Usage: " + name + " <command>", "");
+    const names = Object.keys(command.commands);
+    const pad = Math.max(...names.map((sub) => sub.length)) + 2;
+    for (const sub of names) lines.push("  " + sub.padEnd(pad) + command.commands[sub].summary);
   }
   if (command.details) lines.push("", command.details);
   lines.push("", "Every command:", ...GLOBAL_HELP);
@@ -138,7 +140,7 @@ export function describe(version, global = {}) {
     ...((command.asks || command.options?.yes) && { asks: command.asks ?? "--yes" }),
     ...(command.details && { details: command.details }),
   });
-  const walk = (command, path) => (command.commands ? Object.entries(command.commands).filter(([, sub]) => !sub.hidden).flatMap(([name, sub]) => walk(sub, [...path, name])) : [leaf(command, path)]);
+  const walk = (command, path) => (command.commands ? [...(typeof command.run === "function" ? [leaf(command, path)] : []), ...Object.entries(command.commands).filter(([, sub]) => !sub.hidden).flatMap(([name, sub]) => walk(sub, [...path, name]))] : [leaf(command, path)]);
   return {
     botkins: version,
     usage: "botkins <command> [options]",

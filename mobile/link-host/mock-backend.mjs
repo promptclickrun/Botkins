@@ -1560,7 +1560,8 @@ export class MockBackend {
     // "plugins-v1" (docs/plugins.md): made-up catalogs and installs. One plugin starts installed.
     this.capabilities.push("pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", "script-commands-v1", "mcp-catalog-v1");
     // Each person's own picture ("people-avatars-v1"): `setMyAvatar`, kept on the team's people.
-    this.capabilities.push("people-avatars-v1", "channels-v1", "workspace-prune-v1");
+    this.capabilities.push("people-avatars-v1", "channels-v1", "workspace-prune-v1", "tool-policy-v1");
+    this.toolPolicies = new Map();
     this.channelSecrets = new Map();
     this.channelAudit = this.seedChannelAudit();
     if (!Array.isArray(this.state.channels)) this.state.channels = this.seedChannels();
@@ -2738,6 +2739,46 @@ export class MockBackend {
       const bot = this.bot(id);
       if (skillsOff) bot.skillsOff = skillsOff;
       if (mcpOff) bot.mcpOff = mcpOff;
+    },
+    botTools(id) {
+      this.bot(id);
+      const policy = this.toolPolicies.get(id) ?? { family: {}, tool: {} };
+      const catalog = [
+        { name: "memory_read", family: "memory", label: "Memory", shortDescription: "Read your persistent memory.", def: "always" },
+        { name: "memory_save", family: "memory", label: "Memory", shortDescription: "Save a durable fact to memory.", def: "always" },
+        { name: "phone_calendar_events", family: "phone", label: "Phone", shortDescription: "Read events from the phone calendar.", def: "deferred" },
+        { name: "phone_photos_recent", family: "phone", label: "Phone", shortDescription: "List recent photos on the phone.", def: "deferred" },
+        { name: "routine_list", family: "routines", label: "Routines", shortDescription: "List scheduled routines.", def: "deferred" },
+        { name: "routine_create", family: "routines", label: "Routines", shortDescription: "Create a scheduled routine.", def: "deferred" },
+        { name: "browser_snapshot", family: "browser", label: "Browser", shortDescription: "Read the active browser tab.", def: "deferred" },
+      ];
+      const byFamily = new Map();
+      for (const item of catalog) {
+        const toolOverride = policy.tool[item.name];
+        const famOverride = policy.family[item.family];
+        const setting = toolOverride ?? famOverride ?? item.def;
+        const source = toolOverride ? "tool" : famOverride ? "family" : "default";
+        if (!byFamily.has(item.family)) {
+          byFamily.set(item.family, { id: item.family, label: item.label, setting: famOverride ?? null, counts: { total: 0, always: 0, deferred: 0, off: 0 }, tools: [] });
+        }
+        const f = byFamily.get(item.family);
+        f.tools.push({ name: item.name, family: item.family, shortDescription: item.shortDescription, setting, defaultSetting: item.def, source, usageCount: 0, lastUsed: null });
+        f.counts.total += 1;
+        f.counts[setting] += 1;
+      }
+      const families = [...byFamily.values()];
+      const counts = families.reduce((acc, f) => ({ total: acc.total + f.counts.total, always: acc.always + f.counts.always, deferred: acc.deferred + f.counts.deferred, off: acc.off + f.counts.off }), { total: 0, always: 0, deferred: 0, off: 0 });
+      return { botId: id, families, counts };
+    },
+    setBotToolPolicy(id, target, setting, options = {}) {
+      this.bot(id);
+      const policy = this.toolPolicies.get(id) ?? { family: {}, tool: {} };
+      const familyIds = new Set(["memory", "phone", "routines", "browser"]);
+      const scope = options.scope ?? (familyIds.has(target) ? "family" : "tool");
+      if (setting === null || setting === "default") delete policy[scope][target];
+      else policy[scope][target] = setting;
+      this.toolPolicies.set(id, policy);
+      return this.botTools(id);
     },
     // A bot's Proactive agent ("proactive-team-v1"), changed as the person who calls. Who may change what is the same
     // rule the app on a computer uses (proactive-rules.mjs); the desktop's desktop/proactive.mjs is the real thing.

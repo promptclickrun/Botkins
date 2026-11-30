@@ -93,7 +93,7 @@ test("`botkins help --json` names every command with its usage, its arguments an
   assert.deepEqual(all.exit.map((entry) => entry.code), [0, 1, 2, 3, 4]);
   assert.deepEqual(all.everyCommand.map((option) => option.name), ["--json", "--data-dir", "--socket"]);
   // Every command of the tree that is not hidden is there once, under its area, and nothing else is.
-  const walk = (group, path) => Object.entries(group).filter(([, entry]) => !entry.hidden).flatMap(([name, entry]) => (entry.commands ? walk(entry.commands, [...path, name]) : [[...path, name].join(" ")]));
+  const walk = (group, path) => Object.entries(group).filter(([, entry]) => !entry.hidden).flatMap(([name, entry]) => (entry.commands ? [...(typeof entry.run === "function" ? [[...path, name].join(" ")] : []), ...walk(entry.commands, [...path, name])] : [[...path, name].join(" ")]));
   const listed = all.areas.flatMap((area) => area.commands.map((entry) => entry.command));
   assert.deepEqual(listed, walk(COMMANDS, []));
   assert.equal(listed.includes("call"), false, "there is no command that reaches a call by name");
@@ -117,7 +117,7 @@ test("`botkins help --json` names every command with its usage, its arguments an
   // One area or one command, by its words.
   out = "";
   assert.equal(await main(["help", "bots", "--json"], io), 0);
-  assert.deepEqual(JSON.parse(out).areas.map((area) => [area.name, area.commands.map((entry) => entry.command)]), [["bots", ["bots list", "bots add", "bots edit", "bots remove", "bots tools", "bots skills", "bots access", "bots menu", "bots duplicate", "bots reload-tools", "bots order", "bots primary", "bots flags", "bots proactive", "bots alert", "bots memory", "bots learning", "bots sections list", "bots sections add", "bots sections rename", "bots sections move", "bots sections remove", "bots import"]]]);
+  assert.deepEqual(JSON.parse(out).areas.map((area) => [area.name, area.commands.map((entry) => entry.command)]), [["bots", ["bots list", "bots add", "bots edit", "bots remove", "bots tools", "bots tools list", "bots tools set", "bots skills", "bots access", "bots menu", "bots duplicate", "bots reload-tools", "bots order", "bots primary", "bots flags", "bots proactive", "bots alert", "bots memory", "bots learning", "bots sections list", "bots sections add", "bots sections rename", "bots sections move", "bots sections remove", "bots import"]]]);
   out = "";
   assert.equal(await main(["help", "bots", "edit", "--json"], io), 0);
   const [edit] = JSON.parse(out).areas[0].commands;

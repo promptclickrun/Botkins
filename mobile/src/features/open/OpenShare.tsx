@@ -4,7 +4,7 @@
 // computer, sends the message in that bot's chat, cleans up the staged folder, and opens the chat.
 import { router, useLocalSearchParams } from "expo-router";
 import { Check, FileText, Film, Image as ImageIcon, Link2, MessageSquareText } from "lucide-react-native";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TextInput, View } from "react-native";
 import { Activities } from "../../../modules/botkins-activity";
 import { upload } from "@/features/chat/uploads";
@@ -16,7 +16,7 @@ import { showToast, useApp } from "@/state/store";
 import { idForHost } from "@/state/unified";
 import { BotAvatar, Button, EmptyState, Group, Label, Loading, Page, radius, Row, space, T, useTheme } from "@/ui";
 import { showChat, switchToHost, whenSynced } from "./opening";
-import { formatSharedMessage, parseSharedPayload, type SharedPayload } from "./share";
+import { formatSharedMessage, parseSharedPayload, shouldAutoSendSharedPayload, type SharedPayload } from "./share";
 
 function formatBytes(bytes: number): string {
   if (bytes <= 0) return "";
@@ -41,9 +41,15 @@ export default function OpenShare() {
   const [payload, setPayload] = useState<SharedPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedBotId, setSelectedBotId] = useState<string>("");
+  const [matchedRequestedBot, setMatchedRequestedBot] = useState(false);
   const [note, setNote] = useState("");
   const [sending, setSending] = useState(false);
   const [progress, setProgress] = useState("");
+  const autoSentRef = useRef(false);
+
+  useEffect(() => {
+    autoSentRef.current = false;
+  }, [id]);
 
   useEffect(() => {
     let active = true;
@@ -73,6 +79,9 @@ export default function OpenShare() {
           : parsed.botId;
         const matched = (state.parts.bots ?? []).find((b) => b.id === candidate || b.id === parsed.botId);
         setSelectedBotId(matched?.id ?? "");
+        setMatchedRequestedBot(Boolean(matched));
+      } else {
+        setMatchedRequestedBot(false);
       }
       setLoading(false);
     })();
@@ -93,7 +102,7 @@ export default function OpenShare() {
     router.replace("/");
   };
 
-  const sendShare = async () => {
+  const sendShare = useCallback(async () => {
     if (!payload || !selectedBotId || sending) return;
     if (!canChat) {
       showToast("Your team role can't start chats.", "error");
@@ -152,7 +161,16 @@ export default function OpenShare() {
       setSending(false);
       setProgress("");
     }
-  };
+  }, [canChat, chats, id, mainCap, note, payload, person, selectedBotId, sending]);
+
+  // If the fallback handoff already has a chosen bot from the Share Sheet, send once automatically
+  // as soon as the app is online rather than asking the person to tap Send a second time.
+  useEffect(() => {
+    if (loading || sending || autoSentRef.current) return;
+    if (!shouldAutoSendSharedPayload(payload, matchedRequestedBot ? selectedBotId : "", online, canChat)) return;
+    autoSentRef.current = true;
+    void sendShare();
+  }, [canChat, loading, matchedRequestedBot, online, payload, selectedBotId, sendShare, sending]);
 
   if (loading) {
     return (

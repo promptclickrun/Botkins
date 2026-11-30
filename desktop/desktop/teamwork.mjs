@@ -70,14 +70,15 @@ export class Teamwork {
       "You can't ask the person anything from here, and you can't bring in other teammates. If something is missing, or another teammate fits better, say so in your reply."
     );
   }
-  tools(bot, chat, run, task) {
-    if (run?.panelId) return [];
-    const team = this.roster(bot, chat);
-    const remote = remoteTeamworkAllowed(this.ws, bot, chat, run, task);
-    if (!team.length && !remote) return [];
+  tools(bot, chat, run, task, { catalog = false } = {}) {
+    if (!catalog && run?.panelId) return [];
+    const team = catalog ? [] : this.roster(bot, chat);
+    const remote = catalog ? true : remoteTeamworkAllowed(this.ws, bot, chat, run, task);
+    if (!catalog && !team.length && !remote) return [];
     const localNames = team.map((b) => b.name).join(", ");
+    const define = (name, def) => defineTool(name, { family: "teamwork", ...def });
     return [
-      ...(remote ? [defineTool("list_host_teammates", {
+      ...(remote ? [define("list_host_teammates", {
         description: "List the owner's other Botkins hosts. Pass a returned host ID to list its available bots.",
         parameters: { type: "object", properties: { host: { type: "string", description: "A Botkins host ID." } }, additionalProperties: false },
         handler: async ({ host } = {}) => {
@@ -376,7 +377,7 @@ export class Teamwork {
         },
         handler: (args, invocation) => this.runNodeOperation(chat, bot, run, task, "node.notify", args ?? {}, invocation, "node_notify"),
       })] : []),
-      defineTool("ask_teammate", {
+      define("ask_teammate", {
         description:
           "Ask a teammate to do part of the work and wait for their reply. " + (localNames ? "Local teammates: " + localNames + ". " : "") +
           (remote ? "For a bot on another computer, use the host ID and bot ID from list_host_teammates. " : "") +
@@ -395,7 +396,7 @@ export class Teamwork {
         },
         handler: (args, invocation) => this.ask(chat, bot, run, task, args ?? {}, invocation),
       }),
-    ];
+    ].map((t) => (t.family ? t : { ...t, family: "teamwork" }));
   }
   async ask(chat, bot, run, task, rawArgs, invocation) {
     const { host, teammate, message, expecting, constraints } = rawArgs;

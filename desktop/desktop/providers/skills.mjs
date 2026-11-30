@@ -70,6 +70,7 @@ export function skillSupport(spec) {
     "A message that starts with a slash and a skill's name (such as /" + list[0].name + ") asks for that skill.\nYour skills:\n" +
     list.map((s) => "- " + s.name + ": " + s.description.replace(/\s+/g, " ").trim()).join("\n");
   const tool = defineTool("skill_read", {
+    family: "plugins",
     description: "Read one of your skills before doing the work it covers. Returns the skill's instructions, its folder, and the files that come with it.",
     parameters: { type: "object", properties: { name: { type: "string", description: "The skill's name, as listed in your instructions." } }, required: ["name"], additionalProperties: false },
     handler: ({ name }) => {

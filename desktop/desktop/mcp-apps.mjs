@@ -537,8 +537,10 @@ export class McpApps {
         const name = proxyName(server.name, tool.name);
         if (names.has(name)) continue;
         names.add(name);
+        const isComposio = server.id === "composio" || String(server.name || "").toLowerCase() === "composio" || name.startsWith("composio__");
         out.push(
           defineTool(name, {
+            family: isComposio ? "composio" : "mcp",
             description: clip(str(tool.description) || str(tool.title) || tool.name, 2000) + " (" + server.name + ")",
             parameters: tool.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : { type: "object", properties: {} },
             // Botkins asks itself (in `invoke`), the same way on every harness: some never ask for a Botkins tool.

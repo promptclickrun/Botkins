@@ -40,6 +40,8 @@ const config: ExpoConfig = {
       NSSupportsLiveActivitiesFrequentUpdates: true,
       // Where the key for sealed notifications is kept, so the notification extension can read it (modules/botkins-activity).
       BotkinsKeychainGroup: "$(AppIdentifierPrefix)app.botkins.mobile.shared",
+      // Dedicated keychain group shared only with BotkinsShare so the Share Extension can send directly over the encrypted link.
+      BotkinsShareKeychainGroup: "$(AppIdentifierPrefix)app.botkins.mobile.share",
       // Where the app saves what the widgets show (src/state/widgetData.ts); the widget extension reads it there.
       BotkinsAppGroup: "group.app.botkins.mobile",
     },
@@ -49,7 +51,11 @@ const config: ExpoConfig = {
       // profile, and add `"com.apple.developer.usernotifications.time-sensitive": true` here. The
       // computer already marks requests that way; without the entitlement they arrive as ordinary ones.
       // The app's own group stays first, so what it already saved (the pairing) is still found.
-      "keychain-access-groups": ["$(AppIdentifierPrefix)app.botkins.mobile", "$(AppIdentifierPrefix)app.botkins.mobile.shared"],
+      "keychain-access-groups": [
+        "$(AppIdentifierPrefix)app.botkins.mobile",
+        "$(AppIdentifierPrefix)app.botkins.mobile.shared",
+        "$(AppIdentifierPrefix)app.botkins.mobile.share",
+      ],
       // Shared with the widget extension: the widgets' snapshot (docs/live-cards.md, section 8).
       "com.apple.security.application-groups": ["group.app.botkins.mobile"],
     },

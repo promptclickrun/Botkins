@@ -106,7 +106,7 @@ export const REMOTE_METHODS = new Set([
   "appUpdateStatus", "checkAppUpdate", "installAppUpdate", "setAppUpdateAuto",
   // Bots
   "addBot", "updateBot", "setBotProactive", "proactiveAct", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot",
-  "importableAgents", "importAgents", "setBotAccess", "setBotIntegrations", "botMemory", "setBotMemory", "botLearning", "setBotLearning",
+  "importableAgents", "importAgents", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "botMemory", "setBotMemory", "botLearning", "setBotLearning",
   "addSection", "renameSection", "deleteSection", "orderSections",
   "saveTemplate", "renameTemplate", "deleteTemplate", "exportTemplateText", "importTemplateText",
   // Chats
@@ -526,6 +526,25 @@ export function remoteArgs(method, args, { deviceId, uploads } = {}) {
   }
   if (method === "stopHelper" && (args.length !== 2 || !clean(args[0]) || !clean(args[1]))) throw new Error("Choose the helper or command to stop.");
   if (method === "mainChat" && (args.length !== 1 || !clean(args[0]))) throw new Error("Choose a bot.");
+  if (method === "botTools") {
+    if (args.length !== 1 || !clean(args[0])) throw new Error("Choose a bot.");
+    return [args[0]];
+  }
+  if (method === "setBotToolPolicy") {
+    const [botId, target, setting, options] = args;
+    if (args.length < 3 || args.length > 4 || !clean(botId) || !clean(target) || target.length > 120) {
+      throw new Error("Choose a bot, a tool or family, and a setting.");
+    }
+    const validSetting = setting === null || ["always", "deferred", "off", "default"].includes(setting);
+    if (!validSetting) throw new Error("Choose always, deferred, or off.");
+    if (options !== undefined) {
+      if (!plain(options) || Object.keys(options).some((k) => k !== "scope") || (options.scope !== undefined && options.scope !== "family" && options.scope !== "tool")) {
+        throw new Error("Invalid tool policy options.");
+      }
+      return [botId, target, setting, options.scope ? { scope: options.scope } : {}];
+    }
+    return [botId, target, setting];
+  }
   if (method === "chat.cardAction") {
     const [chatId, target, action, payload] = args;
     if (action === "a2ui") {

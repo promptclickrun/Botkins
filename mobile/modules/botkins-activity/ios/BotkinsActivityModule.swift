@@ -51,6 +51,8 @@ struct StateRecord: Record {
 private let staleAfter: TimeInterval = 15 * 60
 private let keyService = "app.botkins.push"
 private let keyAccount = "key"
+private let shareKeyService = "app.botkins.share"
+private let shareAccountPrefix = "pairing:"
 /// What a card's sealed part is authenticated as (link-host/cards.mjs, CARD_AAD).
 private let cardAAD = Data("botkins-card-v1".utf8)
 
@@ -258,6 +260,10 @@ public final class BotkinsActivityModule: Module {
       try? FileManager.default.removeItem(at: dir)
     }
 
+    AsyncFunction("setSharePairings") { (json: String) in
+      try self.saveSharePairings(json)
+    }
+
     // Tokens are followed only while JavaScript is listening.
     OnStartObserving {
       self.observe()
@@ -373,6 +379,72 @@ public final class BotkinsActivityModule: Module {
     let status = SecItemAdd(query as CFDictionary, nil)
     if status != errSecSuccess {
       throw Exception(name: "E_KEYCHAIN", description: "The notification key could not be saved (\(status)).")
+    }
+  }
+
+  /// Mirrors minimal Link pairings into the dedicated Share Extension Keychain group
+  /// (`BotkinsShareKeychainGroup`), accessible only while this device is unlocked.
+  /// Upserts current items before pruning removed servers so a locked-device failure
+  /// never wipes previously saved credentials.
+  private func saveSharePairings(_ json: String) throws {
+    guard let group = Bundle.main.object(forInfoDictionaryKey: "BotkinsShareKeychainGroup") as? String, !group.isEmpty else {
+      return
+    }
+    guard let raw = json.data(using: .utf8),
+          let list = (try? JSONSerialization.jsonObject(with: raw)) as? [[String: Any]] else {
+      throw Exception(name: "E_SHARE_PAIRING", description: "Invalid share pairings payload.")
+    }
+
+    let base: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: shareKeyService,
+      kSecAttrAccessGroup as String: group,
+    ]
+
+    var keepAccounts = Set<String>()
+    for entry in list {
+      guard let serverId = entry["serverId"] as? String, !serverId.isEmpty,
+            let serverKey = entry["serverKey"] as? String, !serverKey.isEmpty,
+            let deviceId = entry["deviceId"] as? String, !deviceId.isEmpty,
+            let secretKey = entry["secretKey"] as? String, !secretKey.isEmpty,
+            let hosts = entry["hosts"] as? [String], !hosts.isEmpty else { continue }
+      let account = shareAccountPrefix + serverId
+      let encoded = try JSONSerialization.data(withJSONObject: entry)
+      var query = base
+      query[kSecAttrAccount as String] = account
+
+      let update: [String: Any] = [
+        kSecValueData as String: encoded,
+        kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+      ]
+      let updateStatus = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+      if updateStatus == errSecItemNotFound {
+        var addItem = query
+        addItem[kSecValueData as String] = encoded
+        addItem[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        let addStatus = SecItemAdd(addItem as CFDictionary, nil)
+        if addStatus != errSecSuccess {
+          throw Exception(name: "E_KEYCHAIN", description: "Share pairing could not be saved (\(addStatus)).")
+        }
+      } else if updateStatus != errSecSuccess {
+        throw Exception(name: "E_KEYCHAIN", description: "Share pairing could not be updated (\(updateStatus)).")
+      }
+      keepAccounts.insert(account)
+    }
+
+    // List existing share pairing accounts and remove any computer that is no longer paired.
+    var listQuery = base
+    listQuery[kSecReturnAttributes as String] = true
+    listQuery[kSecMatchLimit as String] = kSecMatchLimitAll
+    var found: AnyObject?
+    let listStatus = SecItemCopyMatching(listQuery as CFDictionary, &found)
+    if listStatus == errSecSuccess, let rows = found as? [[String: Any]] {
+      for row in rows {
+        guard let account = row[kSecAttrAccount as String] as? String, !keepAccounts.contains(account) else { continue }
+        var deleteQuery = base
+        deleteQuery[kSecAttrAccount as String] = account
+        SecItemDelete(deleteQuery as CFDictionary)
+      }
     }
   }
 }

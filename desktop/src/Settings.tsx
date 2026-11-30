@@ -51,6 +51,7 @@ import { hasSpaces } from "./spaces";
 import TeamworkSettings from "./TeamworkSettings";
 import BotIntegrations from "./BotIntegrations";
 import BotMemory from "./BotMemory";
+import BotTools from "./BotTools";
 import PluginsSettings from "./PluginsSettings";
 import TeamSettings, { type TeamView } from "./TeamSettings";
 import ExperimentalSettings from "./ExperimentalSettings";
@@ -92,7 +93,7 @@ export type SectionId =
   | "experimental"
   | "feedback"
   | "about";
-type BotView = "profile" | "model" | "capabilities" | "memory";
+type BotView = "profile" | "model" | "tools" | "capabilities" | "memory";
 /** The groups of the side list, as the phone's Settings groups them. A group with no title is drawn with a gap, or a rule (`rule`). */
 type SectionGroup = { title?: string; tile?: string; rule?: boolean; ids: SectionId[] };
 const GROUPS: SectionGroup[] = [
@@ -148,6 +149,8 @@ export function sectionFor(tab: string): { section: SectionId; view?: BotView; t
     "account profile": { section: "profile" },
     "botkins profile": { section: "profile" },
     capabilities: { section: "bots", view: "capabilities" },
+    tools: { section: "bots", view: "tools" },
+    "bot tools": { section: "bots", view: "tools" },
     memory: { section: "bots", view: "memory" },
     "bot memory": { section: "bots", view: "memory" },
     "mcp servers": { section: "mcp" },
@@ -525,6 +528,7 @@ export default function Settings({
                   items={[
                     { value: "model", label: "Model" },
                     { value: "profile", label: "Profile" },
+                    { value: "tools", label: "Tools" },
                     { value: "capabilities", label: "Capabilities" },
                     { value: "memory", label: "Memory" },
                   ]}
@@ -551,6 +555,13 @@ export default function Settings({
                 <BotProfileForm key={id} bot={bot} busy={busy} act={act} done={() => setMessage("Bot updated.")} />
               )}
               {view === "memory" && <BotMemory bot={bot} />}
+              {view === "tools" && (
+                <BotTools
+                  key={id}
+                  bot={bot}
+                  supported={!state.remote?.using || state.remote.using.capabilities.includes("tool-policy-v1")}
+                />
+              )}
               {view === "capabilities" && (
                 <>
                   <BotIntegrations state={state} bot={bot} teamworkOn={preferences.teamwork !== false} go={setSection} />
