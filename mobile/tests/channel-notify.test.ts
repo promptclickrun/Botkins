@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import { authorize } from "../link-host/team.mjs";
-import { canPickChannels, CHANNEL_NOTIFY, channelsLine, channelsToSave, goneTargets, toggleChannelTarget } from "../src/features/work/channelTargets";
+import { canPickChannels, CHANNEL_NOTIFY, channelsLine, channelsToSave, goneTargets, toggleChannelTarget } from "../src/features/work/channelNotify";
 
 const a = { connectionId: "c1", conversationId: "dm-a" };
 const b = { connectionId: "c1", conversationId: "grp" };

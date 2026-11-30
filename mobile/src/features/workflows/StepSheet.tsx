@@ -37,7 +37,7 @@ import {
 import { CONDITION_OPS, DAYS, DESTINATIONS, GOAL_CATEGORIES, KIND_LABEL, newTrigger, OP_LABEL, OPS_WITHOUT_VALUE, TASK_STATUSES, TRIGGER_KINDS, TRIGGER_LABEL } from "./graph";
 import { Choice, TemplateField } from "./parts";
 import { ChannelTargets, useChannelDestinations } from "@/features/work/ChannelTargets";
-import { CHANNEL_NOTIFY } from "@/features/work/channelTargets";
+import { CHANNEL_NOTIFY } from "@/features/work/channelNotify";
 
 type Props = {
   workflowId: string;

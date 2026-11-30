@@ -13,7 +13,7 @@ import { useApp } from "@/state/store";
 import { Badge, EmptyState, Field, Group, IconTile, Label, Loading, ProviderIcon, radius, Row, Segmented, Sheet, space, T, Tap, useTheme } from "@/ui";
 import { holdRoutineModel } from "./routineModel";
 import { ChannelTargets, useChannelDestinations } from "./ChannelTargets";
-import { canPickChannels, channelsToSave } from "./channelTargets";
+import { canPickChannels, channelsToSave } from "./channelNotify";
 import { BotChips, routineName } from "./bits";
 import { type CadenceDraft, CadenceFields, cadenceOf, draftOfCadence, phoneZone, scheduleOk, usePreview } from "./Cadence";
 import { canNotify, DELIVERY, deliveryToSave, firstPlace, NOTIFY_TARGETS, notifyLine, type Place, placeOf, placesFor } from "./delivery";

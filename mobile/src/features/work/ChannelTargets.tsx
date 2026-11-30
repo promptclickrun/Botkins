@@ -6,7 +6,7 @@ import { View } from "react-native";
 import type { ChannelNotifyDestination, ChannelNotifyTarget } from "@/link/types";
 import { api } from "@/state/link";
 import { Badge, Group, Row, space, T, useTheme } from "@/ui";
-import { goneTargets, kindName, targetKey, toggleChannelTarget } from "./channelTargets";
+import { goneTargets, kindName, targetKey, toggleChannelTarget } from "./channelNotify";
 
 /** The approved conversations of every connection. `hint` routes the call to a bot's computer. */
 export function useChannelDestinations(enabled: boolean, hint?: string) {
