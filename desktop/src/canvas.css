@@ -310,15 +310,23 @@ article > .interim-update {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* The row under a turn: live, the status line; finished, the fold. A hairline under both. */
+/* The row under a turn: live, the status line; finished, the fold. Inline folds sit inside the
+   final assistant reply footer alongside hover actions with no extra row gap or full-width hairline. */
 .timeline-fold {
   margin: 0 0 14px;
   color: var(--muted);
+}
+.timeline-fold.inline {
+  margin: 4px 0 0;
 }
 .turn-rails {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+.timeline-fold.inline .turn-rails {
+  flex-wrap: wrap;
+  gap: 4px 8px;
 }
 .turn-rails .canvas-chip {
   flex: none;
@@ -337,6 +345,46 @@ article > .interim-update {
   font-size: calc(14px * var(--text-scale));
   font-variant-numeric: tabular-nums;
   text-align: left;
+}
+.timeline-fold.inline .timeline-fold-line {
+  width: auto;
+  max-width: 100%;
+  gap: 5px;
+  margin-left: -6px;
+  padding: 4px 8px 4px 6px;
+  border-bottom: 0;
+  border-radius: 8px;
+  font-size: calc(12.5px * var(--text-scale));
+}
+.timeline-fold.inline .timeline-fold-line:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.timeline-fold-line.failed {
+  color: var(--danger);
+}
+.fold-status-icon {
+  flex: none;
+  color: var(--success);
+}
+.fold-status-icon.failed {
+  color: var(--danger);
+}
+.timeline-fold.inline .msg-actions {
+  margin: 0;
+}
+.msg-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 4px;
+}
+.msg-footer > .msg-actions {
+  margin: 0;
+}
+.msg-footer > .msg-actions:only-child {
+  margin-left: -6px;
 }
 .timeline-fold.live .timeline-fold-line {
   margin-top: 6px;

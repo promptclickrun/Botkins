@@ -5,8 +5,11 @@
 // Escape, a click on the scrim, or a choice closes it, and focus goes back where it was.
 import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
+  Activity,
+  AlertCircle,
   AlignLeft,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Copy,
   FileCode2,
@@ -30,6 +33,7 @@ import "./messagedrawer.css";
 
 const ICONS: Record<string, LucideIcon> = {
   "save-card-image": ImageDown,
+  activity: Activity,
   reply: Reply,
   fork: GitFork,
   "new-fork": GitFork,
@@ -151,7 +155,11 @@ export default function MessageDrawer({ target, close }: { target: MessageMenuTa
         {messageMenuGroups(target).map((group) => (
           <div className="md-group" key={group[0].id}>
             {group.map((item) => {
-              const Icon = item.id === "pin" ? (target.pinned ? PinOff : Pin) : (ICONS[item.id] ?? Copy);
+              const Icon = item.id === "pin"
+                ? (target.pinned ? PinOff : Pin)
+                : item.id === "activity" && item.tone === "danger"
+                  ? AlertCircle
+                  : (ICONS[item.id] ?? Copy);
               const copyFormat = item.id === "copy" ? target.actions.copyFormat : undefined;
               if (copyFormat) {
                 return (
@@ -217,9 +225,11 @@ export default function MessageDrawer({ target, close }: { target: MessageMenuTa
                 );
               }
               return (
-                <button key={item.id} type="button" className="md-row" disabled={item.disabled} onClick={() => run(item.run)}>
+                <button key={item.id} type="button" className={"md-row" + (item.tone === "danger" ? " danger" : "")} disabled={item.disabled} onClick={() => run(item.run)}>
                   <Icon size={18} aria-hidden="true" />
-                  {item.label}
+                  <span className="md-row-label">{item.label}</span>
+                  {item.subtitle && <span className={"md-row-hint" + (item.tone === "danger" ? " danger" : "")}>{item.subtitle}</span>}
+                  {item.id === "activity" && <ChevronRight size={15} className="md-row-chevron" aria-hidden="true" />}
                 </button>
               );
             })}

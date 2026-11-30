@@ -1,5 +1,5 @@
 // Display choices and the words for a turn’s activity rail.
-import type { Step } from "@/link/types";
+import type { Run, Step } from "@/link/types";
 
 /** Settings › Chat › Steps. folded: activity rail only. show (Open): the live island (islandModel.ts). failed: failed steps only. */
 export type StepsChoice = "folded" | "show" | "failed";
@@ -66,4 +66,48 @@ export const liveLine = (steps: number) => [statusLead(), stepCount(steps)].filt
 /** The words beside the bot's face and its typing dots: what it says it is doing, else "Working…". The count is a pill of its own. */
 export function statusLead(intent?: string): string {
   return intent?.trim() || "Working…";
+}
+
+/** Compact inline footer label for a finished folded turn: "42s · 7 steps" or "1 step failed · 42s". */
+export function inlineFoldLabel(fold: { line: string; run: Run }): { label: string; failed: boolean } {
+  const failedSteps = (fold.run.steps ?? []).filter((step) => step.status === "Failed").length;
+  if (failedSteps > 0) {
+    const took = fold.run.finished ? fold.run.finished - fold.run.time : fold.run.usage?.durationMs;
+    const failedText = failedSteps === 1 ? "1 step failed" : `${failedSteps} steps failed`;
+    return {
+      label: took && took > 0 ? `${failedText} · ${spentTime(took)}` : failedText,
+      failed: true,
+    };
+  }
+  const compact = fold.line.replace(/^Worked(?: for)?\s+/i, "").replace(/^Thought for\s+/i, "Thought ");
+  return { label: compact || fold.line, failed: false };
+}
+
+/** Summary for the always-on "Turn activity" entry in a held reply's menu; undefined when the run has no activity. */
+export function runActivityMenuSummary(run: Run | undefined): { detail?: string; failed: boolean } | undefined {
+  if (!run) return undefined;
+  const steps = run.steps ?? [];
+  const thoughts = (run.reasoning ?? []).filter((entry) => entry.text.trim().length > 0);
+  const hasActivity = steps.length > 0
+    || thoughts.length > 0
+    || !!run.agents?.length
+    || !!run.todos?.length
+    || !!run.teamwork?.length
+    || !!run.taskHandoffs?.length
+    || !!run.summary
+    || !!run.usedTools?.length;
+  if (!hasActivity) return undefined;
+  const totalSteps = steps.length || (run.usedTools?.length ?? 0);
+  const failedCount = steps.filter((step) => step.status === "Failed").length;
+  if (run.status === "Working") {
+    return { detail: liveLine(totalSteps), failed: failedCount > 0 };
+  }
+  const took = run.finished ? run.finished - run.time : run.usage?.durationMs;
+  const timeText = took && took > 0 ? spentTime(took) : "";
+  if (failedCount > 0) {
+    const failedText = failedCount === 1 ? "1 step failed" : `${failedCount} steps failed`;
+    return { detail: [failedText, timeText].filter(Boolean).join(" · ") || undefined, failed: true };
+  }
+  const parts = [timeText, stepCount(totalSteps)].filter(Boolean);
+  return { detail: parts.join(" · ") || undefined, failed: false };
 }

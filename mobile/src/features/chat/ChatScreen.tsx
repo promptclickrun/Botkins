@@ -61,7 +61,7 @@ import { type FoldHold, FoldRow } from "./FoldRow";
 import { Island } from "./Island";
 import { capsuleShown, islandOn } from "./islandModel";
 import { Aside } from "./Aside";
-import { chatTimeline, createTimelineRunSelector, indexMessageOwnership, isA2uiProtocolPrompt, liveRowVisible, type Item, reuseItems, TIMELINE_V1, underWay } from "./turn";
+import { chatTimeline, createTimelineRunSelector, indexMessageOwnership, inlineFinishedFolds, isA2uiProtocolPrompt, liveRowVisible, type Item, reuseItems, TIMELINE_V1, underWay } from "./turn";
 import { ProjectPill, projectActions, runProjectChoice, type Side, SideAnswer } from "./ChatProject";
 import { quoteOf, sideQuestionOf } from "./side";
 import { useWatchedReasoning } from "./useWatchedReasoning";
@@ -374,7 +374,7 @@ const TimelineRow = memo(function TimelineRow({ item, chatId, group, bot, bots, 
 }) {
   const inView = useStore(viewport.rows, (rows) => active && rows.has(item.key));
   const row = item.kind === "message" ? (
-    <MessageRow replyRef={replyRef} item={item} chatId={chatId} group={group} bots={bots} onSend={sendText} onDraft={draftText} onOpenChat={openChat} actions={messageActions} continues={continues} />
+    <MessageRow replyRef={replyRef} item={item} chatId={chatId} group={group} bots={bots} onSend={sendText} onDraft={draftText} onOpenChat={openChat} actions={messageActions} holdFold={holdFold} continues={continues} />
   ) : item.kind === "work" ? (
     <WorkPart chatId={chatId} bot={bot} item={item} />
   ) : item.kind === "text" ? (
@@ -503,7 +503,8 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
   const showLive = useApp((state) => !liveItem || liveRowVisible(liveItem, state.texts[chatId], state.running[chatId], prefs));
   const previous = useMemo(() => ({ byKey: new Map<string, Item>() }), [chatId]);
   const data = useMemo(() => {
-    const items = showLive ? structural : structural.filter((item) => item !== liveItem);
+    const visible = showLive ? structural : structural.filter((item) => item !== liveItem);
+    const items = inlineFinishedFolds(visible);
     const kept = reuseItems(previous.byKey, items);
     previous.byKey = kept.byKey;
     return kept.items.reverse();

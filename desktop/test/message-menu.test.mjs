@@ -31,6 +31,26 @@ test("a right-click on a card puts Save card as image first in its own group", (
   assert.equal(saveItem?.label, "Save card as image");
 });
 
+test("Turn activity sits in its own group before chat actions and carries summary and danger tone", () => {
+  const actions = {
+    copy: nothing,
+    reply: nothing,
+    saveCardImage: nothing,
+    activity: { detail: "42s · 7 steps", run: nothing },
+  };
+  assert.deepEqual(ids(actions), [["save-card-image"], ["activity"], ["reply"], ["copy"]]);
+  const item = messageMenuGroups({ actions }).flat().find((entry) => entry.id === "activity");
+  assert.equal(item?.label, "Turn activity");
+  assert.equal(item?.subtitle, "42s · 7 steps");
+  assert.equal(item?.tone, undefined);
+
+  const failedItem = messageMenuGroups({
+    actions: { copy: nothing, activity: { detail: "1 step failed · 42s", failed: true, run: nothing } },
+  }).flat().find((entry) => entry.id === "activity");
+  assert.equal(failedItem?.subtitle, "1 step failed · 42s");
+  assert.equal(failedItem?.tone, "danger");
+});
+
 test("copyFormat action is accepted alongside Copy message without altering groups", () => {
   const seen = [];
   const actions = { copy: nothing, copyFormat: (fmt) => seen.push(fmt) };

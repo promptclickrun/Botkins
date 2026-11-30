@@ -49,14 +49,15 @@ const rise = FadeInDown.duration(220).reduceMotion(ReduceMotion.System);
 const slide = LinearTransition.duration(200).reduceMotion(ReduceMotion.System);
 
 /** The islands a person opened, by chat, turn and whether it ran: a live list closes when its turn folds into the receipt. */
-const useOpenIslands = create<Record<string, true>>(() => ({}));
-function flip(key: string) {
+export const useOpenIslands = create<Record<string, true>>(() => ({}));
+export function flipIsland(key: string) {
   const open = useOpenIslands.getState();
   if (!open[key]) return useOpenIslands.setState({ [key]: true });
   const rest = { ...open };
   delete rest[key];
   useOpenIslands.setState(rest, true);
 }
+const flip = flipIsland;
 
 type Wait = { kind: "wait"; key: string; text: string };
 /** What the bot wrote before it moved on: in the receipt once the turn ended, with its thinking. */
@@ -379,6 +380,45 @@ function LiveIsland({ chatId, bot, group, run, inView, hold, onHeight }: { chatI
             </View>
           )
         )}
+      </Card>
+    </View>
+  );
+}
+
+/** Expanded finished receipt card rendered directly under an inline reply footer. */
+export function IslandReceiptExpanded({
+  chatId,
+  run,
+  line,
+  entries,
+  onClose,
+}: {
+  chatId: string;
+  run: Run;
+  line: string;
+  entries: Extract<Item, { kind: "fold" }>["entries"];
+  onClose: () => void;
+}) {
+  const lines = useMemo(
+    () =>
+      entries.flatMap((entry): Line[] =>
+        entry.kind === "step"
+          ? [{ kind: "step", key: entry.key, step: entry.step as Step }]
+          : entry.kind === "thought"
+            ? [{ kind: "thought", key: entry.key, id: entry.key, ...thoughtParts(entry.text) }]
+            : entry.kind === "text"
+              ? [{ kind: "update", key: entry.key, text: entry.text }]
+              : [],
+      ),
+    [entries],
+  );
+  return (
+    <View style={{ marginTop: 6 }}>
+      <Card
+        waiting={false}
+        header={<Header label={line} facts="" open onPress={onClose} face={<Face waiting={false} done />} shimmer={false} tone="muted" hint="Shows less" />}
+      >
+        <FullList chatId={chatId} run={run} lines={lines} onLess={onClose} />
       </Card>
     </View>
   );

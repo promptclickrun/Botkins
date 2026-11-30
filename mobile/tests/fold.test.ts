@@ -6,8 +6,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Message, Run, Step } from "../src/link/types";
-import { foldLine, foldParts, liveLine, settleSteps, spentTime, statusLead } from "../src/features/chat/fold";
-import { chatTimeline, type Item, reuseItems, type TimelineInput, type TurnPrefs } from "../src/features/chat/turn";
+import { foldLine, foldParts, inlineFoldLabel, liveLine, runActivityMenuSummary, settleSteps, spentTime, statusLead } from "../src/features/chat/fold";
+import { chatTimeline, inlineFinishedFolds, type Item, reuseItems, type TimelineInput, type TurnPrefs } from "../src/features/chat/turn";
 
 const T0 = 1_700_000_000_000;
 const at = (seconds: number) => T0 + seconds * 1000;
@@ -287,4 +287,51 @@ test("a group chat keeps each member's reply in turn, with interim texts in the 
   assert.deepEqual(shape(live), ["user:Do the thing", "assistant:Mira here.", "live:|Otto: on it", "fold*:Working… · 1 step"]);
   const quiet = chatTimeline(input({ group: true, timeline: true, messages: [ask, note, first], running, live: { stream: "Otto: on it" }, prefs: { steps: "folded", thinking: "hide" } }));
   assert.deepEqual(shape(quiet), ["user:Do the thing", "assistant:Mira here.", "live:|Otto: on it", "fold*:Working… · 1 step"]);
+});
+
+// ── Inline reply footer & always-on menu summary (Option A + Option C) ───────────────────────────
+
+test("inlineFinishedFolds merges a finished fold onto its final reply while keeping live and reply-less folds standalone", () => {
+  const finished = chatTimeline(input({ timeline: true, messages: worked, runs: { r1 } }));
+  const inlined = inlineFinishedFolds(finished);
+  assert.deepEqual(shape(inlined), ["user:Check the deploy and fix what's broken", "user:Only staging, please", "user:Yes", "assistant:Restarted. Staging is healthy again."]);
+  const reply = inlined.at(-1);
+  assert.ok(reply?.kind === "message" && reply.fold?.kind === "fold" && reply.fold.run.id === "r1");
+  assert.deepEqual(inlineFoldLabel(reply.fold), { label: "52s · 5 steps", failed: false });
+
+  // Failed step highlights in the compact inline label.
+  const failedRun = { ...r1, steps: workedSteps.map((s) => (s.id === "s4" ? { ...s, status: "Failed" } : s)) };
+  const failedReply = inlineFinishedFolds(chatTimeline(input({ timeline: true, messages: worked, runs: { r1: failedRun } }))).at(-1);
+  assert.ok(failedReply?.kind === "message" && failedReply.fold);
+  assert.deepEqual(inlineFoldLabel(failedReply.fold), { label: "1 step failed · 52s", failed: true });
+
+  // Reply-less turn keeps its standalone fold row.
+  const toolsOnly = inlineFinishedFolds(chatTimeline(input({ messages: [ask], runs: { r1: run({ status: "Completed", finished: at(4), steps: [step("a", 1)] }) } })));
+  assert.deepEqual(shape(toolsOnly), ["user:Do the thing", "fold:Worked for 4s · 1 step"]);
+
+  // Live fold stays standalone.
+  const liveItems = inlineFinishedFolds(underWay(FOLDED));
+  assert.equal(liveItems.at(-1)?.kind, "fold");
+
+  // reuseItems preserves message reference when inlined fold is unchanged, and replaces it when the fold changes.
+  const firstPass = reuseItems(new Map(), inlined);
+  const secondPass = reuseItems(firstPass.byKey, inlineFinishedFolds(chatTimeline(input({ timeline: true, messages: worked, runs: { r1 } }))));
+  assert.equal(secondPass.items.at(-1), firstPass.items.at(-1), "unchanged inlined fold keeps message row identity");
+  const changedPass = reuseItems(firstPass.byKey, inlineFinishedFolds(chatTimeline(input({ timeline: true, messages: worked, runs: { r1: failedRun } }))));
+  assert.notEqual(changedPass.items.at(-1), firstPass.items.at(-1), "changed inlined fold updates message row");
+});
+
+test("runActivityMenuSummary summarizes inspectable run activity regardless of display settings", () => {
+  assert.equal(runActivityMenuSummary(run({ status: "Completed", finished: at(5) })), undefined);
+  assert.deepEqual(runActivityMenuSummary(r1), { detail: "52s · 5 steps", failed: false });
+  const failedRun = { ...r1, steps: workedSteps.map((s) => (s.id === "s4" ? { ...s, status: "Failed" } : s)) };
+  assert.deepEqual(runActivityMenuSummary(failedRun), { detail: "1 step failed · 52s", failed: true });
+  assert.deepEqual(
+    runActivityMenuSummary(run({ status: "Completed", finished: at(7), reasoning: [{ id: "t1", text: "Comparing options.", started: at(1) }] })),
+    { detail: "7s", failed: false },
+  );
+  assert.deepEqual(
+    runActivityMenuSummary(run({ status: "Completed", finished: at(3), usedTools: ["bash", "grep"] })),
+    { detail: "3s · 2 steps", failed: false },
+  );
 });

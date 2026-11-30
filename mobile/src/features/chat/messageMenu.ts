@@ -30,6 +30,8 @@ export type MessageMenuActions = {
   copyFormat?: (format: CopyFormat) => void;
   /** Save the held A2UI or rich card to Photos as a PNG image. */
   saveCardImage?: () => void;
+  /** Always-on Turn activity shortcut when the held reply belongs to a run with work. */
+  activity?: { detail?: string; failed?: boolean; run: () => void };
   read?: () => void;
   stop?: () => void;
   select?: () => void;
@@ -50,7 +52,7 @@ export type MessageMenuTarget = {
   actions: MessageMenuActions;
 };
 
-export type MenuItem = { id: string; label: string; disabled?: boolean; run: () => void };
+export type MenuItem = { id: string; label: string; subtitle?: string; tone?: "danger"; disabled?: boolean; run: () => void };
 
 /**
  * The drawer's groups, top to bottom. A group with nothing in it is left out. The link the hold
@@ -69,6 +71,9 @@ export function messageMenuGroups(target: MessageMenuTarget): MenuItem[][] {
   }
   if (a.saveCardImage) {
     groups.push([{ id: "save-card-image", label: "Save card as image", run: a.saveCardImage }]);
+  }
+  if (a.activity) {
+    groups.push([{ id: "activity", label: "Turn activity", subtitle: a.activity.detail, tone: a.activity.failed ? "danger" : undefined, run: a.activity.run }]);
   }
   const chat: MenuItem[] = [];
   if (a.reply) chat.push({ id: "reply", label: "Reply", run: a.reply });

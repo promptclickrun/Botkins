@@ -2,8 +2,8 @@
 // and the line for a turn that ended without finishing. Which rows there are, in which order, is turn.ts.
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
-import { BookOpen, ChevronRight, CircleAlert, CirclePause, CornerDownRight, ExternalLink, FileText, FolderKanban, LayoutGrid, Sparkles, Square, TimerOff, Volume2 } from "lucide-react-native";
-import { memo, useContext, useRef, type ComponentRef, type ReactNode, type RefObject } from "react";
+import { BookOpen, Check, ChevronDown, ChevronRight, CircleAlert, CirclePause, CornerDownRight, ExternalLink, FileText, FolderKanban, LayoutGrid, Sparkles, Square, TimerOff, Volume2 } from "lucide-react-native";
+import { memo, useContext, useLayoutEffect, useRef, type ComponentRef, type ReactNode, type RefObject } from "react";
 import { findNodeHandle, Platform, ScrollView, Share, StyleSheet, Text, View } from "react-native";
 import { GestureDetector, useTapGesture } from "react-native-gesture-handler";
 import { captureViewToFile, exportMessagePdf, hasNativeExport } from "../../../modules/botkins-export";
@@ -35,6 +35,9 @@ import { myself } from "./people";
 import { PersonBadge } from "./PersonBadge";
 import { accentOf, type PersonLook } from "./personLook";
 import { DOUBLE_TAP_MS, select, selectionTouch, useSelecting } from "./selecting";
+import { inlineFoldLabel, runActivityMenuSummary } from "./fold";
+import { flipFold, FoldBody, type FoldHold, useOpenFolds } from "./FoldRow";
+import { flipIsland, IslandReceiptExpanded, useOpenIslands } from "./Island";
 import { answerText, type Ending, type Item } from "./turn";
 import { FACE_INDENT, mostIcon } from "./WorkRows";
 import { openLink } from "@/ui/LinkHold";
@@ -140,6 +143,7 @@ function CardHold({
   message,
   index,
   actions,
+  activity,
   copyContent,
   title,
   children,
@@ -147,6 +151,7 @@ function CardHold({
   message: Message;
   index: number;
   actions?: MessageActions;
+  activity?: MessageMenuActions["activity"];
   copyContent: string;
   title: string;
   children: ReactNode;
@@ -160,6 +165,7 @@ function CardHold({
           copy: copyText(copyContent),
           copyFormat: copyContent ? copyInFormat(copyContent, title) : undefined,
           saveCardImage: () => void saveCardViewToPhotos(cardRef, colors.surface),
+          activity,
         })
       }
     >
@@ -230,6 +236,7 @@ function Cards({
   message,
   index,
   actions,
+  activity,
   title,
 }: {
   run: Run;
@@ -240,6 +247,7 @@ function Cards({
   message: Message;
   index: number;
   actions?: MessageActions;
+  activity?: MessageMenuActions["activity"];
   title: string;
 }) {
   const { colors } = useTheme();
@@ -277,12 +285,12 @@ function Cards({
   const connects = run.connects?.map((card) => <ConnectCard key={card.id} chatId={run.chatId} card={card} />);
   // An MCP App's view; with rich cards off, its saved summary.
   const views = run.mcpApps?.map((card) => (
-    <CardHold key={card.id} message={message} index={index} actions={actions} copyContent={message.text || card.title || card.tool} title={card.title || title}>
+    <CardHold key={card.id} message={message} index={index} actions={actions} activity={activity} copyContent={message.text || card.title || card.tool} title={card.title || title}>
       <McpAppCard chatId={run.chatId} card={card} rich={rich} />
     </CardHold>
   ));
   const a2uiViews = run.a2uiSurfaces?.map((surface) => (
-    <CardHold key={surface.surfaceId} message={message} index={index} actions={actions} copyContent={message.text || ""} title={title}>
+    <CardHold key={surface.surfaceId} message={message} index={index} actions={actions} activity={activity} copyContent={message.text || ""} title={title}>
       <A2uiSurface chatId={run.chatId} surface={surface} rich={rich} />
     </CardHold>
   ));
@@ -311,7 +319,7 @@ function Cards({
       {a2uiViews}
       {run.cards?.map((card) => (
         <View key={card.id} style={{ gap: space.md }}>
-          <CardHold message={message} index={index} actions={actions} copyContent={message.text || card.title || ""} title={card.title || title}>
+          <CardHold message={message} index={index} actions={actions} activity={activity} copyContent={message.text || card.title || ""} title={card.title || title}>
             <View style={{ backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, padding: space.lg, gap: space.md }}>
               {!!card.title && <T variant="headline">{card.title}</T>}
               <Blocks blocks={card.blocks} title={card.title} onAnswer={onDraft} />
@@ -490,8 +498,8 @@ function ReadAloud({ id, text, botId }: { id: string; text: string; botId?: stri
   );
 }
 
-/** A bot's reply. A hold opens its drawer: reactions, Reply, Fork from here, Mark unread, Pin message, Copy message, Read aloud (or Stop reading), Select text and Share. */
-function Reply({ message, index, id, botId, bot, title, markdown, actions, paths, parts }: { message: Message; index: number; id: string; /** The bot that wrote it, for its own voice. */ botId?: string; bot?: Bot; title?: string; markdown: boolean; actions?: MessageActions; paths?: PathLinks; /** The text and its MEDIA: attachments in order, when it has any the computer knows. */ parts?: MessagePart[] }) {
+/** A bot's reply. A hold opens its drawer: reactions, Turn activity (when the turn did work), Reply, Fork from here, Mark unread, Pin message, Copy message, Read aloud (or Stop reading), Select text and Share. */
+function Reply({ message, index, id, botId, bot, title, markdown, actions, activity, paths, parts }: { message: Message; index: number; id: string; /** The bot that wrote it, for its own voice. */ botId?: string; bot?: Bot; title?: string; markdown: boolean; actions?: MessageActions; activity?: MessageMenuActions["activity"]; paths?: PathLinks; /** The text and its MEDIA: attachments in order, when it has any the computer knows. */ parts?: MessagePart[] }) {
   const { colors } = useTheme();
   const agentMessages = usePrefs((prefs) => prefs.agentMessages);
   const agentBubbleColor = usePrefs((prefs) => prefs.agentBubbleColor);
@@ -541,6 +549,7 @@ function Reply({ message, index, id, botId, bot, title, markdown, actions, paths
         holdMenu(message, index, actions, {
           copy: copyText(message.text),
           copyFormat: copyInFormat(message.text, title || "Message"),
+          activity,
           select: () => select(id),
           read: () => speakText(id, message.text, { botId }),
           stop: stopSpeech,
@@ -565,7 +574,112 @@ function Reply({ message, index, id, botId, bot, title, markdown, actions, paths
   );
 }
 
-export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, onSend, onDraft, onOpenChat, actions, replyRef, continues = false }: { replyRef?: RefObject<ComponentRef<typeof View> | null>; item: Extract<Item, { kind: "message" }>; chatId: string; group: boolean; bots: Map<string, Bot>; /** It follows a message by the same person: no name or badge again. */ continues?: boolean; onSend: (text: string) => void; /** Text a custom view hands over, for the message box. */ onDraft?: (text: string) => void; onOpenChat?: (chatId: string) => void; actions?: MessageActions }) {
+/** Reply footer: Read aloud, timestamp, and an optional inline folded completion trigger that expands in place. */
+function ReplyFooter({
+  chatId,
+  itemKey,
+  message,
+  speaker,
+  timestamps,
+  fold,
+  bot,
+  holdFold,
+}: {
+  chatId: string;
+  itemKey: string;
+  message: Message;
+  speaker?: string;
+  timestamps: boolean;
+  fold?: Extract<Item, { kind: "fold" }>;
+  bot?: Bot;
+  holdFold?: FoldHold;
+}) {
+  const { colors } = useTheme();
+  const showReadAloud = !message.actionCard && !!message.text.trim();
+  const showStamp = timestamps && !!message.time;
+  const foldKey = fold ? chatId + ":" + fold.run.id + (fold.island ? ":done" : "") : "";
+  const openIsland = useOpenIslands((state) => !!(fold?.island && state[foldKey]));
+  const openFold = useOpenFolds((state) => !!(fold && !fold.island && state[foldKey]));
+  const open = fold?.island ? openIsland : openFold;
+  const lineRef = useRef<ComponentRef<typeof View>>(null);
+  const wholeRef = useRef<ComponentRef<typeof View>>(null);
+  const wasRef = useRef<number | null>(null);
+
+  const flipCurrent = () => {
+    if (!fold) return;
+    if (fold.island) flipIsland(foldKey);
+    else flipFold(foldKey);
+  };
+  const toggle = () => {
+    if (!fold) return;
+    const at = lineRef.current;
+    if (!at || !holdFold) return flipCurrent();
+    at.measureInWindow((_x, y) => {
+      wasRef.current = y;
+      flipCurrent();
+    });
+  };
+  useLayoutEffect(() => {
+    const before = wasRef.current;
+    if (before === null || !holdFold) return;
+    wasRef.current = null;
+    lineRef.current?.measureInWindow((_x, top) => wholeRef.current?.measureInWindow((_x2, y, _w, height) => holdFold({ was: before, top, bottom: y + height })));
+  }, [open, holdFold]);
+
+  if (!showReadAloud && !showStamp && !fold) return null;
+  const inline = fold ? inlineFoldLabel(fold) : null;
+  const Chevron = open ? ChevronDown : ChevronRight;
+  return (
+    <View ref={wholeRef} collapsable={false}>
+      <View ref={lineRef} collapsable={false} style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 28 }}>
+        {showReadAloud && <ReadAloud id={chatId + ":" + itemKey} text={message.text} botId={speaker} />}
+        {showStamp && <Stamp time={message.time} align="flex-start" />}
+        {fold && inline && (
+          <>
+            {(showReadAloud || showStamp) && (
+              <T variant="footnote" color="faint" importantForAccessibility="no">
+                ·
+              </T>
+            )}
+            <Tap
+              onPress={toggle}
+              feel="select"
+              sink={0.98}
+              hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }}
+              accessibilityLabel={fold.line + (open ? ", hide work" : ", show work")}
+              accessibilityState={{ expanded: open }}
+              style={{ flexDirection: "row", alignItems: "center", gap: 4, minHeight: 28, flexShrink: 1 }}
+            >
+              {inline.failed ? (
+                <CircleAlert size={13} color={colors.danger} strokeWidth={2.5} />
+              ) : (
+                <Check size={13} color={colors.success} strokeWidth={2.8} />
+              )}
+              <T
+                variant="footnote"
+                color={inline.failed ? "danger" : "muted"}
+                numberOfLines={1}
+                style={{ flexShrink: 1, fontVariant: ["tabular-nums"] }}
+              >
+                {inline.label}
+              </T>
+              <Chevron size={12} color={inline.failed ? colors.danger : colors.faint} strokeWidth={2.6} />
+            </Tap>
+          </>
+        )}
+      </View>
+      {fold && open && (
+        fold.island ? (
+          <IslandReceiptExpanded chatId={chatId} run={fold.run} line={fold.line} entries={fold.entries} onClose={toggle} />
+        ) : (
+          <FoldBody chatId={chatId} run={fold.run} entries={fold.entries} bot={bot} />
+        )
+      )}
+    </View>
+  );
+}
+
+export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, onSend, onDraft, onOpenChat, actions, holdFold, replyRef, continues = false }: { replyRef?: RefObject<ComponentRef<typeof View> | null>; item: Extract<Item, { kind: "message" }>; chatId: string; group: boolean; bots: Map<string, Bot>; /** It follows a message by the same person: no name or badge again. */ continues?: boolean; onSend: (text: string) => void; /** Text a custom view hands over, for the message box. */ onDraft?: (text: string) => void; onOpenChat?: (chatId: string) => void; actions?: MessageActions; holdFold?: FoldHold }) {
   const rich = useChatPrefs((prefs) => prefs.richCards);
   const markdown = useChatPrefs((prefs) => prefs.markdown);
   const timestamps = useChatPrefs((prefs) => prefs.timestamps);
@@ -607,22 +721,29 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
   );
   const speakerBot = speaker ? bots.get(speaker) : undefined;
   const exportTitle = speakerBot?.name ? `Message from ${speakerBot.name}` : "Message";
+  const activitySummary = run ? runActivityMenuSummary(run) : undefined;
+  const activityAction = run && activitySummary
+    ? {
+        ...activitySummary,
+        run: () => router.push({ pathname: "/chat/activity", params: { chatId, runId: run.id } }),
+      }
+    : undefined;
   // A group chat's turn keeps its work line under its last reply; any other turn draws its work in place (turn.ts).
   return (
     <View ref={replyRef} collapsable={replyRef ? false : undefined} style={{ gap: space.sm }}>
       {group && <Speaker bot={message.botId ? bots.get(message.botId) : undefined} />}
       {message.actionCard ? (
-        <CardHold message={message} index={item.index} actions={actions} copyContent={message.text || message.actionCard.title} title={message.actionCard.title || exportTitle}>
+        <CardHold message={message} index={item.index} actions={actions} activity={activityAction} copyContent={message.text || message.actionCard.title} title={message.actionCard.title || exportTitle}>
           <WorkflowActionCard chatId={chatId} card={message.actionCard} rich={rich} onOpenChat={onOpenChat} />
         </CardHold>
       ) : message.voiceCaption ? (
-        <Reply message={{ ...message, text: message.voiceCaption }} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} />
+        <Reply message={{ ...message, text: message.voiceCaption }} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} activity={activityAction} />
       ) : message.textFromCards && message.a2uiSurfaces?.length ? null : (
-        <Reply message={message} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} paths={links.paths} parts={links.parts} />
+        <Reply message={message} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} activity={activityAction} paths={links.paths} parts={links.parts} />
       )}
       {!!message.a2uiSurfaces?.length &&
         message.a2uiSurfaces.map((surface) => (
-          <CardHold key={surface.surfaceId} message={message} index={item.index} actions={actions} copyContent={message.text || ""} title={exportTitle}>
+          <CardHold key={surface.surfaceId} message={message} index={item.index} actions={actions} activity={activityAction} copyContent={message.text || ""} title={exportTitle}>
             <A2uiSurface
               chatId={chatId}
               surface={surface}
@@ -634,14 +755,17 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
       <Reactions message={message} />
       {/* A proactive alert: what the bot offers to do, and "Not now". */}
       {!!message.alert && !!speaker && <AlertActions botId={speaker} alert={message.alert} chatId={chatId} />}
-      {!message.actionCard && !!message.text.trim() && (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-          <ReadAloud id={chatId + ":" + item.key} text={message.text} botId={speaker} />
-          {timestamps && <Stamp time={message.time} align="flex-start" />}
-        </View>
-      )}
-      {(message.actionCard || !message.text.trim()) && timestamps && <Stamp time={message.time} align="flex-start" />}
-      {end && run && <Cards run={run} latest={latest} rich={rich} onSend={onSend} onDraft={onDraft} message={message} index={item.index} actions={actions} title={exportTitle} />}
+      <ReplyFooter
+        chatId={chatId}
+        itemKey={item.key}
+        message={message}
+        speaker={speaker}
+        timestamps={timestamps}
+        fold={item.fold}
+        bot={speakerBot}
+        holdFold={holdFold}
+      />
+      {end && run && <Cards run={run} latest={latest} rich={rich} onSend={onSend} onDraft={onDraft} message={message} index={item.index} actions={actions} activity={activityAction} title={exportTitle} />}
     </View>
   );
 });

@@ -7,7 +7,7 @@
 // the clock is its own small component that ticks once a second only while the bot works, and
 // only the header's label shimmers (Shimmer.tsx, which pauses off screen).
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Brain, Check, ChevronRight, ChevronUp, Hand, MessageSquareText, X } from "lucide-react";
+import { AlertCircle, Brain, Check, ChevronRight, ChevronUp, Hand, MessageSquareText, X } from "lucide-react";
 import { StepDetailBody, stepIcon, useNow } from "./ChatActivity";
 import type { ChatFiles } from "./ChatFileLink";
 import { RichText } from "./RichText";
@@ -264,8 +264,9 @@ export const ActivityIsland = memo(function ActivityIsland({ run, who, avatar, w
 });
 
 /** A finished turn's island, folded into a receipt under the answer: "Worked 42s · 9 steps".
+ * When `inline`, it merges into the final reply's footer alongside message actions with no extra row gap.
  * Clicking it opens the side pane's Activity on the turn (`onOpen`), or else the same full list in place. */
-export const IslandReceipt = memo(function IslandReceipt({ run, thoughts, updates, files, extra, onToggle, onOpen }: { run: Run; thoughts: boolean; /** What the bot wrote before it moved on: it folds in here with the thinking. */ updates?: IslandUpdate[]; files?: ChatFiles; /** Optional finished helper/command summary appended to the receipt line. */ extra?: string; onToggle?: () => void; onOpen?: (key?: string) => void }) {
+export const IslandReceipt = memo(function IslandReceipt({ run, thoughts, updates, files, extra, inline = false, onToggle, onOpen }: { run: Run; thoughts: boolean; /** What the bot wrote before it moved on: it folds in here with the thinking. */ updates?: IslandUpdate[]; files?: ChatFiles; /** Optional finished helper/command summary appended to the receipt line. */ extra?: string; /** Render compactly inside the reply footer alongside hover actions. */ inline?: boolean; onToggle?: () => void; onOpen?: (key?: string) => void }) {
   const [open, setOpen] = useState(false);
   const card = useRef<HTMLElement>(null);
   const all = useMemo(() => islandLines(run, { thoughts, keep: shownFor(run), updates }), [run.steps, run.reasoning, run.teamwork, run.taskHandoffs, thoughts, updates]);
@@ -276,6 +277,7 @@ export const IslandReceipt = memo(function IslandReceipt({ run, thoughts, update
   const elapsed = run.finished === undefined ? run.usage?.durationMs : run.finished - run.time;
   const baseLabel = all.length ? receiptLabel(elapsed, all.filter((line) => line.kind === "step").length) : "";
   const label = [baseLabel, extra].filter(Boolean).join(" · ");
+  const hasFailure = all.some((line) => line.kind === "step" && line.step.status === "Failed");
   const toggle = () => {
     if (onOpen) return onOpen();
     onToggle?.();
@@ -283,9 +285,13 @@ export const IslandReceipt = memo(function IslandReceipt({ run, thoughts, update
   };
   if (!open) {
     return (
-      <div className="island-receipt">
-        <button className="island-rc" aria-expanded={false} onClick={toggle}>
-          <Check size={13} className="island-check" aria-hidden="true" />
+      <div className={"island-receipt" + (inline ? " inline" : "")}>
+        <button className={"island-rc" + (hasFailure ? " failed" : "")} aria-expanded={false} onClick={toggle}>
+          {hasFailure ? (
+            <AlertCircle size={13} className="island-check failed" aria-hidden="true" />
+          ) : (
+            <Check size={13} className="island-check" aria-hidden="true" />
+          )}
           <span>{label}</span>
           <ChevronRight size={12} className="island-chevron" aria-hidden="true" />
         </button>
@@ -293,13 +299,15 @@ export const IslandReceipt = memo(function IslandReceipt({ run, thoughts, update
     );
   }
   return (
-    <section ref={card} className="island expanded done" aria-label="Turn activity">
+    <section ref={card} className={"island expanded done" + (inline ? " inline" : "")} aria-label="Turn activity">
       <button className="island-head" aria-expanded onClick={toggle}>
-        <span className="island-done-glyph" aria-hidden="true"><Check size={13} /></span>
+        <span className={"island-done-glyph" + (hasFailure ? " failed" : "")} aria-hidden="true">
+          {hasFailure ? <AlertCircle size={13} /> : <Check size={13} />}
+        </span>
         <span className="island-label">{label}</span>
         <ChevronRight size={14} className="island-chevron" aria-hidden="true" />
       </button>
       <IslandFullList lines={all} chatId={run.chatId} runId={run.id} files={files} close={toggle} onToggle={onToggle} onOpen={onOpen} />
     </section>
   );
-}, (a, b) => a.run === b.run && a.thoughts === b.thoughts && a.files === b.files && a.extra === b.extra && a.onToggle === b.onToggle && a.onOpen === b.onOpen && sameUpdates(a.updates, b.updates));
+}, (a, b) => a.run === b.run && a.thoughts === b.thoughts && a.files === b.files && a.extra === b.extra && a.inline === b.inline && a.onToggle === b.onToggle && a.onOpen === b.onOpen && sameUpdates(a.updates, b.updates));

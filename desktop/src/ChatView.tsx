@@ -58,6 +58,7 @@ import {
   useNow,
 } from "./ChatActivity";
 import { ActivityIsland, IslandReceipt } from "./ActivityIsland";
+import { runActivityMenuSummary } from "./island";
 import { ChapterSummary, CrewCard, canStopHelpers, crewCardProps } from "./ActivityInspector";
 import { finishedCrewLine, storyChapters, storySteps, type StoryUpdate } from "./activityStory";
 import { QuoteContext } from "./Composer";
@@ -785,38 +786,50 @@ function ChatViewBody({
     m: Message,
     index: number,
     cardCapture?: { el: HTMLElement; rect: { x: number; y: number; width: number; height: number }; title?: string },
-  ): MessageMenuTarget => ({
-    mine: index >= 0 ? m.reactions?.find((r) => r.actor === me)?.emoji : undefined,
-    time: m.time,
-    pinned: !!chat.pinned,
-    reading: index >= 0 && reading.key === readKey(index),
-    actions: {
-      react: index >= 0 && reactionsOn ? (emoji) => void reactNow(index, m.time ?? null, emoji) : undefined,
-      reply: m.text ? () => act.reply(m) : undefined,
-      fork: index >= 0 && !group ? () => act.fork(index) : undefined,
-      forkLabel,
-      newChatFork: index >= 0 && ownMain ? () => void forkThread(index).catch((e) => setNotice(e.message)) : undefined,
-      busy,
-      // The chat stays unread while it is open (it would be read again at once); opening another chat ends that.
-      markUnread: () => {
-        keptUnread.add(chat.id);
-        void window.botkins.setChatFlags(chat.id, { unread: true }).then(() => setNotice("Marked unread")).catch((e) => setNotice(e.message));
+  ): MessageMenuTarget => {
+    const ownerId = m.role === "assistant" ? messageTimelineOwner(m) : undefined;
+    const ownerRun = ownerId ? runs.get(ownerId) : undefined;
+    const hasInterimUpdates = !!ownerRun && chat.messages.some((msg) => msg.interim && messageTimelineOwner(msg) === ownerRun.id && !!msg.text.trim());
+    const activitySummary = ownerRun ? runActivityMenuSummary(ownerRun, hasInterimUpdates) : undefined;
+    return {
+      mine: index >= 0 ? m.reactions?.find((r) => r.actor === me)?.emoji : undefined,
+      time: m.time,
+      pinned: !!chat.pinned,
+      reading: index >= 0 && reading.key === readKey(index),
+      actions: {
+        react: index >= 0 && reactionsOn ? (emoji) => void reactNow(index, m.time ?? null, emoji) : undefined,
+        reply: m.text ? () => act.reply(m) : undefined,
+        fork: index >= 0 && !group ? () => act.fork(index) : undefined,
+        forkLabel,
+        newChatFork: index >= 0 && ownMain ? () => void forkThread(index).catch((e) => setNotice(e.message)) : undefined,
+        busy,
+        // The chat stays unread while it is open (it would be read again at once); opening another chat ends that.
+        markUnread: () => {
+          keptUnread.add(chat.id);
+          void window.botkins.setChatFlags(chat.id, { unread: true }).then(() => setNotice("Marked unread")).catch((e) => setNotice(e.message));
+        },
+        pin: () => void window.botkins.setChatFlags(chat.id, { pinned: !chat.pinned }).then(() => setNotice(chat.pinned ? "Unpinned" : "Pinned")).catch((e) => setNotice(e.message)),
+        copy: () => act.copy(m),
+        copyFormat: m.text ? (format) => act.copyFormat(m, format) : undefined,
+        saveCardImage: cardCapture ? () => void saveCard(cardCapture) : undefined,
+        activity: ownerRun && activitySummary
+          ? {
+              ...activitySummary,
+              run: () => openerFor(ownerRun.id)(),
+            }
+          : undefined,
+        read: index >= 0 && m.role !== "user" && m.text ? () => void readAloud(readKey(index), m.text, m.botId ?? bot.id) : undefined,
+        stop: index >= 0 ? () => void readAloud(readKey(index), m.text, m.botId ?? bot.id) : undefined,
+        // The words become the browser's own selection, so they can be copied in part.
+        select: index >= 0 && m.text
+          ? () => {
+              const text = document.getElementById(`message-${chat.id}-${index}`)?.querySelector(".md, .command-output") ?? document.getElementById(`message-${chat.id}-${index}`);
+              if (text) window.getSelection()?.selectAllChildren(text);
+            }
+          : undefined,
       },
-      pin: () => void window.botkins.setChatFlags(chat.id, { pinned: !chat.pinned }).then(() => setNotice(chat.pinned ? "Unpinned" : "Pinned")).catch((e) => setNotice(e.message)),
-      copy: () => act.copy(m),
-      copyFormat: m.text ? (format) => act.copyFormat(m, format) : undefined,
-      saveCardImage: cardCapture ? () => void saveCard(cardCapture) : undefined,
-      read: index >= 0 && m.role !== "user" && m.text ? () => void readAloud(readKey(index), m.text, m.botId ?? bot.id) : undefined,
-      stop: index >= 0 ? () => void readAloud(readKey(index), m.text, m.botId ?? bot.id) : undefined,
-      // The words become the browser's own selection, so they can be copied in part.
-      select: index >= 0 && m.text
-        ? () => {
-            const text = document.getElementById(`message-${chat.id}-${index}`)?.querySelector(".md, .command-output") ?? document.getElementById(`message-${chat.id}-${index}`);
-            if (text) window.getSelection()?.selectAllChildren(text);
-          }
-        : undefined,
-    },
-  });
+    };
+  };
   useEffect(() => {
     setShowChanges(false);
     setChoosingProject(false);
@@ -947,7 +960,7 @@ function ChatViewBody({
     </div>
   );
 
-  const timelineMessage = (m: Message, index: number) =>
+  const timelineMessage = (m: Message, index: number, footer?: ReactNode) =>
     isAgentMessage(m) ? (
       <IncomingAgentRail
         key={`timeline-message-${index}`}
@@ -1020,7 +1033,7 @@ function ChatViewBody({
       )}
       {m.role === "assistant" && !m.actionCard && <LinkPreviewCard text={m.text} enabled={!!state.settings.linkPreviews} />}
       <Reactions state={state} message={m} botId={chat.botId} />
-      {actions(m, index)}
+      {footer ?? actions(m, index)}
     </article>
   );
 
@@ -1035,7 +1048,7 @@ function ChatViewBody({
     // shimmers (T3 Code's look): the running step, or the lead while no step runs in view.
     const onIt = run.status === "Working" && !turnWaits;
     const showStep = (step: NonNullable<typeof run.steps>[number]) => !isStepCoveredByRail(step, run) && ((stepsMode === "open" && !islandMode) || (stepsMode === "failed" && step.status === "Failed"));
-    type Event = { kind: RunTimelineEvent["kind"] | "crew"; at: number; order: number; key: string; body: ReactNode; fold: ReactNode; details: ReactNode };
+    type Event = { kind: RunTimelineEvent["kind"] | "crew"; at: number; order: number; key: string; body: ReactNode; fold: ReactNode; details: ReactNode; reply?: { message: Message; index: number } };
     const events: Event[] = [];
     // The turn's updates for the island's receipt, where they fold with the thinking once it ended.
     const receiptUpdates: IslandUpdate[] = [];
@@ -1058,7 +1071,7 @@ function ChatViewBody({
         });
       } else if (event.kind === "reply") {
         const body = timelineMessage(event.value, event.index);
-        events.push({ kind: event.kind, at: event.at, order: event.order, key: event.key, body, fold: null, details: body });
+        events.push({ kind: event.kind, at: event.at, order: event.order, key: event.key, body, fold: null, details: body, reply: { message: event.value, index: event.index } });
       } else if (event.kind === "person" || event.kind === "command") {
         const marker = <div className="timeline-person">↳ {event.value.answer?.title ? event.value.answer.title + ": " : ""}{event.value.text}</div>;
         events.push({ kind: event.kind, at: event.at, order: event.order, key: event.key, body: timelineMessage(event.value, event.index), fold: marker, details: marker });
@@ -1106,12 +1119,7 @@ function ChatViewBody({
     const countLabel = count ? count + (count === 1 ? " step" : " steps") : undefined;
     const folded = foldFinishedSteps;
     const hasActivity = !!olderWork || !!crewFinished || activityEvents.length > 0 || !!run.agents?.length || !!run.todos?.length;
-    const groupTranscript = group
-      ? events.map((event) => {
-          const visible = event.kind === "reply" || live || !folded || event.kind === "person" || event.kind === "command";
-          return <Fragment key={event.key}>{visible ? event.body : null}</Fragment>;
-        })
-      : null;
+    const hasFailedStep = allSteps.some((step) => step.status === "Failed");
     // The bot speaking now leads a turn under way; a finished turn keeps the face of its own last speaker.
     const currentBot = group ? (live ? speaker : undefined) ?? state.bots.find((b) => b.id === run.speakers?.at(-1)) : bot;
     // What the working bot is doing, as the header says it, without the trailing dots: "Coding".
@@ -1127,6 +1135,11 @@ function ChatViewBody({
     const groupFailure = group && run.failures?.length
       ? run.failures.map((failure) => `${state.bots.find((b) => b.id === failure.botId)?.name ?? "A bot"}: ${failure.detail}`).join(" · ")
       : "";
+    const lastReplyIndex = reply.at(-1)?.index;
+    // Merge finished folded/receipt rails inline into the final reply's footer alongside message actions;
+    // reply-less turns keep the standalone rail below.
+    const canInlineFold = !live && !islandMode && (folded || hasActivity) && lastReplyIndex !== undefined;
+    const canInlineReceipt = !live && islandMode && lastReplyIndex !== undefined;
     const fold = (
       <TimelineFold
         key={live || !folded ? "activity" : "completed-fold"}
@@ -1137,21 +1150,62 @@ function ChatViewBody({
         todoRail={run === latest && todoBesideFold && todoRail}
         avatar={stillFace(20)}
         count={countLabel}
+        failed={hasFailedStep}
         onDetails={openerFor(run.id)}
         onToggle={disclosed}
       />
     );
+    const replyFooterFor = (message: Message, index: number): ReactNode => {
+      if (index !== lastReplyIndex) return undefined;
+      if (canInlineReceipt) {
+        return (
+          <div className="msg-footer">
+            <IslandReceipt inline run={orderedRun} thoughts={showThinking} updates={receiptUpdates} files={files} extra={crewFinished} onToggle={disclosed} onOpen={openerFor(run.id)} />
+            {actions(message, index)}
+          </div>
+        );
+      }
+      if (canInlineFold) {
+        return (
+          <TimelineFold
+            key="completed-fold"
+            inline
+            failed={hasFailedStep}
+            inlineActions={actions(message, index)}
+            line={line}
+            live={false}
+            since={run.time}
+            body={eventBody}
+            todoRail={run === latest && todoBesideFold && todoRail}
+            avatar={stillFace(20)}
+            count={countLabel}
+            onDetails={openerFor(run.id)}
+            onToggle={disclosed}
+          />
+        );
+      }
+      return undefined;
+    };
+    const groupTranscript = group
+      ? events.map((event) => {
+          const visible = event.kind === "reply" || live || !folded || event.kind === "person" || event.kind === "command";
+          if (!visible) return <Fragment key={event.key}>{null}</Fragment>;
+          if (event.kind === "reply" && event.reply) {
+            return <Fragment key={event.key}>{timelineMessage(event.reply.message, event.reply.index, replyFooterFor(event.reply.message, event.reply.index))}</Fragment>;
+          }
+          return <Fragment key={event.key}>{event.body}</Fragment>;
+        })
+      : null;
     return (
       <Fragment key={`timeline-${run.id}`}>
         {(live || !folded) && stepsMode === "open" && olderWork}
         {group ? groupTranscript : (live || !folded || islandMode) ? events.map((event) => <Fragment key={event.key}>{event.body}</Fragment>) : personBody}
-        {/* A finished one-bot turn folds above its answer: the work, then the reply. With the island
-            the work folds into a receipt under the answer instead. */}
-        {!group && !live && !islandMode && (folded || hasActivity) && fold}
+        {/* Reply-less finished turns keep the standalone fold; turns with a reply inline it in the reply footer. */}
+        {!group && !live && !islandMode && !canInlineFold && (folded || hasActivity) && fold}
         {!group && !live && !islandMode && crewRunning && crewCard}
         {/* Botkins gave the bot more turns in this run by itself: said just before the reply it kept going for. */}
         {!group && keptLine(run) && <div className="timeline-kept">{keptLine(run)}</div>}
-        {!group && reply.map(({ message, index }) => timelineMessage(message, index))}
+        {!group && reply.map(({ message, index }) => timelineMessage(message, index, replyFooterFor(message, index)))}
         {live && hasText && showUpdates && (
           <article className="assistant live">
             {group && currentBot && (
@@ -1163,7 +1217,7 @@ function ChatViewBody({
             {renderAssistantBody(currentBot ?? bot, <LiveReply updates={updates} files={files} follow={follow} />)}
           </article>
         )}
-        {islandMode && !live && <IslandReceipt run={orderedRun} thoughts={showThinking} updates={receiptUpdates} files={files} extra={crewFinished} onToggle={disclosed} onOpen={openerFor(run.id)} />}
+        {islandMode && !live && !canInlineReceipt && <IslandReceipt run={orderedRun} thoughts={showThinking} updates={receiptUpdates} files={files} extra={crewFinished} onToggle={disclosed} onOpen={openerFor(run.id)} />}
         {islandMode && !live && crewRunning && crewCard}
         {islandMode && live ? (
           <ActivityIsland
@@ -1179,7 +1233,7 @@ function ChatViewBody({
             onOpen={openerFor(run.id)}
             onVisibility={setIslandVisible}
           />
-        ) : !live && group && (folded || hasActivity) && fold}
+        ) : !live && group && !canInlineFold && (folded || hasActivity) && fold}
         {group && !live && crewRunning && crewCard}
         <AgentMessageRail run={run} bots={state.bots} tasks={state.tasks} openChat={openChat} />
         <RunCards
@@ -1196,6 +1250,7 @@ function ChatViewBody({
               role: "assistant",
               text: cardCapture.title || "",
               time: run.time,
+              runId: run.id,
             };
             setMenu({
               message: lastReply?.message ?? fallbackMessage,

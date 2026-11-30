@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { settleChatDisplay } from "../src/chatDisplay.ts";
-import { ISLAND_LINES, islandLabel, islandLines, islandMeta, islandWindow, reasoningTail, receiptLabel, thoughtParts } from "../src/island.ts";
+import { ISLAND_LINES, islandLabel, islandLines, islandMeta, islandWindow, reasoningTail, receiptLabel, runActivityMenuSummary, thoughtParts } from "../src/island.ts";
 import { defaultSettings } from "../desktop/preferences.mjs";
 
 const step = (id, started, status = "Done", name = "bash") => ({ id, name, label: name, status, started });
@@ -101,4 +101,24 @@ test("a finished turn's receipt holds its updates with the thinking, in the orde
   assert.deepEqual(islandLines(run, { thoughts: false, updates }).map((line) => line.kind), ["step", "update", "step"], "updates follow their own setting");
   assert.deepEqual(islandLines(run, { thoughts: true, updates: [{ key: "blank", at: 1, text: "  " }] }).map((line) => line.kind), ["thought", "step", "step"]);
   assert.deepEqual(islandLines(run, { thoughts: false, updates: [{ key: "tie", at: 30, text: "Next the tests." }] }).map((line) => line.key), ["step-a", "update-tie", "step-b"], "an update that came with a step reads first");
+});
+
+test("runActivityMenuSummary summarizes inspectable run activity regardless of display settings", () => {
+  assert.equal(runActivityMenuSummary({ time: 0, finished: 5_000 }), undefined);
+  assert.deepEqual(
+    runActivityMenuSummary({ time: 0, finished: 42_000, steps: [step("a", 10), step("b", 20)] }),
+    { detail: "42s · 2 steps", failed: false },
+  );
+  assert.deepEqual(
+    runActivityMenuSummary({ time: 0, finished: 42_000, steps: [step("a", 10), step("b", 20, "Failed")] }),
+    { detail: "1 step failed · 42s", failed: true },
+  );
+  assert.deepEqual(
+    runActivityMenuSummary({ time: 0, finished: 8_000, reasoning: [thought("t1", 1, "Comparing options.")] }),
+    { detail: "8s", failed: false },
+  );
+  assert.deepEqual(
+    runActivityMenuSummary({ time: 0, finished: 6_000 }, true),
+    { detail: "6s", failed: false },
+  );
 });

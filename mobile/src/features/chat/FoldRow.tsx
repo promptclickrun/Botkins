@@ -22,8 +22,8 @@ import { type Item } from "./turn";
 import { FACE, FACE_INDENT, StepLine } from "./WorkRows";
 
 /** The folds a person opened, by chat and turn. */
-const useOpenFolds = create<Record<string, true>>(() => ({}));
-function flipFold(key: string) {
+export const useOpenFolds = create<Record<string, true>>(() => ({}));
+export function flipFold(key: string) {
   const open = useOpenFolds.getState();
   if (!open[key]) return useOpenFolds.setState({ [key]: true });
   const rest = { ...open };
@@ -44,7 +44,7 @@ const ROW = 36;
 const activity = (chatId: string, runId: string, stepId?: string) => router.push({ pathname: "/chat/activity", params: stepId ? { chatId, runId, stepId } : { chatId, runId } });
 
 /** The fold's contents, in order. Steps next to each other sit together, in the work's column under the face. */
-function Body({ chatId, run, entries, bot }: { chatId: string; run: Run; entries: FoldEntry[]; bot?: Bot }) {
+export function FoldBody({ chatId, run, entries, bot }: { chatId: string; run: Run; entries: FoldEntry[]; bot?: Bot }) {
   const { colors } = useTheme();
   const runId = run.id;
   const helpers = new Map(run.agents?.map((agent) => [agent.id, agent.name]));
@@ -132,7 +132,7 @@ export const FoldRow = memo(function FoldRow({ chatId, bot, group, item, hold }:
           <Chevron size={14} color={colors.faint} strokeWidth={2.4} />
         </View>
       </Tap>
-      {open && <Body chatId={chatId} run={item.run} entries={item.entries} bot={bot} />}
+      {open && <FoldBody chatId={chatId} run={item.run} entries={item.entries} bot={bot} />}
     </View>
   );
 });
