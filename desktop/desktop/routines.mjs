@@ -19,6 +19,7 @@ import { BOARD_KINDS, GOAL_CATEGORIES } from "./board.mjs";
 import { spaceShare } from "./link/team.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
 import { isGroup } from "./groups.mjs";
+import { findPathSpans } from "./path-detector.mjs";
 import {
   ROUTINE_NOTIFY_TARGETS,
   discoverNotifyTargets,
@@ -726,8 +727,32 @@ export class Routines {
     const entry = chat.schedules?.find((s) => s.id === run.scheduleId && s.routine);
     if (!entry?.deliver || entry.deliver.to === "none") return;
     const msg = chat.messages.findLast((m) => m.runId === run.id && m.role === "assistant" && !m.interim);
-    const text = msg?.text?.trim();
-    const a2uiSurfaces = Array.isArray(msg?.a2uiSurfaces) && msg.a2uiSurfaces.length ? structuredClone(msg.a2uiSurfaces) : undefined;
+    const interims = chat.messages.filter((m) => m.runId === run.id && m.role === "assistant" && m.interim && !m.voiceId);
+    const baseText = msg?.text?.trim() || "";
+    const seenMedia = new Set(
+      baseText.includes("MEDIA:") ? findPathSpans(baseText).filter((s) => s.media).map((s) => s.path) : [],
+    );
+    const interimMediaLines = [];
+    for (const m of interims) {
+      if (!m.text?.includes("MEDIA:")) continue;
+      for (const span of findPathSpans(m.text)) {
+        if (!span.media || seenMedia.has(span.path)) continue;
+        seenMedia.add(span.path);
+        interimMediaLines.push(m.text.slice(span.start, span.end));
+      }
+    }
+    const surfaceMap = new Map();
+    for (const m of [...interims, ...(msg ? [msg] : [])]) {
+      for (const surface of m.a2uiSurfaces ?? []) {
+        if (surface && !surface.deleted) surfaceMap.set(surface.surfaceId, structuredClone(surface));
+      }
+    }
+    const a2uiSurfaces = surfaceMap.size ? [...surfaceMap.values()] : undefined;
+    const textFromCards = Boolean(msg?.textFromCards && !interimMediaLines.length && a2uiSurfaces?.length);
+    const text = [
+      ...interimMediaLines,
+      ...(baseText && !textFromCards ? [baseText] : []),
+    ].join("\n\n").trim() || (textFromCards ? baseText : "");
     if (!text && !a2uiSurfaces) return;
     const { category } = entry.deliver;
     let to = entry.deliver.to;
@@ -750,16 +775,18 @@ export class Routines {
         target.messages.push({
           role: "assistant",
           text: text || "Interactive UI",
+          ...(textFromCards ? { textFromCards: true } : {}),
           time,
           ...(a2uiSurfaces ? { a2uiSurfaces } : {}),
           ...(run.proactive && { proactiveRunId: run.id, alert: this.ws.proactive.alertOf(run, proactiveCheck) }),
         });
+        this.ws.artifactEvents?.messages(target);
         target.time = time;
         target.unread = true;
         // The message was written in the routine's own chat, so the session behind this chat has
         // not seen it. It is told at its next turn (Workspace.send), or the bot would not know
         // what the person is answering.
-        target.posted = [...(target.posted ?? []), { text: text.slice(0, 6000), from: entry.name, time }].slice(-5);
+        target.posted = [...(target.posted ?? []), { text: (text || "").slice(0, 6000), from: entry.name, time }].slice(-5);
         run.delivery = { to, chatId: target.id };
       } else {
         // The card goes to the Feed, Ideas or Goals of the person the routine is: a member's routine never writes into the owner's.

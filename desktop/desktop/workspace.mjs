@@ -1,6 +1,6 @@
 import { addUserMessage, recordVoiceLine } from "./link/voice-history.mjs";
 import { reasoningPreview } from "./link/reasoning-preview.mjs";
-import { commitInterim, finishReply, wholeMessage } from "./transcript.mjs";
+import { commitInterim, finishReply, hasCommittedInterim, wholeMessage } from "./transcript.mjs";
 import { changeMainContext, conversations, findMainChat, makeMainChat, migrateMainChats, visibleChat } from "./link/main-chat.mjs";
 /** "/new" and "/clear" typed in a Main chat clear its context in place: a Main chat is never replaced by a command. */
 const MAIN_RESET = /^\/(?:new|clear)\s*$/i;
@@ -3422,10 +3422,11 @@ export class Workspace {
         try {
           const text = await this.memberTurn(chat, bot, members, run, task);
           if (task.stopped || this.closing) break;
-          if (isSilent(text || task.stream)) {
+          const silentTail = isSilent(text || task.stream);
+          if (silentTail && !hasCommittedInterim(chat, run, task)) {
             (run.recovery.silentMembers ??= []).push(bot.id);
             task.stream = "";
-          } else this.commitAssistantReply(chat, run, task, text, bot);
+          } else this.commitAssistantReply(chat, run, task, silentTail ? "" : text, bot);
           markSeen(chat, bot.id);
           this.save();
         } catch (error) {
@@ -3456,6 +3457,7 @@ export class Workspace {
       task.ended = true;
       if (task.forceFinalized) return;
       if (task.stopped) commitInterim(chat, run, task);
+      const lastSpeaker = task.speaker;
       delete task.speaker;
       this.interactions.cancel(chat.id);
       if ((task.retry || this.closing) && !task.stopped && run.status === "Working") return;
@@ -3464,6 +3466,9 @@ export class Workspace {
       if (task.stopped) { run.status = "Stopped"; run.ending = "stopped"; }
       if (run.status === "Needs you") run.ending ??= "failed";
       if (run.ending) commitInterim(chat, run, task);
+      if (!run.noOutput && !hiddenRun(run) && run.a2uiSurfaces?.some((s) => s && !s.deleted)) {
+        attachRunA2uiSurfaces(chat, run, lastSpeaker);
+      }
       for (const step of run.steps ?? [])
         if (step.status === "Running") step.status = "Interrupted";
       finishCanvas(run);
@@ -3959,12 +3964,14 @@ export class Workspace {
         );
         if (task.stopped || this.closing) return;
         const empty = typeof text !== "string" || !text.trim();
-        const hasUi = Boolean(run.cards?.length || run.a2uiSurfaces?.length);
-        if (isSilent(text || task.stream)) {
+        const hasUi = Boolean(run.cards?.length || run.a2uiSurfaces?.some((s) => s && !s.deleted));
+        const silentTail = isSilent(text || task.stream);
+        const hasInterim = !routine && hasCommittedInterim(chat, run, task);
+        if (silentTail && !hasInterim && !hasUi) {
           run.noOutput = true;
           run.silent = true;
           noOutput = true;
-        } else if (empty && !hasUi && (routine || run.reaction)) {
+        } else if (empty && !hasUi && !hasInterim && (routine || run.reaction)) {
           run.noOutput = true;
           noOutput = true;
         }
@@ -3977,15 +3984,17 @@ export class Workspace {
           run.revealed = true;
           delete run.notify;
         }
-        if (empty && !hasUi && !botSteps(run.steps).length && !task.stream?.trim() && !routine && !run.reaction && task.reactedBy !== bot.id)
+        if (empty && !hasUi && !hasInterim && !botSteps(run.steps).length && !task.stream?.trim() && !routine && !run.reaction && task.reactedBy !== bot.id)
           throw new Error(bot.name + " finished without a reply.");
-        const said = text || task.stream;
+        const said = silentTail ? "" : (text || task.stream);
         if (!noOutput) this.commitAssistantReply(chat, run, task, said, bot);
         if (session?.providerId && chat.sessions?.[session.providerId]) {
           chat.sessions[session.providerId].through = chat.messages.length;
         }
+        const promoted = !said && chat.messages.at(-1)?.role === "assistant" && !chat.messages.at(-1).interim && chat.messages.at(-1).runId === run.id
+          ? chat.messages.at(-1).text : said;
         // A plan with open steps, or a reply that stopped short of its next step, gets another turn in this session (bounded).
-        if (!noOutput && this.keepsMoving(chat, run, check, routine) && (await this.keepMoving(session, chat, bot, run, task, said))) return;
+        if (!noOutput && this.keepsMoving(chat, run, check, routine) && (await this.keepMoving(session, chat, bot, run, task, promoted))) return;
       } else {
         let text;
         switch (effect.kind) {
@@ -4057,8 +4066,11 @@ export class Workspace {
         const recovered = await this.recoverLost(session, chat, run);
         if (recovered != null) {
           task.stream = "";
-          if (isSilent(recovered)) Object.assign(run, { noOutput: true, silent: true });
-          else if (!noOutput) this.commitAssistantReply(chat, run, task, recovered, bot);
+          const hasUi = Boolean(run.cards?.length || run.a2uiSurfaces?.some((s) => s && !s.deleted));
+          const hasInterim = !routine && hasCommittedInterim(chat, run, task);
+          const silentTail = isSilent(recovered);
+          if (silentTail && !hasInterim && !hasUi) Object.assign(run, { noOutput: true, silent: true });
+          else if (!noOutput) this.commitAssistantReply(chat, run, task, silentTail ? "" : recovered, bot);
           if (session?.providerId && chat.sessions?.[session.providerId]) {
             chat.sessions[session.providerId].through = chat.messages.length;
           }
@@ -4106,6 +4118,9 @@ export class Workspace {
       // A reaction's turn that never replied leaves no half-written text either.
       if (hiddenRun(run)) task.stream = "";
       if (run.ending) commitInterim(chat, run, task);
+      if (!run.noOutput && !hiddenRun(run) && run.a2uiSurfaces?.some((s) => s && !s.deleted)) {
+        attachRunA2uiSurfaces(chat, run, task.speaker || bot?.id);
+      }
       for (const step of run.steps ?? [])
         if (step.status === "Running") step.status = "Interrupted";
       finishCanvas(run);

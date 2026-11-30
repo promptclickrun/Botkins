@@ -329,3 +329,25 @@ test("restarting a group reply continues with the unfinished member", async (t) 
   assert.deepEqual(again.state.runs.map((r) => r.status), ["Completed"]);
   assert.deepEqual(log.resumed, [memberSessionId(again.chat(id), "scout")]);
 });
+
+test("in a group chat, a trailing [SILENT] after a committed interim promotes only that speaker's reply", async (t) => {
+  const { ws } = setup(t, async (id, _opts, session) => {
+    if (id.endsWith("-pip")) {
+      session.emit({ type: "assistant.message", data: { messageId: "p1", content: "Pip answered." } });
+      session.emit({ type: "tool.execution_start", data: { toolCallId: "t1", toolName: "read_bash" } });
+      session.emit({ type: "tool.execution_complete", data: { toolCallId: "t1", success: true } });
+      return { data: { content: "[SILENT]" } };
+    }
+    return { data: { content: "[SILENT]" } };
+  });
+  const id = ws.createGroupChat(["pip", "scout"]);
+  await ws.send(id, "Hello both");
+  const run = ws.state.runs[0];
+  assert.equal(run.status, "Completed");
+  assert.equal(run.silent, undefined);
+  assert.deepEqual(
+    ws.chat(id).messages.filter((m) => m.role === "assistant").map((m) => [m.botId, m.text, !!m.interim]),
+    [["pip", "Pip answered.", false]],
+  );
+});
+

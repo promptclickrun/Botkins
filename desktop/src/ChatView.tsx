@@ -39,6 +39,7 @@ import {
 import { Button, Glass, Menu as GlisseMenu, type MenuEntry } from "glisse";
 import { type CompletionScroll, finalReplyIndex } from "./completionScroll";
 import { isSilentMessage } from "../desktop/link/silent-reply.mjs";
+import { collectReplyMediaAndSurfaces, interimCanvasPayload } from "./interimMedia";
 import { pullRequestUrl } from "../desktop/link/pr-url.mjs";
 import { RichText } from "./RichText";
 import { StreamingText } from "./StreamingText";
@@ -1051,27 +1052,62 @@ function ChatViewBody({
     // shimmers (T3 Code's look): the running step, or the lead while no step runs in view.
     const onIt = run.status === "Working" && !turnWaits;
     const showStep = (step: NonNullable<typeof run.steps>[number]) => !isStepCoveredByRail(step, run) && ((stepsMode === "open" && !islandMode) || (stepsMode === "failed" && step.status === "Failed"));
-    type Event = { kind: RunTimelineEvent["kind"] | "crew"; at: number; order: number; key: string; body: ReactNode; fold: ReactNode; details: ReactNode; reply?: { message: Message; index: number } };
+    type Event = { kind: RunTimelineEvent["kind"] | "crew" | "interim-canvas"; at: number; order: number; key: string; body: ReactNode; fold: ReactNode; details: ReactNode; reply?: { message: Message; index: number } };
     const events: Event[] = [];
     // The turn's updates for the island's receipt, where they fold with the thinking once it ended.
     const receiptUpdates: IslandUpdate[] = [];
+    const folded = foldFinishedSteps;
+    const interimUpdateOnCanvas =
+      (group ? live || !folded : live || !folded || islandMode) &&
+      updateInChat({ live, showUpdates, showThinking, thinkingMode, islandMode });
+    const { mediaPaths: seenInterimMedia, surfaceIds: seenInterimSurfaces } = collectReplyMediaAndSurfaces(
+      reply.map(({ message }) => message),
+    );
     // Older hosts send the currently streaming thought before they publish timed reasoning.
     const orderedRun = live && !run.reasoning?.length && liveThinking?.trim()
       ? { ...run, reasoning: [{ id: "live", text: liveThinking, started: run.time }] } : run;
     for (const event of orderedRunEvents(orderedRun, chat.messages, { includeReplies: group, includeHelperSteps: true })) {
       if (event.kind === "interim" || event.kind === "reasoning") {
-        if (!event.value.text.trim()) continue;
         const isReasoning = event.kind === "reasoning";
-        if (!isReasoning && showUpdates) receiptUpdates.push({ key: event.key, at: event.at, text: event.value.text });
-        const update = isReasoning
-          ? <ReasoningUpdate text={event.value.text} />
-          : <InterimUpdate text={event.value.text} files={files} />;
-        events.push({
-          kind: event.kind, at: event.at, order: event.order, key: event.key,
-          body: isReasoning ? (showThinking && thinkingMode === "open" && !islandMode ? update : null) : (updateInChat({ live, showUpdates, showThinking, thinkingMode, islandMode }) ? update : null),
-          fold: isReasoning ? (showThinking && thinkingMode !== "hidden" ? update : null) : (showUpdates ? update : null),
-          details: update,
-        });
+        const hasTextContent = !!event.value.text.trim();
+        if (isReasoning && !hasTextContent) continue;
+        if (!isReasoning && hasTextContent && showUpdates) receiptUpdates.push({ key: event.key, at: event.at, text: event.value.text });
+        if (hasTextContent) {
+          const update = isReasoning
+            ? <ReasoningUpdate text={event.value.text} />
+            : <InterimUpdate text={event.value.text} files={files} />;
+          events.push({
+            kind: event.kind, at: event.at, order: event.order, key: event.key,
+            body: isReasoning ? (showThinking && thinkingMode === "open" && !islandMode ? update : null) : (updateInChat({ live, showUpdates, showThinking, thinkingMode, islandMode }) ? update : null),
+            fold: isReasoning ? (showThinking && thinkingMode !== "hidden" ? update : null) : (showUpdates ? update : null),
+            details: update,
+          });
+        }
+        if (!isReasoning) {
+          const payload = interimCanvasPayload(event.value, seenInterimMedia, seenInterimSurfaces, {
+            includeMedia: !(hasTextContent && interimUpdateOnCanvas),
+          });
+          if (payload) {
+            const surfaced: Message = {
+              ...event.value,
+              interim: undefined,
+              text: payload.mediaText,
+              a2uiSurfaces: payload.a2uiSurfaces.length ? payload.a2uiSurfaces : undefined,
+              actionCard: payload.actionCard,
+              textFromCards: !payload.mediaText && payload.a2uiSurfaces.length > 0 ? true : undefined,
+            };
+            const body = timelineMessage(surfaced, event.index);
+            events.push({
+              kind: "interim-canvas",
+              at: event.at,
+              order: event.order + 0.5,
+              key: "interim-canvas-" + event.index,
+              body,
+              fold: null,
+              details: null,
+            });
+          }
+        }
       } else if (event.kind === "reply") {
         const body = timelineMessage(event.value, event.index);
         events.push({ kind: event.kind, at: event.at, order: event.order, key: event.key, body, fold: null, details: body, reply: { message: event.value, index: event.index } });
@@ -1096,7 +1132,7 @@ function ChatViewBody({
       const at = events.findIndex((event) => event.at > crewInfo!.crew.at);
       events.splice(at < 0 ? events.length : at, 0, { kind: "crew", at: crewInfo!.crew.at, order: 0, key: "crew-" + run.id, body: crewCard, fold: null, details: null });
     }
-    const activityEvents = events.filter((event) => event.kind !== "reply" && event.kind !== "step");
+    const activityEvents = events.filter((event) => event.kind !== "reply" && event.kind !== "step" && event.kind !== "interim-canvas");
     // Older records can have a summary and distinct tool names without individual call records.
     const olderWork = !allSteps.length && (run.summary || run.usedTools?.length)
       ? <div className="timeline-legacy-work">{run.summary && <p>{run.summary}</p>}{!!run.usedTools?.length && <ul>{run.usedTools.map((name) => <li key={name}>{name}</li>)}</ul>}</div>
@@ -1110,17 +1146,16 @@ function ChatViewBody({
         {activityEvents.filter((event) => event.kind === "person" || event.kind === "command").map((event) => <Fragment key={event.key}>{event.fold}</Fragment>)}
       </>
     );
-    // Person messages remain in the transcript even when the bot's work is folded. They are
-    // part of the conversation, not activity hidden behind the work summary.
+    // Person messages and surfaced interim media/A2UI remain in the transcript even when the bot's
+    // work is folded. They are part of the conversation, not activity hidden behind the work summary.
     const personBody = events
-      .filter((event) => event.kind === "person" || event.kind === "command")
+      .filter((event) => event.kind === "person" || event.kind === "command" || event.kind === "interim-canvas")
       .map((event) => <Fragment key={event.key}>{event.body}</Fragment>);
     const elapsed = run.finished === undefined ? run.usage?.durationMs : run.finished - run.time;
     // The bot's own steps, as the island's receipt and the Activity tab count them: a helper's steps are the crew card's.
     const count = storySteps(allSteps, run).length;
     const endingLabel = run.ending === "timed-out" ? "Timed out" : run.ending === "interrupted" ? "Interrupted" : run.ending === "stopped" ? "Stopped" : run.ending === "failed" ? "Needs you" : "";
     const countLabel = count ? count + (count === 1 ? " step" : " steps") : undefined;
-    const folded = foldFinishedSteps;
     const hasActivity = !!olderWork || !!crewFinished || activityEvents.length > 0 || !!run.agents?.length || !!run.todos?.length;
     const hasFailedStep = allSteps.some((step) => step.status === "Failed");
     // The bot speaking now leads a turn under way; a finished turn keeps the face of its own last speaker.
@@ -1191,7 +1226,7 @@ function ChatViewBody({
     };
     const groupTranscript = group
       ? events.map((event) => {
-          const visible = event.kind === "reply" || live || !folded || event.kind === "person" || event.kind === "command";
+          const visible = event.kind === "reply" || live || !folded || event.kind === "person" || event.kind === "command" || event.kind === "interim-canvas";
           if (!visible) return <Fragment key={event.key}>{null}</Fragment>;
           if (event.kind === "reply" && event.reply) {
             return <Fragment key={event.key}>{timelineMessage(event.reply.message, event.reply.index, replyFooterFor(event.reply.message, event.reply.index))}</Fragment>;
@@ -1500,64 +1535,101 @@ function ChatViewBody({
               <GitFork size={13} /> Forked from an earlier chat
             </p>
           )}
-          {historic && historic.messages.map((message, i) => historic.from + i < loadedFrom && !isSilentMessage(message) &&
-            (!message.interim || (thinkingMode === "open" && (!foldFinishedSteps || !message.runId || !runs.has(message.runId) || runs.get(message.runId)?.status === "Working"))) && (
-            isAgentMessage(message) ? (
-              <IncomingAgentRail
-                key={historic.from + i}
-                id={`message-${chat.id}-${historic.from + i}`}
-                message={message}
-                bots={state.bots}
-                accessibleChatIds={accessibleChatIds}
-                openChat={openChat}
-                files={files}
-              />
-            ) : isAnswerReceipt(message, historic.messages[i - 1]) ? (
-              <div
-                key={historic.from + i}
-                id={`message-${chat.id}-${historic.from + i}`}
-                className="answer-receipt"
-                role="note"
-              >
-                {answerReceiptLabel(message)}
-              </div>
-            ) : (
-            <article key={historic.from + i} id={`message-${chat.id}-${historic.from + i}`} className={messageClass(message, historic.messages, i)} onContextMenu={e => messageMenu(e, message, historic.from + i)}>
-              {message.role === "user" && personLabel(message, historic.messages, i)}
-              {message.actionCard ? (
-                <WorkflowActionCard
-                  chatId={chat.id}
-                  card={message.actionCard}
-                  readOnly={!!(state.team && "me" in state.team)}
+          {historic && (() => {
+            const seenHistoric = collectReplyMediaAndSurfaces(historic.messages);
+            return historic.messages.map((rawMessage, i) => {
+              if (historic.from + i >= loadedFrom || isSilentMessage(rawMessage)) return null;
+              const showRawInterim =
+                !rawMessage.interim ||
+                (thinkingMode === "open" &&
+                  (!foldFinishedSteps || !rawMessage.runId || !runs.has(rawMessage.runId) || runs.get(rawMessage.runId)?.status === "Working"));
+              let message = rawMessage;
+              if (!showRawInterim) {
+                const payload = interimCanvasPayload(rawMessage, seenHistoric.mediaPaths, seenHistoric.surfaceIds, { includeMedia: true });
+                if (!payload) return null;
+                message = {
+                  ...rawMessage,
+                  interim: undefined,
+                  text: payload.mediaText,
+                  a2uiSurfaces: payload.a2uiSurfaces.length ? payload.a2uiSurfaces : undefined,
+                  actionCard: payload.actionCard,
+                  textFromCards: !payload.mediaText && payload.a2uiSurfaces.length > 0 ? true : undefined,
+                };
+              }
+              return isAgentMessage(message) ? (
+                <IncomingAgentRail
+                  key={historic.from + i}
+                  id={`message-${chat.id}-${historic.from + i}`}
+                  message={message}
+                  bots={state.bots}
+                  accessibleChatIds={accessibleChatIds}
                   openChat={openChat}
+                  files={files}
                 />
-              ) : message.textFromCards && message.a2uiSurfaces?.length ? null : message.role === "assistant" ? (
-                message.text.trim()
-                  ? renderAssistantBody(speakerOf(message.botId), <RichText text={message.text} files={files} mentions={mentions} />)
-                  : null
+              ) : isAnswerReceipt(message, historic.messages[i - 1]) ? (
+                <div
+                  key={historic.from + i}
+                  id={`message-${chat.id}-${historic.from + i}`}
+                  className="answer-receipt"
+                  role="note"
+                >
+                  {answerReceiptLabel(message)}
+                </div>
               ) : (
-                <RichText text={message.text} files={files} mentions={mentions} />
-              )}
-              {!!message.a2uiSurfaces?.length &&
-                message.a2uiSurfaces.map((surface) => (
-                  <A2uiSurface
-                    key={surface.surfaceId}
-                    chatId={chat.id}
-                    surface={surface}
-                    bots={state.bots}
-                    openChat={openChat}
-                  />
-                ))}
-              <Attachments list={message.attachments} />
-              <Reactions state={state} message={message} botId={chat.botId} />
-            </article>
-            )
-          ))}
-          {chatDisplayEntries(chat.messages, runs, timelineBusy ? latest : undefined).map((entry) => {
+                <article key={historic.from + i} id={`message-${chat.id}-${historic.from + i}`} className={messageClass(message, historic.messages, i)} onContextMenu={e => messageMenu(e, message, historic.from + i)}>
+                  {message.role === "user" && personLabel(message, historic.messages, i)}
+                  {message.actionCard ? (
+                    <WorkflowActionCard
+                      chatId={chat.id}
+                      card={message.actionCard}
+                      readOnly={!!(state.team && "me" in state.team)}
+                      openChat={openChat}
+                    />
+                  ) : message.textFromCards && message.a2uiSurfaces?.length ? null : message.role === "assistant" ? (
+                    message.text.trim()
+                      ? renderAssistantBody(speakerOf(message.botId), <RichText text={message.text} files={files} mentions={mentions} />)
+                      : null
+                  ) : (
+                    <RichText text={message.text} files={files} mentions={mentions} />
+                  )}
+                  {!!message.a2uiSurfaces?.length &&
+                    message.a2uiSurfaces.map((surface) => (
+                      <A2uiSurface
+                        key={surface.surfaceId}
+                        chatId={chat.id}
+                        surface={surface}
+                        bots={state.bots}
+                        openChat={openChat}
+                      />
+                    ))}
+                  <Attachments list={message.attachments} />
+                  <Reactions state={state} message={message} botId={chat.botId} />
+                </article>
+              );
+            });
+          })()}
+          {(() => {
+            const seenStandalone = collectReplyMediaAndSurfaces(chat.messages);
+            return chatDisplayEntries(chat.messages, runs, timelineBusy ? latest : undefined).map((entry) => {
             if (entry.kind === "timeline") return renderTimeline(entry.run);
-            const { message: m, index: i } = entry;
-            const interim = !!m.interim && !isVoiceTranscriptInterim(m);
-            if (isSilentMessage(m) || (interim && thinkingMode !== "open")) return null;
+            const { message: rawM, index: i } = entry;
+            if (isSilentMessage(rawM)) return null;
+            const rawInterim = !!rawM.interim && !isVoiceTranscriptInterim(rawM);
+            let m = rawM;
+            let interim = rawInterim;
+            if (rawInterim && thinkingMode !== "open") {
+              const payload = interimCanvasPayload(rawM, seenStandalone.mediaPaths, seenStandalone.surfaceIds, { includeMedia: true });
+              if (!payload) return null;
+              interim = false;
+              m = {
+                ...rawM,
+                interim: undefined,
+                text: payload.mediaText,
+                a2uiSurfaces: payload.a2uiSurfaces.length ? payload.a2uiSurfaces : undefined,
+                actionCard: payload.actionCard,
+                textFromCards: !payload.mediaText && payload.a2uiSurfaces.length > 0 ? true : undefined,
+              };
+            }
             const prev = i > 0 ? chat.messages[i - 1] : undefined;
             const samePrevAssistant =
               prev?.role === "assistant" &&
@@ -1592,7 +1664,27 @@ function ChatViewBody({
                     onContextMenu={e => messageMenu(e, m, loadedFrom + i)}
                   >
                     {interim ? (
-                      <InterimUpdate text={m.text} files={files} onToggle={disclosed} />
+                      <>
+                        {m.text.trim() && <InterimUpdate text={m.text} files={files} onToggle={disclosed} />}
+                        {m.actionCard && (
+                          <WorkflowActionCard
+                            chatId={chat.id}
+                            card={m.actionCard}
+                            readOnly={!!(state.team && "me" in state.team)}
+                            openChat={openChat}
+                          />
+                        )}
+                        {!!m.a2uiSurfaces?.length &&
+                          m.a2uiSurfaces.map((surface) => (
+                            <A2uiSurface
+                              key={surface.surfaceId}
+                              chatId={chat.id}
+                              surface={surface}
+                              bots={state.bots}
+                              openChat={openChat}
+                            />
+                          ))}
+                      </>
                     ) : m.role === "assistant" ? (
                       // Consecutive replies from one bot share its label: only the first of a run shows it.
                       !samePrevAssistant && (
@@ -1665,7 +1757,8 @@ function ChatViewBody({
                 )}
               </Fragment>
             );
-          })}
+          });
+          })()}
           {busy && !timelineBusy && group && hasText && showUpdates && (
             <article className="assistant live">
               {speaker && (

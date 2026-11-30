@@ -139,3 +139,62 @@ test("Start a new chat reuses the bot's empty new chat, listed or archived, befo
   assert.equal(pick([chat("busy")], { streams: { busy: "" }, queued: {} }), undefined);
   assert.equal(pick([chat("waiting")], { streams: {}, queued: { waiting: [{ text: "next" }] } }), undefined);
 });
+
+test("finishReply promotes the last interim message when the trailing turn ends with [SILENT]", () => {
+  const chat = { messages: [] }, run = { id: "r", recovery: {} }, task = { stream: "The real reply.", streamTime: 1 };
+  commitInterim(chat, run, task);
+  task.stream = "[SILENT]";
+  finishReply(chat, run, task, "[SILENT]");
+  assert.deepEqual(chat.messages.map((m) => [m.text, !!m.interim]), [["The real reply.", false]]);
+  assert.equal(task.stream, "");
+});
+
+test("a trailing tool call followed by [SILENT] promotes the bot's committed reply instead of hiding it as interim", async (t) => {
+  const { Workspace } = await import("./starter.mjs");
+  const { fakeClient, tempDir } = await import("./fake-copilot.mjs");
+  const dir = tempDir(t);
+  const { client } = fakeClient(async (_id, _opts, session) => {
+    session.emit({ type: "assistant.message", data: { messageId: "m1", content: "Here is my real answer." } });
+    // Background shell notification fires a trailing read_bash before session.idle.
+    session.emit({ type: "tool.execution_start", data: { toolCallId: "t1", toolName: "read_bash" } });
+    session.emit({ type: "tool.execution_complete", data: { toolCallId: "t1", success: true } });
+    session.emit({ type: "assistant.message_delta", data: { messageId: "m2", deltaContent: "[SILENT]" } });
+    return { data: { content: "[SILENT]" } };
+  });
+  const ws = new Workspace(dir, client, () => {});
+  const id = ws.createChat("pip");
+  await ws.send(id, "Check that for me");
+  const chat = ws.chat(id);
+  const run = ws.state.runs[0];
+  assert.equal(run.status, "Completed");
+  assert.equal(run.silent, undefined);
+  assert.equal(run.noOutput, undefined);
+  assert.deepEqual(
+    chat.messages.filter((m) => m.role === "assistant").map((m) => [m.text, !!m.interim]),
+    [["Here is my real answer.", false]],
+  );
+});
+
+test("an A2UI card rendered before a trailing [SILENT] still commits and attaches to the chat", async (t) => {
+  const { Workspace } = await import("./starter.mjs");
+  const { fakeClient, tempDir } = await import("./fake-copilot.mjs");
+  const dir = tempDir(t);
+  let ws;
+  let chatId;
+  const { client } = fakeClient(async () => {
+    const run = ws.state.runs.find((r) => r.chatId === chatId && r.status === "Working");
+    run.a2uiSurfaces = [{ surfaceId: "s1", title: "Status", components: [] }];
+    return { data: { content: "[SILENT]" } };
+  });
+  ws = new Workspace(dir, client, () => {});
+  chatId = ws.createChat("pip");
+  await ws.send(chatId, "Show status");
+  const run = ws.state.runs[0];
+  assert.equal(run.status, "Completed");
+  assert.equal(run.silent, undefined);
+  assert.equal(run.noOutput, undefined);
+  const reply = ws.chat(chatId).messages.findLast((m) => m.role === "assistant" && !m.interim);
+  assert.ok(reply, "card reply is committed");
+  assert.equal(reply.a2uiSurfaces?.[0]?.surfaceId, "s1");
+});
+
