@@ -9,6 +9,7 @@
 //    and a Mac tool given more (`macTools.set`). The mark says that the caller showed the person what it gives
 //    and got a yes. The command line does that (`--yes`, or the question at a terminal). A caller that is the
 //    person gives the mark itself.
+import { MAX_CHANGES } from "../hill-climber.mjs";
 import { backgroundField } from "../startup.mjs";
 import { AGENT_MESSAGE_MODES, appearanceField, BACKDROPS, clarificationPrompts, defaultSettings, FONT_IDS, sidebarField, SIDEBAR, TEXT_SIZES, THEME_IDS, TOOL_CALL_TIMEOUT_MAX } from "../preferences.mjs";
 import { HARNESSES } from "../harness/index.mjs";
@@ -56,6 +57,7 @@ export const PREFERENCES = {
   showRoutineChats: switches("Show routine-owned chats in the chat list"),
   teamwork: switches("Bots may ask each other for help from a chat"),
   selfImprovement: switches("Bots learn from your corrections and their own failures (each bot's own switch is `botkins bots learning`)"),
+  selfImprovementMaxChanges: { type: "count", min: 1, max: 10, about: "Changes one self-improvement review may make, for bots without their own number (`botkins bots learning <bot> --max-changes`): 1 to 10, or default (3)" },
   longPromptCache: switches("Keep a chat's prompt cache for about an hour where the provider supports it"),
   toolCallTimeoutMinutes: { type: "minutes", min: 1, max: TOOL_CALL_TIMEOUT_MAX, about: "Stop a tool that runs longer than this many minutes without progress: off, or 1 to " + TOOL_CALL_TIMEOUT_MAX },
   autoSummarize: { type: "turns", about: "Turns between a chat's summaries into a new title, on the Default routines model: off, or 5 to 30" },
@@ -133,6 +135,8 @@ function wholeSettings(settings = {}) {
     // The limits in force: the person's setting, else the environment's, else the default.
     tasksMax: taskLimits(settings).tasksMax,
     tasksPerBot: taskLimits(settings).tasksPerBot,
+    // The computer's number of changes per self-improvement review, else the built-in 3 (desktop/hill-climber.mjs).
+    selfImprovementMaxChanges: settings.selfImprovementMaxChanges ?? MAX_CHANGES,
   };
 }
 const lookup = (settings, key) => key.split(".").reduce((value, part) => value?.[part], settings);

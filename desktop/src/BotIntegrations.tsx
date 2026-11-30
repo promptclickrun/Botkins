@@ -83,7 +83,7 @@ export default function BotIntegrations({
                 <div className="set-label">
                   <span className="int-title">
                     <span className="set-name">{s.name}</span>
-                    <span className="int-origin">{s.shared ? skillOrigin(s.shared, list) : "Bot template"}</span>
+                    <span className="int-origin">{s.learned ? "Learned" : s.shared ? skillOrigin(s.shared, list) : "Bot template"}</span>
                   </span>
                   {s.description && <small className="int-line" title={s.description}>{s.description}</small>}
                 </div>

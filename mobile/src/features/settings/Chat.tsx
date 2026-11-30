@@ -179,8 +179,23 @@ export default function Chat() {
               onToggle={(selfImprovement) => void attempt(api.setPreferences({ selfImprovement }))}
             />
           </Group>
+          {settings.selfImprovementMaxChanges !== undefined && (
+            <Group>
+              {canManage && online ? (
+                <ChoiceMenu
+                  title="Changes per review"
+                  subtitle="For bots without their own number"
+                  value={String(settings.selfImprovementMaxChanges)}
+                  options={Array.from({ length: 10 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }))}
+                  onChange={(n) => void attempt(api.setPreferences({ selfImprovementMaxChanges: Number(n) }))}
+                />
+              ) : (
+                <Row title="Changes per review" subtitle={canManage ? "Change it when your computer is back" : "The computer's owner changes it"} value={String(settings.selfImprovementMaxChanges)} />
+              )}
+            </Group>
+          )}
           <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs, paddingTop: space.sm }}>
-            Bots note your corrections and their own failures, and quietly improve their own memory and instructions.
+            Bots note your corrections and their own failures, and quietly improve their own memory, instructions and skills.
           </T>
         </View>
       )}

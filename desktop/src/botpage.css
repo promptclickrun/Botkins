@@ -600,3 +600,8 @@ form.botform .botform-face small {
 .face-market { margin-block: 12px; }
 .face-market-row { display:flex; gap:10px; align-items:center; padding:6px 0; border-bottom:1px solid var(--line); }
 .face-market-row span { flex:1; } .face-market-row small { display:block; opacity:.72; }
+.learning-stepper { display: inline-flex; align-items: center; gap: 8px; }
+.learning-stepper button { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: inherit; }
+.learning-stepper button:disabled { opacity: 0.4; }
+.learning-stepper output { min-width: 2ch; text-align: center; font-variant-numeric: tabular-nums; font-weight: 600; }
+.learning-actions { display: flex; gap: 12px; }

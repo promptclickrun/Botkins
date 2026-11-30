@@ -97,7 +97,9 @@ export type Bot = {
   /** false keeps this bot out of Teamwork: it neither asks teammates nor is asked. */
   teamwork?: boolean;
   /** Self-improvement (desktop/hill-climber.mjs): only an off is kept; on is the default. */
-  learning?: { on?: false; report?: false };
+  learning?: { on?: false; report?: false; maxChanges?: number; protectedSkills?: string[] };
+  /** Skills this bot's self-improvement wrote for itself: in its sessions only, never in a template or a copy. */
+  learnedSkills?: { name: string; description: string; instructions: string; at?: string }[];
   /** From earlier versions (a Lottie face and a silhouette). Still in the file; nothing draws them. */
   face?: string;
   avatar?: unknown;
@@ -2063,7 +2065,7 @@ declare global {
       setBotMemory(botId: string, text: string): Promise<void>;
       /** What a bot learned (desktop/hill-climber.mjs), and its switch. */
       botLearning(botId: string): Promise<BotLearning>;
-      setBotLearning(botId: string, patch: { on?: boolean; report?: boolean; reset?: true }): Promise<BotLearning>;
+      setBotLearning(botId: string, patch: LearningPatch): Promise<BotLearning>;
       // ---- Html blocks (frames). The frame's page asks through postMessage; the app's page relays here.
       /** Puts text from a frame into its chat's message box (the app then opens that chat). Not sent by itself. */
       frameAnswer(frame: string, text: string): Promise<void>;
@@ -3184,6 +3186,8 @@ export type Preferences = {
   teamwork?: boolean;
   /** On (the default): bots learn from the owner's corrections and their own failures (desktop/hill-climber.mjs). Each bot has its own switch too. Missing on an older computer. */
   selfImprovement?: boolean;
+  /** Changes one self-improvement review may make, for bots without their own number (1 to 10). Missing until set or on an older computer. */
+  selfImprovementMaxChanges?: number;
   /** On (the default): ask providers that support it to keep a chat's prompt cache for about an hour instead of five minutes. Missing on an older computer. */
   longPromptCache?: boolean;
   /** Stop a tool that runs longer than this many minutes without progress (default 15, 0 = off). Missing on an older computer. */
@@ -3653,9 +3657,17 @@ export type BotLearning = {
   hostOn: boolean;
   running: boolean;
   turns30: number;
+  /** Changes one review may make (1 to 10), and whose number it is. Missing on an older computer. */
+  maxChanges?: number;
+  maxChangesFrom?: "bot" | "computer" | "default";
+  learnedSkills?: LearnedSkill[];
   pending: LearningPattern[];
   open: LearningChange[];
   recent: LearningChange[];
   lastRetro?: { at: string; mode: "quick" | "full"; reasons: string[]; status: string; changes?: number; error?: string };
   reviewedThrough?: string;
 };
+/** A skill a bot's self-improvement wrote for itself, with the verdict of its latest change. */
+export type LearnedSkill = { name: string; description: string; instructions: string; at?: string; verdict?: "watching" | "kept" | "reverted"; changeId?: string };
+/** What setBotLearning changes: only what it names. maxChanges null goes back to the computer's default. */
+export type LearningPatch = { on?: boolean; report?: boolean; maxChanges?: number | null; forgetSkill?: string; reset?: true };

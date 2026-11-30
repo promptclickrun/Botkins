@@ -143,6 +143,11 @@ export class Board {
         break;
       case "yes":
         if (item.kind !== "idea") throw new Error("Only ideas take Let's do it.");
+        // A learned skill offered to every bot (desktop/hill-climber.mjs) becomes a shared skill with the person's yes, and only then.
+        if (item.promote) {
+          if (person && person !== "owner") throw new Error("Only the owner shares a skill with every bot.");
+          this.ws.hillClimber.promote(item.promote);
+        }
         item.answer = "yes";
         item.status = "done";
         break;

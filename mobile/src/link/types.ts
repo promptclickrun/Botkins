@@ -209,7 +209,9 @@ export type Bot = {
   mcpOff?: string[];
   teamwork?: boolean;
   /** Self-improvement: only an off is kept; on is the default (the computer's desktop/hill-climber.mjs). */
-  learning?: { on?: false; report?: false };
+  learning?: { on?: false; report?: false; maxChanges?: number; protectedSkills?: string[] };
+  /** Skills this bot's self-improvement wrote for itself: in its sessions only, never in a template or a copy. */
+  learnedSkills?: { name: string; description: string; instructions: string; at?: string }[];
   avatar?: BotAvatarSpec;
   /** The Botkin chosen for this bot on a phone. Without one, the bot shows its default character. */
   look?: BotkinLook;
@@ -1423,6 +1425,8 @@ export type Preferences = {
   teamwork?: boolean;
   /** On (the default): bots learn from the owner's corrections and their own failures. Each bot has its own switch too. Missing on an older computer. */
   selfImprovement?: boolean;
+  /** Changes one self-improvement review may make, for bots without their own number (1 to 10). Missing until set or on an older computer. */
+  selfImprovementMaxChanges?: number;
   /** Turns between a chat's summaries into a new title, on the Default routines model: 5 to 30, or 0 for off. Missing on an older computer. */
   autoSummarize?: number;
   /** Settings › Experimental › Proactive agent: the computer's switch. Each bot's own is the `proactive` part. Missing on a computer without "proactive-agent-v2". */
@@ -2547,7 +2551,7 @@ export type Calls = {
   setBotMemory(botId: string, text: string): void;
   /** What a bot learned, and its switch. Needs "self-improvement-v1". */
   botLearning(botId: string): BotLearning;
-  setBotLearning(botId: string, patch: { on?: boolean; report?: boolean; reset?: true }): BotLearning;
+  setBotLearning(botId: string, patch: LearningPatch): BotLearning;
   saveTemplate(botId: string, name?: string): string;
   deleteTemplate(id: string): void;
   /** A template, or a bot as one, as the text of its file. Needs "files-v1". */
@@ -3125,9 +3129,17 @@ export type BotLearning = {
   hostOn: boolean;
   running: boolean;
   turns30: number;
+  /** Changes one review may make (1 to 10), and whose number it is. Missing on an older computer. */
+  maxChanges?: number;
+  maxChangesFrom?: "bot" | "computer" | "default";
+  learnedSkills?: LearnedSkill[];
   pending: LearningPattern[];
   open: LearningChange[];
   recent: LearningChange[];
   lastRetro?: { at: string; mode: "quick" | "full"; reasons: string[]; status: string; changes?: number; error?: string };
   reviewedThrough?: string;
 };
+/** A skill a bot's self-improvement wrote for itself, with the verdict of its latest change. */
+export type LearnedSkill = { name: string; description: string; instructions: string; at?: string; verdict?: "watching" | "kept" | "reverted"; changeId?: string };
+/** What setBotLearning changes: only what it names. maxChanges null goes back to the computer's default. */
+export type LearningPatch = { on?: boolean; report?: boolean; maxChanges?: number | null; forgetSkill?: string; reset?: true };

@@ -519,6 +519,7 @@ export function seed() {
       teamwork: true,
       // Bots learn from the owner's corrections and their own failures (the desktop's desktop/hill-climber.mjs).
       selfImprovement: true,
+      selfImprovementMaxChanges: 3,
       // Turns between a chat's summaries into a new title: 5 to 30, or 0 for off (the desktop's desktop/summaries.mjs).
       autoSummarize: 10,
       proactive: { enabled: true },
@@ -2616,6 +2617,7 @@ export class MockBackend {
       if ("harness" in rest && !["copilot", "provider", "pi", "omp"].includes(rest.harness)) throw new Error("Choose a harness");
       if ("longPromptCache" in rest && typeof rest.longPromptCache !== "boolean") throw new Error("Choose on or off");
       if ("toolCallTimeoutMinutes" in rest && !(rest.toolCallTimeoutMinutes === 0 || (Number.isInteger(rest.toolCallTimeoutMinutes) && rest.toolCallTimeoutMinutes >= 1 && rest.toolCallTimeoutMinutes <= 240))) throw new Error("Choose off, or 1 to 240 minutes.");
+      if ("selfImprovementMaxChanges" in rest && !(Number.isInteger(rest.selfImprovementMaxChanges) && rest.selfImprovementMaxChanges >= 1 && rest.selfImprovementMaxChanges <= 10)) throw new Error("Changes per review is a whole number from 1 to 10.");
       if ("autoSummarize" in rest && !(rest.autoSummarize === 0 || (Number.isInteger(rest.autoSummarize) && rest.autoSummarize >= 5 && rest.autoSummarize <= 30))) throw new Error("Choose off, or every 5 to 30 turns.");
       if ("showThinking" in rest && typeof rest.showThinking !== "boolean") throw new Error("Choose whether to show thinking");
       if ("foldThinking" in rest && typeof rest.foldThinking !== "boolean") throw new Error("Choose a thinking display preference");
@@ -2858,6 +2860,8 @@ export class MockBackend {
       const day = (n) => new Date(Date.now() - n * 86_400_000).toISOString();
       return {
         id, name: bot.name, on: bot.learning?.on !== false, report: bot.learning?.report !== false, hostOn: this.state.settings.selfImprovement !== false, running: false, turns30: fresh ? 42 : 0,
+        maxChanges: bot.learning?.maxChanges ?? this.state.settings.selfImprovementMaxChanges ?? 3, maxChangesFrom: bot.learning?.maxChanges ? "bot" : "computer",
+        learnedSkills: (bot.learnedSkills ?? (fresh && id === "bot-mira" ? [{ name: "meeting-times", description: "Use when giving a meeting time.", instructions: "1. Read the calendar's zone.\n2. Convert to Central.\n3. Name the zone.\n\nCheck: the reply says Central." }] : [])).map((s) => ({ ...s, verdict: "watching" })),
         pending: fresh ? [{ key: "said:correction:central-time", kind: "correction", count: 3, chats: ["a", "b"], first: day(9), last: day(1), samples: ["No, I told you to use Central time."], rule: false }] : [],
         open: fresh ? [{ id: "c1", at: day(5), target: "AGENTS.md", change: "Give times in Central", undo: "remove the line 'Give times in Central'", scope: "own", verdict: "wait", reason: "18/30 turns since the change" }] : [],
         recent: fresh ? [{ id: "c0", at: day(20), target: "memory", change: "Prefers short lists", scope: "own", verdict: "kept" }] : [],
@@ -2868,6 +2872,10 @@ export class MockBackend {
       const bot = this.bot(id);
       const next = { ...bot.learning };
       for (const key of ["on", "report"]) if (typeof patch?.[key] === "boolean") next[key] = patch[key];
+      if (patch?.maxChanges !== undefined && patch.maxChanges !== null && !(Number.isInteger(patch.maxChanges) && patch.maxChanges >= 1 && patch.maxChanges <= 10)) throw new Error("Changes per review is a whole number from 1 to 10.");
+      if (patch?.maxChanges === null) delete next.maxChanges;
+      else if (patch?.maxChanges !== undefined) next.maxChanges = patch.maxChanges;
+      if (patch?.forgetSkill) bot.learnedSkills = (bot.learnedSkills ?? []).filter((s) => s.name !== patch.forgetSkill);
       for (const key of ["on", "report"]) if (next[key] !== false) delete next[key];
       bot.learning = Object.keys(next).length ? next : undefined;
       if (patch?.reset === true) (this.learningReset ??= new Set()).add(id);

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { backgroundField } from "./startup.mjs";
 import { DEFAULT_HARNESS, HARNESSES } from "./harness/index.mjs";
 import { AUTO_SUMMARIZE_DEFAULT, autoSummarizeField } from "./summaries.mjs";
+import { maxChangesField } from "./hill-climber.mjs";
 import { defaultProactive, proactiveField } from "./proactive-settings.mjs";
 import { taskLimitField } from "./task-limits.mjs";
 import { defaultWorkspacePrune, workspacePruneField } from "./workspace-prune.mjs";
@@ -449,6 +450,11 @@ export function changeSettings(settings, patch) {
         break;
       case "toolCallTimeoutMinutes":
         next.toolCallTimeoutMinutes = toolCallTimeoutField(value);
+        break;
+      case "selfImprovementMaxChanges":
+        // null clears it: each bot's own number, else 3 (desktop/hill-climber.mjs).
+        if (value === null) delete next.selfImprovementMaxChanges;
+        else next.selfImprovementMaxChanges = maxChangesField(value);
         break;
       case "tasksMax":
       case "tasksPerBot":

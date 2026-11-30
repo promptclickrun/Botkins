@@ -605,8 +605,19 @@ export function SummarySettings({ settings, change, fail }: Props) {
 export function SelfImprovementSettings({ settings, change, fail }: Props) {
   if (settings.selfImprovement === undefined) return null;
   return (
-    <Group title="Self-improvement" footer="Bots note your corrections and their own failures, and quietly improve their own memory and instructions. Each bot's switch and what it changed are on its page.">
+    <Group title="Self-improvement" footer="Bots note your corrections and their own failures, and quietly improve their own memory, instructions and skills. Changes per review applies to bots without their own number. Each bot's switch and what it changed are on its page.">
       <SwitchRow label="Bots learn from chats" checked={settings.selfImprovement !== false} onChange={(selfImprovement) => void change({ selfImprovement }).catch(fail)} />
+      <Row label="Changes per review">
+        {(id) => (
+          <select id={id} value={settings.selfImprovementMaxChanges ?? 3} disabled={settings.selfImprovement === false} onChange={(e) => void change({ selfImprovementMaxChanges: Number(e.target.value) }).catch(fail)}>
+            {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
+              <option key={n} value={n}>
+                {n === 3 ? "3 (default)" : n}
+              </option>
+            ))}
+          </select>
+        )}
+      </Row>
     </Group>
   );
 }

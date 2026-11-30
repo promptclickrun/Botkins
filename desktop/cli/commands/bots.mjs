@@ -60,11 +60,13 @@ const placeText = (bot) =>
 const learningText = (view) => {
   const state = !view.hostOn ? "off on this computer (`botkins preferences set selfImprovement on`)" : view.on ? "on" + (view.running ? ", reviewing now" : "") : "off";
   const lines = [named(view.name) + ": self-improvement is " + state + ". " + count(view.turns30, "turn") + " in the last 30 days." + (view.report ? "" : " Feed posts are off.")];
+  lines.push("Changes per review: " + view.maxChanges + (view.maxChangesFrom === "bot" ? " (this bot's own)" : view.maxChangesFrom === "computer" ? " (the computer's default)" : " (the default)") + ".");
   if (view.lastRetro) lines.push("Last review: " + view.lastRetro.at.slice(0, 16).replace("T", " ") + " (" + view.lastRetro.mode + ", " + (view.lastRetro.status ?? "done") + ")" + (view.lastRetro.error ? ": " + safe(view.lastRetro.error) : "") + ".");
   lines.push("", view.pending.length ? "Waiting to review:" : "Nothing waiting to review.");
   if (view.pending.length) lines.push(table(["PATTERN", "KIND", "TIMES", "CHATS", "LAST"], view.pending.slice(0, 10).map((p) => [safe(p.key).slice(0, 48), p.kind, String(p.count), String(p.chats.length), p.last.slice(0, 10)])));
   lines.push("", view.open.length ? "Changes being watched:" : "No changes being watched.");
   if (view.open.length) lines.push(table(["ID", "TARGET", "VERDICT", "CHANGE"], view.open.map((c) => [c.id, safe(c.target).slice(0, 20), c.verdict + " (" + safe(c.reason) + ")", safe(c.change).slice(0, 60)])));
+  if (view.learnedSkills?.length) lines.push("", "Learned skills:", table(["NAME", "STATE", "WHEN TO USE"], view.learnedSkills.map((s) => [safe(s.name), s.verdict ?? "-", safe(s.description).slice(0, 70)])));
   if (view.recent.length) lines.push("", "Recently decided:", table(["ID", "TARGET", "VERDICT", "CHANGE"], view.recent.map((c) => [c.id, safe(c.target).slice(0, 20), c.verdict, safe(c.change).slice(0, 60)])));
   return lines.join("\n");
 };
@@ -327,25 +329,37 @@ export const botsCommands = {
       },
       learning: {
         summary: "Show what a bot learned from your corrections and its failures, or turn it on or off",
-        usage: "botkins bots learning <bot> [--on | --off] [--feed <on|off>] [--reset] [--yes]",
+        usage: "botkins bots learning <bot> [--on | --off] [--feed <on|off>] [--max-changes <1-10|default>] [--forget-skill <name>] [--reset] [--yes]",
         options: {
           on: { type: "boolean", about: "Turn the bot's self-improvement on" },
           off: { type: "boolean", about: "Turn it off: nothing is recorded and no review runs" },
           feed: { type: "string", value: "on|off", about: "Post one Feed item when a review changes something" },
+          "max-changes": { type: "string", value: "n", about: "Changes one review may make: 1 to 10, or default (the computer's, else 3)" },
+          "forget-skill": { type: "string", value: "name", about: "Remove one skill the bot learned" },
           reset: { type: "boolean", about: "Forget every signal, change and count it kept" },
           ...YES,
         },
-        details: "Each bot notes the times you correct it, state a rule, or one of its tools fails, with no model. When a pattern comes back (3 times in 2 chats within 30 days), when you state a rule outright, or when an earlier change can be judged, it reviews itself quietly and changes only its own memory, USER.md or AGENTS.md, at most 3 changes at a time, each with how to undo it. Anything other bots read comes to you as an Idea. With no option this shows the patterns waiting, the changes being watched with their verdicts (keep, revert or wait), and the latest decided. The computer's switch is the preference `selfImprovement`. --reset asks first (--yes with no terminal).",
+        details: "Each bot notes the times you correct it, state a rule, or one of its tools fails, with no model. When a pattern comes back (3 times in 2 chats within 30 days), when you state a rule outright, or when an earlier change can be judged, it reviews itself quietly and changes only its own memory, USER.md, AGENTS.md and its own learned skills (a shared skill's name makes a private version for this bot only), at most --max-changes changes at a time (3 unless the bot or the preference `selfImprovementMaxChanges` says otherwise), each with how to undo it. Anything other bots read comes to you as an Idea. With no option this shows the patterns waiting, the changes being watched with their verdicts (keep, revert or wait), its learned skills and the latest decided. The computer's switch is the preference `selfImprovement`. --forget-skill and --reset ask first (--yes with no terminal).",
         async run(context) {
           const ref = one(context, "Name the bot (its name or id).");
           const o = context.options;
           if (o.on && o.off) throw usage("Give --on or --off, not both.");
           if (o.feed !== undefined && !["on", "off"].includes(o.feed)) throw usage("--feed is on or off.");
+          const max = o["max-changes"];
+          if (max !== undefined && max !== "default" && !/^(?:[1-9]|10)$/.test(String(max).trim())) throw usage("--max-changes is a whole number from 1 to 10, or default.");
           const patch = {
+            ...(max !== undefined && { maxChanges: max === "default" ? null : Number(String(max).trim()) }),
             ...(o.on && { on: true }),
             ...(o.off && { on: false }),
             ...(o.feed !== undefined && { report: o.feed === "on" }),
           };
+          if (o["forget-skill"] !== undefined) {
+            const before = await call(context, "bots.learning", ref);
+            const skill = before.learnedSkills.find((s) => s.name === o["forget-skill"]);
+            if (!skill) throw usage(named(before.name) + " has no learned skill named " + safe(String(o["forget-skill"])) + ".");
+            if (!(await confirm(context, "Remove the skill " + safe(skill.name) + " that " + named(before.name) + " learned? Its other skills stay."))) return EXIT.failed;
+            patch.forgetSkill = skill.name;
+          }
           if (o.reset) {
             const before = await call(context, "bots.learning", ref);
             if (!(await confirm(context, "Forget everything " + named(before.name) + " noted for self-improvement (" + count(before.pending.length, "pattern") + " waiting, " + count(before.open.length, "change") + " being watched)? Its memory and profile stay as they are."))) return EXIT.failed;
