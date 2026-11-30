@@ -1726,10 +1726,15 @@ export class ChannelManager {
 
     if (run.silent || run.noOutput) return;
 
-    // Find assistant messages committed during this run. Interim ones already sent live are not sent again.
-    const replies = (chat.messages ?? []).filter(
+    // Find assistant messages committed during this run. Interim ones already sent live are not sent again,
+    // and with interim messages turned off they stay in Botkins: only the final reply goes out.
+    const own = (chat.messages ?? []).filter(
       (m) => m.role === "assistant" && m.runId === run.id && typeof m.text === "string" && m.text.trim() && !this.sentInterims.has(m),
     );
+    const dropInterims = conn.policy?.interimMessages === false;
+    let replies = dropInterims ? own.filter((m) => !m.interim) : own;
+    // A turn that ended (failed or stopped) with only interim text still answers, with its last line.
+    if (dropInterims && !replies.length && own.length) replies = [own.at(-1)];
     const rawText = replies.map((m) => m.text.trim()).join("\n\n").trim();
     if (!rawText) return;
 

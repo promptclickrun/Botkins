@@ -1100,9 +1100,9 @@ describe("iMessage on the IMCore bridge — typing, read receipts and live inter
     assert.match(prompt, /IMCore bridge/);
   });
 
-  it("with interim messages off, only the final reply goes out, with the interim line folded in as before", async () => {
+  it("with interim messages off, only the final reply goes out; the interim line stays in Botkins", async () => {
     const { calls, prompt } = await runTurn({ status: bridgeStatus, policy: { interimMessages: false } });
-    assert.deepEqual(sends(calls), ["Checking your calendar.\n\nYou're free at 3."]);
+    assert.deepEqual(sends(calls), ["You're free at 3."]);
     assert.match(prompt, /Only your final reply is sent/);
   });
 
@@ -1112,6 +1112,29 @@ describe("iMessage on the IMCore bridge — typing, read receipts and live inter
     assert.ok(!calls.some((a) => a[0] === "read" || a[0] === "typing"));
     assert.deepEqual(sends(calls), ["Checking your calendar.", "You're free at 3."]);
     assert.match(prompt, /Basic \(no IMCore bridge\)/);
+  });
+
+  it("a fresh node asks imsg before its first capability answer, so the bridge tier isn't missed", async () => {
+    const bridgeJson = JSON.stringify({ sip: "disabled", basic_features: true, advanced_features: true, selectors: { typing: true, read: true } });
+    let asked = 0;
+    const ws = makeFakeWorkspaceForNode("Studio Mac", {
+      findImsg: () => "/opt/homebrew/bin/imsg",
+      launch: async (file, args) => {
+        if (args[0] === "status") asked++;
+        await new Promise((r) => setTimeout(r, 20));
+        return { code: 0, stdout: bridgeJson, stderr: "" };
+      },
+    });
+    const host = new NodeHost(ws, { enabled: true, name: "Studio Mac", execPolicy: { mode: "allowlist" } });
+    try {
+      const caps = await host.receive(makePeerIdentity(), "capabilities", {});
+      assert.equal(caps.imessage.tier, "advanced");
+      assert.ok(caps.operations.some((o) => o.id === "channel.imessage.presence"));
+      assert.equal(asked, 1, "the start-up probe and the first answer share one imsg status run");
+    } finally {
+      host.close();
+      ws.cleanup();
+    }
   });
 
   it("a node advertises its imsg tier, and channel.imessage.presence only with the bridge", () => {

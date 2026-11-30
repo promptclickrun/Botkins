@@ -523,6 +523,8 @@ export class NodeHost {
         ? { ...data.imports }
         : {};
     this.imessageWatchers = new Map();
+    // Ask imsg what this Mac can do now, so the first capability answer already has the tier.
+    if (this.enabled && process.platform === "darwin") void this.ensureImsgStatus().catch(() => {});
     // A job that was working when the host shut down must never silently run twice on restart.
     for (const row of this.records) {
       if (row.status === "working") {
@@ -756,8 +758,34 @@ export class NodeHost {
   imsgStatus() {
     const adapter = this.adapters().imessage;
     if (adapter?.imsgStatus) return typeof adapter.imsgStatus === "function" ? adapter.imsgStatus() : adapter.imsgStatus;
-    this.imsgCache ??= new ImsgStatusCache({ probe: () => probeImsgStatus({ findImsg: adapter?.findImsg ?? findImsgProgram, launch: adapter?.launch ?? launchProgram }) });
-    return this.imsgCache.peek();
+    return this.imsgStatusCache().peek();
+  }
+
+  imsgStatusCache() {
+    const adapter = this.adapters().imessage;
+    this.imsgCache ??= new ImsgStatusCache({
+      probe: async () => {
+        const before = this.imsgCache?.at ? this.imsgCache.value.tier : null;
+        const status = await probeImsgStatus({ findImsg: adapter?.findImsg ?? findImsgProgram, launch: adapter?.launch ?? launchProgram });
+        // Peers read capabilities on each call; the app's own view is told when the tier changes.
+        if (before !== null && before !== status.tier) queueMicrotask(() => this.ws.notify?.());
+        return status;
+      },
+    });
+    return this.imsgCache;
+  }
+
+  /**
+   * The imsg status, asked once before the first answer: a fresh Mac node must not advertise Basic
+   * (and leave out channel.imessage.presence) only because the probe hadn't finished yet.
+   */
+  async ensureImsgStatus() {
+    const adapter = this.adapters().imessage;
+    if (adapter?.imsgStatus) return this.imsgStatus();
+    if (process.platform !== "darwin" && !adapter) return this.imsgStatus();
+    const cache = this.imsgStatusCache();
+    if (!cache.at) await cache.refresh();
+    return cache.peek();
   }
 
   /** Enable node host role with a persisted name and finish first-run setup without creating a bot. */
@@ -1251,7 +1279,10 @@ export class NodeHost {
     if (!identity.every((value) => typeof value === "string" && value.length))
       throw new Error("Missing host identity.");
 
-    if (operation === "capabilities") return this.capabilities();
+    if (operation === "capabilities") {
+      if (this.enabled && this.execPolicy.mode !== "deny") await this.ensureImsgStatus().catch(() => {});
+      return this.capabilities();
+    }
     if (operation === "control.status") return this.view();
     if (operation.startsWith("migrate.")) return receiveMigration(this.ws, peer, operation, payload);
     if (["control.submit", "control.poll", "control.cancel"].includes(operation)) {
@@ -1630,12 +1661,13 @@ export class NodeHost {
             this.imessageWatchers.set(connectionId, entry);
           }
           const events = entry.buffer.filter((item) => item.seq > cursor).map((item) => item.event);
+          const imsg = await this.ensureImsgStatus();
           row.result = {
             running: true,
             nodeName,
             cursor: entry.seq,
             events,
-            imsg: this.imsgStatus(),
+            imsg,
             ...(entry.waitingForPermission && {
               waitingForPermission: true,
               detail: entry.detail || permissionWaitingDetail(nodeName),
@@ -1678,7 +1710,7 @@ export class NodeHost {
         const done = await runImsgPresence({
           action: row.params.action,
           chatId: row.params.chatId,
-          status: this.imsgStatus(),
+          status: await this.ensureImsgStatus(),
           findImsg: imsgAdapter?.findImsg,
           launch: imsgAdapter?.launch,
         });
