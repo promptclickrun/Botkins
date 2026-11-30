@@ -32,9 +32,12 @@ import { nodeScreenCapture, nodeScreenInfo, nodeScreenInput } from "./node-scree
 import { formatVisibleText } from "./computer-use.mjs";
 import {
   permissionWaitingDetail,
+  runImsgPresence,
   runImsgSend,
   startImsgWatcherProcess,
 } from "./channels/adapters/imessage.mjs";
+import { describeCapabilities, ImsgStatusCache, probeImsgStatus } from "./imsg-capabilities.mjs";
+import { findImsgProgram, launchProgram } from "./mactools.mjs";
 
 export const CAPABILITIES_VERSION = 1;
 export const LIST_FILES_OPERATION = "project.list_files";
@@ -71,6 +74,7 @@ export const NODE_OPERATIONS = Object.freeze([
   "node.notify",
   "channel.imessage.watch",
   "channel.imessage.send",
+  "channel.imessage.presence",
 ]);
 
 const FILE_OPERATIONS = new Set([
@@ -85,7 +89,7 @@ const FILE_OPERATIONS = new Set([
 const SCREEN_OPERATIONS = new Set(["screen.info", "screen.capture", "screen.input"]);
 const COMPUTER_OPERATIONS = new Set(["computer.apps", "computer.observe", "computer.act"]);
 const SYSTEM_OPERATIONS = new Set(["system.run", "system.which"]);
-const IMESSAGE_CHANNEL_OPERATIONS = new Set(["channel.imessage.watch", "channel.imessage.send"]);
+const IMESSAGE_CHANNEL_OPERATIONS = new Set(["channel.imessage.watch", "channel.imessage.send", "channel.imessage.presence"]);
 const ALL_OPERATIONS = new Set(NODE_OPERATIONS);
 const SYSTEM_RESOURCE = "@system";
 const SCREEN_RESOURCE = "@screen";
@@ -337,6 +341,7 @@ function summarizeArgs(operation, params = {}, extra = {}) {
   if (operation === "node.notify") return safeText(params.title || "", 120);
   if (operation === "channel.imessage.watch") return safeText(`iMessage watch (${params.action || "poll"})`, 120);
   if (operation === "channel.imessage.send") return safeText(`iMessage send chat ${params.chatId || ""}`, 120);
+  if (operation === "channel.imessage.presence") return safeText(`iMessage ${params.action || "typing"} chat ${params.chatId || ""}`, 120);
   return "";
 }
 
@@ -453,6 +458,14 @@ function describeApproval(row, nodeLabel) {
       preview: `Chat ${row.params?.chatId || ""}`.trim(),
       detail: `Operation: channel.imessage.send\nChat: ${row.params?.chatId || ""}`,
       label: "Allow for today and Always allow apply only to sending iMessage channel replies for this source bot on these two computers.",
+    };
+  }
+  if (row.operation === "channel.imessage.presence") {
+    return {
+      title: `${who} wants to show typing and read receipts in iMessage on ${nodeLabel}`,
+      preview: `Chat ${row.params?.chatId || ""}`.trim(),
+      detail: `Operation: channel.imessage.presence\nAction: ${row.params?.action || ""}\nChat: ${row.params?.chatId || ""}`,
+      label: "Allow for today and Always allow apply only to iMessage typing bubbles and read receipts for this source bot on these two computers.",
     };
   }
   return {
@@ -675,6 +688,7 @@ export class NodeHost {
       ? this.sharedProjectRecords().map(({ id, name }) => ({ id, name }))
       : [];
     const operations = [];
+    let imessage = null;
     if (this.enabled) {
       if (projects.length > 0) {
         operations.push({ id: LIST_FILES_OPERATION, version: LIST_FILES_VERSION, readOnly: true });
@@ -716,6 +730,10 @@ export class NodeHost {
           { id: "channel.imessage.watch", version: 1, readOnly: true },
           { id: "channel.imessage.send", version: 1, readOnly: false },
         );
+        // Typing bubbles and read receipts only where imsg's IMCore bridge can send them.
+        imessage = describeCapabilities(this.imsgStatus());
+        if (imessage.commands.includes("typing") || imessage.commands.includes("read"))
+          operations.push({ id: "channel.imessage.presence", version: 1, readOnly: false });
       }
     }
     return {
@@ -730,7 +748,16 @@ export class NodeHost {
       bots,
       operations,
       projects,
+      ...(imessage && { imessage }),
     };
+  }
+
+  /** This Mac's imsg status (Basic, or the IMCore bridge and its selectors), kept for a few minutes. */
+  imsgStatus() {
+    const adapter = this.adapters().imessage;
+    if (adapter?.imsgStatus) return typeof adapter.imsgStatus === "function" ? adapter.imsgStatus() : adapter.imsgStatus;
+    this.imsgCache ??= new ImsgStatusCache({ probe: () => probeImsgStatus({ findImsg: adapter?.findImsg ?? findImsgProgram, launch: adapter?.launch ?? launchProgram }) });
+    return this.imsgCache.peek();
   }
 
   /** Enable node host role with a persisted name and finish first-run setup without creating a bot. */
@@ -1185,6 +1212,19 @@ export class NodeHost {
           scope: digest(["node-job", ...identity, sourceBotId, "channel.imessage.watch", IMESSAGE_RESOURCE]),
         };
       }
+      if (jobOp === "channel.imessage.presence") {
+        const action = ["typing", "typing_stop", "read"].includes(p.action) ? p.action : null;
+        if (!action) throw new Error("iMessage presence needs typing, typing_stop or read.");
+        const presenceChat = String(p.chatId ?? "").trim();
+        if (!/^\d{1,12}$/.test(presenceChat)) throw new Error("iMessage presence needs a chat number.");
+        return {
+          grantOperation: "channel.imessage.presence",
+          resourceId: IMESSAGE_RESOURCE,
+          resourceName: "iMessage channel",
+          params: { connectionId: safeText(p.connectionId || "", 80), chatId: presenceChat, action },
+          scope: digest(["node-job", ...identity, sourceBotId, "channel.imessage.presence", IMESSAGE_RESOURCE]),
+        };
+      }
       const chatId = safeText(String(p.chatId ?? ""), 120);
       if (!chatId) throw new Error("iMessage send requires chatId.");
       const text = typeof p.text === "string" ? p.text.slice(0, 4000) : "";
@@ -1595,6 +1635,7 @@ export class NodeHost {
             nodeName,
             cursor: entry.seq,
             events,
+            imsg: this.imsgStatus(),
             ...(entry.waitingForPermission && {
               waitingForPermission: true,
               detail: entry.detail || permissionWaitingDetail(nodeName),
@@ -1629,6 +1670,19 @@ export class NodeHost {
           });
           row.result = { nodeName, ...sent };
         }
+      } else if (row.operation === "channel.imessage.presence") {
+        if (this.execPolicy.mode === "deny") {
+          throw new Error("Node exec policy denies iMessage channel operations.");
+        }
+        const imsgAdapter = this.adapters().imessage;
+        const done = await runImsgPresence({
+          action: row.params.action,
+          chatId: row.params.chatId,
+          status: this.imsgStatus(),
+          findImsg: imsgAdapter?.findImsg,
+          launch: imsgAdapter?.launch,
+        });
+        row.result = { nodeName: this.name || this.ws.hostName?.() || "node", ...done };
       } else {
         throw new Error("Unsupported node operation.");
       }

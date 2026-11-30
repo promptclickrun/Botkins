@@ -3024,7 +3024,11 @@ export class Workspace {
           if (event.type === "tool.execution_start") {
             const before = chat.messages.length;
             commitInterim(chat, run, task);
-            if (chat.messages.length > before) this.artifactEvents.messages(chat);
+            if (chat.messages.length > before) {
+              this.artifactEvents.messages(chat);
+              // A channel chat with interim messages on sends this line now (desktop/channels/index.mjs).
+              void this.channels?.handleInterim(chat, run);
+            }
           }
           if (event.type === "assistant.message" && !run.noOutput) {
             wholeMessage(task, event.data);
@@ -3263,7 +3267,10 @@ export class Workspace {
             if (this.revealReaction(run, task)) {
               const before = chat.messages.length;
               commitInterim(chat, run, task);
-              if (chat.messages.length > before) this.artifactEvents.messages(chat);
+              if (chat.messages.length > before) {
+                this.artifactEvents.messages(chat);
+                void this.channels?.handleInterim(chat, run);
+              }
             } else task.stream = "";
           }
           if (event.type === "assistant.message" && !run.noOutput) {

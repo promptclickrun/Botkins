@@ -126,7 +126,19 @@ export function normalizePolicy(raw = {}, base = defaultPolicy()) {
       : [...base.limits.allowedAttachmentTypes],
     dailyTurnCap: positiveInt(rawLimits.dailyTurnCap, base.limits.dailyTurnCap, 1, 100000),
   };
-  return { dm, allowlist, groups, toolProfile, ignoreBots, notifyPhone, limits };
+  // Unset means the channel's default (interimSendsLive): only a choice the person made is kept.
+  const interim = typeof raw.interimMessages === "boolean" ? raw.interimMessages : base.interimMessages;
+  return { dm, allowlist, groups, toolProfile, ignoreBots, notifyPhone, ...(typeof interim === "boolean" && { interimMessages: interim }), limits };
+}
+
+/**
+ * Whether a bot's interim messages (the lines it writes before and between tool calls) go out as
+ * their own messages while it works. Off: only the final reply is sent. iMessage defaults to on;
+ * the other channels keep sending one reply at the end unless the person turns it on.
+ */
+export function interimSendsLive(conn) {
+  const chosen = conn?.policy?.interimMessages;
+  return typeof chosen === "boolean" ? chosen : conn?.kind === "imessage";
 }
 
 export function normalizeInboundEvent(raw = {}) {

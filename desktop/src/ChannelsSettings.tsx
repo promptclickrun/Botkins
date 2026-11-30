@@ -731,6 +731,21 @@ export default function ChannelsSettings({ state }: { state: State }) {
               />
 
               <SwitchRow
+                label="Interim messages"
+                help="Send the bot's short updates (the lines before it uses a tool) as their own messages while it works. Off: only the final reply is sent."
+                checked={typeof conn.policy.interimMessages === "boolean" ? conn.policy.interimMessages : conn.kind === "imessage"}
+                disabled={busy}
+                onChange={(checked) =>
+                  void runAction(
+                    () => api.channelSetPolicy(conn.id, { interimMessages: checked }),
+                    checked
+                      ? `${conn.label} sends interim messages as they happen.`
+                      : `${conn.label} sends only the final reply.`,
+                  )
+                }
+              />
+
+              <SwitchRow
                 label="Allow group channels"
                 help="Off by default. Only listed group/channel IDs are accepted when enabled."
                 checked={Boolean(conn.policy.groups?.enabled)}

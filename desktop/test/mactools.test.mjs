@@ -12,6 +12,14 @@ import { Workspace, readPersistedWorkspace } from "./starter.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
 import { IMSG_INSTALL, MacTools, macToolsField } from "../desktop/mactools.mjs";
 import * as scripts from "../desktop/mactools-mail.mjs";
+import { fixedImsgStatus, parseImsgStatus } from "../desktop/imsg-capabilities.mjs";
+
+const SIP_ON = JSON.stringify({ version: "0.21.1", sip: "enabled", basic_features: true, advanced_features: false });
+// The selectors of the Mac Studio this was written against: leaveChat, deleteChat, stickerReplyTo and the older edit selectors are missing.
+const BRIDGE = JSON.stringify({
+  version: "0.21.1", sip: "disabled", basic_features: true, advanced_features: true, bridge_version: 2, helper_version: "0.21.1",
+  selectors: { sendReaction: true, emojiTapbackMessage: true, sendMessage: true, urlPreviewMessage: false, pollPayloadMessage: true, pollVoteMessage: true, editMessage: false, editMessageItem: false, editMessageItemTranslation: true, retractMessagePart: true, read: true, typing: true },
+});
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/fake-imsg.mjs", import.meta.url));
 chmodSync(FIXTURE, 0o755);
@@ -47,7 +55,7 @@ function rig(t, { levels = { imessage: "off", mail: "off" }, env, answer, option
   const script = runner(answer);
   const opened = [];
   const ws = new Workspace(tempDir(t), fakeClient().client, () => {}, {
-    macTools: { platform: "darwin", launch, findImsg: () => "/fake/imsg", osascript: script.osascript, openExternal: async (url) => opened.push(url), ...options },
+    macTools: { platform: "darwin", launch, findImsg: () => "/fake/imsg", osascript: script.osascript, openExternal: async (url) => opened.push(url), imsgStatus: fixedImsgStatus(parseImsgStatus(SIP_ON)), ...options },
   });
   ws.state.settings.macTools = levels;
   const chat = ws.chat(ws.createChat("pip"));
@@ -58,7 +66,7 @@ function rig(t, { levels = { imessage: "off", mail: "off" }, env, answer, option
   return { ws, mac: ws.mac, chat, task, tools, starts, started, script, opened };
 }
 const call = async (tool, args) => JSON.parse(await tool.handler(args));
-const READ = ["imessage_chats", "imessage_history", "imessage_search"];
+const READ = ["imessage_chats", "imessage_history", "imessage_search", "imessage_capabilities"];
 const MAIL_READ = ["mail_mailboxes", "mail_search", "mail_read"];
 
 test("the tools offered follow each tool's level, and nothing is offered when both are off", (t) => {
@@ -152,7 +160,9 @@ test("the real launcher starts imsg without a shell too", async (t) => {
   const tools = Object.fromEntries(ws.mac.tools(ws.bot("pip"), chat, { id: "r" }, task).map((x) => [x.name, x]));
   const text = "$(touch /tmp/should-not-exist) `x`; \"q\"\nnext";
   await tools.imessage_send.handler({ chat_id: "3", text });
-  assert.deepEqual(JSON.parse(readFileSync(log, "utf8").trim()), ["send", "--chat-id", "3", "--text", text, "--json"]);
+  // The tool list also checks `imsg status` in the background; the send is its own start.
+  const starts = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  assert.deepEqual(starts.find((args) => args[0] === "send"), ["send", "--chat-id", "3", "--text", text, "--json"]);
   assert.equal(existsSync("/tmp/should-not-exist"), false);
 });
 
@@ -468,4 +478,70 @@ test("the default automation check asks Messages or Mail something harmless, wit
   // An app that isn't running is not started by a look, and counts as not allowed yet.
   const idle = rig(t, { levels: { imessage: "off", mail: "read" }, answer: () => ({ code: 0, stdout: "not-running\n", stderr: "" }) });
   assert.equal((await idle.mac.status()).permissions.mailAutomation, false);
+});
+
+// The IMCore bridge tools (desktop/imsg-capabilities.mjs decides what this Mac has).
+const bridgeRig = (t, status) => rig(t, { levels: { imessage: "interact", mail: "off" }, options: { imsgStatus: fixedImsgStatus(parseImsgStatus(status)) } });
+
+test("a Mac with SIP on, or SIP off with no bridge, gets only the Basic iMessage tools", (t) => {
+  for (const status of [SIP_ON, JSON.stringify({ sip: "disabled", basic_features: true, advanced_features: false })])
+    assert.deepEqual(Object.keys(bridgeRig(t, status).tools()), [...READ, "imessage_send"]);
+});
+
+test("with the bridge up, only the tools its selectors support are offered, each behind approval", (t) => {
+  const tools = bridgeRig(t, BRIDGE).tools();
+  const bridge = ["imessage_tapback", "imessage_send_rich", "imessage_poll", "imessage_edit", "imessage_unsend", "imessage_mark_read"];
+  assert.deepEqual(Object.keys(tools), [...READ, "imessage_send", ...bridge]);
+  for (const name of bridge) assert.equal(tools[name].skipPermission, false, name);
+  // urlPreviewMessage is missing, so no url; edit stays because editMessageItemTranslation is there.
+  assert.ok(!tools.imessage_send_rich.parameters.properties.url);
+  assert.match(tools.imessage_tapback.parameters.properties.kind.description, /any single emoji/);
+  const noVotes = JSON.parse(BRIDGE);
+  noVotes.selectors.pollVoteMessage = false;
+  noVotes.selectors.editMessageItemTranslation = false;
+  const fewer = bridgeRig(t, JSON.stringify(noVotes)).tools();
+  assert.deepEqual(fewer.imessage_poll.parameters.properties.action.enum, ["send"]);
+  assert.ok(!fewer.imessage_edit);
+  // An unattended run reads only, bridge or not.
+  assert.deepEqual(Object.keys(bridgeRig(t, BRIDGE).tools(undefined, { id: "r", scheduleId: 1 })), READ);
+});
+
+test("bridge tools resolve the chat guid and pass checked values as arguments", async (t) => {
+  const r = bridgeRig(t, BRIDGE);
+  const tools = r.tools();
+  await call(tools.imessage_tapback, { chat_id: 3, message: "385EDDD2-FFD1-47B0", kind: "🔥" });
+  await call(tools.imessage_send_rich, { chat_id: 3, text: "-hello", effect: "confetti", reply_to: "ABCD-1234", format: [{ start: 1, length: 5, styles: ["bold"] }] });
+  await call(tools.imessage_poll, { action: "send", chat_id: 3, question: "Dinner?", options: ["Pizza", "Sushi"] });
+  await call(tools.imessage_edit, { chat_id: 3, message: "ABCD-1234", text: "fixed" });
+  const runs = r.started().filter((a) => a[0] !== "group");
+  assert.deepEqual(runs[0], ["tapback", "--chat", "iMessage;-;+15550100", "--message", "385EDDD2-FFD1-47B0", "--kind", "🔥", "--json"]);
+  assert.deepEqual(runs[1], ["send-rich", "--chat", "iMessage;-;+15550100", "--text=-hello", "--effect", "confetti", "--reply-to", "ABCD-1234", "--format", '[{"start":1,"length":5,"styles":["bold"]}]', "--json"]);
+  assert.deepEqual(runs[2], ["poll", "send", "--chat", "iMessage;-;+15550100", "--question", "Dinner?", "--option", "Pizza", "--option", "Sushi", "--json"]);
+  assert.deepEqual(runs[3], ["edit", "--chat", "iMessage;-;+15550100", "--message", "ABCD-1234", "--new-text", "fixed", "--json"]);
+  const before = r.started().length;
+  await assert.rejects(tools.imessage_tapback.handler({ chat_id: 3, message: "--evil", kind: "love" }), /guid/);
+  await assert.rejects(tools.imessage_tapback.handler({ chat_id: 3, message: "ABCD-1234", kind: "hello" }), /single emoji/);
+  await assert.rejects(tools.imessage_send_rich.handler({ chat_id: 3, text: "hi", effect: "nuke" }), /effect/);
+  await assert.rejects(tools.imessage_send_rich.handler({ chat_id: 3, text: "hi", format: [{ start: 0, length: 9, styles: ["bold"] }] }), /inside the text/);
+  await assert.rejects(tools.imessage_poll.handler({ action: "send", chat_id: 3, question: "Q", options: ["only"] }), /2 to 12/);
+  assert.equal(r.started().length, before);
+});
+
+test("a bridge tool refuses when the bridge has gone since the tool list was made", async (t) => {
+  const status = fixedImsgStatus(parseImsgStatus(BRIDGE));
+  const r = rig(t, { levels: { imessage: "interact", mail: "off" }, options: { imsgStatus: status } });
+  const tools = r.tools();
+  status.value = parseImsgStatus(JSON.stringify({ sip: "disabled", advanced_features: false }));
+  await assert.rejects(tools.imessage_unsend.handler({ chat_id: 3, message: "ABCD-1234" }), /IMCore bridge.*imsg launch/);
+  assert.deepEqual(r.started(), []);
+});
+
+test("imessage_capabilities and the status page report the tier from imsg status", async (t) => {
+  const r = rig(t, { levels: { imessage: "read", mail: "off" }, env: { FAKE_IMSG_STATUS: BRIDGE }, options: { imsgStatus: undefined } });
+  const caps = await call(r.tools().imessage_capabilities, {});
+  assert.equal(caps.tier, "advanced");
+  assert.ok(caps.commands.includes("edit") && caps.commands.includes("tapback --emoji"));
+  assert.ok(caps.unavailable.some((u) => u.command === "chat-leave" && u.missing.includes("leaveChat")));
+  assert.deepEqual(r.started().at(-1), ["status", "--json"]);
+  assert.equal((await r.mac.status()).imsg.capabilities.tier, "advanced");
 });
