@@ -466,6 +466,17 @@ test("the first tab shows the bot's chat under the row of bots, and Home while t
   assert.deepEqual(carried, [], "nothing past the end, and nothing before the primary bot");
   row = await bar();
   assert.deepEqual(faces().map((face) => face.props.accessibilityLabel), ["Pip", "Dot", "Patch"], "a fresh chat bar restores the saved order");
+  // Unified view: the whole row is the phone's own order. The first face moves too, and a move
+  // asks no computer for anything.
+  await act(async () => useApp.setState({ unified: true } as never));
+  row = await bar();
+  assert.equal(row.findAllByType("Detector").length, 3, "every face can be carried, the first too");
+  await act(async () => faces()[2].props.onAccessibilityAction({ nativeEvent: { actionName: "left" } }));
+  await act(async () => faces()[1].props.onAccessibilityAction({ nativeEvent: { actionName: "left" } }));
+  assert.deepEqual(carried, [], "no computer is asked to reorder its bots");
+  row = await bar();
+  assert.equal(faces()[0].props.accessibilityLabel, "Patch", "a bot can take the first place");
+  await act(async () => useApp.setState({ unified: false } as never));
   // A role that may not arrange the bots, or no link to the computer: nothing to carry.
   await act(async () => useApp.setState({ link: "offline" } as never));
   row = await bar();

@@ -15,12 +15,28 @@ export function homeBots<B extends Listed>(bots: readonly B[]): B[] {
   return [primary, ...others.filter((bot) => bot.pinned), ...others.filter((bot) => !bot.pinned)];
 }
 
-/** Reapply the phone's order to fresh bot objects. The computer still owns primary, pins and visibility. */
-export function carouselOrder<B extends Listed>(bots: B[], saved?: readonly string[]): B[] {
+/**
+ * Reapply the phone's order to fresh bot objects. The computer still owns primary, pins and visibility.
+ * `keepFirst` false (unified view) sorts the first bot too: there the whole row is the phone's own order.
+ */
+export function carouselOrder<B extends Listed>(bots: B[], saved?: readonly string[], keepFirst = true): B[] {
   if (!saved?.length || bots.length < 2) return bots;
   const rank = new Map(saved.map((id, index) => [id, index]));
+  const byRank = (a: B, b: B) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity);
+  if (!keepFirst) return [...bots].sort(byRank);
   const [primary, ...rest] = bots;
-  return [primary, ...rest.sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity))];
+  return [primary, ...rest.sort(byRank)];
+}
+
+/** The ids with `id` moved to place `to`, anywhere in the row. Undefined when nothing changes. */
+export function movedOrder(ids: readonly string[], id: string, to: number): string[] | undefined {
+  const from = ids.indexOf(id);
+  if (from < 0) return undefined;
+  const place = Math.max(0, Math.min(ids.length - 1, Math.round(to)));
+  if (place === from) return undefined;
+  const next = ids.filter((entry) => entry !== id);
+  next.splice(place, 0, id);
+  return next;
 }
 
 /** Replace the slots currently on this phone, preserving unavailable computers' places. */

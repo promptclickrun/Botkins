@@ -120,6 +120,18 @@ test("a carousel arrangement survives serialization, host regrouping, and a comp
   assert.deepEqual(carouselOrder(bots, undefined), bots);
 });
 
+test("in unified view any bot can take the first place, one computer's ahead of another's", async () => {
+  const { carouselOrder, movedOrder } = await import("../src/features/home/homeBot");
+  // Host A's bots come first in the merge; Host B's first bot is dropped before them.
+  const merged = ["A1", "A2", "B1", "B2"].map((id) => ({ id }));
+  const ids = movedOrder(merged.map((b) => b.id), "B1", 0)!;
+  assert.deepEqual(ids, ["B1", "A1", "A2", "B2"]);
+  assert.deepEqual(carouselOrder(merged, ids, false).map((b) => b.id), ["B1", "A1", "A2", "B2"]);
+  assert.deepEqual(carouselOrder(merged, ids).map((b) => b.id), ["A1", "B1", "A2", "B2"], "one computer still keeps its primary first");
+  assert.equal(movedOrder(["A1", "B1"], "A1", 0), undefined, "no change, nothing to save");
+  assert.deepEqual(movedOrder(["A1", "B1"], "A1", 9), ["B1", "A1"]);
+});
+
 test("landscape keeps the bot row, its voice anchor and frost compact", () => {
   for (const [width, height] of [[1210, 834], [844, 390]]) {
     const face = rowFaceSize(width, height);

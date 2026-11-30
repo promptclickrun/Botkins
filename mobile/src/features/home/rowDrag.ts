@@ -48,12 +48,16 @@ export const centreFor = (base: number, chosen: number, from: number, to: number
   return from === chosen ? base : base + slotAfterMove(chosen, from, to) - chosen;
 };
 
-/** The slot a carried face would land in: the nearest to where it is held (`at`, in points from the row's middle). The first slot is the primary bot's and is never given. */
-export const landingSlot = (at: number, from: number, chosen: number, base: number, count: number) => {
+/**
+ * The slot a carried face would land in: the nearest to where it is held (`at`, in points from the
+ * row's middle). Slots before `first` are never given: on one computer the first is the primary bot's;
+ * in unified view (`first` 0) every slot is.
+ */
+export const landingSlot = (at: number, from: number, chosen: number, base: number, count: number, first = 1) => {
   "worklet";
   let best = from;
   let gap = Infinity;
-  for (let slot = 1; slot < count; slot++) {
+  for (let slot = first; slot < count; slot++) {
     const away = Math.abs(at - placeOf(slot, centreFor(base, chosen, from, slot)));
     if (away < gap) {
       gap = away;
