@@ -51,7 +51,7 @@ const waiting: Job[] = [];
 /** Sound plays with the ring switch off, and other apps' sound dips while a reply is read. */
 async function playbackSession() {
   try {
-    await audioModule()?.setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false, interruptionMode: "duckOthers", shouldPlayInBackground: false });
+    await audioModule()?.setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false, interruptionMode: "duckOthers", shouldPlayInBackground: true });
   } catch {
     // The phone keeps its current session.
   }

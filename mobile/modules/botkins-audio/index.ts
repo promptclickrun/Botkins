@@ -46,6 +46,36 @@ type CallRoutes = {
   endCall?(): void;
 };
 
+export type VoicePiPAction = {
+  type: "toggleMute" | "closed" | "restored" | "started";
+  muted?: boolean;
+};
+
+export type VoicePiPStartOptions = {
+  name: string;
+  status: string;
+  muted: boolean;
+  dark: boolean;
+  colors: [string, string, string, string];
+};
+
+export type VoicePiPUpdateOptions = {
+  status: string;
+  muted: boolean;
+  level: number;
+};
+
+export type VoicePiPModule = {
+  isSupported(): boolean;
+  start(options: VoicePiPStartOptions): Promise<void>;
+  update(options: VoicePiPUpdateOptions): void;
+  enter?(): Promise<void>;
+  stop(): Promise<void>;
+  addListener(name: "action", listener: (event: VoicePiPAction) => void): EventSubscription;
+};
+
 export const callRoutes = requireOptionalNativeModule<CallRoutes>("BotkinsCallRoutes");
 
 export const DuplexAudio = requireOptionalNativeModule<Native>("BotkinsAudio");
+
+export const voicePiP = requireOptionalNativeModule<VoicePiPModule>("BotkinsVoicePiP");

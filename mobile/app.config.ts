@@ -31,7 +31,7 @@ const config: ExpoConfig = {
       ITSAppUsesNonExemptEncryption: false,
       NSLocalNetworkUsageDescription: "Botkins finds and connects to your computer on your local network.",
       NSAppleMusicUsageDescription: "Botkins lets your bots search, play, and change Apple Music only when you turn on Music under Device access.",
-      // A Watch-owned live voice session keeps the iPhone bridge alive while the Watch is in front.
+      // Supports phone-owned background live voice + Picture-in-Picture and Watch-owned voice sessions.
       UIBackgroundModes: ["audio"],
       // What the app may look for on the network: the desktop app's own announcement.
       NSBonjourServices: ["_botkins._tcp"],
@@ -142,12 +142,14 @@ const config: ExpoConfig = {
     ["@kingstinct/react-native-healthkit", { NSHealthShareUsageDescription: "Botkins reads your Health data for your bots, when you turn on Health under Device access.", NSHealthUpdateUsageDescription: "Botkins writes the Health records you ask a bot to log.", background: false }],
     // Voice: dictation, reading replies aloud, and live voice. These come after the camera and photo
     // plugins above, which leave the microphone out, so the microphone's reason is the one set here.
-    ["expo-audio", { microphonePermission: "Botkins uses the microphone when you dictate a message or talk with a bot.", enableBackgroundRecording: false, enableBackgroundPlayback: true }],
+    ["expo-audio", { microphonePermission: "Botkins uses the microphone when you dictate a message or talk with a bot.", enableBackgroundRecording: true, enableBackgroundPlayback: true }],
     ["expo-speech-recognition", { microphonePermission: "Botkins uses the microphone when you dictate a message or talk with a bot.", speechRecognitionPermission: "Botkins turns what you say into the text of a message." }],
     ["@config-plugins/react-native-webrtc", { cameraPermission: "Botkins uses the camera to scan the pairing code and to take a photo for a message.", microphonePermission: "Botkins uses the microphone when you dictate a message or talk with a bot." }],
     // The Watch app, Live Activities/widgets, and notification extensions (targets/).
     "@bacons/apple-targets",
     "./plugins/withShortcuts.js",
+    // Background live voice foreground service and Picture-in-Picture config on Android.
+    "./plugins/withBackgroundVoice.js",
     // Android release signing with the Play upload key (plugins/withAndroidRelease.js).
     "./plugins/withAndroidRelease.js",
   ],
