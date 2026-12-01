@@ -129,7 +129,7 @@ export const REMOTE_METHODS = new Set([
   "appUpdateStatus", "checkAppUpdate", "installAppUpdate", "setAppUpdateAuto",
   // Bots
   "addBot", "updateBot", "setBotProactive", "proactiveAct", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot",
-  "importableAgents", "importAgents", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "botMemory", "setBotMemory", "botLearning", "setBotLearning",
+  "importableAgents", "importAgents", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "hostToolPolicy", "setHostToolPolicy", "botMemory", "setBotMemory", "botLearning", "setBotLearning",
   "addSection", "renameSection", "deleteSection", "orderSections",
   "saveTemplate", "renameTemplate", "deleteTemplate", "exportTemplateText", "importTemplateText",
   // Chats
@@ -571,6 +571,22 @@ export function remoteArgs(method, args, { deviceId, uploads } = {}) {
       return [botId, target, setting, options.scope ? { scope: options.scope } : {}];
     }
     return [botId, target, setting];
+  }
+  if (method === "hostToolPolicy") {
+    if (args.length === 0 || args[0] === undefined || args[0] === null) return [];
+    if (args.length !== 1 || !clean(args[0]) || args[0].length > 80) {
+      throw new Error("Choose a tool family.");
+    }
+    return [args[0].trim()];
+  }
+  if (method === "setHostToolPolicy") {
+    const [family, setting] = args;
+    if (args.length !== 2 || !clean(family) || family.length > 80) {
+      throw new Error("Choose a tool family and a setting.");
+    }
+    const validSetting = setting === null || ["always", "deferred", "off", "default"].includes(setting);
+    if (!validSetting) throw new Error("Choose always, deferred, off, or default.");
+    return [family.trim(), setting];
   }
   if (method === "chat.cardAction") {
     const [chatId, target, action, payload] = args;

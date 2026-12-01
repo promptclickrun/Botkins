@@ -9,6 +9,18 @@ const idText = (value) => {
   return value.trim();
 };
 
+const policySetting = (value) => {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "string") {
+    throw new ControlError("Setting must be always, deferred, off, or default.", "BAD_ARGUMENT");
+  }
+  const clean = value.trim().toLowerCase();
+  if (!["always", "deferred", "off", "default"].includes(clean)) {
+    throw new ControlError("Setting must be always, deferred, off, or default.", "BAD_ARGUMENT");
+  }
+  return clean === "default" ? null : clean;
+};
+
 export function paymentsApi({ handlers }) {
   return {
     "payments.status": ([opts] = []) => handlers.linkWalletStatus({ refresh: opts?.refresh === true }),
@@ -19,5 +31,7 @@ export function paymentsApi({ handlers }) {
     "payments.list": ([opts] = []) => handlers.linkWalletList({ includeHistory: opts?.includeHistory !== false }),
     "payments.cancel": ([id] = []) => handlers.linkWalletCancel(idText(id)),
     "payments.audit": ([opts] = []) => handlers.linkWalletAudit({ limit: opts?.limit }),
+    "payments.policy": () => handlers.hostToolPolicy("payments"),
+    "payments.setPolicy": ([setting] = []) => handlers.setHostToolPolicy("payments", policySetting(setting)),
   };
 }

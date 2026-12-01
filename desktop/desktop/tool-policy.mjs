@@ -72,10 +72,13 @@ for (const family of TOOL_FAMILIES) {
 
 /**
  * Core tools that default to `"always"` so a new user never needs to tune tool settings.
- * Families in `DEFAULT_OFF_FAMILIES` default to `"off"` (explicit opt-in per bot).
+ * Families in `DEFAULT_OFF_FAMILIES` default to `"off"` until enabled on the host or per bot.
  * Everything else defaults to `"deferred"` ("On demand").
  */
 export const DEFAULT_OFF_FAMILIES = new Set(["payments"]);
+
+/** Automatic host-level default reason recorded when connecting Stripe Link turns payments on demand. */
+export const LINK_WALLET_AUTO_REASON = "link-wallet";
 
 export const DEFAULT_ALWAYS_TOOLS = new Set([
   "memory_read",
@@ -398,6 +401,73 @@ export function defaultSettingForTool(toolName, family = familyForTool(toolName)
   return DEFAULT_ALWAYS_TOOLS.has(toolName) ? "always" : "deferred";
 }
 
+/** Return the shipped default setting for a tool family ("off" for opt-in families, "deferred" otherwise). */
+export function defaultSettingForFamily(family) {
+  const fam = normalizeFamilyId(family) ?? family;
+  return DEFAULT_OFF_FAMILIES.has(fam) ? "off" : "deferred";
+}
+
+/** Empty normalized host-level family defaults object. */
+export function emptyHostPolicy() {
+  return { families: {} };
+}
+
+/**
+ * Normalize a raw host-level family policy object `{ families: { [familyId]: { setting, auto, reason, updatedAt } } }`.
+ * `auto: true` marks a host default set automatically (for example when Link connects),
+ * so explicit owner choices (`auto: false`) are never overwritten or reverted.
+ */
+export function normalizeHostPolicy(raw) {
+  const out = emptyHostPolicy();
+  if (!raw || typeof raw !== "object") return out;
+  const families = raw.families && typeof raw.families === "object" ? raw.families : raw;
+  for (const [k, v] of Object.entries(families)) {
+    const fam = normalizeFamilyId(k);
+    if (!fam) continue;
+    if (typeof v === "string") {
+      const setting = normalizeToolSetting(v);
+      if (setting) out.families[fam] = { setting, auto: false, reason: null, updatedAt: 0 };
+      continue;
+    }
+    if (!v || typeof v !== "object") continue;
+    const setting = normalizeToolSetting(v.setting);
+    if (!setting) continue;
+    const auto = v.auto === true;
+    const reason = auto && typeof v.reason === "string" && v.reason.trim() ? v.reason.trim() : null;
+    const updatedAt = Number(v.updatedAt) || 0;
+    out.families[fam] = { setting, auto, reason, updatedAt };
+  }
+  return out;
+}
+
+/** Resolve the host-level default for one tool family, including whether it was set automatically. */
+export function resolveHostFamilySetting(hostPolicy, family) {
+  const fam = normalizeFamilyId(family) ?? String(family ?? "").trim();
+  const normalized = normalizeHostPolicy(hostPolicy);
+  const entry = normalized.families[fam] ?? null;
+  const shipped = defaultSettingForFamily(fam);
+  if (entry) {
+    return {
+      family: fam,
+      setting: entry.setting,
+      explicitSetting: entry.setting,
+      source: "host",
+      auto: entry.auto === true,
+      reason: entry.auto === true ? entry.reason ?? null : null,
+      defaultSetting: shipped,
+    };
+  }
+  return {
+    family: fam,
+    setting: shipped,
+    explicitSetting: null,
+    source: "default",
+    auto: false,
+    reason: null,
+    defaultSetting: shipped,
+  };
+}
+
 /** Empty normalized policy object for one bot. */
 export function emptyBotPolicy() {
   return { families: {}, tools: {} };
@@ -426,14 +496,24 @@ export function normalizeBotPolicy(raw) {
 
 /**
  * Resolve a bot's own configured setting for one tool (without turn-kind cuts).
- * Precedence: per-tool override > per-family override > default.
+ * Precedence: per-tool override > per-family override > host family default > shipped default.
  */
-export function resolveBotToolSetting(policy, toolName, family = familyForTool(toolName)) {
+export function resolveBotToolSetting(policy, toolName, family = familyForTool(toolName), hostPolicy = null) {
   const toolOverride = policy?.tools?.[toolName];
-  if (SETTING_SET.has(toolOverride)) return { setting: toolOverride, source: "tool" };
+  if (SETTING_SET.has(toolOverride)) return { setting: toolOverride, source: "tool", auto: false, reason: null };
   const familyOverride = policy?.families?.[family];
-  if (SETTING_SET.has(familyOverride)) return { setting: familyOverride, source: "family" };
-  return { setting: defaultSettingForTool(toolName, family), source: "default" };
+  if (SETTING_SET.has(familyOverride)) return { setting: familyOverride, source: "family", auto: false, reason: null };
+  const hostEntry = hostPolicy?.families?.[family];
+  if (hostEntry && SETTING_SET.has(hostEntry.setting)) {
+    const auto = hostEntry.auto === true;
+    return {
+      setting: hostEntry.setting,
+      source: "host",
+      auto,
+      reason: auto && typeof hostEntry.reason === "string" ? hostEntry.reason : null,
+    };
+  }
+  return { setting: defaultSettingForTool(toolName, family), source: "default", auto: false, reason: null };
 }
 
 /**
@@ -543,7 +623,8 @@ export function policyFor(context, bot, chat, run, task, toolName, { tool = null
   if (isDeniedByTurn(context, bot, chat, run, task, toolName, family)) return "denied";
   const botId = typeof bot === "string" ? bot : bot?.id;
   const policy = botId && context?.getBotToolPolicy ? context.getBotToolPolicy(botId) : emptyBotPolicy();
-  return resolveBotToolSetting(policy, toolName, family).setting;
+  const hostPolicy = context?.getHostToolPolicy ? context.getHostToolPolicy() : null;
+  return resolveBotToolSetting(policy, toolName, family, hostPolicy).setting;
 }
 
 /** Clip a tool description to one short human-readable summary line for `tool_catalog.short_description`. */
@@ -591,8 +672,9 @@ export function buildCatalogEntry(tool, now = Date.now()) {
 }
 
 /** Build the grouped family + tool summary returned to desktop UI, mobile UI, and CLI. */
-export function summarizeBotTools(bot, catalogEntries, policy, usageByTool = {}) {
+export function summarizeBotTools(bot, catalogEntries, policy, usageByTool = {}, hostPolicy = null) {
   const normalized = normalizeBotPolicy(policy);
+  const normalizedHost = normalizeHostPolicy(hostPolicy);
   const byFamily = new Map();
   for (const fam of TOOL_FAMILIES) {
     byFamily.set(fam.id, []);
@@ -603,7 +685,7 @@ export function summarizeBotTools(bot, catalogEntries, policy, usageByTool = {})
     seen.add(entry.name);
     const fam = FAMILY_BY_ID.has(entry.family) ? entry.family : familyForTool(entry.name, entry);
     if (!byFamily.has(fam)) byFamily.set(fam, []);
-    const { setting, source } = resolveBotToolSetting(normalized, entry.name, fam);
+    const { setting, source, auto, reason } = resolveBotToolSetting(normalized, entry.name, fam, normalizedHost);
     const usage = usageByTool?.[entry.name];
     let description = entry.short_description ?? "";
     if (!description && entry.full_definition_json) {
@@ -617,9 +699,12 @@ export function summarizeBotTools(bot, catalogEntries, policy, usageByTool = {})
       name: entry.name,
       family: fam,
       description,
-      defaultSetting: defaultSettingForTool(entry.name),
+      shortDescription: description,
+      defaultSetting: defaultSettingForTool(entry.name, fam),
       setting,
       source,
+      auto,
+      autoReason: reason,
       usageCount: Number(usage?.count ?? 0),
       lastUsed: Number(usage?.last_used ?? usage?.lastUsed ?? 0),
     });
@@ -640,6 +725,16 @@ export function summarizeBotTools(bot, catalogEntries, policy, usageByTool = {})
       totals.total++;
     }
     const explicitSetting = normalized.families[id] ?? null;
+    const hostEntry = normalizedHost.families[id] ?? null;
+    const hostSetting = hostEntry?.setting ?? null;
+    const hostAuto = hostEntry?.auto === true;
+    const hostAutoReason = hostAuto ? (hostEntry?.reason ?? null) : null;
+    const autoEnabledByLink =
+      id === "payments" &&
+      explicitSetting === null &&
+      hostAuto &&
+      hostAutoReason === LINK_WALLET_AUTO_REASON &&
+      tools.some((t) => t.source === "host" && t.auto && t.autoReason === LINK_WALLET_AUTO_REASON);
     let setting = "mixed";
     if (counts.always === counts.total) setting = "always";
     else if (counts.deferred === counts.total) setting = "deferred";
@@ -650,6 +745,10 @@ export function summarizeBotTools(bot, catalogEntries, policy, usageByTool = {})
       description: meta.description,
       setting,
       explicitSetting,
+      hostSetting,
+      hostAuto,
+      hostAutoReason,
+      autoEnabledByLink,
       counts,
       tools,
     });
@@ -660,5 +759,6 @@ export function summarizeBotTools(bot, catalogEntries, policy, usageByTool = {})
     botName: bot.name,
     families,
     totals,
+    counts: totals,
   };
 }

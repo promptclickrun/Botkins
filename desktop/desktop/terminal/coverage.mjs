@@ -61,6 +61,8 @@ export const WORKSPACE = {
   setBotIntegrations: cmd("bots tools"),
   botTools: cmd("bots tools list"),
   setBotToolPolicy: cmd("bots tools set"),
+  hostToolPolicy: cmd("payments policy"),
+  setHostToolPolicy: cmd("payments policy"),
   setBotAccess: cmd("bots access"),
   catalog: cmd("bots menu"),
   clearApprovals: cmd("tools forget-approvals"),
@@ -736,6 +738,7 @@ export const CHANGES = {
   "payments.connectCancel": null,
   "payments.disconnect": null,
   "payments.cancel": 0,
+  "payments.setPolicy": 0,
   // The provider as the caller named it; the command that runs is the provider's own and is never in the line.
   "providers.install": 0,
   // The provider and the model service: `opencode/anthropic`.
@@ -889,7 +892,7 @@ export const MORE_READS = {
   // (Channel Hooks, control-channels.mjs)
   channels: ["channels.list", "channels.remoteBots", "channels.pair.list", "channels.test", "channels.logs", "channels.destinations"],
   // (Link Agent Wallet / payments, control-payments.mjs)
-  payments: ["payments.status", "payments.list", "payments.audit"],
+  payments: ["payments.status", "payments.list", "payments.audit", "payments.policy"],
   // (Device simulators, control-simulators.mjs)
   simulators: ["simulators.status", "simulators.hosts", "simulators.list", "simulators.frame"],
 };

@@ -2788,6 +2788,22 @@ export class MockBackend {
       if (skillsOff) bot.skillsOff = skillsOff;
       if (mcpOff) bot.mcpOff = mcpOff;
     },
+    hostToolPolicy(family) {
+      this._hostToolPolicy ??= { families: {} };
+      if (!family) return structuredClone(this._hostToolPolicy);
+      const entry = this._hostToolPolicy.families[family];
+      const def = family === "payments" ? "off" : "deferred";
+      if (entry) {
+        return { family, setting: entry.setting, source: "host", auto: entry.auto === true, reason: entry.reason ?? null, defaultSetting: def };
+      }
+      return { family, setting: def, source: "default", auto: false, reason: null, defaultSetting: def };
+    },
+    setHostToolPolicy(family, setting) {
+      this._hostToolPolicy ??= { families: {} };
+      if (setting === null || setting === "default") delete this._hostToolPolicy.families[family];
+      else this._hostToolPolicy.families[family] = { setting, auto: false, reason: null, updatedAt: now() };
+      return (this.handlers?.hostToolPolicy ?? this.hostToolPolicy).call(this, family);
+    },
     botTools(id) {
       this.bot(id);
       const policy = this.toolPolicies.get(id) ?? { family: {}, tool: {} };
@@ -2799,29 +2815,46 @@ export class MockBackend {
         { name: "routine_list", family: "routines", label: "Routines", shortDescription: "List scheduled routines.", def: "deferred" },
         { name: "routine_create", family: "routines", label: "Routines", shortDescription: "Create a scheduled routine.", def: "deferred" },
         { name: "browser_snapshot", family: "browser", label: "Browser", shortDescription: "Read the active browser tab.", def: "deferred" },
+        { name: "payment_request", family: "payments", label: "Payments", shortDescription: "Request a one-time spend approval from Link.", def: "off" },
+        { name: "payment_status", family: "payments", label: "Payments", shortDescription: "Check status of a Link spend request.", def: "off" },
+        { name: "payment_cancel", family: "payments", label: "Payments", shortDescription: "Cancel an open Link spend request.", def: "off" },
+        { name: "payment_fill", family: "payments", label: "Payments", shortDescription: "Fill a checkout form with approved Link credentials.", def: "off" },
       ];
       const byFamily = new Map();
       for (const item of catalog) {
         const toolOverride = policy.tool[item.name];
         const famOverride = policy.family[item.family];
-        const setting = toolOverride ?? famOverride ?? item.def;
-        const source = toolOverride ? "tool" : famOverride ? "family" : "default";
+        const host = (this.handlers?.hostToolPolicy ?? this.hostToolPolicy).call(this, item.family);
+        const setting = toolOverride ?? famOverride ?? (host.source === "host" ? host.setting : item.def);
+        const source = toolOverride ? "tool" : famOverride ? "family" : host.source;
+        const auto = source === "host" ? host.auto : false;
+        const autoReason = source === "host" ? host.reason : null;
         if (!byFamily.has(item.family)) {
-          byFamily.set(item.family, { id: item.family, label: item.label, setting: famOverride ?? null, counts: { total: 0, always: 0, deferred: 0, off: 0 }, tools: [] });
+          byFamily.set(item.family, {
+            id: item.family,
+            label: item.label,
+            setting: famOverride ?? null,
+            hostSetting: host.source === "host" ? host.setting : null,
+            hostAuto: host.source === "host" ? host.auto : false,
+            hostAutoReason: host.source === "host" ? host.reason : null,
+            autoEnabledByLink: !famOverride && host.source === "host" && host.auto && host.reason === "link-wallet" && host.setting === "deferred",
+            counts: { total: 0, always: 0, deferred: 0, off: 0 },
+            tools: [],
+          });
         }
         const f = byFamily.get(item.family);
-        f.tools.push({ name: item.name, family: item.family, shortDescription: item.shortDescription, setting, defaultSetting: item.def, source, usageCount: 0, lastUsed: null });
+        f.tools.push({ name: item.name, family: item.family, shortDescription: item.shortDescription, setting, defaultSetting: item.def, source, auto, autoReason, usageCount: 0, lastUsed: null });
         f.counts.total += 1;
         f.counts[setting] += 1;
       }
       const families = [...byFamily.values()];
       const counts = families.reduce((acc, f) => ({ total: acc.total + f.counts.total, always: acc.always + f.counts.always, deferred: acc.deferred + f.counts.deferred, off: acc.off + f.counts.off }), { total: 0, always: 0, deferred: 0, off: 0 });
-      return { botId: id, families, counts };
+      return { botId: id, families, counts, totals: counts };
     },
     setBotToolPolicy(id, target, setting, options = {}) {
       this.bot(id);
       const policy = this.toolPolicies.get(id) ?? { family: {}, tool: {} };
-      const familyIds = new Set(["memory", "phone", "routines", "browser"]);
+      const familyIds = new Set(["memory", "phone", "routines", "browser", "payments"]);
       const scope = options.scope ?? (familyIds.has(target) ? "family" : "tool");
       if (setting === null || setting === "default") delete policy[scope][target];
       else policy[scope][target] = setting;
@@ -4899,7 +4932,8 @@ export class MockBackend {
     },
     linkWalletStatus() {
       this._linkWallet ??= { connected: false, pending: null };
-      return structuredClone(this._linkWallet);
+      const toolPolicy = (this.handlers?.hostToolPolicy ?? this.hostToolPolicy).call(this, "payments");
+      return structuredClone({ ...this._linkWallet, toolPolicy });
     },
     linkWalletConnectStart() {
       const pending = {
@@ -4915,6 +4949,11 @@ export class MockBackend {
       return structuredClone(pending);
     },
     linkWalletConnectPoll() {
+      this._hostToolPolicy ??= { families: {} };
+      const cur = this._hostToolPolicy.families.payments;
+      if (!cur || cur.auto) {
+        this._hostToolPolicy.families.payments = { setting: "deferred", auto: true, reason: "link-wallet", updatedAt: now() };
+      }
       this._linkWallet = {
         connected: true,
         email: "alex@example.com",
@@ -4928,15 +4967,21 @@ export class MockBackend {
         verificationRequirement: { status: "complete", actionUrl: null },
         pending: null,
       };
-      return { status: "connected", wallet: structuredClone(this._linkWallet) };
+      return { status: "connected", wallet: (this.handlers?.linkWalletStatus ?? this.linkWalletStatus).call(this) };
     },
     linkWalletConnectCancel() {
       this._linkWallet = { connected: false, pending: null };
       return { cancelled: true };
     },
     linkWalletDisconnect() {
+      this._hostToolPolicy ??= { families: {} };
+      const cur = this._hostToolPolicy.families.payments;
+      if (cur?.auto && cur.reason === "link-wallet") {
+        delete this._hostToolPolicy.families.payments;
+      }
       this._linkWallet = { connected: false, pending: null };
-      return { disconnected: true, revoked: true };
+      const toolPolicy = (this.handlers?.hostToolPolicy ?? this.hostToolPolicy).call(this, "payments");
+      return { disconnected: true, revoked: true, toolPolicy };
     },
     linkWalletList() {
       this._linkPayments ??= [];

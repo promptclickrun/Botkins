@@ -294,6 +294,8 @@ for (const name of [
   "setBotIntegrations",
   "botTools",
   "setBotToolPolicy",
+  "hostToolPolicy",
+  "setHostToolPolicy",
   "botMemory",
   "setBotMemory",
   "botLearning",

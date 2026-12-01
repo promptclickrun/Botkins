@@ -1659,13 +1659,24 @@ export type NotificationSettings = {
 
 export type BotToolSetting = "always" | "deferred" | "off";
 
+export type HostToolFamilyPolicy = {
+  family: string;
+  setting: BotToolSetting;
+  source: "host" | "default";
+  auto: boolean;
+  reason: string | null;
+  defaultSetting: BotToolSetting;
+};
+
 export type BotToolEntry = {
   name: string;
   family: string;
   shortDescription: string;
   setting: BotToolSetting;
   defaultSetting: BotToolSetting;
-  source: "tool" | "family" | "default";
+  source: "tool" | "family" | "host" | "default";
+  auto?: boolean;
+  autoReason?: string | null;
   usageCount: number;
   lastUsed: number | null;
 };
@@ -1674,6 +1685,10 @@ export type BotToolFamilySummary = {
   id: string;
   label: string;
   setting: BotToolSetting | null;
+  hostSetting?: BotToolSetting | null;
+  hostAuto?: boolean;
+  hostAutoReason?: string | null;
+  autoEnabledByLink?: boolean;
   counts: {
     total: number;
     always: number;
@@ -2077,7 +2092,7 @@ declare global {
       /** Cancel pending Link OAuth device-flow sign-in. */
       linkWalletConnectCancel(): Promise<{ cancelled: boolean }>;
       /** Revoke and wipe connected Link wallet tokens from the vault. */
-      linkWalletDisconnect(): Promise<{ disconnected: boolean; revoked: boolean }>;
+      linkWalletDisconnect(): Promise<{ disconnected: boolean; revoked: boolean; toolPolicy?: HostToolFamilyPolicy }>;
       /** List recent spend requests from Link (metadata only). */
       linkWalletList(options?: { includeHistory?: boolean }): Promise<Array<Record<string, unknown>>>;
       /** Cancel an open Link spend request by ID. */
@@ -2110,6 +2125,10 @@ declare global {
       botTools(botId: string): Promise<BotToolsSummary>;
       /** Sets a bot's tool policy for a family or individual tool (always, deferred, off, or default/null to clear). */
       setBotToolPolicy(botId: string, target: string, setting: BotToolSetting | "default" | null, options?: { scope?: "family" | "tool" }): Promise<BotToolsSummary>;
+      /** Reads the host-level default for one tool family (or all host family defaults when omitted). */
+      hostToolPolicy(family: string): Promise<HostToolFamilyPolicy>;
+      /** Sets or clears a host-level default for a tool family (always, deferred, off, or default/null to clear). */
+      setHostToolPolicy(family: string, setting: BotToolSetting | "default" | null): Promise<HostToolFamilyPolicy>;
       /**
        * Changes what a bot's Proactive agent is set to (only what `patch` names), or with null forgets it. Needs "proactive-agent-v2";
        * `setUp` and `people` need "proactive-team-v1". The computer checks who calls (desktop/link/proactive-rules.mjs).
@@ -2673,6 +2692,7 @@ export type LinkWalletStatus = {
   } | null;
   lastCheckedAt?: number | null;
   error?: string;
+  toolPolicy?: HostToolFamilyPolicy;
   pending?: {
     id: string;
     userCode: string;
