@@ -28,6 +28,7 @@ import { buildInventory, resolvePrompt } from "../commands.mjs";
 import { SessionStore, resumeOrRecover, serversWithTokens, uuidFor } from "../sessions.mjs";
 import { skillChoices, skillSupport } from "../skills.mjs";
 import { displayValue } from "../../display.mjs";
+import { electronNodeExecutable } from "../../electron-node.mjs";
 import { scrub } from "../../link/credentials.mjs";
 import { DirectMcpOAuth, needsDirectMcpProxy } from "./direct-mcp-oauth.mjs";
 import { describeToolCall } from "./permissions.mjs";
@@ -88,9 +89,10 @@ export function bundledPi() {
  * How to start a Pi program: a script (the bundled Pi) runs on this program's own Node.js, as
  * Node even inside Electron; anything else runs as it is.
  */
-export function launcher(file, args) {
+export function launcher(file, args, runtime) {
   if (!/\.[cm]?js$/.test(file)) return { file, args, env: {} };
-  return { file: process.execPath, args: [RUN_BUNDLED, file, ...args], env: process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {} };
+  const electron = runtime?.electron ?? Boolean(process.versions.electron);
+  return { file: electronNodeExecutable(runtime), args: [RUN_BUNDLED, file, ...args], env: electron ? { ELECTRON_RUN_AS_NODE: "1" } : {} };
 }
 /** Pi's thinking levels. Botkins' efforts are the same words. */
 const LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);

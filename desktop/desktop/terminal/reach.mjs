@@ -16,6 +16,7 @@ import { execFile } from "node:child_process";
 import { accessSync, chmodSync, constants, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { basename, delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { electronNodeExecutable } from "../electron-node.mjs";
 
 const LAUNCHER = "botkins";
 /** The command line's own file. In a packaged app it is the same place: next to `desktop/` (package.json "build.files"). */
@@ -33,12 +34,12 @@ const quoted = (text) => "'" + String(text).replaceAll("'", "'\\''") + "'";
 
 /**
  * The text of the launcher.
- * @param options.node      The program that runs the command line (process.execPath).
+ * @param options.node      The program that runs the command line (electronNodeExecutable()).
  * @param options.cli       The command line's file.
  * @param options.electron  True when `node` is the desktop app's program: it runs as Node for this one command.
  * @param options.app       True for the desktop app's launcher: it sets BOTKINS_LAUNCHED_BY=app for this one command.
  */
-export function launcherText({ node = process.execPath, cli = CLI, electron = !!process.versions.electron, app = false } = {}) {
+export function launcherText({ electron = !!process.versions.electron, node = electronNodeExecutable({ electron }), cli = CLI, app = false } = {}) {
   return "#!/bin/sh\n# Made by Botkins each time it starts. It runs this installation's own command line.\n" + (app ? LAUNCHED_BY + "=app " : "") + (electron ? "ELECTRON_RUN_AS_NODE=1 " : "") + "exec " + quoted(node) + " " + quoted(cli) + ' "$@"\n';
 }
 

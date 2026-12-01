@@ -13,6 +13,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, wr
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BUILT_IN_VALUES, EVENTS, folderReader, handedOn, PLACEHOLDER, pluginStarts, RESERVED } from "./plugin-reading.mjs";
+import { electronNodeExecutable } from "./electron-node.mjs";
 import { shownText } from "./shown-text.mjs";
 
 const MAX_HOOK_OUTPUT = 256_000;
@@ -506,7 +507,7 @@ function serverConfig(plugin, { builtins, expand }, secretValues, server) {
     env.CLAUDE_PLUGIN_DATA = builtins.CLAUDE_PLUGIN_DATA;
     const launcherSpec = Buffer.from(JSON.stringify({ command, args, envKeys: Object.keys(env) })).toString("base64url");
     const launcherEnv = process.versions.electron ? { ...env, ELECTRON_RUN_AS_NODE: "1" } : env;
-    return { type: "stdio", command: process.execPath, args: [MCP_LAUNCHER, launcherSpec], env: launcherEnv, workingDirectory: workingFolder(plugin, server.cwd), tools: ["*"] };
+    return { type: "stdio", command: electronNodeExecutable(), args: [MCP_LAUNCHER, launcherSpec], env: launcherEnv, workingDirectory: workingFolder(plugin, server.cwd), tools: ["*"] };
   }
   // A setting in a URL would become an accidental credential-bearing destination. URLs are
   // catalog metadata and stay literal; only headers receive approved values.
