@@ -4,6 +4,7 @@
 import { AppState } from "react-native";
 import { Activities } from "../../modules/botkins-activity";
 import { lookOf } from "@/data/botLook";
+import { watchFaces } from "@/data/downloadedFaces";
 import { readPanels, readSpaceOnce, watchSpaceContents } from "@/features/spaces/data";
 import { spaceTitle } from "@/features/spaces/logic";
 import { createCoalescedPacer, WIDGET_MIN_INTERVAL_MS, WIDGET_QUIET_MS } from "./activityPace";
@@ -114,6 +115,10 @@ async function freshPanels() {
   }
 }
 
+function syncFaces() {
+  void Activities?.syncWidgetFaces?.().catch(() => {});
+}
+
 let started = false;
 /** Called once when the app starts. */
 export async function startWidgets() {
@@ -125,6 +130,7 @@ export async function startWidgets() {
   } catch {
     // Unreadable: the next write starts it afresh.
   }
+  syncFaces();
   useApp.subscribe((state, before) => {
     if (state.parts.bots !== before.parts.bots || state.parts.chats !== before.parts.chats || state.parts.runs !== before.parts.runs || state.parts.live !== before.parts.live || state.models !== before.models || state.pairing !== before.pairing || state.synced !== before.synced) soon();
     if (state.parts.spaces !== before.parts.spaces) soon();
@@ -133,6 +139,7 @@ export async function startWidgets() {
       void freshPanels();
     }
   });
+  watchFaces(syncFaces);
   watchProviderUsage(soon);
   watchSpaceContents(soon);
   AppState.addEventListener("change", (next) => {

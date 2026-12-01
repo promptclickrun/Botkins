@@ -3,11 +3,14 @@
 // the bot's Botkin, its name, what it is doing in a few words, and how long it has been at it.
 // Tapping opens the chat.
 //
-// The Botkin is drawn the way the app draws it: a picture of the head (assets/<head>-<palette>.png,
-// from scripts/build-widget-assets.mjs) with the eyes on top, in the shape that fits the moment.
-// A bot with its own colors is shown in its character's original ones here.
+// The Botkin is drawn the way the app draws it: bundled heads use pre-rendered kit palettes
+// (assets/<head>-<palette>.png) or composite their 5 layers (assets/<head>-layer-<role>.png) for
+// custom 4-color palettes, and downloaded marketplace faces load their manifest and layers from
+// the shared App Group (`faces/<faceId>/`). Eyes are drawn on top in the shape that fits the moment.
 import ActivityKit
+import ImageIO
 import SwiftUI
+import UIKit
 import WidgetKit
 
 @main
@@ -35,6 +38,195 @@ extension Color {
     var value: UInt64 = 0
     Scanner(string: hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))).scanHexInt64(&value)
     self.init(red: Double((value >> 16) & 0xff) / 255, green: Double((value >> 8) & 0xff) / 255, blue: Double(value & 0xff) / 255)
+  }
+}
+
+extension UIColor {
+  /// "#rrggbb"
+  convenience init(hex: String) {
+    var value: UInt64 = 0
+    Scanner(string: hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))).scanHexInt64(&value)
+    self.init(
+      red: CGFloat((value >> 16) & 0xff) / 255,
+      green: CGFloat((value >> 8) & 0xff) / 255,
+      blue: CGFloat(value & 0xff) / 255,
+      alpha: 1
+    )
+  }
+}
+
+private struct DownloadedFaceManifest: Decodable {
+  struct Geometry: Decodable {
+    let tx: Double, ty: Double, scale: Double, left: Double, right: Double, y: Double
+  }
+  struct Colors: Decodable {
+    let shell: String, ink: String, own: [String]
+  }
+  let geometry: Geometry
+  let colors: Colors
+  let original: String
+  let layers: [String: String]
+}
+
+private final class ManifestBox: NSObject {
+  let value: DownloadedFaceManifest
+  init(_ value: DownloadedFaceManifest) { self.value = value }
+}
+
+/// Resolves head artwork, eye geometry, and ink color for both bundled heads (including custom
+/// 4-color palettes) and downloaded marketplace faces mirrored into the shared App Group.
+private enum BotkinArt {
+  private static let renderSize: CGFloat = 192
+  private static let imageCache: NSCache<NSString, UIImage> = {
+    let cache = NSCache<NSString, UIImage>()
+    cache.countLimit = 48
+    cache.totalCostLimit = 8 * 1024 * 1024
+    return cache
+  }()
+  private static let manifestCache: NSCache<NSString, ManifestBox> = {
+    let cache = NSCache<NSString, ManifestBox>()
+    cache.countLimit = 64
+    return cache
+  }()
+
+  static func isDownloadedFace(_ id: String) -> Bool {
+    guard id.hasPrefix("face-"), id.count == 69 else { return false }
+    return id.dropFirst(5).allSatisfy { ($0 >= "0" && $0 <= "9") || ($0 >= "a" && $0 <= "f") }
+  }
+
+  private static func faceFolder(_ id: String) -> URL? {
+    guard isDownloadedFace(id), let group = Snapshot.appGroupFolder() else { return nil }
+    return group.appendingPathComponent("faces", isDirectory: true).appendingPathComponent(id, isDirectory: true)
+  }
+
+  private static func manifest(for id: String) -> DownloadedFaceManifest? {
+    let key = id as NSString
+    if let cached = manifestCache.object(forKey: key) { return cached.value }
+    guard let folder = faceFolder(id),
+          let data = try? Data(contentsOf: folder.appendingPathComponent("manifest.json")),
+          let decoded = try? JSONDecoder().decode(DownloadedFaceManifest.self, from: data) else { return nil }
+    manifestCache.setObject(ManifestBox(decoded), forKey: key)
+    return decoded
+  }
+
+  static func head(_ id: String) -> BotkinHead? {
+    if let bundled = botkinHeads[id] { return bundled }
+    guard let doc = manifest(for: id) else { return nil }
+    return BotkinHead(
+      tx: doc.geometry.tx,
+      ty: doc.geometry.ty,
+      scale: doc.geometry.scale,
+      left: doc.geometry.left,
+      right: doc.geometry.right,
+      y: doc.geometry.y,
+      ink: doc.colors.ink
+    )
+  }
+
+  static func ink(for look: Look, head: BotkinHead) -> Color {
+    if look.palette == "custom", look.colors.count == 4 {
+      return Color(hex: look.colors[3])
+    }
+    if let paletteInk = botkinPaletteInk[look.palette] {
+      return Color(hex: paletteInk)
+    }
+    return Color(hex: head.ink)
+  }
+
+  static func image(for look: Look) -> UIImage? {
+    if isDownloadedFace(look.head) {
+      let cacheKey = "\(look.head)|\(look.palette)|\(look.colors.joined(separator: ","))" as NSString
+      if let cached = imageCache.object(forKey: cacheKey) { return cached }
+      guard let folder = faceFolder(look.head), let doc = manifest(for: look.head) else { return nil }
+      let tintColors: [String]? =
+        look.palette == "custom" && look.colors.count == 4
+        ? look.colors
+        : botkinPaletteColors[look.palette]
+      let rendered: UIImage?
+      if let tintColors, tintColors.count == 4 {
+        rendered = composite(colors: tintColors) { role in
+          guard let rel = doc.layers[role] else { return nil }
+          let file = URL(fileURLWithPath: rel).lastPathComponent
+          return loadImage(at: folder.appendingPathComponent(file))
+        } ?? loadImage(at: folder.appendingPathComponent(URL(fileURLWithPath: doc.original).lastPathComponent))
+      } else {
+        rendered = loadImage(at: folder.appendingPathComponent(URL(fileURLWithPath: doc.original).lastPathComponent))
+      }
+      if let rendered { store(rendered, forKey: cacheKey) }
+      return rendered
+    }
+
+    if look.palette == "custom", look.colors.count == 4 {
+      let cacheKey = "\(look.head)|custom|\(look.colors.joined(separator: ","))" as NSString
+      if let cached = imageCache.object(forKey: cacheKey) { return cached }
+      if let rendered = composite(colors: look.colors, layer: { role in
+        UIImage(named: "\(look.head)-layer-\(role).png")
+      }) {
+        store(rendered, forKey: cacheKey)
+        return rendered
+      }
+      return UIImage(named: "\(look.head)-original.png")
+    }
+
+    return UIImage(named: "\(look.head)-\(look.palette).png") ?? UIImage(named: "\(look.head)-original.png")
+  }
+
+  private static func store(_ image: UIImage, forKey key: NSString) {
+    let cost = max(1, Int(image.size.width * image.size.height * image.scale * image.scale * 4))
+    imageCache.setObject(image, forKey: key, cost: cost)
+  }
+
+  private static func loadImage(at url: URL) -> UIImage? {
+    let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions as CFDictionary) else {
+      return UIImage(contentsOfFile: url.path)
+    }
+    let thumbOptions: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceShouldCacheImmediately: true,
+      kCGImageSourceThumbnailMaxPixelSize: Int(renderSize),
+    ]
+    guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary) else {
+      return UIImage(contentsOfFile: url.path)
+    }
+    return UIImage(cgImage: cg)
+  }
+
+  /// Composites the 5 Botkin layers (shell, accent, paper tinted with colors[0..2]; shade and rest untinted).
+  private static func composite(colors: [String], layer: (String) -> UIImage?) -> UIImage? {
+    guard colors.count == 4, let shell = layer("shell") else { return nil }
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    format.opaque = false
+    format.preferredRange = .standard
+    let canvas = CGRect(x: 0, y: 0, width: renderSize, height: renderSize)
+    let renderer = UIGraphicsImageRenderer(size: canvas.size, format: format)
+    return renderer.image { _ in
+      drawContained(shell.withTintColor(UIColor(hex: colors[0]), renderingMode: .alwaysOriginal), in: canvas)
+      if let accent = layer("accent") {
+        drawContained(accent.withTintColor(UIColor(hex: colors[1]), renderingMode: .alwaysOriginal), in: canvas)
+      }
+      if let paper = layer("paper") {
+        drawContained(paper.withTintColor(UIColor(hex: colors[2]), renderingMode: .alwaysOriginal), in: canvas)
+      }
+      if let shade = layer("shade") {
+        drawContained(shade, in: canvas)
+      }
+      if let rest = layer("rest") {
+        drawContained(rest, in: canvas)
+      }
+    }
+  }
+
+  private static func drawContained(_ image: UIImage, in bounds: CGRect) {
+    let src = image.size
+    guard src.width > 0, src.height > 0 else { return }
+    let factor = min(bounds.width / src.width, bounds.height / src.height)
+    let w = src.width * factor
+    let h = src.height * factor
+    let target = CGRect(x: bounds.midX - w / 2, y: bounds.midY - h / 2, width: w, height: h)
+    image.draw(in: target)
   }
 }
 
@@ -108,9 +300,9 @@ struct BotkinFace: View {
 
   var body: some View {
     let about = look
-    let palette = UIImage(named: "\(about.head)-\(about.palette).png") == nil ? "original" : about.palette
+    let fallbackHex = about.palette == "custom" && about.colors.count == 4 ? about.colors[0] : "#d7984b"
     ZStack {
-      if let picture = UIImage(named: "\(about.head)-\(palette).png") {
+      if let picture = BotkinArt.image(for: about) {
         if #available(iOS 18.0, *) {
           // On a tinted or clear Home Screen a Botkin draws desaturated, so its face still reads.
           Image(uiImage: picture).resizable().interpolation(.high).widgetAccentedRenderingMode(.desaturated).scaledToFit()
@@ -118,13 +310,13 @@ struct BotkinFace: View {
           Image(uiImage: picture).resizable().interpolation(.high).scaledToFit()
         }
       } else {
-        // A character this build doesn't know: a plain round face still reads as a bot.
-        Circle().fill(Color(hex: "#d7984b"))
+        // A character this build doesn't know or hasn't downloaded yet: a plain round face still reads as a bot.
+        Circle().fill(Color(hex: fallbackHex))
       }
-      if let head = botkinHeads[about.head] {
+      if let head = BotkinArt.head(about.head) {
         Canvas { context, canvas in
           let unit = canvas.width / 256
-          let ink = Color(hex: about.colors.count == 4 ? about.colors[3] : (botkinPaletteInk[palette] ?? head.ink))
+          let ink = BotkinArt.ink(for: about, head: head)
           let style = expression
           func place(_ x: Double, _ y: Double) -> CGPoint {
             CGPoint(x: (head.tx + head.scale * x) * unit, y: (head.ty + head.scale * y) * unit)

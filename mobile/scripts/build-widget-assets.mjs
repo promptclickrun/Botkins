@@ -49,6 +49,27 @@ for (const file of readdirSync("design/botkins-kit/avatars").filter((name) => na
 rmSync("targets/widgets/symbols", { recursive: true, force: true });
 execFileSync("python3", ["scripts/botkin-symbols.py", join(work, "eyes"), "targets/widgets/symbols"], { stdio: "inherit" });
 
+// Layer masks and shading for custom 4-color palettes (BotkinLiveActivity.swift:BotkinFace).
+execFileSync(
+  "python3",
+  [
+    "-c",
+    [
+      "import glob, os, sys",
+      "from PIL import Image",
+      "src, dst, size = sys.argv[1], sys.argv[2], int(sys.argv[3])",
+      "for path in sorted(glob.glob(os.path.join(src, '*.webp'))):",
+      "    stem = os.path.basename(path)[:-5]",
+      "    head, role = stem.rsplit('-', 1)",
+      "    Image.open(path).convert('RGBA').resize((size, size), Image.LANCZOS).save(os.path.join(dst, f'{head}-layer-{role}.png'), 'PNG', optimize=True)",
+    ].join("\n"),
+    "assets/botkins/layers",
+    OUT,
+    String(SIZE),
+  ],
+  { stdio: "inherit" },
+);
+
 // The providers' marks, from the same paths the app draws them with. A mark with one color of its
 // own (Claude's) keeps it; the others are drawn black and tinted by the widget, like a symbol.
 const icon = readFileSync("src/ui/ProviderIcon.tsx", "utf8");
@@ -80,6 +101,9 @@ marks.push("antigravity (picture)");
 console.log("\nmarks: " + marks.join(", "));
 
 const inks = Object.entries(kit.palettes).filter(([, colors]) => colors).map(([name, colors]) => `  "${name.toLowerCase()}": "${colors[3]}",`);
+const paletteColors = Object.entries(kit.palettes)
+  .filter(([, colors]) => colors)
+  .map(([name, colors]) => `  "${name.toLowerCase()}": [${colors.map((c) => `"${c}"`).join(", ")}],`);
 writeFileSync(
   "targets/widgets/BotkinHeads.swift",
   [
@@ -99,6 +123,11 @@ writeFileSync(
     "/// The eye color of each kit palette. Original keeps the head's own.",
     "let botkinPaletteInk: [String: String] = [",
     ...inks,
+    "]",
+    "",
+    "/// The four colors [shell, accent, paper, ink] of each kit palette, for tinting downloaded faces.",
+    "let botkinPaletteColors: [String: [String]] = [",
+    ...paletteColors,
     "]",
     "",
   ].join("\n"),

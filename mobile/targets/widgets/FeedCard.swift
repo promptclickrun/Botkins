@@ -16,7 +16,7 @@ extension CardModel {
   /// A row's Botkin: its look on the card, else the snapshot's, else none (a plain face).
   func look(_ chat: CardChat) -> Look? {
     if let head = chat.head, !head.isEmpty { return Look(head: head, palette: chat.palette ?? "original", eyes: chat.eyes ?? "oval", colors: chat.colors ?? []) }
-    if let id = chat.bot, let bot = bots[id] { return Look(head: bot.head, palette: bot.palette, eyes: bot.eyes) }
+    if let id = chat.bot, let bot = bots[id] { return Look(head: bot.head, palette: bot.palette, eyes: bot.eyes, colors: bot.colors ?? []) }
     return nil
   }
 

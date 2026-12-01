@@ -155,7 +155,7 @@ struct PanelWidgetView: View {
       // The Home Screen: whose it is, the title, the number, the line, and when it last changed.
       VStack(alignment: .leading, spacing: 0) {
         HStack(spacing: 6) {
-          BotkinFace(look: Look(head: panel.head, palette: panel.palette, eyes: panel.eyes), expression: panel.eyes, size: 24)
+          BotkinFace(look: Look(head: panel.head, palette: panel.palette, eyes: panel.eyes, colors: panel.colors ?? []), expression: panel.eyes, size: 24)
           Text(panel.space).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
           Spacer(minLength: 0)
         }

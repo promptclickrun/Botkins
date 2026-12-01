@@ -59,6 +59,8 @@ type Native = {
   answered?(id: string, ok: boolean): Promise<void>;
   /** Saves what the widgets show (JSON, src/state/widgetData.ts) where they read it, and asks iOS to draw them again. */
   setWidgetData?(json: string): Promise<void>;
+  /** Mirrors downloaded marketplace faces into the App Group so widgets and Live Activities can draw them. */
+  syncWidgetFaces?(): Promise<void>;
   /** What the widgets were last given, or null. */
   getWidgetData?(): Promise<string | null>;
   /** The kinds of widget the person has put somewhere ("BotkinsBot", "BotkinsCrew", "BotkinsUsage"). */

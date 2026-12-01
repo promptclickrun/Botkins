@@ -126,3 +126,43 @@ test("the panels a widget can show: pinned spaces first, a space not read again 
   assert.equal("panels" in computerPart(input()), false);
   assert.equal("panels" in computerPart({ ...input(), panels: [] }), false);
 });
+
+test("custom four-color palettes and downloaded faces are preserved on bot and panel widgets", () => {
+  const faceId = "face-" + "a".repeat(64);
+  const custom = ["#2B6CB0", "#F6AD55", "#FFF5EB", "#1A202C"] as const;
+  const looks: Record<string, { head: string; palette: string; eyes?: string; colors?: readonly string[] }> = {
+    mira: { head: faceId, palette: "custom", eyes: "wink", colors: custom },
+    patch: { head: "orbit", palette: "terracotta", eyes: "curious", colors: custom },
+  };
+  const part = computerPart(input({ look: (bot: { id: string }) => looks[bot.id] ?? look() }));
+  const [mira, patch] = part.bots;
+  assert.equal(mira.head, faceId);
+  assert.equal(mira.palette, "custom");
+  assert.equal(mira.eyes, "wink");
+  assert.deepEqual(mira.colors, ["#2b6cb0", "#f6ad55", "#fff5eb", "#1a202c"]);
+  // Non-custom palettes never attach colors.
+  assert.equal(patch.palette, "terracotta");
+  assert.equal("colors" in patch, false);
+
+  // Panels carry their bot's custom colors and downloaded face too.
+  const space = { id: "today", name: "Today", mine: true, by: { id: "owner", name: "Alex" }, pinned: true };
+  const panel = { id: "p1", title: "Status", botId: "mira", updatedAt: NOW - 1000, hidden: false, blocks: [] };
+  const panels = panelParts([space], { today: [panel] }, [{ id: "mira", name: "Mira", role: "Chief of staff" }], (bot) => looks[bot.id] ?? look(), (s) => s.name);
+  assert.equal(panels[0].head, faceId);
+  assert.equal(panels[0].palette, "custom");
+  assert.deepEqual(panels[0].colors, ["#2b6cb0", "#f6ad55", "#fff5eb", "#1a202c"]);
+
+  // Malformed custom colors are dropped rather than written into widgets.json.
+  const bad = computerPart(input({ look: () => ({ head: "beacon", palette: "custom", colors: ["#123", "#222222", "#333333", "#444444"] }) }));
+  assert.equal("colors" in bad.bots[0], false);
+
+  // Snapshot diff catches a custom color change.
+  const snapA = withComputer(undefined, "mac", part, ["mac"], NOW);
+  const altered = computerPart(
+    input({
+      look: (bot: { id: string }) => (bot.id === "mira" ? { head: faceId, palette: "custom", eyes: "wink", colors: ["#111111", "#222222", "#333333", "#444444"] } : looks[bot.id] ?? look()),
+    }),
+  );
+  const snapB = withComputer(undefined, "mac", altered, ["mac"], NOW);
+  assert.equal(sameSnapshot(snapA, snapB), false);
+});
