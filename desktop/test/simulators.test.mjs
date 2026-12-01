@@ -465,6 +465,7 @@ test("multi-hop auto-resolution: Linux host routes omitted, friendly, or stale l
   try {
     const sims = new DeviceSimulators(ws, {
       platform: "linux",
+      exec: async () => ({ code: 1, stdout: "", stderr: "", missing: true }),
       probe: async () => ({
         platform: "linux",
         arch: "x64",

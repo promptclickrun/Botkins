@@ -221,12 +221,22 @@ export function parseEmulatorAvds(text) {
 
 function defaultExec(file, args, { timeout = 15_000, encoding = "utf8", maxBuffer = 8 * 1024 * 1024, env } = {}) {
   return new Promise((resolve) => {
+    let settled = false;
+    let graceTimer = null;
+    const outChunks = [];
+    const errChunks = [];
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      if (graceTimer) clearTimeout(graceTimer);
+      resolve(result);
+    };
     const child = execFile(
       file,
       args,
       { timeout, maxBuffer, encoding, windowsHide: true, ...(env ? { env } : {}) },
       (error, stdout, stderr) => {
-        resolve({
+        finish({
           code: error ? (typeof error.code === "number" ? error.code : 1) : 0,
           stdout: stdout ?? (encoding === "buffer" ? Buffer.alloc(0) : ""),
           stderr: typeof stderr === "string" ? stderr : stderr ? stderr.toString("utf8") : "",
@@ -235,6 +245,28 @@ function defaultExec(file, args, { timeout = 15_000, encoding = "utf8", maxBuffe
         });
       },
     );
+    child.stdout?.on("data", (chunk) => outChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+    child.stderr?.on("data", (chunk) => errChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+    // If a child spawns a detached daemon (such as `adb start-server`) that inherits stdout/stderr,
+    // `execFile` waits for pipe close even after the child exits. Destroy lingering pipes after exit.
+    child.once("exit", (code) => {
+      if (settled) return;
+      graceTimer = setTimeout(() => {
+        if (settled) return;
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        const outBuf = Buffer.concat(outChunks);
+        const errBuf = Buffer.concat(errChunks);
+        finish({
+          code: typeof code === "number" ? code : 1,
+          stdout: encoding === "buffer" ? outBuf : outBuf.toString("utf8"),
+          stderr: errBuf.toString("utf8"),
+          missing: false,
+          timedOut: Boolean(child.killed),
+        });
+      }, 250);
+      graceTimer.unref?.();
+    });
     child.stdin?.end();
   });
 }
