@@ -26,6 +26,10 @@ export const A2UI_LIMITS: {
 
 export const A2UI_BASIC_COMPONENTS: Set<string>;
 export const A2UI_BOTKINS_COMPONENTS: Set<string>;
+export const A2UI_HERO_VARIANTS: Set<string>;
+export const A2UI_HERO_TONES: Set<string>;
+export function isCardDeckStepResolved(status: unknown): boolean;
+export function findNextPendingCardDeckIndex(statuses: readonly unknown[], fromIndex?: number): number;
 export const A2UI_BASIC_ICONS: Set<string>;
 export const A2UI_BASIC_FUNCTIONS: Set<string>;
 export const A2UI_BOTKINS_FUNCTIONS: Set<string>;

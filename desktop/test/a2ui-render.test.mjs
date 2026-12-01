@@ -1178,3 +1178,503 @@ test("Desktop A2uiSurface Phase 2 review fixes: lock-like toggle confirm, fallba
     globalThis.window = prevWin;
   }
 });
+
+test("Desktop A2uiSurface Phase 3: CardDeck progression, HeroArtifact all 8 variants + tones, OptionList inline & sheet picker", async () => {
+  // Verify Light, Mesh, and Dark CSS tokens exist for CardDeck, HeroArtifact tones, and OptionList sheet
+  const css = readFileSync(new URL("../src/a2uiSurface.css", import.meta.url), "utf8");
+  for (const selector of [
+    ".a2ui-deck-rail",
+    ".a2ui-deck-pill.is-active",
+    ".a2ui-deck-check-badge",
+    ".a2ui-deck-done-card",
+    ".a2ui-hero-artifact.hero-tone-lavender",
+    ".a2ui-hero-artifact.hero-tone-sage",
+    ".a2ui-hero-artifact.hero-tone-peach",
+    ".a2ui-hero-artifact.hero-tone-blue",
+    ".a2ui-hero-artifact.hero-tone-neutral",
+    ':root[data-backdrop]:not([data-backdrop="clean"]):not([data-mode="dark"]) .a2ui-hero-artifact.hero-tone-lavender',
+    ':root[data-mode="dark"] .a2ui-hero-artifact.hero-tone-lavender',
+    ".a2ui-option-sheet-backdrop",
+    ".a2ui-option-chip.is-selected",
+  ]) {
+    assert.ok(css.includes(selector), `a2uiSurface.css must define ${selector}`);
+  }
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = { body: { nodeType: 1 }, addEventListener() {}, removeEventListener() {} };
+  globalThis.window = {
+    location: { origin: "http://127.0.0.1:4321" },
+    open() {
+      return null;
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  try {
+    const patches = [];
+    const actions = [];
+    const surface = {
+      surfaceId: "desk-phase3-deck",
+      version: "1.0",
+      updatedAt: 1,
+      catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+      dataModel: {
+        deck: { activeIndex: 0, completed: {} },
+        slot: "thu_10",
+        slotLabel: "Thu 10:00 AM",
+        mergeMode: "squash",
+        prStatus: "pending",
+      },
+      components: [
+        {
+          id: "root",
+          component: "CardDeck",
+          title: "Morning Focus Deck",
+          subtitle: "2 items",
+          activeIndex: { "@path": "/deck/activeIndex" },
+          completedPath: "/deck/completed",
+          allowSkip: true,
+          completeTitle: "All done!",
+          completeSubtitle: "Everything resolved.",
+          steps: [
+            { id: "cal", label: "Calendar", icon: "calendar", child: "step1" },
+            { id: "pr", label: "PR #491", icon: "checkCircle", child: "step2" },
+          ],
+        },
+        { id: "step1", component: "Column", children: ["hero_cal", "sheet_opt", "live_btn"] },
+        {
+          id: "hero_cal",
+          component: "HeroArtifact",
+          variant: "calendar",
+          tone: "lavender",
+          eyebrow: "Tue Apr 21",
+          title: "Design sync conflict",
+          items: [
+            { id: "c1", time: "2:00 PM", label: "Design sync", status: "conflict" },
+            { id: "c2", time: "4:00 PM", label: "Open slot", status: "open" },
+          ],
+        },
+        {
+          id: "sheet_opt",
+          component: "OptionList",
+          presentation: "sheet",
+          title: "Pick a new slot",
+          subtitle: "Everyone is free",
+          triggerLabelTemplate: "Choose time ({{slotLabel}})",
+          confirmLabelTemplate: "Move to {{slotLabel}}",
+          selected: { "@path": "/slot" },
+          labelPath: "/slotLabel",
+          options: [
+            { id: "o1", value: "thu_10", title: "Thu 10:00 AM", subtitle: "Best match", badge: "Best" },
+            { id: "o2", value: "fri_14", title: "Fri 2:00 PM", subtitle: "Open", badge: "Open" },
+          ],
+          action: { event: { name: "move_meeting" } },
+        },
+        {
+          id: "live_btn",
+          component: "Button",
+          variant: "default",
+          labelTemplate: "Booked: {{slotLabel}}",
+          action: { event: { name: "noop" } },
+        },
+        {
+          id: "step2",
+          component: "Column",
+          children: ["hero_pr", "hero_weather", "hero_bill", "hero_home", "hero_habits", "hero_team", "hero_metric", "inline_opt", "pr_row"],
+        },
+        {
+          id: "hero_pr",
+          component: "HeroArtifact",
+          variant: "pr-checks",
+          tone: "sage",
+          title: "Phase 3 PR",
+          additions: 240,
+          deletions: 12,
+          items: [{ id: "k1", label: "Tests", status: "pass" }],
+        },
+        { id: "hero_weather", component: "HeroArtifact", variant: "weather", tone: "peach", title: "Clear skies", value: "74°" },
+        { id: "hero_bill", component: "HeroArtifact", variant: "receipt", tone: "peach", title: "Fiber Internet", value: "$79.00" },
+        { id: "hero_home", component: "HeroArtifact", variant: "home-scene", tone: "sage", title: "Workday", items: [{ id: "d1", label: "Office", status: "on" }] },
+        { id: "hero_habits", component: "HeroArtifact", variant: "habit-rings", tone: "sage", title: "Habits", items: [{ id: "h1", label: "Steps", progress: 75 }] },
+        { id: "hero_team", component: "HeroArtifact", variant: "bot-team", tone: "blue", title: "Team", items: [{ id: "b1", label: "Glory", subtitle: "Partner" }] },
+        { id: "hero_metric", component: "HeroArtifact", variant: "metric-hero", tone: "neutral", title: "Focus", value: "92%", delta: "+4%" },
+        {
+          id: "inline_opt",
+          component: "OptionList",
+          presentation: "inline",
+          title: "Merge method",
+          selected: { "@path": "/mergeMode" },
+          options: [
+            { id: "sq", value: "squash", title: "Squash" },
+            { id: "rb", value: "rebase", title: "Rebase" },
+          ],
+        },
+        {
+          id: "pr_row",
+          component: "ActionRow",
+          title: "Approve PR",
+          status: { "@path": "/prStatus" },
+          actions: [{ id: "ok", label: "Approve", variant: "primary", action: { event: { name: "approve_pr" } } }],
+        },
+      ],
+    };
+
+    const html = renderToStaticMarkup(
+      React.createElement(A2uiSurface, { chatId: "chat-1", surface, rich: true, onAction: async () => {}, onPatchData: async () => {} }),
+    );
+    assert.match(html, /a2ui-deck-rail/);
+    assert.match(html, /hero-tone-lavender/);
+    assert.match(html, /variant-pr-checks/);
+    assert.match(html, /variant-habit-rings/);
+    assert.match(html, /Choose time \(Thu 10:00 AM\)/);
+    assert.match(html, /Booked: Thu 10:00 AM/);
+
+    const props = {
+      chatId: "chat-1",
+      surface,
+      rich: true,
+      onPatchData: async (_cid, p) => patches.push(p),
+      onAction: async (_cid, a) => actions.push(a),
+    };
+    interactiveMod.__resetHooks();
+    const render = () => {
+      interactiveMod.__beginRender();
+      const t = interactiveMod.A2uiSurface(props);
+      interactiveMod.__flushEffects();
+      return t;
+    };
+
+    let tree = render();
+
+    // 1. Open OptionList sheet picker, choose Fri 2:00 PM (staging updates CTA live), and confirm
+    const openSheetBtn = findElements(tree, (el) => el.type === "button" && collectText(el).includes("Choose time (Thu 10:00 AM)"))[0];
+    assert.ok(openSheetBtn);
+    openSheetBtn.props.onClick();
+    tree = render();
+    assert.ok(findElements(tree, (el) => el.props?.role === "dialog").length === 1, "Sheet OptionList must open a dialog picker");
+
+    const friOpt = findElements(tree, (el) => el.type === "button" && el.props?.role === "radio" && collectText(el).includes("Fri 2:00 PM"))[0];
+    assert.ok(friOpt);
+    friOpt.props.onClick();
+    tree = render();
+
+    const confirmSheetBtn = findElements(tree, (el) => el.type === "button" && collectText(el) === "Move to Fri 2:00 PM")[0];
+    assert.ok(confirmSheetBtn, "Sheet CTA must update live to Move to Fri 2:00 PM");
+    await confirmSheetBtn.props.onClick();
+    tree = render();
+
+    // Confirmed sheet patches /slot + /slotLabel, updates live Button.labelTemplate, fires action, and auto-advances deck to step 2
+    assert.ok(patches.some((p) => Array.isArray(p.patches) && p.patches.some((x) => x.path === "/slot" && x.value === "fri_14")));
+    assert.ok(patches.some((p) => Array.isArray(p.patches) && p.patches.some((x) => x.path === "/deck/activeIndex" && x.value === 1)));
+    assert.equal(actions.length, 1);
+    assert.equal(actions[0].name, "move_meeting");
+    assert.ok(collectText(tree).includes("Booked: Fri 2:00 PM"), "External Button.labelTemplate must update live after sheet confirm");
+
+    // 2. Complete final step via ActionRow -> All done! summary card appears
+    const approveBtn = findElements(tree, (el) => el.type === "button" && collectText(el) === "Approve")[0];
+    assert.ok(approveBtn);
+    approveBtn.props.onClick();
+    await Promise.resolve();
+    await Promise.resolve();
+    tree = render();
+    assert.ok(collectText(tree).includes("All done!"), "Completing every step must show the All done! summary card");
+
+    // 3. Review steps brings back the step carousel
+    const reviewBtn = findElements(tree, (el) => el.type === "button" && collectText(el) === "Review steps")[0];
+    assert.ok(reviewBtn);
+    reviewBtn.props.onClick();
+    tree = render();
+    assert.ok(findElements(tree, (el) => el.props?.className?.includes("a2ui-deck-track")).length === 1);
+  } finally {
+    interactiveMod.__resetHooks();
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test("Desktop A2uiSurface Phase 3 review fixes: confirmations, fresh model on commit, failed action gating, inert slides, pr-checks status, and P2 parity", async () => {
+  const css = readFileSync(new URL("../src/a2uiSurface.css", import.meta.url), "utf8");
+  assert.match(css, /\.a2ui-deck-slide\.is-peek\s+\.a2ui-deck-slide-body/, "Inactive deck slides must disable pointer-events in CSS");
+  assert.match(css, /\.a2ui-hero-check-pill\.is-neutral/, "pr-checks neutral status must have muted styling");
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = undefined;
+  globalThis.window = {
+    botkins: {},
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  try {
+    // 1. P1 #1 + #2 + #3 + #5 + #6 + P2 #7 + #9 + #10 + #11 + #12
+    let failAction = true;
+    const events = [];
+    const patches = [];
+    let surface = {
+      surfaceId: "p3-review-desk",
+      version: "1.0",
+      catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+      sendDataModel: true,
+      updatedAt: 1,
+      components: [
+        {
+          id: "root",
+          component: "CardDeck",
+          title: "Critical deck",
+          activeIndex: { "@path": "/deck/activeIndex" },
+          completedPath: "/deck/completed",
+          confirm: { prompt: "Finalize destructive run?", confirmLabel: "Yes, finalize", tone: "negative" },
+          completeActionLabel: "Delete temp",
+          completeAction: { event: { name: "delete_temp" } },
+          steps: [
+            { id: "s1", label: "First", status: "pending", child: "step1" },
+            { id: "s2", label: "Second", status: "pending", child: "step2" },
+            { id: "s3", label: "Third", status: "pending", child: "step3" },
+          ],
+        },
+        {
+          id: "step1",
+          component: "Column",
+          children: ["hero_pr", "hero_habits", "hero_cal", "hero_bots", "hero_metric", "sheet_with_btn", "inline_confirm_opt", "list_wrap"],
+        },
+        {
+          id: "hero_pr",
+          component: "HeroArtifact",
+          variant: "pr-checks",
+          tone: "blue",
+          title: "PR checks",
+          items: [
+            null,
+            { id: "c1", label: "Unit", status: "negative" },
+            { id: "c2", label: "Lint", status: "error" },
+            { id: "c3", label: "Build", status: "pass" },
+            { id: "c4", label: "Custom", status: "skipped" },
+          ],
+        },
+        {
+          id: "hero_habits",
+          component: "HeroArtifact",
+          variant: "habit-rings",
+          tone: "sage",
+          items: [
+            { id: "h1", label: "Water", progress: 75 },
+            { id: "h2", label: "Steps", value: 4000, max: 8000 },
+          ],
+        },
+        { id: "hero_cal", component: "HeroArtifact", variant: "calendar", tone: "lavender", title: "Calendar Title Only", items: [] },
+        { id: "hero_bots", component: "HeroArtifact", variant: "bot-team", tone: "blue", title: "Bot Team Title Only", items: [] },
+        { id: "hero_metric", component: "HeroArtifact", variant: "metric-hero", tone: "neutral", title: "Metric Title Only", value: "42" },
+        {
+          id: "sheet_trigger_btn",
+          component: "Button",
+          child: "sheet_trigger_txt",
+          action: { event: { name: "must_never_fire_on_trigger" } },
+        },
+        { id: "sheet_trigger_txt", component: "Text", text: "Open sheet button" },
+        {
+          id: "sheet_with_btn",
+          component: "OptionList",
+          presentation: "sheet",
+          title: "Pick target",
+          trigger: "sheet_trigger_btn",
+          selected: { "@path": "/choice" },
+          labelPath: "/choiceLabel",
+          completeStep: true,
+          options: [
+            { id: "d1", title: "Disabled First", value: "dis_1", disabled: true },
+            { id: "e1", title: "Enabled Second", value: "en_2" },
+          ],
+          action: {
+            event: {
+              name: "commit_choice",
+              context: { boundChoice: { "@path": "/choice" } },
+            },
+          },
+        },
+        {
+          id: "inline_confirm_opt",
+          component: "OptionList",
+          presentation: "inline",
+          title: "Danger mode",
+          selected: { "@path": "/danger" },
+          confirm: { prompt: "Delete cluster?", confirmLabel: "Confirm delete", tone: "negative" },
+          options: [{ id: "nuke", title: "Delete prod", value: "prod" }],
+          action: { event: { name: "delete_cluster" } },
+        },
+        {
+          id: "list_wrap",
+          component: "List",
+          children: { componentId: "list_item_row", path: "/items" },
+        },
+        {
+          id: "list_item_row",
+          component: "ActionRow",
+          title: { "@path": "name" },
+          actions: [{ id: "go", label: "List Done", variant: "primary", action: { event: { name: "list_done" } } }],
+        },
+        {
+          id: "step2",
+          component: "Text",
+          text: "Second slide body",
+        },
+        {
+          id: "step3",
+          component: "Text",
+          text: "Third slide body",
+        },
+      ],
+      dataModel: {
+        deck: { activeIndex: 0, completed: {} },
+        choice: "old_val",
+        choiceLabel: "Old Label",
+        danger: "",
+        items: [{ name: "Row 0" }],
+      },
+    };
+
+    const makeProps = () => ({
+      chatId: "chat-p3-rev",
+      surface,
+      rich: true,
+      onPatchData: async (_c, payload) => {
+        patches.push(payload);
+      },
+      onAction: async (_c, payload) => {
+        events.push(payload);
+        if (failAction) throw new Error("Simulated failure");
+      },
+    });
+
+    interactiveMod.__resetHooks();
+    const render = () => {
+      interactiveMod.__beginRender();
+      const t = interactiveMod.A2uiSurface(makeProps());
+      interactiveMod.__flushEffects();
+      return t;
+    };
+
+    let tree = render();
+
+    // P1 #5: Inactive slide bodies are inert
+    const inertBodies = findElements(tree, (el) => el.props?.className === "a2ui-deck-slide-body" && el.props?.inert === true);
+    assert.equal(inertBodies.length, 2, "Inactive CardDeck slide bodies must have inert=true");
+
+    // P1 #6: pr-checks renders negative/error as is-fail, pass as is-pass, unknown as is-neutral
+    const checkPills = findElements(tree, (el) => typeof el.props?.className === "string" && el.props.className.includes("a2ui-hero-check-pill"));
+    const pillClassFor = (lbl) => checkPills.find((el) => collectText(el).includes(lbl))?.props?.className || "";
+    assert.ok(pillClassFor("Unit").includes("is-fail"), "negative status must render as is-fail");
+    assert.ok(pillClassFor("Lint").includes("is-fail"), "error status must render as is-fail");
+    assert.ok(pillClassFor("Build").includes("is-pass"), "pass status must render as is-pass");
+    assert.ok(pillClassFor("Custom").includes("is-neutral"), "unknown status must render as is-neutral, not green");
+
+    // P2 #12: habit-rings supports both progress and value/max; titles render without eyebrow
+    const txtAll = collectText(tree);
+    assert.ok(txtAll.includes("75%"), "habit-rings must support progress");
+    assert.ok(txtAll.includes("50%"), "habit-rings must support value/max");
+    assert.ok(txtAll.includes("Calendar Title Only"), "calendar title must render without eyebrow");
+    assert.ok(txtAll.includes("Bot Team Title Only"), "bot-team title must render without eyebrow");
+    assert.ok(txtAll.includes("Metric Title Only"), "metric-hero title must render without eyebrow");
+
+    // P1 #1: Inline OptionList destructive/confirm action arms confirmation before dispatching
+    const nukeOptBtn = findElements(tree, (el) => el.type === "button" && el.props?.role === "radio" && collectText(el).includes("Delete prod"))[0];
+    assert.ok(nukeOptBtn);
+    nukeOptBtn.props.onClick();
+    tree = render();
+    assert.equal(events.length, 0, "Inline OptionList with confirm must not dispatch on first click");
+    assert.ok(collectText(tree).includes("Delete cluster?"), "Inline OptionList must show inline confirmation prompt");
+    const cancelInlineBtn = findElements(tree, (el) => el.type === "button" && collectText(el) === "Cancel")[0];
+    cancelInlineBtn.props.onClick();
+    tree = render();
+
+    // P1 #1: Sheet Button trigger ONLY opens sheet and NEVER fires its own action; P2 #10 picks enabled default
+    const trigBtn = findElements(tree, (el) => el.type === "button" && collectText(el).includes("Open sheet button"))[0];
+    assert.ok(trigBtn);
+    trigBtn.props.onClick();
+    tree = render();
+    assert.equal(events.length, 0, "Button used as OptionList sheet trigger must never fire its own event action");
+    assert.ok(findElements(tree, (el) => el.props?.role === "dialog").length === 1);
+    const sheetConfirmBtn = findElements(tree, (el) => el.type === "button" && el.props?.className === "a2ui-option-sheet-cta")[0];
+    assert.ok(sheetConfirmBtn);
+    assert.ok(collectText(sheetConfirmBtn).includes("Enabled Second"), "Sheet must pick enabled option as default, skipping disabled first option");
+
+    // P1 #3: When triggerAction fails, Desktop OptionList must NOT complete CardDeck step
+    await sheetConfirmBtn.props.onClick();
+    tree = render();
+    assert.equal(events.length, 1);
+    assert.equal(
+      patches.some((p) => Array.isArray(p.patches) && p.patches.some((x) => x.path === "/deck/activeIndex" && x.value === 1)),
+      false,
+      "Failed OptionList action must not advance or complete CardDeck step",
+    );
+
+    // P1 #2: When action succeeds, OptionList sends UPDATED dataModel and @path context (not stale old_val)
+    failAction = false;
+    await sheetConfirmBtn.props.onClick();
+    tree = render();
+    const lastEv = events[events.length - 1];
+    assert.equal(lastEv.name, "commit_choice");
+    assert.equal(lastEv.context.boundChoice, "en_2", "Action @path context must see updated selection, not stale model");
+    assert.equal(lastEv.dataModel.choice, "en_2", "sendDataModel must see updated selection, not stale model");
+    // P2 #7: Step 1 completed in completedPath overrides literal status: "pending" -> advanced to step 2
+    assert.ok(
+      patches.some((p) => Array.isArray(p.patches) && p.patches.some((x) => x.path === "/deck/activeIndex" && x.value === 1)),
+      "Successful OptionList commit must complete step 1 even with literal status: pending",
+    );
+
+    // P2 #8: Live server dataModel update resolving active step 2 auto-advances activeIndex to 2 (step 3)
+    surface = {
+      ...surface,
+      updatedAt: 2,
+      dataModel: {
+        ...surface.dataModel,
+        deck: { activeIndex: 1, completed: { s1: "done", s2: "done" } },
+      },
+    };
+    render(); // flushes surface.dataModel sync effect
+    render(); // flushes CardDeck live auto-advance effect
+    assert.ok(
+      patches.some(
+        (p) =>
+          (p.path === "/deck/activeIndex" && p.value === 2) ||
+          (Array.isArray(p.patches) && p.patches.some((x) => x.path === "/deck/activeIndex" && x.value === 2)),
+      ),
+      "Live dataModel resolving active step 2 must auto-advance activeIndex to step 3",
+    );
+
+    // Resolving final step 3 shows All done! and arms completeAction confirm (P1 #1)
+    surface = {
+      ...surface,
+      updatedAt: 3,
+      dataModel: {
+        ...surface.dataModel,
+        deck: { activeIndex: 2, completed: { s1: "done", s2: "done", s3: "done" } },
+      },
+    };
+    render();
+    tree = render();
+    assert.ok(collectText(tree).includes("All done!"), "Live dataModel resolving final step must show All done! summary");
+    const completeBtn = findElements(tree, (el) => el.type === "button" && collectText(el) === "Delete temp")[0];
+    assert.ok(completeBtn);
+    const prevCount = events.length;
+    completeBtn.props.onClick();
+    tree = render();
+    assert.equal(events.length, prevCount, "CardDeck completeAction with confirm must not fire on first click");
+    assert.ok(collectText(tree).includes("Finalize destructive run?"));
+    const confirmCompleteBtn = findElements(tree, (el) => el.type === "button" && collectText(el) === "Yes, finalize")[0];
+    assert.ok(confirmCompleteBtn);
+    confirmCompleteBtn.props.onClick();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(events.length, prevCount + 1);
+    assert.equal(events[events.length - 1].name, "delete_temp");
+  } finally {
+    interactiveMod.__resetHooks();
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+

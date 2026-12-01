@@ -20,6 +20,8 @@ import { build } from "esbuild";
 import {
   A2UI_BASIC_CATALOG_ID,
   A2UI_BOTKINS_CATALOG_ID,
+  A2UI_HERO_TONES,
+  A2UI_HERO_VARIANTS,
   A2UI_SUPPORTED_CATALOG_IDS,
   A2UI_VERSION,
   applyA2uiMessages,
@@ -28,9 +30,11 @@ import {
   buildRendererFunctionResponseEnvelope,
   evaluateChecks,
   executeRendererFunctionCall,
+  findNextPendingCardDeckIndex,
   getA2uiRendererCapabilities,
   hasUnsupportedA2uiComponent,
   interpolateA2uiTemplate,
+  isCardDeckStepResolved,
   isDestructiveA2uiAction,
   isSafeA2uiMediaUrl,
   isSafeA2uiUrl,
@@ -2435,3 +2439,299 @@ test("Phase 2 helpers: interpolateA2uiTemplate, destructive two-step confirmatio
     tone: "warning",
   });
 });
+
+// ── Phase 3: CardDeck, HeroArtifact & OptionList ───────────────────────────
+
+test("Phase 3 Botkins catalog validates CardDeck, all 8 HeroArtifact variants + 5 tones, OptionList inline/sheet, tree refs, and link-host parity", () => {
+  for (const file of ["a2ui-botkins-catalog.json", "a2ui.mjs", "a2ui.d.mts"]) {
+    const desk = readFileSync(new URL(`../desktop/link/${file}`, import.meta.url));
+    const mob = readFileSync(new URL(`../../mobile/link-host/${file}`, import.meta.url));
+    assert.ok(desk.equals(mob), `desktop/desktop/link/${file} must be byte-identical to mobile/link-host/${file}`);
+  }
+
+  const botkinsCat = JSON.parse(readFileSync(new URL("../desktop/link/a2ui-botkins-catalog.json", import.meta.url), "utf8"));
+  const validatedCat = validateCatalogDefinition(botkinsCat);
+  for (const name of ["CardDeck", "HeroArtifact", "OptionList"]) {
+    assert.ok(validatedCat.components[name], `Botkins catalog must define ${name}`);
+  }
+
+  assert.equal(isCardDeckStepResolved("done"), true);
+  assert.equal(isCardDeckStepResolved("skipped"), true);
+  assert.equal(isCardDeckStepResolved("confirmed"), true);
+  assert.equal(isCardDeckStepResolved("pending"), false);
+  assert.equal(findNextPendingCardDeckIndex(["done", "pending", "pending"], 0), 1);
+  assert.equal(findNextPendingCardDeckIndex(["pending", "done", "done"], 2), 0);
+  assert.equal(findNextPendingCardDeckIndex(["done", "skipped", "confirmed"], 1), -1);
+
+  assert.ok(A2UI_HERO_VARIANTS.has("calendar"));
+  assert.ok(A2UI_HERO_VARIANTS.has("pr-checks"));
+  assert.ok(A2UI_HERO_VARIANTS.has("habit-rings"));
+  assert.deepEqual([...A2UI_HERO_TONES], ["lavender", "sage", "peach", "blue", "neutral"]);
+
+  const messages = [
+    {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "phase3-focus-deck",
+        catalogId: A2UI_BOTKINS_CATALOG_ID,
+        sendDataModel: true,
+        components: [
+          {
+            id: "root",
+            component: "CardDeck",
+            title: "Morning triage",
+            subtitle: "3 quick decisions",
+            activeIndex: { "@path": "/deck/activeIndex" },
+            completedPath: "/deck/completed",
+            allowSkip: true,
+            completeTitle: "All done!",
+            completeSubtitle: "Your morning is clear.",
+            steps: [
+              { id: "cal", label: "Calendar", icon: "calendar", child: "step_cal" },
+              { id: "pr", label: "PR #491", icon: "checkCircle", child: "step_pr" },
+              { id: "home", label: "Home", icon: "home", child: "step_home" },
+            ],
+          },
+          { id: "step_cal", component: "Column", children: ["hero_cal", "opt_sheet", "cta_cal"] },
+          {
+            id: "hero_cal",
+            component: "HeroArtifact",
+            variant: "calendar",
+            tone: "lavender",
+            eyebrow: "Tue · Apr 21",
+            meta: "2 conflicts",
+            title: "Design sync overlaps dentist",
+            items: [
+              { id: "s1", time: "2:00 PM", label: "Design sync", status: "conflict" },
+              { id: "s2", time: "4:00 PM", label: "Open window", status: "open" },
+            ],
+          },
+          {
+            id: "opt_sheet",
+            component: "OptionList",
+            presentation: "sheet",
+            title: "Reschedule design sync",
+            subtitle: "Pick an open slot",
+            triggerLabelTemplate: "Move to {{slotLabel}}",
+            confirmLabelTemplate: "Confirm {{slotLabel}}",
+            selected: { "@path": "/slot" },
+            labelPath: "/slotLabel",
+            options: [
+              { id: "a", value: "thu_10", title: "Thu 10:00 AM", subtitle: "All 4 attendees free", badge: "Best" },
+              { id: "b", value: "fri_14", title: "Fri 2:00 PM", subtitle: "After standup", badge: "Open" },
+            ],
+            action: { event: { name: "reschedule_meeting" } },
+          },
+          {
+            id: "cta_cal",
+            component: "Button",
+            variant: "primary",
+            labelTemplate: "Selected: {{slotLabel}}",
+            action: { event: { name: "confirm_cal" } },
+          },
+          { id: "step_pr", component: "Column", children: ["hero_pr", "opt_inline"] },
+          {
+            id: "hero_pr",
+            component: "HeroArtifact",
+            variant: "pr-checks",
+            tone: "sage",
+            eyebrow: "PR #491",
+            title: "A2UI Living Cards",
+            additions: 412,
+            deletions: 38,
+            items: [
+              { id: "c1", label: "Desktop", status: "pass" },
+              { id: "c2", label: "Mobile", status: "pass" },
+            ],
+          },
+          {
+            id: "opt_inline",
+            component: "OptionList",
+            presentation: "inline",
+            title: "Merge mode",
+            selected: { "@path": "/mergeMode" },
+            options: [
+              { id: "squash", value: "squash", title: "Squash and merge", badge: "Default" },
+              { id: "rebase", value: "rebase", title: "Rebase and merge" },
+            ],
+          },
+          {
+            id: "step_home",
+            component: "Column",
+            children: ["hero_weather", "hero_bill", "hero_home", "hero_habits", "hero_team", "hero_metric"],
+          },
+          { id: "hero_weather", component: "HeroArtifact", variant: "weather", tone: "peach", title: "Rain at 5 PM", value: "68°" },
+          { id: "hero_bill", component: "HeroArtifact", variant: "receipt", tone: "peach", title: "Austin Energy", value: "$142.80" },
+          { id: "hero_home", component: "HeroArtifact", variant: "home-scene", tone: "sage", title: "Evening Scene", items: [{ id: "l1", label: "Porch", status: "on" }] },
+          { id: "hero_habits", component: "HeroArtifact", variant: "habit-rings", tone: "sage", title: "Daily rings", items: [{ id: "h1", label: "Move", progress: 82 }] },
+          { id: "hero_team", component: "HeroArtifact", variant: "bot-team", tone: "blue", title: "Squad", items: [{ id: "b1", label: "Glory", subtitle: "Code" }] },
+          { id: "hero_metric", component: "HeroArtifact", variant: "metric-hero", tone: "neutral", title: "Focus score", value: "94%", delta: "+6%" },
+        ],
+        dataModel: {
+          deck: { activeIndex: 0, completed: {} },
+          slot: "thu_10",
+          slotLabel: "Thu 10:00 AM",
+          mergeMode: "squash",
+        },
+      },
+    },
+  ];
+
+  const applied = applyA2uiMessages([], messages);
+  const surface = applied.surfaces.get("phase3-focus-deck");
+  assert.ok(surface);
+  assert.equal(hasUnsupportedA2uiComponent(surface), false);
+
+  const summary = summarizeA2uiSurface(surface);
+  assert.match(summary.text, /Morning triage/);
+  assert.match(summary.text, /\[ \] Calendar/);
+  assert.match(summary.text, /PR #491 A2UI Living Cards/);
+  assert.match(summary.text, /\* Thu 10:00 AM/);
+  assert.match(summary.text, /Focus score 94%/);
+
+  // Persisting deck progress via chat.a2uiPatchData writes with zero LLM turns
+  const { ws, submitted } = makeFakeWorkspace();
+  const chat = ws.chat("chat-main");
+  chat.messages.push({ role: "assistant", text: "Deck", time: Date.now(), a2uiSurfaces: [surface] });
+  const patched = handleChatA2uiPatchData(
+    ws,
+    chat.id,
+    {
+      surfaceId: "phase3-focus-deck",
+      patches: [
+        { path: "/deck/completed", value: { cal: "confirmed" } },
+        { path: "/deck/activeIndex", value: 1 },
+      ],
+    },
+    "owner",
+  );
+  assert.equal(patched.surface.dataModel.deck.activeIndex, 1);
+  assert.deepEqual(patched.surface.dataModel.deck.completed, { cal: "confirmed" });
+  assert.equal(submitted.length, 0);
+
+  // Reject malformed Phase 3 components and dangling CardDeck step child references
+  assert.throws(
+    () =>
+      applyA2uiMessages([], [
+        {
+          version: "1.0",
+          createSurface: {
+            surfaceId: "bad-deck",
+            catalogId: A2UI_BOTKINS_CATALOG_ID,
+            components: [{ id: "root", component: "CardDeck", steps: [{ id: "s1", label: "One", child: "missing_child" }] }],
+          },
+        },
+      ]),
+    /missing_child/,
+  );
+  assert.throws(
+    () =>
+      validateA2uiMessages([
+        {
+          version: "1.0",
+          createSurface: {
+            surfaceId: "bad-hero",
+            catalogId: A2UI_BOTKINS_CATALOG_ID,
+            components: [{ id: "root", component: "HeroArtifact", variant: "unknown-variant" }],
+          },
+        },
+      ]),
+    /invalid variant/,
+  );
+  assert.throws(
+    () =>
+      validateA2uiMessages([
+        {
+          version: "1.0",
+          createSurface: {
+            surfaceId: "bad-hero-tone",
+            catalogId: A2UI_BOTKINS_CATALOG_ID,
+            components: [{ id: "root", component: "HeroArtifact", variant: "calendar", tone: "neon" }],
+          },
+        },
+      ]),
+    /tone/,
+  );
+  assert.throws(
+    () =>
+      validateA2uiMessages([
+        {
+          version: "1.0",
+          createSurface: {
+            surfaceId: "bad-opt",
+            catalogId: A2UI_BOTKINS_CATALOG_ID,
+            components: [{ id: "root", component: "OptionList", presentation: "drawer", options: [] }],
+          },
+        },
+      ]),
+    /presentation/,
+  );
+});
+
+test("Phase 3 review fixes: fallback completeAction gating, confirm metadata preservation, and literal pending step status", () => {
+  const baseDeckSurface = (completed) => ({
+    surfaceId: "deck-review-summary",
+    catalogId: A2UI_BOTKINS_CATALOG_ID,
+    components: [
+      {
+        id: "root",
+        component: "CardDeck",
+        title: "Release deck",
+        completedPath: "/deck/completed",
+        tone: "negative",
+        confirm: { prompt: "Delete release branch?", confirmLabel: "Yes, delete", tone: "negative" },
+        completeActionLabel: "Delete branch",
+        completeAction: { event: { name: "delete_branch" } },
+        steps: [
+          { id: "s1", label: "Step one", status: "pending", child: "opt_inline" },
+          { id: "s2", label: "Step two", status: "pending", child: "txt_two" },
+        ],
+      },
+      {
+        id: "opt_inline",
+        component: "OptionList",
+        presentation: "inline",
+        title: "Merge target",
+        tone: "warning",
+        confirm: { prompt: "Apply merge target?", confirmLabel: "Apply", tone: "warning" },
+        options: [{ id: "o1", title: "Production", value: "prod" }],
+        action: { event: { name: "apply_target" } },
+      },
+      { id: "txt_two", component: "Text", text: "Done checking" },
+    ],
+    dataModel: { deck: { completed } },
+  });
+
+  // Validator accepts confirm and tone on CardDeck and OptionList
+  assert.equal(
+    validateA2uiMessages([{ version: "1.0", createSurface: baseDeckSurface({}) }]).length,
+    1,
+  );
+
+  // While any step is pending, fallback summary omits completeAction and keeps OptionList confirm metadata
+  const partialSummary = summarizeA2uiSurface(baseDeckSurface({ s1: "done" }));
+  assert.match(partialSummary.text, /1\. \[x\] Step one/, "completedPath must resolve a step even with literal status: pending");
+  assert.match(partialSummary.text, /2\. \[ \] Step two/);
+  assert.equal(
+    partialSummary.actions.some((a) => a.componentId === "root:complete"),
+    false,
+    "Fallback CardDeck must not expose completeAction while steps are pending",
+  );
+  const optAct = partialSummary.actions.find((a) => a.componentId === "opt_inline");
+  assert.ok(optAct);
+  assert.equal(optAct.tone, "warning");
+  assert.equal(optAct.title, "Merge target");
+  assert.deepEqual(optAct.confirm, { prompt: "Apply merge target?", confirmLabel: "Apply", tone: "warning" });
+
+  // Once every step is resolved, fallback exposes completeAction with confirm, tone, and title
+  const fullSummary = summarizeA2uiSurface(baseDeckSurface({ s1: "done", s2: "skipped" }));
+  assert.match(fullSummary.text, /1\. \[x\] Step one/);
+  assert.match(fullSummary.text, /2\. \[x\] Step two/);
+  const completeAct = fullSummary.actions.find((a) => a.componentId === "root:complete");
+  assert.ok(completeAct, "Fallback CardDeck must expose completeAction once all steps are resolved");
+  assert.equal(completeAct.tone, "negative");
+  assert.equal(completeAct.title, "Release deck");
+  assert.deepEqual(completeAct.confirm, { prompt: "Delete release branch?", confirmLabel: "Yes, delete", tone: "negative" });
+});
+
+

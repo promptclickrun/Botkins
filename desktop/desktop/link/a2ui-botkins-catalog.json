@@ -3,9 +3,9 @@
   "$id": "https://botkins.app/a2ui/catalog/v1.json",
   "protocolVersion": "1.0",
   "title": "Botkins A2UI Catalog v1",
-  "description": "Botkins native UI components and functions extending the A2UI v1.0 Basic Catalog for avatars, status badges, KPI metrics, progress bars, data charts, tables, task cards, approval cards, and living-card primitives (ScheduleStrip, Checklist, ActionRow, PipelineStepper, TriageList, ControlGrid, CompareCards, SlotGrid).",
+  "description": "Botkins native UI components and functions extending the A2UI v1.0 Basic Catalog for avatars, status badges, KPI metrics, progress bars, data charts, tables, task cards, approval cards, tactile CardDeck containers, HeroArtifact mini-widgets, inline/sheet OptionList pickers, and living-card primitives (ScheduleStrip, Checklist, ActionRow, PipelineStepper, TriageList, ControlGrid, CompareCards, SlotGrid).",
   "catalogId": "https://botkins.app/a2ui/catalog/v1.json",
-  "instructions": "Use the Botkins Catalog alongside the A2UI Basic Catalog by setting catalogId on createSurface or @catalogId on individual components. Prefer Botkins living-card primitives (ScheduleStrip, Checklist, ActionRow, PipelineStepper, TriageList, ControlGrid, CompareCards, SlotGrid, BotAvatar, Badge, StatusBadge, Metric, Progress, Chart, Table, TaskCard, ApprovalCard, NutritionFacts) for interactive briefs, approvals, pipelines, triage lists, smart-home/habit controls, comparison pickers, slot selectors, and food nutrition labels.",
+  "instructions": "Use the Botkins Catalog alongside the A2UI Basic Catalog by setting catalogId on createSurface or @catalogId on individual components. Prefer Botkins living-card primitives (CardDeck, HeroArtifact, OptionList, ScheduleStrip, Checklist, ActionRow, PipelineStepper, TriageList, ControlGrid, CompareCards, SlotGrid, BotAvatar, Badge, StatusBadge, Metric, Progress, Chart, Table, TaskCard, ApprovalCard, NutritionFacts) for focus decks, rich card headers, bottom-sheet or inline option pickers, interactive briefs, approvals, pipelines, triage lists, smart-home/habit controls, comparison pickers, slot selectors, and food nutrition labels.",
   "$defs": {
     "anyComponent": {
       "oneOf": [
@@ -26,7 +26,10 @@
         { "$ref": "#/components/TriageList" },
         { "$ref": "#/components/ControlGrid" },
         { "$ref": "#/components/CompareCards" },
-        { "$ref": "#/components/SlotGrid" }
+        { "$ref": "#/components/SlotGrid" },
+        { "$ref": "#/components/CardDeck" },
+        { "$ref": "#/components/HeroArtifact" },
+        { "$ref": "#/components/OptionList" }
       ]
     },
     "anyFunction": {
@@ -40,6 +43,11 @@
     "Tone": {
       "type": "string",
       "enum": ["neutral", "positive", "warning", "negative", "accent"],
+      "default": "neutral"
+    },
+    "HeroTone": {
+      "type": "string",
+      "enum": ["lavender", "sage", "peach", "blue", "neutral"],
       "default": "neutral"
     },
     "ActionConfirm": {
@@ -351,6 +359,113 @@
         "action": { "$ref": "common_types.json#/$defs/Action" }
       },
       "required": ["component", "days"]
+    },
+    "CardDeck": {
+      "type": "object",
+      "description": "Tactile step-by-step focus deck with a segmented top progress rail (active pill + completed checkmarks), peeking horizontal card carousel, automatic advance on completion or skip, an All done! completion summary card, and persisted progress via chat.a2uiPatchData.",
+      "properties": {
+        "component": { "const": "CardDeck" },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "subtitle": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "activeIndex": { "$ref": "common_types.json#/$defs/DynamicNumber" },
+        "completedPath": { "type": "string" },
+        "autoAdvance": { "$ref": "common_types.json#/$defs/DynamicBoolean" },
+        "allowSkip": { "$ref": "common_types.json#/$defs/DynamicBoolean" },
+        "skipLabel": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "completeTitle": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "completeSubtitle": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "completeAction": { "$ref": "common_types.json#/$defs/Action" },
+        "completeActionLabel": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "tone": { "$ref": "#/$defs/Tone" },
+        "confirm": { "$ref": "#/$defs/ActionConfirm" },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "label": { "$ref": "common_types.json#/$defs/DynamicString" },
+              "icon": { "$ref": "common_types.json#/$defs/DynamicString" },
+              "subtitle": { "$ref": "common_types.json#/$defs/DynamicString" },
+              "status": { "$ref": "common_types.json#/$defs/DynamicString" },
+              "skippable": { "$ref": "common_types.json#/$defs/DynamicBoolean" },
+              "child": { "$ref": "common_types.json#/$defs/Child" }
+            },
+            "required": ["id", "label", "child"]
+          }
+        }
+      },
+      "required": ["component", "steps"]
+    },
+    "HeroArtifact": {
+      "type": "object",
+      "description": "Visual mini-widget header for deck steps and cards with pastel/glass tone surfaces across Light, Mesh, and Dark themes.",
+      "properties": {
+        "component": { "const": "HeroArtifact" },
+        "variant": {
+          "type": "string",
+          "enum": [
+            "calendar",
+            "weather",
+            "alert",
+            "receipt",
+            "bill",
+            "pr-checks",
+            "home-scene",
+            "habit-rings",
+            "bot-team",
+            "metric-hero"
+          ]
+        },
+        "tone": { "$ref": "#/$defs/HeroTone" },
+        "eyebrow": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "meta": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "subtitle": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "value": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "delta": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "badge": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "badgeTone": { "$ref": "#/$defs/Tone" },
+        "icon": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "additions": { "$ref": "common_types.json#/$defs/DynamicNumber" },
+        "deletions": { "$ref": "common_types.json#/$defs/DynamicNumber" },
+        "items": { "$ref": "common_types.json#/$defs/DynamicValue" }
+      },
+      "required": ["component", "variant"]
+    },
+    "OptionList": {
+      "type": "object",
+      "description": "Selectable option list supporting inline display or a blurred bottom-sheet (Mobile) / modal popover (Desktop) picker with lime active-pill chips, bound @path updates via chat.a2uiPatchData, and live Button labelTemplate updates.",
+      "properties": {
+        "component": { "const": "OptionList" },
+        "presentation": {
+          "type": "string",
+          "enum": ["inline", "sheet"],
+          "default": "inline"
+        },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "subtitle": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "trigger": { "$ref": "common_types.json#/$defs/Child" },
+        "triggerLabel": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "triggerLabelTemplate": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "triggerVariant": {
+          "type": "string",
+          "enum": ["button", "row"],
+          "default": "button"
+        },
+        "confirmLabel": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "confirmLabelTemplate": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "options": { "$ref": "common_types.json#/$defs/DynamicValue" },
+        "selected": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "labelPath": { "type": "string" },
+        "completeStep": { "$ref": "common_types.json#/$defs/DynamicBoolean" },
+        "tone": { "$ref": "#/$defs/Tone" },
+        "confirm": { "$ref": "#/$defs/ActionConfirm" },
+        "action": { "$ref": "common_types.json#/$defs/Action" }
+      },
+      "required": ["component", "options"]
     }
   },
   "functions": {
