@@ -2186,6 +2186,370 @@ test("Round-2 #1, #5, #7 regressions: sparse duplicate retrieval, strict approve
   assert.equal(liveAudit.mode, "unconfirmed_live");
 });
 
+test("Real Link test-mode SpendRequest fixture (no test/livemode fields) passes safely while preserving mode/terms guards and secret-free mismatch logs", async (t) => {
+  // Real Link SpendRequest response shape (verified against stripe/link-cli TS/Python/Go SDKs,
+  // Stripe docs, and live `botkins payments list` output): `test` is create-only and Link omits
+  // both `test` and `livemode` from POST/GET SpendRequest responses.
+  const REAL_LINK_TEST_CREATED = {
+    id: "lsrq_1UhjSyFfmJsnibjxNKux9MOb",
+    status: "created",
+    amount: 100,
+    currency: "usd",
+    credential_type: "card",
+    merchant_name: "Botkins test merchant",
+    merchant_url: "https://botkins.app",
+    expires_at: 1796707140,
+    created_at: "2026-12-01T05:19:00Z",
+    updated_at: "2026-12-01T05:19:00Z",
+  };
+  const SECRET_CONTEXT =
+    "Testing Link test-mode payment request for Botkins test merchant with secret marker CTX_SECRET_DO_NOT_LOG_9876543210.";
+  const TEST_PAN = "4000009990001984";
+  const TEST_CVC = "739";
+
+  let postResponse = () => ({ status: 200, body: REAL_LINK_TEST_CREATED });
+  let getResponse = () => ({
+    status: 200,
+    body: {
+      ...REAL_LINK_TEST_CREATED,
+      status: "approved",
+      card: {
+        id: "card_test_1",
+        brand: "visa",
+        number: TEST_PAN,
+        exp_month: 12,
+        exp_year: 2028,
+        cvc: TEST_CVC,
+      },
+    },
+  });
+
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const url = new URL(req.url, "http://127.0.0.1");
+
+    if (req.method === "POST" && url.pathname === "/device/code") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          device_code: "dev_real_test",
+          user_code: "TEST-1000",
+          verification_uri: "https://login.link.com/device",
+          verification_uri_complete: "https://login.link.com/device?user_code=TEST-1000",
+          expires_in: 600,
+          interval: 1,
+        }),
+      );
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/device/token") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          access_token: "link_at_real_test",
+          refresh_token: "link_rt_real_test",
+          token_type: "Bearer",
+          expires_in: 3600,
+        }),
+      );
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/userinfo") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          id: "usr_real_test",
+          email: "colt@example.com",
+          name: "Colt",
+          default_spend_request_currency: "usd",
+          agent_wallet_spend_limits: {
+            per_transaction: { limit: 50000 },
+            daily: { limit: 500000, used: 0, remaining: 500000 },
+            thirty_day: { limit: 2000000, used: 0, remaining: 2000000 },
+          },
+          agent_wallet_step_up: { status: "complete", action_url: null },
+        }),
+      );
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/spend_requests") {
+      const sentBody = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+      const out = postResponse(sentBody);
+      res.writeHead(out.status, { "content-type": "application/json" });
+      res.end(JSON.stringify(out.body));
+      return;
+    }
+    if (req.method === "POST" && url.pathname.endsWith("/request_approval")) {
+      const id = url.pathname.split("/")[2];
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ id, approval_url: `https://app.link.com/activity/approve/${id}` }));
+      return;
+    }
+    if (req.method === "GET" && url.pathname.startsWith("/spend_requests/")) {
+      const id = url.pathname.split("/").pop();
+      const out = getResponse(id, url);
+      res.writeHead(out.status, { "content-type": "application/json" });
+      res.end(JSON.stringify(out.body));
+      return;
+    }
+    res.writeHead(404);
+    res.end("not found");
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const dir = mkdtempSync(join(tmpdir(), "botkins-pay-real-test-"));
+  t.after(() => {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const logs = [];
+  const vault = new Vault(dir);
+  const wallet = new LinkWallet({
+    dir,
+    vault,
+    authBaseUrl: baseUrl,
+    apiBaseUrl: baseUrl,
+    log: (line) => logs.push(String(line)),
+  });
+  const conn = await wallet.startConnect();
+  await wallet.pollConnect(conn.id);
+
+  const baseInput = {
+    credentialType: "card",
+    test: true,
+    amount: 100,
+    currency: "usd",
+    merchantName: "Botkins test merchant",
+    merchantUrl: "https://botkins.app",
+    context: SECRET_CONTEXT,
+    idempotencyKey: "gordie-payments-test-2026-11-30",
+  };
+
+  // 1. Real Link test-mode response (no `test` / `livemode`) succeeds on fresh POST
+  let capturedPostBody = null;
+  postResponse = (sentBody) => {
+    capturedPostBody = sentBody;
+    return { status: 200, body: REAL_LINK_TEST_CREATED };
+  };
+  const created = await wallet.createSpendRequest(baseInput);
+  assert.equal(capturedPostBody.test, true, "POST body must send test: true");
+  assert.equal(created.request.id, REAL_LINK_TEST_CREATED.id);
+  assert.equal(created.duplicate, false);
+  assert.equal(created.providerModeConfirmed, false);
+  assert.equal(logs.length, 0);
+
+  // 2. Real live-mode indicators MUST STILL NEVER pass as test (and vice versa),
+  //    and every mismatch must log the exact field without leaking any secrets.
+  const mismatchCases = [
+    {
+      name: "explicit livemode: true on test request",
+      input: baseInput,
+      body: { ...REAL_LINK_TEST_CREATED, livemode: true, context: SECRET_CONTEXT },
+      field: "test_mode",
+      reason: "livemode_flag_mismatch",
+    },
+    {
+      name: "explicit test: false on test request",
+      input: baseInput,
+      body: { ...REAL_LINK_TEST_CREATED, test: false },
+      field: "test_mode",
+      reason: "test_flag_mismatch",
+    },
+    {
+      name: "non-boolean livemode on test request",
+      input: baseInput,
+      body: { ...REAL_LINK_TEST_CREATED, livemode: 1 },
+      field: "test_mode",
+      reason: "invalid_livemode_flag_type",
+    },
+    {
+      name: "explicit test: true on live request",
+      input: { ...baseInput, test: false },
+      body: { ...REAL_LINK_TEST_CREATED, test: true },
+      field: "test_mode",
+      reason: "test_flag_mismatch",
+    },
+    {
+      name: "amount mismatch",
+      input: baseInput,
+      body: { ...REAL_LINK_TEST_CREATED, amount: 250 },
+      field: "amount",
+      reason: "mismatch",
+    },
+    {
+      name: "currency mismatch",
+      input: baseInput,
+      body: { ...REAL_LINK_TEST_CREATED, currency: "eur" },
+      field: "currency",
+      reason: "mismatch",
+    },
+    {
+      name: "merchant_url origin mismatch (www subdomain)",
+      input: baseInput,
+      body: { ...REAL_LINK_TEST_CREATED, merchant_url: "https://www.botkins.app" },
+      field: "merchant_url",
+      reason: "origin_mismatch",
+    },
+    {
+      name: "credential_type mismatch",
+      input: baseInput,
+      body: { ...REAL_LINK_TEST_CREATED, credential_type: "link_pay_token" },
+      field: "credential_type",
+      reason: "mismatch",
+    },
+  ];
+
+  for (const tc of mismatchCases) {
+    logs.length = 0;
+    postResponse = () => ({ status: 200, body: { ...tc.body, card: { number: TEST_PAN, cvc: TEST_CVC } } });
+    await assert.rejects(
+      () => wallet.createSpendRequest(tc.input),
+      (err) =>
+        err.code === "spend_request_terms_mismatch" &&
+        err.details?.field === tc.field &&
+        err.details?.reason === tc.reason,
+      `${tc.name} must fail with spend_request_terms_mismatch`,
+    );
+    assert.equal(logs.length, 1, `${tc.name} must log one diagnostic line`);
+    assert.match(logs[0], new RegExp(`field=${tc.field}\\b`));
+    assert.match(logs[0], new RegExp(`reason=${tc.reason}\\b`));
+    assert.equal(logs[0].includes(TEST_PAN), false, "mismatch log must never leak PAN");
+    assert.equal(logs[0].includes(TEST_CVC), false, "mismatch log must never leak CVC");
+    assert.equal(logs[0].includes("CTX_SECRET_DO_NOT_LOG"), false, "mismatch log must never leak context");
+  }
+
+  // 3. Pre-existing 409 duplicate_spend_request for test: true WITHOUT explicit test/livemode
+  //    must STILL fail closed so a pre-existing live spend request cannot be adopted as test.
+  logs.length = 0;
+  postResponse = () => ({
+    status: 409,
+    body: {
+      error: {
+        code: "duplicate_spend_request",
+        duplicate_spend_request: REAL_LINK_TEST_CREATED,
+      },
+    },
+  });
+  await assert.rejects(
+    () => wallet.createSpendRequest(baseInput),
+    (err) =>
+      err.code === "duplicate_spend_request_conflict" &&
+      err.details?.field === "test_mode" &&
+      err.details?.reason === "unconfirmed_duplicate_test_mode",
+  );
+  assert.equal(logs.length, 1);
+  assert.match(logs[0], /field=test_mode reason=unconfirmed_duplicate_test_mode duplicate=true/);
+
+  // 4. End-to-end AgentPayments payment_request -> payment_fill with real Link test-mode fixture
+  //    (no `test` or `livemode` on create OR retrieve) succeeds and logs mode="unconfirmed_test",
+  //    while an explicit livemode: true on retrieve still refuses fill.
+  logs.length = 0;
+  postResponse = () => ({ status: 200, body: REAL_LINK_TEST_CREATED });
+  const bot = { id: "bot-real-test", name: "Gordie" };
+  const chat = { id: "chat-real-test", messages: [] };
+  const run = { chatId: chat.id, a2uiSurfaces: [] };
+  const task = { stopped: false, ended: false };
+  const fakeWs = {
+    closing: false,
+    active: new Map([[chat.id, task]]),
+    state: { runs: [run] },
+    save: () => {},
+    chat: () => chat,
+    accessForTurn: () => ({ member: false }),
+    peopleOf: () => ({ invited: [] }),
+    secureInputs: {
+      rememberSecrets: () => {},
+      scrubRecent: (text) => String(text),
+    },
+  };
+  let cardFillCalls = 0;
+  const fakeBridge = {
+    devices: () => [{ id: "ext_real_test", name: "Chrome", connected: true, enabled: true }],
+    call: async (name) =>
+      name === "browser_tabs"
+        ? { tabs: [{ id: 22, url: "https://botkins.app/checkout", title: "Botkins Test Checkout" }] }
+        : {},
+    paymentCardFill: async () => {
+      cardFillCalls += 1;
+      return {
+        filled: true,
+        filledFields: ["number", "expiry", "cvc"],
+        frameCount: 1,
+        submitted: true,
+        secretTabProtected: true,
+        pageTotal: 100,
+      };
+    },
+  };
+  const payments = new AgentPayments(fakeWs, {
+    linkWallet: () => wallet,
+    browserTools: () => fakeBridge,
+    pollIntervalMs: 1,
+    pollTimeoutMs: 5000,
+  });
+  const tools = Object.fromEntries(payments.tools(bot, chat, run, task).map((tool) => [tool.name, tool]));
+
+  const reqOut = JSON.parse(await tools.payment_request.handler(baseInput));
+  assert.equal(reqOut.id, REAL_LINK_TEST_CREATED.id);
+  assert.equal(reqOut.status, "approved");
+
+  // Explicit livemode: true on retrieved spend request MUST refuse payment_fill and log field=test_mode
+  getResponse = () => ({
+    status: 200,
+    body: {
+      ...REAL_LINK_TEST_CREATED,
+      status: "approved",
+      livemode: true,
+      card: { id: "card_live_bad", brand: "visa", number: TEST_PAN, exp_month: 12, exp_year: 2028, cvc: TEST_CVC },
+    },
+  });
+  await assert.rejects(
+    () => tools.payment_fill.handler({ handle: reqOut.handle, tabId: 22, submit: true }),
+    /livemode flag does not match/i,
+  );
+  assert.equal(cardFillCalls, 0);
+  assert.ok(logs.some((l) => l.includes("field=test_mode") && l.includes("reason=livemode_flag_mismatch")));
+  assert.equal(logs.some((l) => l.includes(TEST_PAN) || l.includes(TEST_CVC)), false);
+
+  // Real Link approved response (no `test`/`livemode`) succeeds on payment_fill and records unconfirmed_test
+  getResponse = () => ({
+    status: 200,
+    body: {
+      ...REAL_LINK_TEST_CREATED,
+      status: "approved",
+      card: { id: "card_test_1", brand: "visa", number: TEST_PAN, exp_month: 12, exp_year: 2028, cvc: TEST_CVC },
+    },
+  });
+  const fillOut = JSON.parse(await tools.payment_fill.handler({ handle: reqOut.handle, tabId: 22, submit: true }));
+  assert.equal(fillOut.applied, true);
+  assert.equal(cardFillCalls, 1);
+
+  const auditLines = readFileSync(join(dir, "payments-audit.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  const createdAudit = auditLines.find(
+    (e) => e.action === "created" && e.spendRequestId === REAL_LINK_TEST_CREATED.id,
+  );
+  assert.ok(createdAudit);
+  assert.equal(createdAudit.test, true);
+  assert.equal(createdAudit.providerModeConfirmed, false);
+  assert.equal(createdAudit.mode, "unconfirmed_test");
+
+  const fillAudit = auditLines.find(
+    (e) => e.action === "filled_and_submitted" && e.spendRequestId === REAL_LINK_TEST_CREATED.id,
+  );
+  assert.ok(fillAudit);
+  assert.equal(fillAudit.test, true);
+  assert.equal(fillAudit.providerModeConfirmed, false);
+  assert.equal(fillAudit.mode, "unconfirmed_test");
+});
+
+
 
 
 

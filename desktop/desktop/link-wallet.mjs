@@ -616,9 +616,47 @@ function normalizeUserInfo(raw, { allowLoopback = false } = {}) {
   };
 }
 
-function spendRequestTermsMatch(req, expected) {
-  if (!isPlainObject(req)) return false;
-  if (typeof req.id !== "string" || !req.id.trim()) return false;
+const SAFE_SPEND_REQUEST_DIAGNOSTIC_KEYS = [
+  "id",
+  "status",
+  "amount",
+  "currency",
+  "credential_type",
+  "merchant_name",
+  "merchant_url",
+  "merchant_account_id",
+  "test",
+  "livemode",
+  "expires_at",
+  "created_at",
+  "updated_at",
+];
+
+function safeSpendRequestIdForLog(req) {
+  if (!isPlainObject(req) || typeof req.id !== "string") return "unknown";
+  const trimmed = req.id.trim();
+  return /^(?:lsrq|sr|si)_[A-Za-z0-9_-]{1,80}$/.test(trimmed) ? trimmed : "redacted";
+}
+
+function formatTermsMismatchLog(check, req, expected, { duplicate = false } = {}) {
+  const safeId = safeSpendRequestIdForLog(req);
+  const presentFields = isPlainObject(req)
+    ? SAFE_SPEND_REQUEST_DIAGNOSTIC_KEYS.filter((k) => req[k] !== undefined)
+    : [];
+  const expectedType = typeof expected?.credentialType === "string" && VALID_CREDENTIAL_TYPES.has(expected.credentialType)
+    ? expected.credentialType
+    : "unknown";
+  return (
+    `[link-wallet] spend_request_terms_mismatch: ` +
+    `field=${check.field} reason=${check.reason} duplicate=${duplicate} ` +
+    `spendRequestId=${safeId} expectedCredentialType=${expectedType} ` +
+    `expectedTest=${expected?.test === true} presentFields=${presentFields.join(",") || "none"}`
+  );
+}
+
+function checkSpendRequestTerms(req, expected, { requireExplicitTestMode = false } = {}) {
+  if (!isPlainObject(req)) return { ok: false, field: "response", reason: "not_an_object" };
+  if (typeof req.id !== "string" || !req.id.trim()) return { ok: false, field: "id", reason: "missing" };
   if (
     req.amount === null ||
     req.amount === undefined ||
@@ -626,26 +664,32 @@ function spendRequestTermsMatch(req, expected) {
     !Number.isInteger(Number(req.amount)) ||
     Number(req.amount) !== Number(expected.amount)
   ) {
-    return false;
+    const missing = req.amount === null || req.amount === undefined || req.amount === "";
+    return { ok: false, field: "amount", reason: missing ? "missing" : "mismatch" };
   }
   if (
     typeof req.currency !== "string" ||
     !req.currency.trim() ||
     req.currency.trim().toLowerCase() !== String(expected.currency || "").trim().toLowerCase()
   ) {
-    return false;
+    const missing = typeof req.currency !== "string" || !req.currency.trim();
+    return { ok: false, field: "currency", reason: missing ? "missing" : "mismatch" };
   }
   const expectedType = typeof expected.credentialType === "string" ? expected.credentialType.trim() : "";
   const reqType = typeof req.credential_type === "string" ? req.credential_type.trim() : "";
-  if (!expectedType || reqType !== expectedType) return false;
+  if (!expectedType || reqType !== expectedType) {
+    return { ok: false, field: "credential_type", reason: reqType ? "mismatch" : "missing" };
+  }
   if (expectedType === "card") {
-    if (typeof req.merchant_url !== "string" || !req.merchant_url.trim() || !expected.merchantUrl) return false;
+    if (typeof req.merchant_url !== "string" || !req.merchant_url.trim() || !expected.merchantUrl) {
+      return { ok: false, field: "merchant_url", reason: "missing" };
+    }
     try {
       const a = new URL(req.merchant_url);
       const b = new URL(expected.merchantUrl);
-      if (a.origin !== b.origin) return false;
+      if (a.origin !== b.origin) return { ok: false, field: "merchant_url", reason: "origin_mismatch" };
     } catch {
-      return false;
+      return { ok: false, field: "merchant_url", reason: "invalid_url" };
     }
   } else if (expectedType === "link_pay_token") {
     if (
@@ -654,18 +698,35 @@ function spendRequestTermsMatch(req, expected) {
       !expected.merchantAccountId ||
       req.merchant_account_id.trim() !== String(expected.merchantAccountId).trim()
     ) {
-      return false;
+      const missing = typeof req.merchant_account_id !== "string" || !req.merchant_account_id.trim();
+      return { ok: false, field: "merchant_account_id", reason: missing ? "missing" : "mismatch" };
     }
   } else {
-    return false;
+    return { ok: false, field: "credential_type", reason: "unsupported" };
   }
+  // Link's SpendRequest response schema omits both `test` and `livemode` (`test` is a create-only
+  // request field). Enforce any returned flag strictly so a live-mode response never passes as test
+  // (or vice versa), and require explicit confirmation when adopting a pre-existing duplicate.
   const expectedTest = expected.test === true;
+  if (req.test !== undefined && req.test !== null && typeof req.test !== "boolean") {
+    return { ok: false, field: "test_mode", reason: "invalid_test_flag_type" };
+  }
+  if (req.livemode !== undefined && req.livemode !== null && typeof req.livemode !== "boolean") {
+    return { ok: false, field: "test_mode", reason: "invalid_livemode_flag_type" };
+  }
   const hasTest = typeof req.test === "boolean";
   const hasLivemode = typeof req.livemode === "boolean";
-  if (hasTest && req.test !== expectedTest) return false;
-  if (hasLivemode && req.livemode === expectedTest) return false;
-  if (expectedTest && !hasTest && !hasLivemode) return false;
-  return true;
+  if (hasTest && req.test !== expectedTest) {
+    return { ok: false, field: "test_mode", reason: "test_flag_mismatch" };
+  }
+  if (hasLivemode && req.livemode === expectedTest) {
+    return { ok: false, field: "test_mode", reason: "livemode_flag_mismatch" };
+  }
+  const providerModeConfirmed = hasTest || hasLivemode;
+  if (expectedTest && requireExplicitTestMode && !providerModeConfirmed) {
+    return { ok: false, field: "test_mode", reason: "unconfirmed_duplicate_test_mode" };
+  }
+  return { ok: true, providerModeConfirmed };
 }
 
 function isSparseSpendRequest(req) {
@@ -724,6 +785,7 @@ export class LinkWallet {
    * @param opts.clientName   Connection label client name ("Botkins")
    * @param opts.now          Clock function (defaults to Date.now)
    * @param opts.onChange     Callback when public connection state changes
+   * @param opts.log          Optional diagnostic logger (defaults to console.warn; never receives secrets)
    */
   constructor({
     dir,
@@ -735,6 +797,7 @@ export class LinkWallet {
     clientName = "Botkins",
     now = Date.now,
     onChange = () => {},
+    log = (line) => console.warn(line),
   } = {}) {
     if (!dir) throw new Error("LinkWallet requires dir.");
     if (!vault) throw new Error("LinkWallet requires vault.");
@@ -749,6 +812,7 @@ export class LinkWallet {
     this.clientName = cleanLine(clientName, 60) || "Botkins";
     this.now = now;
     this.onChange = onChange;
+    this.log = typeof log === "function" ? log : () => {};
 
     this.stateFile = join(dir, STATE_FILE);
     this.auditFile = join(dir, AUDIT_FILE);
@@ -1241,19 +1305,31 @@ export class LinkWallet {
       const dup = data?.error?.duplicate_spend_request;
       if (isPlainObject(dup) && typeof dup.id === "string" && dup.id.trim()) {
         let candidate = dup;
-        if (!spendRequestTermsMatch(candidate, input) && isSparseSpendRequest(candidate)) {
+        let dupCheck = checkSpendRequestTerms(candidate, input, { requireExplicitTestMode: true });
+        if (!dupCheck.ok && isSparseSpendRequest(candidate)) {
           const fetched = await this.retrieveSpendRequest(dup.id, { signal }).catch(() => null);
           if (isPlainObject(fetched) && String(fetched.id || "").trim() === dup.id.trim()) {
             candidate = fetched;
+            dupCheck = checkSpendRequestTerms(candidate, input, { requireExplicitTestMode: true });
           }
         }
-        if (!spendRequestTermsMatch(candidate, input)) {
+        if (!dupCheck.ok) {
+          this.log(formatTermsMismatchLog(dupCheck, candidate, input, { duplicate: true }));
           throw new LinkWalletError(
             "An existing spend request with this ID has conflicting or unverified payment terms.",
-            { code: "duplicate_spend_request_conflict", status: 409 },
+            {
+              code: "duplicate_spend_request_conflict",
+              status: 409,
+              details: { field: dupCheck.field, reason: dupCheck.reason },
+            },
           );
         }
-        return { request: candidate, idempotencyKey, duplicate: true };
+        return {
+          request: candidate,
+          idempotencyKey,
+          duplicate: true,
+          providerModeConfirmed: dupCheck.providerModeConfirmed,
+        };
       }
       throw new LinkWalletError(`Failed to create spend request (${status}): ${extractApiError(data, rawBody)}`, {
         code: extractOAuthErrorCode(data) || "create_spend_request_failed",
@@ -1261,13 +1337,24 @@ export class LinkWallet {
         details: redactPaymentSecrets(data),
       });
     }
-    if (!spendRequestTermsMatch(data, input)) {
+    const termsCheck = checkSpendRequestTerms(data, input, { requireExplicitTestMode: false });
+    if (!termsCheck.ok) {
+      this.log(formatTermsMismatchLog(termsCheck, data, input, { duplicate: false }));
       throw new LinkWalletError(
         "Link returned a spend request whose terms do not match the requested payment.",
-        { code: "spend_request_terms_mismatch", status: 409 },
+        {
+          code: "spend_request_terms_mismatch",
+          status: 409,
+          details: { field: termsCheck.field, reason: termsCheck.reason },
+        },
       );
     }
-    return { request: data, idempotencyKey, duplicate: false };
+    return {
+      request: data,
+      idempotencyKey,
+      duplicate: false,
+      providerModeConfirmed: termsCheck.providerModeConfirmed,
+    };
   }
 
   async requestApproval(id, { signal } = {}) {
@@ -1518,7 +1605,7 @@ export class LinkWallet {
       ...(normalizeCardBrand(entry.cardBrand) && { cardBrand: normalizeCardBrand(entry.cardBrand) }),
       test: entry.test === true,
       ...(typeof entry.providerModeConfirmed === "boolean" && { providerModeConfirmed: entry.providerModeConfirmed }),
-      ...(typeof entry.mode === "string" && ["test", "live", "unconfirmed_live"].includes(entry.mode) && { mode: entry.mode }),
+      ...(typeof entry.mode === "string" && ["test", "live", "unconfirmed_live", "unconfirmed_test"].includes(entry.mode) && { mode: entry.mode }),
       ...(entry.note && { note: cleanLine(redactPaymentSecrets(entry.note), 240) }),
       at: Number.isFinite(entry.at) ? entry.at : this.now(),
     };

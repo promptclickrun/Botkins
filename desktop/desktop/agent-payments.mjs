@@ -151,20 +151,34 @@ export function zeroCardObject(card) {
   }
 }
 
-function verifyApprovedSpendRequestMatchesState(retrieved, state) {
+function verifyApprovedSpendRequestMatchesState(retrieved, state, { log = (line) => console.warn(line) } = {}) {
+  const safeId =
+    typeof state?.spendRequestId === "string" && /^(?:lsrq|sr|si)_[A-Za-z0-9_-]{1,80}$/.test(state.spendRequestId.trim())
+      ? state.spendRequestId.trim()
+      : "redacted";
+  const fail = (field, reason, message) => {
+    if (typeof log === "function") {
+      log(
+        `[agent-payments] approved_spend_request_terms_mismatch: ` +
+          `field=${field} reason=${reason} spendRequestId=${safeId} ` +
+          `expectedCredentialType=${state?.credentialType || "unknown"} expectedTest=${state?.test === true}`,
+      );
+    }
+    throw new Error(message);
+  };
   if (!retrieved || typeof retrieved !== "object") {
-    throw new Error("Spend request was not found in Link.");
+    fail("response", "not_found", "Spend request was not found in Link.");
   }
   if (typeof retrieved.id !== "string" || !retrieved.id.trim() || retrieved.id.trim() !== String(state.spendRequestId)) {
-    throw new Error("Refused payment fill: retrieved spend request ID does not match the approved handle.");
+    fail("id", typeof retrieved.id === "string" && retrieved.id.trim() ? "mismatch" : "missing", "Refused payment fill: retrieved spend request ID does not match the approved handle.");
   }
   if (retrieved.status !== "approved") {
     // Fixed error message so arbitrary upstream status strings cannot leak pre-registration.
-    throw new Error("Cannot fill checkout: spend request is not approved.");
+    fail("status", "not_approved", "Cannot fill checkout: spend request is not approved.");
   }
   const retrievedType = typeof retrieved.credential_type === "string" ? retrieved.credential_type.trim() : "";
   if (retrievedType !== state.credentialType) {
-    throw new Error("Refused payment fill: retrieved credential type does not match the approved spend request.");
+    fail("credential_type", retrievedType ? "mismatch" : "missing", "Refused payment fill: retrieved credential type does not match the approved spend request.");
   }
   if (
     retrieved.amount === null ||
@@ -173,19 +187,21 @@ function verifyApprovedSpendRequestMatchesState(retrieved, state) {
     !Number.isInteger(Number(retrieved.amount)) ||
     Number(retrieved.amount) !== Number(state.amount)
   ) {
-    throw new Error("Refused payment fill: retrieved approved amount does not match local spend request state.");
+    const missing = retrieved.amount === null || retrieved.amount === undefined || retrieved.amount === "";
+    fail("amount", missing ? "missing" : "mismatch", "Refused payment fill: retrieved approved amount does not match local spend request state.");
   }
   if (typeof retrieved.currency !== "string" || retrieved.currency.trim().toLowerCase() !== state.currency) {
-    throw new Error("Refused payment fill: retrieved approved currency does not match local spend request state.");
+    const missing = typeof retrieved.currency !== "string" || !retrieved.currency.trim();
+    fail("currency", missing ? "missing" : "mismatch", "Refused payment fill: retrieved approved currency does not match local spend request state.");
   }
   if (state.credentialType === "card") {
     if (typeof retrieved.merchant_url !== "string" || !retrieved.merchant_url.trim() || !state.merchantUrl) {
-      throw new Error("Refused payment fill: retrieved merchant URL is missing or does not match the approved merchant origin.");
+      fail("merchant_url", "missing", "Refused payment fill: retrieved merchant URL is missing or does not match the approved merchant origin.");
     }
     const retrievedOrigin = urlOrigin(retrieved.merchant_url);
     const stateOrigin = urlOrigin(state.merchantUrl);
     if (!retrievedOrigin || !stateOrigin || retrievedOrigin !== stateOrigin) {
-      throw new Error("Refused payment fill: retrieved merchant URL does not match the approved merchant origin.");
+      fail("merchant_url", "origin_mismatch", "Refused payment fill: retrieved merchant URL does not match the approved merchant origin.");
     }
   } else if (state.credentialType === "link_pay_token") {
     if (
@@ -194,23 +210,29 @@ function verifyApprovedSpendRequestMatchesState(retrieved, state) {
       !state.merchantAccountId ||
       retrieved.merchant_account_id.trim() !== String(state.merchantAccountId).trim()
     ) {
-      throw new Error("Refused payment fill: retrieved merchant account ID does not match the approved spend request.");
+      const missing = typeof retrieved.merchant_account_id !== "string" || !retrieved.merchant_account_id.trim();
+      fail("merchant_account_id", missing ? "missing" : "mismatch", "Refused payment fill: retrieved merchant account ID does not match the approved spend request.");
     }
   }
   const expectedTest = state.test === true;
+  if (retrieved.test !== undefined && retrieved.test !== null && typeof retrieved.test !== "boolean") {
+    fail("test_mode", "invalid_test_flag_type", "Refused payment fill: retrieved test mode flag does not match the approved spend request.");
+  }
+  if (retrieved.livemode !== undefined && retrieved.livemode !== null && typeof retrieved.livemode !== "boolean") {
+    fail("test_mode", "invalid_livemode_flag_type", "Refused payment fill: retrieved livemode flag does not match the approved spend request.");
+  }
   const hasExplicitTest = typeof retrieved.test === "boolean";
   const hasExplicitLivemode = typeof retrieved.livemode === "boolean";
   if (hasExplicitTest && retrieved.test !== expectedTest) {
-    throw new Error("Refused payment fill: retrieved test mode flag does not match the approved spend request.");
+    fail("test_mode", "test_flag_mismatch", "Refused payment fill: retrieved test mode flag does not match the approved spend request.");
   }
   if (hasExplicitLivemode && retrieved.livemode === expectedTest) {
-    throw new Error("Refused payment fill: retrieved livemode flag does not match the approved spend request.");
-  }
-  if (expectedTest && !hasExplicitTest && !hasExplicitLivemode) {
-    throw new Error("Refused payment fill: Link did not confirm test mode on the retrieved spend request.");
+    fail("test_mode", "livemode_flag_mismatch", "Refused payment fill: retrieved livemode flag does not match the approved spend request.");
   }
   const providerModeConfirmed = hasExplicitTest || hasExplicitLivemode;
-  const mode = providerModeConfirmed ? (expectedTest ? "test" : "live") : "unconfirmed_live";
+  const mode = providerModeConfirmed
+    ? (expectedTest ? "test" : "live")
+    : (expectedTest ? "unconfirmed_test" : "unconfirmed_live");
   return { test: expectedTest, providerModeConfirmed, mode };
 }
 
@@ -724,7 +746,7 @@ export class AgentPayments {
         const controller = new AbortController();
         this.#inFlight.set(controller, chat.id);
         try {
-          const { request: created } = await wallet.createSpendRequest(
+          const { request: created, providerModeConfirmed = false } = await wallet.createSpendRequest(
             {
               ...validated,
               ...(merchantAccountId && { merchantAccountId }),
@@ -811,6 +833,10 @@ export class AgentPayments {
             botId: bot.id,
             botName: bot.name,
             test: state.test,
+            providerModeConfirmed,
+            mode: providerModeConfirmed
+              ? (state.test ? "test" : "live")
+              : (state.test ? "unconfirmed_test" : "unconfirmed_live"),
           });
 
           // Render inline A2UI approval card with Open in Link button.
@@ -1149,7 +1175,11 @@ export class AgentPayments {
         let retrievedCard = null;
         let activeSecrets = [];
         let activeCvcs = [];
-        let modeInfo = { test: state.test === true, providerModeConfirmed: false, mode: state.test === true ? "test" : "unconfirmed_live" };
+        let modeInfo = {
+          test: state.test === true,
+          providerModeConfirmed: false,
+          mode: state.test === true ? "unconfirmed_test" : "unconfirmed_live",
+        };
         try {
           let outcome;
           if (isCard) {
@@ -1159,7 +1189,7 @@ export class AgentPayments {
               signal: controller.signal,
             });
             retrievedCard = retrieved?.card && typeof retrieved.card === "object" ? retrieved.card : null;
-            modeInfo = verifyApprovedSpendRequestMatchesState(retrieved, state);
+            modeInfo = verifyApprovedSpendRequestMatchesState(retrieved, state, { log: wallet.log });
 
             const panDigits = typeof retrievedCard?.number === "string"
               ? retrievedCard.number.replace(/\D/g, "")
@@ -1226,7 +1256,7 @@ export class AgentPayments {
               include: ["link_pay_token"],
               signal: controller.signal,
             });
-            modeInfo = verifyApprovedSpendRequestMatchesState(retrieved, state);
+            modeInfo = verifyApprovedSpendRequestMatchesState(retrieved, state, { log: wallet.log });
             token = typeof retrieved.link_pay_token === "string" ? retrieved.link_pay_token : "";
             if (!token) {
               throw new Error("Link did not return a Link Pay Token for this approved spend request. Check status or re-request.");
