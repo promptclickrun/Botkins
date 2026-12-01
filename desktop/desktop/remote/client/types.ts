@@ -612,6 +612,10 @@ export type ChatSchedule = {
   script?: string;
   /** On a script routine: after the script, the bot follows `prompt` with the script's output. */
   followUp?: boolean;
+  /** On a one-time routine: delete the routine automatically after its scheduled run completes ("routine-self-destruct-v1"). */
+  deleteAfterRun?: boolean;
+  /** Timestamp when a completed self-destructing one-time routine is scheduled to be removed. */
+  deleteAfterRunAt?: number;
 };
 /** Explicit routine notification targets ("routine-notify-targets-v1"). Absent means everyone allowed. */
 export type RoutineNotifyTargets = { people?: string[]; devices?: string[] };
@@ -642,6 +646,8 @@ export type RoutineInput = {
   followUp?: boolean;
   /** The routine's own model, kept on its chat ("routine-models-v1"). null on an edit goes back to the Default routines model. */
   model?: ModelChoice | null;
+  /** On a one-time routine: delete the routine automatically after its scheduled run completes ("routine-self-destruct-v1"). */
+  deleteAfterRun?: boolean;
 };
 export type ChatContext = { current: number; limit: number; system?: number; tools?: number; conversation?: number; messages?: number; updatedAt?: number };
 /** A chat as lists show it. Its messages arrive in a ChatDetail when the chat is open. */

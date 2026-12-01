@@ -1527,7 +1527,7 @@ export class MockBackend {
     // What this stand-in app supports itself, beyond the link's own list.
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
-    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "routine-silent-v1", "routine-notify-targets-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "self-improvement-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
+    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "self-improvement-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
     this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1");
     // "project-jobs-v1": BOTKINS_DEV_JOBS=off is a computer from before jobs.
     if (process.env.BOTKINS_DEV_JOBS !== "off") this.capabilities.push("project-jobs-v1");
@@ -3608,15 +3608,20 @@ export class MockBackend {
       const prompt = script && !data.followUp ? String(data.prompt ?? "").trim() : text(data.prompt, 4000, "prompt");
       const creator = this.caller?.id;
       if (creator && creator !== "owner") chat.createdBy = creator;
-      chat.schedules = [{ id: 1, routine: true, enabled: true, ...(chat.createdBy && { createdBy: chat.createdBy }), name: data.name, prompt, cadence: data.cadence, timezone: data.timezone || "America/Chicago", recurring: data.cadence.kind !== "once", nextAt: now() + 20 * HOUR, createdAt: now(), ...(data.deliver && { deliver: delivery(data.deliver) }), ...(data.notify === false && { notify: false }), ...(data.notifyTargets && { notifyTargets: data.notifyTargets }), ...(script && { script, followUp: data.followUp === true }) }];
+      const recurring = data.cadence.kind !== "once";
+      chat.schedules = [{ id: 1, routine: true, enabled: true, ...(chat.createdBy && { createdBy: chat.createdBy }), name: data.name, prompt, cadence: data.cadence, timezone: data.timezone || "America/Chicago", recurring, nextAt: now() + 20 * HOUR, createdAt: now(), ...(data.deliver && { deliver: delivery(data.deliver) }), ...(data.notify === false && { notify: false }), ...(data.notifyTargets && { notifyTargets: data.notifyTargets }), ...(script && { script, followUp: data.followUp === true }), ...(!recurring && data.deleteAfterRun === true && { deleteAfterRun: true }) }];
       if (data.model) chat.model = data.model;
       return chatId;
     },
     updateRoutine(id, patch) {
       const chat = this.chat(id);
       const entry = chat.schedules.find((s) => s.routine);
-      const { deliver, model, script, notifyTargets, ...rest } = patch;
+      const { deliver, model, script, notifyTargets, deleteAfterRun, ...rest } = patch;
       Object.assign(entry, rest);
+      if (patch.cadence) entry.recurring = patch.cadence.kind !== "once";
+      if (entry.recurring) delete entry.deleteAfterRun;
+      else if (deleteAfterRun === true) entry.deleteAfterRun = true;
+      else if (deleteAfterRun === false) delete entry.deleteAfterRun;
       if (notifyTargets === null) delete entry.notifyTargets;
       else if (notifyTargets !== undefined) entry.notifyTargets = notifyTargets;
       if (entry.notify === false) delete entry.notifyTargets;

@@ -597,3 +597,111 @@ test("usage totals by day, model and bot over 7, 30 and 90 days", () => {
   assert.match(csv[0], /^time,date,bot,chat,title,status,trigger,model,input_tokens.*,duration_ms,provider,cache_write_tokens$/);
   assert.ok(csv.some((l) => l.includes(`"'=SUM(1)"`)), "formula-like cells are neutralized");
 });
+
+test("self-destructing one-time routines validate, deliver to the target chat, and delete themselves", async (t) => {
+  const { ws } = setup(t);
+  const r = ws.panels.routines;
+  r.selfDestructDelayMs = 20;
+
+  // Rejects deleteAfterRun on recurring cadences or non-booleans.
+  assert.throws(
+    () =>
+      r.create(
+        { botId: "pip", name: "Daily", prompt: "Hi", cadence: { kind: "daily", time: "09:00" }, timezone: NY, deleteAfterRun: true },
+        T0,
+      ),
+    /one-time/,
+  );
+  assert.throws(
+    () =>
+      r.create(
+        { botId: "pip", name: "Bad", prompt: "Hi", cadence: { kind: "once", date: "2026-11-18", time: "09:00" }, timezone: NY, deleteAfterRun: "yes" },
+        T0,
+      ),
+    /true or false/,
+  );
+
+  // Switching away from a one-time cadence clears deleteAfterRun.
+  const editId = r.create(
+    {
+      botId: "pip",
+      name: "One-off",
+      prompt: "Remind me",
+      cadence: { kind: "once", date: "2026-11-18", time: "09:00" },
+      timezone: NY,
+      deliver: { to: "chat" },
+      deleteAfterRun: true,
+    },
+    T0,
+  );
+  assert.equal(ws.chat(editId).schedules[0].deleteAfterRun, true);
+  const copyId = r.duplicate(editId, "pip", T0);
+  assert.equal(ws.chat(copyId).schedules[0].deleteAfterRun, true);
+  r.update(editId, { cadence: { kind: "daily", time: "09:00" }, timezone: NY }, T0);
+  assert.equal(ws.chat(editId).schedules[0].deleteAfterRun, undefined);
+
+  // Target 1:1 chat for reminder delivery.
+  const targetChatId = ws.createChat("pip", "Deploy checklist");
+  const remindId = r.create(
+    {
+      botId: "pip",
+      name: "Remind: Ship build",
+      prompt: "Remind the person about shipping.",
+      cadence: { kind: "once", date: "2026-11-18", time: "09:00" },
+      timezone: NY,
+      deliver: { to: "chat", chatId: targetChatId },
+      notify: true,
+      deleteAfterRun: true,
+    },
+    T0,
+  );
+
+  // A manual run before the scheduled time does not delete the routine.
+  await r.run(remindId);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.ok(ws.chat(remindId), "manual run before schedule preserves the routine");
+  assert.equal(ws.chat(remindId).schedules[0].deleteAfterRunAt, undefined);
+
+  // When the scheduled time arrives, it delivers to targetChatId and then removes itself.
+  const fireAt = ws.chat(remindId).schedules[0].nextAt;
+  tickChatSchedules(ws, fireAt);
+  await ws.active.get(remindId).done;
+
+  // Delivered into the target chat immediately.
+  const target = ws.chat(targetChatId);
+  assert.ok(target.messages.some((m) => m.role === "assistant" && m.text.includes("Done:")));
+  // Self-destruct timestamp recorded, then removed after the grace window.
+  assert.ok(typeof ws.chat(remindId).schedules[0].deleteAfterRunAt === "number");
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.throws(() => ws.chat(remindId), /Unknown chat/, "routine chat deleted after grace window");
+  assert.ok(ws.chat(targetChatId), "target chat remains intact");
+});
+
+test("tickChatSchedules sweeps expired self-destructing routines after a restart", async (t) => {
+  const { ws } = setup(t);
+  const r = ws.panels.routines;
+  const id = r.create(
+    {
+      botId: "pip",
+      name: "Remind: Restart cleanup",
+      prompt: "Remind me",
+      cadence: { kind: "once", date: "2026-11-18", time: "09:00" },
+      timezone: NY,
+      deliver: { to: "chat" },
+      deleteAfterRun: true,
+    },
+    T0,
+  );
+  const entry = ws.chat(id).schedules[0];
+  entry.nextAt = null;
+  entry.finishedAt = T0 + 1000;
+  entry.deleteAfterRunAt = T0 + 6000;
+
+  // Before deleteAfterRunAt: still present.
+  tickChatSchedules(ws, T0 + 5000);
+  assert.ok(ws.chat(id));
+
+  // At or after deleteAfterRunAt: swept automatically.
+  tickChatSchedules(ws, T0 + 6000);
+  assert.throws(() => ws.chat(id), /Unknown chat/);
+});

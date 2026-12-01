@@ -51,6 +51,7 @@ type Draft = CadenceDraft & {
   script: string;
   followUp: boolean;
   allowReadyTasks: boolean;
+  deleteAfterRun: boolean;
   model: ModelChoice | null;
   /** Approved channel conversations also notified ("channel-notify-v1"). */
   channels: ChannelNotifyTarget[];
@@ -71,6 +72,7 @@ function draftOf(routine: RoutineEntry | undefined, botId: string | null, capabi
     script: "",
     followUp: false,
     allowReadyTasks: false,
+    deleteAfterRun: false,
     model: null,
     channels: [],
   };
@@ -91,6 +93,7 @@ function draftOf(routine: RoutineEntry | undefined, botId: string | null, capabi
     script: entry.script ?? "",
     followUp: entry.followUp === true,
     allowReadyTasks: entry.allowReadyTasks === true,
+    deleteAfterRun: entry.deleteAfterRun === true,
     model: routine.chat.model ?? null,
     channels: entry.notifyChannels ?? [],
   };
@@ -157,6 +160,7 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
   const channelsAllowed = canPickChannels(capabilities, member);
   const channelDestinations = useChannelDestinations(channelsAllowed, draft.botId ?? undefined);
   const modelsAllowed = !!capabilities?.includes("routine-models-v1");
+  const selfDestructAllowed = !!capabilities?.includes("routine-self-destruct-v1");
   const scripted = draft.runs === "script";
   const needsPrompt = !scripted || draft.followUp;
   const bot = bots.find((item) => item.id === draft.botId);
@@ -218,6 +222,11 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
       ...(canDeliver && { deliver: deliveryToSave(draft.place, routine?.entry.deliver), ...notifyPayload }),
       ...(scripted ? { script: draft.script, followUp: draft.followUp } : routine?.entry.script ? { script: null } : {}),
       ...(!member && { allowReadyTasks: draft.allowReadyTasks }),
+      ...(selfDestructAllowed && cadence.kind === "once"
+        ? { deleteAfterRun: draft.deleteAfterRun }
+        : routine?.entry.deleteAfterRun
+          ? { deleteAfterRun: false }
+          : {}),
       ...(channelsAllowed && channelsToSave(draft.channels, routine?.entry.notifyChannels, !routine)),
       ...(modelsAllowed && modelChanged && { model: draft.model }),
     };
@@ -473,6 +482,16 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
             }
           />
         </View>
+      )}
+      {selfDestructAllowed && draft.kind === "once" && (
+        <Group>
+          <Row
+            title="Delete after running"
+            subtitle="Remove this one-time routine automatically once it finishes delivering"
+            trailing={<Badge label={draft.deleteAfterRun ? "On" : "Off"} tone={draft.deleteAfterRun ? "accent" : "neutral"} />}
+            onPress={() => set({ deleteAfterRun: !draft.deleteAfterRun })}
+          />
+        </Group>
       )}
       {!member && (
         <Group>

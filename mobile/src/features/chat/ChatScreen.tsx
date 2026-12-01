@@ -56,6 +56,7 @@ import { CrewCard } from "./CrewCard";
 import { LiveTurn, TurnText, WorkPart } from "./LiveTurn";
 import { CAPSULE, StatusCapsule } from "./StatusCapsule";
 import { EndedNote, KeptNote, OpenNote, type MessageActions, MessageRow, UserBubble, WorkLine } from "./Messages";
+import { buildMessageReminderInput, formatReminderConfirmation } from "./messageReminder";
 import { MessageDates } from "./MessageDates";
 import { type FoldHold, FoldRow } from "./FoldRow";
 import { Island } from "./Island";
@@ -1044,6 +1045,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   // What a held message's drawer offers (MessageSheet.tsx). A group chat can't be forked. A
   // reaction is sent as soon as it is tapped.
   const reactionsOn = useCapability("message-reactions-v1");
+  const canRemind = useCan("today", "create");
+  const selfDestructOn = useCapability("routine-self-destruct-v1");
   const fork = view?.activeFork;
   const pinsByIndex = useMemo(() => new Map(pins?.filter(pin => pin.fork === fork).map(pin => [pin.index, pin])), [pins, fork]);
   const isPinned = useCallback((index: number, time?: number) => {
@@ -1071,12 +1074,27 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
         setQuote(quoteOf(value));
         input.current?.focus();
       },
+      onRemind:
+        canRemind && chat
+          ? async (message, when) => {
+              const payload = buildMessageReminderInput({
+                chat,
+                message,
+                when,
+                botId: message.botId ?? chat.botId,
+                deleteAfterRun: selfDestructOn,
+              });
+              await api.createRoutine(payload);
+              showToast(formatReminderConfirmation(when.date, when.time), "success");
+            }
+          : undefined,
+      remindAutoDelete: selfDestructOn,
       onFork: group ? undefined : index => void attempt(api.forkChat(chatId, index)).then(id => id && openChat(id)),
       onMainFork: chat?.main && (chat.createdBy ?? "owner") === myself(meta)
         ? index => void attempt(api.changeMainFork(chatId, "fork", index, chat.activeFork)) : undefined,
       busy: working,
     }),
-    [group, chat, meta?.you, me, chatId, working, paneId, reactionsOn, setPin, isPinned, fork],
+    [group, chat, meta?.you, me, chatId, working, paneId, reactionsOn, canRemind, selfDestructOn, setPin, isPinned, fork],
   );
   const pick = (starter: string) => {
     setText(starter);

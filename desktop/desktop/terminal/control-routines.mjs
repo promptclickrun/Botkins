@@ -9,7 +9,7 @@
 // (`routines.list`, `routines.run`, `routines.pause` and `routines.resume` are in control.mjs.)
 import { nextTime } from "../panels.mjs";
 import { sameNotifyChannels } from "../channels/types.mjs";
-import { compileCadence, deliveryField, describeCadence, notifyField, slowEnough } from "../routines.mjs";
+import { compileCadence, deleteAfterRunField, deliveryField, describeCadence, notifyField, slowEnough } from "../routines.mjs";
 import { ControlError } from "./socket.mjs";
 import { invocationOf, needsScriptYes } from "./script-yes.mjs";
 
@@ -203,6 +203,7 @@ export function routinesApi({ workspace, handlers, bot, selection }) {
     // `routine`, which is the default, is never saved: the app answers undefined for it. A change to it then takes the old one away (null).
     const deliver = wanted === undefined ? undefined : (checked(() => deliveryField(wanted, workspace, owner, entry?.createdBy ?? "owner")) ?? null);
     const notify = checked(() => notifyField(data.notify));
+    const deleteAfterRun = checked(() => deleteAfterRunField(data.deleteAfterRun, fields.cadence));
     // Channel destinations ("channel-notify-v1"): a connection is named by id or label, as in `botkins channels`.
     const notifyChannels = data.notifyChannels === undefined ? undefined : data.notifyChannels === null || (Array.isArray(data.notifyChannels) && !data.notifyChannels.length) ? null : checked(() => workspace.channels.checkNotifyTargets(
       (Array.isArray(data.notifyChannels) ? data.notifyChannels : []).map((t) => ({ ...t, connectionId: workspace.channels.find(t?.connectionId ?? t?.connection)?.id ?? t?.connectionId ?? t?.connection })),
@@ -220,6 +221,7 @@ export function routinesApi({ workspace, handlers, bot, selection }) {
           ...(data.script !== undefined && { script: data.script }),
           ...(data.followUp !== undefined && { followUp: data.followUp }),
           ...(data.allowReadyTasks !== undefined && { allowReadyTasks: Boolean(data.allowReadyTasks) }),
+          ...(deleteAfterRun !== undefined && { deleteAfterRun }),
           ...(model !== undefined && { model }),
         }
       : {
@@ -233,11 +235,13 @@ export function routinesApi({ workspace, handlers, bot, selection }) {
           ...(notifyChannels?.length && { notifyChannels }),
           ...(data.script != null && { script: data.script, followUp: data.followUp === true }),
           ...(data.allowReadyTasks === true && { allowReadyTasks: true }),
+          ...(deleteAfterRun === true && { deleteAfterRun: true }),
           ...(model && { model }),
         };
     if (found && !Object.keys(app).length) throw new ControlError("Say what to change.", "BAD_ARGUMENT");
     const finalDeliver = deliver === undefined ? entry?.deliver : (deliver ?? undefined);
     const finalNotify = notify === undefined ? entry?.notify !== false : notify;
+    const finalDeleteAfterRun = fields.cadence.kind !== "once" ? false : deleteAfterRun === undefined ? entry?.deleteAfterRun === true : deleteAfterRun;
     const fastMinutes = fastEvery(fields.recurring && fields.cron, fields.timezone, now);
     const times = keepsSchedule ? nextRuns(entry, 2, now).map(Date.parse) : fields.recurring ? series(fields.cron, fields.timezone, fields.nextAt, 2) : [fields.nextAt];
     return {
@@ -264,6 +268,7 @@ export function routinesApi({ workspace, handlers, bot, selection }) {
         notify: finalNotify,
         ...((notifyChannels === undefined ? entry?.notifyChannels : notifyChannels)?.length && { channels: workspace.channels.describeNotifyTargets(notifyChannels === undefined ? entry.notifyChannels : notifyChannels) }),
         ...(data.allowReadyTasks !== undefined ? (data.allowReadyTasks ? { allowReadyTasks: true } : {}) : entry?.allowReadyTasks === true ? { allowReadyTasks: true } : {}),
+        ...(finalDeleteAfterRun && { deleteAfterRun: true }),
         ...(found && {
           enabled: entry.enabled !== false,
           changes: [
@@ -278,6 +283,7 @@ export function routinesApi({ workspace, handlers, bot, selection }) {
             ...(data.followUp !== undefined && (fields.followUp === true) !== (entry.followUp === true) ? ["follow-up action"] : []),
             ...(model !== undefined && JSON.stringify(model ?? null) !== JSON.stringify(found.chat.model ?? null) ? ["model"] : []),
             ...(data.allowReadyTasks !== undefined && Boolean(data.allowReadyTasks) !== (entry.allowReadyTasks === true) ? ["ready tasks"] : []),
+            ...(finalDeleteAfterRun !== (entry.deleteAfterRun === true) ? ["delete after running"] : []),
           ],
         }),
       },

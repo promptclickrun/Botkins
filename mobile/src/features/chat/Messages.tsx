@@ -43,15 +43,19 @@ import { FACE_INDENT, mostIcon } from "./WorkRows";
 import { openLink } from "@/ui/LinkHold";
 import { Blocks, BotAvatar, Button, Chip, IconButton, linkChoices, Markdown, MessageHold, type PathLinks, radius, SelectableText, space, T, Tap, useMessageLink, useTheme } from "@/ui";
 import type { MessageMenuActions } from "./messageMenu";
+import { reminderExcerpt, type ReminderWhen } from "./messageReminder";
 import { formatAsPlainText, formatForIMessage, shareableMarkdown, type CopyFormat } from "./messageExport";
 import { openMessageMenu } from "./messageMenuOpen";
 export type { Item };
 
-/** What a held message's drawer can do beyond copying, selecting and reading: react, quote it in a reply, fork the chat from it, mark the chat unread, and pin the message. */
+/** What a held message's drawer can do beyond copying, selecting and reading: react, quote it in a reply, set a reminder, fork the chat from it, mark the chat unread, and pin the message. */
 export type MessageActions = {
   /** Sends a reaction at once (message-reactions-v1). */
   onReact?: (index: number, time: number | undefined, emoji: string) => void;
   onReply: (text: string) => void;
+  /** Create a one-shot self-destructing reminder routine for this message. */
+  onRemind?: (message: Message, when: ReminderWhen) => Promise<void>;
+  remindAutoDelete?: boolean;
   /** Missing in a group chat, which can't be forked. */
   onFork?: (index: number) => void;
   onMainFork?: (index: number) => void;
@@ -65,7 +69,7 @@ export type MessageActions = {
 };
 
 /** What every message's drawer has from the chat. `own` adds what this message's words allow. */
-function holdMenu(message: Message, index: number, actions: MessageActions | undefined, own: Omit<MessageMenuActions, "react" | "reply" | "fork" | "mainFork" | "busy" | "markUnread" | "pin">, reading = false) {
+function holdMenu(message: Message, index: number, actions: MessageActions | undefined, own: Omit<MessageMenuActions, "react" | "reply" | "remind" | "fork" | "mainFork" | "busy" | "markUnread" | "pin">, reading = false) {
   const mine = actions?.actor ? message.reactions?.find((r) => r.actor === actions.actor)?.emoji : undefined;
   openMessageMenu({
     mine,
@@ -76,6 +80,14 @@ function holdMenu(message: Message, index: number, actions: MessageActions | und
       ...own,
       react: actions?.onReact ? (emoji) => actions.onReact!(index, message.time, emoji) : undefined,
       reply: actions ? () => actions.onReply(message.text) : undefined,
+      remind:
+        index >= 0 && actions?.onRemind
+          ? {
+              preview: reminderExcerpt(message.text, 120),
+              autoDelete: actions.remindAutoDelete,
+              schedule: (when) => actions.onRemind!(message, when),
+            }
+          : undefined,
       fork: actions?.onFork ? () => actions.onFork!(index) : undefined,
       mainFork: actions?.onMainFork ? () => actions.onMainFork!(index) : undefined,
       busy: actions?.busy,

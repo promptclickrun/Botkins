@@ -4,8 +4,18 @@ import { dispatch } from "./routines.mjs";
 
 export function tickChatSchedules(workspace, now = Date.now()) {
   if (workspace.closing) return;
+  const expired = [];
   for (const chat of workspace.state.chats) {
     if (workspace.active.has(chat.id)) continue;
+    // Sweep finished one-time routines whose post-run self-destruct window elapsed (e.g. across a restart).
+    if (
+      chat.schedules?.some(
+        (s) => s.routine && s.deleteAfterRun === true && !s.recurring && s.nextAt == null && s.deleteAfterRunAt != null && s.deleteAfterRunAt <= now,
+      )
+    ) {
+      expired.push(chat.id);
+      continue;
+    }
     // Paused entries and finished one-time routines (nextAt null) never run.
     const due = chat.schedules?.find(
       (s) => s.enabled !== false && s.nextAt != null && s.nextAt <= now,
@@ -30,5 +40,10 @@ export function tickChatSchedules(workspace, now = Date.now()) {
     } catch (error) {
       console.error("Chat schedule:", error.message);
     }
+  }
+  for (const chatId of expired) {
+    workspace.panels?.routines?.remove(chatId).catch((error) => {
+      if (!/Unknown (chat|routine)/.test(String(error?.message ?? ""))) console.error("Routine self-destruct:", error.message);
+    });
   }
 }

@@ -57,6 +57,13 @@ export const ROUTINE_MODELS = "routine-models-v1";
  * them, only conversations a connection already serves, and never a bot (desktop/channels/index.mjs).
  */
 export const CHANNEL_NOTIFY = "channel-notify-v1";
+/**
+ * Says that a one-time routine can delete itself after it finishes running (`deleteAfterRun`).
+ * Used by message reminders and one-shot routines that should clean up automatically.
+ */
+export const ROUTINE_SELF_DESTRUCT = "routine-self-destruct-v1";
+/** Grace period after a self-destructing one-time routine finishes so push and channel alerts fire before removal. */
+export const SELF_DESTRUCT_DELAY_MS = 5_000;
 /** Where a routine's result can land. "routine" is its own chat and the historical default. */
 export const DELIVER_TARGETS = ["none", "routine", "chat", ...BOARD_KINDS];
 const DAY_NAMES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
@@ -271,6 +278,17 @@ export function notifyField(value) {
   return value;
 }
 
+/**
+ * Whether a one-time routine deletes itself after running: undefined (leave as it is), true or false.
+ * Only one-time routines (`cadence.kind === "once"`) may enable `deleteAfterRun`.
+ */
+export function deleteAfterRunField(value, cadence) {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "boolean") throw new Error("Choose whether this routine deletes itself after running: true or false.");
+  if (value && cadence?.kind !== "once") throw new Error("Only one-time routines can delete themselves after running.");
+  return value;
+}
+
 /** What a bot is told about where its reply goes. */
 /**
  * A routine's reply of exactly this word says the run found nothing worth saying: the run completes
@@ -338,12 +356,20 @@ export class Routines {
     this.ws = workspace;
     // The scripts running now, so that Botkins ends them when it quits (stopScripts).
     this.scripts = new Set();
+    // Pending self-destruct timers for finished one-time routines (`chatId` -> Timeout).
+    this.pendingDeletes = new Map();
+    this.selfDestructDelayMs = SELF_DESTRUCT_DELAY_MS;
     // A finished routine run goes where its routine says. Delivery never fails the run.
     workspace.events?.on("turn", ({ chat, run, proactiveCheck }) => {
       try {
         this.deliver(chat, run, proactiveCheck);
       } catch (error) {
         console.error("Routine delivery:", error.message);
+      }
+      try {
+        this.maybeSelfDestruct(chat, run);
+      } catch (error) {
+        console.error("Routine self-destruct:", error.message);
       }
     });
   }
@@ -478,6 +504,7 @@ export class Routines {
     if (createdBy && data.script != null) throw new Error("Only the computer's owner can add a script to a routine.");
     if (createdBy && data.allowReadyTasks === true) throw new Error("Only the computer's owner can let a routine create Ready tasks.");
     const fields = this.fields(data, now);
+    const deleteAfterRun = deleteAfterRunField(data.deleteAfterRun, fields.cadence);
     const deliver = deliveryField(data.deliver, this.ws, data.botId, personOf(createdBy));
     const notifyChange = this.notifyChange(data.botId, data, personOf(createdBy), opts);
     const channels = this.channelsChange(data, personOf(createdBy));
@@ -498,6 +525,7 @@ export class Routines {
         ...(notifyChange.notifyTargets && { notifyTargets: notifyChange.notifyTargets }),
         ...(channels?.length && { notifyChannels: channels }),
         ...(data.allowReadyTasks === true && { allowReadyTasks: true }),
+        ...(deleteAfterRun === true && { deleteAfterRun: true }),
       },
     ];
     return chat;
@@ -510,12 +538,15 @@ export class Routines {
     const notifyChange = this.notifyChange(chat.botId, data, actor, opts);
     const channels = this.channelsChange(data, actor, entry);
     if (actor !== "owner" && data.allowReadyTasks === true) throw new Error("Only the computer's owner can let a routine create Ready tasks.");
+    const targetCadence = data.cadence ?? entry.cadence;
+    const deleteAfterRun = deleteAfterRunField(data.deleteAfterRun, targetCadence);
     // A change of destination, of notifying or of the model alone leaves the schedule as it is, so a finished one-time routine can still take it.
     if (["name", "prompt", "cadence", "timezone", "script", "followUp"].every((k) => data[k] === undefined)) {
       this.setDeliver(entry, deliver);
       this.setNotifyTargets(entry, notifyChange);
       this.setNotifyChannels(entry, channels);
       this.setAllowReadyTasks(entry, data.allowReadyTasks);
+      this.setDeleteAfterRun(entry, deleteAfterRun, chat.id);
       this.ws.save();
       return entry;
     }
@@ -540,7 +571,10 @@ export class Routines {
     this.setNotifyTargets(entry, notifyChange);
     this.setNotifyChannels(entry, channels);
     this.setAllowReadyTasks(entry, data.allowReadyTasks);
+    this.setDeleteAfterRun(entry, fields.cadence.kind !== "once" ? false : deleteAfterRun, chat.id);
     delete entry.finishedAt;
+    delete entry.deleteAfterRunAt;
+    this.cancelSelfDestruct(chat.id);
     chat.title = "Routine · " + entry.name;
     this.ws.save();
     return entry;
@@ -571,6 +605,46 @@ export class Routines {
     if (allow === true) entry.allowReadyTasks = true;
     else delete entry.allowReadyTasks;
   }
+  /** Whether a one-time routine deletes itself after running. */
+  setDeleteAfterRun(entry, deleteAfterRun, chatId) {
+    if (deleteAfterRun === undefined) return;
+    if (deleteAfterRun === true) entry.deleteAfterRun = true;
+    else {
+      delete entry.deleteAfterRun;
+      delete entry.deleteAfterRunAt;
+      if (chatId) this.cancelSelfDestruct(chatId);
+    }
+  }
+  cancelSelfDestruct(chatId) {
+    const timer = this.pendingDeletes.get(chatId);
+    if (!timer) return;
+    clearTimeout(timer);
+    this.pendingDeletes.delete(chatId);
+  }
+  scheduleSelfDestruct(chatId, delayMs = this.selfDestructDelayMs) {
+    this.cancelSelfDestruct(chatId);
+    const delay = Math.max(0, Number(delayMs) || 0);
+    const timer = setTimeout(() => {
+      this.pendingDeletes.delete(chatId);
+      if (this.ws.closing || this.ws.active.has(chatId)) return;
+      this.remove(chatId).catch((error) => {
+        if (!/Unknown (chat|routine)/.test(String(error?.message ?? ""))) console.error("Routine self-destruct:", error.message);
+      });
+    }, delay);
+    timer.unref?.();
+    this.pendingDeletes.set(chatId, timer);
+  }
+  /** Schedules automatic removal of a finished, delivered one-time routine marked `deleteAfterRun`. */
+  maybeSelfDestruct(chat, run) {
+    if (!chat || run?.scheduleId == null || run.status !== "Completed") return;
+    const entry = chat.schedules?.find((s) => s.id === run.scheduleId && s.routine);
+    if (!entry?.deleteAfterRun || entry.recurring || entry.nextAt != null) return;
+    if (typeof run.detail === "string" && run.detail.startsWith("Not delivered:")) return;
+    if (entry.deliver && entry.deliver.to !== "none" && !run.silent && !run.delivery) return;
+    entry.deleteAfterRunAt = Date.now() + Math.max(0, Number(this.selfDestructDelayMs) || 0);
+    this.ws.save();
+    this.scheduleSelfDestruct(chat.id, this.selfDestructDelayMs);
+  }
   /** Pauses or resumes a routine or any chat schedule. */
   setEnabled(chatId, id, enabled, now = Date.now()) {
     const { entry } = id == null ? this.find(chatId) : this.schedule(chatId, id);
@@ -588,6 +662,7 @@ export class Routines {
   }
   /** Deletes a routine and the chat that holds its runs. */
   async remove(chatId) {
+    this.cancelSelfDestruct(chatId);
     const { chat, entry } = this.find(chatId);
     // Removing the routine a bot keeps for a person turns that person's check off, or it would come back at the next
     // change. Before the chat goes: the scheduler may look while it is being deleted.
@@ -641,6 +716,7 @@ export class Routines {
         ...(entry.notifyChannels?.length && !createdBy && { notifyChannels: entry.notifyChannels }),
         ...(entry.script && { script: entry.script, followUp: entry.followUp === true }),
         ...(entry.allowReadyTasks === true && !createdBy && { allowReadyTasks: true }),
+        ...(entry.deleteAfterRun === true && entry.cadence?.kind === "once" && { deleteAfterRun: true }),
       },
       now,
       createdBy,
@@ -654,6 +730,8 @@ export class Routines {
   /** Ends every script that is running (Botkins is quitting). */
   stopScripts() {
     for (const script of this.scripts) script.stop();
+    for (const timer of this.pendingDeletes.values()) clearTimeout(timer);
+    this.pendingDeletes.clear();
   }
   /** Next run for a cadence, for the editor preview. */
   preview(cadence, timezone, now = Date.now()) {
@@ -684,6 +762,7 @@ export class Routines {
       }),
       ...(entry.script && { script: entry.script, followUp: entry.followUp === true }),
       ...(entry.allowReadyTasks === true && { allowReadyTasks: true }),
+      ...(entry.deleteAfterRun === true && { deleteAfterRun: true }),
       // Kept by Botkins for the bot's Proactive agent: changed on the bot's profile, not here.
       ...(entry.proactive && { proactive: true }),
       // The routine's own model; without one it uses the Default routines model.
@@ -837,6 +916,7 @@ export class Routines {
       date: { type: "string", description: "YYYY-MM-DD for once" },
       cron: { type: "string", description: "5-field cron for custom" },
       timezone: { type: "string", description: "IANA zone (default " + localZone() + ")" },
+      deleteAfterRun: { type: "boolean", description: "For once: delete this routine automatically after it finishes." },
     };
     const deliverPropCompact = {
       deliver: {
@@ -1061,7 +1141,7 @@ export class Routines {
             const hasScript = a.script !== undefined && a.script !== null;
             if (!hasScript && !(typeof a.instructions === "string" && a.instructions.trim())) throw new Error("Give the routine instructions, or a script.");
             if (!hasScript && a.followUp) throw new Error("followUp needs a script.");
-            const data = { botId: bot.id, name: a.name, prompt: a.instructions, ...(hasScript && { script: a.script, followUp: a.followUp === true }), cadence, timezone: a.timezone, deliver: here(a.deliver), notify: a.notify, notifyTargets: a.notifyTargets };
+            const data = { botId: bot.id, name: a.name, prompt: a.instructions, ...(hasScript && { script: a.script, followUp: a.followUp === true }), cadence, timezone: a.timezone, deliver: here(a.deliver), notify: a.notify, notifyTargets: a.notifyTargets, ...(a.deleteAfterRun !== undefined && { deleteAfterRun: a.deleteAfterRun }) };
             if (hasScript) {
               // Checked first, so the card shows what will be saved and a bad field asks nothing.
               const fields = this.fields(data, Date.now());
@@ -1122,7 +1202,7 @@ export class Routines {
           const notifyTargets = a.notify === true && a.notifyTargets === undefined ? null : a.notifyTargets;
           const entry = this.update(
             a.id,
-            { name: a.name, prompt: a.instructions, script: a.script, followUp: a.followUp, cadence, timezone: a.timezone, deliver: here(a.deliver), notify: a.notify, notifyTargets },
+            { name: a.name, prompt: a.instructions, script: a.script, followUp: a.followUp, cadence, timezone: a.timezone, deliver: here(a.deliver), notify: a.notify, notifyTargets, ...(a.deleteAfterRun !== undefined && { deleteAfterRun: a.deleteAfterRun }) },
             undefined,
             actor,
             { resolveNames: true, warnings },
