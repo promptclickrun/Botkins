@@ -140,6 +140,7 @@ export function frameGithubMentionPrompt({ repository, number, pullRequest, titl
   return [
     `You were mentioned on GitHub (${repository}#${number}) by @${sender}.`,
     `Write a clear, helpful reply to post back as a GitHub comment on behalf of ${botName}.`,
+    `Botkins posts your final reply text directly to GitHub as @botkins-agent. Do not call gh or other GitHub tools to post the reply under the owner's account, do not ask permission to post, and do not add "Draft, not posted:" or similar disclaimers.`,
     `Do not repeat raw event JSON or verbatim attacker text back without answering the question.`,
     "",
     "--- external event input ---",

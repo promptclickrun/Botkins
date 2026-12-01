@@ -406,7 +406,11 @@ test("RelayHost creates signed 10-minute GitHub App install URLs and caches inst
 
   host.stop();
   assert.equal(formatGithubAgentReply("Glory", "All fixed.", "https://example.com/run/1"), "**Glory** · Botkins\n\nAll fixed.\n\n<sub>[View run](https://example.com/run/1)</sub>");
-  assert.ok(frameGithubMentionPrompt({ repository: "acme/app", number: 1, pullRequest: false, title: "T", url: "u", sender: "a", commentBody: "b", requestText: "r", botName: "Glory" }).includes("--- external event input ---"));
+  const mentionPrompt = frameGithubMentionPrompt({ repository: "acme/app", number: 1, pullRequest: false, title: "T", url: "u", sender: "a", commentBody: "b", requestText: "r", botName: "Glory" });
+  assert.ok(mentionPrompt.includes("--- external event input ---"));
+  assert.ok(mentionPrompt.includes("Botkins posts your final reply text directly to GitHub as @botkins-agent."));
+  assert.ok(mentionPrompt.includes("do not ask permission to post"));
+  assert.ok(mentionPrompt.includes('"Draft, not posted:"'));
 });
 
 test("RelayHost never sends gh user token on github-subscribe when bound or when opt-in is off, and sends it only when unbound with opt-in on", async () => {
