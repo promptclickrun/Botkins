@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
-import type { MarketCatalog as Catalog, MarketPackReview, MarketPluginReview, MarketSkillReview, MarketTemplateReview, State } from "./types";
+import { useState } from "react";
+import type { MarketPackReview, MarketPluginReview, MarketSkillReview, MarketTemplateReview, State } from "./types";
 import { Group, Sheet, errorText } from "./SettingsRows";
 import { cadenceSummary } from "./Routines";
 import { teamCan } from "./teamAccess";
+import { useMarketV2Catalog } from "./marketCache";
 import "./plugins.css";
 
 // The "Botkins" shelf of Marketplace › Skills (marketplace format version 2, desktop/catalog-v2.mjs):
@@ -26,7 +27,6 @@ const TOOL_WORDS: Record<string, string> = { shell: "shell", node: "Node", pytho
 const words = (tools: string[]) => tools.map((tool) => TOOL_WORDS[tool] ?? tool).join(", ");
 
 export default function MarketCatalog({ state, refreshed }: { state: State; refreshed: number }) {
-  const [catalog, setCatalog] = useState<Catalog>();
   const [open, setOpen] = useState<Review>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -35,16 +35,7 @@ export default function MarketCatalog({ state, refreshed }: { state: State; refr
   const [bots, setBots] = useState<string[]>([]);
   const [routinesOn, setRoutinesOn] = useState<string[]>([]);
   const canInstall = !state.remote?.using || teamCan(state, "skills", "manage");
-  useEffect(() => {
-    let live = true;
-    api["market.catalog"]().then(
-      (next) => live && setCatalog(next),
-      (e) => live && setError(errorText(e)),
-    );
-    return () => {
-      live = false;
-    };
-  }, [refreshed, revision]);
+  const { data: catalog } = useMarketV2Catalog(state.remote, true, refreshed + revision);
   if (!catalog || (!catalog.skills.length && !catalog.packs.length && !catalog.templates.length)) return null;
 
   async function act(work: () => Promise<void>) {

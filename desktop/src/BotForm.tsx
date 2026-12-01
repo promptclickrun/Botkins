@@ -4,9 +4,10 @@ import { Button, Input } from "glisse";
 import { BotStudio } from "./BotStudio";
 import { BotAvatar } from "./Avatar";
 import { availableHeads, freshLook } from "./botkins";
-import type { BotLook, BotTemplate, ImportableAgent, MarketAgent, MarketAgentTemplate, State } from "./types";
+import type { BotLook, BotTemplate, ImportableAgent, MarketAgentTemplate, State } from "./types";
 import { supportsTemplateBundles, TemplateBundle } from "./TemplateBundle";
 import { readAgentTemplate, supportsAgentTemplates } from "./MarketAgents";
+import { useMarketAgents } from "./marketCache";
 import { errorText } from "./SettingsRows";
 import { type Starter, starterById, STARTERS } from "../desktop/starters.mjs";
 import "./agents.css";
@@ -434,7 +435,7 @@ function TemplateMenu({
           </div>
           <div className="template-section" role="group" aria-label="Marketplace templates">
             <span className="template-heading">Marketplace</span>
-            {supportsAgentTemplates(remote) ? <MarketTemplates key={remote?.using?.id} bundlesSupported={supportsTemplateBundles(remote)} pick={useMarket} /> : (
+            {supportsAgentTemplates(remote) ? <MarketTemplates key={remote?.using?.id} remote={remote} bundlesSupported={supportsTemplateBundles(remote)} pick={useMarket} /> : (
               <p className="set-status"><strong>Agents need an update</strong><br />Update the app on your computer to see agent templates here.</p>
             )}
           </div>
@@ -504,23 +505,24 @@ function TemplateMenu({
   );
 }
 
-function MarketTemplates({ pick, bundlesSupported }: { bundlesSupported: boolean; pick: (template: MarketAgentTemplate) => void }) {
-  const [agents, setAgents] = useState<MarketAgent[]>();
+function MarketTemplates({ remote, pick, bundlesSupported }: { remote?: State["remote"]; pick: (template: MarketAgentTemplate) => void; bundlesSupported: boolean }) {
+  const { data: agents, error: browseError, retry } = useMarketAgents(remote, true);
   const [id, setId] = useState("");
-  const [error, setError] = useState("");
+  const [readError, setReadError] = useState("");
   const [tries, setTries] = useState(0);
   const apply = useEffectEvent(pick);
   useEffect(() => {
+    if (!id) return;
     let live = true;
-    setError("");
-    const read = id
-      ? readAgentTemplate(id, bundlesSupported).then((t) => live && apply(t))
-      : window.botkins["agents.browse"]({}).then((page) => live && setAgents(page.agents));
-    read.catch((e) => live && setError(errorText(e)));
+    setReadError("");
+    readAgentTemplate(id, bundlesSupported)
+      .then((t) => live && apply(t))
+      .catch((e) => live && setReadError(errorText(e)));
     return () => { live = false; };
   }, [id, tries, bundlesSupported]);
 
-  if (error) return <p className="set-status error-text" role="alert">{error} <button type="button" className="set-link" onClick={() => setTries(tries + 1)}>Retry</button></p>;
+  const error = readError || browseError;
+  if (error) return <p className="set-status error-text" role="alert">{error} <button type="button" className="set-link" onClick={() => { if (id) setTries(tries + 1); else retry(); }}>Retry</button></p>;
   if (!agents || id) return <p className="set-status">{id ? "Reading the template…" : "Loading agents…"}</p>;
   if (!agents.length) return <p className="template-empty">No agent templates yet</p>;
   return agents.map((t) => (

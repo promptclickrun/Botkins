@@ -296,3 +296,121 @@ test("a refresh reads a marketplace again before the hour, and a new plugin is l
   assert.ok(broken.find((item) => item.id === "test-market").error);
   assert.deepEqual(await names(), ["memory", "notes"], "the plugins listed before stay");
 });
+
+test("expired catalog returns cached agents immediately and revalidates via ETag 304 without re-downloading templates", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "botkins-catalog-swr-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const catalogUrl = "https://example.test/market/marketplace.json";
+  const agentUrl = "https://example.test/market/agents/alpha.json";
+  const agentJson = JSON.stringify({
+    format: "botkins.bot-template",
+    version: 1,
+    name: "Alpha",
+    role: "Helper",
+    summary: "Helps with tasks.",
+    instructions: "Be helpful.",
+  });
+  const catalogJson = JSON.stringify({
+    name: "remote-market",
+    plugins: [{ name: "alpha-plug", source: "plugins/alpha" }],
+    agents: [{ name: "alpha", source: "./agents/alpha.json", category: "productivity" }],
+  });
+
+  let catalogFetches = 0;
+  let agentFetches = 0;
+  let seenIfNoneMatch = null;
+  let releaseRevalidate;
+  const revalidateGate = new Promise((resolve) => { releaseRevalidate = resolve; });
+  let blockCatalog = false;
+
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const href = String(url);
+    if (href === catalogUrl) {
+      catalogFetches++;
+      if (blockCatalog) await revalidateGate;
+      const inm = init.headers?.["If-None-Match"];
+      if (inm) {
+        seenIfNoneMatch = inm;
+        return new Response(null, { status: 304, headers: { etag: '"v1"' } });
+      }
+      return new Response(catalogJson, { status: 200, headers: { "content-type": "application/json", etag: '"v1"' } });
+    }
+    if (href === agentUrl) {
+      agentFetches++;
+      return new Response(agentJson, { status: 200, headers: { "content-type": "application/json" } });
+    }
+    throw new Error("offline");
+  };
+  t.after(() => { globalThis.fetch = realFetch; });
+
+  const catalog = new PluginCatalog(join(root, "host-data"));
+  await catalog.addMarketplace(catalogUrl);
+  const first = await catalog.agents({ marketplace: "remote-market" });
+  assert.deepEqual(first.agents.map((a) => a.id), ["alpha@remote-market"]);
+  assert.equal(catalogFetches, 1);
+  assert.equal(agentFetches, 1);
+
+  // Expire the cache past the 1-hour TTL and hold the network request to prove SWR does not block.
+  const record = catalog.marketplacesById.get("remote-market");
+  const expiredAt = Date.now() - 2 * 60 * 60 * 1000;
+  record.updatedAt = expiredAt;
+  record._agentsAt = expiredAt;
+  blockCatalog = true;
+
+  const staleFast = await catalog.agents({ marketplace: "remote-market" });
+  assert.deepEqual(staleFast.agents.map((a) => a.id), ["alpha@remote-market"], "stale cache returned without waiting for network");
+
+  // Release background revalidation and verify ETag 304 refreshed timestamps without re-fetching agent JSON.
+  releaseRevalidate();
+  await catalog.loadingMarketplaces.get("remote-market");
+  assert.equal(seenIfNoneMatch, '"v1"');
+  assert.equal(catalogFetches, 2);
+  assert.equal(agentFetches, 1, "304 Not Modified must not re-download agent templates");
+  assert.ok(record.updatedAt > expiredAt);
+  assert.ok(record._agentsAt >= record.updatedAt);
+});
+
+test("warm() loads many agent templates concurrently in catalog order and coalesces parallel calls", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "botkins-catalog-warm-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const market = join(root, "market");
+  await mkdir(join(market, ".github", "plugin"), { recursive: true });
+  await mkdir(join(market, "agents"), { recursive: true });
+  const total = 30;
+  const entries = [];
+  for (let i = 0; i < total; i++) {
+    const slug = `agent-${String(i).padStart(2, "0")}`;
+    entries.push({ name: slug, source: `./agents/${slug}.json`, category: "productivity" });
+    await writeFile(
+      join(market, "agents", `${slug}.json`),
+      JSON.stringify({
+        format: "botkins.bot-template",
+        version: 1,
+        name: `Agent ${i}`,
+        role: "Worker",
+        summary: `Summary ${i}`,
+        instructions: `Do work ${i}.`,
+      }),
+    );
+  }
+  await writeFile(join(market, ".github", "plugin", "marketplace.json"), JSON.stringify({ name: "many-agents", plugins: [], agents: entries }));
+
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error("offline"); };
+  t.after(() => { globalThis.fetch = realFetch; });
+
+  const catalog = new PluginCatalog(join(root, "host-data"));
+  await catalog.addMarketplace(market);
+  // Coalesce two simultaneous warm() calls.
+  const [p1, p2] = [catalog.warm(), catalog.warm()];
+  assert.equal(p1, p2, "concurrent warm() calls share one in-flight run");
+  await p1;
+
+  const { agents } = await catalog.agents({ marketplace: "many-agents" });
+  assert.deepEqual(
+    agents.map((a) => a.id),
+    entries.map((e) => `${e.name}@many-agents`),
+    "concurrent template fetches preserve catalog listing order",
+  );
+});

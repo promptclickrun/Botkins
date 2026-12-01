@@ -279,13 +279,16 @@ export class MarketV2 {
     const packs = [];
     const templates = [];
     const errors = [];
-    for (const record of await this.catalog.v2Records()) {
+    const records = await this.catalog.v2Records();
+    const recordTemplates = await Promise.all(records.map((record) => (record._v2 ? this.catalog.v2Templates(record) : [])));
+    for (let i = 0; i < records.length; i++) {
+      const record = records[i];
       if (record._v2Error) errors.push({ marketplace: record.id, error: record._v2Error });
       if (!record._v2) continue;
       for (const entry of record._v2.skills) skills.push(this.skillListing(record, entry));
       for (const entry of record._v2.packs)
         packs.push({ id: listingId(entry.name, record.id), kind: "pack", name: entry.name, version: entry.version, summary: entry.summary, ...(entry.category && { category: entry.category }), ...(entry.author && { author: entry.author }), skills: entry.skills, plugins: entry.plugins, marketplace: record.id, marketplaceName: record.name, commit: record._v2.commit });
-      for (const template of await this.catalog.v2Templates(record)) templates.push(template);
+      for (const template of recordTemplates[i]) templates.push(template);
     }
     return { skills, packs, templates, ...(errors.length && { errors }) };
   }

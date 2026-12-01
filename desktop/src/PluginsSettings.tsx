@@ -31,6 +31,15 @@ import { teamCan } from "./teamAccess";
 import MarketSkills from "./MarketSkills";
 import MarketPi from "./MarketPi";
 import MarketAgents from "./MarketAgents";
+import {
+  invalidateMarketCache,
+  loadDefaultPluginBrowse,
+  loadPluginMarkets,
+  peekDefaultPluginBrowse,
+  peekPluginMarkets,
+  setDefaultPluginBrowseCache,
+  setPluginMarketsCache,
+} from "./marketCache";
 import { CredentialChoice, useSavedCredentials, type Picked } from "./CredentialPicker";
 import { useAsk } from "./Pages";
 import { Group, Sheet, errorText } from "./SettingsRows";
@@ -88,11 +97,11 @@ export default function PluginsSettings({ state, bots, open, createBot, openSkil
     }
   };
   const [mode, setMode] = useState<PluginMode>(open ? "installed" : "browse");
-  const [markets, setMarkets] = useState<PluginMarketplace[]>([]);
+  const [markets, setMarkets] = useState<PluginMarketplace[]>(() => peekPluginMarkets(state.remote) ?? []);
   const [marketplace, setMarketplace] = useState("");
   const [query, setQuery] = useState("");
-  const [listings, setListings] = useState<PluginListing[]>([]);
-  const [cursor, setCursor] = useState<string>();
+  const [listings, setListings] = useState<PluginListing[]>(() => peekDefaultPluginBrowse(state.remote)?.plugins ?? []);
+  const [cursor, setCursor] = useState<string | undefined>(() => peekDefaultPluginBrowse(state.remote)?.cursor);
   // Where the page on screen starts, so a refresh reads the same page again.
   const [pageAt, setPageAt] = useState<string>();
   const [refreshing, setRefreshing] = useState(false);
@@ -127,18 +136,32 @@ export default function PluginsSettings({ state, bots, open, createBot, openSkil
 
   useEffect(() => setLocalInstalled(state.plugins ?? []), [state.plugins]);
 
-  async function loadMarkets() {
+  async function loadMarkets(force = false) {
     if (!supported) return;
-    setMarketLoading(true); setError("");
-    try { setMarkets(await api["plugins.marketplaces"]()); } catch (e) { setError(errorText(e)); } finally { setMarketLoading(false); }
+    const cached = !force ? peekPluginMarkets(state.remote) : undefined;
+    if (cached) setMarkets(cached);
+    else setMarketLoading(true);
+    setError("");
+    try { setMarkets(await loadPluginMarkets(state.remote, force)); } catch (e) { setError(errorText(e)); } finally { setMarketLoading(false); }
   }
-  async function loadBrowse(nextCursor?: string) {
+  async function loadBrowse(nextCursor?: string, force = false) {
     if (!supported) return;
-    setLoading(true); setError("");
+    const isDefault = !marketplace && !query.trim() && !nextCursor;
+    const cached = isDefault && !force ? peekDefaultPluginBrowse(state.remote) : undefined;
+    if (cached) {
+      setListings(cached.plugins);
+      setCursor(cached.cursor);
+      setPageAt(undefined);
+    } else {
+      setLoading(true);
+    }
+    setError("");
     try {
-      const result = await api["plugins.browse"]({ ...(marketplace && { marketplace }), ...(query.trim() && { query: query.trim() }), ...(nextCursor && { cursor: nextCursor }) });
+      const result = isDefault
+        ? await loadDefaultPluginBrowse(state.remote, force)
+        : await api["plugins.browse"]({ ...(marketplace && { marketplace }), ...(query.trim() && { query: query.trim() }), ...(nextCursor && { cursor: nextCursor }) });
       setListings(result.plugins); setCursor(result.cursor); setPageAt(nextCursor);
-    } catch (e) { setError(errorText(e)); setListings([]); setCursor(undefined); } finally { setLoading(false); }
+    } catch (e) { setError(errorText(e)); if (!cached) { setListings([]); setCursor(undefined); } } finally { setLoading(false); }
   }
   /**
    * The refresh button: the computer reads every marketplace again now (an older one only lists
@@ -148,26 +171,42 @@ export default function PluginsSettings({ state, bots, open, createBot, openSkil
     if (refreshing) return;
     setRefreshing(true); setRefreshError("");
     try {
-      if (view === "pi" || view === "home") { setRefreshed((n) => n + 1); if (view === "home") await refreshApps().catch(() => {}); }
+      if (view === "pi") { setRefreshed((n) => n + 1); }
       else if (view === "apps") await refreshApps();
       else if (supported) {
         const before = markets;
         const fresh = (!using || using.capabilities.includes(MARKET_REFRESH)) && typeof api["plugins.refresh"] === "function";
         const list = fresh ? await api["plugins.refresh"]!() : await api["plugins.marketplaces"]();
+        setPluginMarketsCache(state.remote, list);
+        invalidateMarketCache(state.remote);
+        setPluginMarketsCache(state.remote, list);
         setMarkets(list);
-        if (view === "agents") setRefreshed((n) => n + 1);
+        if (view === "home") {
+          setRefreshed((n) => n + 1);
+          await refreshApps().catch(() => {});
+        } else if (view === "agents" || view === "skills") setRefreshed((n) => n + 1);
         else if (mode === "browse" && !selection) {
           const result = await api["plugins.browse"]({ ...(marketplace && { marketplace }), ...(query.trim() && { query: query.trim() }), ...(pageAt && { cursor: pageAt }) });
+          if (!marketplace && !query.trim() && !pageAt) setDefaultPluginBrowseCache(state.remote, result);
           setListings(result.plugins); setCursor(result.cursor); setError("");
         }
         const failed = list.filter((market) => market.error && !before.find((had) => had.id === market.id)?.error);
         if (failed.length) setRefreshError("Couldn't refresh " + (failed.length === 1 ? failed[0].name : failed.length + " marketplaces"));
+      } else if (view === "home") {
+        invalidateMarketCache(state.remote);
+        setRefreshed((n) => n + 1);
+        await refreshApps().catch(() => {});
       }
     } catch (e) { setRefreshError(errorText(e)); } finally { setRefreshing(false); }
   }
   useEffect(() => { if (supported) void loadMarkets(); }, [supported, state.remote?.using?.id]);
   useEffect(() => {
     if (!supported || view !== "plugins" || mode !== "browse" || selection) return;
+    const isDefault = !marketplace && !query.trim();
+    if (isDefault && peekDefaultPluginBrowse(state.remote)) {
+      void loadBrowse();
+      return;
+    }
     setCursor(undefined);
     const timer = window.setTimeout(() => void loadBrowse(), 120);
     return () => window.clearTimeout(timer);
@@ -198,7 +237,7 @@ export default function PluginsSettings({ state, bots, open, createBot, openSkil
   async function removeMarketplace(market: PluginMarketplace) {
     const ok = await dialogs.ask({ title: "Remove " + market.name + "?", body: "The catalog will disappear from Marketplace. Plugins already installed from it stay installed.", confirm: "Remove", danger: true });
     if (!ok) return;
-    try { await api["plugins.removeMarketplace"](market.id); await loadMarkets(); if (marketplace === market.id) setMarketplace(""); setNote("Removed " + market.name + "."); } catch (e) { setError(errorText(e)); }
+    try { await api["plugins.removeMarketplace"](market.id); invalidateMarketCache(state.remote); await loadMarkets(true); if (marketplace === market.id) setMarketplace(""); setNote("Removed " + market.name + "."); } catch (e) { setError(errorText(e)); }
   }
   /** Asks before a step when the description calls for it. A description without the mark is asked about always. */
   async function agreed(plugin: Pick<PluginPreview | InstalledPlugin, "contents" | "starts" | "warnings">, step: Step) {
@@ -318,10 +357,10 @@ export default function PluginsSettings({ state, bots, open, createBot, openSkil
       <div className="set-toolbar int-toolbar plugin-toolbar"><SearchField aria-label="Search plugins" placeholder="Search plugins" value={query} onValueChange={setQuery} /><Button variant="glass" className="lg-compact" icon={<FolderPlus size={14} />} onClick={() => void addFolder()} disabled={busy}>Add from computer</Button><Button variant="glass" className="lg-compact" icon={<Plus size={14} />} onClick={() => setAddMarketplaceOpen(true)}>Add marketplace</Button></div>
       <div className="plugin-market-chips" role="group" aria-label="Plugin marketplaces"><button type="button" className={marketplace ? "" : "selected"} aria-pressed={!marketplace} onClick={() => setMarketplace("")}>All</button>{markets.map((market) => <button type="button" key={market.id} className={marketplace === market.id ? "selected" : ""} aria-pressed={marketplace === market.id} onClick={() => setMarketplace(market.id)}>{market.name}</button>)}</div>
       {marketLoading && <p className="set-status">Loading marketplaces…</p>}{error && <ErrorNotice message={error} retry={() => void loadBrowse()} />}<Group title="Plugins">{loading ? <p className="set-status">Searching plugins…</p> : listings.length ? listings.map((plugin) => <PluginListingRow key={plugin.id} plugin={plugin} marketplace={marketplaceLabel(markets, plugin.marketplace)} onClick={() => setSelection({ kind: "listing", id: plugin.id })} />) : <div className="set-row"><small>No plugins match this search.</small></div>}{cursor && <div className="set-actions"><button type="button" className="set-button" onClick={() => void loadBrowse(cursor)} disabled={loading}>More plugins</button></div>}</Group>
-      <MarketplacesGroup markets={markets} loading={marketLoading} onAdd={() => setAddMarketplaceOpen(true)} onRemove={(market) => void removeMarketplace(market)} onRetry={() => void loadMarkets()} />
+      <MarketplacesGroup markets={markets} loading={marketLoading} onAdd={() => setAddMarketplaceOpen(true)} onRemove={(market) => void removeMarketplace(market)} onRetry={() => void loadMarkets(true)} />
     </> : <InstalledGroup plugins={installed} markets={markets} onOpen={(plugin) => setSelection({ kind: "installed", id: plugin.id })} onAdd={() => setMode("browse")} />}</>}
     {dialogs.node}
-    {addMarketplaceOpen && <AddMarketplaceSheet close={() => setAddMarketplaceOpen(false)} saved={(market) => { setAddMarketplaceOpen(false); setMarkets((all) => [...all.filter((item) => item.id !== market.id), market]); setMarketplace(market.id); setNote("Added " + market.name + "."); void loadBrowse(); }} />}
+    {addMarketplaceOpen && <AddMarketplaceSheet close={() => setAddMarketplaceOpen(false)} saved={(market) => { setAddMarketplaceOpen(false); invalidateMarketCache(state.remote); const nextMarkets = [...markets.filter((item) => item.id !== market.id), market]; setPluginMarketsCache(state.remote, nextMarkets); setMarkets(nextMarkets); setMarketplace(market.id); setNote("Added " + market.name + "."); void loadBrowse(undefined, true); }} />}
     {folderBrowser && <FolderBrowserSheet close={() => setFolderBrowser(undefined)} choose={(path) => void addFolderPath(path)} />}
     {updateReview && <PluginUpdateReviewSheet review={updateReview} where={where} busy={busy} close={() => setUpdateReview(undefined)} submit={() => void update(updateReview)} />}
     {installOpen && preview && <PluginConfigSheet key={preview.id + ":install"} title="Install plugin" fields={preview.config} bots={bots} initialBots="all" submit={(values, selectedBots) => void install({ config: values, bots: selectedBots ?? "all" })} close={() => setInstallOpen(false)} busy={busy} />}

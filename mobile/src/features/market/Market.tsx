@@ -82,9 +82,11 @@ export default function Market() {
 
   const reload = async () => {
     setRefreshing(true);
-    templates.reload();
-    featured.retry();
-    if (apps.supported && apps.allowed) await loadMcpCatalog();
+    await Promise.all([
+      templates.supported && templates.allowed ? templates.reload() : Promise.resolve(),
+      featured.supported && featured.allowed ? featured.retry() : Promise.resolve(),
+      apps.supported && apps.allowed ? loadMcpCatalog() : Promise.resolve(),
+    ]);
     setRefreshing(false);
   };
 

@@ -65,6 +65,7 @@ export const MAX_PLUGIN_BYTES = 50 * 1024 * 1024;
 export const AGENT_TEMPLATES = "agent-templates-v1";
 export const MAX_AGENT_TEMPLATES = 200;
 export const MAX_AGENT_FILE = 256 * 1024;
+const AGENT_FETCH_CONCURRENCY = 24;
 /** The category words a catalog may use, with the words shown. Another word is shown as Other. */
 export const AGENT_CATEGORIES = Object.freeze({
   writing: "Writing",
@@ -624,8 +625,13 @@ async function fetchBytes(url, options = {}) {
     headers: {
       Accept: options.json ? "application/vnd.github+json, application/json" : "application/octet-stream",
       "User-Agent": "Botkins-plugin-catalog/1.0",
+      ...(options.etag ? { "If-None-Match": options.etag } : {}),
     },
   });
+  if (options.etag && response.status === 304) {
+    await response.body?.cancel();
+    return { notModified: true, etag: response.headers.get("etag") || options.etag };
+  }
   if (!response.ok) {
     await response.body?.cancel();
     throw Object.assign(new Error(`Could not read ${url} (HTTP ${response.status}).`), { status: response.status });
@@ -642,11 +648,19 @@ async function fetchBytes(url, options = {}) {
     if (total > limit) fail("Remote plugin content exceeds the download limit.");
     chunks.push(chunk);
   }
-  return Buffer.concat(chunks, total);
+  const bytes = Buffer.concat(chunks, total);
+  if (options.withMeta) return { notModified: false, bytes, etag: response.headers.get("etag") || undefined };
+  return bytes;
 }
 
 async function fetchJson(url) {
   return json(await fetchBytes(url, { json: true }), url);
+}
+
+async function fetchJsonConditional(url, etag) {
+  const result = await fetchBytes(url, { json: true, withMeta: true, ...(etag ? { etag } : {}) });
+  if (result.notModified) return { notModified: true, etag: result.etag };
+  return { notModified: false, value: json(result.bytes, url), etag: result.etag };
 }
 
 async function githubPinned(source) {
@@ -837,6 +851,7 @@ export class PluginCatalog {
     this.loaded = false;
     this.loadingMarketplaces = new Map();
     this.loadingAgents = new Map();
+    this.warming = null;
   }
 
   async _init() {
@@ -857,7 +872,17 @@ export class PluginCatalog {
         const saved = JSON.parse(readFileSync(this.statePath, "utf8"));
         for (const item of Array.isArray(saved.marketplaces) ? saved.marketplaces : []) {
           if (!item || typeof item.id !== "string") continue;
-          const kept = { _entries: item.entries, _agentEntries: item.agentEntries, _agents: item.agents, _agentsAt: item.agentsAt, ...(item.v2 && { _v2: item.v2 }) };
+          const kept = {
+            _entries: item.entries,
+            _agentEntries: item.agentEntries,
+            _agents: item.agents,
+            _agentsAt: item.agentsAt,
+            ...(typeof item.agentsCommit === "string" && { _agentsCommit: item.agentsCommit }),
+            ...(typeof item.catalogPath === "string" && { _catalogPath: item.catalogPath }),
+            ...(typeof item.etag === "string" && { _etag: item.etag }),
+            ...(item.v2 && { _v2: item.v2 }),
+            ...(item.v2Templates && typeof item.v2Templates.commit === "string" && Array.isArray(item.v2Templates.list) && { _v2Templates: item.v2Templates }),
+          };
           if (item.builtIn && this.marketplacesById.has(item.id)) this.marketplacesById.set(item.id, { ...this.marketplacesById.get(item.id), ...item, builtIn: true, ...kept });
           else if (!item.builtIn) this.marketplacesById.set(item.id, { ...item, ...kept });
         }
@@ -882,15 +907,18 @@ export class PluginCatalog {
         ...(item.updatedAt ? { updatedAt: item.updatedAt } : {}),
         ...(item.count !== undefined ? { count: item.count } : {}),
         ...(item.error ? { error: item.error } : {}),
+        ...(item._catalogPath ? { catalogPath: item._catalogPath } : {}),
+        ...(item._etag ? { etag: item._etag } : {}),
         ...(item._entries ? { entries: item._entries } : {}),
         ...(item._agentEntries?.length ? { agentEntries: item._agentEntries } : {}),
-        ...(item._agents?.length ? { agents: item._agents, agentsAt: item._agentsAt } : {}),
+        ...(item._agents?.length ? { agents: item._agents, agentsAt: item._agentsAt, ...(item._agentsCommit ? { agentsCommit: item._agentsCommit } : {}) } : {}),
         ...(item._v2 ? { v2: item._v2 } : {}),
+        ...(item._v2Templates ? { v2Templates: item._v2Templates } : {}),
       })),
       folders: [...this.folderPlugins.values()],
     };
     const temp = `${this.statePath}.${process.pid}.${randomUUID()}.tmp`;
-    writeFileSync(temp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+    writeFileSync(temp, `${JSON.stringify(state)}\n`, { mode: 0o600 });
     renameSync(temp, this.statePath);
   }
 
@@ -929,26 +957,45 @@ export class PluginCatalog {
     return { type: "local", root: real, path: found.name };
   }
 
-  async _readMarketplace(record, sourceInfo) {
+  async _readMarketplace(record, sourceInfo, { force = false } = {}) {
     let value;
     let catalogPath;
     let bytes;
+    let etag;
     if (sourceInfo.type === "local") {
       const file = readLocalFile(sourceInfo.root, sourceInfo.path);
       bytes = file.bytes;
       value = json(file.bytes, sourceInfo.path);
+      catalogPath = sourceInfo.path;
     } else if (sourceInfo.type === "github") {
-      for (const path of sourceInfo.path ? [sourceInfo.path] : MARKETPLACE_PATHS) {
+      const candidates = sourceInfo.path
+        ? [sourceInfo.path]
+        : (record._catalogPath ? [record._catalogPath, ...MARKETPLACE_PATHS.filter((p) => p !== record._catalogPath)] : MARKETPLACE_PATHS);
+      for (const path of candidates) {
         try {
-          value = await fetchJson(githubRawUrl(sourceInfo.repo, sourceInfo.ref, path));
+          const useEtag = !force && record._entries && record._etag && path === record._catalogPath ? record._etag : undefined;
+          const result = await fetchJsonConditional(githubRawUrl(sourceInfo.repo, sourceInfo.ref, path), useEtag);
           catalogPath = path;
+          etag = result.etag;
+          if (result.notModified) {
+            return { notModified: true, updatedAt: Date.now(), _catalogPath: catalogPath, _etag: etag, _sourceInfo: sourceInfo };
+          }
+          value = result.value;
           break;
         } catch (error) {
           if (error.status !== 404) throw error;
         }
       }
       if (!value) fail("This repository has no marketplace.json.");
-    } else value = await fetchJson(sourceInfo.url);
+    } else {
+      const useEtag = !force && record._entries && record._etag ? record._etag : undefined;
+      const result = await fetchJsonConditional(sourceInfo.url, useEtag);
+      etag = result.etag;
+      if (result.notModified) {
+        return { notModified: true, updatedAt: Date.now(), _etag: etag, _sourceInfo: sourceInfo };
+      }
+      value = result.value;
+    }
     // Format version 2 (desktop/catalog-v2.mjs): the listing is read again at one commit, so each
     // skill folder and template file is read from the same commit as the listing that names it.
     let v2;
@@ -957,6 +1004,9 @@ export class PluginCatalog {
       try {
         if (sourceInfo.type === "github") {
           const pinned = await githubPinned({ repo: sourceInfo.repo, ref: sourceInfo.ref });
+          if (pinned.ref === record._v2?.commit && record._entries && record._agentEntries) {
+            return { notModified: true, updatedAt: Date.now(), _catalogPath: catalogPath, _etag: etag, _sourceInfo: sourceInfo };
+          }
           const atCommit = pinned.ref === sourceInfo.ref ? value : await fetchJson(githubRawUrl(sourceInfo.repo, pinned.ref, catalogPath));
           value = atCommit;
           v2 = { commit: pinned.ref, ...v2Entries(atCommit) };
@@ -981,37 +1031,90 @@ export class PluginCatalog {
       _entries: entries,
       _agentEntries: agentEntries(value),
       _sourceInfo: sourceInfo,
+      _catalogPath: catalogPath,
+      _etag: etag,
       _v2: v2,
       _v2Error: v2Error,
     };
     return marketplace;
   }
 
-  async _ensureMarketplace(record, force = false) {
+  async _ensureMarketplace(record, force = false, { waitForRevalidate = false } = {}) {
     await this._init();
     const now = Date.now();
     if (!force && record._entries && record.updatedAt && now - record.updatedAt < MARKETPLACE_CACHE_TTL) return record;
-    if (this.loadingMarketplaces.has(record.id)) return this.loadingMarketplaces.get(record.id);
-    const loading = (async () => {
-      try {
-        const sourceInfo = record._sourceInfo || await this._marketplaceSource(record.source);
-        const refreshed = await this._readMarketplace(record, sourceInfo);
-        const { id: _catalogId, ...metadata } = refreshed;
-        Object.assign(record, metadata);
-        delete record.error;
-        await this._save();
-      } catch (error) {
-        record.error = error.message;
-        record.updatedAt = now;
-        if (!record._entries) record._entries = [];
-        await this._save();
-      } finally {
-        this.loadingMarketplaces.delete(record.id);
-      }
+    const hasCachedData = Boolean(
+      record._entries && record.updatedAt && (record._entries.length > 0 || (record._agentEntries?.length > 0 && record._agents?.length > 0) || !record.error),
+    );
+    const startRefresh = (background = false) => {
+      if (this.loadingMarketplaces.has(record.id)) return this.loadingMarketplaces.get(record.id);
+      const loading = (async () => {
+        try {
+          const sourceInfo = record._sourceInfo || await this._marketplaceSource(record.source);
+          const refreshed = await this._readMarketplace(record, sourceInfo, { force });
+          if (refreshed.notModified) {
+            record.updatedAt = refreshed.updatedAt;
+            record._sourceInfo = refreshed._sourceInfo;
+            if (refreshed._catalogPath) record._catalogPath = refreshed._catalogPath;
+            if (refreshed._etag) record._etag = refreshed._etag;
+            // Catalog did not change: keep cached agent templates fresh without re-downloading.
+            if (record._agents && record._agentsAt) record._agentsAt = refreshed.updatedAt;
+            delete record.error;
+            await this._save();
+          } else {
+            const { id: _catalogId, ...metadata } = refreshed;
+            Object.assign(record, metadata);
+            if (record._agents && record._agentsCommit && record._v2?.commit === record._agentsCommit && record._agents.length === (record._agentEntries?.length || 0)) {
+              record._agentsAt = refreshed.updatedAt;
+            }
+            delete record.error;
+            await this._save();
+            // After a background SWR refresh picks up catalog changes, warm updated agents silently too.
+            if (background && record._agentEntries?.length && (!record._agentsAt || record._agentsAt < record.updatedAt)) {
+              void this._ensureAgents(record, { waitForRevalidate: true }).catch(() => {});
+            }
+          }
+        } catch (error) {
+          record.error = error.message;
+          record.updatedAt = now;
+          if (!record._entries) record._entries = [];
+          await this._save();
+        } finally {
+          this.loadingMarketplaces.delete(record.id);
+        }
+        return record;
+      })();
+      this.loadingMarketplaces.set(record.id, loading);
+      return loading;
+    };
+    if (!force && !waitForRevalidate && hasCachedData) {
+      void startRefresh(true).catch(() => {});
       return record;
-    })();
-    this.loadingMarketplaces.set(record.id, loading);
-    return loading;
+    }
+    return startRefresh(false);
+  }
+
+  /**
+   * Warms every marketplace, its agent templates and v2 templates in the background so the first
+   * Marketplace open is instant. Safe to call repeatedly; concurrent calls share one run.
+   */
+  warm() {
+    if (this.warming) return this.warming;
+    this.warming = (async () => {
+      await this._init();
+      await Promise.allSettled(
+        [...this.marketplacesById.values()].map(async (record) => {
+          await this._ensureMarketplace(record, false, { waitForRevalidate: true });
+          await Promise.allSettled([
+            this._ensureAgents(record, { waitForRevalidate: true }),
+            this.v2Templates(record),
+          ]);
+        }),
+      );
+    })().finally(() => {
+      this.warming = null;
+    });
+    return this.warming;
   }
 
   /**
@@ -1024,33 +1127,29 @@ export class PluginCatalog {
     await this._init();
     const now = Date.now();
     const recent = (record) => record._entries && record.updatedAt && !record.error && now - record.updatedAt < MARKETPLACE_REFRESH_FLOOR;
-    await Promise.all([...this.marketplacesById.values()].map((record) => this._ensureMarketplace(record, !recent(record))));
+    await Promise.all([...this.marketplacesById.values()].map((record) => this._ensureMarketplace(record, !recent(record), { waitForRevalidate: true })));
     return this.marketplaces();
   }
 
   async marketplaces() {
     await this._init();
-    const result = [];
-    for (const record of this.marketplacesById.values()) {
-      const item = await this._ensureMarketplace(record);
-      result.push({
-        id: item.id,
-        name: item.name,
-        source: item.source,
-        builtIn: Boolean(item.builtIn),
-        ...(item.count !== undefined ? { count: item.count } : {}),
-        ...(item.updatedAt ? { updatedAt: item.updatedAt } : {}),
-        ...(item.error ? { error: item.error } : {}),
-      });
-    }
-    return result;
+    const items = await Promise.all([...this.marketplacesById.values()].map((record) => this._ensureMarketplace(record)));
+    return items.map((item) => ({
+      id: item.id,
+      name: item.name,
+      source: item.source,
+      builtIn: Boolean(item.builtIn),
+      ...(item.count !== undefined ? { count: item.count } : {}),
+      ...(item.updatedAt ? { updatedAt: item.updatedAt } : {}),
+      ...(item.error ? { error: item.error } : {}),
+    }));
   }
 
   async addMarketplace(source) {
     await this._init();
     const sourceInfo = await this._marketplaceSource(source);
     const temporary = { id: sha256(source).slice(0, 16), name: source, source, builtIn: false };
-    const loaded = await this._readMarketplace(temporary, sourceInfo);
+    const loaded = await this._readMarketplace(temporary, sourceInfo, { force: true });
     const id = loaded.id;
     // The marketplace's id goes after the @ in every plugin id, so it is one word too.
     if (!pluginName(id)) fail("This marketplace's name is not one word of letters, digits, dots, dashes and underscores, so Botkins does not add it.");
@@ -1067,11 +1166,15 @@ export class PluginCatalog {
       _entries: loaded._entries,
       _agentEntries: loaded._agentEntries,
       _sourceInfo: sourceInfo,
+      _catalogPath: loaded._catalogPath,
+      _etag: loaded._etag,
       _v2: loaded._v2,
       _v2Error: loaded._v2Error,
     };
     delete record._agents;
     delete record._agentsAt;
+    delete record._agentsCommit;
+    delete record._v2Templates;
     this.marketplacesById.set(id, record);
     await this._save();
     return {
@@ -1114,15 +1217,15 @@ export class PluginCatalog {
   /** Every marketplace, read as `marketplaces()` reads them, the built-in Botkins one first. */
   async v2Records() {
     await this._init();
-    const out = [];
-    for (const record of this.marketplacesById.values()) out.push(await this._ensureMarketplace(record));
-    return out;
+    return Promise.all([...this.marketplacesById.values()].map((record) => this._ensureMarketplace(record)));
   }
   async v2Record(id) {
     await this._init();
     const record = typeof id === "string" ? this.marketplacesById.get(id) : undefined;
     if (!record) fail("That marketplace can't be found.");
-    return this._ensureMarketplace(record);
+    const loaded = await this._ensureMarketplace(record);
+    if (!loaded._sourceInfo) loaded._sourceInfo = await this._marketplaceSource(loaded.source);
+    return loaded;
   }
   /** One file of a version 2 catalog at the commit its listing was read at. */
   async v2File(record, path, limit = MAX_AGENT_FILE) {
@@ -1154,23 +1257,27 @@ export class PluginCatalog {
   async v2Templates(record) {
     if (!record._v2?.templates?.length) return [];
     if (record._v2Templates?.commit === record._v2.commit) return record._v2Templates.list;
-    const list = [];
-    for (const entry of record._v2.templates) {
-      try {
-        const template = await this.v2TemplateFile(record, entry);
-        list.push({
-          ...agentListing({ ...entry, template }, record),
-          kind: "template",
-          format: 3,
-          commit: record._v2.commit,
-          ...(template.requires && { requires: template.requires }),
-          ...(template.bundle?.routines && { routines: template.bundle.routines.length }),
-        });
-      } catch {
-        // A template that can't be read is not listed; the next read of the catalog tries it again.
-      }
-    }
+    const settled = await Promise.all(
+      record._v2.templates.map(async (entry) => {
+        try {
+          const template = await this.v2TemplateFile(record, entry);
+          return {
+            ...agentListing({ ...entry, template }, record),
+            kind: "template",
+            format: 3,
+            commit: record._v2.commit,
+            ...(template.requires && { requires: template.requires }),
+            ...(template.bundle?.routines && { routines: template.bundle.routines.length }),
+          };
+        } catch {
+          // A template that can't be read is not listed; the next read of the catalog tries it again.
+          return null;
+        }
+      }),
+    );
+    const list = settled.filter(Boolean);
     record._v2Templates = { commit: record._v2.commit, list };
+    await this._save();
     return list;
   }
 
@@ -1178,34 +1285,47 @@ export class PluginCatalog {
    * The templates a marketplace offers, read once for each read of its catalog. A file that can't be
    * read now keeps the copy read before, if there is one; one that was never read is left out.
    */
-  async _ensureAgents(record) {
-    await this._ensureMarketplace(record);
+  async _ensureAgents(record, { waitForRevalidate = false } = {}) {
+    await this._ensureMarketplace(record, false, { waitForRevalidate });
     const entries = record._agentEntries || [];
     if (!entries.length) return [];
     if (record._agents && record._agentsAt && record._agentsAt >= (record.updatedAt || 0)) return record._agents;
+    if (record._agents && record._agentsCommit && record._v2?.commit && record._agentsCommit === record._v2.commit && record._agents.length === entries.length) {
+      record._agentsAt = Date.now();
+      return record._agents;
+    }
     if (this.loadingAgents.has(record.id)) return this.loadingAgents.get(record.id);
     const loading = (async () => {
       const before = new Map((record._agents || []).map((agent) => [agent.name + "\0" + agent.source, agent]));
-      const read = [];
       let sourceInfo;
       try {
         sourceInfo = record._sourceInfo || await this._marketplaceSource(record.source);
       } catch {
         return record._agents || [];
       }
-      for (let i = 0; i < entries.length; i += 6) {
-        const batch = entries.slice(i, i + 6);
-        read.push(...await Promise.all(batch.map(async (entry) => {
-          try {
-            return { ...entry, template: await this._readAgentFile(sourceInfo, entry.source) };
-          } catch {
-            const kept = before.get(entry.name + "\0" + entry.source);
-            return kept ? { ...entry, template: kept.template } : null;
+      const pinnedCommit = sourceInfo.type === "github" && record._v2?.commit ? record._v2.commit : undefined;
+      const readSource = pinnedCommit ? { ...sourceInfo, ref: pinnedCommit } : sourceInfo;
+      const read = new Array(entries.length);
+      let cursor = 0;
+      const workerCount = Math.min(AGENT_FETCH_CONCURRENCY, entries.length);
+      await Promise.all(
+        Array.from({ length: workerCount }, async () => {
+          while (cursor < entries.length) {
+            const index = cursor++;
+            const entry = entries[index];
+            try {
+              read[index] = { ...entry, template: await this._readAgentFile(readSource, entry.source) };
+            } catch {
+              const kept = before.get(entry.name + "\0" + entry.source);
+              read[index] = kept ? { ...entry, template: kept.template } : null;
+            }
           }
-        })));
-      }
+        }),
+      );
       record._agents = read.filter(Boolean);
       record._agentsAt = Date.now();
+      if (pinnedCommit) record._agentsCommit = pinnedCommit;
+      else delete record._agentsCommit;
       await this._save();
       return record._agents;
     })().finally(() => this.loadingAgents.delete(record.id));
@@ -1232,9 +1352,11 @@ export class PluginCatalog {
       const listing = bundledListing(entry);
       if (matches(listing)) found.push(listing);
     }
-    for (const record of this.marketplacesById.values()) {
-      if (marketplaceFilter && record.id !== marketplaceFilter) continue;
-      for (const agent of await this._ensureAgents(record)) {
+    const targets = [...this.marketplacesById.values()].filter((record) => !marketplaceFilter || record.id === marketplaceFilter);
+    const loaded = await Promise.all(targets.map((record) => this._ensureAgents(record)));
+    for (let i = 0; i < targets.length; i++) {
+      const record = targets[i];
+      for (const agent of loaded[i]) {
         const listing = agentListing(agent, record);
         const haystack = [listing.name, listing.role, listing.summary, listing.categoryName, ...(listing.keywords || [])].filter(Boolean).join(" ").toLowerCase();
         if (!text || haystack.includes(text)) found.push(listing);
@@ -1293,9 +1415,9 @@ export class PluginCatalog {
     const cursor = options.cursor ? Number.parseInt(String(options.cursor), 10) : 0;
     const offset = Number.isFinite(cursor) && cursor >= 0 ? cursor : 0;
     const records = [];
-    for (const marketplace of this.marketplacesById.values()) {
-      if (marketplaceFilter && marketplace.id !== marketplaceFilter) continue;
-      const loaded = await this._ensureMarketplace(marketplace);
+    const targets = [...this.marketplacesById.values()].filter((marketplace) => !marketplaceFilter || marketplace.id === marketplaceFilter);
+    const loadedMarkets = await Promise.all(targets.map((marketplace) => this._ensureMarketplace(marketplace)));
+    for (const loaded of loadedMarkets) {
       for (const entry of loaded._entries || []) {
         const listing = listingFromEntry(entry, loaded);
         if (!listing) continue;
