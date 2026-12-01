@@ -44,7 +44,7 @@ import { useProfile } from "@/state/profile";
 import { can } from "@/state/team";
 import { Badge, backdropById, brand, Chip, Dot, Glass, Group, IconTile, Label, Page, radius, Row, space, T, Tap, tint, useTheme } from "@/ui";
 import { themeById } from "@/ui/themes";
-import { HostChips } from "./Fleet";
+import { HostChips } from "./FleetRows";
 import { fleetSummary } from "./fleet";
 import { findSettings } from "./search";
 import { useFleetHosts, useFleetUpdates } from "./useFleet";

@@ -18,7 +18,7 @@ import { brand, Button, Group, IconButton, IconTile, Label, Page, radius, Row, s
 import { addComputer } from "@/features/home/computers";
 import { profileHostSubtitle } from "@/features/profile/profileLogic";
 import { Devices } from "./Devices";
-import { HostChips, HostRow } from "./Fleet";
+import { HostChips, HostRow } from "./FleetRows";
 import { fleetSummary, updateAllTargets } from "./fleet";
 import { useFleetHosts, useFleetUpdates } from "./useFleet";
 
