@@ -2,7 +2,7 @@
 // and the line for a turn that ended without finishing. Which rows there are, in which order, is turn.ts.
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
-import { BookOpen, Check, ChevronDown, ChevronRight, CircleAlert, CirclePause, CornerDownRight, ExternalLink, FileText, FolderKanban, LayoutGrid, Sparkles, Square, TimerOff, Volume2 } from "lucide-react-native";
+import { BookOpen, Check, CheckSquare, ChevronDown, ChevronRight, CircleAlert, CirclePause, CornerDownRight, ExternalLink, FileText, FolderKanban, Layers, LayoutGrid, Sparkles, Square, TimerOff, Volume2 } from "lucide-react-native";
 import { memo, useContext, useLayoutEffect, useRef, type ComponentRef, type ReactNode, type RefObject } from "react";
 import { findNodeHandle, Platform, ScrollView, Share, StyleSheet, Text, View } from "react-native";
 import { GestureDetector, useTapGesture } from "react-native-gesture-handler";
@@ -426,15 +426,40 @@ export function UserBubble({ message, index, timestamps, id, actions, paths, med
       {chips.length > 0 && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: end, gap: 4 }}>
           {chips.map((mention) => {
-            const Icon = mention.kind === "project" ? FolderKanban : mention.kind === "wiki" ? BookOpen : mention.kind === "file" ? FileText : null;
-            return (
-              <View key={mention.kind + ":" + ("path" in mention ? mention.path : mention.id)} style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%", height: 32, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: colors.sunken }}>
+            const Icon =
+              mention.kind === "project"
+                ? FolderKanban
+                : mention.kind === "task"
+                  ? mention.taskKind === "epic"
+                    ? Layers
+                    : CheckSquare
+                  : mention.kind === "wiki"
+                    ? BookOpen
+                    : mention.kind === "file"
+                      ? FileText
+                      : null;
+            const key = mention.kind + ":" + ("path" in mention ? mention.path : mention.id);
+            const chipBody = (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%", height: 32, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: colors.sunken }}>
                 {Icon && <Icon size={14} color={colors.muted} strokeWidth={2.2} />}
                 <T variant="footnote" weight="600" color="ink2" numberOfLines={1} style={{ flexShrink: 1 }}>
                   {mention.label}
                 </T>
               </View>
             );
+            if (mention.kind === "task") {
+              return (
+                <Tap
+                  key={key}
+                  feel="select"
+                  accessibilityLabel={"Open " + (mention.taskKind === "epic" ? "epic " : "task ") + mention.label}
+                  onPress={() => router.push({ pathname: "/task/[id]", params: { id: mention.id } })}
+                >
+                  {chipBody}
+                </Tap>
+              );
+            }
+            return <View key={key}>{chipBody}</View>;
           })}
         </View>
       )}

@@ -84,8 +84,9 @@ const projectText = (p) =>
 const todoTable = (todos) => table(["#", "DONE", "TO-DO", "ID"], todos.map((todo) => [todo.position, todo.done ? "yes" : "no", safe(todo.text), todo.id]));
 const taskText = (t) =>
   [
-    safe(t.title) + "   " + t.id,
-    "Status: " + t.status + (t.reviewer ? " (reviewing: " + safe(t.reviewer) + ")" : "") + ". Priority: " + t.priority + ". Bot: " + (t.bot ? safe(t.bot) : "none") + ". Added by: " + safe(t.createdBy) + (t.review ? ". Review: " + t.review : "") + ".",
+    (t.kind === "epic" ? "[EPIC] " : "") + safe(t.title) + "   " + t.id,
+    "Status: " + t.status + (t.reviewer ? " (reviewing: " + safe(t.reviewer) + ")" : "") + ". Priority: " + t.priority + ". Bot: " + (t.bot ? safe(t.bot) : "none") + (t.orchestrator ? ". Orchestrator: " + safe(t.orchestrator) : "") + ". Added by: " + safe(t.createdBy) + (t.review ? ". Review: " + t.review : "") + ".",
+    t.progress ? "Progress: " + t.progress.done + "/" + t.progress.total + " done" + (t.progress.review ? ", " + t.progress.review + " in review" : "") + (t.progress.working ? ", " + t.progress.working + " working" : "") + (t.progress.blocked ? ", " + t.progress.blocked + " blocked" : "") + "." : null,
     t.project ? "Project: " + safe(t.project.name) : null,
     t.parent ? "Part of: " + safe(t.parent.title) + " (" + t.parent.status + ")" : null,
     t.dependsOn?.length ? "Waits on: " + t.dependsOn.map((other) => safe(other.title) + " (" + other.status + ")").join(", ") + (t.waitingOn?.length ? "" : ". All of them are finished.") : null,
@@ -94,6 +95,8 @@ const taskText = (t) =>
     t.details ? "Details: " + safeLines(t.details) : null,
     t.result ? "Result: " + safeLines(t.result) : null,
     t.chatId ? "Chat: " + t.chatId : null,
+    t.orchestrationChatId ? "Orchestration chat: " + t.orchestrationChatId : null,
+    t.reviewChatId ? "Review chat: " + t.reviewChatId : null,
     ...(t.history?.length ? ["History:", ...t.history.slice(-10).map((h) => "  " + h.from + " → " + h.to + " (" + safe(h.byName ?? h.by) + ")" + (h.note ? ": " + safe(h.note) : ""))] : []),
   ]
     .filter((line) => line !== null)
@@ -469,12 +472,25 @@ export const projectsCommands = {
     details: "A task has a title, details, a bot and a priority. It moves between lanes: later, ready, working, review, blocked and done (archived is out of sight). Only Botkins puts a task in working. A task that is Ready and has a bot starts by itself when the bot is free, and a task that finishes waits in review for you. A task can belong to a project, be a part of another task, and wait on other tasks (--project, --parent, --after): one that waits starts only when those are Done.",
     commands: {
       list: {
-        summary: "List the tasks",
-        usage: "botkins tasks list [--status <lane>] [--bot <bot>]",
-        options: { status: { type: "string", value: "lane", about: "Only the tasks in this lane" }, bot: { type: "string", value: "bot", about: "Only the tasks of this bot" } },
+        summary: "List the tasks and epics",
+        usage: "botkins tasks list [--status <lane>] [--bot <bot>] [--kind <task|epic>] [--project <project>] [--parent <task>]",
+        options: {
+          status: { type: "string", value: "lane", about: "Only the tasks in this lane" },
+          bot: { type: "string", value: "bot", about: "Only the tasks of this bot" },
+          kind: { type: "string", value: "kind", about: "Only tasks or epics (task or epic)" },
+          project: { type: "string", value: "project", about: "Only tasks in this project" },
+          parent: { type: "string", value: "task", about: "Only child tasks of this epic or task" },
+        },
         async run(context) {
-          const options = { ...(context.options.status !== undefined && { status: context.options.status }), ...(context.options.bot !== undefined && { bot: context.options.bot }) };
-          context.print(await context.client.call("tasks.list", options), (list) => (list.length ? table(["TITLE", "STATUS", "PRIORITY", "BOT", "ID"], list.map((t) => [safe(t.title), t.status, t.priority, t.bot ? safe(t.bot) : "", t.id])) : "No tasks. Add one with `botkins tasks add`."));
+          const o = context.options;
+          const options = {
+            ...(o.status !== undefined && { status: o.status }),
+            ...(o.bot !== undefined && { bot: o.bot }),
+            ...(o.kind !== undefined && { kind: o.kind }),
+            ...(o.project !== undefined && { project: o.project }),
+            ...(o.parent !== undefined && { parent: o.parent }),
+          };
+          context.print(await context.client.call("tasks.list", options), (list) => (list.length ? table(["KIND", "TITLE", "STATUS", "PRIORITY", "BOT", "ID"], list.map((t) => [t.kind === "epic" ? "epic" : "task", safe(t.title), t.status, t.priority, t.bot ? safe(t.bot) : (t.orchestrator ? "orch:" + safe(t.orchestrator) : ""), t.id])) : "No tasks. Add one with `botkins tasks add`."));
         },
       },
       show: {
@@ -485,38 +501,82 @@ export const projectsCommands = {
         },
       },
       add: {
-        summary: "Add a task",
-        usage: "botkins tasks add <title>… [--details <text>] [--details-file <path>] [--bot <bot>] [--priority <priority>] [--status <lane>] [--project <project>] [--parent <task>] [--after <task>]… [--yes]",
-        options: { ...YES, ...TIES, details: { type: "string", value: "text", about: "What the task is, in more words (8000 characters at most)" }, "details-file": { type: "string", value: "path", about: "The details from a file (\"-\" reads standard input)" }, bot: { type: "string", value: "bot", about: "The bot that does it" }, priority: { type: "string", value: "priority", about: "low, normal (the default), high or urgent" }, status: { type: "string", value: "lane", about: "later (the default) or ready" } },
+        summary: "Add a task or epic",
+        usage: "botkins tasks add <title>… [--kind <task|epic>] [--details <text>] [--details-file <path>] [--bot <bot>] [--orchestrator <bot>] [--review <mode>] [--priority <priority>] [--status <lane>] [--project <project>] [--parent <task>] [--after <task>]… [--yes]",
+        options: {
+          ...YES,
+          ...TIES,
+          kind: { type: "string", value: "kind", about: "task (the default) or epic" },
+          details: { type: "string", value: "text", about: "What the task is, in more words (8000 characters at most)" },
+          "details-file": { type: "string", value: "path", about: "The details from a file (\"-\" reads standard input)" },
+          bot: { type: "string", value: "bot", about: "The bot that does it" },
+          orchestrator: { type: "string", value: "bot", about: "The bot that orchestrates or reviews it in a dedicated chat" },
+          review: { type: "string", value: "mode", about: "person, creator, bot, or auto" },
+          priority: { type: "string", value: "priority", about: "low, normal (the default), high or urgent" },
+          status: { type: "string", value: "lane", about: "later (the default) or ready" },
+        },
         arguments: [{ name: "title", required: true, many: true }],
-        details: "A task with --status ready and a bot starts by itself when the bot is free: a turn of the bot's model, in a chat of its own. Without --status, it waits in Later. With --after it starts only when each task it waits on is Done, and its message then carries their results. With --project its bot reads and writes that project's working notes (`botkins notes`); the task's chat does not work in the project's folder. A task whose details (else its title) are `/name words` of a script command runs that script with no model: the command, its words and its script are shown and you are asked first (with no terminal it needs --yes).",
+        details: "A task with --status ready and a bot starts by itself when the bot is free: a turn of the bot's model, in a chat of its own. Without --status, it waits in Later. With --kind epic it groups child tasks under one effort and shares project and orchestrator defaults with them. With --orchestrator <bot> reviews route to a dedicated orchestration chat so the bot's main chat does not block review. With --after it starts only when each task it waits on is Done, and its message then carries their results. With --project its bot reads and writes that project's working notes (`botkins notes`); the task's chat does not work in the project's folder. A task whose details (else its title) are `/name words` of a script command runs that script with no model: the command, its words and its script are shown and you are asked first (with no terminal it needs --yes).",
         async run(context) {
           const title = context.args.join(" ");
           if (!title) throw usage("Give the task a title.");
           const o = context.options;
           const details = await longText(context, "details", "details");
-          const data = { title, ...(details !== undefined && { details }), ...(o.bot !== undefined && { bot: o.bot }), ...(o.priority !== undefined && { priority: o.priority }), ...(o.status !== undefined && { status: o.status }), ...(o.project !== undefined && { project: o.project }), ...(o.parent !== undefined && { parent: o.parent }), ...(o.after !== undefined && { after: o.after }) };
+          const data = {
+            title,
+            ...(o.kind !== undefined && { kind: o.kind }),
+            ...(details !== undefined && { details }),
+            ...(o.bot !== undefined && { bot: o.bot }),
+            ...(o.orchestrator !== undefined && { orchestrator: o.orchestrator }),
+            ...(o.review !== undefined && { review: o.review }),
+            ...(o.priority !== undefined && { priority: o.priority }),
+            ...(o.status !== undefined && { status: o.status }),
+            ...(o.project !== undefined && { project: o.project }),
+            ...(o.parent !== undefined && { parent: o.parent }),
+            ...(o.after !== undefined && { after: o.after }),
+          };
           const added = await withScriptYes(context, (marks) => context.client.call("tasks.add", data, ...marks));
           if (added === undefined) return EXIT.failed;
-          context.print(added, (t) => "Added the task " + safe(t.title) + " (" + t.status + (t.bot ? ", for " + safe(t.bot) : "") + ")." + (t.status === "ready" && t.bot && t.waitingOn?.length ? waits(t) : t.status === "ready" && t.bot ? " It starts by itself when " + safe(t.bot) + " is free: a turn of the bot's model." : ""));
+          context.print(added, (t) => "Added the " + (t.kind === "epic" ? "epic " : "task ") + safe(t.title) + " (" + t.status + (t.bot ? ", for " + safe(t.bot) : "") + (t.orchestrator ? ", orchestrator " + safe(t.orchestrator) : "") + ")." + (t.kind !== "epic" && t.status === "ready" && t.bot && t.waitingOn?.length ? waits(t) : t.kind !== "epic" && t.status === "ready" && t.bot ? " It starts by itself when " + safe(t.bot) + " is free: a turn of the bot's model." : ""));
         },
       },
       edit: {
-        summary: "Change a task's title, details, bot, priority, or what it is tied to",
-        usage: "botkins tasks edit <task> [--title <text>] [--details <text>] [--details-file <path>] [--bot <bot>] [--no-bot] [--priority <priority>] [--project <project>] [--no-project] [--parent <task>] [--no-parent] [--after <task>]… [--no-after] [--yes]",
-        options: { ...YES, ...TIES, "no-project": { type: "boolean", about: "Take the task out of its project" }, "no-parent": { type: "boolean", about: "Make the task a part of no other" }, "no-after": { type: "boolean", about: "Let the task wait on no other" }, title: { type: "string", value: "text", about: "A new title" }, details: { type: "string", value: "text", about: "New details" }, "details-file": { type: "string", value: "path", about: "New details from a file (\"-\" reads standard input)" }, bot: { type: "string", value: "bot", about: "The bot that does it" }, "no-bot": { type: "boolean", about: "Give the task to no bot" }, priority: { type: "string", value: "priority", about: PRIORITIES.replaceAll(" or ", ", ") } },
+        summary: "Change a task or epic's title, kind, details, bot, orchestrator, priority, or links",
+        usage: "botkins tasks edit <task> [--kind <task|epic>] [--title <text>] [--details <text>] [--details-file <path>] [--bot <bot>] [--no-bot] [--orchestrator <bot>] [--no-orchestrator] [--review <mode>] [--priority <priority>] [--project <project>] [--no-project] [--parent <task>] [--no-parent] [--after <task>]… [--no-after] [--yes]",
+        options: {
+          ...YES,
+          ...TIES,
+          kind: { type: "string", value: "kind", about: "task or epic" },
+          "no-project": { type: "boolean", about: "Take the task out of its project" },
+          "no-parent": { type: "boolean", about: "Make the task a part of no other" },
+          "no-after": { type: "boolean", about: "Let the task wait on no other" },
+          title: { type: "string", value: "text", about: "A new title" },
+          details: { type: "string", value: "text", about: "New details" },
+          "details-file": { type: "string", value: "path", about: "New details from a file (\"-\" reads standard input)" },
+          bot: { type: "string", value: "bot", about: "The bot that does it" },
+          "no-bot": { type: "boolean", about: "Give the task to no bot" },
+          orchestrator: { type: "string", value: "bot", about: "The bot that orchestrates or reviews it" },
+          "no-orchestrator": { type: "boolean", about: "Clear the orchestrator bot" },
+          review: { type: "string", value: "mode", about: "person, creator, bot, or auto" },
+          priority: { type: "string", value: "priority", about: PRIORITIES.replaceAll(" or ", ", ") },
+        },
         details: "Only what you name changes. A task that is working cannot be changed: wait until it stops. Giving a Ready task a bot makes it start by itself when the bot is free. --after replaces the list of tasks it waits on with the ones you give. A task that is a script command (`/name words`) asks first, as `tasks add` does.",
         async run(context) {
           const ref = one(context, "Name the task (its title or id).");
           const o = context.options;
           if (o.bot !== undefined && o["no-bot"]) throw usage("Give --bot or --no-bot, not both.");
+          if (o.orchestrator !== undefined && o["no-orchestrator"]) throw usage("Give --orchestrator or --no-orchestrator, not both.");
           for (const name of ["project", "parent", "after"]) if (o[name] !== undefined && o["no-" + name]) throw usage("Give --" + name + " or --no-" + name + ", not both.");
           const details = await longText(context, "details", "details");
           const patch = {
+            ...(o.kind !== undefined && { kind: o.kind }),
             ...(o.title !== undefined && { title: o.title }),
             ...(details !== undefined && { details }),
             ...(o.bot !== undefined && { bot: o.bot }),
             ...(o["no-bot"] && { bot: null }),
+            ...(o.orchestrator !== undefined && { orchestrator: o.orchestrator }),
+            ...(o["no-orchestrator"] && { orchestrator: null }),
+            ...(o.review !== undefined && { review: o.review }),
             ...(o.priority !== undefined && { priority: o.priority }),
             ...(o.project !== undefined && { project: o.project }),
             ...(o["no-project"] && { project: null }),
@@ -525,10 +585,10 @@ export const projectsCommands = {
             ...(o.after !== undefined && { after: o.after }),
             ...(o["no-after"] && { after: [] }),
           };
-          if (!Object.keys(patch).length) throw usage("Give what to change: --title, --details, --bot, --no-bot, --priority, --project, --parent or --after.");
+          if (!Object.keys(patch).length) throw usage("Give what to change: --kind, --title, --details, --bot, --no-bot, --orchestrator, --no-orchestrator, --review, --priority, --project, --parent or --after.");
           const changed = await withScriptYes(context, (marks) => context.client.call("tasks.edit", ref, patch, ...marks));
           if (changed === undefined) return EXIT.failed;
-          context.print(changed, (t) => "Changed the task " + safe(t.title) + "." + (t.status === "ready" && t.bot && t.waitingOn?.length ? waits(t) : t.status === "ready" && t.bot ? " It is Ready, so it starts by itself when " + safe(t.bot) + " is free." : ""));
+          context.print(changed, (t) => "Changed the " + (t.kind === "epic" ? "epic " : "task ") + safe(t.title) + "." + (t.kind !== "epic" && t.status === "ready" && t.bot && t.waitingOn?.length ? waits(t) : t.kind !== "epic" && t.status === "ready" && t.bot ? " It is Ready, so it starts by itself when " + safe(t.bot) + " is free." : ""));
         },
       },
       move: {

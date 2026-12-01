@@ -163,17 +163,26 @@ export function isCreatorReviewedWorkerRun(run, chat, state) {
     (run.taskId ? tasks.find((t) => t?.id === run.taskId) : null) ??
     tasks.find((t) => t?.chatId && t.chatId === chat.id);
   if (!task) return false;
-  // Only suppress worker turns in the task's own chat (never the creator bot's review turn in its chat).
+  // Only suppress worker turns in the task's own chat (never the reviewer/orchestrator bot's review turn).
   if (task.chatId && task.chatId !== chat.id) return false;
-  const creatorId = task.createdBy;
-  if (!creatorId || creatorId === "person") return false;
-  // Must have a real creator bot still present; otherwise notify the person directly.
-  const bots = Array.isArray(state.bots) ? state.bots : [];
-  if (!bots.some((b) => b?.id === creatorId)) return false;
-  // Creator-reviewed task: review === "creator" or active reviewerBotId === creatorId.
-  // (Tasks with review === "person" or "auto" do not have a creator review turn speaking for them.)
   if (task.review === "person" || task.review === "auto") return false;
-  return task.review === "creator" || task.reviewerBotId === creatorId;
+  const bots = Array.isArray(state.bots) ? state.bots : [];
+  const hasBot = (id) => Boolean(id && id !== "person" && bots.some((b) => b?.id === id));
+  const epic = (() => {
+    const seen = new Set([task.id]);
+    for (let at = task.parentId ? tasks.find((t) => t?.id === task.parentId) : null; at && !seen.has(at.id); at = at.parentId ? tasks.find((t) => t?.id === at.parentId) : null) {
+      seen.add(at.id);
+      if (at.kind === "epic") return at;
+    }
+    return null;
+  })();
+  const reviewerId =
+    (hasBot(task.reviewerBotId) && task.reviewerBotId) ||
+    (hasBot(task.orchestratorBotId) && task.orchestratorBotId) ||
+    (hasBot(epic?.orchestratorBotId) && epic.orchestratorBotId) ||
+    (hasBot(task.createdBy) && task.review === "creator" && task.createdBy) ||
+    null;
+  return Boolean(reviewerId);
 }
 
 /** What a chat's Live Activity shows now. `previews` off keeps step names out of it. */

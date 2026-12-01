@@ -305,6 +305,7 @@ export type TeamPart =
 export type Mention =
   | { kind: "label"; id: string; label: string } // Display only, for older messages.
   | { kind: "project"; id: string; label: string }
+  | { kind: "task"; id: string; label: string; taskKind?: TaskKind; status?: TaskStatus | "archived" }
   | { kind: "file" | "wiki"; path: string; label: string }
   | { kind: "board"; id: string; label: string; board?: BoardItem["kind"]; body?: string; links?: { url: string; title?: string }[] };
 export type Message = {
@@ -507,10 +508,11 @@ export type ChatCardActionResult = {
  * What the composer sends for a mention; the computer checks it and fills in the label. "board" is a
  * Today card (a BoardItem's id) being discussed; only a computer with "board-mentions-v1" takes it.
  */
-export type MentionInput = { kind: "project" | "board"; id: string } | { kind: "file" | "wiki"; path: string };
+export type MentionInput = { kind: "project" | "board" | "task"; id: string } | { kind: "file" | "wiki"; path: string };
 /** What can be mentioned in a chat (the computer's own list). Files are the bot's workspace and the project folder. */
 export type Mentionables = {
   projects: { id: string; name: string; hint: string; current?: boolean }[];
+  tasks?: { id: string; title: string; kind: TaskKind; status: TaskStatus | "archived"; priority: TaskPriority; projectId?: string; hint: string }[];
   wiki: { path: string; title: string; hint: string; modified: number }[];
   files: { path: string; name: string; folder: string; where: string; modified: number; size: number }[];
   bots: { id: string; name: string; hint: string }[];
@@ -1031,16 +1033,27 @@ export type BoardItem = {
   createdAt: number;
   updatedAt: number;
 };
+export type TaskKind = "task" | "epic";
 export type TaskStatus = "later" | "ready" | "working" | "review" | "blocked" | "done";
 export type TaskPriority = "low" | "normal" | "high" | "urgent";
+export type TaskReviewMode = "person" | "creator" | "auto" | "bot";
 export type BotTask = {
   id: string;
+  kind?: TaskKind;
   title: string;
   body: string;
   botId: string | null;
   priority: TaskPriority;
   status: TaskStatus | "archived";
   createdBy: string;
+  review?: TaskReviewMode;
+  orchestratorBotId?: string;
+  reviewerBotId?: string;
+  orchestrationChatId?: string;
+  reviewChatId?: string;
+  projectId?: string;
+  parentId?: string;
+  dependsOn?: string[];
   createdAt: number;
   updatedAt: number;
   chatId?: string;
@@ -1048,7 +1061,20 @@ export type BotTask = {
   result?: string;
   problem?: string;
 };
-export type TaskInput = { id?: string; title: string; body?: string; botId?: string | null; priority?: TaskPriority; status?: "later" | "ready" };
+export type TaskInput = {
+  id?: string;
+  kind?: TaskKind;
+  title: string;
+  body?: string;
+  botId?: string | null;
+  orchestratorBotId?: string | null;
+  projectId?: string | null;
+  parentId?: string | null;
+  dependsOn?: string[];
+  priority?: TaskPriority;
+  status?: "later" | "ready";
+  review?: TaskReviewMode;
+};
 export type ProjectTodo = { id: string; text: string; done: boolean; createdAt: number; doneAt?: number };
 export type ProjectColor = "coral" | "amber" | "green" | "teal" | "blue" | "violet" | "pink" | "gray";
 export type Project = {

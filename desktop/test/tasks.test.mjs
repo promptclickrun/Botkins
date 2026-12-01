@@ -748,3 +748,139 @@ test("bot tools tie a task to the bot's own tasks, say when a Ready task waits, 
   const outsider = await call("task_create", { title: "For a bot outside", bot: "Scout" });
   assert.deepEqual(["project" in outsider, outsider.bot], [false, "Scout"]);
 });
+
+test("orchestrated review runs immediately in a dedicated review chat even while the orchestrator's main chat is busy", async (t) => {
+  const reviewPrompts = [];
+  const { ws, tasks, pip, scout } = setup(t, (prompt) => {
+    if (prompt.includes("[Task ready for your review]")) {
+      reviewPrompts.push(prompt);
+      return "Reviewed and ready to approve.";
+    }
+    return "Implemented the feature cleanly.";
+  });
+
+  const mainChatId = ws.createChat(pip, "Alfie Main");
+  // Simulate an actively running turn in Pip's main chat so it is busy.
+  ws.active.set(mainChatId, { stopped: false });
+  assert.ok(ws.active.has(mainChatId), "orchestrator's main chat is actively busy");
+
+  // Create a task orchestrated by Pip (review: "bot") assigned to Scout, originating from Pip's busy main chat.
+  const taskId = tasks.save({
+    title: "Build dashboard",
+    botId: scout,
+    orchestratorBotId: pip,
+    review: "bot",
+    status: "ready",
+    createdChatId: mainChatId,
+  }, pip);
+
+  tasks.tick();
+  await settle(ws);
+  for (let i = 0; i < 6 && reviewPrompts.length === 0; i++) {
+    await new Promise((r) => setImmediate(r));
+    await settle(ws);
+  }
+
+  // Pip's main chat is STILL busy, yet Pip's review turn already ran in a dedicated review chat.
+  assert.ok(ws.active.has(mainChatId), "main chat is still busy");
+  assert.equal(reviewPrompts.length, 1, "orchestrator review ran immediately without waiting for main chat");
+  const reviewChatId = tasks.get(taskId).reviewChatId;
+  assert.ok(reviewChatId, "reviewChatId is recorded on the task");
+  assert.notEqual(reviewChatId, mainChatId, "review ran in a dedicated chat instead of blocking on main chat");
+  assert.equal(ws.state.runs.filter((r) => r.chatId === reviewChatId && r.taskReviewId === taskId).length, 1);
+  assert.match(reviewPrompts[0], new RegExp(taskId));
+
+  ws.active.delete(mainChatId);
+});
+
+test("epics organize child tasks, inherit project and orchestrator, share one orchestration chat, and never auto-dispatch", async (t) => {
+  const reviewPrompts = [];
+  const { ws, tasks, pip, scout } = setup(t, (prompt) => {
+    if (prompt.includes("[Task ready for your review]")) {
+      reviewPrompts.push(prompt);
+      return "Looks good.";
+    }
+    return "Child result";
+  });
+
+  const projectId = ws.projects.create({ name: "Q3 Launch" });
+  const epicId = tasks.save({
+    kind: "epic",
+    title: "Ship Billing Overhaul",
+    body: "End-to-end billing migration.",
+    projectId,
+    orchestratorBotId: pip,
+    status: "ready",
+  });
+
+  // Epics are containers and must never be auto-dispatched to a worker turn.
+  tasks.tick();
+  assert.notEqual(tasks.get(epicId).status, "working", "epic is never auto-dispatched");
+
+  // Child tasks under the epic inherit projectId, orchestratorBotId, and review: "bot".
+  const childA = tasks.save({ title: "Migrate invoices", botId: scout, parentId: epicId, status: "ready" });
+  const childB = tasks.save({ title: "Add receipts", botId: scout, parentId: epicId, status: "later" });
+  assert.equal(tasks.get(childA).projectId, projectId);
+  assert.equal(tasks.get(childA).orchestratorBotId, pip);
+  assert.equal(tasks.get(childA).review, "bot");
+  assert.equal(tasks.get(childB).projectId, projectId);
+  assert.equal(tasks.get(childB).orchestratorBotId, pip);
+
+  // Moving childA through worker execution triggers review in the Epic's shared orchestration chat.
+  tasks.tick();
+  await settle(ws);
+  for (let i = 0; i < 6 && reviewPrompts.length === 0; i++) {
+    await new Promise((r) => setImmediate(r));
+    await settle(ws);
+  }
+  assert.equal(reviewPrompts.length, 1);
+  const orchChatId = tasks.get(epicId).orchestrationChatId;
+  assert.ok(orchChatId, "epic stores its shared orchestration chat");
+  assert.equal(tasks.get(childA).reviewChatId, orchChatId, "child review uses epic's shared orchestration chat");
+
+  // Bot tools can associate an existing standalone task they created with a project and epic.
+  const standalone = tasks.save({ title: "Loose task", botId: scout }, pip);
+  const chatId = ws.createChat(pip);
+  const active = { stopped: false };
+  ws.active.set(chatId, active);
+  const tools = Object.fromEntries(tasks.tools(ws.bot(pip), ws.chat(chatId), { id: "r-epic" }, active).map((x) => [x.name, x]));
+  const updated = JSON.parse(await tools.task_update.handler({ id: standalone, project: "Q3 Launch", parent: epicId, orchestrator: "Pip", review: "bot" }));
+  assert.equal(updated.project, "Q3 Launch");
+  assert.equal(updated.orchestrator, "Pip");
+  assert.equal(tasks.get(standalone).projectId, projectId);
+  assert.equal(tasks.get(standalone).parentId, epicId);
+});
+
+test("mentions expose active epics and tasks for the owner and resolve full task context while hiding them from members", async (t) => {
+  const { ws, tasks, pip, scout } = setup(t);
+  const projectId = ws.projects.create({ name: "Botkins App" });
+  const epicId = tasks.save({ kind: "epic", title: "Orchestration v2", projectId, orchestratorBotId: pip });
+  const taskId = tasks.save({ title: "Wire mention chips", body: "Add # autocomplete", botId: scout, parentId: epicId, status: "ready" });
+  const chatId = ws.createChat(pip);
+  const chat = ws.chat(chatId);
+
+  const cands = ws.mentions.candidates(chatId, pip);
+  assert.equal(cands.tasks.length, 2);
+  assert.equal(cands.tasks[0].id, epicId, "epics sort before standalone/child tasks");
+  assert.equal(cands.tasks[0].kind, "epic");
+  assert.equal(cands.tasks[1].id, taskId);
+  assert.equal(cands.tasks[1].kind, "task");
+
+  // Team members cannot enumerate or resolve owner tasks.
+  const memberCands = ws.mentions.candidates(chatId, pip, "m1");
+  assert.deepEqual(memberCands.tasks, []);
+  const memberResolved = ws.mentions.resolve(chat, [{ kind: "task", id: taskId }], { memberId: "m1" });
+  assert.deepEqual(memberResolved.list, []);
+  assert.equal(memberResolved.context, "");
+
+  // Owner resolution attaches rich context for both epic and task.
+  const resolved = ws.mentions.resolve(chat, [{ kind: "task", id: epicId }, { kind: "task", id: taskId }]);
+  assert.equal(resolved.list.length, 2);
+  assert.equal(resolved.list[0].taskKind, "epic");
+  assert.equal(resolved.list[1].taskKind, "task");
+  assert.match(resolved.context, /#Orchestration v2 is a Task Board Epic/);
+  assert.match(resolved.context, /Progress: 0\/1 child tasks done/);
+  assert.match(resolved.context, /#Wire mention chips is a Task Board task/);
+  assert.match(resolved.context, /Project: Botkins App/);
+  assert.match(resolved.context, /Parent Epic: Orchestration v2/);
+});

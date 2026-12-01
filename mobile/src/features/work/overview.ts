@@ -11,17 +11,19 @@ const VIEW_OF: Record<TaskStatus, TaskView> = { review: "active", blocked: "acti
 const STATUS_RANK: Record<TaskStatus, number> = { review: 0, blocked: 0, working: 2, ready: 3, later: 4, done: 5 };
 const PRIORITY_RANK = { urgent: 0, high: 1, normal: 2, low: 3 } as const;
 
-type TaskLike = Pick<BotTask, "id" | "status" | "priority" | "updatedAt" | "reviewerBotId">;
+type TaskLike = Pick<BotTask, "id" | "kind" | "status" | "priority" | "updatedAt" | "reviewerBotId">;
+
+const isWorkerTask = (task: Pick<BotTask, "kind" | "status">) => task.status !== "archived" && task.kind !== "epic";
 
 const rankOf = (task: TaskLike) => (task.status === "review" && task.reviewerBotId ? 1 : STATUS_RANK[task.status as TaskStatus]);
 
-/** Whether a task waits for the person rather than an orchestrating creator bot. */
-export const taskNeedsPerson = (task: Pick<BotTask, "status" | "reviewerBotId">) =>
-  task.status === "blocked" || (task.status === "review" && !task.reviewerBotId);
+/** Whether a task waits for the person rather than an orchestrating bot. */
+export const taskNeedsPerson = (task: Pick<BotTask, "kind" | "status" | "reviewerBotId">) =>
+  task.kind !== "epic" && (task.status === "blocked" || (task.status === "review" && !task.reviewerBotId));
 
-/** The tasks a chip shows, in order. Archived tasks show under none. Done is newest first; the others go by status, then priority, then the latest change. */
+/** The tasks a chip shows, in order. Archived tasks and Epics show under none. Done is newest first; the others go by status, then priority, then the latest change. */
 export function tasksIn<T extends TaskLike>(tasks: T[], view: TaskView): T[] {
-  const shown = tasks.filter((task) => task.status !== "archived" && VIEW_OF[task.status as TaskStatus] === view);
+  const shown = tasks.filter((task) => isWorkerTask(task) && VIEW_OF[task.status as TaskStatus] === view);
   if (view === "done") return shown.sort((a, b) => b.updatedAt - a.updatedAt);
   return shown.sort(
     (a, b) => rankOf(a) - rankOf(b) || PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || b.updatedAt - a.updatedAt,
@@ -31,7 +33,7 @@ export function tasksIn<T extends TaskLike>(tasks: T[], view: TaskView): T[] {
 /** How many tasks each chip holds. */
 export function taskCounts(tasks: TaskLike[]): Record<TaskView, number> {
   const counts = { active: 0, later: 0, done: 0 };
-  for (const task of tasks) if (task.status !== "archived") counts[VIEW_OF[task.status as TaskStatus]]++;
+  for (const task of tasks) if (isWorkerTask(task)) counts[VIEW_OF[task.status as TaskStatus]]++;
   return counts;
 }
 
@@ -59,14 +61,15 @@ export const STAGES: { id: TaskStage; label: string; empty: string }[] = [
   { id: "reviewing", label: "Review", empty: "Nothing in review" },
   { id: "done", label: "Done", empty: "Nothing done yet" },
 ];
-export function stageOf(task: Pick<BotTask, "status" | "reviewerBotId">): TaskStage | null {
+export function stageOf(task: Pick<BotTask, "kind" | "status" | "reviewerBotId">): TaskStage | null {
+  if (task.kind === "epic") return null;
   if (taskNeedsPerson(task)) return null;
   if (task.status === "review") return "reviewing";
   return task.status === "later" || task.status === "ready" || task.status === "working" || task.status === "done" ? task.status : null;
 }
 /** Needs you, and each stage's tasks in order: by priority then the latest change, Done newest first. */
 export function pipeline<T extends TaskLike>(tasks: T[]): { needs: T[]; stages: Record<TaskStage, T[]> } {
-  const live = tasks.filter((task) => task.status !== "archived");
+  const live = tasks.filter((task) => isWorkerTask(task));
   const stages: Record<TaskStage, T[]> = { later: [], ready: [], working: [], reviewing: [], done: [] };
   for (const task of live) {
     const stage = stageOf(task);

@@ -231,7 +231,7 @@ function cleanMentions(mentions) {
   for (const item of Array.isArray(mentions) ? mentions : []) {
     if (kept.length >= MAX_MENTIONS) break;
     if (item === null || typeof item !== "object" || Array.isArray(item)) continue;
-    if ((item.kind === "project" || item.kind === "board") && only(item, ["kind", "id"]) && clean(item.id)) kept.push({ kind: item.kind, id: item.id });
+    if ((item.kind === "project" || item.kind === "board" || item.kind === "task") && only(item, ["kind", "id"]) && clean(item.id)) kept.push({ kind: item.kind, id: item.id });
     else if ((item.kind === "file" || item.kind === "wiki") && only(item, ["kind", "path"]) && clean(item.path) && (item.kind === "wiki" ? inWiki(item.path) : !climbs(item.path))) kept.push({ kind: item.kind, path: item.path });
   }
   return kept;

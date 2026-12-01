@@ -273,6 +273,7 @@ function ChatViewBody({
   openChat,
   messageTarget,
   openProject,
+  openTask,
   openWiki,
   openToday,
   openSpace,
@@ -301,6 +302,7 @@ function ChatViewBody({
   openChat?: (id: string, messageIndex?: number) => void;
   messageTarget?: { chatId: string; index: number };
   openProject?: (id: string) => void;
+  openTask?: (id: string) => void;
   /** Opens a wiki page in the Wiki section. */
   openWiki?: (path: string) => void;
   /** Opens Today, for a message that carries one of its items. */
@@ -1096,8 +1098,21 @@ function ChatViewBody({
         <MentionChips
           sent
           list={m.mentions}
-          canOpen={(r) => r.kind === "wiki" ? !!openWiki : r.kind === "board" ? !!openToday : r.kind === "project" && !!openProject && !!state.projects?.some((p) => p.id === r.id)}
-          open={(r) => { if (r.kind === "project") openProject?.(r.id); else if (r.kind === "wiki") openWiki?.(r.path); else if (r.kind === "board") openToday?.(); }}
+          canOpen={(r) =>
+            r.kind === "wiki"
+              ? !!openWiki
+              : r.kind === "board"
+                ? !!openToday
+                : r.kind === "task"
+                  ? !!openTask && !!state.tasks?.some((t) => t.id === r.id && t.status !== "archived")
+                  : r.kind === "project" && !!openProject && !!state.projects?.some((p) => p.id === r.id)
+          }
+          open={(r) => {
+            if (r.kind === "project") openProject?.(r.id);
+            else if (r.kind === "task") openTask?.(r.id);
+            else if (r.kind === "wiki") openWiki?.(r.path);
+            else if (r.kind === "board") openToday?.();
+          }}
         />
       )}
       {m.role === "assistant" && !m.actionCard && <LinkPreviewCard text={m.text} enabled={!!state.settings.linkPreviews} />}
@@ -1828,10 +1843,13 @@ function ChatViewBody({
                             ? !!openWiki
                             : r.kind === "board"
                               ? !!openToday
-                              : r.kind === "project" && !!openProject && !!state.projects?.some((p) => p.id === r.id)
+                              : r.kind === "task"
+                                ? !!openTask && !!state.tasks?.some((t) => t.id === r.id && t.status !== "archived")
+                                : r.kind === "project" && !!openProject && !!state.projects?.some((p) => p.id === r.id)
                         }
                         open={(r) => {
                           if (r.kind === "project") openProject?.(r.id);
+                          else if (r.kind === "task") openTask?.(r.id);
                           else if (r.kind === "wiki") openWiki?.(r.path);
                           else if (r.kind === "board") openToday?.();
                         }}

@@ -4,7 +4,7 @@
 // caret open a list of suggestions above it.
 import { MenuView } from "@react-native-menu/menu";
 import { router } from "expo-router";
-import { ArrowUp, AudioLines, BookOpen, CircleAlert, FileText, FolderKanban, ImageIcon, Lightbulb, Newspaper, Plus, Quote, Sparkles, Square, SquareSlash, Target, Wrench, X } from "lucide-react-native";
+import { ArrowUp, AudioLines, BookOpen, CheckSquare, CircleAlert, FileText, FolderKanban, ImageIcon, Layers, Lightbulb, Newspaper, Plus, Quote, Sparkles, Square, SquareSlash, Target, Wrench, X } from "lucide-react-native";
 import { type ComponentRef, type ReactNode, type RefObject, useContext, useEffect, useRef, useState } from "react";
 import { Alert, Linking, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Touchable } from "react-native-gesture-handler";
@@ -197,8 +197,17 @@ function commandIcon(kind: DraftCommand["kind"], color: string) {
   return <Icon size={14} color={color} strokeWidth={2.2} />;
 }
 
-function mentionIcon(kind: DraftMention["kind"], color: string) {
-  const Icon = kind === "project" ? FolderKanban : kind === "wiki" ? BookOpen : FileText;
+function mentionIcon(mention: DraftMention, color: string) {
+  const Icon =
+    mention.kind === "project"
+      ? FolderKanban
+      : mention.kind === "task"
+        ? mention.taskKind === "epic"
+          ? Layers
+          : CheckSquare
+        : mention.kind === "wiki"
+          ? BookOpen
+          : FileText;
   return <Icon size={14} color={color} strokeWidth={2.2} />;
 }
 
@@ -662,7 +671,7 @@ export function Composer({
             ))}
             {references.map(({ url, label }) => <Chip key={url} label={label} onPress={() => openMessageLink(url)} />)}
             {liveMentions.map((mention) => (
-              <Pill key={mentionKey(mention)} label={mention.label} icon={mentionIcon(mention.kind, colors.muted)} removeLabel={"Remove " + mention.label} onRemove={() => removeMention(mention)} />
+              <Pill key={mentionKey(mention)} label={mention.label} icon={mentionIcon(mention, colors.muted)} removeLabel={"Remove " + mention.label} onRemove={() => removeMention(mention)} />
             ))}
           </ScrollView>
         )}

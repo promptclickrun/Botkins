@@ -33,16 +33,17 @@ export function teammatesForBot(bots: Bot[], ownBotId: string | undefined, teamw
 
 export type MentionOptionBase = {
   key: string;
-  group: "People" | "Bots" | "Teammates" | "Projects" | "Wiki" | "Files" | "Pull requests";
+  group: "People" | "Bots" | "Teammates" | "Projects" | "Epics" | "Tasks" | "Wiki" | "Files" | "Pull requests";
   name: string;
   hint?: string;
   tag?: string;
   /** The text inserted, without the trailing space. */
   token: string;
-  kind: "person" | "bot" | "everyone" | "project" | "wiki" | "file" | "pr";
+  kind: "person" | "bot" | "everyone" | "project" | "epic" | "task" | "wiki" | "file" | "pr";
   bot?: Bot;
   mention?:
     | { kind: "project"; id: string; label: string }
+    | { kind: "task"; id: string; label: string; taskKind?: "task" | "epic"; status?: "later" | "ready" | "working" | "review" | "blocked" | "done" | "archived" }
     | { kind: "wiki"; path: string; label: string }
     | { kind: "file"; path: string; label: string };
 };
@@ -138,6 +139,30 @@ export function buildMentionOptions({
       token: "#" + p.name,
       kind: "project",
       mention: { kind: "project", id: p.id, label: p.name },
+    });
+  }
+  const allTasks = (data?.tasks ?? []).map((t) => ({ ...t, name: t.title }));
+  for (const epic of ranked(allTasks.filter((t) => t.kind === "epic" && hit(t.title, t.hint, "epic")))) {
+    out.push({
+      key: "task:" + epic.id,
+      group: "Epics",
+      name: epic.title,
+      hint: epic.hint,
+      tag: "Epic",
+      token: "#" + epic.title,
+      kind: "epic",
+      mention: { kind: "task", id: epic.id, label: epic.title, taskKind: "epic", status: epic.status },
+    });
+  }
+  for (const t of ranked(allTasks.filter((t) => t.kind !== "epic" && hit(t.title, t.hint, t.status)))) {
+    out.push({
+      key: "task:" + t.id,
+      group: "Tasks",
+      name: t.title,
+      hint: t.hint,
+      token: "#" + t.title,
+      kind: "task",
+      mention: { kind: "task", id: t.id, label: t.title, taskKind: "task", status: t.status },
     });
   }
   const pages = (data?.wiki ?? []).map((p) => ({ ...p, name: p.title }));

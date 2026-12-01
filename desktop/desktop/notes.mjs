@@ -99,9 +99,12 @@ export class Notes {
   }
 
   // ── Whose notes a turn reads and writes ──
-  /** Whether a bot works with a task: it was given it, made it, or reviews it. */
+  /** Whether a bot works with a task: it was given it, made it, orchestrates it, or reviews it. */
   own(bot, task) {
-    return !!task && [task.botId, task.createdBy, task.reviewerBotId].includes(bot.id);
+    if (!task) return false;
+    if ([task.botId, task.createdBy, task.reviewerBotId, task.orchestratorBotId].includes(bot.id)) return true;
+    const epic = this.ws.tasks?.ancestorEpic?.(task);
+    return Boolean(epic && (epic.orchestratorBotId === bot.id || epic.createdBy === bot.id));
   }
   /**
    * The task and the project a turn's notes belong to: the task the turn works on (or the task
