@@ -498,3 +498,111 @@ test("JSON-RPC client replies -32601 to server-initiated requests with colliding
   assert.ok(replies.length >= 1, "client replied to server-initiated request");
   assert.equal(replies[0].client_reply.error?.code, -32601);
 });
+
+test("tree_markdown AT-SPI password text, rotating snapshot_id tokens, integer window_id, and set_value value arg", async (t) => {
+  const mutateFile = join(tmpdir(), `botkins-cua-md-mutate-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  t.after(() => rmSync(mutateFile, { force: true }));
+
+  const { ws, chat, bot, run, task, readLog } = makeWorkspace(t, {
+    computerUse: true,
+    approval: "all",
+    env: {
+      FAKE_CUA_TREE_MARKDOWN: "1",
+      FAKE_CUA_MUTATE_SECURE_FILE: mutateFile,
+    },
+  });
+  const tools = new Map(ws.sessionTools(bot, chat, run, task).map((tool) => [tool.name, tool]));
+
+  // 1. Observe a tree_markdown window (cua-driver v0.63.2 AT-SPI format).
+  const obs = JSON.parse(await tools.get("computer_observe").handler({ pid: 4242, window_id: "23068674" }));
+  assert.equal(obs.snapshot_id, "s00000001");
+  assert.equal(obs.window_id, 23068674);
+
+  // 2. type_text and set_value on email entry rebind across rotating snapshot_id and pass value + integer window_id.
+  const typed = JSON.parse(await tools.get("computer_act").handler({
+    action: "type_text",
+    pid: 4242,
+    window_id: "23068674",
+    element_token: "s00000001:54",
+    text: "colt@example.com",
+  }));
+  assert.equal(typed.ok, true);
+  assert.match(typed.element_token, /^s\d+:54$/);
+  assert.notEqual(typed.element_token, "s00000001:54");
+
+  const setRes = JSON.parse(await tools.get("computer_act").handler({
+    action: "set_value",
+    pid: 4242,
+    window_id: "23068674",
+    element_token: "s00000001:54",
+    text: "colt@example.com",
+  }));
+  assert.equal(setRes.ok, true);
+  assert.match(setRes.element_token, /^s\d+:54$/);
+  assert.notEqual(setRes.element_token, typed.element_token);
+
+  // 3. Subsequent click using the original observed token rebinds cleanly to the latest snapshot.
+  const clicked = JSON.parse(await tools.get("computer_act").handler({
+    action: "click",
+    pid: 4242,
+    window_id: "23068674",
+    element_token: "s00000001:60",
+  }));
+  assert.equal(clicked.ok, true);
+  assert.equal(clicked.element_token, `${setRes.element_token.split(":")[0]}:60`);
+
+  // 4. AT-SPI "password text" role is recognized as secure: computer_act type_text refuses before approval.
+  await assert.rejects(
+    () => tools.get("computer_act").handler({
+      action: "type_text",
+      pid: 4242,
+      window_id: "23068674",
+      element_token: "s00000001:57",
+      text: "should-not-type",
+    }),
+    /request_secure_input.*native_fill/i,
+  );
+
+  // 5. request_secure_input native_fill accepts AT-SPI "password text" and fills via rebound token + value arg.
+  const secretValue = "AtSpiSecret!42";
+  ws.events.once("request", (req) => {
+    assert.equal(req.kind, "secure");
+    ws.interactions.respond(req.id, { action: "accept", content: { password: secretValue } });
+  });
+  const reqRes = JSON.parse(await tools.get("request_secure_input").handler({
+    title: "Enter LinkedIn password",
+    operation: "native_fill",
+    target: { pid: 4242, window_id: "23068674", element_token: "s00000001:57" },
+    fields: [{ key: "password", label: "Password", kind: "password" }],
+  }));
+  assert.ok(reqRes.handles?.password);
+
+  const useRes = JSON.parse(await tools.get("use_secure_input").handler({ handles: reqRes.handles }));
+  assert.equal(useRes.applied, true);
+  assert.ok(!JSON.stringify(useRes).includes(secretValue));
+
+  const log = readLog();
+  const setCalls = log.filter((e) => e.name === "set_value");
+  assert.equal(setCalls.length, 2);
+  assert.equal(setCalls[0].args.value, "colt@example.com");
+  assert.equal(setCalls[0].args.text, undefined);
+  assert.strictEqual(setCalls[0].args.window_id, 23068674);
+  assert.equal(setCalls[1].args.value, secretValue);
+  assert.strictEqual(setCalls[1].args.window_id, 23068674);
+
+  // 6. TOCTOU: if node [57] mutates from "password text" to plain "entry" before use_secure_input, fail closed.
+  ws.events.once("request", (req) => {
+    ws.interactions.respond(req.id, { action: "accept", content: { password: "MustNotFill!99" } });
+  });
+  const req2 = JSON.parse(await tools.get("request_secure_input").handler({
+    title: "Enter LinkedIn password again",
+    operation: "native_fill",
+    target: { pid: 4242, window_id: "23068674", element_token: "s00000001:57" },
+    fields: [{ key: "password", label: "Password", kind: "password" }],
+  }));
+  writeFileSync(mutateFile, "1");
+  await assert.rejects(
+    () => tools.get("use_secure_input").handler({ handles: req2.handles }),
+    /no longer a secure\/password field/i,
+  );
+});

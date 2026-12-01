@@ -1145,3 +1145,209 @@ test("use_credential and request_secure_input support payment-card and id-card m
   assert.deepEqual(useRes.filled, ["cc_name", "cc_number", "cc_exp", "cc_cvv"]);
   assert.ok(!JSON.stringify(useRes).includes(PAN) && !JSON.stringify(useRes).includes(CVV));
 });
+
+test("find_saved_credentials and use_credential work directly with unlinked Proton Pass items in selected vaults", async (t) => {
+  const dir = tmp(t);
+  const secrets = {
+    email: "member@example.com",
+    pass: "PROTON_DIRECT_PASS_991!",
+    totp: "482910",
+  };
+  let managerState = "ready";
+  let sharedVaults = [{ id: "vault-personal", name: "Personal" }];
+  const vaultItems = {
+    "vault-personal": [
+      {
+        id: "item-linkedin",
+        title: "LinkedIn",
+        subtitle: secrets.email,
+        urls: ["https://www.linkedin.com/login/"],
+        fields: [
+          { id: "username", label: "username", secret: false },
+          { id: "password", label: "password", secret: true },
+          { id: "totp", label: "totp", secret: true },
+        ],
+        values: {
+          username: secrets.email,
+          password: secrets.pass,
+          totp: secrets.totp,
+        },
+      },
+    ],
+    "vault-private": [
+      {
+        id: "item-secret",
+        title: "Unshared Bank",
+        subtitle: "private@example.com",
+        urls: ["https://bank.example.com"],
+        fields: [
+          { id: "username", label: "username", secret: false },
+          { id: "password", label: "password", secret: true },
+        ],
+        values: {
+          username: "private@example.com",
+          password: "UNSHARED_SECRET_VALUE!",
+        },
+      },
+    ],
+  };
+  let readCalls = 0;
+
+  const creds = new Credentials({
+    dir,
+    ...plainVault(),
+    searchPath: [],
+  });
+  creds.drivers.set("protonpass", {
+    id: "protonpass",
+    name: "Proton Pass",
+    status: async () => ({ id: "protonpass", name: "Proton Pass", state: managerState }),
+    vaults: async () => sharedVaults,
+    items: async (vaultId) => (vaultItems[vaultId] || []).map(({ fields, values, ...meta }) => meta),
+    item: async (vaultId, itemId) => {
+      const item = (vaultItems[vaultId] || []).find((i) => i.id === itemId);
+      if (!item) throw new Error("item not found");
+      return { id: item.id, title: item.title, urls: item.urls, fields: item.fields };
+    },
+    read: async ({ vaultId, itemId, fieldId }) => {
+      readCalls++;
+      const item = (vaultItems[vaultId] || []).find((i) => i.id === itemId);
+      if (!item) throw new Error("item not found");
+      return item.values[fieldId];
+    },
+  });
+  const grants = new CredentialGrants({ file: join(dir, "grants.json") });
+  const bot = { id: "bot-li", name: "Glory" };
+  const chat = { id: "chat-li" };
+  const run = { id: "run-li" };
+  const task = { stopped: false, ended: false };
+  const cards = [];
+  const filledPayloads = [];
+
+  const fakeWs = {
+    closing: false,
+    active: new Map([[chat.id, task]]),
+    accessForTurn: () => ({ member: false }),
+    peopleOf: () => ({ invited: [] }),
+    interactions: {
+      request: async (_chat, _task, card) => {
+        cards.push(card);
+        return { action: "remember" };
+      },
+    },
+  };
+  const fakeBrowserTools = {
+    devices: () => [{ id: "ext-1", name: "Chrome", connected: true, enabled: true }],
+    call: async (name) => {
+      if (name === "browser_tabs") return { tabs: [{ id: 101, url: "https://www.linkedin.com/login/", title: "LinkedIn Login" }] };
+      return {};
+    },
+    secureFill: async (_deviceId, payload) => {
+      filledPayloads.push(JSON.parse(JSON.stringify(payload)));
+      return { filled: payload.fields.map((f) => f.key), missing: [], submitted: Boolean(payload.submit) };
+    },
+  };
+  const secureInputs = new SecureInputs(fakeWs, performSecureUse, {
+    credentials: () => creds,
+    credentialGrants: grants,
+    browserTools: () => fakeBrowserTools,
+  });
+  const byName = new Map(secureInputs.tools(bot, chat, run, task).map((x) => [x.name, x.handler]));
+
+  // 1) Discovery returns a direct mgr:... ID for an unlinked Proton Pass item without reading secrets
+  const found = JSON.parse(await byName.get("find_saved_credentials")({ url: "https://www.linkedin.com/login/" }));
+  assert.equal(found.length, 1);
+  const match = found[0];
+  assert.equal(match.source, "protonpass");
+  assert.equal(match.linked, false);
+  assert.equal(match.name, "LinkedIn");
+  assert.equal(match.website, "https://www.linkedin.com/login/");
+  assert.ok(match.id && match.id.startsWith("mgr:protonpass:"), "unlinked manager item must expose a direct mgr: ID");
+  assert.equal(match.username, secrets.email);
+  assert.equal(readCalls, 0, "find_saved_credentials must not read password secrets");
+  assert.equal(JSON.stringify(found).includes(secrets.pass), false);
+
+  // 2) use_credential fills username + password directly using the mgr:... ID after owner approval (always)
+  const use1 = JSON.parse(
+    await byName.get("use_credential")({
+      credentialId: match.id,
+      operation: "extension_fill",
+      destination: "https://www.linkedin.com/login/",
+      fields: [
+        { name: "username", source: "username" },
+        { name: "current-password", source: "value" },
+      ],
+      submit: true,
+    }),
+  );
+  assert.equal(use1.applied, true);
+  assert.equal(use1.submitted, true);
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].kind, "permission");
+  assert.equal(JSON.stringify(use1).includes(secrets.pass), false);
+  assert.equal(filledPayloads.length, 1);
+  assert.deepEqual(
+    filledPayloads[0].fields.map((f) => [f.key, f.kind, f.value]),
+    [
+      ["username", "text", secrets.email],
+      ["current-password", "password", secrets.pass],
+    ],
+  );
+
+  // 3) Standing grant ("always") is reused on a second call, even when Proton Pass token is "expiring"
+  managerState = "expiring";
+  const foundExpiring = JSON.parse(await byName.get("find_saved_credentials")({ url: "https://www.linkedin.com/login/" }));
+  assert.equal(foundExpiring.length, 1);
+  assert.equal(foundExpiring[0].id, match.id);
+
+  const use2 = JSON.parse(
+    await byName.get("use_credential")({
+      credentialId: match.id,
+      operation: "extension_fill",
+      destination: "https://www.linkedin.com/login/",
+      fields: [{ name: "current-password", source: "value" }],
+    }),
+  );
+  assert.equal(use2.applied, true);
+  assert.equal(cards.length, 1, "standing grant should bypass a second approval prompt");
+
+  // 4) Unshared vault item is strictly refused even if its mgr: ID is constructed directly
+  const unsharedId = `mgr:protonpass:${Buffer.from("vault-private").toString("base64url")}:${Buffer.from("item-secret").toString("base64url")}`;
+  await assert.rejects(
+    () =>
+      byName.get("use_credential")({
+        credentialId: unsharedId,
+        operation: "extension_fill",
+        destination: "https://bank.example.com/",
+        fields: [{ name: "password", source: "value" }],
+      }),
+    /vault isn't available/i,
+  );
+  assert.equal(cards.length, 1, "refused unshared item must not trigger an approval prompt");
+
+  // 5) Non-canonical base64url encoding (trailing padding) is rejected so grants cannot be aliased
+  const paddedId = `mgr:protonpass:${Buffer.from("vault-personal").toString("base64")}:${Buffer.from("item-linkedin").toString("base64")}`;
+  await assert.rejects(
+    () =>
+      byName.get("use_credential")({
+        credentialId: paddedId,
+        operation: "extension_fill",
+        destination: "https://www.linkedin.com/login/",
+        fields: [{ name: "password", source: "value" }],
+      }),
+    /not found/i,
+  );
+
+  // 6) Deselecting the vault revokes access to the previously discovered direct mgr: ID
+  sharedVaults = [];
+  await assert.rejects(
+    () =>
+      byName.get("use_credential")({
+        credentialId: match.id,
+        operation: "extension_fill",
+        destination: "https://www.linkedin.com/login/",
+        fields: [{ name: "password", source: "value" }],
+      }),
+    /vault isn't available/i,
+  );
+});

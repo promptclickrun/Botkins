@@ -10,6 +10,8 @@ const TINY_JPEG_B64 =
 
 const logFile = process.env.FAKE_CUA_LOG || "";
 const focusedByPid = new Map();
+let snapshotSeq = 0;
+const latestSnapshotByPid = new Map();
 
 function logCall(entry) {
   if (!logFile) return;
@@ -46,6 +48,40 @@ function handleToolCall(name, args = {}) {
     const app = pid === 5151 ? "Notes" : "Safari";
     const mutated = Boolean(process.env.FAKE_CUA_MUTATE_SECURE_FILE && existsSync(process.env.FAKE_CUA_MUTATE_SECURE_FILE));
     const focusedToken = process.env.FAKE_CUA_NO_FOCUS_REPORT === "1" ? null : (focusedByPid.get(pid) ?? null);
+    if (process.env.FAKE_CUA_TREE_MARKDOWN === "1") {
+      if (args.window_id !== undefined && !Number.isInteger(args.window_id)) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: `invalid type: string "${args.window_id}", expected u64` }],
+        };
+      }
+      snapshotSeq += 1;
+      const snapshotId = `s${String(snapshotSeq).padStart(8, "0")}`;
+      latestSnapshotByPid.set(pid, snapshotId);
+      const pwLine = mutated
+        ? `  - [57] entry "Username"${focusedToken === `${snapshotId}:57` ? " (focused)" : ""}`
+        : `  - [57] password text "Password"${focusedToken === `${snapshotId}:57` ? " (focused)" : ""}`;
+      const treeLines = [
+        `- [1] frame "LinkedIn Login - Chromium"`,
+        `  - [54] entry "Email or phone"${focusedToken === `${snapshotId}:54` ? " (focused)" : ""}`,
+        pwLine,
+        `  - [60] push button "Sign in"${focusedToken === `${snapshotId}:60` ? " (focused)" : ""}`,
+      ];
+      const payload = {
+        pid,
+        app: "Chromium",
+        window_id: 23068674,
+        window_title: "LinkedIn Login - Chromium",
+        snapshot_id: snapshotId,
+        ui_tree_revision: mutated ? 2 : 1,
+        tree_markdown: treeLines.join("\n"),
+      };
+      const content = [{ type: "text", text: JSON.stringify(payload) }];
+      if (args.include_screenshot) {
+        content.push({ type: "image", mimeType: "image/jpeg", data: TINY_JPEG_B64 });
+      }
+      return { content, structuredContent: payload };
+    }
     let elements = [
       { element_token: "tok-search", role: "AXTextField", label: "Search", value: "", secure: false, focused: focusedToken === "tok-search" },
       mutated
@@ -88,6 +124,32 @@ function handleToolCall(name, args = {}) {
       content.push({ type: "image", mimeType: "image/jpeg", data: TINY_JPEG_B64 });
     }
     return { content, structuredContent: payload };
+  }
+
+  if (process.env.FAKE_CUA_TREE_MARKDOWN === "1") {
+    const pid = Number(args.pid || 4242);
+    if (args.window_id !== undefined && !Number.isInteger(args.window_id)) {
+      return {
+        isError: true,
+        content: [{ type: "text", text: `invalid type: string "${args.window_id}", expected u64` }],
+      };
+    }
+    if (name === "set_value" && typeof args.value !== "string") {
+      return {
+        isError: true,
+        content: [{ type: "text", text: "missing field `value`" }],
+      };
+    }
+    if (args.element_token) {
+      const latest = latestSnapshotByPid.get(pid);
+      const prefix = String(args.element_token).split(":")[0];
+      if (!latest || prefix !== latest) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: `stale or unknown element_token ${args.element_token} (latest is ${latest ?? "none"})` }],
+        };
+      }
+    }
   }
 
   if ((name === "click" || name === "double_click" || name === "right_click") && args.element_token) {

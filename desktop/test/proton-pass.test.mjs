@@ -67,7 +67,7 @@ else if (command === "vault" && sub === "list") {
     fs.writeFileSync(${JSON.stringify(join(dir, "retry"))}, "");
     fail("requires an authenticated client");
   }
-  if (sub === "list") print({items: [{item_id: "item", title: "Example"}]});
+  if (sub === "list") print({items: [{item_id: "item", title: "Example", content: {content: {Login: {username: "", email: "member@example.com", urls: ["https://example.com/login"]}}}}]});
   else if (process.argv[4]?.endsWith("/totp?totp=code")) console.log("123456");
   else if (process.argv.some(arg => arg.startsWith("--field="))) {
     console.log("linked-value");
@@ -124,7 +124,9 @@ test("existing references migrate by share ID; unshared IDs and flags never reac
   assert.match((await credentials.check(other)).message, /not shared with Botkins/i);
   await assert.rejects(credentials.items("protonpass", "-flag"), /isn't valid/);
   assert.deepEqual(await credentials.vaults("protonpass"), [{id: "shared", name: "Shared"}]);
-  assert.equal((await credentials.items("protonpass", "shared"))[0].id, "item");
+  const listedItems = await credentials.items("protonpass", "shared");
+  assert.equal(listedItems[0].id, "item");
+  assert.equal(listedItems[0].subtitle, "member@example.com");
   const totp = await credentials.link({manager: "protonpass", vaultId: "shared", itemId: "item", fieldId: "totp", name: "Code"});
   assert.equal(await credentials.read(totp), "123456");
   const log = await calls();

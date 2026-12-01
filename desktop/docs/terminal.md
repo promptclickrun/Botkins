@@ -588,7 +588,7 @@ Botkins keeps three kinds of secret on this computer. These commands show that e
 
 - **Saved credentials** (`botkins credentials`): a key, a login, a note, a 2FA secret (`totp`), a payment card (`payment-card`), or an identification card (`id-card`) that you saved. A phone keeps the same list. Payment cards seal the card number, CVV, and PIN per field while keeping only safe display metadata (brand, type, last 4, expiry, cardholder, billing ZIP); ID cards seal the ID and document numbers while keeping type, issuer, state/country, and dates.
 - **The vault** (`botkins vault`): the keys, header values and sign-ins of your tools, and the token that `providers login --token` kept.
-- **Password managers** (`botkins password-managers`): 1Password, Bitwarden and Proton Pass, which a saved credential can be read from.
+- **Password managers** (`botkins password-managers`): 1Password, Bitwarden and Proton Pass. Bots can discover and securely use items in selected vaults directly through `find_saved_credentials` and `use_credential` with owner approval or standing grants, without manual per-item linking.
 - **Agent payments** (`botkins payments`): connect your Stripe Link wallet via OAuth device flow (`connect`, `status`, `disconnect`, `list`, `cancel`, `policy`). Tokens stay sealed in the vault and are never printed. Connecting Link automatically sets the host-level default for payment tools to `deferred` (**On demand**) unless you already set a manual host or per-bot choice; disconnecting Link reverts only that automatic change back to `off`. Run `botkins payments policy [always|deferred|off|default]` to inspect or override the host default. Agent payment tools remain restricted to interactive, private owner chats regardless of policy.
 
 ```sh

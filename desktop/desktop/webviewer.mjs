@@ -245,17 +245,62 @@ function browserForm(action, url, fields, values, token, submit) {
     return true;
   };
 
-  const inputs = new Map();
+  const KEY_RE = /^[A-Za-z_](?:[A-Za-z0-9_-]|\.(?=[A-Za-z0-9_-])){0,127}$/;
+  const PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+  const isValidKey = (k) => typeof k === "string" && KEY_RE.test(k) && !(k in Object.prototype) && !PROTO_KEYS.has(k);
+  const AC_MODIFIERS = new Set(["on", "off", "webauthn", "shipping", "billing", "home", "work", "mobile", "fax", "pager"]);
+  const parseAutocomplete = (raw) => {
+    if (!raw) return "";
+    const tokens = String(raw).trim().toLowerCase().split(/\s+/).filter(Boolean);
+    for (let i = tokens.length - 1; i >= 0; i--) {
+      const tok = tokens[i];
+      if (tok.startsWith("section-") || AC_MODIFIERS.has(tok)) continue;
+      return isValidKey(tok) ? tok : "";
+    }
+    return "";
+  };
+  const SUPPORTED_TYPES = new Set(["text", "email", "password", "tel", "search", "number", "date", "month"]);
+  const PASSWORD_KEYS = new Set(["password", "current-password", "new-password", "pass", "passwd", "session_password"]);
+  const USERNAME_KEYS = new Set(["username", "email", "login", "session_key"]);
+  const OTP_KEYS = new Set(["otp", "totp", "code", "one-time-code"]);
+
+  const candidates = [];
   for (const input of document.querySelectorAll("input, textarea, select")) {
-    const key = getAttr(input, "name") || getAttr(input, "id") || "";
     const tag = tagOf(input);
     const isTextarea = tag === "textarea";
     const isSelect = tag === "select";
     const inputType = isTextarea ? "textarea" : isSelect ? "select" : (getAttr(input, "type") || "text").trim().toLowerCase();
-    if (!/^[A-Za-z](?:[A-Za-z0-9_-]|\.(?=[A-Za-z0-9_-])){0,127}$/.test(key) || key in Object.prototype || input.disabled || input.readOnly ||
+    if (input.disabled || input.readOnly ||
         !input.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ||
-        (!isTextarea && !isSelect && !["text", "email", "password", "tel", "search", "number", "date", "month"].includes(inputType))) continue;
-    inputs.set(key, inputs.has(key) ? null : input);
+        (!isTextarea && !isSelect && !SUPPORTED_TYPES.has(inputType))) continue;
+    const rawName = (getAttr(input, "name") || "").trim();
+    const rawId = (getAttr(input, "id") || "").trim();
+    const name = isValidKey(rawName) ? rawName : "";
+    const id = isValidKey(rawId) ? rawId : "";
+    const cleanId = id && !id.startsWith("_") ? id : "";
+    const autocomplete = parseAutocomplete(getAttr(input, "autocomplete"));
+    candidates.push({ input, tag, inputType, name, id, cleanId, autocomplete });
+  }
+
+  const indexUnique = (extractor) => {
+    const map = new Map();
+    for (const c of candidates) {
+      const k = extractor(c);
+      if (!k) continue;
+      map.set(k, map.has(k) ? null : c);
+    }
+    return map;
+  };
+  const byName = indexUnique((c) => c.name);
+  const byId = indexUnique((c) => c.id);
+  const byAutocomplete = indexUnique((c) => c.autocomplete);
+  const byType = indexUnique((c) => c.inputType);
+
+  const inspectedMap = new Map();
+  for (const c of candidates) {
+    const primary = c.name || c.cleanId || c.autocomplete || c.id || (byType.get(c.inputType) === c ? c.inputType : "");
+    if (!primary) continue;
+    inspectedMap.set(primary, inspectedMap.has(primary) ? null : c);
   }
   if (action === "inspect") {
     const buttons = [];
@@ -271,19 +316,64 @@ function browserForm(action, url, fields, values, token, submit) {
     }
     return {
       url: address,
-      fields: [...inputs].filter(([, input]) => input).slice(0, 64).map(([key, input]) => {
-        const t = tagOf(input);
-        return { key, type: t === "textarea" ? "textarea" : t === "select" ? "select" : (getAttr(input, "type") || "text").toLowerCase() };
-      }),
+      fields: [...inspectedMap].filter(([, c]) => c).slice(0, 64).map(([key, c]) => ({
+        key,
+        type: c.inputType,
+        ...(c.autocomplete && { autocomplete: c.autocomplete }),
+      })),
       ...(buttons.length > 0 && { buttons }),
     };
   }
+
+  const pickSingle = (list) => (list.length === 1 ? list[0] : null);
+  const resolveFieldCandidate = (field, used) => {
+    const key = String(field?.key || "");
+    const lower = key.toLowerCase();
+    const wantsPassword = field?.kind === "password" || field?.source === "value" && PASSWORD_KEYS.has(lower);
+    const accept = (c, requirePassword = false) => {
+      if (!c || used.has(c.input)) return null;
+      if ((wantsPassword || requirePassword) && c.inputType !== "password") return null;
+      return c;
+    };
+
+    if (byName.has(key)) return accept(byName.get(key));
+    if (byId.has(key)) return accept(byId.get(key));
+    if (byAutocomplete.has(lower)) return accept(byAutocomplete.get(lower));
+
+    if (PASSWORD_KEYS.has(lower)) {
+      const byAc = pickSingle(candidates.filter((c) => !used.has(c.input) && c.inputType === "password" && (c.autocomplete === "current-password" || c.autocomplete === "new-password")));
+      if (byAc) return byAc;
+      const byPwType = pickSingle(candidates.filter((c) => !used.has(c.input) && c.inputType === "password"));
+      if (byPwType) return byPwType;
+      return null;
+    }
+    if (USERNAME_KEYS.has(lower)) {
+      const byAc = pickSingle(candidates.filter((c) => !used.has(c.input) && c.inputType !== "password" && (c.autocomplete === "username" || c.autocomplete === "email")));
+      if (byAc) return byAc;
+      const byEmailType = pickSingle(candidates.filter((c) => !used.has(c.input) && c.inputType === "email"));
+      if (byEmailType) return byEmailType;
+      return null;
+    }
+    if (OTP_KEYS.has(lower)) {
+      const byAc = pickSingle(candidates.filter((c) => !used.has(c.input) && c.autocomplete === "one-time-code"));
+      if (byAc) return byAc;
+      return null;
+    }
+    if (byType.has(lower)) return accept(byType.get(lower));
+    if (field?.kind === "password") {
+      return pickSingle(candidates.filter((c) => !used.has(c.input) && c.inputType === "password"));
+    }
+    return null;
+  };
+
   const selected = [];
+  const usedInputs = new Set();
   for (const field of fields) {
     if (!Object.hasOwn(values, field.key)) continue;
-    const input = inputs.get(field.key);
-    if (!input) return { ok: false, reason: "unavailable" };
-    selected.push([input, values[field.key]]);
+    const match = resolveFieldCandidate(field, usedInputs);
+    if (!match) return { ok: false, reason: "unavailable" };
+    usedInputs.add(match.input);
+    selected.push([match.input, values[field.key]]);
   }
 
   // Fail closed BEFORE writing any secret if any target input's effective form submit destination leaves the approved HTTPS origin.
@@ -327,7 +417,27 @@ function browserForm(action, url, fields, values, token, submit) {
     if (selected.length > 0) {
       const last = selected[selected.length - 1][0];
       const form = getForm(last);
-      if (!form) return { ok: false, reason: "unavailable" };
+      if (!form) {
+        const visibleSubmitters = [...document.querySelectorAll('button, input[type="submit"]')]
+          .filter((btn) => !btn.disabled && btn.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && isSubmitControl(btn) && !getForm(btn));
+        if (visibleSubmitters.length === 1) {
+          const target = visibleSubmitters[0];
+          if (!validateSubmitTarget(target)) return { ok: false, reason: "destination-denied" };
+          return { ok: true, kind: "click", target };
+        }
+        const signInButtons = [...document.querySelectorAll('button, input[type="submit"], input[type="button"], [role="button"]')]
+          .filter((btn) => {
+            if (btn.disabled || !btn.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || getForm(btn)) return false;
+            const label = String(btn.innerText || btn.value || getAttr(btn, "aria-label") || "").replace(/\s+/g, " ").trim().toLowerCase();
+            return /^(sign in|log in|continue|next|submit)$/.test(label);
+          });
+        if (signInButtons.length === 1) {
+          const target = signInButtons[0];
+          if (!validateSubmitTarget(target)) return { ok: false, reason: "destination-denied" };
+          return { ok: true, kind: "click", target };
+        }
+        return { ok: true, kind: "enter", target: last };
+      }
       if (!validateFormDestination(form)) return { ok: false, reason: "destination-denied" };
       const defaultSubmitter = associatedSubmitters(form).find((el) => !el.disabled) || null;
       if (defaultSubmitter && !validateSubmitTarget(defaultSubmitter)) return { ok: false, reason: "destination-denied" };
@@ -360,6 +470,12 @@ function browserForm(action, url, fields, values, token, submit) {
     if (!resolved.ok) return resolved;
     if (resolved.kind === "click") {
       resolved.target.click();
+    } else if (resolved.kind === "enter") {
+      const enterInit = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true, composed: true };
+      resolved.target.focus();
+      resolved.target.dispatchEvent(new KeyboardEvent("keydown", enterInit));
+      resolved.target.dispatchEvent(new KeyboardEvent("keypress", { ...enterInit, charCode: 13 }));
+      resolved.target.dispatchEvent(new KeyboardEvent("keyup", enterInit));
     } else if (resolved.kind === "form") {
       if (typeof resolved.form.requestSubmit === "function") {
         resolved.form.requestSubmit(resolved.defaultSubmitter || undefined);

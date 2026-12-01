@@ -76,16 +76,95 @@ function isSecureNode(node) {
   return false;
 }
 
-function collectNodes(value, out = [], depth = 0) {
+const SNAPSHOT_TOKEN_RE = /^(s[0-9a-f]{8,}):(\d+)$/i;
+
+function driverWindowId(wid) {
+  if (wid === undefined || wid === null) return undefined;
+  const s = String(wid).trim();
+  if (!s) return undefined;
+  return /^\d+$/.test(s) ? Number(s) : s;
+}
+
+function normalizeRole(role) {
+  return typeof role === "string" ? role.trim().toLowerCase().replace(/\s+/g, " ") : "";
+}
+
+function parseTreeMarkdown(markdown, snapshotId) {
+  if (typeof markdown !== "string" || !markdown || typeof snapshotId !== "string" || !snapshotId.trim()) return [];
+  const prefix = snapshotId.trim();
+  const nodes = [];
+  for (const rawLine of markdown.split(/\r?\n/)) {
+    const lineMatch = /^\s*(?:-\s*)?\[(\d+)\]\s+(.+)$/.exec(rawLine);
+    if (!lineMatch) continue;
+    const index = Number(lineMatch[1]);
+    const rest = lineMatch[2].trim();
+    if (!rest) continue;
+
+    let role = "";
+    let title;
+    let attrs = "";
+
+    const quoteIdx = rest.indexOf('"');
+    const bracketIdx = rest.indexOf("[");
+    const parenIdx = rest.indexOf("(");
+    const metaIdx = [bracketIdx, parenIdx].filter((i) => i >= 0).sort((a, b) => a - b)[0] ?? -1;
+    if (quoteIdx >= 0 && (metaIdx < 0 || quoteIdx < metaIdx)) {
+      role = rest.slice(0, quoteIdx).trim();
+      let end = quoteIdx + 1;
+      let unescaped = "";
+      while (end < rest.length) {
+        const ch = rest[end];
+        if (ch === "\\" && end + 1 < rest.length) {
+          unescaped += rest[end + 1];
+          end += 2;
+          continue;
+        }
+        if (ch === '"') break;
+        unescaped += ch;
+        end += 1;
+      }
+      title = unescaped;
+      attrs = rest.slice(end + 1).trim();
+    } else if (metaIdx >= 0) {
+      role = rest.slice(0, metaIdx).trim();
+      attrs = rest.slice(metaIdx).trim();
+    } else {
+      role = rest;
+    }
+
+    const focused =
+      Boolean(attrs) &&
+      !/\b(?:focused|is_focused|has_keyboard_focus)\s*=\s*false\b|\bnot_focused\b/i.test(attrs) &&
+      /\bfocused\b|\b(?:is_focused|has_keyboard_focus)\s*=\s*true\b/i.test(attrs);
+    const attrSecure = Boolean(attrs) && /\b(?:secure|is_?secure|password|is_?password)\s*=\s*true\b/i.test(attrs);
+    const secure = attrSecure || isSecureNode({ role });
+
+    nodes.push({
+      token: `${prefix}:${index}`,
+      index,
+      secure,
+      focused,
+      role: role || undefined,
+      title,
+    });
+  }
+  return nodes;
+}
+
+function collectNodes(value, out = [], depth = 0, seenTokens = null) {
   if (!value || typeof value !== "object" || depth > 24) return out;
+  const seen = seenTokens ?? new Set();
   if (Array.isArray(value)) {
-    for (const item of value) collectNodes(item, out, depth + 1);
+    for (const item of value) collectNodes(item, out, depth + 1, seen);
     return out;
   }
   const token = value.element_token ?? value.token;
-  if (typeof token === "string" && token) {
+  if (typeof token === "string" && token && !seen.has(token)) {
+    seen.add(token);
+    const snapMatch = SNAPSHOT_TOKEN_RE.exec(token);
     out.push({
       token,
+      index: Number.isInteger(value.element_index) ? value.element_index : snapMatch ? Number(snapMatch[2]) : undefined,
       secure: isSecureNode(value),
       focused:
         value.focused === true ||
@@ -98,7 +177,15 @@ function collectNodes(value, out = [], depth = 0) {
     });
   }
   for (const key of ["children", "elements", "nodes", "tree", "root", "window", "windows"]) {
-    if (value[key] !== undefined) collectNodes(value[key], out, depth + 1);
+    if (value[key] !== undefined) collectNodes(value[key], out, depth + 1, seen);
+  }
+  if (typeof value.tree_markdown === "string" && typeof value.snapshot_id === "string") {
+    for (const mdNode of parseTreeMarkdown(value.tree_markdown, value.snapshot_id)) {
+      if (!seen.has(mdNode.token)) {
+        seen.add(mdNode.token);
+        out.push(mdNode);
+      }
+    }
   }
   return out;
 }
@@ -451,7 +538,8 @@ function validateActArgs(args) {
 }
 
 export class ComputerUse {
-  #tokens = new Map(); // `${pid}:${token}` -> { secure, role, title, app, windowTitle, windowId, at }
+  #tokens = new Map(); // `${pid}:${token}` -> { secure, role, title, index, snapshotId, uiTreeRevision, app, windowTitle, windowId, at }
+  #latestSnapshot = new Map(); // pid -> { snapshotId, windowId, uiTreeRevision }
   #focusedSecure = new Map(); // `${pid}:${windowId ?? ""}` -> { pid, windowId, token, app, windowTitle, at }
 
   constructor(
@@ -531,6 +619,8 @@ export class ComputerUse {
     const app = typeof data?.app === "string" ? data.app : typeof data?.app_name === "string" ? data.app_name : undefined;
     const windowTitle = typeof data?.window_title === "string" ? data.window_title : typeof data?.title === "string" ? data.title : undefined;
     const resolvedWindowId = this.#normalizeWindowId(windowId, data);
+    const snapshotId = typeof data?.snapshot_id === "string" && data.snapshot_id.trim() ? data.snapshot_id.trim() : undefined;
+    const uiTreeRevision = Number.isInteger(data?.ui_tree_revision) ? data.ui_tree_revision : undefined;
     const nodes = collectNodes(data);
     const now = Date.now();
     let sawSecureFocus = false;
@@ -542,6 +632,9 @@ export class ComputerUse {
         secure: node.secure,
         role: node.role,
         title: node.title,
+        index: node.index,
+        snapshotId,
+        uiTreeRevision,
         app,
         windowTitle,
         windowId: resolvedWindowId,
@@ -563,13 +656,68 @@ export class ComputerUse {
     if (!filtered && !sawSecureFocus && sawNonSecureFocus) {
       this.#clearFocusedSecure(pid, resolvedWindowId);
     }
-    return { app, windowTitle, windowId: resolvedWindowId, nodes };
+    if (snapshotId) {
+      this.#latestSnapshot.set(pid, { snapshotId, windowId: resolvedWindowId, uiTreeRevision });
+    }
+    return { app, windowTitle, windowId: resolvedWindowId, snapshotId, uiTreeRevision, nodes };
+  }
+
+  #rebindCachedToken(pid, requestedToken) {
+    if (typeof requestedToken !== "string" || !requestedToken) return requestedToken;
+    const snapMatch = SNAPSHOT_TOKEN_RE.exec(requestedToken);
+    if (!snapMatch) return requestedToken;
+    const latest = this.#latestSnapshot.get(pid);
+    if (!latest || latest.snapshotId === snapMatch[1]) return requestedToken;
+    const cached = this.#tokens.get(`${pid}:${requestedToken}`);
+    if (!cached) return requestedToken;
+    const reboundToken = `${latest.snapshotId}:${snapMatch[2]}`;
+    const latestEntry = this.#tokens.get(`${pid}:${reboundToken}`);
+    if (!latestEntry) return requestedToken;
+    if (cached.windowId !== undefined && latestEntry.windowId !== undefined && String(cached.windowId) !== String(latestEntry.windowId)) {
+      return requestedToken;
+    }
+    if (
+      cached.uiTreeRevision !== undefined &&
+      latestEntry.uiTreeRevision !== undefined &&
+      cached.uiTreeRevision === latestEntry.uiTreeRevision
+    ) {
+      return reboundToken;
+    }
+    if (normalizeRole(cached.role) !== normalizeRole(latestEntry.role)) return requestedToken;
+    if (typeof cached.title === "string" && cached.title.length > 0 && latestEntry.title !== cached.title) return requestedToken;
+    return reboundToken;
+  }
+
+  #resolveFreshNode(pid, requestedToken, fresh) {
+    const exact = fresh.nodes.find((n) => n.token === requestedToken);
+    if (exact) return exact;
+    const snapMatch = SNAPSHOT_TOKEN_RE.exec(requestedToken);
+    if (!snapMatch || !fresh.snapshotId || fresh.snapshotId === snapMatch[1]) return null;
+    const cached = this.#tokens.get(`${pid}:${requestedToken}`);
+    if (!cached) return null;
+    if (cached.windowId !== undefined && fresh.windowId !== undefined && String(cached.windowId) !== String(fresh.windowId)) {
+      return null;
+    }
+    const reboundToken = `${fresh.snapshotId}:${snapMatch[2]}`;
+    const candidate = fresh.nodes.find((n) => n.token === reboundToken);
+    if (!candidate) return null;
+    if (
+      cached.uiTreeRevision !== undefined &&
+      fresh.uiTreeRevision !== undefined &&
+      cached.uiTreeRevision === fresh.uiTreeRevision
+    ) {
+      return candidate;
+    }
+    if (normalizeRole(cached.role) !== normalizeRole(candidate.role)) return null;
+    if (typeof cached.title === "string" && cached.title.length > 0 && candidate.title !== cached.title) return null;
+    return candidate;
   }
 
   async #inspectWindowNoScreenshot(pid, windowId, { signal } = {}) {
+    const wid = driverWindowId(windowId);
     const callArgs = {
       pid,
-      ...(windowId !== undefined && { window_id: String(windowId) }),
+      ...(wid !== undefined && { window_id: wid }),
       include_screenshot: false,
     };
     const { data } = await this.client.callTool("get_window_state", callArgs, { signal });
@@ -641,7 +789,7 @@ export class ComputerUse {
     const effectiveWindowId = args.window_id !== undefined ? String(args.window_id) : fresh.windowId;
 
     if (args.element_token) {
-      const node = fresh.nodes.find((n) => n.token === args.element_token);
+      const node = this.#resolveFreshNode(args.pid, args.element_token, fresh);
       if (!node) {
         throw new Error(
           `Refused ${args.action}: element_token "${args.element_token}" could not be resolved in the current window state (unknown or stale token). Call computer_observe first.`,
@@ -650,10 +798,10 @@ export class ComputerUse {
       if (node.secure) {
         throw new Error(
           `Refused ${args.action} on secure/password field "${args.element_token}" (${node.role ?? "AXSecureTextField"}). ` +
-            `Never type secrets directly; call request_secure_input with operation: "native_fill" and target: { pid: ${args.pid}, element_token: "${args.element_token}"${effectiveWindowId ? `, window_id: "${effectiveWindowId}"` : ""} } so the person fills it through the Botkins vault.`,
+            `Never type secrets directly; call request_secure_input with operation: "native_fill" and target: { pid: ${args.pid}, element_token: "${node.token}"${effectiveWindowId ? `, window_id: "${effectiveWindowId}"` : ""} } so the person fills it through the Botkins vault.`,
         );
       }
-      return fresh;
+      return { ...fresh, resolvedToken: node.token };
     }
 
     // No element_token: fail closed if the focused element is secure, previously clicked secure, or unresolvable.
@@ -711,9 +859,10 @@ export class ComputerUse {
     if (!Number.isInteger(args.pid) || args.pid < 1) throw new Error("pid must be a positive integer.");
     const includeScreenshot = args.include_screenshot === true;
     const filtered = typeof args.query === "string" && args.query.trim().length > 0;
+    const wid = driverWindowId(args.window_id);
     const callArgs = {
       pid: args.pid,
-      ...(args.window_id !== undefined && { window_id: String(args.window_id) }),
+      ...(wid !== undefined && { window_id: wid }),
       ...(args.max_depth !== undefined && { max_depth: args.max_depth }),
       ...(args.query !== undefined && { query: String(args.query) }),
       // Always capture a screenshot for the live Screen stream; strip from model response unless requested.
@@ -772,18 +921,22 @@ export class ComputerUse {
 
   async act(rawArgs, { botId, botName, signal } = {}) {
     const args = validateActArgs(rawArgs);
-    await this.verifyWritableTarget(args, { signal });
-    const meta = args.element_token ? this.#tokens.get(`${args.pid}:${args.element_token}`) : null;
+    const verified = await this.verifyWritableTarget(args, { signal });
+    const effectiveToken = verified?.resolvedToken ?? (args.element_token ? this.#rebindCachedToken(args.pid, args.element_token) : undefined);
+    const meta = effectiveToken
+      ? (this.#tokens.get(`${args.pid}:${effectiveToken}`) ?? (args.element_token ? this.#tokens.get(`${args.pid}:${args.element_token}`) : null))
+      : null;
+    const wid = driverWindowId(args.window_id);
     const toolArgs = {
       pid: args.pid,
       delivery_mode: args.delivery_mode,
-      ...(args.window_id !== undefined && { window_id: String(args.window_id) }),
-      ...(args.element_token !== undefined && { element_token: args.element_token }),
+      ...(wid !== undefined && { window_id: wid }),
+      ...(effectiveToken !== undefined && { element_token: effectiveToken }),
       ...(args.x !== undefined && { x: args.x }),
       ...(args.y !== undefined && { y: args.y }),
       ...(args.to_x !== undefined && { to_x: args.to_x }),
       ...(args.to_y !== undefined && { to_y: args.to_y }),
-      ...(args.text !== undefined && { text: args.text }),
+      ...(args.text !== undefined && (args.action === "set_value" ? { value: args.text } : { text: args.text })),
       ...(args.key !== undefined && { key: args.key }),
       ...(args.keys !== undefined && { keys: args.keys }),
       ...(args.delta_x !== undefined && { delta_x: args.delta_x }),
@@ -855,21 +1008,20 @@ export class ComputerUse {
     if (window_id !== undefined && fresh.dataWindowId !== undefined && String(window_id) !== fresh.dataWindowId) {
       failNativeTarget(`Refused native_fill: window changed after approval. Nothing was filled.`);
     }
-    const node = fresh.nodes.find((n) => n.token === element_token);
+    const node = this.#resolveFreshNode(pid, element_token, fresh);
     if (!node || node.secure !== true) {
       failNativeTarget(
         `Refused native_fill: element "${element_token}" no longer resolves to a secure/password field in the approved window. Nothing was filled.`,
       );
     }
 
-    const effectiveWindowId = window_id !== undefined ? String(window_id) : fresh.windowId;
+    const effectiveWindowId = driverWindowId(window_id !== undefined ? window_id : fresh.windowId);
     const { data } = await this.client.callTool(
       "set_value",
       {
         pid,
         ...(effectiveWindowId !== undefined && { window_id: effectiveWindowId }),
-        element_token,
-        text: value,
+        element_token: node.token,
         value,
         delivery_mode: "background",
       },

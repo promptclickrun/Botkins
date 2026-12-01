@@ -174,6 +174,22 @@ async function startHttpsFixtureServer(tls, { redirectTarget = null, crossOrigin
             <button id="submit-btn" type="submit">Sign In</button>
           </form>
         </body></html>`,
+        "/page-linkedin-nameless": `<!doctype html><html><body>
+          <div id="app">
+            <input id="_R_e3ppriejj35656j6_" type="text" autocomplete="username" aria-label="Email or phone">
+            <input id="_R_p4ssw0rd998877_" type="password" autocomplete="current-password" aria-label="Password">
+            <button id="signin-btn" type="button">Sign in</button>
+          </div>
+          <script>
+            window.__submissions = [];
+            document.getElementById("signin-btn").addEventListener("click", () => {
+              const u = document.getElementById("_R_e3ppriejj35656j6_").value;
+              const p = document.getElementById("_R_p4ssw0rd998877_").value;
+              window.__submissions.push({ u, p });
+              fetch("/submit-ok", { method: "POST", body: JSON.stringify({ u, hasPassword: p.length > 0 }) });
+            });
+          </script>
+        </body></html>`,
       };
       if (Object.hasOwn(synthetic, cleanPath)) {
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
@@ -908,6 +924,80 @@ test(
       );
       await new Promise((r) => setTimeout(r, 300));
       assert.equal(evilRequests.length, 0, "CDP Fetch boundary guard must block 307 cross-origin redirect");
+    }
+
+    // 4. LinkedIn-style nameless, formless login inputs (generated _R_* ids + autocomplete)
+    {
+      const url = `${trustedServer.origin}/page-linkedin-nameless`;
+      const opened = await browser.open(chatId, url);
+      assert.equal(opened.fields.length, 2, "inspect must discover nameless, formless login inputs");
+      assert.equal(opened.fields[0].key, "username");
+      assert.equal(opened.fields[0].autocomplete, "username");
+      assert.equal(opened.fields[1].key, "current-password");
+      assert.equal(opened.fields[1].autocomplete, "current-password");
+      assert.equal(opened.buttons.length, 1);
+      assert.equal(opened.buttons[0].text, "Sign in");
+
+      // Fill by autocomplete keys and submit via the formless Sign in button
+      const submitsBefore = okSubmits.length;
+      const doc1 = await browser.bind(chatId, url);
+      await browser.fill(
+        {
+          chatId,
+          url,
+          document: doc1,
+          fields: [
+            { key: "username", kind: "text" },
+            { key: "current-password", kind: "password" },
+          ],
+          submit: true,
+        },
+        { username: "colt@example.com", "current-password": dummySecret },
+        AbortSignal.timeout(10_000),
+      );
+      await new Promise((r) => setTimeout(r, 300));
+      assert.equal(okSubmits.length, submitsBefore + 1, "formless Sign in button must submit to approved origin");
+      assert.ok(okSubmits[okSubmits.length - 1].body.includes("colt@example.com"));
+      assert.ok(okSubmits[okSubmits.length - 1].body.includes('"hasPassword":true'));
+
+      // Fill by LinkedIn-style alias keys (session_key / session_password) and generated underscore IDs
+      const doc2 = await browser.bind(chatId, url);
+      await browser.fill(
+        {
+          chatId,
+          url,
+          document: doc2,
+          fields: [
+            { key: "session_key", kind: "text" },
+            { key: "session_password", kind: "password" },
+          ],
+          submit: true,
+        },
+        { session_key: "alias@example.com", session_password: dummySecret },
+        AbortSignal.timeout(10_000),
+      );
+      await new Promise((r) => setTimeout(r, 300));
+      assert.equal(okSubmits.length, submitsBefore + 2);
+      assert.ok(okSubmits[okSubmits.length - 1].body.includes("alias@example.com"));
+
+      const doc3 = await browser.bind(chatId, url);
+      await browser.fill(
+        {
+          chatId,
+          url,
+          document: doc3,
+          fields: [
+            { key: "_R_e3ppriejj35656j6_", kind: "text" },
+            { key: "_R_p4ssw0rd998877_", kind: "password" },
+          ],
+          submit: true,
+        },
+        { _R_e3ppriejj35656j6_: "id-match@example.com", _R_p4ssw0rd998877_: dummySecret },
+        AbortSignal.timeout(10_000),
+      );
+      await new Promise((r) => setTimeout(r, 300));
+      assert.equal(okSubmits.length, submitsBefore + 3);
+      assert.ok(okSubmits[okSubmits.length - 1].body.includes("id-match@example.com"));
     }
   },
 );

@@ -27,11 +27,45 @@ import { Failure, searchDirs } from "./tools.mjs";
 
 const KINDS = ["api-key", "login", "note", "totp", "payment-card", "id-card"];
 const STRUCTURED_KINDS = new Set(["payment-card", "id-card"]);
+const MANAGER_IDS = new Set(["onepassword", "bitwarden", "protonpass"]);
+const READY_MANAGER_STATES = new Set(["ready", "expiring"]);
+const DIRECT_ID_PART = /^[A-Za-z0-9_-]{1,300}$/;
 const MAX_ENTRIES = 300;
 const MAX_VALUE = 16_000;
 const MAX_READ = 64 * 1024;
 const STATUS_TTL = 10_000;
 const LOCKED = "The saved credentials are locked on this computer.";
+
+function validManagerToken(value) {
+  return typeof value === "string" && value.length > 0 && value.length <= 200 && !value.startsWith("-") && !/[\x00-\x1f\x7f]/.test(value);
+}
+
+/** Build a canonical credentialId pointing directly at an item inside a connected password manager vault. */
+export function makeManagerCredentialId(manager, vaultId, itemId) {
+  if (!MANAGER_IDS.has(manager) || !validManagerToken(vaultId) || !validManagerToken(itemId)) {
+    throw new Failure("That password manager item isn't valid.");
+  }
+  return `mgr:${manager}:${b64u(Buffer.from(vaultId, "utf8"))}:${b64u(Buffer.from(itemId, "utf8"))}`;
+}
+
+/** Parse a direct password manager credentialId created by makeManagerCredentialId(). Returns null for vault/linked IDs. */
+export function parseManagerCredentialId(id) {
+  if (typeof id !== "string" || !id.startsWith("mgr:")) return null;
+  const parts = id.split(":");
+  if (parts.length !== 4) return null;
+  const [, manager, vaultB64, itemB64] = parts;
+  if (!MANAGER_IDS.has(manager) || !DIRECT_ID_PART.test(vaultB64) || !DIRECT_ID_PART.test(itemB64)) return null;
+  try {
+    const vaultId = unb64u(vaultB64).toString("utf8");
+    const itemId = unb64u(itemB64).toString("utf8");
+    if (!validManagerToken(vaultId) || !validManagerToken(itemId)) return null;
+    // Enforce canonical encoding so one item cannot have two distinct standing-grant keys.
+    if (b64u(Buffer.from(vaultId, "utf8")) !== vaultB64 || b64u(Buffer.from(itemId, "utf8")) !== itemB64) return null;
+    return { manager, vaultId, itemId };
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Schema for structured multi-field credential kinds (`payment-card`, `id-card`).
@@ -590,10 +624,71 @@ export class Credentials {
     this.commit(this.vault.entries.filter((e) => e !== entry));
   }
 
+  /** Resolve metadata for a direct password manager credentialId without reading any secret value. */
+  async resolveManagerItem(id) {
+    const ref = parseManagerCredentialId(id);
+    if (!ref) return null;
+    if (this.vault.locked) throw new Failure(LOCKED);
+    const driver = this.driver(ref.manager);
+    const statuses = await this.managers(false);
+    const status = statuses.find((s) => s?.id === ref.manager);
+    if (!status || !READY_MANAGER_STATES.has(status.state)) {
+      throw new Failure(status?.message || `${driver.name} isn't ready right now.`);
+    }
+    const vaults = await this.vaults(ref.manager);
+    const vault = vaults.find((v) => v.id === ref.vaultId);
+    if (!vault) throw new Failure("That vault isn't available to Botkins.");
+    const detail = await this.item(ref.manager, ref.vaultId, ref.itemId);
+    const fields = Array.isArray(detail?.fields) ? detail.fields : [];
+    const passwordField =
+      fields.find((f) => f.id === "password") ??
+      fields.find((f) => f.secret && !f.totp && f.id !== "totp") ??
+      null;
+    const usernameField =
+      fields.find((f) => f.id === "username") ??
+      fields.find((f) => f.id === "email") ??
+      fields.find((f) => !f.secret && /^(username|email|login)$/i.test(String(f.label ?? "").trim())) ??
+      null;
+    const totpField = fields.find((f) => f.totp || f.id === "totp") ?? null;
+    return { ref, vault, detail, passwordField, usernameField, totpField };
+  }
+  /** Look up public metadata for either a local/linked credential or a direct password manager item. Never returns secret values. */
+  async resolveEntry(id) {
+    const local = this.list().find((item) => item.id === id);
+    if (local) return local;
+    if (!parseManagerCredentialId(id)) return null;
+    const resolved = await this.resolveManagerItem(id);
+    if (!resolved) return null;
+    const urls = Array.isArray(resolved.detail?.urls) ? resolved.detail.urls : [];
+    const title = resolved.detail?.title || "Untitled";
+    return {
+      id,
+      name: title,
+      kind: "login",
+      source: resolved.ref.manager,
+      linked: false,
+      reference: [resolved.vault.name, title].join(" / ").slice(0, 300),
+      ...(urls[0] && { website: urls[0] }),
+      ...(urls.length > 1 && { aliases: urls.slice(1) }),
+      ...(resolved.usernameField && { hasUsername: true }),
+      ...(resolved.totpField && { hasTotp: true }),
+    };
+  }
+
   // ── Reading (on the computer only) ─────────────────────────────────────────────────────────
 
   /** The value of a credential, read now. Only LinkHost's own code calls this; no answer to a phone holds it. */
   async read(id) {
+    if (parseManagerCredentialId(id)) {
+      const resolved = await this.resolveManagerItem(id);
+      if (!resolved?.passwordField) throw new Failure("That credential does not have a secret field.");
+      const value = await this.guard(this.driver(resolved.ref.manager), (d) =>
+        d.read({ vaultId: resolved.ref.vaultId, itemId: resolved.ref.itemId, fieldId: resolved.passwordField.id }),
+      );
+      if (typeof value !== "string" || !value) throw new Failure("The value is empty.");
+      if (value.length > MAX_READ) throw new Failure("The value is too long to use.");
+      return value;
+    }
     const entry = this.find(id);
     const value = entry.source === "vault"
       ? (entry.sealedFields?.number ? this.vault.openCiphertext(entry.id, entry.sealedFields.number, ":field:number") : this.vault.open(entry))
@@ -612,6 +707,19 @@ export class Credentials {
     if (key === "totp") {
       const totp = await this.readTotp(id);
       return typeof totp === "string" ? totp : totp.code;
+    }
+    if (parseManagerCredentialId(id)) {
+      if (key === "username") {
+        const resolved = await this.resolveManagerItem(id);
+        if (!resolved?.usernameField) throw new Failure("That credential does not have a username saved.");
+        const value = await this.guard(this.driver(resolved.ref.manager), (d) =>
+          d.read({ vaultId: resolved.ref.vaultId, itemId: resolved.ref.itemId, fieldId: resolved.usernameField.id }),
+        );
+        if (typeof value !== "string" || !value) throw new Failure("The value is empty.");
+        if (value.length > MAX_READ) throw new Failure("The value is too long to use.");
+        return value;
+      }
+      throw new Failure(`Field "${key}" is not available on this credential.`);
     }
     const entry = this.find(id);
     if (key === "username") {
@@ -664,8 +772,16 @@ export class Credentials {
     }
     throw new Failure(`Field "${key}" is not available on this credential.`);
   }
-  /** Generate or fetch a live TOTP code for a vault or linked credential. Value is never logged. */
+  /** Generate or fetch a live TOTP code for a vault, linked, or direct manager credential. Value is never logged. */
   async readTotp(id, { now = this.now() } = {}) {
+    if (parseManagerCredentialId(id)) {
+      const resolved = await this.resolveManagerItem(id);
+      if (!resolved?.totpField) throw new Failure("That credential does not have a TOTP secret.");
+      const raw = await this.guard(this.driver(resolved.ref.manager), (d) =>
+        d.read({ vaultId: resolved.ref.vaultId, itemId: resolved.ref.itemId, fieldId: resolved.totpField.id, totp: true }),
+      );
+      return generateTotp(raw, { now, allowCodePassthrough: true });
+    }
     const entry = this.find(id);
     if (entry.source === "vault") {
       const secret = entry.totpSecret ? this.vault.open(entry, "totpSecret", ":totp") : entry.kind === "totp" ? this.vault.open(entry) : null;
@@ -751,7 +867,7 @@ export class Credentials {
       );
       const statuses = await this.managers(false).catch(() => []);
       for (const status of statuses) {
-        if (status?.state !== "ready") continue;
+        if (!status || !READY_MANAGER_STATES.has(status.state)) continue;
         const driver = this.drivers.get(status.id);
         if (!driver) continue;
         let vaults = [];
@@ -775,8 +891,14 @@ export class Credentials {
             if (!cleanUrl && cleanQuery && !queryHit) continue;
             const key = `${status.id}:${vault.id}:${item.id}`;
             if (linkedKeys.has(key)) continue;
+            let directId = null;
+            try {
+              directId = makeManagerCredentialId(status.id, vault.id, item.id);
+            } catch {
+              continue;
+            }
             results.push({
-              id: null,
+              id: directId,
               name: item.title,
               kind: "login",
               source: status.id,

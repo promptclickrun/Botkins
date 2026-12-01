@@ -391,3 +391,58 @@ test("page_fill accepts dotted field keys, resolves extension targets, surfaces 
     assert.equal(JSON.stringify(useResult).includes(sentinel), false, "sentinel leaked into tool result");
   }
 });
+
+test("secure input field keys accept leading-underscore IDs while still rejecting prototype keys", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "botkins-sec-underscore-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { client } = fakeClient(async () => ({ data: { content: "ok" } }));
+  const ws = new Workspace(dir, client, () => {}, {
+    browserTools: () => ({
+      tools: () => [],
+      devices: () => [{ id: "ext1", name: "Chrome", connected: true, enabled: true }],
+      call: async (name) => {
+        if (name === "browser_tabs") return { tabs: [{ id: 1, url: "https://www.linkedin.com/login/", title: "LinkedIn", active: true }] };
+        return {};
+      },
+      secureFill: async (_deviceId, { fields }) => ({ filled: fields.map((f) => f.key), missing: [], submitted: false }),
+    }),
+  });
+  const chat = ws.chat(ws.createChat("pip"));
+  const run = { id: "run-u", chatId: chat.id, botId: "pip" };
+  const task = {};
+  ws.active.set(chat.id, task);
+  const [ask, use] = ws.secureInputs.tools(ws.bot("pip"), chat, run, task);
+
+  const askPromise = ask.handler({
+    title: "LinkedIn sign in",
+    operation: "page_fill",
+    url: "https://www.linkedin.com/login/",
+    fields: [
+      { key: "_R_e3ppriejj35656j6_", label: "Email", kind: "text" },
+      { key: "_R_p4ssw0rd_", label: "Password", kind: "password" },
+    ],
+  });
+  await new Promise((r) => setImmediate(r));
+  const [req] = ws.interactions.snapshot();
+  ws.interactions.respond(req.id, {
+    action: "accept",
+    content: { _R_e3ppriejj35656j6_: "user@example.com", _R_p4ssw0rd_: "SECRET_UNDERSCORE_1!" },
+  });
+  const handles = JSON.parse(await askPromise);
+  const res = JSON.parse(await use.handler(handles));
+  assert.equal(res.applied, true);
+  assert.deepEqual(res.filled, ["_R_e3ppriejj35656j6_", "_R_p4ssw0rd_"]);
+
+  for (const badKey of ["__proto__", "constructor", "prototype", "toString"]) {
+    await assert.rejects(
+      () =>
+        ask.handler({
+          title: "Bad key",
+          operation: "page_fill",
+          url: "https://www.linkedin.com/login/",
+          fields: [{ key: badKey, label: "Bad", kind: "text" }],
+        }),
+      /distinct field keys/i,
+    );
+  }
+});

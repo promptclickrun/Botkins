@@ -35,7 +35,7 @@ const CREDENTIAL_OPS = [
   "app_fill",
 ];
 
-export const FIELD_KEY_RE = /^[A-Za-z](?:[A-Za-z0-9_-]|\.(?=[A-Za-z0-9_-])){0,127}$/;
+export const FIELD_KEY_RE = /^[A-Za-z_](?:[A-Za-z0-9_-]|\.(?=[A-Za-z0-9_-])){0,127}$/;
 
 const SUBMIT_REFUSED_MESSAGES = {
   cross_site_action: "The form was filled but not submitted: its action posts to a different site than the approved page. Submit it yourself only if you trust that destination.",
@@ -373,6 +373,9 @@ function describe({ operation, url, title, fields, preset, submit, header, prefi
       !f ||
       typeof f.key !== "string" ||
       !FIELD_KEY_RE.test(f.key) ||
+      f.key === "__proto__" ||
+      f.key === "constructor" ||
+      f.key === "prototype" ||
       f.key in Object.prototype ||
       keys.has(f.key) ||
       !fieldSchema.properties.kind.enum.includes(f.kind)
@@ -956,7 +959,7 @@ export class SecureInputs {
     const request = defineTool("request_secure_input", {
       family: "secureInputs",
       description:
-        "Ask the person to pick a saved credential (login, API key, payment card, or ID card) from the Botkins vault or enter private values for this HTTPS destination or native desktop field; returns one-time handles for use_secure_input. For credentials already in the Botkins vault or a linked password manager, prefer find_saved_credentials + use_credential. Set optional `preset: \"payment-card\"` or `\"id-card\"` and field `credentialField` (e.g. `number`, `cvv`, `expiry`, `cardholderName`, `billingZip`, `holderName`, `expiryDate`, `dateOfBirth`) so the person can auto-fill every field on the card with one tap from a saved payment method or ID card. For page_fill, targets an open tab in a connected Botkins browser extension (pass optional target: { browser, tabId }, or omit target when no screen browser is open and exactly one connected extension tab matches the origin), a screen browser opened with browser_form, or the desktop chat’s side_pane_web viewer. For native_fill, pass target: { pid, element_token, window_id?, app?, window_title? } from computer_observe (url optional). Never request secrets, card numbers, CVVs, or ID numbers in chat.",
+        "Ask the person to pick a saved credential (login, API key, payment card, or ID card) from the Botkins vault or enter private values for this HTTPS destination or native desktop field; returns one-time handles for use_secure_input. For credentials already in the Botkins vault or a ready password manager, prefer find_saved_credentials + use_credential. Set optional `preset: \"payment-card\"` or `\"id-card\"` and field `credentialField` (e.g. `number`, `cvv`, `expiry`, `cardholderName`, `billingZip`, `holderName`, `expiryDate`, `dateOfBirth`) so the person can auto-fill every field on the card with one tap from a saved payment method or ID card. For page_fill, targets an open tab in a connected Botkins browser extension (pass optional target: { browser, tabId }, or omit target when no screen browser is open and exactly one connected extension tab matches the origin), a screen browser opened with browser_form, or the desktop chat’s side_pane_web viewer. For native_fill, pass target: { pid, element_token, window_id?, app?, window_title? } from computer_observe (url optional). Never request secrets, card numbers, CVVs, or ID numbers in chat.",
       parameters: {
         type: "object",
         additionalProperties: false,
@@ -1153,7 +1156,7 @@ export class SecureInputs {
           defineTool("browser_form", {
             family: "secureInputs",
             description:
-              "Open an HTTPS sign-in page in this chat’s host screen browser, inspect visible input names and submit buttons, or close it. Never returns field values; fill credentials with use_credential (page_fill / page_fill_submit) or request_secure_input.",
+              "Open an HTTPS sign-in page in this chat’s host screen browser, inspect visible input keys (by name, id, autocomplete, or type) and submit buttons, or close it. Never returns field values; fill credentials with use_credential (page_fill / page_fill_submit) or request_secure_input.",
             parameters: {
               type: "object",
               required: ["action"],
@@ -1232,7 +1235,7 @@ export class SecureInputs {
           defineTool("use_credential", {
             family: "secureInputs",
             description:
-              "Use a saved credential (login, API key, payment card, or ID card) by ID for an origin-pinned browser fill (page_fill, page_fill_submit with browser-boundary origin enforcement, or extension_fill into a connected browser extension tab matched by input name; submit: true submits it, but a form whose action posts to a different site is filled and not submitted), HTTPS request (https_form, bearer_get, https_header), verified trusted-executable CLI env_exec (absolute path, output suppressed), or TOTP code without exposing values. For payment-card and id-card entries, map form inputs with fields[].source (e.g. number, cvv, expiry, expiryMonth, expiryYear, cardholderName, billingZip, billingAddress, holderName, documentNumber, issuer, state, country, issueDate, expiryDate, dateOfBirth, address). Runs immediately under an owner standing grant; otherwise raises an owner approval card first.",
+              "Use a saved credential (login, API key, payment card, or ID card) by ID from find_saved_credentials (from the Botkins vault or directly from a ready password manager like Proton Pass, 1Password, or Bitwarden without manual linking) for an origin-pinned browser fill (page_fill, page_fill_submit with browser-boundary origin enforcement, or extension_fill into a connected browser extension tab matched by input name, id, autocomplete, or type; submit: true submits it, but a form whose action posts to a different site is filled and not submitted), HTTPS request (https_form, bearer_get, https_header), verified trusted-executable CLI env_exec (absolute path, output suppressed), or TOTP code without exposing values. For payment-card and id-card entries, map form inputs with fields[].source (e.g. number, cvv, expiry, expiryMonth, expiryYear, cardholderName, billingZip, billingAddress, holderName, documentNumber, issuer, state, country, issueDate, expiryDate, dateOfBirth, address). Runs immediately under an owner standing grant; otherwise raises an owner approval card first.",
             parameters: {
               type: "object",
               additionalProperties: false,
@@ -1325,7 +1328,10 @@ export class SecureInputs {
               }
 
               // 3. Look up metadata (never reading secret value yet).
-              const entry = store.list().find((item) => item.id === credentialId);
+              const entry =
+                typeof store.resolveEntry === "function"
+                  ? await store.resolveEntry(credentialId)
+                  : store.list().find((item) => item.id === credentialId);
               if (!entry) {
                 throw new Error("Saved credential not found. Call find_saved_credentials first to find an available credentialId.");
               }
@@ -1442,7 +1448,7 @@ export class SecureInputs {
               const needsSecret = fieldPlan.some((f) => f.source === "value");
               const needsUsername = fieldPlan.some((f) => f.source === "username");
               const extraSources = [...new Set(fieldPlan.map((f) => f.source).filter((s) => !["value", "username", "totp"].includes(s)))];
-              if (needsUsername && !entry.username) {
+              if (needsUsername && !entry.username && !entry.hasUsername) {
                 throw new Error(`Saved credential "${entry.name}" does not have a username saved.`);
               }
               if (extraSources.length) {
@@ -1640,11 +1646,15 @@ export class SecureInputs {
               this.#inFlight.set(controller, chat.id);
               try {
                 let mainSecret = null;
+                let resolvedUsername = entry.username ?? null;
                 let totpCode = null;
                 const fieldCache = new Map();
                 if (needsSecret) {
                   mainSecret = await store.read(entry.id);
                   if (mainSecret) secrets.push(mainSecret);
+                }
+                if (needsUsername && !resolvedUsername) {
+                  resolvedUsername = await store.readField(entry.id, "username");
                 }
                 if (usesTotp) {
                   const totpResult = await store.readTotp(entry.id);
@@ -1657,7 +1667,7 @@ export class SecureInputs {
                   if (val && isSecretFieldSource(entry.kind, src)) secrets.push(val);
                 }
                 for (const f of fieldPlan) {
-                  if (f.source === "username") values[f.key] = entry.username;
+                  if (f.source === "username") values[f.key] = resolvedUsername;
                   else if (f.source === "totp") values[f.key] = totpCode;
                   else if (f.source === "value") values[f.key] = mainSecret;
                   else values[f.key] = fieldCache.get(f.source);
