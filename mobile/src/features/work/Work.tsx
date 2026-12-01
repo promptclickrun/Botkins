@@ -260,9 +260,23 @@ function ScheduleRow({ chat, entry, bot }: { chat: ChatSummary; entry: ChatSched
 
 // Tasks
 
-export function TaskRow({ task, bot, reviewer }: { task: BotTask; bot?: Bot; reviewer?: Bot }) {
+export function TaskRow({
+  task,
+  bot,
+  reviewer,
+  projectName,
+  epicTitle,
+  orchestrator,
+}: {
+  task: BotTask;
+  bot?: Bot;
+  reviewer?: Bot;
+  projectName?: string;
+  epicTitle?: string;
+  orchestrator?: Bot;
+}) {
   const { colors } = useTheme();
-  const subtitle = taskSubtitle(task, bot, reviewer);
+  const subtitle = taskSubtitle(task, bot, reviewer, { projectName, epicTitle, orchestrator });
   const action =
     task.status === "review" ? (
       <Button title="Approve" variant="ghost" size="sm" onPress={() => void attempt(api.moveTask(task.id, "done"), "Approved")} accessibilityLabel={"Approve " + task.title} />

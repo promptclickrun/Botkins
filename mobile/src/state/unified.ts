@@ -347,7 +347,14 @@ export function scopePartsForHost(
         ...t,
         id: s(t.id),
         botId: t.botId ? s(t.botId) : null,
+        ...(t.orchestratorBotId ? { orchestratorBotId: s(t.orchestratorBotId) } : {}),
+        ...(t.reviewerBotId ? { reviewerBotId: s(t.reviewerBotId) } : {}),
         ...(t.chatId ? { chatId: s(t.chatId) } : {}),
+        ...(t.orchestrationChatId ? { orchestrationChatId: s(t.orchestrationChatId) } : {}),
+        ...(t.reviewChatId ? { reviewChatId: s(t.reviewChatId) } : {}),
+        ...(t.projectId ? { projectId: s(t.projectId) } : {}),
+        ...(t.parentId ? { parentId: s(t.parentId) } : {}),
+        ...(t.dependsOn?.length ? { dependsOn: t.dependsOn.map((id) => s(id)) } : {}),
         ...(t.runId ? { runId: s(t.runId) } : {}),
         ...tag,
       }));
@@ -1267,6 +1274,29 @@ export function rescopeMobileResult<T>(method: string, result: T, hostId: string
       }),
       ...(content.cards && {
         cards: content.cards.map((c) => ({ ...c, id: s(c.id), botId: s(c.botId), hostId })),
+      }),
+    } as unknown as T;
+  }
+  if (method === "mentionables" && result && typeof result === "object") {
+    const m = result as Record<string, unknown>;
+    return {
+      ...m,
+      ...(Array.isArray(m.projects) && {
+        projects: m.projects.map((p) => (p && typeof p === "object" && typeof (p as { id?: unknown }).id === "string" ? { ...(p as Record<string, unknown>), id: s((p as { id: string }).id) } : p)),
+      }),
+      ...(Array.isArray(m.tasks) && {
+        tasks: m.tasks.map((t) =>
+          t && typeof t === "object" && typeof (t as { id?: unknown }).id === "string"
+            ? {
+                ...(t as Record<string, unknown>),
+                id: s((t as { id: string }).id),
+                ...(typeof (t as { projectId?: unknown }).projectId === "string" ? { projectId: s((t as { projectId: string }).projectId) } : {}),
+              }
+            : t,
+        ),
+      }),
+      ...(Array.isArray(m.bots) && {
+        bots: m.bots.map((b) => (b && typeof b === "object" && typeof (b as { id?: unknown }).id === "string" ? { ...(b as Record<string, unknown>), id: s((b as { id: string }).id) } : b)),
       }),
     } as unknown as T;
   }

@@ -348,6 +348,8 @@ function App() {
   const [routineTarget, setRoutineTarget] = useState<{ id?: string; botId?: string; create?: boolean; n: number }>({ n: 0 });
   // Where Projects opens; `n` remounts the page for each visit (src/Projects.tsx).
   const [projectTarget, setProjectTarget] = useState<ProjectsTarget>({ n: 0 });
+  // Where Tasks opens: an optional task/epic id or project filter (src/Tasks.tsx).
+  const [taskTarget, setTaskTarget] = useState<{ taskId?: string; projectId?: string; n: number }>({ n: 0 });
   // Where the Wiki opens: a page's path, or its home (src/Wiki.tsx).
   const [wikiTarget, setWikiTarget] = useState<WikiTarget>({ n: 0 });
   // Set while a wiki page has unsaved changes: asks before the person leaves it.
@@ -570,6 +572,12 @@ function App() {
     leave(() => {
       nav("Projects");
       setProjectTarget((t) => ({ ...target, n: t.n + 1 }));
+    });
+  }
+  function openTask(taskId?: string, projectId?: string) {
+    leave(() => {
+      nav("Tasks");
+      setTaskTarget((t) => ({ taskId, projectId, n: t.n + 1 }));
     });
   }
   function workPage(tab: WorkTab) {
@@ -1359,6 +1367,7 @@ function App() {
             openChat={open}
             messageTarget={messageTarget?.chatId === deferredChat.id ? messageTarget : undefined}
             openProject={(projectId) => projects({ projectId })}
+            openTask={(taskId) => openTask(taskId)}
             openWiki={(path) => wiki(path)}
             openToday={openToday}
             openSpace={openSpace}
@@ -1483,6 +1492,7 @@ function App() {
                 work={work}
                 actions={actions}
                 openChat={open}
+                openTask={(taskId, projectId) => openTask(taskId, projectId)}
                 botPage={botPage}
                 openSpace={openSpace}
                 openNew={(id) => void openNew(id).catch(fail)}
@@ -1490,7 +1500,7 @@ function App() {
               />
             )}
             {deferredPage === "Tasks" && (
-              <TasksPage state={state} openChat={open} work={work} fail={fail} />
+              <TasksPage state={state} target={taskTarget} openChat={open} work={work} fail={fail} />
             )}
             {deferredPage === "Routines" && (
               <RoutinesPage

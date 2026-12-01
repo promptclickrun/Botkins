@@ -9,9 +9,11 @@ import {
   Ellipsis,
   FolderOpen,
   GitCompareArrows,
+  Layers,
   LayoutGrid,
   MessagesSquare,
   Paperclip,
+  Plus,
   SquarePen,
   Users,
   Zap,
@@ -200,6 +202,7 @@ export function ProjectIndex({ project }: { project: Project }) {
   const chats = useChats();
   const live = usePart("live");
   const bots = useBots();
+  const allTasks = usePart("tasks");
   const settings = usePart("settings");
   const todays = usePart("panels");
   const everywhere = usePart("projectPanels");
@@ -277,6 +280,13 @@ export function ProjectIndex({ project }: { project: Project }) {
       }),
     [project, chats, live, bots, settings, artifacts, spaces, panels, gitState, jobsOn, artifactsOn, spacesOn],
   );
+
+  const projectTasks = useMemo(
+    () => (allTasks ?? []).filter((t) => t.projectId === project.id && t.status !== "archived"),
+    [allTasks, project.id],
+  );
+  const projectEpics = useMemo(() => projectTasks.filter((t) => t.kind === "epic"), [projectTasks]);
+  const projectWorkerTasks = useMemo(() => projectTasks.filter((t) => t.kind !== "epic"), [projectTasks]);
 
   const progress = projectProgress(project);
   const dotColor = projectColor(project.color, theme);
@@ -427,6 +437,68 @@ export function ProjectIndex({ project }: { project: Project }) {
               ))}
             </Group>
           </View>
+
+          {!member && (
+            <View style={{ gap: space.sm }}>
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                <Label style={{ marginBottom: 0 }}>
+                  {"Tasks & Epics" + (projectTasks.length ? " · " + projectTasks.length : "")}
+                </Label>
+                <View style={{ flexDirection: "row", gap: space.xs }}>
+                  <Button
+                    title="Epic"
+                    icon={Plus}
+                    variant="secondary"
+                    size="sm"
+                    onPress={() => router.push({ pathname: "/task/[id]", params: { id: "new", kind: "epic", projectId: project.id } })}
+                  />
+                  <Button
+                    title="Task"
+                    icon={Plus}
+                    variant="secondary"
+                    size="sm"
+                    onPress={() => router.push({ pathname: "/task/[id]", params: { id: "new", kind: "task", projectId: project.id } })}
+                  />
+                </View>
+              </View>
+              {projectTasks.length > 0 ? (
+                <Group inset={inset}>
+                  {projectEpics.map((ep) => {
+                    const kids = (allTasks ?? []).filter((t) => t.kind !== "epic" && t.status !== "archived" && t.parentId === ep.id);
+                    const done = kids.filter((k) => k.status === "done").length;
+                    const orch = bots.find((b) => b.id === ep.orchestratorBotId)?.name;
+                    return (
+                      <Row
+                        key={ep.id}
+                        leading={<IconTile icon={Layers} color={colors.accent} size={36} />}
+                        title={ep.title}
+                        subtitle={"Epic · " + done + "/" + kids.length + " done" + (orch ? " · Orch: " + orch : "")}
+                        chevron
+                        onPress={() => router.push({ pathname: "/task/[id]", params: { id: ep.id } })}
+                      />
+                    );
+                  })}
+                  {projectWorkerTasks.slice(0, 8).map((t) => {
+                    const assignee = bots.find((b) => b.id === t.botId)?.name ?? "No bot";
+                    return (
+                      <Row
+                        key={t.id}
+                        leading={<IconTile icon={CheckSquare} color={colors.info} size={36} />}
+                        title={t.title}
+                        subtitle={assignee + " · " + t.status}
+                        chevron
+                        onPress={() => router.push({ pathname: "/task/[id]", params: { id: t.id } })}
+                      />
+                    );
+                  })}
+                </Group>
+              ) : (
+                <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
+                  No tasks or epics linked to this project yet.
+                </T>
+              )}
+            </View>
+          )}
 
           <View>
             <Label>Files and views</Label>

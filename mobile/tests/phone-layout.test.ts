@@ -101,6 +101,7 @@ test("Active holds what needs the person, then bot-reviewed tasks, then what wor
     task("done-old", "done", "normal", 1),
     task("done-new", "done", "normal", 2),
     task("gone", "archived"),
+    task("epic-1", "ready", "urgent", 10, { kind: "epic" }),
   ];
   assert.deepEqual(tasksIn(tasks, "active").map((one) => one.id), ["review", "blocked", "creator-review", "working", "ready-urgent", "ready-low"]);
   assert.deepEqual(tasksIn(tasks, "later").map((one) => one.id), ["later"]);

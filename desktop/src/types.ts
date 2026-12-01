@@ -188,12 +188,13 @@ export type Artifact = {
 export type Mention =
   | { kind: "label"; id: string; label: string } // Display only, for older messages.
   | { kind: "project"; id: string; label: string }
+  | { kind: "task"; id: string; label: string; taskKind?: TaskKind; status?: TaskStatus | "archived" }
   /** `path` is a file's full path, or a wiki page's path inside the wiki, such as "projects/website.md". */
   | { kind: "file" | "wiki"; path: string; label: string }
   /** An item from Today being discussed. The message keeps its text, so its card shows after the item is cleared. */
   | { kind: "board"; id: string; label: string; board?: "feed" | "idea" | "goal"; body?: string; links?: { url: string; title?: string }[] };
 /** What the composer sends for a mention; the main process checks it and fills in the label. */
-export type MentionInput = { kind: "project" | "board"; id: string } | { kind: "file" | "wiki"; path: string };
+export type MentionInput = { kind: "project" | "board" | "task"; id: string } | { kind: "file" | "wiki"; path: string };
 /** Structured sender metadata for bot-to-bot messages (teamwork, task handoffs, remote dispatches). */
 export type MessageFrom = {
   kind: "bot";
@@ -3054,6 +3055,8 @@ export type InstalledPlugin = PluginListing & {
 export type PluginConfigValue = string | CredentialRef | null;
 export type Mentionables = {
   projects: { id: string; name: string; hint: string; current?: boolean }[];
+  /** Epics and tasks from the Task Board. */
+  tasks?: { id: string; title: string; kind: TaskKind; status: TaskStatus | "archived"; priority: TaskPriority; projectId?: string; hint: string }[];
   /** Wiki pages the chat's bots may use. Newest first. `hint` is the page's section. */
   wiki: { path: string; title: string; hint: string; modified: number }[];
   /** Files in the bot's own folder and, in a coding chat, the project folder. Newest first. */
@@ -3900,9 +3903,10 @@ export type McpAppView = {
   html?: string;
 };
 
+export type TaskKind = "task" | "epic";
 export type TaskStatus = "later" | "ready" | "working" | "review" | "blocked" | "done";
 export type TaskPriority = "low" | "normal" | "high" | "urgent";
-export type TaskReviewMode = "person" | "creator" | "auto";
+export type TaskReviewMode = "person" | "creator" | "auto" | "bot";
 export type TaskHistoryEntry = {
   at: number;
   by: string;
@@ -3913,6 +3917,7 @@ export type TaskHistoryEntry = {
 };
 export type BotTask = {
   id: string;
+  kind?: TaskKind;
   title: string;
   body: string;
   botId: string | null;
@@ -3922,7 +3927,13 @@ export type BotTask = {
   /** Chat where a bot created this task via task_create, for linking back. */
   createdChatId?: string;
   review?: TaskReviewMode;
+  orchestratorBotId?: string;
   reviewerBotId?: string;
+  orchestrationChatId?: string;
+  reviewChatId?: string;
+  projectId?: string;
+  parentId?: string;
+  dependsOn?: string[];
   createdAt: number;
   updatedAt: number;
   chatId?: string;
@@ -3934,7 +3945,20 @@ export type BotTask = {
   pendingNote?: { text: string; by: string; byName?: string; from: TaskStatus | "archived"; at: number };
   history?: TaskHistoryEntry[];
 };
-export type TaskInput = { id?: string; title: string; body?: string; botId?: string | null; priority?: TaskPriority; status?: "later" | "ready"; review?: TaskReviewMode };
+export type TaskInput = {
+  id?: string;
+  kind?: TaskKind;
+  title: string;
+  body?: string;
+  botId?: string | null;
+  orchestratorBotId?: string | null;
+  projectId?: string | null;
+  parentId?: string | null;
+  dependsOn?: string[];
+  priority?: TaskPriority;
+  status?: "later" | "ready";
+  review?: TaskReviewMode;
+};
 
 export type LinkPreview = { url: string; title: string; description: string; site: string; image?: string };
 

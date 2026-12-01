@@ -54,11 +54,15 @@ test("attached slash commands strip their trigger and compose into outgoing slas
 test("a record reads #label in the text, as on the desktop, and is sent without its label", () => {
   const file = { kind: "file" as const, path: "/work/notes.md", label: "notes.md" };
   const project = { kind: "project" as const, id: "p1", label: "Website" };
+  const epic = { kind: "task" as const, id: "e1", label: "Billing Overhaul", taskKind: "epic" as const };
   assert.equal(tokenOf(file), "#notes.md");
   assert.equal(tokenOf(project), "#Website");
+  assert.equal(tokenOf(epic), "#Billing Overhaul");
   assert.equal(mentionKey(file), "file:/work/notes.md");
+  assert.equal(mentionKey(epic), "task:e1");
   assert.deepEqual(toInput(file), { kind: "file", path: "/work/notes.md" });
   assert.deepEqual(toInput(project), { kind: "project", id: "p1" });
+  assert.deepEqual(toInput(epic), { kind: "task", id: "e1" });
 });
 
 const bot = (id: string, extra: Partial<Bot> = {}) => ({ id, name: id.toUpperCase(), role: "Helper", ...extra }) as Bot;

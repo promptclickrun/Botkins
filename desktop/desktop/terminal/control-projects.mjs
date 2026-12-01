@@ -11,7 +11,7 @@
 //  - `projects.chat` opens a chat in YOLO mode only when the caller marks that it agreed (see the call).
 import { existsSync, realpathSync } from "node:fs";
 import { relative, sep } from "node:path";
-import { LANES, PRIORITIES } from "../tasks.mjs";
+import { KINDS, LANES, PRIORITIES, REVIEW_MODES } from "../tasks.mjs";
 import { NOTE_KINDS } from "../notes.mjs";
 import { PROJECT_COLORS } from "../projects.mjs";
 import { ControlError } from "./socket.mjs";
@@ -139,6 +139,7 @@ export function projectsApi({ workspace, handlers, bot }) {
   };
   const taskView = (t) => ({
     id: t.id,
+    kind: t.kind === "epic" ? "epic" : "task",
     title: t.title,
     details: t.body ?? "",
     status: t.status,
@@ -147,7 +148,9 @@ export function projectsApi({ workspace, handlers, bot }) {
     botId: t.botId ?? null,
     createdBy: t.createdBy === "person" ? "person" : (botName(t.createdBy) ?? "a bot"),
     ...(t.review && { review: t.review }),
+    ...(t.orchestratorBotId && { orchestratorBotId: t.orchestratorBotId, orchestrator: botName(t.orchestratorBotId) ?? "a bot" }),
     ...(t.reviewerBotId && { reviewerBotId: t.reviewerBotId, reviewer: botName(t.reviewerBotId) ?? "a bot" }),
+    ...(t.kind === "epic" && { progress: workspace.tasks.epicProgress(t) }),
     // What the task is tied to (desktop/tasks.mjs, `links`): its project, the task it is a part of, and the tasks it waits on.
     ...(projects().some((p) => p.id === t.projectId) && { project: named(projects().find((p) => p.id === t.projectId)) }),
     ...(tasks().some((other) => other.id === t.parentId) && { parent: tied(tasks().find((other) => other.id === t.parentId)) }),
@@ -157,6 +160,8 @@ export function projectsApi({ workspace, handlers, bot }) {
     ...(t.problem && { problem: t.problem }),
     ...(t.result && { result: t.result }),
     ...(t.chatId && { chatId: t.chatId }),
+    ...(t.orchestrationChatId && { orchestrationChatId: t.orchestrationChatId }),
+    ...(t.reviewChatId && { reviewChatId: t.reviewChatId }),
     ...(t.history?.length && { history: t.history }),
     createdAt: iso(t.createdAt),
     updatedAt: iso(t.updatedAt),
@@ -397,42 +402,54 @@ export function projectsApi({ workspace, handlers, bot }) {
     },
 
     // ── Tasks (the board is the whole app's, not a project's) ──
-    /** The board, newest first. `options`: { status?, bot? }. */
+    /** The board, newest first. `options`: { status?, bot?, kind?, project?, parent? }. */
     "tasks.list"([options = {}]) {
       const only = options?.bot ? bot(options.bot).id : null;
       const lane = options?.status === undefined ? null : oneOf([...LANES, "archived"], options.status, "A status");
+      const kind = options?.kind === undefined ? null : oneOf(KINDS, options.kind, "A kind");
+      const proj = options?.project === undefined ? null : project(options.project).id;
+      const parent = options?.parent === undefined ? null : task(options.parent).id;
       return tasks()
-        .filter((entry) => (!only || entry.botId === only) && (!lane || entry.status === lane))
+        .filter((entry) => (!only || entry.botId === only) && (!lane || entry.status === lane) && (!kind || (entry.kind ?? "task") === kind) && (!proj || entry.projectId === proj) && (!parent || entry.parentId === parent))
         .map(taskView);
     },
     "tasks.get": ([ref]) => taskView(task(ref)),
-    /** A new task: { title, details?, bot?, priority?, status? }. A task that is Ready and has a bot starts by itself. */
+    /** A new task or epic: { title, kind?, details?, bot?, orchestrator?, review?, priority?, status?, project?, parent?, after? }. */
     async "tasks.add"([data = {}, mark]) {
       if (!data || typeof data !== "object" || Array.isArray(data)) throw new ControlError("Give the task a title.", "BAD_ARGUMENT");
       // A task that is a script command runs that script with no model (desktop/script-commands.mjs): the person agrees first.
       needsScriptYes(workspace, (typeof data.details === "string" && data.details.trim()) || data.title, mark, "This task");
+      const orchRef = data.orchestrator ?? data.reviewer;
       const id = await handlers.saveTask({
         title: data.title,
+        ...(data.kind !== undefined && { kind: oneOf(KINDS, data.kind, "A kind") }),
         body: data.details,
         botId: data.bot ? bot(data.bot).id : null,
+        ...(orchRef !== undefined && { orchestratorBotId: orchRef ? bot(orchRef).id : null }),
+        ...(data.review !== undefined && { review: oneOf(REVIEW_MODES, data.review, "A review mode") }),
         ...(data.priority !== undefined && { priority: oneOf(PRIORITIES, data.priority, "A priority") }),
         ...(data.status !== undefined && { status: oneOf(LANES, data.status, "A status") }),
         ...ties(data),
       });
       return taskView(task(id));
     },
-    /** Changes { title?, details?, bot? (null for no bot), priority?, project?, parent?, after? }. The app's save takes the whole task, so what is not given is as it was. */
+    /** Changes { title?, kind?, details?, bot?, orchestrator?, review?, priority?, project?, parent?, after? }. */
     async "tasks.edit"([ref, patch = {}, mark]) {
       const found = task(ref);
       if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new ControlError("Give what to change.", "BAD_ARGUMENT");
-      if (!["title", "details", "bot", "priority", "project", "parent", "after"].some((key) => patch[key] !== undefined)) throw new ControlError("Give what to change.", "BAD_ARGUMENT");
+      if (!["title", "kind", "details", "bot", "orchestrator", "reviewer", "review", "priority", "project", "parent", "after"].some((key) => patch[key] !== undefined)) throw new ControlError("Give what to change.", "BAD_ARGUMENT");
       const after = { title: patch.title ?? found.title, body: patch.details ?? found.body };
       needsScriptYes(workspace, (typeof after.body === "string" && after.body.trim()) || after.title, mark, "This task");
+      const orchProvided = patch.orchestrator !== undefined || patch.reviewer !== undefined;
+      const orchRef = patch.orchestrator !== undefined ? patch.orchestrator : patch.reviewer;
       await handlers.saveTask({
         id: found.id,
+        kind: patch.kind === undefined ? (found.kind ?? "task") : oneOf(KINDS, patch.kind, "A kind"),
         title: patch.title ?? found.title,
         body: patch.details ?? found.body,
         botId: patch.bot === undefined ? found.botId : patch.bot === null ? null : bot(patch.bot).id,
+        ...(orchProvided && { orchestratorBotId: orchRef === null ? null : bot(orchRef).id }),
+        ...(patch.review !== undefined && { review: oneOf(REVIEW_MODES, patch.review, "A review mode") }),
         priority: patch.priority === undefined ? found.priority : oneOf(PRIORITIES, patch.priority, "A priority"),
         ...ties(patch),
       });

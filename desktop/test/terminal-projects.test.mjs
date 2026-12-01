@@ -408,7 +408,7 @@ test("tasks: the lanes, a title is its name, a start says what starts, and delet
   assert.equal((await botkins(["tasks", "add", "Both", "--details", "a", "--details-file", details])).exit, 2);
   // Listing and finding: by title, by the start of a title, by id.
   const list = await botkins(["tasks", "list"]);
-  assert.match(list.out, /^TITLE\s+STATUS\s+PRIORITY\s+BOT\s+ID\nSecond\s+later\s+normal\s+Nova\s+\S+\nWrite the report\s+later\s+high\s+-\s+\S+\n?$/);
+  assert.match(list.out, /^KIND\s+TITLE\s+STATUS\s+PRIORITY\s+BOT\s+ID\ntask\s+Second\s+later\s+normal\s+Nova\s+\S+\ntask\s+Write the report\s+later\s+high\s+-\s+\S+\n?$/);
   assert.deepEqual((await botkins(["tasks", "list", "--bot", "Nova", "--json"])).json().map((entry) => entry.title), ["Second"]);
   assert.deepEqual((await botkins(["tasks", "list", "--status", "ready", "--json"])).json(), []);
   assert.equal((await botkins(["tasks", "list", "--status", "stuck"])).exit, 1);

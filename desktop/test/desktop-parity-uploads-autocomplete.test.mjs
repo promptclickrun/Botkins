@@ -225,14 +225,21 @@ test("failed remote upload rejects with a clear error and never sends a text-onl
   }
 });
 
-test("unified mode rescopes mentionables project and bot IDs for remote hosts", () => {
+test("unified mode rescopes mentionables project, task, and bot IDs for remote hosts", () => {
   const rescoped = rescopeResult("mentionables", "srv-linux", {
     projects: [{ id: "proj-1", name: "Botkins", hint: "repo", current: true }],
+    tasks: [
+      { id: "epic-1", title: "Launch", kind: "epic", status: "later", priority: "high", projectId: "proj-1", hint: "Epic · 1/3 done" },
+      { id: "task-1", title: "Ship UI", kind: "task", status: "ready", priority: "normal", hint: "ready" },
+    ],
     wiki: [{ path: "goals.md", title: "Goals", hint: "" }],
     files: [{ path: "/data/files/gordie/note.md", name: "note.md", folder: "", where: "Bot files" }],
     bots: [{ id: "gordie", name: "Gordie", hint: "Household manager" }],
   });
   assert.equal(rescoped.projects[0].id, scopeId("srv-linux", "proj-1"));
+  assert.equal(rescoped.tasks[0].id, scopeId("srv-linux", "epic-1"));
+  assert.equal(rescoped.tasks[0].projectId, scopeId("srv-linux", "proj-1"));
+  assert.equal(rescoped.tasks[1].id, scopeId("srv-linux", "task-1"));
   assert.equal(rescoped.bots[0].id, scopeId("srv-linux", "gordie"));
   assert.equal(rescoped.wiki[0].path, "goals.md");
   assert.equal(rescoped.files[0].path, "/data/files/gordie/note.md");
@@ -249,6 +256,10 @@ test("@ mention autocomplete matches mobile parity: teammates in one-bot chats, 
   ];
   const data = {
     projects: [{ id: "p1", name: "Botkins", hint: "repo", current: true }],
+    tasks: [
+      { id: "e1", title: "Billing Overhaul", kind: "epic", status: "later", priority: "high", projectId: "p1", hint: "Epic · 1/3 done · Botkins" },
+      { id: "t1", title: "Fix Webhook Retry", kind: "task", status: "ready", priority: "normal", projectId: "p1", hint: "ready · Botkins" },
+    ],
     wiki: [{ path: "team.md", title: "Team Notes", hint: "shared" }],
     files: [{ path: "/files/report.md", name: "report.md", folder: "", where: "Bot files" }],
   };
@@ -264,7 +275,7 @@ test("@ mention autocomplete matches mobile parity: teammates in one-bot chats, 
   assert.deepEqual(teammatesForBot(bots, "gordie", false), []);
   assert.deepEqual(teammatesForBot(bots, "solo", true), []);
 
-  // One-bot chat @ picker: People -> Teammates -> Projects -> Wiki -> Files
+  // One-bot chat @ picker: People -> Teammates -> Projects -> Epics -> Tasks -> Wiki -> Files
   const oneBotAll = buildMentionOptions({
     sigil: "@",
     query: "",
@@ -279,10 +290,18 @@ test("@ mention autocomplete matches mobile parity: teammates in one-bot chats, 
       ["Teammates", "@Glory", "@Glory"],
       ["Teammates", "@Alfie", "@Alfie"],
       ["Projects", "Botkins", "#Botkins"],
+      ["Epics", "Billing Overhaul", "#Billing Overhaul"],
+      ["Tasks", "Fix Webhook Retry", "#Fix Webhook Retry"],
       ["Wiki", "Team Notes", "#Team Notes"],
       ["Files", "report.md", "#report.md"],
     ],
   );
+
+  // # picker surfaces Epics and Tasks with kind: "task" mentions
+  const hashTasks = buildMentionOptions({ sigil: "#", query: "billing", data });
+  assert.equal(hashTasks.length, 1);
+  assert.equal(hashTasks[0].group, "Epics");
+  assert.deepEqual(hashTasks[0].mention, { kind: "task", id: "e1", label: "Billing Overhaul", taskKind: "epic", status: "later" });
 
   // Filtering by prefix ranks exact prefix hits first
   const filtered = buildMentionOptions({ sigil: "@", query: "gl", data, teammates: mates });

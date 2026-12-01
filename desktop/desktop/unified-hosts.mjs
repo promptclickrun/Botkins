@@ -254,6 +254,10 @@ export function scopeRemoteSnapshot(snap, { hostId, hostName, member = false, te
     id: s(task.id),
     ...(hasText(task.botId) && { botId: s(task.botId) }),
     ...(hasText(task.chatId) && { chatId: s(task.chatId) }),
+    ...(hasText(task.orchestratorBotId) && { orchestratorBotId: s(task.orchestratorBotId) }),
+    ...(hasText(task.reviewerBotId) && { reviewerBotId: s(task.reviewerBotId) }),
+    ...(hasText(task.orchestrationChatId) && { orchestrationChatId: s(task.orchestrationChatId) }),
+    ...(hasText(task.reviewChatId) && { reviewChatId: s(task.reviewChatId) }),
     ...(hasText(task.projectId) && { projectId: s(task.projectId) }),
     // What a task is tied to names other tasks of the same host (desktop/tasks.mjs, `links`).
     ...(hasText(task.parentId) && { parentId: s(task.parentId) }),
@@ -655,7 +659,7 @@ export function findHostInValue(value, depth = 0) {
   }
   if (typeof value === "object") {
     if (hasText(value.hostId) && value.hostId !== LOCAL_HOST_ID) return value.hostId;
-    for (const key of ["chatId", "botId", "id", "requestId", "spaceId", "projectId", "sectionId", "taskId", "routineId", "botIds", "workflowId", "runId", "connectionId", "routineChatId", "nodes"]) {
+    for (const key of ["chatId", "botId", "id", "requestId", "spaceId", "projectId", "sectionId", "taskId", "parentId", "orchestratorBotId", "reviewerBotId", "routineId", "botIds", "workflowId", "runId", "connectionId", "routineChatId", "nodes"]) {
       if (key in value) {
         const found = findHostInValue(value[key], depth + 1);
         if (found) return found;
@@ -862,6 +866,9 @@ export function rescopeResult(name, hostId, result) {
       ...result,
       ...(Array.isArray(result.projects) && {
         projects: result.projects.map((p) => (p && typeof p === "object" && hasText(p.id) ? { ...p, id: s(p.id) } : p)),
+      }),
+      ...(Array.isArray(result.tasks) && {
+        tasks: result.tasks.map((t) => (t && typeof t === "object" && hasText(t.id) ? { ...t, id: s(t.id), ...(hasText(t.projectId) && { projectId: s(t.projectId) }) } : t)),
       }),
       ...(Array.isArray(result.bots) && {
         bots: result.bots.map((b) => (b && typeof b === "object" && hasText(b.id) ? { ...b, id: s(b.id) } : b)),

@@ -149,7 +149,7 @@ export function Folded({ rows, limit = 6 }: { rows: ReactNode[]; limit?: number 
 
 /** Tasks that wait for the person: waiting for person review (not a creator bot), or stuck. */
 export const waitingTasks = (state: State) =>
-  (state.tasks ?? []).filter((t) => t.status === "blocked" || (t.status === "review" && !t.reviewerBotId));
+  (state.tasks ?? []).filter((t) => t.kind !== "epic" && (t.status === "blocked" || (t.status === "review" && !t.reviewerBotId)));
 
 /**
  * "Needs you": the requests bots are waiting on and the tasks that wait for review or are stuck,

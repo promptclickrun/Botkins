@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { Calls, PullRequest } from "../desktop/remote/client/types";
-import { GitPullRequest, BookOpen, FileText, FolderKanban, Newspaper, User, Users, X } from "lucide-react";
+import { GitPullRequest, BookOpen, CheckSquare, FileText, FolderKanban, Layers, Newspaper, User, Users, X } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { buildMentionOptions, findTrigger, type MentionOptionBase } from "./composerAutocomplete";
 import type { Bot, Mention, MentionInput, Mentionables } from "./types";
@@ -18,9 +18,11 @@ export const mentionKey = (m: Mention | MentionInput) => m.kind + ":" + ("id" in
 export const toInput = (m: DraftMention): MentionInput =>
   "path" in m ? { kind: m.kind, path: m.path } : { kind: m.kind, id: m.id };
 
-export function MentionIcon({ kind, size = 13 }: { kind: Mention["kind"]; size?: number }) {
+export function MentionIcon({ kind, taskKind, size = 13 }: { kind: Mention["kind"]; taskKind?: "task" | "epic"; size?: number }) {
   return kind === "project" ? (
     <FolderKanban size={size} aria-hidden="true" />
+  ) : kind === "task" ? (
+    taskKind === "epic" ? <Layers size={size} aria-hidden="true" /> : <CheckSquare size={size} aria-hidden="true" />
   ) : kind === "wiki" ? (
     <BookOpen size={size} aria-hidden="true" />
   ) : kind === "file" ? (
@@ -101,6 +103,10 @@ function iconFor(item: MentionOptionBase): ReactNode {
       return <Users size={15} aria-hidden="true" />;
     case "project":
       return <MentionIcon kind="project" size={15} />;
+    case "epic":
+      return <MentionIcon kind="task" taskKind="epic" size={15} />;
+    case "task":
+      return <MentionIcon kind="task" taskKind="task" size={15} />;
     case "wiki":
       return <MentionIcon kind="wiki" size={15} />;
     case "file":
@@ -152,12 +158,12 @@ export function MentionMenu({
   filtered: boolean;
   pick: (i: number) => void;
 }) {
-  const label = sigil === "#" ? "Mention a project, wiki page or file" : "Mention a person, bot, project, page or file";
+  const label = sigil === "#" ? "Mention a project, epic, task, wiki page or file" : "Mention a person, bot, project, epic, task, page or file";
   const empty =
     sigil === "#"
       ? filtered
-        ? "No matching projects, pages or files"
-        : "No projects, pages or files yet"
+        ? "No matching projects, epics, tasks, pages or files"
+        : "No projects, epics, tasks, pages or files yet"
       : filtered
         ? "No matching people, bots or records"
         : "No people, bots or records to mention";
@@ -225,14 +231,23 @@ export function MentionChips({
   return (
     <ul className={"attach-chips mention-chips" + (sent ? " sent" : "")} aria-label="Mentions">
       {list.map((m) => {
+        const taskKind = m.kind === "task" ? m.taskKind : undefined;
         const body = (
           <>
-            <MentionIcon kind={m.kind} />
+            <MentionIcon kind={m.kind} taskKind={taskKind} />
             <span>{m.label}</span>
           </>
         );
         const title =
-          m.kind === "file" ? m.path : m.kind === "wiki" ? "Wiki page · " + m.label : m.kind === "project" ? "Project · " + m.label : m.label;
+          m.kind === "file"
+            ? m.path
+            : m.kind === "wiki"
+              ? "Wiki page · " + m.label
+              : m.kind === "project"
+                ? "Project · " + m.label
+                : m.kind === "task"
+                  ? (taskKind === "epic" ? "Epic · " : "Task · ") + m.label
+                  : m.label;
         // A Today item sent with a message shows as a card: what it is, its title and how it begins.
         if (sent && m.kind === "board") {
           const card = (
@@ -257,12 +272,12 @@ export function MentionChips({
           );
         }
         return (
-          <li key={mentionKey(m)} title={title} className={"mention-chip " + m.kind}>
+          <li key={mentionKey(m)} title={title} className={"mention-chip " + m.kind + (taskKind === "epic" ? " epic" : "")}>
             {open && m.kind !== "file" && canOpen(m) ? (
               <button
                 type="button"
                 className="mention-open"
-                aria-label={"Open " + (m.kind === "wiki" ? "wiki page " : m.kind === "board" ? "Today for " : "project ") + m.label}
+                aria-label={"Open " + (m.kind === "wiki" ? "wiki page " : m.kind === "board" ? "Today for " : m.kind === "task" ? (taskKind === "epic" ? "epic " : "task ") : "project ") + m.label}
                 onClick={() => open(m)}
               >
                 {body}

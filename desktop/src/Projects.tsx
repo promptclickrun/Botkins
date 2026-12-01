@@ -3,12 +3,14 @@ import { Button, SearchField } from "glisse";
 import {
   ArrowDown,
   ArrowUp,
+  CheckSquare,
   ChevronLeft,
   ChevronRight,
   FolderGit2,
   FolderKanban,
   FolderOpen,
   GitCompareArrows,
+  Layers,
   LayoutDashboard,
   ListTodo,
   MessagesSquare,
@@ -67,6 +69,7 @@ export default function Projects({
   work,
   actions,
   openChat,
+  openTask,
   botPage,
   openSpace,
   openNew,
@@ -78,6 +81,7 @@ export default function Projects({
   /** Work's tabs and tools, shown above the list of projects. */
   work: WorkNav;
   openChat: (id: string, messageIndex?: number) => void;
+  openTask?: (taskId?: string, projectId?: string) => void;
   botPage: (id: string) => void;
   /** With Spaces: opens a space, and a chat the computer just made. */
   openSpace: (id: string) => void;
@@ -98,6 +102,7 @@ export default function Projects({
           back={() => setSelected("")}
           actions={actions}
           openChat={openChat}
+          openTask={openTask}
           botPage={botPage}
           openSpace={openSpace}
           openNew={openNew}
@@ -245,7 +250,7 @@ function NewProjectDialog({
   );
 }
 
-type Section = "jobs" | "overview" | "chats" | "panels" | "todos" | "artifacts" | "access" | "changes";
+type Section = "jobs" | "overview" | "tasks" | "chats" | "panels" | "todos" | "artifacts" | "access" | "changes";
 
 function ProjectPage({
   state,
@@ -253,6 +258,7 @@ function ProjectPage({
   back,
   actions,
   openChat,
+  openTask,
   botPage,
   openSpace,
   openNew,
@@ -263,6 +269,7 @@ function ProjectPage({
   back: () => void;
   actions: PageActions;
   openChat: (id: string, messageIndex?: number) => void;
+  openTask?: (taskId?: string, projectId?: string) => void;
   botPage: (id: string) => void;
   openSpace: (id: string) => void;
   openNew: (chatId: string) => void;
@@ -275,6 +282,7 @@ function ProjectPage({
   const [artifactsPreview, setArtifactsPreview] = useState<Artifact[]>();
   const chats = state.chats.filter((c) => c.projectId === project.id && !c.archived).sort((a, b) => b.time - a.time);
   const panels = state.panels.filter((p) => p.projectId === project.id);
+  const projectTasks = (state.tasks ?? []).filter((t) => t.projectId === project.id && t.status !== "archived");
   const open = project.todos.filter((t) => !t.done).length;
   const allowed = state.bots.filter((b) => canUseProject(state, b, project)).length;
   // With Spaces, Panels becomes "Spaces and panels": the attached spaces, then the single panels.
@@ -324,6 +332,7 @@ function ProjectPage({
   const menu: [Section, string, typeof Info, string][] = [
     ["jobs", "Jobs", Rocket, working ? String(working) : ""],
     ["overview", "Overview", Info, ""],
+    ["tasks", "Tasks & Epics", CheckSquare, projectTasks.length ? String(projectTasks.length) : ""],
     ["todos", "To-do", ListTodo, open ? String(open) : ""],
     ["chats", "Chats", MessagesSquare, chats.length ? String(chats.length) : ""],
     ...(hasProjectArtifacts(state) ? ([["artifacts", "Artifacts", Paperclip, project.artifacts?.length ? String(project.artifacts.length) : ""]] as [Section, string, typeof Info, string][]) : []),
@@ -365,6 +374,7 @@ function ProjectPage({
         </nav>
         <div className="project-section">
           {section === "jobs" && <ProjectJobs key={project.id} state={state} project={project} openChat={openChat} manageAccess={() => setSection("access")} fail={fail} />}
+          {section === "tasks" && <ProjectTasks state={state} project={project} openTask={openTask} fail={fail} />}
           {section === "overview" && (
             <Overview
               key={project.id}
@@ -1008,6 +1018,180 @@ function ProjectAccess({ state, project, botPage, fail }: { state: State; projec
             );
           })}
         </ul>
+      </Card>
+    </div>
+  );
+}
+
+function ProjectTasks({
+  state,
+  project,
+  openTask,
+  fail,
+}: {
+  state: State;
+  project: Project;
+  openTask?: (taskId?: string, projectId?: string) => void;
+  fail: (e: unknown) => void;
+}) {
+  const [title, setTitle] = useState("");
+  const [kind, setKind] = useState<"task" | "epic">("task");
+  const [attachId, setAttachId] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const allActive = (state.tasks ?? []).filter((t) => t.status !== "archived");
+  const inProject = allActive.filter((t) => t.projectId === project.id);
+  const epics = inProject.filter((t) => t.kind === "epic");
+  const tasks = inProject.filter((t) => t.kind !== "epic");
+  const unassigned = allActive.filter((t) => !t.projectId);
+  const botName = (id?: string | null) => state.bots.find((b) => b.id === id)?.name;
+  const epicTitle = (id?: string | null) => allActive.find((e) => e.id === id)?.title;
+
+  async function addQuick(e: React.FormEvent) {
+    e.preventDefault();
+    if (!title.trim() || busy) return;
+    setBusy(true);
+    try {
+      await api.saveTask({
+        kind,
+        title: title.trim(),
+        projectId: project.id,
+        botId: kind === "epic" ? null : (state.bots[0]?.id ?? null),
+        status: kind === "epic" ? "later" : "ready",
+      });
+      setTitle("");
+    } catch (err) {
+      fail(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function attachExisting() {
+    if (!attachId || busy) return;
+    const found = allActive.find((t) => t.id === attachId);
+    if (!found) return;
+    setBusy(true);
+    try {
+      await api.saveTask({
+        id: found.id,
+        kind: found.kind ?? "task",
+        title: found.title,
+        body: found.body,
+        botId: found.botId,
+        orchestratorBotId: found.orchestratorBotId ?? null,
+        parentId: found.parentId ?? null,
+        priority: found.priority,
+        review: found.review,
+        projectId: project.id,
+      });
+      setAttachId("");
+    } catch (err) {
+      fail(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="record-detail">
+      <Card
+        title="Tasks & Epics"
+        note={plural(epics.length, "epic") + " · " + plural(tasks.length, "task")}
+        action={
+          openTask && (
+            <button type="button" className="secondary" onClick={() => openTask(undefined, project.id)}>
+              Open in Tasks board
+            </button>
+          )
+        }
+      >
+        <form className="inline-add" onSubmit={(e) => void addQuick(e)}>
+          <select aria-label="Type" value={kind} onChange={(e) => setKind(e.target.value as "task" | "epic")}>
+            <option value="task">Task</option>
+            <option value="epic">Epic</option>
+          </select>
+          <input
+            aria-label="New task or epic title"
+            placeholder={kind === "epic" ? "Create an epic in this project" : "Create a task in this project"}
+            maxLength={160}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+          />
+          <button className="primary" disabled={busy || !title.trim()}>
+            <Plus size={14} /> Add
+          </button>
+        </form>
+        {unassigned.length > 0 && (
+          <div className="inline-add" style={{ marginTop: 8 }}>
+            <select aria-label="Add existing task or epic to this project" value={attachId} onChange={(e) => setAttachId(e.target.value)}>
+              <option value="">Link an existing unassigned task or epic…</option>
+              {unassigned.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {(t.kind === "epic" ? "[Epic] " : "") + t.title}
+                </option>
+              ))}
+            </select>
+            <button type="button" className="secondary" disabled={busy || !attachId} onClick={() => void attachExisting()}>
+              Link to project
+            </button>
+          </div>
+        )}
+      </Card>
+
+      {epics.length > 0 && (
+        <Card title="Epics" rows>
+          <ul className="edit-list" aria-label="Project epics">
+            {epics.map((ep) => {
+              const kids = allActive.filter((t) => t.kind !== "epic" && t.parentId === ep.id);
+              const done = kids.filter((k) => k.status === "done").length;
+              const orch = botName(ep.orchestratorBotId);
+              return (
+                <li key={ep.id} className="link-row">
+                  <button type="button" className="record-row" onClick={() => openTask?.(ep.id, project.id)}>
+                    <span className="project-tile" aria-hidden="true">
+                      <Layers size={15} />
+                    </span>
+                    <span className="row-main">
+                      <span className="row-title">{ep.title}</span>
+                      <span className="row-sub">
+                        {done}/{kids.length} done{orch ? " · Orch: " + orch : ""}
+                      </span>
+                    </span>
+                    <ChevronRight size={15} className="row-chevron" aria-hidden="true" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </Card>
+      )}
+
+      <Card title="Tasks" rows note={!tasks.length ? "No tasks linked to this project yet." : undefined}>
+        {tasks.length > 0 && (
+          <ul className="edit-list" aria-label="Project tasks">
+            {tasks.map((t) => {
+              const assignee = botName(t.botId) ?? "Anyone";
+              const parentName = epicTitle(t.parentId);
+              return (
+                <li key={t.id} className="link-row">
+                  <button type="button" className="record-row" onClick={() => openTask?.(t.id, project.id)}>
+                    <span className="project-tile" aria-hidden="true">
+                      <CheckSquare size={15} />
+                    </span>
+                    <span className="row-main">
+                      <span className="row-title">{t.title}</span>
+                      <span className="row-sub">
+                        {[t.status, assignee, parentName ? "Epic: " + parentName : ""].filter(Boolean).join(" · ")}
+                      </span>
+                    </span>
+                    <ChevronRight size={15} className="row-chevron" aria-hidden="true" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </Card>
     </div>
   );

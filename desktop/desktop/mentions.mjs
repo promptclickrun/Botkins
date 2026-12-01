@@ -104,6 +104,7 @@ export class Mentions {
       const files = this.roots(chat).flatMap((root) => listFiles(root.path, root.where)).filter((file) => mine(file.path));
       return {
         projects: [],
+        tasks: [],
         wiki: [],
         files: files.sort((a, b) => b.modified - a.modified).slice(0, MAX_FILES),
         bots: isGroup(chat) ? bots.map((b) => ({ id: b.id, name: b.name, hint: b.role })) : [],
@@ -120,9 +121,40 @@ export class Mentions {
       }))
       // The chat's own project leads the list.
       .sort((a, b) => Number(b.current) - Number(a.current));
+    const STATUS_NAMES = { later: "Later", ready: "Ready", working: "Working", review: "Review", blocked: "Blocked", done: "Done" };
+    const projectNames = new Map((state.projects ?? []).map((p) => [p.id, p.name]));
+    const botNames = new Map((state.bots ?? []).map((b) => [b.id, b.name]));
+    const allTasks = (state.tasks ?? []).filter((t) => t.status !== "archived");
+    const openTasks = allTasks.filter((t) => t.status !== "done");
+    const doneTasks = allTasks.filter((t) => t.status === "done").sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)).slice(0, 15);
+    const taskList = [...openTasks, ...doneTasks]
+      .sort((a, b) => Number(b.kind === "epic") - Number(a.kind === "epic") || (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+      .slice(0, 60)
+      .map((t) => {
+        const isEpic = t.kind === "epic";
+        const progress = isEpic && this.ws.tasks?.epicProgress ? this.ws.tasks.epicProgress(t) : null;
+        const proj = t.projectId ? projectNames.get(t.projectId) : undefined;
+        const assignee = t.botId ? botNames.get(t.botId) : undefined;
+        const orch = t.orchestratorBotId ? botNames.get(t.orchestratorBotId) : undefined;
+        const hint = [
+          isEpic ? (progress && progress.total ? `Epic · ${progress.done}/${progress.total} done` : "Epic") : (STATUS_NAMES[t.status] ?? t.status),
+          isEpic ? (orch ? `Orchestrator: ${orch}` : undefined) : assignee,
+          proj,
+        ].filter(Boolean).join(" · ");
+        return {
+          id: t.id,
+          title: t.title,
+          kind: isEpic ? "epic" : "task",
+          status: t.status,
+          priority: t.priority,
+          ...(t.projectId && { projectId: t.projectId }),
+          hint,
+        };
+      });
     const files = this.roots(chat).flatMap((root) => listFiles(root.path, root.where));
     return {
       projects,
+      tasks: taskList,
       // Wiki pages every bot in the chat may use (desktop/wiki.mjs).
       wiki: this.ws.wiki.mentionables(bots),
       files: files.sort((a, b) => b.modified - a.modified).slice(0, MAX_FILES),
@@ -205,6 +237,33 @@ export class Mentions {
         list.push({ kind: "file", path: real, label: basename(real) });
         parts.push("#" + basename(real) + " is a file at " + real + " (attached).");
         files.push({ name: basename(real), path: real, kind: "file" });
+      } else if (m?.kind === "task") {
+        const task = (state.tasks ?? []).find((item) => item.id === m.id);
+        if (!task) throw new Error("A mentioned task no longer exists.");
+        const isEpic = task.kind === "epic";
+        const project = task.projectId ? (state.projects ?? []).find((p) => p.id === task.projectId) : null;
+        if (project && !bots.every((b) => canUseProject(state, b, project))) refuse("project", project.name);
+        const assignee = task.botId ? state.bots.find((b) => b.id === task.botId)?.name : null;
+        const orchestrator = task.orchestratorBotId ? state.bots.find((b) => b.id === task.orchestratorBotId)?.name : null;
+        const reviewer = task.reviewerBotId ? state.bots.find((b) => b.id === task.reviewerBotId)?.name : null;
+        const parent = task.parentId ? (state.tasks ?? []).find((other) => other.id === task.parentId) : null;
+        const children = (state.tasks ?? []).filter((other) => other.parentId === task.id && other.status !== "archived");
+        const progress = isEpic && this.ws.tasks?.epicProgress ? this.ws.tasks.epicProgress(task) : null;
+        list.push({ kind: "task", id: task.id, label: task.title, taskKind: isEpic ? "epic" : "task", status: task.status });
+        parts.push(
+          "#" + task.title + " is a " + (isEpic ? "Task Board Epic" : "Task Board task") + " (id: " + task.id + ")." +
+            "\nStatus: " + task.status + " · Priority: " + task.priority +
+            (assignee ? " · Assignee: " + assignee : "") +
+            (orchestrator ? " · Orchestrator: " + orchestrator : "") +
+            (reviewer ? " · Active reviewer: " + reviewer : "") +
+            (project ? "\nProject: " + project.name + " (id: " + project.id + ")" : "") +
+            (parent ? "\nParent " + (parent.kind === "epic" ? "Epic" : "task") + ": " + parent.title + " (id: " + parent.id + ")" : "") +
+            (progress ? "\nProgress: " + progress.done + "/" + progress.total + " child tasks done" : "") +
+            (children.length ? "\nChild tasks:\n" + children.slice(0, 20).map((c) => "- " + c.title + " (id: " + c.id + ", " + c.status + (c.botId ? ", " + (state.bots.find((b) => b.id === c.botId)?.name ?? c.botId) : "") + ")").join("\n") : "") +
+            (task.body ? "\nDetails:\n" + task.body.slice(0, 1500) : "") +
+            (task.result ? "\nResult:\n" + task.result.slice(0, 1000) : "") +
+            (task.problem ? "\nProblem:\n" + task.problem.slice(0, 800) : ""),
+        );
       } else if (m?.kind === "board") {
         // An item from Today's Feed, Ideas or Goals that the person wants to talk about. Today is
         // the person's own, so any chat may be told of an item, whichever bot posted it. The

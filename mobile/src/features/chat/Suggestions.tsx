@@ -3,7 +3,7 @@ import { pullReference } from "@/link/pr-reference";
 // (projects, wiki pages, files and artifacts) and then the chat's pull requests, "@" for bots (a
 // group chat's members and "everyone", or a one-bot chat's teammates) and then the records too, so
 // either key finds everything. The trigger is the word that ends at the caret (compose.ts).
-import { BookOpen, Cpu, FileText, FolderKanban, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Shrink, Sparkles, SquareSlash, User, Users } from "lucide-react-native";
+import { BookOpen, CheckSquare, Cpu, FileText, FolderKanban, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Layers, Shrink, Sparkles, SquareSlash, User, Users } from "lucide-react-native";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, ScrollView, StyleSheet, View } from "react-native";
 import type { Bot, Capability, Mentionables, PullRequest } from "@/link/types";
@@ -182,6 +182,18 @@ export function recordOptions(query: string, data: Mentionables | undefined, ico
     q,
   ).sort((a, b) => Number(!!b.current) - Number(!!a.current));
   for (const project of projects) out.push(option("project:" + project.id, "Projects", project.name, project.current ? "This chat's project" : project.hint, FolderKanban, { kind: "project", id: project.id, label: project.name }));
+  const epics = ranked(
+    (data?.tasks ?? []).filter((task) => task.kind === "epic" && has(q, task.title, task.hint, task.status)),
+    (t) => t.title,
+    q,
+  );
+  for (const epic of epics) out.push(option("task:" + epic.id, "Epics", epic.title, epic.hint || "Epic", Layers, { kind: "task", id: epic.id, label: epic.title, taskKind: "epic" }));
+  const tasks = ranked(
+    (data?.tasks ?? []).filter((task) => task.kind !== "epic" && has(q, task.title, task.hint, task.status)),
+    (t) => t.title,
+    q,
+  );
+  for (const task of tasks) out.push(option("task:" + task.id, "Tasks", task.title, task.hint || task.status, CheckSquare, { kind: "task", id: task.id, label: task.title, taskKind: "task" }));
   const pages = ranked(
     (data?.wiki ?? []).filter((page) => has(q, page.title, page.hint)),
     (p) => p.title,
