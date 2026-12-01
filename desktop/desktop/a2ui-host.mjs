@@ -1043,11 +1043,13 @@ export function handleChatA2uiPatchData(ws, chatId, rawPayload, actor = "owner")
 }
 
 const RENDER_UI_SHORT_DESCRIPTION =
-  "Render or update an interactive A2UI v1.0 UI surface inline inside this chat message (inputs, forms, Tabs, Modals, live data, clickable Actions). Choose render_ui over render_card for interactive UIs; pass A2UI v1.0 envelope messages. " +
+  "Render or update an interactive A2UI v1.0 UI surface inline in this chat message (inputs, forms, Tabs, Modals, live data, Actions); prefer it over render_card for interactive UIs. " +
+  "It shows BELOW your reply text: never say \"the card above\". " +
   `Catalogs: Basic (${A2UI_BASIC_CATALOG_ID}), Botkins (${A2UI_BOTKINS_CATALOG_ID}).`;
 
 const RENDER_UI_FULL_DESCRIPTION =
   "Render or update an interactive A2UI v1.0 UI surface inline inside this chat message (works natively on desktop and mobile). " +
+  "The surface shows BELOW your reply's text in the same message, on desktop and phone: never write \"the card above\"; refer to it as below, or let the card speak for itself. " +
   "Choose render_ui over render_card when you want interactive inputs (TextField, CheckBox, ChoicePicker, Slider, DateTimeInput), " +
   "multi-step forms, Tabs, Modals, live data-bound updates, rich Botkins operational components, two-way function calls, or Action buttons whose clicks return structured action events + dataModel back to you. " +
   "Use render_card for quick static summary cards. " +
