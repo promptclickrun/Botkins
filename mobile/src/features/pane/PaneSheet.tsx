@@ -15,6 +15,7 @@ import { api, attempt } from "@/state/link";
 import { Blocks, Button, Chip, Dot, EmptyState, HtmlFrame, Sheet, space, T, useTheme } from "@/ui";
 import { handToChat } from "./inbox";
 import { paneFront, paneUrl } from "./pane";
+import { PaneDevice } from "./PaneDevice";
 import { PaneScreen } from "./PaneScreen";
 import { paneClosed, paneOpened } from "./usePane";
 
@@ -60,6 +61,7 @@ function Body({ panel, chatId }: { panel: PanePanel; chatId: string }) {
     );
   }
   if (panel.kind === "screen") return <PaneScreen />;
+  if (panel.kind === "device") return <PaneDevice panel={panel} chatId={chatId} />;
   return <EmptyState title="Nothing to show" />;
 }
 
@@ -127,13 +129,13 @@ function BotPaneSheet() {
           </View>
         </MenuView>
       </View>
-      {!!bot && (
+      {!!bot && panel.kind !== "device" && (
         <T variant="footnote" color="muted" style={{ paddingHorizontal: space.lg, paddingBottom: space.sm }}>
           {"From " + bot.name}
         </T>
       )}
       <View style={{ flex: 1 }}>
-        <Body key={panel.kind === "screen" ? panel.id : panel.id + ":" + panel.updatedAt} panel={panel} chatId={chatId} />
+        <Body key={panel.kind === "screen" || panel.kind === "device" ? panel.id : panel.id + ":" + panel.updatedAt} panel={panel} chatId={chatId} />
       </View>
     </Sheet>
   );

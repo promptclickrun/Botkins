@@ -95,6 +95,7 @@ import { ToolBridge } from "./providers/toolbridge.mjs";
 import { HostDispatch } from "./host-dispatch.mjs";
 import { NodeHost } from "./node-host.mjs";
 import { ComputerUse } from "./computer-use.mjs";
+import { DeviceSimulators } from "./simulators.mjs";
 import { Interactions } from "./interactions.mjs";
 import { MAX_CONTINUATIONS, mergedPrompt, nextMove, openSteps, takeBatch } from "./keep-moving.mjs";
 import { recordActivity } from "./activity.mjs";
@@ -507,6 +508,8 @@ export class Workspace {
     this.browser = new BrowserExtensionTools(this, options?.browserTools);
     // Native desktop computer-use layer powered by bundled MIT cua-driver (desktop/computer-use.mjs).
     this.computerUse = new ComputerUse(this, options?.computerUse);
+    // Live iOS Simulator and Android Emulator host/node manager (desktop/simulators.mjs).
+    this.simulators = new DeviceSimulators(this, options?.simulators);
     this.agents = new Agents(this);
     this.board = new Board(this);
     // Pages of panels and cards, each a person's (desktop/spaces.mjs). Every panel and card is in one.
@@ -2046,6 +2049,7 @@ export class Workspace {
       ...BROWSER_TOOLS.map((t) => ({ name: t.name, family: "browser", description: t.description, parameters: t.parameters })),
       ...safe(() => this.browser.listed()).map((t) => ({ name: t.name, family: "browser", description: t.description, parameters: t.parameters })),
       ...safe(() => this.computerUse.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
+      ...safe(() => this.simulators.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
       ...safe(() => this.board.tools(probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => this.apps.tools(probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => this.claudeArtifacts.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
@@ -2316,6 +2320,8 @@ export class Workspace {
           ...(access.member ? [] : this.browser.tools(bot, chat, run, task)),
           // Native desktop computer use (bundled MIT cua-driver), only when enabled in Settings and in owner chats.
           ...(access.member ? [] : this.computerUse.tools(bot, chat, run, task)),
+          // Live iOS Simulator / Android Emulator tools, only when opted-in in Settings and in attended owner chats.
+          ...(access.member ? [] : this.simulators.tools(bot, chat, run, task)),
           // A panel refresh only updates its panel; other turns can post to Today's board, show apps and ask teammates.
           ...(run?.panelId
             ? []

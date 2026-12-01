@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { AudioLines, ChevronRight, CirclePause, Clock, ChevronsUpDown, FileText, Monitor, Plus } from "lucide-react";
+import { AudioLines, ChevronRight, CirclePause, Clock, ChevronsUpDown, FileText, Monitor, Plus, Smartphone } from "lucide-react";
 import { BotAvatar, type AvatarState } from "./Avatar";
 import { activityLabel } from "./botkins";
 import { cadenceSummary, routineItems, whenLabel } from "./Routines";
@@ -71,6 +71,7 @@ export default function ChatSide({
   talk,
   thread,
   computer,
+  simulator,
   openMade,
 }: {
   state: State;
@@ -87,6 +88,8 @@ export default function ChatSide({
   /** Starts a new thread with the bot. */
   thread?: () => void;
   computer?: CardComputer;
+  /** Opens a live device simulator tab in this chat's side pane. */
+  simulator?: { open: () => void };
   /** Shows one of the chat's artifacts, or all of them, in the Artifacts tab. */
   openMade?: (item?: Artifact) => void;
 }) {
@@ -141,6 +144,16 @@ export default function ChatSide({
                 <i aria-hidden="true" />
                 {computer.name} · {computer.state}
               </small>
+            </span>
+            <ChevronRight size={16} className="row-chevron" aria-hidden="true" />
+          </button>
+        )}
+        {simulator && (
+          <button type="button" className="chat-side-computer" title="Open a live iOS or Android simulator in this chat" onClick={simulator.open}>
+            <Smartphone size={18} aria-hidden="true" />
+            <span className="chat-side-computer-text">
+              <span className="chat-side-computer-name">Device simulators</span>
+              <small>iOS Simulator &amp; Android Emulator</small>
             </span>
             <ChevronRight size={16} className="row-chevron" aria-hidden="true" />
           </button>

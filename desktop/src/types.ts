@@ -437,7 +437,7 @@ export type Chat = {
 /** One tab of a chat's side pane, opened by a bot (docs/SIDE_PANE.md). */
 export type PanePanel = {
   id: string;
-  kind: "rich_ui" | "table" | "web" | "screen";
+  kind: "rich_ui" | "table" | "web" | "screen" | "device";
   title: string;
   /** The bot that opened it. */
   botId: string;
@@ -452,7 +452,71 @@ export type PanePanel = {
   rows?: string[][];
   /** web: an http or https address. */
   url?: string;
+  /** device: simulator host, device id, display name, and platform. */
+  hostId?: string;
+  hostName?: string;
+  deviceId?: string;
+  deviceName?: string;
+  platform?: "ios" | "android";
 };
+export type SimulatorHost = {
+  id: string;
+  name: string;
+  local: boolean;
+  platform: string;
+  online: boolean;
+  ios: boolean;
+  android: boolean;
+};
+export type SimulatorDevice = {
+  id: string;
+  name: string;
+  platform: "ios" | "android";
+  state: string;
+  os?: string;
+  hostId: string;
+  hostName: string;
+  local: boolean;
+  emulator?: boolean;
+};
+export type SimulatorStatus = {
+  enabled: boolean;
+  agentControl: boolean;
+  platform: string;
+  capabilities: {
+    platform: string;
+    ios: boolean;
+    android: boolean;
+    emulator: boolean;
+    ffmpeg: boolean;
+  };
+  toolchain: {
+    installed: boolean;
+    installing: boolean;
+    dir: string;
+    versions: Record<string, string>;
+    hub: { available: boolean; bin: string };
+    agentDevice: { available: boolean; bin: string };
+    lastError: string;
+  };
+  hubRunning: boolean;
+};
+export type SimulatorFrame = {
+  mime: string;
+  data: string;
+  bytes: number;
+  width: number;
+  height: number;
+  capturedAt: number;
+  hostId: string;
+  deviceId: string;
+  platform: "ios" | "android";
+};
+export type SimulatorInputAction =
+  | { kind: "tap"; x: number; y: number }
+  | { kind: "swipe"; x1: number; y1: number; x2: number; y2: number; durationMs?: number }
+  | { kind: "text"; text: string }
+  | { kind: "key"; key: "home" | "back" | "lock" | "enter" | "backspace" | "volume_up" | "volume_down" };
 export type Run = {
   forkId?: string;
   ending?: "failed" | "timed-out" | "interrupted" | "stopped";
@@ -2288,6 +2352,16 @@ declare global {
       requestComputerUsePermission(kind: "accessibility" | "screenRecording"): Promise<ComputerUseStatus>;
       /** Built-in isolated Chromium browser availability and running status on this computer. */
       nativeBrowserStatus(): Promise<NativeBrowserStatus>;
+      /** Live iOS Simulator and Android Emulator host/node management ("simulators-v1"). */
+      "simulators.status"(options?: { force?: boolean }): Promise<SimulatorStatus>;
+      "simulators.install"(): Promise<SimulatorStatus>;
+      "simulators.hosts"(): Promise<SimulatorHost[]>;
+      "simulators.list"(options?: { hostId?: string }): Promise<{ devices: SimulatorDevice[]; errors: { hostId: string; hostName: string; error: string }[] }>;
+      "simulators.boot"(options: { hostId?: string; deviceId: string; platform?: "ios" | "android" }): Promise<{ ok: boolean; hostId: string; deviceId: string; platform: "ios" | "android"; state: string }>;
+      "simulators.shutdown"(options: { hostId?: string; deviceId: string; platform?: "ios" | "android" }): Promise<{ ok: boolean; hostId: string; deviceId: string; platform: "ios" | "android"; state: string }>;
+      "simulators.frame"(options: { hostId?: string; deviceId: string; platform?: "ios" | "android"; maxWidth?: number; quality?: number }): Promise<SimulatorFrame>;
+      "simulators.input"(options: { hostId?: string; deviceId: string; platform?: "ios" | "android"; action: SimulatorInputAction }): Promise<{ ok: boolean; hostId: string; deviceId: string; action: SimulatorInputAction }>;
+      "simulators.open"(options: { chatId: string; hostId?: string; hostName?: string; deviceId?: string; deviceName?: string; platform?: "ios" | "android"; boot?: boolean }): Promise<{ panel: PanePanel }>;
       /** Opens the page of System Settings where macOS lets Botkins use the local network. */
       allowLocalNetwork(): Promise<PhoneLink>;
       // iMessage and Mail tools for bots (Settings › MCP servers › On this Mac). Only this window can make these calls.
@@ -3326,6 +3400,10 @@ export type Preferences = {
   computerUse?: boolean;
   /** Off by default: allows interactive owner-chat bots to browse public web pages with the built-in isolated Chromium engine. */
   nativeBrowser?: boolean;
+  /** Off by default: live iOS Simulator & Android Emulator viewer and Node Host forwarding. */
+  deviceSimulators?: boolean;
+  /** Off by default: opt-in bot tools (simulator_list/open/screenshot/input/close) in attended owner chats only. */
+  deviceSimulatorAgentControl?: boolean;
   /** iMessage and Mail as bot tools, on a Mac. Only the app's own window changes it (setMacTool); a phone can read it to say "set up on your Mac". */
   macTools?: MacToolLevels;
   /**

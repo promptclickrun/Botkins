@@ -73,6 +73,18 @@ export const MCP_APP_METHODS = ["mcpApps.view", "mcpApps.callTool", "mcpApps.rea
 /** A project's jobs ("project-jobs-v1"; desktop/jobs.mjs), the owner's alone (team.mjs). `jobArgs` cuts each to its shape. */
 export const JOB_METHODS = new Set(["projectJobSetup", "approveJobSetup", "startProjectJob", "projectJobStatus", "bringInJob", "catchUpJob", "removeJobWorktree", "startJobTurn"]);
 export const CLAUDE_ARTIFACT_METHODS = ["claudeArtifacts.status", "claudeArtifacts.setModel", "claudeArtifacts.setBotApproval", "claudeArtifacts.revokeBotApproval"];
+/** Live iOS Simulator and Android Emulator host/node calls ("simulators-v1", desktop/simulators.mjs). Owner-only. */
+export const SIMULATOR_METHODS = [
+  "simulators.status",
+  "simulators.install",
+  "simulators.hosts",
+  "simulators.list",
+  "simulators.boot",
+  "simulators.shutdown",
+  "simulators.frame",
+  "simulators.input",
+  "simulators.open",
+];
 /** The app's space calls ("spaces-v1"), by their wire names. A rename is a change here and in spaceArgs. */
 export const SPACE_METHODS = [
   "spaces.read", "spaces.create", "spaces.rename", "spaces.remove", "spaces.setProject", "spaces.setPanelProject",
@@ -182,6 +194,8 @@ export const REMOTE_METHODS = new Set([
   ...MCP_APP_METHODS,
   // Claude artifacts ("claude-artifacts-v1")
   ...CLAUDE_ARTIFACT_METHODS,
+  // Live iOS Simulator & Android Emulator viewer/control ("simulators-v1", owner-only)
+  ...SIMULATOR_METHODS,
 ]);
 
 const MAX_ATTACHMENTS = 10;
@@ -754,7 +768,7 @@ export function remoteArgs(method, args, { deviceId, uploads } = {}) {
       return next;
     }
   }
-  return fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? spaceArgs(method, args) ?? args;
+  return fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? spaceArgs(method, args) ?? args;
 }
 
 /** The calls of "marketplace-v2-v1", cut to their shape: a listing id, or a review's token and the choices made in it. */
@@ -790,6 +804,72 @@ function claudeArtifactArgs(method, args) {
     case "claudeArtifacts.revokeBotApproval":
       if (!clean(args[0])) refuse("Choose a bot.");
       return [args[0]];
+    default:
+      return null;
+  }
+}
+
+/** Live device simulator calls ("simulators-v1"), validated to bounded shapes. */
+function simulatorArgs(method, args) {
+  if (!SIMULATOR_METHODS.includes(method)) return null;
+  const object = args[0] !== null && typeof args[0] === "object" && !Array.isArray(args[0]) ? args[0] : {};
+  const id = (value, max = 160) => typeof value === "string" && value.trim().length > 0 && value.trim().length <= max && !/[\r\n\0]/.test(value);
+  const hostId = object.hostId !== undefined ? (id(object.hostId, 120) ? object.hostId.trim() : refuse("Invalid simulator host.")) : undefined;
+  const platform = object.platform !== undefined ? (object.platform === "ios" || object.platform === "android" ? object.platform : refuse("Platform must be ios or android.")) : undefined;
+  switch (method) {
+    case "simulators.status":
+      return [object.force === true ? { force: true } : {}];
+    case "simulators.install":
+    case "simulators.hosts":
+      return [];
+    case "simulators.list":
+      return [{ ...(hostId && { hostId }) }];
+    case "simulators.boot":
+    case "simulators.shutdown": {
+      if (!id(object.deviceId)) refuse("Choose a simulator device.");
+      return [{ ...(hostId && { hostId }), deviceId: object.deviceId.trim(), ...(platform && { platform }) }];
+    }
+    case "simulators.frame": {
+      if (!id(object.deviceId)) refuse("Choose a simulator device.");
+      const maxWidth = typeof object.maxWidth === "number" && Number.isFinite(object.maxWidth) ? Math.min(1280, Math.max(240, Math.round(object.maxWidth))) : undefined;
+      const quality = typeof object.quality === "number" && Number.isFinite(object.quality) ? Math.min(95, Math.max(25, Math.round(object.quality))) : undefined;
+      return [{ ...(hostId && { hostId }), deviceId: object.deviceId.trim(), ...(platform && { platform }), ...(maxWidth !== undefined && { maxWidth }), ...(quality !== undefined && { quality }) }];
+    }
+    case "simulators.input": {
+      if (!id(object.deviceId)) refuse("Choose a simulator device.");
+      const a = object.action;
+      if (!a || typeof a !== "object" || Array.isArray(a)) refuse("Input action is required.");
+      const kind = String(a.kind ?? "");
+      let action;
+      if (kind === "tap") {
+        const x = Number(a.x);
+        const y = Number(a.y);
+        if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 1 || y < 0 || y > 1) refuse("Tap coordinates must be between 0 and 1.");
+        action = { kind: "tap", x, y };
+      } else if (kind === "swipe") {
+        const coords = [Number(a.x1), Number(a.y1), Number(a.x2), Number(a.y2)];
+        if (coords.some((n) => !Number.isFinite(n) || n < 0 || n > 1)) refuse("Swipe coordinates must be between 0 and 1.");
+        const durationMs = typeof a.durationMs === "number" && Number.isFinite(a.durationMs) ? Math.min(2000, Math.max(50, Math.round(a.durationMs))) : 260;
+        action = { kind: "swipe", x1: coords[0], y1: coords[1], x2: coords[2], y2: coords[3], durationMs };
+      } else if (kind === "text") {
+        if (typeof a.text !== "string" || a.text.length === 0 || a.text.length > 500) refuse("Text must be 1 to 500 characters.");
+        action = { kind: "text", text: a.text };
+      } else if (kind === "key") {
+        const key = String(a.key ?? "").toLowerCase();
+        if (!["home", "back", "lock", "enter", "backspace", "volume_up", "volume_down"].includes(key)) refuse("Unsupported hardware key.");
+        action = { kind: "key", key };
+      } else {
+        refuse("Unsupported simulator input action.");
+      }
+      return [{ ...(hostId && { hostId }), deviceId: object.deviceId.trim(), ...(platform && { platform }), action }];
+    }
+    case "simulators.open": {
+      if (!clean(object.chatId)) refuse("Choose a chat.");
+      const deviceId = object.deviceId ? (id(object.deviceId) ? object.deviceId.trim() : refuse("Invalid simulator device.")) : "";
+      const deviceName = typeof object.deviceName === "string" && object.deviceName.trim() ? object.deviceName.trim().slice(0, 60) : undefined;
+      const hostName = typeof object.hostName === "string" && object.hostName.trim() ? object.hostName.trim().slice(0, 60) : undefined;
+      return [{ chatId: object.chatId, ...(hostId && { hostId }), ...(hostName && { hostName }), ...(deviceId && { deviceId }), ...(deviceName && { deviceName }), ...(platform && { platform }), ...(object.boot === true && { boot: true }) }];
+    }
     default:
       return null;
   }

@@ -51,6 +51,7 @@ export const TOOL_FAMILIES = [
   { id: "mac", label: "Mac", description: "iMessage and Mail on a Mac host." },
   { id: "browser", label: "Browser", description: "Control paired Chromium extensions or the built-in browser." },
   { id: "computerUse", label: "Computer use", description: "Inspect and interact with native desktop apps.", aliases: ["computer_use"] },
+  { id: "simulators", label: "Device simulators", description: "List, open, view, and interact with iOS Simulators and Android Emulators.", aliases: ["simulator", "devices"] },
   { id: "composio", label: "Connected apps", description: "Connect and call Composio and MCP app tools.", aliases: ["connects", "mcp"] },
   { id: "secureInputs", label: "Vault & passwords", description: "Saved credentials and secure input prompts.", aliases: ["vault", "secure_inputs"] },
   { id: "payments", label: "Agent payments", description: "Stripe Link wallet spend requests and checkout fill.", aliases: ["link_payments", "linkWallet"] },
@@ -212,6 +213,12 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["computer_observe", "computerUse"],
   ["computer_act", "computerUse"],
   ["computer_desktop", "computerUse"],
+  // simulators
+  ["simulator_list", "simulators"],
+  ["simulator_open", "simulators"],
+  ["simulator_screenshot", "simulators"],
+  ["simulator_input", "simulators"],
+  ["simulator_close", "simulators"],
   // composio
   ["request_app_connection", "composio"],
   // secureInputs
@@ -368,6 +375,7 @@ export function familyForTool(toolName, toolObj = null, catalogMap = null) {
   if (name.startsWith("payment_")) return "payments";
   if (name.startsWith("browser_")) return "browser";
   if (name.startsWith("computer_")) return "computerUse";
+  if (name.startsWith("simulator_")) return "simulators";
   if (name.startsWith("routine_")) return "routines";
   if (name.startsWith("workflow_")) return "workflows";
   if (name.startsWith("side_pane_")) return "sidepane";

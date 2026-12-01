@@ -3,6 +3,7 @@ import { ChevronRight, Globe, Monitor, RefreshCw, ShieldCheck } from "lucide-rea
 import { Switch } from "glisse";
 import { BotAvatar } from "./Avatar";
 import { globalAccess, grantOf, grantSummary, openBotPage } from "./access";
+import { DeviceSimulatorsSection } from "./SimulatorSettings";
 import type { ComputerUseStatus, NativeBrowserStatus, State } from "./types";
 import "./records.css";
 import "./access.css";
@@ -207,6 +208,10 @@ export default function AccessSettings({ state }: { state: State }) {
     <div className="access-settings">
       <ComputerUseSection enabled={state.settings.computerUse === true} />
       <NativeBrowserSection enabled={state.settings.nativeBrowser === true} />
+      <DeviceSimulatorsSection
+        enabled={state.settings.deviceSimulators === true}
+        agentControl={state.settings.deviceSimulatorAgentControl === true}
+      />
       <div className="switch-row">
         <label htmlFor={allId}>
           <strong>All bots can use every project</strong>

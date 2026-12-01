@@ -219,6 +219,10 @@ export const defaultSettings = {
   // Off by default: built-in isolated Chromium browser engine over --remote-debugging-pipe
   // (desktop/browser/native-engine.mjs). Interactive owner chats only; paired extensions still take precedence.
   nativeBrowser: false,
+  // Off by default: live iOS Simulator & Android Emulator host/node viewer (desktop/simulators.mjs).
+  deviceSimulators: false,
+  // Off by default: opt-in bot tools (simulator_list/open/screenshot/input/close) in attended owner chats only.
+  deviceSimulatorAgentControl: false,
   // Opt-in migration: hand existing bot-created tasks in Review to their creator bot.
   tasksCreatorReviewExisting: false,
   // Ask providers that support it to keep a chat's prompt cache for about an hour, not five minutes (Pi and OMP: PI_CACHE_RETENTION=long).
@@ -358,6 +362,8 @@ export function changeSettings(settings, patch) {
       case "selfImprovement":
       case "computerUse":
       case "nativeBrowser":
+      case "deviceSimulators":
+      case "deviceSimulatorAgentControl":
       case "longPromptCache":
         if (typeof value !== "boolean") throw new Error("Choose on or off");
         next[key] = value;

@@ -813,6 +813,27 @@ botkins hosts focus local
 - **`botkins hosts include <host> on|off`** controls which paired computers participate in the unified view.
 - **`botkins hosts focus <host|local>`** switches back to operating a single computer (either `local` or a paired host) and turns unified view off.
 
+## Device simulators (iOS & Android)
+
+When `deviceSimulators` is enabled in Settings › Access (or via `botkins preferences set deviceSimulators true`), Botkins can list, boot, shut down, view, and interactively control local iOS Simulators (`xcrun simctl` on macOS) and Android Emulators (`adb` / `emulator`), as well as forward simulator operations over the encrypted peer channel to paired Node Hosts (for example running an iOS Simulator on a paired Mac node from a Linux host). All frames travel over Botkins' existing Link WebSocket with zero additional cloud/TURN infrastructure, pause immediately when hidden, and cap each JPEG frame at 512 KiB.
+
+```sh
+botkins simulators status
+botkins simulators install
+botkins simulators hosts
+botkins simulators list --host all
+botkins simulators boot <device-id> --host local --platform ios
+botkins simulators frame <device-id> --out shot.jpg
+botkins simulators input <device-id> --tap 0.5,0.5
+botkins simulators input <device-id> --text "hello"
+botkins simulators open <chat-id> --device <device-id>
+botkins simulators shutdown <device-id>
+```
+
+- **`botkins simulators install`** installs the optional pinned MIT toolchain (`expo-device-hub` + `agent-device`) into Botkins' data folder for low-latency hub streaming and iOS touch injection; native `simctl`/`adb` works without it.
+- **Owner-only & attended-only bots.** All `simulators.*` Link RPCs are owner-only (`"simulators-v1"`). Optional bot tools (`simulator_list`, `simulator_open`, `simulator_screenshot`, `simulator_input`, `simulator_close`) require both `deviceSimulators` and `deviceSimulatorAgentControl` to be enabled and are never offered in routines, background tasks, helpers, or member chats.
+- State-changing calls (`simulators.install`, `simulators.boot`, `simulators.shutdown`, `simulators.input`, `simulators.open`) log only the device or chat id and input kind — never typed text or frame bytes.
+
 ## Pair a phone
 
 ```sh

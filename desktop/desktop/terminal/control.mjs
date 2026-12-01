@@ -37,6 +37,7 @@ import { nodeApi } from "./control-node.mjs";
 import { hostsApi } from "./control-hosts.mjs";
 import { channelsApi } from "./control-channels.mjs";
 import { paymentsApi } from "./control-payments.mjs";
+import { simulatorsApi } from "./control-simulators.mjs";
 import { parseScopedId, scopeId } from "../unified-hosts.mjs";
 import { checkReach } from "./reach.mjs";
 import { normaliseConfig } from "../providers/keyed/config.mjs";
@@ -942,7 +943,7 @@ export function controlApi(service) {
   // A plugin by its name, bots by their names, and what of a plugin runs here (desktop/terminal/control-plugins.mjs).
   Object.assign(api, pluginsApi({ workspace, handlers, bot, signIns, log: (line) => log?.info?.(line) }));
   // The rest of the workspace, one file for each area (desktop/terminal/control-<area>.mjs). A name that is there already is not replaced.
-  for (const area of [botsApi, chatsApi, routinesApi, projectsApi, wikiApi, prefsApi, credentialsApi, voiceApi, spacesApi, sharingApi, teamApi, appsApi, nodeApi, channelsApi, paymentsApi]) {
+  for (const area of [botsApi, chatsApi, routinesApi, projectsApi, wikiApi, prefsApi, credentialsApi, voiceApi, spacesApi, sharingApi, teamApi, appsApi, nodeApi, channelsApi, paymentsApi, simulatorsApi]) {
     for (const [name, call] of Object.entries(area({ workspace, handlers, bot, signIns, selection }))) {
       if (Object.hasOwn(api, name)) throw new Error("Two control calls have the name " + name + ".");
       api[name] = call;

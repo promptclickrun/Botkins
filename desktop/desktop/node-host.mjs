@@ -726,6 +726,15 @@ export class NodeHost {
           { id: "computer.act", version: 1, readOnly: false },
         );
       }
+      if (this.ws.simulators?.enabled?.()) {
+        operations.push(
+          { id: "simulator.list", version: 1, readOnly: true },
+          { id: "simulator.boot", version: 1, readOnly: false },
+          { id: "simulator.shutdown", version: 1, readOnly: false },
+          { id: "simulator.frame", version: 1, readOnly: true },
+          { id: "simulator.input", version: 1, readOnly: false },
+        );
+      }
       operations.push({ id: "node.notify", version: 1, readOnly: false });
       if (this.execPolicy.mode !== "deny" && (process.platform === "darwin" || this.adapters().imessage)) {
         operations.push(
@@ -738,6 +747,14 @@ export class NodeHost {
           operations.push({ id: "channel.imessage.presence", version: 1, readOnly: false });
       }
     }
+    const simCaps = this.enabled && this.ws.simulators?.enabled?.()
+      ? {
+          enabled: true,
+          platform: this.ws.simulators.platform,
+          ios: Boolean(this.ws.simulators.envCache?.value?.ios ?? this.ws.simulators.platform === "darwin"),
+          android: Boolean(this.ws.simulators.envCache?.value?.android || this.ws.simulators.envCache?.value?.emulator),
+        }
+      : null;
     return {
       version: CAPABILITIES_VERSION,
       role: this.enabled ? "node" : "standard",
@@ -751,6 +768,7 @@ export class NodeHost {
       operations,
       projects,
       ...(imessage && { imessage }),
+      ...(simCaps && { simulators: simCaps }),
     };
   }
 
@@ -1289,7 +1307,20 @@ export class NodeHost {
 
     if (operation === "capabilities") {
       if (this.enabled && this.execPolicy.mode !== "deny") await this.ensureImsgStatus().catch(() => {});
+      if (this.enabled && this.ws.simulators?.enabled?.()) await this.ws.simulators.probeEnvironment().catch(() => {});
       return this.capabilities();
+    }
+    if (operation === "simulator.rpc") {
+      if (!this.enabled) throw new Error("Node host mode is not enabled on this computer.");
+      if (this.paused) throw new Error("This node host is paused.");
+      if (!this.ws.simulators?.enabled?.()) {
+        throw new Error("Device simulators are off on this node host. Enable them in Settings › Simulators.");
+      }
+      const action = String(payload?.action ?? "");
+      if (["boot", "shutdown", "input"].includes(action)) {
+        await peer.verify();
+      }
+      return this.ws.simulators.handleNodeRpc(payload);
     }
     if (operation === "control.status") return this.view();
     if (operation.startsWith("migrate.")) return receiveMigration(this.ws, peer, operation, payload);
