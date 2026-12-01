@@ -19,6 +19,7 @@ import { ArtifactMedia } from "./artifact-media.mjs";
 import { downloadedFaces } from "./downloaded-faces.mjs";
 import { HERE, RemoteHosts, SYNCED_SETTINGS, splitPreferences } from "./remotehosts.mjs";
 import { askable, eachHost, fleetHosts, LOCAL_FLEET_ID, updateTargets } from "./fleet.mjs";
+import { qrPath } from "./link/index.mjs";
 import {
   combineMergedDesktopSpaceContent,
   composeUnifiedDesktopState,
@@ -608,10 +609,12 @@ else
     const fleetView = async (ask) => {
       const bots = {};
       for (const row of remote.unifiedHostsStatus()) bots[row.id] = row.bots;
+      const localPhone = link ? runtime.handlers.phoneLink() : null;
       const hosts = fleetHosts({
         localName: link?.status?.().name || computerName() || "This computer",
         localVersion: host.info().version,
         localBots: (workspace.state.bots ?? []).filter((b) => !b.hidden).length,
+        localCanPair: !!localPhone && !localPhone.locked && !localPhone.managed,
         hosts: remote.list(),
         bots,
       });
@@ -782,6 +785,33 @@ else
         const hostId = String(id);
         if (hostId === LOCAL_FLEET_ID) return runtime.handlers.setAppUpdateAuto(on === true);
         return remote.callHost(hostId, "setAppUpdateAuto", [on === true]);
+      },
+      fleetPairStart: async (id) => {
+        const hostId = String(id);
+        if (hostId === LOCAL_FLEET_ID) {
+          if (!link) throw new Error("Phone access isn't available on this computer.");
+          const phone = runtime.handlers.phoneLink();
+          if (phone.managed) throw new Error("Pair new devices from this computer's own host.");
+          if (phone.locked) throw new Error("Phone access was set up by the installed Botkins app. Pair devices there.");
+          if (!phone.enabled) await runtime.handlers.setPhoneLink(true);
+          const started = link.startRemotePairing();
+          return { ...started, qr: qrPath(started.url) };
+        }
+        const started = await remote.callHost(hostId, "link.devices.pairStart");
+        return { ...started, qr: qrPath(started.url) };
+      },
+      fleetPairCancel: async (id) => {
+        const hostId = String(id);
+        if (hostId === LOCAL_FLEET_ID) {
+          if (link) link.cancelPairing();
+          return { ok: true };
+        }
+        return remote.callHost(hostId, "link.devices.pairCancel");
+      },
+      fleetDevices: async (id) => {
+        const hostId = String(id);
+        if (hostId === LOCAL_FLEET_ID) return link ? link.devices() : [];
+        return remote.callHost(hostId, "link.devices.list");
       },
       // Hosted profile identity.  Only the public status/directory crosses into the page; the
       // bearer token and browser verifier remain in ProfileManager's protected file.

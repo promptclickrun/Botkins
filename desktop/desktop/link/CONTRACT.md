@@ -207,6 +207,8 @@ Any paired client may read the list of paired devices, rename one and remove one
 | `link.devices.rename(id, name)` | `PairedDevice[]` as it is afterwards |
 | `link.devices.setPerson(id, person)` (`device-person-v1`, owner only) | `PairedDevice[]` as it is afterwards |
 | `link.devices.remove(id)` | `PairedDevice[]` that are left |
+| `link.devices.pairStart()` (`device-pairing-v1`, owner phone/desktop only) | `RemotePairing`: opens a single-use, 5-minute pairing code on the host and returns `{ code, expiresAt, url, name, port, addresses, relay }`. Rejected for team members, gadgets, browser extensions, and locked hosts. |
+| `link.devices.pairCancel()` (`device-pairing-v1`, owner phone/desktop only) | `{ ok: true }`: cancels any open pairing code on the host. |
 
 ```ts
 type PairedDevice = {

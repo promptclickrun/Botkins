@@ -8,8 +8,8 @@ export const LOCAL_FLEET_ID = "local";
  * The computers to show: this one, then each paired host (`RemoteHosts.list()` rows). A host with
  * no live connection (not in the unified view, or not the one in use) is "idle": it can't be asked.
  */
-export function fleetHosts({ localName = "This computer", localVersion = null, localBots, hosts = [], bots = {} }) {
-  const rows = [{ id: LOCAL_FLEET_ID, name: localName, local: true, state: "online", route: null, version: localVersion, ...(localBots !== undefined && { bots: localBots }) }];
+export function fleetHosts({ localName = "This computer", localVersion = null, localBots, localCanPair = true, hosts = [], bots = {} }) {
+  const rows = [{ id: LOCAL_FLEET_ID, name: localName, local: true, state: "online", route: null, version: localVersion, canPair: localCanPair, ...(localBots !== undefined && { bots: localBots }) }];
   for (const host of hosts) {
     rows.push({
       id: host.id,
@@ -21,6 +21,7 @@ export function fleetHosts({ localName = "This computer", localVersion = null, l
       state: host.state ?? "idle",
       route: host.route ?? null,
       version: host.version ?? null,
+      canPair: !host.member && host.state === "online" && Array.isArray(host.capabilities) && host.capabilities.includes("device-pairing-v1"),
       ...(bots[host.id] !== undefined && { bots: bots[host.id] }),
     });
   }

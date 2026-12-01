@@ -2550,6 +2550,19 @@ export type PairedDevice = {
   current?: boolean;
 };
 /**
+ * A single-use pairing code opened from a trusted owner device ("device-pairing-v1",
+ * "link.devices.pairStart"): its code, expiry, `botkins://pair?...` link, and network hints.
+ */
+export type RemotePairing = {
+  code: string;
+  expiresAt: number;
+  url: string;
+  name: string;
+  port: number;
+  addresses: { address: string; label?: string }[];
+  relay: boolean;
+};
+/**
  * What a gadget is handed once a trusted device named it by its key ("gadgets-v1",
  * "link.gadgets.add"): who the computer is and where to find it. With its own secret key that is
  * a gadget's whole `Pairing`.
@@ -3176,6 +3189,10 @@ export type Calls = {
   "link.devices.setPerson"(id: string, person: string): PairedDevice[];
   /** Removes a paired device: it can't reach the computer any more. Removing this device is unpairing. Answers the devices that are left. */
   "link.devices.remove"(id: string): PairedDevice[];
+  /** Owner only: opens a single-use pairing code on this computer so another device can pair ("device-pairing-v1"). */
+  "link.devices.pairStart"(): RemotePairing;
+  /** Owner only: cancels an open pairing code on this computer ("device-pairing-v1"). */
+  "link.devices.pairCancel"(): { ok: true };
   // ---- Teams ("teams-v1")
   "link.team.get"(): Extract<TeamPart, { roles: Role[] }>;
   "link.team.saveRole"(role: Role): Extract<TeamPart, { roles: Role[] }>;

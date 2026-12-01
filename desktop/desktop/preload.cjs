@@ -406,6 +406,9 @@ for (const name of [
   "fleetCheck",
   "fleetInstall",
   "fleetSetAuto",
+  "fleetPairStart",
+  "fleetPairCancel",
+  "fleetDevices",
   // Hosted profile identity and its public directory. Tokens/verifiers never reach this bridge.
   "profileStatus",
   "profileStart",

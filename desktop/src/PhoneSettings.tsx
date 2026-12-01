@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Globe, Monitor, Smartphone, Speaker, Trash2, TriangleAlert } from "lucide-react";
+import { Check, Copy, Globe, Link2, Monitor, Smartphone, Speaker, Trash2, TriangleAlert } from "lucide-react";
 import type { PhoneLink, State } from "./types";
 import { plural, when } from "./wikiModel";
 import { useAsk } from "./Pages";
@@ -42,6 +42,7 @@ export default function PhoneSettings({ state }: { state: State }) {
   const [status, setStatus] = useState<PhoneLink>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState<"" | "link" | "code">("");
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   // A gadget's own page, open in place of this one ("gadget-settings-v1").
   const [gadgetId, setGadgetId] = useState<string | null>(null);
@@ -200,6 +201,34 @@ export default function PhoneSettings({ state }: { state: State }) {
                   </svg>
                 </div>
                 <code className="phone-code int-mono">{grouped(open.code)}</code>
+                <div className="fleet-pair-buttons">
+                  <button
+                    type="button"
+                    className="set-button primary"
+                    onClick={() => {
+                      void api.copyText(open.url).then(() => {
+                        setCopied("link");
+                        window.setTimeout(() => setCopied((c) => (c === "link" ? "" : c)), 2000);
+                      });
+                    }}
+                  >
+                    {copied === "link" ? <Check size={14} aria-hidden="true" /> : <Link2 size={14} aria-hidden="true" />}
+                    {copied === "link" ? "Copied link" : "Copy link"}
+                  </button>
+                  <button
+                    type="button"
+                    className="set-button"
+                    onClick={() => {
+                      void api.copyText(grouped(open.code)).then(() => {
+                        setCopied("code");
+                        window.setTimeout(() => setCopied((c) => (c === "code" ? "" : c)), 2000);
+                      });
+                    }}
+                  >
+                    {copied === "code" ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                    {copied === "code" ? "Copied code" : "Copy code"}
+                  </button>
+                </div>
                 {/* Three ways, easiest first: the camera, this computer found by name, or its address typed in. */}
                 {first ? (
                   <ol className="phone-ways" aria-label="Ways to pair">

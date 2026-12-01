@@ -116,6 +116,39 @@
 .set-value .badge {
   margin-left: 8px;
 }
+.fleet-pair-picker {
+  align-items: center;
+  gap: 12px;
+}
+.fleet-pair-picker .set-select {
+  min-width: 190px;
+}
+.fleet-pair-card {
+  gap: 12px;
+}
+.fleet-pair-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.fleet-pair-buttons .set-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.fleet-pair-done {
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+  padding: 18px 16px;
+}
+.fleet-pair-done-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--success);
+}
 @media (max-width: 760px) {
   .fleet-summary {
     flex-wrap: wrap;

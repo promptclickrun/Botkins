@@ -452,6 +452,8 @@ export const LINK = {
   "link.devices.rename": cmd("devices rename"),
   "link.devices.setPerson": cmd("devices set-person"),
   "link.devices.remove": cmd("devices remove"),
+  "link.devices.pairStart": cmd("pair"),
+  "link.devices.pairCancel": cmd("pair"),
   "link.host.rename": cmd("hosts rename"),
   // Gadgets (desktop/link/gadget.mjs). A person names one from a cable; the rest are a gadget's own calls,
   // which only a paired gadget makes, as a phone makes its own.

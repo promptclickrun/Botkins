@@ -20,7 +20,8 @@ import { profileHostSubtitle } from "@/features/profile/profileLogic";
 import { Devices } from "./Devices";
 import { HostChips, HostRow } from "./FleetRows";
 import { fleetSummary, updateAllTargets } from "./fleet";
-import { useFleetHosts, useFleetUpdates } from "./useFleet";
+import { PairDeviceSheet } from "./PairDeviceSheet";
+import { useFleetHosts, useFleetUpdates, useHostMetas } from "./useFleet";
 
 export default function Computers() {
   const { colors } = useTheme();
@@ -37,7 +38,12 @@ export default function Computers() {
   const meta = usePart("meta");
   const owner = meta?.you?.kind !== "member";
   const [editing, setEditing] = useState(false);
+  const [pairOpen, setPairOpen] = useState(false);
   const hosts = useFleetHosts();
+  const metas = useHostMetas();
+  const pairableHosts = hosts
+    .filter((host) => !host.member && host.state === "online")
+    .map((host) => ({ id: host.id, name: host.name, capabilities: metas[host.id]?.capabilities }));
   const { updates, results } = useFleetUpdates(hosts);
   const summary = fleetSummary(hosts, updates);
   const targets = updateAllTargets(hosts, updates, results);
@@ -181,10 +187,21 @@ export default function Computers() {
       {owner && <Devices label="Phones and gadgets" />}
 
       <Group>
+        {pairableHosts.length > 0 && (
+          <Row
+            leading={<IconTile icon={QrCode} color={brand.fern} />}
+            title="Pair a new device"
+            subtitle={pairableHosts.length === 1 ? "Show QR code or link for " + pairableHosts[0]!.name : "Show a QR code or link for another phone or computer"}
+            subtitleLines={2}
+            chevron
+            onPress={() => setPairOpen(true)}
+          />
+        )}
         <Row leading={<IconTile icon={QrCode} color={brand.tide} />} title="Connect a computer" chevron onPress={addComputer} />
         <Row leading={<IconTile icon={UserPlus} color={brand.clay} />} title="Join a team" chevron onPress={() => router.push("/join")} />
         <Row leading={<IconTile icon={Plus} color={colors.ink2} />} title="Set up a new Botkins" subtitle="Mac, Windows, Linux or Azure" chevron onPress={() => router.push("/setup")} />
       </Group>
+      <PairDeviceSheet visible={pairOpen} hosts={pairableHosts} onClose={() => setPairOpen(false)} />
     </Page>
   );
 }

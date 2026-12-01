@@ -57,3 +57,29 @@ test("one computer failing to answer doesn't stop the others", async () => {
   assert.equal(out.a.update.status, "current");
   assert.equal(out.b.error, "b is not connected right now.");
 });
+
+test("canPair marks local when unlocked and remote hosts only when owned, online and capable", () => {
+  const hosts = fleetHosts({
+    localName: "Studio",
+    localCanPair: true,
+    hosts: [
+      { id: "vps", name: "VPS", state: "online", capabilities: ["device-pairing-v1"] },
+      { id: "old", name: "Old Mac", state: "online", capabilities: ["devices-v1"] },
+      { id: "off", name: "Asleep", state: "offline", capabilities: ["device-pairing-v1"] },
+      { id: "team", name: "Team", member: true, state: "online", capabilities: ["device-pairing-v1"] },
+    ],
+  });
+  assert.deepEqual(
+    hosts.map((h) => [h.id, h.canPair]),
+    [
+      ["local", true],
+      ["vps", true],
+      ["old", false],
+      ["off", false],
+      ["team", false],
+    ],
+  );
+  const locked = fleetHosts({ localName: "Studio", localCanPair: false, hosts: [] });
+  assert.equal(locked[0].canPair, false);
+});
+

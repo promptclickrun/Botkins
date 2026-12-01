@@ -366,6 +366,8 @@ const POLICY = {
   "link.devices.rename": "owner",
   "link.devices.setPerson": "owner",
   "link.devices.remove": "owner",
+  "link.devices.pairStart": "owner",
+  "link.devices.pairCancel": "owner",
   "link.host.rename": "owner",
   "link.frame.page": ["today", "view"],
   "link.frame.chat": ["today", "view"],

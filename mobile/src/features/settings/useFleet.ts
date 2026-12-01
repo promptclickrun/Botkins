@@ -36,6 +36,18 @@ export function useHostMeta(id: string | undefined): Meta | undefined {
   return meta?.serverId === id || (!meta?.serverId && id === current) ? meta : undefined;
 }
 
+/** `meta` for every known computer, keyed by serverId. */
+export function useHostMetas(): Record<string, Meta | undefined> {
+  const meta = usePart("meta");
+  const current = useApp((state) => state.pairing?.serverId);
+  useApp((state) => state.unifiedHosts);
+  const out: Record<string, Meta | undefined> = {};
+  for (const entry of pooledEntries()) out[entry.pairing.serverId] = entry.parts.meta;
+  const activeId = meta?.serverId ?? current;
+  if (activeId && !out[activeId]) out[activeId] = meta;
+  return out;
+}
+
 /**
  * Reads the update of each computer that is reached and the owner's: now, then every half minute,
  * and every few seconds while an install this phone started is under way (those are read also while
