@@ -1,5 +1,5 @@
 // Pure scroll timeline model for mobile chats (no React Native imports, tested by tests/scroll-timeline.test.ts).
-// Mirrors desktop/src/scrollTimeline.ts while handling the inverted FlatList ordering.
+// Mirrors desktop/src/scrollTimelineModel.ts while handling the inverted FlatList ordering.
 import { isSilentMessage } from "../../../link-host/silent-reply.mjs";
 import type { Message } from "@/link/types";
 import { isAgentMessage, isAnswerReceipt } from "./agentRailModel";

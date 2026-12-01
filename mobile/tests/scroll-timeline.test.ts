@@ -12,7 +12,7 @@ import {
   resolveMobileActiveAnchorIndex,
   sampleTimelineTicks,
   type MobileTimelineAnchor,
-} from "../src/features/chat/scrollTimeline";
+} from "../src/features/chat/scrollTimelineModel";
 import { chatTimeline, type Item } from "../src/features/chat/turn";
 import type { Message } from "../src/link/types";
 

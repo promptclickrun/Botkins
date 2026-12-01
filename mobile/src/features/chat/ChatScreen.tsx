@@ -34,7 +34,7 @@ import { useChatScreenState } from "./useChatScreenState";
 import { createChatViewport, latestMessageKeys } from "./scroll";
 import { ScrollToLatest } from "./ScrollToLatest";
 import { ScrollTimeline } from "./ScrollTimeline";
-import type { MobileTimelineAnchor } from "./scrollTimeline";
+import type { MobileTimelineAnchor } from "./scrollTimelineModel";
 import { GroupFace, workWidth } from "./bits";
 import { arrived, composeSlashPrompt, type DraftMention, MAX_MENTIONS, queuedActionLabel, waitingCopies, withBoardQuote } from "./compose";
 import { archivesWhenLeft } from "./habits";

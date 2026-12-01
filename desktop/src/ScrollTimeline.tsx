@@ -10,7 +10,7 @@ import {
   resolveActiveAnchorIndex,
   sampleTimelineTicks,
   type TimelineAnchor,
-} from "./scrollTimeline";
+} from "./scrollTimelineModel";
 import type { Message } from "./types";
 import "./scroll-timeline.css";
 

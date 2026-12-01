@@ -12,7 +12,7 @@ import {
   pointerYToTickPosition,
   resolveActiveAnchorIndex,
   sampleTimelineTicks,
-} from "../src/scrollTimeline.ts";
+} from "../src/scrollTimelineModel.ts";
 
 test("extractTimelineAnchors keeps one anchor per user turn and skips normal assistant replies", () => {
   const messages = [

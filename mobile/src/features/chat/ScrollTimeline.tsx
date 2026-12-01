@@ -24,7 +24,7 @@ import {
   resolveMobileActiveAnchorIndex,
   sampleTimelineTicks,
   type MobileTimelineAnchor,
-} from "./scrollTimeline";
+} from "./scrollTimelineModel";
 import type { Item } from "./turn";
 
 const HIT_WIDTH = 34;

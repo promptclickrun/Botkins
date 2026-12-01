@@ -43,7 +43,7 @@ import { collectReplyMediaAndSurfaces, interimCanvasPayload } from "./interimMed
 import { pullRequestUrl } from "../desktop/link/pr-url.mjs";
 import { RichText } from "./RichText";
 import { ScrollTimeline } from "./ScrollTimeline";
-import type { TimelineAnchor } from "./scrollTimeline";
+import type { TimelineAnchor } from "./scrollTimelineModel";
 import { StreamingText } from "./StreamingText";
 import { inkOn } from "./themes";
 import { useStableFunctions } from "./stable";
