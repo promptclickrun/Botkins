@@ -1,0 +1,139 @@
+{
+  "id": "pr-release-control",
+  "archetype": "PR & Release Control",
+  "description": "Live PR and CI control panel with HeroArtifact diff summary, PipelineStepper, inline OptionList merge strategy picker, and two-step confirm ActionRow mutating in place.",
+  "messages": [
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "recipe-pr-release-control",
+        "catalogId": "https://botkins.app/a2ui/catalog/v1.json",
+        "sendDataModel": true,
+        "components": [
+          {
+            "id": "root",
+            "component": "Column",
+            "children": ["hero", "pipeline", "merge_mode", "merge_row"]
+          },
+          {
+            "id": "hero",
+            "component": "HeroArtifact",
+            "variant": "pr-checks",
+            "tone": "sage",
+            "eyebrow": "promptclickrun/Botkins #498",
+            "title": "Phase 4: A2UI Prompting & Golden Recipes",
+            "subtitle": "Ready for squash merge to main",
+            "badge": { "@path": "/prBadge" },
+            "badgeTone": "positive",
+            "additions": 640,
+            "deletions": 28,
+            "items": [
+              { "id": "desktop", "label": "Desktop tests", "status": "pass" },
+              { "id": "mobile", "label": "Mobile tests", "status": "pass" },
+              { "id": "typecheck", "label": "Typecheck", "status": "pass" }
+            ]
+          },
+          {
+            "id": "pipeline",
+            "component": "PipelineStepper",
+            "title": "Release Pipeline",
+            "subtitle": "Live CI and deployment stages",
+            "orientation": "horizontal",
+            "steps": { "@path": "/steps" }
+          },
+          {
+            "id": "merge_mode",
+            "component": "OptionList",
+            "presentation": "inline",
+            "title": "Merge Strategy",
+            "selected": { "@path": "/mergeStrategy" },
+            "labelPath": "/mergeStrategyLabel",
+            "options": [
+              { "id": "squash", "value": "squash", "title": "Squash & Merge", "subtitle": "Single clean commit on main", "badge": "Recommended" },
+              { "id": "rebase", "value": "rebase", "title": "Rebase & Merge", "subtitle": "Keep individual commits" }
+            ]
+          },
+          {
+            "id": "merge_row",
+            "component": "ActionRow",
+            "icon": "git-merge",
+            "title": "Merge PR #498 into main",
+            "subtitle": "Deletes head branch after merge",
+            "status": { "@path": "/mergeStatus" },
+            "actions": [
+              {
+                "id": "merge_btn",
+                "labelTemplate": "{{mergeStrategyLabel}}",
+                "variant": "primary",
+                "nextStatus": "confirmed",
+                "confirm": {
+                  "prompt": "Merge PR #498 into main and delete the feature branch?",
+                  "confirmLabel": "Merge now",
+                  "cancelLabel": "Cancel",
+                  "tone": "warning"
+                },
+                "action": {
+                  "event": {
+                    "name": "merge_pr",
+                    "context": {
+                      "pr": 498,
+                      "strategy": { "@path": "/mergeStrategy" }
+                    }
+                  }
+                }
+              },
+              {
+                "id": "rerun_btn",
+                "label": "Rerun CI",
+                "variant": "default",
+                "action": {
+                  "event": {
+                    "name": "rerun_ci",
+                    "context": { "pr": 498 }
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "dataModel": {
+          "prBadge": "Checks Passing",
+          "mergeStrategy": "squash",
+          "mergeStrategyLabel": "Squash & Merge",
+          "mergeStatus": "pending",
+          "steps": [
+            { "id": "lint", "label": "Build", "sublabel": "42s", "status": "done", "progress": 100 },
+            { "id": "tests", "label": "Tests", "sublabel": "8/8 green", "status": "done", "progress": 100 },
+            { "id": "merge", "label": "Merge", "sublabel": "Waiting", "status": "idle", "progress": 0 }
+          ]
+        }
+      }
+    }
+  ],
+  "mutations": [
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "recipe-pr-release-control",
+        "path": "/prBadge",
+        "value": "Merged"
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "recipe-pr-release-control",
+        "path": "/mergeStatus",
+        "value": "confirmed"
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "recipe-pr-release-control",
+        "path": "/steps/2",
+        "value": { "id": "merge", "label": "Merge", "sublabel": "Merged to main", "status": "done", "progress": 100 }
+      }
+    }
+  ]
+}

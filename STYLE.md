@@ -82,21 +82,23 @@ Bots, routines, and workflows deliver rich interactive updates in chat using **A
 - **Stay silent:** Silent routine/workflow runs emit `[SILENT]` (or `{"wakeAgent": false}` from scripts). Never post a card just to say nothing happened.
 - **Never duplicate:** Never repeat a card's contents as plain prose above or below the card.
 
-### Card anatomy
+### Card anatomy and living primitives
 
-1. **Envelope:** `"version": "1.0"`, `createSurface` declaring `"catalogId": "https://botkins.app/a2ui/catalog/v1.json"` (or basic catalog with per-component `"@catalogId"` only when mixing catalogs, never on unsupported properties). Root component id is `"root"`.
-2. **Container:** `Card` > `Column` (`root`).
-3. **Header:**
-   - Title: `Text` with `variant: "h3"` (short, scannable, sentence case).
-   - Caption line: `Text` with `variant: "caption"` formatted as `source · who · state`.
-   - Status row: `Row` of Botkins-catalog `Badge` components (`label` + `tone`, never `text` or `color`).
-4. **Body:** 2 to 4 short plain-text sentences (`Text` does not render Markdown, so never put `**bold**`, backticks, or lists in `Text`).
-5. **Structured blocks (when they speed up scanning):** `Metric`, `Table` (`columns: string[]`, `rows: string[][]`), `Progress`, `Chart`, `Tabs`, `TaskCard`, `ApprovalCard`.
-6. **Footer actions (`Row` of `Button`s):**
-   - **Decision / action needed:** One `primary` button for the recommended action, secondary/default buttons for alternatives, plus `TextField` (`longText`, `"Note for the bot (optional)"`), `CheckBox`, or `ChoicePicker` when input is needed.
-   - **Approval:** `Approve` (`primary`) and `Deny`.
+1. **Envelope:** `"version": "1.0"`, `createSurface` declaring `"catalogId": "https://botkins.app/a2ui/catalog/v1.json"` and `"sendDataModel": true` when the card binds interactive state. Root component id is `"root"`. Never attach `"@catalogId"` to individual components unless mixing a second catalog.
+2. **Placement:** A `render_ui` card renders below your reply text in the same message on desktop and phone. Never write "the card above"; refer to it as below, or let the card stand on its own.
+3. **In-place mutation loop:** When a user clicks an action or progress changes, mutate the existing card in place by reusing its `surfaceId` with `updateDataModel` (for bound state, status, progress, or tile values) or `updateComponents` (for structural swaps). Never emit a duplicate card via `createSurface` for the same workflow item.
+4. **Header:**
+   - Use `HeroArtifact` (`calendar`, `weather`, `alert`, `receipt`, `bill`, `pr-checks`, `home-scene`, `habit-rings`, `bot-team`, `metric-hero` in `lavender`, `sage`, `peach`, `blue`, or `neutral`) for rich living briefs, releases, triage headers, and focus deck steps.
+   - For simple cards inside `Card > Column`, use a short `Text` (`variant: "h3"`), a caption line (`source · who · state`), and a `Row` of `Badge` components (`label` + `tone`, never `text` or `color`).
+5. **Body & living primitives:**
+   - Keep `Text` short and plain (2 to 4 sentences, no Markdown syntax).
+   - Prefer purpose-built Botkins catalog primitives over manual layout stacks: `ScheduleStrip`, `Checklist` (zero-LLM `@path` persistence), `ActionRow` (morphing `pending`/`confirmed`/`dismissed` row), `PipelineStepper` (`horizontal`/`vertical`), `TriageList` (quick actions + inline reply drawer), `ControlGrid` (`scenes`, `toggle`, `confirmToggle`, `slider`, `stepper`, `counter`), `CompareCards`, `SlotGrid`, `CardDeck` (multi-step mobile focus deck), `OptionList` (`inline` or blurred `sheet`), `Metric`, `Progress` (`tone` + `valueLabel`), `Table` (`columns: string[]`, `rows: string[][]`), `Chart`, `BotAvatar`, `TaskCard`, `ApprovalCard`, `NutritionFacts`.
+6. **Actions and confirmation:**
+   - Pair `CompareCards`, `SlotGrid`, and `OptionList` with `labelPath` and `Button.labelTemplate` (e.g. `"Book {{selectedSlotLabel}}"`) so buttons reflect the active selection live without an LLM turn.
+   - Add inline two-step `confirm: { prompt, confirmLabel, cancelLabel, tone }` for destructive, security, unlock, delete, cancel, or merge actions.
+   - **Approval:** `Approve` (`primary`) and `Deny` (or `ApprovalCard`).
    - **FYI / informative update:** One `"Got it"` button with `{"event": {"name": "dismiss"}}`.
-   - **External link:** Borderless `"Open …"` button with `openUrl` (or plain URL in `Text` when a harness restricts function calls).
+   - **External link:** Borderless `"Open …"` button with `openUrl`.
 
 ### Badge tone semantics
 

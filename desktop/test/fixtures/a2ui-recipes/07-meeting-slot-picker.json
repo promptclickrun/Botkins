@@ -1,0 +1,118 @@
+{
+  "id": "meeting-slot-picker",
+  "archetype": "Meeting Slot Picker",
+  "description": "Interactive meeting slot selector pairing HeroArtifact calendar header, day-grouped SlotGrid bound to @path and labelPath, live Button labelTemplate, and in-place booked confirmation via updateComponents.",
+  "messages": [
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "recipe-meeting-slot-picker",
+        "catalogId": "https://botkins.app/a2ui/catalog/v1.json",
+        "sendDataModel": true,
+        "components": [
+          {
+            "id": "root",
+            "component": "Column",
+            "children": ["hero", "slots", "book_btn"]
+          },
+          {
+            "id": "hero",
+            "component": "HeroArtifact",
+            "variant": "calendar",
+            "tone": "lavender",
+            "eyebrow": "30-Minute Sync",
+            "title": "Architecture Check-In with Sam",
+            "subtitle": "All times shown in Central Time (CDT)",
+            "badge": { "@path": "/bookingBadge" },
+            "badgeTone": "accent"
+          },
+          {
+            "id": "slots",
+            "component": "SlotGrid",
+            "title": "Available Times",
+            "selected": { "@path": "/selectedSlot" },
+            "labelPath": "/selectedSlotLabel",
+            "days": [
+              {
+                "label": "Thu, Apr 16",
+                "slots": [
+                  { "id": "thu-1030", "value": "thu-1030", "label": "10:30 AM" },
+                  { "id": "thu-1330", "value": "thu-1330", "label": "1:30 PM", "disabled": true },
+                  { "id": "thu-1500", "value": "thu-1500", "label": "3:00 PM" }
+                ]
+              },
+              {
+                "label": "Fri, Apr 17",
+                "slots": [
+                  { "id": "fri-0930", "value": "fri-0930", "label": "9:30 AM" },
+                  { "id": "fri-1100", "value": "fri-1100", "label": "11:00 AM" },
+                  { "id": "fri-1400", "value": "fri-1400", "label": "2:00 PM" }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "book_btn",
+            "component": "Button",
+            "variant": "primary",
+            "labelTemplate": "Book {{selectedSlotLabel}}",
+            "action": {
+              "event": {
+                "name": "book_meeting_slot",
+                "context": {
+                  "slot": { "@path": "/selectedSlot" },
+                  "label": { "@path": "/selectedSlotLabel" }
+                }
+              }
+            }
+          }
+        ],
+        "dataModel": {
+          "bookingBadge": "Open",
+          "selectedSlot": "thu-1500",
+          "selectedSlotLabel": "Thu 3:00 PM"
+        }
+      }
+    }
+  ],
+  "mutations": [
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "recipe-meeting-slot-picker",
+        "path": "/bookingBadge",
+        "value": "Booked"
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "recipe-meeting-slot-picker",
+        "components": [
+          {
+            "id": "root",
+            "component": "Column",
+            "children": ["hero", "booked_note"]
+          },
+          {
+            "id": "hero",
+            "component": "HeroArtifact",
+            "variant": "calendar",
+            "tone": "sage",
+            "eyebrow": "Calendar Invite Sent",
+            "title": "Architecture Check-In with Sam",
+            "subtitle": "Confirmed for Thu, Apr 16 at 3:00 PM CDT",
+            "badge": { "@path": "/bookingBadge" },
+            "badgeTone": "positive"
+          },
+          {
+            "id": "booked_note",
+            "component": "StatusBadge",
+            "label": "Invite added to Family calendar",
+            "tone": "positive"
+          }
+        ]
+      }
+    }
+  ]
+}

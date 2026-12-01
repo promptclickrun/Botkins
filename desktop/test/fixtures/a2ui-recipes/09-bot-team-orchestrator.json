@@ -1,0 +1,140 @@
+{
+  "id": "bot-team-orchestrator",
+  "archetype": "Bot Team Orchestrator",
+  "description": "Multi-bot orchestration board featuring HeroArtifact bot-team header, animated BotAvatars, vertical PipelineStepper, TaskCard, and ApprovalCard with live updateDataModel mutation.",
+  "messages": [
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "recipe-bot-team-orchestrator",
+        "catalogId": "https://botkins.app/a2ui/catalog/v1.json",
+        "sendDataModel": true,
+        "components": [
+          {
+            "id": "root",
+            "component": "Column",
+            "children": ["hero", "avatars", "pipeline", "task_card", "approval"]
+          },
+          {
+            "id": "hero",
+            "component": "HeroArtifact",
+            "variant": "bot-team",
+            "tone": "blue",
+            "eyebrow": "Active Sprint",
+            "title": "Living Cards v1.1 Rollout",
+            "subtitle": "3 teammates coordinating implementation, review, and docs",
+            "badge": { "@path": "/sprintStatus" },
+            "badgeTone": "accent"
+          },
+          {
+            "id": "avatars",
+            "component": "Row",
+            "children": ["av_glory", "av_bob", "av_alfie"]
+          },
+          {
+            "id": "av_glory",
+            "component": "BotAvatar",
+            "name": "Glory",
+            "role": "Coding",
+            "status": "working",
+            "expression": "coding",
+            "animated": true,
+            "size": "sm"
+          },
+          {
+            "id": "av_bob",
+            "component": "BotAvatar",
+            "name": "Big Bob",
+            "role": "Review",
+            "status": "online",
+            "expression": "thinking",
+            "animated": true,
+            "size": "sm"
+          },
+          {
+            "id": "av_alfie",
+            "component": "BotAvatar",
+            "name": "Alfie",
+            "role": "Lead",
+            "status": "online",
+            "expression": "completed",
+            "animated": false,
+            "size": "sm"
+          },
+          {
+            "id": "pipeline",
+            "component": "PipelineStepper",
+            "title": "Handoff Stages",
+            "orientation": "vertical",
+            "steps": { "@path": "/stages" }
+          },
+          {
+            "id": "task_card",
+            "component": "TaskCard",
+            "title": "Phase 4: Prompting & Golden Recipes",
+            "summary": "Updates render_ui guidance, adds 10 golden fixtures, and verifies desktop + mobile CI.",
+            "status": { "@path": "/taskStatus" },
+            "priority": "high",
+            "botName": "Glory",
+            "due": "Today"
+          },
+          {
+            "id": "approval",
+            "component": "ApprovalCard",
+            "title": "Publish updated STYLE.md to live host",
+            "summary": "Syncs v1.1 primitive rules so all bots use the new catalog right away.",
+            "status": "pending",
+            "risk": "low",
+            "approveLabel": "Approve Sync",
+            "rejectLabel": "Hold",
+            "approveAction": {
+              "event": {
+                "name": "approve_style_sync"
+              }
+            },
+            "rejectAction": {
+              "event": {
+                "name": "hold_style_sync"
+              }
+            }
+          }
+        ],
+        "dataModel": {
+          "sprintStatus": "In Progress",
+          "taskStatus": "in_progress",
+          "stages": [
+            { "id": "s1", "label": "Glory writes recipes & tests", "sublabel": "Complete", "status": "done", "progress": 100 },
+            { "id": "s2", "label": "Big Bob reviews PR diff", "sublabel": "Running checks", "status": "running", "progress": 65 },
+            { "id": "s3", "label": "Alfie signs off rollout", "sublabel": "Queued", "status": "idle", "progress": 0 }
+          ]
+        }
+      }
+    }
+  ],
+  "mutations": [
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "recipe-bot-team-orchestrator",
+        "path": "/sprintStatus",
+        "value": "Ready to Merge"
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "recipe-bot-team-orchestrator",
+        "path": "/taskStatus",
+        "value": "review"
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "recipe-bot-team-orchestrator",
+        "path": "/stages/1",
+        "value": { "id": "s2", "label": "Big Bob reviews PR diff", "sublabel": "Approved", "status": "done", "progress": 100 }
+      }
+    }
+  ]
+}

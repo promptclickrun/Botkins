@@ -1,0 +1,142 @@
+{
+  "id": "option-purchase-picker",
+  "archetype": "Option & Purchase Picker",
+  "description": "Option comparison and purchase picker combining HeroArtifact metric-hero, CompareCards with labelPath, sheet OptionList delivery selector, live Button labelTemplate with two-step confirm, and in-place order status update.",
+  "messages": [
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "recipe-option-purchase-picker",
+        "catalogId": "https://botkins.app/a2ui/catalog/v1.json",
+        "sendDataModel": true,
+        "components": [
+          {
+            "id": "root",
+            "component": "Column",
+            "children": ["hero", "compare", "shipping", "order_btn"]
+          },
+          {
+            "id": "hero",
+            "component": "HeroArtifact",
+            "variant": "metric-hero",
+            "tone": "lavender",
+            "eyebrow": "Home Office Upgrade",
+            "title": "Top 3 Standing Desk Converters",
+            "subtitle": "Filtered for dual-monitor support under $300",
+            "value": "$189 to $279",
+            "badge": { "@path": "/orderBadge" },
+            "badgeTone": "accent"
+          },
+          {
+            "id": "compare",
+            "component": "CompareCards",
+            "title": "Compare Models",
+            "selected": { "@path": "/selectedModel" },
+            "labelPath": "/selectedModelLabel",
+            "options": [
+              {
+                "id": "flexispot",
+                "value": "flexispot",
+                "title": "FlexiSpot M7",
+                "price": "$189",
+                "tag": "Best Value",
+                "tagTone": "positive",
+                "specs": ["35 in wide", "33 lb lift", "Quick-release keyboard tray"],
+                "note": "In stock for Friday delivery"
+              },
+              {
+                "id": "vari",
+                "value": "vari",
+                "title": "Vari Essential 36",
+                "price": "$249",
+                "tag": "Sturdiest",
+                "tagTone": "accent",
+                "specs": ["36 in wide", "35 lb lift", "11 height settings"],
+                "note": "5-year warranty included"
+              },
+              {
+                "id": "uplift",
+                "value": "uplift",
+                "title": "Uplift E7 Compact",
+                "price": "$279",
+                "tag": "Deep Tray",
+                "tagTone": "neutral",
+                "specs": ["36 in wide", "40 lb lift", "Built-in monitor grommet"],
+                "note": "Ships in 2 business days"
+              }
+            ]
+          },
+          {
+            "id": "shipping",
+            "component": "OptionList",
+            "presentation": "sheet",
+            "title": "Delivery Speed",
+            "triggerVariant": "row",
+            "triggerLabelTemplate": "Delivery: {{shippingLabel}}",
+            "confirmLabelTemplate": "Use {{shippingLabel}}",
+            "selected": { "@path": "/shipping" },
+            "labelPath": "/shippingLabel",
+            "options": [
+              { "id": "standard", "value": "standard", "title": "Free 2-Day", "subtitle": "Arrives Friday", "badge": "Free" },
+              { "id": "overnight", "value": "overnight", "title": "Next-Day Air", "subtitle": "Arrives tomorrow by noon", "badge": "+$19" }
+            ]
+          },
+          {
+            "id": "order_btn",
+            "component": "Button",
+            "variant": "primary",
+            "labelTemplate": "Checkout {{selectedModelLabel}} ({{shippingLabel}})",
+            "confirm": {
+              "prompt": "Open checkout with your selected desk converter and shipping option?",
+              "confirmLabel": "Proceed to Checkout",
+              "cancelLabel": "Keep Comparing",
+              "tone": "accent"
+            },
+            "action": {
+              "event": {
+                "name": "start_checkout",
+                "context": {
+                  "model": { "@path": "/selectedModel" },
+                  "shipping": { "@path": "/shipping" }
+                }
+              }
+            }
+          }
+        ],
+        "dataModel": {
+          "orderBadge": "3 Matches",
+          "selectedModel": "flexispot",
+          "selectedModelLabel": "FlexiSpot M7",
+          "shipping": "standard",
+          "shippingLabel": "Free 2-Day"
+        }
+      }
+    }
+  ],
+  "mutations": [
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "recipe-option-purchase-picker",
+        "path": "/orderBadge",
+        "value": "Cart Ready"
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "recipe-option-purchase-picker",
+        "path": "/selectedModel",
+        "value": "vari"
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "recipe-option-purchase-picker",
+        "path": "/selectedModelLabel",
+        "value": "Vari Essential 36"
+      }
+    }
+  ]
+}

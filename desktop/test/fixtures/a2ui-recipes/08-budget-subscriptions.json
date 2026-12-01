@@ -1,0 +1,156 @@
+{
+  "id": "budget-subscriptions",
+  "archetype": "Budget & Subscriptions",
+  "description": "Monthly budget and subscription control card using HeroArtifact bill header, Metrics, toned Progress bars with valueLabel, Table of recurring charges, and two-step confirm cancel ActionRow.",
+  "messages": [
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "recipe-budget-subscriptions",
+        "catalogId": "https://botkins.app/a2ui/catalog/v1.json",
+        "sendDataModel": true,
+        "components": [
+          {
+            "id": "root",
+            "component": "Column",
+            "children": ["hero", "kpis", "prog_groceries", "prog_dining", "prog_subs", "subs_table", "cancel_row"]
+          },
+          {
+            "id": "hero",
+            "component": "HeroArtifact",
+            "variant": "bill",
+            "tone": "peach",
+            "eyebrow": "April Budget Pulse",
+            "title": "Recurring Subscriptions Review",
+            "subtitle": "1 unused cloud plan flagged before renewal",
+            "value": { "@path": "/monthlySubs" },
+            "delta": "-$18/mo if canceled",
+            "badge": "Renewal in 4d",
+            "badgeTone": "warning"
+          },
+          {
+            "id": "kpis",
+            "component": "Row",
+            "children": ["m_spent", "m_remaining"]
+          },
+          {
+            "id": "m_spent",
+            "component": "Metric",
+            "label": "Spent MTD",
+            "value": "$1,420",
+            "note": "56% of monthly target",
+            "tone": "positive"
+          },
+          {
+            "id": "m_remaining",
+            "component": "Metric",
+            "label": "Safe to Spend",
+            "value": "$1,130",
+            "note": "14 days left in April",
+            "tone": "accent"
+          },
+          {
+            "id": "prog_groceries",
+            "component": "Progress",
+            "label": "Groceries",
+            "value": 420,
+            "max": 800,
+            "valueLabel": "$420 / $800",
+            "note": "On pace",
+            "tone": "positive"
+          },
+          {
+            "id": "prog_dining",
+            "component": "Progress",
+            "label": "Dining Out",
+            "value": 255,
+            "max": 300,
+            "valueLabel": "$255 / $300",
+            "note": "85% used",
+            "tone": "warning"
+          },
+          {
+            "id": "prog_subs",
+            "component": "Progress",
+            "label": "Software & Media",
+            "value": 168,
+            "max": 150,
+            "valueLabel": "$168 / $150",
+            "note": "$18 over cap",
+            "tone": "negative"
+          },
+          {
+            "id": "subs_table",
+            "component": "Table",
+            "title": "Upcoming Renewals",
+            "columns": ["Service", "Amount", "Renews"],
+            "rows": [
+              ["StreamBox Plus", "$18.00", "Apr 20"],
+              ["iCloud+ 2TB", "$9.99", "Apr 24"],
+              ["GitHub Copilot", "$19.00", "Apr 28"]
+            ]
+          },
+          {
+            "id": "cancel_row",
+            "component": "ActionRow",
+            "icon": "credit-card",
+            "title": "Cancel StreamBox Plus ($18/mo)",
+            "subtitle": "Last watched 64 days ago; brings Software back on budget",
+            "badge": "Unused",
+            "badgeTone": "negative",
+            "status": { "@path": "/cancelStatus" },
+            "actions": [
+              {
+                "id": "cancel_sub",
+                "label": "Cancel Plan",
+                "variant": "primary",
+                "tone": "negative",
+                "nextStatus": "confirmed",
+                "confirm": {
+                  "prompt": "Cancel StreamBox Plus before the April 20 renewal?",
+                  "confirmLabel": "Yes, Cancel",
+                  "cancelLabel": "Keep Plan",
+                  "tone": "negative"
+                },
+                "action": {
+                  "event": {
+                    "name": "cancel_subscription",
+                    "context": { "vendor": "StreamBox Plus" }
+                  }
+                }
+              },
+              {
+                "id": "keep_sub",
+                "label": "Keep",
+                "variant": "borderless",
+                "nextStatus": "dismissed"
+              }
+            ]
+          }
+        ],
+        "dataModel": {
+          "monthlySubs": "$168/mo",
+          "cancelStatus": "pending"
+        }
+      }
+    }
+  ],
+  "mutations": [
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "recipe-budget-subscriptions",
+        "path": "/monthlySubs",
+        "value": "$150/mo"
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "recipe-budget-subscriptions",
+        "path": "/cancelStatus",
+        "value": "confirmed"
+      }
+    }
+  ]
+}
