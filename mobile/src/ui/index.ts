@@ -5,7 +5,7 @@ export { Badge, Chip, Divider, Dot, EmptyState, Segmented, type Tone } from "./B
 export { Blocks } from "./Blocks";
 export { AvatarMotion, useAvatarMotion } from "./avatarMotion";
 export { BotAvatar } from "./BotAvatar";
-export { foldGap, listWidth, type Shape, shapeOf, WIDE_MIN } from "./shape";
+export { clampThreadsMenuWidth, foldGap, IPAD_TAB_HEIGHT, iPadTabBottom, listWidth, type Shape, shapeOf, THREADS_MENU_CHAT_MIN_WIDTH, THREADS_MENU_MAX_WIDTH, THREADS_MENU_MIN_WIDTH, WIDE_MIN } from "./shape";
 export { TwoUp } from "./TwoUp";
 export { useShape } from "./useShape";
 export { PageRoot, usePageRoot } from "./pageRoot";
@@ -17,6 +17,7 @@ export { Glass, type GlassProps, hasGlass } from "./Glass";
 export { haptic } from "./haptics";
 export { HoldMenu } from "./HoldMenu";
 export { linkChoices, MessageHold, useMessageLink } from "./LinkHold";
+export { prefetchFrame } from "./frameCache";
 export { type FrameState, HtmlFrame } from "./HtmlFrame";
 export { Group, type GroupProps, IconTile, Label, Row, switchColors } from "./List";
 export { LOADING_GRID_DELAY_MS, LoadingGrid, type LoadingGridProps } from "./LoadingGrid";

@@ -167,7 +167,7 @@ test("an agent closing its screen panel leaves the active full-screen controller
   const { usePane, paneOpened, paneClosed } = phoneModule("../src/features/pane/usePane", {
     "expo-router": { usePathname: () => nav(s => s.path), router: { canGoBack: () => true, back: () => back.push(nav.getState().path) } },
     "@/state/hooks": { usePart: key => key === "meta" ? { capabilities: ["side-pane-v1"] } : {}, useWatchedChat: () => ({ pane: nav(s => s.pane) }) },
-    "@/state/link": {}, "@/state/store": {}, "./inbox": { usePaneInbox: () => ({ seq: 0 }) },
+    "@/state/link": {}, "@/state/store": {}, "@/ui/frameCache": { prefetchFrame: () => {} }, "./inbox": { usePaneInbox: () => ({ seq: 0 }) },
   });
   function Chat() { usePane("chat", () => {}); return null; }
   const chat = await mount(el(Chat));

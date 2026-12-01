@@ -3,19 +3,21 @@
 // when blocked) with the answer right under it. Then a strip of the stages (Later › Ready › Working › Review ›
 // Done), each with its count; the chosen stage's tasks are under it. The stages and their order are `overview.ts`.
 import { ChevronRight, CircleDashed, Plus } from "lucide-react-native";
-import { Fragment, useMemo, useState } from "react";
-import { View } from "react-native";
+import { Fragment, useDeferredValue, useMemo, useRef, useState } from "react";
+import { StyleSheet, View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
 import type { Bot, BotTask } from "@/link/types";
 import { useBots, useMember, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
+import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
-import { BotAvatar, Button, EmptyState, Glass, Group, IconButton, IconTile, Label, Loading, Mascot, Page, radius, space, T, Tap, useTheme } from "@/ui";
+import { BotAvatar, Button, EmptyState, Group, IconButton, IconTile, Label, Loading, Mascot, Page, radius, space, T, Tap, tint, useTheme } from "@/ui";
 import { firstStage, pipeline, STAGES, type TaskStage } from "./overview";
 import { openTask, TaskRow } from "./Work";
 
 // The stage the person last chose, kept while the app runs; null opens where something moves.
 let lastStage: TaskStage | null = null;
+const STAGE_PAGE_SIZE = 40;
 
 /** A task that waits on the person (or is under review by its creator bot): who and why, what the bot said, and actions. */
 function NeedCard({ task, bot, reviewer }: { task: BotTask; bot?: Bot; reviewer?: Bot }) {
@@ -84,6 +86,13 @@ export default function TasksPage() {
   const { needs, stages } = useMemo(() => pipeline(tasks), [tasks]);
   const [chosen, choose] = useState<TaskStage | null>(lastStage);
   const stage = chosen ?? firstStage(stages);
+  const deferredStage = useDeferredValue(stage);
+  const [stageLimit, setStageLimit] = useState(STAGE_PAGE_SIZE);
+  const prevStage = useRef(deferredStage);
+  if (prevStage.current !== deferredStage) {
+    prevStage.current = deferredStage;
+    if (stageLimit !== STAGE_PAGE_SIZE) setStageLimit(STAGE_PAGE_SIZE);
+  }
   const pick = (next: TaskStage) => {
     lastStage = next;
     choose(next);
@@ -96,7 +105,9 @@ export default function TasksPage() {
         <EmptyState title="Tasks are your computer owner’s" />
       </Page>
     );
-  const shown = stages[stage];
+  const allShown = stages[deferredStage];
+  const shown = allShown.length > stageLimit ? allShown.slice(0, stageLimit) : allShown;
+  const remaining = allShown.length - shown.length;
   return (
     <Page title="Tasks" actions={add}>
       {!synced ? (
@@ -116,11 +127,11 @@ export default function TasksPage() {
             </View>
           )}
           <StageStrip stages={stages} stage={stage} onPick={pick} />
-          {shown.length === 0 ? (
+          {allShown.length === 0 ? (
             <T variant="callout" color="muted" center style={{ paddingVertical: space.xl }}>
-              {STAGES.find((item) => item.id === stage)!.empty}
+              {STAGES.find((item) => item.id === deferredStage)!.empty}
             </T>
-          ) : stage === "reviewing" ? (
+          ) : deferredStage === "reviewing" ? (
             <Group inset={0}>
               {shown.map((task) => (
                 <NeedCard key={task.id} task={task} bot={botOf(task)} reviewer={task.reviewerBotId ? bots.get(task.reviewerBotId) : undefined} />
@@ -133,6 +144,13 @@ export default function TasksPage() {
               ))}
             </Group>
           )}
+          {remaining > 0 && (
+            <Button
+              title={`Show more (${remaining} left)`}
+              variant="secondary"
+              onPress={() => setStageLimit((n) => n + STAGE_PAGE_SIZE)}
+            />
+          )}
         </>
       )}
     </Page>
@@ -141,27 +159,38 @@ export default function TasksPage() {
 
 /** The pipeline as a row of stages, each its count over its name; the chosen one is filled. A task moves left to right. */
 function StageStrip({ stages, stage, onPick }: { stages: Record<TaskStage, unknown[]>; stage: TaskStage; onPick: (stage: TaskStage) => void }) {
-  const { colors } = useTheme();
+  const { colors, dark } = useTheme();
+  const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
+  const idleBg = hasBackdrop ? tint(colors.surface, dark ? 0.56 : 0.78) : colors.surface;
+  const idleBorder = hasBackdrop ? tint(colors.line, 0.75) : colors.line;
   return (
     <View accessibilityRole="tablist" style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
       {STAGES.map((item, index) => {
         const on = item.id === stage;
         const count = stages[item.id].length;
-        const tile = (
-          <View style={{ height: 62, alignItems: "center", justifyContent: "center", gap: 1, borderRadius: radius.lg, ...(on && { backgroundColor: colors.accent }) }}>
-            <T variant="title3" weight="700" color={on ? "onAccent" : count ? "ink" : "faint"}>
-              {String(count)}
-            </T>
-            <T variant="caption" weight={on ? "700" : "600"} color={on ? "onAccent" : "muted"} numberOfLines={1}>
-              {item.label}
-            </T>
-          </View>
-        );
         return (
           <Fragment key={item.id}>
             {index > 0 && <ChevronRight size={12} color={colors.faint} strokeWidth={2.4} />}
             <Tap onPress={() => onPick(item.id)} feel="select" sink={0.95} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={item.label + ", " + count} style={{ flex: 1, minWidth: 0 }}>
-              {on ? tile : <Glass style={{ borderRadius: radius.lg }}>{tile}</Glass>}
+              <View
+                style={{
+                  height: 62,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 1,
+                  borderRadius: radius.lg,
+                  backgroundColor: on ? colors.accent : idleBg,
+                  borderWidth: on ? 0 : StyleSheet.hairlineWidth,
+                  borderColor: on ? "transparent" : idleBorder,
+                }}
+              >
+                <T variant="title3" weight="700" color={on ? "onAccent" : count ? "ink" : "faint"}>
+                  {String(count)}
+                </T>
+                <T variant="caption" weight={on ? "700" : "600"} color={on ? "onAccent" : "muted"} numberOfLines={1}>
+                  {item.label}
+                </T>
+              </View>
             </Tap>
           </Fragment>
         );

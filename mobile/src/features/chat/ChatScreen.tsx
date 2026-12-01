@@ -1137,7 +1137,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const tucked = useStore(viewport.latest.controls, state => !!bar && state.tucked);
   const frost = frostOf(insets.top + space.xs, rowFaceSize(screenWidth, screenHeight));
   const topFrost = tucked ? frost.tucked : frost.expanded;
-  const threadsButton = onList && <IconButton icon={PanelLeft} label={listShown ? "Hide threads" : "Show threads"} onPress={onList} />;
+  const threadsButton = onList && <ThreadsToggleButton onList={onList} listShown={listShown} />;
 
   if (leaving)
     return (
@@ -1340,6 +1340,11 @@ function EdgeFree({ children }: { children: ReactNode & {} }) {
   );
 }
 
+const ThreadsToggleButton = memo(function ThreadsToggleButton({ onList, listShown }: { onList: () => void; listShown?: boolean }) {
+  const splitShown = useChatSplit((state) => state.listShown);
+  const shown = listShown ?? splitShown;
+  return <IconButton icon={PanelLeft} label={shown ? "Hide threads" : "Show threads"} onPress={onList} />;
+});
 /** Extra clearance above the bottom dock so the latest message rests clear of the progressive frost feather. */
 const FADE_EDGE = 14;
 
@@ -1365,6 +1370,6 @@ export default function ChatScreen(props: ChatScreenProps) {
 }
 
 /** A chat beside the Chats list, when there is room for two panes (see split.ts). */
-export function ChatPane({ id, panePin, onLeave, onList, listShown, bar, onOpen }: { id: string; onLeave: () => void } & Pick<ChatScreenProps, "bar" | "onOpen" | "panePin" | "onList" | "listShown">) {
+export const ChatPane = memo(function ChatPane({ id, panePin, onLeave, onList, listShown, bar, onOpen }: { id: string; onLeave: () => void } & Pick<ChatScreenProps, "bar" | "onOpen" | "panePin" | "onList" | "listShown">) {
   return <ChatScreen key={id} pane={id} panePin={panePin} onLeave={onLeave} onList={onList} listShown={listShown} bar={bar} onOpen={onOpen} />;
-}
+});

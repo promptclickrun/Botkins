@@ -17,10 +17,21 @@ type Split = {
   taps?: number;
   /** A pinned message to reveal in the selected pane. Cleared once shown. */
   pin?: string;
+  /** Whether the collapsible Threads side menu is currently open (iPad / book pose). */
+  listShown: boolean;
 };
 
 // Named like a hook so the React Compiler treats it as one (see AGENTS.md).
-export const useChatSplit = create<Split>(() => ({ active: false, id: null }));
+export const useChatSplit = create<Split>(() => ({ active: false, id: null, listShown: false }));
+
+/** Opens, closes, or toggles the collapsible Threads side menu without touching parent props. */
+export function setChatListShown(shown: boolean) {
+  useChatSplit.setState((split) => (split.listShown === shown ? split : { listShown: shown }));
+}
+
+export function toggleChatListShown() {
+  useChatSplit.setState((split) => ({ listShown: !split.listShown }));
+}
 
 /** A chat chosen in the Chats list: beside it when there is room, otherwise on its own page. */
 export function openFromList(id: string, pin?: string) {

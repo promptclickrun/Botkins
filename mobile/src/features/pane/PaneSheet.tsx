@@ -135,7 +135,7 @@ function BotPaneSheet() {
         </T>
       )}
       <View style={{ flex: 1 }}>
-        <Body key={panel.kind === "screen" || panel.kind === "device" ? panel.id : panel.id + ":" + panel.updatedAt} panel={panel} chatId={chatId} />
+        <Body key={panel.kind === "screen" || panel.kind === "device" ? panel.id : panel.kind === "rich_ui" ? panel.id + ":" + (panel.frame ?? panel.updatedAt) : panel.id + ":" + panel.updatedAt} panel={panel} chatId={chatId} />
       </View>
     </Sheet>
   );

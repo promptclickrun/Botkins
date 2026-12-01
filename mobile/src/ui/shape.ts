@@ -56,14 +56,39 @@ export function shapeOf(input: { width: number; height: number; insets: Insets; 
   return { rail, left, right, tabRoom: rail ? 0 : tabBar, wide: width - left - right >= WIDE_MIN && height >= TALL_MIN, pose, fold };
 }
 
-/**
- * The list's width beside what it opens: a list column while flat, and the page before the fold in
+/** The list's width beside what it opens: a list column while flat, and the page before the fold in
  * book pose (both panes snap to the fold, then relax again when the phone lies flat).
  */
 export function listWidth(shape: Shape, width: number): number {
   const content = width - shape.left - shape.right;
   if (shape.pose === "book" && shape.fold) return Math.max(0, shape.fold.x - shape.left);
   return Math.round(Math.min(380, Math.max(280, content * 0.36)));
+}
+
+export const THREADS_MENU_MIN_WIDTH = 240;
+export const THREADS_MENU_MAX_WIDTH = 520;
+export const THREADS_MENU_CHAT_MIN_WIDTH = 340;
+
+/**
+ * Clamps a user-adjusted Threads side menu width to safe bounds for the current window and mode.
+ * In book pose, the fold owns the split. In sticky mode, leaves enough room for the chat pane;
+ * in overlay (auto-close) mode, caps at 72% of the content width so the dismiss scrim stays easy to tap.
+ */
+export function clampThreadsMenuWidth(
+  savedWidth: number | null | undefined,
+  shape: Shape,
+  windowWidth: number,
+  mode: "auto-close" | "sticky",
+): number {
+  if (shape.pose === "book" && shape.fold) return listWidth(shape, windowWidth);
+  const content = Math.max(0, windowWidth - shape.left - shape.right);
+  const maxForMode =
+    mode === "sticky"
+      ? Math.max(THREADS_MENU_MIN_WIDTH, content - THREADS_MENU_CHAT_MIN_WIDTH)
+      : Math.max(THREADS_MENU_MIN_WIDTH, Math.round(content * 0.72));
+  const max = Math.min(THREADS_MENU_MAX_WIDTH, maxForMode);
+  const raw = typeof savedWidth === "number" && Number.isFinite(savedWidth) ? savedWidth : listWidth(shape, windowWidth);
+  return Math.round(Math.max(THREADS_MENU_MIN_WIDTH, Math.min(max, raw)));
 }
 
 /** The gap the fold leaves between two panes in book pose; none while flat. */

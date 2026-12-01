@@ -39,12 +39,13 @@ export function useTabReady(immediate = false): boolean {
 
 /**
  * Returns `value` when the current screen is visible, and holds the last visible snapshot while
- * another tab is in front. Pair with React.memo on the tab's body so background store updates
- * don't re-render hidden tabs.
+ * another tab is in front or `active` is false (e.g. a closed iPad side menu). Pair with React.memo
+ * on the body so background store updates don't re-render hidden views.
  */
-export function useFrozenWhenHidden<T>(value: T): T {
+export function useFrozenWhenHidden<T>(value: T, active = true): T {
   const shown = useOnShow();
+  const visible = shown && active;
   const held = useRef(value);
-  if (shown) held.current = value;
+  if (visible) held.current = value;
   return held.current;
 }

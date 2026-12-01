@@ -12,30 +12,17 @@ import { usePart } from "@/state/hooks";
 import { api } from "@/state/link";
 import { showToast } from "@/state/store";
 import { AnswerPace, allowsLoad, clampHeight, FRAME_GUARD, frameColors, framePage, frameScript, readFrameMessage, STATE_TOUCH_MS, StatePace } from "./frame";
+import { type LoadedFrame, pageOf } from "./frameCache";
 import { Tap } from "./Tap";
 import { T } from "./Text";
 import { radius, slopFor, space, useTheme } from "./theme";
 
-type Loaded = { html: string; data: unknown };
 /** How long a page may take to say it is ready before the view says it didn't load. */
 const PATIENCE = 20_000;
 /** A page may hand over text or ask to open a link only just after the person touched it. */
 const TOUCH_WINDOW = 10_000;
 /** After the person says no to a link, the view can't ask again for a minute. */
 const QUIET = 60_000;
-
-// A view's page never changes (a new page gets a new id), so the last few are kept while the app runs.
-const pages = new Map<string, Promise<Loaded>>();
-function pageOf(frame: string): Promise<Loaded> {
-  let page = pages.get(frame);
-  if (!page) {
-    page = api["link.frame.page"](frame);
-    pages.set(frame, page);
-    page.catch(() => pages.get(frame) === page && pages.delete(frame));
-    if (pages.size > 8) pages.delete(pages.keys().next().value!);
-  }
-  return page;
-}
 
 const pace = new AnswerPace();
 const statePace = new StatePace();
@@ -103,15 +90,32 @@ export function HtmlFrame({ frame, height, title, onAnswer, fill, inset = true, 
   const supported = usePart("meta")?.capabilities.includes("frames-v1");
   // (The package types its props as `WebViewProps & P` with P undefined by default, which is nothing: P is named here.)
   const web = useRef<WebView<object>>(null);
-  const [page, setPage] = useState<Loaded | null>(null);
+  const [page, setPage] = useState<LoadedFrame | null>(null);
   const [phase, setPhase] = useState<"loading" | "ready" | "failed">("loading");
   const [attempt, setAttempt] = useState(0);
+  // Defer mounting the native WKWebView until the sheet/route slide settles so animations stay smooth.
+  const [webReady, setWebReady] = useState(false);
   const [size, setSize] = useState(() => clampHeight(height, 160));
   const touched = useRef(0);
   // The page's own code failed while it was starting (a page written on the computer can fail in a phone's browser engine).
   const [broken, setBroken] = useState(false);
   const name = title || "View from a bot";
   const theme = useMemo(() => ({ mode: dark ? ("dark" as const) : ("light" as const), colors: frameColors(colors) }), [colors, dark]);
+
+  useEffect(() => {
+    let active = true;
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        if (active) setWebReady(true);
+      });
+    });
+    return () => {
+      active = false;
+      cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+    };
+  }, []);
 
   // The page, from the computer.
   useEffect(() => {
@@ -143,7 +147,7 @@ export function HtmlFrame({ frame, height, title, onAnswer, fill, inset = true, 
   }, [phase, page]);
 
   // The document is built once for a page: a change of theme is told to the page, which stays as it is.
-  const built = useRef<{ page: Loaded; fill: boolean; top: number; bottom: number; html: string } | null>(null);
+  const built = useRef<{ page: LoadedFrame; fill: boolean; top: number; bottom: number; html: string } | null>(null);
   if (page && (built.current?.page !== page || built.current.fill !== !!fill || built.current.top !== top || built.current.bottom !== bottom)) built.current = { page, fill: !!fill, top, bottom, html: framePage(page.html, page.data, theme, { fill, top, bottom }) };
   useEffect(() => {
     if (phase === "ready") web.current?.injectJavaScript(frameScript({ type: "theme", ...theme }));
@@ -249,7 +253,7 @@ export function HtmlFrame({ frame, height, title, onAnswer, fill, inset = true, 
       }}
       accessibilityLabel={name}
     >
-      {built.current && (
+      {webReady && built.current && (
         <WebView<object>
           key={frame + ":" + attempt}
           ref={web}

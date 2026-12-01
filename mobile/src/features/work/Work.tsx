@@ -7,7 +7,7 @@ import { type Href, router } from "expo-router";
 import { MenuView } from "@react-native-menu/menu";
 import { Activity as ActivityIcon, ChevronDown, CircleDashed, FolderClosed, Plus, Trash2, Workflow as WorkflowIcon } from "lucide-react-native";
 import { memo, useCallback, useDeferredValue, useMemo, useState } from "react";
-import { Alert, ScrollView, Switch, View } from "react-native";
+import { Alert, ScrollView, StyleSheet, Switch, View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
 import { projectColor } from "@/features/projects/colors";
 import type { Bot, BotTask, ChatSchedule, ChatSummary, Panel, Project, Workflow, WorkflowRun } from "@/link/types";
@@ -366,7 +366,20 @@ function ProjectCard({ project, chats, bots }: { project: Project; chats: ChatSu
   const frame = { width: 252, height: 152, borderRadius: radius.lg, padding: space.md + 2, overflow: "hidden" as const };
   return (
     <Tap onPress={() => openProject(project.id)} feel="select" sink={0.98} accessibilityLabel={project.name + ", " + progress.line + ", " + foot}>
-      {hasBackdrop ? <Glass tintColor={tint(colors.surface, dark ? 0.3 : 0.42)} style={frame}>{body}</Glass> : <View style={[frame, { backgroundColor: colors.surface }]}>{body}</View>}
+      <View
+        style={[
+          frame,
+          hasBackdrop
+            ? {
+                backgroundColor: tint(colors.surface, dark ? 0.62 : 0.84),
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: dark ? "rgba(255,255,255,0.16)" : "rgba(15,23,42,0.09)",
+              }
+            : { backgroundColor: colors.surface },
+        ]}
+      >
+        {body}
+      </View>
     </Tap>
   );
 }

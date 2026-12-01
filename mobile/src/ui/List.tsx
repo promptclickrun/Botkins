@@ -3,7 +3,6 @@ import { ChevronRight, type LucideIcon } from "lucide-react-native";
 import { Children, Fragment, isValidElement, type ReactNode } from "react";
 import { type StyleProp, StyleSheet, Switch, View, type ViewStyle } from "react-native";
 import { usePrefs } from "@/state/prefs";
-import { Glass } from "./Glass";
 import { haptic } from "./haptics";
 import { HOLD_MS, Tap } from "./Tap";
 import { T } from "./Text";
@@ -50,12 +49,20 @@ export function Group({ children, style, flush, flat, inset = space.lg }: GroupP
 
   if (!flat && hasBackdrop) {
     return (
-      <Glass
-        tintColor={tint(colors.surface, dark ? 0.3 : 0.42)}
-        style={[{ borderRadius: radius.lg, overflow: "hidden" }, style]}
+      <View
+        style={[
+          {
+            borderRadius: radius.lg,
+            overflow: "hidden",
+            backgroundColor: tint(colors.surface, dark ? 0.62 : 0.84),
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: dark ? "rgba(255,255,255,0.14)" : "rgba(15,23,42,0.08)",
+          },
+          style,
+        ]}
       >
         {rows}
-      </Glass>
+      </View>
     );
   }
 

@@ -21,7 +21,36 @@ const nothing = () => {};
 export const HOLD_MS = 350;
 
 /** Anything pressable: it sinks a little under the finger and gives a light tap. */
-export function Tap({ children, style, sink = 0.97, feel = "tap", onPress, disabled, ...props }: TapProps) {
+export function Tap(props: TapProps) {
+  if (props.sink === 1) return <StillTap {...props} />;
+  return <SpringTap {...props} />;
+}
+
+/** Lightweight fast path for rows (`sink === 1`): plain Pressable with zero Reanimated shared values or animated styles. */
+function StillTap({ children, style, feel = "tap", onPress, disabled, ...props }: TapProps) {
+  const inMenu = useContext(InHoldMenu);
+  const hold = inMenu && !props.onLongPress ? { onLongPress: nothing, delayLongPress: HOLD_MS } : null;
+  const dim = disabled ? 0.45 : 1;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      hitSlop={6}
+      {...props}
+      {...hold}
+      disabled={disabled}
+      onPress={(event) => {
+        if (feel === "tap") haptic.tap();
+        else if (feel === "select") haptic.select();
+        onPress?.(event);
+      }}
+      style={({ pressed }) => [style, { opacity: pressed ? dim * 0.88 : dim }]}
+    >
+      {children}
+    </Pressable>
+  );
+}
+
+function SpringTap({ children, style, sink = 0.97, feel = "tap", onPress, disabled, ...props }: TapProps) {
   const pressed = useSharedValue(0);
   // Inside a held menu, a hold opens the menu and must not also count as a tap when the finger
   // lifts. A press with a long-press handler doesn't fire `onPress` after the hold, so it gets one.
