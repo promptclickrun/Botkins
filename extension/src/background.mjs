@@ -13,7 +13,7 @@ import {
   profileConnect,
   relayFetch,
 } from "./link-bridge.mjs";
-import { BrowserController } from "./browser-controller.mjs";
+import { BrowserController, TabLockRegistry, wipeAskSecrets } from "./browser-controller.mjs";
 import {
   DEFAULT_SETTINGS,
   defaultDeviceName,
@@ -29,6 +29,7 @@ const ENROLL_POLL_ALARM = "botkins-enroll-poll";
 const clients = new Map(); // serverId -> BrowserHostClient
 const hostStatus = new Map(); // serverId -> { state, route, error }
 const handledAsks = new Set();
+const tabLockRegistry = new TabLockRegistry();
 
 function makeDeviceDescriptor(settings) {
   return {
@@ -79,6 +80,7 @@ async function ensureHostConnected(serverId, pairing) {
   if (clients.has(serverId)) return clients.get(serverId);
   const controller = new BrowserController({
     getSettings: async () => (await loadState()).settings,
+    lockRegistry: tabLockRegistry,
     uploadScreenshot: async (b64, name, mime) => {
       const client = clients.get(serverId);
       if (!client) throw new Error("Host disconnected during screenshot upload.");
@@ -107,7 +109,10 @@ async function ensureHostConnected(serverId, pairing) {
     },
     onAsks: (asks) => {
       for (const ask of asks) {
-        if (!ask?.id || handledAsks.has(ask.id)) continue;
+        if (!ask?.id || handledAsks.has(ask.id)) {
+          wipeAskSecrets(ask);
+          continue;
+        }
         handledAsks.add(ask.id);
         if (handledAsks.size > 500) {
           const oldest = handledAsks.values().next().value;
@@ -133,7 +138,9 @@ async function executeAsk(serverId, client, controller, ask) {
           ? await controller.runPaymentInspect(ask.args || {})
           : ask.tool === "payment.lptFill"
             ? await controller.runPaymentLptFill(ask.args || {})
-            : await controller.run(ask.tool, ask.args || {});
+            : ask.tool === "payment.cardFill"
+              ? await controller.runPaymentCardFill(ask.args || {})
+              : await controller.run(ask.tool, ask.args || {});
     await client.answerAsk(ask.id, { ok: true, result });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err || "Browser tool failed.");
@@ -141,18 +148,12 @@ async function executeAsk(serverId, client, controller, ask) {
     if (err && typeof err === "object" && typeof err.secureCode === "string") {
       payload.code = err.secureCode;
     }
+    if (err && typeof err === "object" && err.secretTabProtected === true) {
+      payload.secretTabProtected = true;
+    }
     await client.answerAsk(ask.id, payload).catch(() => {});
   } finally {
-    if (ask.tool === "secure.fill" && Array.isArray(ask.args?.fields)) {
-      for (const f of ask.args.fields) {
-        if (f && typeof f === "object") f.value = "";
-      }
-      ask.args.fields.length = 0;
-    }
-    if (ask.tool === "payment.lptFill" && ask.args && typeof ask.args === "object") {
-      ask.args.token = "";
-      delete ask.args.token;
-    }
+    wipeAskSecrets(ask);
   }
 }
 

@@ -101,6 +101,18 @@ export class BrowserRouter {
     return ext.paymentLptFill(deviceId, payload, options);
   }
 
+  /** Dedicated virtual card iframe fill path — paired browser extensions only. */
+  paymentCardFill(deviceId, payload, options) {
+    const ext = this._extensionBridge();
+    if (!ext || typeof ext.paymentCardFill !== "function") {
+      return Promise.reject(new Error("No connected Botkins Chromium extension is available for virtual card checkout."));
+    }
+    if (isNativeSelector(deviceId)) {
+      return Promise.reject(new Error("Agent payments are only supported on paired browser extensions, not the built-in browser."));
+    }
+    return ext.paymentCardFill(deviceId, payload, options);
+  }
+
   /** Tools available for this turn context. */
   tools({ unattended = false, member = false } = {}) {
     if (member) return [];

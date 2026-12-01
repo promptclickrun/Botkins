@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { Vault } from "../desktop/vault.mjs";
 import {
+  CARD_VALIDITY_MS,
   DEFAULT_LINK_CLIENT_ID,
   LINK_APPROVAL_HOSTS,
   LINK_VERIFICATION_HOSTS,
@@ -28,12 +29,15 @@ import {
   MAX_USD_SPEND_CENTS,
   MIN_CONTEXT_LENGTH,
   checkSpendEligibility,
+  normalizeCardBrand,
+  redactPaymentSecrets,
   sanitizeSpendRequestForModel,
   shouldContinuePolling,
   validateLinkExternalUrl,
   validateSpendRequestInput,
 } from "../desktop/link-wallet.mjs";
-import { AgentPayments, buildPaymentApprovalA2uiMessages } from "../desktop/agent-payments.mjs";
+import { AgentPayments, buildPaymentApprovalA2uiMessages, isCardCheckoutTabAllowed, zeroCardObject } from "../desktop/agent-payments.mjs";
+import { BrowserTools } from "../desktop/link/browser.mjs";
 import { BrowserExtensionTools } from "../desktop/browsertools.mjs";
 import { LinkHost } from "../desktop/link/server.mjs";
 import { createRuntime, PAYMENTS } from "../desktop/runtime.mjs";
@@ -170,6 +174,7 @@ function startFakeLinkServer(state) {
             merchant_name: body.merchant_name,
             merchant_url: body.merchant_url,
             merchant_account_id: body.merchant_account_id,
+            test: body.test === true,
             context: body.context,
             line_items: body.line_items,
             totals: body.totals,
@@ -215,6 +220,11 @@ function startFakeLinkServer(state) {
         }
 
         if (req.method === "GET" && singleMatch) {
+          if (state.forceRetrieveError) {
+            const errSpec = state.forceRetrieveError;
+            state.forceRetrieveError = null;
+            return send(errSpec.status || 500, errSpec.body || { error: { message: "upstream failure" } });
+          }
           const id = singleMatch[1];
           const rec = state.requests.get(id);
           if (!rec) return send(404, { error: "not_found" });
@@ -236,6 +246,10 @@ function startFakeLinkServer(state) {
               last4: "9876",
               exp_month: 12,
               exp_year: 2028,
+              billing_address: {
+                name: "Colt Coan",
+                postal_code: "78701",
+              },
             };
           }
           return send(200, payload);
@@ -1089,4 +1103,1082 @@ test("Secret scrubbing covers LPT 30m TTL, BrowserTools errors, payment tool err
   assert.equal(parsedCli.userCode, "JSON-9999");
   assert.equal(parsedCli.verificationUrlComplete, "https://login.link.com/device?user_code=JSON-9999");
 });
+
+test("PR 2 virtual card flow: Link test mode, site/origin check, point-of-use retrieval, total guard, zeroing, and full PAN/CVC redaction", async (t) => {
+  const dir = makeTempDir(t);
+  const vault = new Vault(dir);
+  const state = {
+    calls: [],
+    requests: new Map(),
+    seq: 0,
+    expectedRefreshToken: SENTINEL_REFRESH,
+    pollSequence: [{ status: "approved" }],
+  };
+  const server = await startFakeLinkServer(state);
+  t.after(() => server.close());
+
+  const wallet = new LinkWallet({ dir, vault, authBaseUrl: server.url, apiBaseUrl: server.url });
+  const started = await wallet.startConnect();
+  await wallet.pollConnect(started.id);
+
+  // 1. Validation: test: true is accepted for card and rejected for link_pay_token
+  const validTestCard = validateSpendRequestInput({
+    credentialType: "card",
+    amount: 3500,
+    currency: "usd",
+    merchantName: "Stripe Press",
+    merchantUrl: "https://press.stripe.com/working-in-public",
+    test: true,
+    context: LONG_CONTEXT,
+  });
+  assert.equal(validTestCard.test, true);
+
+  assert.throws(
+    () =>
+      validateSpendRequestInput({
+        credentialType: "link_pay_token",
+        amount: 3500,
+        currency: "usd",
+        tabId: 10,
+        test: true,
+        context: LONG_CONTEXT,
+      }),
+    (err) => err.code === "test_mode_unsupported",
+    "test: true must be rejected for link_pay_token",
+  );
+
+  // Exact-origin helper checks (Finding #1: sibling subdomains, different ports, credentials, non-loopback HTTP all refused)
+  assert.equal(isCardCheckoutTabAllowed("https://press.stripe.com/checkout", "https://press.stripe.com/book"), true);
+  assert.equal(isCardCheckoutTabAllowed("https://checkout.stripe.com/c/1", "https://press.stripe.com/book"), false);
+  assert.equal(isCardCheckoutTabAllowed("https://checkout.stripe.com/c/1", "https://press.stripe.com/book", "https://checkout.stripe.com"), true);
+  assert.equal(isCardCheckoutTabAllowed("https://press.stripe.com:8443/checkout", "https://press.stripe.com/book"), false);
+  assert.equal(isCardCheckoutTabAllowed("https://user:pass@press.stripe.com/checkout", "https://press.stripe.com/book"), false);
+  assert.equal(isCardCheckoutTabAllowed("https://evil.example/checkout", "https://press.stripe.com/book"), false);
+  assert.equal(isCardCheckoutTabAllowed("http://press.stripe.com/checkout", "https://press.stripe.com/book"), false);
+  assert.equal(isCardCheckoutTabAllowed("http://127.0.0.1:4100/checkout", "http://127.0.0.1:4100/cart"), true);
+  assert.equal(isCardCheckoutTabAllowed("http://127.0.0.1:4101/checkout", "http://127.0.0.1:4100/cart"), false);
+  assert.equal(isCardCheckoutTabAllowed("http://localhost:4100/checkout", "http://127.0.0.1:4100/cart"), false);
+
+  // 2. Full AgentPayments virtual card checkout flow
+  const rememberedSecrets = [];
+  let rememberedTtl = null;
+  const bot = { id: "bot_1", name: "Glory" };
+  const chat = { id: "chat_card_pr2", messages: [] };
+  const run = { chatId: chat.id, a2uiSurfaces: [] };
+  const task = { stopped: false, ended: false };
+  const fakeWs = {
+    closing: false,
+    active: new Map([[chat.id, task]]),
+    state: { runs: [run] },
+    save: () => {},
+    chat: () => chat,
+    accessForTurn: () => ({ member: false }),
+    peopleOf: () => ({ invited: [] }),
+    secureInputs: {
+      rememberSecrets: (list, ttl) => {
+        rememberedSecrets.push(...list);
+        rememberedTtl = ttl;
+      },
+      scrubRecent: (text) => {
+        let out = String(text);
+        for (const s of rememberedSecrets) out = out.replaceAll(s, "[REDACTED_RECENT]");
+        return out;
+      },
+    },
+  };
+
+  let currentPageTotal = 4200; // Start mismatched ($42.00 vs approved $35.00)
+  const cardFillCalls = [];
+  const fakeBridge = {
+    devices: () => [{ id: "ext_1", name: "Chrome", connected: true, enabled: true }],
+    call: async (name) => {
+      if (name === "browser_tabs") {
+        return {
+          tabs: [
+            { id: 42, url: "https://press.stripe.com/checkout", title: "Stripe Press Checkout" },
+            { id: 99, url: "https://evil-phish.example/checkout", title: "Evil Checkout" },
+          ],
+        };
+      }
+      return {};
+    },
+    paymentCardFill: async (deviceId, payload) => {
+      cardFillCalls.push({
+        deviceId,
+        tabId: payload.tabId,
+        origin: payload.origin,
+        panSeen: payload.card?.number === SENTINEL_PAN,
+        cvcSeen: payload.card?.cvc === SENTINEL_CVC,
+        expMonth: payload.card?.expMonth,
+        expYear: payload.card?.expYear,
+        holder: payload.card?.cardholderName,
+        postalCode: payload.card?.postalCode,
+        expectedAmount: payload.expectedAmount,
+        submit: payload.submit,
+        cardRef: payload.card,
+      });
+      if (payload.submit && payload.expectedAmount !== currentPageTotal) {
+        return {
+          filled: false,
+          filledFields: [],
+          frameCount: 0,
+          submitted: false,
+          secretTabProtected: false,
+          submitRefused: "amount_mismatch",
+          pageTotal: currentPageTotal,
+        };
+      }
+      return {
+        filled: true,
+        filledFields: ["number", "expiry", "cvc", "cardholderName", "postalCode"],
+        frameCount: 2,
+        submitted: payload.submit === true,
+        secretTabProtected: true,
+        pageTotal: currentPageTotal,
+      };
+    },
+  };
+
+  const payments = new AgentPayments(fakeWs, {
+    linkWallet: () => wallet,
+    browserTools: () => fakeBridge,
+    pollIntervalMs: 1,
+    pollTimeoutMs: 5000,
+  });
+  const tools = Object.fromEntries(payments.tools(bot, chat, run, task).map((tool) => [tool.name, tool]));
+
+  // Request a virtual card in Link test mode
+  const reqOut = JSON.parse(await tools.payment_request.handler({
+    credentialType: "card",
+    amount: 3500,
+    currency: "usd",
+    merchantName: "Stripe Press",
+    merchantUrl: "https://press.stripe.com/working-in-public",
+    test: true,
+    context: LONG_CONTEXT,
+  }));
+  assert.equal(reqOut.status, "approved");
+  assert.ok(reqOut.handle.startsWith("pay_"));
+  assertNoSentinelLeaks(reqOut, "card payment_request output");
+
+  // Confirm POST /spend_requests forwarded test: true and never requested include=card at creation time
+  const createCall = state.calls.find((c) => c.method === "POST" && c.path === "/spend_requests");
+  assert.equal(JSON.parse(createCall.body).test, true, "POST /spend_requests must forward test: true");
+  assert.equal(
+    state.calls.some((c) => c.path.includes("include=card")),
+    false,
+    "card credentials must NOT be fetched until payment_fill",
+  );
+
+  // Refusal on unrelated merchant tab
+  await assert.rejects(
+    () => tools.payment_fill.handler({ handle: reqOut.handle, tabId: 99, submit: true }),
+    /does not match the approved merchant/i,
+  );
+  assert.equal(cardFillCalls.length, 0);
+
+  // Final-submit guard: mismatched page total ($42.00 vs $35.00) refuses submit
+  const mismatchOut = JSON.parse(await tools.payment_fill.handler({
+    handle: reqOut.handle,
+    tabId: 42,
+    submit: true,
+  }));
+  assert.equal(mismatchOut.applied, false);
+  assert.equal(mismatchOut.submitted, false);
+  assert.equal(mismatchOut.submitRefused, "amount_mismatch");
+  assert.equal(mismatchOut.pageTotal, 4200);
+  assertNoSentinelLeaks(mismatchOut, "card payment_fill mismatch output");
+
+  // Matching total ($35.00): fills card, zeroes transient payload, returns ONLY safe brand + last4
+  currentPageTotal = 3500;
+  const okOut = JSON.parse(await tools.payment_fill.handler({
+    handle: reqOut.handle,
+    tabId: 42,
+    submit: true,
+  }));
+  assert.equal(okOut.applied, true);
+  assert.equal(okOut.credentialType, "card");
+  assert.equal(okOut.submitted, true);
+  assert.equal(okOut.secretTabProtected, true);
+  assert.deepEqual(okOut.card, { brand: "visa", last4: "9876" });
+  assert.deepEqual(okOut.filledFields, ["number", "expiry", "cvc", "cardholderName", "postalCode"]);
+  assertNoSentinelLeaks(okOut, "card payment_fill success output");
+
+  // Verify extension received complete card data and host immediately zeroed the transient card object
+  const lastCall = cardFillCalls[cardFillCalls.length - 1];
+  assert.equal(lastCall.panSeen, true);
+  assert.equal(lastCall.cvcSeen, true);
+  assert.equal(lastCall.expMonth, 12);
+  assert.equal(lastCall.expYear, 2028);
+  assert.equal(lastCall.holder, "Colt Coan");
+  assert.equal(lastCall.postalCode, "78701");
+  assert.equal("number" in lastCall.cardRef, false, "host must zero and delete cardPayload.number in finally");
+  assert.equal("cvc" in lastCall.cardRef, false, "host must zero and delete cardPayload.cvc in finally");
+
+  // Verify secret scrubber registered PAN variants (raw, spaced, dashed) with CARD_VALIDITY_MS TTL;
+  // 3-digit CVC is intentionally excluded from global substring scrubbing (< 4 chars) while never leaking in output/errors/disk.
+  assert.equal(rememberedTtl, CARD_VALIDITY_MS);
+  assert.ok(rememberedSecrets.includes(SENTINEL_PAN));
+  assert.ok(rememberedSecrets.includes("4242 4242 4242 9876"));
+  assert.ok(rememberedSecrets.includes("4242-4242-4242-9876"));
+  assert.equal(rememberedSecrets.includes(SENTINEL_CVC), false);
+
+  // Verify A2UI approval card displays Test mode and has zero secrets
+  const testCardMsgs = buildPaymentApprovalA2uiMessages({
+    surfaceId: "pay_test_card",
+    merchant: "Stripe Press",
+    amount: 3500,
+    currency: "usd",
+    context: LONG_CONTEXT,
+    status: "pending_approval",
+    approvalUrl: "https://link.com/approve/lsrq_1",
+    spendRequestId: "lsrq_1",
+    credentialType: "card",
+    test: true,
+    cardBrand: "visa",
+    cardLast4: "9876",
+  });
+  const metricComp = testCardMsgs[1].updateComponents.components.find((c) => c.id === "amount_metric");
+  assert.match(metricComp.label, /Test mode/);
+  assertNoSentinelLeaks(testCardMsgs, "test mode A2UI card");
+
+  // Grep audit log, wallet state file, and publicStatus for ZERO PAN / CVC / OAuth leaks
+  const auditFile = readFileSync(join(dir, "payments-audit.jsonl"), "utf8");
+  const walletFile = readFileSync(join(dir, "link-wallet.json"), "utf8");
+  assertNoSentinelLeaks(auditFile, "payments-audit.jsonl after card fill");
+  assertNoSentinelLeaks(walletFile, "link-wallet.json after card fill");
+  assertNoSentinelLeaks(wallet.publicStatus(), "wallet.publicStatus() after card fill");
+  assert.equal(auditFile.includes("4242 4242 4242 9876"), false);
+  assert.equal(auditFile.includes("4242-4242-4242-9876"), false);
+});
+
+test("Real LinkHost + createRuntime wire paymentCardFillBrowser, zero wire card args, and sanitize/propagate secureCode", async (t) => {
+  const dir = makeTempDir(t);
+  const state = {
+    calls: [],
+    requests: new Map(),
+    seq: 0,
+    expectedRefreshToken: SENTINEL_REFRESH,
+    pollSequence: [{ status: "approved" }],
+  };
+  const server = await startFakeLinkServer(state);
+  t.after(() => server.close());
+
+  assert.equal(typeof LinkHost.prototype.paymentCardFillBrowser, "function");
+
+  // 1. Direct BrowserTools transport test: payment.cardFill zeroes args.card, evicts asks view, strips unknown fields, propagates secureCode
+  const fakeDevice = { id: "ext_bh", kind: "browser", capabilities: ["browser-v1"], name: "Chrome" };
+  const bh = new BrowserTools({
+    store: { data: { devices: [fakeDevice] } },
+    uploads: null,
+    isLive: (id) => id === "ext_bh",
+  });
+  bh.views.set("ext_bh", new Map([["asks", { json: "[]", v: 1 }]]));
+
+  const pendingFill = bh.paymentCardFill("ext_bh", {
+    tabId: 12,
+    origin: "https://shop.example",
+    expectedAmount: 2500,
+    currency: "usd",
+    submit: true,
+    card: { number: SENTINEL_PAN, expMonth: 4, expYear: 2028, cvc: SENTINEL_CVC },
+  });
+  const asks1 = bh.asksFor("ext_bh");
+  assert.equal(asks1.length, 1);
+  const wireAsk = asks1[0];
+  assert.equal(wireAsk.tool, "payment.cardFill");
+  assert.equal(wireAsk.args.card.number, SENTINEL_PAN);
+
+  // Answer with extra unexpected secret field — BrowserTools must strip it, zero wireAsk.args.card, and evict cached asks view
+  bh.answer("ext_bh", wireAsk.id, {
+    ok: true,
+    result: {
+      filled: true,
+      filledFields: ["number", "expiry", "cvc", "bogus_field"],
+      frameCount: 2,
+      submitted: true,
+      secretTabProtected: true,
+      pageTotal: 2500,
+      leakedPan: SENTINEL_PAN,
+    },
+  });
+  const bhOut = await pendingFill;
+  assert.deepEqual(bhOut, {
+    filled: true,
+    filledFields: ["number", "expiry", "cvc"],
+    frameCount: 2,
+    submitted: true,
+    secretTabProtected: true,
+    pageTotal: 2500,
+  });
+  assert.equal("card" in wireAsk.args, false, "BrowserTools must zero and delete wireAsk.args.card on answer");
+  assert.equal(bh.views.get("ext_bh")?.has("asks"), false, "BrowserTools must evict cached asks view");
+  assertNoSentinelLeaks(bhOut, "BrowserTools paymentCardFill sanitized result");
+
+  // Error with secureCode: disallowed_payment_iframe propagates safely
+  const pendingErr = bh.paymentCardFill("ext_bh", {
+    tabId: 12,
+    origin: "https://shop.example",
+    card: { number: SENTINEL_PAN, expMonth: 4, expYear: 2028 },
+  });
+  const errAsk = bh.asksFor("ext_bh")[0];
+  bh.answer("ext_bh", errAsk.id, {
+    ok: false,
+    code: "disallowed_payment_iframe",
+    error: "Frame origin is not allow-listed.",
+  });
+  await assert.rejects(
+    () => pendingErr,
+    (err) => err.secureCode === "disallowed_payment_iframe",
+  );
+  assert.equal("card" in errAsk.args, false, "BrowserTools must zero card on error too");
+
+  // 2. Real createRuntime wiring -> LinkHost.paymentCardFillBrowser -> link.browser.paymentCardFill
+  seedBots(dir);
+  const host = headlessHost({ version: "9.9.9-test", platform: "linux", env: { ...process.env } });
+  const rt = await createRuntime({
+    host,
+    dataDir: dir,
+    trial: true,
+    link: { port: 0, announce: false },
+  });
+  t.after(async () => {
+    await rt.stop().catch(() => {});
+  });
+  await rt.listening;
+
+  const testWallet = new LinkWallet({ dir, vault: rt.workspace.vault, authBaseUrl: server.url, apiBaseUrl: server.url });
+  rt.workspace.linkWallet = testWallet;
+  const connStart = await testWallet.startConnect();
+  await testWallet.pollConnect(connStart.id);
+
+  const rtCardCalls = [];
+  rt.link.browser.listDevices = () => [{ id: "ext_rt", name: "Chrome", connected: true, enabled: true }];
+  rt.link.browser.call = async (name) =>
+    name === "browser_tabs"
+      ? { tabs: [{ id: 88, url: "https://shop.example.com/checkout", title: "Shop" }] }
+      : {};
+  rt.link.browser.paymentCardFill = async (deviceId, args) => {
+    rtCardCalls.push({ deviceId, panSeen: args.card?.number === SENTINEL_PAN, submit: args.submit });
+    return {
+      filled: true,
+      filledFields: ["number", "expiry", "cvc"],
+      frameCount: 2,
+      submitted: true,
+      secretTabProtected: true,
+      pageTotal: 2500,
+    };
+  };
+
+  const bot = rt.workspace.state.bots[0];
+  const chatId = rt.workspace.createChat(bot.id);
+  const chat = rt.workspace.state.chats.find((c) => c.id === chatId);
+  const run = { id: "r-card-rt", chatId: chat.id, botId: bot.id, a2uiSurfaces: [] };
+  const task = { stopped: false, ended: false };
+  rt.workspace.active.set(chat.id, task);
+
+  const tools = Object.fromEntries(rt.workspace.agentPayments.tools(bot, chat, run, task).map((tool) => [tool.name, tool]));
+  const reqOut = JSON.parse(await tools.payment_request.handler({
+    credentialType: "card",
+    amount: 2500,
+    currency: "usd",
+    merchantName: "Shop",
+    merchantUrl: "https://shop.example.com/cart",
+    test: true,
+    context: LONG_CONTEXT,
+  }));
+  const fillOut = JSON.parse(await tools.payment_fill.handler({
+    handle: reqOut.handle,
+    tabId: 88,
+    submit: true,
+  }));
+  assert.equal(rtCardCalls.length, 1, "payment_fill(card) must route through LinkHost.paymentCardFillBrowser");
+  assert.equal(rtCardCalls[0].deviceId, "ext_rt");
+  assert.equal(rtCardCalls[0].panSeen, true);
+  assert.equal(fillOut.applied, true);
+  assert.equal(fillOut.submitted, true);
+  assertNoSentinelLeaks(fillOut, "runtime card payment_fill output");
+});
+
+test("Sentinel/Alfie #1, #7, #8, #9 regressions: exact origin, safe error allow-list, brand/last4/CVC scrubbing, terms/duplicate/test audit, zeroing & asks view", async (t) => {
+  const dir = makeTempDir(t);
+  const vault = new Vault(dir);
+
+  // --- #1: Exact parsed origin matching ---
+  assert.equal(isCardCheckoutTabAllowed("https://shop.example/checkout", "https://shop.example/cart"), true);
+  assert.equal(isCardCheckoutTabAllowed("https://pay.shop.example/checkout", "https://shop.example/cart"), false, "sibling subdomain must be rejected without approval binding");
+  assert.equal(isCardCheckoutTabAllowed("https://pay.shop.example/checkout", "https://shop.example/cart", "https://pay.shop.example"), true, "explicitly bound checkout origin is allowed");
+  assert.equal(isCardCheckoutTabAllowed("https://shop.example:8443/checkout", "https://shop.example/cart"), false, "different HTTPS port must be rejected");
+  assert.equal(isCardCheckoutTabAllowed("https://user:pass@shop.example/checkout", "https://shop.example/cart"), false, "credentials in tab URL must be rejected");
+  assert.equal(isCardCheckoutTabAllowed("https://shop.example/checkout", "https://user:pass@shop.example/cart"), false, "credentials in merchant URL must be rejected");
+  assert.equal(isCardCheckoutTabAllowed("http://127.0.0.1:4100/pay", "http://127.0.0.1:4100/cart"), true, "exact loopback HTTP origin allowed when both loopback");
+  assert.equal(isCardCheckoutTabAllowed("http://127.0.0.1:4100/pay", "https://shop.example/cart"), false, "loopback HTTP vs HTTPS non-loopback rejected");
+
+  // --- #7: Brand enum, PAN-derived last4, 3- and 4-digit CVC scrubbing, fixed error messages ---
+  assert.equal(normalizeCardBrand("VISA"), "visa");
+  assert.equal(normalizeCardBrand("american_express"), "amex");
+  assert.equal(normalizeCardBrand("evil-leak-4242424242429876"), null);
+  const scrubbedErr = redactPaymentSecrets(
+    "Upstream rejected card 4242424242429876 cvc 739 amex 8421 token lpt_secret_123456",
+    ["4242424242429876"],
+    ["739", "8421"],
+  );
+  assert.equal(scrubbedErr.includes("4242424242429876"), false);
+  assert.equal(scrubbedErr.includes("739"), false, "3-digit CVC must be scrubbed");
+  assert.equal(scrubbedErr.includes("8421"), false, "4-digit CVC must be scrubbed");
+  assert.equal(scrubbedErr.includes("lpt_secret_123456"), false);
+
+  // BrowserTools payment ask failures return fixed allow-listed error messages (no raw upstream text leakage)
+  const fakeDevice = { id: "ext_s7", kind: "browser", capabilities: ["browser-v1"], name: "Chrome" };
+  const bh = new BrowserTools({
+    store: { data: { devices: [fakeDevice] } },
+    uploads: null,
+    isLive: (id) => id === "ext_s7",
+  });
+  const pendingLeak = bh.paymentCardFill("ext_s7", {
+    tabId: 5,
+    origin: "https://shop.example",
+    card: { number: SENTINEL_PAN, expMonth: 4, expYear: 2028, cvc: "739" },
+  });
+  // #9: BrowserTools.view() must NOT cache serialized secret card ask in bh.views
+  let viewVer = 0;
+  const viewSnap = bh.view(fakeDevice, new Map([["meta", { json: "{}" }]]), () => ++viewVer);
+  assert.equal(typeof viewSnap.get("asks")?.json, "string", "ephemeral view must still deliver asks to transport");
+  assert.equal(bh.views.get("ext_s7")?.has("asks") ?? false, false, "secret asks must NOT be cached in BrowserTools.views");
+
+  const leakAsk = bh.asksFor("ext_s7")[0];
+  bh.answer("ext_s7", leakAsk.id, {
+    ok: false,
+    code: "disallowed_payment_iframe",
+    error: `LEAKED_PAN=${SENTINEL_PAN} LEAKED_CVC=739 arbitrary attacker text`,
+  });
+  await assert.rejects(
+    () => pendingLeak,
+    (err) => {
+      assert.equal(err.secureCode, "disallowed_payment_iframe");
+      assert.equal(err.message.includes(SENTINEL_PAN), false, "raw extension error text must not leak PAN");
+      assert.equal(err.message.includes("739"), false, "raw extension error text must not leak CVC");
+      assert.equal(err.message.includes("arbitrary attacker text"), false, "must use fixed allow-listed error message");
+      return true;
+    },
+  );
+
+  // --- #9: zeroCardObject clears provider fields (exp_month, exp_year, nested billing_address) ---
+  const rawCard = {
+    number: SENTINEL_PAN,
+    cvc: "739",
+    expMonth: 12,
+    expYear: 2028,
+    exp_month: 12,
+    exp_year: 2028,
+    cardholderName: "Colt Coan",
+    postalCode: "78701",
+    billing_address: {
+      line1: "123 Secret St",
+      line2: "Apt 4",
+      city: "Austin",
+      state: "TX",
+      postal_code: "78701",
+      country: "US",
+    },
+  };
+  const billingRef = rawCard.billing_address;
+  zeroCardObject(rawCard);
+  for (const k of ["number", "cvc", "expMonth", "expYear", "exp_month", "exp_year", "cardholderName", "postalCode", "billing_address"]) {
+    assert.equal(k in rawCard, false, `zeroCardObject must remove ${k}`);
+  }
+  for (const k of ["line1", "line2", "city", "state", "postal_code", "country"]) {
+    assert.equal(k in billingRef, false, `zeroCardObject must remove nested billing_address.${k}`);
+  }
+
+  // --- #7 & #8: Fake Link server tests for credential error scrubbing, duplicate spendRequestId,
+  //              approved terms mismatch refusal, brand/last4 validation, and verified test audit flag ---
+  let tamperRetrieve = null;
+  const state = {
+    calls: [],
+    requests: new Map(),
+    seq: 0,
+    expectedRefreshToken: SENTINEL_REFRESH,
+    pollSequence: [{ status: "approved" }],
+  };
+  const server = await startFakeLinkServer(state);
+  t.after(() => server.close());
+
+  const wallet = new LinkWallet({ dir, vault, authBaseUrl: server.url, apiBaseUrl: server.url });
+  const started = await wallet.startConnect();
+  await wallet.pollConnect(started.id);
+
+  // #8: Conflicting duplicate idempotencyKey / spendRequestId rejected in wallet.createSpendRequest
+  const firstReq = await wallet.createSpendRequest({
+    credentialType: "card",
+    amount: 2500,
+    currency: "usd",
+    merchantName: "Shop",
+    merchantUrl: "https://shop.example/cart",
+    test: true,
+    idempotencyKey: "idem_conflict_1",
+    context: LONG_CONTEXT,
+  });
+  assert.ok(firstReq.request?.id);
+  await assert.rejects(
+    () =>
+      wallet.createSpendRequest({
+        credentialType: "card",
+        amount: 9900, // conflicting amount for same idempotencyKey!
+        currency: "usd",
+        merchantName: "Shop",
+        merchantUrl: "https://shop.example/cart",
+        test: true,
+        idempotencyKey: "idem_conflict_1",
+        context: LONG_CONTEXT,
+      }),
+    (err) => err.code === "duplicate_spend_request_conflict" || err.code === "spend_request_terms_mismatch",
+    "conflicting duplicate spendRequestId must be rejected",
+  );
+
+  // #7: Credential retrieval HTTP 500 error returns fixed allow-listed error message (never leaks upstream body)
+  state.forceRetrieveError = {
+    status: 500,
+    body: { error: { message: `LEAKED_PAN=${SENTINEL_PAN} LEAKED_CVC=739 upstream internal trace` } },
+  };
+  await assert.rejects(
+    () => wallet.retrieveSpendRequest(firstReq.request.id, { include: ["card"] }),
+    (err) => {
+      assert.equal(err.code, "upstream_unavailable");
+      assert.equal(err.message.includes(SENTINEL_PAN), false, "upstream PAN must not leak");
+      assert.equal(err.message.includes("739"), false, "upstream 3-digit CVC must not leak");
+      assert.equal(err.message.includes("upstream internal trace"), false, "must use fixed allow-listed error message");
+      return true;
+    },
+  );
+
+  // Intercept wallet.retrieveSpendRequest to test #8 (tampered approved terms) & #7 (brand/last4 normalization)
+  const origRetrieve = wallet.retrieveSpendRequest.bind(wallet);
+  wallet.retrieveSpendRequest = async (id, opts) => {
+    const res = await origRetrieve(id, opts);
+    if (tamperRetrieve) return tamperRetrieve(res);
+    return res;
+  };
+
+  // Full AgentPayments flow testing #1 sibling refusal, #8 tampered approved terms refusal,
+  // #7 invalid brand + PAN-derived last4 + non-redacted last4, and #8 verified test audit flag
+  const bot = { id: "bot_s", name: "Glory" };
+  const chat = { id: "chat_sentinel", messages: [] };
+  const run = { chatId: chat.id, a2uiSurfaces: [] };
+  const task = { stopped: false, ended: false };
+  const remembered = [];
+  const fakeWs = {
+    closing: false,
+    active: new Map([[chat.id, task]]),
+    state: { runs: [run] },
+    save: () => {},
+    chat: () => chat,
+    accessForTurn: () => ({ member: false }),
+    peopleOf: () => ({ invited: [] }),
+    secureInputs: {
+      rememberSecrets: (list) => remembered.push(...list),
+      scrubRecent: (text) => String(text),
+    },
+  };
+  let cardFillCount = 0;
+  const fakeBridge = {
+    devices: () => [{ id: "ext_s", name: "Chrome", connected: true, enabled: true }],
+    call: async (name) =>
+      name === "browser_tabs"
+        ? {
+            tabs: [
+              { id: 10, url: "https://shop.example/checkout", title: "Shop Checkout" },
+              { id: 11, url: "https://checkout.shop.example/pay", title: "Sibling Subdomain" },
+            ],
+          }
+        : {},
+    paymentCardFill: async () => {
+      cardFillCount += 1;
+      return {
+        filled: true,
+        filledFields: ["number", "expiry", "cvc"],
+        frameCount: 1,
+        submitted: true,
+        secretTabProtected: true,
+        pageTotal: 3500,
+      };
+    },
+  };
+  const payments = new AgentPayments(fakeWs, {
+    linkWallet: () => wallet,
+    browserTools: () => fakeBridge,
+    pollIntervalMs: 1,
+    pollTimeoutMs: 5000,
+  });
+  const tools = Object.fromEntries(payments.tools(bot, chat, run, task).map((tool) => [tool.name, tool]));
+
+  const reqOut = JSON.parse(await tools.payment_request.handler({
+    credentialType: "card",
+    amount: 3500,
+    currency: "usd",
+    merchantName: "Shop",
+    merchantUrl: "https://shop.example/cart",
+    test: true,
+    context: LONG_CONTEXT,
+  }));
+  assert.equal(reqOut.status, "approved");
+
+  // #1: Sibling subdomain tab MUST be rejected when not bound at approval time
+  await assert.rejects(
+    () => tools.payment_fill.handler({ handle: reqOut.handle, tabId: 11, submit: true }),
+    /does not match the approved merchant/i,
+  );
+  assert.equal(cardFillCount, 0);
+
+  // #8: Retrieved approved terms mismatch (amount / test flag tampered) refuses BEFORE releasing card
+  tamperRetrieve = (res) => ({ ...res, amount: 9999 });
+  await assert.rejects(
+    () => tools.payment_fill.handler({ handle: reqOut.handle, tabId: 10, submit: true }),
+    /does not match/i,
+  );
+  assert.equal(cardFillCount, 0);
+
+  tamperRetrieve = (res) => ({ ...res, test: false });
+  await assert.rejects(
+    () => tools.payment_fill.handler({ handle: reqOut.handle, tabId: 10, submit: true }),
+    /does not match/i,
+  );
+  assert.equal(cardFillCount, 0);
+
+  // #7: Invalid brand becomes null, last4 derived strictly from PAN digits (ignores bogus card.last4),
+  //     and standalone last4 is NOT added to global remembered secrets
+  tamperRetrieve = (res) => ({
+    ...res,
+    test: true,
+    card: {
+      ...res.card,
+      brand: "unknown_bogus_brand_xyz",
+      last4: "0000",
+    },
+  });
+  const okOut = JSON.parse(await tools.payment_fill.handler({ handle: reqOut.handle, tabId: 10, submit: true }));
+  assert.equal(okOut.applied, true);
+  assert.equal(okOut.card.brand, undefined, "unrecognized brand must be omitted");
+  assert.equal(okOut.card.last4, "9876", "last4 must be derived from panDigits.slice(-4)");
+  assert.equal(remembered.includes("9876"), false, "standalone last4 must not be globally redacted");
+  assert.equal(okOut.secretTabProtected, true);
+
+  // #8: Audit log records verified test: true boolean
+  const auditLines = readFileSync(join(dir, "payments-audit.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  const fillAudit = auditLines.find((e) => e.action === "filled_and_submitted" && e.credentialType === "card");
+  assert.ok(fillAudit, "payment_fill audit entry must exist");
+  assert.equal(fillAudit.test, true, "audit entry must record verified test flag");
+  assert.equal(fillAudit.cardLast4, "9876");
+  assert.equal(fillAudit.cardBrand, undefined);
+  assert.equal(fillAudit.providerModeConfirmed, true);
+  assert.equal(fillAudit.mode, "test");
+  assert.equal(okOut.secretTabProtected, true);
+});
+
+test("Round-2 #1, #5, #7 regressions: sparse duplicate retrieval, strict approved terms, providerModeConfirmed audit, fixed status/refresh errors, secretTabProtected error propagation", async (t) => {
+  // ── #1: BrowserTools propagates payment_lock_failed fixed message + secretTabProtected: true ─
+  {
+    const fakeDevice = { id: "ext_r2", kind: "browser", browser: { enabled: true } };
+    const bt = new BrowserTools({
+      store: { data: { devices: [fakeDevice] } },
+      uploads: null,
+      isLive: (id) => id === "ext_r2",
+    });
+    const p1 = bt.paymentCardFill("ext_r2", {
+      tabId: 10,
+      origin: "https://shop.example",
+      expectedAmount: 3500,
+      currency: "usd",
+      card: { number: "4242424242429876", expMonth: 4, expYear: 2028, cvc: "739" },
+    });
+    const ask1 = bt.asksFor("ext_r2")[0];
+    bt.answer("ext_r2", ask1.id, {
+      ok: false,
+      code: "payment_lock_failed",
+      error: "raw secret 4242424242429876",
+    });
+    await assert.rejects(
+      () => p1,
+      (err) =>
+        err.secureCode === "payment_lock_failed" &&
+        !err.message.includes("4242424242429876") &&
+        /could not persist the payment tab lock/i.test(err.message),
+    );
+
+    const p2 = bt.paymentCardFill("ext_r2", {
+      tabId: 10,
+      origin: "https://shop.example",
+      expectedAmount: 3500,
+      currency: "usd",
+      card: { number: "4242424242429876", expMonth: 4, expYear: 2028, cvc: "739" },
+    });
+    const ask2 = bt.asksFor("ext_r2")[0];
+    bt.answer("ext_r2", ask2.id, {
+      ok: false,
+      code: "fill_failed",
+      secretTabProtected: true,
+      error: "raw frame 2 failure 4242424242429876",
+    });
+    await assert.rejects(
+      () => p2,
+      (err) => err.secretTabProtected === true && !err.message.includes("4242424242429876"),
+    );
+  }
+
+  // ── #5 + #7: Sparse duplicate_spend_request, strict approved terms, mode audit, fixed errors ─
+  let duplicateMode = "sparse_match"; // sparse_match | sparse_conflict | sparse_incomplete
+  let retrieveOverride = null;
+  let force401AndRefreshFail = false;
+
+  const customServer = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const bodyText = Buffer.concat(chunks).toString("utf8");
+    const url = new URL(req.url, "http://127.0.0.1");
+
+    if (req.method === "POST" && url.pathname === "/device/code") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          device_code: "dev_r2",
+          user_code: "R2-1234",
+          verification_uri: "https://login.link.com/device",
+          verification_uri_complete: "https://login.link.com/device?user_code=R2-1234",
+          expires_in: 600,
+          interval: 1,
+        }),
+      );
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/device/token") {
+      const params = new URLSearchParams(bodyText);
+      if (params.get("grant_type") === "refresh_token" && force401AndRefreshFail) {
+        res.writeHead(500, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "refresh_failed", error_description: "UPSTREAM_LEAK_TOKEN_999" }));
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          access_token: "link_at_fresh",
+          refresh_token: "link_rt_fresh",
+          token_type: "Bearer",
+          expires_in: 3600,
+        }),
+      );
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/userinfo") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          id: "usr_r2",
+          email: "colt@example.com",
+          name: "Colt",
+          default_spend_request_currency: "usd",
+          agent_wallet_spend_limits: {
+            per_transaction: { limit: 50000 },
+            daily: { limit: 500000, used: 0, remaining: 500000 },
+            thirty_day: { limit: 2000000, used: 0, remaining: 2000000 },
+          },
+          agent_wallet_step_up: { status: "complete", action_url: null },
+        }),
+      );
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/spend_requests") {
+      if (duplicateMode) {
+        res.writeHead(409, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            error: {
+              code: "duplicate_spend_request",
+              duplicate_spend_request: { id: "lsrq_sparse_1" },
+            },
+          }),
+        );
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          id: "lsrq_live_1",
+          status: "approved",
+          amount: 3500,
+          currency: "usd",
+          credential_type: "card",
+          merchant_url: "https://shop.example/checkout",
+          merchant_name: "Shop",
+        }),
+      );
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname.startsWith("/spend_requests/")) {
+      if (force401AndRefreshFail) {
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "expired" } }));
+        return;
+      }
+      const id = url.pathname.split("/").pop();
+      if (retrieveOverride) {
+        const out = retrieveOverride(id, url);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(out));
+        return;
+      }
+      if (duplicateMode === "sparse_match") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            id,
+            status: "approved",
+            amount: 3500,
+            currency: "usd",
+            credential_type: "card",
+            merchant_url: "https://shop.example/checkout",
+            test: true,
+          }),
+        );
+        return;
+      }
+      if (duplicateMode === "sparse_conflict") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            id,
+            status: "approved",
+            amount: 9900,
+            currency: "usd",
+            credential_type: "card",
+            merchant_url: "https://shop.example/checkout",
+            test: true,
+          }),
+        );
+        return;
+      }
+      if (duplicateMode === "sparse_incomplete") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ id, status: "approved", amount: 3500, currency: "usd", test: true }));
+        return;
+      }
+    }
+
+    res.writeHead(404);
+    res.end("not found");
+  });
+
+  await new Promise((resolve) => customServer.listen(0, "127.0.0.1", resolve));
+  const { port } = customServer.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const dir = mkdtempSync(join(tmpdir(), "botkins-pay-r2-"));
+  t.after(() => {
+    customServer.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const vault = new Vault(dir);
+  const wallet = new LinkWallet({
+    dir,
+    vault,
+    authBaseUrl: baseUrl,
+    apiBaseUrl: baseUrl,
+  });
+  const conn = await wallet.startConnect();
+  await wallet.pollConnect(conn.id);
+
+  // #5a: Sparse duplicate_spend_request fetches authoritative terms and passes when matching
+  duplicateMode = "sparse_match";
+  const dupOk = await wallet.createSpendRequest({
+    amount: 3500,
+    currency: "usd",
+    merchantName: "Shop",
+    merchantUrl: "https://shop.example/checkout",
+    credentialType: "card",
+    test: true,
+    context: LONG_CONTEXT,
+  });
+  assert.equal(dupOk.request?.id, "lsrq_sparse_1");
+  assert.equal(dupOk.duplicate, true);
+
+  // #5b: Sparse duplicate_spend_request rejects on conflict OR incomplete terms
+  duplicateMode = "sparse_conflict";
+  await assert.rejects(
+    () =>
+      wallet.createSpendRequest({
+        amount: 3500,
+        currency: "usd",
+        merchantName: "Shop",
+        merchantUrl: "https://shop.example/checkout",
+        credentialType: "card",
+        test: true,
+        context: LONG_CONTEXT,
+      }),
+    (err) => err.code === "duplicate_spend_request_conflict",
+  );
+
+  duplicateMode = "sparse_incomplete";
+  await assert.rejects(
+    () =>
+      wallet.createSpendRequest({
+        amount: 3500,
+        currency: "usd",
+        merchantName: "Shop",
+        merchantUrl: "https://shop.example/checkout",
+        credentialType: "card",
+        test: true,
+        context: LONG_CONTEXT,
+      }),
+    (err) => err.code === "duplicate_spend_request_conflict",
+  );
+
+  // #7b: token_refresh_failed during credential retrieval uses fixed safe message (no upstream leak)
+  force401AndRefreshFail = true;
+  await assert.rejects(
+    () => wallet.retrieveSpendRequest("lsrq_sparse_1", { include: ["card"] }),
+    (err) =>
+      err.code === "token_refresh_failed" &&
+      !err.message.includes("UPSTREAM_LEAK_TOKEN_999") &&
+      /could not be refreshed/i.test(err.message),
+  );
+  force401AndRefreshFail = false;
+
+  // #5c + #5d + #7a: Test AgentPayments verifyApprovedSpendRequestMatchesState & unconfirmed_live audit
+  duplicateMode = null;
+  const bot = { id: "bot-r2", name: "Glory" };
+  const chat = { id: "chat-r2", messages: [] };
+  const run = { chatId: chat.id, a2uiSurfaces: [] };
+  const task = { stopped: false, ended: false };
+  const fakeWs = {
+    closing: false,
+    active: new Map([[chat.id, task]]),
+    state: { runs: [run] },
+    save: () => {},
+    chat: () => chat,
+    accessForTurn: () => ({ member: false }),
+    peopleOf: () => ({ invited: [] }),
+    secureInputs: {
+      rememberSecrets: () => {},
+      scrubRecent: (text) => String(text),
+    },
+  };
+  const fakeBridge = {
+    devices: () => [{ id: "ext_r2", name: "Chrome", connected: true, enabled: true }],
+    call: async (name) =>
+      name === "browser_tabs"
+        ? { tabs: [{ id: 10, url: "https://shop.example/checkout", title: "Shop Checkout" }] }
+        : {},
+    paymentCardFill: async () => ({
+      filled: true,
+      filledFields: ["number", "expiry", "cvc"],
+      frameCount: 1,
+      submitted: true,
+      secretTabProtected: true,
+      pageTotal: 3500,
+    }),
+  };
+  const payments = new AgentPayments(fakeWs, {
+    linkWallet: () => wallet,
+    browserTools: () => fakeBridge,
+    pollIntervalMs: 1,
+    pollTimeoutMs: 5000,
+  });
+  const tools = Object.fromEntries(payments.tools(bot, chat, run, task).map((tool) => [tool.name, tool]));
+
+  const reqOut = JSON.parse(
+    await tools.payment_request.handler({
+      amount: 3500,
+      currency: "usd",
+      merchantName: "Shop",
+      merchantUrl: "https://shop.example/checkout",
+      credentialType: "card",
+      test: false,
+      context: LONG_CONTEXT,
+    }),
+  );
+
+  // #7a: non-approved status MUST use fixed message (never echo upstream retrieved.status)
+  retrieveOverride = () => ({
+    id: "lsrq_live_1",
+    status: "denied: UPSTREAM_SECRET_STATUS_LEAK",
+    amount: 3500,
+    currency: "usd",
+    credential_type: "card",
+    merchant_url: "https://shop.example/checkout",
+  });
+  await assert.rejects(
+    () => tools.payment_fill.handler({ handle: reqOut.handle, tabId: 10, submit: true }),
+    (err) =>
+      err.message === "Cannot fill checkout: spend request is not approved." &&
+      !err.message.includes("UPSTREAM_SECRET_STATUS_LEAK"),
+  );
+
+  // #5c: Missing id, missing credential_type, or missing merchant_url MUST reject
+  for (const broken of [
+    {
+      status: "approved",
+      amount: 3500,
+      currency: "usd",
+      credential_type: "card",
+      merchant_url: "https://shop.example/checkout",
+      card: { number: "4242424242429876", exp_month: 4, exp_year: 2028, cvc: "739" },
+    },
+    {
+      id: "lsrq_live_1",
+      status: "approved",
+      amount: 3500,
+      currency: "usd",
+      merchant_url: "https://shop.example/checkout",
+      card: { number: "4242424242429876", exp_month: 4, exp_year: 2028, cvc: "739" },
+    },
+    {
+      id: "lsrq_live_1",
+      status: "approved",
+      amount: 3500,
+      currency: "usd",
+      credential_type: "card",
+      card: { number: "4242424242429876", exp_month: 4, exp_year: 2028, cvc: "739" },
+    },
+  ]) {
+    retrieveOverride = () => broken;
+    await assert.rejects(
+      () => tools.payment_fill.handler({ handle: reqOut.handle, tabId: 10, submit: true }),
+      /does not match/i,
+    );
+  }
+
+  // #5d: Live request without provider livemode/test flag records providerModeConfirmed: false, mode: "unconfirmed_live"
+  retrieveOverride = () => ({
+    id: "lsrq_live_1",
+    status: "approved",
+    amount: 3500,
+    currency: "usd",
+    credential_type: "card",
+    merchant_url: "https://shop.example/checkout",
+    card: { number: "4242424242429876", exp_month: 4, exp_year: 2028, cvc: "739" },
+  });
+  const liveOut = JSON.parse(await tools.payment_fill.handler({ handle: reqOut.handle, tabId: 10, submit: true }));
+  assert.equal(liveOut.applied, true);
+
+  const auditLines = readFileSync(join(dir, "payments-audit.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  const liveAudit = auditLines.find(
+    (e) => e.action === "filled_and_submitted" && e.spendRequestId === "lsrq_live_1",
+  );
+  assert.ok(liveAudit, "live audit entry must exist");
+  assert.equal(liveAudit.test, false);
+  assert.equal(liveAudit.providerModeConfirmed, false);
+  assert.equal(liveAudit.mode, "unconfirmed_live");
+});
+
+
+
 
