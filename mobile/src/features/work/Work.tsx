@@ -5,18 +5,18 @@
 // projects or tasks. Activity is a page of its own, opened by the icon beside the plus.
 import { type Href, router } from "expo-router";
 import { MenuView } from "@react-native-menu/menu";
-import { Activity as ActivityIcon, ChevronDown, CircleDashed, FolderClosed, Plus, Trash2, Workflow as WorkflowIcon } from "lucide-react-native";
-import { memo, useCallback, useDeferredValue, useMemo, useState } from "react";
+import { Activity as ActivityIcon, CircleDashed, FolderClosed, Plus, Trash2, Workflow as WorkflowIcon } from "lucide-react-native";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, ScrollView, StyleSheet, Switch, View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
 import { projectColor } from "@/features/projects/colors";
 import type { Bot, BotTask, ChatSchedule, ChatSummary, Panel, Project, Workflow, WorkflowRun } from "@/link/types";
 import { type RoutineEntry, useBots, useCan, useChats, useMember, usePart, useRoutines, useWorkflowRuns, useWorkflows } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { usePrefs } from "@/state/prefs";
-import { useApp } from "@/state/store";
+import { type AutomationsView, setPrefs, usePrefs } from "@/state/prefs";
+import { showToast, useApp } from "@/state/store";
 import { ago, clockTime, upcoming } from "@/state/time";
-import { BotAvatar, Button, Chip, Dot, EmptyState, Glass, Group, haptic, HoldMenu, IconButton, IconTile, Label, Loading, LoadingGrid, Mascot, Page, radius, Row, space, switchColors, T, Tap, tint, useFrozenWhenHidden, useTabReady, useTheme } from "@/ui";
+import { BotAvatar, Button, Chip, Dot, EmptyState, Glass, Group, haptic, HoldMenu, IconButton, IconTile, Label, LiquidSegmented, Loading, LoadingGrid, Mascot, Page, radius, Row, space, switchColors, T, Tap, tint, useFrozenWhenHidden, useTabReady, useTheme } from "@/ui";
 import { isFinished, routineName, routineSubtitle, SplitRow, taskSubtitle } from "./bits";
 import { buildNotifyTargetView } from "./notifyTargets";
 import { cronLabel, scheduleLabel } from "./cron";
@@ -639,9 +639,19 @@ export default function Work() {
   );
 }
 
+const AUTOMATION_VIEWS: readonly { value: AutomationsView; label: string }[] = [
+  { value: "routines", label: "Routines" },
+  { value: "workflows", label: "Workflows" },
+];
+
 /** Every routine, Today panels that refresh themselves, and schedules made in a chat (the route `/work/routines`). */
 export function RoutinesPage() {
-  const [focus, setFocus] = useState<"Routines" | "Workflows">("Routines");
+  const defaultView = usePrefs((prefs) => prefs.automationsDefault) ?? "routines";
+  const [focus, setFocus] = useState<AutomationsView>(defaultView);
+  const touched = useRef(false);
+  useEffect(() => {
+    if (!touched.current) setFocus(defaultView);
+  }, [defaultView]);
   const workflows = useWorkflows();
   const runs = useWorkflowRuns();
   const { colors } = useTheme();
@@ -651,13 +661,37 @@ export function RoutinesPage() {
   const routines = useRoutines();
   const canCreate = useCan("today", "create");
   const bots = useMemo(() => new Map(allBots.map((bot) => [bot.id, bot])), [allBots]);
+  const switchFocus = (next: AutomationsView) => {
+    touched.current = true;
+    setFocus(next);
+  };
+  const pickDefault = (next: AutomationsView) => {
+    touched.current = true;
+    haptic.select();
+    setPrefs({ automationsDefault: next });
+    setFocus(next);
+    showToast(next === "workflows" ? "Opens on Workflows by default" : "Opens on Routines by default");
+  };
   return (
     <Page title={
-      <MenuView title="Automations" actions={["Routines", "Workflows"].map(title => ({ id: title, title, state: focus === title ? "on" : "off" }))} onPressAction={({ nativeEvent }) => setFocus(nativeEvent.event === "Workflows" ? "Workflows" : "Routines")}>
-        <View accessible accessibilityRole="button" accessibilityLabel={focus + ", switch automation view"} style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-          <T variant="display">{focus}</T><ChevronDown size={20} color={colors.ink2} />
-        </View>
-      </MenuView>
+      <HoldMenu
+        title="Open by default"
+        actions={[
+          { id: "routines", title: "Routines", image: "clock.arrow.circlepath", state: defaultView === "routines" ? "on" : "off" },
+          { id: "workflows", title: "Workflows", image: "point.3.connected.trianglepath.dotted", state: defaultView === "workflows" ? "on" : "off" },
+        ]}
+        onPressAction={({ nativeEvent }) => pickDefault(nativeEvent.event === "workflows" ? "workflows" : "routines")}
+        style={{ alignSelf: "flex-start", maxWidth: "100%", marginBottom: 3 }}
+      >
+        <LiquidSegmented
+          options={AUTOMATION_VIEWS}
+          value={focus}
+          onChange={switchFocus}
+          size="lg"
+          accessibilityLabel="Automations"
+          accessibilityHint="Hold to choose which view opens by default"
+        />
+      </HoldMenu>
     } actions={
       <MenuView title="New automation" actions={[
         { id: "routine", title: "New routine", image: "clock.arrow.circlepath", attributes: { disabled: !canCreate } },
@@ -670,7 +704,7 @@ export function RoutinesPage() {
         <View accessible accessibilityRole="button" accessibilityLabel="New automation"><Glass style={{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" }}><Plus size={22} color={colors.ink} /></Glass></View>
       </MenuView>
     }>
-      {!synced ? <Loading /> : focus === "Routines" ? <Routines routines={routines} chats={chats} bots={bots} /> : workflows.length ? (
+      {!synced ? <Loading /> : focus === "routines" ? <Routines routines={routines} chats={chats} bots={bots} /> : workflows.length ? (
         <Group>{workflows.map(workflow => <WorkflowRow key={workflow.id} workflow={workflow} latestRun={runs.find(run => run.workflowId === workflow.id)} />)}</Group>
       ) : <EmptyState art={<Mascot size={104} state="planning" />} title="No workflows yet" action={canCreate ? "New workflow" : undefined} onAction={canCreate ? () => openWorkflow("new") : undefined} />}
     </Page>

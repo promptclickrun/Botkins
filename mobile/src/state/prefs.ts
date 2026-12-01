@@ -74,9 +74,12 @@ export type Prefs = {
   threadsMenuMode: "auto-close" | "sticky";
   /** Saved user-dragged width (in points) for the Threads side menu on iPad; null uses the default width. */
   threadsMenuWidth: number | null;
+  /** Which view opens by default on the Automations page: Routines or Workflows. */
+  automationsDefault: AutomationsView;
 };
+export type AutomationsView = "routines" | "workflows";
 export type PanelPin = { spaceId: string; panelId: string };
-const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, textSize: 16, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, foldedProviders: [], toldNotices: [], bar: USUAL_BAR, allOrder: [], allHidden: [], homeBot: null, carouselOrders: {}, nameTag: true, mainChat: "carousel", openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null };
+const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, textSize: 16, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, foldedProviders: [], toldNotices: [], bar: USUAL_BAR, allOrder: [], allHidden: [], homeBot: null, carouselOrders: {}, nameTag: true, mainChat: "carousel", openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null, automationsDefault: "routines" };
 
 export const usePrefs = create<Prefs>(() => defaults);
 
@@ -138,6 +141,7 @@ export function readPrefs(saved: Record<string, unknown>): Prefs {
       typeof saved.threadsMenuWidth === "number" && Number.isFinite(saved.threadsMenuWidth) && saved.threadsMenuWidth > 0
         ? Math.round(Math.max(200, Math.min(600, saved.threadsMenuWidth)))
         : defaults.threadsMenuWidth,
+    automationsDefault: saved.automationsDefault === "workflows" ? "workflows" : defaults.automationsDefault,
   };
 }
 

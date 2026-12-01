@@ -158,12 +158,21 @@ export function LiquidSegmented<V extends string = string>({
   fullWidth = false,
   disabled = false,
   accessibilityLabel,
+  accessibilityHint,
   testID,
   style,
 }: NativeLiquidSegmentedProps<V>) {
   const { colors, dark, control } = useTheme();
   const reduced = useReducedMotion();
-  const minHeight = size === "sm" ? Math.max(34, control.segmented - 6) : control.segmented;
+  const minHeight =
+    size === "sm"
+      ? Math.max(34, control.segmented - 6)
+      : size === "lg"
+        ? Math.max(44, control.segmented + 4)
+        : control.segmented;
+  const inset = size === "lg" ? 4 : 3;
+  const padH = size === "sm" ? 12 : size === "lg" ? 18 : 16;
+  const textVariant = size === "lg" ? "headline" : "subhead";
   const slop = slopFor(minHeight);
   const count = Math.max(1, options.length);
   const activeIndex = Math.max(
@@ -171,21 +180,42 @@ export function LiquidSegmented<V extends string = string>({
     options.findIndex((item) => item.value === value),
   );
 
+  const segments = useRef<Array<{ x: number; width: number } | undefined>>([]);
+  if (segments.current.length !== options.length) {
+    segments.current.length = options.length;
+  }
+
   const trackWidth = useSharedValue(0);
   const position = useSharedValue(activeIndex);
+  const lensX = useSharedValue(-1);
+  const lensW = useSharedValue(0);
   const lift = useSharedValue(1);
 
   useEffect(() => {
     position.value = reduced ? activeIndex : withSpring(activeIndex, LIQUID_SPRING.glide);
-  }, [activeIndex, reduced, position]);
+    const seg = segments.current[activeIndex];
+    if (!seg) return;
+    const nextX = seg.x + inset;
+    const nextW = Math.max(0, seg.width - inset * 2);
+    if (reduced || lensX.value < 0) {
+      lensX.value = nextX;
+      lensW.value = nextW;
+    } else {
+      lensX.value = withSpring(nextX, LIQUID_SPRING.glide);
+      lensW.value = withSpring(nextW, LIQUID_SPRING.glide);
+    }
+  }, [activeIndex, reduced, inset, position, lensX, lensW]);
 
-  const lensStyle = useAnimatedStyle(() => ({
-    width: Math.max(0, trackWidth.value / count - 6),
-    transform: [
-      { translateX: position.value * (trackWidth.value / count) + 3 },
-      { scale: lift.value },
-    ],
-  }), [count]);
+  const lensStyle = useAnimatedStyle(() => {
+    const hasMeasured = lensX.value >= 0 && lensW.value > 0;
+    return {
+      width: hasMeasured ? lensW.value : Math.max(0, trackWidth.value / count - inset * 2),
+      transform: [
+        { translateX: hasMeasured ? lensX.value : position.value * (trackWidth.value / count) + inset },
+        { scale: lift.value },
+      ],
+    };
+  }, [count, inset]);
 
   return (
     <Glass
@@ -204,6 +234,7 @@ export function LiquidSegmented<V extends string = string>({
         testID={testID}
         accessibilityRole="tablist"
         accessibilityLabel={accessibilityLabel}
+        accessibilityHint={accessibilityHint}
         onLayout={(event) => {
           trackWidth.value = event.nativeEvent.layout.width;
         }}
@@ -214,12 +245,12 @@ export function LiquidSegmented<V extends string = string>({
           style={[
             {
               position: "absolute",
-              top: 3,
-              bottom: 3,
+              top: inset,
+              bottom: inset,
               borderRadius: radius.pill,
-              backgroundColor: dark ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.88)",
+              backgroundColor: dark ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.92)",
               borderWidth: StyleSheet.hairlineWidth,
-              borderColor: dark ? "rgba(255,255,255,0.34)" : "rgba(255,255,255,0.96)",
+              borderColor: dark ? "rgba(255,255,255,0.34)" : "rgba(15,23,42,0.06)",
               shadowColor: "#000",
               shadowOpacity: dark ? 0.24 : 0.12,
               shadowRadius: 6,
@@ -229,7 +260,7 @@ export function LiquidSegmented<V extends string = string>({
             lensStyle,
           ]}
         />
-        {options.map((option) => {
+        {options.map((option, index) => {
           const selected = option.value === value;
           return (
             <Tap
@@ -239,7 +270,16 @@ export function LiquidSegmented<V extends string = string>({
               sink={1}
               hitSlop={{ top: slop, bottom: slop }}
               accessibilityRole="tab"
+              accessibilityHint={accessibilityHint}
               accessibilityState={{ selected, disabled: !!disabled }}
+              onLayout={(event) => {
+                const { x, width } = event.nativeEvent.layout;
+                segments.current[index] = { x, width };
+                if (index === activeIndex) {
+                  lensX.value = x + inset;
+                  lensW.value = Math.max(0, width - inset * 2);
+                }
+              }}
               onPressIn={() => {
                 if (!reduced) lift.value = withSpring(1.04, LIQUID_SPRING.tactile);
               }}
@@ -251,8 +291,10 @@ export function LiquidSegmented<V extends string = string>({
               }}
               style={{
                 flex: fullWidth ? 1 : undefined,
+                flexShrink: fullWidth ? undefined : 1,
+                alignSelf: "stretch",
                 minWidth: fullWidth ? undefined : 76,
-                paddingHorizontal: size === "sm" ? 12 : 16,
+                paddingHorizontal: padH,
                 paddingVertical: 6,
                 flexDirection: "row",
                 alignItems: "center",
@@ -261,7 +303,7 @@ export function LiquidSegmented<V extends string = string>({
               }}
             >
               {option.icon}
-              <T variant="subhead" weight="600" color={selected ? "ink" : "muted"} numberOfLines={1}>
+              <T variant={textVariant} weight="600" color={selected ? "ink" : "muted"} numberOfLines={1}>
                 {option.label}
               </T>
               {typeof option.badge === "number" && option.badge > 0 && (
