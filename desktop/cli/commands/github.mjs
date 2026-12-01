@@ -90,7 +90,7 @@ export const githubCommands = {
           allowlist: { type: "string", value: "users", about: "Comma-separated extra GitHub logins allowed to summon (use 'clear' to empty)" },
         },
         async run(context) {
-          const repo = context.positionals[0];
+          const repo = context.args[0];
           if (!repo) throw usage("Provide a repository as owner/repo.");
           const patch = {};
           if (context.options.mentions !== undefined) {
@@ -110,7 +110,7 @@ export const githubCommands = {
           if (!Object.keys(patch).length) {
             throw usage("Pass at least one of --mentions, --bot, or --allowlist.");
           }
-          const updated = await context.client.call("github.setRepo", [repo, patch]);
+          const updated = await context.client.call("github.setRepo", repo, patch);
           context.print(updated, () => `Updated GitHub settings for ${repo.toLowerCase()}.`);
         },
       },
@@ -118,12 +118,12 @@ export const githubCommands = {
         summary: "Opt in or out of sending your local gh CLI token to the relay to check private repo access when no App binding exists",
         usage: "botkins github relay-token <on|off>",
         async run(context) {
-          const raw = String(context.positionals[0] ?? "").trim().toLowerCase();
+          const raw = String(context.args[0] ?? "").trim().toLowerCase();
           if (raw !== "on" && raw !== "off") {
             throw usage("Pass `on` or `off`. Off by default. When on and no Botkins Agent binding exists, your local gh token is sent to the relay to check private repo access.");
           }
           const allow = raw === "on";
-          const updated = await context.client.call("github.setSettings", [{ relayUserTokenFallback: allow }]);
+          const updated = await context.client.call("github.setSettings", { relayUserTokenFallback: allow });
           context.print(updated, () =>
             allow
               ? "Unbound relay token fallback is on. When this host has no Botkins Agent binding, your local gh token is sent to the relay to check private repo access."
@@ -135,10 +135,10 @@ export const githubCommands = {
         summary: "Disconnect a GitHub App installation from this host",
         usage: "botkins github unbind <installation-id>",
         async run(context) {
-          const raw = context.positionals[0];
+          const raw = context.args[0];
           const id = Number(raw);
           if (!raw || !Number.isSafeInteger(id) || id <= 0) throw usage("Provide a numeric GitHub installation ID.");
-          const updated = await context.client.call("github.unbind", [id]);
+          const updated = await context.client.call("github.unbind", id);
           context.print(updated, () => `Disconnected GitHub installation ${id} from this host.`);
         },
       },

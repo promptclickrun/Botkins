@@ -582,3 +582,36 @@ test("payments CLI passes flat positional arguments to control-socket methods (n
     assert.deepEqual(service.calls.at(-1), expectedCall, argv.join(" "));
   }
 });
+
+test("github CLI reads positional args from context.args and passes flat arguments to control-socket methods", async () => {
+  const service = fakeService({
+    "github.setRepo": (repo, patch) => {
+      assert.equal(typeof repo, "string");
+      assert.equal(Array.isArray(repo), false);
+      assert.equal(typeof patch, "object");
+      return { repo, ...patch };
+    },
+    "github.setSettings": (patch) => {
+      assert.equal(Array.isArray(patch), false);
+      return patch;
+    },
+    "github.unbind": (id) => {
+      assert.equal(typeof id, "number");
+      return { ok: true, id };
+    },
+  });
+
+  const runs = [
+    [
+      ["github", "repo", "acme/app", "--mentions", "off", "--bot", "Big Bob", "--allowlist", "alice, bob"],
+      ["github.setRepo", "acme/app", { answerMentions: false, defaultBotId: "Big Bob", allowlist: ["alice", "bob"] }],
+    ],
+    [["github", "relay-token", "off"], ["github.setSettings", { relayUserTokenFallback: false }]],
+    [["github", "unbind", "12345"], ["github.unbind", 12345]],
+  ];
+  for (const [argv, expectedCall] of runs) {
+    const res = await botkins(argv, { service });
+    assert.equal(res.exit, EXIT.ok, `${argv.join(" ")} failed: ${res.err}`);
+    assert.deepEqual(service.calls.at(-1), expectedCall, argv.join(" "));
+  }
+});
