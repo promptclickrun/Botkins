@@ -80,7 +80,7 @@ export const paymentsCommands = {
             let intervalMs = Math.max(1000, (Number(started.intervalSec) || 5) * 1000);
             while (true) {
               await sleep(intervalMs);
-              const polled = await context.client.call("payments.connectPoll", [started.id]);
+              const polled = await context.client.call("payments.connectPoll", started.id);
               if (polled.status === "connected") {
                 context.print(polled.wallet, (w) => {
                   const lines = [`Connected Link wallet${w.email ? ` (${safe(w.email)})` : ""}.`];
@@ -109,7 +109,7 @@ export const paymentsCommands = {
           refresh: { type: "boolean", about: "Fetch fresh user info and spend limits from Link" },
         },
         async run(context) {
-          const res = await context.client.call("payments.status", [{ refresh: context.options.refresh === true }]);
+          const res = await context.client.call("payments.status", { refresh: context.options.refresh === true });
           context.print(res, (w) => {
             if (w.vaultLocked) return "Vault is locked. Unlock or reset the vault in Settings › Credentials.";
             if (!w.connected) {
@@ -181,7 +181,7 @@ export const paymentsCommands = {
         async run(context) {
           if (context.options.audit) {
             const limit = context.options.limit ? Number(context.options.limit) : 50;
-            const entries = await context.client.call("payments.audit", [{ limit }]);
+            const entries = await context.client.call("payments.audit", { limit });
             context.print({ entries }, ({ entries: rows }) =>
               rows.length
                 ? table(
@@ -201,7 +201,7 @@ export const paymentsCommands = {
             return;
           }
 
-          const requests = await context.client.call("payments.list", [{ includeHistory: true }]);
+          const requests = await context.client.call("payments.list", { includeHistory: true });
           context.print({ requests }, ({ requests: rows }) =>
             rows.length
               ? table(
@@ -228,7 +228,7 @@ export const paymentsCommands = {
           if (context.args.length !== 1) throw usage("Give the spend request ID to cancel (see `botkins payments list`).");
           const id = context.args[0];
           await confirm(context, `Cancel Link spend request ${safe(id)}?`, `botkins payments cancel ${id}`);
-          const res = await context.client.call("payments.cancel", [id]);
+          const res = await context.client.call("payments.cancel", id);
           context.print(res, (r) => `Spend request ${safe(r.id || id)}: ${safe(r.status || "canceled")}.`);
         },
       },
