@@ -19,3 +19,14 @@ A standing rule from the owner: "We shouldn't be enforcing time outs if it's con
 - `send(message, timeoutMs)` takes a time limit only from a caller with nobody to stop it, such as the background chat summary. The workspace passes none for a person's turn.
 - Deadlines for a startup or connection handshake, a one-shot probe or a model list stay: the person can't see or stop those. A routine's own max-runtime setting, if one is ever added, is the person's choice and is honored.
 - The owner's explicit choice (2026-11-24): a question a bot asked (not an approval) that goes unanswered for 10 minutes is detached (`desktop/interactions.mjs`). That ends the wait, never the turn: the question's tool call gets a plain "No answer yet" result, the card stays in the chat as waiting, and the person's later answer starts a new turn that quotes it. A detached question never fails a turn, and it survives a restart of the program: the workspace file keeps it (`detachedQuestions`, apart from the live waits of turns, which are never restored) and it comes back with its id. Approvals keep waiting with no limit.
+
+## Design and style
+
+Follow root `DESIGN.md` and `STYLE.md` (mirrored in the Botkins Claude Design System) for all desktop UI, components, and copy:
+
+- **Themes & backdrops.** `ink` is the default neutral theme (`desktop/themes.json`), alongside `botkins`, `paper`, and the five OKLCH palette themes. Floating surfaces and toolbars use Liquid Glass (`.blg-*` in `src/ui/liquid-glass/liquid-glass.css`) over selectable backdrops (`Clean`, `Mesh`, `Botkins`, `Grid`).
+- **Typography.** San Francisco / system sans (`system`) is the default UI face, with **SF Rounded** (`rounded`) for friendly display and rounded identity contexts and **SF Mono** (`mono`) for code. Never design new UI around the retired retro blocky or serif-headline look.
+- **Avatars.** New bot avatars and showcase visuals use **Bloubs** only (10 built-in Bloubs + 35 marketplace Bloubs in `avatars/collections.json`), shown bare with no tile or colored square behind them. Keep legacy non-Bloub heads only for backward compatibility on existing bots.
+- **Interaction & safety.** Keep top-level screens simple and grouped (Channels pattern). Buttons, tabs, and filter chips respond on press (show a loading grid rather than holding the press). Every delete, remove, or revoke action requires an explicit confirmation pop-up before running.
+- **A2UI cards.** Follow `STYLE.md` and `docs/a2ui.md`: `Card > Column`, `h3` title, caption line, Botkins catalog `Badge` tones (`positive`, `warning`, `negative`, `accent`, `neutral`), plain-text `Text` blocks (no Markdown), and `openUrl` borderless buttons for links.
+
