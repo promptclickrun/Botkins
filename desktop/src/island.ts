@@ -156,12 +156,7 @@ export function runActivityMenuSummary(
   const elapsed = run.finished === undefined ? run.usage?.durationMs : run.finished - run.time;
   const timeText = elapsed !== undefined ? duration(elapsed) : undefined;
   const ownSteps = steps.filter((step) => !step.agentId && !step.background);
-  const failedSteps = steps.filter((step) => step.status === "Failed").length;
   const stepCount = ownSteps.length || steps.length || (run.usedTools?.length ?? 0);
-  if (failedSteps > 0) {
-    const failedText = failedSteps === 1 ? "1 step failed" : `${failedSteps} steps failed`;
-    return { detail: [failedText, timeText].filter(Boolean).join(" · "), failed: true };
-  }
   const countText = stepCount ? `${stepCount} ${stepCount === 1 ? "step" : "steps"}` : undefined;
   const detail = [timeText, countText].filter(Boolean).join(" · ") || undefined;
   return { detail, failed: false };

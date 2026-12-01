@@ -281,7 +281,7 @@ export const IslandReceipt = memo(function IslandReceipt({ run, thoughts, update
       ? receiptLabel(elapsed, 0)
       : "";
   const label = [baseLabel, extra].filter(Boolean).join(" · ");
-  const hasFailure = failed || all.some((line) => line.kind === "step" && line.step.status === "Failed");
+  const hasFailure = failed;
   const toggle = () => {
     if (onOpen) return onOpen();
     onToggle?.();

@@ -299,11 +299,11 @@ test("inlineFinishedFolds merges a finished fold onto its final reply while keep
   assert.ok(reply?.kind === "message" && reply.fold?.kind === "fold" && reply.fold.run.id === "r1");
   assert.deepEqual(inlineFoldLabel(reply.fold), { label: "52s · 5 steps", failed: false });
 
-  // Failed step highlights in the compact inline label.
+  // Failed tool calls keep the normal time + step count label without calling out failures.
   const failedRun = { ...r1, steps: workedSteps.map((s) => (s.id === "s4" ? { ...s, status: "Failed" } : s)) };
   const failedReply = inlineFinishedFolds(chatTimeline(input({ timeline: true, messages: worked, runs: { r1: failedRun } }))).at(-1);
   assert.ok(failedReply?.kind === "message" && failedReply.fold);
-  assert.deepEqual(inlineFoldLabel(failedReply.fold), { label: "1 step failed · 52s", failed: true });
+  assert.deepEqual(inlineFoldLabel(failedReply.fold), { label: "52s · 5 steps", failed: false });
 
   // Reply-less turn keeps its standalone fold row.
   const toolsOnly = inlineFinishedFolds(chatTimeline(input({ messages: [ask], runs: { r1: run({ status: "Completed", finished: at(4), steps: [step("a", 1)] }) } })));
@@ -325,7 +325,7 @@ test("runActivityMenuSummary summarizes inspectable run activity regardless of d
   assert.equal(runActivityMenuSummary(run({ status: "Completed", finished: at(5) })), undefined);
   assert.deepEqual(runActivityMenuSummary(r1), { detail: "52s · 5 steps", failed: false });
   const failedRun = { ...r1, steps: workedSteps.map((s) => (s.id === "s4" ? { ...s, status: "Failed" } : s)) };
-  assert.deepEqual(runActivityMenuSummary(failedRun), { detail: "1 step failed · 52s", failed: true });
+  assert.deepEqual(runActivityMenuSummary(failedRun), { detail: "52s · 5 steps", failed: false });
   assert.deepEqual(
     runActivityMenuSummary(run({ status: "Completed", finished: at(7), reasoning: [{ id: "t1", text: "Comparing options.", started: at(1) }] })),
     { detail: "7s", failed: false },
