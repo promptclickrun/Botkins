@@ -277,7 +277,7 @@ test("the composer is offered the projects, wiki pages and workspace files this 
   const chat = ws.createChat("pip");
   ws.projects.setChatProject(chat, project);
   const found = ws.mentions.candidates(chat);
-  assert.deepEqual(Object.keys(found).sort(), ["bots", "files", "projects", "wiki"]);
+  assert.deepEqual(Object.keys(found).sort(), ["bots", "files", "projects", "tasks", "wiki"]);
   assert.deepEqual(found.projects.map((p) => [p.name, p.hint, p.current]), [["Mail migration", "repo", true], ["Internal", "", false]], "a coding project shows its folder");
   assert.deepEqual(found.files.map((f) => [f.name, f.folder, f.where]).sort(), [["main.ts", "src", "Project folder"], ["old.txt", "", "Bot files"], ["q3.md", "reports", "Bot files"]]);
   assert.equal(found.files.at(-1).name, "old.txt", "newest first");
