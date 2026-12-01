@@ -54,6 +54,8 @@ const POLICY = {
   setBotIntegrations: "owner",
   botTools: "owner",
   setBotToolPolicy: "owner",
+  hostToolPolicy: "owner",
+  setHostToolPolicy: "owner",
   botMemory: "owner",
   setBotMemory: "owner",
   botLearning: "owner",

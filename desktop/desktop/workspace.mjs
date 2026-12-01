@@ -49,13 +49,16 @@ import { BrowserExtensionTools } from "./browsertools.mjs";
 import { DEVICE_TOOLS } from "./link/device.mjs";
 import { BROWSER_TOOLS } from "./link/browser.mjs";
 import {
+  LINK_WALLET_AUTO_REASON,
   TOOL_FAMILIES,
   buildCatalogEntry,
   familyForTool,
   normalizeFamilyId,
+  normalizeHostPolicy,
   normalizeToolSetting,
   policyFor as computeToolPolicy,
   resolveBotToolSetting,
+  resolveHostFamilySetting,
   summarizeBotTools,
 } from "./tool-policy.mjs";
 import {
@@ -350,6 +353,9 @@ export class Workspace {
       apiBaseUrl: options?.linkApiBaseUrl,
       clientId: options?.linkClientId,
       onChange: () => this.notify(),
+      onConnect: () => this.onLinkWalletConnected(),
+      onDisconnect: () => this.onLinkWalletDisconnected(),
+      getToolPolicy: () => this.hostToolPolicyForFamily("payments"),
     });
     this.agentPayments = new AgentPayments(this, {
       linkWallet: () => this.linkWallet,
@@ -2117,6 +2123,84 @@ export class Workspace {
     };
   }
 
+  /** Read host-level default tool family policies (`{ families: { [id]: { setting, auto, reason, updatedAt } } }`). */
+  getHostToolPolicy() {
+    return normalizeHostPolicy(this.state.hostToolPolicy);
+  }
+
+  /** Resolve the host-level default for one tool family (e.g. `"payments"`). */
+  hostToolPolicyForFamily(family) {
+    const raw = String(family ?? "").trim();
+    const resolved = normalizeFamilyId(raw);
+    if (!resolved) throw new Error(`Unknown tool family "${raw}".`);
+    return resolveHostFamilySetting(this.getHostToolPolicy(), resolved);
+  }
+
+  /**
+   * Set or clear a host-level default for a tool family (`always`, `deferred`, `off`, or `default`/null).
+   * Explicit owner calls always record `auto: false` so Link connect/disconnect never overrides them.
+   * Automatic calls (such as connecting Link) pass `{ auto: true, reason: LINK_WALLET_AUTO_REASON }`.
+   */
+  setHostToolPolicy(family, setting, { auto = false, reason = null } = {}) {
+    const rawFamily = String(family ?? "").trim();
+    const resolvedFamily = normalizeFamilyId(rawFamily);
+    if (!resolvedFamily) throw new Error(`Unknown tool family "${rawFamily}".`);
+    const clear = setting === null || setting === undefined || setting === "default";
+    const normalized = clear ? null : normalizeToolSetting(setting);
+    if (!clear && !normalized) {
+      throw new Error(`Invalid tool setting "${setting}". Use always, deferred, or off.`);
+    }
+
+    const hostPolicy = this.getHostToolPolicy();
+    if (normalized === null) {
+      delete hostPolicy.families[resolvedFamily];
+    } else {
+      hostPolicy.families[resolvedFamily] = {
+        setting: normalized,
+        auto: auto === true,
+        reason: auto === true && typeof reason === "string" && reason.trim() ? reason.trim() : null,
+        updatedAt: Date.now(),
+      };
+    }
+
+    if (Object.keys(hostPolicy.families).length) {
+      this.state.hostToolPolicy = hostPolicy;
+    } else {
+      delete this.state.hostToolPolicy;
+    }
+
+    this.save();
+    this.sessionPrompts?.staleWhere(() => true);
+    return this.hostToolPolicyForFamily(resolvedFamily);
+  }
+
+  /**
+   * Called when Stripe Link OAuth sign-in succeeds and stores a token on this host.
+   * Sets the host-level `"payments"` default to `"deferred"` ("On demand") automatically,
+   * unless the owner has already set an explicit manual host choice.
+   */
+  onLinkWalletConnected() {
+    const current = this.getHostToolPolicy().families.payments;
+    if (current && !current.auto) return false;
+    if (current?.auto && current.setting === "deferred" && current.reason === LINK_WALLET_AUTO_REASON) {
+      return false;
+    }
+    this.setHostToolPolicy("payments", "deferred", { auto: true, reason: LINK_WALLET_AUTO_REASON });
+    return true;
+  }
+
+  /**
+   * Called when Stripe Link disconnects (or its tokens are wiped/revoked).
+   * Reverts `"payments"` back to the shipped default (`"off"`) ONLY when the connect step set
+   * `"deferred"` automatically. Leaves manual host and per-bot choices alone.
+   */
+  onLinkWalletDisconnected() {
+    const current = this.getHostToolPolicy().families.payments;
+    if (!current || !current.auto || current.reason !== LINK_WALLET_AUTO_REASON) return false;
+    this.setHostToolPolicy("payments", null);
+    return true;
+  }
+
   /** Read a bot's tool usage counters (`{ [toolName]: { count, lastUsed } }`). */
   getToolUsage(botId) {
     if (this.sqlite) return this.sqlite.getToolUsage(botId);
@@ -2186,7 +2270,7 @@ export class Workspace {
     const catalog = this.toolCatalogEntries();
     const policy = this.getBotToolPolicy(bot.id);
     const usage = this.getToolUsage(bot.id);
-    return summarizeBotTools(bot, catalog, policy, usage);
+    return summarizeBotTools(bot, catalog, policy, usage, this.getHostToolPolicy());
   }
 
   /**
@@ -2356,16 +2440,18 @@ export class Workspace {
    * present in this turn) so the fixed prompt stays byte-identical across turns and changes only
    * when the bot's tool policy changes.
    */
-  deferredFamiliesForBot(bot, chat, deferredTools = []) {
+  deferredFamiliesForBot(bot, chat, deferredTools = [], run = null, task = null) {
     if (!deferredTools.length) return [];
     const families = new Set();
     const policy = this.getBotToolPolicy(bot.id);
+    const hostPolicy = this.getHostToolPolicy();
     const catalog = this.toolCatalogEntries();
     if (!chat?.helper && !chat?.panelId && catalog.length) {
       for (const entry of catalog) {
         if (!entry?.name || BRIDGE_TOOL_NAMES.has(entry.name)) continue;
         const fam = this.toolFamilyFor(entry.name, entry.family);
-        const { setting } = resolveBotToolSetting(policy, entry.name, fam);
+        if (fam === "payments" && this.policyFor(bot, chat, run, task, entry.name, { family: fam }) === "denied") continue;
+        const { setting } = resolveBotToolSetting(policy, entry.name, fam, hostPolicy);
         if (setting === "deferred" && fam) families.add(fam);
       }
     }
@@ -2458,7 +2544,7 @@ export class Workspace {
       deferredTools,
       onInnerEvent,
     });
-    const families = this.deferredFamiliesForBot(bot, chat, deferredTools);
+    const families = this.deferredFamiliesForBot(bot, chat, deferredTools, run, task);
     return {
       mode,
       alwaysTools,

@@ -25,7 +25,9 @@ function familySubtitle(family: BotToolFamilySummary): string {
   const { total, always, deferred, off } = family.counts;
   if (total === 0) return "No tools";
   if (always === total) return "Always";
-  if (deferred === total) return "On demand";
+  if (deferred === total) {
+    return family.autoEnabledByLink ? "On demand · Turned on by connecting Link" : "On demand";
+  }
   if (off === total) return "Off";
   const parts: string[] = [];
   if (always) parts.push(`${always} always`);
@@ -62,6 +64,7 @@ function applyOptimistic(
     return {
       ...fam,
       setting: scope === "family" ? setting : fam.setting,
+      autoEnabledByLink: scope === "family" ? false : fam.autoEnabledByLink,
       counts,
       tools,
     };
@@ -249,7 +252,9 @@ export function BotToolsFamilyScreen() {
           <Group>
             <View style={{ padding: space.md, gap: space.sm }}>
               <T variant="footnote" color="muted">
-                Applies to tools in {family.label} without a per-tool override.
+                {family.autoEnabledByLink
+                  ? "Turned on to On demand when Link connected on this host. Changing this overrides it for this bot."
+                  : `Applies to tools in ${family.label} without a per-tool override.`}
               </T>
               <Segmented
                 options={CHOICES}

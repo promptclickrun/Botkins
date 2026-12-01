@@ -1787,13 +1787,24 @@ export type LiveSession =
 
 export type BotToolSetting = "always" | "deferred" | "off";
 
+export type HostToolFamilyPolicy = {
+  family: string;
+  setting: BotToolSetting;
+  source: "host" | "default";
+  auto: boolean;
+  reason: string | null;
+  defaultSetting: BotToolSetting;
+};
+
 export type BotToolEntry = {
   name: string;
   family: string;
   shortDescription: string;
   setting: BotToolSetting;
   defaultSetting: BotToolSetting;
-  source: "tool" | "family" | "default";
+  source: "tool" | "family" | "host" | "default";
+  auto?: boolean;
+  autoReason?: string | null;
   usageCount: number;
   lastUsed: number | null;
 };
@@ -1802,6 +1813,10 @@ export type BotToolFamilySummary = {
   id: string;
   label: string;
   setting: BotToolSetting | null;
+  hostSetting?: BotToolSetting | null;
+  hostAuto?: boolean;
+  hostAutoReason?: string | null;
+  autoEnabledByLink?: boolean;
   counts: {
     total: number;
     always: number;
@@ -1844,6 +1859,8 @@ export type Calls = {
   setBotIntegrations(botId: string, off: { skillsOff?: string[]; mcpOff?: string[] }): void;
   botTools(botId: string): BotToolsSummary;
   setBotToolPolicy(botId: string, target: string, setting: BotToolSetting | "default" | null, options?: { scope?: "family" | "tool" }): BotToolsSummary;
+  hostToolPolicy(family: string): HostToolFamilyPolicy;
+  setHostToolPolicy(family: string, setting: BotToolSetting | "default" | null): HostToolFamilyPolicy;
   /**
    * Changes what a bot's Proactive agent is set to (only what `patch` names), or with null forgets it. Needs "proactive-agent-v2".
    * A role that manages the bot may; the agent works for the person who set it up, and is theirs alone to change (the owner may change any).

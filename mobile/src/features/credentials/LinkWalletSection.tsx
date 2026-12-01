@@ -5,14 +5,29 @@ import { CreditCard, ExternalLink, History, Link2, Lock, ShieldAlert } from "luc
 import { useEffect, useRef, useState } from "react";
 import { Alert, Linking, Modal, View } from "react-native";
 import { create } from "zustand";
-import type { LinkPaymentAuditEntry, LinkWalletStatus } from "@/link/types";
+import type { BotToolSetting, HostToolFamilyPolicy, LinkPaymentAuditEntry, LinkWalletStatus } from "@/link/types";
 import { usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { onComputerChange } from "@/state/store";
-import { Badge, EmptyState, Group, IconTile, Label, Loading, Row, Sheet, useTheme } from "@/ui";
+import { Badge, EmptyState, Group, IconTile, Label, Loading, Row, Segmented, Sheet, space, T, useTheme } from "@/ui";
 
 export const PAYMENTS_CAPABILITY = "payments-v1";
 const ALLOWED_LINK_HOSTS = new Set(["app.link.com", "login.link.com", "link.com"]);
+const POLICY_CHOICES: { value: BotToolSetting; label: string }[] = [
+  { value: "always", label: "Always" },
+  { value: "deferred", label: "On demand" },
+  { value: "off", label: "Off" },
+];
+
+function paymentPolicyNote(policy: HostToolFamilyPolicy): string {
+  if (policy.auto && policy.reason === "link-wallet" && policy.setting === "deferred") {
+    return "Turned on to On demand automatically when Link connected. Bots with their own setting keep it.";
+  }
+  if (policy.source === "host") {
+    return "Set manually for this host. Bots with their own setting keep it.";
+  }
+  return "Shipped default for this host. Bots with their own setting keep it.";
+}
 
 export function isAllowedLinkUrl(raw?: string | null): boolean {
   if (!raw) return false;
@@ -188,8 +203,30 @@ export function LinkWalletSection({ refreshKey = 0 }: { refreshKey?: number }) {
       ],
     );
 
+  const updatePaymentPolicy = async (setting: BotToolSetting) => {
+    const previous = wallet?.toolPolicy;
+    if (!previous || previous.setting === setting) return;
+    useLinkWalletStore.setState((prev) =>
+      prev.wallet
+        ? {
+            wallet: {
+              ...prev.wallet,
+              toolPolicy: { ...previous, setting, source: "host", auto: false, reason: null },
+            },
+          }
+        : prev,
+    );
+    const fresh = await attempt(api.setHostToolPolicy("payments", setting));
+    if (fresh) {
+      useLinkWalletStore.setState((prev) => (prev.wallet ? { wallet: { ...prev.wallet, toolPolicy: fresh } } : prev));
+    } else {
+      useLinkWalletStore.setState((prev) => (prev.wallet ? { wallet: { ...prev.wallet, toolPolicy: previous } } : prev));
+    }
+  };
+
   const cur = wallet?.defaultCurrency || "usd";
   const limits = wallet?.spendLimits;
+  const toolPolicy = wallet?.toolPolicy;
   const limitSummary = limits
     ? [
         limits.per_transaction?.limit != null ? `Max ${formatAmount(limits.per_transaction.limit, cur)}/tx` : null,
@@ -230,6 +267,30 @@ export function LinkWalletSection({ refreshKey = 0 }: { refreshKey?: number }) {
                 chevron={isAllowedLinkUrl(verifUrl)}
                 onPress={isAllowedLinkUrl(verifUrl) ? () => openAllowedLink(verifUrl) : undefined}
               />
+            ) : null}
+            {toolPolicy ? (
+              <View
+                style={{
+                  padding: space.md,
+                  gap: space.sm,
+                  borderTopWidth: 1,
+                  borderTopColor: colors.line,
+                }}
+              >
+                <View style={{ gap: 2 }}>
+                  <T variant="callout" weight="600">
+                    Agent payment tools
+                  </T>
+                  <T variant="footnote" color="muted">
+                    {paymentPolicyNote(toolPolicy)}
+                  </T>
+                </View>
+                <Segmented
+                  options={POLICY_CHOICES}
+                  value={toolPolicy.setting}
+                  onChange={(setting) => void updatePaymentPolicy(setting)}
+                />
+              </View>
             ) : null}
             <Row
               leading={<IconTile icon={History} color={colors.ink2} size={36} />}
@@ -278,6 +339,30 @@ export function LinkWalletSection({ refreshKey = 0 }: { refreshKey?: number }) {
               chevron
               onPress={busy ? undefined : () => void connect()}
             />
+            {toolPolicy?.source === "host" ? (
+              <View
+                style={{
+                  padding: space.md,
+                  gap: space.sm,
+                  borderTopWidth: 1,
+                  borderTopColor: colors.line,
+                }}
+              >
+                <View style={{ gap: 2 }}>
+                  <T variant="callout" weight="600">
+                    Agent payment tools
+                  </T>
+                  <T variant="footnote" color="muted">
+                    {paymentPolicyNote(toolPolicy)}
+                  </T>
+                </View>
+                <Segmented
+                  options={POLICY_CHOICES}
+                  value={toolPolicy.setting}
+                  onChange={(setting) => void updatePaymentPolicy(setting)}
+                />
+              </View>
+            ) : null}
             {auditCount > 0 ? (
               <Row
                 leading={<IconTile icon={History} color={colors.ink2} size={36} />}

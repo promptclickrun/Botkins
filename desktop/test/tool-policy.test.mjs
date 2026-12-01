@@ -12,6 +12,8 @@ import { readProfile, writeProfile } from "../desktop/bot-profile-files.mjs";
 import { main as cliMain } from "../cli/main.mjs";
 import { ControlError } from "../desktop/terminal/socket.mjs";
 import { toolsApi } from "../desktop/terminal/control-tools.mjs";
+import { paymentsApi } from "../desktop/terminal/control-payments.mjs";
+import { LINK_WALLET_AUTO_REASON } from "../desktop/tool-policy.mjs";
 
 function makeWorkspace(t, opts = {}) {
   const dir = tempDir(t);
@@ -454,4 +456,315 @@ test("payments family defaults to off and is denied in all non-private/non-inter
   peopleThrows = true;
   assert.equal(ws.policyFor(bot, chat, run, task, "payment_request"), "denied", "throwing peopleOf fails closed");
 });
+
+function makeLinkFetch(overrides = {}) {
+  let tokenPolls = 0;
+  return async (url) => {
+    const href = String(url);
+    if (href.endsWith("/device/code")) {
+      return new Response(
+        JSON.stringify({
+          device_code: "dev_code_1",
+          user_code: "LINK-1234",
+          verification_uri: "https://login.link.com/device",
+          verification_uri_complete: "https://login.link.com/device?user_code=LINK-1234",
+          expires_in: 600,
+          interval: 1,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (href.endsWith("/device/token")) {
+      tokenPolls++;
+      if (typeof overrides.onToken === "function") return overrides.onToken(tokenPolls);
+      return new Response(
+        JSON.stringify({
+          access_token: `liwltoken_${tokenPolls}`,
+          refresh_token: `liwlrefresh_${tokenPolls}`,
+          expires_in: 3600,
+          scope: "userinfo:read payment_methods.agentic",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (href.endsWith("/userinfo")) {
+      return new Response(
+        JSON.stringify({
+          email: "owner@example.com",
+          name: "Owner",
+          agent_wallet_spend_limits: { default_currency: "usd" },
+          agent_wallet_verification_requirement: { status: "complete" },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (href.endsWith("/device/revoke")) {
+      return new Response("", { status: 200 });
+    }
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  };
+}
+
+test("connecting Link sets host payments default to deferred automatically, and disconnect reverts only automatic changes", async (t) => {
+  const { ws } = makeWorkspace(t, { linkFetch: makeLinkFetch() });
+  const botA = ws.state.bots[0];
+  const botB = ws.state.bots[1] ?? ws.bot(ws.agents.duplicateBot(botA.id));
+  const chatA = ws.createChat(botA.id);
+  const runA = { id: "r-link-a", chatId: chatA.id, botId: botA.id, status: "Working", steps: [] };
+  const taskA = { stopped: false, ended: false };
+  ws.active.set(chatA.id, taskA);
+
+  // Before connect: shipped default is off.
+  assert.equal(ws.hostToolPolicyForFamily("payments").setting, "off");
+  assert.equal(ws.hostToolPolicyForFamily("payments").source, "default");
+  assert.equal(ws.policyFor(botA, chatA, runA, taskA, "payment_request"), "off");
+
+  // Connect Link via OAuth device flow.
+  const started = await ws.linkWallet.startConnect();
+  const polled = await ws.linkWallet.pollConnect(started.id);
+  assert.equal(polled.status, "connected");
+  assert.equal(polled.wallet.toolPolicy.setting, "deferred");
+  assert.equal(polled.wallet.toolPolicy.source, "host");
+  assert.equal(polled.wallet.toolPolicy.auto, true);
+  assert.equal(polled.wallet.toolPolicy.reason, LINK_WALLET_AUTO_REASON);
+
+  // All payment tools on bots still on the shipped default now resolve to deferred ("On demand").
+  for (const name of ["payment_request", "payment_status", "payment_cancel", "payment_fill"]) {
+    assert.equal(ws.policyFor(botA, chatA, runA, taskA, name), "deferred", `${name} should switch to deferred`);
+  }
+  const summaryA = ws.botTools(botA.id);
+  const payFamA = summaryA.families.find((f) => f.id === "payments");
+  assert.equal(payFamA?.setting, "deferred");
+  assert.equal(payFamA?.explicitSetting, null);
+  assert.equal(payFamA?.hostSetting, "deferred");
+  assert.equal(payFamA?.hostAuto, true);
+  assert.equal(payFamA?.autoEnabledByLink, true);
+  assert.equal(payFamA?.tools.every((tool) => tool.setting === "deferred" && tool.source === "host" && tool.auto === true), true);
+
+  const summaryB = ws.botTools(botB.id);
+  assert.equal(summaryB.families.find((f) => f.id === "payments")?.autoEnabledByLink, true);
+
+  // Disconnect Link -> automatic host setting reverts cleanly to shipped default ("off").
+  const disc = await ws.linkWallet.disconnect();
+  assert.equal(disc.disconnected, true);
+  assert.equal(disc.toolPolicy.setting, "off");
+  assert.equal(disc.toolPolicy.source, "default");
+  assert.equal(disc.toolPolicy.auto, false);
+  assert.equal(ws.policyFor(botA, chatA, runA, taskA, "payment_request"), "off");
+  const afterDiscSummary = ws.botTools(botA.id);
+  assert.equal(afterDiscSummary.families.find((f) => f.id === "payments")?.setting, "off");
+  assert.equal(afterDiscSummary.families.find((f) => f.id === "payments")?.autoEnabledByLink, false);
+});
+
+test("manual per-bot and host payment choices survive Link connect and disconnect", async (t) => {
+  const { ws } = makeWorkspace(t, { linkFetch: makeLinkFetch() });
+  const botOff = ws.state.bots[0];
+  const botAlways = ws.bot(ws.agents.duplicateBot(botOff.id));
+  const botToolOverride = ws.bot(ws.agents.duplicateBot(botOff.id));
+  const botDefault = ws.bot(ws.agents.duplicateBot(botOff.id));
+
+  // Explicit per-bot choices set BEFORE Link connects.
+  ws.setBotToolPolicy(botOff.id, "payments", "off", { scope: "family" });
+  ws.setBotToolPolicy(botAlways.id, "payments", "always", { scope: "family" });
+  ws.setBotToolPolicy(botToolOverride.id, "payment_fill", "off", { scope: "tool" });
+
+  // Connect Link.
+  const started = await ws.linkWallet.startConnect();
+  const polled = await ws.linkWallet.pollConnect(started.id);
+  assert.equal(polled.status, "connected");
+
+  // Default bot switches to deferred; manual per-bot choices survive untouched.
+  const makeCtx = (bot) => {
+    const chat = ws.createChat(bot.id);
+    const run = { id: `r-${bot.id}`, chatId: chat.id, botId: bot.id, status: "Working", steps: [] };
+    const task = { stopped: false, ended: false };
+    ws.active.set(chat.id, task);
+    return { chat, run, task };
+  };
+
+  const ctxOff = makeCtx(botOff);
+  const ctxAlways = makeCtx(botAlways);
+  const ctxTool = makeCtx(botToolOverride);
+  const ctxDefault = makeCtx(botDefault);
+
+  assert.equal(ws.policyFor(botOff, ctxOff.chat, ctxOff.run, ctxOff.task, "payment_request"), "off");
+  assert.equal(ws.botTools(botOff.id).families.find((f) => f.id === "payments")?.autoEnabledByLink, false);
+
+  assert.equal(ws.policyFor(botAlways, ctxAlways.chat, ctxAlways.run, ctxAlways.task, "payment_request"), "always");
+  assert.equal(ws.botTools(botAlways.id).families.find((f) => f.id === "payments")?.autoEnabledByLink, false);
+
+  assert.equal(ws.policyFor(botToolOverride, ctxTool.chat, ctxTool.run, ctxTool.task, "payment_fill"), "off");
+  assert.equal(ws.policyFor(botToolOverride, ctxTool.chat, ctxTool.run, ctxTool.task, "payment_request"), "deferred");
+
+  assert.equal(ws.policyFor(botDefault, ctxDefault.chat, ctxDefault.run, ctxDefault.task, "payment_request"), "deferred");
+
+  // Disconnect Link -> only automatic host change reverts; manual per-bot always/off remain intact.
+  await ws.linkWallet.disconnect();
+  assert.equal(ws.policyFor(botDefault, ctxDefault.chat, ctxDefault.run, ctxDefault.task, "payment_request"), "off");
+  assert.equal(ws.policyFor(botAlways, ctxAlways.chat, ctxAlways.run, ctxAlways.task, "payment_request"), "always");
+  assert.equal(ws.policyFor(botOff, ctxOff.chat, ctxOff.run, ctxOff.task, "payment_request"), "off");
+  assert.equal(ws.policyFor(botToolOverride, ctxTool.chat, ctxTool.run, ctxTool.task, "payment_fill"), "off");
+
+  // Manual host choice ("off") set BEFORE connect survives connect.
+  ws.setHostToolPolicy("payments", "off");
+  assert.equal(ws.hostToolPolicyForFamily("payments").auto, false);
+  const started2 = await ws.linkWallet.startConnect();
+  const polled2 = await ws.linkWallet.pollConnect(started2.id);
+  assert.equal(polled2.status, "connected");
+  assert.equal(ws.hostToolPolicyForFamily("payments").setting, "off");
+  assert.equal(ws.hostToolPolicyForFamily("payments").auto, false);
+  assert.equal(ws.policyFor(botDefault, ctxDefault.chat, ctxDefault.run, ctxDefault.task, "payment_request"), "off");
+
+  // Manual host choice ("always") set AFTER connect survives disconnect.
+  ws.setHostToolPolicy("payments", "always");
+  assert.equal(ws.hostToolPolicyForFamily("payments").auto, false);
+  await ws.linkWallet.disconnect();
+  assert.equal(ws.hostToolPolicyForFamily("payments").setting, "always");
+  assert.equal(ws.hostToolPolicyForFamily("payments").source, "host");
+  assert.equal(ws.hostToolPolicyForFamily("payments").auto, false);
+  assert.equal(ws.policyFor(botDefault, ctxDefault.chat, ctxDefault.run, ctxDefault.task, "payment_request"), "always");
+
+  // Manual host choice ("deferred") set explicitly also survives disconnect.
+  ws.setHostToolPolicy("payments", "deferred");
+  await ws.linkWallet.disconnect();
+  assert.equal(ws.hostToolPolicyForFamily("payments").setting, "deferred");
+  assert.equal(ws.hostToolPolicyForFamily("payments").auto, false);
+});
+
+test("automatic Link deferred setting still enforces unattended, non-owner, channel, and shared-chat denials", async (t) => {
+  const team = {
+    members: [{ id: "m-1", name: "Member", groupId: "g-1", status: "active" }],
+    groups: [{ id: "g-1", name: "Members", roleId: "r-1" }],
+    roles: [{ id: "r-1", name: "Member", perms: { agents: ["view", "chat"], today: [], skills: [], mcp: [], plugins: [], settings: [] } }],
+  };
+  let peopleResponse = { invited: [] };
+  const { ws } = makeWorkspace(t, {
+    linkFetch: makeLinkFetch(),
+    team: () => team,
+    people: () => peopleResponse,
+  });
+
+  // Connect Link so payments is automatically set to "deferred" at host level.
+  const started = await ws.linkWallet.startConnect();
+  const polled = await ws.linkWallet.pollConnect(started.id);
+  assert.equal(polled.status, "connected");
+  assert.equal(ws.hostToolPolicyForFamily("payments").setting, "deferred");
+
+  const bot = ws.state.bots[0];
+  const chat = ws.createChat(bot.id);
+  const run = { id: "r-priv", chatId: chat.id, botId: bot.id, status: "Working", steps: [] };
+  const task = { stopped: false, ended: false };
+  ws.active.set(chat.id, task);
+
+  // Interactive private owner chat: allowed as deferred.
+  assert.equal(ws.policyFor(bot, chat, run, task, "payment_request"), "deferred");
+  const privPrepared = ws.prepareTurnTools(bot, chat, run, task, { provider: { id: "codex" }, model: "gpt-5" });
+  assert.ok(privPrepared.deferredTools.some((tool) => tool.name === "payment_request"), "private owner turn defers payment_request");
+  assert.ok(ws.deferredFamiliesForBot(bot, chat, privPrepared.deferredTools, run, task).includes("payments"), "private owner turn advertises payments in deferredFamilies");
+  assert.match(privPrepared.deferredPromptLine, /\bpayments\b/, "private owner bridge prompt mentions payments family");
+
+  // Unattended: routine, task, workflow, panel refresh, helper -> all denied & omitted from deferredFamilies.
+  const unattendedCases = [
+    ["routine", chat, { ...run, scheduleId: "sched-1" }, task],
+    ["task", chat, { ...run, taskId: "task-1" }, task],
+    ["workflow", chat, { ...run, workflowRunId: "wf-1" }, task],
+    ["panel refresh", chat, { ...run, panelId: "panel-1" }, task],
+    ["helper", { ...chat, helper: true }, run, task],
+    ["proactive", chat, { ...run, proactive: true }, task],
+    ["reaction", chat, { ...run, reaction: true }, task],
+    ["subagent", { ...chat, subagent: true }, run, task],
+    ["channel", { ...chat, channel: { id: "slack", connectionId: "c1", conversationId: "C1" } }, run, task],
+  ];
+  for (const [label, c, r, tk] of unattendedCases) {
+    assert.equal(ws.policyFor(bot, c, r, tk, "payment_request"), "denied", `${label} must deny payment_request`);
+    const prepared = ws.prepareTurnTools(bot, c, r, tk, { provider: { id: "codex" }, model: "gpt-5" });
+    assert.equal(prepared.allTurnTools.some((tool) => tool.name === "payment_request"), false, `${label} must not offer payment_request`);
+    assert.equal(ws.deferredFamiliesForBot(bot, c, prepared.deferredTools, r, tk).includes("payments"), false, `${label} must not list payments in deferredFamilies`);
+    assert.doesNotMatch(prepared.deferredPromptLine, /\bpayments\b/, `${label} prompt must not mention payments`);
+  }
+
+  // Non-owner (team member) turn -> denied & omitted.
+  const memberChat = { id: "c-member-pay", botId: bot.id, createdBy: "m-1", messages: [] };
+  const memberRun = { id: "r-member-pay", chatId: memberChat.id, botId: bot.id };
+  const memberTask = { author: { memberId: "m-1", name: "Member" } };
+  assert.equal(ws.policyFor(bot, memberChat, memberRun, memberTask, "payment_request"), "denied", "non-owner must be denied");
+  const memberPrepared = ws.prepareTurnTools(bot, memberChat, memberRun, memberTask, { provider: { id: "codex" }, model: "gpt-5" });
+  assert.equal(memberPrepared.allTurnTools.some((tool) => tool.name === "payment_request"), false, "non-owner must not see payment_request");
+  assert.equal(ws.deferredFamiliesForBot(bot, memberChat, memberPrepared.deferredTools, memberRun, memberTask).includes("payments"), false, "non-owner must not see payments in deferredFamilies");
+
+  // Group / shared chat -> denied & omitted.
+  peopleResponse = { invited: ["m-1"] };
+  assert.equal(ws.policyFor(bot, chat, run, task, "payment_request"), "denied", "group/shared chat must be denied");
+  const sharedPrepared = ws.prepareTurnTools(bot, chat, run, task, { provider: { id: "codex" }, model: "gpt-5" });
+  assert.equal(sharedPrepared.allTurnTools.some((tool) => tool.name === "payment_request"), false, "shared chat must not see payment_request");
+  assert.equal(ws.deferredFamiliesForBot(bot, chat, sharedPrepared.deferredTools, run, task).includes("payments"), false, "shared chat must not see payments in deferredFamilies");
+});
+
+test("host payments policy persists across SQLite restart and works via botkins payments policy CLI", async (t) => {
+  const dir = tempDir(t);
+  seedBots(dir);
+  const ws = new Workspace(dir, () => fakeClient({}), () => {}, { linkFetch: makeLinkFetch() });
+  try {
+    const started = await ws.linkWallet.startConnect();
+    await ws.linkWallet.pollConnect(started.id);
+    assert.equal(ws.hostToolPolicyForFamily("payments").setting, "deferred");
+    assert.equal(ws.hostToolPolicyForFamily("payments").auto, true);
+  } finally {
+    ws.close();
+  }
+
+  // Reopen workspace from SQLite and verify automatic host policy persisted.
+  const ws2 = new Workspace(dir, () => fakeClient({}), () => {}, { linkFetch: makeLinkFetch() });
+  t.after(() => ws2.close());
+  assert.equal(ws2.hostToolPolicyForFamily("payments").setting, "deferred");
+  assert.equal(ws2.hostToolPolicyForFamily("payments").auto, true);
+  assert.equal(ws2.hostToolPolicyForFamily("payments").reason, LINK_WALLET_AUTO_REASON);
+
+  // CLI `botkins payments policy` reads and overrides manually (auto -> false).
+  const handlers = {
+    linkWalletStatus: (opts) => ws2.linkWallet.status(opts),
+    linkWalletConnectStart: () => ws2.linkWallet.startConnect(),
+    linkWalletConnectPoll: (id) => ws2.linkWallet.pollConnect(id),
+    linkWalletConnectCancel: () => ws2.linkWallet.cancelConnect(),
+    linkWalletDisconnect: () => ws2.linkWallet.disconnect(),
+    linkWalletList: (opts) => ws2.linkWallet.listSpendRequests(opts),
+    linkWalletCancel: (id) => ws2.linkWallet.cancelSpendRequest(id),
+    linkWalletAudit: (opts) => ws2.linkWallet.auditEntries(opts),
+    hostToolPolicy: (family) => (family ? ws2.hostToolPolicyForFamily(family) : ws2.getHostToolPolicy()),
+    setHostToolPolicy: (family, setting) => ws2.setHostToolPolicy(family, setting),
+  };
+  const api = paymentsApi({ handlers });
+  const client = {
+    running: async () => true,
+    hello: async () => ({ app: "botkins", api: 1, version: "9.9.9", pid: 1 }),
+    async call(method, ...args) {
+      if (!Object.hasOwn(api, method)) throw new ControlError("Unknown method " + method, "UNKNOWN_METHOD");
+      return api[method](args);
+    },
+  };
+  async function runCli(argv) {
+    let out = "";
+    let err = "";
+    const exit = await cliMain(argv, {
+      stdout: { write: (s) => void (out += s), isTTY: false },
+      stderr: { write: (s) => void (err += s), isTTY: false },
+      stdin: Readable.from([]),
+      env: { BOTKINS_DATA_DIR: ws2.dir },
+      client,
+    });
+    return { exit, out, err };
+  }
+
+  const showRes = await runCli(["payments", "policy"]);
+  assert.equal(showRes.exit, 0, showRes.err);
+  assert.match(showRes.out, /On demand \(turned on automatically when Link connected\)/);
+
+  const setOffRes = await runCli(["payments", "policy", "off", "--json"]);
+  assert.equal(setOffRes.exit, 0, setOffRes.err);
+  const parsed = JSON.parse(setOffRes.out);
+  assert.equal(parsed.setting, "off");
+  assert.equal(parsed.source, "host");
+  assert.equal(parsed.auto, false);
+});
+
 

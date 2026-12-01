@@ -3,12 +3,28 @@
 // Tokens remain sealed in vault.mjs on the host and never enter the renderer.
 import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, CreditCard, ExternalLink, History, Link2, Lock, RefreshCw, ShieldAlert, Unlink } from "lucide-react";
-import type { LinkPaymentAuditEntry, LinkWalletStatus } from "./types";
+import type { BotToolSetting, HostToolFamilyPolicy, LinkPaymentAuditEntry, LinkWalletStatus } from "./types";
 import { useAsk } from "./Pages";
 import { Group, errorText } from "./SettingsRows";
+import "./bot-tools.css";
 
 const api = window.botkins;
 const ALLOWED_LINK_HOSTS = new Set(["app.link.com", "login.link.com", "link.com"]);
+const POLICY_CHOICES: { value: BotToolSetting; label: string }[] = [
+  { value: "always", label: "Always" },
+  { value: "deferred", label: "On demand" },
+  { value: "off", label: "Off" },
+];
+
+function paymentPolicyNote(policy: HostToolFamilyPolicy): string {
+  if (policy.auto && policy.reason === "link-wallet" && policy.setting === "deferred") {
+    return "Turned on to On demand automatically when Link connected. Bots with their own setting keep it.";
+  }
+  if (policy.source === "host") {
+    return "Set manually for this host. Bots with their own setting keep it.";
+  }
+  return "Shipped default for this host. Bots with their own setting keep it.";
+}
 
 function isAllowedLinkUrl(raw?: string | null): boolean {
   if (!raw) return false;
@@ -113,7 +129,15 @@ export function LinkWalletSection({
         if (res.wallet) setWallet(res.wallet);
         if (res.status === "connected") {
           stopPolling();
-          setNote("Connected Link wallet.");
+          const autoOnDemand =
+            res.wallet?.toolPolicy?.auto &&
+            res.wallet.toolPolicy.reason === "link-wallet" &&
+            res.wallet.toolPolicy.setting === "deferred";
+          setNote(
+            autoOnDemand
+              ? "Connected Link wallet. Agent payment tools are now On demand."
+              : "Connected Link wallet.",
+          );
           setError("");
           void loadAudit();
           return;
@@ -197,9 +221,32 @@ export function LinkWalletSection({
     }
   };
 
+  const updatePaymentPolicy = async (setting: BotToolSetting) => {
+    if (!api?.setHostToolPolicy || !wallet?.toolPolicy) return;
+    const previous = wallet.toolPolicy;
+    setError("");
+    setWallet((prev) =>
+      prev
+        ? {
+            ...prev,
+            toolPolicy: { ...previous, setting, source: "host", auto: false, reason: null },
+          }
+        : prev,
+    );
+    try {
+      const fresh = await api.setHostToolPolicy("payments", setting);
+      setWallet((prev) => (prev ? { ...prev, toolPolicy: fresh } : prev));
+    } catch (e) {
+      setWallet((prev) => (prev ? { ...prev, toolPolicy: previous } : prev));
+      setError(errorText(e));
+    }
+  };
+
   const cur = wallet?.defaultCurrency || "usd";
   const verif = wallet?.connected ? verificationLabel(wallet.verificationRequirement?.status) : null;
   const limits = wallet?.spendLimits;
+  const toolPolicy = wallet?.toolPolicy;
+  const showToolPolicy = Boolean(toolPolicy && (wallet?.connected || toolPolicy.source === "host"));
 
   return (
     <>
@@ -328,6 +375,35 @@ export function LinkWalletSection({
                 <CheckCircle2 size={14} aria-hidden="true" />
                 Connect Link
               </button>
+            </div>
+          </div>
+        )}
+        {showToolPolicy && toolPolicy && (
+          <div className="set-row" role="group" aria-label="Agent payment tools default">
+            <div className="set-label">
+              <span className="set-name">Agent payment tools</span>
+              <small>{paymentPolicyNote(toolPolicy)}</small>
+            </div>
+            <div className="set-control">
+              <div className="bot-tools-segment" role="radiogroup" aria-label="Host default for agent payment tools">
+                {POLICY_CHOICES.map((choice) => {
+                  const active = toolPolicy.setting === choice.value;
+                  return (
+                    <button
+                      key={choice.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      className={(active ? "active" : "") + (choice.value === "off" ? " off" : "")}
+                      onClick={() => {
+                        if (!active) void updatePaymentPolicy(choice.value);
+                      }}
+                    >
+                      {choice.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         )}

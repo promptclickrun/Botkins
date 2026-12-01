@@ -790,9 +790,11 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       host.shell.showItemInFolder(join(skill.path, "SKILL.md"));
     },
     setBotIntegrations: (botId, patch) => workspace.integrations.setBotIntegrations(botId, patch ?? {}),
-    // Per-bot tool policy (desktop/tool-policy.mjs)
+    // Per-bot and host-level tool policy (desktop/tool-policy.mjs)
     botTools: (botId) => workspace.botTools(botId),
     setBotToolPolicy: (botId, target, setting, options) => workspace.setBotToolPolicy(botId, target, setting, options ?? {}),
+    hostToolPolicy: (family) => (family ? workspace.hostToolPolicyForFamily(family) : workspace.getHostToolPolicy()),
+    setHostToolPolicy: (family, setting) => workspace.setHostToolPolicy(family, setting),
     // Each bot's memory (desktop/memory.mjs)
     botMemory: (botId) => workspace.memory.read(botId),
     setBotMemory: (botId, text) => workspace.memory.write(botId, text),

@@ -18,6 +18,24 @@ function formatLimitLine(label, entry, currency) {
   return `${label}: ${formatMinorUnits(entry.limit, currency)} max`;
 }
 
+function formatSettingLabel(setting) {
+  if (setting === "deferred") return "On demand";
+  if (setting === "always") return "Always";
+  return "Off";
+}
+
+function formatPolicyLine(policy) {
+  if (!policy) return null;
+  const label = formatSettingLabel(policy.setting);
+  if (policy.auto && policy.reason === "link-wallet") {
+    return `Payment tools: ${label} (turned on automatically when Link connected)`;
+  }
+  if (policy.source === "host") {
+    return `Payment tools: ${label} (host override)`;
+  }
+  return `Payment tools: ${label} (shipped default)`;
+}
+
 export const paymentsCommands = {
   payments: {
     summary: "Connect your Stripe Link wallet and manage agent spend requests",
@@ -64,9 +82,12 @@ export const paymentsCommands = {
               await sleep(intervalMs);
               const polled = await context.client.call("payments.connectPoll", [started.id]);
               if (polled.status === "connected") {
-                context.print(polled.wallet, (w) =>
-                  `Connected Link wallet${w.email ? ` (${safe(w.email)})` : ""}.`,
-                );
+                context.print(polled.wallet, (w) => {
+                  const lines = [`Connected Link wallet${w.email ? ` (${safe(w.email)})` : ""}.`];
+                  const policyLine = formatPolicyLine(w.toolPolicy);
+                  if (policyLine) lines.push(policyLine);
+                  return lines.join("\n");
+                });
                 return;
               }
               if (polled.status === "pending") {
@@ -92,15 +113,24 @@ export const paymentsCommands = {
           context.print(res, (w) => {
             if (w.vaultLocked) return "Vault is locked. Unlock or reset the vault in Settings › Credentials.";
             if (!w.connected) {
+              const policyLine = formatPolicyLine(w.toolPolicy);
               if (w.pending) {
-                return `Not connected (sign-in pending: ${w.pending.verificationUrlComplete || w.pending.verificationUrl}, code ${w.pending.userCode}).`;
+                return [
+                  `Not connected (sign-in pending: ${w.pending.verificationUrlComplete || w.pending.verificationUrl}, code ${w.pending.userCode}).`,
+                  ...(policyLine ? [policyLine] : []),
+                ].join("\n");
               }
-              return "Link wallet is not connected. Run `botkins payments connect` to connect.";
+              return [
+                "Link wallet is not connected. Run `botkins payments connect` to connect.",
+                ...(policyLine ? [policyLine] : []),
+              ].join("\n");
             }
             const cur = w.defaultCurrency || "usd";
             const lines = [
               `Connected: ${w.email ? safe(w.email) : "Link account"}${w.name ? ` (${safe(w.name)})` : ""}`,
             ];
+            const policyLine = formatPolicyLine(w.toolPolicy);
+            if (policyLine) lines.push(policyLine);
             if (w.verificationRequirement?.status) {
               lines.push(
                 `Verification: ${w.verificationRequirement.status}` +
@@ -128,11 +158,16 @@ export const paymentsCommands = {
         async run(context) {
           await confirm(context, "Disconnect your Link wallet and wipe its sealed tokens from the vault?", "botkins payments disconnect");
           const res = await context.client.call("payments.disconnect");
-          context.print(res, (r) =>
-            r.revoked
-              ? "Disconnected Link wallet (token revoked and wiped from vault)."
-              : "Disconnected Link wallet (tokens wiped from vault).",
-          );
+          context.print(res, (r) => {
+            const lines = [
+              r.revoked
+                ? "Disconnected Link wallet (token revoked and wiped from vault)."
+                : "Disconnected Link wallet (tokens wiped from vault).",
+            ];
+            const policyLine = formatPolicyLine(r.toolPolicy);
+            if (policyLine) lines.push(policyLine);
+            return lines.join("\n");
+          });
         },
       },
 
@@ -195,6 +230,25 @@ export const paymentsCommands = {
           await confirm(context, `Cancel Link spend request ${safe(id)}?`, `botkins payments cancel ${id}`);
           const res = await context.client.call("payments.cancel", [id]);
           context.print(res, (r) => `Spend request ${safe(r.id || id)}: ${safe(r.status || "canceled")}.`);
+        },
+      },
+
+      policy: {
+        summary: "Show or set the host default for agent payment tools",
+        usage: "botkins payments policy [always|deferred|off|default]",
+        async run(context) {
+          if (context.args.length > 1) throw usage("Give at most one setting: always, deferred, off, or default.");
+          if (context.args.length === 0) {
+            const current = await context.client.call("payments.policy");
+            context.print(current, (p) => formatPolicyLine(p));
+            return;
+          }
+          const raw = context.args[0].trim().toLowerCase();
+          if (!["always", "deferred", "off", "default"].includes(raw)) {
+            throw usage("Setting must be always, deferred, off, or default.");
+          }
+          const updated = await context.client.call("payments.setPolicy", raw === "default" ? null : raw);
+          context.print(updated, (p) => formatPolicyLine(p));
         },
       },
     },

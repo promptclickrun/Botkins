@@ -786,6 +786,9 @@ export class LinkWallet {
    * @param opts.now          Clock function (defaults to Date.now)
    * @param opts.onChange     Callback when public connection state changes
    * @param opts.log          Optional diagnostic logger (defaults to console.warn; never receives secrets)
+   * @param opts.onConnect    Callback when OAuth sign-in succeeds and tokens are stored
+   * @param opts.onDisconnect Callback when tokens are wiped / Link disconnects
+   * @param opts.getToolPolicy Optional callback returning the host's payments tool policy summary
    */
   constructor({
     dir,
@@ -798,6 +801,9 @@ export class LinkWallet {
     now = Date.now,
     onChange = () => {},
     log = (line) => console.warn(line),
+    onConnect = () => {},
+    onDisconnect = () => {},
+    getToolPolicy = null,
   } = {}) {
     if (!dir) throw new Error("LinkWallet requires dir.");
     if (!vault) throw new Error("LinkWallet requires vault.");
@@ -813,6 +819,9 @@ export class LinkWallet {
     this.now = now;
     this.onChange = onChange;
     this.log = typeof log === "function" ? log : () => {};
+    this.onConnect = onConnect;
+    this.onDisconnect = onDisconnect;
+    this.getToolPolicy = getToolPolicy;
 
     this.stateFile = join(dir, STATE_FILE);
     this.auditFile = join(dir, AUDIT_FILE);
@@ -904,6 +913,9 @@ export class LinkWallet {
     this.vault.prune(VAULT_OWNER, new Set());
     this.meta = {};
     this.#saveMeta();
+    try {
+      this.onDisconnect?.();
+    } catch {}
   }
 
   isConnected() {
@@ -929,12 +941,19 @@ export class LinkWallet {
           ...(pending.error && { error: pending.error }),
         }
       : null;
+    let toolPolicy = null;
+    if (typeof this.getToolPolicy === "function") {
+      try {
+        toolPolicy = this.getToolPolicy();
+      } catch {}
+    }
 
     if (this.vault.locked) {
       return {
         connected: false,
         vaultLocked: true,
         pending: activePending,
+        ...(toolPolicy && { toolPolicy }),
       };
     }
 
@@ -952,6 +971,7 @@ export class LinkWallet {
         lastCheckedAt: this.meta.lastCheckedAt ?? null,
       }),
       pending: activePending,
+      ...(toolPolicy && { toolPolicy }),
     };
   }
 
@@ -1085,6 +1105,9 @@ export class LinkWallet {
       this.#pendingConnect = null;
       this.#writeTokens(data);
       try {
+        this.onConnect?.();
+      } catch {}
+      try {
         await this.getUserInfo();
       } catch {}
       return { status: "connected", wallet: this.publicStatus() };
@@ -1147,7 +1170,13 @@ export class LinkWallet {
       }
     }
     this.#clearTokens();
-    return { disconnected: true, revoked };
+    let toolPolicy = null;
+    if (typeof this.getToolPolicy === "function") {
+      try {
+        toolPolicy = this.getToolPolicy();
+      } catch {}
+    }
+    return { disconnected: true, revoked, ...(toolPolicy && { toolPolicy }) };
   }
 
   /**
