@@ -432,7 +432,7 @@ export default function SidePane({
               thread={newThread}
               computer={cardComputer}
               simulator={
-                !using?.member && state.settings.deviceSimulators === true
+                !using?.member && (state.settings.deviceSimulators === true || state.remote?.unified === true)
                   ? {
                       open: () => {
                         void window.botkins["simulators.open"]?.({ chatId: chat.id }).catch(() => {});

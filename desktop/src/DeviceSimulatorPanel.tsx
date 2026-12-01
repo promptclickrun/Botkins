@@ -67,12 +67,14 @@ export default function DeviceSimulatorPanel({
   onFullscreen?: () => void;
   onClose?: () => void;
 }) {
-  const enabled = state.settings.deviceSimulators === true;
+  const isUnifiedRemoteChat = Boolean(state.remote?.unified && chatId.startsWith("rh~"));
+  const [remoteEnabled, setRemoteEnabled] = useState<boolean | null>(null);
+  const enabled = isUnifiedRemoteChat ? remoteEnabled !== false : state.settings.deviceSimulators === true;
   const isMember = Boolean(state.remote?.using?.member);
 
   const [hosts, setHosts] = useState<SimulatorHost[]>([]);
   const [devices, setDevices] = useState<SimulatorDevice[]>([]);
-  const [selectedHost, setSelectedHost] = useState<string>(panel.hostId || "all");
+  const [selectedHost, setSelectedHost] = useState<string>(panel.deviceId && panel.hostId ? panel.hostId : "all");
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>(panel.deviceId || "");
   const [loadingDevices, setLoadingDevices] = useState(false);
   const [actionBusy, setActionBusy] = useState<string | null>(null);
@@ -86,13 +88,31 @@ export default function DeviceSimulatorPanel({
   const dragStart = useRef<{ x: number; y: number; at: number } | null>(null);
   const frameInFlight = useRef(false);
 
+  useEffect(() => {
+    if (!isUnifiedRemoteChat || !window.botkins?.["simulators.status"]) {
+      setRemoteEnabled(null);
+      return;
+    }
+    let alive = true;
+    window.botkins["simulators.status"]({ chatId })
+      .then((s) => {
+        if (alive) setRemoteEnabled(s?.enabled === true);
+      })
+      .catch(() => {
+        if (alive) setRemoteEnabled(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [isUnifiedRemoteChat, chatId]);
+
   // Sync panel props when a bot or another client switches the active device.
   useEffect(() => {
-    if (panel.hostId && panel.hostId !== selectedHost && selectedHost !== "all") {
-      setSelectedHost(panel.hostId);
-    }
     if (panel.deviceId && panel.deviceId !== selectedDeviceId) {
       setSelectedDeviceId(panel.deviceId);
+    }
+    if (panel.deviceId && panel.hostId && panel.hostId !== selectedHost && selectedHost !== "all") {
+      setSelectedHost(panel.hostId);
     }
   }, [panel.hostId, panel.deviceId]);
 
@@ -102,8 +122,8 @@ export default function DeviceSimulatorPanel({
     setError("");
     try {
       const [hostList, listRes] = await Promise.all([
-        window.botkins["simulators.hosts"](),
-        window.botkins["simulators.list"]({ hostId: selectedHost === "all" ? "all" : selectedHost }),
+        window.botkins["simulators.hosts"]({ chatId }),
+        window.botkins["simulators.list"]({ chatId, hostId: "all" }),
       ]);
       setHosts(hostList);
       setDevices(listRes.devices);
@@ -113,21 +133,32 @@ export default function DeviceSimulatorPanel({
       if (!selectedDeviceId && listRes.devices.length > 0) {
         const booted = listRes.devices.find((d) => d.state.toLowerCase() === "booted") ?? listRes.devices[0];
         setSelectedDeviceId(booted.id);
+        setSelectedHost(booted.hostId);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setLoadingDevices(false);
     }
-  }, [enabled, isMember, selectedHost, selectedDeviceId]);
+  }, [enabled, isMember, chatId, selectedDeviceId]);
 
   useEffect(() => {
     void refreshDevices();
-  }, [enabled, selectedHost]);
+  }, [enabled, chatId]);
+
+  const visibleDevices = useMemo(
+    () => (selectedHost === "all" ? devices : devices.filter((d) => d.hostId === selectedHost)),
+    [devices, selectedHost],
+  );
 
   const activeDevice = useMemo(() => {
-    const found = devices.find((d) => d.id === selectedDeviceId && (selectedHost === "all" || d.hostId === selectedHost));
-    if (found) return found;
+    const exact =
+      selectedHost !== "all"
+        ? devices.find((d) => d.id === selectedDeviceId && d.hostId === selectedHost)
+        : undefined;
+    if (exact) return exact;
+    const byId = devices.find((d) => d.id === selectedDeviceId);
+    if (byId) return byId;
     if (panel.deviceId && panel.deviceId === selectedDeviceId) {
       return {
         id: panel.deviceId,
@@ -149,7 +180,7 @@ export default function DeviceSimulatorPanel({
     if (!enabled || isMember || paused || !activeDevice || !isBooted) return;
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const isRemote = !activeDevice.local || Boolean(state.remote?.using);
+    const isRemote = !activeDevice.local || Boolean(state.remote?.using) || isUnifiedRemoteChat;
     const intervalMs = isRemote ? 800 : 380;
     const maxWidth = isRemote ? 540 : 720;
     const quality = isRemote ? 68 : 78;
@@ -163,6 +194,7 @@ export default function DeviceSimulatorPanel({
       frameInFlight.current = true;
       try {
         const next = await window.botkins["simulators.frame"]({
+          chatId,
           hostId: activeDevice.hostId,
           deviceId: activeDevice.id,
           platform: activeDevice.platform,
@@ -186,13 +218,14 @@ export default function DeviceSimulatorPanel({
       alive = false;
       if (timer) clearTimeout(timer);
     };
-  }, [enabled, isMember, paused, activeDevice?.id, activeDevice?.hostId, activeDevice?.platform, activeDevice?.local, isBooted, state.remote?.using]);
+  }, [enabled, isMember, paused, chatId, activeDevice?.id, activeDevice?.hostId, activeDevice?.platform, activeDevice?.local, isBooted, state.remote?.using, isUnifiedRemoteChat]);
 
   const sendInput = useCallback(
     async (action: SimulatorInputAction) => {
       if (!activeDevice || !isBooted) return;
       try {
         await window.botkins["simulators.input"]({
+          chatId,
           hostId: activeDevice.hostId,
           deviceId: activeDevice.id,
           platform: activeDevice.platform,
@@ -201,12 +234,14 @@ export default function DeviceSimulatorPanel({
         // Trigger a prompt follow-up frame for snappy feedback.
         if (!frameInFlight.current && !paused) {
           frameInFlight.current = true;
+          const isRemote = !activeDevice.local || Boolean(state.remote?.using) || isUnifiedRemoteChat;
           window.botkins["simulators.frame"]({
+            chatId,
             hostId: activeDevice.hostId,
             deviceId: activeDevice.id,
             platform: activeDevice.platform,
-            maxWidth: activeDevice.local ? 720 : 540,
-            quality: activeDevice.local ? 78 : 68,
+            maxWidth: isRemote ? 540 : 720,
+            quality: isRemote ? 68 : 78,
           })
             .then((next) => setFrame(next))
             .catch(() => {})
@@ -218,13 +253,17 @@ export default function DeviceSimulatorPanel({
         setError(e instanceof Error ? e.message : String(e));
       }
     },
-    [activeDevice, isBooted, paused],
+    [chatId, activeDevice, isBooted, paused, state.remote?.using, isUnifiedRemoteChat],
   );
 
-  const handleSelectDevice = async (deviceId: string) => {
+  const handleSelectDevice = async (compositeValue: string) => {
+    const sep = compositeValue.indexOf("::");
+    const hostId = sep >= 0 ? compositeValue.slice(0, sep) : "";
+    const deviceId = sep >= 0 ? compositeValue.slice(sep + 2) : compositeValue;
+    const chosen = devices.find((d) => d.id === deviceId && (!hostId || d.hostId === hostId));
     setSelectedDeviceId(deviceId);
+    if (chosen) setSelectedHost(chosen.hostId);
     setFrame(null);
-    const chosen = devices.find((d) => d.id === deviceId);
     if (chosen && chatId) {
       void window.botkins["simulators.open"]({
         chatId,
@@ -244,6 +283,7 @@ export default function DeviceSimulatorPanel({
     try {
       if (isBooted) {
         await window.botkins["simulators.shutdown"]({
+          chatId,
           hostId: activeDevice.hostId,
           deviceId: activeDevice.id,
           platform: activeDevice.platform,
@@ -251,6 +291,7 @@ export default function DeviceSimulatorPanel({
         setFrame(null);
       } else {
         await window.botkins["simulators.boot"]({
+          chatId,
           hostId: activeDevice.hostId,
           deviceId: activeDevice.id,
           platform: activeDevice.platform,
@@ -379,12 +420,12 @@ export default function DeviceSimulatorPanel({
           <select
             className="sim-select sim-device-select"
             aria-label="Simulator device"
-            value={selectedDeviceId}
+            value={activeDevice ? `${activeDevice.hostId}::${activeDevice.id}` : ""}
             onChange={(e) => void handleSelectDevice(e.target.value)}
           >
-            {devices.length === 0 && <option value="">{loadingDevices ? "Scanning…" : "No simulators found"}</option>}
-            {devices.map((d) => (
-              <option key={`${d.hostId}:${d.id}`} value={d.id}>
+            {visibleDevices.length === 0 && <option value="">{loadingDevices ? "Scanning…" : "No simulators found"}</option>}
+            {visibleDevices.map((d) => (
+              <option key={`${d.hostId}:${d.id}`} value={`${d.hostId}::${d.id}`}>
                 {d.state.toLowerCase() === "booted" ? "● " : "○ "}
                 {d.name} · {d.platform === "ios" ? "iOS" : "Android"}
                 {hosts.length > 1 ? ` (${d.hostName})` : ""}

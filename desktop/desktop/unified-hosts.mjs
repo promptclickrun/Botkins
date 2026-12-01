@@ -923,6 +923,10 @@ const HOST_SCOPED_CALLS = new Set([
   "skills.upload",
   "skills.saveScript",
   "skills.readScript",
+  "simulators.status",
+  "simulators.install",
+  "simulators.hosts",
+  "simulators.list",
   "skillsCatalog.search",
   "skillsCatalog.preview",
   "skillsCatalog.install",
@@ -1207,6 +1211,29 @@ export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID
       return { kind: "remote", hostId: settingsHost, name, args };
     }
     return { kind: "local", args };
+  }
+
+  // Device simulator calls: `args[0].hostId` is the simulator target host ON the chat's computer
+  // ("local", "all", or a paired Node Host ID), NOT the Botkins host receiving this RPC.
+  // Route by `args[0].chatId` when present (else `settingsHost`) and preserve `args[0].hostId` untouched.
+  if (name.startsWith("simulators.")) {
+    const first = args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) ? args[0] : null;
+    const chatId = first && hasText(first.chatId) ? first.chatId : null;
+    const targetHost = chatId ? hostOfId(chatId) : hasText(settingsHost) ? settingsHost : LOCAL_HOST_ID;
+    let nextArgs;
+    if (name === "simulators.open" && first) {
+      const nextChatId = targetHost === LOCAL_HOST_ID ? first.chatId : unscopeId(first.chatId);
+      nextArgs = [{ ...first, ...(chatId ? { chatId: nextChatId } : {}) }, ...args.slice(1)];
+    } else if (name === "simulators.hosts" || name === "simulators.install") {
+      nextArgs = [];
+    } else if (first && chatId) {
+      const { chatId: _stripChat, ...rest } = first;
+      nextArgs = [rest, ...args.slice(1)];
+    } else {
+      nextArgs = args;
+    }
+    if (targetHost === LOCAL_HOST_ID) return { kind: "local", args: nextArgs };
+    return { kind: "remote", hostId: targetHost, name, args: nextArgs };
   }
 
   // Explicit `hostId` on creation payloads (`addBot({ ..., hostId })`, `createProject({ ..., hostId })`, etc.).

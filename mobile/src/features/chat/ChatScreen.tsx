@@ -14,7 +14,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Bot, ChatContext, ChatSummary, Message, MessagePin, Preferences, Project, QueuedMessage, Run } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { type AvatarState, useBot, useBots, useCan, useCapability, useChat, useChatActivity, useChatAvatarState, useModels, usePart, useSettings, useWatchedChat } from "@/state/hooks";
-import { api, attempt, loadEarlier, reactToMessage } from "@/state/link";
+import { api, attempt, loadEarlier, pooledEntries, reactToMessage } from "@/state/link";
+import { hostOfId } from "@/state/unified";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { effectiveModel, effortLabel, findModel, modelName } from "@/state/models";
 import { type ChatView, pendingSends, showToast, useApp } from "@/state/store";
@@ -164,7 +165,15 @@ function ChatMenu({ chat, bot, bots, started, projects, settings, onDelete, pane
   const multiple = useCapability("project-folders-v1");
   const savesMode = useCapability("project-mode-v1");
   const canShare = useCapability("team-people-v1") && !chat.hostDispatch;
-  const simulatorsOn = useCapability("simulators-v1") && settings?.deviceSimulators === true;
+  const primarySimulatorsCapable = useCapability("simulators-v1");
+  const unified = useApp((s) => s.unified);
+  const primaryId = useApp((s) => s.pairing?.serverId ?? null);
+  const chatHostEntry = unified ? pooledEntries().find((e) => e.pairing.serverId === hostOfId(chat.id, primaryId)) : undefined;
+  const simulatorsCapable = unified
+    ? Boolean(chatHostEntry?.parts.meta?.capabilities.includes("simulators-v1"))
+    : primarySimulatorsCapable;
+  const simulatorsSetting = unified ? chatHostEntry?.parts.settings?.deviceSimulators === true : settings?.deviceSimulators === true;
+  const simulatorsOn = simulatorsCapable && simulatorsSetting;
   const teamSize = usePart("team")?.people?.length ?? 0;
   const person = myself(usePart("meta"));
   const ownMain = chat.main && (chat.createdBy ?? "owner") === person;

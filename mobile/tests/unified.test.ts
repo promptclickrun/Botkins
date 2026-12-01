@@ -783,3 +783,51 @@ test("mobile unified layer rescopes artifacts.* and projectArtifacts results and
   );
   assert.equal(merged.revs?.artifacts, 8);
 });
+
+test("routeMobileCall routes simulators.* by chatId without stripping args[0].hostId for multi-hop Node Hosts", () => {
+  const ctx = {
+    primaryId: "host-a",
+    settingsHostId: "host-a",
+    poolIds: ["host-a", "host-linux"],
+  };
+  const remoteChat = scopeId("host-linux", "chat-42");
+
+  // Remote chat on Linux host controlling a simulator on paired Mac Node Host ("mac-studio").
+  assert.deepEqual(
+    routeMobileCall("simulators.frame", [{ chatId: remoteChat, hostId: "mac-studio", deviceId: "UDID-1", platform: "ios" }], ctx),
+    {
+      kind: "single",
+      hostId: "host-linux",
+      args: [{ hostId: "mac-studio", deviceId: "UDID-1", platform: "ios" }],
+    },
+  );
+
+  assert.deepEqual(
+    routeMobileCall("simulators.list", [{ chatId: remoteChat, hostId: "all" }], ctx),
+    {
+      kind: "single",
+      hostId: "host-linux",
+      args: [{ hostId: "all" }],
+    },
+  );
+
+  assert.deepEqual(
+    routeMobileCall("simulators.open", [{ chatId: remoteChat, hostId: "mac-studio", deviceId: "UDID-1", platform: "ios" }], ctx),
+    {
+      kind: "single",
+      hostId: "host-linux",
+      args: [{ chatId: "chat-42", hostId: "mac-studio", deviceId: "UDID-1", platform: "ios" }],
+    },
+  );
+
+  // Without chatId, simulators.* follows settingsHostId without eating args[0].hostId.
+  assert.deepEqual(
+    routeMobileCall("simulators.list", [{ hostId: "all" }], { ...ctx, settingsHostId: "host-linux" }),
+    {
+      kind: "single",
+      hostId: "host-linux",
+      args: [{ hostId: "all" }],
+    },
+  );
+});
+
