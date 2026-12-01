@@ -6,6 +6,7 @@ import { Appearance, Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { loadFaces } from "@/state/faceFiles";
+import { startSettingsSync } from "@/state/settingsSync";
 import { boot } from "@/state/link";
 import { watchForCrashes } from "@/state/lastCrash";
 import { Failed } from "@/features/crash/Failed";
@@ -44,6 +45,7 @@ export default function RootLayout() {
 
   useEffect(() => {
     try { loadFaces(); } catch (error) { console.warn("Could not read downloaded faces", error); }
+    startSettingsSync();
     void boot();
   }, []);
   // The phone's own parts (tab bar, menus, keyboard, alerts) follow the chosen mode too.

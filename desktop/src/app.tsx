@@ -1,4 +1,5 @@
-import { setFaces } from "./downloadedFaces";
+import { getFaces, setFaces } from "./downloadedFaces";
+import { missingDownloadedFaceIds } from "../desktop/link/settings-sync.mjs";
 import { PendingSends } from "../desktop/link/pending-sends";
 import { CompletionScroll } from "./completionScroll";
 import { chatDisplayEvent, readChatDisplay, settleChatDisplay } from "./chatDisplay";
@@ -154,6 +155,45 @@ function App() {
       window.removeEventListener("storage", read);
     };
   }, []);
+  // Synced chat display from the host merges with local cache: host changes pushed from another
+  // device update localStorage immediately, and explicit localStorage writes (e.g. smoke tests)
+  // still take effect right away.
+  const hostChatDisplayJson = JSON.stringify(snapshot?.settings?.chatDisplay ?? null);
+  const lastHostChatDisplay = useRef<string>("null");
+  useEffect(() => {
+    const incoming = snapshot?.settings?.chatDisplay;
+    if (!incoming || hostChatDisplayJson === lastHostChatDisplay.current) return;
+    lastHostChatDisplay.current = hostChatDisplayJson;
+    const merged = {
+      ...readChatDisplay(),
+      steps: incoming.steps,
+      stepsPicked: true,
+      thinking: incoming.thinking,
+      thinkingPicked: true,
+      foldFinishedSteps: incoming.foldFinishedSteps,
+      completionPosition: incoming.completionPosition,
+      botTap: incoming.botTap,
+    };
+    try {
+      localStorage.setItem(chatDisplayEvent, JSON.stringify(merged));
+    } catch {
+      /* storage unavailable */
+    }
+    position.current = settleChatDisplay(merged).completionPosition;
+    setDisplay(merged);
+  }, [hostChatDisplayJson]);
+
+  // Auto-download any missing downloadable avatar faces (`face-<sha256>`) referenced by synced bots.
+  const botFaceKey = (snapshot?.bots ?? []).map((b) => b.look?.head ?? "").filter((h) => h.startsWith("face-")).sort().join(",");
+  useEffect(() => {
+    if (!botFaceKey || !snapshot?.bots?.length) return;
+    const missing = missingDownloadedFaceIds(snapshot.bots, getFaces());
+    if (!missing.length) return;
+    void window.botkins.ensureFaces?.(missing).then((rows) => {
+      if (Array.isArray(rows)) setFaces(rows);
+    }).catch(() => {});
+  }, [botFaceKey]);
+
   // The settings are one object until they change, so the rows that read them are not made again for a streamed word.
   const shownSettings = useMemo(() => snapshot && ({
     ...snapshot.settings, ...settleChatDisplay(display, snapshot.settings.showThinking)

@@ -7,6 +7,7 @@ import { defaultProactive, proactiveField } from "./proactive-settings.mjs";
 import { taskLimitField } from "./task-limits.mjs";
 import { defaultWorkspacePrune, workspacePruneField } from "./workspace-prune.mjs";
 import { MODEL_TOOL_LOADING_VALUES, normalizeModelToolLoading } from "./tool-defer.mjs";
+import { carouselOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY } from "./link/settings-sync.mjs";
 
 // The app's themes, each in light and dark, and the fonts a person can read it in
 // (desktop/themes.json, written by scripts/build-themes.mjs; the same as the phone app's). The
@@ -227,6 +228,10 @@ export const defaultSettings = {
   // Turns between a chat's summaries into a new title: 5 to 30, or 0 for off (desktop/summaries.mjs).
   autoSummarize: AUTO_SUMMARIZE_DEFAULT,
   sidebar: { order: [...SIDEBAR], hidden: SIDEBAR.filter((item) => !SIDEBAR_USUAL.includes(item)), collapsed: ICONS_ONLY },
+  // Synced chat display choices across desktop and mobile (steps, thinking, updates, foldFinishedSteps, completionPosition, botTap, richCards, markdown, highlight, wrapCode, timestamps).
+  chatDisplay: { ...DEFAULT_CHAT_DISPLAY },
+  // Synced agent carousel order (bot IDs or canonical `<serverId>::<rawBotId>` refs for unified multi-host mode).
+  carouselOrder: [],
   // iMessage and Mail as bot tools, on a Mac only: "off", "read" or "interact" each (desktop/mactools.mjs).
   // Changed only by the app's own window (setMacTool), never by a phone.
   macTools: { imessage: "off", mail: "off" },
@@ -492,6 +497,16 @@ export function changeSettings(settings, patch) {
       case "sidebar":
         // Opening or collapsing the menu is the person's own choice from then on.
         next.sidebar = sidebarField(value?.collapsed === undefined ? value : { ...value, picked: true }, sidebarField(settings.sidebar));
+        break;
+      case "chatDisplay":
+        next.chatDisplay = chatDisplayField(value, settings.chatDisplay);
+        // Keep legacy top-level flags in sync so older clients also reflect the latest updates/thinking choices.
+        if (value && typeof value === "object" && "updates" in value) next.showUpdates = next.chatDisplay.updates;
+        if (value && typeof value === "object" && "thinking" in value) next.showThinking = next.chatDisplay.thinking !== "hidden";
+        if (value && typeof value === "object" && "foldFinishedSteps" in value) next.foldTools = next.chatDisplay.foldFinishedSteps;
+        break;
+      case "carouselOrder":
+        next.carouselOrder = carouselOrderField(value);
         break;
       case "claudeArtifactModel":
         if (!["haiku", "sonnet", "opus"].includes(value))

@@ -26,6 +26,8 @@ import { activityLabel, useBotActivity, useBots, useCan, useCanArrange, useCapab
 import { api, attempt } from "@/state/link";
 import { setPrefs, usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
+import { applyCanonicalCarouselOrder, canonicalBotRef, SYNC_SETTINGS_CAP } from "../../../link-host/settings-sync.mjs";
+import { unscopeId } from "@/state/unified";
 import { BackdropLayer, BotAvatar, Dot, EmptyState, Glass, haptic, IconButton, LinkBanner, Loading, radius, space, T, Tap, useShape, useTheme } from "@/ui";
 import Home from "./Home";
 import { carouselOrder, movedOrder, rememberCarousel, homeBots, homeChat, pickHomeBot } from "./homeBot";
@@ -586,15 +588,27 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
   // A bot moved in the row shows in its new place at once, while the computer is asked for it.
   const host = useApp(state => state.pairing?.serverId);
   const unified = useApp(state => state.unified);
+  const canSyncCarousel = useCapability(SYNC_SETTINGS_CAP);
+  const hostCarouselOrder = useApp((state) => state.parts.settings?.carouselOrder);
   const scope = JSON.stringify([unified ? "unified" : host, person]);
   const savedOrder = usePrefs(prefs => prefs.carouselOrders?.[scope]);
-  const ordered = useMemo(() => carouselOrder(bots, savedOrder), [bots, savedOrder]);
+  const effectiveOrder = hostCarouselOrder?.length ? hostCarouselOrder : savedOrder;
+  const botRefs = (entry: Bot) => {
+    const rawId = unscopeId(entry.id);
+    const serverId = entry.hostId ?? host;
+    const canonical = canonicalBotRef(serverId, rawId);
+    return canonical && canonical !== rawId ? [canonical, rawId, entry.id] : [rawId, entry.id];
+  };
+  const canonicalOf = (entry: Bot) => botRefs(entry)[0] || entry.id;
+  const ordered = useMemo(() => (effectiveOrder?.length ? applyCanonicalCarouselOrder(bots, effectiveOrder, botRefs, true) : carouselOrder(bots, savedOrder)), [bots, effectiveOrder, savedOrder, host]);
   const held = useHeldOrder(ordered);
   const canArrange = useCanArrange();
   // One computer: its primary, then its pinned bots, then the rest, as it keeps them. Unified view
-  // has no one computer to keep a cross-computer order, so the whole row is the phone's own, first
-  // place included: any bot of any computer can stand anywhere in it.
-  const shown = useMemo(() => (unified ? carouselOrder(homeBots(bots), savedOrder, false) : homeBots(held.shown)), [unified, bots, savedOrder, held.shown]);
+  // sorts the whole row by synced/saved order, first place included: any bot of any computer can stand anywhere in it.
+  const shown = useMemo(
+    () => (unified ? (effectiveOrder?.length ? applyCanonicalCarouselOrder(homeBots(bots), effectiveOrder, botRefs, false) : carouselOrder(homeBots(bots), savedOrder, false)) : homeBots(held.shown)),
+    [unified, bots, effectiveOrder, savedOrder, held.shown, host],
+  );
   const unread = useMemo(() => unreadBotIds(chats), [chats]);
   const bot = pickHomeBot(shown, saved);
   const botId = bot?.id;
@@ -625,20 +639,35 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
   // No bots yet, or a role that may not chat: Home has the first steps and the bots' pages.
   if (!bot || !canChat) return <Home />;
 
+  const pushCarousel = (orderedBots: Bot[]) => {
+    if (!canSyncCarousel || !online || !api.setPreferences) return;
+    const refs = orderedBots.map(canonicalOf);
+    const merged = rememberCarousel(hostCarouselOrder ?? [], refs);
+    if (unified) {
+      // Fan out to all online hosts in unified mode so whichever computer desktop connects to has the same carousel order.
+      void api.setPreferences({ carouselOrder: merged }).catch(() => {});
+      return;
+    }
+    void api.setPreferences({ carouselOrder: merged }).catch(() => {});
+  };
   const move = (id: string, to: number) => {
     if (unified) {
-      // Saved on this phone only: no computer is told, so each keeps its own order everywhere else.
       const ids = movedOrder(shown.map(entry => entry.id), id, to);
       if (!ids) return false;
+      const byId = new Map(shown.map(entry => [entry.id, entry]));
+      const nextBots = ids.map(entryId => byId.get(entryId)).filter((entry): entry is Bot => !!entry);
       const orders = usePrefs.getState().carouselOrders ?? {};
       setPrefs({ carouselOrders: { ...orders, [scope]: rememberCarousel(orders[scope] ?? [], ids) } });
+      pushCarousel(nextBots);
       return true;
     }
     const plan = rowPlan(held.shown, id, to);
     if (plan) {
       const orders = usePrefs.getState().carouselOrders ?? {};
-      const ids = applyPlan(held.shown, id, plan).map(bot => bot.id);
+      const nextBots = applyPlan(held.shown, id, plan);
+      const ids = nextBots.map(entry => entry.id);
       setPrefs({ carouselOrders: { ...orders, [scope]: rememberCarousel(orders[scope] ?? [], ids) } });
+      pushCarousel(nextBots);
       held.carry(id, plan);
     }
     return !!plan;

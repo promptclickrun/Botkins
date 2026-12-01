@@ -110,6 +110,15 @@ export function loadChatPrefs(): Promise<void> {
   return loading;
 }
 
+type ChatPrefsPatchListener = (patch: Partial<ChatPrefs>) => void;
+const chatPatchListeners = new Set<ChatPrefsPatchListener>();
+export function onChatPrefsPatch(listener: ChatPrefsPatchListener) {
+  chatPatchListeners.add(listener);
+  return () => {
+    chatPatchListeners.delete(listener);
+  };
+}
+
 export function setChatPrefs(given: Partial<ChatPrefs>) {
   const patch = { ...given, ...("readAloud" in given && { readAloudPicked: true }), ...("steps" in given && { stepsPicked: true }), ...("thinking" in given && { thinkingPicked: true }) };
   useChatPrefs.setState(patch);
@@ -118,6 +127,7 @@ export function setChatPrefs(given: Partial<ChatPrefs>) {
     useChatPrefs.setState(patch);
     return keep(KEY, JSON.stringify(useChatPrefs.getState())).catch(() => {});
   });
+  for (const listener of chatPatchListeners) listener(given);
 }
 
 /** Without a choice of its own, the phone reads replies aloud when the computer's voice settings say so. */

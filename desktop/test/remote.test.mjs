@@ -50,8 +50,12 @@ test("the host's parts become the state the window reads", () => {
     mcp: [{ id: "m" }],
     revs: { wiki: 7, providers: 3 },
   };
-  const state = snapshotOf(parts, { appearance: { theme: "light" }, sidebar: { collapsed: true }, model: { model: "mine" } });
-  assert.deepEqual(state.settings, { model: { model: "auto" }, appearance: { theme: "light" }, notifications: { replies: true }, sidebar: { collapsed: true } }, "the window keeps its own look; everything else is the host's");
+  const state = snapshotOf(parts, { appearance: { theme: "light" }, sidebar: { collapsed: true }, background: { keepRunning: false, runAtStartup: false }, model: { model: "mine" } });
+  assert.deepEqual(
+    state.settings,
+    { model: { model: "auto" }, appearance: { theme: "dark" }, notifications: { replies: true }, sidebar: { collapsed: true }, background: { keepRunning: false, runAtStartup: false } },
+    "synced settings follow the host when present, fall back to local when absent, and local-only settings stay local",
+  );
   assert.deepEqual(state.chats.map((chat) => [chat.id, chat.messages.length, chat.loaded, chat.count]), [["c1", 2, { from: 0, total: 2 }, 2], ["c2", 0, null, 9]], "messages are there for a chat that is followed; the rest are listed");
   assert.deepEqual(state.chats[0].todos, [{ text: "x" }]);
   assert.deepEqual(state.runs.map((run) => [run.id, run.status, !!run.steps]), [["r1", "Completed", true], ["r0", "Completed", false], ["r9", "Working", true]], "a followed chat's runs come with their steps, and its running turn is among them");

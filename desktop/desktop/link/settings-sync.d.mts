@@ -1,0 +1,57 @@
+export const SYNC_SETTINGS_CAP: "sync-settings-v1";
+
+export type SyncedChatDisplay = {
+  steps: "open" | "folded" | "failed";
+  thinking: "open" | "folded" | "hidden";
+  updates: boolean;
+  foldFinishedSteps: boolean;
+  completionPosition: "latest" | "beginning";
+  botTap: "main" | "latest" | "new";
+  richCards: boolean;
+  markdown: boolean;
+  highlight: boolean;
+  wrapCode: boolean;
+  timestamps: boolean;
+};
+
+export const CHAT_STEPS: readonly SyncedChatDisplay["steps"][];
+export const CHAT_THINKING: readonly SyncedChatDisplay["thinking"][];
+export const CHAT_COMPLETION_POSITIONS: readonly SyncedChatDisplay["completionPosition"][];
+export const CHAT_BOT_TAPS: readonly SyncedChatDisplay["botTap"][];
+export const DEFAULT_CHAT_DISPLAY: Readonly<SyncedChatDisplay>;
+
+export function chatDisplayField(value?: Record<string, unknown> | null, current?: Partial<SyncedChatDisplay>): SyncedChatDisplay;
+export function cleanChatDisplay(value: unknown): Partial<SyncedChatDisplay> | null;
+export function carouselOrderField(value?: unknown): string[];
+export function cleanCarouselOrder(value: unknown): string[];
+export function canonicalBotRef(serverId: string | null | undefined, rawBotId: string): string;
+export function applyCanonicalCarouselOrder<T>(
+  items: T[],
+  savedOrder: readonly string[] | undefined,
+  refOf: (item: T) => readonly string[],
+  keepFirst?: boolean,
+): T[];
+
+export function sidebarToMobileMenu(
+  sidebar: { order?: string[]; hidden?: string[] } | undefined,
+  current?: { allOrder?: string[] },
+): { bar: ("chats" | "spaces" | "work" | "market")[]; allOrder: string[] } | null;
+
+export function mobileMenuToSidebar(
+  mobile: { bar?: readonly string[]; allOrder?: readonly string[] },
+  currentSidebar?: { order?: string[]; hidden?: string[] },
+): { order: string[]; hidden: string[] };
+
+export function desktopTextSizeToMobile(size: string | undefined): number;
+export function mobileTextSizeToDesktop(size: number | undefined): "small" | "default" | "large" | "larger";
+
+export function hostAppearanceToMobilePrefs(appearance: Record<string, unknown> | undefined): Record<string, unknown> | null;
+export function mobilePrefsToHostAppearance(
+  patch: Record<string, unknown> | undefined,
+  currentMobile?: { lightTheme?: string; darkTheme?: string },
+): Record<string, unknown> | null;
+
+export function missingDownloadedFaceIds(
+  bots: readonly { look?: { head?: string } }[] | undefined,
+  installedIds: ReadonlySet<string> | ReadonlyMap<string, unknown> | readonly string[],
+): string[];

@@ -142,8 +142,18 @@ export async function loadPrefs() {
 }
 
 let pendingWrite = Promise.resolve();
+type PrefsPatchListener = (patch: Partial<Prefs>, before: Prefs) => void;
+const patchListeners = new Set<PrefsPatchListener>();
+export function onPrefsPatch(listener: PrefsPatchListener) {
+  patchListeners.add(listener);
+  return () => {
+    patchListeners.delete(listener);
+  };
+}
 export function setPrefs(patch: Partial<Prefs>) {
+  const before = usePrefs.getState();
   usePrefs.setState(patch);
   const snapshot = JSON.stringify(usePrefs.getState());
   pendingWrite = pendingWrite.then(() => keep(KEY, snapshot)).catch(() => {});
+  for (const listener of patchListeners) listener(patch, before);
 }

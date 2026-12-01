@@ -20,6 +20,7 @@ import { TASK_LIMITS, taskLimits } from "../task-limits.mjs";
 import { usageCsv } from "../usage.mjs";
 import { defaultWorkspacePrune, MAX_KEEP_DAYS, MIN_KEEP_DAYS, PRUNE_MODES, workspacePruneField } from "../workspace-prune.mjs";
 import { MODEL_TOOL_LOADING_VALUES, normalizeModelToolLoading } from "../tool-defer.mjs";
+import { CHAT_BOT_TAPS, CHAT_COMPLETION_POSITIONS, CHAT_STEPS, CHAT_THINKING, carouselOrderField, chatDisplayField } from "../link/settings-sync.mjs";
 import { ControlError } from "./socket.mjs";
 
 const bad = (message, code = "BAD_ARGUMENT") => new ControlError(message, code);
@@ -86,6 +87,18 @@ export const PREFERENCES = {
   "sidebar.order": { type: "list", values: SIDEBAR, about: "The order of the places on the side menu: " + SIDEBAR.join(", ") },
   "sidebar.hidden": { type: "list", values: SIDEBAR, about: "The places kept off the side menu, as tiles on the All page: any of " + SIDEBAR.join(", ") + ", or none" },
   "sidebar.collapsed": switches("The side menu shows icons only"),
+  "chatDisplay.steps": choice(CHAT_STEPS, "How tool steps show in chat: open, folded, or failed"),
+  "chatDisplay.thinking": choice(CHAT_THINKING, "How thinking shows in chat: open, folded, or hidden"),
+  "chatDisplay.updates": switches("Show interim messages and status updates in chat"),
+  "chatDisplay.foldFinishedSteps": switches("Collapse finished work into one expandable line"),
+  "chatDisplay.completionPosition": choice(CHAT_COMPLETION_POSITIONS, "Where a chat scrolls once a reply finishes: latest or beginning"),
+  "chatDisplay.botTap": choice(CHAT_BOT_TAPS, "What selecting a bot opens: main, latest, or new"),
+  "chatDisplay.richCards": switches("Show rich cards, charts, tables and suggested replies"),
+  "chatDisplay.markdown": switches("Render replies as Markdown"),
+  "chatDisplay.highlight": switches("Syntax highlight code blocks"),
+  "chatDisplay.wrapCode": switches("Wrap long lines in code blocks"),
+  "chatDisplay.timestamps": switches("Show timestamps under messages"),
+  carouselOrder: { type: "ids", about: "Synced agent carousel order (bot IDs or hostId::botId refs), comma-separated or none" },
   "proactive.chatMode": choice(["main", "new"], "Where your proactive chat alerts land: Main chat or New chat every time"),
   "proactive.enabled": switches("Experimental: the computer's switch for the Proactive agent (each bot's own is `botkins bots proactive`)"),
   "workspacePrune.auto": switches("Automatically prune old workspace runs at startup and once a day"),
@@ -134,6 +147,8 @@ function wholeSettings(settings = {}) {
     access: { ...defaultSettings.access, ...settings.access },
     background: backgroundField(settings.background),
     sidebar: sidebarField(settings.sidebar),
+    chatDisplay: chatDisplayField(settings.chatDisplay),
+    carouselOrder: carouselOrderField(settings.carouselOrder),
     proactive: { ...defaultProactive, ...settings.proactive },
     workspacePrune: workspacePruneField(settings.workspacePrune),
     modelToolLoading: normalizeModelToolLoading(settings.modelToolLoading),

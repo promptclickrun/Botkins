@@ -1335,6 +1335,8 @@ export type State = {
     unifiedEnabled?: boolean;
     /** Display name for this local computer. */
     localName?: string;
+    /** This local computer's link serverId (for canonical cross-host carousel refs). */
+    localServerId?: string;
     /** Target host for host-scoped Settings & creation while unified mode is active ("local" or a host id). */
     settingsHost?: string;
     /** Live status of each computer included in the unified view. */
@@ -1623,6 +1625,7 @@ declare global {
       installedFaces(): Promise<import("./downloadedFaces").InstalledFace[]>;
       faceCatalog(): Promise<import("../desktop/link/face-market.mjs").MarketFace[]>;
       installFace(id:string): Promise<import("./downloadedFaces").InstalledFace[]>;
+      ensureFaces?(ids: string[]): Promise<import("./downloadedFaces").InstalledFace[]>;
       removeFace(id:string): Promise<import("./downloadedFaces").InstalledFace[]>;
       purgeFaces(): Promise<import("./downloadedFaces").InstalledFace[]>;
       profileStatus(): Promise<ProfileState>;
@@ -1651,8 +1654,9 @@ declare global {
         fastMode?: FastMode | null,
       ): Promise<void>;
       setPreferences(
-        patch: Partial<Omit<Preferences, "model" | "appearance" | "proactive" | "workspacePrune" | "tasksMax" | "tasksPerBot">> & {
+        patch: Partial<Omit<Preferences, "model" | "appearance" | "chatDisplay" | "proactive" | "workspacePrune" | "tasksMax" | "tasksPerBot">> & {
           appearance?: Partial<Appearance>;
+          chatDisplay?: Partial<import("../desktop/link/settings-sync.mjs").SyncedChatDisplay>;
           /** null clears the setting: the limit is then the environment's, else the default. */
           tasksMax?: number | null;
           tasksPerBot?: number | null;
@@ -3332,6 +3336,10 @@ export type Preferences = {
    * hidden } }) or ({ sidebar: { collapsed } }); the others stay as they were.
    */
   sidebar?: { order: string[]; /** The places kept off the side menu: tiles on the All page. An older computer sends none. */ hidden?: string[]; collapsed: boolean; picked?: boolean };
+  /** Synced chat display preferences across desktop and mobile. */
+  chatDisplay?: import("../desktop/link/settings-sync.mjs").SyncedChatDisplay;
+  /** Synced agent carousel order (bot IDs or canonical `hostId::botId` refs for unified multi-host mode). */
+  carouselOrder?: string[];
   /** Model used by headless Claude Code artifact sub-runs. */
   claudeArtifactModel?: "haiku" | "sonnet" | "opus";
   /**
