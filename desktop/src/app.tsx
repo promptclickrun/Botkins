@@ -4,7 +4,7 @@ import { missingDownloadedFaceIds } from "../desktop/link/settings-sync.mjs";
 import { PendingSends } from "../desktop/link/pending-sends";
 import { CompletionScroll } from "./completionScroll";
 import { chatDisplayEvent, readChatDisplay, settleChatDisplay } from "./chatDisplay";
-import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ArrowRight,
@@ -36,7 +36,9 @@ import ChatView, { type SideAnswer } from "./ChatView";
 import { WindowState, type HotMessage } from "./hotState";
 import { BotsSection, ChatListColumn, ChatsPage, HomePage, type PageActions } from "./Pages";
 import { BotRow } from "./BotRow";
-import { FoldSide, SideColumn, WorkColumn, type WorkPlace } from "./SideColumn";
+import { FoldSide, SideColumn, WorkColumn, type SideColumnResize, type WorkPlace } from "./SideColumn";
+import { clampSideColumnWidth, maxSideColumnWidth } from "./sideColumnWidth";
+import { storageKey } from "./storage";
 import LoadingGrid from "./LoadingGrid";
 import { ActivityPage } from "./Work";
 import { WORK_TABS, WorkBack, type WorkNav, type WorkTab } from "./WorkBar";
@@ -85,6 +87,18 @@ const api = window.botkins;
 /** Where the first-run choice is kept for the window's session (src/SetupChoice.tsx). */
 const SETUP_KEY = "botkins.setupPath";
 const MAIN_BOT_KEY = "botkins.mainBot";
+const SIDE_WIDTH_KEY = storageKey("sideColumnWidth");
+
+function readSavedSideWidth(): number | null {
+  try {
+    const raw = localStorage.getItem(SIDE_WIDTH_KEY);
+    if (!raw) return null;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 // Work is three pages with tabs between them (Routines, Projects, Tasks); Activity and Usage open from its top.
 // With Spaces ("spaces-v1"), a space's page and All spaces take the Today page's place (src/SpacePage.tsx).
 // All is the side menu's last place: every place as a tile (src/AllPage.tsx).
@@ -208,6 +222,14 @@ function App() {
     return () => window.clearTimeout(timer);
   }, [marketHostKey]);
   const [page, setPage] = useState<Page>("Home");
+  const [savedSideWidth, setSavedSideWidth] = useState<number | null>(readSavedSideWidth);
+  const [viewportWidth, setViewportWidth] = useState<number>(() => (typeof window !== "undefined" ? window.innerWidth : 1440));
+  const [resizingSide, setResizingSide] = useState(false);
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
   const [chatId, setChatId] = useState("");
   /** The space whose page is open (page "Space"). */
   const [spaceId, setSpaceId] = useState("");
@@ -1159,10 +1181,34 @@ function App() {
       }
     : null;
   const sideShown = !collapsed && !!sideContent;
+  const sideWidth = clampSideColumnWidth(savedSideWidth, viewportWidth);
+  const sideResize: SideColumnResize = {
+    width: sideWidth,
+    maxWidth: maxSideColumnWidth(viewportWidth),
+    onChange: (next) => setSavedSideWidth(next),
+    onCommit: (next) => {
+      setSavedSideWidth(next);
+      try {
+        localStorage.setItem(SIDE_WIDTH_KEY, String(next));
+      } catch {
+        /* per-viewer convenience only */
+      }
+    },
+    onReset: () => {
+      setSavedSideWidth(null);
+      try {
+        localStorage.removeItem(SIDE_WIDTH_KEY);
+      } catch {
+        /* per-viewer convenience only */
+      }
+    },
+    onDragging: setResizingSide,
+  };
+  const shellStyle: CSSProperties | undefined = sideShown ? ({ "--side-col-width": sideWidth + "px" } as CSSProperties) : undefined;
   return (
     <AvatarAnimations enabled={state.settings.appearance.avatarAnimations !== false}>
     <BackdropLayer backdrop={backdropOf(state.settings.appearance.backdrop)} />
-    <div className={"shell collapsed" + (sideShown ? " with-side" : "")} inert={modal === "settings"}>
+    <div className={"shell collapsed" + (sideShown ? " with-side" : "") + (resizingSide ? " resizing-side" : "")} style={shellStyle} inert={modal === "settings"}>
       <aside aria-label="Side menu">
         {/* The menu: New chat (the phone's +), the places the person keeps on it in their order, then All. */}
         {canChat && (
@@ -1239,7 +1285,7 @@ function App() {
           </button>
         </div>
       </aside>
-      {sideShown && <SideColumn label={sideContent.label}>{sideContent.node}</SideColumn>}
+      {sideShown && <SideColumn label={sideContent.label} resize={sideResize}>{sideContent.node}</SideColumn>}
       <main>
         {!hostDown && <HostBanner state={state} pairAgain={() => settings("Computers")} />}
         {hostRequests.length > 0 && (

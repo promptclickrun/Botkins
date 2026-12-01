@@ -3,10 +3,11 @@
 // folds away; the menu itself (Main, Threads, Work, All) always stays. This file has the column's
 // frame, its fold button, and Work's list. The bots are Pages.tsx's BotsSection and the threads its
 // ChatListColumn, each in its side-column form.
-import { type ReactNode } from "react";
+import { type KeyboardEvent, type PointerEvent, type ReactNode, useRef, useState } from "react";
 import { Activity, BarChart3, FolderKanban, ListChecks, PanelLeftClose, Repeat, Workflow } from "lucide-react";
 import type { WorkNav, WorkTab } from "./WorkBar";
 import { MOD } from "./places";
+import { SIDE_COL_MIN } from "./sideColumnWidth";
 
 /** The button that folds the side column away, for a column's head. */
 export function FoldSide({ fold, what }: { fold: () => void; what: string }) {
@@ -17,10 +18,93 @@ export function FoldSide({ fold, what }: { fold: () => void; what: string }) {
   );
 }
 
-export function SideColumn({ label, children }: { label: string; children: ReactNode }) {
+export type SideColumnResize = {
+  /** Current clamped width in pixels. */
+  width: number;
+  /** Maximum safe width for the current viewport. */
+  maxWidth: number;
+  /** Called during drag or keyboard nudge with the requested width. */
+  onChange: (width: number) => void;
+  /** Called when drag finishes or keyboard nudge commits. */
+  onCommit: (width: number) => void;
+  /** Resets to the responsive default width (double-click or Home key). */
+  onReset: () => void;
+  /** Notifies the shell so text selection is suppressed while dragging. */
+  onDragging?: (dragging: boolean) => void;
+};
+
+export function SideColumn({ label, resize, children }: { label: string; resize?: SideColumnResize; children: ReactNode }) {
+  const [dragging, setDragging] = useState(false);
+  const dragRef = useRef<{ pointerId: number; startX: number; startWidth: number; lastWidth: number } | null>(null);
+
+  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (!resize || (e.pointerType === "mouse" && e.button !== 0)) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragRef.current = { pointerId: e.pointerId, startX: e.clientX, startWidth: resize.width, lastWidth: resize.width };
+    setDragging(true);
+    resize.onDragging?.(true);
+  };
+
+  const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    const state = dragRef.current;
+    if (!resize || !state || state.pointerId !== e.pointerId) return;
+    const next = Math.round(Math.max(SIDE_COL_MIN, Math.min(resize.maxWidth, state.startWidth + (e.clientX - state.startX))));
+    state.lastWidth = next;
+    resize.onChange(next);
+  };
+
+  const endDrag = (e: PointerEvent<HTMLDivElement>) => {
+    const state = dragRef.current;
+    if (!resize || !state || state.pointerId !== e.pointerId) return;
+    dragRef.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    setDragging(false);
+    resize.onDragging?.(false);
+    if (state.lastWidth !== state.startWidth) resize.onCommit(state.lastWidth);
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!resize) return;
+    const step = e.shiftKey ? 40 : 16;
+    if (e.key === "ArrowRight") {
+      e.preventDefault();
+      const next = Math.min(resize.maxWidth, resize.width + step);
+      resize.onChange(next);
+      resize.onCommit(next);
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      const next = Math.max(SIDE_COL_MIN, resize.width - step);
+      resize.onChange(next);
+      resize.onCommit(next);
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      resize.onReset();
+    }
+  };
+
   return (
     <div className="sidecol" role="complementary" aria-label={label}>
       {children}
+      {resize && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize side menu"
+          aria-valuemin={SIDE_COL_MIN}
+          aria-valuemax={resize.maxWidth}
+          aria-valuenow={resize.width}
+          title="Drag to resize (double-click to reset)"
+          tabIndex={0}
+          className={"sidecol-resizer" + (dragging ? " dragging" : "")}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+          onDoubleClick={resize.onReset}
+          onKeyDown={onKeyDown}
+        />
+      )}
     </div>
   );
 }

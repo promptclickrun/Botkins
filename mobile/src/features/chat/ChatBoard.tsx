@@ -180,11 +180,9 @@ const ChatRow = memo(function ChatRow({
           {groupBots ? <GroupFace bots={groupBots} size={48} state={state} /> : <BotAvatar bot={bot} size={48} state={state} animated={false} />}
           <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-              <T variant="callout" weight={unread ? "700" : "600"} numberOfLines={1} style={{ flexShrink: 1 }}>
+              <T variant="callout" weight={unread ? "700" : "600"} numberOfLines={1} style={{ flex: 1, minWidth: 0 }}>
                 {title}
               </T>
-              {!!hostName && <Badge label={hostName} tone="neutral" />}
-              <View style={{ flex: 1 }} />
               <T variant="footnote" color={unread ? "accentText" : "faint"} weight={unread ? "600" : "400"}>
                 {chat.time ? ago(chat.time) : ""}
               </T>
@@ -201,6 +199,11 @@ const ChatRow = memo(function ChatRow({
               )}
               {unread && <Dot size={9} />}
             </View>
+            {!!hostName && (
+              <View style={{ flexDirection: "row", alignItems: "center", marginTop: 2 }}>
+                <Badge label={hostName} tone="neutral" />
+              </View>
+            )}
           </View>
         </View>
       </Tap>
