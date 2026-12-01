@@ -33,7 +33,7 @@ export const CARD_VALIDITY_MS = 60 * 60_000;
 const EXPIRY_BUFFER_MS = 60_000;
 
 export const LINK_APPROVAL_HOSTS = Object.freeze(new Set(["app.link.com", "link.com"]));
-export const LINK_VERIFICATION_HOSTS = Object.freeze(new Set(["login.link.com", "link.com"]));
+export const LINK_VERIFICATION_HOSTS = Object.freeze(new Set(["app.link.com", "login.link.com", "link.com"]));
 export const LINK_EXTERNAL_HOSTS = Object.freeze(new Set(["app.link.com", "login.link.com", "link.com"]));
 
 function isLoopbackHost(hostname) {
