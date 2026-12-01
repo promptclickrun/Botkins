@@ -13,6 +13,7 @@ import { Badge, brand, Button, Dot, Group, IconTile, Label, Loading, Page, Row, 
 import { switchTo } from "@/features/home/computers";
 import { Devices } from "./Devices";
 import { hostLine, resultLine, stateLabel, stateTone, updateBadge } from "./fleet";
+import { PairDeviceSheet } from "./PairDeviceSheet";
 import { linkLabel } from "./shared";
 import { installQuestion, lastLine, UPDATE_CAPABILITY, updateBusy, updateLine } from "./updates";
 import { useFleetHosts, useFleetUpdates, useHostMeta } from "./useFleet";
@@ -33,6 +34,7 @@ export default function Host() {
   const settingsFor = useApp((state) => state.parts.meta?.serverId ?? state.pairing?.serverId);
   const [working, setWorking] = useState(false);
   const [problem, setProblem] = useState<string>();
+  const [pairOpen, setPairOpen] = useState(false);
   const prompt = useTextPrompt();
 
   if (!host)
@@ -118,8 +120,10 @@ export default function Host() {
         {host.state === "away" && <Button title="Use this computer" icon={ArrowRightLeft} size="lg" wide onPress={() => switchTo(host.id)} />}
         {host.state === "revoked" && <Button title="Pair again" icon={QrCode} size="lg" wide onPress={() => router.push("/pair/scan")} />}
         {owner && update?.status === "available" && update.canInstall && <Button title={"Update to " + (update.latest ?? "the latest")} icon={Download} size="lg" wide loading={result?.kind === "installing"} disabled={!canInstall} onPress={install} />}
+        {owner && online && <Button title="Pair a new device" icon={QrCode} variant="secondary" wide onPress={() => setPairOpen(true)} />}
         {owner && inUse && online && <Button title="Control screen" icon={ScreenShare} variant="secondary" wide onPress={() => router.push({ pathname: "/remote", params: { computer: host.id } })} />}
       </View>
+      <PairDeviceSheet visible={pairOpen} hosts={[{ id: host.id, name: host.name, capabilities: meta?.capabilities }]} initialHostId={host.id} onClose={() => setPairOpen(false)} />
 
       {online && owner && (
         <View>

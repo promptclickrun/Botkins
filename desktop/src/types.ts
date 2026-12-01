@@ -960,7 +960,27 @@ export type FleetHost = {
   state: UnifiedHostStatus["state"];
   route: "direct" | "relay" | null;
   version: string | null;
+  canPair?: boolean;
   bots?: number;
+};
+export type FleetPairing = {
+  code: string;
+  expiresAt: number;
+  url: string;
+  qr: { size: number; d: string };
+  name: string;
+  port: number;
+  addresses: { address: string; label?: string }[];
+  relay: boolean;
+};
+export type FleetDevice = {
+  id: string;
+  name: string;
+  person?: string;
+  platform: string;
+  kind: "phone" | "desktop" | "gadget" | "browser";
+  connected: boolean;
+  current?: boolean;
 };
 export type FleetView = { hosts: FleetHost[]; updates: Record<string, AppUpdate>; errors: Record<string, string> };
 export type ProfileHost = {
@@ -2519,6 +2539,12 @@ declare global {
       fleetInstall(ids?: string[]): Promise<FleetView>;
       /** Turns installing by itself on or off on one computer ("local" for this one). */
       fleetSetAuto(id: string, on: boolean): Promise<AppUpdate>;
+      /** Opens a single-use pairing QR code and link for a computer ("local" or paired owner host). */
+      fleetPairStart(id: string): Promise<FleetPairing>;
+      /** Cancels an active pairing code on a computer ("local" or paired owner host). */
+      fleetPairCancel(id: string): Promise<{ ok: true }>;
+      /** Lists devices currently paired with a computer ("local" or paired owner host). */
+      fleetDevices(id: string): Promise<FleetDevice[]>;
       /** Renames a paired phone or computer as this computer lists it. */
       renamePhone(id: string, name: string): Promise<void>;
       setPhonePerson(id: string, person: string): Promise<void>;

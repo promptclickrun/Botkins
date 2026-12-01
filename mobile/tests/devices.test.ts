@@ -9,9 +9,10 @@ import { after, test } from "node:test";
 import { b64u, newKeyPair } from "../link-host/crypto.mjs";
 import { LinkHost } from "../link-host/index.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";
-import { type FetchLike, LinkClient, LinkError, type LinkState, type Pairing, pair } from "../src/link/client";
+import { checkJoin, type FetchLike, LinkClient, LinkError, type LinkState, type Pairing, pair, startJoin } from "../src/link/client";
+import { parsePairingUrl } from "../src/link/pairing";
 import { isRelayHost, relayFetch } from "../src/link/relay";
-import type { BotTask, ChatDetail, ChatSummary, Live, Meta, PairedDevice, PhoneRecord } from "../src/link/types";
+import type { BotTask, ChatDetail, ChatSummary, Live, Meta, PairedDevice, PhoneRecord, RemotePairing } from "../src/link/types";
 import { FakeRelay } from "./fake-relay";
 
 const real = fetch as unknown as FetchLike;
@@ -356,3 +357,71 @@ test("per-phone UTF-16 cursors, replacements, interim boundaries and end tombsto
   const complete = { [id]: { id: held.parts[key].id, stream: streams[id].length, thinking: 0 } };
   assert.deepEqual((await sync(a, complete, held.v)).parts, {}, "another phone changing chats keeps this phone's versions and cursor valid");
 });
+
+test("device-pairing-v1 lets a trusted owner phone or desktop pair a new device and blocks members, gadgets, browsers and locked hosts", async (t) => {
+  const { link, at } = await host();
+  t.after(() => link.stop());
+
+  const phone = follow(await pair(real, { hosts: [at], code: link.startPairing().code }, THREE[0]));
+  const desktop = follow(await pair(real, { hosts: [at], code: link.startPairing().code }, THREE[2]));
+  const gadget = follow(await pair(real, { hosts: [at], code: link.startPairing().code }, { name: "Desk Orb", platform: "esp32", kind: "gadget" as any }));
+  const browser = follow(await pair(real, { hosts: [at], code: link.startPairing().code }, { name: "Chrome", platform: "chrome", kind: "browser" as any }));
+  t.after(() => {
+    phone.client.stop();
+    desktop.client.stop();
+    gadget.client.stop();
+    browser.client.stop();
+  });
+  await until(() => !!phone.parts.meta, "phone meta");
+  assert.ok((phone.parts.meta as Meta).capabilities.includes("device-pairing-v1"));
+
+  // A trusted owner phone can open a pairing code and another device can pair using the returned URL.
+  const started = await phone.client.call<RemotePairing>("link.devices.pairStart");
+  assert.equal(started.code.length, 12);
+  assert.ok(started.expiresAt > Date.now());
+  assert.equal(started.port, link.port);
+  assert.equal(started.relay, false);
+  const parsed = parsePairingUrl(started.url);
+  assert.ok(parsed);
+  assert.equal(parsed!.code, started.code);
+
+  const newcomer = await pair(real, parsed!, THREE[1]);
+  const newcomerClient = new LinkClient(newcomer, { fetch: real, onParts() {}, onState() {} });
+  assert.ok(Array.isArray(await newcomerClient.call("models")));
+
+  // Trusted owner desktop can start and then cancel an open code; cancelled codes can no longer pair.
+  const fromDesktop = await desktop.client.call<RemotePairing>("link.devices.pairStart");
+  await desktop.client.call("link.devices.pairCancel");
+  await assert.rejects(() => pair(real, { hosts: [at], code: fromDesktop.code }, { name: "Late phone", platform: "ios" }));
+
+  // Gadgets and browser extensions cannot start or cancel remote pairing.
+  await assert.rejects(() => gadget.client.call("link.devices.pairStart"), /owner phone or computer/i);
+  await assert.rejects(() => gadget.client.call("link.devices.pairCancel"), /owner phone or computer/i);
+  await assert.rejects(() => browser.client.call("link.devices.pairStart"));
+
+  // Team members are blocked by owner policy.
+  const invite = await phone.client.call<{ code: string }>("link.team.createInvite", { groupId: "g_everyone", days: 7, maxUses: 1 });
+  const target = {
+    hosts: [at],
+    code: invite.code,
+    serverId: link.status().serverId,
+    serverKey: b64u(link.store.data.keys.publicKey),
+    name: link.status().name,
+  };
+  const joinStart = await startJoin(real, target, { name: "Member phone", platform: "ios", kind: "phone" });
+  assert.equal(joinStart.result.status, "pending");
+  if (joinStart.result.status !== "pending") throw new Error("not pending");
+  await phone.client.call("link.team.approve", joinStart.result.requestId);
+  const joinChecked = await checkJoin(real, joinStart.attempt);
+  assert.equal(joinChecked.status, "approved");
+  if (joinChecked.status !== "approved") throw new Error("not approved");
+  const memberClient = new LinkClient(joinChecked.pairing, { fetch: real, onParts() {}, onState() {} });
+  t.after(() => memberClient.stop());
+  await assert.rejects(() => memberClient.call("link.devices.pairStart"), /owner/i);
+  await assert.rejects(() => memberClient.call("link.devices.pairCancel"), /owner/i);
+
+  // A locked host refuses remote pairing even for the owner.
+  link.store.data.locked = true;
+  await assert.rejects(() => phone.client.call("link.devices.pairStart"), /managed/i);
+});
+

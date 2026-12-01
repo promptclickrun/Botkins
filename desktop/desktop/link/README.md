@@ -304,7 +304,7 @@ Nothing of the computer goes with a page. The phone draws it in a web view that 
 
 One computer serves many paired devices at once: phones, and other computers' Botkins apps that use this one. Each has its own key (`link.json` keeps only its public key), a name, a `kind` (`"phone"` or `"desktop"`), when it was paired and when it was last heard from. Pairing one more, or removing one, changes nothing for the others. At most 20 devices are kept.
 
-- For clients: `link.devices.list`, `link.devices.rename` and `link.devices.remove` (`devices-v1`). The contract a client builds against is `docs/link-contract.md` in the phone repo (`CONTRACT.md` beside these files in a desktop app).
+- For clients: `link.devices.list`, `link.devices.rename` and `link.devices.remove` (`devices-v1`), plus `link.devices.pairStart` and `link.devices.pairCancel` (`device-pairing-v1`, owner phone/desktop only). The contract a client builds against is `docs/link-contract.md` in the phone repo (`CONTRACT.md` beside these files in a desktop app).
 - For the app's own Settings page: `link.status().devices`, `link.renameDevice(id, name)`, `link.removeDevice(id)`, and the events `"paired"` and `"status"`.
 - A device paired before kinds were kept gets its kind from its platform when `link.json` is read. Nothing has to pair again.
 - A paired device of kind `"desktop"` that says its window is in front (`link.push.presence`) counts like this computer's own window: a reply in the chat on that screen sends no notification to a phone (`LinkHost.attention()`).

@@ -90,7 +90,7 @@ const PROFILE_REQUEST_TIMEOUT = 10_000;
 // "maintenance-v1": this copy lets a phone clear the cache and send the computer's own test notification.
 /** The link tells people of notes and changes in their spaces (space-alerts.mjs). Named only while the app has spaces. */
 const SPACE_ALERTS_CAPABILITY = "space-alerts-v1";
-const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", BROWSER_CAPABILITY, "voice-v1", "live-voice-preview-v1", "devices-v1", "device-person-v1", "maintenance-v1", "teams-v1", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-section-filters-v1", "message-pins-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "host-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "feedback-v1"];
+const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", BROWSER_CAPABILITY, "voice-v1", "live-voice-preview-v1", "devices-v1", "device-person-v1", "device-pairing-v1", "maintenance-v1", "teams-v1", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-section-filters-v1", "message-pins-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "host-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "feedback-v1"];
 /** A custom view (an html block): the page a bot wrote and its data, at the sizes the desktop app keeps them to. */
 /** Calls that make a chat and answer its id. */
 const MAKES_CHAT = new Set(["createChat", "createGroupChat", "forkChat", "startProjectChat"]);
@@ -396,6 +396,9 @@ export class LinkHost extends EventEmitter {
       "link.devices.rename": async (session, a) => this.renameDevice(a[0], a[1], session.deviceId),
       "link.devices.setPerson": async (session, a) => this.setDevicePerson(a[0], a[1], session.deviceId),
       "link.devices.remove": async (session, a) => this.revokeDevice(a[0], session.deviceId),
+      // Trusted owner phone or desktop opens a single-use pairing code for another device ("device-pairing-v1").
+      "link.devices.pairStart": async (session) => this.startRemotePairing(session.deviceId),
+      "link.devices.pairCancel": async (session) => this.cancelRemotePairing(session.deviceId),
       // The owner names this computer from any of their devices ("host-rename-v1"). The name is the
       // one every device and the profile directory show, so it is changed here and nowhere else.
       "link.host.rename": async (_session, a) => this.renameHost(a[0]),
@@ -1252,6 +1255,33 @@ export class LinkHost extends EventEmitter {
     clearTimeout(this.pairing.timer);
     this.pairing = null;
     this.emit("status");
+  }
+  /** Rejects gadgets, browser extensions, non-owners, and locked hosts from opening/cancelling a pairing code remotely. */
+  assertTrustedOwnerDevice(asking) {
+    if (this.store.data.locked) throw new Failure("Phone access is managed by the installed Botkins app on this computer.");
+    if (asking === undefined) return;
+    const device = this.store.device(asking);
+    if (!device || device.memberId || device.kind === "gadget" || device.kind === "browser") {
+      throw new Failure("Only a paired owner phone or computer can pair a new device.");
+    }
+  }
+  /** Opens a single-use pairing code from a trusted owner device ("device-pairing-v1"). */
+  startRemotePairing(asking) {
+    this.assertTrustedOwnerDevice(asking);
+    const pairing = this.startPairing();
+    return {
+      ...pairing,
+      name: this.store.name,
+      port: this.port,
+      addresses: this.server ? reachable() : [],
+      relay: !!this.relaySettings(),
+    };
+  }
+  /** Cancels an active pairing code from a trusted owner device ("device-pairing-v1"). */
+  cancelRemotePairing(asking) {
+    this.assertTrustedOwnerDevice(asking);
+    this.cancelPairing();
+    return { ok: true };
   }
   /** What the QR code holds: this computer's key and addresses, and the code. */
   pairingUrl(code) {
