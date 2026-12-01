@@ -1199,3 +1199,103 @@ test(
   },
 );
 
+test(
+  "snapshot and secureFill match LinkedIn-style nameless, formless inputs by autocomplete, id, and semantic aliases while preserving password type checks",
+  { skip: !chromeBin ? "No Chromium/Chrome binary available on this host" : false },
+  async () => {
+    const driverCode = readFileSync(driverBundlePath, "utf8");
+    const html = `<!doctype html><html><body>
+      <div id="login-root">
+        <input id="_R_e3ppriejj35656j6_" type="text" autocomplete="username" aria-label="Email or phone" />
+        <input id="_R_p4ssw0rd998877_" type="password" autocomplete="current-password" aria-label="Password" />
+        <button id="signin-btn" type="button">Sign in</button>
+      </div>
+      <script>
+        window.__clicks = 0;
+        document.getElementById("signin-btn").addEventListener("click", () => { window.__clicks++; });
+      </script>
+    </body></html>`;
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(html);
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const browser = await launchChromium(chromeBin);
+    const SECRET = "LINKEDIN_EXT_SECRET_42!";
+    try {
+      await browser.navigate(`${origin}/login`);
+      const frameTree = await browser.cdp.send("Page.getFrameTree");
+      const isolated = await browser.cdp.send("Page.createIsolatedWorld", {
+        frameId: frameTree.frameTree.frame.id,
+        worldName: "botkins-nameless",
+      });
+      const contextId = isolated.executionContextId;
+      await browser.cdp.evalInContext(driverCode, { contextId });
+
+      // 1) Snapshot exposes autocomplete and semantic fieldKey for nameless inputs with generated underscore IDs
+      const snap1 = await browser.cdp.evalInContext(`window.__botkinsDomDriver.dispatch("snapshot", {})`, { contextId });
+      const userEl = snap1.elements.find((e) => e.id === "_R_e3ppriejj35656j6_");
+      const passEl = snap1.elements.find((e) => e.id === "_R_p4ssw0rd998877_");
+      assert.equal(userEl.autocomplete, "username");
+      assert.equal(userEl.fieldKey, "username");
+      assert.equal(passEl.autocomplete, "current-password");
+      assert.equal(passEl.fieldKey, "current-password");
+
+      // 2) Fill via LinkedIn-style alias keys (session_key / session_password) and submit via formless button
+      const resAlias = await browser.cdp.evalInContext(
+        `window.__botkinsDomDriver.dispatch("secureFill", ${JSON.stringify({
+          origin,
+          allowLocalHttp: true,
+          fields: [
+            { key: "session_key", kind: "text", value: "member@example.com" },
+            { key: "session_password", kind: "password", value: SECRET },
+          ],
+          submit: true,
+        })})`,
+        { contextId },
+      );
+      assert.equal(resAlias.ok, true);
+      assert.deepEqual(resAlias.filled, ["session_key", "session_password"]);
+      assert.equal(resAlias.submitted, true);
+      assert.equal(resAlias.secretActive, true);
+      assert.equal(JSON.stringify(resAlias).includes(SECRET), false);
+
+      const vals1 = await browser.cdp.evalInContext(
+        `({ u: document.getElementById("_R_e3ppriejj35656j6_").value, p: document.getElementById("_R_p4ssw0rd998877_").value, clicks: window.__clicks })`,
+      );
+      assert.deepEqual(vals1, { u: "member@example.com", p: SECRET, clicks: 1 });
+
+      // 3) Fill via autocomplete tokens directly
+      const resAuto = await browser.cdp.evalInContext(
+        `window.__botkinsDomDriver.dispatch("secureFill", ${JSON.stringify({
+          origin,
+          allowLocalHttp: true,
+          fields: [
+            { key: "username", kind: "text", value: "auto@example.com" },
+            { key: "current-password", kind: "password", value: SECRET },
+          ],
+        })})`,
+        { contextId },
+      );
+      assert.equal(resAuto.ok, true);
+      assert.deepEqual(resAuto.filled, ["username", "current-password"]);
+
+      // 4) Attempting to fill a password into the username field by ID must fail with password_type_mismatch
+      const resMismatch = await browser.cdp.evalInContext(
+        `window.__botkinsDomDriver.dispatch("secureFill", ${JSON.stringify({
+          origin,
+          allowLocalHttp: true,
+          fields: [{ key: "_R_e3ppriejj35656j6_", kind: "password", value: SECRET }],
+        })})`,
+        { contextId },
+      );
+      assert.equal(resMismatch.ok, false);
+      assert.equal(resMismatch.code, "password_type_mismatch");
+    } finally {
+      await browser.close();
+      server.close();
+    }
+  },
+);
+

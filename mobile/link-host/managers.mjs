@@ -332,7 +332,7 @@ export function protonPass(ctx, setup) {
           return {
             id: pick(i, "id", "item_id", "itemId"),
             title: text(pick(i, "title", "name") ?? i?.content?.title ?? i?.content?.name),
-            subtitle: text(login.username ?? login.email),
+            subtitle: text(login.username) || text(login.email),
             urls,
           };
         })

@@ -994,9 +994,13 @@ export function createDomDriver(win = globalThis) {
           if (tag === "input" || tag === "textarea" || tag === "select") {
             const rawName = (el.getAttribute("name") || "").trim();
             const rawId = (el.id || "").trim();
+            const rawAc = (el.getAttribute("autocomplete") || "").trim();
+            const acToken = parseAutocompleteToken(rawAc);
             if (rawName) entry.inputName = rawName.slice(0, 128);
             if (rawId) entry.id = rawId.slice(0, 128);
-            const fieldKey = rawName || rawId;
+            if (acToken) entry.autocomplete = acToken.slice(0, 128);
+            const cleanId = rawId && !rawId.startsWith("_") ? rawId : "";
+            const fieldKey = rawName || cleanId || acToken || rawId || (tag === "input" && el.type ? el.type.toLowerCase() : tag);
             if (fieldKey) entry.fieldKey = fieldKey.slice(0, 128);
           }
 
@@ -1682,13 +1686,32 @@ export function createDomDriver(win = globalThis) {
     return true;
   }
 
-  function secureSubmit(lastEl) {
+  const FORMLESS_SUBMIT_RE = /^(sign\s*in|log\s*in|login|submit|continue|next)$/i;
+
+  function findFormlessSubmitButton(elDoc, elWin, expectedOrigin) {
+    if (!elDoc?.querySelectorAll) return null;
+    const controls = elDoc.querySelectorAll('button, input[type="submit"], input[type="button"], [role="button"]');
+    const matches = [];
+    for (const ctrl of controls) {
+      if (ctrl.disabled || !isElementVisible(ctrl, elWin)) continue;
+      const tag = secureTagOf(ctrl);
+      if (tag === "a" || tag === "area") continue;
+      const label = String(ctrl.innerText || ctrl.value || secureGetAttr(ctrl, "aria-label") || "").replace(/\s+/g, " ").trim();
+      if (!FORMLESS_SUBMIT_RE.test(label)) continue;
+      if (secureHasAttr(ctrl, "formaction") && !isSameSiteSubmitDestination(secureGetAttr(ctrl, "formaction"), elDoc, expectedOrigin)) continue;
+      if (secureFormOf(ctrl, elDoc, elWin) && !secureSubmitDestinationOk(ctrl, expectedOrigin)) continue;
+      matches.push(ctrl);
+    }
+    return matches.length === 1 ? matches[0] : null;
+  }
+
+  function secureSubmit(lastEl, expectedOrigin) {
     const elDoc = lastEl.ownerDocument;
     const elWin = getWin(lastEl, win);
     const form = secureFormOf(lastEl, elDoc, elWin);
     const submitBtn = form
       ? secureSubmittersOf(form, elDoc, elWin).find((c) => !c.disabled && isElementVisible(c, elWin))
-      : null;
+      : findFormlessSubmitButton(elDoc, elWin, expectedOrigin);
     if (submitBtn) {
       dispatchPointerClickSequence(submitBtn, elWin, null, false);
       return;
@@ -1698,6 +1721,22 @@ export function createDomDriver(win = globalThis) {
     lastEl.dispatchEvent(makeKeyboardEvent(elWin, "keypress", { ...enterInit, charCode: 13 }));
     if (notPrevented && secureTagOf(lastEl) !== "textarea") dispatchSubmitOnForm(lastEl);
     lastEl.dispatchEvent(makeKeyboardEvent(elWin, "keyup", enterInit));
+  }
+
+  const PASSWORD_KEYS = new Set(["password", "current-password", "new-password", "pass", "passwd", "session_password"]);
+  const USERNAME_KEYS = new Set(["username", "email", "login", "session_key"]);
+  const OTP_KEYS = new Set(["otp", "totp", "code", "one-time-code"]);
+
+  function parseAutocompleteToken(raw) {
+    if (!raw) return "";
+    const modifiers = new Set(["on", "off", "webauthn", "shipping", "billing", "home", "work", "mobile", "fax", "pager"]);
+    const tokens = String(raw).trim().toLowerCase().split(/\s+/).filter(Boolean);
+    for (let i = tokens.length - 1; i >= 0; i--) {
+      const tok = tokens[i];
+      if (tok.startsWith("section-") || modifiers.has(tok)) continue;
+      return /^[a-z_][a-z0-9_.-]{0,127}$/.test(tok) ? tok : "";
+    }
+    return "";
   }
 
   function secureFill(opts = {}) {
@@ -1727,25 +1766,58 @@ export function createDomDriver(win = globalThis) {
         if (el.disabled || el.readOnly) return true;
         const elWin = getWin(el, win);
         if (!isElementVisible(el, elWin)) return true;
+        const inputType = tag === "textarea" ? "textarea" : tag === "select" ? "select" : (el.getAttribute("type") || "text").trim().toLowerCase();
         candidates.push({
           el,
           ownerDoc,
           name: el.getAttribute("name") || "",
           id: el.id || "",
+          autocomplete: parseAutocompleteToken(el.getAttribute("autocomplete")),
+          type: inputType,
         });
         return true;
       });
 
       const missing = [];
+      const usedEls = new Set();
       for (const field of fields) {
         const key = String(field?.key || "");
+        const lower = key.toLowerCase();
         const kind = String(field?.kind || "text");
         const value = typeof field?.value === "string" ? field.value : "";
         if (!key) continue;
 
-        let matched = candidates.filter((c) => c.name === key);
+        const avail = candidates.filter((c) => !usedEls.has(c.el));
+        let matched = avail.filter((c) => c.name === key);
+        if (matched.length === 0) matched = avail.filter((c) => c.id === key);
+        if (matched.length === 0) matched = avail.filter((c) => c.autocomplete === lower);
+        if (matched.length === 0 && PASSWORD_KEYS.has(lower)) {
+          const acMatch = avail.filter((c) => c.type === "password" && (c.autocomplete === "current-password" || c.autocomplete === "new-password"));
+          if (acMatch.length === 1) matched = acMatch;
+          else {
+            const pwOnly = avail.filter((c) => c.type === "password");
+            if (pwOnly.length === 1) matched = pwOnly;
+          }
+        }
+        if (matched.length === 0 && USERNAME_KEYS.has(lower)) {
+          const acMatch = avail.filter((c) => c.type !== "password" && (c.autocomplete === "username" || c.autocomplete === "email"));
+          if (acMatch.length === 1) matched = acMatch;
+          else {
+            const emailOnly = avail.filter((c) => c.type === "email");
+            if (emailOnly.length === 1) matched = emailOnly;
+          }
+        }
+        if (matched.length === 0 && OTP_KEYS.has(lower)) {
+          const acMatch = avail.filter((c) => c.autocomplete === "one-time-code");
+          if (acMatch.length === 1) matched = acMatch;
+        }
         if (matched.length === 0) {
-          matched = candidates.filter((c) => c.id === key);
+          const byType = avail.filter((c) => c.type === lower);
+          if (byType.length === 1) matched = byType;
+        }
+        if (matched.length === 0 && kind === "password") {
+          const pwOnly = avail.filter((c) => c.type === "password");
+          if (pwOnly.length === 1) matched = pwOnly;
         }
         if (matched.length === 0) {
           missing.push(key);
@@ -1768,6 +1840,7 @@ export function createDomDriver(win = globalThis) {
           };
         }
 
+        usedEls.add(compatible.el);
         resolved.push({ key, kind, value, el: compatible.el, ownerDoc: compatible.ownerDoc });
       }
 
@@ -1840,7 +1913,7 @@ export function createDomDriver(win = globalThis) {
         } else if (!resolved.every((item) => secureSubmitDestinationOk(item.el, expectedOrigin))) {
           submitRefused = "cross_site_action";
         } else {
-          secureSubmit(lastEl);
+          secureSubmit(lastEl, expectedOrigin);
           submitted = true;
         }
       }
