@@ -801,7 +801,10 @@ export function ComputersAndTeams({ state, initialJoin }: { state: State; initia
             host={host}
             busy={busy}
             rename={() => setRenaming({ id: host.id, name: host.name })}
-            forget={() => void run(() => api.forgetRemoteHost(host.id), host.member ? "Removed." : "Unpaired.")}
+            forget={() => {
+              if (!window.confirm(host.member ? "Remove " + rowName(host) + " from this computer?" : "Unpair " + host.name + "? Pair again to use it here.")) return;
+              void run(() => api.forgetRemoteHost(host.id), host.member ? "Removed." : "Unpaired.");
+            }}
           />
         </div>
       </div>

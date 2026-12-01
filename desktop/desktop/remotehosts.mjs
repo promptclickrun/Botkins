@@ -75,6 +75,10 @@ export const HERE = new Set([
   "setSettingsHost",
   "forgetRemoteHost",
   "renameRemoteHost",
+  "fleetStatus",
+  "fleetCheck",
+  "fleetInstall",
+  "fleetSetAuto",
   // Account profile calls belong to this installation, even while another host is selected.
   "profileStatus",
   "profileStart",

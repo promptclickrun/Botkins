@@ -13,8 +13,10 @@ import {
   KeyRound,
   LockKeyhole,
   MessageSquareMore,
+  Monitor,
   MonitorSmartphone,
   PanelLeft,
+  Wrench,
   Palette,
   Radio,
   Server,
@@ -37,7 +39,7 @@ import type { AppUpdate, AppInfo, Bot, Catalog, MarketAgentTemplate, Preferences
 import ModelPicker from "./ModelPicker";
 import { AppearanceSettings, BehaviorSettings, ChatDisplaySettings, BackgroundSettings, HarnessSettings, SelfImprovementSettings, SummarySettings, TaskSettings } from "./Preferences";
 import Usage from "./Usage";
-import { ComputersAndTeams } from "./RemoteHosts";
+import FleetSettings from "./FleetSettings";
 import AccessSettings from "./AccessSettings";
 import { BotAvatar } from "./Avatar";
 import { Group, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
@@ -92,21 +94,43 @@ export type SectionId =
   | "account"
   | "experimental"
   | "feedback"
-  | "about";
+  | "about"
+  | "running"
+  | "this"
+  | "tools";
 type BotView = "profile" | "model" | "tools" | "capabilities" | "memory";
 /** The groups of the side list, as the phone's Settings groups them. A group with no title is drawn with a gap, or a rule (`rule`). */
 type SectionGroup = { title?: string; tile?: string; rule?: boolean; ids: SectionId[] };
 const GROUPS: SectionGroup[] = [
-  // Appearance sits under Profile (the owner's, 2026-11-28): how the app looks is one of the first
-  // things a person sets, so it is with who they are and not down among this computer's upkeep.
-  { tile: "tide", ids: ["general", "profile", "appearance", "computers", "team", "phone", "node"] },
-  { title: "Your bots\u2019 toolbox", tile: "clay", ids: ["account", "bots", "channels", "github", "mcp", "skills", "marketplace", "credentials"] },
-  { title: "How bots work", tile: "fern", ids: ["chats", "access", "teamwork", "voice", "notifications"] },
-  { title: "This computer", tile: "rose", ids: ["sidebar", "storage"] },
-  { rule: true, ids: ["usage", "experimental", "feedback", "about"] },
+  // The owner's simplification (2026-11-30): who you are, then the computers (every one on one
+  // page, and this one's upkeep in one place), then how bots work, then what they connect to.
+  { title: "You", tile: "tide", ids: ["profile", "appearance", "notifications"] },
+  { title: "Computers", tile: "rose", ids: ["computers", "this", "team"] },
+  { title: "Bots", tile: "fern", ids: ["general", "account", "bots", "chats", "access", "teamwork", "voice"] },
+  { title: "Connections", tile: "clay", ids: ["tools", "channels", "github", "credentials"] },
+  { rule: true, ids: ["usage", "experimental", "about"] },
 ];
+/**
+ * Side-list entries that hold more than one page, shown as tabs across the top. Each child keeps its
+ * own id, so older callers that name a child ("Storage", "Node host", "MCP servers") still land on it.
+ */
+const CHILDREN: Partial<Record<SectionId, SectionId[]>> = {
+  this: ["running", "phone", "storage", "node"],
+  tools: ["skills", "mcp", "marketplace"],
+  appearance: ["appearance", "sidebar"],
+  about: ["about", "feedback"],
+};
+const TAB_LABELS: Partial<Record<SectionId, string>> = { running: "Running", phone: "Phones", storage: "Storage", node: "Node host", skills: "Skills", mcp: "MCP servers", marketplace: "Marketplace", appearance: "Appearance", sidebar: "Side menu", about: "About", feedback: "Send feedback" };
+/** The side-list entry a page sits under. */
+export function parentOf(id: SectionId): SectionId {
+  for (const [parent, kids] of Object.entries(CHILDREN)) if (kids?.includes(id)) return parent as SectionId;
+  return id;
+}
 const SECTIONS: { id: SectionId; label: string; icon: LucideIcon; about: string; words?: string }[] = [
-  { id: "general", label: "General", icon: Settings2, about: "Default models, harness, and background behavior.", words: "default model routines harness claude artifacts grants background fast mode thinking" },
+  { id: "general", label: "General", icon: Settings2, about: "Default models, harness, and Claude artifacts.", words: "default model routines harness claude artifacts grants fast mode thinking" },
+  { id: "this", label: "This computer", icon: Monitor, about: "How Botkins runs here, its phones, storage, and node host.", words: "background startup run keep running tray tasks parallel limits" },
+  { id: "running", label: "Running", icon: Monitor, about: "Background, startup, and parallel tasks.", words: "background startup run keep running tray tasks parallel limits" },
+  { id: "tools", label: "Tools and skills", icon: Wrench, about: "Skills, MCP servers, and the marketplace." },
   { id: "profile", label: "Profile", icon: UserCircle, about: "Your name, photo, and bio.", words: "name picture photo about me account" },
   { id: "appearance", label: "Appearance", icon: Palette, about: "Theme, color, font, and backdrop.", words: "theme dark light mode color backdrop font text size avatar animations" },
   { id: "sidebar", label: "Side menu", icon: PanelLeft, about: "Sidebar places and order.", words: "places order hide show sidebar" },
@@ -122,7 +146,7 @@ const SECTIONS: { id: SectionId; label: string; icon: LucideIcon; about: string;
   { id: "teamwork", label: "Teamwork", icon: UsersRound, about: "Bot-to-bot handoffs.", words: "handoff delegate together" },
   { id: "team", label: "Team", icon: Users, about: "Members, roles, and requests.", words: "requests invite members groups roles admin" },
   { id: "access", label: "Access", icon: KeyRound, about: "Computer use and project permissions.", words: "permissions files folders shell approve allow" },
-  { id: "computers", label: "Computers and teams", icon: MonitorSmartphone, about: "Linked hosts and teams.", words: "remote host pair join link" },
+  { id: "computers", label: "All computers", icon: MonitorSmartphone, about: "Every computer, its version, and its updates.", words: "computers and teams remote host pair join link update all version upgrade fleet" },
   { id: "node", label: "Node host", icon: Cpu, about: "Run remote tasks on this computer.", words: "node host server headless" },
   { id: "phone", label: "Phone", icon: Smartphone, about: "Paired phones and devices.", words: "pair devices mobile qr" },
   { id: "voice", label: "Voice", icon: Mic, about: "Dictation, reading aloud, and live calls.", words: "speech live voice microphone tts transcription" },
@@ -132,7 +156,7 @@ const SECTIONS: { id: SectionId; label: string; icon: LucideIcon; about: string;
   { id: "account", label: "Model providers", icon: Boxes, about: "Provider sign-ins and API keys.", words: "login sign in api key copilot claude openai providers limits" },
   { id: "experimental", label: "Experimental", icon: FlaskConical, about: "Early features in preview.", words: "proactive beta" },
   { id: "feedback", label: "Send feedback", icon: Bug, about: "Report a bug or request a feature.", words: "bug feature issue report" },
-  { id: "about", label: "About", icon: Info, about: "Version and updates.", words: "version update electron chromium platform" },
+  { id: "about", label: "About", icon: Info, about: "Version, updates, and feedback.", words: "version update electron chromium platform" },
 ];
 
 /** Where an older tab name, a section id or a section label opens. Callers still pass "Capabilities", "Bot", "Behavior"… */
@@ -172,7 +196,11 @@ export function sectionFor(tab: string): { section: SectionId; view?: BotView; t
     "model providers": { section: "account" },
     "phone access": { section: "phone" },
     computers: { section: "computers" },
+    "computers and teams": { section: "computers" },
     "other computers": { section: "computers" },
+    background: { section: "running" },
+    "this computer": { section: "running" },
+    "tools and skills": { section: "skills" },
     "join a team": { section: "computers" },
     node: { section: "node" },
     "node host": { section: "node" },
@@ -325,9 +353,27 @@ export default function Settings({
   // The search over the side list: a section's name, and the words of the rows inside it.
   const [find, setFind] = useState("");
   const query = find.trim().toLowerCase();
-  const shown = query ? sections.filter((s) => (s.label + " " + (s.words ?? "")).toLowerCase().includes(query)) : sections;
+  // The pages under an entry that this person may open; an entry with none is left out.
+  const kidsOf = (id: SectionId) => (CHILDREN[id] ?? [id]).filter((kid) => sections.some((s) => s.id === kid));
+  const entries = sections.filter((s) => GROUPS.some((g) => g.ids.includes(s.id)) && kidsOf(s.id).length > 0);
+  const said = (id: SectionId) => {
+    const s = SECTIONS.find((item) => item.id === id);
+    return s ? s.label + " " + (TAB_LABELS[id] ?? "") + " " + (s.words ?? "") : "";
+  };
+  const shown = query ? entries.filter((s) => [s.id, ...kidsOf(s.id)].some((id) => said(id).toLowerCase().includes(query))) : entries;
+  // An entry opens its first page; a search opens the first page whose words match.
+  const open = (id: SectionId) => {
+    const kids = kidsOf(id);
+    setSection((query && kids.find((kid) => said(kid).toLowerCase().includes(query))) || kids[0] || id);
+  };
+  // A caller may name an entry that is not a page itself ("This computer"): show its first page.
+  useEffect(() => {
+    const kids = kidsOf(section);
+    if (!kids.includes(section) && kids[0]) setSection(kids[0]);
+  }, [section]);
+  const entry = parentOf(section);
   function move(e: KeyboardEvent<HTMLDivElement>) {
-    const at = shown.findIndex((s) => s.id === section);
+    const at = shown.findIndex((s) => s.id === entry);
     const next =
       e.key === "ArrowDown"
         ? (at + 1) % shown.length
@@ -340,11 +386,12 @@ export default function Settings({
               : -1;
     if (next < 0 || !shown.length) return;
     e.preventDefault();
-    setSection(shown[next].id);
+    open(shown[next].id);
     menu.current?.querySelectorAll<HTMLElement>("[role=tab]")[next]?.focus();
   }
-  const current = sections.find((s) => s.id === section) ?? sections[0];
-  const focusable = shown.some((s) => s.id === section) ? section : shown[0]?.id;
+  const current = sections.find((s) => s.id === entry) ?? sections.find((s) => s.id === section) ?? sections[0];
+  const pages = kidsOf(entry);
+  const focusable = shown.some((s) => s.id === entry) ? entry : shown[0]?.id;
   const requests = state.team && "requests" in state.team ? state.team.requests.length : 0;
   return (
     <div className="settings-page">
@@ -373,7 +420,7 @@ export default function Settings({
               }
               if (e.key === "ArrowDown" && shown.length) {
                 e.preventDefault();
-                setSection(shown[0].id);
+                open(shown[0].id);
                 menu.current?.querySelector<HTMLElement>("[role=tab]")?.focus();
               }
             }}
@@ -393,10 +440,10 @@ export default function Settings({
                     type="button"
                     role="tab"
                     id={"set-tab-" + s}
-                    aria-selected={section === s}
+                    aria-selected={entry === s}
                     aria-controls="set-pane"
                     tabIndex={focusable === s ? 0 : -1}
-                    onClick={() => setSection(s)}
+                    onClick={() => open(s)}
                   >
                     <span className={"icon-tile set-icon" + (group.tile ? " " + group.tile : "")} aria-hidden="true">
                       <Icon size={14} strokeWidth={2} />
@@ -413,7 +460,7 @@ export default function Settings({
         </div>
         {!shown.length && <p className="set-none" role="status">No settings match “{find.trim()}”.</p>}
       </nav>
-      <div className="set-pane" id="set-pane" role="tabpanel" aria-labelledby={"set-tab-" + section}>
+      <div className="set-pane" id="set-pane" role="tabpanel" aria-labelledby={"set-tab-" + entry}>
         {/* Escape closes Settings too (the app listens for it). Smokes close Settings by this name. */}
         {close && (
           <button type="button" className="icon-btn set-close" aria-label="Close dialog" title="Close (Esc)" onClick={close}>
@@ -443,6 +490,16 @@ export default function Settings({
               </div>
             )}
           </div>
+          {pages.length > 1 && (
+            <div className="set-toolbar set-views">
+              <GlassTabBar
+                aria-label={current.label}
+                value={section}
+                items={pages.map((page) => ({ value: page, label: TAB_LABELS[page] ?? page }))}
+                onValueChange={(next) => setSection(next as SectionId)}
+              />
+            </div>
+          )}
           {state.remote?.unified &&
             (state.remote.unifiedHosts?.length ?? 0) > 1 &&
             !["computers", "appearance", "sidebar", "profile", "feedback", "about"].includes(section) && (
@@ -489,8 +546,12 @@ export default function Settings({
               {!memberHost && (!state.remote?.using || state.remote.using.capabilities.includes("claude-artifacts-v1")) && (
                 <ClaudeArtifactsSettings bots={bots} providerRevision={state.providers?.revision} fail={fail} />
               )}
-              <TaskSettings settings={preferences} limits={state.taskLimits} change={changePreferences} fail={fail} />
+            </>
+          )}
+          {section === "running" && (
+            <>
               <BackgroundSettings settings={preferences} change={changePreferences} fail={fail} />
+              <TaskSettings settings={preferences} limits={state.taskLimits} change={changePreferences} fail={fail} />
             </>
           )}
           {section === "profile" && <ProfileSettings state={state} />}
@@ -656,7 +717,7 @@ export default function Settings({
             ) : (
               <PhoneSettings state={state} />
             ))}
-          {section === "computers" && <ComputersAndTeams state={state} initialJoin={initialJoin} />}
+          {section === "computers" && <FleetSettings state={state} initialJoin={initialJoin} />}
           {section === "node" && <NodeHostSettings state={state} fail={fail} />}
           {section === "channels" && <ChannelsSettings state={state} />}
           {section === "github" && <GithubSettings state={state} />}

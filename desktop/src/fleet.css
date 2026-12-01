@@ -1,0 +1,127 @@
+/* Settings › Computers (src/FleetSettings.tsx). */
+.fleet-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+.fleet-metric {
+  display: grid;
+  gap: 2px;
+  min-width: 110px;
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  background: var(--sunken);
+}
+.fleet-metric b {
+  font-family: var(--font-display);
+  font-size: calc(19px * var(--text-scale));
+}
+.fleet-metric span {
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+}
+.fleet-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+.fleet-actions .set-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.fleet-row {
+  width: 100%;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.fleet-row:hover {
+  background: var(--sunken);
+}
+.fleet-row .set-label {
+  flex: 1;
+  min-width: 0;
+}
+.fleet-version {
+  width: 72px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.fleet-badge {
+  width: 118px;
+}
+.fleet-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 150px;
+  color: var(--muted);
+  font-size: calc(12.5px * var(--text-scale));
+}
+.fleet-chevron {
+  color: var(--faint);
+  flex: none;
+}
+.fleet-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.fleet-dot[data-state="online"] {
+  background: var(--success);
+}
+.fleet-dot[data-state="connecting"] {
+  background: var(--warning);
+}
+.fleet-dot[data-state="revoked"] {
+  background: var(--danger);
+}
+.fleet-loading {
+  justify-content: center;
+}
+.fleet-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.fleet-host-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.fleet-host-head h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: calc(20px * var(--text-scale));
+}
+.fleet-host-head small {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+}
+.fleet-host-head > button {
+  margin-left: auto;
+}
+.set-value .badge {
+  margin-left: 8px;
+}
+@media (max-width: 760px) {
+  .fleet-summary {
+    flex-wrap: wrap;
+  }
+  .fleet-version,
+  .fleet-state {
+    display: none;
+  }
+}

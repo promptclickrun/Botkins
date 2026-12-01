@@ -97,7 +97,7 @@ Pair the phone app, and your team goes with you.
 
   [![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2Fpromptclickrun%2FBotkins%2Fmain%2Fdeploy%2Fazure%2Fazuredeploy.json/createUIDefinitionUri/https%3A%2F%2Fraw.githubusercontent.com%2Fpromptclickrun%2FBotkins%2Fmain%2Fdeploy%2Fazure%2FcreateUiDefinition.json)
 - **Bring your hosts to another device.** Set up an optional Botkins profile, then sign in on another phone or desktop with a passkey and a trusted-device approval or email code. Botkins links the computers and teams you configure. You can also continue with local pairing and set up a profile later.
-- **Computers and teams.** Pair one Botkins with another, or join a team with an invite code, from the first launch or Settings → Computers and teams, and switch between them from the side menu.
+- **Computers and teams.** Pair one Botkins with another, or join a team with an invite code, from the first launch or Settings → All computers, and switch between them from the side menu. The same page shows every computer's version and updates them all at once.
 
 ## Privacy and security
 

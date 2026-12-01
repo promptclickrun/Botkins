@@ -18,6 +18,7 @@ import { copyArtifact, safeFileName } from "./artifact-download.mjs";
 import { ArtifactMedia } from "./artifact-media.mjs";
 import { downloadedFaces } from "./downloaded-faces.mjs";
 import { HERE, RemoteHosts, SYNCED_SETTINGS, splitPreferences } from "./remotehosts.mjs";
+import { askable, eachHost, fleetHosts, LOCAL_FLEET_ID, updateTargets } from "./fleet.mjs";
 import {
   combineMergedDesktopSpaceContent,
   composeUnifiedDesktopState,
@@ -587,6 +588,26 @@ else
       }
       throw new Error("This file is unavailable.");
     };
+    // The fleet as the window shows it, with each computer's update (or why it couldn't be asked).
+    const fleetView = async (ask) => {
+      const bots = {};
+      for (const row of remote.unifiedHostsStatus()) bots[row.id] = row.bots;
+      const hosts = fleetHosts({
+        localName: link?.status?.().name || computerName() || "This computer",
+        localVersion: host.info().version,
+        localBots: (workspace.state.bots ?? []).filter((b) => !b.hidden).length,
+        hosts: remote.list(),
+        bots,
+      });
+      const answers = await eachHost(hosts.filter(askable), ask);
+      const updates = {};
+      const errors = {};
+      for (const [id, answer] of Object.entries(answers)) {
+        if (answer.update) updates[id] = answer.update;
+        else errors[id] = answer.error;
+      }
+      return { hosts, updates, errors };
+    };
     const handlers = {
       ...runtime.handlers,
       installedFaces: faces.installed,
@@ -705,6 +726,29 @@ else
         return remote.forget(String(id));
       },
       renameRemoteHost: (id, name) => remote.rename(String(id), name),
+      // Settings › Computers (desktop/fleet.mjs): every computer and its update, asked of each over
+      // its link. Update all installs on the others first and on this computer last, as it restarts.
+      fleetStatus: () => fleetView((h) => (h.local ? runtime.handlers.appUpdateStatus() : remote.callHost(h.id, "appUpdateStatus"))),
+      fleetCheck: () => fleetView((h) => (h.local ? runtime.handlers.checkAppUpdate() : remote.callHost(h.id, "checkAppUpdate"))),
+      fleetInstall: async (ids) => {
+        const view = await fleetView((h) => (h.local ? runtime.handlers.appUpdateStatus() : remote.callHost(h.id, "appUpdateStatus")));
+        const wanted = Array.isArray(ids) ? new Set(ids.map(String)) : null;
+        // One at a time, this computer last: its install restarts the window that asked.
+        for (const h of updateTargets(view.hosts, view.updates).filter((t) => !wanted || wanted.has(t.id))) {
+          try {
+            view.updates[h.id] = await (h.local ? runtime.handlers.installAppUpdate() : remote.callHost(h.id, "installAppUpdate"));
+            delete view.errors[h.id];
+          } catch (error) {
+            view.errors[h.id] = String(error?.message ?? error);
+          }
+        }
+        return view;
+      },
+      fleetSetAuto: async (id, on) => {
+        const hostId = String(id);
+        if (hostId === LOCAL_FLEET_ID) return runtime.handlers.setAppUpdateAuto(on === true);
+        return remote.callHost(hostId, "setAppUpdateAuto", [on === true]);
+      },
       // Hosted profile identity.  Only the public status/directory crosses into the page; the
       // bearer token and browser verifier remain in ProfileManager's protected file.
       profileStatus: () => profile.status({ existing: !!workspace.state.bots.length || !!workspace.state.chats.length || !!workspace.nodeHost?.enabled || !!remote.list().length }),
