@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
 import { fakeClient, tempDir, tick } from "./fake-copilot.mjs";
-import { classify, errorClass, judge, learnedSkillText, patternKey, scrub, unattendedWrite } from "../desktop/hill-climber.mjs";
+import { classify, crossFileDuplicate, errorClass, judge, learnedSkillText, patternKey, scrub, unattendedWrite } from "../desktop/hill-climber.mjs";
 
 const DAY = 86_400_000;
 
@@ -450,4 +450,77 @@ test("hill_settings is the owner's turn's alone: never in a retro, a helper's, a
   assert.throws(() => settings.handler({ maxChanges: 12 }), /1 to 10/);
   ws.active.delete(id);
 });
+
+test("unattended retros refuse cross-file duplicates across memory, AGENTS.md and USER.md and skip already-remembered lines without spending budget", async (t) => {
+  const { ws, hc } = setup(t);
+  ws.memory.save("pip", "Merge verified PRs without waiting to be told");
+  hc.set("pip", { maxChanges: 1 });
+  assert.deepEqual(crossFileDuplicate("USER.md", ["- Merge verified PRs without waiting to be told"], { memory: ws.memory.read("pip") }), {
+    file: "memory",
+    line: "merge verified prs without waiting to be told",
+  });
+  await withRetro(hc, ws, "pip", (call, job) => {
+    // Re-saving an existing memory line is a no-op and does not consume the 1-change budget.
+    const dupMem = call("memory_save", { text: "Merge verified PRs without waiting to be told" });
+    assert.equal(dupMem.note, "Already remembered.");
+    assert.equal(job.counted.size, 0);
+    // Copying that memory line into USER.md or AGENTS.md is refused.
+    assert.throws(
+      () => call("profile_write", { file: "USER.md", previous: "", text: "- Merge verified PRs without waiting to be told\n" }),
+      /already stored in memory/i,
+    );
+    assert.throws(
+      () => call("profile_write", { file: "AGENTS.md", previous: "", text: "- Merge verified PRs without waiting to be told\n" }),
+      /already stored in memory/i,
+    );
+    // Writing a distinct communication preference to USER.md still works within the 1-change budget.
+    call("profile_write", { file: "USER.md", previous: "", text: "- Keep replies under 100 words\n" });
+    call("hill_log", { target: "USER.md", change: "Keep replies under 100 words", why: "stated rule" });
+  });
+  // In a subsequent retro, copying the USER.md directive into memory or AGENTS.md is also refused.
+  hc.decide("pip", hc.ledger("pip")[0].id, "kept");
+  await withRetro(hc, ws, "pip", (call) => {
+    assert.throws(() => call("memory_save", { text: "Keep replies under 100 words" }), /already stored in USER\.md/i);
+    assert.throws(
+      () => call("profile_write", { file: "AGENTS.md", previous: "", text: "- Keep replies under 100 words\n" }),
+      /already stored in USER\.md/i,
+    );
+  });
+});
+
+test("quick-capture and full-retro prompts define each file's role, read existing files first, and forbid watched-target spillover", async (t) => {
+  const prompts = [];
+  const configs = [];
+  const fake = fakeClient(async (id, options, live) => {
+    if (!id.startsWith("hill-")) return { data: { content: "ok" } };
+    prompts.push(options.prompt);
+    await live.tool("hill_reviewed", {});
+    return { data: { content: "No change needed." } };
+  });
+  const ws = new Workspace(join(tempDir(t), "data"), fake.client, () => {});
+  const now = Date.now();
+  await ws.hillClimber.retro("pip", { mode: "quick", reasons: ["stated rule"], signal: { chat: "c1", t: now, run: "r1", text: "Going forward merge PRs automatically" }, through: now });
+  await ws.hillClimber.retro("pip", { mode: "full", reasons: ["recurring"], through: now });
+  for (const [id, cfg] of fake.log.configs) if (id.startsWith("hill-")) configs.push(cfg);
+  assert.equal(prompts.length, 2);
+  // Quick capture reads score, memory, AGENTS.md and USER.md before writing, skips duplicates, and forbids spillover.
+  assert.match(prompts[0], /hill_score, memory_read, and profile_read for AGENTS\.md and USER\.md/);
+  assert.match(prompts[0], /already covered in any of them, make no edit/);
+  assert.match(prompts[0], /do not spill it into a different file/);
+  assert.match(prompts[0], /memory for durable facts and standing decisions/);
+  // Full retro also reminds to read existing files and avoid cross-file duplicates or spillover.
+  assert.match(prompts[1], /memory_read, and profile_read for AGENTS\.md and USER\.md/);
+  assert.match(prompts[1], /Never duplicate a rule across memory, AGENTS\.md and USER\.md/);
+  assert.match(prompts[1], /never spill a change into another file/);
+  // System instructions (including embedded skills) state clear boundaries for all files.
+  const quickInstructions = configs[0].systemMessage?.content ?? "";
+  assert.match(quickInstructions, /memory holds durable non-profile facts and standing decisions/);
+  assert.match(quickInstructions, /USER\.md holds who the person is/);
+  assert.match(quickInstructions, /AGENTS\.md holds this bot's operating instructions and working habits/);
+  assert.match(quickInstructions, /IDENTITY\.md holds this bot's persona, role and voice/);
+  assert.match(quickInstructions, /never spill a lesson into a different file when the right target is being watched/);
+  const fullInstructions = configs[1].systemMessage?.content ?? "";
+  assert.match(fullInstructions, /Duplicates across files: the same rule or fact stored in more than one of `memory`, `USER\.md` and `AGENTS\.md`/);
+});
+
 
