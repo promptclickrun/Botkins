@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DeviceSimulators, validateSimulatorInput, parseSimctlDevices, parseAdbDevices, parseEmulatorAvds } from "../desktop/simulators.mjs";
 import { SidePane } from "../desktop/sidepane.mjs";
 import { defaultSettings } from "../desktop/preferences.mjs";
@@ -221,5 +221,186 @@ test("Link protocol registers all 9 simulators.* methods as owner-only with stri
     const desk = readFileSync(new URL(`../desktop/link/${file}`, import.meta.url), "utf8");
     const mob = readFileSync(new URL(`../../mobile/link-host/${file}`, import.meta.url), "utf8");
     assert.equal(desk, mob, `${file} mirror must match mobile/link-host/${file}`);
+  }
+});
+
+// Minimal valid JPEG (>= 24 bytes) with a SOF0 header declaring width x height dimensions.
+function makeTestJpeg(width = 390, height = 844) {
+  const app0 = Buffer.alloc(18);
+  app0[0] = 0xff;
+  app0[1] = 0xe0;
+  app0.writeUInt16BE(16, 2);
+  const sof0 = Buffer.alloc(11);
+  sof0[0] = 0xff;
+  sof0[1] = 0xc0;
+  sof0.writeUInt16BE(9, 2);
+  sof0[4] = 8;
+  sof0.writeUInt16BE(height, 5);
+  sof0.writeUInt16BE(width, 7);
+  sof0[9] = 3;
+  sof0[10] = 1;
+  return Buffer.concat([Buffer.from([0xff, 0xd8]), app0, sof0, Buffer.from([0xff, 0xd9])]);
+}
+
+test("Bug 1 regression: iOS frame() writes to a temp file (never '-'), cleans up, and returns data", async () => {
+  const ws = makeWorkspace({ settings: { deviceSimulators: true } });
+  const sampleJpeg = makeTestJpeg(390, 844);
+  const capturedPaths = [];
+  let failNext = false;
+
+  try {
+    const sims = new DeviceSimulators(ws, {
+      platform: "darwin",
+      exec: async (cmd, args) => {
+        if (cmd === "xcrun" && args[0] === "simctl" && args[1] === "io") {
+          const outPath = args[args.length - 1];
+          assert.notEqual(outPath, "-", "simctl io screenshot must not pass '-' as output path");
+          assert.ok(outPath.startsWith(tmpdir()), "screenshot output path must be inside os.tmpdir()");
+          capturedPaths.push(outPath);
+          if (failNext) {
+            return { code: 1, stdout: "", stderr: "simctl capture failed" };
+          }
+          writeFileSync(outPath, sampleJpeg);
+          return { code: 0, stdout: `Wrote screenshot to: ${outPath}\n`, stderr: "" };
+        }
+        return { code: 1, stdout: "", stderr: "" };
+      },
+    });
+
+    const frame = await sims.frame({
+      hostId: "local",
+      deviceId: "28A56F1A-53DB-4918-958C-4F9D9D9E29A7",
+      platform: "ios",
+    });
+
+    assert.equal(capturedPaths.length, 1);
+    assert.equal(existsSync(dirname(capturedPaths[0])), false, "temp capture directory must be cleaned up after success");
+    assert.equal(frame.mime, "image/jpeg");
+    assert.equal(frame.width, 390);
+    assert.equal(frame.height, 844);
+    assert.equal(frame.bytes, sampleJpeg.length);
+    assert.equal(frame.data, sampleJpeg.toString("base64"));
+    assert.equal(frame.dataBase64, undefined);
+
+    // Temp dir must also be cleaned up when simctl fails.
+    failNext = true;
+    await assert.rejects(
+      () => sims.frame({ hostId: "local", deviceId: "28A56F1A-53DB-4918-958C-4F9D9D9E29A7", platform: "ios" }),
+      /simctl capture failed/,
+    );
+    assert.equal(capturedPaths.length, 2);
+    assert.equal(existsSync(dirname(capturedPaths[1])), false, "temp capture directory must be cleaned up after failure");
+  } finally {
+    ws.cleanup();
+  }
+});
+
+test("Bug 2 regression: remote input() and forwardToNode() never overwrite RPC action and round-trip into handleNodeRpc", async () => {
+  const sentPayloads = [];
+  const remoteSimCalls = [];
+  const sampleJpeg = makeTestJpeg(390, 844);
+
+  const remoteWs = makeWorkspace({ settings: { deviceSimulators: true } });
+  const localWs = makeWorkspace({
+    settings: { deviceSimulators: true },
+    teamworkPeers: {
+      call: async (hostId, operation, payload) => {
+        sentPayloads.push({ hostId, operation, payload });
+        return remoteSims.handleNodeRpc(payload);
+      },
+    },
+  });
+
+  const remoteSims = new DeviceSimulators(remoteWs, {
+    platform: "darwin",
+    exec: async (cmd, args) => {
+      remoteSimCalls.push({ cmd, args });
+      if (cmd === "xcrun" && args[1] === "io") {
+        writeFileSync(args[args.length - 1], sampleJpeg);
+        return { code: 0, stdout: "", stderr: "" };
+      }
+      if (cmd === "xcrun" && (args[1] === "boot" || args[1] === "shutdown")) {
+        return { code: 0, stdout: "", stderr: "" };
+      }
+      return { code: 1, stdout: "", stderr: "" };
+    },
+    loadSimNative: () => ({
+      SimHID: class FakeSimHID {
+        constructor(udid) {
+          this.udid = udid;
+          remoteSimCalls.push({ native: "new", udid });
+        }
+        async setScreen(screen) {
+          remoteSimCalls.push({ native: "setScreen", screen });
+          return true;
+        }
+        async touch(phase, x, y, w, h) {
+          remoteSimCalls.push({ native: "touch", phase, x, y, w, h });
+        }
+        async button(name) {
+          remoteSimCalls.push({ native: "button", name });
+        }
+        async buttonHid(page, usage, phase) {
+          remoteSimCalls.push({ native: "buttonHid", page, usage, phase });
+        }
+        async key(phase, usage) {
+          remoteSimCalls.push({ native: "key", phase, usage });
+        }
+        async orientation(value) {
+          remoteSimCalls.push({ native: "orientation", value });
+          return true;
+        }
+      },
+    }),
+  });
+
+  const localSims = new DeviceSimulators(localWs, { platform: "linux" });
+  const udid = "28A56F1A-53DB-4918-958C-4F9D9D9E29A7";
+
+  try {
+    // Verify forwardToNode cannot have its RPC action overwritten by payload.action.
+    await assert.rejects(
+      () => localSims.forwardToNode("mac-studio", "nonexistent_rpc", { action: { kind: "key", key: "home" } }),
+      /Unknown simulator RPC action 'nonexistent_rpc'/,
+    );
+    assert.equal(sentPayloads[sentPayloads.length - 1].payload.action, "nonexistent_rpc");
+
+    // Verify boot, shutdown, and frame forward clean RPC action strings without collision.
+    await localSims.boot({ hostId: "mac-studio", deviceId: udid, platform: "ios" });
+    assert.equal(sentPayloads[sentPayloads.length - 1].payload.action, "boot");
+
+    await localSims.shutdown({ hostId: "mac-studio", deviceId: udid, platform: "ios" });
+    assert.equal(sentPayloads[sentPayloads.length - 1].payload.action, "shutdown");
+
+    const frame = await localSims.frame({ hostId: "mac-studio", deviceId: udid, platform: "ios" });
+    assert.equal(sentPayloads[sentPayloads.length - 1].payload.action, "frame");
+    assert.equal(frame.data, sampleJpeg.toString("base64"));
+
+    // Verify all four input kinds forward under `input` with `action: "input"` and succeed on remote node.
+    const actions = [
+      { kind: "tap", x: 0.5, y: 0.5 },
+      { kind: "swipe", x1: 0.5, y1: 0.8, x2: 0.5, y2: 0.2, durationMs: 80 },
+      { kind: "text", text: "Hi!" },
+      { kind: "key", key: "home" },
+      { kind: "key", key: "lock" },
+    ];
+    for (const action of actions) {
+      const res = await localSims.input({ hostId: "mac-studio", deviceId: udid, platform: "ios", action });
+      assert.equal(res.ok, true);
+      const last = sentPayloads[sentPayloads.length - 1];
+      assert.equal(last.operation, "simulator.rpc");
+      assert.equal(last.payload.action, "input", `RPC action must remain 'input' for ${action.kind}`);
+      assert.equal(last.payload.input.kind, action.kind);
+    }
+
+    assert.ok(remoteSimCalls.some((c) => c.native === "touch" && c.phase === "begin"));
+    assert.ok(remoteSimCalls.some((c) => c.native === "touch" && c.phase === "move"));
+    assert.ok(remoteSimCalls.some((c) => c.native === "touch" && c.phase === "end"));
+    assert.ok(remoteSimCalls.some((c) => c.native === "key" && c.usage === 0x0b)); // 'h'/'H'
+    assert.ok(remoteSimCalls.some((c) => c.native === "button" && c.name === "home"));
+    assert.ok(remoteSimCalls.some((c) => c.native === "button" && c.name === "lock"));
+  } finally {
+    localWs.cleanup();
+    remoteWs.cleanup();
   }
 });

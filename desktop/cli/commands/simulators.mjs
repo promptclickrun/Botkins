@@ -146,7 +146,11 @@ export const simulatorsCommands = {
             ...(context.options.platform && { platform: context.options.platform }),
           });
           if (context.options.out) {
-            writeFileSync(context.options.out, Buffer.from(frame.data, "base64"));
+            const payload = frame.data ?? frame.dataBase64;
+            if (typeof payload !== "string" || !payload.length) {
+              throw new Error("Simulator frame response did not include image data.");
+            }
+            writeFileSync(context.options.out, Buffer.from(payload, "base64"));
           }
           context.print(frame, (f) => `Captured ${f.width}x${f.height} ${safe(f.mime)} (${f.bytes} bytes)${context.options.out ? ` -> ${context.options.out}` : ""}.`);
         },

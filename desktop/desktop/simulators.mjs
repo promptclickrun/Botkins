@@ -12,9 +12,10 @@
 //   existing encrypted Link WebSocket (desktop/phone) and encrypted teamwork peer channel (Node Hosts).
 import { execFile, spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { createServer } from "node:net";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { defineTool } from "./providers/provider.mjs";
 
@@ -30,6 +31,7 @@ export const SIMULATOR_HARDWARE_KEYS = Object.freeze([
   "back",
   "recents",
   "power",
+  "lock",
   "volume_up",
   "volume_down",
   "enter",
@@ -262,6 +264,39 @@ function resolveAndroidBinary(name, platform) {
   return name + ext;
 }
 
+function resolveFfmpegBinary(platform) {
+  if (platform === "darwin") {
+    for (const candidate of ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"]) {
+      if (existsSync(candidate)) return candidate;
+    }
+  }
+  return platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
+}
+
+// US-QWERTY ASCII -> [USB HID Keyboard/Keypad usage code, shiftRequired].
+const HID_SHIFT = 0xe1;
+const HID_ASCII_MAP = Object.freeze({
+  a: [0x04, false], b: [0x05, false], c: [0x06, false], d: [0x07, false], e: [0x08, false],
+  f: [0x09, false], g: [0x0a, false], h: [0x0b, false], i: [0x0c, false], j: [0x0d, false],
+  k: [0x0e, false], l: [0x0f, false], m: [0x10, false], n: [0x11, false], o: [0x12, false],
+  p: [0x13, false], q: [0x14, false], r: [0x15, false], s: [0x16, false], t: [0x17, false],
+  u: [0x18, false], v: [0x19, false], w: [0x1a, false], x: [0x1b, false], y: [0x1c, false],
+  z: [0x1d, false],
+  "1": [0x1e, false], "2": [0x1f, false], "3": [0x20, false], "4": [0x21, false], "5": [0x22, false],
+  "6": [0x23, false], "7": [0x24, false], "8": [0x25, false], "9": [0x26, false], "0": [0x27, false],
+  "!": [0x1e, true], "@": [0x1f, true], "#": [0x20, true], "$": [0x21, true], "%": [0x22, true],
+  "^": [0x23, true], "&": [0x24, true], "*": [0x25, true], "(": [0x26, true], ")": [0x27, true],
+  "\n": [0x28, false], "\r": [0x28, false], "\t": [0x2b, false], " ": [0x2c, false],
+  "-": [0x2d, false], "_": [0x2d, true], "=": [0x2e, false], "+": [0x2e, true],
+  "[": [0x2f, false], "{": [0x2f, true], "]": [0x30, false], "}": [0x30, true],
+  "\\": [0x31, false], "|": [0x31, true], ";": [0x33, false], ":": [0x33, true],
+  "'": [0x34, false], '"': [0x34, true], "`": [0x35, false], "~": [0x35, true],
+  ",": [0x36, false], "<": [0x36, true], ".": [0x37, false], ">": [0x37, true],
+  "/": [0x38, false], "?": [0x38, true],
+});
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 /** Reads dimensions of a PNG or JPEG buffer (0 if unrecognized). */
 export function imageDimensions(buf) {
   if (!Buffer.isBuffer(buf) || buf.length < 24) return { width: 0, height: 0 };
@@ -293,6 +328,7 @@ export class DeviceSimulators {
     this.exec = options.exec ?? defaultExec;
     this.spawn = options.spawn ?? spawn;
     this.fetch = options.fetch ?? globalThis.fetch;
+    this.loadSimNative = options.loadSimNative ?? null;
     this.toolsRoot = options.toolsRoot ?? join(ws.dir, "tools", "simulators");
     this.hub = null; // { child, port, token, baseUrl }
     this.hubStarting = null;
@@ -300,6 +336,8 @@ export class DeviceSimulators {
     this.lastInstallError = "";
     this.envCache = null;
     this.lastDimensions = new Map(); // deviceId -> { width, height }
+    this.simNative = undefined;
+    this.simHids = new Map(); // deviceId -> { hid, orientation }
   }
 
   enabled() {
@@ -349,7 +387,7 @@ export class DeviceSimulators {
       this.platform === "darwin" ? this.exec("xcrun", ["simctl", "help"], { timeout: 4000 }) : Promise.resolve({ code: 1, missing: true }),
       this.exec(resolveAndroidBinary("adb", this.platform), ["version"], { timeout: 4000 }),
       this.exec(resolveAndroidBinary("emulator", this.platform), ["-version"], { timeout: 4000 }),
-      this.exec("ffmpeg", ["-version"], { timeout: 4000 }),
+      this.exec(resolveFfmpegBinary(this.platform), ["-version"], { timeout: 4000 }),
     ]);
     const value = {
       ios: this.platform === "darwin" && xcrun.code === 0,
@@ -432,6 +470,8 @@ export class DeviceSimulators {
     const current = this.hub;
     this.hub = null;
     this.hubStarting = null;
+    this.simNative = undefined;
+    this.simHids.clear();
     if (current?.child && !current.child.killed) {
       try {
         current.child.kill("SIGTERM");
@@ -631,7 +671,7 @@ export class DeviceSimulators {
     if (!peers || typeof peers.call !== "function") {
       throw new Error("Node host forwarding is not available on this computer.");
     }
-    return peers.call(hostId, "simulator.rpc", { action, ...payload });
+    return peers.call(hostId, "simulator.rpc", { ...payload, action });
   }
 
   async list({ hostId = "all" } = {}) {
@@ -786,38 +826,210 @@ export class DeviceSimulators {
   }
 
   async compressToJpeg(buffer, { maxWidth = DEFAULT_FRAME_MAX_WIDTH, quality = DEFAULT_FRAME_QUALITY } = {}) {
-    // Use ffmpeg when installed to guarantee a small JPEG well under 512 KiB (especially for PNG screencaps).
-    const caps = await this.probeEnvironment();
-    if (!caps.ffmpeg) return null;
     const width = Math.round(clamp(maxWidth, 240, 1280, DEFAULT_FRAME_MAX_WIDTH));
-    const q = Math.round(clamp(Math.round(((100 - clamp(quality, 25, 90, 70)) / 75) * 20 + 2), 2, 28, 8));
-    return new Promise((resolve) => {
-      const child = this.spawn(
-        "ffmpeg",
-        ["-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-vf", `scale='min(${width},iw)':-2`, "-q:v", String(q), "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"],
-        { stdio: ["pipe", "pipe", "ignore"], windowsHide: true },
-      );
-      const chunks = [];
-      let total = 0;
-      const timer = setTimeout(() => {
-        try { child.kill("SIGKILL"); } catch { /* ignore */ }
-        resolve(null);
-      }, 6000);
-      child.stdout.on("data", (chunk) => {
-        total += chunk.length;
-        if (total <= SIMULATOR_MAX_FRAME_BYTES * 2) chunks.push(chunk);
+    const boundedQuality = Math.round(clamp(quality, 25, 90, DEFAULT_FRAME_QUALITY));
+
+    // 1. Prefer ffmpeg when installed to guarantee a small JPEG well under 512 KiB.
+    const caps = await this.probeEnvironment();
+    if (caps.ffmpeg) {
+      const q = Math.round(clamp(Math.round(((100 - boundedQuality) / 75) * 20 + 2), 2, 28, 8));
+      const ffmpegOut = await new Promise((resolve) => {
+        const child = this.spawn(
+          resolveFfmpegBinary(this.platform),
+          ["-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-vf", `scale='min(${width},iw)':-2`, "-q:v", String(q), "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"],
+          { stdio: ["pipe", "pipe", "ignore"], windowsHide: true },
+        );
+        const chunks = [];
+        let total = 0;
+        const timer = setTimeout(() => {
+          try { child.kill("SIGKILL"); } catch { /* ignore */ }
+          resolve(null);
+        }, 6000);
+        child.stdout.on("data", (chunk) => {
+          total += chunk.length;
+          if (total <= SIMULATOR_MAX_FRAME_BYTES * 2) chunks.push(chunk);
+        });
+        child.once("error", () => {
+          clearTimeout(timer);
+          resolve(null);
+        });
+        child.once("close", (code) => {
+          clearTimeout(timer);
+          if (code !== 0 || !chunks.length) return resolve(null);
+          resolve(Buffer.concat(chunks, total));
+        });
+        child.stdin.end(buffer);
       });
-      child.once("error", () => {
-        clearTimeout(timer);
-        resolve(null);
-      });
-      child.once("close", (code) => {
-        clearTimeout(timer);
-        if (code !== 0 || !chunks.length) return resolve(null);
-        resolve(Buffer.concat(chunks, total));
-      });
-      child.stdin.end(buffer);
-    });
+      if (ffmpegOut && ffmpegOut.length > 0) return ffmpegOut;
+    }
+
+    // 2. macOS built-in sips fallback when ffmpeg is absent or unavailable in GUI PATH.
+    if (this.platform === "darwin") {
+      const workDir = mkdtempSync(join(tmpdir(), "botkins-sim-sips-"));
+      try {
+        const inPath = join(workDir, "in.img");
+        const outPath = join(workDir, "out.jpg");
+        writeFileSync(inPath, buffer);
+        const dims = imageDimensions(buffer);
+        const args = [];
+        if (!dims.width || dims.width > width) {
+          args.push("--resampleWidth", String(width));
+        }
+        args.push("-s", "format", "jpeg", "-s", "formatOptions", String(boundedQuality), inPath, "--out", outPath);
+        const res = await this.exec("/usr/bin/sips", args, { timeout: 6000 });
+        if (res.code === 0 && existsSync(outPath)) {
+          const out = readFileSync(outPath);
+          if (out.length > 0) return out;
+        }
+      } catch {
+        // Fall through to null.
+      } finally {
+        rmSync(workDir, { recursive: true, force: true });
+      }
+    }
+
+    return null;
+  }
+
+  /** Loads expo-device-hub's native CoreSimulator HID addon (N-API) on macOS when installed. */
+  getSimNative() {
+    if (this.simNative !== undefined) return this.simNative;
+    if (this.loadSimNative) {
+      try {
+        this.simNative = this.loadSimNative() ?? null;
+      } catch {
+        this.simNative = null;
+      }
+      return this.simNative;
+    }
+    if (this.platform !== "darwin") {
+      this.simNative = null;
+      return null;
+    }
+    const addonPath = join(
+      this.toolsRoot,
+      "node_modules",
+      "expo-device-hub",
+      "vendor",
+      "serve-sim",
+      "dist",
+      "native",
+      "serve-sim-native.node",
+    );
+    if (!existsSync(addonPath)) {
+      return null;
+    }
+    try {
+      const req = createRequire(import.meta.url);
+      this.simNative = req(addonPath);
+    } catch {
+      this.simNative = null;
+    }
+    return this.simNative;
+  }
+
+  async sendIosNativeInput(deviceId, cleanAction, dims) {
+    const native = this.getSimNative();
+    if (!native?.SimHID) return false;
+    let entry = this.simHids.get(deviceId);
+    if (!entry) {
+      const hid = new native.SimHID(deviceId);
+      await hid.setScreen(0);
+      entry = { hid, orientation: 1 };
+      this.simHids.set(deviceId, entry);
+    }
+    const { hid } = entry;
+    const width = dims.width || 390;
+    const height = dims.height || 844;
+
+    const performSwipe = async (x1, y1, x2, y2, durationMs) => {
+      const steps = Math.max(4, Math.min(20, Math.round(durationMs / 25)));
+      const stepDelay = Math.max(8, Math.round(durationMs / steps));
+      await hid.touch("begin", x1, y1, width, height, 0);
+      for (let i = 1; i < steps; i++) {
+        await sleep(stepDelay);
+        const t = i / steps;
+        await hid.touch("move", x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, width, height, 0);
+      }
+      await sleep(stepDelay);
+      await hid.touch("end", x2, y2, width, height, 0);
+    };
+
+    try {
+      if (cleanAction.type === "tap") {
+        await hid.touch("begin", cleanAction.x, cleanAction.y, width, height, 0);
+        await sleep(40);
+        await hid.touch("end", cleanAction.x, cleanAction.y, width, height, 0);
+        return true;
+      }
+      if (cleanAction.type === "swipe") {
+        await performSwipe(cleanAction.x1, cleanAction.y1, cleanAction.x2, cleanAction.y2, cleanAction.durationMs);
+        return true;
+      }
+      if (cleanAction.type === "text") {
+        for (const ch of cleanAction.text) {
+          const lower = ch.toLowerCase();
+          const isUpperAlpha = ch >= "A" && ch <= "Z";
+          const mapped = isUpperAlpha ? [HID_ASCII_MAP[lower][0], true] : HID_ASCII_MAP[ch];
+          if (mapped) {
+            const [usage, shifted] = mapped;
+            if (shifted) await hid.key("down", HID_SHIFT);
+            await hid.key("down", usage);
+            await hid.key("up", usage);
+            if (shifted) await hid.key("up", HID_SHIFT);
+          } else if (typeof native.axTypeKeyboardCharacter === "function") {
+            await native.axTypeKeyboardCharacter(deviceId, ch);
+          }
+        }
+        return true;
+      }
+      if (cleanAction.type === "key") {
+        if (cleanAction.key === "home") {
+          await hid.button("home");
+          return true;
+        }
+        if (cleanAction.key === "lock" || cleanAction.key === "power") {
+          await hid.button("lock");
+          return true;
+        }
+        if (cleanAction.key === "volume_up") {
+          await hid.buttonHid(0x0c, 0xe9, "press");
+          return true;
+        }
+        if (cleanAction.key === "volume_down") {
+          await hid.buttonHid(0x0c, 0xea, "press");
+          return true;
+        }
+        if (cleanAction.key === "enter") {
+          await hid.key("down", 0x28);
+          await hid.key("up", 0x28);
+          return true;
+        }
+        if (cleanAction.key === "backspace") {
+          await hid.key("down", 0x2a);
+          await hid.key("up", 0x2a);
+          return true;
+        }
+        if (cleanAction.key === "back") {
+          await performSwipe(0.02, 0.5, 0.65, 0.5, 220);
+          return true;
+        }
+        if (cleanAction.key === "recents") {
+          await performSwipe(0.5, 0.99, 0.5, 0.55, 350);
+          return true;
+        }
+        if (cleanAction.key === "rotate") {
+          const next = entry.orientation === 1 ? 3 : 1;
+          await hid.orientation(next);
+          entry.orientation = next;
+          return true;
+        }
+      }
+      return false;
+    } catch (err) {
+      this.simHids.delete(deviceId);
+      throw err;
+    }
   }
 
   /** Captures one size-bounded frame (<= 512 KiB) for streaming over Link / Node Host or screenshots. */
@@ -832,12 +1044,16 @@ export class DeviceSimulators {
     const boundedQuality = Math.round(clamp(Number(quality), 25, 90, DEFAULT_FRAME_QUALITY));
 
     if (target !== LOCAL_HOST_ID) {
-      return this.forwardToNode(target, "frame", {
+      const remote = await this.forwardToNode(target, "frame", {
         deviceId: id,
         platform: plat,
         maxWidth: boundedWidth,
         quality: boundedQuality,
       });
+      if (remote && typeof remote === "object" && !remote.data && typeof remote.dataBase64 === "string") {
+        return { ...remote, data: remote.dataBase64 };
+      }
+      return remote;
     }
 
     const resolvedPlatform = plat ?? (await this.inferLocalPlatform(id));
@@ -865,16 +1081,24 @@ export class DeviceSimulators {
     if (!raw || !raw.length) {
       if (resolvedPlatform === "ios") {
         if (this.platform !== "darwin") throw new Error("iOS Simulators require macOS.");
-        const res = await this.exec("xcrun", ["simctl", "io", id, "screenshot", "--type=jpeg", "-"], {
-          encoding: "buffer",
-          timeout: 8000,
-          maxBuffer: 12 * 1024 * 1024,
-        });
-        if (res.code !== 0 || !res.stdout?.length) {
-          throw new Error(res.stderr.trim() || "Could not capture iOS simulator frame.");
+        // Always write to a temp file: recent Xcode simctl treats "-" as a literal filename in cwd.
+        const captureDir = mkdtempSync(join(tmpdir(), "botkins-sim-frame-"));
+        const capturePath = join(captureDir, "frame.jpg");
+        try {
+          const res = await this.exec("xcrun", ["simctl", "io", id, "screenshot", "--type=jpeg", capturePath], {
+            timeout: 8000,
+          });
+          if (res.code !== 0 || !existsSync(capturePath)) {
+            throw new Error(res.stderr.trim() || "Could not capture iOS simulator frame.");
+          }
+          raw = readFileSync(capturePath);
+          if (!raw.length) {
+            throw new Error(res.stderr.trim() || "Could not capture iOS simulator frame.");
+          }
+          mime = "image/jpeg";
+        } finally {
+          rmSync(captureDir, { recursive: true, force: true });
         }
-        raw = res.stdout;
-        mime = "image/jpeg";
       } else {
         const res = await this.exec(resolveAndroidBinary("adb", this.platform), ["-s", id, "exec-out", "screencap", "-p"], {
           encoding: "buffer",
@@ -889,7 +1113,7 @@ export class DeviceSimulators {
       }
     }
 
-    // Ensure frame stays within transport ceiling (and convert heavy PNGs to JPEG when ffmpeg exists).
+    // Ensure frame stays within transport ceiling (and convert heavy PNGs to JPEG when ffmpeg/sips exists).
     let finalBuf = raw;
     let finalMime = mime;
     if (finalMime === "image/png" || finalBuf.length > SIMULATOR_MAX_FRAME_BYTES || boundedWidth < 1000) {
@@ -922,7 +1146,7 @@ export class DeviceSimulators {
       width: dims.width,
       height: dims.height,
       bytes: finalBuf.length,
-      dataBase64: finalBuf.toString("base64"),
+      data: finalBuf.toString("base64"),
       capturedAt: Date.now(),
       source,
     };
@@ -939,7 +1163,7 @@ export class DeviceSimulators {
     const cleanAction = validateSimulatorInput(action);
 
     if (target !== LOCAL_HOST_ID) {
-      return this.forwardToNode(target, "input", { deviceId: id, platform: plat, action: cleanAction });
+      return this.forwardToNode(target, "input", { deviceId: id, platform: plat, input: cleanAction });
     }
     const resolvedPlatform = plat ?? (await this.inferLocalPlatform(id));
     const dims = this.lastDimensions.get(id) ?? { width: 390, height: 844 };
@@ -980,6 +1204,7 @@ export class DeviceSimulators {
           back: "KEYCODE_BACK",
           recents: "KEYCODE_APP_SWITCH",
           power: "KEYCODE_POWER",
+          lock: "KEYCODE_POWER",
           volume_up: "KEYCODE_VOLUME_UP",
           volume_down: "KEYCODE_VOLUME_DOWN",
           enter: "KEYCODE_ENTER",
@@ -999,7 +1224,16 @@ export class DeviceSimulators {
       }
     }
 
-    // 2. iOS via agent-device CLI (when installed) or expo-device-hub helper.
+    // 2. iOS via expo-device-hub native CoreSimulator HID addon (direct, sessionless).
+    try {
+      if (await this.sendIosNativeInput(id, cleanAction, dims)) {
+        return { ok: true, hostId: LOCAL_HOST_ID, deviceId: id, action: cleanAction };
+      }
+    } catch {
+      this.simHids.delete(id);
+    }
+
+    // 3. Fallback: agent-device CLI (when installed) or expo-device-hub helper.
     const tc = this.toolchainInfo();
     if (tc.agentDeviceBin) {
       const px = (v, size) => String(Math.round(v * size));
