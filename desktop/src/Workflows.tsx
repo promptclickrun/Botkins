@@ -7,6 +7,7 @@ import { Switch } from "glisse";
 import {
   ArrowLeft,
   Download,
+  MoreHorizontal,
   Pause,
   Play,
   Plus,
@@ -14,9 +15,21 @@ import {
   Upload,
   Workflow as WorkflowIcon,
 } from "lucide-react";
+import { GlassSegmented } from "./GlisseUI";
+import { useAsk } from "./Pages";
+import { storageKey } from "./storage";
 import { WorkflowCanvas } from "./WorkflowCanvas";
 import { WorkflowInspector } from "./WorkflowInspector";
+import { WorkflowStepsList } from "./WorkflowStepsList";
+import { WorkflowSwitcher } from "./WorkflowSwitcher";
 import { analyzeWorkflowFields } from "./workflowAnalysis";
+import {
+  autoLayoutGraph,
+  defaultWorkflowNode,
+  insertStepAfter,
+  makeWorkflowId,
+  removeStepBridge,
+} from "./workflowGraph";
 import { workflowRunStatusLabel } from "./workflowGithub";
 import { memberTeam } from "./teamAccess";
 import type {
@@ -31,13 +44,21 @@ import type {
 } from "./types";
 
 const api = window.botkins;
+const VIEW_MODE_KEY = storageKey("workflows.view");
+type WorkflowViewMode = "canvas" | "steps";
+
+function readViewMode(): WorkflowViewMode {
+  try {
+    return localStorage.getItem(VIEW_MODE_KEY) === "steps" ? "steps" : "canvas";
+  } catch {
+    return "canvas";
+  }
+}
 
 /** A count in words a list heading can carry: "None", "1", "2"… */
 const count = (n: number) => (n === 0 ? "None" : String(n));
 
-function makeId(prefix: string) {
-  return `${prefix}_${Math.random().toString(36).slice(2, 8)}`;
-}
+const makeId = makeWorkflowId;
 
 /**
  * The starter workflows. Each is offered in plain words on the Workflows page: what it is called,
@@ -217,43 +238,6 @@ function starterTemplates(bots: Bot[]): StarterTemplate[] {
   ];
 }
 
-function defaultNode(kind: WorkflowNodeKind, triggerKind: WorkflowTriggerKind | undefined, existing: WorkflowNode[], bots: Bot[]): WorkflowNode {
-  const maxX = existing.reduce((m, n) => Math.max(m, n.position.x), 40);
-  const pos = existing.length === 0 ? { x: 40, y: 120 } : { x: maxX + 310, y: 120 };
-  const botId = bots[0]?.id;
-  if (kind === "trigger") {
-    const tk = triggerKind ?? "task";
-    return {
-      id: makeId("trig"),
-      kind: "trigger",
-      triggerKind: tk,
-      label: tk === "task" ? "Task trigger" : tk === "schedule" ? "Schedule" : `${tk[0].toUpperCase()}${tk.slice(1)} trigger`,
-      position: { x: 40, y: 120 + existing.filter((n) => n.kind === "trigger").length * 160 },
-      config:
-        tk === "task"
-          ? { event: "status_changed", toStatus: "review" }
-          : tk === "schedule"
-            ? { cadence: "daily", time: "09:00" }
-            : tk === "github"
-              ? { repos: [], events: ["issue.opened"], notBot: true, pollMinutes: 5 }
-              : {},
-    };
-  }
-  if (kind === "agent") {
-    return { id: makeId("agent"), kind, label: "Agent step", position: pos, config: { botId, prompt: "", outputKey: "agent_reply" } };
-  }
-  if (kind === "model") {
-    return { id: makeId("model"), kind, label: "Model step", position: pos, config: { prompt: "", outputFields: [] } };
-  }
-  if (kind === "condition") {
-    return { id: makeId("cond"), kind, label: "Condition", position: pos, config: { match: "all", rules: [{ field: "to", op: "equals", value: "review" }] } };
-  }
-  if (kind === "approval") {
-    return { id: makeId("approve"), kind, label: "Approval", position: pos, config: { message: "Approve continuing this workflow?", noteField: "approval_note" } };
-  }
-  return { id: makeId("out"), kind: "output", label: "Output", position: pos, config: { destination: "chat", botId, template: "{{agent_reply}}" } };
-}
-
 export function WorkflowsView({
   state,
   fail,
@@ -271,13 +255,44 @@ export function WorkflowsView({
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [inspectorTab, setInspectorTab] = useState<"step" | "runs">("step");
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<WorkflowViewMode>(readViewMode);
+  const [layoutVersion, setLayoutVersion] = useState(0);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [notice, setNotice] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const ask = useAsk();
+  const moreRef = useRef<HTMLDivElement | null>(null);
   const dirtyRef = useRef(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastServerUpdatedRef = useRef<number>(0);
+
+  const changeViewMode = useCallback((next: WorkflowViewMode) => {
+    setViewMode(next);
+    try {
+      localStorage.setItem(VIEW_MODE_KEY, next);
+    } catch {
+      /* ignore storage failure */
+    }
+    if (next === "canvas") setLayoutVersion((v) => v + 1);
+  }, []);
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (!moreRef.current?.contains(e.target as Node)) setMoreOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMoreOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [moreOpen]);
 
   useEffect(() => {
     let live = true;
@@ -371,8 +386,8 @@ export function WorkflowsView({
           name: "Untitled workflow",
           description: "",
           nodes: [
-            defaultNode("trigger", "task", [], state.bots),
-            defaultNode("agent", undefined, [{ id: "tmp", kind: "trigger", label: "", position: { x: 40, y: 120 }, config: {} }], state.bots),
+            defaultWorkflowNode("trigger", "task", [], state.bots),
+            defaultWorkflowNode("agent", undefined, [{ id: "tmp", kind: "trigger", label: "", position: { x: 48, y: 80 }, config: {} }], state.bots),
           ],
           edges: [] as WorkflowEdge[],
         };
@@ -441,6 +456,13 @@ export function WorkflowsView({
   };
 
   const handleDelete = async (wf: Workflow) => {
+    const ok = await ask.ask({
+      title: `Delete “${wf.name || "Untitled workflow"}”?`,
+      body: "This removes the workflow and its run history. You cannot undo this.",
+      confirm: "Delete workflow",
+      danger: true,
+    });
+    if (ok == null) return;
     try {
       await api.workflowDelete(wf.id);
       if (activeId === wf.id) {
@@ -490,7 +512,7 @@ export function WorkflowsView({
   const handleAddNode = useCallback(
     (kind: WorkflowNodeKind, triggerKind?: WorkflowTriggerKind) => {
       if (!draft) return;
-      const node = defaultNode(kind, triggerKind, draft.nodes, state.bots);
+      const node = defaultWorkflowNode(kind, triggerKind, draft.nodes, state.bots);
       const edges = [...draft.edges];
       // Auto-connect from currently selected node if it can output and isn't a trigger target.
       if (kind !== "trigger" && selectedNodeId) {
@@ -507,55 +529,49 @@ export function WorkflowsView({
     [draft, state.bots, selectedNodeId, persistDraft],
   );
 
+  const handleInsertStep = useCallback(
+    (afterId: string, branch: string, kind: WorkflowNodeKind) => {
+      if (!draft) return;
+      const node = defaultWorkflowNode(kind, undefined, draft.nodes, state.bots);
+      const { nodes, edges } = insertStepAfter(draft, { afterId, branch, node });
+      persistDraft({ ...draft, nodes, edges }, true);
+      setSelectedNodeId(node.id);
+      setInspectorTab("step");
+    },
+    [draft, state.bots, persistDraft],
+  );
+
+  const handleAddTrigger = useCallback(
+    (triggerKind: WorkflowTriggerKind) => {
+      if (!draft) return;
+      const node = defaultWorkflowNode("trigger", triggerKind, draft.nodes, state.bots);
+      const nextNodes = autoLayoutGraph([...draft.nodes, node], draft.edges);
+      persistDraft({ ...draft, nodes: nextNodes }, true);
+      setSelectedNodeId(node.id);
+      setInspectorTab("step");
+    },
+    [draft, state.bots, persistDraft],
+  );
+
   const handleDeleteNode = useCallback(
     (nodeId: string) => {
       if (!draft) return;
-      const nextNodes = draft.nodes.filter((n) => n.id !== nodeId);
-      const nextEdges = draft.edges.filter((e) => e.from !== nodeId && e.to !== nodeId);
+      const { nodes: nextNodes, edges: nextEdges } = removeStepBridge(draft, nodeId);
       persistDraft({ ...draft, nodes: nextNodes, edges: nextEdges }, true);
-      setSelectedNodeId(nextNodes[0]?.id ?? null);
+      setSelectedNodeId((cur) => (cur === nodeId ? nextNodes[0]?.id ?? null : cur));
     },
     [draft, persistDraft],
   );
 
-  const handleAutoLayout = useCallback(() => {
-    if (!draft) return;
-    // Left-to-right topological layout
-    const depth = new Map<string, number>();
-    const triggers = draft.nodes.filter((n) => n.kind === "trigger");
-    const queue = triggers.map((t) => t.id);
-    for (const t of triggers) depth.set(t.id, 0);
-    while (queue.length) {
-      const cur = queue.shift()!;
-      const d = depth.get(cur) ?? 0;
-      for (const e of draft.edges) {
-        if (e.from !== cur) continue;
-        if ((depth.get(e.to) ?? -1) < d + 1) {
-          depth.set(e.to, d + 1);
-          queue.push(e.to);
-        }
-      }
-    }
-    const cols = new Map<number, WorkflowNode[]>();
-    for (const n of draft.nodes) {
-      const col = depth.get(n.id) ?? 0;
-      if (!cols.has(col)) cols.set(col, []);
-      cols.get(col)!.push(n);
-    }
-    const positions = new Map<string, { x: number; y: number }>();
-    for (const [col, list] of cols.entries()) {
-      list.forEach((n, idx) => {
-        positions.set(n.id, { x: 48 + col * 312, y: 72 + idx * 176 });
-      });
-    }
-    persistDraft(
-      {
-        ...draft,
-        nodes: draft.nodes.map((n) => ({ ...n, position: positions.get(n.id) ?? n.position })),
-      },
-      true,
-    );
-  }, [draft, persistDraft]);
+  const handleAutoLayout = useCallback(
+    (measuredHeights?: Record<string, number>) => {
+      if (!draft) return;
+      const laidOut = autoLayoutGraph(draft.nodes, draft.edges, measuredHeights);
+      persistDraft({ ...draft, nodes: laidOut }, true);
+      setLayoutVersion((v) => v + 1);
+    },
+    [draft, persistDraft],
+  );
 
   const templates = useMemo(() => starterTemplates(state.bots), [state.bots]);
   const selectedNode = draft?.nodes.find((n) => n.id === selectedNodeId) ?? null;
@@ -645,11 +661,12 @@ export function WorkflowsView({
             </button>
           </div>
         </section>
+        {ask.node}
       </div>
     );
   }
 
-  /* ------------------------------------------------ Canvas Editor Workspace */
+  /* ------------------------------------------------ Editor Workspace (Canvas + Steps) */
   return (
     <div className="wf-workspace">
       {notice && <div className={`wf-toast wf-toast-${notice.tone}`}>{notice.text}</div>}
@@ -660,24 +677,22 @@ export function WorkflowsView({
           <button type="button" className="icon-btn" onClick={() => { setActiveId(null); setDraft(null); }} title="All workflows" aria-label="All workflows">
             <ArrowLeft size={15} aria-hidden="true" />
           </button>
-          {workflows.length > 1 && (
-            <select
-              className="wf-switcher"
-              aria-label="Switch workflow"
-              value={draft.id}
-              onChange={(e) => setActiveId(e.target.value)}
-            >
-              {workflows.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name} {w.enabled ? "" : "(Paused)"}
-                </option>
-              ))}
-            </select>
+          {workflows.length > 0 && (
+            <WorkflowSwitcher
+              workflows={workflows}
+              activeId={draft.id}
+              runs={allRuns}
+              onSelect={(id) => setActiveId(id)}
+              onCreate={() => void handleCreate()}
+              onImport={() => void handleImport()}
+            />
           )}
           <input
             className="wf-name-input"
             aria-label="Workflow name"
+            title={draft.name}
             value={draft.name}
+            placeholder="Untitled workflow"
             onChange={(e) => persistDraft({ ...draft, name: e.target.value })}
           />
           <span className={"wf-state-pill " + (draft.enabled ? "active" : "paused")}>
@@ -687,12 +702,15 @@ export function WorkflowsView({
         </div>
 
         <div className="wf-topbar-right">
-          <button type="button" className="btn small" onClick={handleImport} title="Import workflow JSON">
-            <Upload size={13} aria-hidden="true" /> Import
-          </button>
-          <button type="button" className="btn small" onClick={handleExport} title="Export portable JSON (no secrets)">
-            <Download size={13} aria-hidden="true" /> Export
-          </button>
+          <GlassSegmented
+            aria-label="Workflow editor layout"
+            value={viewMode}
+            items={[
+              { value: "steps", label: "Steps" },
+              { value: "canvas", label: "Canvas" },
+            ]}
+            onValueChange={(next) => changeViewMode(next as WorkflowViewMode)}
+          />
           <button type="button" className="btn soft small" onClick={() => handlePauseToggle(draft)}>
             {draft.enabled ? <Pause size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
             {draft.enabled ? "Pause" : "Resume"}
@@ -700,37 +718,114 @@ export function WorkflowsView({
           <button type="button" className="btn primary small" onClick={handleRunNow}>
             <Play size={13} aria-hidden="true" /> Run now
           </button>
-          <button type="button" className="icon-btn" onClick={() => handleCreate()} title="New workflow" aria-label="New workflow">
-            <Plus size={15} aria-hidden="true" />
-          </button>
-          <button type="button" className="icon-btn danger" onClick={() => handleDelete(draft)} title="Delete workflow" aria-label="Delete workflow">
-            <Trash2 size={15} aria-hidden="true" />
-          </button>
+
+          <div className="wf-more-wrap" ref={moreRef}>
+            <button
+              type="button"
+              className={"icon-btn" + (moreOpen ? " active" : "")}
+              aria-label="More workflow actions"
+              aria-haspopup="menu"
+              aria-expanded={moreOpen}
+              title="More workflow actions"
+              onClick={() => setMoreOpen((o) => !o)}
+            >
+              <MoreHorizontal size={16} aria-hidden="true" />
+            </button>
+            {moreOpen && (
+              <div className="wf-more-menu" role="menu" aria-label="Workflow actions">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="wf-more-item"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    void handleCreate();
+                  }}
+                >
+                  <Plus size={14} aria-hidden="true" /> New workflow
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="wf-more-item"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    void handleImport();
+                  }}
+                >
+                  <Upload size={14} aria-hidden="true" /> Import JSON
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="wf-more-item"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    void handleExport();
+                  }}
+                >
+                  <Download size={14} aria-hidden="true" /> Export JSON
+                </button>
+                <div className="wf-more-sep" role="separator" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="wf-more-item danger"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    void handleDelete(draft);
+                  }}
+                >
+                  <Trash2 size={14} aria-hidden="true" /> Delete workflow
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Main split: Canvas + Inspector */}
+      {/* Main split: Steps or Canvas + Inspector */}
       <div className="wf-split">
-        <WorkflowCanvas
-          workflow={draft}
-          bots={state.bots}
-          analysis={analysis}
-          activeRun={activeRun}
-          selectedNodeId={selectedNodeId}
-          selectedEdgeId={selectedEdgeId}
-          onSelectNode={(id) => {
-            setSelectedNodeId(id);
-            if (id) setInspectorTab("step");
-          }}
-          onSelectEdge={setSelectedEdgeId}
-          onMoveNode={handleMoveNode}
-          onConnect={handleConnect}
-          onDeleteEdge={handleDeleteEdge}
-          onAddNode={handleAddNode}
-          onDeleteNode={handleDeleteNode}
-          onAutoLayout={handleAutoLayout}
-          onResume={() => handlePauseToggle(draft)}
-        />
+        {viewMode === "steps" ? (
+          <WorkflowStepsList
+            workflow={draft}
+            bots={state.bots}
+            analysis={analysis}
+            activeRun={activeRun}
+            selectedNodeId={selectedNodeId}
+            onSelectNode={(id) => {
+              setSelectedNodeId(id);
+              setInspectorTab("step");
+            }}
+            onInsertStep={handleInsertStep}
+            onAddTrigger={handleAddTrigger}
+            onConnectOrphan={handleConnect}
+            onDeleteNode={handleDeleteNode}
+            onResume={() => handlePauseToggle(draft)}
+          />
+        ) : (
+          <WorkflowCanvas
+            workflow={draft}
+            bots={state.bots}
+            analysis={analysis}
+            activeRun={activeRun}
+            selectedNodeId={selectedNodeId}
+            selectedEdgeId={selectedEdgeId}
+            layoutVersion={layoutVersion}
+            onSelectNode={(id) => {
+              setSelectedNodeId(id);
+              if (id) setInspectorTab("step");
+            }}
+            onSelectEdge={setSelectedEdgeId}
+            onMoveNode={handleMoveNode}
+            onConnect={handleConnect}
+            onDeleteEdge={handleDeleteEdge}
+            onAddNode={handleAddNode}
+            onDeleteNode={handleDeleteNode}
+            onAutoLayout={handleAutoLayout}
+            onResume={() => handlePauseToggle(draft)}
+          />
+        )}
 
         <WorkflowInspector
           workflow={draft}
@@ -789,6 +884,7 @@ export function WorkflowsView({
           webhookPort={webhookPort}
         />
       </div>
+      {ask.node}
     </div>
   );
 }

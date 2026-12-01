@@ -426,7 +426,7 @@ export default function RoutinesPage({
   const workflowCount = (state.workflows ?? []).length;
   const hasAny = shown.length > 0 || panels.length > 0 || schedules.length > 0;
   return (
-    <div className={"page work-page routines" + (section === "workflows" ? " wide" : "")}>
+    <div className={"page work-page routines" + (section === "workflows" ? " wide wf-page" : "")}>
       <WorkBar
         work={work}
         tab="Routines"

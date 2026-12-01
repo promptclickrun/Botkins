@@ -1375,9 +1375,9 @@ article .command-output {
   overflow: hidden;
 }
 /* Labels stay readable to screen readers; only the icons show. */
-.shell.collapsed .nav-label,
-.shell.collapsed .botnav-name,
-.shell.collapsed .botnav-label {
+.shell.collapsed > aside .nav-label,
+.shell.collapsed > aside .botnav-name,
+.shell.collapsed > aside .botnav-label {
   position: absolute !important;
   width: 1px;
   height: 1px;

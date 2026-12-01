@@ -168,7 +168,11 @@ const workflowRuns = [
 ];
 
 mkdirSync(join(dir, "data"), { recursive: true });
-writeFileSync(join(dir, "data", "workspace.json"), JSON.stringify({ bots, chats, runs: [], panels: [], workflows, workflowRuns }));
+const spaces = [
+  { id: "sp-home", name: "Home Ops", icon: "home", panels: [] },
+  { id: "sp-releases", name: "Release Dashboard", icon: "rocket", panels: [] },
+];
+writeFileSync(join(dir, "data", "workspace.json"), JSON.stringify({ bots, chats, runs: [], panels: [], spaces, workflows, workflowRuns }));
 
 let app, page;
 const errors = [];
@@ -184,6 +188,37 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
 
   await atHome(page);
+
+  // Verify Spaces side-column names are visible (regression check for blank labels under .shell.collapsed)
+  await page.locator("aside nav").getByRole("button", { name: "All", exact: true }).click();
+  await page.locator("main").getByRole("button", { name: /^Spaces/ }).first().click();
+  await page.getByRole("heading", { name: "All spaces", exact: true }).waitFor();
+  // Unfold the side column if collapsed so .sidecol .spacenav renders
+  const unfoldSpaces = page.getByRole("button", { name: /Show the spaces/i });
+  if (await unfoldSpaces.isVisible().catch(() => false)) {
+    await unfoldSpaces.click();
+  }
+  await page.locator(".sidecol .spacenav .nav-label").first().waitFor();
+  const spaceLabels = await page.locator(".sidecol .spacenav .nav-label").evaluateAll((els) =>
+    els.map((el) => {
+      const r = el.getBoundingClientRect();
+      return { text: el.textContent?.trim(), w: Math.round(r.width), h: Math.round(r.height) };
+    }),
+  );
+  assert.ok(spaceLabels.length >= 3, "Expected All spaces + Today + custom spaces in sidecol");
+  for (const label of spaceLabels) {
+    assert.ok(label.w > 20 && label.h >= 12, `Space label "${label.text}" is hidden or collapsed: ${JSON.stringify(label)}`);
+  }
+  if (qa) {
+    mkdirSync(qa, { recursive: true });
+    await page.screenshot({ path: join(qa, "spaces-sidecol.png") });
+  }
+  // Fold side column back so the existing Work tablist assertion runs in its default layout
+  const foldSpaces = page.getByRole("button", { name: /Hide the spaces/i });
+  if (await foldSpaces.isVisible().catch(() => false)) {
+    await foldSpaces.click();
+  }
+
   await page.locator("aside nav").getByRole("button", { name: "Work", exact: true }).click();
   await page.getByRole("heading", { name: "Work", exact: true }).waitFor();
 
@@ -194,27 +229,76 @@ try {
   await page.getByRole("radio", { name: /^Workflows/ }).click();
   await expect(page.getByRole("textbox", { name: "Workflow name" })).toHaveValue("Task Review → Alfie Summary");
   await expect(page.locator(".wf-canvas-viewport")).toBeVisible();
+  await page.waitForTimeout(350);
+
+  // Verify the workflow title input is roomy and no canvas node is clipped outside the viewport
+  const layoutCheck = await page.evaluate(() => {
+    const vp = document.querySelector(".wf-canvas-viewport")?.getBoundingClientRect();
+    const input = document.querySelector(".wf-name-input")?.getBoundingClientRect();
+    const nodes = Array.from(document.querySelectorAll(".wf-node")).map((el) => {
+      const r = el.getBoundingClientRect();
+      return { id: el.getAttribute("data-node-id"), left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+    });
+    return { vp, inputW: input?.width ?? 0, nodes };
+  });
+  assert.ok(layoutCheck.inputW >= 240, `Expected spacious workflow title input, got ${layoutCheck.inputW}px`);
+  assert.ok(layoutCheck.vp && layoutCheck.nodes.length >= 4, "Expected visible workflow canvas nodes");
+  for (const n of layoutCheck.nodes) {
+    assert.ok(
+      n.left >= layoutCheck.vp.left - 4 && n.right <= layoutCheck.vp.right + 4 && n.top >= layoutCheck.vp.top - 4 && n.bottom <= layoutCheck.vp.bottom + 4,
+      `Canvas node ${n.id} clipped outside viewport: ${JSON.stringify(n)} vs ${JSON.stringify(layoutCheck.vp)}`,
+    );
+  }
 
   // Click the Agent node ("Alfie summarizes review") so the Inspector shows {{field}} chips!
   await page.locator(".wf-node").filter({ hasText: "Alfie summarizes review" }).click();
   await expect(page.locator(".wf-chip").first()).toBeVisible();
 
   if (qa) {
-    mkdirSync(qa, { recursive: true });
     for (const mode of ["light", "dark"]) {
       await page.evaluate((theme) => window.botkins.setPreferences({ appearance: { theme } }), mode);
       await expect.poll(() => page.evaluate(() => document.documentElement.dataset.mode)).toBe(mode);
       await page.waitForTimeout(350);
       await page.screenshot({ path: join(qa, `workflows-canvas-${mode}.png`) });
     }
-    // Also capture Runs history tab in dark mode for inspection
-    await page.getByRole("tab", { name: /^Runs/ }).click();
+    await page.evaluate((theme) => window.botkins.setPreferences({ appearance: { theme } }), "light");
+    await expect.poll(() => page.evaluate(() => document.documentElement.dataset.mode)).toBe("light");
+  }
+
+  // Open the searchable workflow switcher popover, switch to PR CI Failure Alert, then switch back
+  await page.locator(".wf-switcher-trigger").click();
+  await expect(page.locator(".wf-switcher-popover")).toBeVisible();
+  if (qa) {
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: join(qa, "workflows-switcher-light.png") });
+  }
+  await page.locator(".wf-switcher-search input").fill("PR CI");
+  await page.locator(".wf-switcher-option").filter({ hasText: "PR CI Failure Alert" }).click();
+  await expect(page.getByRole("textbox", { name: "Workflow name" })).toHaveValue("PR CI Failure Alert");
+
+  await page.locator(".wf-switcher-trigger").click();
+  await page.locator(".wf-switcher-option").filter({ hasText: "Task Review" }).click();
+  await expect(page.getByRole("textbox", { name: "Workflow name" })).toHaveValue("Task Review → Alfie Summary");
+
+  // Switch to the vertical Steps / List builder mode and verify branch lanes + step cards
+  await page.getByRole("radio", { name: "Steps" }).click();
+  await expect(page.locator(".wf-steps-shell")).toBeVisible();
+  await expect(page.locator(".wf-steps-shell .wf-step-card")).toHaveCount(6);
+  // 2 lanes for Condition (Yes/No) + 2 nested lanes for Approval (Approved/Rejected)
+  await expect(page.locator(".wf-branch-lane")).toHaveCount(4);
+  if (qa) {
     await page.waitForTimeout(250);
-    await page.screenshot({ path: join(qa, "workflows-runs-dark.png") });
+    await page.screenshot({ path: join(qa, "workflows-steps-light.png") });
+    await page.evaluate((theme) => window.botkins.setPreferences({ appearance: { theme } }), "dark");
+    await expect.poll(() => page.evaluate(() => document.documentElement.dataset.mode)).toBe("dark");
+    await page.waitForTimeout(250);
+    await page.screenshot({ path: join(qa, "workflows-steps-dark.png") });
     await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "system" } }));
   }
 
-  // Verify Pause/Resume banner works live
+  // Switch back to Canvas and verify Pause/Resume banner works live
+  await page.getByRole("radio", { name: "Canvas" }).click();
+  await expect(page.locator(".wf-canvas-viewport")).toBeVisible();
   await page.getByRole("button", { name: "Pause", exact: true }).click();
   await expect(page.locator(".wf-paused-banner")).toBeVisible();
   await page.locator(".wf-paused-banner").getByRole("button", { name: "Resume", exact: true }).click();
