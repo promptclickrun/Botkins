@@ -130,6 +130,27 @@ export function resolveNutritionFacts(
   footnote: string;
 };
 export function resolveDynamicStringList(value: unknown, dataModel: unknown, ctx?: Record<string, any>): string[];
+export function interpolateA2uiTemplate(template: unknown, dataModel: unknown, ctx?: Record<string, any>): string;
+export function isDestructiveA2uiAction(info?: {
+  action?: any;
+  label?: string;
+  title?: string;
+  id?: string;
+  tone?: string;
+  confirm?: any;
+}): boolean;
+export function resolveActionConfirmConfig(
+  info?: {
+    action?: any;
+    label?: string;
+    title?: string;
+    id?: string;
+    tone?: string;
+    confirm?: any;
+  },
+  dataModel?: unknown,
+  ctx?: Record<string, any>,
+): { prompt: string; confirmLabel: string; cancelLabel: string; tone: string } | null;
 export function executeRendererFunctionCall(
   callMessage: unknown,
   opts?: {

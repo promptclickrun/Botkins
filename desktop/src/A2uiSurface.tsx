@@ -37,6 +37,7 @@ import {
   Mail,
   MapPin,
   Menu,
+  Minus,
   MoreHorizontal,
   MoreVertical,
   Paperclip,
@@ -76,12 +77,14 @@ import {
   executeRendererFunctionCall,
   getDataAtPointer,
   hasUnsupportedA2uiComponent,
+  interpolateA2uiTemplate,
   isSafeA2uiMediaUrl,
   isSafeA2uiUrl,
   lookupCatalogFunction,
   normalizeA2uiTable,
   parseSpaceDeepLink,
   resolveAccessibleSpace,
+  resolveActionConfirmConfig,
   stackA2uiTable,
   resolveActionEvent,
   resolveDynamicBoolean,
@@ -379,15 +382,25 @@ export default function A2uiSurface({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [expandedDismissed, setExpandedDismissed] = useState(false);
+  const [localSelections, setLocalSelections] = useState<Record<string, string>>({});
+  const [localCheckDone, setLocalCheckDone] = useState<Record<string, boolean>>({});
+  const [localRowStatus, setLocalRowStatus] = useState<Record<string, { status: string; label?: string; tone?: string }>>({});
+  const [armedConfirm, setArmedConfirm] = useState<Record<string, string>>({});
+  const [openReplyRows, setOpenReplyRows] = useState<Record<string, boolean>>({});
+  const [localDrafts, setLocalDrafts] = useState<Record<string, string>>({});
+  const [localTileValues, setLocalTileValues] = useState<Record<string, unknown>>({});
   const handledCallsRef = useRef<Set<string>>(new Set());
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const optimisticTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const sliderTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
   useEffect(() => {
     return () => {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
       for (const timer of optimisticTimersRef.current.values()) clearTimeout(timer);
       optimisticTimersRef.current.clear();
+      for (const timer of sliderTimersRef.current.values()) clearTimeout(timer);
+      sliderTimersRef.current.clear();
     };
   }, []);
 
@@ -520,17 +533,25 @@ export default function A2uiSurface({
     });
   };
 
-  const persistPointerPatch = (pointer: string | null, nextVal: unknown) => {
-    if (!pointer) return;
-    const prevValue = getDataAtPointer(dataModel, pointer, "");
-    updatePointer(pointer, nextVal);
+  const persistPointerPatches = (patches: Array<{ path: string; value: unknown }>) => {
+    const valid = patches.filter((p) => typeof p.path === "string" && p.path.startsWith("/"));
+    if (!valid.length) return;
+    const prevSnapshot = valid.map((p) => ({ path: p.path, prev: getDataAtPointer(dataModel, p.path, ""), next: p.value }));
+    setDataModel((prev) => {
+      let cur = prev;
+      for (const p of valid) {
+        try {
+          cur = setDataAtPointer(cur, p.path, p.value) as Record<string, unknown>;
+        } catch {
+          // keep previous value on invalid pointer
+        }
+      }
+      return cur;
+    });
     if (readOnly) return;
-    const payload: A2uiPatchDataPayload = {
-      version: "1.0",
-      surfaceId: surface.surfaceId,
-      path: pointer,
-      value: nextVal,
-    };
+    const payload: A2uiPatchDataPayload = valid.length === 1
+      ? { version: "1.0", surfaceId: surface.surfaceId, path: valid[0].path, value: valid[0].value }
+      : { version: "1.0", surfaceId: surface.surfaceId, patches: valid };
     const sendPatch = onPatchData
       ? () => onPatchData(chatId, payload)
       : typeof window !== "undefined" && typeof window.botkins?.["chat.a2uiPatchData"] === "function"
@@ -539,17 +560,25 @@ export default function A2uiSurface({
     if (!sendPatch) return;
     setError("");
     void Promise.resolve(sendPatch()).catch((err) => {
-      // Roll back only if the field still holds the failed optimistic value.
       setDataModel((cur) => {
-        try {
-          if (JSON.stringify(getDataAtPointer(cur, pointer, "")) !== JSON.stringify(nextVal)) return cur;
-          return setDataAtPointer(cur, pointer, prevValue === undefined ? null : prevValue) as Record<string, unknown>;
-        } catch {
-          return cur;
+        let rolled = cur;
+        for (const item of prevSnapshot) {
+          try {
+            if (JSON.stringify(getDataAtPointer(rolled, item.path, "")) !== JSON.stringify(item.next)) continue;
+            rolled = setDataAtPointer(rolled, item.path, item.prev === undefined ? null : item.prev) as Record<string, unknown>;
+          } catch {
+            // ignore rollback error
+          }
         }
+        return rolled;
       });
       setError(errorText(err));
     });
+  };
+
+  const persistPointerPatch = (pointer: string | null, nextVal: unknown) => {
+    if (!pointer) return;
+    persistPointerPatches([{ path: pointer, value: nextVal }]);
   };
 
   const markOptimisticSent = (id: string) => {
@@ -879,16 +908,19 @@ export default function A2uiSurface({
         const val = resolveDynamicNumber(comp.value, dataModel, ctx);
         const max = Math.max(1e-6, resolveDynamicNumber(comp.max, dataModel, ctx) || 100);
         const pct = Math.max(0, Math.min(100, (val / max) * 100));
-        const note = comp.note !== undefined ? resolveDynamicString(comp.note, dataModel, ctx) : `${Math.round(pct)}%`;
+        const valueLabel = comp.valueLabel !== undefined ? resolveDynamicString(comp.valueLabel, dataModel, ctx) : "";
+        const note = comp.note !== undefined ? resolveDynamicString(comp.note, dataModel, ctx) : "";
+        const rightLabel = valueLabel || note || `${Math.round(pct)}%`;
         return (
           <div className={`a2ui-progress tone-${tone}`} style={weightStyle} role="progressbar" aria-label={a11yLabel || label} aria-valuenow={val} aria-valuemin={0} aria-valuemax={max}>
             <div className="a2ui-slider-head">
               <span className="a2ui-field-label">{label}</span>
-              <span className="a2ui-text caption">{note}</span>
+              <span className={valueLabel ? "a2ui-progress-value-label" : "a2ui-text caption"}>{rightLabel}</span>
             </div>
             <div className="a2ui-progress-track">
               <div className="a2ui-progress-fill" style={{ width: `${pct}%` }} />
             </div>
+            {valueLabel && note && <span className="a2ui-text caption">{note}</span>}
           </div>
         );
       }
@@ -1212,6 +1244,1017 @@ export default function A2uiSurface({
           </div>
         );
       }
+      case "ScheduleStrip": {
+        const heading = comp.title !== undefined ? resolveDynamicString(comp.title, dataModel, ctx) : "";
+        const rawItems = resolveDynamicValue(comp.items, dataModel, ctx);
+        const items = Array.isArray(rawItems) ? rawItems.filter((it: any) => it && typeof it === "object") : [];
+        const activePointer = boundPathOf(comp.activeId, ctx.scopePath);
+        const boundActive = comp.activeId !== undefined ? resolveDynamicString(comp.activeId, dataModel, ctx) : "";
+        const activeId = activePointer ? boundActive : (localSelections[comp.id] ?? boundActive);
+        return (
+          <div className="a2ui-schedule-strip-wrap" style={weightStyle} aria-label={a11yLabel || heading || "Schedule"}>
+            {heading && <div className="a2ui-section-head"><span className="a2ui-section-title">{heading}</span></div>}
+            <div className="a2ui-schedule-strip" role="listbox" aria-label={heading || "Schedule items"}>
+              {items.map((item: any, idx: number) => {
+                const itemId = String(item.id ?? `slot-${idx}`);
+                const time = resolveDynamicString(item.time, dataModel, ctx);
+                const title = resolveDynamicString(item.title, dataModel, ctx);
+                const duration = item.duration !== undefined ? resolveDynamicString(item.duration, dataModel, ctx) : "";
+                const tag = item.tag !== undefined ? resolveDynamicString(item.tag, dataModel, ctx) : "";
+                const itemTone = typeof item.tone === "string" ? item.tone : "neutral";
+                const isActive = activeId === itemId;
+                return (
+                  <button
+                    key={itemId}
+                    type="button"
+                    role="option"
+                    aria-selected={isActive}
+                    className={`a2ui-schedule-tile tone-${itemTone}${isActive ? " is-active" : ""}`}
+                    onClick={() => {
+                      if (activePointer) persistPointerPatch(activePointer, itemId);
+                      else setLocalSelections((prev) => ({ ...prev, [comp.id]: itemId }));
+                      const baseAction = comp.action as any;
+                      if (baseAction && !isNoopA2uiAction(baseAction)) {
+                        const actionWithCtx = baseAction?.event
+                          ? {
+                              ...baseAction,
+                              event: {
+                                ...baseAction.event,
+                                context: { ...(baseAction.event.context || {}), itemId, title, time },
+                              },
+                            }
+                          : baseAction;
+                        void triggerAction({ ...comp, id: `${comp.id}:${itemId}` }, actionWithCtx, ctx);
+                      }
+                    }}
+                  >
+                    <div className="a2ui-schedule-tile-top">
+                      <span className="a2ui-schedule-time">{time}</span>
+                      {duration && <span className="a2ui-schedule-dur">{duration}</span>}
+                    </div>
+                    <span className="a2ui-schedule-title">{title}</span>
+                    {tag && <span className="a2ui-schedule-tag">{tag}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        );
+      }
+      case "Checklist": {
+        const heading = comp.title !== undefined ? resolveDynamicString(comp.title, dataModel, ctx) : "";
+        const showCount = comp.showCount !== undefined ? resolveDynamicBoolean(comp.showCount, dataModel, ctx) : true;
+        const itemsPointer = boundPathOf(comp.items, ctx.scopePath);
+        const rawItems = resolveDynamicValue(comp.items, dataModel, ctx);
+        const items = Array.isArray(rawItems) ? rawItems.filter((it: any) => it && typeof it === "object") : [];
+        const isItemDone = (item: any, idx: number) => {
+          const itemId = String(item.id ?? idx);
+          const rawDone = item.done !== undefined ? item.done : item.checked;
+          if (itemsPointer) return resolveDynamicBoolean(rawDone, dataModel, ctx);
+          const localKey = `${comp.id}:${itemId}`;
+          return localKey in localCheckDone ? localCheckDone[localKey] : resolveDynamicBoolean(rawDone, dataModel, ctx);
+        };
+        const doneCount = items.filter((item: any, idx: number) => isItemDone(item, idx)).length;
+        return (
+          <div className="a2ui-checklist" style={weightStyle} aria-label={a11yLabel || heading || "Checklist"}>
+            {(heading || showCount) && (
+              <div className="a2ui-section-head">
+                <span className="a2ui-section-title">{heading || "Checklist"}</span>
+                {showCount && (
+                  <span className="a2ui-checklist-count" aria-live="polite">
+                    {doneCount}/{items.length}
+                  </span>
+                )}
+              </div>
+            )}
+            <div className="a2ui-checklist-items">
+              {items.map((item: any, idx: number) => {
+                const itemId = String(item.id ?? idx);
+                const label = resolveDynamicString(item.label, dataModel, ctx);
+                const note = item.note !== undefined ? resolveDynamicString(item.note, dataModel, ctx) : "";
+                const pill = item.pill !== undefined ? resolveDynamicString(item.pill, dataModel, ctx) : "";
+                const pillTone = typeof item.pillTone === "string" ? item.pillTone : "neutral";
+                const done = isItemDone(item, idx);
+                const itemAction = item.action || comp.action;
+                const actionLabel = item.actionLabel !== undefined ? resolveDynamicString(item.actionLabel, dataModel, ctx) : "";
+                const toggleItem = () => {
+                  const next = !done;
+                  const fieldName = "done" in item ? "done" : "checked" in item ? "checked" : "done";
+                  if (itemsPointer) {
+                    persistPointerPatch(`${itemsPointer}/${idx}/${fieldName}`, next);
+                  } else {
+                    setLocalCheckDone((prev) => ({ ...prev, [`${comp.id}:${itemId}`]: next }));
+                  }
+                };
+                return (
+                  <div key={itemId} className={`a2ui-checklist-row${done ? " is-checked" : ""}`}>
+                    <button
+                      type="button"
+                      role="checkbox"
+                      aria-checked={done}
+                      className="a2ui-checklist-toggle"
+                      disabled={readOnly}
+                      onClick={toggleItem}
+                    >
+                      <span className="a2ui-checkbox-box" aria-hidden="true">
+                        <svg viewBox="0 0 12 12" width="12" height="12" focusable="false">
+                          <polyline points="2.2,6.2 4.8,8.8 9.8,3.4" />
+                        </svg>
+                      </span>
+                      <span className="a2ui-checklist-body">
+                        <span className="a2ui-checklist-label">{label}</span>
+                        {note && <span className="a2ui-checklist-note">{note}</span>}
+                      </span>
+                    </button>
+                    {pill && !actionLabel && <span className={`a2ui-badge tone-${pillTone}`}>{pill}</span>}
+                    {actionLabel && itemAction && (
+                      <button
+                        type="button"
+                        className="a2ui-pill-btn"
+                        disabled={readOnly || busyId !== null}
+                        onClick={() => {
+                          const act = itemAction?.event
+                            ? { ...itemAction, event: { ...itemAction.event, context: { ...(itemAction.event.context || {}), itemId, label, done } } }
+                            : itemAction;
+                          void triggerAction({ ...comp, id: `${comp.id}:${itemId}` }, act, ctx);
+                        }}
+                      >
+                        {actionLabel}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      }
+      case "ActionRow": {
+        const title = resolveDynamicString(comp.title, dataModel, ctx);
+        const subtitle = comp.subtitle !== undefined ? resolveDynamicString(comp.subtitle, dataModel, ctx) : "";
+        const badge = comp.badge !== undefined ? resolveDynamicString(comp.badge, dataModel, ctx) : "";
+        const badgeTone = typeof comp.badgeTone === "string" ? comp.badgeTone : "neutral";
+        const statusPointer = boundPathOf(comp.status, ctx.scopePath);
+        const boundStatus = comp.status !== undefined ? resolveDynamicString(comp.status, dataModel, ctx) : "pending";
+        const status = statusPointer ? (boundStatus || "pending") : (localRowStatus[comp.id]?.status || boundStatus || "pending");
+        const iconName = comp.icon !== undefined ? resolveDynamicString(comp.icon, dataModel, ctx) : "";
+        const IconComp = iconName && ICON_MAP[iconName] ? ICON_MAP[iconName] : null;
+        const rowActions = Array.isArray(comp.actions) ? comp.actions : [];
+        const armedId = armedConfirm[comp.id] || null;
+        const armedEntry = armedId ? rowActions.find((a: any, ai: number) => String(a?.id ?? ai) === armedId) : null;
+        const armedLabel = armedEntry
+          ? (armedEntry.labelTemplate !== undefined
+              ? interpolateA2uiTemplate(resolveDynamicString(armedEntry.labelTemplate, dataModel, ctx), dataModel, ctx)
+              : resolveDynamicString(armedEntry.label, dataModel, ctx))
+          : "";
+        const armedConfig = armedEntry
+          ? resolveActionConfirmConfig(
+              {
+                action: armedEntry.action,
+                label: armedLabel,
+                title,
+                id: String(armedEntry.id ?? ""),
+                tone: armedEntry.tone,
+                confirm: armedEntry.confirm,
+              },
+              dataModel,
+              ctx,
+            )
+          : null;
+
+        const executeRowAction = async (act: any, ai: number, resolvedLbl: string) => {
+          const actId = String(act?.id ?? ai);
+          const nextStatus = typeof act.nextStatus === "string"
+            ? act.nextStatus
+            : act.action?.event?.name === "dismiss"
+              ? "dismissed"
+              : "confirmed";
+          setArmedConfirm((prev) => {
+            if (!(comp.id in prev)) return prev;
+            const n = { ...prev };
+            delete n[comp.id];
+            return n;
+          });
+          if (statusPointer) persistPointerPatch(statusPointer, nextStatus);
+          else setLocalRowStatus((prev) => ({ ...prev, [comp.id]: { status: nextStatus, label: resolvedLbl } }));
+          if (act.action && !isNoopA2uiAction(act.action)) {
+            const ok = await triggerAction({ ...comp, id: `${comp.id}:${actId}` }, act.action, ctx);
+            if (!ok) {
+              if (statusPointer) persistPointerPatch(statusPointer, "pending");
+              else setLocalRowStatus((prev) => ({ ...prev, [comp.id]: { status: "pending" } }));
+            }
+          }
+        };
+
+        return (
+          <div className={`a2ui-action-row status-${status}`} style={weightStyle} aria-label={a11yLabel || title}>
+            <div className="a2ui-action-row-main">
+              {iconName && (
+                <span className="a2ui-action-row-icon" aria-hidden="true">
+                  {IconComp ? <IconComp size={15} /> : iconName}
+                </span>
+              )}
+              <div className="a2ui-action-row-copy">
+                <div className="a2ui-action-row-title-line">
+                  <span className="a2ui-action-row-title">{title}</span>
+                  {badge && <span className={`a2ui-badge tone-${badgeTone}`}>{badge}</span>}
+                </div>
+                {subtitle && <span className="a2ui-action-row-sub">{subtitle}</span>}
+              </div>
+              {status !== "pending" ? (
+                <span className={`a2ui-badge tone-${status === "confirmed" ? "positive" : "neutral"}`}>
+                  {status === "confirmed" ? "Confirmed" : "Dismissed"}
+                </span>
+              ) : !armedConfig ? (
+                <div className="a2ui-action-row-btns">
+                  {rowActions.map((act: any, ai: number) => {
+                    const actId = String(act?.id ?? ai);
+                    const rawLbl = act.labelTemplate !== undefined
+                      ? interpolateA2uiTemplate(resolveDynamicString(act.labelTemplate, dataModel, ctx), dataModel, ctx)
+                      : resolveDynamicString(act.label, dataModel, ctx);
+                    const variant = typeof act.variant === "string" ? act.variant : ai === 0 ? "primary" : "default";
+                    const actTone = typeof act.tone === "string" ? act.tone : "neutral";
+                    const confirmCfg = resolveActionConfirmConfig(
+                      { action: act.action, label: rawLbl, title, id: actId, tone: actTone, confirm: act.confirm },
+                      dataModel,
+                      ctx,
+                    );
+                    return (
+                      <button
+                        key={actId}
+                        type="button"
+                        className={`a2ui-btn ${variant} a2ui-btn-sm${actTone === "negative" ? " tone-negative" : ""}`}
+                        disabled={readOnly || busyId !== null}
+                        onClick={() => {
+                          if (confirmCfg) {
+                            setArmedConfirm((prev) => ({ ...prev, [comp.id]: actId }));
+                            return;
+                          }
+                          void executeRowAction(act, ai, rawLbl);
+                        }}
+                      >
+                        {rawLbl || "Action"}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
+            {status === "pending" && armedConfig && armedEntry && (
+              <div className={`a2ui-confirm-bar tone-${armedConfig.tone}`} role="alertdialog" aria-label={armedConfig.prompt}>
+                <span className="a2ui-confirm-prompt">{armedConfig.prompt}</span>
+                <div className="a2ui-confirm-btns">
+                  <button
+                    type="button"
+                    className="a2ui-btn default a2ui-btn-sm"
+                    onClick={() =>
+                      setArmedConfirm((prev) => {
+                        const n = { ...prev };
+                        delete n[comp.id];
+                        return n;
+                      })
+                    }
+                  >
+                    {armedConfig.cancelLabel}
+                  </button>
+                  <button
+                    type="button"
+                    className={`a2ui-btn primary a2ui-btn-sm tone-${armedConfig.tone}`}
+                    disabled={readOnly || busyId !== null}
+                    onClick={() => void executeRowAction(armedEntry, rowActions.indexOf(armedEntry), armedLabel)}
+                  >
+                    {armedConfig.confirmLabel}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      }
+      case "PipelineStepper": {
+        const heading = comp.title !== undefined ? resolveDynamicString(comp.title, dataModel, ctx) : "";
+        const subtitle = comp.subtitle !== undefined ? resolveDynamicString(comp.subtitle, dataModel, ctx) : "";
+        const orientation = comp.orientation === "vertical" ? "vertical" : "horizontal";
+        const rawSteps = resolveDynamicValue(comp.steps, dataModel, ctx);
+        const steps = Array.isArray(rawSteps) ? rawSteps.filter((s: any) => s && typeof s === "object") : [];
+        return (
+          <div className={`a2ui-pipeline orientation-${orientation}`} style={weightStyle} aria-label={a11yLabel || heading || "Pipeline"}>
+            {(heading || subtitle) && (
+              <div className="a2ui-section-head">
+                <span className="a2ui-section-title">{heading}</span>
+                {subtitle && <span className="a2ui-text caption">{subtitle}</span>}
+              </div>
+            )}
+            <ol className="a2ui-pipeline-rail">
+              {steps.map((step: any, idx: number) => {
+                const stepId = String(step.id ?? `step-${idx}`);
+                const label = resolveDynamicString(step.label, dataModel, ctx);
+                const sublabel = step.sublabel !== undefined ? resolveDynamicString(step.sublabel, dataModel, ctx) : "";
+                const status = typeof step.status === "string" && ["idle", "running", "done", "failed"].includes(step.status) ? step.status : "idle";
+                const progress = typeof step.progress === "number" && Number.isFinite(step.progress)
+                  ? Math.max(0, Math.min(100, step.progress))
+                  : null;
+                return (
+                  <li key={stepId} className={`a2ui-pipeline-step status-${status}`}>
+                    <div className="a2ui-pipeline-node-row">
+                      <span className="a2ui-pipeline-dot" aria-hidden="true">
+                        {status === "done" ? <Check size={11} /> : status === "failed" ? <X size={11} /> : <span className="a2ui-pipeline-dot-core" />}
+                      </span>
+                      {idx < steps.length - 1 && <span className={`a2ui-pipeline-connector${status === "done" ? " is-done" : ""}`} aria-hidden="true" />}
+                    </div>
+                    <div className="a2ui-pipeline-copy">
+                      <div className="a2ui-pipeline-label-row">
+                        <span className="a2ui-pipeline-label">{label}</span>
+                        {progress !== null && <span className="a2ui-pipeline-pct">{Math.round(progress)}%</span>}
+                      </div>
+                      {sublabel && <span className="a2ui-pipeline-sub">{sublabel}</span>}
+                      {progress !== null && (
+                        <div className="a2ui-pipeline-bar">
+                          <div className="a2ui-pipeline-bar-fill" style={{ width: `${progress}%` }} />
+                        </div>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
+        );
+      }
+      case "TriageList": {
+        const heading = comp.title !== undefined ? resolveDynamicString(comp.title, dataModel, ctx) : "";
+        const itemsPointer = boundPathOf(comp.items, ctx.scopePath);
+        const draftPrefix = typeof comp.draftPathPrefix === "string" ? comp.draftPathPrefix.replace(/\/$/, "") : "";
+        const rawItems = resolveDynamicValue(comp.items, dataModel, ctx);
+        const items = Array.isArray(rawItems) ? rawItems.filter((it: any) => it && typeof it === "object") : [];
+        return (
+          <div className="a2ui-triage-list" style={weightStyle} aria-label={a11yLabel || heading || "Triage list"}>
+            {heading && <div className="a2ui-section-head"><span className="a2ui-section-title">{heading}</span></div>}
+            <div className="a2ui-triage-items">
+              {items.map((item: any, idx: number) => {
+                const itemId = String(item.id ?? `item-${idx}`);
+                const rowKey = `${comp.id}:${itemId}`;
+                const title = resolveDynamicString(item.title, dataModel, ctx);
+                const subtitle = item.subtitle !== undefined ? resolveDynamicString(item.subtitle, dataModel, ctx) : "";
+                const meta = item.meta !== undefined ? resolveDynamicString(item.meta, dataModel, ctx) : "";
+                const badge = item.badge !== undefined ? resolveDynamicString(item.badge, dataModel, ctx) : "";
+                const badgeTone = typeof item.badgeTone === "string" ? item.badgeTone : "neutral";
+                const avatarTone = typeof item.avatarTone === "string" ? item.avatarTone : "accent";
+                const rawAvatar = item.avatar !== undefined ? resolveDynamicString(item.avatar, dataModel, ctx) : "";
+                const initials = item.initials !== undefined
+                  ? resolveDynamicString(item.initials, dataModel, ctx)
+                  : rawAvatar || title.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase() || "").join("") || "•";
+                const boundStatus = item.status !== undefined ? resolveDynamicString(item.status, dataModel, ctx) : "";
+                const boundResolvedLabel = item.resolvedLabel !== undefined ? resolveDynamicString(item.resolvedLabel, dataModel, ctx) : "";
+                const localSt = localRowStatus[rowKey];
+                const resolvedStatus = itemsPointer ? boundStatus : (localSt?.status || boundStatus);
+                const isResolved = Boolean(resolvedStatus && resolvedStatus !== "open" && resolvedStatus !== "pending");
+                const resolvedLabel = (itemsPointer ? boundResolvedLabel : localSt?.label) || boundResolvedLabel || resolvedStatus;
+                const resolvedTone = (itemsPointer ? item.resolvedTone : localSt?.tone) || item.resolvedTone || "positive";
+                const rowActions = Array.isArray(item.actions) ? item.actions : [];
+                const draftPointer = boundPathOf(item.draft, ctx.scopePath) || (draftPrefix ? `${draftPrefix}/${itemId}` : itemsPointer ? `${itemsPointer}/${idx}/draft` : null);
+                const draftValue = draftPointer
+                  ? resolveDynamicString(item.draft !== undefined && typeof item.draft === "object" ? item.draft : { "@path": draftPointer }, dataModel, ctx)
+                  : (localDrafts[rowKey] ?? resolveDynamicString(item.draft, dataModel, ctx));
+                const replyOpen = Boolean(openReplyRows[rowKey]);
+                const armedActId = armedConfirm[rowKey] || null;
+                const armedAct = armedActId ? rowActions.find((a: any, ai: number) => String(a?.id ?? ai) === armedActId) : null;
+                const armedActLabel = armedAct ? resolveDynamicString(armedAct.label, dataModel, ctx) : "";
+                const armedCfg = armedAct
+                  ? resolveActionConfirmConfig(
+                      { action: armedAct.action, label: armedActLabel, title, id: String(armedAct.id ?? ""), tone: armedAct.tone, confirm: armedAct.confirm },
+                      dataModel,
+                      ctx,
+                    )
+                  : null;
+
+                const resolveItem = async (statusVal: string, badgeLbl: string, badgeT: string, actObj?: any, actSuffix?: string) => {
+                  setArmedConfirm((prev) => {
+                    if (!(rowKey in prev)) return prev;
+                    const n = { ...prev };
+                    delete n[rowKey];
+                    return n;
+                  });
+                  setOpenReplyRows((prev) => (prev[rowKey] ? { ...prev, [rowKey]: false } : prev));
+                  if (itemsPointer) {
+                    persistPointerPatches([
+                      { path: `${itemsPointer}/${idx}/status`, value: statusVal },
+                      { path: `${itemsPointer}/${idx}/resolvedLabel`, value: badgeLbl },
+                    ]);
+                  } else {
+                    setLocalRowStatus((prev) => ({ ...prev, [rowKey]: { status: statusVal, label: badgeLbl, tone: badgeT } }));
+                  }
+                  if (actObj && !isNoopA2uiAction(actObj)) {
+                    const mergedAct = actObj?.event
+                      ? { ...actObj, event: { ...actObj.event, context: { ...(actObj.event.context || {}), itemId, title, draft: draftValue } } }
+                      : actObj;
+                    await triggerAction({ ...comp, id: `${rowKey}:${actSuffix || statusVal}` }, mergedAct, ctx);
+                  }
+                };
+
+                return (
+                  <div key={itemId} className={`a2ui-triage-row${isResolved ? " is-resolved" : ""}`}>
+                    <div className="a2ui-triage-main">
+                      <span className={`a2ui-triage-avatar tone-${avatarTone}`} aria-hidden="true">
+                        {initials.slice(0, 2)}
+                      </span>
+                      <div className="a2ui-triage-copy">
+                        <div className="a2ui-triage-head">
+                          <span className="a2ui-triage-title">{title}</span>
+                          <div className="a2ui-triage-meta-group">
+                            {badge && <span className={`a2ui-badge tone-${badgeTone}`}>{badge}</span>}
+                            {meta && <span className="a2ui-triage-meta">{meta}</span>}
+                          </div>
+                        </div>
+                        {subtitle && <p className="a2ui-triage-sub">{subtitle}</p>}
+                      </div>
+                    </div>
+
+                    {isResolved ? (
+                      <div className="a2ui-triage-resolved">
+                        <span className={`a2ui-badge tone-${resolvedTone}`}>{resolvedLabel}</span>
+                      </div>
+                    ) : armedCfg && armedAct ? (
+                      <div className={`a2ui-confirm-bar tone-${armedCfg.tone}`} role="alertdialog" aria-label={armedCfg.prompt}>
+                        <span className="a2ui-confirm-prompt">{armedCfg.prompt}</span>
+                        <div className="a2ui-confirm-btns">
+                          <button
+                            type="button"
+                            className="a2ui-btn default a2ui-btn-sm"
+                            onClick={() =>
+                              setArmedConfirm((prev) => {
+                                const n = { ...prev };
+                                delete n[rowKey];
+                                return n;
+                              })
+                            }
+                          >
+                            {armedCfg.cancelLabel}
+                          </button>
+                          <button
+                            type="button"
+                            className={`a2ui-btn primary a2ui-btn-sm tone-${armedCfg.tone}`}
+                            disabled={readOnly || busyId !== null}
+                            onClick={() => {
+                              const nextLbl = armedAct.resolvedLabel
+                                ? resolveDynamicString(armedAct.resolvedLabel, dataModel, ctx)
+                                : armedActLabel || "Done";
+                              void resolveItem(String(armedAct.id || "resolved"), nextLbl, armedAct.resolvedTone || armedAct.tone || "positive", armedAct.action, String(armedAct.id || "confirm"));
+                            }}
+                          >
+                            {armedCfg.confirmLabel}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="a2ui-triage-actions">
+                        {rowActions.map((act: any, ai: number) => {
+                          const actId = String(act?.id ?? ai);
+                          const lbl = resolveDynamicString(act.label, dataModel, ctx);
+                          const actTone = typeof act.tone === "string" ? act.tone : "neutral";
+                          const isReply = act.kind === "reply" || actId === "reply";
+                          const confirmCfg = !isReply
+                            ? resolveActionConfirmConfig(
+                                { action: act.action, label: lbl, title, id: actId, tone: actTone, confirm: act.confirm },
+                                dataModel,
+                                ctx,
+                              )
+                            : null;
+                          return (
+                            <button
+                              key={actId}
+                              type="button"
+                              className={`a2ui-pill-btn${actTone !== "neutral" ? ` tone-${actTone}` : ""}${isReply && replyOpen ? " is-active" : ""}`}
+                              disabled={readOnly || busyId !== null}
+                              onClick={() => {
+                                if (isReply) {
+                                  setOpenReplyRows((prev) => ({ ...prev, [rowKey]: !prev[rowKey] }));
+                                  return;
+                                }
+                                if (confirmCfg) {
+                                  setArmedConfirm((prev) => ({ ...prev, [rowKey]: actId }));
+                                  return;
+                                }
+                                const nextLbl = act.resolvedLabel
+                                  ? resolveDynamicString(act.resolvedLabel, dataModel, ctx)
+                                  : lbl || "Done";
+                                void resolveItem(actId, nextLbl, act.resolvedTone || "positive", act.action, actId);
+                              }}
+                            >
+                              {lbl}
+                            </button>
+                          );
+                        })}
+                        {(item.replyAction || item.reply) && !rowActions.some((a: any) => a?.kind === "reply" || a?.id === "reply") && (
+                          <button
+                            type="button"
+                            className={`a2ui-pill-btn${replyOpen ? " is-active" : ""}`}
+                            disabled={readOnly || busyId !== null}
+                            onClick={() => setOpenReplyRows((prev) => ({ ...prev, [rowKey]: !prev[rowKey] }))}
+                          >
+                            Reply
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {!isResolved && replyOpen && (
+                      <div className="a2ui-triage-drawer">
+                        <textarea
+                          className="a2ui-input"
+                          rows={2}
+                          value={draftValue}
+                          placeholder={item.replyPlaceholder ? resolveDynamicString(item.replyPlaceholder, dataModel, ctx) : "Write a quick reply…"}
+                          disabled={readOnly}
+                          onChange={(e) => {
+                            const nextText = e.target.value;
+                            if (draftPointer) updatePointer(draftPointer, nextText);
+                            else setLocalDrafts((prev) => ({ ...prev, [rowKey]: nextText }));
+                          }}
+                          onBlur={() => {
+                            if (draftPointer) persistPointerPatch(draftPointer, draftValue);
+                          }}
+                        />
+                        <div className="a2ui-triage-drawer-btns">
+                          <button
+                            type="button"
+                            className="a2ui-btn default a2ui-btn-sm"
+                            onClick={() => setOpenReplyRows((prev) => ({ ...prev, [rowKey]: false }))}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            className="a2ui-btn primary a2ui-btn-sm"
+                            disabled={readOnly || busyId !== null || !draftValue.trim()}
+                            onClick={() => {
+                              if (draftPointer) persistPointerPatch(draftPointer, draftValue);
+                              const replyAct = item.replyAction || rowActions.find((a: any) => a?.kind === "reply" || a?.id === "reply")?.action;
+                              const sendLbl = item.replyActionLabel ? resolveDynamicString(item.replyActionLabel, dataModel, ctx) : "Replied";
+                              void resolveItem("replied", sendLbl, "positive", replyAct, "reply");
+                            }}
+                          >
+                            {item.replyActionLabel ? resolveDynamicString(item.replyActionLabel, dataModel, ctx) : "Send"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      }
+      case "ControlGrid": {
+        const heading = comp.title !== undefined ? resolveDynamicString(comp.title, dataModel, ctx) : "";
+        const columns = typeof comp.columns === "number" ? comp.columns : 2;
+        const tilesPointer = boundPathOf(comp.tiles, ctx.scopePath);
+        const rawTiles = resolveDynamicValue(comp.tiles, dataModel, ctx);
+        const tiles = Array.isArray(rawTiles) ? rawTiles.filter((t: any) => t && typeof t === "object") : [];
+        const rawScenes = comp.scenes !== undefined ? resolveDynamicValue(comp.scenes, dataModel, ctx) : null;
+        const scenes = Array.isArray(rawScenes) ? rawScenes.filter((s: any) => s && typeof s === "object") : [];
+        const scenePointer = boundPathOf(comp.activeScene, ctx.scopePath);
+        const activeScene = scenePointer
+          ? resolveDynamicString(comp.activeScene, dataModel, ctx)
+          : (localSelections[`${comp.id}:scene`] ?? (comp.activeScene !== undefined ? resolveDynamicString(comp.activeScene, dataModel, ctx) : ""));
+
+        return (
+          <div className="a2ui-control-grid-wrap" style={weightStyle} aria-label={a11yLabel || heading || "Controls"}>
+            {heading && <div className="a2ui-section-head"><span className="a2ui-section-title">{heading}</span></div>}
+            {scenes.length > 0 && (
+              <div className="a2ui-scene-pills" role="group" aria-label="Scenes">
+                {scenes.map((sc: any, si: number) => {
+                  const scId = String(sc.id ?? `scene-${si}`);
+                  const scLabel = resolveDynamicString(sc.label, dataModel, ctx);
+                  const isActive = activeScene ? activeScene === scId : Boolean(sc.active);
+                  return (
+                    <button
+                      key={scId}
+                      type="button"
+                      className={`a2ui-scene-pill${isActive ? " is-active" : ""}`}
+                      aria-pressed={isActive}
+                      disabled={readOnly}
+                      onClick={() => {
+                        if (scenePointer) persistPointerPatch(scenePointer, scId);
+                        else setLocalSelections((prev) => ({ ...prev, [`${comp.id}:scene`]: scId }));
+                        if (sc.action && !isNoopA2uiAction(sc.action)) {
+                          void triggerAction({ ...comp, id: `${comp.id}:scene:${scId}` }, sc.action, ctx);
+                        }
+                      }}
+                    >
+                      {scLabel}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            <div className={`a2ui-control-grid cols-${columns}`}>
+              {tiles.map((tile: any, idx: number) => {
+                const tileId = String(tile.id ?? `tile-${idx}`);
+                const tileKey = `${comp.id}:${tileId}`;
+                const kind = typeof tile.kind === "string" ? tile.kind : "toggle";
+                const label = resolveDynamicString(tile.label, dataModel, ctx);
+                const subtitle = tile.subtitle !== undefined ? resolveDynamicString(tile.subtitle, dataModel, ctx) : "";
+                const unit = tile.unit !== undefined ? resolveDynamicString(tile.unit, dataModel, ctx) : "";
+                const tileTone = typeof tile.tone === "string" ? tile.tone : "accent";
+                const iconName = tile.icon !== undefined ? resolveDynamicString(tile.icon, dataModel, ctx) : "";
+                const TileIcon = iconName && ICON_MAP[iconName] ? ICON_MAP[iconName] : null;
+                const valuePointer = boundPathOf(tile.value, ctx.scopePath) || (tilesPointer ? `${tilesPointer}/${idx}/value` : null);
+                const rawVal = tileKey in localTileValues
+                  ? localTileValues[tileKey]
+                  : resolveDynamicValue(tile.value, dataModel, ctx);
+
+                const commitTileValue = (nextVal: unknown, immediateAction = true) => {
+                  setLocalTileValues((prev) => {
+                    if (!(tileKey in prev)) return prev;
+                    const n = { ...prev };
+                    delete n[tileKey];
+                    return n;
+                  });
+                  if (valuePointer) persistPointerPatch(valuePointer, nextVal);
+                  else setLocalTileValues((prev) => ({ ...prev, [tileKey]: nextVal }));
+                  if (immediateAction && tile.action && !isNoopA2uiAction(tile.action)) {
+                    const act = tile.action?.event
+                      ? { ...tile.action, event: { ...tile.action.event, context: { ...(tile.action.event.context || {}), tileId, value: nextVal } } }
+                      : tile.action;
+                    void triggerAction({ ...comp, id: tileKey }, act, ctx);
+                  }
+                };
+
+                if (kind === "toggle" || kind === "confirmToggle") {
+                  const isOn = Boolean(rawVal);
+                  const onLabel = tile.onLabel !== undefined ? resolveDynamicString(tile.onLabel, dataModel, ctx) : "On";
+                  const offLabel = tile.offLabel !== undefined ? resolveDynamicString(tile.offLabel, dataModel, ctx) : "Off";
+                  const isLockLike = /lock|unlock|door|alarm|security|disarm/i.test(`${tileId} ${label} ${tile.action?.event?.name || ""}`);
+                  const confirmCfg = kind === "confirmToggle" || tile.confirm
+                    ? resolveActionConfirmConfig(
+                        {
+                          action: tile.action,
+                          label: isOn ? offLabel : onLabel,
+                          title: label,
+                          id: tileId,
+                          tone: tileTone === "negative" ? "negative" : "warning",
+                          confirm: tile.confirm || {
+                            prompt: isOn ? `Confirm changing ${label} to ${offLabel}?` : `Confirm enabling ${label}?`,
+                            confirmLabel: isOn ? offLabel : onLabel,
+                            tone: "warning",
+                          },
+                        },
+                        dataModel,
+                        ctx,
+                      )
+                    : isLockLike
+                      ? resolveActionConfirmConfig({ action: tile.action, label: isOn ? offLabel : onLabel, title: label, id: tileId, tone: "warning" }, dataModel, ctx)
+                      : null;
+                  const isArmed = armedConfirm[tileKey] === "toggle";
+                  return (
+                    <div key={tileId} className={`a2ui-control-tile kind-${kind} tone-${tileTone}${isOn ? " is-on" : ""}`}>
+                      <div className="a2ui-control-tile-head">
+                        <span className="a2ui-control-tile-icon" aria-hidden="true">
+                          {TileIcon ? <TileIcon size={16} /> : isLockLike ? (isOn ? <Lock size={16} /> : <LockOpen size={16} />) : null}
+                        </span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={isOn}
+                          aria-label={label}
+                          className={`a2ui-switch${isOn ? " is-on" : ""}`}
+                          disabled={readOnly}
+                          onClick={() => {
+                            if (confirmCfg) {
+                              setArmedConfirm((prev) => ({ ...prev, [tileKey]: "toggle" }));
+                              return;
+                            }
+                            commitTileValue(!isOn);
+                          }}
+                        >
+                          <span className="a2ui-switch-thumb" />
+                        </button>
+                      </div>
+                      <span className="a2ui-control-tile-label">{label}</span>
+                      <span className="a2ui-control-tile-meta">{subtitle || (isOn ? onLabel : offLabel)}</span>
+                      {isArmed && confirmCfg && (
+                        <div className={`a2ui-tile-confirm tone-${confirmCfg.tone}`} role="alertdialog" aria-label={confirmCfg.prompt}>
+                          <span className="a2ui-confirm-prompt">{confirmCfg.prompt}</span>
+                          <div className="a2ui-confirm-btns">
+                            <button
+                              type="button"
+                              className="a2ui-btn default a2ui-btn-xs"
+                              onClick={() =>
+                                setArmedConfirm((prev) => {
+                                  const n = { ...prev };
+                                  delete n[tileKey];
+                                  return n;
+                                })
+                              }
+                            >
+                              {confirmCfg.cancelLabel}
+                            </button>
+                            <button
+                              type="button"
+                              className={`a2ui-btn primary a2ui-btn-xs tone-${confirmCfg.tone}`}
+                              disabled={readOnly}
+                              onClick={() => {
+                                setArmedConfirm((prev) => {
+                                  const n = { ...prev };
+                                  delete n[tileKey];
+                                  return n;
+                                });
+                                commitTileValue(!isOn);
+                              }}
+                            >
+                              {confirmCfg.confirmLabel}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
+                if (kind === "slider") {
+                  const min = typeof tile.min === "number" ? tile.min : 0;
+                  const max = typeof tile.max === "number" ? tile.max : 100;
+                  const step = typeof tile.step === "number" && tile.step > 0 ? tile.step : 1;
+                  const numVal = typeof rawVal === "number" && Number.isFinite(rawVal) ? rawVal : Number(rawVal) || min;
+                  const pct = max > min ? Math.max(0, Math.min(100, ((numVal - min) / (max - min)) * 100)) : 0;
+                  return (
+                    <div key={tileId} className={`a2ui-control-tile kind-slider tone-${tileTone}${numVal > min ? " is-on" : ""}`}>
+                      <div className="a2ui-control-tile-head">
+                        <span className="a2ui-control-tile-label">{label}</span>
+                        <span className="a2ui-control-tile-readout">
+                          {numVal}
+                          {unit}
+                        </span>
+                      </div>
+                      {subtitle && <span className="a2ui-control-tile-meta">{subtitle}</span>}
+                      <input
+                        type="range"
+                        className="a2ui-tile-slider"
+                        min={min}
+                        max={max}
+                        step={step}
+                        value={numVal}
+                        disabled={readOnly}
+                        aria-label={label}
+                        style={{ ["--slider-pct" as any]: `${pct}%` }}
+                        onChange={(e) => {
+                          const next = Number(e.target.value);
+                          setLocalTileValues((prev) => ({ ...prev, [tileKey]: next }));
+                          if (valuePointer) updatePointer(valuePointer, next);
+                          const existing = sliderTimersRef.current.get(tileKey);
+                          if (existing) clearTimeout(existing);
+                          const timer = setTimeout(() => {
+                            sliderTimersRef.current.delete(tileKey);
+                            commitTileValue(next, true);
+                          }, 250);
+                          sliderTimersRef.current.set(tileKey, timer);
+                        }}
+                      />
+                    </div>
+                  );
+                }
+
+                if (kind === "stepper") {
+                  const min = typeof tile.min === "number" ? tile.min : 0;
+                  const max = typeof tile.max === "number" ? tile.max : 100;
+                  const step = typeof tile.step === "number" && tile.step > 0 ? tile.step : 1;
+                  const numVal = typeof rawVal === "number" && Number.isFinite(rawVal) ? rawVal : Number(rawVal) || min;
+                  const clamp = (n: number) => Math.max(min, Math.min(max, Math.round(n * 100) / 100));
+                  return (
+                    <div key={tileId} className={`a2ui-control-tile kind-stepper tone-${tileTone} is-on`}>
+                      <div className="a2ui-control-tile-head">
+                        <span className="a2ui-control-tile-label">{label}</span>
+                        {TileIcon && <TileIcon size={15} aria-hidden="true" />}
+                      </div>
+                      {subtitle && <span className="a2ui-control-tile-meta">{subtitle}</span>}
+                      <div className="a2ui-stepper-controls">
+                        <button
+                          type="button"
+                          className="a2ui-stepper-btn"
+                          aria-label={`Decrease ${label}`}
+                          disabled={readOnly || numVal <= min}
+                          onClick={() => commitTileValue(clamp(numVal - step))}
+                        >
+                          <Minus size={14} />
+                        </button>
+                        <span className="a2ui-stepper-value">
+                          {numVal}
+                          {unit}
+                        </span>
+                        <button
+                          type="button"
+                          className="a2ui-stepper-btn"
+                          aria-label={`Increase ${label}`}
+                          disabled={readOnly || numVal >= max}
+                          onClick={() => commitTileValue(clamp(numVal + step))}
+                        >
+                          <Plus size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                }
+
+                if (kind === "counter") {
+                  const step = typeof tile.step === "number" && tile.step > 0 ? tile.step : 1;
+                  const target = typeof tile.target === "number" && tile.target > 0
+                    ? tile.target
+                    : typeof tile.goal === "number" && tile.goal > 0
+                      ? tile.goal
+                      : typeof tile.max === "number" && tile.max > 0
+                        ? tile.max
+                        : null;
+                  const cleanUnit = unit.trim();
+                  const numVal = typeof rawVal === "number" && Number.isFinite(rawVal) ? rawVal : Number(rawVal) || 0;
+                  const incLabel = tile.incrementLabel !== undefined
+                    ? resolveDynamicString(tile.incrementLabel, dataModel, ctx)
+                    : `+${step}${cleanUnit ? ` ${cleanUnit}` : ""}`;
+                  const pct = target ? Math.max(0, Math.min(100, (numVal / target) * 100)) : 0;
+                  return (
+                    <div key={tileId} className={`a2ui-control-tile kind-counter tone-${tileTone}${target && numVal >= target ? " is-complete" : ""}`}>
+                      <div className="a2ui-control-tile-head">
+                        <span className="a2ui-control-tile-label">{label}</span>
+                        <span className="a2ui-control-tile-readout">
+                          {numVal}
+                          {target ? `/${target}` : ""}
+                          {cleanUnit ? ` ${cleanUnit}` : ""}
+                        </span>
+                      </div>
+                      {subtitle && <span className="a2ui-control-tile-meta">{subtitle}</span>}
+                      {target && (
+                        <div className="a2ui-progress-track">
+                          <div className="a2ui-progress-fill" style={{ width: `${pct}%` }} />
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        className="a2ui-pill-btn tone-accent"
+                        disabled={readOnly}
+                        onClick={() => commitTileValue(Math.round((numVal + step) * 100) / 100)}
+                      >
+                        {incLabel}
+                      </button>
+                    </div>
+                  );
+                }
+
+                // scene tile
+                const isActive = Boolean(rawVal) || (activeScene !== "" && activeScene === tileId);
+                return (
+                  <button
+                    key={tileId}
+                    type="button"
+                    aria-pressed={isActive}
+                    className={`a2ui-control-tile kind-scene tone-${tileTone}${isActive ? " is-on" : ""}`}
+                    disabled={readOnly}
+                    onClick={() => {
+                      if (scenePointer) persistPointerPatch(scenePointer, tileId);
+                      commitTileValue(!isActive);
+                    }}
+                  >
+                    {TileIcon && <TileIcon size={16} aria-hidden="true" />}
+                    <span className="a2ui-control-tile-label">{label}</span>
+                    {subtitle && <span className="a2ui-control-tile-meta">{subtitle}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        );
+      }
+      case "CompareCards": {
+        const heading = comp.title !== undefined ? resolveDynamicString(comp.title, dataModel, ctx) : "";
+        const rawOptions = resolveDynamicValue(comp.options, dataModel, ctx);
+        const options = Array.isArray(rawOptions) ? rawOptions.filter((o: any) => o && typeof o === "object") : [];
+        const selectedPointer = boundPathOf(comp.selected, ctx.scopePath);
+        const labelPointer = typeof comp.labelPath === "string" && comp.labelPath.startsWith("/") ? comp.labelPath : null;
+        const boundSelected = comp.selected !== undefined ? resolveDynamicString(comp.selected, dataModel, ctx) : "";
+        const selected = selectedPointer ? boundSelected : (localSelections[comp.id] ?? boundSelected);
+        const colClass = options.length >= 3 ? "cols-3" : "cols-2";
+        return (
+          <div className="a2ui-compare-wrap" style={weightStyle} aria-label={a11yLabel || heading || "Compare options"}>
+            {heading && <div className="a2ui-section-head"><span className="a2ui-section-title">{heading}</span></div>}
+            <div className={`a2ui-compare-grid ${colClass}`} role="radiogroup" aria-label={heading || "Options"}>
+              {options.map((opt: any, idx: number) => {
+                const optId = String(opt.id ?? `opt-${idx}`);
+                const optVal = typeof opt.value === "string" ? opt.value : optId;
+                const title = resolveDynamicString(opt.title, dataModel, ctx);
+                const price = opt.price !== undefined ? resolveDynamicString(opt.price, dataModel, ctx) : "";
+                const tag = opt.tag !== undefined ? resolveDynamicString(opt.tag, dataModel, ctx) : "";
+                const tagTone = typeof opt.tagTone === "string" ? opt.tagTone : "accent";
+                const note = opt.note !== undefined ? resolveDynamicString(opt.note, dataModel, ctx) : "";
+                const specs = Array.isArray(opt.specs)
+                  ? opt.specs.map((s: any) => resolveDynamicString(s, dataModel, ctx)).filter(Boolean)
+                  : [];
+                const isSelected = selected !== "" && (selected === optVal || selected === optId);
+                return (
+                  <button
+                    key={optId}
+                    type="button"
+                    role="radio"
+                    aria-checked={isSelected}
+                    className={`a2ui-compare-card${isSelected ? " is-selected" : ""}`}
+                    disabled={readOnly}
+                    onClick={() => {
+                      const patches: Array<{ path: string; value: unknown }> = [];
+                      if (selectedPointer) patches.push({ path: selectedPointer, value: optVal });
+                      else setLocalSelections((prev) => ({ ...prev, [comp.id]: optVal }));
+                      if (labelPointer) patches.push({ path: labelPointer, value: title });
+                      if (patches.length) persistPointerPatches(patches);
+                      const baseAction = comp.action as any;
+                      if (baseAction && !isNoopA2uiAction(baseAction)) {
+                        const act = baseAction?.event
+                          ? { ...baseAction, event: { ...baseAction.event, context: { ...(baseAction.event.context || {}), id: optId, value: optVal, title } } }
+                          : baseAction;
+                        void triggerAction({ ...comp, id: `${comp.id}:${optId}` }, act, ctx);
+                      }
+                    }}
+                  >
+                    <div className="a2ui-compare-card-top">
+                      {tag ? <span className={`a2ui-badge tone-${tagTone}`}>{tag}</span> : <span />}
+                      <span className="a2ui-compare-check" aria-hidden="true">
+                        {isSelected && <Check size={12} />}
+                      </span>
+                    </div>
+                    <strong className="a2ui-compare-title">{title}</strong>
+                    {price && <span className="a2ui-compare-price">{price}</span>}
+                    {specs.length > 0 && (
+                      <ul className="a2ui-compare-specs">
+                        {specs.map((sp: string, si: number) => (
+                          <li key={si}>{sp}</li>
+                        ))}
+                      </ul>
+                    )}
+                    {note && <span className="a2ui-compare-note">{note}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        );
+      }
+      case "SlotGrid": {
+        const heading = comp.title !== undefined ? resolveDynamicString(comp.title, dataModel, ctx) : "";
+        const rawDays = resolveDynamicValue(comp.days, dataModel, ctx);
+        const days = Array.isArray(rawDays) ? rawDays.filter((d: any) => d && typeof d === "object") : [];
+        const selectedPointer = boundPathOf(comp.selected, ctx.scopePath);
+        const labelPointer = typeof comp.labelPath === "string" && comp.labelPath.startsWith("/") ? comp.labelPath : null;
+        const boundSelected = comp.selected !== undefined ? resolveDynamicString(comp.selected, dataModel, ctx) : "";
+        const selected = selectedPointer ? boundSelected : (localSelections[comp.id] ?? boundSelected);
+        return (
+          <div className="a2ui-slot-grid" style={weightStyle} aria-label={a11yLabel || heading || "Available time slots"}>
+            {heading && <div className="a2ui-section-head"><span className="a2ui-section-title">{heading}</span></div>}
+            <div className="a2ui-slot-days">
+              {days.map((day: any, di: number) => {
+                const dayLabel = resolveDynamicString(day.label, dataModel, ctx);
+                const slots = Array.isArray(day.slots) ? day.slots.filter((s: any) => s && typeof s === "object") : [];
+                return (
+                  <div key={`${dayLabel}-${di}`} className="a2ui-slot-day">
+                    <span className="a2ui-slot-day-label">{dayLabel}</span>
+                    <div className="a2ui-slot-chips" role="radiogroup" aria-label={dayLabel}>
+                      {slots.map((slot: any, si: number) => {
+                        const slotId = String(slot.id ?? `${di}-${si}`);
+                        const slotVal = typeof slot.value === "string" ? slot.value : slotId;
+                        const slotLabel = resolveDynamicString(slot.label, dataModel, ctx);
+                        const isSelected = selected !== "" && (selected === slotVal || selected === slotId);
+                        const isDisabled = Boolean(slot.disabled) || readOnly;
+                        return (
+                          <button
+                            key={slotId}
+                            type="button"
+                            role="radio"
+                            aria-checked={isSelected}
+                            className={`a2ui-slot-chip${isSelected ? " is-selected" : ""}`}
+                            disabled={isDisabled}
+                            onClick={() => {
+                              const patches: Array<{ path: string; value: unknown }> = [];
+                              if (selectedPointer) patches.push({ path: selectedPointer, value: slotVal });
+                              else setLocalSelections((prev) => ({ ...prev, [comp.id]: slotVal }));
+                              if (labelPointer) patches.push({ path: labelPointer, value: `${dayLabel} ${slotLabel}`.trim() });
+                              if (patches.length) persistPointerPatches(patches);
+                              const baseAction = comp.action as any;
+                              if (baseAction && !isNoopA2uiAction(baseAction)) {
+                                const act = baseAction?.event
+                                  ? { ...baseAction, event: { ...baseAction.event, context: { ...(baseAction.event.context || {}), id: slotId, value: slotVal, label: slotLabel, day: dayLabel } } }
+                                  : baseAction;
+                                void triggerAction({ ...comp, id: `${comp.id}:${slotId}` }, act, ctx);
+                              }
+                            }}
+                          >
+                            {slotLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      }
       default:
         return null;
     }
@@ -1352,27 +2395,86 @@ export default function A2uiSurface({
           (!isClientNav && !hasModalOpener && readOnly) ||
           (!hasModalOpener && !isClientNav && busyId !== null) ||
           checkErrs.length > 0;
-        const childNode = typeof comp.child === "string" ? renderNode(comp.child, { ...ctx, modalOpener: undefined }, depth + 1, true) : null;
+        const templatedLabel = comp.labelTemplate !== undefined
+          ? interpolateA2uiTemplate(resolveDynamicString(comp.labelTemplate, dataModel, ctx), dataModel, ctx).trim()
+          : "";
+        const childNode = !templatedLabel && typeof comp.child === "string"
+          ? renderNode(comp.child, { ...ctx, modalOpener: undefined }, depth + 1, true)
+          : null;
+        const childTextFallback = typeof comp.child === "string"
+          ? (() => {
+              const c = byId.get(comp.child);
+              return c?.component === "Text" ? resolveDynamicString(c.text, dataModel, ctx).trim() : "";
+            })()
+          : "";
+        const resolvedLabelText = templatedLabel || childTextFallback;
+        const confirmCfg = !hasModalOpener && !isNoopA2uiAction(comp.action)
+          ? resolveActionConfirmConfig(
+              { action: comp.action, label: resolvedLabelText, id: comp.id, confirm: comp.confirm },
+              dataModel,
+              ctx,
+            )
+          : null;
+        const isConfirmArmed = Boolean(confirmCfg && armedConfirm[comp.id] === "button");
         const optState = optimisticButtons[comp.id];
         const isSending = busyId === comp.id || optState === "sending";
         const isSent = !isSending && optState === "sent";
         const btnClass = `a2ui-btn ${variant}${isSending ? " is-optimistic is-sending" : isSent ? " is-optimistic is-sent" : ""}`;
+        if (isConfirmArmed && confirmCfg) {
+          return (
+            <div className={`a2ui-confirm-inline tone-${confirmCfg.tone}`} style={weightStyle} role="alertdialog" aria-label={confirmCfg.prompt}>
+              <span className="a2ui-confirm-prompt">{confirmCfg.prompt}</span>
+              <button
+                type="button"
+                className="a2ui-btn default a2ui-btn-sm"
+                onClick={() =>
+                  setArmedConfirm((prev) => {
+                    const n = { ...prev };
+                    delete n[comp.id];
+                    return n;
+                  })
+                }
+              >
+                {confirmCfg.cancelLabel}
+              </button>
+              <button
+                type="button"
+                className={`a2ui-btn primary a2ui-btn-sm tone-${confirmCfg.tone}`}
+                disabled={disabled}
+                onClick={() => {
+                  setArmedConfirm((prev) => {
+                    const n = { ...prev };
+                    delete n[comp.id];
+                    return n;
+                  });
+                  if (!isNoopA2uiAction(comp.action)) void triggerAction(comp, comp.action, ctx);
+                }}
+              >
+                {confirmCfg.confirmLabel}
+              </button>
+            </div>
+          );
+        }
         return (
           <button
             type="button"
             className={btnClass}
             style={weightStyle}
             disabled={disabled}
-            aria-label={a11yLabel}
+            aria-label={a11yLabel || resolvedLabelText || undefined}
             aria-busy={isSending || undefined}
             onClick={() => {
+              if (confirmCfg) {
+                setArmedConfirm((prev) => ({ ...prev, [comp.id]: "button" }));
+                return;
+              }
               if (ctx.modalOpener) ctx.modalOpener();
               if (!isNoopA2uiAction(comp.action)) void triggerAction(comp, comp.action, ctx);
             }}
           >
             {isSending && <span className="a2ui-btn-spinner" aria-hidden="true" />}
             {isSent && <Check size={13} className="a2ui-btn-check" aria-hidden="true" />}
-            {copiedId === comp.id ? "Copied" : childNode ?? "Action"}
+            {copiedId === comp.id ? "Copied" : templatedLabel || childNode || "Action"}
           </button>
         );
       }

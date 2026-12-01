@@ -694,7 +694,6 @@ test("Desktop A2uiSurface Phase 1: root Card unwrap, equal-width Metric row, zer
   }
 });
 
-
 test("Desktop A2uiSurface renders NutritionFacts as a label with bold, indented and %DV rows", () => {
   const html = renderToStaticMarkup(
     React.createElement(A2uiSurface, {
@@ -724,4 +723,246 @@ test("Desktop A2uiSurface renders NutritionFacts as a label with bold, indented 
   assert.match(html, /a2ui-nf-row indent-0 is-bold"><span class="a2ui-nf-row-name"><span class="a2ui-nf-row-label">Total Fat/);
   assert.match(html, /a2ui-nf-row indent-1">.*Saturated Fat.*16%/);
   assert.match(html, /2,000 calories a day/);
+});
+
+test("Desktop A2uiSurface Phase 2: all 8 living-card primitives, live labelTemplate, zero-LLM patches, and two-step confirm", async () => {
+  const prevWin = globalThis.window;
+  globalThis.window = { botkins: {} };
+
+  try {
+    const patches = [];
+    const actions = [];
+    const surface = {
+      surfaceId: "desk-phase2",
+      version: "1.0",
+      catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+      dataModel: {
+        activeEvent: "e1",
+        tasks: [
+          { id: "t1", label: "Review PR", checked: false },
+          { id: "t2", label: "Update docs", checked: true },
+        ],
+        mergeStatus: "pending",
+        pipeline: [
+          { id: "s1", label: "Build", status: "done", progress: 100 },
+          { id: "s2", label: "Tests", status: "running", progress: 50 },
+        ],
+        inbox: [
+          {
+            id: "i1",
+            title: "Sam Chen",
+            subtitle: "Budget spreadsheet ready",
+            status: "open",
+            actions: [{ id: "arch", label: "Archive", resolveStatus: "archived" }],
+            reply: { draft: "Thanks Sam!" },
+          },
+        ],
+        devices: [
+          { id: "lock", kind: "confirmToggle", label: "Front Door Lock", value: true, onLabel: "Locked", offLabel: "Unlocked" },
+          { id: "therm", kind: "stepper", label: "Thermostat", value: 70, min: 65, max: 75, step: 1, unit: "°F" },
+          { id: "water", kind: "counter", label: "Water", value: 16, goal: 64, step: 8, unit: " oz", incrementLabel: "+8 oz" },
+        ],
+        selectedPlan: "pro",
+        selectedPlanLabel: "Pro",
+        selectedSlot: "2026-04-19T10:00",
+        selectedSlotLabel: "Tue 10:00 AM",
+      },
+      components: [
+        {
+          id: "root",
+          component: "Column",
+          children: ["sched", "chk", "arow", "pipe", "triage", "ctrl", "cmp", "slots", "prog", "cta", "delBtn"],
+        },
+        {
+          id: "sched",
+          component: "ScheduleStrip",
+          title: "Today",
+          activeId: { "@path": "/activeEvent" },
+          items: [
+            { id: "e1", time: "9:00 AM", title: "Sync", tone: "lavender" },
+            { id: "e2", time: "1:00 PM", title: "Demo", tone: "sage" },
+          ],
+        },
+        { id: "chk", component: "Checklist", title: "Tasks", items: { "@path": "/tasks" } },
+        {
+          id: "arow",
+          component: "ActionRow",
+          title: "Merge PR #489",
+          status: { "@path": "/mergeStatus" },
+          actions: [
+            {
+              id: "merge",
+              label: "Merge",
+              variant: "primary",
+              confirm: { prompt: "Confirm merge to main?", confirmLabel: "Merge now", tone: "warning" },
+              action: { event: { name: "merge_pr" } },
+            },
+          ],
+        },
+        { id: "pipe", component: "PipelineStepper", title: "CI", steps: { "@path": "/pipeline" } },
+        { id: "triage", component: "TriageList", title: "Inbox", items: { "@path": "/inbox" } },
+        { id: "ctrl", component: "ControlGrid", title: "Home", tiles: { "@path": "/devices" } },
+        {
+          id: "cmp",
+          component: "CompareCards",
+          title: "Plans",
+          selected: { "@path": "/selectedPlan" },
+          labelPath: "/selectedPlanLabel",
+          options: [
+            { id: "pro", title: "Pro", price: "$24", specs: ["Fast"] },
+            { id: "max", title: "Max", price: "$49", specs: ["Faster"] },
+          ],
+        },
+        {
+          id: "slots",
+          component: "SlotGrid",
+          title: "Available slots",
+          selected: { "@path": "/selectedSlot" },
+          labelPath: "/selectedSlotLabel",
+          days: [
+            {
+              label: "Tue",
+              slots: [
+                { id: "s1", label: "10:00 AM", value: "2026-04-19T10:00" },
+                { id: "s2", label: "2:30 PM", value: "2026-04-19T14:30" },
+              ],
+            },
+          ],
+        },
+        { id: "prog", component: "Progress", label: "Dining", value: 640, max: 800, tone: "warning", valueLabel: "$640" },
+        {
+          id: "cta",
+          component: "Button",
+          variant: "primary",
+          labelTemplate: "Confirm {{selectedSlotLabel}}",
+          action: { event: { name: "confirm_slot" } },
+        },
+        {
+          id: "delBtn",
+          component: "Button",
+          variant: "default",
+          labelTemplate: "Delete workspace",
+          action: { event: { name: "delete_workspace" } },
+        },
+      ],
+    };
+
+    // SSR verifies all 8 primitives, Progress.valueLabel, and interpolated Button.labelTemplate render cleanly
+    const html = renderToStaticMarkup(
+      React.createElement(A2uiSurface, {
+        chatId: "chat-1",
+        surface,
+        rich: true,
+        onAction: async () => {},
+        onPatchData: async () => {},
+      }),
+    );
+    assert.match(html, /a2ui-schedule-strip/);
+    assert.match(html, /a2ui-checklist/);
+    assert.match(html, /1\/2/);
+    assert.match(html, /a2ui-action-row/);
+    assert.match(html, /a2ui-pipeline/);
+    assert.match(html, /a2ui-triage-list/);
+    assert.match(html, /a2ui-control-grid/);
+    assert.match(html, /a2ui-compare-grid/);
+    assert.match(html, /a2ui-slot-grid/);
+    assert.match(html, /\$640/);
+    assert.match(html, /Confirm Tue 10:00 AM/);
+
+    // Interactive tests
+    const props = {
+      chatId: "chat-1",
+      surface,
+      rich: true,
+      onPatchData: async (_chatId, payload) => {
+        patches.push(payload);
+      },
+      onAction: async (_chatId, payload) => {
+        actions.push(payload);
+      },
+    };
+
+    interactiveMod.__resetHooks();
+    const render = () => {
+      interactiveMod.__beginRender();
+      const tree = interactiveMod.A2uiSurface(props);
+      interactiveMod.__flushEffects();
+      return tree;
+    };
+
+    let tree = render();
+
+    // 1. Checklist toggle patches /tasks/0/checked with zero LLM turn and updates counter to 2/2
+    const taskToggle = findElements(tree, (el) => el.type === "button" && el.props?.role === "checkbox")[0];
+    assert.ok(taskToggle);
+    taskToggle.props.onClick();
+    await Promise.resolve();
+    tree = render();
+    assert.deepEqual(patches.at(-1), { version: "1.0", surfaceId: "desk-phase2", path: "/tasks/0/checked", value: true });
+    assert.equal(actions.length, 0);
+    assert.ok(collectText(tree).includes("2/2"), "Checklist counter should update live to 2/2");
+
+    // 2. SlotGrid selection patches both selected & selectedLabelPath and live-rewrites Button.labelTemplate
+    const slot230 = findElements(tree, (el) => el.type === "button" && collectText(el) === "2:30 PM")[0];
+    assert.ok(slot230);
+    slot230.props.onClick();
+    await Promise.resolve();
+    tree = render();
+    assert.equal(actions.length, 0);
+    assert.ok(
+      findElements(tree, (el) => el.type === "button" && collectText(el) === "Confirm Tue 2:30 PM").length === 1,
+      "Button labelTemplate must rewrite live to Confirm Tue 2:30 PM",
+    );
+
+    // 3. ActionRow two-step confirm: first click opens confirm bar without calling onAction; second click fires action
+    const mergeBtn = findElements(tree, (el) => el.type === "button" && collectText(el) === "Merge")[0];
+    assert.ok(mergeBtn);
+    mergeBtn.props.onClick();
+    tree = render();
+    assert.equal(actions.length, 0, "First click on confirmed ActionRow must not fire action immediately");
+    const confirmMergeBtn = findElements(tree, (el) => el.type === "button" && collectText(el) === "Merge now")[0];
+    assert.ok(confirmMergeBtn, "Inline confirmation button should appear");
+    confirmMergeBtn.props.onClick();
+    await Promise.resolve();
+    tree = render();
+    assert.equal(actions.length, 1);
+    assert.equal(actions[0].name, "merge_pr");
+
+    // 4. Destructive Button ("Delete workspace") enforces implicit two-step confirmation
+    const delBtn = findElements(tree, (el) => el.type === "button" && collectText(el) === "Delete workspace")[0];
+    assert.ok(delBtn);
+    delBtn.props.onClick();
+    tree = render();
+    assert.equal(actions.length, 1, "Destructive button must ask for confirmation before firing");
+    const confirmDelBtn = findElements(tree, (el) => el.type === "button" && el.props?.className?.includes("tone-negative"))[0];
+    assert.ok(confirmDelBtn);
+    confirmDelBtn.props.onClick();
+    await Promise.resolve();
+    assert.equal(actions.length, 2);
+    assert.equal(actions[1].name, "delete_workspace");
+
+    // 5. ControlGrid confirmToggle (Front Door Lock) requires inline confirm before patching
+    const lockSwitch = findElements(tree, (el) => el.type === "button" && el.props?.role === "switch")[0];
+    assert.ok(lockSwitch);
+    const patchesBeforeLock = patches.length;
+    lockSwitch.props.onClick();
+    tree = render();
+    assert.equal(patches.length, patchesBeforeLock, "confirmToggle must not flip lock on first press");
+    const confirmUnlockBtn = findElements(tree, (el) => el.type === "button" && collectText(el) === "Unlocked")[0];
+    assert.ok(confirmUnlockBtn);
+    confirmUnlockBtn.props.onClick();
+    await Promise.resolve();
+    assert.equal(patches.length, patchesBeforeLock + 1);
+    assert.deepEqual(patches.at(-1), { version: "1.0", surfaceId: "desk-phase2", path: "/devices/0/value", value: false });
+
+    // 6. ControlGrid counter increments water by +8 oz via zero-LLM patch
+    const waterBtn = findElements(tree, (el) => el.type === "button" && collectText(el) === "+8 oz")[0];
+    assert.ok(waterBtn);
+    waterBtn.props.onClick();
+    await Promise.resolve();
+    assert.deepEqual(patches.at(-1), { version: "1.0", surfaceId: "desk-phase2", path: "/devices/2/value", value: 24 });
+  } finally {
+    interactiveMod.__resetHooks();
+    globalThis.window = prevWin;
+  }
 });

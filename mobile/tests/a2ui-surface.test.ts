@@ -944,7 +944,6 @@ test("Mobile A2uiSurface Phase 1: root Card unwrap, tinted Metric row, zero-LLM 
   });
 });
 
-
 test("Mobile A2uiSurface renders NutritionFacts label rows", async (t) => {
   const calls = makeCalls();
   const { A2uiSurface } = loadSurface(calls);
@@ -981,4 +980,208 @@ test("Mobile A2uiSurface renders NutritionFacts label rows", async (t) => {
   assert.equal(fat!.props.weight, "800");
   const sat = screen.root.root.findAllByType("T" as never).find((n) => n.props.children === "Saturated Fat");
   assert.equal(sat!.props.weight, undefined);
+});
+
+test("Mobile A2uiSurface Phase 2: all 8 living-card primitives, live labelTemplate, zero-LLM patches, and two-step confirm", async (t) => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+
+  const surface: A2uiSurfaceData = {
+    surfaceId: "mobile-phase2",
+    version: "1.0",
+    catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+    components: [
+      {
+        id: "root",
+        component: "Column",
+        children: ["sched", "chk", "arow", "pipe", "triage", "ctrl", "cmp", "slots", "prog", "cta", "delBtn"],
+      },
+      {
+        id: "sched",
+        component: "ScheduleStrip",
+        title: "Today",
+        activeId: { "@path": "/activeEvent" },
+        items: [
+          { id: "e1", time: "9:00 AM", title: "Standup", tone: "lavender" },
+          { id: "e2", time: "1:00 PM", title: "Review", tone: "sage" },
+        ],
+      },
+      { id: "chk", component: "Checklist", title: "Tasks", items: { "@path": "/tasks" } },
+      {
+        id: "arow",
+        component: "ActionRow",
+        title: "Merge PR #489",
+        status: { "@path": "/mergeStatus" },
+        actions: [
+          {
+            id: "merge",
+            label: "Merge",
+            variant: "primary",
+            confirm: { prompt: "Merge PR #489?", confirmLabel: "Confirm merge", tone: "warning" },
+            action: { event: { name: "merge_pr" } },
+          },
+        ],
+      },
+      { id: "pipe", component: "PipelineStepper", title: "Pipeline", steps: { "@path": "/pipeline" } },
+      { id: "triage", component: "TriageList", title: "Inbox", items: { "@path": "/inbox" } },
+      { id: "ctrl", component: "ControlGrid", title: "Home", tiles: { "@path": "/devices" } },
+      {
+        id: "cmp",
+        component: "CompareCards",
+        title: "Plans",
+        selected: { "@path": "/selectedPlan" },
+        labelPath: "/selectedPlanLabel",
+        options: [
+          { id: "pro", title: "Pro", price: "$24", specs: ["Fast"] },
+          { id: "max", title: "Max", price: "$49", specs: ["Faster"] },
+        ],
+      },
+      {
+        id: "slots",
+        component: "SlotGrid",
+        title: "Slots",
+        selected: { "@path": "/selectedSlot" },
+        labelPath: "/selectedSlotLabel",
+        days: [
+          {
+            label: "Tue",
+            slots: [
+              { id: "s1", label: "10:00 AM", value: "2026-04-19T10:00" },
+              { id: "s2", label: "2:30 PM", value: "2026-04-19T14:30" },
+            ],
+          },
+        ],
+      },
+      { id: "prog", component: "Progress", label: "Dining", value: 640, max: 800, tone: "warning", valueLabel: "$640" },
+      {
+        id: "cta",
+        component: "Button",
+        variant: "primary",
+        labelTemplate: "Confirm {{selectedSlotLabel}}",
+        action: { event: { name: "confirm_slot" } },
+      },
+      {
+        id: "delBtn",
+        component: "Button",
+        variant: "default",
+        labelTemplate: "Delete workspace",
+        action: { event: { name: "delete_workspace" } },
+      },
+    ],
+    dataModel: {
+      activeEvent: "e1",
+      tasks: [
+        { id: "t1", label: "Ship PR", checked: false },
+        { id: "t2", label: "Write tests", checked: true },
+      ],
+      mergeStatus: "pending",
+      pipeline: [
+        { id: "s1", label: "Build", status: "done", progress: 100 },
+        { id: "s2", label: "Test", status: "running", progress: 50 },
+      ],
+      inbox: [
+        {
+          id: "i1",
+          title: "Sam Chen",
+          subtitle: "Budget ready",
+          status: "open",
+          actions: [{ id: "arch", label: "Archive", resolveStatus: "archived" }],
+          reply: { draft: "Got it!" },
+        },
+      ],
+      devices: [
+        { id: "lock", kind: "confirmToggle", label: "Front Door", value: true, onLabel: "Locked", offLabel: "Unlocked" },
+        { id: "water", kind: "counter", label: "Water", value: 16, goal: 64, step: 8, unit: " oz", incrementLabel: "+8 oz" },
+      ],
+      selectedPlan: "pro",
+      selectedPlanLabel: "Pro",
+      selectedSlot: "2026-04-19T10:00",
+      selectedSlotLabel: "Tue 10:00 AM",
+    },
+  };
+
+  const screen = await mount(el(A2uiSurface, { chatId: "chat-1", surface, rich: true }));
+  t.after(screen.unmount);
+
+  const tree = screen.root.root;
+  const allTexts = () => tree.findAllByType("T" as never).map((n) => n.props.children);
+  const allButtons = () => tree.findAllByType("Button" as never);
+
+  // Initial render checks: Progress.valueLabel, Checklist counter 1/2, Button.labelTemplate
+  assert.ok(allTexts().includes("$640"), "Progress valueLabel should render $640");
+  assert.ok(tree.findAllByType("Badge" as never).some((b) => b.props.label === "1/2"), "Checklist should show 1/2 badge");
+  assert.ok(allButtons().some((b) => b.props.title === "Confirm Tue 10:00 AM"), "Button labelTemplate should interpolate initially");
+
+  // 1. Checklist toggle patches /tasks/0/checked with zero LLM turn and updates counter to 2/2
+  const firstTask = tree.findAllByType("Tap" as never).find((n) => n.props.accessibilityRole === "checkbox" && n.props.accessibilityLabel === "Ship PR");
+  assert.ok(firstTask);
+  await act(async () => {
+    await firstTask!.props.onPress();
+  });
+  assert.deepEqual(calls.patches.at(-1)?.[1], { surfaceId: "mobile-phase2", path: "/tasks/0/checked", value: true });
+  assert.equal(calls.actions.length, 0);
+  assert.ok(tree.findAllByType("Badge" as never).some((b) => b.props.label === "2/2"));
+
+  // 2. SlotGrid chip press updates dataModel via batch patch and live-rewrites CTA Button.labelTemplate
+  const slot230 = tree.findAllByType("Tap" as never).find((n) => n.props.accessibilityLabel === "Tue 2:30 PM");
+  assert.ok(slot230);
+  await act(async () => {
+    await slot230!.props.onPress();
+  });
+  assert.equal(calls.actions.length, 0);
+  assert.ok(allButtons().some((b) => b.props.title === "Confirm Tue 2:30 PM"), "SlotGrid selection must rewrite Button.labelTemplate live");
+
+  // 3. ActionRow two-step confirm: first press shows inline confirmation, second press dispatches action
+  const mergeBtn = allButtons().find((b) => b.props.title === "Merge");
+  assert.ok(mergeBtn);
+  await act(async () => {
+    mergeBtn!.props.onPress();
+  });
+  assert.equal(calls.actions.length, 0, "ActionRow with confirm must not fire on first tap");
+  const confirmMergeBtn = allButtons().find((b) => b.props.title === "Confirm merge");
+  assert.ok(confirmMergeBtn);
+  await act(async () => {
+    await confirmMergeBtn!.props.onPress();
+  });
+  assert.equal(calls.actions.length, 1);
+  assert.equal((calls.actions[0][1] as any).name, "merge_pr");
+
+  // 4. Destructive Button ("Delete workspace") enforces implicit two-step confirmation
+  const delBtn = allButtons().find((b) => b.props.title === "Delete workspace");
+  assert.ok(delBtn);
+  await act(async () => {
+    delBtn!.props.onPress();
+  });
+  assert.equal(calls.actions.length, 1, "Destructive button must ask for confirmation before firing");
+  const confirmDelBtn = allButtons().find((b) => b.props.title === "Delete workspace" && b.props.variant === "primary");
+  assert.ok(confirmDelBtn);
+  await act(async () => {
+    await confirmDelBtn!.props.onPress();
+  });
+  assert.equal(calls.actions.length, 2);
+  assert.equal((calls.actions[1][1] as any).name, "delete_workspace");
+
+  // 5. ControlGrid confirmToggle (Front Door) requires inline confirmation before patching
+  const lockSwitch = tree.findAllByType("Tap" as never).find((n) => n.props.accessibilityRole === "switch");
+  assert.ok(lockSwitch);
+  const patchesBeforeLock = calls.patches.length;
+  await act(async () => {
+    lockSwitch!.props.onPress();
+  });
+  assert.equal(calls.patches.length, patchesBeforeLock, "confirmToggle must not patch on first press");
+  const confirmUnlock = allButtons().find((b) => b.props.title === "Unlocked");
+  assert.ok(confirmUnlock);
+  await act(async () => {
+    await confirmUnlock!.props.onPress();
+  });
+  assert.equal(calls.patches.length, patchesBeforeLock + 1);
+  assert.deepEqual(calls.patches.at(-1)?.[1], { surfaceId: "mobile-phase2", path: "/devices/0/value", value: false });
+
+  // 6. ControlGrid counter increments Water by +8 oz via zero-LLM patch
+  const waterBtn = allButtons().find((b) => b.props.title === "+8 oz");
+  assert.ok(waterBtn);
+  await act(async () => {
+    await waterBtn!.props.onPress();
+  });
+  assert.deepEqual(calls.patches.at(-1)?.[1], { surfaceId: "mobile-phase2", path: "/devices/1/value", value: 24 });
 });
