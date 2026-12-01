@@ -2619,3 +2619,51 @@ export function validateA2uiFunctionRpcPayload(payload) {
   }
   throw new Error('A2UI function RPC kind must be "callAgentFunction" or "rendererFunctionResponse".');
 }
+
+const MAX_DATA_PATCHES = 50;
+
+function validateSingleDataPatch(raw, label) {
+  if (!isPlainObject(raw)) throw new Error(`${label} must be an object.`);
+  const path = typeof raw.path === "string" ? raw.path.trim() : "";
+  if (!path || !path.startsWith("/") || path.length > 512) {
+    throw new Error(`${label}.path must be a non-empty JSON Pointer starting with "/".`);
+  }
+  const tokens = splitPointer(path);
+  if (tokens.length === 0) throw new Error(`${label}.path must target a data model property.`);
+  for (const token of tokens) {
+    if (FORBIDDEN_KEYS.has(token)) throw new Error(`Forbidden path segment "${token}".`);
+  }
+  if (!Object.hasOwn(raw, "value") || raw.value === undefined) {
+    throw new Error(`${label}.value is required (use null to delete).`);
+  }
+  const value = sanitizeJsonValue(raw.value);
+  return { path, value };
+}
+
+/**
+ * Validates an incoming zero-LLM `chat.a2uiPatchData` Link RPC payload.
+ * Accepts either `{ surfaceId, path, value }` or `{ surfaceId, patches: [{ path, value }, ...] }`.
+ */
+export function validateA2uiPatchDataPayload(payload) {
+  if (!isPlainObject(payload)) throw new Error("A2UI data patch payload must be an object.");
+  const surfaceId = typeof payload.surfaceId === "string" ? payload.surfaceId.trim() : "";
+  if (!surfaceId || surfaceId.length > A2UI_LIMITS.maxSurfaceIdLength) throw new Error("Invalid surfaceId.");
+  let patches;
+  if (payload.patches !== undefined) {
+    if (!Array.isArray(payload.patches) || payload.patches.length === 0 || payload.patches.length > MAX_DATA_PATCHES) {
+      throw new Error(`patches must be a non-empty array of up to ${MAX_DATA_PATCHES} entries.`);
+    }
+    patches = payload.patches.map((entry, idx) => validateSingleDataPatch(entry, `patches[${idx}]`));
+  } else {
+    patches = [validateSingleDataPatch(payload, "patch")];
+  }
+  if (byteSize(patches) > A2UI_LIMITS.maxDataModelBytes) {
+    throw new Error(`A2UI data patch exceeds ${A2UI_LIMITS.maxDataModelBytes} bytes.`);
+  }
+  return {
+    version: A2UI_VERSION,
+    surfaceId,
+    patches,
+    ...(patches.length === 1 ? { path: patches[0].path, value: patches[0].value } : {}),
+  };
+}

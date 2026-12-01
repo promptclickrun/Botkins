@@ -1196,6 +1196,9 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       turn?.catch((error) => console.error("Workspace turn:", error.message));
       return answer;
     },
+    "chat.a2uiPatchData": (chatId, payload, person = "owner") => {
+      return workspace.chatA2uiPatchData(chatId, payload, person === "owner" ? person : "member:" + person);
+    },
     forkChat: (id, index) => workspace.forkChat(id, index),
     retry: (runId, options) => {
       workspace.retry(runId, { allowScript: options?.allowScript === true })?.catch((err) => console.error("Retry:", err.message));

@@ -166,7 +166,7 @@ import { SessionSearch } from "./session-search.mjs";
 import { HowToBotkins } from "./how-to-botkins.mjs";
 import { memberCanSpaces, narrower, personName, speakerContext, speakerPrompt, turnAccess } from "./team-turn.mjs";
 import { Spaces } from "./spaces.mjs";
-import { a2uiTools, attachRunA2uiSurfaces, handleChatA2uiAction, handleChatA2uiFunction } from "./a2ui-host.mjs";
+import { a2uiTools, attachRunA2uiSurfaces, handleChatA2uiAction, handleChatA2uiFunction, handleChatA2uiPatchData } from "./a2ui-host.mjs";
 import { PAIR_COMMAND, buildPairA2uiSurface, parsePairCommand } from "./pair-command.mjs";
 
 // This identifier only correlates a local bubble with its echo. The host still owns every queue and run ID.
@@ -1842,6 +1842,13 @@ export class Workspace {
    */
   chatA2uiFunction(chatId, payload, actor = "owner") {
     return handleChatA2uiFunction(this, chatId, payload, actor);
+  }
+  /**
+   * Patches an A2UI surface's dataModel in place and broadcasts across Desktop and Mobile
+   * without triggering an LLM turn or workflow run. Enforces the same ACL as `chatA2uiAction`.
+   */
+  chatA2uiPatchData(chatId, payload, actor = "owner") {
+    return handleChatA2uiPatchData(this, chatId, payload, actor);
   }
   /**
    * Makes a new chat for the same bot holding the conversation up to `messageIndex`.

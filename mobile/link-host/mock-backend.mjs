@@ -23,6 +23,7 @@ import { isRoutineChat } from "./routine-chat.mjs";
 import { proactiveChats, proactivePatch, proactiveSees, proactiveStart } from "./proactive-rules.mjs";
 import { findMainChat, makeMainChat, migrateMainChats, changeMainContext, visibleChat } from "./main-chat.mjs";
 import { Failure } from "./tools.mjs";
+import { setDataAtPointer, validateA2uiPatchDataPayload } from "./a2ui.mjs";
 import { PROTON_DOWNLOADS, PROTON_GUIDE } from "./proton-install.mjs";
 import { PINS, VERSION } from "./proton-pins.mjs";
 import { carouselOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY, SYNC_SETTINGS_CAP } from "./settings-sync.mjs";
@@ -3195,6 +3196,35 @@ export class MockBackend {
       ownerMessage.a2uiSurfaces = ownerMessage.a2uiSurfaces.map((s) => (s.surfaceId === surface.surfaceId ? next : s));
       this.emit?.();
       return { ok: true, idempotent: false, kind: "callAgentFunction", route: "bot", functionCallId: callId, status: "resolved", envelope };
+    },
+    "chat.a2uiPatchData"(chatId, payload) {
+      const parsed = validateA2uiPatchDataPayload(payload);
+      const chat = this.chat(chatId);
+      let surface = null;
+      let ownerMessage = null;
+      for (const msg of chat.messages) {
+        const hit = msg.a2uiSurfaces?.find((s) => s.surfaceId === parsed.surfaceId);
+        if (hit) {
+          surface = hit;
+          ownerMessage = msg;
+          break;
+        }
+      }
+      if (!surface || !ownerMessage) throw new Error("A2UI surface not found in this chat.");
+      let nextDataModel = surface.dataModel && typeof surface.dataModel === "object" && !Array.isArray(surface.dataModel)
+        ? structuredClone(surface.dataModel)
+        : {};
+      for (const patch of parsed.patches) {
+        nextDataModel = setDataAtPointer(nextDataModel, patch.path, patch.value);
+      }
+      const next = {
+        ...surface,
+        dataModel: nextDataModel,
+        updatedAt: Date.now(),
+      };
+      ownerMessage.a2uiSurfaces = ownerMessage.a2uiSurfaces.map((s) => (s.surfaceId === surface.surfaceId ? next : s));
+      this.emit?.();
+      return { ok: true, surfaceId: next.surfaceId, updatedAt: next.updatedAt, surface: next };
     },
     forkChat(chatId, messageIndex) {
       const from = this.chat(chatId);

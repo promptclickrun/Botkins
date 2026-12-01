@@ -10,6 +10,7 @@ import { mount, phoneModule } from "./render-phone";
 type Calls = {
   actions: unknown[][];
   functions: unknown[][];
+  patches: unknown[][];
   openedLinks: string[];
   openedChats: string[];
   openedSpaces: Array<{ spaceId: string; panelKey?: string }>;
@@ -24,6 +25,7 @@ function makeCalls(): Calls {
   return {
     actions: [],
     functions: [],
+    patches: [],
     openedLinks: [],
     openedChats: [],
     openedSpaces: [],
@@ -53,6 +55,9 @@ function loadSurface(
   );
   return phoneModule("../src/features/chat/A2uiSurface", {
     "lucide-react-native": iconStubs,
+    "expo-blur": {
+      BlurView: "BlurView",
+    },
     "expo-clipboard": {
       setStringAsync: async (text: string) => {
         calls.copied.push(text);
@@ -87,7 +92,7 @@ function loadSurface(
       Image: "Image",
       Modal: "Modal",
       ScrollView: "ScrollView",
-      StyleSheet: { hairlineWidth: 1 },
+      StyleSheet: { hairlineWidth: 1, absoluteFill: { position: "absolute", inset: 0 } },
       Switch: "Switch",
       TextInput: "TextInput",
       View: "View",
@@ -109,6 +114,10 @@ function loadSurface(
         calls.functions.push(args);
         return Promise.resolve({ ok: true, idempotent: false, kind: "callAgentFunction", functionCallId: "f1" });
       },
+      chatA2uiPatchData: (...args: unknown[]) => {
+        calls.patches.push(args);
+        return Promise.resolve({ ok: true, surfaceId: "s1", dataModel: {}, updatedAt: Date.now(), surface: {} });
+      },
     },
     "@/ui/LinkHold": {
       openLink: (url: string) => calls.openedLinks.push(url),
@@ -118,6 +127,7 @@ function loadSurface(
       BotAvatar: "BotAvatar",
       Button: "Button",
       haptic: {
+        tap: () => calls.haptics.push("tap"),
         success: () => calls.haptics.push("success"),
       },
       T: "T",
@@ -225,13 +235,15 @@ test("Mobile A2uiSurface renders Basic Catalog inputs, updates bound dataModel, 
     inputs[0].props.onChangeText("Ready to ship");
   });
 
-  // Toggle CheckBox bound to /smoke
-  const switches = tree.findAllByType("Switch" as never);
-  assert.equal(switches.length, 1);
-  assert.equal(switches[0].props.value, true);
+  // Toggle custom CheckBox bound to /smoke -> persists via zero-LLM chatA2uiPatchData
+  const checkboxes = tree.findAllByType("Tap" as never).filter((n) => n.props.accessibilityRole === "checkbox");
+  assert.equal(checkboxes.length, 1);
+  assert.equal(checkboxes[0].props.accessibilityState?.checked, true);
   await act(async () => {
-    switches[0].props.onValueChange(false);
+    await checkboxes[0].props.onPress();
   });
+  assert.equal(calls.patches.length, 1);
+  assert.deepEqual(calls.patches[0][1], { surfaceId: "deploy-ui", path: "/smoke", value: false });
 
   // Press Deploy now button -> sends chatA2uiAction with updated context & dataModel
   const buttons = tree.findAllByType("Button" as never);
@@ -502,8 +514,9 @@ test("Mobile A2uiSurface Modal with Button trigger opens RNModal directly (no ne
   assert.equal(calls.actions.length, 1);
   assert.equal((calls.actions[0][1] as any).name, "open_brief");
 
-  // Close button dismisses Modal
-  const closeBtn = modals[0].findAllByType("Button" as never).find((b) => b.props.title === "Close");
+  // Close circular Tap button inside blurred sheet Modal dismisses Modal
+  assert.equal(modals[0].findAllByType("BlurView" as never).length, 1, "Modal sheet must render BlurView backdrop");
+  const closeBtn = modals[0].findAllByType("Tap" as never).find((b) => b.props.accessibilityLabel === "Close dialog");
   assert.ok(closeBtn);
   await act(async () => {
     closeBtn!.props.onPress();
@@ -817,5 +830,117 @@ test("Mobile A2uiSurface copyToClipboard copies text locally with feedback and w
     await copyCodeBtn.props.onPress();
   });
   assert.deepEqual(calls.copied, ["botkins://pair?code=ABCD1234EFGH", "ABCD-1234-EFGH"]);
+});
+
+test("Mobile A2uiSurface Phase 1: root Card unwrap, tinted Metric row, zero-LLM CheckBox/ChoicePicker sync, and optimistic ApprovalCard", async (t) => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+
+  const surface: A2uiSurfaceData = {
+    surfaceId: "phase1-living",
+    version: "1.0",
+    catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+    components: [
+      { id: "root", component: "Card", child: "col" },
+      { id: "col", component: "Column", children: ["metrics", "chk", "picker", "appr"] },
+      { id: "metrics", component: "Row", children: ["m1", "m2"] },
+      { id: "m1", component: "Metric", label: "Active", value: "4" },
+      { id: "m2", component: "Metric", label: "Needs you", value: "1", tone: "warning" },
+      { id: "chk", component: "CheckBox", label: "Call plumber", value: { "@path": "/todo/plumber" } },
+      {
+        id: "picker",
+        component: "ChoicePicker",
+        label: "Priority",
+        variant: "mutuallyExclusive",
+        value: { "@path": "/priority" },
+        options: [
+          { label: "Normal", value: "normal" },
+          { label: "Urgent", value: "urgent" },
+        ],
+      },
+      {
+        id: "appr",
+        component: "ApprovalCard",
+        title: "Merge PR #42",
+        status: "pending",
+        approveAction: { event: { name: "approve_pr" } },
+        rejectAction: { event: { name: "reject_pr" } },
+      },
+    ],
+    dataModel: { todo: { plumber: false }, priority: ["normal"] },
+  };
+
+  let resolveAction!: () => void;
+  const pendingAction = new Promise<void>((r) => {
+    resolveAction = r;
+  });
+  const screen = await mount(
+    el(A2uiSurface, {
+      chatId: "chat-1",
+      surface,
+      rich: true,
+      onAction: async (_cid: string, payload: unknown) => {
+        calls.actions.push([_cid, payload]);
+        await pendingAction;
+      },
+    } as any),
+  );
+  t.after(screen.unmount);
+
+  const tree = screen.root.root;
+
+  // Root Card unwrapped: direct child of outer surface View is Column (not a nested Card View with borderRadius 14)
+  const outer = tree.findAllByType("View" as never).find((v) => v.props.accessibilityLabel === "Interactive UI phase1-living");
+  assert.ok(outer);
+  assert.equal(outer!.props.style.borderRadius, 22);
+  const directChild = outer!.children[0] as any;
+  assert.equal(directChild.props.style?.[0]?.flexDirection, "column");
+
+  // Warning Metric tile renders amber tint and tabular-nums figure
+  const warnMetric = tree.findAllByType("View" as never).find((v) => v.props.accessibilityLabel === "Needs you: 1");
+  assert.ok(warnMetric);
+  assert.equal(warnMetric!.props.style[0].borderRadius, 14);
+  assert.match(String(warnMetric!.props.style[0].backgroundColor), /245,\s*158,\s*11/);
+  const warnVal = warnMetric!.findAllByType("T" as never).find((n) => n.props.children === "1");
+  assert.deepEqual(warnVal?.props.style?.fontVariant, ["tabular-nums"]);
+
+  // CheckBox toggle renders SVG checkmark + line-through and calls chatA2uiPatchData (NOT chatA2uiAction)
+  const chkTap = tree.findAllByType("Tap" as never).find((n) => n.props.accessibilityRole === "checkbox");
+  assert.ok(chkTap);
+  assert.equal(chkTap!.findAllByType("Polyline" as never).length, 0);
+  await act(async () => {
+    await chkTap!.props.onPress();
+  });
+  assert.equal(calls.patches.length, 1);
+  assert.deepEqual(calls.patches[0][1], { surfaceId: "phase1-living", path: "/todo/plumber", value: true });
+  assert.equal(calls.actions.length, 0, "CheckBox toggle must not trigger an LLM action turn");
+  const checkedTap = tree.findAllByType("Tap" as never).find((n) => n.props.accessibilityRole === "checkbox");
+  assert.equal(checkedTap!.findAllByType("Polyline" as never).length, 1);
+  const chkText = checkedTap!.findAllByType("T" as never).find((n) => n.props.children === "Call plumber");
+  assert.equal(chkText?.props.style?.textDecorationLine, "line-through");
+
+  // ChoicePicker selection also persists via chatA2uiPatchData with zero LLM turn
+  const urgentChip = tree.findAllByType("Tap" as never).find((n) => n.props.accessibilityLabel === "Urgent");
+  assert.ok(urgentChip);
+  await act(async () => {
+    await urgentChip!.props.onPress();
+  });
+  assert.equal(calls.patches.length, 2);
+  assert.deepEqual(calls.patches[1][1], { surfaceId: "phase1-living", path: "/priority", value: ["urgent"] });
+  assert.equal(calls.actions.length, 0);
+
+  // Optimistic ApprovalCard feedback: tapping Approve switches badge to "approved" immediately while action is in-flight
+  const approveBtn = tree.findAllByType("Button" as never).find((b) => b.props.title === "Approve");
+  assert.ok(approveBtn);
+  await act(async () => {
+    approveBtn!.props.onPress();
+  });
+  const badgesAfterTap = tree.findAllByType("Badge" as never).map((b) => b.props.label);
+  assert.ok(badgesAfterTap.includes("approved"), "ApprovalCard should optimistically flip to approved immediately");
+  assert.equal(calls.actions.length, 1);
+  await act(async () => {
+    resolveAction();
+    await pendingAction;
+  });
 });
 

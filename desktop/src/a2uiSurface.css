@@ -1,39 +1,72 @@
-/* A2UI v1.0 interactive surface renderer styled with Botkins tokens.css (light/dark parity). */
+/* A2UI v1.0 interactive surface renderer styled with Botkins tokens.css (Light, Mesh Glass & Dark parity). */
 .a2ui-surface {
-  margin: 6px 0;
-  padding: 14px 16px;
-  border-radius: var(--radius);
+  --a2ui-font-display: "SF Pro Rounded", var(--font-display), -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif;
+  margin: 8px 0;
+  padding: 20px 22px;
+  border-radius: 22px;
   background: var(--surface);
   border: 1px solid var(--line);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.03),
+    0 10px 28px -14px rgba(0, 0, 0, 0.09);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
   max-width: 680px;
   color: var(--ink);
+  transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}
+
+:root[data-mode="dark"] .a2ui-surface {
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.28),
+    0 14px 32px -14px rgba(0, 0, 0, 0.48);
+}
+
+:root[data-backdrop]:not([data-backdrop="clean"]) .a2ui-surface {
+  background: var(--glass-fill, color-mix(in srgb, var(--surface) 76%, transparent));
+  border-color: var(--glass-edge, color-mix(in srgb, var(--line-strong) 62%, transparent));
+  backdrop-filter: blur(var(--glass-blur, 22px)) saturate(1.4);
+  -webkit-backdrop-filter: blur(var(--glass-blur, 22px)) saturate(1.4);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 10px 30px -14px rgba(0, 0, 0, 0.12);
+}
+
+:root[data-mode="dark"][data-backdrop]:not([data-backdrop="clean"]) .a2ui-surface {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 14px 34px -14px rgba(0, 0, 0, 0.52);
 }
 
 .a2ui-surface.dismissed {
   background: color-mix(in srgb, var(--surface) 60%, var(--canvas));
   opacity: 0.72;
-  padding: 10px 14px;
+  padding: 12px 16px;
 }
 
 .a2ui-row {
   display: flex;
   flex-direction: row;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
+}
+
+.a2ui-row.a2ui-metrics-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 10px;
 }
 
 .a2ui-column {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
 }
 
 .a2ui-list {
   display: flex;
-  gap: 8px;
+  gap: 10px;
 }
 .a2ui-list.vertical {
   flex-direction: column;
@@ -44,16 +77,20 @@
 }
 
 .a2ui-card {
-  padding: 12px 14px;
-  border-radius: calc(var(--radius) - 2px);
-  background: color-mix(in srgb, var(--surface) 75%, var(--canvas));
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--sunken) 75%, var(--surface));
   border: 1px solid var(--line);
+}
+
+:root[data-backdrop]:not([data-backdrop="clean"]) .a2ui-card {
+  background: color-mix(in srgb, var(--sunken) 62%, transparent);
 }
 
 .a2ui-text {
   margin: 0;
   font-size: calc(14px * var(--text-scale));
-  line-height: 1.45;
+  line-height: 1.48;
   color: var(--ink);
   overflow-wrap: anywhere;
 }
@@ -62,20 +99,26 @@
   color: var(--muted);
 }
 .a2ui-text.h1 {
-  font-family: var(--font-display);
-  font-size: calc(19px * var(--text-scale));
+  font-family: var(--a2ui-font-display);
+  font-size: calc(20px * var(--text-scale));
   font-weight: 700;
+  letter-spacing: -0.022em;
+  line-height: 1.24;
 }
 .a2ui-text.h2 {
-  font-family: var(--font-display);
-  font-size: calc(16.5px * var(--text-scale));
+  font-family: var(--a2ui-font-display);
+  font-size: calc(17px * var(--text-scale));
   font-weight: 700;
+  letter-spacing: -0.018em;
+  line-height: 1.28;
 }
 .a2ui-text.h3,
 .a2ui-text.h4,
 .a2ui-text.h5 {
+  font-family: var(--a2ui-font-display);
   font-size: calc(14.5px * var(--text-scale));
   font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 .a2ui-image {
@@ -123,26 +166,51 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 7px 13px;
-  border-radius: 8px;
+  gap: 7px;
+  padding: 9px 18px;
+  border-radius: 999px;
+  font-family: var(--a2ui-font-display);
   font-size: calc(13px * var(--text-scale));
   font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
   cursor: pointer;
   border: 1px solid var(--line);
   background: var(--sunken);
   color: var(--ink);
+  transition:
+    transform 130ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    opacity 150ms ease;
+}
+.a2ui-btn:hover:not(:disabled) {
+  border-color: var(--line-strong, var(--line));
+  background: color-mix(in srgb, var(--sunken) 84%, var(--ink) 6%);
+}
+.a2ui-btn:active:not(:disabled) {
+  transform: scale(0.96);
 }
 .a2ui-btn.primary {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--on-accent);
+  box-shadow: 0 2px 8px -2px color-mix(in srgb, var(--accent) 42%, transparent);
+}
+.a2ui-btn.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 90%, #000 10%);
+  border-color: color-mix(in srgb, var(--accent) 90%, #000 10%);
 }
 .a2ui-btn.borderless {
   background: transparent;
   border-color: transparent;
   color: var(--accent-text);
-  padding: 4px 6px;
+  padding: 5px 10px;
+}
+.a2ui-btn.borderless:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  border-color: transparent;
 }
 .a2ui-btn .a2ui-text,
 .a2ui-btn .a2ui-text.caption {
@@ -152,14 +220,49 @@
   line-height: inherit;
 }
 .a2ui-btn:disabled {
-  opacity: 0.55;
+  opacity: 0.58;
   cursor: not-allowed;
+}
+.a2ui-btn.is-optimistic.is-sending {
+  opacity: 0.88;
+}
+.a2ui-btn.is-optimistic.is-sent {
+  border-color: color-mix(in srgb, #10b981 42%, var(--line));
+}
+.a2ui-btn-spinner {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  border: 2px solid color-mix(in srgb, currentColor 28%, transparent);
+  border-top-color: currentColor;
+  animation: a2ui-spin 650ms linear infinite;
+  flex-shrink: 0;
+}
+.a2ui-btn-check {
+  flex-shrink: 0;
+  animation: a2ui-pop 180ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+
+@keyframes a2ui-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes a2ui-pop {
+  0% {
+    transform: scale(0.65);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
 }
 
 .a2ui-field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
 }
 .a2ui-field-label {
   font-size: calc(12.5px * var(--text-scale));
@@ -170,13 +273,20 @@
 .a2ui-textarea {
   width: 100%;
   box-sizing: border-box;
-  padding: 7px 10px;
-  border-radius: 8px;
+  padding: 9px 12px;
+  border-radius: 12px;
   border: 1px solid var(--line);
   background: var(--canvas);
   color: var(--ink);
   font-size: calc(13.5px * var(--text-scale));
   font-family: inherit;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.a2ui-input:focus,
+.a2ui-textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
 }
 .a2ui-textarea {
   min-height: 76px;
@@ -184,30 +294,123 @@
 }
 
 .a2ui-checkbox {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-size: calc(13.5px * var(--text-scale));
+  gap: 11px;
+  font-size: calc(14px * var(--text-scale));
+  line-height: 1.4;
   cursor: pointer;
+  padding: 3px 0;
+  user-select: none;
+}
+.a2ui-checkbox-input {
+  position: absolute;
+  opacity: 0;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  cursor: pointer;
+}
+.a2ui-checkbox-box {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  border: 1.5px solid var(--line-strong, var(--line));
+  background: var(--surface);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    background-color 170ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-color 170ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 160ms cubic-bezier(0.2, 0.9, 0.3, 1.3),
+    box-shadow 160ms ease;
+}
+.a2ui-checkbox-box.is-radio {
+  border-radius: 999px;
+}
+.a2ui-checkbox:hover .a2ui-checkbox-box {
+  border-color: var(--accent);
+}
+.a2ui-checkbox-input:focus-visible + .a2ui-checkbox-box {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent);
+  border-color: var(--accent);
+}
+.a2ui-checkbox-mark {
+  width: 12px;
+  height: 12px;
+  stroke: var(--on-accent);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.a2ui-checkbox-mark path {
+  stroke-dasharray: 18;
+  stroke-dashoffset: 18;
+  transition: stroke-dashoffset 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.a2ui-checkbox-input:checked + .a2ui-checkbox-box {
+  background: var(--accent);
+  border-color: var(--accent);
+  transform: scale(1.03);
+}
+.a2ui-checkbox-input:checked + .a2ui-checkbox-box .a2ui-checkbox-mark path {
+  stroke-dashoffset: 0;
+}
+.a2ui-radio-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--on-accent);
+  transform: scale(0);
+  transition: transform 160ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+.a2ui-checkbox-input:checked + .a2ui-checkbox-box.is-radio .a2ui-radio-dot {
+  transform: scale(1);
+}
+.a2ui-checkbox-label {
+  color: var(--ink);
+  transition: color 180ms ease, opacity 180ms ease;
+}
+.a2ui-checkbox.is-checked .a2ui-checkbox-label {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--muted) 72%, transparent);
+}
+.a2ui-choice-label {
+  color: var(--ink);
+}
+.a2ui-checkbox-input:disabled ~ .a2ui-checkbox-box,
+.a2ui-checkbox-input:disabled ~ .a2ui-checkbox-label,
+.a2ui-checkbox-input:disabled ~ .a2ui-choice-label {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .a2ui-choices {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 .a2ui-choices.checkbox {
   flex-direction: column;
+  gap: 4px;
 }
 .a2ui-chip {
-  padding: 5px 11px;
+  padding: 6px 13px;
   border-radius: 999px;
   border: 1px solid var(--line);
   background: var(--canvas);
   color: var(--ink);
   font-size: calc(12.5px * var(--text-scale));
-  font-weight: 500;
+  font-weight: 600;
   cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 120ms ease;
+}
+.a2ui-chip:active:not(:disabled) {
+  transform: scale(0.96);
 }
 .a2ui-chip.selected {
   background: var(--accent);
@@ -220,6 +423,7 @@
   justify-content: space-between;
   align-items: center;
   gap: 8px;
+  font-variant-numeric: tabular-nums;
 }
 .a2ui-slider {
   width: 100%;
@@ -230,18 +434,19 @@
   display: flex;
   gap: 4px;
   border-bottom: 1px solid var(--line);
-  padding-bottom: 4px;
+  padding-bottom: 6px;
   flex-wrap: wrap;
 }
 .a2ui-tab {
-  padding: 5px 10px;
-  border-radius: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted);
   font-size: calc(13px * var(--text-scale));
   font-weight: 600;
   cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 .a2ui-tab.active {
   background: var(--sunken);
@@ -249,34 +454,110 @@
   color: var(--ink);
 }
 .a2ui-tab-panel {
-  padding-top: 8px;
+  padding-top: 10px;
 }
 
 .a2ui-modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.45);
+  background: rgba(15, 23, 42, 0.28);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 1100;
-  padding: 16px;
+  padding: 20px;
+  animation: a2ui-fade-in 170ms ease-out;
+}
+:root[data-mode="dark"] .a2ui-modal-backdrop {
+  background: rgba(0, 0, 0, 0.56);
 }
 .a2ui-modal-dialog {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 16px;
+  position: relative;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(20px) saturate(1.4);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  border: 1px solid var(--line-strong, var(--line));
+  border-radius: 22px;
+  padding: 22px 24px;
   max-width: 520px;
   width: 100%;
-  max-height: 80vh;
+  max-height: 82vh;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
+  box-shadow:
+    0 18px 48px -12px rgba(0, 0, 0, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  animation: a2ui-sheet-in 210ms cubic-bezier(0.2, 0.9, 0.25, 1);
+}
+:root[data-mode="dark"] .a2ui-modal-dialog {
+  box-shadow:
+    0 24px 56px -12px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
 .a2ui-modal-close {
-  align-self: flex-end;
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--sunken);
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, transform 120ms ease;
+}
+.a2ui-modal-close:hover {
+  background: color-mix(in srgb, var(--sunken) 78%, var(--ink) 10%);
+  color: var(--ink);
+}
+.a2ui-modal-close:active {
+  transform: scale(0.93);
+}
+.a2ui-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-right: 28px;
+}
+
+@keyframes a2ui-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes a2ui-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@media (max-width: 560px) {
+  .a2ui-modal-backdrop {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .a2ui-modal-dialog {
+    border-radius: 22px 22px 0 0;
+    max-width: 100%;
+    max-height: 86vh;
+    padding: 20px 20px 24px;
+  }
 }
 
 .a2ui-placeholder {
@@ -401,17 +682,23 @@
 .a2ui-metric {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 10px 12px;
-  border-radius: calc(var(--radius) - 2px);
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: 14px;
   border: 1px solid var(--line);
-  background: var(--sunken);
+  background: color-mix(in srgb, var(--sunken) 82%, var(--surface));
   min-width: 112px;
+  flex: 1 1 112px;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+:root[data-backdrop]:not([data-backdrop="clean"]) .a2ui-metric {
+  background: color-mix(in srgb, var(--sunken) 62%, transparent);
 }
 .a2ui-metric-label {
-  font-size: calc(11.5px * var(--text-scale));
+  font-size: calc(12px * var(--text-scale));
   color: var(--muted);
   font-weight: 500;
+  line-height: 1.3;
 }
 .a2ui-metric-value-row {
   display: flex;
@@ -419,16 +706,84 @@
   gap: 6px;
 }
 .a2ui-metric-value {
-  font-size: calc(20px * var(--text-scale));
+  font-family: var(--a2ui-font-display);
+  font-size: calc(26px * var(--text-scale));
   font-weight: 700;
   color: var(--ink);
-  letter-spacing: -0.02em;
+  letter-spacing: -0.03em;
+  line-height: 1.08;
+  font-variant-numeric: tabular-nums;
+}
+.a2ui-metric.tone-warning {
+  background: color-mix(in srgb, #f59e0b 11%, var(--surface));
+  border-color: color-mix(in srgb, #f59e0b 36%, var(--line));
+}
+.a2ui-metric.tone-warning .a2ui-metric-value {
+  color: #b76a09;
+}
+.a2ui-metric.tone-warning .a2ui-metric-label {
+  color: #8f5610;
+}
+:root[data-mode="dark"] .a2ui-metric.tone-warning {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.32);
+}
+:root[data-mode="dark"] .a2ui-metric.tone-warning .a2ui-metric-value {
+  color: #fbbf24;
+}
+:root[data-mode="dark"] .a2ui-metric.tone-warning .a2ui-metric-label {
+  color: #eab364;
+}
+.a2ui-metric.tone-positive {
+  background: color-mix(in srgb, #10b981 10%, var(--surface));
+  border-color: color-mix(in srgb, #10b981 34%, var(--line));
+}
+.a2ui-metric.tone-positive .a2ui-metric-value {
+  color: #15803d;
+}
+.a2ui-metric.tone-positive .a2ui-metric-label {
+  color: #1c6b3a;
+}
+:root[data-mode="dark"] .a2ui-metric.tone-positive {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.3);
+}
+:root[data-mode="dark"] .a2ui-metric.tone-positive .a2ui-metric-value {
+  color: #4ade80;
+}
+:root[data-mode="dark"] .a2ui-metric.tone-positive .a2ui-metric-label {
+  color: #86efac;
+}
+.a2ui-metric.tone-negative {
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+  border-color: color-mix(in srgb, var(--danger) 32%, var(--line));
+}
+.a2ui-metric.tone-negative .a2ui-metric-value {
+  color: var(--danger);
+}
+:root[data-mode="dark"] .a2ui-metric.tone-negative {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.32);
+}
+:root[data-mode="dark"] .a2ui-metric.tone-negative .a2ui-metric-value {
+  color: #f87171;
+}
+.a2ui-metric.tone-accent {
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--line));
+}
+.a2ui-metric.tone-accent .a2ui-metric-value {
+  color: var(--accent-text, var(--accent));
+}
+:root[data-mode="dark"] .a2ui-metric.tone-accent {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 34%, transparent);
 }
 
 .a2ui-progress {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 .a2ui-progress-track {
   height: 7px;
@@ -449,9 +804,9 @@
 .a2ui-chart {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: calc(var(--radius) - 2px);
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 14px;
   border: 1px solid var(--line);
   background: var(--sunken);
 }
@@ -513,8 +868,8 @@
 }
 .a2ui-table-group {
   border: 1px solid var(--line);
-  border-radius: calc(var(--radius) - 2px);
-  padding: 10px 12px;
+  border-radius: 14px;
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -545,12 +900,13 @@
 .a2ui-table-frame {
   overflow-x: auto;
   border: 1px solid var(--line);
-  border-radius: calc(var(--radius) - 2px);
+  border-radius: 14px;
 }
 .a2ui-table {
   width: 100%;
   border-collapse: collapse;
   font-size: calc(12.5px * var(--text-scale));
+  font-variant-numeric: tabular-nums;
 }
 .a2ui-table th,
 .a2ui-table td {
@@ -588,14 +944,23 @@
 .a2ui-botkins-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px 14px;
-  border-radius: calc(var(--radius) - 2px);
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 14px;
   border: 1px solid var(--line);
-  background: var(--surface);
+  background: color-mix(in srgb, var(--sunken) 55%, var(--surface));
+  transition: background-color 180ms ease, border-color 180ms ease;
 }
 .a2ui-approval-card.status-pending {
   border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+}
+.a2ui-approval-card.status-approved {
+  background: color-mix(in srgb, #10b981 8%, var(--surface));
+  border-color: color-mix(in srgb, #10b981 36%, var(--line));
+}
+.a2ui-approval-card.status-rejected {
+  background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+  border-color: color-mix(in srgb, var(--danger) 36%, var(--line));
 }
 .a2ui-botkins-card-head {
   display: flex;
@@ -605,7 +970,8 @@
   flex-wrap: wrap;
 }
 .a2ui-botkins-card-title {
-  font-size: calc(13.5px * var(--text-scale));
+  font-family: var(--a2ui-font-display);
+  font-size: calc(14px * var(--text-scale));
   font-weight: 600;
   color: var(--ink);
 }
@@ -616,8 +982,8 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 8px;
-  border-radius: calc(var(--radius) - 2px);
+  padding: 10px;
+  border-radius: 14px;
   border: 1px solid var(--line);
   background: var(--sunken);
 }

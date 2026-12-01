@@ -569,7 +569,128 @@ test("Desktop A2uiSurface openSpace enforces ACL, works in readOnly mode, and ro
 test("Desktop spaces.css defines .panel-highlighted and a2uiSurface.css elevates .a2ui-modal-backdrop", () => {
   const a2uiCss = readFileSync(new URL("../src/a2uiSurface.css", import.meta.url), "utf8");
   assert.match(a2uiCss, /\.a2ui-modal-backdrop\s*\{[^}]*z-index:\s*1100/s);
+  assert.match(a2uiCss, /\.a2ui-modal-backdrop\s*\{[^}]*backdrop-filter:\s*blur\(12px\)/s);
+  assert.match(a2uiCss, /\.a2ui-metric\.tone-warning\s*\{/);
+  assert.match(a2uiCss, /\.a2ui-checkbox-mark\s*\{/);
   const spacesCss = readFileSync(new URL("../src/spaces.css", import.meta.url), "utf8");
   assert.match(spacesCss, /\.today-panel\.panel-highlighted\s*\{[^}]*box-shadow:[^;]*var\(--accent\)/s);
+});
+
+test("Desktop A2uiSurface Phase 1: root Card unwrap, equal-width Metric row, zero-LLM CheckBox/ChoicePicker sync, and optimistic ApprovalCard", async () => {
+  const prevWin = globalThis.window;
+  globalThis.window = { botkins: {} };
+  try {
+    const patches = [];
+    const actions = [];
+    let resolveApprove;
+    const surface = {
+      surfaceId: "desk-phase1",
+      catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+      sendDataModel: true,
+      dataModel: { done: false, filter: ["all"] },
+      components: [
+        { id: "root", component: "Card", child: "col" },
+        { id: "col", component: "Column", children: ["metrics", "chk", "picker", "ap"] },
+        { id: "metrics", component: "Row", children: ["m1", "m2"] },
+        { id: "m1", component: "Metric", label: "Ready", value: "4", tone: "positive" },
+        { id: "m2", component: "Metric", label: "Needs you", value: "2", tone: "warning" },
+        { id: "chk", component: "CheckBox", label: "Review PR", value: { "@path": "/done" } },
+        {
+          id: "picker",
+          component: "ChoicePicker",
+          variant: "mutuallyExclusive",
+          displayStyle: "chips",
+          value: { "@path": "/filter" },
+          options: [
+            { label: "All", value: "all" },
+            { label: "Urgent", value: "urgent" },
+          ],
+        },
+        {
+          id: "ap",
+          component: "ApprovalCard",
+          title: "Deploy prod",
+          status: "pending",
+          approveAction: { event: { name: "approve_deploy" } },
+          rejectAction: { event: { name: "reject_deploy" } },
+        },
+      ],
+    };
+
+    // SSR check: root Card unwrapped (no .a2ui-card wrapper), equal-width metric row, warning tone, custom CheckBox SVG
+    const html = renderToStaticMarkup(
+      React.createElement(A2uiSurface, {
+        chatId: "chat-1",
+        surface,
+        rich: true,
+        onAction: async () => {},
+        onPatchData: async () => {},
+      }),
+    );
+    assert.doesNotMatch(html, /class="a2ui-card"/, "Root Card must unwrap to avoid double-bordered nesting");
+    assert.match(html, /class="a2ui-row a2ui-metrics-row"/, "All-Metric Row gets equal-width grid class");
+    assert.match(html, /class="a2ui-metric tone-warning"/, "Warning metric carries semantic tone class");
+    assert.match(html, /class="a2ui-checkbox-mark"/, "CheckBox renders custom animated SVG checkmark");
+
+    // Interactive check: CheckBox and ChoicePicker call onPatchData (zero LLM turns) and ApprovalCard updates optimistically
+    const props = {
+      chatId: "chat-1",
+      surface,
+      rich: true,
+      onPatchData: async (_chatId, payload) => {
+        patches.push(payload);
+      },
+      onAction: async (_chatId, payload) => {
+        actions.push(payload);
+        await new Promise((r) => {
+          resolveApprove = r;
+        });
+      },
+    };
+
+    interactiveMod.__resetHooks();
+    const render = () => {
+      interactiveMod.__beginRender();
+      const tree = interactiveMod.A2uiSurface(props);
+      interactiveMod.__flushEffects();
+      return tree;
+    };
+
+    let tree = render();
+    const checkInput = findElements(tree, (el) => el.type === "input" && el.props?.type === "checkbox")[0];
+    assert.ok(checkInput);
+    checkInput.props.onChange({ target: { checked: true } });
+    await Promise.resolve();
+    tree = render();
+    assert.equal(patches.length, 1);
+    assert.deepEqual(patches[0], { version: "1.0", surfaceId: "desk-phase1", path: "/done", value: true });
+    assert.equal(actions.length, 0, "CheckBox mutation must not call onAction");
+    assert.ok(findElements(tree, (el) => typeof el.props?.className === "string" && el.props.className.includes("a2ui-checkbox is-checked")).length > 0);
+
+    const urgentChip = findElements(tree, (el) => el.type === "button" && collectText(el) === "Urgent")[0];
+    assert.ok(urgentChip);
+    urgentChip.props.onClick();
+    await Promise.resolve();
+    tree = render();
+    assert.equal(patches.length, 2);
+    assert.deepEqual(patches[1], { version: "1.0", surfaceId: "desk-phase1", path: "/filter", value: ["urgent"] });
+    assert.equal(actions.length, 0, "ChoicePicker mutation must not call onAction");
+
+    // Optimistic ApprovalCard flips immediately before the action resolves
+    const approveBtn = findElements(tree, (el) => el.type === "button" && collectText(el) === "Approve")[0];
+    assert.ok(approveBtn);
+    approveBtn.props.onClick();
+    tree = render();
+    assert.equal(actions.length, 1);
+    assert.ok(
+      findElements(tree, (el) => typeof el.props?.className === "string" && el.props.className.includes("a2ui-approval-card status-approved")).length > 0,
+      "ApprovalCard should transition immediately to optimistic approved state",
+    );
+    resolveApprove?.();
+    await new Promise((r) => setTimeout(r, 0));
+  } finally {
+    interactiveMod.__resetHooks();
+    globalThis.window = prevWin;
+  }
 });
 

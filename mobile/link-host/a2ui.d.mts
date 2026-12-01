@@ -187,3 +187,10 @@ export function validateA2uiActionPayload(payload: unknown): {
   isBuiltin: boolean;
 };
 export function validateA2uiFunctionRpcPayload(payload: unknown): any;
+export function validateA2uiPatchDataPayload(payload: unknown): {
+  version: "1.0";
+  surfaceId: string;
+  patches: Array<{ path: string; value: any }>;
+  path?: string;
+  value?: any;
+};
