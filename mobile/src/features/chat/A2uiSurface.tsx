@@ -174,9 +174,51 @@ type RenderCtx = {
   scopePath: string;
   itemIndex?: number;
   modalOpener?: () => void;
+  suppressTriggerAction?: boolean;
   inDeck?: boolean;
   onDeckStepComplete?: (outcome?: "done" | "skipped" | "confirmed" | "dismissed") => void;
 };
+
+function normalizeHeroCheckStatus(raw: string): "pass" | "fail" | "running" | "neutral" {
+  const s = raw.trim().toLowerCase();
+  if (!s) return "neutral";
+  if (
+    s === "fail" ||
+    s === "failed" ||
+    s === "failure" ||
+    s === "error" ||
+    s === "errored" ||
+    s === "negative" ||
+    s === "cancelled" ||
+    s === "canceled" ||
+    s === "timed_out" ||
+    s === "action_required"
+  ) {
+    return "fail";
+  }
+  if (
+    s === "pass" ||
+    s === "passed" ||
+    s === "success" ||
+    s === "succeeded" ||
+    s === "ok" ||
+    s === "positive" ||
+    s === "green"
+  ) {
+    return "pass";
+  }
+  if (
+    s === "running" ||
+    s === "pending" ||
+    s === "in_progress" ||
+    s === "queued" ||
+    s === "waiting" ||
+    s === "warning"
+  ) {
+    return "running";
+  }
+  return "neutral";
+}
 
 type AccessibleSpace = {
   id: string;
@@ -531,11 +573,14 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
   const [deckReviewMode, setDeckReviewMode] = useState<Record<string, boolean>>({});
   const [deckWidths, setDeckWidths] = useState<Record<string, number>>({});
   const deckScrollRefs = useRef<Map<string, { scrollTo?: (opts: { x: number; animated?: boolean }) => void } | null>>(new Map());
+  const prevDeckStatusesRef = useRef<Record<string, string[]>>({});
   const [choiceFilter, setChoiceFilter] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [optimisticButtons, setOptimisticButtons] = useState<Record<string, "sending" | "sent">>({});
   const [optimisticApprovals, setOptimisticApprovals] = useState<Record<string, "approved" | "rejected">>({});
-  const [pendingConfirm, setPendingConfirm] = useState<Record<string, { prompt: string; confirmLabel: string; tone: "warning" | "negative" }>>({});
+  const [pendingConfirm, setPendingConfirm] = useState<
+    Record<string, { prompt: string; confirmLabel: string; tone: "warning" | "negative"; optionId?: string }>
+  >({});
   const [activeSchedule, setActiveSchedule] = useState<Record<string, string>>({});
   const [localSelections, setLocalSelections] = useState<Record<string, string>>({});
   const [localCheckDone, setLocalCheckDone] = useState<Record<string, boolean>>({});
@@ -672,12 +717,40 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
     });
   };
 
+  const resolveDeckStepStatus = (
+    step: Record<string, unknown>,
+    idx: number,
+    compKey: string,
+    completedData: unknown,
+    model: Record<string, unknown>,
+    ctx: RenderCtx,
+  ): string => {
+    const stepId = String(step.id ?? idx);
+    const stepStatusPtr = boundPathOf(step.status, ctx.scopePath);
+    const mapStatus = (() => {
+      if (Array.isArray(completedData) && completedData.includes(stepId)) return "done";
+      if (completedData && typeof completedData === "object" && !Array.isArray(completedData)) {
+        const v = (completedData as Record<string, unknown>)[stepId];
+        if (typeof v === "string" && v.trim()) return v.trim();
+        if (v === true) return "done";
+      }
+      return "";
+    })();
+    const localSt = localDeckStatus[`${compKey}:${stepId}`] || "";
+    const rawStepStatus = step.status !== undefined ? resolveDynamicString(step.status, model, ctx).trim() : "";
+    if (stepStatusPtr) {
+      return rawStepStatus || mapStatus || localSt || "pending";
+    }
+    if (isCardDeckStepResolved(rawStepStatus)) return rawStepStatus;
+    return mapStatus || localSt || rawStepStatus || "pending";
+  };
+
   const persistPointerPatches = async (
     patches: Array<{ path: string; value: unknown }>,
     rollbackOverrides?: Record<string, unknown>,
-  ) => {
+  ): Promise<boolean> => {
     const valid = patches.filter((p) => typeof p.path === "string" && p.path.startsWith("/"));
-    if (!valid.length) return;
+    if (!valid.length) return true;
     const currentSnapshot = dataModelRef.current;
     const prevVals = valid.map((p) => ({
       path: p.path,
@@ -692,7 +765,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         nextSnapshot = setDataAtPointer(nextSnapshot, p.path, p.value) as Record<string, unknown>;
       }
     } catch {
-      return;
+      return false;
     }
     dataModelRef.current = nextSnapshot;
     setDataModel(nextSnapshot);
@@ -705,6 +778,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
     try {
       if (onPatchData) await onPatchData(chatId, payload);
       else await chatA2uiPatchData(chatId, payload);
+      return true;
     } catch (e) {
       setDataModel((cur) => {
         let rolled = cur;
@@ -720,16 +794,73 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         return rolled;
       });
       setError(e instanceof Error ? e.message : String(e));
+      return false;
     }
   };
 
-  const persistPointerPatch = async (pointer: string | null, nextVal: unknown, rollbackVal?: { has: boolean; value: unknown }) => {
-    if (!pointer) return;
-    await persistPointerPatches(
+  const persistPointerPatch = async (pointer: string | null, nextVal: unknown, rollbackVal?: { has: boolean; value: unknown }): Promise<boolean> => {
+    if (!pointer) return true;
+    return persistPointerPatches(
       [{ path: pointer, value: nextVal }],
       rollbackVal?.has ? { [pointer]: rollbackVal.value } : undefined,
     );
   };
+
+  // Reconcile CardDeck active index when a live dataModel update resolves the currently active step.
+  useEffect(() => {
+    for (const comp of surface.components ?? []) {
+      if (!comp || comp.component !== "CardDeck" || !Array.isArray(comp.steps)) continue;
+      const steps = (comp.steps as Array<Record<string, unknown>>).filter((s) => Boolean(s) && typeof s === "object");
+      if (steps.length === 0) continue;
+      const ctx: RenderCtx = { scopePath: "" };
+      const compKey = scopedId(comp.id, "");
+      const activeIndexPtr = boundPathOf(comp.activeIndex, "");
+      const completedPath =
+        typeof comp.completedPath === "string" && comp.completedPath.startsWith("/") ? comp.completedPath : null;
+      const completedData = completedPath ? getDataAtPointer(dataModel, completedPath, undefined) : null;
+      const autoAdvance = comp.autoAdvance !== undefined ? resolveDynamicBoolean(comp.autoAdvance, dataModel, ctx) : true;
+      const statuses = steps.map((step, idx) =>
+        resolveDeckStepStatus(step, idx, compKey, completedData, dataModel, ctx),
+      );
+      const prevStatuses = prevDeckStatusesRef.current[compKey];
+      prevDeckStatusesRef.current[compKey] = statuses;
+      if (!prevStatuses || !autoAdvance || deckReviewMode[compKey]) continue;
+
+      const rawActiveIdx = activeIndexPtr
+        ? Math.trunc(resolveDynamicNumber(comp.activeIndex, dataModel, ctx))
+        : compKey in localDeckIndex
+          ? localDeckIndex[compKey]
+          : comp.activeIndex !== undefined
+            ? Math.trunc(resolveDynamicNumber(comp.activeIndex, dataModel, ctx))
+            : 0;
+      const clampedIdx = Math.max(0, Math.min(steps.length - 1, Number.isFinite(rawActiveIdx) ? rawActiveIdx : 0));
+      const wasResolved = prevStatuses[clampedIdx] !== undefined && isCardDeckStepResolved(prevStatuses[clampedIdx]);
+      const nowResolved = statuses[clampedIdx] !== undefined && isCardDeckStepResolved(statuses[clampedIdx]);
+      if (!wasResolved && nowResolved) {
+        const nextPending = findNextPendingCardDeckIndex(statuses, clampedIdx);
+        if (nextPending >= 0 && nextPending !== clampedIdx) {
+          if (activeIndexPtr) void persistPointerPatch(activeIndexPtr, nextPending);
+          else setLocalDeckIndex((prev) => ({ ...prev, [compKey]: nextPending }));
+          const measuredWidth = deckWidths[compKey] || Math.max(260, Math.min(screen.width - 40, 420));
+          const slideGap = 10;
+          const peekWidth = steps.length > 1 ? Math.max(18, Math.round(measuredWidth * 0.08)) : 0;
+          const slideWidth = steps.length > 1 ? Math.max(220, measuredWidth - peekWidth - slideGap) : measuredWidth;
+          const snapInterval = slideWidth + slideGap;
+          const scroller = deckScrollRefs.current.get(compKey);
+          if (scroller && typeof scroller.scrollTo === "function") {
+            scroller.scrollTo({ x: nextPending * snapInterval, animated: true });
+          }
+        } else if (nextPending < 0 && statuses.every((st) => isCardDeckStepResolved(st))) {
+          setDeckReviewMode((prev) => {
+            if (!(compKey in prev)) return prev;
+            const copy = { ...prev };
+            delete copy[compKey];
+            return copy;
+          });
+        }
+      }
+    }
+  }, [dataModel, surface.components]);
 
   const scheduleSliderCommit = (key: string, fn: () => void, delayMs = 250) => {
     const existing = sliderTimersRef.current.get(key);
@@ -819,14 +950,20 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
     (onOpenSpace ?? openSpace)(resolved.id, panel);
   };
 
-  const triggerAction = async (comp: A2uiComponent, actionObj: any, ctx: RenderCtx): Promise<boolean> => {
+  const triggerAction = async (
+    comp: A2uiComponent,
+    actionObj: any,
+    ctx: RenderCtx,
+    modelOverride?: Record<string, unknown>,
+  ): Promise<boolean> => {
     if (!actionObj || typeof actionObj !== "object") return false;
+    const activeModel = modelOverride ?? dataModelRef.current;
     if (actionObj.functionCall) {
       const fn = actionObj.functionCall as { "@call": string; catalogId?: string; args?: Record<string, unknown> };
       const fnName = fn["@call"];
       const catalogId = fn.catalogId || comp["@catalogId"] || surface.catalogId || A2UI_BASIC_CATALOG_ID;
       if (fnName === "openUrl") {
-        const url = resolveDynamicString(fn.args?.url, dataModel, ctx);
+        const url = resolveDynamicString(fn.args?.url, activeModel, ctx);
         const spaceLink = parseSpaceDeepLink(url);
         if (spaceLink) {
           handleOpenSpace(spaceLink.space, spaceLink.panel);
@@ -836,13 +973,13 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         return true;
       }
       if (fnName === "openSpace") {
-        const rawSpace = resolveDynamicValue(fn.args?.space, dataModel, ctx);
-        const rawPanel = fn.args?.panel !== undefined ? resolveDynamicValue(fn.args.panel, dataModel, ctx) : undefined;
+        const rawSpace = resolveDynamicValue(fn.args?.space, activeModel, ctx);
+        const rawPanel = fn.args?.panel !== undefined ? resolveDynamicValue(fn.args.panel, activeModel, ctx) : undefined;
         handleOpenSpace(rawSpace, rawPanel);
         return true;
       }
       if (fnName === "copyToClipboard") {
-        const text = resolveDynamicString(fn.args?.text, dataModel, ctx);
+        const text = resolveDynamicString(fn.args?.text, activeModel, ctx);
         try {
           await copyTextValue(text, comp.id);
           setError("");
@@ -864,7 +1001,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
       const resolvedArgs: Record<string, unknown> = {};
       if (fn.args && typeof fn.args === "object") {
         for (const [k, v] of Object.entries(fn.args)) {
-          resolvedArgs[k] = resolveDynamicValue(v, dataModel, ctx);
+          resolvedArgs[k] = resolveDynamicValue(v, activeModel, ctx);
         }
       }
       const callId = `${surface.surfaceId}:${comp.id}:${fnName}:${Date.now()}`;
@@ -878,7 +1015,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
           surfaceId: surface.surfaceId,
           functionCallId: callId,
           callFunction: { "@call": fnName, catalogId, args: resolvedArgs },
-          ...(surface.sendDataModel ? { dataModel } : {}),
+          ...(surface.sendDataModel ? { dataModel: activeModel } : {}),
         });
         markOptimisticButton(comp.id, "sent");
         haptic?.success?.();
@@ -893,13 +1030,13 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
     }
     if (!actionObj.event || busyId) return false;
 
-    const checkErrors = evaluateChecks(comp, dataModel, ctx);
+    const checkErrors = evaluateChecks(comp, activeModel, ctx);
     if (checkErrors.length) {
       setError(checkErrors[0]);
       return false;
     }
 
-    const resolved = resolveActionEvent(actionObj, dataModel, ctx);
+    const resolved = resolveActionEvent(actionObj, activeModel, ctx);
     if (!resolved) return false;
     const actionId = `${surface.surfaceId}:${comp.id}:${resolved.name}:${ctx.itemIndex ?? 0}`;
     const payload: A2uiActionPayload = {
@@ -911,7 +1048,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
       ...(resolved.userMessage ? { userMessage: resolved.userMessage } : {}),
       timestamp: new Date().toISOString(),
       context: resolved.context,
-      ...(surface.sendDataModel ? { dataModel } : {}),
+      ...(surface.sendDataModel ? { dataModel: activeModel } : {}),
     };
 
     setBusyId(comp.id);
@@ -1093,7 +1230,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         ? tpl.path.replace(/\/$/, "")
         : `${ctx.scopePath.replace(/\/$/, "")}/${tpl.path}`;
       return arr.slice(0, 50).map((_, idx) => (
-        <View key={`${tpl.componentId}-${idx}`} style={itemStyle}>{renderNode(tpl.componentId, { scopePath: `${base}/${idx}`, itemIndex: idx }, depth + 1)}</View>
+        <View key={`${tpl.componentId}-${idx}`} style={itemStyle}>{renderNode(tpl.componentId, { ...ctx, scopePath: `${base}/${idx}`, itemIndex: idx }, depth + 1)}</View>
       ));
     }
     return null;
@@ -3518,20 +3655,8 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         const completeActionLabel =
           comp.completeActionLabel !== undefined ? resolveDynamicString(comp.completeActionLabel, dataModel, ctx) : "";
 
-        const getStepStatus = (step: Record<string, unknown>, idx: number): string => {
-          const stepId = String(step.id ?? idx);
-          if (step.status !== undefined) {
-            const s = resolveDynamicString(step.status, dataModel, ctx).trim();
-            if (s) return s;
-          }
-          if (Array.isArray(completedData) && completedData.includes(stepId)) return "done";
-          if (completedData && typeof completedData === "object" && !Array.isArray(completedData)) {
-            const v = (completedData as Record<string, unknown>)[stepId];
-            if (typeof v === "string" && v.trim()) return v.trim();
-            if (v === true) return "done";
-          }
-          return localDeckStatus[`${compKey}:${stepId}`] || "pending";
-        };
+        const getStepStatus = (step: Record<string, unknown>, idx: number): string =>
+          resolveDeckStepStatus(step, idx, compKey, completedData, dataModel, ctx);
 
         const statuses = steps.map((step, idx) => getStepStatus(step, idx));
         const resolvedFlags = statuses.map((s) => isCardDeckStepResolved(s));
@@ -3791,17 +3916,102 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                   })}
                 </View>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8, marginTop: 2 }}>
-                  {Boolean(comp.completeAction) && !isNoopA2uiAction(comp.completeAction) && (
-                    <Button
-                      title={completeActionLabel || "Continue"}
-                      variant="primary"
-                      size="sm"
-                      style={{ borderRadius: 999 }}
-                      disabled={busyId !== null}
-                      onPress={() => void triggerAction({ ...comp, id: `${comp.id}:complete` }, comp.completeAction, ctx)}
-                      accessibilityLabel={completeActionLabel || "Continue"}
-                    />
-                  )}
+                  {Boolean(comp.completeAction) && !isNoopA2uiAction(comp.completeAction) && (() => {
+                    const completeConfirmKey = `${compKey}:complete`;
+                    const completeConfirmCfg = resolveActionConfirmConfig(
+                      {
+                        action: comp.completeAction,
+                        label: completeActionLabel || "Continue",
+                        title: title || completeTitle,
+                        id: `${comp.id}:complete`,
+                        tone: typeof comp.tone === "string" ? comp.tone : undefined,
+                        confirm: comp.confirm,
+                      },
+                      dataModel,
+                      ctx,
+                    );
+                    const activeCompleteConfirm = pendingConfirm[completeConfirmKey];
+                    if (activeCompleteConfirm) {
+                      const warnPal = metricTonePalette(activeCompleteConfirm.tone, colors, dark);
+                      return (
+                        <View
+                          style={{
+                            width: "100%",
+                            flexDirection: "row",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            flexWrap: "wrap",
+                            gap: 8,
+                            padding: 9,
+                            borderRadius: 12,
+                            borderWidth: 1,
+                            borderColor: warnPal.border,
+                            backgroundColor: warnPal.bg,
+                          }}
+                        >
+                          <T variant="caption" weight="600" style={{ flex: 1, minWidth: 120 }}>
+                            {activeCompleteConfirm.prompt}
+                          </T>
+                          <View style={{ flexDirection: "row", gap: 6 }}>
+                            <Button
+                              title={activeCompleteConfirm.confirmLabel}
+                              variant="primary"
+                              size="sm"
+                              style={{ borderRadius: 999 }}
+                              disabled={busyId !== null}
+                              accessibilityLabel={activeCompleteConfirm.confirmLabel}
+                              onPress={() => {
+                                setPendingConfirm((prev) => {
+                                  const copy = { ...prev };
+                                  delete copy[completeConfirmKey];
+                                  return copy;
+                                });
+                                void triggerAction({ ...comp, id: `${comp.id}:complete` }, comp.completeAction, ctx);
+                              }}
+                            />
+                            <Button
+                              title="Cancel"
+                              variant="secondary"
+                              size="sm"
+                              style={{ borderRadius: 999 }}
+                              accessibilityLabel="Cancel confirmation"
+                              onPress={() =>
+                                setPendingConfirm((prev) => {
+                                  const copy = { ...prev };
+                                  delete copy[completeConfirmKey];
+                                  return copy;
+                                })
+                              }
+                            />
+                          </View>
+                        </View>
+                      );
+                    }
+                    return (
+                      <Button
+                        title={completeActionLabel || "Continue"}
+                        variant="primary"
+                        size="sm"
+                        style={{ borderRadius: 999 }}
+                        disabled={busyId !== null}
+                        onPress={() => {
+                          if (completeConfirmCfg) {
+                            setPendingConfirm((prev) => ({
+                              ...prev,
+                              [completeConfirmKey]: {
+                                prompt: completeConfirmCfg.prompt,
+                                confirmLabel: completeConfirmCfg.confirmLabel,
+                                tone: completeConfirmCfg.tone === "negative" ? "negative" : "warning",
+                              },
+                            }));
+                            return;
+                          }
+                          void triggerAction({ ...comp, id: `${comp.id}:complete` }, comp.completeAction, ctx);
+                        }}
+                        accessibilityLabel={completeActionLabel || "Continue"}
+                      />
+                    );
+                  })()}
                   <Button
                     title="Review steps"
                     variant="secondary"
@@ -3995,7 +4205,9 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         const additions = comp.additions !== undefined ? resolveDynamicNumber(comp.additions, dataModel, ctx) : null;
         const deletions = comp.deletions !== undefined ? resolveDynamicNumber(comp.deletions, dataModel, ctx) : null;
         const rawItems = comp.items !== undefined ? resolveDynamicValue(comp.items, dataModel, ctx) : null;
-        const items = Array.isArray(rawItems) ? (rawItems as Array<Record<string, unknown>>) : [];
+        const items = Array.isArray(rawItems)
+          ? rawItems.filter((it): it is Record<string, unknown> => Boolean(it) && typeof it === "object" && !Array.isArray(it))
+          : [];
 
         return (
           <View
@@ -4204,9 +4416,16 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                   <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
                     {items.map((it, idx) => {
                       const label = resolveDynamicString(it.label ?? it.title, dataModel, ctx);
-                      const status = it.status !== undefined ? resolveDynamicString(it.status, dataModel, ctx) : "pass";
-                      const isFail = status === "fail" || status === "failed" || status === "negative";
-                      const isPending = status === "pending" || status === "running";
+                      const status = it.status !== undefined ? resolveDynamicString(it.status, dataModel, ctx) : "";
+                      const norm = normalizeHeroCheckStatus(status);
+                      const dotColor =
+                        norm === "fail"
+                          ? colors.danger
+                          : norm === "pass"
+                            ? "#10B981"
+                            : norm === "running"
+                              ? "#F59E0B"
+                              : colors.muted;
                       return (
                         <View
                           key={String(it.id ?? idx)}
@@ -4227,7 +4446,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                               width: 7,
                               height: 7,
                               borderRadius: 999,
-                              backgroundColor: isFail ? colors.danger : isPending ? "#F59E0B" : "#10B981",
+                              backgroundColor: dotColor,
                             }}
                           />
                           <T variant="caption" weight="600">
@@ -4289,11 +4508,21 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10, justifyContent: "space-around" }}>
                 {items.map((it, idx) => {
                   const label = resolveDynamicString(it.label ?? it.title, dataModel, ctx);
-                  const val = it.value !== undefined ? resolveDynamicString(it.value, dataModel, ctx) : "";
-                  const pct =
-                    it.progress !== undefined
-                      ? Math.max(0, Math.min(100, resolveDynamicNumber(it.progress, dataModel, ctx)))
+                  const hasProgress = it.progress !== undefined;
+                  const hasValue = it.value !== undefined;
+                  const curNum = hasValue ? resolveDynamicNumber(it.value, dataModel, ctx) : 0;
+                  const maxNum = Math.max(1, resolveDynamicNumber(it.max ?? 100, dataModel, ctx) || 100);
+                  const pct = hasProgress
+                    ? Math.max(0, Math.min(100, resolveDynamicNumber(it.progress, dataModel, ctx)))
+                    : hasValue
+                      ? Math.max(0, Math.min(100, (curNum / maxNum) * 100))
                       : 0;
+                  const val = hasValue ? resolveDynamicString(it.value, dataModel, ctx) : "";
+                  const unit = it.unit !== undefined ? resolveDynamicString(it.unit, dataModel, ctx) : "";
+                  const centerLabel =
+                    hasValue && it.max !== undefined
+                      ? `${Math.round(pct)}%`
+                      : val || `${Math.round(pct)}%`;
                   const r = 18;
                   const circ = 2 * Math.PI * r;
                   const dashOffset = circ - (pct / 100) * circ;
@@ -4328,12 +4557,18 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                           weight="700"
                           style={{ position: "absolute", fontSize: 10, fontVariant: ["tabular-nums"] }}
                         >
-                          {val || `${Math.round(pct)}%`}
+                          {centerLabel}
                         </T>
                       </View>
                       <T variant="caption" weight="600" color="muted" numberOfLines={1}>
                         {label}
                       </T>
+                      {hasValue && it.max !== undefined && (
+                        <T variant="caption" color="muted" style={{ fontSize: 10, fontVariant: ["tabular-nums"] }}>
+                          {curNum}/{maxNum}
+                          {unit ? ` ${unit}` : ""}
+                        </T>
+                      )}
                     </View>
                   );
                 })}
@@ -4474,14 +4709,30 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
               ? resolveDynamicString(opt.confirmLabel, dataModel, ctx)
               : "";
 
-        const commitSelection = (opt: Record<string, unknown>, idx: number, shouldFireAction: boolean) => {
+        const commitSelection = async (
+          opt: Record<string, unknown>,
+          idx: number,
+          shouldFireAction: boolean,
+        ): Promise<boolean> => {
+          if (opt.disabled) return false;
           const optVal = getOptVal(opt, idx);
           const optTitle = getOptTitle(opt, idx);
           const patches: Array<{ path: string; value: unknown }> = [];
           if (selectedPtr) patches.push({ path: selectedPtr, value: optVal });
           else setLocalSelections((prev) => ({ ...prev, [compKey]: optVal }));
           if (labelPtr) patches.push({ path: labelPtr, value: optTitle });
-          if (patches.length) void persistPointerPatches(patches);
+          let nextModel = dataModelRef.current;
+          for (const p of patches) {
+            try {
+              nextModel = setDataAtPointer(nextModel, p.path, p.value) as Record<string, unknown>;
+            } catch {
+              // ignore invalid pointer
+            }
+          }
+          if (patches.length) {
+            const patchOk = await persistPointerPatches(patches);
+            if (!patchOk) return false;
+          }
           try {
             haptic?.select?.();
           } catch {}
@@ -4506,13 +4757,35 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                     },
                   }
                 : comp.action;
-            void triggerAction({ ...comp, id: `${comp.id}:${String(opt.id ?? idx)}` }, act, { ...ctx, itemIndex: idx }).then((ok) => {
-              if (ok) finishDeck();
-            });
-          } else if (shouldFireAction) {
+            const ok = await triggerAction(
+              { ...comp, id: `${comp.id}:${String(opt.id ?? idx)}` },
+              act,
+              { ...ctx, itemIndex: idx },
+              nextModel,
+            );
+            if (!ok) return false;
             finishDeck();
+            return true;
           }
+          if (shouldFireAction) finishDeck();
+          return true;
         };
+
+        const getOptionConfirmCfg = (opt: Record<string, unknown>, idx: number) =>
+          comp.action && !isNoopA2uiAction(comp.action)
+            ? resolveActionConfirmConfig(
+                {
+                  action: comp.action,
+                  label: getOptTitle(opt, idx),
+                  title: title || getOptTitle(opt, idx),
+                  id: `${comp.id}:${String(opt.id ?? idx)}`,
+                  tone: typeof comp.tone === "string" ? comp.tone : undefined,
+                  confirm: comp.confirm,
+                },
+                dataModel,
+                ctx,
+              )
+            : null;
 
         const activeBg = dark ? "#A3E635" : "#D9F99D";
         const activeBorder = dark ? "#BEF264" : "#84CC16";
@@ -4600,6 +4873,11 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         );
 
         if (presentation === "inline") {
+          const activeInlineConfirm = pendingConfirm[compKey];
+          const armedInlineIdx = activeInlineConfirm?.optionId
+            ? options.findIndex((o, i) => String(o.id ?? i) === activeInlineConfirm.optionId)
+            : -1;
+          const armedInlineOpt = armedInlineIdx >= 0 ? options[armedInlineIdx] : null;
           return (
             <View accessibilityLabel={a11yLabel || title || "Options"} style={[{ gap: 8 }, flexStyle]}>
               {(!!title || !!subtitle) && (
@@ -4616,27 +4894,119 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                   )}
                 </View>
               )}
-              {renderOptionRows(selectedVal, (opt, idx) => commitSelection(opt, idx, true))}
+              {renderOptionRows(selectedVal, (opt, idx) => {
+                const confirmCfg = getOptionConfirmCfg(opt, idx);
+                if (confirmCfg) {
+                  setPendingConfirm((prev) => ({
+                    ...prev,
+                    [compKey]: {
+                      prompt: confirmCfg.prompt,
+                      confirmLabel: confirmCfg.confirmLabel,
+                      tone: confirmCfg.tone === "negative" ? "negative" : "warning",
+                      optionId: String(opt.id ?? idx),
+                    },
+                  }));
+                  return;
+                }
+                void commitSelection(opt, idx, true);
+              })}
+              {activeInlineConfirm && armedInlineOpt && (
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: 8,
+                    padding: 9,
+                    borderRadius: 12,
+                    borderWidth: 1,
+                    borderColor: metricTonePalette(activeInlineConfirm.tone, colors, dark).border,
+                    backgroundColor: metricTonePalette(activeInlineConfirm.tone, colors, dark).bg,
+                  }}
+                >
+                  <T variant="caption" weight="600" style={{ flex: 1, minWidth: 120 }}>
+                    {activeInlineConfirm.prompt}
+                  </T>
+                  <View style={{ flexDirection: "row", gap: 6 }}>
+                    <Button
+                      title={activeInlineConfirm.confirmLabel}
+                      variant="primary"
+                      size="sm"
+                      style={{ borderRadius: 999 }}
+                      disabled={busyId !== null}
+                      accessibilityLabel={activeInlineConfirm.confirmLabel}
+                      onPress={() => {
+                        setPendingConfirm((prev) => {
+                          const copy = { ...prev };
+                          delete copy[compKey];
+                          return copy;
+                        });
+                        void commitSelection(armedInlineOpt, armedInlineIdx, true);
+                      }}
+                    />
+                    <Button
+                      title="Cancel"
+                      variant="secondary"
+                      size="sm"
+                      style={{ borderRadius: 999 }}
+                      accessibilityLabel="Cancel confirmation"
+                      onPress={() =>
+                        setPendingConfirm((prev) => {
+                          const copy = { ...prev };
+                          delete copy[compKey];
+                          return copy;
+                        })
+                      }
+                    />
+                  </View>
+                </View>
+              )}
             </View>
           );
         }
 
         // presentation === "sheet": translucent blurred bottom-sheet picker
         const isOpen = openOptionSheetId === compKey;
-        const currentSelectedOpt = options.find((opt, idx) => {
+        const firstEnabledIdx = options.findIndex((o) => !o.disabled);
+        const firstEnabledOpt = firstEnabledIdx >= 0 ? options[firstEnabledIdx] : null;
+        const currentSelectedIdx = options.findIndex((opt, idx) => {
           const ov = getOptVal(opt, idx);
           return selectedVal !== "" && (selectedVal === ov || selectedVal === String(opt.id ?? idx));
         });
-        const stagedVal = stagedSheetValue[compKey] ?? selectedVal ?? (options[0] ? getOptVal(options[0], 0) : "");
-        const stagedIdx = Math.max(
-          0,
-          options.findIndex((opt, idx) => getOptVal(opt, idx) === stagedVal || String(opt.id ?? idx) === stagedVal),
+        const currentSelectedOpt = currentSelectedIdx >= 0 ? options[currentSelectedIdx] : undefined;
+        const defaultEnabledVal =
+          currentSelectedOpt && !currentSelectedOpt.disabled
+            ? getOptVal(currentSelectedOpt, currentSelectedIdx)
+            : firstEnabledOpt
+              ? getOptVal(firstEnabledOpt, firstEnabledIdx)
+              : "";
+        const stagedVal = stagedSheetValue[compKey] ?? defaultEnabledVal;
+        const matchedStagedIdx = options.findIndex(
+          (opt, idx) => getOptVal(opt, idx) === stagedVal || String(opt.id ?? idx) === stagedVal,
         );
-        const stagedOpt = options[stagedIdx];
+        const stagedIdx =
+          matchedStagedIdx >= 0 && !options[matchedStagedIdx]?.disabled ? matchedStagedIdx : firstEnabledIdx;
+        const stagedOpt = stagedIdx >= 0 ? options[stagedIdx] : undefined;
+
+        const closeSheet = () => {
+          setPendingConfirm((prev) => {
+            if (!(compKey in prev)) return prev;
+            const copy = { ...prev };
+            delete copy[compKey];
+            return copy;
+          });
+          setOpenOptionSheetId(null);
+        };
 
         const openSheet = () => {
-          const initial = selectedVal || (options[0] ? getOptVal(options[0], 0) : "");
-          setStagedSheetValue((prev) => ({ ...prev, [compKey]: initial }));
+          setStagedSheetValue((prev) => ({ ...prev, [compKey]: defaultEnabledVal }));
+          setPendingConfirm((prev) => {
+            if (!(compKey in prev)) return prev;
+            const copy = { ...prev };
+            delete copy[compKey];
+            return copy;
+          });
           setOpenOptionSheetId(compKey);
           try {
             haptic?.select?.();
@@ -4649,7 +5019,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
             : comp.triggerLabel !== undefined
               ? resolveDynamicString(comp.triggerLabel, dataModel, ctx)
               : currentSelectedOpt
-                ? getOptTitle(currentSelectedOpt, 0)
+                ? getOptTitle(currentSelectedOpt, currentSelectedIdx)
                 : title || "Choose an option";
 
         let confirmLabel = "Confirm";
@@ -4679,11 +5049,27 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
 
         const triggerVariant = comp.triggerVariant === "row" ? "row" : "button";
         const triggerChildId = typeof comp.trigger === "string" ? comp.trigger : "";
+        const triggerComp = triggerChildId ? byId.get(triggerChildId) : null;
+        const stagedConfirmCfg = stagedOpt ? getOptionConfirmCfg(stagedOpt, stagedIdx) : null;
+        const activeSheetConfirm =
+          stagedOpt && stagedConfirmCfg && pendingConfirm[compKey]?.optionId === String(stagedOpt.id ?? stagedIdx)
+            ? pendingConfirm[compKey]
+            : null;
 
         return (
           <View style={[{ gap: 6 }, flexStyle]}>
-            {triggerChildId ? (
-              renderNode(triggerChildId, { ...ctx, modalOpener: openSheet }, depth + 1)
+            {triggerChildId && triggerComp ? (
+              triggerComp.component === "Button" ? (
+                renderNode(triggerChildId, { ...ctx, modalOpener: openSheet, suppressTriggerAction: true }, depth + 1)
+              ) : (
+                <Tap
+                  accessibilityRole="button"
+                  accessibilityLabel={triggerLabel}
+                  onPress={openSheet}
+                >
+                  {renderNode(triggerChildId, { ...ctx, modalOpener: openSheet, suppressTriggerAction: true }, depth + 1)}
+                </Tap>
+              )
             ) : triggerVariant === "row" ? (
               <Tap
                 accessibilityRole="button"
@@ -4729,7 +5115,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
               visible={isOpen}
               transparent
               animationType="slide"
-              onRequestClose={() => setOpenOptionSheetId(null)}
+              onRequestClose={closeSheet}
             >
               <View
                 style={{
@@ -4740,7 +5126,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
               >
                 <Tap
                   accessibilityLabel="Dismiss sheet"
-                  onPress={() => setOpenOptionSheetId(null)}
+                  onPress={closeSheet}
                   style={{ flex: 1 }}
                 >
                   <View style={{ flex: 1 }} />
@@ -4791,7 +5177,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                       <Tap
                         accessibilityRole="button"
                         accessibilityLabel="Close picker"
-                        onPress={() => setOpenOptionSheetId(null)}
+                        onPress={closeSheet}
                         style={{
                           width: 30,
                           height: 30,
@@ -4807,26 +5193,97 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                     <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 320 }}>
                       {renderOptionRows(stagedVal, (opt, idx) => {
                         const ov = getOptVal(opt, idx);
+                        setPendingConfirm((prev) => {
+                          if (!(compKey in prev)) return prev;
+                          const copy = { ...prev };
+                          delete copy[compKey];
+                          return copy;
+                        });
                         setStagedSheetValue((prev) => ({ ...prev, [compKey]: ov }));
                         try {
                           haptic?.select?.();
                         } catch {}
                       })}
                     </ScrollView>
-                    <Button
-                      title={confirmLabel}
-                      variant="primary"
-                      size="md"
-                      style={{ borderRadius: 999 }}
-                      disabled={busyId !== null || !stagedOpt}
-                      onPress={() => {
-                        if (stagedOpt) {
-                          commitSelection(stagedOpt, stagedIdx, true);
-                          setOpenOptionSheetId(null);
-                        }
-                      }}
-                      accessibilityLabel={confirmLabel}
-                    />
+                    {activeSheetConfirm && stagedOpt ? (
+                      <View
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          flexWrap: "wrap",
+                          gap: 8,
+                          padding: 10,
+                          borderRadius: 14,
+                          borderWidth: 1,
+                          borderColor: metricTonePalette(activeSheetConfirm.tone, colors, dark).border,
+                          backgroundColor: metricTonePalette(activeSheetConfirm.tone, colors, dark).bg,
+                        }}
+                      >
+                        <T variant="caption" weight="600" style={{ flex: 1, minWidth: 120 }}>
+                          {activeSheetConfirm.prompt}
+                        </T>
+                        <View style={{ flexDirection: "row", gap: 6 }}>
+                          <Button
+                            title={activeSheetConfirm.confirmLabel}
+                            variant="primary"
+                            size="sm"
+                            style={{ borderRadius: 999 }}
+                            disabled={busyId !== null || Boolean(stagedOpt.disabled)}
+                            accessibilityLabel={activeSheetConfirm.confirmLabel}
+                            onPress={async () => {
+                              setPendingConfirm((prev) => {
+                                const copy = { ...prev };
+                                delete copy[compKey];
+                                return copy;
+                              });
+                              const ok = await commitSelection(stagedOpt, stagedIdx, true);
+                              if (ok) closeSheet();
+                            }}
+                          />
+                          <Button
+                            title="Cancel"
+                            variant="secondary"
+                            size="sm"
+                            style={{ borderRadius: 999 }}
+                            accessibilityLabel="Cancel confirmation"
+                            onPress={() =>
+                              setPendingConfirm((prev) => {
+                                const copy = { ...prev };
+                                delete copy[compKey];
+                                return copy;
+                              })
+                            }
+                          />
+                        </View>
+                      </View>
+                    ) : (
+                      <Button
+                        title={confirmLabel}
+                        variant="primary"
+                        size="md"
+                        style={{ borderRadius: 999 }}
+                        disabled={busyId !== null || !stagedOpt || Boolean(stagedOpt.disabled)}
+                        onPress={async () => {
+                          if (!stagedOpt || stagedOpt.disabled) return;
+                          if (stagedConfirmCfg) {
+                            setPendingConfirm((prev) => ({
+                              ...prev,
+                              [compKey]: {
+                                prompt: stagedConfirmCfg.prompt,
+                                confirmLabel: stagedConfirmCfg.confirmLabel,
+                                tone: stagedConfirmCfg.tone === "negative" ? "negative" : "warning",
+                                optionId: String(stagedOpt.id ?? stagedIdx),
+                              },
+                            }));
+                            return;
+                          }
+                          const ok = await commitSelection(stagedOpt, stagedIdx, true);
+                          if (ok) closeSheet();
+                        }}
+                        accessibilityLabel={confirmLabel}
+                      />
+                    )}
                   </BlurView>
                 </View>
               </View>
@@ -5017,18 +5474,21 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         const disabled = (!hasModalOpener && !isClientNav && busyId !== null) || checkErrs.length > 0;
         const baseTitle = label || (comp.action as any)?.event?.name || (comp.action as any)?.functionCall?.["@call"] || "Action";
         const optState = optimisticButtons[comp.id];
-        const confirmCfg = resolveActionConfirmConfig(
-          {
-            confirm: comp.confirm,
-            action: comp.action,
-            label: baseTitle,
-            title: a11yLabel || baseTitle,
-            id: comp.id,
-            tone: typeof comp.tone === "string" ? comp.tone : undefined,
-          },
-          dataModel,
-          ctx,
-        );
+        const confirmCfg =
+          !(hasModalOpener && ctx.suppressTriggerAction) && !isNoopA2uiAction(comp.action)
+            ? resolveActionConfirmConfig(
+                {
+                  confirm: comp.confirm,
+                  action: comp.action,
+                  label: baseTitle,
+                  title: a11yLabel || baseTitle,
+                  id: comp.id,
+                  tone: typeof comp.tone === "string" ? comp.tone : undefined,
+                },
+                dataModel,
+                ctx,
+              )
+            : null;
         const activeConfirm = pendingConfirm[compKey];
         if (activeConfirm) {
           const warnPal = metricTonePalette(activeConfirm.tone, colors, dark);
@@ -5101,6 +5561,10 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
             disabled={disabled}
             accessibilityLabel={a11yLabel || baseTitle}
             onPress={() => {
+              if (ctx.modalOpener && ctx.suppressTriggerAction) {
+                ctx.modalOpener();
+                return;
+              }
               if (confirmCfg) {
                 setPendingConfirm((prev) => ({
                   ...prev,

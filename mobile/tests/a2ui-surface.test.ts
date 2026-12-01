@@ -1661,3 +1661,247 @@ test("Mobile A2uiSurface Phase 3: CardDeck peeking carousel, HeroArtifact all 8 
   assert.ok(allTexts().includes("All done!"), "Resolving all CardDeck steps must render the All done! completion summary card");
 });
 
+test("Mobile A2uiSurface Phase 3 review fixes: confirmations, fresh model on commit, pr-checks status, literal pending status, live auto-advance, disabled sheet options, null hero items, and non-button trigger", async (t) => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  let surface: any = {
+    surfaceId: "p3-review-mob",
+    version: "1.0",
+    catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+    sendDataModel: true,
+    updatedAt: 1,
+    components: [
+      {
+        id: "root",
+        component: "CardDeck",
+        title: "Critical mobile deck",
+        activeIndex: { "@path": "/deck/activeIndex" },
+        completedPath: "/deck/completed",
+        confirm: { prompt: "Delete mobile cache?", confirmLabel: "Yes, delete", tone: "negative" },
+        completeActionLabel: "Delete cache",
+        completeAction: { event: { name: "delete_cache" } },
+        steps: [
+          { id: "s1", label: "One", status: "pending", child: "step1" },
+          { id: "s2", label: "Two", status: "pending", child: "step2" },
+          { id: "s3", label: "Three", status: "pending", child: "step3" },
+        ],
+      },
+      {
+        id: "step1",
+        component: "Column",
+        children: ["hero_pr", "hero_rings", "sheet_non_btn", "sheet_btn_wrap", "inline_confirm_opt", "list_in_deck"],
+      },
+      {
+        id: "hero_pr",
+        component: "HeroArtifact",
+        variant: "pr-checks",
+        tone: "blue",
+        title: "CI",
+        items: [
+          null,
+          { id: "c1", label: "FailNeg", status: "negative" },
+          { id: "c2", label: "FailErr", status: "error" },
+          { id: "c3", label: "OkPass", status: "pass" },
+          { id: "c4", label: "UnknownSt", status: "skipped" },
+        ],
+      },
+      {
+        id: "hero_rings",
+        component: "HeroArtifact",
+        variant: "habit-rings",
+        tone: "sage",
+        items: [{ id: "h1", label: "Steps", value: 5000, max: 10000 }],
+      },
+      { id: "non_btn_trigger", component: "Text", text: "Tap text to open sheet" },
+      {
+        id: "sheet_non_btn",
+        component: "OptionList",
+        presentation: "sheet",
+        title: "Non-button sheet",
+        trigger: "non_btn_trigger",
+        selected: { "@path": "/choice" },
+        completeStep: false,
+        options: [
+          { id: "d1", title: "Disabled Opt", value: "dis", disabled: true },
+          { id: "e1", title: "Enabled Opt", value: "en_1" },
+        ],
+        action: {
+          event: {
+            name: "commit_mob_choice",
+            context: { boundChoice: { "@path": "/choice" } },
+          },
+        },
+      },
+      {
+        id: "btn_trigger_id",
+        component: "Button",
+        child: "btn_trigger_txt",
+        action: { event: { name: "must_never_fire_on_mob_trigger" } },
+      },
+      { id: "btn_trigger_txt", component: "Text", text: "Button sheet trigger" },
+      {
+        id: "sheet_btn_wrap",
+        component: "OptionList",
+        presentation: "sheet",
+        title: "Button trigger sheet",
+        trigger: "btn_trigger_id",
+        selected: { "@path": "/choice2" },
+        options: [{ id: "x1", title: "Only Option", value: "x1" }],
+      },
+      {
+        id: "inline_confirm_opt",
+        component: "OptionList",
+        presentation: "inline",
+        title: "Danger inline",
+        confirm: { prompt: "Wipe prod?", confirmLabel: "Yes, wipe", tone: "negative" },
+        options: [{ id: "wipe", title: "Wipe", value: "wipe" }],
+        action: { event: { name: "wipe_prod" } },
+      },
+      {
+        id: "list_in_deck",
+        component: "List",
+        children: { componentId: "list_row", path: "/rows" },
+      },
+      {
+        id: "list_row",
+        component: "ActionRow",
+        title: { "@path": "label" },
+        actions: [{ id: "done", label: "Finish Row", variant: "primary", action: { event: { name: "finish_row" } } }],
+      },
+      { id: "step2", component: "Text", text: "Second slide" },
+      { id: "step3", component: "Text", text: "Third slide" },
+    ],
+    dataModel: {
+      deck: { activeIndex: 0, completed: {} },
+      choice: "stale_val",
+      choice2: "",
+      rows: [{ label: "Task A" }],
+    },
+  };
+
+  const screen = await mount(el(A2uiSurface, { chatId: "chat-p3-mob", surface, rich: true }));
+  t.after(screen.unmount);
+
+  const tree = screen.root.root;
+  const allTexts = () => tree.findAllByType("T" as never).map((n) => n.props.children);
+  const allButtons = () => tree.findAllByType("Button" as never);
+
+  // P2 #11 + P2 #12: Null item tolerated and value/max habit ring computes 50%
+  assert.ok(allTexts().includes("50%"), "Mobile habit-rings must compute percentage from value/max");
+
+  // P1 #6: pr-checks dots never turn green for negative/error/unknown
+  const checkViews = tree.findAllByType("View" as never).filter(
+    (v) => v.props.style && typeof v.props.style === "object" && v.props.style.width === 7 && v.props.style.height === 7,
+  );
+  const dotColors = checkViews.map((v) => v.props.style.backgroundColor);
+  assert.ok(dotColors.filter((c) => c === "#10B981").length === 1, "Only explicit pass check should render green dot");
+  assert.ok(dotColors.filter((c) => c === "#ef4444").length === 2, "negative and error checks must render danger red dots");
+
+  // P1 #1: Button trigger on OptionList sheet opens sheet without firing its own event action
+  const trigBtn = allButtons().find((b) => b.props.title === "Button sheet trigger");
+  assert.ok(trigBtn);
+  await act(async () => {
+    trigBtn!.props.onPress();
+  });
+  assert.equal(calls.actions.length, 0, "Sheet Button trigger must not fire its own action");
+  const closeBtn = tree.findAllByType("Tap" as never).find((n) => n.props.accessibilityLabel === "Close picker");
+  assert.ok(closeBtn);
+  await act(async () => {
+    closeBtn!.props.onPress();
+  });
+
+  // P2 #13 + P2 #10 + P1 #2: Non-button trigger wrapped in Tap opens sheet, picks enabled default, and commits fresh model
+  const nonBtnTap = tree.findAllByType("Tap" as never).find((n) => n.props.accessibilityRole === "button" && n.props.accessibilityLabel === "Non-button sheet");
+  assert.ok(nonBtnTap, "Non-button OptionList sheet trigger must be wrapped in an accessible Tap");
+  await act(async () => {
+    nonBtnTap!.props.onPress();
+  });
+  const sheetModal = tree.findAllByType("Modal" as never).find((m) => m.props.visible === true);
+  assert.ok(sheetModal);
+  const confirmSheetBtn = sheetModal!.findAllByType("Button" as never).find((b) => b.props.title.includes("Enabled Opt"));
+  assert.ok(confirmSheetBtn, "Mobile sheet must skip disabled option and select Enabled Opt");
+  await act(async () => {
+    await confirmSheetBtn!.props.onPress();
+  });
+  assert.equal(calls.actions.length, 1);
+  const [, actPayload]: any = calls.actions[0];
+  assert.equal(actPayload.name, "commit_mob_choice");
+  assert.equal(actPayload.context.boundChoice, "en_1", "Mobile OptionList action context must reflect newly patched value");
+  assert.equal(actPayload.dataModel.choice, "en_1", "Mobile OptionList sendDataModel must reflect newly patched value");
+
+  // P1 #1: Inline OptionList confirm gates destructive action
+  const wipeRadio = tree.findAllByType("Tap" as never).find((n) => n.props.accessibilityRole === "radio" && n.props.accessibilityLabel === "Wipe");
+  assert.ok(wipeRadio);
+  await act(async () => {
+    wipeRadio!.props.onPress();
+  });
+  assert.equal(calls.actions.length, 1, "Inline OptionList with confirm must not dispatch on first tap");
+  assert.ok(allTexts().includes("Wipe prod?"));
+  const cancelWipe = allButtons().find((b) => b.props.title === "Cancel");
+  await act(async () => {
+    cancelWipe!.props.onPress();
+  });
+
+  // P2 #9 + P2 #7: ActionRow inside List inside CardDeck preserves deck context and resolves step 1 despite literal status: "pending"
+  const listDoneBtn = allButtons().find((b) => b.props.title === "Finish Row");
+  assert.ok(listDoneBtn);
+  await act(async () => {
+    await listDoneBtn!.props.onPress();
+  });
+  assert.ok(
+    calls.patches.some(([, p]: any) => Array.isArray(p.patches) && p.patches.some((x: any) => x.path === "/deck/activeIndex" && x.value === 1)),
+    "ActionRow inside List inside CardDeck must resolve step 1 and advance activeIndex to 1",
+  );
+
+  // P2 #8: Live dataModel update resolving step 2 auto-advances activeIndex to 2 (step 3)
+  const midSurface = {
+    ...surface,
+    updatedAt: 2,
+    dataModel: {
+      ...surface.dataModel,
+      deck: { activeIndex: 1, completed: { s1: "done", s2: "done" } },
+    },
+  };
+  await act(async () => {
+    screen.root.update(el(A2uiSurface, { chatId: "chat-p3-mob", surface: midSurface, rich: true }));
+  });
+  assert.ok(
+    calls.patches.some(
+      ([, p]: any) =>
+        (p.path === "/deck/activeIndex" && p.value === 2) ||
+        (Array.isArray(p.patches) && p.patches.some((x: any) => x.path === "/deck/activeIndex" && x.value === 2)),
+    ),
+    "Mobile live dataModel update resolving active step 2 must auto-advance activeIndex to step 3",
+  );
+
+  // Resolving final step 3 shows All done! and gates completeAction behind confirmation (P1 #1)
+  const nextSurface = {
+    ...surface,
+    updatedAt: 3,
+    dataModel: {
+      ...surface.dataModel,
+      deck: { activeIndex: 2, completed: { s1: "done", s2: "done", s3: "done" } },
+    },
+  };
+  await act(async () => {
+    screen.root.update(el(A2uiSurface, { chatId: "chat-p3-mob", surface: nextSurface, rich: true }));
+  });
+  assert.ok(allTexts().includes("All done!"), "Live dataModel update resolving final step must show All done!");
+  const completeBtn = allButtons().find((b) => b.props.title === "Delete cache");
+  assert.ok(completeBtn);
+  const actionsBeforeComplete = calls.actions.length;
+  await act(async () => {
+    completeBtn!.props.onPress();
+  });
+  assert.equal(calls.actions.length, actionsBeforeComplete, "CardDeck completeAction must require confirmation before firing");
+  assert.ok(allTexts().includes("Delete mobile cache?"));
+  const confirmDelBtn = allButtons().find((b) => b.props.title === "Yes, delete");
+  assert.ok(confirmDelBtn);
+  await act(async () => {
+    confirmDelBtn!.props.onPress();
+  });
+  assert.equal(calls.actions.length, actionsBeforeComplete + 1);
+  assert.equal((calls.actions[calls.actions.length - 1] as any)[1].name, "delete_cache");
+});
+
+

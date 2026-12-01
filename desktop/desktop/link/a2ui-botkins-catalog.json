@@ -376,6 +376,8 @@
         "completeSubtitle": { "$ref": "common_types.json#/$defs/DynamicString" },
         "completeAction": { "$ref": "common_types.json#/$defs/Action" },
         "completeActionLabel": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "tone": { "$ref": "#/$defs/Tone" },
+        "confirm": { "$ref": "#/$defs/ActionConfirm" },
         "steps": {
           "type": "array",
           "minItems": 1,
@@ -459,6 +461,8 @@
         "selected": { "$ref": "common_types.json#/$defs/DynamicString" },
         "labelPath": { "type": "string" },
         "completeStep": { "$ref": "common_types.json#/$defs/DynamicBoolean" },
+        "tone": { "$ref": "#/$defs/Tone" },
+        "confirm": { "$ref": "#/$defs/ActionConfirm" },
         "action": { "$ref": "common_types.json#/$defs/Action" }
       },
       "required": ["component", "options"]

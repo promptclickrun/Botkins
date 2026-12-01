@@ -2668,3 +2668,70 @@ test("Phase 3 Botkins catalog validates CardDeck, all 8 HeroArtifact variants + 
   );
 });
 
+test("Phase 3 review fixes: fallback completeAction gating, confirm metadata preservation, and literal pending step status", () => {
+  const baseDeckSurface = (completed) => ({
+    surfaceId: "deck-review-summary",
+    catalogId: A2UI_BOTKINS_CATALOG_ID,
+    components: [
+      {
+        id: "root",
+        component: "CardDeck",
+        title: "Release deck",
+        completedPath: "/deck/completed",
+        tone: "negative",
+        confirm: { prompt: "Delete release branch?", confirmLabel: "Yes, delete", tone: "negative" },
+        completeActionLabel: "Delete branch",
+        completeAction: { event: { name: "delete_branch" } },
+        steps: [
+          { id: "s1", label: "Step one", status: "pending", child: "opt_inline" },
+          { id: "s2", label: "Step two", status: "pending", child: "txt_two" },
+        ],
+      },
+      {
+        id: "opt_inline",
+        component: "OptionList",
+        presentation: "inline",
+        title: "Merge target",
+        tone: "warning",
+        confirm: { prompt: "Apply merge target?", confirmLabel: "Apply", tone: "warning" },
+        options: [{ id: "o1", title: "Production", value: "prod" }],
+        action: { event: { name: "apply_target" } },
+      },
+      { id: "txt_two", component: "Text", text: "Done checking" },
+    ],
+    dataModel: { deck: { completed } },
+  });
+
+  // Validator accepts confirm and tone on CardDeck and OptionList
+  assert.equal(
+    validateA2uiMessages([{ version: "1.0", createSurface: baseDeckSurface({}) }]).length,
+    1,
+  );
+
+  // While any step is pending, fallback summary omits completeAction and keeps OptionList confirm metadata
+  const partialSummary = summarizeA2uiSurface(baseDeckSurface({ s1: "done" }));
+  assert.match(partialSummary.text, /1\. \[x\] Step one/, "completedPath must resolve a step even with literal status: pending");
+  assert.match(partialSummary.text, /2\. \[ \] Step two/);
+  assert.equal(
+    partialSummary.actions.some((a) => a.componentId === "root:complete"),
+    false,
+    "Fallback CardDeck must not expose completeAction while steps are pending",
+  );
+  const optAct = partialSummary.actions.find((a) => a.componentId === "opt_inline");
+  assert.ok(optAct);
+  assert.equal(optAct.tone, "warning");
+  assert.equal(optAct.title, "Merge target");
+  assert.deepEqual(optAct.confirm, { prompt: "Apply merge target?", confirmLabel: "Apply", tone: "warning" });
+
+  // Once every step is resolved, fallback exposes completeAction with confirm, tone, and title
+  const fullSummary = summarizeA2uiSurface(baseDeckSurface({ s1: "done", s2: "skipped" }));
+  assert.match(fullSummary.text, /1\. \[x\] Step one/);
+  assert.match(fullSummary.text, /2\. \[x\] Step two/);
+  const completeAct = fullSummary.actions.find((a) => a.componentId === "root:complete");
+  assert.ok(completeAct, "Fallback CardDeck must expose completeAction once all steps are resolved");
+  assert.equal(completeAct.tone, "negative");
+  assert.equal(completeAct.title, "Release deck");
+  assert.deepEqual(completeAct.confirm, { prompt: "Delete release branch?", confirmLabel: "Yes, delete", tone: "negative" });
+});
+
+

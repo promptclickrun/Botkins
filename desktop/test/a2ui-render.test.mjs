@@ -1362,9 +1362,7 @@ test("Desktop A2uiSurface Phase 3: CardDeck progression, HeroArtifact all 8 vari
 
     const confirmSheetBtn = findElements(tree, (el) => el.type === "button" && collectText(el) === "Move to Fri 2:00 PM")[0];
     assert.ok(confirmSheetBtn, "Sheet CTA must update live to Move to Fri 2:00 PM");
-    confirmSheetBtn.props.onClick();
-    await Promise.resolve();
-    await Promise.resolve();
+    await confirmSheetBtn.props.onClick();
     tree = render();
 
     // Confirmed sheet patches /slot + /slotLabel, updates live Button.labelTemplate, fires action, and auto-advances deck to step 2
@@ -1395,4 +1393,288 @@ test("Desktop A2uiSurface Phase 3: CardDeck progression, HeroArtifact all 8 vari
     globalThis.window = prevWin;
   }
 });
+
+test("Desktop A2uiSurface Phase 3 review fixes: confirmations, fresh model on commit, failed action gating, inert slides, pr-checks status, and P2 parity", async () => {
+  const css = readFileSync(new URL("../src/a2uiSurface.css", import.meta.url), "utf8");
+  assert.match(css, /\.a2ui-deck-slide\.is-peek\s+\.a2ui-deck-slide-body/, "Inactive deck slides must disable pointer-events in CSS");
+  assert.match(css, /\.a2ui-hero-check-pill\.is-neutral/, "pr-checks neutral status must have muted styling");
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = undefined;
+  globalThis.window = {
+    botkins: {},
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  try {
+    // 1. P1 #1 + #2 + #3 + #5 + #6 + P2 #7 + #9 + #10 + #11 + #12
+    let failAction = true;
+    const events = [];
+    const patches = [];
+    let surface = {
+      surfaceId: "p3-review-desk",
+      version: "1.0",
+      catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+      sendDataModel: true,
+      updatedAt: 1,
+      components: [
+        {
+          id: "root",
+          component: "CardDeck",
+          title: "Critical deck",
+          activeIndex: { "@path": "/deck/activeIndex" },
+          completedPath: "/deck/completed",
+          confirm: { prompt: "Finalize destructive run?", confirmLabel: "Yes, finalize", tone: "negative" },
+          completeActionLabel: "Delete temp",
+          completeAction: { event: { name: "delete_temp" } },
+          steps: [
+            { id: "s1", label: "First", status: "pending", child: "step1" },
+            { id: "s2", label: "Second", status: "pending", child: "step2" },
+            { id: "s3", label: "Third", status: "pending", child: "step3" },
+          ],
+        },
+        {
+          id: "step1",
+          component: "Column",
+          children: ["hero_pr", "hero_habits", "hero_cal", "hero_bots", "hero_metric", "sheet_with_btn", "inline_confirm_opt", "list_wrap"],
+        },
+        {
+          id: "hero_pr",
+          component: "HeroArtifact",
+          variant: "pr-checks",
+          tone: "blue",
+          title: "PR checks",
+          items: [
+            null,
+            { id: "c1", label: "Unit", status: "negative" },
+            { id: "c2", label: "Lint", status: "error" },
+            { id: "c3", label: "Build", status: "pass" },
+            { id: "c4", label: "Custom", status: "skipped" },
+          ],
+        },
+        {
+          id: "hero_habits",
+          component: "HeroArtifact",
+          variant: "habit-rings",
+          tone: "sage",
+          items: [
+            { id: "h1", label: "Water", progress: 75 },
+            { id: "h2", label: "Steps", value: 4000, max: 8000 },
+          ],
+        },
+        { id: "hero_cal", component: "HeroArtifact", variant: "calendar", tone: "lavender", title: "Calendar Title Only", items: [] },
+        { id: "hero_bots", component: "HeroArtifact", variant: "bot-team", tone: "blue", title: "Bot Team Title Only", items: [] },
+        { id: "hero_metric", component: "HeroArtifact", variant: "metric-hero", tone: "neutral", title: "Metric Title Only", value: "42" },
+        {
+          id: "sheet_trigger_btn",
+          component: "Button",
+          child: "sheet_trigger_txt",
+          action: { event: { name: "must_never_fire_on_trigger" } },
+        },
+        { id: "sheet_trigger_txt", component: "Text", text: "Open sheet button" },
+        {
+          id: "sheet_with_btn",
+          component: "OptionList",
+          presentation: "sheet",
+          title: "Pick target",
+          trigger: "sheet_trigger_btn",
+          selected: { "@path": "/choice" },
+          labelPath: "/choiceLabel",
+          completeStep: true,
+          options: [
+            { id: "d1", title: "Disabled First", value: "dis_1", disabled: true },
+            { id: "e1", title: "Enabled Second", value: "en_2" },
+          ],
+          action: {
+            event: {
+              name: "commit_choice",
+              context: { boundChoice: { "@path": "/choice" } },
+            },
+          },
+        },
+        {
+          id: "inline_confirm_opt",
+          component: "OptionList",
+          presentation: "inline",
+          title: "Danger mode",
+          selected: { "@path": "/danger" },
+          confirm: { prompt: "Delete cluster?", confirmLabel: "Confirm delete", tone: "negative" },
+          options: [{ id: "nuke", title: "Delete prod", value: "prod" }],
+          action: { event: { name: "delete_cluster" } },
+        },
+        {
+          id: "list_wrap",
+          component: "List",
+          children: { componentId: "list_item_row", path: "/items" },
+        },
+        {
+          id: "list_item_row",
+          component: "ActionRow",
+          title: { "@path": "name" },
+          actions: [{ id: "go", label: "List Done", variant: "primary", action: { event: { name: "list_done" } } }],
+        },
+        {
+          id: "step2",
+          component: "Text",
+          text: "Second slide body",
+        },
+        {
+          id: "step3",
+          component: "Text",
+          text: "Third slide body",
+        },
+      ],
+      dataModel: {
+        deck: { activeIndex: 0, completed: {} },
+        choice: "old_val",
+        choiceLabel: "Old Label",
+        danger: "",
+        items: [{ name: "Row 0" }],
+      },
+    };
+
+    const makeProps = () => ({
+      chatId: "chat-p3-rev",
+      surface,
+      rich: true,
+      onPatchData: async (_c, payload) => {
+        patches.push(payload);
+      },
+      onAction: async (_c, payload) => {
+        events.push(payload);
+        if (failAction) throw new Error("Simulated failure");
+      },
+    });
+
+    interactiveMod.__resetHooks();
+    const render = () => {
+      interactiveMod.__beginRender();
+      const t = interactiveMod.A2uiSurface(makeProps());
+      interactiveMod.__flushEffects();
+      return t;
+    };
+
+    let tree = render();
+
+    // P1 #5: Inactive slide bodies are inert
+    const inertBodies = findElements(tree, (el) => el.props?.className === "a2ui-deck-slide-body" && el.props?.inert === true);
+    assert.equal(inertBodies.length, 2, "Inactive CardDeck slide bodies must have inert=true");
+
+    // P1 #6: pr-checks renders negative/error as is-fail, pass as is-pass, unknown as is-neutral
+    const checkPills = findElements(tree, (el) => typeof el.props?.className === "string" && el.props.className.includes("a2ui-hero-check-pill"));
+    const pillClassFor = (lbl) => checkPills.find((el) => collectText(el).includes(lbl))?.props?.className || "";
+    assert.ok(pillClassFor("Unit").includes("is-fail"), "negative status must render as is-fail");
+    assert.ok(pillClassFor("Lint").includes("is-fail"), "error status must render as is-fail");
+    assert.ok(pillClassFor("Build").includes("is-pass"), "pass status must render as is-pass");
+    assert.ok(pillClassFor("Custom").includes("is-neutral"), "unknown status must render as is-neutral, not green");
+
+    // P2 #12: habit-rings supports both progress and value/max; titles render without eyebrow
+    const txtAll = collectText(tree);
+    assert.ok(txtAll.includes("75%"), "habit-rings must support progress");
+    assert.ok(txtAll.includes("50%"), "habit-rings must support value/max");
+    assert.ok(txtAll.includes("Calendar Title Only"), "calendar title must render without eyebrow");
+    assert.ok(txtAll.includes("Bot Team Title Only"), "bot-team title must render without eyebrow");
+    assert.ok(txtAll.includes("Metric Title Only"), "metric-hero title must render without eyebrow");
+
+    // P1 #1: Inline OptionList destructive/confirm action arms confirmation before dispatching
+    const nukeOptBtn = findElements(tree, (el) => el.type === "button" && el.props?.role === "radio" && collectText(el).includes("Delete prod"))[0];
+    assert.ok(nukeOptBtn);
+    nukeOptBtn.props.onClick();
+    tree = render();
+    assert.equal(events.length, 0, "Inline OptionList with confirm must not dispatch on first click");
+    assert.ok(collectText(tree).includes("Delete cluster?"), "Inline OptionList must show inline confirmation prompt");
+    const cancelInlineBtn = findElements(tree, (el) => el.type === "button" && collectText(el) === "Cancel")[0];
+    cancelInlineBtn.props.onClick();
+    tree = render();
+
+    // P1 #1: Sheet Button trigger ONLY opens sheet and NEVER fires its own action; P2 #10 picks enabled default
+    const trigBtn = findElements(tree, (el) => el.type === "button" && collectText(el).includes("Open sheet button"))[0];
+    assert.ok(trigBtn);
+    trigBtn.props.onClick();
+    tree = render();
+    assert.equal(events.length, 0, "Button used as OptionList sheet trigger must never fire its own event action");
+    assert.ok(findElements(tree, (el) => el.props?.role === "dialog").length === 1);
+    const sheetConfirmBtn = findElements(tree, (el) => el.type === "button" && el.props?.className === "a2ui-option-sheet-cta")[0];
+    assert.ok(sheetConfirmBtn);
+    assert.ok(collectText(sheetConfirmBtn).includes("Enabled Second"), "Sheet must pick enabled option as default, skipping disabled first option");
+
+    // P1 #3: When triggerAction fails, Desktop OptionList must NOT complete CardDeck step
+    await sheetConfirmBtn.props.onClick();
+    tree = render();
+    assert.equal(events.length, 1);
+    assert.equal(
+      patches.some((p) => Array.isArray(p.patches) && p.patches.some((x) => x.path === "/deck/activeIndex" && x.value === 1)),
+      false,
+      "Failed OptionList action must not advance or complete CardDeck step",
+    );
+
+    // P1 #2: When action succeeds, OptionList sends UPDATED dataModel and @path context (not stale old_val)
+    failAction = false;
+    await sheetConfirmBtn.props.onClick();
+    tree = render();
+    const lastEv = events[events.length - 1];
+    assert.equal(lastEv.name, "commit_choice");
+    assert.equal(lastEv.context.boundChoice, "en_2", "Action @path context must see updated selection, not stale model");
+    assert.equal(lastEv.dataModel.choice, "en_2", "sendDataModel must see updated selection, not stale model");
+    // P2 #7: Step 1 completed in completedPath overrides literal status: "pending" -> advanced to step 2
+    assert.ok(
+      patches.some((p) => Array.isArray(p.patches) && p.patches.some((x) => x.path === "/deck/activeIndex" && x.value === 1)),
+      "Successful OptionList commit must complete step 1 even with literal status: pending",
+    );
+
+    // P2 #8: Live server dataModel update resolving active step 2 auto-advances activeIndex to 2 (step 3)
+    surface = {
+      ...surface,
+      updatedAt: 2,
+      dataModel: {
+        ...surface.dataModel,
+        deck: { activeIndex: 1, completed: { s1: "done", s2: "done" } },
+      },
+    };
+    render(); // flushes surface.dataModel sync effect
+    render(); // flushes CardDeck live auto-advance effect
+    assert.ok(
+      patches.some(
+        (p) =>
+          (p.path === "/deck/activeIndex" && p.value === 2) ||
+          (Array.isArray(p.patches) && p.patches.some((x) => x.path === "/deck/activeIndex" && x.value === 2)),
+      ),
+      "Live dataModel resolving active step 2 must auto-advance activeIndex to step 3",
+    );
+
+    // Resolving final step 3 shows All done! and arms completeAction confirm (P1 #1)
+    surface = {
+      ...surface,
+      updatedAt: 3,
+      dataModel: {
+        ...surface.dataModel,
+        deck: { activeIndex: 2, completed: { s1: "done", s2: "done", s3: "done" } },
+      },
+    };
+    render();
+    tree = render();
+    assert.ok(collectText(tree).includes("All done!"), "Live dataModel resolving final step must show All done! summary");
+    const completeBtn = findElements(tree, (el) => el.type === "button" && collectText(el) === "Delete temp")[0];
+    assert.ok(completeBtn);
+    const prevCount = events.length;
+    completeBtn.props.onClick();
+    tree = render();
+    assert.equal(events.length, prevCount, "CardDeck completeAction with confirm must not fire on first click");
+    assert.ok(collectText(tree).includes("Finalize destructive run?"));
+    const confirmCompleteBtn = findElements(tree, (el) => el.type === "button" && collectText(el) === "Yes, finalize")[0];
+    assert.ok(confirmCompleteBtn);
+    confirmCompleteBtn.props.onClick();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(events.length, prevCount + 1);
+    assert.equal(events[events.length - 1].name, "delete_temp");
+  } finally {
+    interactiveMod.__resetHooks();
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
 

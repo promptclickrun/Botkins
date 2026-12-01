@@ -757,6 +757,8 @@ const BOTKINS_COMPONENT_ALLOWED_PROPS = {
     "completeSubtitle",
     "completeAction",
     "completeActionLabel",
+    "tone",
+    "confirm",
     "steps",
   ]),
   HeroArtifact: new Set([
@@ -791,6 +793,8 @@ const BOTKINS_COMPONENT_ALLOWED_PROPS = {
     "selected",
     "labelPath",
     "completeStep",
+    "tone",
+    "confirm",
     "action",
   ]),
 };
@@ -1097,6 +1101,7 @@ function validateBotkinsComponent(comp, where) {
       if (comp.completeSubtitle !== undefined) validateDynamic(comp.completeSubtitle, "string", `${where}.completeSubtitle`);
       if (comp.completeAction !== undefined) validateAction(comp.completeAction, `${where}.completeAction`);
       if (comp.completeActionLabel !== undefined) validateDynamic(comp.completeActionLabel, "string", `${where}.completeActionLabel`);
+      if (comp.confirm !== undefined) validateActionConfirm(comp.confirm, where);
       if (!Array.isArray(comp.steps) || comp.steps.length === 0) {
         throw new Error(`${where} (CardDeck) requires non-empty "steps" array.`);
       }
@@ -1173,6 +1178,7 @@ function validateBotkinsComponent(comp, where) {
         throw new Error(`${where} (OptionList) labelPath must be a JSON Pointer starting with "/".`);
       }
       if (comp.completeStep !== undefined) validateDynamic(comp.completeStep, "boolean", `${where}.completeStep`);
+      if (comp.confirm !== undefined) validateActionConfirm(comp.confirm, where);
       if (comp.action !== undefined) validateAction(comp.action, `${where}.action`);
       break;
   }
@@ -3160,26 +3166,44 @@ export function summarizeA2uiSurface(surface) {
         const sub = c.subtitle !== undefined ? resolveDynamicString(c.subtitle, data, ctx).trim() : "";
         if (heading) lines.push(sub ? `${heading}: ${sub}` : heading);
         const completedMap = typeof c.completedPath === "string" ? getDataAtPointer(data, c.completedPath, ctx.scopePath || "") : null;
+        let totalSteps = 0;
+        let resolvedSteps = 0;
         if (Array.isArray(c.steps)) {
           c.steps.forEach((step, idx) => {
             if (!isPlainObject(step)) return;
+            totalSteps += 1;
             const lbl = resolveDynamicString(step.label, data, ctx).trim();
-            const mapStatus = isPlainObject(completedMap) && typeof completedMap[step.id] === "string"
-              ? completedMap[step.id]
+            const mapStatus = isPlainObject(completedMap)
+              ? typeof completedMap[step.id] === "string"
+                ? completedMap[step.id].trim()
+                : completedMap[step.id] === true
+                  ? "done"
+                  : ""
               : Array.isArray(completedMap) && completedMap.includes(step.id)
                 ? "done"
                 : "";
-            const st = step.status !== undefined ? resolveDynamicString(step.status, data, ctx).trim() : mapStatus;
+            const stepStatusIsBound = isPlainObject(step.status) && typeof step.status["@path"] === "string";
+            const rawStepStatus = step.status !== undefined ? resolveDynamicString(step.status, data, ctx).trim() : "";
+            const st = stepStatusIsBound
+              ? rawStepStatus || mapStatus
+              : isCardDeckStepResolved(rawStepStatus)
+                ? rawStepStatus
+                : mapStatus || rawStepStatus;
             const resolved = isCardDeckStepResolved(st);
+            if (resolved) resolvedSteps += 1;
             if (lbl) lines.push(`${idx + 1}. [${resolved ? "x" : " "}] ${lbl}`);
             if (typeof step.child === "string") visit(step.child, ctx, depth + 1);
           });
         }
-        if (c.completeAction) {
+        if (c.completeAction && totalSteps > 0 && resolvedSteps === totalSteps) {
+          const completeLbl = c.completeActionLabel ? resolveDynamicString(c.completeActionLabel, data, ctx).trim() : "Finish";
           actions.push({
             componentId: `${c.id}:complete`,
-            label: c.completeActionLabel ? resolveDynamicString(c.completeActionLabel, data, ctx).trim() : "Finish",
+            label: completeLbl || "Finish",
+            title: heading || completeLbl || "Finish",
             variant: "primary",
+            ...(typeof c.tone === "string" ? { tone: c.tone } : {}),
+            ...(c.confirm !== undefined ? { confirm: c.confirm } : {}),
             action: c.completeAction,
             scopePath: ctx.scopePath || "",
             itemIndex: ctx.itemIndex,
@@ -3237,6 +3261,8 @@ export function summarizeA2uiSurface(surface) {
             label: confirmLbl || "Confirm",
             title: heading || confirmLbl || "OptionList",
             variant: "primary",
+            ...(typeof c.tone === "string" ? { tone: c.tone } : {}),
+            ...(c.confirm !== undefined ? { confirm: c.confirm } : {}),
             action: c.action,
             scopePath: ctx.scopePath || "",
             itemIndex: ctx.itemIndex,

@@ -2155,6 +2155,11 @@
 .a2ui-deck-slide.is-peek:hover {
   opacity: 0.78;
 }
+.a2ui-deck-slide.is-peek .a2ui-deck-slide-body,
+.a2ui-deck-slide.is-peek .a2ui-deck-slide-foot {
+  pointer-events: none;
+  user-select: none;
+}
 .a2ui-deck-slide-body {
   display: flex;
   flex-direction: column;
@@ -2651,6 +2656,7 @@
 .a2ui-hero-check-pill.is-pass { color: #047857; }
 .a2ui-hero-check-pill.is-fail { color: #b91c1c; }
 .a2ui-hero-check-pill.is-run { color: var(--hero-accent); }
+.a2ui-hero-check-pill.is-neutral { color: var(--muted); }
 :root[data-mode="dark"] .a2ui-hero-check-pill.is-pass { color: #6ee7b7; }
 :root[data-mode="dark"] .a2ui-hero-check-pill.is-fail { color: #fca5a5; }
 .a2ui-hero-dot {
