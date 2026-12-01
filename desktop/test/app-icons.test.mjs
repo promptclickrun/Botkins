@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { CATALOG } from "../desktop/mcp-catalog.mjs";
-import { APP_ICONS, APP_ICONS_SOURCE } from "../src/appIcons.generated.ts";
+import { APP_ICONS, APP_ICONS_SOURCE, CHANNEL_ICONS } from "../src/appIcons.generated.ts";
 import { contrast, markStyle, MARK_CONTRAST } from "../src/marketColors.ts";
 
 const same = (a, b) => assert.equal(readFileSync(new URL(a, import.meta.url), "utf8"), readFileSync(new URL(b, import.meta.url), "utf8"), a + " must equal " + b);
@@ -31,8 +31,13 @@ test("each icon is a catalog id with a path, a six-digit color and a title; the 
   assert.ok(Object.keys(APP_ICONS).length >= 30);
 });
 
+test("channel marks are keyed by channel kind; Slack has none in Simple Icons", () => {
+  assert.deepEqual(Object.keys(CHANNEL_ICONS).sort(), ["discord", "imessage", "telegram"]);
+  for (const icon of Object.values(CHANNEL_ICONS)) assert.match(icon.hex, /^[0-9A-Fa-f]{6}$/);
+});
+
 test("every mark reads on its tile", () => {
-  for (const [id, icon] of Object.entries(APP_ICONS)) {
+  for (const [id, icon] of Object.entries({ ...APP_ICONS, ...CHANNEL_ICONS })) {
     const { glyph, tile } = markStyle(icon.hex);
     assert.ok(contrast(glyph, tile) >= MARK_CONTRAST, id);
   }

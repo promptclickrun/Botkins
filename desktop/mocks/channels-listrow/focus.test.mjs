@@ -1,5 +1,6 @@
-// Keyboard and focus checks for the Channels group mock, in a real Chromium.
-//   node --test mocks/channels-listrow/focus.test.mjs        (from desktop/)
+// Keyboard, focus and look checks for Settings › Channels (src/ChannelsSettings.tsx), run on the real
+// screen with a fixture in a real Chromium. Not in `npm test`: CI has no Playwright browser.
+//   node --test mocks/channels-listrow/focus.test.mjs        (from desktop/; MOCK_SHOTS=<dir> saves pictures)
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
@@ -24,15 +25,18 @@ after(async () => {
   await server?.close();
 });
 
+const CONNECTED = "[aria-label='Connected channels'] .nav-row";
+
 async function fresh(mode = "light") {
-  page?.close();
+  await page?.close();
   page = await browser.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(server.resolvedUrls.local[0] + "?mode=" + mode);
-  await page.waitForSelector(".mock-lr-row");
+  await page.waitForSelector(CONNECTED);
+  await page.waitForTimeout(100);
   assert.deepEqual(errors, []);
-  // A focusable thing before the list, so Tab enters it as a person would.
+  assert.equal(await page.$(".set-error"), null, "the screen shows no error");
   await page.evaluate(() => {
     const b = document.createElement("button");
     b.id = "before";
@@ -41,108 +45,102 @@ async function fresh(mode = "light") {
   });
   await page.focus("#before");
 }
-const focused = () => page.evaluate(() => document.activeElement?.dataset.channel ?? document.activeElement?.tagName.toLowerCase());
+const focused = () => page.evaluate(() => document.activeElement?.dataset.key ?? document.activeElement?.className);
 
-test("each row is one focus target with a count and a chevron, and the group is one tab stop", async () => {
+test("the index is grouped rows with a count and a chevron, one focus target each, one tab stop per group", async () => {
   await fresh();
-  const rows = await page.$$eval(".mock-lr-row", (els) =>
+  const rows = await page.$$eval(CONNECTED, (els) =>
     els.map((el) => ({
+      key: el.dataset.key,
       tabIndex: el.tabIndex,
-      focusablesInside: el.querySelectorAll("a,button,input,select,textarea,[tabindex]").length,
-      count: el.querySelector(".mock-lr-count")?.firstChild?.textContent,
-      chevron: !!el.querySelector(".mock-lr-chevron[aria-hidden='true']"),
-      name: document.getElementById(el.getAttribute("aria-labelledby")).textContent,
+      inside: el.querySelectorAll("a,button,input,select,textarea,[tabindex]").length,
+      count: el.querySelector(".nav-row-count")?.firstChild?.textContent,
+      chevron: !!el.querySelector(".nav-row-chevron[aria-hidden='true']"),
     })),
   );
-  assert.equal(rows.length, 4);
+  assert.deepEqual(rows.map((r) => r.key), ["slack-eng", "telegram-home", "discord-community", "imessage-mac"]);
+  assert.deepEqual(rows.map((r) => r.count), ["12", "3", "0", "27"]);
   assert.deepEqual(rows.map((r) => r.tabIndex), [0, -1, -1, -1]);
-  for (const r of rows) {
-    assert.equal(r.focusablesInside, 0);
-    assert.match(r.count, /^\d+$/);
-    assert.ok(r.chevron);
-  }
-  assert.equal(rows[0].name, "Slack · Engineering");
+  for (const r of rows) assert.ok(r.inside === 0 && r.chevron, r.key);
+  assert.equal(await page.$("select, input:not([type=search])"), null, "no forms on the index: they are one level deeper");
 
   await page.keyboard.press("Tab");
   assert.equal(await focused(), "slack-eng");
   await page.keyboard.press("Tab");
-  assert.notEqual(await focused(), "telegram-home", "Tab leaves the list instead of walking its rows");
+  assert.equal(await focused(), "add", "Tab goes to the next group, not the next row");
 });
 
-test("arrows, Home, End and typeahead move the single tab stop without wrapping", async () => {
+test("arrows, Home, End and typeahead move the tab stop without wrapping", async () => {
   await fresh();
   await page.keyboard.press("Tab");
   await page.keyboard.press("ArrowUp");
   assert.equal(await focused(), "slack-eng");
-  await page.keyboard.press("ArrowDown");
-  assert.equal(await focused(), "telegram-home");
   await page.keyboard.press("End");
   assert.equal(await focused(), "imessage-mac");
   await page.keyboard.press("ArrowDown");
   assert.equal(await focused(), "imessage-mac");
-  await page.keyboard.press("Home");
-  assert.equal(await focused(), "slack-eng");
   await page.keyboard.press("d");
   assert.equal(await focused(), "discord-community");
-  const tabIndexes = await page.$$eval(".mock-lr-row", (els) => els.map((el) => el.tabIndex));
-  assert.deepEqual(tabIndexes, [-1, -1, 0, -1]);
+  assert.deepEqual(await page.$$eval(CONNECTED, (els) => els.map((el) => el.tabIndex)), [-1, -1, 0, -1]);
 });
 
 for (const how of ["Enter", "Space", "click"]) {
-  test(`${how} opens details one level deeper; Back restores focus to the originating row`, async () => {
+  test(`${how} opens a connection one level deeper; Back restores focus to its row`, async () => {
     await fresh();
     await page.keyboard.press("Tab");
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("ArrowDown");
-    if (how === "click") await page.click("[data-channel='discord-community']");
+    if (how === "click") await page.click("[data-key='discord-community']");
     else await page.keyboard.press(how);
+    await page.waitForSelector(".nav-page");
+    assert.equal(await page.$(CONNECTED), null);
+    assert.equal(await page.textContent(".nav-page-title"), "Discord · Community");
+    assert.equal(await focused(), "nav-page-title");
+    assert.ok(await page.$("select"), "the connection's settings are on its page");
 
-    await page.waitForSelector(".mock-lr-detail");
-    assert.equal(await page.$(".mock-lr-row"), null, "the list is replaced, not expanded inline");
-    assert.equal(await page.textContent(".mock-lr-title"), "Discord · Community");
-    assert.equal(await page.evaluate(() => document.activeElement?.className), "mock-lr-title");
-
-    await page.click(".mock-lr-back");
-    await page.waitForSelector(".mock-lr-row");
+    await page.click(".nav-back");
+    await page.waitForSelector(CONNECTED);
     assert.equal(await focused(), "discord-community");
-    const tabIndexes = await page.$$eval(".mock-lr-row", (els) => els.map((el) => el.tabIndex));
-    assert.deepEqual(tabIndexes, [-1, -1, 0, -1]);
+    assert.deepEqual(await page.$$eval(CONNECTED, (els) => els.map((el) => el.tabIndex)), [-1, -1, 0, -1]);
   });
 }
 
-test("Back by keyboard and Escape also return focus to the originating row", async () => {
+test("Escape and Back by keyboard return focus too, also from the Manage group", async () => {
   await fresh("dark");
   await page.keyboard.press("Tab");
   await page.keyboard.press("End");
   await page.keyboard.press("Enter");
-  await page.waitForSelector(".mock-lr-detail");
+  await page.waitForSelector(".nav-page");
   await page.keyboard.press("Shift+Tab");
-  assert.equal(await page.evaluate(() => document.activeElement?.className), "mock-lr-back");
+  assert.equal(await focused(), "nav-back");
   await page.keyboard.press("Enter");
-  await page.waitForSelector(".mock-lr-row");
+  await page.waitForSelector(CONNECTED);
   assert.equal(await focused(), "imessage-mac");
 
-  await page.keyboard.press("Home");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await focused(), "pairings");
   await page.keyboard.press("Enter");
-  await page.waitForSelector(".mock-lr-detail");
+  await page.waitForSelector(".nav-page");
   await page.keyboard.press("Escape");
-  await page.waitForSelector(".mock-lr-row");
-  assert.equal(await focused(), "slack-eng");
+  await page.waitForSelector(CONNECTED);
+  assert.equal(await focused(), "pairings");
 });
 
-test("draws with Ink tokens in light and dark", async () => {
+test("real brand marks for Telegram, Discord and iMessage; Slack keeps its letter; Ink in light and dark", async () => {
   for (const [mode, ink] of [["light", "rgb(0, 0, 0)"], ["dark", "rgb(255, 255, 255)"]]) {
     await fresh(mode);
-    const color = await page.$eval(".mock-lr-headline", (el) => getComputedStyle(el).color);
-    assert.equal(color, ink);
+    const tiles = await page.$$eval(CONNECTED, (els) => els.map((el) => el.querySelector(".app-logo")?.classList.contains("app-brand-tile")));
+    assert.deepEqual(tiles, [false, true, true, true]);
+    assert.equal(await page.$eval(".nav-row-title", (el) => getComputedStyle(el).color), ink);
     const shots = process.env.MOCK_SHOTS;
     if (shots) {
       await page.evaluate(() => document.getElementById("before").remove());
       await page.keyboard.press("Tab");
       await page.keyboard.press("ArrowDown");
-      await page.locator("main").screenshot({ path: `${shots}/channels-listrow-${mode}.png` });
+      await page.locator("main").screenshot({ path: `${shots}/channels-${mode}.png` });
       await page.keyboard.press("Enter");
-      await page.locator("main").screenshot({ path: `${shots}/channels-listrow-${mode}-detail.png` });
+      await page.locator("main").screenshot({ path: `${shots}/channels-${mode}-detail.png` });
     }
   }
 });

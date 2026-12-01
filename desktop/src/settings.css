@@ -1835,3 +1835,121 @@ p.phone-note {
   line-height: 1.4;
   color: var(--ink);
 }
+
+/* ------------------------------------------------- rows that open a page (NavRows.tsx) */
+/* One list item per row; the button inside fills it and is the row's only target. */
+.nav-list {
+  display: flex;
+  flex-direction: column;
+}
+.set-row.nav-item {
+  padding: 0;
+}
+.nav-item + .nav-item::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: var(--row-inset);
+  right: 0;
+  height: 1px;
+  background: var(--line);
+  pointer-events: none;
+}
+.nav-row {
+  appearance: none;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--row-height);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.nav-row:hover {
+  background: var(--hover);
+}
+.nav-row:active {
+  background: var(--active);
+}
+.nav-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.nav-row-leading {
+  display: inline-flex;
+  flex: none;
+}
+.nav-row-text {
+  flex: 1;
+  min-width: 0;
+}
+.nav-row-title,
+.nav-row-sub {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.nav-row-trailing {
+  flex: none;
+  max-width: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+.nav-row-count {
+  font-size: calc(13px * var(--text-scale));
+  font-variant-numeric: tabular-nums;
+}
+:dir(rtl) .nav-row-chevron {
+  transform: scaleX(-1);
+}
+.nav-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.nav-back {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px 5px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 500;
+  cursor: pointer;
+}
+.nav-back:hover {
+  background: var(--hover);
+}
+.nav-back:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.nav-page-title {
+  margin: 0 4px;
+  font-family: var(--font-display);
+  font-size: calc(20px * var(--text-scale));
+  color: var(--ink);
+}
+.nav-page-title:focus {
+  outline: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .nav-row {
+    transition: none;
+  }
+}
