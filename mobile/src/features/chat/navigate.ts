@@ -1,6 +1,7 @@
 // Opens a chat screen without ever stacking the same chat id twice.
-import { router } from "expo-router";
+import { type Href, router } from "expo-router";
 import { navigationRef } from "expo-router/build/global-state/navigationRef";
+import { spaceRoute } from "@/features/spaces/logic";
 import { type ChatParams, navigateToChat, type StackState } from "./chatNavigation";
 
 export { chatInStack, chatRouteId, navigateToChat, type ChatParams } from "./chatNavigation";
@@ -25,4 +26,9 @@ export function openChat(id: string, extra?: Omit<ChatParams, "id">, options?: {
     ...(extra?.pin !== undefined && { pin: extra.pin }),
   };
   navigateToChat(params, router, rootStackState(), options);
+}
+
+/** Navigates to a space screen and optionally scrolls to + highlights a panel by key. */
+export function openSpace(spaceId: string, panelKey?: string) {
+  router.push(spaceRoute(spaceId, undefined, panelKey) as unknown as Href);
 }

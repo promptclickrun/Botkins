@@ -39,6 +39,7 @@ import { canvasColor } from "./preferences.mjs";
 import { computerName } from "./nearby.mjs";
 import { HIDDEN_FLAG, loginItem, startedHidden } from "./startup.mjs";
 import { parseJoinUrl } from "./remote/link-client.mjs";
+import { parseSpaceDeepLink } from "./link/a2ui.mjs";
 // The workspace, its calls and the phone link are built in desktop/runtime.mjs, on a host. This
 // file is the desktop app around them: Electron's start, the window, the tray icon, what a page in
 // the window may load, and the calls only this window makes.
@@ -60,6 +61,7 @@ app.setAsDefaultProtocolClient("botkins");
 let appWindows;
 let pendingPrefill = null;
 let pendingTeamJoin = null;
+let pendingOpenSpace = null;
 /** This computer's own Admin mode choice (desktop/admin-view.mjs). */
 let adminMode = null;
 const html = fileURLToPath(new URL("../dist/index.html", import.meta.url));
@@ -217,6 +219,16 @@ function openTeamJoin(value) {
   }
   return true;
 }
+function openSpaceDeepLink(value) {
+  const target = parseSpaceDeepLink(value);
+  if (!target) return false;
+  pendingOpenSpace = target;
+  showWindow();
+  if (win && !win.isDestroyed() && !win.webContents.isLoading()) {
+    win.webContents.send("open-space", target);
+  }
+  return true;
+}
 function showWindow() {
   // Asked for before the app has started (a Dock click while the keychain's question is open):
   // the window opens by itself when the start is done.
@@ -354,10 +366,12 @@ function openWindow() {
   win.loadFile(html);
 }
 const teamUrlFrom = (argv) => argv.find((value) => typeof value === "string" && parseJoinUrl(value));
+const spaceUrlFrom = (argv) => argv.find((value) => typeof value === "string" && parseSpaceDeepLink(value));
 pendingTeamJoin = teamUrlFrom(process.argv) ?? null;
+pendingOpenSpace = parseSpaceDeepLink(spaceUrlFrom(process.argv)) ?? null;
 app.on("open-url", (event, url) => {
   event.preventDefault();
-  openTeamJoin(url);
+  if (!openTeamJoin(url)) openSpaceDeepLink(url);
 });
 if (!app.requestSingleInstanceLock()) app.quit();
 else
@@ -365,9 +379,11 @@ else
     const windowReady = Promise.withResolvers();
     // Opening Botkins while it runs shows its window. A second start by the computer at sign-in stays quiet.
     app.on("second-instance", (_event, argv) => {
-      const url = teamUrlFrom(argv);
-      if (!url && !argv.includes(HIDDEN_FLAG)) void windowReady.promise.then(showWindow);
-      if (url) openTeamJoin(url);
+      const teamUrl = teamUrlFrom(argv);
+      const spaceUrl = spaceUrlFrom(argv);
+      if (!teamUrl && !spaceUrl && !argv.includes(HIDDEN_FLAG)) void windowReady.promise.then(showWindow);
+      if (teamUrl) openTeamJoin(teamUrl);
+      if (spaceUrl) openSpaceDeepLink(spaceUrl);
     });
     app.on("activate", showWindow);
     const dataDir = join(app.getPath("userData"), "data");
@@ -589,6 +605,7 @@ else
     };
     const handlers = {
       ...runtime.handlers,
+      openLink: (url) => (openSpaceDeepLink(url) ? undefined : runtime.handlers.openLink(url)),
       installedFaces: faces.installed,
       faceCatalog: faces.browse,
       installFace: faces.install,
@@ -644,6 +661,11 @@ else
         const url = pendingTeamJoin;
         pendingTeamJoin = null;
         return url;
+      },
+      takeOpenSpace: () => {
+        const target = pendingOpenSpace;
+        pendingOpenSpace = null;
+        return target;
       },
       findTeamInvite: (input) => remote.findTeamInvite(input),
       startTeamJoin: (target) => remote.startTeamJoin(target, profile.status().profile?.name),

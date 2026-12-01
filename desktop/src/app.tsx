@@ -1,4 +1,5 @@
 import { getFaces, setFaces } from "./downloadedFaces";
+import { resolveAccessibleSpace } from "../desktop/link/a2ui.mjs";
 import { missingDownloadedFaceIds } from "../desktop/link/settings-sync.mjs";
 import { PendingSends } from "../desktop/link/pending-sends";
 import { CompletionScroll } from "./completionScroll";
@@ -203,6 +204,8 @@ function App() {
   const [chatId, setChatId] = useState("");
   /** The space whose page is open (page "Space"). */
   const [spaceId, setSpaceId] = useState("");
+  const [spacePanelTarget, setSpacePanelTarget] = useState<{ spaceId: string; panel: string; n: number } | null>(null);
+  const pendingSpaceRef = useRef<{ space: string; panel?: string } | null>(null);
   /** The bot whose page is open, or "". */
   const [profileId, setProfileId] = useState("");
   // Defer the main pane's route values so clicking a sidebar item updates the sidebar's selected
@@ -549,11 +552,16 @@ function App() {
       setWikiTarget((t) => ({ path, n: t.n + 1 }));
     });
   }
-  function openSpace(id: string) {
+  function openSpace(id: string, panelKey?: string) {
     const alreadyOpen = page === "Space" && spaceId === id && !chatId && !profileId;
     leave(() => {
       nav("Space");
       setSpaceId(id);
+      if (panelKey) {
+        setSpacePanelTarget((prev) => ({ spaceId: id, panel: panelKey, n: (prev?.n ?? 0) + 1 }));
+      } else {
+        setSpacePanelTarget(null);
+      }
       if (alreadyOpen && state?.spaces?.some((s) => s.id === id && s.changed > 0)) {
         void api["link.spaces.seen"](id).catch(fail);
       }
@@ -609,6 +617,35 @@ function App() {
     api.takeTeamJoin().then((url) => url && openJoin(url)).catch(() => {});
     return off;
   }, []);
+  const handleSpaceDeepLinkRef = useRef<(target: { space: string; panel?: string }) => void>(() => {});
+  handleSpaceDeepLinkRef.current = (target: { space: string; panel?: string }) => {
+    if (!state) {
+      pendingSpaceRef.current = target;
+      return;
+    }
+    const resolved = resolveAccessibleSpace(state.spaces ?? [], target.space);
+    if (!resolved) {
+      setError(`Space "${target.space}" was not found or you don't have access to it.`);
+      return;
+    }
+    setError("");
+    openSpace(resolved.id, target.panel);
+  };
+  useEffect(() => {
+    const onTarget = (target: { space: string; panel?: string }) => {
+      void api.takeOpenSpace?.().catch(() => {});
+      handleSpaceDeepLinkRef.current(target);
+    };
+    const off = api.onOpenSpace ? api.onOpenSpace(onTarget) : () => {};
+    api.takeOpenSpace?.().then((target) => target && onTarget(target)).catch(() => {});
+    return off;
+  }, []);
+  useEffect(() => {
+    if (!state || !pendingSpaceRef.current) return;
+    const target = pendingSpaceRef.current;
+    pendingSpaceRef.current = null;
+    handleSpaceDeepLinkRef.current(target);
+  }, [!!state]);
   // Settings › Access links to a bot's page (src/access.ts).
   const botPageRef = useRef(botPage);
   botPageRef.current = botPage;
@@ -1269,6 +1306,7 @@ function App() {
             openProject={(projectId) => projects({ projectId })}
             openWiki={(path) => wiki(path)}
             openToday={openToday}
+            openSpace={openSpace}
             openRoutines={routines}
             openBot={() => botPage(deferredBot.id)}
             newThread={canChat ? () => void newChat(deferredBot.id).catch(fail) : undefined}
@@ -1300,6 +1338,7 @@ function App() {
             key={host + ":" + deferredOpenedSpace.id}
             state={state}
             space={deferredOpenedSpace}
+            focusPanel={spacePanelTarget?.spaceId === deferredOpenedSpace.id ? { key: spacePanelTarget.panel, n: spacePanelTarget.n } : undefined}
             open={open}
             openNew={(id) => void openNew(id).catch(fail)}
             openProject={(projectId) => projects({ projectId })}

@@ -176,3 +176,400 @@ test("A2UI BotAvatar renders the animated bot face with expression, bot lookup, 
   assert.match(html, /data-bot-id="bot-gordie"[^>]*data-state="sleeping"[^>]*data-size="32"[^>]*data-animated="false"/);
 });
 
+// ── Interactive Desktop A2uiSurface & SpacePage tests ──────────────────────
+// Uses a lightweight React hook + createPortal test harness bundled with esbuild so
+// component state, effects, portals, clicks, and Escape key handling run directly in node:test.
+
+const interactiveOutFile = join(new URL(".", import.meta.url).pathname, `.a2ui-interactive-bundle-${process.pid}.mjs`);
+const hookRuntime = `
+let __hooks = [];
+let __idx = 0;
+let __effects = [];
+let __cleanups = [];
+let __portals = [];
+
+export function __resetHooks() {
+  for (const fn of __cleanups) { try { fn(); } catch {} }
+  __hooks = [];
+  __idx = 0;
+  __effects = [];
+  __cleanups = [];
+  __portals = [];
+}
+
+export function __beginRender() {
+  __idx = 0;
+  __effects = [];
+  __portals = [];
+}
+
+export function __flushEffects() {
+  const pending = __effects.slice();
+  __effects = [];
+  for (const { slot, fn, deps } of pending) {
+    const prev = __hooks[slot];
+    const changed = !prev || !deps || !prev.deps || deps.length !== prev.deps.length || deps.some((d, i) => !Object.is(d, prev.deps[i]));
+    if (changed) {
+      if (prev && typeof prev.cleanup === "function") prev.cleanup();
+      const cleanup = fn();
+      __hooks[slot] = { deps, cleanup };
+      if (typeof cleanup === "function") __cleanups.push(cleanup);
+    }
+  }
+}
+
+export function __getPortals() { return __portals; }
+
+export function useState(init) {
+  const slot = __idx++;
+  if (!(slot in __hooks)) __hooks[slot] = typeof init === "function" ? init() : init;
+  const setState = (next) => {
+    __hooks[slot] = typeof next === "function" ? next(__hooks[slot]) : next;
+  };
+  return [__hooks[slot], setState];
+}
+
+export function useRef(init) {
+  const slot = __idx++;
+  if (!(slot in __hooks)) __hooks[slot] = { current: init };
+  return __hooks[slot];
+}
+
+export function useMemo(fn, deps) {
+  const slot = __idx++;
+  const prev = __hooks[slot];
+  const changed = !prev || !deps || !prev.deps || deps.length !== prev.deps.length || deps.some((d, i) => !Object.is(d, prev.deps[i]));
+  if (changed) __hooks[slot] = { value: fn(), deps };
+  return __hooks[slot].value;
+}
+
+export function useCallback(fn, deps) {
+  return useMemo(() => fn, deps);
+}
+
+export function useEffect(fn, deps) {
+  const slot = __idx++;
+  __effects.push({ slot, fn, deps });
+}
+
+export function createPortal(children, container) {
+  __portals.push({ children, container });
+  return { $$portal: true, container, children };
+}
+`;
+
+await build({
+  stdin: {
+    contents: `
+export { default as A2uiSurface } from "./A2uiSurface";
+export { __resetHooks, __beginRender, __flushEffects, __getPortals } from "virtual-hooks";
+`,
+    resolveDir: srcDir,
+    loader: "ts",
+  },
+  outfile: interactiveOutFile,
+  bundle: true,
+  format: "esm",
+  platform: "node",
+  jsx: "automatic",
+  external: ["react/jsx-runtime"],
+  plugins: [
+    {
+      name: "interactive-stubs",
+      setup(b) {
+        b.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }));
+        b.onResolve({ filter: /^virtual-hooks$/ }, () => ({ path: "virtual-hooks", namespace: "vh" }));
+        b.onLoad({ filter: /.*/, namespace: "vh" }, () => ({ contents: hookRuntime, loader: "js" }));
+        b.onResolve({ filter: /^react$/ }, () => ({ path: "react-hook-shim", namespace: "rshim" }));
+        b.onLoad({ filter: /.*/, namespace: "rshim" }, () => ({
+          contents: `import * as hooks from "virtual-hooks";
+export const { useState, useEffect, useMemo, useRef, useCallback } = hooks;
+export const useLayoutEffect = hooks.useEffect;
+export const useImperativeHandle = () => {};
+export const useId = () => "test-id";
+export const createContext = (def) => ({ _def: def });
+export const useContext = (ctx) => ctx?._def;
+export const forwardRef = (fn) => fn;
+export const createElement = (type, props, ...children) => ({
+  type,
+  props: { ...(props || {}), ...(children.length === 1 ? { children: children[0] } : children.length > 1 ? { children } : {}) },
+});
+export const Fragment = Symbol.for("react.fragment");
+export default {
+  ...hooks,
+  useLayoutEffect,
+  useImperativeHandle,
+  useId,
+  createContext,
+  useContext,
+  forwardRef,
+  createElement,
+  Fragment,
+};`,
+          loader: "js",
+        }));
+        b.onResolve({ filter: /^react-dom$/ }, () => ({ path: "react-dom-shim", namespace: "rdshim" }));
+        b.onLoad({ filter: /.*/, namespace: "rdshim" }, () => ({
+          contents: `export { createPortal } from "virtual-hooks";`,
+          loader: "js",
+        }));
+        b.onResolve({ filter: /^\.\/Avatar$/ }, () => ({ path: "avatar-stub", namespace: "astub" }));
+        b.onLoad({ filter: /.*/, namespace: "astub" }, () => ({
+          contents: `export function BotAvatar() { return null; }`,
+          loader: "js",
+        }));
+      },
+    },
+  ],
+});
+
+let interactiveMod;
+try {
+  interactiveMod = await import(pathToFileURL(interactiveOutFile).href);
+} finally {
+  try { unlinkSync(interactiveOutFile); } catch {}
+}
+
+function walkElements(node, visit) {
+  if (!node || typeof node !== "object") return;
+  if (Array.isArray(node)) {
+    for (const child of node) walkElements(child, visit);
+    return;
+  }
+  if (node.$$portal) {
+    walkElements(node.children, visit);
+    return;
+  }
+  visit(node);
+  if (node.props && node.props.children !== undefined) walkElements(node.props.children, visit);
+}
+
+function collectText(node) {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(collectText).join("");
+  if (node && typeof node === "object") {
+    if (node.$$portal) return collectText(node.children);
+    if (node.props && node.props.children !== undefined) return collectText(node.props.children);
+  }
+  return "";
+}
+
+function findElements(tree, pred) {
+  const out = [];
+  walkElements(tree, (el) => {
+    if (pred(el)) out.push(el);
+  });
+  return out;
+}
+
+test("Desktop A2uiSurface Modal Button trigger opens dialog portaled into document.body and Escape closes it", async () => {
+  const listeners = new Map();
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const fakeBody = { nodeName: "BODY" };
+  globalThis.document = { body: fakeBody };
+  globalThis.window = {
+    botkins: {},
+    addEventListener: (type, fn) => {
+      const set = listeners.get(type) ?? new Set();
+      set.add(fn);
+      listeners.set(type, set);
+    },
+    removeEventListener: (type, fn) => {
+      listeners.get(type)?.delete(fn);
+    },
+  };
+
+  try {
+    const actions = [];
+    const surface = {
+      surfaceId: "desk-modal-repro",
+      catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+      dataModel: {},
+      components: [
+        { id: "root", component: "Card", child: "col" },
+        { id: "col", component: "Column", children: ["m1", "m2"] },
+        { id: "m1", component: "Modal", trigger: "btn_open", content: "brief_txt" },
+        { id: "btn_open", component: "Button", variant: "primary", child: "lbl_open", action: { event: { name: "open_brief" } } },
+        { id: "lbl_open", component: "Text", text: "Open brief" },
+        { id: "brief_txt", component: "Text", text: "Morning brief dialog content" },
+        { id: "m2", component: "Modal", trigger: "btn_noop", content: "noop_txt" },
+        { id: "btn_noop", component: "Button", child: "lbl_noop", action: { event: { name: "noop" } } },
+        { id: "lbl_noop", component: "Text", text: "Preview only" },
+        { id: "noop_txt", component: "Text", text: "Noop modal body" },
+      ],
+    };
+
+    const props = {
+      chatId: "chat-1",
+      surface,
+      rich: true,
+      onAction: async (_chatId, payload) => {
+        actions.push(payload);
+      },
+    };
+
+    interactiveMod.__resetHooks();
+    const render = () => {
+      interactiveMod.__beginRender();
+      const tree = interactiveMod.A2uiSurface(props);
+      interactiveMod.__flushEffects();
+      return tree;
+    };
+
+    let tree = render();
+    assert.equal(interactiveMod.__getPortals().length, 0, "Modal should be closed initially");
+    // Button trigger should NOT be wrapped inside .a2ui-modal-trigger
+    assert.equal(findElements(tree, (el) => el.props?.className === "a2ui-modal-trigger").length, 0);
+
+    // Click the Button trigger with event action -> opens modal in document.body portal AND dispatches action
+    const openBtn = findElements(tree, (el) => el.type === "button" && collectText(el) === "Open brief")[0];
+    assert.ok(openBtn, "Open brief trigger button must render");
+    openBtn.props.onClick();
+    await Promise.resolve();
+    tree = render();
+
+    const portals = interactiveMod.__getPortals();
+    assert.equal(portals.length, 1, "Modal backdrop must be portaled to document.body");
+    assert.equal(portals[0].container, fakeBody, "Portal target must be document.body");
+    assert.match(collectText(portals[0].children), /Morning brief dialog content/);
+    assert.equal(actions.length, 1);
+    assert.equal(actions[0].name, "open_brief");
+
+    // Pressing Escape closes the open Modal
+    for (const fn of listeners.get("keydown") ?? []) fn({ key: "Escape" });
+    tree = render();
+    assert.equal(interactiveMod.__getPortals().length, 0, "Escape key must close the open modal");
+
+    // Clicking a Button trigger with noop action opens the modal WITHOUT firing onAction
+    const noopBtn = findElements(tree, (el) => el.type === "button" && collectText(el) === "Preview only")[0];
+    assert.ok(noopBtn);
+    noopBtn.props.onClick();
+    await Promise.resolve();
+    tree = render();
+    assert.equal(interactiveMod.__getPortals().length, 1);
+    assert.match(collectText(interactiveMod.__getPortals()[0].children), /Noop modal body/);
+    assert.equal(actions.length, 1, "Noop trigger action must not dispatch an event to the bot");
+  } finally {
+    interactiveMod.__resetHooks();
+    globalThis.window = prevWin;
+    globalThis.document = prevDoc;
+  }
+});
+
+test("Desktop A2uiSurface openSpace enforces ACL, works in readOnly mode, and routes botkins://space deep links", async () => {
+  const prevWin = globalThis.window;
+  globalThis.window = { botkins: {} };
+  try {
+    const opened = [];
+    const spaces = [
+      { id: "s_mf5nguxqz5", name: "Today", builtin: "today", mine: true, can: "own" },
+      { id: "s_team", name: "Launch Ops", mine: false, can: "view" },
+      { id: "s_forbidden", name: "Private Vault", mine: false, can: null },
+    ];
+    const surface = {
+      surfaceId: "gordie-card-desktop",
+      catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+      dataModel: {},
+      components: [
+        { id: "root", component: "Column", children: ["b_ok", "b_name", "b_deep", "b_forb", "b_miss"] },
+        {
+          id: "b_ok",
+          component: "Button",
+          variant: "primary",
+          child: "t_ok",
+          action: { functionCall: { "@call": "openSpace", args: { space: "s_mf5nguxqz5", panel: "morning-brief" } } },
+        },
+        { id: "t_ok", component: "Text", text: "Open today's brief" },
+        {
+          id: "b_name",
+          component: "Button",
+          child: "t_name",
+          action: { functionCall: { "@call": "openSpace", args: { space: "Launch Ops", panel: "metrics" } } },
+        },
+        { id: "t_name", component: "Text", text: "Open Launch Ops" },
+        {
+          id: "b_deep",
+          component: "Button",
+          child: "t_deep",
+          action: { functionCall: { "@call": "openUrl", args: { url: "botkins://space/s_mf5nguxqz5?panel=morning-brief" } } },
+        },
+        { id: "t_deep", component: "Text", text: "Open via deep link" },
+        {
+          id: "b_forb",
+          component: "Button",
+          child: "t_forb",
+          action: { functionCall: { "@call": "openSpace", args: { space: "s_forbidden" } } },
+        },
+        { id: "t_forb", component: "Text", text: "Forbidden" },
+        {
+          id: "b_miss",
+          component: "Button",
+          child: "t_miss",
+          action: { functionCall: { "@call": "openSpace", args: { space: "s_nonexistent" } } },
+        },
+        { id: "t_miss", component: "Text", text: "Missing" },
+      ],
+    };
+
+    const props = {
+      chatId: "chat-1",
+      surface,
+      rich: true,
+      readOnly: true,
+      spaces,
+      openSpace: (spaceId, panelKey) => opened.push({ spaceId, panelKey }),
+    };
+
+    interactiveMod.__resetHooks();
+    const render = () => {
+      interactiveMod.__beginRender();
+      const tree = interactiveMod.A2uiSurface(props);
+      interactiveMod.__flushEffects();
+      return tree;
+    };
+
+    let tree = render();
+    const clickBtn = async (label) => {
+      const btn = findElements(tree, (el) => el.type === "button" && collectText(el) === label)[0];
+      assert.ok(btn, `Button "${label}" must exist`);
+      assert.equal(btn.props.disabled, false, `Navigation button "${label}" must stay enabled even when readOnly`);
+      await btn.props.onClick();
+      tree = render();
+    };
+
+    await clickBtn("Open today's brief");
+    assert.deepEqual(opened, [{ spaceId: "s_mf5nguxqz5", panelKey: "morning-brief" }]);
+
+    await clickBtn("Open Launch Ops");
+    assert.deepEqual(opened[1], { spaceId: "s_team", panelKey: "metrics" });
+
+    await clickBtn("Open via deep link");
+    assert.deepEqual(opened[2], { spaceId: "s_mf5nguxqz5", panelKey: "morning-brief" });
+
+    // Forbidden space -> inline .a2ui-error, never navigates
+    await clickBtn("Forbidden");
+    assert.equal(opened.length, 3);
+    const errEl1 = findElements(tree, (el) => el.props?.className === "a2ui-error")[0];
+    assert.ok(errEl1, "Forbidden space must show inline error on the card");
+    assert.match(collectText(errEl1), /s_forbidden/);
+
+    // Unknown space -> inline .a2ui-error, never navigates
+    await clickBtn("Missing");
+    assert.equal(opened.length, 3);
+    const errEl2 = findElements(tree, (el) => el.props?.className === "a2ui-error")[0];
+    assert.ok(errEl2, "Unknown space must show inline error on the card");
+    assert.match(collectText(errEl2), /s_nonexistent/);
+  } finally {
+    interactiveMod.__resetHooks();
+    globalThis.window = prevWin;
+  }
+});
+
+test("Desktop spaces.css defines .panel-highlighted and a2uiSurface.css elevates .a2ui-modal-backdrop", () => {
+  const a2uiCss = readFileSync(new URL("../src/a2uiSurface.css", import.meta.url), "utf8");
+  assert.match(a2uiCss, /\.a2ui-modal-backdrop\s*\{[^}]*z-index:\s*1100/s);
+  const spacesCss = readFileSync(new URL("../src/spaces.css", import.meta.url), "utf8");
+  assert.match(spacesCss, /\.today-panel\.panel-highlighted\s*\{[^}]*box-shadow:[^;]*var\(--accent\)/s);
+});
+

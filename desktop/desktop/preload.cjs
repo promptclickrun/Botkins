@@ -375,6 +375,7 @@ for (const name of [
   "teamJoins",
   "cancelTeamJoin",
   "takeTeamJoin",
+  "takeOpenSpace",
   "team",
   "saveTeamRole",
   "deleteTeamRole",
@@ -577,6 +578,11 @@ api.onTeamJoin = (fn) => {
   const listener = (_, url) => fn(url);
   ipcRenderer.on("open-team-join", listener);
   return () => ipcRenderer.removeListener("open-team-join", listener);
+};
+api.onOpenSpace = (fn) => {
+  const listener = (_, target) => fn(target);
+  ipcRenderer.on("open-space", listener);
+  return () => ipcRenderer.removeListener("open-space", listener);
 };
 // An HTML app's answer, placed in its chat's message box. Nothing is sent until the person sends it.
 api.onPrefill = (fn) => {

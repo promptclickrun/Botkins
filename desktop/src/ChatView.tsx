@@ -272,6 +272,7 @@ function ChatViewBody({
   openProject,
   openWiki,
   openToday,
+  openSpace,
   openRoutines,
   openBot,
   newThread,
@@ -301,6 +302,8 @@ function ChatViewBody({
   openWiki?: (path: string) => void;
   /** Opens Today, for a message that carries one of its items. */
   openToday?: () => void;
+  /** Opens a space by id and optionally scrolls to + highlights a panel by key. */
+  openSpace?: (spaceId: string, panelKey?: string) => void;
   /** Opens Routines on one routine (by its chat) or on a bot's routines. */
   openRoutines?: (target: { id?: string; botId?: string }) => void;
   /** Opens this bot's page. */
@@ -1023,7 +1026,9 @@ function ChatViewBody({
             chatId={chat.id}
             surface={surface}
             bots={state.bots}
+            spaces={state.spaces}
             openChat={openChat}
+            openSpace={openSpace}
           />
         ))}
       <Attachments list={m.attachments} />
@@ -1294,6 +1299,8 @@ function ChatViewBody({
           run={run}
           prefill={prefill}
           pickModel={canManageAgents ? pickModel : undefined}
+          spaces={state.spaces}
+          openSpace={openSpace}
           onContextMenu={(e) => {
             if (window.getSelection()?.toString()) return;
             const cardCapture = cardCaptureFromEvent(e);
@@ -1615,7 +1622,9 @@ function ChatViewBody({
                         chatId={chat.id}
                         surface={surface}
                         bots={state.bots}
+                        spaces={state.spaces}
                         openChat={openChat}
+                        openSpace={openSpace}
                       />
                     ))}
                   <Attachments list={message.attachments} />
@@ -1697,7 +1706,9 @@ function ChatViewBody({
                               chatId={chat.id}
                               surface={surface}
                               bots={state.bots}
+                              spaces={state.spaces}
                               openChat={openChat}
+                              openSpace={openSpace}
                             />
                           ))}
                       </>
@@ -1742,7 +1753,9 @@ function ChatViewBody({
                             chatId={chat.id}
                             surface={surface}
                             bots={state.bots}
+                            spaces={state.spaces}
                             openChat={openChat}
+                            openSpace={openSpace}
                           />
                         ))}
                       <Attachments list={m.attachments} />

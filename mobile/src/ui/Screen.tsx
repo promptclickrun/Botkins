@@ -2,7 +2,7 @@
 import { router, useScrollToTop } from "expo-router";
 import { HeaderHeightContext } from "expo-router/react-navigation";
 import { CloudOff, RefreshCw, X } from "lucide-react-native";
-import { type ComponentRef, type ReactNode, useContext, useRef } from "react";
+import { type ComponentRef, type ReactNode, type RefObject, useContext, useRef } from "react";
 import { ActivityIndicator, Platform, RefreshControl, ScrollView, type StyleProp, View, type ViewStyle } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -91,9 +91,11 @@ export type PageProps = {
   footer?: ReactNode;
   /** Called while the page scrolls, a few times a second at most. */
   onScroll?: () => void;
+  /** Optional ref to the underlying ScrollView for programmatic scrolling. */
+  scrollRef?: RefObject<ComponentRef<typeof ScrollView> | null>;
 };
 
-export function Page({ title, caption, actions, children, tab, scroll = true, onRefresh, refreshing = false, keyboard, contentStyle, quietLink, footer, onScroll }: PageProps) {
+export function Page({ title, caption, actions, children, tab, scroll = true, onRefresh, refreshing = false, keyboard, contentStyle, quietLink, footer, onScroll, scrollRef: externalScrollRef }: PageProps) {
   const { colors } = useTheme();
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";
@@ -149,7 +151,14 @@ export function Page({ title, caption, actions, children, tab, scroll = true, on
     <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
       <Scroller
-        ref={tab ? (view) => { scrollRef.current = view; } : undefined}
+        ref={
+          tab || externalScrollRef
+            ? (view: ComponentRef<typeof ScrollView> | null) => {
+                scrollRef.current = view;
+                if (externalScrollRef) externalScrollRef.current = view;
+              }
+            : undefined
+        }
         style={{ flex: 1, backgroundColor: "transparent" }}
         contentContainerStyle={[padding, contentStyle]}
         contentInsetAdjustmentBehavior={tab ? "never" : "automatic"}

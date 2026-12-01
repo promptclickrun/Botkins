@@ -111,11 +111,12 @@ export function withMove(spaces: SpaceSummary[], id: string, by: -1 | 1): { orde
 
 // ── Where a space is ─────────────────────────────────────────────────────────
 
-/** The route of a panel, of a space, or (with neither) of the list of spaces. An id travels encoded: it is opaque. */
-export function spaceRoute(spaceId?: string, panelId?: string): string {
+/** The route of a panel, of a space (with optional panel highlight key), or (with neither) of the list of spaces. An id travels encoded: it is opaque. */
+export function spaceRoute(spaceId?: string, panelId?: string, panelKey?: string): string {
   if (!spaceId) return "/spaces";
   if (panelId) return "/space/panel?spaceId=" + encodeURIComponent(spaceId) + "&id=" + encodeURIComponent(panelId);
-  return "/space/" + encodeURIComponent(spaceId);
+  const base = "/space/" + encodeURIComponent(spaceId);
+  return panelKey ? base + "?panel=" + encodeURIComponent(panelKey) : base;
 }
 
 // ── Dragging a space ─────────────────────────────────────────────────────────

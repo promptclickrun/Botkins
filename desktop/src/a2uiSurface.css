@@ -259,7 +259,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 900;
+  z-index: 1100;
   padding: 16px;
 }
 .a2ui-modal-dialog {

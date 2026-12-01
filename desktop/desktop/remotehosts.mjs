@@ -64,6 +64,7 @@ export const HERE = new Set([
   "remoteScreen",
   "pairRemoteHost",
   "takeTeamJoin",
+  "takeOpenSpace",
   "findTeamInvite",
   "startTeamJoin",
   "checkTeamJoin",

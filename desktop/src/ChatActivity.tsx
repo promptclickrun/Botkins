@@ -1175,11 +1175,15 @@ export function RunCards({
   run,
   prefill,
   pickModel,
+  spaces,
+  openSpace,
   onContextMenu,
 }: {
   run: Run;
   prefill: (s: string) => void;
   pickModel?: () => void;
+  spaces?: Array<{ id: string; name?: string; builtin?: string; mine?: boolean; can?: string | null }>;
+  openSpace?: (spaceId: string, panelKey?: string) => void;
   onContextMenu?: (e: React.MouseEvent) => void;
 }) {
   return (
@@ -1223,7 +1227,7 @@ export function RunCards({
         <McpAppCard key={card.id} chatId={run.chatId} card={card} />
       ))}
       {run.a2uiSurfaces?.map((surface) => (
-        <A2uiSurface key={surface.surfaceId} chatId={run.chatId} surface={surface} />
+        <A2uiSurface key={surface.surfaceId} chatId={run.chatId} surface={surface} spaces={spaces} openSpace={openSpace} />
       ))}
       {run.cards?.map((card) => (
         <section className="chat-card" key={card.id} data-card-capture="true" data-card-title={card.title || "Card"} aria-label={card.title}>

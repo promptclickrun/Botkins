@@ -32,7 +32,10 @@ import {
   hasUnsupportedA2uiComponent,
   isSafeA2uiMediaUrl,
   isSafeA2uiUrl,
+  lookupCatalogFunction,
   normalizeA2uiTable,
+  parseSpaceDeepLink,
+  resolveAccessibleSpace,
   stackA2uiTable,
   resolveDynamicString,
   summarizeA2uiSurface,
@@ -1771,4 +1774,167 @@ test("stackA2uiTable stacks comparisons by option and other tables by row, and l
   assert.deepEqual(byRow, [{ title: "prod", items: [{ label: "Status", value: "ok" }, { label: "Owner", value: "Alfie" }] }]);
   assert.equal(stackA2uiTable(["Key", "Value"], [["a", "b"]]), null);
   assert.equal(stackA2uiTable(["A", "B", "C"], []), null);
+});
+
+// ── Modal plain-text summary & Botkins openSpace + deep links ──────────────
+
+test("summarizeA2uiSurface includes Modal content alongside the Modal trigger", () => {
+  const surface = {
+    surfaceId: "brief-modal-summary",
+    version: "1.0",
+    catalogId: A2UI_BASIC_CATALOG_ID,
+    components: [
+      { id: "root", component: "Card", child: "col" },
+      { id: "col", component: "Column", children: ["modal"] },
+      { id: "modal", component: "Modal", trigger: "trig_btn", content: "modal_body" },
+      { id: "trig_btn", component: "Button", child: "trig_lbl", action: { event: { name: "open_brief" } } },
+      { id: "trig_lbl", component: "Text", text: "Open brief" },
+      { id: "modal_body", component: "Text", text: "Weather is 72F and sunny." },
+    ],
+    dataModel: {},
+  };
+  const summary = summarizeA2uiSurface(surface);
+  assert.ok(summary.lines.includes("Weather is 72F and sunny."), "Modal content must appear in plain-text fallback summary");
+  assert.equal(summary.actions.length, 1);
+  assert.equal(summary.actions[0].label, "Open brief");
+});
+
+test("Botkins catalog openSpace: schema, validation, render_ui docs, deep-link parsing, ACL resolution, and renderer execution", async () => {
+  const botkinsCat = JSON.parse(readFileSync(new URL("../desktop/link/a2ui-botkins-catalog.json", import.meta.url), "utf8"));
+  const validatedCat = validateCatalogDefinition(botkinsCat);
+  assert.ok(validatedCat.functions.openSpace, "openSpace must exist in Botkins catalog");
+  assert.equal(validatedCat.functions.openSpace.allowedCallers, "rendererOnly");
+  assert.equal(validatedCat.functions.openSpace.requiresUserActivation, true);
+  assert.equal(validatedCat.functions.openSpace.sideEffecting, true);
+  assert.equal(validatedCat.functions.openSpace.returnType, "void");
+
+  const lookedUp = lookupCatalogFunction("openSpace", A2UI_BOTKINS_CATALOG_ID, {
+    surfaceCatalogId: A2UI_BOTKINS_CATALOG_ID,
+  });
+  assert.ok(lookedUp);
+  assert.equal(lookedUp.def.allowedCallers, "rendererOnly");
+
+  // render_ui tool fullDescription names openSpace with an example
+  const { ws, bot, chat, run } = makeMockWorkspace();
+  const renderUi = a2uiTools(ws, bot, chat, run, { stopped: false }).find((t) => t.name === "render_ui");
+  assert.ok(renderUi?.fullDescription.includes("openSpace"), "render_ui fullDescription should document openSpace");
+  assert.ok(renderUi?.fullDescription.includes("morning-brief"), "render_ui fullDescription should include an openSpace example");
+
+  // Valid openSpace button on a Botkins-catalog surface passes validation
+  assert.doesNotThrow(() =>
+    validateA2uiMessages([
+      {
+        version: "1.0",
+        createSurface: {
+          surfaceId: "gordie-morning",
+          catalogId: A2UI_BOTKINS_CATALOG_ID,
+          components: [
+            { id: "root", component: "Card", child: "col" },
+            { id: "col", component: "Column", children: ["btn"] },
+            {
+              id: "btn",
+              component: "Button",
+              variant: "primary",
+              child: "btn_lbl",
+              action: {
+                functionCall: {
+                  "@call": "openSpace",
+                  args: { space: "s_mf5nguxqz5", panel: "morning-brief" },
+                },
+              },
+            },
+            { id: "btn_lbl", component: "Text", text: "Open today's brief" },
+          ],
+          dataModel: {},
+        },
+      },
+    ]),
+  );
+
+  // Validation rejects missing, empty, or non-string `space` and non-string `panel`
+  for (const badArgs of [
+    {},
+    { space: "" },
+    { space: "   " },
+    { space: 123 },
+    { space: null },
+    { space: "s_mf5nguxqz5", panel: 42 },
+    { space: "s_mf5nguxqz5", unknownKey: "x" },
+  ]) {
+    assert.throws(
+      () =>
+        validateA2uiMessages([
+          {
+            version: "1.0",
+            createSurface: {
+              surfaceId: "bad-open-space",
+              catalogId: A2UI_BOTKINS_CATALOG_ID,
+              components: [
+                {
+                  id: "root",
+                  component: "Button",
+                  child: "lbl",
+                  action: { functionCall: { "@call": "openSpace", args: badArgs } },
+                },
+                { id: "lbl", component: "Text", text: "Go" },
+              ],
+              dataModel: {},
+            },
+          },
+        ]),
+      /openSpace|required arg|must be a (?:non-empty )?string|unknown arg/,
+      `Expected validation rejection for args=${JSON.stringify(badArgs)}`,
+    );
+  }
+
+  // parseSpaceDeepLink + isSafeA2uiUrl({ allowDeepLink })
+  assert.deepEqual(parseSpaceDeepLink("botkins://space/s_mf5nguxqz5?panel=morning-brief"), {
+    space: "s_mf5nguxqz5",
+    panel: "morning-brief",
+  });
+  assert.deepEqual(parseSpaceDeepLink("botkins://space/Today"), { space: "Today" });
+  assert.equal(parseSpaceDeepLink("botkins://join?token=abc"), null);
+  assert.equal(parseSpaceDeepLink("https://botkins.app/space/s1"), null);
+  assert.equal(isSafeA2uiUrl("botkins://space/s_mf5nguxqz5?panel=morning-brief"), false);
+  assert.equal(isSafeA2uiUrl("botkins://space/s_mf5nguxqz5?panel=morning-brief", { allowDeepLink: true }), true);
+  assert.equal(isSafeA2uiUrl("botkins://evil/hack", { allowDeepLink: true }), false);
+
+  // resolveAccessibleSpace enforces access control (only spaces viewer can open; matches id or name)
+  const viewerSpaces = [
+    { id: "s_mf5nguxqz5", name: "Today", builtin: "today", mine: true, can: "own" },
+    { id: "s_team", name: "Launch Ops", mine: false, can: "view" },
+    { id: "s_denied", name: "Private Vault", mine: false, can: null },
+  ];
+  assert.equal(resolveAccessibleSpace(viewerSpaces, "s_mf5nguxqz5")?.id, "s_mf5nguxqz5");
+  assert.equal(resolveAccessibleSpace(viewerSpaces, "today")?.id, "s_mf5nguxqz5");
+  assert.equal(resolveAccessibleSpace(viewerSpaces, "Launch Ops")?.id, "s_team");
+  assert.equal(resolveAccessibleSpace(viewerSpaces, "s_denied"), null, "Space with can:null must be rejected");
+  assert.equal(resolveAccessibleSpace(viewerSpaces, "Private Vault"), null, "Forbidden space by name must be rejected");
+  assert.equal(resolveAccessibleSpace(viewerSpaces, "s_unknown"), null, "Unknown space id must be rejected");
+
+  // executeRendererFunctionCall invokes openSpace handler only when userActivated + confirmed
+  const calls = [];
+  const res = await executeRendererFunctionCall(
+    {
+      version: "1.0",
+      callRendererFunction: {
+        functionCallId: "rcall-space-1",
+        callFunction: {
+          "@call": "openSpace",
+          catalogId: A2UI_BOTKINS_CATALOG_ID,
+          args: { space: "s_mf5nguxqz5", panel: "morning-brief" },
+        },
+      },
+    },
+    {
+      surfaceCatalogId: A2UI_BOTKINS_CATALOG_ID,
+      userActivated: true,
+      handlers: {
+        confirmSideEffect: () => true,
+        openSpace: ({ space, panel }) => calls.push({ space, panel }),
+      },
+    },
+  );
+  assert.equal(res.rendererFunctionResponse.error, undefined);
+  assert.deepEqual(calls, [{ space: "s_mf5nguxqz5", panel: "morning-brief" }]);
 });

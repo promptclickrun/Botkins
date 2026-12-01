@@ -2,7 +2,39 @@
 // words are the contract's "Words on screen" (docs/spaces.md), final for both apps.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyArrangement, asksOf, changedLine, changedSince, hasPanelPin, holds, initials, isApp, lastLine, linkNote, MAX_PANEL_PINS, moreLine, names, panelPinsHere, panelProject, panelRows, pickRows, pinnedLine, spaceDropPlan, spaceItems, rowLine, shareChoices, since, spaceSections, spaceTitle, whoCanOpen, withMove, withPanelPin, withPick, withPin } from "../src/features/spaces/logic";
+import {
+  applyArrangement,
+  asksOf,
+  changedLine,
+  changedSince,
+  hasPanelPin,
+  holds,
+  initials,
+  isApp,
+  lastLine,
+  linkNote,
+  MAX_PANEL_PINS,
+  moreLine,
+  names,
+  panelPinsHere,
+  panelProject,
+  panelRows,
+  pickRows,
+  pinnedLine,
+  rowLine,
+  shareChoices,
+  since,
+  spaceDropPlan,
+  spaceItems,
+  spaceRoute,
+  spaceSections,
+  spaceTitle,
+  whoCanOpen,
+  withMove,
+  withPanelPin,
+  withPick,
+  withPin,
+} from "../src/features/spaces/logic";
 import type { SpaceSummary } from "../src/link/types";
 
 const space = (more: Partial<SpaceSummary> = {}): SpaceSummary => ({ id: "s", name: "Launch", by: { id: "owner", name: "Alex Kim" }, mine: true, access: "private", can: "own", count: 5, changed: 0, pinned: false, notify: "daily", here: [], rev: 1, updatedAt: 1, ...more });
@@ -216,4 +248,11 @@ test("a pinned space's lines on Home, and what counts as an app", () => {
   assert.equal(moreLine(3, 3), undefined);
   assert.equal(isApp({ blocks: [{ type: "html", html: "<p>x</p>" }] }), true);
   assert.equal(isApp({ blocks: [{ type: "markdown", text: "x" }] }), false);
+});
+
+test("spaceRoute encodes space id and optional panel highlight key", () => {
+  assert.equal(spaceRoute(), "/spaces");
+  assert.equal(spaceRoute("s_mf5nguxqz5"), "/space/s_mf5nguxqz5");
+  assert.equal(spaceRoute("s_mf5nguxqz5", undefined, "morning-brief"), "/space/s_mf5nguxqz5?panel=morning-brief");
+  assert.equal(spaceRoute("s_mf5nguxqz5", "p_1"), "/space/panel?spaceId=s_mf5nguxqz5&id=p_1");
 });

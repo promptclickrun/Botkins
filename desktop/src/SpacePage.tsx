@@ -515,6 +515,7 @@ function useSpaceFullscreen(shell: RefObject<HTMLDivElement | null>) {
 export function SpacePage({
   state,
   space,
+  focusPanel,
   open,
   openNew,
   openProject,
@@ -524,6 +525,8 @@ export function SpacePage({
 }: {
   state: State;
   space: SpaceSummary;
+  /** Panel key to scroll to and highlight once panels are loaded (e.g. from openSpace / botkins://space/<id>?panel=<key>). */
+  focusPanel?: { key: string; n: number };
   open: (chatId: string) => void;
   /** Opens a chat the computer just made. */
   openNew: (chatId: string) => void;
@@ -545,6 +548,8 @@ export function SpacePage({
   const [adding, setAdding] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [hidden, showHidden] = useState(false);
+  const [highlightedPanelId, setHighlightedPanelId] = useState<string | null>(null);
+  const handledFocusRef = useRef<string>("");
   /** The panel currently opened as a full-screen app, or null. */
   const [openedId, setOpenedId] = useState<string | null>(null);
   const openPanel = (id: string) => setOpenedId(id);
@@ -652,6 +657,34 @@ export function SpacePage({
   const offlineNote = offlineComputersNote(content?.offlineCount ?? space.merged?.offlineCount);
   const line = [changedSub, offlineNote].filter(Boolean).join(" · ") || null;
   const shown = panels.filter((p) => p.hidden === hidden);
+
+  // Scroll to and highlight a panel targeted by openSpace({ space, panel }) or botkins://space/<id>?panel=<key>.
+  useEffect(() => {
+    if (!focusPanel?.key || !content) return;
+    const token = `${space.id}:${focusPanel.key}:${focusPanel.n}`;
+    if (handledFocusRef.current === token) return;
+    const wanted = focusPanel.key.trim();
+    const target = panels.find((p) => p.key === wanted) ?? panels.find((p) => p.id === wanted);
+    if (!target) return;
+    if (target.hidden && !hidden) {
+      showHidden(true);
+      return;
+    }
+    handledFocusRef.current = token;
+    setHighlightedPanelId(target.id);
+    const raf = window.requestAnimationFrame(() => {
+      const container = grid.current ?? shell.current;
+      const el = container?.querySelector<HTMLElement>(`[data-panel-id="${CSS.escape(target.id)}"]`);
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    const timer = window.setTimeout(() => {
+      setHighlightedPanelId((cur) => (cur === target.id ? null : cur));
+    }, 3500);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+    };
+  }, [focusPanel?.key, focusPanel?.n, content, panels, space.id, hidden]);
   const panelHostCount = new Set(shown.map((p) => p.hostId).filter(Boolean)).size;
   const showPanelHosts = !!space.merged && panelHostCount >= 2;
   /** The person opened this panel (clicked in it): its dot clears, here and on their other devices. */
@@ -751,7 +784,15 @@ export function SpacePage({
               key={p.id}
               state={state}
               panel={{ ...p, size: resize.sizeOf(p.id, p.size) }}
-              outer={{ ...place, className: (place && [place.className, resize.pulling === p.id && "pulling"].filter(Boolean).join(" ")) || undefined, onClick: () => openedPanel(p) }}
+              outer={{
+                ...place,
+                ...({ "data-panel-id": p.id, "data-panel-key": p.key } as Record<string, unknown>),
+                className:
+                  [place?.className, resize.pulling === p.id && "pulling", highlightedPanelId === p.id && "panel-highlighted"]
+                    .filter(Boolean)
+                    .join(" ") || undefined,
+                onClick: () => openedPanel(p),
+              }}
               top={arrange ? drag.handle(p.id) : undefined}
               after={arrange && resize.corner(p)}
               fail={fail}

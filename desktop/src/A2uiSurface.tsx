@@ -5,6 +5,7 @@
 // calls (callRendererFunction <-> rendererFunctionResponse, callAgentFunction <-> agentFunctionResponse),
 // and safe plain-text-and-actions fallback for unknown catalogs or rich-cards-off mode.
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertCircle,
   AlertTriangle,
@@ -79,6 +80,8 @@ import {
   isSafeA2uiUrl,
   lookupCatalogFunction,
   normalizeA2uiTable,
+  parseSpaceDeepLink,
+  resolveAccessibleSpace,
   stackA2uiTable,
   resolveActionEvent,
   resolveDynamicBoolean,
@@ -205,19 +208,43 @@ const FIT_MAP: Record<string, CSSProperties["objectFit"]> = {
 type RenderCtx = {
   scopePath: string;
   itemIndex?: number;
+  modalOpener?: () => void;
+};
+
+type AccessibleSpace = {
+  id: string;
+  name?: string;
+  builtin?: string;
+  mine?: boolean;
+  can?: string | null;
 };
 
 type Props = {
   chatId: string;
   surface: A2uiSurfaceData;
   bots?: BotRecord[];
+  spaces?: AccessibleSpace[];
   rich?: boolean;
   readOnly?: boolean;
   openChat?: (chatId: string) => void;
+  openSpace?: (spaceId: string, panelKey?: string) => void;
   onAction?: (chatId: string, payload: A2uiActionPayload) => Promise<unknown>;
   onFunctionRpc?: (chatId: string, payload: A2uiFunctionRpcPayload) => Promise<unknown>;
   onOpenLink?: (url: string) => void;
 };
+
+function isNoopA2uiAction(actionObj: any): boolean {
+  if (!actionObj || typeof actionObj !== "object") return true;
+  if (actionObj.functionCall && typeof actionObj.functionCall === "object") {
+    const name = typeof actionObj.functionCall["@call"] === "string" ? actionObj.functionCall["@call"].trim() : "";
+    return !name || name === "noop";
+  }
+  if (actionObj.event && typeof actionObj.event === "object") {
+    const name = typeof actionObj.event.name === "string" ? actionObj.event.name.trim() : "";
+    return !name || name === "noop";
+  }
+  return true;
+}
 
 function boundPathOf(v: unknown, scopePath: string): string | null {
   if (v && typeof v === "object" && !Array.isArray(v) && typeof (v as Record<string, unknown>)["@path"] === "string") {
@@ -329,9 +356,11 @@ export default function A2uiSurface({
   chatId,
   surface,
   bots,
+  spaces,
   rich = true,
   readOnly = false,
   openChat,
+  openSpace,
   onAction,
   onFunctionRpc,
   onOpenLink,
@@ -349,6 +378,15 @@ export default function A2uiSurface({
   useEffect(() => {
     setDataModel(structuredClone(surface.dataModel ?? {}));
   }, [surface.updatedAt, surface.surfaceId]);
+
+  useEffect(() => {
+    if (!openModalId || typeof window === "undefined") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenModalId(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [openModalId]);
 
   const byId = useMemo(() => {
     const m = new Map<string, A2uiComponent>();
@@ -382,6 +420,7 @@ export default function A2uiSurface({
             userActivated: false,
             handlers: {
               openUrl: (u) => openExternal(u),
+              openSpace: ({ space, panel }) => handleOpenSpace(space, panel),
               copyToClipboard: async (txt) => {
                 if (window.botkins?.copyText) {
                   await window.botkins.copyText(txt);
@@ -407,7 +446,28 @@ export default function A2uiSurface({
 
   if (surface.deleted) return null;
 
+  const handleOpenSpace = (spaceRef: unknown, panelRaw?: unknown) => {
+    const ref = typeof spaceRef === "string" ? spaceRef.trim() : "";
+    if (!ref) {
+      setError("Missing space target.");
+      return;
+    }
+    const panel = typeof panelRaw === "string" && panelRaw.trim() ? panelRaw.trim() : undefined;
+    const resolved = resolveAccessibleSpace(spaces ?? [], ref);
+    if (!resolved) {
+      setError(`Space "${ref}" was not found or you don't have access to it.`);
+      return;
+    }
+    setError("");
+    openSpace?.(resolved.id, panel);
+  };
+
   const openExternal = (url: string) => {
+    const spaceLink = parseSpaceDeepLink(url);
+    if (spaceLink) {
+      handleOpenSpace(spaceLink.space, spaceLink.panel);
+      return;
+    }
     if (!isSafeA2uiUrl(url)) return;
     if (onOpenLink) onOpenLink(url);
     else void window.botkins.openLink(url);
@@ -433,6 +493,12 @@ export default function A2uiSurface({
       if (fnName === "openUrl") {
         const url = resolveDynamicString(fn.args?.url, dataModel, ctx);
         openExternal(url);
+        return;
+      }
+      if (fnName === "openSpace") {
+        const rawSpace = resolveDynamicValue(fn.args?.space, dataModel, ctx);
+        const rawPanel = fn.args?.panel !== undefined ? resolveDynamicValue(fn.args.panel, dataModel, ctx) : undefined;
+        handleOpenSpace(rawSpace, rawPanel);
         return;
       }
       if (fnName === "copyToClipboard") {
@@ -531,13 +597,14 @@ export default function A2uiSurface({
             {summary.actions.map((act, idx) => {
               const comp = byId.get(act.componentId) ?? { id: act.componentId, component: "Button" };
               const fnCall = act.action?.functionCall as Record<string, unknown> | undefined;
-              const isOpenUrl = fnCall?.["@call"] === "openUrl";
+              const fnName = fnCall?.["@call"];
+              const isClientNav = fnName === "openUrl" || fnName === "openSpace" || fnName === "copyToClipboard";
               return (
                 <button
                   key={`${act.componentId}-${idx}`}
                   type="button"
                   className={"a2ui-btn " + (act.variant || "default")}
-                  disabled={(!isOpenUrl && readOnly) || busyId !== null}
+                  disabled={(!isClientNav && readOnly) || (!isClientNav && busyId !== null)}
                   onClick={() => void triggerAction(comp, act.action, { scopePath: act.scopePath, itemIndex: act.itemIndex })}
                 >
                   {busyId === act.componentId ? "Working…" : act.label}
@@ -1076,10 +1143,15 @@ export default function A2uiSurface({
       }
       case "Button": {
         const variant = typeof comp.variant === "string" ? comp.variant : "default";
-        const isOpenUrl = (comp.action as any)?.functionCall?.["@call"] === "openUrl";
+        const fnName = (comp.action as any)?.functionCall?.["@call"];
+        const isClientNav = fnName === "openUrl" || fnName === "openSpace" || fnName === "copyToClipboard";
+        const hasModalOpener = typeof ctx.modalOpener === "function";
         const checkErrs = evaluateChecks(comp, dataModel, ctx);
-        const disabled = (!isOpenUrl && readOnly) || busyId !== null || checkErrs.length > 0;
-        const childNode = typeof comp.child === "string" ? renderNode(comp.child, ctx, depth + 1, true) : null;
+        const disabled =
+          (!isClientNav && !hasModalOpener && readOnly) ||
+          (!hasModalOpener && !isClientNav && busyId !== null) ||
+          checkErrs.length > 0;
+        const childNode = typeof comp.child === "string" ? renderNode(comp.child, { ...ctx, modalOpener: undefined }, depth + 1, true) : null;
         return (
           <button
             type="button"
@@ -1087,7 +1159,10 @@ export default function A2uiSurface({
             style={weightStyle}
             disabled={disabled}
             aria-label={a11yLabel}
-            onClick={() => void triggerAction(comp, comp.action, ctx)}
+            onClick={() => {
+              if (ctx.modalOpener) ctx.modalOpener();
+              if (!isNoopA2uiAction(comp.action)) void triggerAction(comp, comp.action, ctx);
+            }}
           >
             {busyId === comp.id ? "Working…" : childNode ?? "Action"}
           </button>
@@ -1305,34 +1380,47 @@ export default function A2uiSurface({
         const triggerId = typeof comp.trigger === "string" ? comp.trigger : "";
         const contentId = typeof comp.content === "string" ? comp.content : "";
         const isOpen = openModalId === comp.id;
+        const openModal = () => setOpenModalId(comp.id);
+        const triggerComp = byId.get(triggerId);
+        const triggerCtx: RenderCtx = { ...ctx, modalOpener: openModal };
+        const contentCtx: RenderCtx = { ...ctx, modalOpener: undefined };
+        const modalBackdrop = isOpen ? (
+          <div
+            className="a2ui-modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label={a11yLabel || "Dialog"}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setOpenModalId(null);
+            }}
+          >
+            <div className="a2ui-modal-dialog">
+              <button
+                type="button"
+                className="a2ui-btn borderless a2ui-modal-close"
+                aria-label="Close dialog"
+                onClick={() => setOpenModalId(null)}
+              >
+                <X size={16} aria-hidden="true" /> Close
+              </button>
+              {renderNode(contentId, contentCtx, depth + 1)}
+            </div>
+          </div>
+        ) : null;
+        const portal =
+          modalBackdrop && typeof document !== "undefined" && document.body
+            ? createPortal(modalBackdrop, document.body)
+            : modalBackdrop;
         return (
           <div style={weightStyle}>
-            <div onClick={() => setOpenModalId(comp.id)} style={{ display: "inline-block" }}>
-              {renderNode(triggerId, ctx, depth + 1)}
-            </div>
-            {isOpen && (
-              <div
-                className="a2ui-modal-backdrop"
-                role="dialog"
-                aria-modal="true"
-                aria-label={a11yLabel || "Dialog"}
-                onClick={(e) => {
-                  if (e.target === e.currentTarget) setOpenModalId(null);
-                }}
-              >
-                <div className="a2ui-modal-dialog">
-                  <button
-                    type="button"
-                    className="a2ui-btn borderless a2ui-modal-close"
-                    aria-label="Close dialog"
-                    onClick={() => setOpenModalId(null)}
-                  >
-                    <X size={16} aria-hidden="true" /> Close
-                  </button>
-                  {renderNode(contentId, ctx, depth + 1)}
-                </div>
+            {triggerComp?.component === "Button" ? (
+              renderNode(triggerId, triggerCtx, depth + 1)
+            ) : (
+              <div onClick={openModal} style={{ display: "inline-block" }}>
+                {renderNode(triggerId, triggerCtx, depth + 1)}
               </div>
             )}
+            {portal}
           </div>
         );
       }

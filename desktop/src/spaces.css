@@ -594,6 +594,10 @@ button.space-tag:hover {
 .live-panel.today-panel.pulling {
   box-shadow: 0 0 0 2px var(--ink);
 }
+.live-panel.today-panel.panel-highlighted {
+  box-shadow: 0 0 0 2.5px var(--accent), 0 0 0 6px color-mix(in srgb, var(--accent) 20%, transparent);
+  transition: box-shadow 220ms ease;
+}
 /* The choice shown while pulling: the size it snaps to is raised. */
 .panel-sizes {
   position: absolute;
