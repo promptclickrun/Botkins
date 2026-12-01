@@ -1,0 +1,133 @@
+{
+  "id": "smart-home-control",
+  "archetype": "Smart Home Control",
+  "description": "Smart home control panel using HeroArtifact home-scene header and ControlGrid with scene pills, toggle, slider, stepper, and two-step confirmToggle for front door security.",
+  "messages": [
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "recipe-smart-home-control",
+        "catalogId": "https://botkins.app/a2ui/catalog/v1.json",
+        "sendDataModel": true,
+        "components": [
+          {
+            "id": "root",
+            "component": "Column",
+            "children": ["hero", "controls"]
+          },
+          {
+            "id": "hero",
+            "component": "HeroArtifact",
+            "variant": "home-scene",
+            "tone": "sage",
+            "eyebrow": "Home Assistant",
+            "title": { "@path": "/sceneTitle" },
+            "subtitle": "Downstairs warm lights active; doors secured",
+            "badge": "70°F",
+            "badgeTone": "positive"
+          },
+          {
+            "id": "controls",
+            "component": "ControlGrid",
+            "title": "Rooms & Security",
+            "columns": 2,
+            "activeScene": { "@path": "/activeScene" },
+            "scenes": [
+              { "id": "evening", "label": "Evening", "action": { "event": { "name": "activate_scene", "context": { "scene": "evening" } } } },
+              { "id": "movie", "label": "Movie", "action": { "event": { "name": "activate_scene", "context": { "scene": "movie" } } } },
+              { "id": "bedtime", "label": "Bedtime", "action": { "event": { "name": "activate_scene", "context": { "scene": "bedtime" } } } },
+              { "id": "away", "label": "Away", "action": { "event": { "name": "activate_scene", "context": { "scene": "away" } } } }
+            ],
+            "tiles": { "@path": "/tiles" }
+          }
+        ],
+        "dataModel": {
+          "activeScene": "evening",
+          "sceneTitle": "Evening Mode Active",
+          "tiles": [
+            {
+              "id": "porch_light",
+              "kind": "toggle",
+              "label": "Porch Lights",
+              "subtitle": "Front entry",
+              "value": true,
+              "onLabel": "On",
+              "offLabel": "Off",
+              "tone": "positive",
+              "action": { "event": { "name": "toggle_entity", "context": { "entity": "light.porch" } } }
+            },
+            {
+              "id": "living_dimmer",
+              "kind": "slider",
+              "label": "Living Room",
+              "subtitle": "Warm 2700K",
+              "value": 60,
+              "min": 0,
+              "max": 100,
+              "step": 5,
+              "unit": "%",
+              "tone": "accent",
+              "action": { "event": { "name": "set_brightness", "context": { "entity": "light.living_room" } } }
+            },
+            {
+              "id": "thermostat",
+              "kind": "stepper",
+              "label": "Thermostat",
+              "subtitle": "Cool mode",
+              "value": 70,
+              "min": 64,
+              "max": 78,
+              "step": 1,
+              "unit": "°F",
+              "tone": "accent",
+              "action": { "event": { "name": "set_temp", "context": { "entity": "climate.downstairs" } } }
+            },
+            {
+              "id": "front_lock",
+              "kind": "confirmToggle",
+              "label": "Front Door",
+              "subtitle": "Schlage deadbolt",
+              "value": true,
+              "onLabel": "Locked",
+              "offLabel": "Unlocked",
+              "tone": "warning",
+              "confirm": {
+                "prompt": "Change the front door deadbolt lock state?",
+                "confirmLabel": "Confirm",
+                "cancelLabel": "Cancel",
+                "tone": "warning"
+              },
+              "action": { "event": { "name": "toggle_lock", "context": { "entity": "lock.front_door" } } }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "mutations": [
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "recipe-smart-home-control",
+        "path": "/activeScene",
+        "value": "bedtime"
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "recipe-smart-home-control",
+        "path": "/sceneTitle",
+        "value": "Bedtime Mode Active"
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "recipe-smart-home-control",
+        "path": "/tiles/1/value",
+        "value": 0
+      }
+    }
+  ]
+}

@@ -1,0 +1,144 @@
+{
+  "id": "daily-brief-desktop",
+  "archetype": "Daily Brief (Desktop living brief)",
+  "description": "Desktop living morning brief combining HeroArtifact weather header, KPI Metrics, ScheduleStrip, Checklist, and morphing ActionRow with in-place updateDataModel mutation.",
+  "messages": [
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "recipe-daily-brief-desktop",
+        "catalogId": "https://botkins.app/a2ui/catalog/v1.json",
+        "sendDataModel": true,
+        "components": [
+          {
+            "id": "root",
+            "component": "Column",
+            "children": ["hero", "metrics", "schedule", "checklist", "brief_action"]
+          },
+          {
+            "id": "hero",
+            "component": "HeroArtifact",
+            "variant": "weather",
+            "tone": "blue",
+            "eyebrow": "Thursday, April 16",
+            "title": "68°F Partly Cloudy",
+            "subtitle": "Light breeze in Austin; rain clears after 4 PM",
+            "badge": "Clear AM",
+            "badgeTone": "positive"
+          },
+          {
+            "id": "metrics",
+            "component": "Row",
+            "children": ["m_meetings", "m_inbox", "m_tasks"]
+          },
+          {
+            "id": "m_meetings",
+            "component": "Metric",
+            "label": "Meetings",
+            "value": "3",
+            "note": "First at 9:30 AM",
+            "tone": "accent"
+          },
+          {
+            "id": "m_inbox",
+            "component": "Metric",
+            "label": "Urgent Mail",
+            "value": { "@path": "/urgentMail" },
+            "delta": "2 flagged",
+            "tone": "warning"
+          },
+          {
+            "id": "m_tasks",
+            "component": "Metric",
+            "label": "Open PRs",
+            "value": "2",
+            "note": "1 ready to merge",
+            "tone": "positive"
+          },
+          {
+            "id": "schedule",
+            "component": "ScheduleStrip",
+            "title": "Today's Schedule",
+            "activeId": { "@path": "/activeEventId" },
+            "items": { "@path": "/schedule" },
+            "action": {
+              "event": {
+                "name": "open_event"
+              }
+            }
+          },
+          {
+            "id": "checklist",
+            "component": "Checklist",
+            "title": "Morning Priorities",
+            "showCount": true,
+            "items": { "@path": "/priorities" }
+          },
+          {
+            "id": "brief_action",
+            "component": "ActionRow",
+            "icon": "calendar",
+            "title": "Protect 2:00 PM focus block",
+            "subtitle": "Declines optional sync and marks calendar busy",
+            "badge": "Suggested",
+            "badgeTone": "accent",
+            "status": { "@path": "/focusBlockStatus" },
+            "actions": [
+              {
+                "id": "hold",
+                "label": "Hold Block",
+                "variant": "primary",
+                "nextStatus": "confirmed",
+                "action": {
+                  "event": {
+                    "name": "hold_focus_block",
+                    "context": { "slot": "14:00" }
+                  }
+                }
+              },
+              {
+                "id": "skip",
+                "label": "Skip",
+                "variant": "borderless",
+                "nextStatus": "dismissed"
+              }
+            ]
+          }
+        ],
+        "dataModel": {
+          "urgentMail": "2",
+          "activeEventId": "ev-standup",
+          "focusBlockStatus": "pending",
+          "schedule": [
+            { "id": "ev-standup", "time": "9:30 AM", "title": "Team Standup", "duration": "15m", "tag": "Zoom", "tone": "accent" },
+            { "id": "ev-design", "time": "11:00 AM", "title": "A2UI Review", "duration": "45m", "tag": "Design", "tone": "positive" },
+            { "id": "ev-dentist", "time": "3:30 PM", "title": "Pediatrician Pickup", "duration": "30m", "tag": "Family", "tone": "warning" }
+          ],
+          "priorities": [
+            { "id": "p-1", "label": "Review Phase 4 PR checks", "done": false, "pill": "High", "pillTone": "warning" },
+            { "id": "p-2", "label": "Approve electric bill autopay", "done": true, "note": "Verified on Chase" },
+            { "id": "p-3", "label": "Send school field trip form", "done": false, "pill": "Due 5 PM", "pillTone": "accent" }
+          ]
+        }
+      }
+    }
+  ],
+  "mutations": [
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "recipe-daily-brief-desktop",
+        "path": "/focusBlockStatus",
+        "value": "confirmed"
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "recipe-daily-brief-desktop",
+        "path": "/priorities/0/done",
+        "value": true
+      }
+    }
+  ]
+}

@@ -19,12 +19,58 @@ Both catalogs are advertised in `render_ui` and in Link `Meta.a2uiRendererCapabi
      - `HeroArtifact`: Visual deck and card header mini-widgets across 8 variants (`calendar`, `weather`/`alert`, `receipt`/`bill`, `pr-checks`, `home-scene`, `habit-rings`, `bot-team`, `metric-hero`) and 5 pastel/glass tone surfaces (`lavender`, `sage`, `peach`, `blue`, `neutral`) adapted for Light, Mesh, and Dark themes.
      - `OptionList`: Selectable option rows supporting `presentation: "inline"` or `presentation: "sheet"` (translucent blurred bottom-sheet picker on Mobile and blurred popover/modal picker on Desktop) with lime active-pill chips, `@path` + `labelPath` patching via `chat.a2uiPatchData`, and live `Button.labelTemplate` updates.
    - **Zero-LLM Living State:** Interactive selections, checklist toggles, triage resolutions, and control tiles persist directly into `surface.dataModel` over `chat.a2uiPatchData` without starting an LLM turn, syncing live across Desktop and Mobile.
-   - **Two-Step Confirmation:** Destructive, security, unlock, delete, and merge actions across `Button`, `ActionRow`, `TriageList`, and `ControlGrid` enforce an inline confirmation bar before firing.
+   - **Two-Step Confirmation:** Destructive, security, unlock, delete, and merge actions across `Button`, `ActionRow`, `TriageList`, `ControlGrid`, `OptionList`, and `CardDeck` enforce an inline confirmation bar before firing.
    - **Functions:** `copyToClipboard`, `openSpace` (`{ space, panel? }`), `getThemeMode`, `computeSummary`
 3. **Custom & Inline Catalogs:**
    - Mix components from multiple catalogs in one surface via `createSurface.catalogId` and per-component `@catalogId`.
    - Attach inline catalog definitions (`$schema`, `$id`, `catalogId`, `components`, `functions`) via `render_ui({ messages, inlineCatalogs })`.
    - Unknown catalogs or components automatically fall back to a safe plain-text summary + clickable action buttons and never crash.
+
+## In-Place Mutation Loop
+
+When a user clicks an action button on a surface or background progress advances, bots update the existing card in place by reusing its `surfaceId` with `updateDataModel` or `updateComponents` instead of calling `createSurface` to emit a duplicate card.
+
+- Use `updateDataModel` when updating bound status labels, metrics, checklist rows, pipeline stages, active scenes, or deck progress.
+- Use `updateComponents` when the card structure changes (for example, replacing a `SlotGrid` picker with a confirmed `StatusBadge` after booking).
+- Action turns remind the bot of the originating `surfaceId` so follow-up mutations land on the exact card that triggered the turn.
+
+```json
+[
+  {
+    "version": "1.0",
+    "updateDataModel": {
+      "surfaceId": "pr-498",
+      "path": "/mergeStatus",
+      "value": "confirmed"
+    }
+  },
+  {
+    "version": "1.0",
+    "updateDataModel": {
+      "surfaceId": "pr-498",
+      "path": "/steps/2",
+      "value": { "id": "merge", "label": "Merge", "status": "done", "progress": 100 }
+    }
+  }
+]
+```
+
+## Curated Living Archetypes
+
+Ten validated golden recipes covering all 9 living archetypes live in `desktop/test/fixtures/a2ui-recipes/` and are verified on every CI run across both Desktop (`desktop/test/a2ui-recipes.test.mjs`) and Mobile (`mobile/tests/a2ui-recipes.test.ts`):
+
+| Archetype | Fixture(s) | Key Primitives |
+| --- | --- | --- |
+| Daily Brief (Desktop) | `01-daily-brief-desktop.json` | `HeroArtifact` (`weather`), `Metric`, `ScheduleStrip`, `Checklist`, `ActionRow` |
+| Daily Brief (Mobile Deck) | `02-daily-brief-mobile-deck.json` | `CardDeck`, `HeroArtifact` (`calendar`, `weather`, `pr-checks`), `OptionList` (`sheet`), `ActionRow`, `Button.labelTemplate` |
+| PR & Release Control | `03-pr-release-control.json` | `HeroArtifact` (`pr-checks`), `PipelineStepper`, `OptionList` (`inline`), `ActionRow` with two-step `confirm` |
+| Inbox Triage | `04-inbox-triage.json` | `HeroArtifact` (`alert`), `StatusBadge`, `Badge`, `TriageList` with inline reply drawer and `confirm` |
+| Smart Home Control | `05-smart-home-control.json` | `HeroArtifact` (`home-scene`), `ControlGrid` (`scenes`, `toggle`, `slider`, `stepper`, `confirmToggle`) |
+| Option & Purchase Picker | `06-option-purchase-picker.json` | `HeroArtifact` (`metric-hero`), `CompareCards` (`labelPath`), `OptionList` (`sheet`), `Button.labelTemplate` + `confirm` |
+| Meeting Slot Picker | `07-meeting-slot-picker.json` | `HeroArtifact` (`calendar`), `SlotGrid` (`labelPath`), `Button.labelTemplate`, `updateComponents` booking confirmation |
+| Budget & Subscriptions | `08-budget-subscriptions.json` | `HeroArtifact` (`bill`), `Metric`, `Progress` (`tone` + `valueLabel`), `Table`, `ActionRow` with `confirm` |
+| Bot Team Orchestrator | `09-bot-team-orchestrator.json` | `HeroArtifact` (`bot-team`), `BotAvatar`, `PipelineStepper` (`vertical`), `TaskCard`, `ApprovalCard` |
+| Daily Habit & Care Log | `10-daily-habit-care-log.json` | `HeroArtifact` (`habit-rings`), `ControlGrid` (`counter`), `Checklist`, `Progress` (`tone` + `valueLabel`) |
 
 ## Bot Tools (`render_ui` and `a2ui_respond`)
 

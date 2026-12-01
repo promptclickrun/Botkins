@@ -1,0 +1,192 @@
+{
+  "id": "inbox-triage",
+  "archetype": "Inbox Triage",
+  "description": "Structured inbox triage card with HeroArtifact alert header, StatusBadge, and TriageList featuring quick actions, inline reply drawer, and in-place resolution.",
+  "messages": [
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "recipe-inbox-triage",
+        "catalogId": "https://botkins.app/a2ui/catalog/v1.json",
+        "sendDataModel": true,
+        "components": [
+          {
+            "id": "root",
+            "component": "Column",
+            "children": ["hero", "status_row", "triage"]
+          },
+          {
+            "id": "hero",
+            "component": "HeroArtifact",
+            "variant": "alert",
+            "tone": "peach",
+            "eyebrow": "Inbox Triage",
+            "title": "3 Threads Need a Quick Call",
+            "subtitle": "1 urgent vendor reply, 1 invoice confirmation, 1 digest",
+            "badge": { "@path": "/remainingBadge" },
+            "badgeTone": "warning"
+          },
+          {
+            "id": "status_row",
+            "component": "Row",
+            "children": ["sync_badge", "cat_badge"]
+          },
+          {
+            "id": "sync_badge",
+            "component": "StatusBadge",
+            "label": "Gmail synced",
+            "tone": "positive",
+            "pulse": false
+          },
+          {
+            "id": "cat_badge",
+            "component": "Badge",
+            "label": "Priority queue",
+            "tone": "accent"
+          },
+          {
+            "id": "triage",
+            "component": "TriageList",
+            "title": "Actionable Threads",
+            "draftPathPrefix": "/drafts",
+            "items": { "@path": "/threads" }
+          }
+        ],
+        "dataModel": {
+          "remainingBadge": "3 open",
+          "drafts": {
+            "msg-1": "Thursday at 2:30 PM works great for us. See you then."
+          },
+          "threads": [
+            {
+              "id": "msg-1",
+              "title": "Dr. Patel's Office",
+              "subtitle": "Asked to confirm Thursday 2:30 PM follow-up visit",
+              "meta": "18m ago",
+              "badge": "Urgent",
+              "badgeTone": "warning",
+              "initials": "DP",
+              "avatarTone": "accent",
+              "status": "open",
+              "reply": {
+                "draft": "Thursday at 2:30 PM works great for us. See you then.",
+                "label": "Reply",
+                "placeholder": "Edit reply before sending...",
+                "sendLabel": "Send Reply",
+                "action": {
+                  "event": {
+                    "name": "send_email_reply",
+                    "context": { "threadId": "msg-1" }
+                  }
+                }
+              },
+              "actions": [
+                {
+                  "id": "archive_1",
+                  "label": "Archive",
+                  "variant": "borderless",
+                  "resolveStatus": "archived",
+                  "resolvedLabel": "Archived",
+                  "resolvedTone": "neutral",
+                  "action": {
+                    "event": {
+                      "name": "archive_thread",
+                      "context": { "threadId": "msg-1" }
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "id": "msg-2",
+              "title": "Cloudflare Billing",
+              "subtitle": "Monthly invoice #8814 for $24.00 paid automatically",
+              "meta": "1h ago",
+              "badge": "Receipt",
+              "badgeTone": "positive",
+              "initials": "CF",
+              "avatarTone": "positive",
+              "status": "open",
+              "actions": [
+                {
+                  "id": "file_2",
+                  "label": "File Receipt",
+                  "variant": "primary",
+                  "resolveStatus": "done",
+                  "resolvedLabel": "Filed",
+                  "resolvedTone": "positive",
+                  "action": {
+                    "event": {
+                      "name": "file_receipt",
+                      "context": { "threadId": "msg-2" }
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "id": "msg-3",
+              "title": "Weekly Design Digest",
+              "subtitle": "Issue #142: Tactile mobile cards and motion curves",
+              "meta": "3h ago",
+              "badge": "Newsletter",
+              "badgeTone": "neutral",
+              "initials": "WD",
+              "avatarTone": "neutral",
+              "status": "open",
+              "actions": [
+                {
+                  "id": "unsub_3",
+                  "label": "Unsubscribe",
+                  "variant": "borderless",
+                  "tone": "negative",
+                  "confirm": {
+                    "prompt": "Unsubscribe from Weekly Design Digest?",
+                    "confirmLabel": "Unsubscribe",
+                    "cancelLabel": "Keep",
+                    "tone": "negative"
+                  },
+                  "resolveStatus": "dismissed",
+                  "resolvedLabel": "Unsubscribed",
+                  "resolvedTone": "neutral",
+                  "action": {
+                    "event": {
+                      "name": "unsubscribe_thread",
+                      "context": { "threadId": "msg-3" }
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "mutations": [
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "recipe-inbox-triage",
+        "path": "/remainingBadge",
+        "value": "2 open"
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "recipe-inbox-triage",
+        "path": "/threads/0/status",
+        "value": "replied"
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "recipe-inbox-triage",
+        "path": "/threads/0/resolvedLabel",
+        "value": "Replied"
+      }
+    }
+  ]
+}

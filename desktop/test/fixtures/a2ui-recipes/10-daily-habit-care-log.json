@@ -1,0 +1,137 @@
+{
+  "id": "daily-habit-care-log",
+  "archetype": "Daily Habit & Care Log",
+  "description": "Daily habit tracker and home/pet care log pairing HeroArtifact habit-rings, ControlGrid counter tiles, Checklist with live completion counter, and toned Progress bar.",
+  "messages": [
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "recipe-daily-habit-care-log",
+        "catalogId": "https://botkins.app/a2ui/catalog/v1.json",
+        "sendDataModel": true,
+        "components": [
+          {
+            "id": "root",
+            "component": "Column",
+            "children": ["hero", "counters", "care_list", "overall_prog"]
+          },
+          {
+            "id": "hero",
+            "component": "HeroArtifact",
+            "variant": "habit-rings",
+            "tone": "sage",
+            "eyebrow": "Daily Care & Habits",
+            "title": "6-Day Streak Going Strong",
+            "subtitle": "Hydration, movement, and pet care tracked in one place",
+            "value": { "@path": "/completionPct" },
+            "badge": "On Track",
+            "badgeTone": "positive"
+          },
+          {
+            "id": "counters",
+            "component": "ControlGrid",
+            "title": "Daily Counters",
+            "columns": 2,
+            "tiles": { "@path": "/habitCounters" }
+          },
+          {
+            "id": "care_list",
+            "component": "Checklist",
+            "title": "Pet & Home Care",
+            "showCount": true,
+            "items": { "@path": "/careItems" }
+          },
+          {
+            "id": "overall_prog",
+            "component": "Progress",
+            "label": "Daily Goal Progress",
+            "value": { "@path": "/completedGoals" },
+            "max": 6,
+            "valueLabel": { "@path": "/completedGoalsLabel" },
+            "note": "Updates immediately as you tap",
+            "tone": "positive"
+          }
+        ],
+        "dataModel": {
+          "completionPct": "67%",
+          "completedGoals": 4,
+          "completedGoalsLabel": "4 / 6 done",
+          "habitCounters": [
+            {
+              "id": "water",
+              "kind": "counter",
+              "label": "Water",
+              "subtitle": "8 oz glasses",
+              "value": 5,
+              "goal": 8,
+              "step": 1,
+              "unit": "cups",
+              "incrementLabel": "+1 cup",
+              "tone": "accent"
+            },
+            {
+              "id": "walk",
+              "kind": "counter",
+              "label": "Walk",
+              "subtitle": "Outdoor minutes",
+              "value": 20,
+              "goal": 30,
+              "step": 5,
+              "unit": "min",
+              "incrementLabel": "+5 min",
+              "tone": "positive"
+            }
+          ],
+          "careItems": [
+            { "id": "dog-am", "label": "Morning dog meds & breakfast", "done": true, "note": "7:15 AM" },
+            { "id": "plants", "label": "Water patio tomatoes", "done": true, "pill": "Done", "pillTone": "positive" },
+            { "id": "filter", "label": "Check HVAC air filter date", "done": false, "pill": "Due Fri", "pillTone": "warning" },
+            { "id": "dog-pm", "label": "Evening dog walk", "done": false, "note": "Before sunset" }
+          ]
+        }
+      }
+    }
+  ],
+  "mutations": [
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "recipe-daily-habit-care-log",
+        "path": "/habitCounters/0/value",
+        "value": 6
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "recipe-daily-habit-care-log",
+        "path": "/careItems/2/done",
+        "value": true
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "recipe-daily-habit-care-log",
+        "path": "/completedGoals",
+        "value": 5
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "recipe-daily-habit-care-log",
+        "path": "/completedGoalsLabel",
+        "value": "5 / 6 done"
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "recipe-daily-habit-care-log",
+        "path": "/completionPct",
+        "value": "83%"
+      }
+    }
+  ]
+}

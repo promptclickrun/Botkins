@@ -1,0 +1,182 @@
+{
+  "id": "daily-brief-mobile-deck",
+  "archetype": "Daily Brief (Mobile Focus CardDeck)",
+  "description": "Tactile step-by-step Mobile Focus CardDeck with segmented progress rail, HeroArtifact step headers, sheet OptionList, ActionRow, Button labelTemplate, and All done completion summary.",
+  "messages": [
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "recipe-daily-brief-deck",
+        "catalogId": "https://botkins.app/a2ui/catalog/v1.json",
+        "sendDataModel": true,
+        "components": [
+          {
+            "id": "root",
+            "component": "Column",
+            "children": ["deck"]
+          },
+          {
+            "id": "deck",
+            "component": "CardDeck",
+            "title": "Morning Focus",
+            "subtitle": "3 quick decisions to start the day",
+            "activeIndex": { "@path": "/deckIndex" },
+            "completedPath": "/deckDone",
+            "autoAdvance": true,
+            "allowSkip": true,
+            "skipLabel": "Later",
+            "completeTitle": "All set for Thursday",
+            "completeSubtitle": "Calendar, weather reminder, and release signoff are saved.",
+            "completeActionLabel": "Sync Plan",
+            "completeAction": {
+              "event": {
+                "name": "sync_morning_deck"
+              }
+            },
+            "steps": [
+              { "id": "calendar", "label": "Calendar", "icon": "calendar", "subtitle": "Pick lunch window", "child": "step_cal" },
+              { "id": "weather", "label": "Weather", "icon": "sun", "subtitle": "Evening rain alert", "child": "step_weather" },
+              { "id": "release", "label": "Release", "icon": "rocket", "subtitle": "Sign off build", "child": "step_release" }
+            ]
+          },
+          {
+            "id": "step_cal",
+            "component": "Column",
+            "children": ["cal_hero", "cal_picker"]
+          },
+          {
+            "id": "cal_hero",
+            "component": "HeroArtifact",
+            "variant": "calendar",
+            "tone": "lavender",
+            "eyebrow": "Open Window",
+            "title": "Lunch with Sarah",
+            "subtitle": "2 open slots between standup and afternoon calls",
+            "badge": "Today",
+            "badgeTone": "accent"
+          },
+          {
+            "id": "cal_picker",
+            "component": "OptionList",
+            "presentation": "sheet",
+            "title": "Choose lunch slot",
+            "subtitle": "Updates invite immediately",
+            "triggerLabelTemplate": "Selected: {{lunchSlotLabel}}",
+            "confirmLabelTemplate": "Confirm {{lunchSlotLabel}}",
+            "selected": { "@path": "/lunchSlot" },
+            "labelPath": "/lunchSlotLabel",
+            "completeStep": true,
+            "options": [
+              { "id": "1200", "value": "12:00", "title": "12:00 PM", "subtitle": "45 min near office", "badge": "Best" },
+              { "id": "1245", "value": "12:45", "title": "12:45 PM", "subtitle": "30 min quick coffee" }
+            ],
+            "action": {
+              "event": {
+                "name": "pick_lunch_slot"
+              }
+            }
+          },
+          {
+            "id": "step_weather",
+            "component": "Column",
+            "children": ["weather_hero", "weather_row"]
+          },
+          {
+            "id": "weather_hero",
+            "component": "HeroArtifact",
+            "variant": "weather",
+            "tone": "blue",
+            "eyebrow": "4:00 PM Forecast",
+            "title": "Light Showers Expected",
+            "subtitle": "Bring a rain shell before school pickup",
+            "value": "70%",
+            "badge": "Umbrella",
+            "badgeTone": "warning"
+          },
+          {
+            "id": "weather_row",
+            "component": "ActionRow",
+            "title": "Set 3:15 PM rain reminder",
+            "subtitle": "Notifies phone before leaving",
+            "status": { "@path": "/rainReminderStatus" },
+            "actions": [
+              {
+                "id": "set_rem",
+                "label": "Set Reminder",
+                "variant": "primary",
+                "nextStatus": "confirmed",
+                "action": {
+                  "event": {
+                    "name": "set_rain_reminder"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "id": "step_release",
+            "component": "Column",
+            "children": ["rel_hero", "rel_btn"]
+          },
+          {
+            "id": "rel_hero",
+            "component": "HeroArtifact",
+            "variant": "pr-checks",
+            "tone": "sage",
+            "eyebrow": "Release v0.8.2",
+            "title": "All 8 CI Checks Green",
+            "additions": 318,
+            "deletions": 42,
+            "items": [
+              { "id": "desktop", "label": "Desktop", "status": "pass" },
+              { "id": "mobile", "label": "Mobile", "status": "pass" }
+            ]
+          },
+          {
+            "id": "rel_btn",
+            "component": "Button",
+            "variant": "primary",
+            "labelTemplate": "Approve {{releaseTag}}",
+            "confirm": {
+              "prompt": "Promote release v0.8.2 to TestFlight?",
+              "confirmLabel": "Promote",
+              "cancelLabel": "Wait",
+              "tone": "warning"
+            },
+            "action": {
+              "event": {
+                "name": "approve_release"
+              }
+            }
+          }
+        ],
+        "dataModel": {
+          "deckIndex": 0,
+          "deckDone": {},
+          "lunchSlot": "12:00",
+          "lunchSlotLabel": "12:00 PM",
+          "rainReminderStatus": "pending",
+          "releaseTag": "v0.8.2"
+        }
+      }
+    }
+  ],
+  "mutations": [
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "recipe-daily-brief-deck",
+        "path": "/deckDone",
+        "value": { "calendar": "done" }
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "recipe-daily-brief-deck",
+        "path": "/deckIndex",
+        "value": 1
+      }
+    }
+  ]
+}
