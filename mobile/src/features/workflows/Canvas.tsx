@@ -10,7 +10,7 @@ import Svg, { Path, Text as SvgText } from "react-native-svg";
 import type { WorkflowNode } from "@/link/types";
 import { Glass, haptic, IconButton, radius, space, T, Tap, tint, useTheme } from "@/ui";
 import type { NodeFieldAnalysis } from "./fields";
-import { BRANCH_LABEL, type Branch, branchesOf, branchOf, bounds, type Graph, NODE_H, NODE_W, summary } from "./graph";
+import { BRANCH_LABEL, type Branch, branchesOf, branchOf, bounds, credentialBadgeText, type Graph, NODE_H, NODE_W, summary } from "./graph";
 import { iconFor, useKindColor } from "./parts";
 
 type Props = {
@@ -295,6 +295,7 @@ function CanvasNode({
 }) {
   const { colors } = useTheme();
   const Icon = iconFor(node);
+  const credBadge = credentialBadgeText(node);
   const nodeId = node.id;
 
   const hold = usePanGesture({
@@ -373,11 +374,18 @@ function CanvasNode({
         <View style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: tint(color, 0.18), alignItems: "center", justifyContent: "center" }}>
           <Icon size={18} color={color} strokeWidth={2.2} />
         </View>
-        <View style={{ flex: 1, minWidth: 0 }}>
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <T variant="footnote" weight="700" numberOfLines={1}>
             {node.label}
           </T>
-          <T variant="caption" color="muted" numberOfLines={2}>
+          {credBadge && (
+            <View style={{ alignSelf: "flex-start", paddingHorizontal: 6, paddingVertical: 1, borderRadius: radius.pill, backgroundColor: colors.warningSoft }}>
+              <T variant="caption" weight="700" numberOfLines={1}>
+                {`🔑 ${credBadge}`}
+              </T>
+            </View>
+          )}
+          <T variant="caption" color="muted" numberOfLines={credBadge ? 1 : 2}>
             {caption}
           </T>
         </View>

@@ -882,6 +882,7 @@ const SETTINGS_HOST_METHODS = new Set([
   "workflowGithubSignInStart",
   "workflowGithubSignInCancel",
   "workflowGithubCatalog",
+  "workflowCredentialChoices",
   "githubAgentStatus",
   "githubAgentInstallUrl",
   "githubAgentRefresh",

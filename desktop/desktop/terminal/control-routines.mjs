@@ -393,10 +393,10 @@ export function routinesApi({ workspace, handlers, bot, selection }) {
     // ── Event-based Workflows ──
     "workflows.list": () => handlers.workflowsList(),
     async "workflows.add"([input]) {
-      return await handlers.workflowCreate(input);
+      return workspace?.workflows ? workspace.workflows.create(input, { by: "socket" }) : await handlers.workflowCreate(input);
     },
     async "workflows.edit"([id, patch]) {
-      return await handlers.workflowUpdate(id, patch);
+      return workspace?.workflows ? workspace.workflows.update(id, patch, { by: "socket" }) : await handlers.workflowUpdate(id, patch);
     },
     async "workflows.remove"([id]) {
       const wf = (state().workflows ?? []).find((w) => w.id === id);

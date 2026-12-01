@@ -799,6 +799,45 @@ export interface WorkflowGithubUncertainInfo {
   url?: string | null;
 }
 
+export interface WorkflowCredentialAttachment {
+  id: string;
+  name: string;
+  source: string;
+  kind?: string;
+}
+
+export interface WorkflowCredentialChoice {
+  id: string;
+  name: string;
+  kind: string;
+  source: string;
+  linked?: boolean;
+  username?: string;
+  website?: string;
+  reference?: string;
+  hasTotp?: boolean;
+}
+
+export interface WorkflowCredentialChoicesResponse {
+  locked: boolean;
+  items: WorkflowCredentialChoice[];
+  managers: PasswordManagerStatus[];
+}
+
+export interface WorkflowCredentialUseAudit {
+  id?: string;
+  at?: number;
+  credentialId: string;
+  credentialName: string;
+  source?: string;
+  destination?: string;
+  operation: string;
+  operationLabel?: string;
+  outcome: string;
+  grantLevel?: string;
+  reason?: string;
+}
+
 export interface WorkflowStepRun {
   nodeId: string;
   kind: WorkflowNodeKind;
@@ -815,6 +854,7 @@ export interface WorkflowStepRun {
   note?: string;
   chatId?: string;
   outputs?: Record<string, unknown>;
+  credentialUses?: WorkflowCredentialUseAudit[];
 }
 
 export interface WorkflowRun {
@@ -1969,6 +2009,7 @@ declare global {
       workflowsList(): Promise<{ workflows: Workflow[]; runs: WorkflowRun[] }>;
       workflowCreate(data: WorkflowInput): Promise<Workflow>;
       workflowUpdate(id: string, patch: Partial<WorkflowInput>): Promise<Workflow>;
+      workflowCredentialChoices(input?: { query?: string; refresh?: boolean }): Promise<WorkflowCredentialChoicesResponse>;
       workflowDelete(id: string): Promise<boolean>;
       workflowPause(id: string): Promise<Workflow>;
       workflowResume(id: string): Promise<Workflow>;

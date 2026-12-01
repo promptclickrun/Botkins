@@ -14,6 +14,7 @@ import {
   GitPullRequest,
   Globe,
   Hand,
+  KeyRound,
   LayoutGrid,
   LoaderCircle,
   Maximize2,
@@ -49,7 +50,7 @@ import {
   WORKFLOW_GITHUB_ACTION_OPTIONS,
   workflowStepStatusLabel,
 } from "./workflowGithub";
-import { estimateNodeHeight, WORKFLOW_NODE_W } from "./workflowGraph";
+import { estimateNodeHeight, workflowCredentialBadgeText, WORKFLOW_NODE_W } from "./workflowGraph";
 
 const NODE_W = WORKFLOW_NODE_W;
 const MIN_ZOOM = 0.35;
@@ -62,13 +63,18 @@ interface Props {
   activeRun: WorkflowRun | null;
   selectedNodeId: string | null;
   selectedEdgeId: string | null;
+  isOwner?: boolean;
   layoutVersion?: number;
   onSelectNode: (id: string | null) => void;
   onSelectEdge: (id: string | null) => void;
   onMoveNode: (id: string, pos: { x: number; y: number }) => void;
   onConnect: (from: string, to: string, branch: string) => void;
   onDeleteEdge: (edgeId: string) => void;
-  onAddNode: (kind: WorkflowNodeKind, triggerKind?: WorkflowTriggerKind) => void;
+  onAddNode: (
+    kind: WorkflowNodeKind,
+    triggerKind?: WorkflowTriggerKind,
+    opts?: { preset?: "credentials" },
+  ) => void;
   onDeleteNode: (nodeId: string) => void;
   onAutoLayout: (measuredHeights?: Record<string, number>) => void;
   onResume: () => void;
@@ -202,7 +208,22 @@ function nodePreview(node: WorkflowNode, bots: Bot[], analysis?: NodeFieldAnalys
     }
   }
   if (node.kind === "agent") {
-    return <PreviewWithChips text={cfg.prompt || ""} analysis={analysis} />;
+    const credBadge = workflowCredentialBadgeText(node);
+    const credTitle = Array.isArray(cfg.credentials)
+      ? cfg.credentials.map((c: any) => c?.name || c?.id).filter(Boolean).join(", ")
+      : undefined;
+    return (
+      <>
+        {credBadge && (
+          <div className="wf-node-meta-lines">
+            <span className="wf-pill wf-pill-cred" title={credTitle}>
+              🔑 {credBadge}
+            </span>
+          </div>
+        )}
+        <PreviewWithChips text={cfg.prompt || ""} analysis={analysis} />
+      </>
+    );
   }
   if (node.kind === "model") {
     const outCount = Array.isArray(cfg.outputFields) ? cfg.outputFields.length : 0;
@@ -259,6 +280,7 @@ export function WorkflowCanvas({
   activeRun,
   selectedNodeId,
   selectedEdgeId,
+  isOwner = true,
   layoutVersion = 0,
   onSelectNode,
   onSelectEdge,
@@ -443,6 +465,16 @@ export function WorkflowCanvas({
         <button type="button" className="wf-palette-btn" onClick={() => onAddNode("agent")} title="Hand off to a Botkins bot">
           <BotIcon size={13} /> Agent
         </button>
+        {isOwner && (
+          <button
+            type="button"
+            className="wf-palette-btn wf-palette-btn-cred"
+            onClick={() => onAddNode("agent", undefined, { preset: "credentials" })}
+            title="Attach saved logins, API keys, or cards for a bot to use"
+          >
+            <KeyRound size={13} /> Use Credentials
+          </button>
+        )}
         <button type="button" className="wf-palette-btn" onClick={() => onAddNode("model")} title="One-shot LLM structured extraction">
           <Sparkles size={13} /> Model
         </button>

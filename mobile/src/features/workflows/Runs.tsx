@@ -1,5 +1,5 @@
 // A workflow's recent runs: each one's steps in order, with approve or reject, retry and cancel where they apply.
-import { ChevronDown, ChevronRight, ExternalLink, ShieldCheck, TriangleAlert } from "lucide-react-native";
+import { ChevronDown, ChevronRight, ExternalLink, KeyRound, ShieldCheck, TriangleAlert } from "lucide-react-native";
 import { useState } from "react";
 import { Alert, Linking, ScrollView, View } from "react-native";
 import type { Workflow, WorkflowNode, WorkflowRun, WorkflowStepRun } from "@/link/types";
@@ -188,6 +188,34 @@ function RunCard({ run, nodes, canUse, isOwner, open, onToggle }: { run: Workflo
                     <T variant="footnote" color={step.error ? "danger" : "ink2"} numberOfLines={6} selectable>
                       {step.error || step.summary}
                     </T>
+                  )}
+                  {Array.isArray(step.credentialUses) && step.credentialUses.length > 0 && (
+                    <View style={{ gap: 4, paddingTop: 4, borderTopWidth: 1, borderTopColor: colors.line }}>
+                      {step.credentialUses.map((use, idx) => (
+                        <View key={use.id || `${use.credentialId}-${idx}`} style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
+                          <KeyRound size={11} color={colors.warning} />
+                          <T variant="caption" weight="700">
+                            {use.credentialName}
+                          </T>
+                          {!!use.destination && (
+                            <T variant="caption" color="muted" numberOfLines={1}>
+                              {use.destination}
+                            </T>
+                          )}
+                          <T variant="caption" color="muted">
+                            {use.operationLabel || use.operation}
+                          </T>
+                          <T variant="caption" weight="700" color={use.outcome === "allowed" ? "success" : "danger"}>
+                            {use.outcome}
+                          </T>
+                          {!!use.reason && (
+                            <T variant="caption" color="muted">
+                              {use.reason}
+                            </T>
+                          )}
+                        </View>
+                      ))}
+                    </View>
                   )}
                 </View>
               </View>

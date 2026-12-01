@@ -2574,4 +2574,347 @@
   }
 }
 
+/* ==========================================================================
+   Use Credentials: chips, step badges, inline picker, inline unlock & audits
+   ========================================================================== */
+.wf-pill-cred {
+  background: var(--warning-soft);
+  color: var(--ink);
+  border: 1px solid color-mix(in srgb, var(--warning) 42%, var(--line));
+  font-weight: 600;
+}
+.wf-picker-cred {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+.wf-palette-btn-cred {
+  border-color: color-mix(in srgb, var(--warning) 45%, var(--line-strong));
+}
+.wf-cred-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.wf-cred-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.wf-cred-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.wf-cred-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: var(--sunken);
+  border: 1px solid var(--line-strong);
+  font-size: 12px;
+  color: var(--ink);
+}
+.wf-cred-chip-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wf-cred-chip-src {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.wf-cred-chip-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.wf-cred-chip-x:hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.wf-cred-warn {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--line));
+  background: var(--warning-soft);
+  color: var(--ink);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.wf-cred-warn.is-missing {
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--line));
+  background: var(--danger-soft);
+}
+.wf-cred-warn-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+}
+.wf-cred-warn-head svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--warning);
+}
+.wf-cred-warn.is-missing .wf-cred-warn-head svg {
+  color: var(--danger);
+}
+.wf-cred-warn-copy {
+  margin: 0;
+}
+.wf-cred-warn-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.wf-cred-warn-check input {
+  margin-top: 2px;
+}
+.wf-cred-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--sunken);
+}
+.wf-cred-picker-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.wf-cred-search-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+.wf-cred-search-icon {
+  position: absolute;
+  left: 8px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.wf-cred-search {
+  width: 100%;
+  padding-left: 26px !important;
+}
+.wf-cred-locked-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.wf-cred-locked-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--raised);
+}
+.wf-cred-locked-info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+}
+.wf-cred-locked-info span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink-2);
+}
+.wf-cred-unlock-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.wf-cred-unlock-form input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.wf-cred-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+}
+.wf-cred-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border: none;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.wf-cred-row:last-child {
+  border-bottom: none;
+}
+.wf-cred-row:hover {
+  background: var(--hover);
+}
+.wf-cred-row.active {
+  background: var(--accent-soft);
+}
+.wf-cred-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.wf-cred-row-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+}
+.wf-cred-row-title strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wf-cred-row-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.wf-cred-row-sub {
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wf-cred-check {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  border: 1px solid var(--line-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.wf-cred-row.active .wf-cred-check {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent, #fff);
+}
+.wf-cred-loading,
+.wf-cred-none {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.wf-cred-error,
+.wf-cred-unlock-err {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 11.5px;
+}
+.wf-cred-audit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--line);
+}
+.wf-cred-audit-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--ink-2);
+}
+.wf-cred-audit-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink);
+}
+.wf-cred-audit-dest {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  color: var(--muted);
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wf-cred-audit-op {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  font-size: 10.5px;
+}
+.wf-cred-audit-outcome {
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: capitalize;
+}
+.wf-cred-audit-outcome.outcome-allowed {
+  background: var(--success-soft);
+  color: var(--success);
+}
+.wf-cred-audit-outcome.outcome-denied,
+.wf-cred-audit-outcome.outcome-locked,
+.wf-cred-audit-outcome.outcome-error,
+.wf-cred-audit-outcome.outcome-rate_limited,
+.wf-cred-audit-outcome.outcome-origin_mismatch {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.wf-cred-audit-reason {
+  color: var(--muted);
+}
+
+
 

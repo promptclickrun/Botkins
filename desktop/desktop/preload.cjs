@@ -317,6 +317,7 @@ for (const name of [
   "workflowsList",
   "workflowCreate",
   "workflowUpdate",
+  "workflowCredentialChoices",
   "workflowDelete",
   "workflowPause",
   "workflowResume",

@@ -21,6 +21,7 @@ const MANAGERS = ["onepassword", "bitwarden", "protonpass"];
 const KINDS = ["api-key", "login", "note", "totp", "payment-card", "id-card"];
 // What the page may see of each thing. Anything else a store or a tool hands back is left out.
 const ENTRY = ["id", "name", "kind", "username", "website", "aliases", "notes", "source", "reference", "hasTotp", "card", "idCard", "fields", "copied", "copiedFrom", "createdAt", "updatedAt"];
+const CHOICE = ["id", "name", "kind", "source", "linked", "username", "website", "reference", "hasTotp"];
 const STATUS = ["id", "name", "state", "version", "account", "message", "canUnlock", "setup", "source", "expiresAt", "sharedVaults", "step", "code", "unsupported"];
 
 const isPlain = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -84,6 +85,19 @@ export class SavedCredentials {
   /** { locked, entries }: names, kinds and where each comes from. Never a value. */
   async list() {
     return this.run((store) => ({ locked: !!store.locked, entries: store.list().map((entry) => keep(entry, ENTRY)) }));
+  }
+  /** Unified searchable choices (Vault + ready password managers) + manager statuses for workflow steps. */
+  async workflowChoices(input = {}) {
+    const query = isPlain(input) && typeof input.query === "string" ? input.query.slice(0, 200) : "";
+    const refresh = isPlain(input) && input.refresh === true;
+    return this.run(async (store) => {
+      const res = await store.workflowChoices({ query, refresh });
+      return {
+        locked: !!res?.locked,
+        items: (Array.isArray(res?.items) ? res.items : []).map((item) => keep(item, CHOICE)),
+        managers: (Array.isArray(res?.managers) ? res.managers : []).map(status),
+      };
+    });
   }
   /** Adds one typed in here, or changes one (`id`). `value` null or left out keeps the saved value. Returns the id. */
   async save(input) {

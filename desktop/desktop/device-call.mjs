@@ -58,6 +58,36 @@ export function deviceCall({ workspace, handlers, folders }) {
       if (name === "workflowRetryRun" && checked[2]?.allowUncertainRetry === true) {
         throw new Error("Only the owner can retry an uncertain GitHub action.");
       }
+      const wfNodesHaveCreds = (nodes) =>
+        Array.isArray(nodes) &&
+        nodes.some(
+          (n) =>
+            (n?.config?.credentials !== undefined && !(Array.isArray(n.config.credentials) && n.config.credentials.length === 0)) ||
+            n?.config?.allowExternalCredentials === true,
+        );
+      if (name === "workflowCreate" && wfNodesHaveCreds(checked[0]?.nodes)) {
+        throw new Error("Only the owner can attach credentials to a workflow.");
+      }
+      if (name === "workflowUpdate") {
+        const savedWf = workspace.workflows?.all?.find((w) => w.id === checked[0]);
+        const resultingNodes = checked[1]?.nodes !== undefined ? checked[1].nodes : savedWf?.nodes;
+        if (wfNodesHaveCreds(resultingNodes)) {
+          throw new Error("Only the owner can edit a workflow with attached credentials.");
+        }
+      }
+      if (name === "workflowRun" || name === "workflowGithubReplayLast") {
+        const savedWf = workspace.workflows?.all?.find((w) => w.id === checked[0]);
+        if (wfNodesHaveCreds(savedWf?.nodes)) {
+          throw new Error("Only the owner can run a workflow with attached credentials.");
+        }
+      }
+      if (name === "workflowRetryRun") {
+        const wfRun = workspace.workflows?.getRun?.(checked[0]);
+        const savedWf = wfRun ? workspace.workflows?.all?.find((w) => w.id === wfRun.workflowId) : null;
+        if (wfNodesHaveCreds(savedWf?.nodes)) {
+          throw new Error("Only the owner can run a workflow with attached credentials.");
+        }
+      }
       const names = name === "removeSkill" || name === "setSkillEnabled" ? [checked[0]] : name === "skills.upload" ? checked[0]?.replace : name === "skillsCatalog.install" ? checked[1] : [];
       const scripts = workspace.state.skills?.scripts ?? {};
       if (Array.isArray(names) && names.some((skill) => typeof skill === "string" && Object.hasOwn(scripts, skill))) throw new Error("Only the owner can remove, turn off or replace a script command.");

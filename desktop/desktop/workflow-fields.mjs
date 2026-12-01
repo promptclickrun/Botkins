@@ -3,6 +3,8 @@
 
 export const NODE_KINDS = ["trigger", "agent", "model", "condition", "approval", "output"];
 export const TRIGGER_KINDS = ["task", "schedule", "manual", "routine", "chat", "webhook", "github", "channel"];
+export const WORKFLOW_EXTERNAL_TRIGGER_KINDS = ["github", "webhook", "channel"];
+export const MAX_WORKFLOW_CREDENTIALS = 10;
 export const OUTPUT_DESTINATIONS = ["chat", "feed", "idea", "goal", "notification", "github"];
 export const WORKFLOW_GITHUB_OUTPUT_ACTIONS = [
   "comment",
@@ -771,6 +773,7 @@ export function validateWorkflow(workflow, { strictFields = false } = {}) {
 
   const ids = new Set();
   let triggerCount = 0;
+  const externalTriggerKinds = [];
   for (const node of nodes) {
     if (!node || typeof node.id !== "string" || !node.id.trim()) {
       errors.push("Every node needs an id.");
@@ -782,6 +785,9 @@ export function validateWorkflow(workflow, { strictFields = false } = {}) {
     if (node.kind === "trigger") {
       triggerCount++;
       if (!TRIGGER_KINDS.includes(node.triggerKind)) errors.push(`Unknown trigger kind on ${node.id}: ${node.triggerKind}.`);
+      if (WORKFLOW_EXTERNAL_TRIGGER_KINDS.includes(node.triggerKind) && !externalTriggerKinds.includes(node.triggerKind)) {
+        externalTriggerKinds.push(node.triggerKind);
+      }
     }
     if (node.kind === "output" && node.config?.destination && !OUTPUT_DESTINATIONS.includes(node.config.destination)) {
       errors.push(`Unknown output destination on ${node.id}: ${node.config.destination}.`);
@@ -856,6 +862,46 @@ export function validateWorkflow(workflow, { strictFields = false } = {}) {
         }
         if (a2ui.onAction !== undefined && !["bot", "resume", "trigger"].includes(a2ui.onAction)) {
           errors.push(`Output a2ui.onAction on ${node.id} must be "bot", "resume", or "trigger".`);
+        }
+      }
+    }
+    if (node.config?.credentials !== undefined) {
+      if (node.kind !== "agent") {
+        errors.push(`Credentials on ${node.id} can only be attached to agent steps.`);
+      } else if (!Array.isArray(node.config.credentials)) {
+        errors.push(`Credentials on ${node.id} must be a list.`);
+      } else {
+        if (node.config.credentials.length > MAX_WORKFLOW_CREDENTIALS) {
+          errors.push(`Step ${node.id} can attach at most ${MAX_WORKFLOW_CREDENTIALS} credentials.`);
+        }
+        const seenCredIds = new Set();
+        for (const [i, cred] of node.config.credentials.entries()) {
+          const cid = typeof cred?.id === "string" ? cred.id.trim() : "";
+          if (!cred || typeof cred !== "object" || !cid) {
+            errors.push(`Credential #${i + 1} on ${node.id} must have a non-empty id.`);
+          } else if (seenCredIds.has(cid)) {
+            errors.push(`Duplicate credential id "${cid}" on ${node.id}.`);
+          } else {
+            seenCredIds.add(cid);
+          }
+        }
+      }
+    }
+    if (node.config?.allowExternalCredentials !== undefined) {
+      if (node.kind !== "agent") {
+        errors.push(`allowExternalCredentials on ${node.id} is only supported on agent steps.`);
+      } else if (typeof node.config.allowExternalCredentials !== "boolean") {
+        errors.push(`allowExternalCredentials on ${node.id} must be a boolean.`);
+      }
+    }
+  }
+  if (externalTriggerKinds.length > 0) {
+    for (const node of nodes) {
+      if (node?.kind === "agent" && Array.isArray(node.config?.credentials) && node.config.credentials.length > 0) {
+        if (node.config.allowExternalCredentials !== true) {
+          errors.push(
+            `Step ${node.id} attaches credentials to a workflow with an external trigger (${externalTriggerKinds.join(", ")}). Confirm allowExternalCredentials to enable it.`,
+          );
         }
       }
     }

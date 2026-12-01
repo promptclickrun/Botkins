@@ -2245,6 +2245,40 @@ export type WorkflowGithubUncertainInfo = {
   pullRequest?: boolean | null;
   url?: string | null;
 };
+export type WorkflowCredentialAttachment = {
+  id: string;
+  name: string;
+  source: string;
+  kind?: string;
+};
+export type WorkflowCredentialChoice = {
+  id: string;
+  name: string;
+  source: CredentialSource | string;
+  kind?: string;
+  username?: string;
+  website?: string;
+  reference?: string;
+  directPm?: boolean;
+};
+export type WorkflowCredentialChoicesResponse = {
+  items: WorkflowCredentialChoice[];
+  managers: PasswordManagerStatus[];
+  locked?: boolean;
+  vaultSupported?: boolean;
+};
+export type WorkflowCredentialUseAudit = {
+  id?: string;
+  at: number;
+  credentialId: string;
+  credentialName: string;
+  operation: string;
+  operationLabel?: string;
+  destination?: string;
+  outcome: string;
+  grantLevel?: string;
+  reason?: string;
+};
 export type WorkflowStepRun = {
   nodeId: string;
   kind: WorkflowNode["kind"];
@@ -2257,6 +2291,7 @@ export type WorkflowStepRun = {
   error?: string;
   errorCode?: string | null;
   githubUncertain?: WorkflowGithubUncertainInfo | null;
+  credentialUses?: WorkflowCredentialUseAudit[];
   branch?: string | null;
 };
 export type WorkflowRun = {
@@ -2984,6 +3019,7 @@ export type Calls = {
   workflowGithubCatalog(options?: { repos?: string[]; repo?: string; includeLabels?: boolean; includeAssignees?: boolean }): WorkflowGithubCatalog;
   workflowGithubDeliveries(workflowId: string, nodeId?: string): WorkflowGithubDelivery[];
   workflowGithubReplayLast(workflowId: string, nodeId?: string): WorkflowRun;
+  workflowCredentialChoices(options?: { query?: string; refresh?: boolean }): WorkflowCredentialChoicesResponse;
   githubAgentStatus(): GithubAgentStatus;
   githubAgentInstallUrl(): GithubAgentInstallUrl;
   githubAgentRefresh(): GithubAgentStatus;

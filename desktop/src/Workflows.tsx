@@ -252,6 +252,7 @@ export function WorkflowsView({
   const [activeId, setActiveId] = useState<string | null>(() => workflows[0]?.id ?? null);
   const [draft, setDraft] = useState<Workflow | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [autoOpenCredsNodeId, setAutoOpenCredsNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [inspectorTab, setInspectorTab] = useState<"step" | "runs">("step");
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
@@ -510,9 +511,9 @@ export function WorkflowsView({
   );
 
   const handleAddNode = useCallback(
-    (kind: WorkflowNodeKind, triggerKind?: WorkflowTriggerKind) => {
+    (kind: WorkflowNodeKind, triggerKind?: WorkflowTriggerKind, opts?: { preset?: "credentials" }) => {
       if (!draft) return;
-      const node = defaultWorkflowNode(kind, triggerKind, draft.nodes, state.bots);
+      const node = defaultWorkflowNode(kind, triggerKind, draft.nodes, state.bots, opts);
       const edges = [...draft.edges];
       // Auto-connect from currently selected node if it can output and isn't a trigger target.
       if (kind !== "trigger" && selectedNodeId) {
@@ -525,18 +526,20 @@ export function WorkflowsView({
       persistDraft({ ...draft, nodes: [...draft.nodes, node], edges }, true);
       setSelectedNodeId(node.id);
       setInspectorTab("step");
+      if (opts?.preset === "credentials") setAutoOpenCredsNodeId(node.id);
     },
     [draft, state.bots, selectedNodeId, persistDraft],
   );
 
   const handleInsertStep = useCallback(
-    (afterId: string, branch: string, kind: WorkflowNodeKind) => {
+    (afterId: string, branch: string, kind: WorkflowNodeKind, opts?: { preset?: "credentials" }) => {
       if (!draft) return;
-      const node = defaultWorkflowNode(kind, undefined, draft.nodes, state.bots);
+      const node = defaultWorkflowNode(kind, undefined, draft.nodes, state.bots, opts);
       const { nodes, edges } = insertStepAfter(draft, { afterId, branch, node });
       persistDraft({ ...draft, nodes, edges }, true);
       setSelectedNodeId(node.id);
       setInspectorTab("step");
+      if (opts?.preset === "credentials") setAutoOpenCredsNodeId(node.id);
     },
     [draft, state.bots, persistDraft],
   );
@@ -793,6 +796,7 @@ export function WorkflowsView({
             analysis={analysis}
             activeRun={activeRun}
             selectedNodeId={selectedNodeId}
+            isOwner={!memberTeam(state) && state.remote?.using?.member !== true}
             onSelectNode={(id) => {
               setSelectedNodeId(id);
               setInspectorTab("step");
@@ -811,6 +815,7 @@ export function WorkflowsView({
             activeRun={activeRun}
             selectedNodeId={selectedNodeId}
             selectedEdgeId={selectedEdgeId}
+            isOwner={!memberTeam(state) && state.remote?.using?.member !== true}
             layoutVersion={layoutVersion}
             onSelectNode={(id) => {
               setSelectedNodeId(id);
@@ -837,6 +842,8 @@ export function WorkflowsView({
           runs={runs}
           selectedRunId={activeRun?.id ?? null}
           isOwner={!memberTeam(state) && state.remote?.using?.member !== true}
+          autoOpenCredentialsNodeId={autoOpenCredsNodeId}
+          onAutoOpenCredentialsHandled={() => setAutoOpenCredsNodeId(null)}
           tab={inspectorTab}
           onTab={setInspectorTab}
           onSelectRun={setSelectedRunId}

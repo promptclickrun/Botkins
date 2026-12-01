@@ -142,6 +142,7 @@ const POLICY = {
   workflowRespondApproval: ["today", "use"],
   workflowCancelRun: ["today", "manage"],
   workflowRotateWebhookSecret: "owner",
+  workflowCredentialChoices: "owner",
   workflowExportText: ["today", "view"],
   workflowImportText: "owner",
   workflowGithubStatus: ["today", "view"],
@@ -1106,6 +1107,15 @@ function addsWorkflowChannels(workflow, nodes) {
   const saved = new Map((workflow?.nodes ?? []).map((node) => [node?.id, Array.isArray(node?.config?.channels) ? node.config.channels : []]));
   return nodes.some((node) => node?.kind === "output" && Array.isArray(node?.config?.channels) && node.config.channels.length && !onlyKeepsNotifyChannels(saved.get(node.id) ?? [], node.config.channels));
 }
+/** Whether `nodes` contain any attached credentials or external-trigger credential opt-in. */
+function hasWorkflowCredentials(nodes) {
+  if (!Array.isArray(nodes)) return false;
+  return nodes.some((node) => {
+    const creds = node?.config?.credentials;
+    const hasCreds = creds !== undefined && !(Array.isArray(creds) && creds.length === 0);
+    return hasCreds || node?.config?.allowExternalCredentials === true;
+  });
+}
 function lookup(kind, value, lookups) {
   const source = lookups?.[kind];
   if (typeof source === "function") return source(value);
@@ -1239,6 +1249,20 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
   // Channel destinations reach the owner's Telegram, iMessage, Slack and Discord ("channel-notify-v1"): only the owner chooses them.
   if ((method === "createRoutine" && args[0]?.notifyChannels != null) || (method === "updateRoutine" && args[1]?.notifyChannels !== undefined)) return "Only the owner can send a routine's notifications to a channel.";
   if ((method === "workflowCreate" || method === "workflowUpdate") && addsWorkflowChannels(method === "workflowCreate" ? null : lookup("workflow", args[0], lookups), (method === "workflowCreate" ? args[0] : args[1])?.nodes)) return "Only the owner can send a workflow's notifications to a channel.";
+  if (method === "workflowCreate" && hasWorkflowCredentials(args[0]?.nodes)) return "Only the owner can attach credentials to a workflow.";
+  if (method === "workflowUpdate") {
+    const savedWf = lookup("workflow", args[0], lookups);
+    const resultingNodes = args[1]?.nodes !== undefined ? args[1].nodes : savedWf?.nodes;
+    if (hasWorkflowCredentials(resultingNodes)) return "Only the owner can edit a workflow with attached credentials.";
+  }
+  if ((method === "workflowRun" || method === "workflowGithubReplayLast") && hasWorkflowCredentials(lookup("workflow", args[0], lookups)?.nodes)) {
+    return "Only the owner can run a workflow with attached credentials.";
+  }
+  if (method === "workflowRetryRun") {
+    const wfRun = lookup("workflowRun", args[0], lookups);
+    const wf = wfRun ? lookup("workflow", wfRun.workflowId, lookups) : null;
+    if (hasWorkflowCredentials(wf?.nodes)) return "Only the owner can run a workflow with attached credentials.";
+  }
   // Overriding an uncertain GitHub write (githubUncertain) can double-post on GitHub, so only the owner may force it.
   if (method === "workflowRetryRun" && args[2]?.allowUncertainRetry === true) return "Only the owner can retry an uncertain GitHub action.";
   if (((method === "skills.upload" && args[0]?.replace?.length) || (method === "skillsCatalog.install" && args[1]?.length)) && !hasAction(role.perms, "skills", "manage")) return "Your team role cannot replace skills.";

@@ -1041,6 +1041,7 @@ const HOST_SCOPED_CALLS = new Set([
   "channelLogs",
   "workflowsList",
   "workflowCreate",
+  "workflowCredentialChoices",
   "workflowImportText",
   "workflowGithubStatus",
   "workflowGithubSignInStart",

@@ -8,7 +8,20 @@ export type StepKind = Exclude<WorkflowNode["kind"], "trigger">;
 export type Branch = "default" | "yes" | "no" | "approved" | "rejected";
 
 export const TRIGGER_KINDS: WorkflowTriggerKind[] = ["manual", "schedule", "task", "chat", "routine", "webhook", "github", "channel"];
+export const EXTERNAL_TRIGGER_KINDS = new Set<WorkflowTriggerKind>(["github", "webhook", "channel"]);
 export const STEP_KINDS: StepKind[] = ["agent", "model", "condition", "approval", "output"];
+
+export function hasExternalTrigger(nodes: WorkflowNode[]): boolean {
+  return nodes.some((n) => n.kind === "trigger" && !!n.triggerKind && EXTERNAL_TRIGGER_KINDS.has(n.triggerKind));
+}
+
+export function credentialBadgeText(node: WorkflowNode): string | null {
+  if (node.kind !== "agent") return null;
+  const creds = Array.isArray(node.config?.credentials) ? node.config.credentials : [];
+  if (creds.length === 0) return null;
+  const first = String(creds[0]?.name || creds[0]?.id || "Credential");
+  return creds.length === 1 ? first : `${first} +${creds.length - 1}`;
+}
 
 export const KIND_LABEL: Record<WorkflowNode["kind"], string> = {
   trigger: "Trigger",
@@ -73,7 +86,16 @@ export function newTrigger(triggerKind: WorkflowTriggerKind, id: string): Workfl
   return { id, kind: "trigger", triggerKind, label: TRIGGER_LABEL[triggerKind], position: { x: 0, y: 0 }, config };
 }
 
-export function newStep(kind: StepKind, id: string): WorkflowNode {
+export function newStep(kind: StepKind, id: string, opts?: { preset?: "credentials" }): WorkflowNode {
+  if (kind === "agent" && opts?.preset === "credentials") {
+    return {
+      id,
+      kind: "agent",
+      label: "Use Credentials",
+      position: { x: 0, y: 0 },
+      config: { prompt: "", outputFields: [], credentials: [] },
+    };
+  }
   const config: Record<string, unknown> =
     kind === "agent" ? { prompt: "", outputFields: [] }
     : kind === "model" ? { prompt: "", outputFields: [] }

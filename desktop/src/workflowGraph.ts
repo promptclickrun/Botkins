@@ -65,7 +65,8 @@ export function estimateNodeHeight(node: WorkflowNode): number {
   }
   if (node.kind === "agent" || node.kind === "model") {
     const promptLen = typeof cfg.prompt === "string" ? cfg.prompt.length : 0;
-    return promptLen > 50 ? 186 : 162;
+    const hasCreds = node.kind === "agent" && Array.isArray(cfg.credentials) && cfg.credentials.length > 0;
+    return (promptLen > 50 ? 186 : 162) + (hasCreds ? 28 : 0);
   }
   if (node.kind === "approval") {
     const msgLen = typeof cfg.message === "string" ? cfg.message.length : 0;
@@ -168,11 +169,26 @@ export function orphanNodes(nodes: WorkflowNode[], edges: WorkflowEdge[]): Workf
   return nodes.filter((n) => n.kind !== "trigger" && !reachable.has(n.id));
 }
 
+export function workflowHasExternalTrigger(workflow: Pick<Workflow, "nodes">): boolean {
+  return (workflow.nodes ?? []).some(
+    (n) => n.kind === "trigger" && (n.triggerKind === "github" || n.triggerKind === "webhook" || n.triggerKind === "channel"),
+  );
+}
+
+export function workflowCredentialBadgeText(node: WorkflowNode): string | null {
+  if (node.kind !== "agent") return null;
+  const creds = Array.isArray(node.config?.credentials) ? node.config.credentials : [];
+  if (!creds.length) return null;
+  const first = String(creds[0]?.name || creds[0]?.id || "Credential").trim();
+  return creds.length === 1 ? first : `${first} +${creds.length - 1}`;
+}
+
 export function defaultWorkflowNode(
   kind: WorkflowNodeKind,
   triggerKind: WorkflowTriggerKind | undefined,
   existing: WorkflowNode[],
   bots: Bot[],
+  opts?: { preset?: "credentials" },
 ): WorkflowNode {
   const primary = bots[0];
   const maxX = existing.reduce((m, n) => Math.max(m, n.position.x), 40);
@@ -210,6 +226,15 @@ export function defaultWorkflowNode(
     };
   }
   if (kind === "agent") {
+    if (opts?.preset === "credentials") {
+      return {
+        id: makeWorkflowId("agent"),
+        kind: "agent",
+        label: "Use Credentials",
+        position: pos,
+        config: { botId: primary?.id ?? "", prompt: "", outputKey: "agent_reply", credentials: [] },
+      };
+    }
     return {
       id: makeWorkflowId("agent"),
       kind: "agent",

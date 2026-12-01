@@ -131,6 +131,7 @@ export const WORKSPACE = {
   workflowsList: cmd("workflows list"),
   workflowCreate: cmd("workflows add"),
   workflowUpdate: cmd("workflows edit"),
+  workflowCredentialChoices: no("person"),
   workflowDelete: cmd("workflows remove"),
   workflowPause: cmd("workflows pause"),
   workflowResume: cmd("workflows resume"),

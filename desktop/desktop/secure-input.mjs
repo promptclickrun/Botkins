@@ -936,7 +936,21 @@ export class SecureInputs {
   }
 
   tools(bot, chat, run, task, { catalog = false } = {}) {
-    if (!catalog && (!task || !run || chat.helper || run.panelId || run.scheduleId != null || run.taskId || run.workflowRunId)) return [];
+    const workflowCreds = Array.isArray(run?.workflowCredentials) && run.workflowCredentials.length > 0 ? run.workflowCredentials : null;
+    const isWorkflowCredTurn = Boolean(
+      !catalog &&
+        task &&
+        run &&
+        run.workflowRunId &&
+        workflowCreds &&
+        !chat?.helper &&
+        !run.panelId &&
+        run.scheduleId == null &&
+        !run.taskId,
+    );
+    if (!catalog && (!task || !run || chat.helper || run.panelId || run.scheduleId != null || run.taskId || (run.workflowRunId && !isWorkflowCredTurn))) {
+      return [];
+    }
     const active = () => {
       if (task.stopped || task.ended || this.ws.closing || this.ws.active.get(chat.id) !== task) throw new Error("This turn has ended.");
     };
@@ -951,6 +965,18 @@ export class SecureInputs {
         return false;
       }
     };
+    if (isWorkflowCredTurn && !privateChat()) return [];
+    const allowedWorkflowIds = isWorkflowCredTurn
+      ? new Set(workflowCreds.map((c) => String(c?.id ?? "").trim()).filter(Boolean))
+      : null;
+    const wfAuditMeta = isWorkflowCredTurn
+      ? {
+          workflowRunId: String(run.workflowRunId || ""),
+          workflowName: String(run.workflowName || ""),
+          workflowNodeId: String(run.workflowNodeId || ""),
+          workflowNodeLabel: String(run.workflowNodeLabel || ""),
+        }
+      : {};
     const checkPrivate = () => {
       active();
       if (!privateChat()) throw new Error("Use a private owner chat for this operation.");
@@ -1148,7 +1174,7 @@ export class SecureInputs {
       },
     });
 
-    const tools = [request, use];
+    const tools = isWorkflowCredTurn ? [] : [request, use];
     const hasCredentialStore = Boolean(this.getCredentials());
     if (catalog || ((this.formBrowser || this.savedLogins || hasCredentialStore) && privateChat())) {
       if (catalog || this.formBrowser) {
@@ -1197,6 +1223,45 @@ export class SecureInputs {
             },
             handler: async ({ url, query, kind, includeManagers = true } = {}) => {
               checkPrivate();
+              if (isWorkflowCredTurn) {
+                const store = this.getCredentials();
+                const cleanQuery = String(query ?? "").trim().toLowerCase();
+                const cleanKind = String(kind ?? "").trim().toLowerCase();
+                const resolvedList = [];
+                for (const attached of workflowCreds) {
+                  const cid = String(attached?.id ?? "").trim();
+                  if (!cid) continue;
+                  let entry = null;
+                  if (store) {
+                    try {
+                      entry =
+                        typeof store.resolveEntry === "function"
+                          ? await store.resolveEntry(cid)
+                          : store.list().find((item) => item.id === cid) ?? null;
+                    } catch {
+                      entry = null;
+                    }
+                  }
+                  const hit = entry ?? {
+                    id: cid,
+                    name: String(attached?.name || cid),
+                    kind: String(attached?.kind || "login"),
+                    source: String(attached?.source || "vault"),
+                  };
+                  if (cleanKind && hit.kind !== cleanKind) continue;
+                  if (cleanQuery) {
+                    const hay = [hit.id, hit.name, hit.kind, hit.source, hit.username, hit.website, hit.reference]
+                      .filter(Boolean)
+                      .join(" ")
+                      .toLowerCase();
+                    if (!hay.includes(cleanQuery)) continue;
+                  }
+                  const cleanHit = sanitizeCredentialHit(hit);
+                  if (cleanHit) resolvedList.push(cleanHit);
+                }
+                checkPrivate();
+                return JSON.stringify(resolvedList);
+              }
               let normalizedOrigin = null;
               if (url !== undefined) {
                 const parsed = parseWebUrl(url, { allowLocalHttp: this.allowLocalHttp });
@@ -1291,6 +1356,23 @@ export class SecureInputs {
 
               const botName = bot.name || bot.id;
 
+              // 0. In workflow turns, strictly allow ONLY credential IDs attached to this workflow step.
+              if (isWorkflowCredTurn && !allowedWorkflowIds.has(credentialId)) {
+                grants?.recordRateFailure(bot.id);
+                grants?.recordAudit({
+                  botId: bot.id,
+                  botName,
+                  credentialId,
+                  destination,
+                  operation,
+                  outcome: "denied",
+                  grantLevel: "workflow",
+                  reason: "Credential is not attached to this workflow step.",
+                  ...wfAuditMeta,
+                });
+                throw new Error("Blocked: that credential is not attached to this workflow step.");
+              }
+
               // 1. Refuse immediately when the vault is locked (clear message + audit).
               if (store.locked) {
                 grants?.recordRateFailure(bot.id);
@@ -1301,7 +1383,9 @@ export class SecureInputs {
                   destination,
                   operation,
                   outcome: "locked",
+                  ...(isWorkflowCredTurn && { grantLevel: "workflow" }),
                   reason: "Vault is locked.",
+                  ...wfAuditMeta,
                 });
                 throw new Error(
                   "The Botkins credential vault is locked. Unlock it in Settings › Credentials before using saved credentials.",
@@ -1319,7 +1403,9 @@ export class SecureInputs {
                     destination,
                     operation,
                     outcome: "rate_limited",
+                    ...(isWorkflowCredTurn && { grantLevel: "workflow" }),
                     reason: `Rate limit exceeded; retry in ${Math.ceil(limit.retryAfterMs / 1000)}s.`,
+                    ...wfAuditMeta,
                   });
                   throw new Error(
                     `Credential use rate limit reached for this bot. Try again in ${Math.ceil(limit.retryAfterMs / 1000)} seconds.`,
@@ -1328,10 +1414,34 @@ export class SecureInputs {
               }
 
               // 3. Look up metadata (never reading secret value yet).
-              const entry =
-                typeof store.resolveEntry === "function"
-                  ? await store.resolveEntry(credentialId)
-                  : store.list().find((item) => item.id === credentialId);
+              let entry;
+              try {
+                entry =
+                  typeof store.resolveEntry === "function"
+                    ? await store.resolveEntry(credentialId)
+                    : store.list().find((item) => item.id === credentialId);
+              } catch (resolveErr) {
+                const attachedMeta = isWorkflowCredTurn
+                  ? workflowCreds.find((c) => String(c?.id ?? "").trim() === credentialId)
+                  : null;
+                const msg = resolveErr?.message || "Could not read saved credential metadata.";
+                const isLocked = /locked|unlock|sign in|isn't ready/i.test(msg);
+                grants?.recordRateFailure(bot.id);
+                grants?.recordAudit({
+                  botId: bot.id,
+                  botName,
+                  credentialId,
+                  credentialName: attachedMeta?.name || credentialId,
+                  source: attachedMeta?.source || "vault",
+                  destination,
+                  operation,
+                  outcome: isLocked ? "locked" : "error",
+                  ...(isWorkflowCredTurn && { grantLevel: "workflow" }),
+                  reason: msg.slice(0, 200),
+                  ...wfAuditMeta,
+                });
+                throw new Error(msg);
+              }
               if (!entry) {
                 throw new Error("Saved credential not found. Call find_saved_credentials first to find an available credentialId.");
               }
@@ -1370,7 +1480,9 @@ export class SecureInputs {
                         destination: pinnedDest,
                         operation,
                         outcome: "origin_mismatch",
+                        ...(isWorkflowCredTurn && { grantLevel: "workflow" }),
                         reason: `Open page origin ${boundOrigin || "unknown"} does not match ${pinnedDest}.`,
+                        ...wfAuditMeta,
                       });
                       throw new Error("Origin mismatch: the open browser page is on a different origin.");
                     }
@@ -1490,13 +1602,18 @@ export class SecureInputs {
                   outcome: "denied",
                   grantLevel: "deny",
                   reason: "Blocked by owner standing deny rule.",
+                  ...wfAuditMeta,
                 });
                 throw new Error(
                   `Blocked: "${botName}" is denied from using "${entry.name}" for ${pinnedDestLabel || pinnedDest} (${operation}).`,
                 );
               }
 
-              if (!decision.allowed) {
+              if (isWorkflowCredTurn) {
+                // Workflow attachment acts as an owner grant without URL/origin pinning or prior standing grant.
+                grantLevel = "workflow";
+                activeGrant = null;
+              } else if (!decision.allowed) {
                 const opLabel = OPERATION_LABELS[operation] || operation;
                 const sourceLabel =
                   entry.source === "onepassword"
@@ -1672,7 +1789,7 @@ export class SecureInputs {
                   else if (f.source === "value") values[f.key] = mainSecret;
                   else values[f.key] = fieldCache.get(f.source);
                 }
-                if (operation === "extension_fill" || operation === "page_fill" || operation === "page_fill_submit") {
+                if (isWorkflowCredTurn || operation === "extension_fill" || operation === "page_fill" || operation === "page_fill_submit") {
                   this.rememberSecrets(secrets);
                 }
 
@@ -1727,6 +1844,7 @@ export class SecureInputs {
                   operation,
                   outcome: "allowed",
                   grantLevel,
+                  ...wfAuditMeta,
                 });
 
                 const responsePayload = {
@@ -1741,6 +1859,7 @@ export class SecureInputs {
                 grants?.recordRateFailure(bot.id);
                 const safeErr = scrub(error?.message || "Botkins could not use the credential.", secrets);
                 const isOriginErr = /origin mismatch/i.test(safeErr);
+                const isLockedErr = /locked|unlock|sign in/i.test(safeErr);
                 grants?.recordAudit({
                   botId: bot.id,
                   botName,
@@ -1749,9 +1868,10 @@ export class SecureInputs {
                   source: entry.source,
                   destination: pinnedDest,
                   operation,
-                  outcome: isOriginErr ? "origin_mismatch" : "error",
+                  outcome: isOriginErr ? "origin_mismatch" : isLockedErr ? "locked" : "error",
                   grantLevel,
                   reason: safeErr.slice(0, 200),
+                  ...wfAuditMeta,
                 });
                 throw new Error(safeErr);
               } finally {
