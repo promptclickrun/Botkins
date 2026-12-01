@@ -6,7 +6,9 @@ import {
   applyCommandOption,
   composeSlashPrompt,
   isSideCommand,
+  optionRows,
   parseSlashInput,
+  resolveCommandOptions,
   stripLeadingTrigger,
   toDraftCommand,
 } from "../src/slashCommand.ts";
@@ -15,11 +17,42 @@ test("parseSlashInput recognizes leading slash commands and subcommands without 
   assert.deepEqual(parseSlashInput("/", 1), { mode: "command", query: "", end: 1 });
   assert.deepEqual(parseSlashInput("/brain", 6), { mode: "command", query: "brain", end: 6 });
   assert.deepEqual(parseSlashInput("/brain refactor auth", 6), { mode: "command", query: "brain", end: 6 });
-  assert.deepEqual(parseSlashInput("/thinking hi", 12), { mode: "subcommand", parent: "thinking", query: "hi", end: 12 });
+  assert.deepEqual(parseSlashInput("/thinking hi", 12), { mode: "subcommand", parent: "thinking", path: [], query: "hi", end: 12 });
   // Mid-token caret or file paths like /usr/bin should not open the slash menu.
   assert.equal(parseSlashInput("/brainstorm", 5), null);
   assert.equal(parseSlashInput("/usr/bin", 8), null);
   assert.equal(parseSlashInput("hello /brain", 12), null);
+});
+
+test("parseSlashInput follows subcommands up to three levels, and resolveCommandOptions offers each level", () => {
+  assert.deepEqual(parseSlashInput("/ha-critical-alerts "), { mode: "subcommand", parent: "ha-critical-alerts", path: [], query: "", end: 20 });
+  assert.deepEqual(parseSlashInput("/alerts at to"), { mode: "subcommand", parent: "alerts", path: ["at"], query: "to", end: 13 });
+  assert.deepEqual(parseSlashInput("/alerts at tomorrow "), { mode: "subcommand", parent: "alerts", path: ["at", "tomorrow"], query: "", end: 20 });
+  // Past three levels, and with a double space, it is the message being written.
+  assert.equal(parseSlashInput("/alerts at tomorrow 9am check"), null);
+  assert.equal(parseSlashInput("/alerts  now"), null);
+  const options = [
+    { name: "now", description: "Send now", hint: "<message>" },
+    { name: "at", description: "Later", options: [{ name: "tomorrow", description: "Tomorrow", options: [{ name: "morning", description: "8am" }] }] },
+  ];
+  assert.deepEqual(resolveCommandOptions(options, []).map((o) => o.name), ["now", "at"]);
+  assert.deepEqual(resolveCommandOptions(options, ["AT"]).map((o) => o.name), ["tomorrow"]);
+  assert.deepEqual(resolveCommandOptions(options, ["at", "tomorrow"]).map((o) => o.name), ["morning"]);
+  assert.deepEqual(resolveCommandOptions(options, ["soon"]), []);
+  assert.deepEqual(resolveCommandOptions(undefined, []), []);
+  const rows = optionRows({ kind: "Skill", source: "Botkins" }, { name: "alerts at", command: "alerts at" }, options[1].options);
+  assert.deepEqual(rows, [{ name: "alerts at tomorrow", command: "alerts at tomorrow", source: "Botkins", description: "Tomorrow", kind: "Skill", options: options[1].options[0].options }]);
+});
+
+test("applyCommandOption carries the subcommand's hint and its own subcommands onto the rail", () => {
+  const skill = toDraftCommand({ name: "alerts", command: "alerts", kind: "Skill", source: "Botkins", description: "Alerts", hint: "<now|at>", options: [] });
+  const at = applyCommandOption(skill, { name: "at", description: "Later", hint: "<time> <message>", options: [{ name: "tomorrow", description: "T" }] });
+  assert.equal(at.hint, "<time> <message>");
+  assert.deepEqual(at.options, [{ name: "tomorrow", description: "T" }]);
+  const tomorrow = applyCommandOption(at, at.options[0]);
+  assert.equal(tomorrow.command, "alerts at tomorrow");
+  assert.equal(tomorrow.hint, undefined, "a parent's hint is not carried to a subcommand without one");
+  assert.equal(composeSlashPrompt("10m check oven", applyCommandOption(skill, { name: "in", description: "" })), "/alerts in 10m check oven");
 });
 
 test("stripLeadingTrigger removes only the slash trigger and its single separating space", () => {

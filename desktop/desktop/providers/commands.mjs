@@ -48,6 +48,7 @@ export function buildInventory({ name, tools = [], servers = [], native = [], co
       aliases: [],
       kind: item.kind === "Skill" ? "Skill" : "Command",
       hint: item.hint || undefined,
+      ...(item.options?.length && { options: item.options }),
       source: item.source || name,
       description: String(item.description ?? "").split("\n")[0].slice(0, 300),
       duringTurn: false,

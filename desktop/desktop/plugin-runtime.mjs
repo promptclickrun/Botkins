@@ -14,6 +14,7 @@ import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BUILT_IN_VALUES, EVENTS, folderReader, handedOn, PLACEHOLDER, pluginStarts, RESERVED } from "./plugin-reading.mjs";
 import { electronNodeExecutable } from "./electron-node.mjs";
+import { headerCommandOptions } from "./link/skill-format.mjs";
 import { shownText } from "./shown-text.mjs";
 
 const MAX_HOOK_OUTPUT = 256_000;
@@ -337,12 +338,13 @@ function makeHandlers(plugin, context, hooks, { builtins, expand }, secrets, run
  */
 const HEADER_KEYS = {
   agent: ["name", "description", "model", "tools", "disable-model-invocation", "user-invocable", "infer"],
-  skill: ["name", "description", "disable-model-invocation", "user-invocable"],
+  // `argument-hint` and `options` are only words for the "/" menu (desktop/link/skill-format.mjs cleans them).
+  skill: ["name", "description", "argument-hint", "options", "disable-model-invocation", "user-invocable"],
   command: ["name", "description", "argument-hint", "disable-model-invocation"],
 };
 /** The keys that hold a thing back, each with the value that holds it back most. */
 const HOLDING_BACK = { "disable-model-invocation": true, "user-invocable": false, infer: false };
-const HEADER_ORDER = ["name", "description", "model", "tools", "argument-hint", "disable-model-invocation", "user-invocable", "infer"];
+const HEADER_ORDER = ["name", "description", "model", "tools", "argument-hint", "options", "disable-model-invocation", "user-invocable", "infer"];
 
 export function plainHeaderFile(source, kind) {
   const allowed = HEADER_KEYS[kind];
@@ -372,7 +374,11 @@ export function plainHeaderFile(source, kind) {
     const more = [];
     while (index + 1 < lines.length && /^(?:[ \t]|-[ \t]|[ \t]*$)/.test(lines[index + 1])) more.push(lines[++index].trim());
     const below = more.filter(Boolean);
-    if (key === "tools") {
+    if (key === "options") {
+      // Written again as one JSON line from what the menu reads, never as the text that came in.
+      const options = headerCommandOptions(lines.slice(index - more.length, index + 1).map((line, i) => (i === 0 ? "options: " + rest : line)));
+      if (options.length) fields.options = options;
+    } else if (key === "tools") {
       const items = /^\[[\s\S]*\]$/.test(rest.trim()) ? rest.trim().slice(1, -1).split(",") : rest.trim() ? rest.split(",") : below.filter((line) => line.startsWith("-")).map((line) => line.slice(1));
       fields.tools = items.map(scalar).filter((name) => /^[A-Za-z0-9_.\/*:@ -]{1,200}$/.test(name)).slice(0, 200);
     } else if (Object.hasOwn(HOLDING_BACK, key)) {

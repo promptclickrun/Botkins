@@ -561,7 +561,9 @@ export type Mentionables = {
   bots: { id: string; name: string; hint: string }[];
 };
 /** One entry of the "/" menu: a skill, a tool or a command of the chat's model provider. */
-export type Capability = { name: string; kind: "Skill" | "Tool" | "Command"; aliases?: string[]; hint?: string; duringTurn?: boolean; options?: { name: string; description: string }[]; command: string; source: string; description: string };
+/** One subcommand in the "/" menu: its name, what it does, what to type after it, and its own subcommands. */
+export type CommandOption = { name: string; description: string; hint?: string; options?: CommandOption[] };
+export type Capability = { name: string; kind: "Skill" | "Tool" | "Command"; aliases?: string[]; hint?: string; duringTurn?: boolean; options?: CommandOption[]; command: string; source: string; description: string };
 export type Catalog = { choices: Capability[]; servers: { name: string; status: string }[]; plugins: { name: string; enabled: boolean }[] };
 /** A file the phone uploaded to the computer for a message. */
 export type UploadedFile = { id: string; name: string; path: string; size: number };
@@ -1598,7 +1600,7 @@ export type SkillInfo = {
 };
 export type SkillDetail = { name: string; description: string; instructions: string };
 /** A script command, whole ("script-commands-v1"; the owner's alone): what /name runs on the computer. */
-export type ScriptCommand = { name: string; description: string; script: string };
+export type ScriptCommand = { name: string; description: string; script: string; hint?: string; options?: CommandOption[] };
 
 /**
  * How the app on the computer looks (the phone has its own look, in `prefs.ts`). `colorTheme`,

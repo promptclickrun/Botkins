@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createChatViewport, latestMessageKeys } from "../src/features/chat/scroll";
 import { test } from "node:test";
 import type { BoardItem, Bot, ModelInfo, RunSummary } from "../src/link/types";
-import { arrived, boardMessage, boardQuote, composeSlashPrompt, findTrigger, joinDictation, mentionKey, queuedActionLabel, stripTrigger, teammates, tokenOf, toInput, waitingCopies, withBoardQuote } from "../src/features/chat/compose";
+import { applyCommandOption, arrived, boardMessage, boardQuote, composeSlashPrompt, findSlashSubcommand, findTrigger, joinDictation, matchCommandOptions, mentionKey, queuedActionLabel, resolveCommandOptions, stripTrigger, teammates, toDraftCommand, tokenOf, toInput, waitingCopies, withBoardQuote } from "../src/features/chat/compose";
 import { chatRuns, contextParts, contextPercent, contextTone, tokens, usageSummary } from "../src/features/chat/contextMath";
 import { contextFact, effortRows, modelFacts } from "../src/features/models/facts";
 import { completeUpTo } from "../link-host/parts.mjs";
@@ -49,6 +49,32 @@ test("attached slash commands strip their trigger and compose into outgoing slas
   assert.equal(composeSlashPrompt("hello", null), "hello");
   // Leading slash in stored command is normalized rather than doubled.
   assert.equal(composeSlashPrompt("why?", { name: "btw", command: "/btw", kind: "Command" }), "/btw why?");
+});
+
+test("subcommands: typed '/skill sub' up to three levels, rail options carry their hint, and the text sent is unchanged", () => {
+  const options = [
+    { name: "now", description: "Send immediately", hint: "<message>" },
+    { name: "at", description: "Schedule for a clock time", hint: "<time> <message>", options: [{ name: "tomorrow", description: "Tomorrow" }] },
+    { name: "in", description: "Schedule after a duration", hint: "<duration> <message>" },
+    { name: "test", description: "Send a quiet test push" },
+  ];
+  assert.deepEqual(findSlashSubcommand("/ha-critical-alerts ", 20), { parent: "ha-critical-alerts", path: [], query: "", end: 20 });
+  assert.deepEqual(findSlashSubcommand("/alerts at to", 13), { parent: "alerts", path: ["at"], query: "to", end: 13 });
+  assert.equal(findSlashSubcommand("/alerts at tomorrow 9am x", 25), null);
+  assert.equal(findSlashSubcommand("/alerts", 7), null, "a bare command is the '/' list's");
+  assert.deepEqual(resolveCommandOptions(options, ["AT"]).map((o) => o.name), ["tomorrow"]);
+  assert.deepEqual(resolveCommandOptions(options, ["soon"]), []);
+  assert.equal(matchCommandOptions(options, "t")[0].name, "test", "names that start with the word come first");
+  assert.deepEqual(matchCommandOptions(options, "duration").map((o) => o.name), ["in"], "a description matches too");
+  assert.deepEqual(matchCommandOptions(options, "zz"), []);
+
+  const skill = toDraftCommand({ name: "/alerts", command: "/alerts", kind: "Skill", source: "Botkins", description: "Alerts", hint: "<now|at|in|test> [message]", options });
+  assert.equal(skill.command, "alerts");
+  assert.equal(skill.options?.length, 4);
+  const inTen = applyCommandOption(skill, options[2]);
+  assert.deepEqual([inTen.command, inTen.hint, inTen.options], ["alerts in", "<duration> <message>", undefined]);
+  assert.equal(composeSlashPrompt("10m check oven", inTen), "/alerts in 10m check oven");
+  assert.deepEqual(applyCommandOption(skill, options[1]).options, [{ name: "tomorrow", description: "Tomorrow" }]);
 });
 
 test("a record reads #label in the text, as on the desktop, and is sent without its label", () => {

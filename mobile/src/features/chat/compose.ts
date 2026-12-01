@@ -1,7 +1,7 @@
 // The composer's plain logic, with no React Native imports so the tests can run it: the "/", "@"
 // and "#" trigger, how a mention reads in the text, a Today card as message text, the bots a
 // one-bot chat can address, and how dictated words join the field's text.
-import type { Bot, BoardItem, MentionInput, QueuedMessage } from "@/link/types";
+import type { Bot, BoardItem, Capability, CommandOption, MentionInput, QueuedMessage } from "@/link/types";
 
 /** The queued row button label, matching desktop ChatView. */
 export function queuedActionLabel(working: boolean, steerable: boolean, item: Pick<QueuedMessage, "text" | "steerFailed">): string {
@@ -43,7 +43,61 @@ export type DraftCommand = {
   kind: "Command" | "Skill" | "Tool";
   description?: string;
   hint?: string;
+  /** Its subcommands, offered under the field while nothing but one word is typed (as on the desktop). */
+  options?: CommandOption[];
 };
+
+/** A command from the computer's catalog as the rail holds it. */
+export function toDraftCommand(item: Capability): DraftCommand {
+  return {
+    name: item.name.replace(/^\//, ""),
+    command: item.command.replace(/^\//, ""),
+    kind: item.kind,
+    ...(item.description ? { description: item.description } : {}),
+    ...(item.hint ? { hint: item.hint } : {}),
+    ...(item.options?.length ? { options: item.options } : {}),
+  };
+}
+
+/** A subcommand picked for the command on the rail: its hint and its own subcommands come with it. */
+export function applyCommandOption(parent: DraftCommand, option: CommandOption): DraftCommand {
+  return {
+    name: parent.name + " " + option.name,
+    command: parent.command + " " + option.name,
+    kind: parent.kind,
+    ...(option.description || parent.description ? { description: option.description || parent.description } : {}),
+    ...(option.hint ? { hint: option.hint } : {}),
+    ...(option.options?.length ? { options: option.options } : {}),
+  };
+}
+
+/** The subcommands offered after `path` (the ones already typed, matched without case); none when a word isn't one. */
+export function resolveCommandOptions(options: CommandOption[] | undefined, path: string[]): CommandOption[] {
+  let level = options ?? [];
+  for (const word of path) {
+    const next = level.find((o) => o.name.toLowerCase() === word.toLowerCase());
+    if (!next) return [];
+    level = next.options ?? [];
+  }
+  return level;
+}
+
+/** "/parent sub" typed at the start of the field, up to three levels: the parent, the subcommands typed, and the word being typed. */
+export type SlashSubcommand = { parent: string; path: string[]; query: string; end: number };
+export function findSlashSubcommand(text: string, caret: number): SlashSubcommand | null {
+  const at = Math.max(0, Math.min(caret, text.length));
+  if (text.slice(at) && !/^\s/.test(text.slice(at))) return null;
+  const match = /^\/([^\s/]+)((?: [^\s]+){0,2}) ([^\s]*)$/.exec(text.slice(0, at));
+  return match ? { parent: match[1], path: match[2].split(" ").filter(Boolean), query: match[3], end: at } : null;
+}
+
+/** The subcommands that match a word being typed: names that start with it first. */
+export function matchCommandOptions(options: CommandOption[], query: string): CommandOption[] {
+  const q = query.toLowerCase();
+  return options
+    .filter((o) => !q || o.name.toLowerCase().includes(q) || o.description.toLowerCase().includes(q))
+    .sort((a, b) => Number(!a.name.toLowerCase().startsWith(q)) - Number(!b.name.toLowerCase().startsWith(q)));
+}
 
 /** Combine an attached rail command with the drafted text into the outgoing slash prompt. */
 export function composeSlashPrompt(text: string, command?: DraftCommand | null): string {

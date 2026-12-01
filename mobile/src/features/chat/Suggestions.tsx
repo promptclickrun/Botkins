@@ -6,8 +6,8 @@ import { pullReference } from "@/link/pr-reference";
 import { BookOpen, CheckSquare, Cpu, FileText, FolderKanban, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Layers, Shrink, Sparkles, SquareSlash, User, Users } from "lucide-react-native";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, ScrollView, StyleSheet, View } from "react-native";
-import type { Bot, Capability, Mentionables, PullRequest } from "@/link/types";
-import type { DraftCommand, DraftMention } from "./compose";
+import type { Bot, Capability, CommandOption, Mentionables, PullRequest } from "@/link/types";
+import { type DraftCommand, type DraftMention, matchCommandOptions, toDraftCommand } from "./compose";
 import { api } from "@/state/link";
 import { BotAvatar, radius, space, T, Tap, useTheme } from "@/ui";
 
@@ -26,6 +26,8 @@ export type Option = {
   command?: DraftCommand;
   /** A local command that does something instead of inserting text. */
   action?: "model" | "compact";
+  /** A subcommand of the command on the rail, or of the one typed ("/skill sub"). */
+  option?: CommandOption;
 };
 
 const LIMIT = 40;
@@ -77,21 +79,14 @@ export function slashOptions(query: string, items: Capability[] | undefined, ico
     q,
   );
   const toOption = (item: Capability, group: string, icon: ReactNode): Option => {
-    const cleanName = item.name.replace(/^\//, "");
-    const cleanCommand = item.command.replace(/^\//, "");
+    const command = toDraftCommand(item);
     return {
       key: item.kind + ":" + item.name + ":" + item.source,
       group,
-      title: "/" + cleanName,
+      title: "/" + command.name + (item.hint ? " " + item.hint : ""),
       subtitle: item.description || item.hint,
       leading: icon,
-      command: {
-        name: cleanName,
-        command: cleanCommand,
-        kind: item.kind,
-        ...(item.description ? { description: item.description } : {}),
-        ...(item.hint ? { hint: item.hint } : {}),
-      },
+      command,
     };
   };
   return [
@@ -99,6 +94,20 @@ export function slashOptions(query: string, items: Capability[] | undefined, ico
     ...commands.map((item) => toOption(item, "Commands", <SquareSlash size={18} color={iconColor} strokeWidth={2.2} />)),
     ...skills.map((item) => toOption(item, "Skills", <Sparkles size={18} color={iconColor} strokeWidth={2.2} />)),
   ];
+}
+
+/** A command's subcommands as rows (`prefix` is "/name" with the subcommands already typed), names that start with `query` first. */
+export function optionRows(prefix: string, options: CommandOption[], query: string, iconColor: string): Option[] {
+  return matchCommandOptions(options, query)
+    .slice(0, LIMIT)
+    .map((option) => ({
+      key: "option:" + prefix + " " + option.name,
+      group: prefix + " options",
+      title: prefix + " " + option.name + (option.hint ? " " + option.hint : ""),
+      subtitle: option.description || undefined,
+      leading: <SquareSlash size={18} color={iconColor} strokeWidth={2.2} />,
+      option,
+    }));
 }
 
 // --- "@" and "#" ------------------------------------------------------------------------------

@@ -658,12 +658,14 @@ export const tools = {
       },
       "add-script": {
         summary: "Add or change a script command: a slash command that runs a script with no model",
-        usage: "botkins skills add-script <name> --description <text> (--script <text> | --script-file <path>) [--yes --revision <hash>]",
+        usage: "botkins skills add-script <name> --description <text> (--script <text> | --script-file <path>) [--hint <text>] [--options <json>] [--yes --revision <hash>]",
         asks: "--yes --revision",
         options: {
           description: { type: "string", value: "text", about: "One line that says what the command does (shown in the / menu)" },
           script: { type: "string", value: "text", about: "The script (up to 20,000 characters)" },
           "script-file": { type: "string", value: "path", about: "Read the script from a file (\"-\" reads standard input)" },
+          hint: { type: "string", value: "text", about: "What to type after the name, shown in the / menu (such as \"<now|at> <message>\")" },
+          options: { type: "string", value: "json", about: "Subcommands for the / menu: a JSON list of {name, description, hint, options}, up to 3 levels (\"[]\" removes them)" },
           revision: { type: "string", value: "hash", about: "The revision of the script that was shown (printed with it); needed with --yes" },
           ...YES,
         },
@@ -676,13 +678,25 @@ export const tools = {
           const script = o.script ?? (await textFrom(context, o["script-file"], "script file"));
           if (!script.trim()) throw usage("The script is empty.");
           // The computer cleans the fields and gives the revision that a yes names (and refuses a name that a model provider has).
-          const review = await skillResult(context, "skills.review", { name, description: o.description, script });
+          let options;
+          if (o.options !== undefined) {
+            try {
+              options = JSON.parse(o.options);
+            } catch {
+              throw usage("--options is a JSON list, such as '[{\"name\":\"now\",\"description\":\"Send now\"}]'.");
+            }
+            if (!Array.isArray(options)) throw usage("--options is a JSON list of subcommands.");
+          }
+          // With neither --hint nor --options, a command that is changed keeps the menu words it has.
+          const review = await skillResult(context, "skills.review", { name, description: o.description, script, ...(o.hint !== undefined && { hint: o.hint }), ...(options !== undefined && { options }) });
           show(
             context,
             [
               (review.existing ? "This changes the script command /" : "This adds a script command: /") + safe(review.name),
               "It runs this script on this computer, with your account's access, each time you type /" + safe(review.name) + " in a chat. No model reads it or runs it. It has no time limit; Stop ends it.",
               "For: " + safe(review.description),
+              ...(review.hint ? ["Typed as: /" + safe(review.name) + " " + safe(review.hint)] : []),
+              ...(review.options?.length ? ["Subcommands: " + review.options.map((option) => safe(option.name)).join(", ")] : []),
               "Script:",
               ...review.script.split(/\r?\n/).map((line) => "    " + safe(line.replaceAll("\t", "    "))),
               ...(review.alsoRunsOn?.length ? ["Also runs on (saving this makes each of these run the script):", ...review.alsoRunsOn.map((line) => "  - " + line)] : []),
@@ -696,7 +710,7 @@ export const tools = {
             return EXIT.failed;
           }
           context.print(
-            await skillResult(context, "skills.saveScript", { name: review.name, description: review.description, script: review.script, ...(review.existing && { original: review.name }) }, { agreed: true, revision: review.revision }),
+            await skillResult(context, "skills.saveScript", { name: review.name, description: review.description, script: review.script, ...(review.hint && { hint: review.hint }), ...(review.options && { options: review.options }), ...(review.existing && { original: review.name }) }, { agreed: true, revision: review.revision }),
             (skill) => "Saved /" + safe(skill.name) + ". Type it in any chat. No bot is offered it as a skill.",
           );
         },

@@ -233,7 +233,7 @@ export function skillsIn(folder, origin, standalone = []) {
             names.add(skill.name);
             // A skill that says it is a script command is never offered to a model (providers/skills.mjs). Whether it can run is skills() and scriptCommands().
             const command = commandKind(text);
-            found.push({ name: skill.name, description: skill.description.slice(0, 600), path, origin, ...(command === SCRIPT_KIND && { command }) });
+            found.push({ name: skill.name, description: skill.description.slice(0, 600), path, origin, ...(skill.hint && { hint: skill.hint }), ...(skill.options && { options: skill.options }), ...(command === SCRIPT_KIND && { command }) });
           }
           // Each imported skill has its own top-level folder. A manifest among its references is a companion file.
           if (standalone.includes(path)) continue;
@@ -924,7 +924,7 @@ export class Integrations {
   }
   /** Every script command: { name, description, enabled, path, unavailable? }. */
   scriptCommands() {
-    return this.skills().filter((s) => s.command === SCRIPT_KIND).map(({ name, description, enabled, path, unavailable }) => ({ name, description, enabled, path, ...(unavailable && { unavailable }) }));
+    return this.skills().filter((s) => s.command === SCRIPT_KIND).map(({ name, description, hint, options, enabled, path, unavailable }) => ({ name, description, ...(hint && { hint }), ...(options && { options }), enabled, path, ...(unavailable && { unavailable }) }));
   }
   /** A script command's fields for its editor, whole: the name, what it is for and the script. */
   readScriptCommand(name) {
@@ -932,7 +932,7 @@ export class Integrations {
     if (!item) throw new Error("This isn't a script command that Botkins keeps.");
     const script = this.scriptText(item.path);
     if (script === null) throw new Error("This command's script is missing. Save the command again.");
-    return { name: item.name, description: item.description, script, ...(item.unavailable && { unavailable: item.unavailable }) };
+    return { name: item.name, description: item.description, script, ...(item.hint && { hint: item.hint }), ...(item.options && { options: item.options }), ...(item.unavailable && { unavailable: item.unavailable }) };
   }
   /**
    * The script to run for a typed command: { name, script } for one that is on and whole, else null.
@@ -950,8 +950,8 @@ export class Integrations {
    * Saves a script command, or rewrites one (`original` is its current name). The caller has shown
    * the person the script (a card, the review of `botkins skills add-script`, or the editor itself).
    */
-  saveScriptCommand({ name, description, script, original }) {
-    const fields = cleanScriptCommand({ name, description, script });
+  saveScriptCommand({ name, description, script, hint, options, original }) {
+    const fields = cleanScriptCommand({ name, description, script, hint, options });
     const id = fields.name;
     if (this.ws.state.bots.some(bot => bot.bundle?.skills?.some(skill => skill.name === id)))
       throw new Error("/" + id + " is a skill of a bot on this computer. Choose another name.");

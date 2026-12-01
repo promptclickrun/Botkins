@@ -21,7 +21,7 @@ import { draftPulls } from "@/link/pr-reference";
 import { MessageLink } from "@/ui/LinkHold";
 import { Chip, Glass, haptic, ProviderIcon, radius, space, T, Tap, useTheme } from "@/ui";
 import { endTalk, startChatVoice, useLiveVoiceReady, useTalk, useTalkReady } from "../voice/api";
-import { boardKindLabel, stripTrigger, teammates, toInput } from "./compose";
+import { applyCommandOption, boardKindLabel, findSlashSubcommand, resolveCommandOptions, stripTrigger, teammates, toDraftCommand, toInput } from "./compose";
 import { documentPickerModule, imagePickerModule, NEEDS_UPDATE } from "./native";
 import {
   botOptions,
@@ -31,6 +31,7 @@ import {
   MAX_MENTIONS,
   mentionKey,
   type Option,
+  optionRows,
   personOptions,
   pullOptions,
   recordOptions,
@@ -387,7 +388,10 @@ export function Composer({
   const trigger = focused ? findTrigger(value, Math.min(caret, value.length)) : null;
   const sigil = trigger?.sigil;
   const query = trigger?.query ?? "";
-  const catalog = useCatalog(sigil === "/", botId, chatId);
+  // "/skill sub" typed in the field, and the subcommands of a command on the rail while one word is typed (as on the desktop).
+  const typedSub = focused && !trigger ? findSlashSubcommand(value, Math.min(caret, value.length)) : null;
+  const railOptions = focused && !trigger && !typedSub && !!command?.options?.length && /^\S*$/.test(value);
+  const catalog = useCatalog(sigil === "/" || !!typedSub, botId, chatId);
   const records = useMentionables(sigil === "@" || sigil === "#", chatId, botId);
   const pulls = usePullRequests(sigil === "#", canListPulls, chatId, query);
 
@@ -411,8 +415,14 @@ export function Composer({
     options = [...recordOptions(query, records.data, colors.muted), ...(pullsShown ? pullOptions(pulls.value?.items ?? [], colors) : [])];
     loading = records.loading || (pullsShown && pulls.loading && !pulls.value);
     note = records.error || (canListPulls && pulls.value?.reason) || undefined;
+  } else if (typedSub) {
+    const parent = catalog.items?.find((item) => item.kind !== "Tool" && [item.command, item.name, ...(item.aliases ?? [])].some((name) => name.replace(/^\//, "").toLowerCase() === typedSub.parent.toLowerCase()));
+    if (parent) options = optionRows(["/" + parent.name.replace(/^\//, ""), ...typedSub.path].join(" "), resolveCommandOptions(parent.options, typedSub.path), typedSub.query, colors.muted);
+  } else if (railOptions && command) {
+    options = optionRows("/" + command.name, command.options ?? [], value, colors.muted);
   }
-  const listOpen = !!trigger;
+  // A subcommand list shows only when something in it fits what is typed.
+  const listOpen = !!trigger || ((!!typedSub || railOptions) && options.length > 0);
 
   // The field keeps its own text: it is never handed `value` back as a person types. Writing text
   // into an iPhone's field between keystrokes resets its autocorrect and inline predictions, so
@@ -462,6 +472,25 @@ export function Composer({
   };
 
   const pick = (option: Option) => {
+    if (option.option) {
+      if (typedSub) {
+        // "/skill sub" typed out: the command and the subcommands so far go on the rail, with the text after them.
+        const parent = catalog.items?.find((item) => item.kind !== "Tool" && [item.command, item.name, ...(item.aliases ?? [])].some((name) => name.replace(/^\//, "").toLowerCase() === typedSub.parent.toLowerCase()));
+        if (!parent) return;
+        let next = toDraftCommand(parent);
+        for (const word of typedSub.path) {
+          const step = next.options?.find((o) => o.name.toLowerCase() === word.toLowerCase());
+          if (step) next = applyCommandOption(next, step);
+        }
+        setCommand(applyCommandOption(next, option.option));
+        const rest = value.slice(typedSub.end).replace(/^ /, "");
+        replace(rest, 0);
+      } else if (command) {
+        setCommand(applyCommandOption(command, option.option));
+        replace("", 0);
+      }
+      return;
+    }
     if (!trigger) return;
     if (option.action) {
       const next = stripTrigger(value, trigger.start, trigger.end);
@@ -631,7 +660,7 @@ export function Composer({
           onPick={pick}
           loading={loading}
           note={note}
-          label={sigil === "/" ? "Commands and skills" : sigil === "@" ? "Mention a person, bot, project, page or file" : "Mention a project, page, file or pull request"}
+          label={sigil === "/" || typedSub || railOptions ? "Commands and skills" : sigil === "@" ? "Mention a person, bot, project, page or file" : "Mention a project, page, file or pull request"}
         />
       )}
       {/* The message box floats over the chat on glass (T3 Code's look): the chat scrolls under it. */}

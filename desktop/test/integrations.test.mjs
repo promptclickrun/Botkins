@@ -6,7 +6,11 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Workspace } from "./starter.mjs";
-import { parseServers, parseSkill, serverField, slug } from "../desktop/integrations.mjs";
+import { parseServers, parseSkill, serverField, skillsIn, slug } from "../desktop/integrations.mjs";
+import { badOptionLines, optionsFromLines, optionsToLines } from "../desktop/link/skill-format.mjs";
+import { buildInventory } from "../desktop/providers/commands.mjs";
+import { skillMenu } from "../desktop/providers/copilot/commands.mjs";
+import { enabledSkills, skillChoices } from "../desktop/providers/skills.mjs";
 import { readProfile, writeProfile } from "../desktop/bot-profile-files.mjs";
 import { MEMORY_MAX } from "../desktop/memory.mjs";
 import { fakeClient, tempDir, tick } from "./fake-copilot.mjs";
@@ -231,6 +235,76 @@ test("SKILL.md front matter reads plain, quoted and folded values", () => {
   assert.deepEqual(parseSkill("---\nname: long\ndescription: >\n  First line\n  second line\n---\nBody"), { name: "long", description: "First line second line", instructions: "Body" });
   assert.deepEqual(parseSkill("Just instructions", "folder-name"), { name: "folder-name", description: "", instructions: "Just instructions" });
   assert.equal(slug("  My Skill v2!  "), "my-skill-v2");
+});
+
+test("SKILL.md argument-hint and nested options become the / menu's subcommands, cut and cleaned", () => {
+  const skill = parseSkill(
+    [
+      "---",
+      "name: ha-critical-alerts",
+      "description: Send a critical alert",
+      'argument-hint: "<now|at|in|test> [message]"',
+      "options:",
+      "  - name: now",
+      "    description: Send immediately",
+      '    hint: "<message>"',
+      "  - name: at",
+      "    description: >",
+      "      Schedule for",
+      "      a clock time",
+      "    options:",
+      "      - name: tomorrow",
+      "        description: Tomorrow",
+      "        options: [morning, night]",
+      "  - test",
+      "  - name: two words",
+      "  - name: Now",
+      "user-invocable: true",
+      "---",
+      "Body",
+    ].join("\n"),
+  );
+  assert.equal(skill.hint, "<now|at|in|test> [message]");
+  assert.equal(skill.instructions, "Body");
+  assert.deepEqual(skill.options, [
+    { name: "now", description: "Send immediately", hint: "<message>" },
+    { name: "at", description: "Schedule for a clock time", options: [{ name: "tomorrow", description: "Tomorrow", options: [{ name: "morning", description: "" }, { name: "night", description: "" }] }] },
+    { name: "test", description: "" },
+  ], "a name with a space and a repeated name are dropped");
+  // A fourth level is cut, as is a level past 30, and control and direction marks are taken out.
+  const deep = parseSkill('---\nname: d\noptions: [{"name":"a","options":[{"name":"b","options":[{"name":"c","options":[{"name":"d"}]}]}]}]\n---\n');
+  assert.deepEqual(deep.options[0].options[0].options[0], { name: "c", description: "" });
+  const many = parseSkill("---\nname: m\noptions: " + JSON.stringify(Array.from({ length: 40 }, (_, i) => ({ name: "o" + i, description: "x\u202e\u0007y".repeat(100) }))) + "\n---\n");
+  assert.equal(many.options.length, 30);
+  assert.equal(many.options[0].description.length, 200);
+  assert.doesNotMatch(many.options[0].description, /[\u202e\u0007]/);
+  assert.equal(parseSkill("---\nname: plain\n---\n").options, undefined);
+});
+
+test("a skill's hint and subcommands reach the / menu of every backend", async (t) => {
+  const dir = tempDir(t);
+  const folder = join(dir, "skills", "alerts");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "SKILL.md"), '---\nname: alerts\ndescription: Alerts\nargument-hint: "<now|test>"\noptions:\n  - name: now\n    description: Send now\n---\nBody');
+  const [found] = skillsIn(join(dir, "skills"), "folder");
+  assert.equal(found.hint, "<now|test>");
+  assert.deepEqual(found.options, [{ name: "now", description: "Send now" }]);
+  const choice = buildInventory({ name: "X", native: skillChoices(enabledSkills({ skills: { directories: [join(dir, "skills")] } })) }).choices.find((c) => c.name === "alerts");
+  assert.deepEqual([choice.name, choice.hint, choice.options], ["alerts", "<now|test>", [{ name: "now", description: "Send now" }]]);
+  // Copilot lists only a skill's name: the menu words come from its SKILL.md.
+  assert.deepEqual(skillMenu(folder), { hint: "<now|test>", options: [{ name: "now", description: "Send now" }] });
+  assert.deepEqual(skillMenu(join(folder, "SKILL.md")), skillMenu(folder));
+  assert.deepEqual(skillMenu(join(dir, "missing")), {});
+});
+
+test("the script editors' subcommand lines keep deeper levels by name", () => {
+  const before = [{ name: "at", description: "Old", options: [{ name: "tomorrow", description: "T" }] }];
+  assert.equal(optionsToLines([{ name: "now", description: "Send", hint: "<m>" }, { name: "at", description: "" }]), "now | Send | <m>\nat");
+  assert.deepEqual(optionsFromLines("now | Send | <m>\nAT | Later\n\n", before), [
+    { name: "now", description: "Send", hint: "<m>" },
+    { name: "AT", description: "Later", options: [{ name: "tomorrow", description: "T" }] },
+  ]);
+  assert.deepEqual(badOptionLines("ok | fine\ntwo words | no\n| empty"), ["two words"]);
 });
 
 test("skill folders, plugins and MCP files that bots listed themselves become app-wide once", (t) => {

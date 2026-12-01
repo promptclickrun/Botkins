@@ -370,6 +370,20 @@ test("writes the header of a skill file and of a command file again", () => {
     plainHeaderFile("---\ndescription: d\nargument-hint: <file>\nallowed-tools: Bash(*)\nmodel: m\ninfer: true\ndisable-model-invocation: yes\n---\nBody", "command"),
     '---\ndescription: "d"\nargument-hint: "<file>"\ndisable-model-invocation: true\n---\nBody',
   );
+});
+
+test("a plugin skill keeps its / menu words, written again as one cleaned line", () => {
+  assert.equal(
+    plainHeaderFile("---\nname: s\ndescription: d\nargument-hint: <now|at>\noptions:\n  - name: now\n    description: Send\n    hooks: evil\n  - name: bad name\nmodel: m\n---\nBody", "skill"),
+    '---\nname: "s"\ndescription: "d"\nargument-hint: "<now|at>"\noptions: [{"name":"now","description":"Send"}]\n---\nBody',
+  );
+  // An options key that holds nothing the menu can read is left out.
+  assert.equal(plainHeaderFile("---\nname: s\ndescription: d\noptions: nope\n---\nB", "skill"), '---\nname: "s"\ndescription: "d"\n---\nB');
+});
+
+test("desktop/desktop/link/skill-format.mjs stays byte-identical to mobile/link-host/skill-format.mjs", () => {
+  for (const file of ["skill-format.mjs", "skill-format.d.mts"])
+    assert.equal(readFileSync(new URL("../desktop/link/" + file, import.meta.url), "utf8"), readFileSync(new URL("../../mobile/link-host/" + file, import.meta.url), "utf8"), file);
   assert.match(plainHeaderFile("---\nargument-hint: " + "a".repeat(300) + "\n---\n", "command"), new RegExp('argument-hint: "a{200}"'));
   assert.throws(() => plainHeaderFile("x", "other"));
 });

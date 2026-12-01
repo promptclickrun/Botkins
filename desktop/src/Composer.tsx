@@ -23,7 +23,9 @@ import {
 import {
   applyCommandOption,
   isSideCommand,
+  optionRows,
   parseSlashInput,
+  resolveCommandOptions,
   stripLeadingTrigger,
   toDraftCommand,
   type DraftCommand,
@@ -333,26 +335,18 @@ export default function Composer({
           [c.command, ...(c.aliases || [])].includes(slash.parent.toLowerCase()),
         )
       : undefined;
+  // Subcommands typed so far ("/skill at tomorrow") pick the level of the skill's options that is offered.
+  const subOptions = slash?.mode === "subcommand" && parent ? resolveCommandOptions(parent.options, slash.path) : [];
   const options: Capability[] = attachedOptionMode
-    ? (command?.options ?? []).map((o) => ({
-        name: command!.name + " " + o.name,
-        command: command!.command + " " + o.name,
-        source: command!.source,
-        description: o.description,
-        kind: command!.kind,
-      }))
+    ? optionRows(command!, command!, command?.options ?? [])
     : slash?.mode === "subcommand"
-      ? (parent?.options ?? []).map((o) => ({
-          name: parent!.name + " " + o.name,
-          command: parent!.command + " " + o.name,
-          source: parent!.source,
-          description: o.description,
-          kind: parent!.kind,
-        }))
+      ? parent
+        ? optionRows(parent, { name: [parent.name, ...slash.path].join(" "), command: [parent.command, ...slash.path].join(" ") }, subOptions)
+        : []
       : choices;
   const matches = filterSlashOptions(options, query, busy, attachedOptionMode);
   const visible =
-    (showCatalog && (slash?.mode !== "subcommand" || (!!parent?.options?.length && !!matches.length))) ||
+    (showCatalog && (slash?.mode !== "subcommand" || (!!subOptions.length && !!matches.length))) ||
     (attachedOptionMode && !!matches.length);
   const selected = Math.min(index, Math.max(0, matches.length - 1));
   useEffect(() => {
@@ -710,6 +704,7 @@ export default function Composer({
                         {c.aliases.map((a) => "/" + a).join(" · ")}
                       </span>
                     )}
+                    {!!c.hint && c.kind !== "Tool" && <span className="aliases"> {c.hint}</span>}
                   </strong>
                   <small>{c.description}</small>
                 </span>

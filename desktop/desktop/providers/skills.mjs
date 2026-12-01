@@ -51,7 +51,7 @@ export function enabledSkills(spec) {
       // A script command is the person's to type, never a skill that a model reads (desktop/script-commands.mjs).
       if (seen.has(skill.name) || off.has(skill.name) || skill.command) continue;
       seen.add(skill.name);
-      list.push({ name: skill.name, description: skill.description, path: skill.path });
+      list.push({ name: skill.name, description: skill.description, path: skill.path, ...(skill.hint && { hint: skill.hint }), ...(skill.options && { options: skill.options }) });
     }
   return list.sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -92,4 +92,4 @@ export function skillSupport(spec) {
 }
 
 /** The skills as entries of the "/" menu (see commands.mjs buildInventory `native`). */
-export const skillChoices = (list) => list.map((s) => ({ name: s.name, description: s.description, kind: "Skill", source: "Botkins" }));
+export const skillChoices = (list) => list.map((s) => ({ name: s.name, description: s.description, kind: "Skill", source: "Botkins", ...(s.hint && { hint: s.hint }), ...(s.options?.length && { options: s.options }) }));

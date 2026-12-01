@@ -1,0 +1,11 @@
+export type CommandOption = { name: string; description: string; hint?: string; options?: CommandOption[] };
+export const OPTION_DEPTH: number;
+export const OPTION_LIMIT: number;
+export function cleanHint(value: unknown): string;
+export function cleanCommandOptions(list: unknown, depth?: number): CommandOption[];
+export function optionsToLines(options: CommandOption[] | undefined): string;
+export function optionsFromLines(text: string, before?: CommandOption[]): CommandOption[];
+export function badOptionLines(text: string): string[];
+export function headerCommandOptions(lines: string[]): CommandOption[];
+export function parseSkill(source: string, fallbackName?: string): { name: string; description: string; instructions: string; hint?: string; options?: CommandOption[] };
+export function slug(value: unknown): string;
