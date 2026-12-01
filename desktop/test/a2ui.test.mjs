@@ -2390,4 +2390,48 @@ test("Phase 2 helpers: interpolateA2uiTemplate, destructive two-step confirmatio
   assert.equal(res.surface.dataModel.selectedSlot, "2026-04-19T14:30");
   assert.equal(res.surface.dataModel.selectedSlotLabel, "Tomorrow 2:30 PM");
   assert.equal(submitted.length, 0, "Batched living-state patch must trigger zero LLM turns");
+
+  // summarizeA2uiSurface preserves confirm, tone, and title metadata for fallback confirmation checks
+  const summary = summarizeA2uiSurface({
+    surfaceId: "fallback-meta",
+    catalogId: A2UI_BOTKINS_CATALOG_ID,
+    components: [
+      { id: "root", component: "Column", children: ["arow", "btn"] },
+      {
+        id: "arow",
+        component: "ActionRow",
+        title: "Production deploy",
+        actions: [
+          {
+            id: "go",
+            label: "Proceed",
+            tone: "negative",
+            confirm: { prompt: "Proceed with production deploy?", confirmLabel: "Deploy", tone: "negative" },
+            action: { event: { name: "proceed_prod" } },
+          },
+        ],
+      },
+      {
+        id: "btn",
+        component: "Button",
+        labelTemplate: "Remove key",
+        confirm: { prompt: "Remove API key?", confirmLabel: "Remove", tone: "warning" },
+        action: { event: { name: "remove_key" } },
+      },
+    ],
+    dataModel: {},
+  });
+  assert.equal(summary.actions.length, 2);
+  assert.equal(summary.actions[0].title, "Production deploy");
+  assert.equal(summary.actions[0].tone, "negative");
+  assert.deepEqual(summary.actions[0].confirm, {
+    prompt: "Proceed with production deploy?",
+    confirmLabel: "Deploy",
+    tone: "negative",
+  });
+  assert.deepEqual(summary.actions[1].confirm, {
+    prompt: "Remove API key?",
+    confirmLabel: "Remove",
+    tone: "warning",
+  });
 });

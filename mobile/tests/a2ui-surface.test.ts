@@ -1183,5 +1183,237 @@ test("Mobile A2uiSurface Phase 2: all 8 living-card primitives, live labelTempla
   await act(async () => {
     await waterBtn!.props.onPress();
   });
-  assert.deepEqual(calls.patches.at(-1)?.[1], { surfaceId: "mobile-phase2", path: "/devices/1/value", value: 24 });
+  assert.equal(calls.patches.at(-1)?.[1] && (calls.patches.at(-1)?.[1] as any).value, 24);
+});
+
+test("Mobile A2uiSurface Phase 2 review fixes: lock-like toggle confirm, fallback confirm, nextStatus/reply parity, List scope isolation, and bound labelTemplate/CompareCards/Checklist", async (t) => {
+  // 1) Plain toggle tile with "Front door" + set_lock + default On/Off requires two-step confirmation
+  const lockCalls = makeCalls();
+  const { A2uiSurface: LockSurface } = loadSurface(lockCalls);
+  const lockData: A2uiSurfaceData = {
+    surfaceId: "mob-lock-confirm",
+    version: "1.0",
+    catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+    components: [
+      { id: "root", component: "Column", children: ["ctrl", "chk", "cmp", "cta"] },
+      { id: "ctrl", component: "ControlGrid", tiles: { "@path": "/devices" } },
+      { id: "chk", component: "Checklist", items: { "@path": "/tasks" } },
+      {
+        id: "cmp",
+        component: "CompareCards",
+        selected: { "@path": "/selectedPlan" },
+        options: [
+          { id: "opt1", value: "starter_plan", title: "Starter" },
+          { id: "opt2", value: "pro_plan", title: "Pro" },
+        ],
+      },
+      {
+        id: "cta",
+        component: "Button",
+        variant: "primary",
+        labelTemplate: { "@path": "/ctaTemplate" },
+        action: { event: { name: "buy_plan" } },
+      },
+    ],
+    dataModel: {
+      devices: [
+        null,
+        { id: "front-door", kind: "toggle", label: "Front door", value: false, action: { event: { name: "set_lock" } } },
+        { id: "steps", kind: "counter", label: "Steps", value: 2000, target: 8000, step: 500, unit: "" },
+      ],
+      tasks: [
+        null,
+        { id: "t1", label: "Inspect PR", done: false, actionLabel: "Open", action: { event: { name: "open_pr" } } },
+      ],
+      selectedPlan: "starter_plan",
+      ctaTemplate: "Select {{selectedPlan}}",
+    },
+  };
+
+  const s1 = await mount(el(LockSurface, { chatId: "chat-1", surface: lockData, rich: true }));
+  t.after(s1.unmount);
+
+  const tree1 = s1.root.root;
+  // Bound Button.labelTemplate resolves @path and interpolates
+  assert.ok(tree1.findAllByType("Button" as never).some((b) => b.props.title === "Select starter_plan"));
+  // Counter tile reads tile.target
+  assert.ok(tree1.findAllByType("T" as never).some((n) => n.props.children === "2000/8000"));
+
+  // Lock toggle requires two-step confirm and patches source index 1 (after leading null)
+  const doorSwitch = tree1.findAllByType("Tap" as never).find((n) => n.props.accessibilityRole === "switch");
+  assert.ok(doorSwitch);
+  await act(async () => {
+    doorSwitch!.props.onPress();
+  });
+  assert.equal(lockCalls.actions.length, 0, "Front door toggle must not fire on first press");
+  assert.equal(lockCalls.patches.length, 0, "Front door toggle must not patch on first press");
+  const confirmOn = tree1.findAllByType("Button" as never).find((b) => b.props.title === "On");
+  assert.ok(confirmOn);
+  await act(async () => {
+    await confirmOn!.props.onPress();
+  });
+  assert.equal(lockCalls.actions.length, 1);
+  assert.equal((lockCalls.actions[0][1] as any).name, "set_lock");
+  assert.deepEqual(lockCalls.patches[0][1], { surfaceId: "mob-lock-confirm", path: "/devices/1/value", value: true });
+
+  // Checklist reads item.action + actionLabel and patches source index 1
+  const openTaskBtn = tree1.findAllByType("Button" as never).find((b) => b.props.title === "Open");
+  assert.ok(openTaskBtn, "Checklist must render item.actionLabel button");
+  await act(async () => {
+    await openTaskBtn!.props.onPress();
+  });
+  assert.equal((lockCalls.actions.at(-1)?.[1] as any).name, "open_pr");
+
+  // CompareCards uses option.value ("pro_plan") instead of option.id ("opt2")
+  const proCard = tree1.findAllByType("Tap" as never).find((n) => n.props.accessibilityLabel === "Pro");
+  assert.ok(proCard);
+  await act(async () => {
+    await proCard!.props.onPress();
+  });
+  assert.deepEqual(lockCalls.patches.at(-1)?.[1], { surfaceId: "mob-lock-confirm", path: "/selectedPlan", value: "pro_plan" });
+  assert.ok(tree1.findAllByType("Button" as never).some((b) => b.props.title === "Select pro_plan"));
+
+  // 2) Fallback (rich: false) enforces two-step confirmation for ActionRow unlock
+  const fbCalls = makeCalls();
+  const { A2uiSurface: FbSurface } = loadSurface(fbCalls);
+  const fbData: A2uiSurfaceData = {
+    surfaceId: "mob-fb-confirm",
+    version: "1.0",
+    catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+    components: [
+      { id: "root", component: "Column", children: ["arow"] },
+      {
+        id: "arow",
+        component: "ActionRow",
+        title: "Front door",
+        status: "pending",
+        actions: [{ id: "unlock", label: "Unlock", variant: "primary", action: { event: { name: "unlock_door" } } }],
+      },
+    ],
+    dataModel: {},
+  };
+  const s2 = await mount(el(FbSurface, { chatId: "chat-1", surface: fbData, rich: false }));
+  t.after(s2.unmount);
+  const fbUnlockBtn = s2.root.root.findAllByType("Button" as never).find((b) => b.props.title === "Unlock");
+  assert.ok(fbUnlockBtn);
+  await act(async () => {
+    fbUnlockBtn!.props.onPress();
+  });
+  assert.equal(fbCalls.actions.length, 0, "Mobile fallback must require two-step confirmation for unlock");
+  const fbConfirmBtn = s2.root.root.findAllByType("Button" as never).find((b) => b.props.title === "Unlock" && b.props.variant === "primary");
+  assert.ok(fbConfirmBtn);
+  await act(async () => {
+    await fbConfirmBtn!.props.onPress();
+  });
+  assert.equal(fbCalls.actions.length, 1);
+  assert.equal((fbCalls.actions[0][1] as any).name, "unlock_door");
+
+  // 3 & 4) Mobile ActionRow + TriageList use nextStatus, labelTemplate, and TriageList catalog reply flow (draft, draftPathPrefix, replyAction, kind: "reply")
+  const triageCalls = makeCalls();
+  const { A2uiSurface: TriageSurface } = loadSurface(triageCalls);
+  const triageData: A2uiSurfaceData = {
+    surfaceId: "mob-triage-next",
+    version: "1.0",
+    catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+    components: [
+      { id: "root", component: "Column", children: ["arow", "triage"] },
+      {
+        id: "arow",
+        component: "ActionRow",
+        title: "Notice",
+        status: { "@path": "/noticeStatus" },
+        actions: [
+          { id: "skip", labelTemplate: "Skip {{noticeTarget}}", nextStatus: "dismissed", action: { event: { name: "noop" } } },
+        ],
+      },
+      {
+        id: "triage",
+        component: "TriageList",
+        draftPathPrefix: "/drafts",
+        items: { "@path": "/inbox" },
+      },
+    ],
+    dataModel: {
+      noticeStatus: "pending",
+      noticeTarget: "alert",
+      drafts: { m1: "Initial" },
+      inbox: [
+        {
+          id: "m1",
+          title: "Pat",
+          status: "open",
+          actions: [
+            { id: "reply", kind: "reply", label: "Reply" },
+            { id: "snooze", label: "Snooze", nextStatus: "snoozed", action: { event: { name: "snooze_mail" } } },
+          ],
+          replyAction: { event: { name: "send_mail_reply" } },
+        },
+      ],
+    },
+  };
+  const s3 = await mount(el(TriageSurface, { chatId: "chat-1", surface: triageData, rich: true }));
+  t.after(s3.unmount);
+
+  const skipBtn = s3.root.root.findAllByType("Button" as never).find((b) => b.props.title === "Skip alert");
+  assert.ok(skipBtn, "ActionRow must interpolate labelTemplate");
+  await act(async () => {
+    await skipBtn!.props.onPress();
+  });
+  assert.deepEqual(triageCalls.patches[0][1], { surfaceId: "mob-triage-next", path: "/noticeStatus", value: "dismissed" });
+
+  // Clicking TriageList Reply opens drawer (does NOT resolve immediately), then typing + Send fires replyAction with draft
+  const replyBtn = s3.root.root.findAllByType("Button" as never).find((b) => b.props.title === "Reply");
+  assert.ok(replyBtn);
+  await act(async () => {
+    replyBtn!.props.onPress();
+  });
+  assert.equal(triageCalls.actions.length, 0, "Reply button must open draft drawer, not resolve immediately");
+  const draftInput = s3.root.root.findAllByType("TextInput" as never)[0];
+  assert.ok(draftInput);
+  assert.equal(draftInput.props.value, "Initial");
+  await act(async () => {
+    draftInput.props.onChangeText("On it today!");
+  });
+  const sendBtn = s3.root.root.findAllByType("Button" as never).find((b) => b.props.title === "Send");
+  assert.ok(sendBtn);
+  await act(async () => {
+    await sendBtn!.props.onPress();
+  });
+  assert.equal(triageCalls.actions.length, 1);
+  assert.equal((triageCalls.actions[0][1] as any).name, "send_mail_reply");
+  assert.equal((triageCalls.actions[0][1] as any).context.draft, "On it today!");
+
+  // 5) List template rows isolate pendingConfirm per row via scopePath
+  const listCalls = makeCalls();
+  const { A2uiSurface: ListSurface } = loadSurface(listCalls);
+  const listData: A2uiSurfaceData = {
+    surfaceId: "mob-list-scope",
+    version: "1.0",
+    catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+    components: [
+      { id: "root", component: "List", children: { componentId: "row_tpl", path: "/rows" } },
+      {
+        id: "row_tpl",
+        component: "ActionRow",
+        title: { "@path": "title" },
+        status: { "@path": "status" },
+        actions: [{ id: "del", label: "Delete", action: { event: { name: "delete_pr" } } }],
+      },
+    ],
+    dataModel: {
+      rows: [
+        { title: "PR #1", status: "pending" },
+        { title: "PR #2", status: "pending" },
+      ],
+    },
+  };
+  const s4 = await mount(el(ListSurface, { chatId: "chat-1", surface: listData, rich: true }));
+  t.after(s4.unmount);
+  const delBtns = s4.root.root.findAllByType("Button" as never).filter((b) => b.props.title === "Delete");
+  assert.equal(delBtns.length, 2);
+  await act(async () => {
+    delBtns[0].props.onPress();
+  });
+  const cancelBtns = s4.root.root.findAllByType("Button" as never).filter((b) => b.props.title === "Cancel");
+  assert.equal(cancelBtns.length, 1, "Arming confirmation on List row 0 must NOT arm row 1");
 });

@@ -966,3 +966,215 @@ test("Desktop A2uiSurface Phase 2: all 8 living-card primitives, live labelTempl
     globalThis.window = prevWin;
   }
 });
+
+test("Desktop A2uiSurface Phase 2 review fixes: lock-like toggle confirm, fallback confirm, List template scope isolation, null array srcIdx, and TriageList draft preservation", async () => {
+  const prevWin = globalThis.window;
+  globalThis.window = { botkins: {} };
+
+  try {
+    // 1) Plain toggle tile with "Front door" + set_lock + default "On"/"Off" must still require two-step confirmation
+    const lockPatches = [];
+    const lockActions = [];
+    const lockSurface = {
+      surfaceId: "desk-lock-confirm",
+      version: "1.0",
+      catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+      dataModel: {
+        devices: [
+          null,
+          { id: "front-door", kind: "toggle", label: "Front door", value: false, action: { event: { name: "set_lock" } } },
+        ],
+        tasks: [
+          null,
+          { id: "t1", label: "Real task", done: false },
+        ],
+      },
+      components: [
+        { id: "root", component: "Column", children: ["ctrl", "chk"] },
+        { id: "ctrl", component: "ControlGrid", tiles: { "@path": "/devices" } },
+        { id: "chk", component: "Checklist", items: { "@path": "/tasks" } },
+      ],
+    };
+
+    interactiveMod.__resetHooks();
+    const renderLock = () => {
+      interactiveMod.__beginRender();
+      const tree = interactiveMod.A2uiSurface({
+        chatId: "chat-1",
+        surface: lockSurface,
+        rich: true,
+        onPatchData: async (_cid, p) => lockPatches.push(p),
+        onAction: async (_cid, a) => lockActions.push(a),
+      });
+      interactiveMod.__flushEffects();
+      return tree;
+    };
+
+    let tree = renderLock();
+    const doorSwitch = findElements(tree, (el) => el.type === "button" && el.props?.role === "switch")[0];
+    assert.ok(doorSwitch);
+    doorSwitch.props.onClick();
+    await Promise.resolve();
+    tree = renderLock();
+    assert.equal(lockActions.length, 0, "Front door toggle must not fire set_lock on first click");
+    assert.equal(lockPatches.length, 0, "Front door toggle must not patch on first click");
+    const confirmOnBtn = findElements(tree, (el) => el.type === "button" && collectText(el) === "On")[0];
+    assert.ok(confirmOnBtn, "Inline confirm button for Front door toggle must appear");
+    confirmOnBtn.props.onClick();
+    await Promise.resolve();
+    assert.equal(lockActions.length, 1);
+    assert.equal(lockActions[0].name, "set_lock");
+    // Item 6: null entry at index 0 means Front door is at source index 1
+    assert.deepEqual(lockPatches[0], { version: "1.0", surfaceId: "desk-lock-confirm", path: "/devices/1/value", value: true });
+
+    // Item 6: Checklist with leading null entry patches source index 1
+    const chkBtn = findElements(tree, (el) => el.type === "button" && el.props?.role === "checkbox")[0];
+    assert.ok(chkBtn);
+    chkBtn.props.onClick();
+    await Promise.resolve();
+    assert.deepEqual(lockPatches[1], { version: "1.0", surfaceId: "desk-lock-confirm", path: "/tasks/1/done", value: true });
+
+    // 2) Fallback (rich: false) enforces two-step confirmation for ActionRow destructive actions
+    const fbActions = [];
+    const fbSurface = {
+      surfaceId: "desk-fb-confirm",
+      version: "1.0",
+      catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+      dataModel: {},
+      components: [
+        { id: "root", component: "Column", children: ["arow"] },
+        {
+          id: "arow",
+          component: "ActionRow",
+          title: "Front door",
+          status: "pending",
+          actions: [
+            { id: "unlock", label: "Unlock", variant: "primary", action: { event: { name: "unlock_door" } } },
+          ],
+        },
+      ],
+    };
+    interactiveMod.__resetHooks();
+    const renderFb = () => {
+      interactiveMod.__beginRender();
+      const t = interactiveMod.A2uiSurface({
+        chatId: "chat-1",
+        surface: fbSurface,
+        rich: false,
+        onAction: async (_cid, a) => fbActions.push(a),
+      });
+      interactiveMod.__flushEffects();
+      return t;
+    };
+    tree = renderFb();
+    const fbUnlock = findElements(tree, (el) => el.type === "button" && collectText(el) === "Unlock")[0];
+    assert.ok(fbUnlock, "Fallback Unlock button should render");
+    fbUnlock.props.onClick();
+    await Promise.resolve();
+    tree = renderFb();
+    assert.equal(fbActions.length, 0, "Fallback Unlock button must require two-step confirmation");
+    const fbConfirm = findElements(tree, (el) => el.type === "button" && el.props?.className?.includes("a2ui-btn primary a2ui-btn-sm"))[0];
+    assert.ok(fbConfirm, "Fallback inline confirmation button must appear");
+    fbConfirm.props.onClick();
+    await Promise.resolve();
+    assert.equal(fbActions.length, 1);
+    assert.equal(fbActions[0].name, "unlock_door");
+
+    // 5) List template rows isolate armedConfirm per row via scopePath
+    const listActions = [];
+    const listSurface = {
+      surfaceId: "desk-list-scope",
+      version: "1.0",
+      catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+      dataModel: {
+        rows: [
+          { title: "PR #1", status: "pending" },
+          { title: "PR #2", status: "pending" },
+        ],
+      },
+      components: [
+        { id: "root", component: "List", children: { componentId: "row_tpl", path: "/rows" } },
+        {
+          id: "row_tpl",
+          component: "ActionRow",
+          title: { "@path": "title" },
+          status: { "@path": "status" },
+          actions: [{ id: "del", label: "Delete", action: { event: { name: "delete_pr" } } }],
+        },
+      ],
+    };
+    interactiveMod.__resetHooks();
+    const renderList = () => {
+      interactiveMod.__beginRender();
+      const t = interactiveMod.A2uiSurface({
+        chatId: "chat-1",
+        surface: listSurface,
+        rich: true,
+        onAction: async (_cid, a) => listActions.push(a),
+      });
+      interactiveMod.__flushEffects();
+      return t;
+    };
+    tree = renderList();
+    const deleteBtns = findElements(tree, (el) => el.type === "button" && collectText(el) === "Delete");
+    assert.equal(deleteBtns.length, 2);
+    deleteBtns[0].props.onClick();
+    tree = renderList();
+    const confirmBars = findElements(tree, (el) => el.props?.role === "alertdialog");
+    assert.equal(confirmBars.length, 1, "Arming confirmation on row 0 must NOT arm row 1");
+    assert.equal(findElements(tree, (el) => el.type === "button" && collectText(el) === "Cancel").length, 1, "Only row 0 should show a Cancel confirm button");
+
+    // 7) TriageList draft stays preserved across incoming server surface.updatedAt sync while typing
+    const triagePatches = [];
+    let triageSurface = {
+      surfaceId: "desk-triage-draft",
+      version: "1.0",
+      updatedAt: 1,
+      catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+      dataModel: {
+        inbox: [
+          {
+            id: "m1",
+            title: "Alex",
+            status: "open",
+            draft: "",
+            actions: [{ id: "reply", kind: "reply", label: "Reply" }],
+            replyAction: { event: { name: "send_reply" } },
+          },
+        ],
+      },
+      components: [
+        { id: "root", component: "TriageList", items: { "@path": "/inbox" } },
+      ],
+    };
+    interactiveMod.__resetHooks();
+    const renderTriage = () => {
+      interactiveMod.__beginRender();
+      const t = interactiveMod.A2uiSurface({
+        chatId: "chat-1",
+        surface: triageSurface,
+        rich: true,
+        onPatchData: async (_cid, p) => triagePatches.push(p),
+      });
+      interactiveMod.__flushEffects();
+      return t;
+    };
+    tree = renderTriage();
+    const replyBtn = findElements(tree, (el) => el.type === "button" && collectText(el) === "Reply")[0];
+    assert.ok(replyBtn);
+    replyBtn.props.onClick();
+    tree = renderTriage();
+    const textarea = findElements(tree, (el) => el.type === "textarea")[0];
+    assert.ok(textarea);
+    textarea.props.onChange({ target: { value: "In-progress reply text" } });
+    tree = renderTriage();
+    // Simulate a server dataModel sync arriving while the user is typing
+    triageSurface = { ...triageSurface, updatedAt: 2, dataModel: structuredClone(triageSurface.dataModel) };
+    tree = renderTriage();
+    const textareaAfterSync = findElements(tree, (el) => el.type === "textarea")[0];
+    assert.equal(textareaAfterSync.props.value, "In-progress reply text", "Server sync must not wipe unsaved TriageList draft");
+  } finally {
+    interactiveMod.__resetHooks();
+    globalThis.window = prevWin;
+  }
+});

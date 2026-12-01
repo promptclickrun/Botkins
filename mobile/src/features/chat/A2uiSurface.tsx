@@ -493,6 +493,8 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
   const [optimisticApprovals, setOptimisticApprovals] = useState<Record<string, "approved" | "rejected">>({});
   const [pendingConfirm, setPendingConfirm] = useState<Record<string, { prompt: string; confirmLabel: string; tone: "warning" | "negative" }>>({});
   const [activeSchedule, setActiveSchedule] = useState<Record<string, string>>({});
+  const [localSelections, setLocalSelections] = useState<Record<string, string>>({});
+  const [localCheckDone, setLocalCheckDone] = useState<Record<string, boolean>>({});
   const [expandedReply, setExpandedReply] = useState<Record<string, boolean>>({});
   const [localDrafts, setLocalDrafts] = useState<Record<string, string>>({});
   const [localControlValues, setLocalControlValues] = useState<Record<string, unknown>>({});
@@ -504,14 +506,19 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
   const handledCallsRef = useRef<Set<string>>(new Set());
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const optimisticTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
-  const sliderTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const sliderTimersRef = useRef<Map<string, { timer: ReturnType<typeof setTimeout>; flush: () => void }>>(new Map());
+  const sliderOriginRef = useRef<Map<string, unknown>>(new Map());
+  const scopedId = (id: string, scopePath: string) => `${id}@${scopePath}`;
 
   useEffect(() => {
     return () => {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
       for (const timer of optimisticTimersRef.current.values()) clearTimeout(timer);
       optimisticTimersRef.current.clear();
-      for (const timer of sliderTimersRef.current.values()) clearTimeout(timer);
+      for (const entry of sliderTimersRef.current.values()) {
+        clearTimeout(entry.timer);
+        entry.flush();
+      }
       sliderTimersRef.current.clear();
     };
   }, []);
@@ -621,13 +628,18 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
     });
   };
 
-  const persistPointerPatches = async (patches: Array<{ path: string; value: unknown }>) => {
+  const persistPointerPatches = async (
+    patches: Array<{ path: string; value: unknown }>,
+    rollbackOverrides?: Record<string, unknown>,
+  ) => {
     const valid = patches.filter((p) => typeof p.path === "string" && p.path.startsWith("/"));
     if (!valid.length) return;
     const currentSnapshot = dataModelRef.current;
     const prevVals = valid.map((p) => ({
       path: p.path,
-      prev: getDataAtPointer(currentSnapshot, p.path, undefined),
+      prev: rollbackOverrides && p.path in rollbackOverrides
+        ? rollbackOverrides[p.path]
+        : getDataAtPointer(currentSnapshot, p.path, undefined),
       next: p.value,
     }));
     let nextSnapshot: Record<string, unknown> = currentSnapshot;
@@ -667,19 +679,23 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
     }
   };
 
-  const persistPointerPatch = async (pointer: string | null, nextVal: unknown) => {
+  const persistPointerPatch = async (pointer: string | null, nextVal: unknown, rollbackVal?: { has: boolean; value: unknown }) => {
     if (!pointer) return;
-    await persistPointerPatches([{ path: pointer, value: nextVal }]);
+    await persistPointerPatches(
+      [{ path: pointer, value: nextVal }],
+      rollbackVal?.has ? { [pointer]: rollbackVal.value } : undefined,
+    );
   };
 
   const scheduleSliderCommit = (key: string, fn: () => void, delayMs = 250) => {
     const existing = sliderTimersRef.current.get(key);
-    if (existing) clearTimeout(existing);
-    const timer = setTimeout(() => {
+    if (existing) clearTimeout(existing.timer);
+    const flush = () => {
       sliderTimersRef.current.delete(key);
       fn();
-    }, delayMs);
-    sliderTimersRef.current.set(key, timer);
+    };
+    const timer = setTimeout(flush, delayMs);
+    sliderTimersRef.current.set(key, { timer, flush });
   };
 
   const progressFillColor = (tone: unknown) => {
@@ -907,6 +923,81 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
               const comp = byId.get(act.componentId) ?? { id: act.componentId, component: "Button" };
               const fnName = (act.action?.functionCall as Record<string, unknown> | undefined)?.["@call"];
               const isClientNav = fnName === "openUrl" || fnName === "openSpace" || fnName === "copyToClipboard";
+              const actCtx = { scopePath: act.scopePath, itemIndex: act.itemIndex };
+              const confirmCfg = !isClientNav && !isNoopA2uiAction(act.action)
+                ? resolveActionConfirmConfig(
+                    {
+                      confirm: act.confirm,
+                      action: act.action,
+                      label: act.label,
+                      title: act.title || act.label,
+                      id: act.componentId,
+                      tone: act.tone,
+                    },
+                    dataModel,
+                    actCtx,
+                  )
+                : null;
+              const fbKey = `fallback:${scopedId(act.componentId, act.scopePath)}:${idx}`;
+              const activeConfirm = pendingConfirm[fbKey];
+              if (activeConfirm && confirmCfg) {
+                const warnPal = metricTonePalette(activeConfirm.tone, colors, dark);
+                return (
+                  <View
+                    key={`${act.componentId}-${idx}`}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      flexWrap: "wrap",
+                      gap: 8,
+                      padding: 9,
+                      borderRadius: 12,
+                      borderWidth: 1,
+                      borderColor: warnPal.border,
+                      backgroundColor: warnPal.bg,
+                      width: "100%",
+                    }}
+                  >
+                    <T variant="caption" weight="600" style={{ flex: 1, minWidth: 110 }}>
+                      {activeConfirm.prompt}
+                    </T>
+                    <View style={{ flexDirection: "row", gap: 6 }}>
+                      <Button
+                        title={activeConfirm.confirmLabel}
+                        variant="primary"
+                        size="sm"
+                        style={{ borderRadius: 999 }}
+                        loading={busyId === act.componentId}
+                        disabled={busyId !== null}
+                        accessibilityLabel={activeConfirm.confirmLabel}
+                        onPress={() => {
+                          setPendingConfirm((prev) => {
+                            const copy = { ...prev };
+                            delete copy[fbKey];
+                            return copy;
+                          });
+                          void triggerAction(comp, act.action, actCtx);
+                        }}
+                      />
+                      <Button
+                        title="Cancel"
+                        variant="secondary"
+                        size="sm"
+                        style={{ borderRadius: 999 }}
+                        accessibilityLabel="Cancel confirmation"
+                        onPress={() =>
+                          setPendingConfirm((prev) => {
+                            const copy = { ...prev };
+                            delete copy[fbKey];
+                            return copy;
+                          })
+                        }
+                      />
+                    </View>
+                  </View>
+                );
+              }
               return (
                 <Button
                   key={`${act.componentId}-${idx}`}
@@ -916,7 +1007,20 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                   loading={busyId === act.componentId}
                   disabled={!isClientNav && busyId !== null}
                   accessibilityLabel={act.label}
-                  onPress={() => void triggerAction(comp, act.action, { scopePath: act.scopePath, itemIndex: act.itemIndex })}
+                  onPress={() => {
+                    if (confirmCfg) {
+                      setPendingConfirm((prev) => ({
+                        ...prev,
+                        [fbKey]: {
+                          prompt: confirmCfg.prompt,
+                          confirmLabel: confirmCfg.confirmLabel,
+                          tone: confirmCfg.tone === "negative" ? "negative" : "warning",
+                        },
+                      }));
+                      return;
+                    }
+                    void triggerAction(comp, act.action, actCtx);
+                  }}
                 />
               );
             })}
@@ -1653,6 +1757,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         );
       }
       case "ScheduleStrip": {
+        const compKey = scopedId(comp.id, ctx.scopePath);
         const title = comp.title !== undefined ? resolveDynamicString(comp.title, dataModel, ctx) : "";
         const rawItems = resolveDynamicValue(comp.items, dataModel, ctx);
         const items = Array.isArray(rawItems) ? rawItems : [];
@@ -1660,11 +1765,11 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         const resolvedActive =
           comp.activeId !== undefined
             ? resolveDynamicString(comp.activeId, dataModel, ctx)
-            : (activeSchedule[comp.id] ?? "");
+            : (activeSchedule[compKey] ?? "");
         const selectTile = (tile: Record<string, unknown>, idx: number) => {
           const tileId = String(tile.id ?? idx);
           if (activePointer) void persistPointerPatch(activePointer, tileId);
-          else setActiveSchedule((prev) => ({ ...prev, [comp.id]: tileId }));
+          else setActiveSchedule((prev) => ({ ...prev, [compKey]: tileId }));
           const tileAction = tile.action ?? comp.action;
           if (tileAction && !isNoopA2uiAction(tileAction)) {
             const tileCtx = { ...ctx, itemIndex: idx };
@@ -1748,29 +1853,32 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         );
       }
       case "Checklist": {
+        const compKey = scopedId(comp.id, ctx.scopePath);
         const title = comp.title !== undefined ? resolveDynamicString(comp.title, dataModel, ctx) : "";
         const itemsPointer = boundPathOf(comp.items, ctx.scopePath);
         const rawItems = resolveDynamicValue(comp.items, dataModel, ctx);
-        const items = Array.isArray(rawItems) ? rawItems : [];
-        const checkedCount = items.filter((raw) => {
-          const item = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-          return resolveDynamicBoolean(item.checked ?? item.done, dataModel, ctx);
-        }).length;
-        const toggleItem = (item: Record<string, unknown>, idx: number) => {
-          const curChecked = resolveDynamicBoolean(item.checked ?? item.done, dataModel, ctx);
+        const items = Array.isArray(rawItems)
+          ? rawItems
+              .map((raw, srcIdx) => ({ item: raw as Record<string, unknown>, srcIdx }))
+              .filter(({ item }) => item && typeof item === "object")
+          : [];
+        const isItemDone = (item: Record<string, unknown>, srcIdx: number) => {
+          const itemId = String(item.id ?? srcIdx);
+          const rawDone = item.checked ?? item.done;
+          if (itemsPointer) return resolveDynamicBoolean(rawDone, dataModel, ctx);
+          const localKey = `${compKey}:${itemId}`;
+          return localKey in localCheckDone ? localCheckDone[localKey] : resolveDynamicBoolean(rawDone, dataModel, ctx);
+        };
+        const checkedCount = items.filter(({ item, srcIdx }) => isItemDone(item, srcIdx)).length;
+        const toggleItem = (item: Record<string, unknown>, srcIdx: number) => {
+          const itemId = String(item.id ?? srcIdx);
+          const curChecked = isItemDone(item, srcIdx);
           const nextChecked = !curChecked;
           const itemPtr = boundPathOf(item.checked ?? item.done, ctx.scopePath);
-          const fieldName = "checked" in item ? "checked" : "done" in item ? "done" : "checked";
-          const targetPtr = itemPtr || (itemsPointer ? `${itemsPointer}/${idx}/${fieldName}` : null);
+          const fieldName = "done" in item ? "done" : "checked" in item ? "checked" : "done";
+          const targetPtr = itemPtr || (itemsPointer ? `${itemsPointer}/${srcIdx}/${fieldName}` : null);
           if (targetPtr) void persistPointerPatch(targetPtr, nextChecked);
-          else if (itemsPointer) {
-            const nextList = items.map((entry, i) =>
-              i === idx && entry && typeof entry === "object"
-                ? { ...(entry as Record<string, unknown>), [fieldName]: nextChecked }
-                : entry,
-            );
-            void persistPointerPatch(itemsPointer, nextList);
-          }
+          else setLocalCheckDone((prev) => ({ ...prev, [`${compKey}:${itemId}`]: nextChecked }));
         };
         return (
           <View accessibilityLabel={a11yLabel || title || "Checklist"} style={[{ gap: 8 }, flexStyle]}>
@@ -1783,14 +1891,27 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
               <Badge label={`${checkedCount}/${items.length}`} tone={checkedCount === items.length && items.length > 0 ? "success" : "accent"} />
             </View>
             <View style={{ gap: 6 }}>
-              {items.map((raw, idx) => {
-                const item = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-                const itemId = String(item.id ?? idx);
+              {items.map(({ item, srcIdx }) => {
+                const itemId = String(item.id ?? srcIdx);
                 const label = resolveDynamicString(item.label ?? item.title, dataModel, ctx);
                 const note = item.note !== undefined ? resolveDynamicString(item.note, dataModel, ctx) : "";
-                const checked = resolveDynamicBoolean(item.checked ?? item.done, dataModel, ctx);
+                const checked = isItemDone(item, srcIdx);
                 const pill = item.pill !== undefined ? resolveDynamicString(item.pill, dataModel, ctx) : "";
-                const pillAction = item.pillAction;
+                const itemAction = item.action ?? item.pillAction ?? comp.action;
+                const actionLabel = item.actionLabel !== undefined ? resolveDynamicString(item.actionLabel, dataModel, ctx) : "";
+                const triggerChecklistAction = (act: unknown) => {
+                  const mergedAct =
+                    act && typeof act === "object" && (act as any).event
+                      ? {
+                          ...(act as any),
+                          event: {
+                            ...(act as any).event,
+                            context: { ...((act as any).event.context ?? {}), itemId, label, done: checked },
+                          },
+                        }
+                      : act;
+                  void triggerAction({ ...comp, id: `${comp.id}:${itemId}` }, mergedAct, { ...ctx, itemIndex: srcIdx });
+                };
                 return (
                   <View
                     key={itemId}
@@ -1812,7 +1933,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                       accessibilityRole="checkbox"
                       accessibilityState={{ checked }}
                       accessibilityLabel={label}
-                      onPress={() => toggleItem(item, idx)}
+                      onPress={() => toggleItem(item, srcIdx)}
                       style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1 }}
                     >
                       <View
@@ -1858,15 +1979,25 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                         )}
                       </View>
                     </Tap>
-                    {!!pill &&
-                      (pillAction ? (
+                    {!!actionLabel && itemAction ? (
+                      <Button
+                        title={actionLabel}
+                        variant="secondary"
+                        size="sm"
+                        style={{ borderRadius: 999 }}
+                        disabled={busyId !== null}
+                        onPress={() => triggerChecklistAction(itemAction)}
+                        accessibilityLabel={actionLabel}
+                      />
+                    ) : !!pill &&
+                      (item.pillAction ? (
                         <Button
                           title={pill}
                           variant="secondary"
                           size="sm"
                           style={{ borderRadius: 999 }}
                           disabled={busyId !== null}
-                          onPress={() => void triggerAction({ ...comp, id: `${comp.id}:${itemId}` }, pillAction, { ...ctx, itemIndex: idx })}
+                          onPress={() => triggerChecklistAction(item.pillAction)}
                           accessibilityLabel={pill}
                         />
                       ) : (
@@ -1880,31 +2011,38 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         );
       }
       case "ActionRow": {
+        const compKey = scopedId(comp.id, ctx.scopePath);
         const title = resolveDynamicString(comp.title, dataModel, ctx);
         const subtitle = comp.subtitle !== undefined ? resolveDynamicString(comp.subtitle, dataModel, ctx) : "";
         const badge = comp.badge !== undefined ? resolveDynamicString(comp.badge, dataModel, ctx) : "";
         const statusPointer = boundPathOf(comp.status, ctx.scopePath);
         const resolvedStatus = comp.status !== undefined ? resolveDynamicString(comp.status, dataModel, ctx) : "";
-        const status = (resolvedStatus || localActionRowStatus[comp.id] || "pending") as "pending" | "confirmed" | "dismissed";
+        const status = (resolvedStatus || localActionRowStatus[compKey] || "pending") as "pending" | "confirmed" | "dismissed";
         const resolvedLabel = comp.resolvedLabel !== undefined ? resolveDynamicString(comp.resolvedLabel, dataModel, ctx) : "";
         const iconName = comp.icon !== undefined ? resolveDynamicString(comp.icon, dataModel, ctx) : "";
         const IconComp = iconName && ICON_MAP[iconName] ? ICON_MAP[iconName] : null;
         const actions = Array.isArray(comp.actions) ? (comp.actions as Array<Record<string, unknown>>) : [];
-        const confirmState = pendingConfirm[comp.id];
         const rowPalette =
           status === "confirmed"
             ? metricTonePalette("positive", colors, dark)
             : { bg: colors.sunken, border: colors.line, figure: colors.ink, label: colors.muted };
 
+        const resolveActLabel = (act: Record<string, unknown>) =>
+          act.labelTemplate !== undefined
+            ? interpolateA2uiTemplate(resolveDynamicString(act.labelTemplate, dataModel, ctx), dataModel, ctx)
+            : resolveDynamicString(act.label, dataModel, ctx);
+
         const executeRowAction = (act: Record<string, unknown>, idx: number, bypassConfirm = false) => {
           const actId = String(act.id ?? idx);
-          const actLabel = resolveDynamicString(act.label, dataModel, ctx);
+          const actLabel = resolveActLabel(act);
           const nextStatus =
-            typeof act.resolveStatus === "string"
-              ? act.resolveStatus
-              : /dismiss|cancel|skip|ignore|decline|reject/i.test(actLabel)
-                ? "dismissed"
-                : "confirmed";
+            typeof act.nextStatus === "string"
+              ? act.nextStatus
+              : typeof act.resolveStatus === "string"
+                ? act.resolveStatus
+                : /dismiss|cancel|skip|ignore|decline|reject/i.test(actLabel)
+                  ? "dismissed"
+                  : "confirmed";
           const confirmCfg = resolveActionConfirmConfig(
             {
               confirm: act.confirm,
@@ -1920,7 +2058,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
           if (confirmCfg && !bypassConfirm) {
             setPendingConfirm((prev) => ({
               ...prev,
-              [`${comp.id}::${actId}`]: {
+              [`${compKey}::${actId}`]: {
                 prompt: confirmCfg.prompt,
                 confirmLabel: confirmCfg.confirmLabel,
                 tone: confirmCfg.tone === "negative" ? "negative" : "warning",
@@ -1930,26 +2068,29 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
           }
           setPendingConfirm((prev) => {
             const copy = { ...prev };
-            delete copy[`${comp.id}::${actId}`];
-            delete copy[comp.id];
+            delete copy[`${compKey}::${actId}`];
+            delete copy[compKey];
             return copy;
           });
           if (statusPointer) void persistPointerPatch(statusPointer, nextStatus);
-          else setLocalActionRowStatus((prev) => ({ ...prev, [comp.id]: nextStatus }));
+          else setLocalActionRowStatus((prev) => ({ ...prev, [compKey]: nextStatus }));
           if (act.action && !isNoopA2uiAction(act.action)) {
             void triggerAction({ ...comp, id: `${comp.id}:${actId}` }, act.action, ctx).then((ok) => {
-              if (!ok && !statusPointer) {
-                setLocalActionRowStatus((prev) => {
-                  const copy = { ...prev };
-                  delete copy[comp.id];
-                  return copy;
-                });
+              if (!ok) {
+                if (statusPointer) void persistPointerPatch(statusPointer, "pending");
+                else {
+                  setLocalActionRowStatus((prev) => {
+                    const copy = { ...prev };
+                    delete copy[compKey];
+                    return copy;
+                  });
+                }
               }
             });
           }
         };
 
-        const activeConfirmEntry = Object.entries(pendingConfirm).find(([k]) => k.startsWith(`${comp.id}::`));
+        const activeConfirmEntry = Object.entries(pendingConfirm).find(([k]) => k.startsWith(`${compKey}::`));
 
         return (
           <View
@@ -2006,18 +2147,18 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, justifyContent: "flex-end" }}>
                 {actions.map((act, idx) => {
                   const actId = String(act.id ?? idx);
-                  const actLabel = resolveDynamicString(act.label, dataModel, ctx);
+                  const actLabel = resolveActLabel(act);
                   const variant = act.variant === "primary" ? "primary" : act.variant === "borderless" ? "ghost" : "secondary";
                   return (
                     <Button
                       key={actId}
-                      title={actLabel}
+                      title={actLabel || "Action"}
                       variant={variant}
                       size="sm"
                       style={{ borderRadius: 999 }}
                       disabled={busyId !== null}
                       onPress={() => executeRowAction(act, idx, false)}
-                      accessibilityLabel={actLabel}
+                      accessibilityLabel={actLabel || "Action"}
                     />
                   );
                 })}
@@ -2025,7 +2166,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
             )}
             {status === "pending" && activeConfirmEntry && (() => {
               const [confirmKey, cfg] = activeConfirmEntry;
-              const targetActId = confirmKey.slice(`${comp.id}::`.length);
+              const targetActId = confirmKey.slice(`${compKey}::`.length);
               const idx = actions.findIndex((a, i) => String(a.id ?? i) === targetActId);
               const targetAct = idx >= 0 ? actions[idx] : null;
               const warnPal = metricTonePalette(cfg.tone, colors, dark);
@@ -2075,7 +2216,6 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                 </View>
               );
             })()}
-            {!!confirmState && null}
           </View>
         );
       }
@@ -2200,17 +2340,34 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         );
       }
       case "TriageList": {
+        const compKey = scopedId(comp.id, ctx.scopePath);
         const title = comp.title !== undefined ? resolveDynamicString(comp.title, dataModel, ctx) : "";
         const itemsPointer = boundPathOf(comp.items, ctx.scopePath);
+        const draftPrefix = typeof comp.draftPathPrefix === "string" ? comp.draftPathPrefix.replace(/\/$/, "") : "";
         const rawItems = resolveDynamicValue(comp.items, dataModel, ctx);
-        const items = Array.isArray(rawItems) ? rawItems : [];
+        const items = Array.isArray(rawItems)
+          ? rawItems
+              .map((raw, srcIdx) => ({ item: raw as Record<string, unknown>, srcIdx }))
+              .filter(({ item }) => item && typeof item === "object")
+          : [];
         const emptyText = comp.emptyText !== undefined ? resolveDynamicString(comp.emptyText, dataModel, ctx) : "All clear";
 
-        const resolveRow = (item: Record<string, unknown>, idx: number, act: Record<string, unknown>, actIdx: number, bypassConfirm = false) => {
-          const itemId = String(item.id ?? idx);
+        const resolveTriageActLabel = (act: Record<string, unknown>) =>
+          act.labelTemplate !== undefined
+            ? interpolateA2uiTemplate(resolveDynamicString(act.labelTemplate, dataModel, ctx), dataModel, ctx)
+            : resolveDynamicString(act.label, dataModel, ctx);
+
+        const resolveRow = (item: Record<string, unknown>, srcIdx: number, act: Record<string, unknown>, actIdx: number, bypassConfirm = false) => {
+          const itemId = String(item.id ?? srcIdx);
+          const rowKey = `${compKey}:${itemId}`;
           const actId = String(act.id ?? actIdx);
-          const actLabel = resolveDynamicString(act.label, dataModel, ctx);
-          const confirmKey = `${comp.id}:${itemId}:${actId}`;
+          const actLabel = resolveTriageActLabel(act);
+          const isReply = act.kind === "reply" || actId === "reply";
+          if (isReply) {
+            setExpandedReply((prev) => ({ ...prev, [rowKey]: !prev[rowKey] }));
+            return;
+          }
+          const confirmKey = `${rowKey}:${actId}`;
           const confirmCfg = resolveActionConfirmConfig(
             {
               confirm: act.confirm,
@@ -2239,22 +2396,27 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
             delete copy[confirmKey];
             return copy;
           });
-          const nextStatus = typeof act.resolveStatus === "string" ? act.resolveStatus : "resolved";
+          const nextStatus =
+            typeof act.nextStatus === "string"
+              ? act.nextStatus
+              : typeof act.resolveStatus === "string"
+                ? act.resolveStatus
+                : "resolved";
           const nextBadge =
             act.resolvedLabel !== undefined
               ? resolveDynamicString(act.resolvedLabel, dataModel, ctx)
               : actLabel;
-          const statusPtr = boundPathOf(item.status, ctx.scopePath) || (itemsPointer ? `${itemsPointer}/${idx}/status` : null);
-          const badgePtr = itemsPointer ? `${itemsPointer}/${idx}/resolvedLabel` : null;
+          const statusPtr = boundPathOf(item.status, ctx.scopePath) || (itemsPointer ? `${itemsPointer}/${srcIdx}/status` : null);
+          const badgePtr = itemsPointer ? `${itemsPointer}/${srcIdx}/resolvedLabel` : null;
           if (statusPtr) {
             const patches: Array<{ path: string; value: unknown }> = [{ path: statusPtr, value: nextStatus }];
             if (badgePtr) patches.push({ path: badgePtr, value: nextBadge });
             void persistPointerPatches(patches);
           } else {
-            setLocalTriageStatus((prev) => ({ ...prev, [`${comp.id}:${itemId}`]: { status: nextStatus, label: nextBadge } }));
+            setLocalTriageStatus((prev) => ({ ...prev, [rowKey]: { status: nextStatus, label: nextBadge } }));
           }
           if (act.action && !isNoopA2uiAction(act.action)) {
-            void triggerAction({ ...comp, id: `${comp.id}:${itemId}:${actId}` }, act.action, { ...ctx, itemIndex: idx });
+            void triggerAction({ ...comp, id: `${comp.id}:${itemId}:${actId}` }, act.action, { ...ctx, itemIndex: srcIdx });
           }
         };
 
@@ -2271,10 +2433,9 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
               </T>
             ) : (
               <View style={{ gap: 8 }}>
-                {items.map((raw, idx) => {
-                  const item = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-                  const itemId = String(item.id ?? idx);
-                  const rowKey = `${comp.id}:${itemId}`;
+                {items.map(({ item, srcIdx }) => {
+                  const itemId = String(item.id ?? srcIdx);
+                  const rowKey = `${compKey}:${itemId}`;
                   const itemTitle = resolveDynamicString(item.title, dataModel, ctx);
                   const subtitle = item.subtitle !== undefined ? resolveDynamicString(item.subtitle, dataModel, ctx) : "";
                   const meta = item.meta !== undefined ? resolveDynamicString(item.meta, dataModel, ctx) : "";
@@ -2288,13 +2449,43 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                   const isResolved = itemStatus !== "open" && itemStatus !== "pending";
                   const rowActions = Array.isArray(item.actions) ? (item.actions as Array<Record<string, unknown>>) : [];
                   const replyCfg = item.reply && typeof item.reply === "object" ? (item.reply as Record<string, unknown>) : null;
+                  const hasReplyActionBtn = rowActions.some((a, i) => a?.kind === "reply" || String(a?.id ?? i) === "reply");
+                  const canReply = Boolean(replyCfg || item.replyAction || hasReplyActionBtn);
                   const replyOpen = Boolean(expandedReply[rowKey]);
-                  const draftPointer = replyCfg ? boundPathOf(replyCfg.draft, ctx.scopePath) || (itemsPointer ? `${itemsPointer}/${idx}/reply/draft` : null) : null;
-                  const draftVal = replyCfg
-                    ? (replyCfg.draft !== undefined ? resolveDynamicString(replyCfg.draft, dataModel, ctx) : (localDrafts[rowKey] ?? ""))
-                    : "";
+                  const draftPointer =
+                    boundPathOf(item.draft, ctx.scopePath) ||
+                    (replyCfg ? boundPathOf(replyCfg.draft, ctx.scopePath) : null) ||
+                    (draftPrefix ? `${draftPrefix}/${itemId}` : itemsPointer ? `${itemsPointer}/${srcIdx}/draft` : null);
+                  const boundDraftVal = draftPointer
+                    ? resolveDynamicString(
+                        item.draft !== undefined && typeof item.draft === "object"
+                          ? item.draft
+                          : replyCfg?.draft !== undefined && typeof replyCfg.draft === "object"
+                            ? replyCfg.draft
+                            : { "@path": draftPointer },
+                        dataModel,
+                        ctx,
+                      )
+                    : resolveDynamicString(item.draft ?? replyCfg?.draft, dataModel, ctx);
+                  const draftVal = rowKey in localDrafts ? localDrafts[rowKey] : boundDraftVal;
                   const pendingRowConfirm = Object.entries(pendingConfirm).find(([k]) => k.startsWith(`${rowKey}:`));
                   const avatarPal = metricTonePalette(item.avatarTone || "accent", colors, dark);
+                  const replySendAction =
+                    item.replyAction ??
+                    replyCfg?.sendAction ??
+                    rowActions.find((a, i) => a?.kind === "reply" || String(a?.id ?? i) === "reply")?.action;
+                  const replyPlaceholder =
+                    item.replyPlaceholder !== undefined
+                      ? resolveDynamicString(item.replyPlaceholder, dataModel, ctx)
+                      : replyCfg?.placeholder !== undefined
+                        ? resolveDynamicString(replyCfg.placeholder, dataModel, ctx)
+                        : "Write a quick reply...";
+                  const replySendLabel =
+                    item.replyActionLabel !== undefined
+                      ? resolveDynamicString(item.replyActionLabel, dataModel, ctx)
+                      : replyCfg?.sendLabel !== undefined
+                        ? resolveDynamicString(replyCfg.sendLabel, dataModel, ctx)
+                        : "Send";
 
                   return (
                     <View
@@ -2381,7 +2572,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                                 size="sm"
                                 style={{ borderRadius: 999 }}
                                 disabled={busyId !== null}
-                                onPress={() => targetAct && resolveRow(item, idx, targetAct, aIdx, true)}
+                                onPress={() => targetAct && resolveRow(item, srcIdx, targetAct, aIdx, true)}
                                 accessibilityLabel={cfg.confirmLabel}
                               />
                               <Button
@@ -2406,21 +2597,22 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingLeft: 42 }}>
                             {rowActions.map((act, aIdx) => {
                               const actId = String(act.id ?? aIdx);
-                              const actLabel = resolveDynamicString(act.label, dataModel, ctx);
+                              const actLabel = resolveTriageActLabel(act);
+                              const isReplyAct = act.kind === "reply" || actId === "reply";
                               return (
                                 <Button
                                   key={actId}
-                                  title={actLabel}
-                                  variant="secondary"
+                                  title={actLabel || "Action"}
+                                  variant={isReplyAct && replyOpen ? "primary" : "secondary"}
                                   size="sm"
                                   style={{ borderRadius: 999 }}
                                   disabled={busyId !== null}
-                                  onPress={() => resolveRow(item, idx, act, aIdx, false)}
-                                  accessibilityLabel={`${actLabel} ${itemTitle}`}
+                                  onPress={() => resolveRow(item, srcIdx, act, aIdx, false)}
+                                  accessibilityLabel={`${actLabel || "Action"} ${itemTitle}`}
                                 />
                               );
                             })}
-                            {replyCfg && (
+                            {Boolean(replyCfg || item.replyAction) && !hasReplyActionBtn && (
                               <Button
                                 title={replyOpen ? "Close reply" : "Reply"}
                                 variant={replyOpen ? "primary" : "secondary"}
@@ -2431,16 +2623,27 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                               />
                             )}
                           </View>
-                          {replyCfg && replyOpen && (
+                          {canReply && replyOpen && (
                             <View style={{ paddingLeft: 42, gap: 6 }}>
                               <TextInput
                                 multiline
                                 value={draftVal}
-                                placeholder={replyCfg.placeholder !== undefined ? resolveDynamicString(replyCfg.placeholder, dataModel, ctx) : "Write a quick reply..."}
+                                placeholder={replyPlaceholder}
                                 placeholderTextColor={colors.muted}
                                 onChangeText={(next) => {
-                                  if (draftPointer) updatePointer(draftPointer, next);
-                                  else setLocalDrafts((prev) => ({ ...prev, [rowKey]: next }));
+                                  setLocalDrafts((prev) => ({ ...prev, [rowKey]: next }));
+                                }}
+                                onBlur={() => {
+                                  if (rowKey in localDrafts && draftPointer) {
+                                    const committed = localDrafts[rowKey];
+                                    void persistPointerPatch(draftPointer, committed);
+                                    setLocalDrafts((prev) => {
+                                      if (!(rowKey in prev)) return prev;
+                                      const copy = { ...prev };
+                                      delete copy[rowKey];
+                                      return copy;
+                                    });
+                                  }
                                 }}
                                 style={{
                                   borderRadius: radius.sm,
@@ -2459,40 +2662,57 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                                   variant="secondary"
                                   size="sm"
                                   style={{ borderRadius: 999 }}
-                                  onPress={() => setExpandedReply((prev) => ({ ...prev, [rowKey]: false }))}
+                                  onPress={() => {
+                                    setLocalDrafts((prev) => {
+                                      if (!(rowKey in prev)) return prev;
+                                      const copy = { ...prev };
+                                      delete copy[rowKey];
+                                      return copy;
+                                    });
+                                    setExpandedReply((prev) => ({ ...prev, [rowKey]: false }));
+                                  }}
                                   accessibilityLabel="Cancel reply"
                                 />
                                 <Button
-                                  title={replyCfg.sendLabel !== undefined ? resolveDynamicString(replyCfg.sendLabel, dataModel, ctx) : "Send"}
+                                  title={replySendLabel}
                                   variant="primary"
                                   size="sm"
                                   style={{ borderRadius: 999 }}
                                   disabled={busyId !== null || !draftVal.trim()}
                                   onPress={() => {
+                                    const finalDraft = draftVal;
                                     const patches: Array<{ path: string; value: unknown }> = [];
-                                    if (draftPointer) patches.push({ path: draftPointer, value: draftVal });
-                                    const statusPtr = boundPathOf(item.status, ctx.scopePath) || (itemsPointer ? `${itemsPointer}/${idx}/status` : null);
+                                    if (draftPointer) patches.push({ path: draftPointer, value: finalDraft });
+                                    const statusPtr = boundPathOf(item.status, ctx.scopePath) || (itemsPointer ? `${itemsPointer}/${srcIdx}/status` : null);
                                     if (statusPtr) patches.push({ path: statusPtr, value: "replied" });
-                                    if (itemsPointer) patches.push({ path: `${itemsPointer}/${idx}/resolvedLabel`, value: "Replied" });
+                                    if (itemsPointer) patches.push({ path: `${itemsPointer}/${srcIdx}/resolvedLabel`, value: "Replied" });
                                     if (patches.length) void persistPointerPatches(patches);
                                     else setLocalTriageStatus((prev) => ({ ...prev, [rowKey]: { status: "replied", label: "Replied" } }));
+                                    setLocalDrafts((prev) => {
+                                      if (!(rowKey in prev)) return prev;
+                                      const copy = { ...prev };
+                                      delete copy[rowKey];
+                                      return copy;
+                                    });
                                     setExpandedReply((prev) => ({ ...prev, [rowKey]: false }));
-                                    if (replyCfg.sendAction && !isNoopA2uiAction(replyCfg.sendAction)) {
+                                    if (replySendAction && !isNoopA2uiAction(replySendAction)) {
                                       const sendAct =
-                                        (replyCfg.sendAction as any).event
+                                        (replySendAction as any).event
                                           ? {
-                                              ...(replyCfg.sendAction as any),
+                                              ...(replySendAction as any),
                                               event: {
-                                                ...(replyCfg.sendAction as any).event,
+                                                ...(replySendAction as any).event,
                                                 context: {
-                                                  ...((replyCfg.sendAction as any).event.context ?? {}),
+                                                  ...((replySendAction as any).event.context ?? {}),
                                                   id: itemId,
-                                                  draft: draftVal,
+                                                  itemId,
+                                                  title: itemTitle,
+                                                  draft: finalDraft,
                                                 },
                                               },
                                             }
-                                          : replyCfg.sendAction;
-                                      void triggerAction({ ...comp, id: `${comp.id}:${itemId}:reply` }, sendAct, { ...ctx, itemIndex: idx });
+                                          : replySendAction;
+                                      void triggerAction({ ...comp, id: `${comp.id}:${itemId}:reply` }, sendAct, { ...ctx, itemIndex: srcIdx });
                                     }
                                   }}
                                   accessibilityLabel={`Send reply to ${itemTitle}`}
@@ -2511,25 +2731,39 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         );
       }
       case "ControlGrid": {
+        const compKey = scopedId(comp.id, ctx.scopePath);
         const title = comp.title !== undefined ? resolveDynamicString(comp.title, dataModel, ctx) : "";
         const tilesPointer = boundPathOf(comp.tiles, ctx.scopePath);
         const rawTiles = resolveDynamicValue(comp.tiles, dataModel, ctx);
-        const tiles = Array.isArray(rawTiles) ? rawTiles : [];
+        const tiles = Array.isArray(rawTiles)
+          ? rawTiles
+              .map((raw, srcIdx) => ({ tile: raw as Record<string, unknown>, srcIdx }))
+              .filter(({ tile }) => tile && typeof tile === "object")
+          : [];
         const rawScenes = comp.scenes !== undefined ? resolveDynamicValue(comp.scenes, dataModel, ctx) : null;
         const scenes = Array.isArray(rawScenes) ? rawScenes : [];
         const activeScenePtr = boundPathOf(comp.activeScene, ctx.scopePath);
-        const activeScene = comp.activeScene !== undefined ? resolveDynamicString(comp.activeScene, dataModel, ctx) : "";
+        const activeScene = activeScenePtr
+          ? resolveDynamicString(comp.activeScene, dataModel, ctx)
+          : (localSelections[`${compKey}:scene`] ?? (comp.activeScene !== undefined ? resolveDynamicString(comp.activeScene, dataModel, ctx) : ""));
         const cols = typeof comp.columns === "number" && comp.columns >= 1 && comp.columns <= 3 ? comp.columns : 2;
         const tileWidth = cols === 1 ? "100%" : cols === 3 ? "31%" : "48%";
 
-        const tileValuePtr = (tile: Record<string, unknown>, idx: number) =>
-          boundPathOf(tile.value, ctx.scopePath) || (tilesPointer ? `${tilesPointer}/${idx}/value` : null);
+        const tileValuePtr = (tile: Record<string, unknown>, srcIdx: number) =>
+          boundPathOf(tile.value, ctx.scopePath) || (tilesPointer ? `${tilesPointer}/${srcIdx}/value` : null);
 
-        const commitTileValue = (tile: Record<string, unknown>, idx: number, nextVal: unknown, fireAction = true) => {
-          const tileId = String(tile.id ?? idx);
-          const ptr = tileValuePtr(tile, idx);
-          if (ptr) void persistPointerPatch(ptr, nextVal);
-          else setLocalControlValues((prev) => ({ ...prev, [`${comp.id}:${tileId}`]: nextVal }));
+        const commitTileValue = (
+          tile: Record<string, unknown>,
+          srcIdx: number,
+          nextVal: unknown,
+          fireAction = true,
+          rollbackVal?: { has: boolean; value: unknown },
+        ) => {
+          const tileId = String(tile.id ?? srcIdx);
+          const tileKey = `${compKey}:${tileId}`;
+          const ptr = tileValuePtr(tile, srcIdx);
+          if (ptr) void persistPointerPatch(ptr, nextVal, rollbackVal);
+          else setLocalControlValues((prev) => ({ ...prev, [tileKey]: nextVal }));
           if (fireAction && tile.action && !isNoopA2uiAction(tile.action)) {
             const act =
               (tile.action as any).event
@@ -2545,7 +2779,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                     },
                   }
                 : tile.action;
-            void triggerAction({ ...comp, id: `${comp.id}:${tileId}` }, act, { ...ctx, itemIndex: idx });
+            void triggerAction({ ...comp, id: `${comp.id}:${tileId}` }, act, { ...ctx, itemIndex: srcIdx });
           }
         };
 
@@ -2571,6 +2805,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                       accessibilityLabel={sceneLabel}
                       onPress={() => {
                         if (activeScenePtr) void persistPointerPatch(activeScenePtr, sceneId);
+                        else setLocalSelections((prev) => ({ ...prev, [`${compKey}:scene`]: sceneId }));
                         if (scene.action && !isNoopA2uiAction(scene.action)) {
                           void triggerAction({ ...comp, id: `${comp.id}:scene:${sceneId}` }, scene.action, ctx);
                         }
@@ -2593,14 +2828,14 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
               </View>
             )}
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-              {tiles.map((raw, idx) => {
-                const tile = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-                const tileId = String(tile.id ?? idx);
-                const tileKey = `${comp.id}:${tileId}`;
+              {tiles.map(({ tile, srcIdx }) => {
+                const tileId = String(tile.id ?? srcIdx);
+                const tileKey = `${compKey}:${tileId}`;
                 const kind = typeof tile.kind === "string" ? tile.kind : "toggle";
                 const label = resolveDynamicString(tile.label, dataModel, ctx);
                 const subtitle = tile.subtitle !== undefined ? resolveDynamicString(tile.subtitle, dataModel, ctx) : "";
                 const unit = tile.unit !== undefined ? resolveDynamicString(tile.unit, dataModel, ctx) : "";
+                const tileTone = typeof tile.tone === "string" ? tile.tone : "accent";
                 const iconName = tile.icon !== undefined ? resolveDynamicString(tile.icon, dataModel, ctx) : "";
                 const IconComp = iconName && ICON_MAP[iconName] ? ICON_MAP[iconName] : null;
                 const rawVal = tileKey in localControlValues ? localControlValues[tileKey] : resolveDynamicValue(tile.value, dataModel, ctx);
@@ -2611,30 +2846,37 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                 if (kind === "toggle" || kind === "confirmToggle") {
                   const isOn = Boolean(rawVal);
                   const confirmState = pendingConfirm[tileKey];
+                  const isLockLike = /lock|unlock|door|alarm|security|disarm/i.test(`${tileId} ${label} ${(tile.action as any)?.event?.name || ""}`);
                   const needsConfirm =
                     kind === "confirmToggle" ||
                     Boolean(tile.confirm) ||
+                    isLockLike ||
                     isDestructiveA2uiAction({ action: tile.action, label, title: subtitle, id: tileId });
                   const onLabel = tile.onLabel !== undefined ? resolveDynamicString(tile.onLabel, dataModel, ctx) : "On";
                   const offLabel = tile.offLabel !== undefined ? resolveDynamicString(tile.offLabel, dataModel, ctx) : "Off";
 
                   const handleToggle = (bypass = false) => {
                     const nextVal = !isOn;
+                    const nextStateLabel = nextVal ? onLabel : offLabel;
                     if (needsConfirm && !bypass) {
                       const confirmCfg = resolveActionConfirmConfig(
                         {
-                          confirm: tile.confirm,
+                          confirm: tile.confirm || {
+                            prompt: `Confirm changing ${label} to ${nextStateLabel}?`,
+                            confirmLabel: nextStateLabel,
+                            tone: tileTone === "negative" ? "negative" : "warning",
+                          },
                           action: tile.action,
-                          label: nextVal ? onLabel : offLabel,
+                          label: nextStateLabel,
                           title: label,
                           id: tileId,
-                          tone: "warning",
+                          tone: tileTone === "negative" ? "negative" : "warning",
                         },
                         dataModel,
                         ctx,
                       ) ?? {
-                        prompt: `Confirm ${label}?`,
-                        confirmLabel: nextVal ? onLabel : offLabel,
+                        prompt: `Confirm changing ${label} to ${nextStateLabel}?`,
+                        confirmLabel: nextStateLabel,
                         tone: "warning" as const,
                       };
                       setPendingConfirm((prev) => ({
@@ -2652,7 +2894,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                       delete copy[tileKey];
                       return copy;
                     });
-                    commitTileValue(tile, idx, nextVal, true);
+                    commitTileValue(tile, srcIdx, nextVal, true);
                   };
 
                   return (
@@ -2736,10 +2978,23 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                   const clamp = (n: number) => Math.max(min, Math.min(max, Math.round(n * 100) / 100));
                   const nudge = (delta: number) => {
                     const nextNum = clamp(numVal + delta);
-                    const ptr = tileValuePtr(tile, idx);
+                    const ptr = tileValuePtr(tile, srcIdx);
+                    if (!sliderOriginRef.current.has(tileKey)) {
+                      const initialVal = ptr ? getDataAtPointer(dataModelRef.current, ptr, undefined) : rawVal;
+                      sliderOriginRef.current.set(tileKey, initialVal);
+                    }
                     if (ptr) updatePointer(ptr, nextNum);
                     else setLocalControlValues((prev) => ({ ...prev, [tileKey]: nextNum }));
-                    scheduleSliderCommit(tileKey, () => commitTileValue(tile, idx, nextNum, true), 250);
+                    scheduleSliderCommit(
+                      tileKey,
+                      () => {
+                        const hasOrigin = sliderOriginRef.current.has(tileKey);
+                        const originVal = sliderOriginRef.current.get(tileKey);
+                        sliderOriginRef.current.delete(tileKey);
+                        commitTileValue(tile, srcIdx, nextNum, true, { has: hasOrigin, value: originVal });
+                      },
+                      250,
+                    );
                   };
                   return (
                     <View
@@ -2833,7 +3088,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                         <Tap
                           accessibilityLabel={`Decrease ${label}`}
                           disabled={numVal <= min}
-                          onPress={() => commitTileValue(tile, idx, clamp(numVal - step), true)}
+                          onPress={() => commitTileValue(tile, srcIdx, clamp(numVal - step), true)}
                           style={{
                             width: 28,
                             height: 28,
@@ -2854,7 +3109,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                         <Tap
                           accessibilityLabel={`Increase ${label}`}
                           disabled={numVal >= max}
-                          onPress={() => commitTileValue(tile, idx, clamp(numVal + step), true)}
+                          onPress={() => commitTileValue(tile, srcIdx, clamp(numVal + step), true)}
                           style={{
                             width: 28,
                             height: 28,
@@ -2881,7 +3136,14 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
 
                 // kind === "counter"
                 const numVal = Number.isFinite(Number(rawVal)) ? Number(rawVal) : 0;
-                const goal = typeof tile.goal === "number" && tile.goal > 0 ? tile.goal : null;
+                const goal =
+                  typeof tile.target === "number" && tile.target > 0
+                    ? tile.target
+                    : typeof tile.goal === "number" && tile.goal > 0
+                      ? tile.goal
+                      : typeof tile.max === "number" && tile.max > 0
+                        ? tile.max
+                        : null;
                 const pct = goal ? Math.max(0, Math.min(100, (numVal / goal) * 100)) : 0;
                 const incrementLabel =
                   tile.incrementLabel !== undefined ? resolveDynamicString(tile.incrementLabel, dataModel, ctx) : `+${step}${unit}`;
@@ -2925,7 +3187,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                       variant="secondary"
                       size="sm"
                       style={{ borderRadius: 999 }}
-                      onPress={() => commitTileValue(tile, idx, Math.round((numVal + step) * 100) / 100, true)}
+                      onPress={() => commitTileValue(tile, srcIdx, Math.round((numVal + step) * 100) / 100, true)}
                       accessibilityLabel={`${label} ${incrementLabel}`}
                     />
                   </View>
@@ -2936,12 +3198,14 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         );
       }
       case "CompareCards": {
+        const compKey = scopedId(comp.id, ctx.scopePath);
         const title = comp.title !== undefined ? resolveDynamicString(comp.title, dataModel, ctx) : "";
         const rawCards = resolveDynamicValue(comp.options ?? comp.cards, dataModel, ctx);
         const cards = Array.isArray(rawCards) ? rawCards : [];
         const selectedRaw = comp.selected ?? comp.selectedId;
         const selectedPtr = boundPathOf(selectedRaw, ctx.scopePath);
-        const selectedId = resolveDynamicString(selectedRaw, dataModel, ctx);
+        const boundSelectedId = selectedRaw !== undefined ? resolveDynamicString(selectedRaw, dataModel, ctx) : "";
+        const selectedId = selectedPtr ? boundSelectedId : (localSelections[compKey] ?? boundSelectedId);
         const selectedLabelPtr =
           typeof comp.labelPath === "string" && comp.labelPath.startsWith("/")
             ? comp.labelPath
@@ -2951,13 +3215,25 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
 
         const selectCard = (card: Record<string, unknown>, idx: number) => {
           const cardId = String(card.id ?? idx);
+          const cardVal = typeof card.value === "string" ? card.value : cardId;
           const cardTitle = resolveDynamicString(card.title, dataModel, ctx);
           const patches: Array<{ path: string; value: unknown }> = [];
-          if (selectedPtr) patches.push({ path: selectedPtr, value: cardId });
+          if (selectedPtr) patches.push({ path: selectedPtr, value: cardVal });
+          else setLocalSelections((prev) => ({ ...prev, [compKey]: cardVal }));
           if (selectedLabelPtr) patches.push({ path: selectedLabelPtr, value: cardTitle });
           if (patches.length) void persistPointerPatches(patches);
           if (comp.action && !isNoopA2uiAction(comp.action)) {
-            void triggerAction({ ...comp, id: `${comp.id}:${cardId}` }, comp.action, { ...ctx, itemIndex: idx });
+            const act =
+              (comp.action as any).event
+                ? {
+                    ...(comp.action as any),
+                    event: {
+                      ...(comp.action as any).event,
+                      context: { ...((comp.action as any).event.context ?? {}), id: cardId, value: cardVal, title: cardTitle },
+                    },
+                  }
+                : comp.action;
+            void triggerAction({ ...comp, id: `${comp.id}:${cardId}` }, act, { ...ctx, itemIndex: idx });
           }
         };
 
@@ -2972,12 +3248,13 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
               {cards.map((raw, idx) => {
                 const card = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
                 const cardId = String(card.id ?? idx);
+                const cardVal = typeof card.value === "string" ? card.value : cardId;
                 const cardTitle = resolveDynamicString(card.title, dataModel, ctx);
                 const price = card.price !== undefined ? resolveDynamicString(card.price, dataModel, ctx) : "";
                 const tag = card.tag !== undefined ? resolveDynamicString(card.tag, dataModel, ctx) : "";
                 const note = card.note !== undefined ? resolveDynamicString(card.note, dataModel, ctx) : "";
                 const specs = Array.isArray(card.specs) ? card.specs.map((s) => resolveDynamicString(s, dataModel, ctx)).filter(Boolean) : [];
-                const selected = selectedId === cardId;
+                const selected = selectedId !== "" && (selectedId === cardVal || selectedId === cardId);
                 return (
                   <Tap
                     key={cardId}
@@ -3041,11 +3318,13 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         );
       }
       case "SlotGrid": {
+        const compKey = scopedId(comp.id, ctx.scopePath);
         const title = comp.title !== undefined ? resolveDynamicString(comp.title, dataModel, ctx) : "";
         const rawDays = resolveDynamicValue(comp.days, dataModel, ctx);
         const days = Array.isArray(rawDays) ? rawDays : [];
         const selectedPtr = boundPathOf(comp.selected, ctx.scopePath);
-        const selectedVal = resolveDynamicString(comp.selected, dataModel, ctx);
+        const boundSelectedVal = comp.selected !== undefined ? resolveDynamicString(comp.selected, dataModel, ctx) : "";
+        const selectedVal = selectedPtr ? boundSelectedVal : (localSelections[compKey] ?? boundSelectedVal);
         const selectedLabelPtr =
           typeof comp.labelPath === "string" && comp.labelPath.startsWith("/")
             ? comp.labelPath
@@ -3057,6 +3336,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
           const slotValue = slot.value !== undefined ? resolveDynamicString(slot.value, dataModel, ctx) : slotId;
           const patches: Array<{ path: string; value: unknown }> = [];
           if (selectedPtr) patches.push({ path: selectedPtr, value: slotValue });
+          else setLocalSelections((prev) => ({ ...prev, [compKey]: slotValue }));
           if (selectedLabelPtr) patches.push({ path: selectedLabelPtr, value: `${dayLabel} ${slotLabel}`.trim() });
           if (patches.length) void persistPointerPatches(patches);
           if (comp.action && !isNoopA2uiAction(comp.action)) {
@@ -3299,10 +3579,11 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         );
       }
       case "Button": {
+        const compKey = scopedId(comp.id, ctx.scopePath);
         const variant = comp.variant === "primary" ? "primary" : comp.variant === "borderless" ? "ghost" : "secondary";
         const label =
-          typeof comp.labelTemplate === "string"
-            ? interpolateA2uiTemplate(comp.labelTemplate, dataModel, ctx)
+          comp.labelTemplate !== undefined
+            ? interpolateA2uiTemplate(resolveDynamicString(comp.labelTemplate, dataModel, ctx), dataModel, ctx)
             : typeof comp.child === "string"
               ? labelOfChild(comp.child, ctx)
               : "";
@@ -3325,7 +3606,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
           dataModel,
           ctx,
         );
-        const activeConfirm = pendingConfirm[comp.id];
+        const activeConfirm = pendingConfirm[compKey];
         if (activeConfirm) {
           const warnPal = metricTonePalette(activeConfirm.tone, colors, dark);
           return (
@@ -3361,7 +3642,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                   onPress={() => {
                     setPendingConfirm((prev) => {
                       const copy = { ...prev };
-                      delete copy[comp.id];
+                      delete copy[compKey];
                       return copy;
                     });
                     if (ctx.modalOpener) ctx.modalOpener();
@@ -3377,7 +3658,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                   onPress={() =>
                     setPendingConfirm((prev) => {
                       const copy = { ...prev };
-                      delete copy[comp.id];
+                      delete copy[compKey];
                       return copy;
                     })
                   }
@@ -3400,7 +3681,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
               if (confirmCfg) {
                 setPendingConfirm((prev) => ({
                   ...prev,
-                  [comp.id]: {
+                  [compKey]: {
                     prompt: confirmCfg.prompt,
                     confirmLabel: confirmCfg.confirmLabel,
                     tone: confirmCfg.tone === "negative" ? "negative" : "warning",

@@ -209,7 +209,10 @@ export function summarizeA2uiSurface(surface: A2uiSurfaceState | null | undefine
   actions: Array<{
     componentId: string;
     label: string;
+    title?: string;
     variant: string;
+    tone?: string;
+    confirm?: unknown;
     action: any;
     scopePath: string;
     itemIndex?: number;

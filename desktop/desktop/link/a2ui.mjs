@@ -2706,7 +2706,10 @@ export function summarizeA2uiSurface(surface) {
         actions.push({
           componentId: c.id,
           label,
+          title: label,
           variant: c.variant || "default",
+          tone: typeof c.tone === "string" ? c.tone : undefined,
+          confirm: c.confirm,
           action: c.action,
           scopePath: ctx.scopePath || "",
           itemIndex: ctx.itemIndex,
@@ -2866,7 +2869,10 @@ export function summarizeA2uiSurface(surface) {
             actions.push({
               componentId: `${c.id}:${act.id || ai}`,
               label: lbl || act.action?.event?.name || "Action",
+              title,
               variant: act.variant || "default",
+              tone: typeof act.tone === "string" ? act.tone : undefined,
+              confirm: act.confirm,
               action: act.action,
               scopePath: ctx.scopePath || "",
               itemIndex: ctx.itemIndex,
