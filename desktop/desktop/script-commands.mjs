@@ -28,6 +28,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
+import { cleanCommandOptions, cleanHint } from "./link/skill-format.mjs";
 import { defineTool } from "./providers/provider.mjs";
 import { SCRIPT_LENGTH, SCRIPT_OUTPUT, runScript } from "./routine-script.mjs";
 import { shownText } from "./shown-text.mjs";
@@ -65,11 +66,13 @@ export const hashScript = (script) => createHash("sha256").update(String(script)
  * (`botkins skills add-script --yes --revision <it>`), so a yes is for the script that was shown.
  */
 export const scriptRevision = (fields) => {
-  const { name, description, script } = cleanScriptCommand(fields);
+  const { name, description, script, hint, options } = cleanScriptCommand(fields);
   // `original` (the command that this one replaces, when it replaces one) is part of what the yes is for: a yes for a new /deploy
   // can't be used to overwrite another command, and a yes for a change of one can't be used for another.
   const original = typeof fields.original === "string" && fields.original.trim() ? fields.original.trim() : null;
-  return createHash("sha256").update(JSON.stringify(["script-command-v1", name, description, script, original])).digest("hex");
+  // The menu's words are part of it too, but only when there are any: a command without them keeps the revision it always had.
+  const menu = hint || options ? [hint ?? "", options ?? []] : [];
+  return createHash("sha256").update(JSON.stringify(["script-command-v1", name, description, script, original, ...menu])).digest("hex");
 };
 
 /** The names (lower case) that a menu's choices take: commands and skills, with their aliases. A tool takes none: it is called as `tool:<name>`. */
@@ -96,8 +99,11 @@ export function commandKind(source) {
 }
 
 /** The SKILL.md of a script command. Its words say what it is, for a person who opens the folder. */
-export const scriptSkillFile = ({ name, description }) =>
-  "---\nname: " + name + "\ndescription: " + JSON.stringify(description) + "\ncommand: " + SCRIPT_KIND + "\ndisable-model-invocation: true\n---\n\n" +
+export const scriptSkillFile = ({ name, description, hint, options }) =>
+  "---\nname: " + name + "\ndescription: " + JSON.stringify(description) +
+  (hint ? "\nargument-hint: " + JSON.stringify(hint) : "") +
+  (options?.length ? "\noptions: " + JSON.stringify(options) : "") +
+  "\ncommand: " + SCRIPT_KIND + "\ndisable-model-invocation: true\n---\n\n" +
   "A script command. Typing /" + name + " in a chat runs the file `" + SCRIPT_FILE + "` in this folder on this computer, with no model.\n" +
   "The words typed after the name are in $BOTKINS_ARGS and on standard input. Change it in Botkins: Settings, Skills.\n";
 
@@ -177,12 +183,13 @@ export async function askToSchedule(ws, { bot, chat, task, invocation, what, abo
 }
 
 /** What a script command adds to the "/" menu: one choice, as the menu's own choices are. */
-export const scriptChoice = ({ name, description }) => ({
+export const scriptChoice = ({ name, description, hint, options }) => ({
   name,
   command: name,
   aliases: [],
   kind: "Command",
-  hint: "[arguments]",
+  hint: hint || "[arguments]",
+  ...(options?.length && { options }),
   source: "Script",
   description: String(description ?? "").split("\n")[0].slice(0, 300) || "Runs a script on this computer.",
   duringTurn: false,
@@ -245,7 +252,7 @@ export async function runScriptCommand(ws, { chat, bot, run, task, command, args
 const REFUSED = "The person declined.";
 
 /** The checks of a script command's text, shared by every way of saving one. Returns the cleaned fields. */
-export function cleanScriptCommand({ name, description, script }) {
+export function cleanScriptCommand({ name, description, script, hint, options }) {
   const id = String(name ?? "").trim().replace(/^\//, "").toLowerCase();
   if (!SCRIPT_NAME.test(id)) throw new Error("Name the command with lowercase letters, numbers and dashes.");
   if (RESERVED_COMMANDS.has(id)) throw new Error("/" + id + " is a command that Botkins or a model provider already has. Choose another name.");
@@ -255,7 +262,11 @@ export function cleanScriptCommand({ name, description, script }) {
   if (script.length > SCRIPT_LENGTH) throw new Error("A script can have up to " + SCRIPT_LENGTH.toLocaleString("en-US") + " characters.");
   if (script.includes("\0")) throw new Error("A script can't have a null character.");
   if (typeof script.isWellFormed === "function" && !script.isWellFormed()) throw new Error("A script can't have a broken character (an unpaired surrogate).");
-  return { name: id, description: about, script };
+  if (options !== undefined && options !== null && !Array.isArray(options)) throw new Error("Give the subcommands as a list.");
+  // The "/" menu's words for it (desktop/link/skill-format.mjs): what to type after the name, and its subcommands.
+  const shownHint = cleanHint(hint);
+  const subcommands = cleanCommandOptions(options ?? []);
+  return { name: id, description: about, script, ...(shownHint && { hint: shownHint }), ...(subcommands.length && { options: subcommands }) };
 }
 
 /**
@@ -294,14 +305,23 @@ export function scriptCommandTools(ws, bot, chat, run, task) {
           name: { ...string, description: "The command's name, such as deploy-preview (typed as /deploy-preview)." },
           description: { ...string, description: "One line that says what the command does, shown in the / menu." },
           script: { ...string, description: "The whole script (up to 20,000 characters)." },
+          hint: { ...string, description: "Optional. What to type after the name, shown in the / menu, such as \"<now|at> <message>\"." },
+          options: {
+            type: "array",
+            description: "Optional. Subcommands the / menu suggests after the name (up to 30, nesting up to 3 levels). Leave out on a change to keep the ones it has; [] removes them.",
+            items: { type: "object", properties: { name: string, description: string, hint: string, options: { type: "array", items: { type: "object" } } }, required: ["name"] },
+          },
         },
         required: ["name", "description", "script"],
         additionalProperties: false,
       },
       handler: async (args) => {
         active();
-        const fields = cleanScriptCommand(args ?? {});
-        const existing = ws.integrations.scriptCommands().find((item) => item.name === fields.name);
+        const asked = args ?? {};
+        const named = cleanScriptCommand(asked).name;
+        const existing = ws.integrations.scriptCommands().find((item) => item.name === named);
+        // A change that names neither keeps the "/" menu words the command has.
+        const fields = cleanScriptCommand(existing && asked.hint === undefined && asked.options === undefined ? { ...asked, hint: existing.hint, options: existing.options } : asked);
         // A name that another skill has is not taken over.
         if (!existing && ws.integrations.skills().some((skill) => skill.name === fields.name)) throw new Error("A skill named " + fields.name + " already exists. Choose another name.");
         // A name that a model provider's own command has is refused before the person is asked.
@@ -316,6 +336,8 @@ export function scriptCommandTools(ws, bot, chat, run, task) {
           detail:
             "This script runs on this computer, with your account's access, each time you type /" + fields.name + " in a chat. No model reads it or runs it. It has no time limit; Stop ends it.\n\n" +
             "Command: /" + fields.name + "\nFor: " + shownText(fields.description) + "\nRuns in: the chat's project folder, or the bot's own folder" +
+            (fields.hint ? "\nTyped as: /" + fields.name + " " + shownText(fields.hint) : "") +
+            (fields.options ? "\nSubcommands: " + fields.options.map((option) => shownText(option.name)).join(", ") : "") +
             // What is already set up to type it: saving the command arms each of these.
             (whatRuns(ws, fields.name).length ? "\n\nAlso runs on (saving this makes each of these run the script):\n" + whatRuns(ws, fields.name).map((line) => "- " + line).join("\n") : "") +
             "\n\nScript:\n" + shownScript(fields.script),

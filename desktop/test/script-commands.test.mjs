@@ -102,6 +102,29 @@ test("a script command is saved as a skill with its script beside it, and read b
   assert.equal(ws.state.skills.scripts, undefined);
 });
 
+test("a script command's hint and subcommands reach the / menu, are part of the revision, and leave the script's pin alone", async (t) => {
+  const { ws } = setup(t);
+  const fields = { name: "deploy", description: "Deploys.", script: "make deploy\n" };
+  const menu = { hint: "<staging|prod>", options: [{ name: "staging", description: "To staging", hint: "[branch]" }, { name: "prod", description: "To production", options: [{ name: "now", description: "Skip the wait" }] }] };
+  ws.integrations.saveScriptCommand({ ...fields, ...menu });
+  const pin = ws.state.skills.scripts.deploy;
+  assert.equal(pin, hashScript(fields.script), "the pin is the script's SHA-256 alone");
+  assert.match(readFileSync(join(ws.integrations.skillsDir, "deploy", "SKILL.md"), "utf8"), /^argument-hint: "<staging\|prod>"$/m);
+  assert.deepEqual(ws.integrations.readScriptCommand("deploy"), { ...fields, ...menu });
+  const choice = (await ws.catalog("pip")).choices.find((c) => c.source === "Script" && c.name === "deploy");
+  assert.equal(choice.hint, "<staging|prod>");
+  assert.deepEqual(choice.options, menu.options);
+  // A command without menu words keeps the revision it always had; adding them changes it.
+  assert.notEqual(scriptRevision(fields), scriptRevision({ ...fields, ...menu }));
+  assert.equal(scriptRevision(fields), scriptRevision({ ...fields, hint: " ", options: [] }));
+  // Saving again without them clears them, and the pin stays the script's.
+  ws.integrations.saveScriptCommand({ ...fields, original: "deploy" });
+  assert.deepEqual(ws.integrations.readScriptCommand("deploy"), fields);
+  assert.equal(ws.state.skills.scripts.deploy, pin);
+  assert.equal((await ws.catalog("pip")).choices.find((c) => c.name === "deploy").hint, "[arguments]");
+  assert.throws(() => cleanScriptCommand({ ...fields, options: "now" }), /list/);
+});
+
 test("a name, a description and a script are checked, and a taken or reserved name is refused", (t) => {
   const { ws } = setup(t);
   const bad = (fields, pattern) => assert.throws(() => cleanScriptCommand({ name: "ok", description: "Does it.", script: "true", ...fields }), pattern);

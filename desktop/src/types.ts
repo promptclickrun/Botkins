@@ -2900,7 +2900,7 @@ export type SkillInfo = {
   command?: "script";
 };
 /** A script command, whole: what it is for and the script that /name runs ("script-commands-v1"; the owner's alone). */
-export type ScriptCommand = { name: string; description: string; script: string };
+export type ScriptCommand = { name: string; description: string; script: string; hint?: string; options?: CommandOption[] };
 export type SkillFolders = {
   folders: { id: string; path: string; missing: boolean; skills: number }[];
   plugins: { id: string; path: string; missing: boolean }[];
@@ -3108,13 +3108,16 @@ export type WikiExportPlan = {
 };
 /** An earlier version: the page as it was until `by` changed it at `time`. */
 export type WikiVersion = { id: string; time: number; by: string };
+/** One subcommand in the "/" menu: its name, what it does, what to type after it, and its own subcommands. */
+export type CommandOption = { name: string; description: string; hint?: string; options?: CommandOption[] };
 export type Capability = {
   name: string;
   kind: "Skill" | "Tool" | "Command";
   aliases?: string[];
   hint?: string;
   duringTurn?: boolean;
-  options?: { name: string; description: string }[];
+  /** Subcommands the "/" menu suggests after the name (a skill's `options`, up to three levels deep). */
+  options?: CommandOption[];
   command: string;
   source: string;
   description: string;

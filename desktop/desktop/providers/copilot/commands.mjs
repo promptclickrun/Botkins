@@ -1,6 +1,9 @@
 // Copilot's command surface: the "/" menu (commands, skills and tools) and what a typed
 // slash command does. Everything here talks to the Copilot SDK session, so it lives in the adapter.
 // `host` is the workspace: models(), applyModelCommand(), clearCatalogs(), clearApprovals() and state.
+import { readFileSync, statSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { parseSkill } from "../../link/skill-format.mjs";
 import { friendlyModel } from "../../modelnames.mjs";
 import { nextTime } from "../../panels.mjs";
 
@@ -39,6 +42,26 @@ export const desktopCommands = [
   ["copy", [], "Copy the most recent assistant reply."],
 ];
 
+// The runtime lists a skill's name and description only. Its subcommands (`argument-hint`,
+// `options`) are read from the SKILL.md it names, and kept while the file is unchanged.
+const skillMenus = new Map();
+export function skillMenu(path) {
+  if (typeof path !== "string" || !path) return {};
+  const file = /\.md$/i.test(path) ? path : join(path, "SKILL.md");
+  try {
+    const { mtimeMs, size } = statSync(file);
+    const hit = skillMenus.get(file);
+    if (hit && hit.mtimeMs === mtimeMs && hit.size === size) return hit.menu;
+    const { hint, options } = parseSkill(readFileSync(file, "utf8").slice(0, 60000), basename(dirname(file)));
+    const menu = { ...(hint && { hint }), ...(options && { options }) };
+    if (skillMenus.size > 500) skillMenus.clear();
+    skillMenus.set(file, { mtimeMs, size, menu });
+    return menu;
+  } catch {
+    return {};
+  }
+}
+
 async function commandChoices(session) {
   await session.rpc.skills.ensureLoaded();
   const [{ commands }, { skills }] = await Promise.all([
@@ -56,13 +79,14 @@ async function commandChoices(session) {
   );
   const choices = commands.map((c) => {
     const skill = enabled.get(c.name);
+    const menu = skill ? skillMenu(skill.path) : {};
     return {
       name: c.name,
       command: c.name,
       kind: c.kind === "skill" ? "Skill" : "Command",
       aliases: c.aliases ?? [],
-      hint: c.input?.hint,
-      options: c.input?.choices ?? [],
+      hint: c.input?.hint || menu.hint,
+      options: c.input?.choices?.length ? c.input.choices : (menu.options ?? []),
       source:
         skill?.pluginName ||
         skill?.source ||
@@ -82,6 +106,7 @@ async function commandChoices(session) {
         kind: "Skill",
         source: s.pluginName || s.source,
         description: s.description,
+        ...skillMenu(s.path),
         duringTurn: false,
       });
       names.add(name);

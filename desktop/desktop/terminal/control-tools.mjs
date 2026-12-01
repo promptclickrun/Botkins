@@ -280,8 +280,10 @@ export function toolsApi({ workspace, handlers, bot, signIns, log }) {
      * Nothing is saved. A name that a model provider has is refused here.
      */
     async "skills.review"([data = {}]) {
-      const fields = cleanScriptCommand(data);
-      const existing = skillList().skills.find((entry) => entry.name === fields.name)?.command === "script";
+      const found = skillList().skills.find((entry) => entry.name === cleanScriptCommand(data).name);
+      const existing = found?.command === "script";
+      // A change that names neither keeps the "/" menu words that the command has.
+      const fields = cleanScriptCommand(existing && data.hint === undefined && data.options === undefined ? { ...data, hint: found.hint, options: found.options } : data);
       await workspace.assertScriptName(fields.name, existing ? fields.name : undefined);
       return { ...fields, existing, ...(existing && { original: fields.name }), revision: scriptRevision({ ...fields, ...(existing && { original: fields.name }) }), ...(whatRuns(workspace, fields.name).length && { alsoRunsOn: whatRuns(workspace, fields.name) }) };
     },

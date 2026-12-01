@@ -15,7 +15,7 @@ import { DemoSignIns } from "./mock-signin.mjs";
 import { DemoUpdates } from "./mock-update.mjs";
 import { DEMO_FEATURED, demoCatalogAdd, demoCatalogList } from "./mock-catalog.mjs";
 import { uploadSkill } from "./skill-import.mjs";
-import { parseSkill } from "./skill-format.mjs";
+import { cleanCommandOptions, cleanHint, parseSkill } from "./skill-format.mjs";
 import { botVoiceField } from "./voice.mjs";
 import { currentBotBundle, templateBundle, templateFileBundle, templateForReader } from "./template-bundle.mjs";
 import { hasAction, roleOfMember } from "./team.mjs";
@@ -3387,12 +3387,14 @@ export class MockBackend {
       choices: [
         { name: "weekly-review", kind: "Skill", command: "/weekly-review", source: "Botkins", description: "Run a weekly review: wins, misses and next steps." },
         { name: "meeting-notes", kind: "Skill", command: "/meeting-notes", source: "Botkins", description: "Turn a transcript into decisions and action items." },
+        // A skill with subcommands (`argument-hint` and `options` in its SKILL.md).
+        { name: "phone-alert", kind: "Skill", command: "/phone-alert", source: "Botkins", description: "Send a loud alert to your phone.", hint: "<now|at|in|test> [message]", options: [{ name: "now", description: "Send immediately", hint: "<message>" }, { name: "at", description: "Schedule for a clock time", hint: "<time> <message>" }, { name: "in", description: "Schedule after a duration", hint: "<duration> <message>" }, { name: "test", description: "Send a quiet test push" }] },
         ...bundled.map(({ name, description }) => ({ name, description, kind: "Skill", command: "/" + name, source: "Botkins" })),
         { name: "compact", kind: "Command", command: "/compact", source: "Botkins", description: "Summarize this chat so far to free up room." },
         { name: "btw", kind: "Command", aliases: ["ask"], command: "/btw", hint: "<question>", duringTurn: true, source: "Botkins", description: "Ask a side question about this chat without adding it to the conversation." },
         { name: "model", kind: "Command", command: "/model", source: "Botkins", description: "Choose the model for this chat.", hint: "[name]", options: [{ name: "auto", description: "Let the app choose" }, { name: "gpt-5.5", description: "GPT-5.5" }] },
         // The script commands that are on, as the computer lists them (source "Script").
-        ...this.skillList.filter((skill) => skill.command === "script" && !this.state.skills.disabled.includes(skill.name)).map((skill) => ({ name: skill.name, kind: "Command", command: "/" + skill.name, source: "Script", hint: "[arguments]", description: skill.description })),
+        ...this.skillList.filter((skill) => skill.command === "script" && !this.state.skills.disabled.includes(skill.name)).map((skill) => ({ name: skill.name, kind: "Command", command: "/" + skill.name, source: "Script", hint: skill.hint || "[arguments]", ...(skill.options && { options: skill.options }), description: skill.description })),
       ],
       servers: [{ name: "linear", status: "connected" }, { name: "filesystem", status: "connected" }],
       plugins: [],
@@ -3951,7 +3953,7 @@ export class MockBackend {
       this.skillList = this.skillList.filter((s) => s.name !== name);
     },
     // A script command ("script-commands-v1"): the owner's alone. The demo keeps it in memory and never runs it.
-    "skills.saveScript"({ name, description, script, original }) {
+    "skills.saveScript"({ name, description, script, hint, options, original }) {
       const clean = text(name, 64, "name").toLowerCase().replace(/^\//, "");
       if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(clean)) throw new Error("Name the command with lowercase letters, numbers and dashes.");
       if (DEMO_RESERVED.has(clean)) throw new Error("/" + clean + " is a command that Botkins or a model provider already has. Choose another name.");
@@ -3961,7 +3963,9 @@ export class MockBackend {
       const before = this.skillList.find((s) => s.name === original);
       if (original && before?.command !== "script") throw new Error("This isn't a script command. Change it as a skill.");
       if (clean !== original && this.skillList.some((s) => s.name === clean)) throw new Error("A skill named " + clean + " already exists.");
-      const item = { name: clean, description: about, instructions: "", script, path: "/skills/" + clean, origin: "botkins", enabled: true, editable: true, command: "script" };
+      const menuHint = cleanHint(hint);
+      const menuOptions = cleanCommandOptions(options ?? []);
+      const item = { name: clean, description: about, instructions: "", script, ...(menuHint && { hint: menuHint }), ...(menuOptions.length && { options: menuOptions }), path: "/skills/" + clean, origin: "botkins", enabled: true, editable: true, command: "script" };
       if (before) Object.assign(before, item);
       else this.skillList.unshift(item);
       return clean;
@@ -3969,7 +3973,7 @@ export class MockBackend {
     "skills.readScript"(name) {
       const skill = this.skillList.find((s) => s.name === name && s.command === "script");
       if (!skill) throw new Error("This isn't a script command that Botkins keeps.");
-      return { name: skill.name, description: skill.description, script: skill.script };
+      return { name: skill.name, description: skill.description, script: skill.script, ...(skill.hint && { hint: skill.hint }), ...(skill.options && { options: skill.options }) };
     },
     setSkillEnabled(name, enabled) {
       const off = new Set(this.state.skills.disabled);

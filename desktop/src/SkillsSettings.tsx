@@ -1,7 +1,8 @@
 import { useEffect, useState, type HTMLAttributes, type SyntheticEvent } from "react";
 import { FolderOpen, FolderPlus, Pencil, Plus, Search, ShieldAlert, Sparkles, Trash2, X } from "lucide-react";
 import { Switch } from "glisse";
-import type { InstalledPlugin, SkillFolders, SkillInfo } from "./types";
+import type { CommandOption, InstalledPlugin, SkillFolders, SkillInfo } from "./types";
+import { badOptionLines, optionsFromLines, optionsToLines } from "../desktop/link/skill-format.mjs";
 import { decisionText, readTold, skillsOff, toldKey, writeTold } from "./pluginStarts";
 import { useAsk, useMenu } from "./Pages";
 import { Group, Sheet, errorText } from "./SettingsRows";
@@ -465,14 +466,19 @@ function SkillSheet({ name, close, saved }: { name?: string; close: () => void; 
  * ("script-commands-v1"). The whole script is in the sheet, and Save is the person's yes to it.
  */
 function ScriptSheet({ name, close, saved }: { name?: string; close: () => void; saved: (name: string, created: boolean) => void }) {
-  const [draft, setDraft] = useState({ name: name ?? "", description: "", script: "" });
+  const [draft, setDraft] = useState({ name: name ?? "", description: "", script: "", hint: "", options: "" });
+  // The subcommands as they were read: deeper levels are kept from here by name (optionsFromLines).
+  const [readOptions, setReadOptions] = useState<CommandOption[]>([]);
   const [loading, setLoading] = useState(!!name);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
     if (!name) return;
     api["skills.readScript"](name)
-      .then((c) => setDraft({ name: c.name, description: c.description, script: c.script }))
+      .then((c) => {
+        setReadOptions(c.options ?? []);
+        setDraft({ name: c.name, description: c.description, script: c.script, hint: c.hint ?? "", options: optionsToLines(c.options) });
+      })
       .catch((e) => setError(errorText(e)))
       .finally(() => setLoading(false));
   }, [name]);
@@ -486,10 +492,16 @@ function ScriptSheet({ name, close, saved }: { name?: string; close: () => void;
       setError("Fill in the name, what it does and the script.");
       return;
     }
+    const bad = badOptionLines(draft.options);
+    if (bad.length) {
+      setError("A subcommand's name is one word of letters, numbers and dashes: " + bad.slice(0, 3).join(", ") + ".");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
-      const id = await api["skills.saveScript"]({ ...draft, ...(name && { original: name }) });
+      const { hint, options, ...fields } = draft;
+      const id = await api["skills.saveScript"]({ ...fields, hint: hint.trim(), options: optionsFromLines(options, readOptions), ...(name && { original: name }) });
       saved(id, !name);
     } catch (e) {
       setError(errorText(e));
@@ -526,6 +538,16 @@ function ScriptSheet({ name, close, saved }: { name?: string; close: () => void;
       <label>
         What it does
         <input required maxLength={600} placeholder="Builds the site and opens a preview." {...field("description")} />
+      </label>
+      <label>
+        What to type after it
+        <input maxLength={120} spellCheck={false} placeholder="<staging|prod> [branch]" {...field("hint")} />
+        <small className="int-hint">Optional. Shown in the message box once the command is picked.</small>
+      </label>
+      <label>
+        Subcommands
+        <textarea className="int-mono-area" rows={4} spellCheck={false} placeholder={"staging | Deploy to staging | [branch]\nprod | Deploy to production"} {...field("options")} />
+        <small className="int-hint">Optional. One per line: name | what it does | what to type after it. The / menu suggests them after the command's name.</small>
       </label>
       <label>
         Script

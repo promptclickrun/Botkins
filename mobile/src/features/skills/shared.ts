@@ -1,5 +1,6 @@
 // Reading a skill for display.
 import type { SkillInfo } from "@/link/types";
+import { badOptionLines } from "../../../link-host/skill-format.mjs";
 
 /** "weekly-review" → "Weekly review". */
 export function readableName(name: string) {
@@ -11,6 +12,7 @@ export const isBuiltIn = (skill: SkillInfo) => skill.origin === "built-in";
 /** A slash command that runs a script on the computer with no model ("script-commands-v1"). No bot is given it as a skill. */
 export const isScript = (skill: SkillInfo) => skill.command === "script";
 export { botSkillRows as botSkills } from "../../../link-host/bot-skills.mjs";
+export { badOptionLines, optionsFromLines, optionsToLines } from "../../../link-host/skill-format.mjs";
 export const canEdit = (skill: SkillInfo) => !isBuiltIn(skill) && skill.editable !== false;
 
 type Folder = { id: string; path: string };
@@ -46,7 +48,8 @@ export const SCRIPT_LIMIT = 20000;
 /** A command's name as it is typed in the field: lower case, words joined by hyphens, no slash. */
 export const scriptName = (value: string) => value.toLowerCase().replace(/^\/+/, "").replace(/[^a-z0-9-]+/g, "-");
 
-export type ScriptDraft = { name: string; description: string; script: string };
+/** A script command as its editor holds it: `options` is the subcommands' lines ("name | what it does | what to type"). */
+export type ScriptDraft = { name: string; description: string; script: string; hint?: string; options?: string };
 
 /** What is missing or too long in a script command, in the words the editor shows. The computer checks it again, and the names that a command can't take. */
 export function scriptProblems(draft: ScriptDraft): Partial<Record<keyof ScriptDraft, string>> {
@@ -55,5 +58,6 @@ export function scriptProblems(draft: ScriptDraft): Partial<Record<keyof ScriptD
     ...(!name ? { name: "Give the command a name." } : !/^[a-z0-9][a-z0-9-]{0,63}$/.test(name) ? { name: "Use lowercase letters, numbers and dashes." } : {}),
     ...(!draft.description.trim() ? { description: "Say what it does." } : draft.description.trim().length > 600 ? { description: "Use up to 600 characters." } : {}),
     ...(!draft.script.trim() ? { script: "Write the script." } : draft.script.length > SCRIPT_LIMIT ? { script: "A script can have up to 20,000 characters." } : {}),
+    ...(badOptionLines(draft.options ?? "").length ? { options: "A subcommand's name is one word of letters, numbers and dashes: " + badOptionLines(draft.options ?? "").slice(0, 3).join(", ") + "." } : {}),
   };
 }
