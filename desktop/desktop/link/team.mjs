@@ -452,6 +452,16 @@ const POLICY = {
   linkWalletList: "owner",
   linkWalletCancel: "owner",
   linkWalletAudit: "owner",
+  // Live iOS Simulator & Android Emulator viewer/control ("simulators-v1"): strictly owner-only.
+  "simulators.status": "owner",
+  "simulators.install": "owner",
+  "simulators.hosts": "owner",
+  "simulators.list": "owner",
+  "simulators.boot": "owner",
+  "simulators.shutdown": "owner",
+  "simulators.frame": "owner",
+  "simulators.input": "owner",
+  "simulators.open": "owner",
 };
 
 export const TEAM_METHODS = Object.freeze(Object.fromEntries(Object.entries(POLICY).map(([name, value]) => [name, value === "owner" ? "owner" : Object.freeze(value)])));

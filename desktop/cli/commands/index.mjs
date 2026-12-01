@@ -29,6 +29,7 @@ import { marketplaceCommands } from "./marketplace.mjs";
 import { channelsCommands } from "./channels.mjs";
 import { githubCommands } from "./github.mjs";
 import { paymentsCommands } from "./payments.mjs";
+import { simulatorsCommands } from "./simulators.mjs";
 import { workspaceStoreCommands } from "./workspace-store.mjs";
 
 export const COMMANDS = { ...service, ...tui, ...install, ...link, ...workspace, ...tools, ...settings, ...profileCommands, ...nodeCommands, ...hostsCommands, ...feedbackCommands, ...marketplaceCommands, ...workspaceStoreCommands };
@@ -37,7 +38,7 @@ Object.assign(COMMANDS.bots.commands, botTools);
 // Plugins: to install, update and switch one on is to look at it first (cli/commands/plugins.mjs).
 Object.assign(COMMANDS.plugins.commands, pluginCommands);
 // The rest of the workspace, one file for each area. A group that is there already gets the new commands; a command's name is never taken twice.
-for (const area of [botsCommands, chatsCommands, routinesCommands, projectsCommands, wikiCommands, prefsCommands, credentialsCommands, voiceCommands, spacesCommands, sharingCommands, teamCommands, appsCommands, piCommands, channelsCommands, githubCommands, paymentsCommands]) {
+for (const area of [botsCommands, chatsCommands, routinesCommands, projectsCommands, wikiCommands, prefsCommands, credentialsCommands, voiceCommands, spacesCommands, sharingCommands, teamCommands, appsCommands, piCommands, channelsCommands, githubCommands, paymentsCommands, simulatorsCommands]) {
   for (const [word, group] of Object.entries(area)) {
     if (!COMMANDS[word]) COMMANDS[word] = group;
     else {

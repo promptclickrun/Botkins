@@ -28,7 +28,7 @@ type Chat = {
 
 type PanePanel = {
   id: string;
-  kind: "rich_ui" | "table" | "web" | "screen";
+  kind: "rich_ui" | "table" | "web" | "screen" | "device";
   title: string;                  // for the tab
   botId: string;                  // the bot that opened it
   createdAt: number;
@@ -39,6 +39,11 @@ type PanePanel = {
   columns?: string[];             // table
   rows?: string[][];              // table: every row as wide as `columns`
   url?: string;                   // web: an http or https address
+  hostId?: string;                // device: "local" or paired Node Host id
+  hostName?: string;              // device: human-readable host label
+  deviceId?: string;              // device: iOS UDID or Android serial/AVD id
+  deviceName?: string;            // device: human-readable simulator name
+  platform?: "ios" | "android";   // device: simulator platform
 };
 ```
 
@@ -83,6 +88,7 @@ Existing standalone local paths in chat become clickable after a main-process ch
 | `table` | A table that scrolls in both directions. Cells are plain text. | A sheet with the table. |
 | `web` | The website viewer: a guest page with its own in-memory storage, no access to the app, http and https only, no local-network addresses, no new windows, no downloads, no permissions. A bar shows the address, with back, forward, reload and "Open in browser". | The system's in-app browser (a Safari sheet) on the address. |
 | `screen` | On this computer, shows the sharing choices from Settings › Phone. On another paired computer, **Open computer** opens that host's viewer. | Opens the phone's Desktop viewer when the person chooses to watch. |
+| `device` | Full-bleed live iOS Simulator or Android Emulator viewer (`DeviceSimulatorPanel`) with host/device switcher, boot/stop, normalized tap/swipe/keyboard/hardware input, and full-window mode. Removes the side pane's outer inset margins and metadata bar. | Full-bleed interactive simulator viewer (`PaneDevice`) in the pane sheet with relay-aware frame pacing, touch/swipe input, and hardware buttons. |
 
 On a paired desktop, the person can open the viewer from the Screen tab or the computer card in chat. Showing the tab or offering the card leaves capture off. The viewer uses the selected host's authenticated screen link and plays its live video, with JPEG frames available for older hosts. It starts in view mode. When the host permits control, the person can select **Control** to click, drag, scroll or type. Escape leaves control. Closing the viewer, hiding the window or changing computers stops the session and releases held input. Only a paired owner device can use the viewer.
 

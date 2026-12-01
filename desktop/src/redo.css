@@ -682,11 +682,21 @@
 :root .side-pane.wide {
   width: clamp(380px, 40vw, 680px);
 }
+:root .side-pane.device-full {
+  width: clamp(420px, 48vw, 760px);
+  margin: 0;
+  border-radius: 0;
+  height: 100%;
+}
 :root .side-pane.drawer,
 :root .side-pane.drawer.wide {
   margin: 0;
   border-radius: 16px 0 0 16px;
   width: min(560px, calc(100% - 48px));
+}
+:root .side-pane.drawer.device-full {
+  border-radius: 0;
+  width: min(640px, 100%);
 }
 :root .side-pane .pane-head {
   border-bottom: 0;

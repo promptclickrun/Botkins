@@ -29,6 +29,7 @@ const operations = new Set([
   "migrate.verify",
   "migrate.activate",
   "migrate.rollback",
+  "simulator.rpc",
 ]);
 const nodeOperations = new Set([
   "capabilities",
@@ -46,6 +47,7 @@ const nodeOperations = new Set([
   "migrate.verify",
   "migrate.activate",
   "migrate.rollback",
+  "simulator.rpc",
 ]);
 const channelOperations = new Set(["channel.bots", "channel.submit", "channel.status", "channel.cancel"]);
 const trackedOperations = new Set(["submit", "status", "job.submit", "job.status", "job.answer", "control.submit", "control.poll", "channel.submit", "channel.status"]);

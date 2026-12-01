@@ -47,6 +47,8 @@ const KEYS = [
   ["teamwork", "on | off", "Bots may ask each other for help from a chat"],
   ["selfImprovement", "on | off", "Bots learn from your corrections and their own failures (each bot's own switch is `botkins bots learning`)"],
   ["nativeBrowser", "on | off", "Allow interactive owner chats to use the built-in isolated Chromium browser"],
+  ["deviceSimulators", "on | off", "Run and interact with local or Node Host iOS/Android simulators in the chat side pane"],
+  ["deviceSimulatorAgentControl", "on | off", "Allow interactive owner-chat bots to inspect and interact with device simulators"],
   ["selfImprovementMaxChanges", "1 to 10 | default", "Changes one self-improvement review may make, for bots without their own number (default 3)"],
   ["longPromptCache", "on | off", "Keep a chat's prompt cache for about an hour where the provider supports it"],
   ["toolCallTimeoutMinutes", "off | 1 to 240", "Stop a tool that runs longer than this many minutes without progress"],
@@ -110,6 +112,7 @@ const WIDENS = {
   "access.allBots": (now, word) => (ON.includes(word) && now !== true ? { gives: "Every bot can then use every project. The grant that each bot has in its own Access settings no longer limits it.", question: "Let every bot use every project?" } : null),
   teamwork: (now, word) => (ON.includes(word) && now !== true ? { gives: "A bot can then bring other bots into a chat to work for it. A teammate works with its own tools, memory and model. What it needs approved is asked in the chat.", question: "Let bots ask each other for help from a chat?" } : null),
   nativeBrowser: (now, word) => (ON.includes(word) && now !== true ? { gives: "Interactive owner-chat bots can then launch and drive an isolated headless Chromium browser on this computer for public web pages (private/local networks and vault fills remain blocked).", question: "Turn on the built-in browser on this computer?" } : null),
+  deviceSimulatorAgentControl: (now, word) => (ON.includes(word) && now !== true ? { gives: "Interactive owner-chat bots can then list, open, capture screenshots from, and send touch/text/key input to local or paired Node Host iOS/Android simulators (routines, tasks, and member chats stay blocked).", question: "Allow bots to control device simulators on this computer?" } : null),
   "proactive.enabled": (now, word) => (ON.includes(word) && now !== true ? { gives: "Every bot that has its own Proactive agent switched on then wakes on its own, reads what its tools reach (such as your inbox and calendar) and messages you, with nobody watching. Each wake uses the model.", question: "Turn on the Proactive agent for this computer?" } : null),
   "background.runAtStartup": (now, word) => (ON.includes(word) && now !== true ? { lead: "This changes this computer.", gives: "Botkins then starts when you log in to this computer. This adds a login item to this computer.", question: "Make Botkins start when you log in to this computer?" } : null),
 };

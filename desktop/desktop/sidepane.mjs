@@ -34,7 +34,7 @@ import { isPrivateAddress } from "./linkpreview.mjs";
 /** What a phone or another computer asks about before it shows a bot's panels. */
 export const SIDE_PANE = "side-pane-v1";
 export const ARTIFACTS = "artifacts-v1";
-export const PANEL_KINDS = ["rich_ui", "table", "web", "screen"];
+export const PANEL_KINDS = ["rich_ui", "table", "web", "screen", "device"];
 export const MAX_PANELS = 8;
 const MAX_TITLE = 80;
 const MAX_COLUMNS = 12;
@@ -121,7 +121,21 @@ export class SidePane {
   }
   /** A panel as a bot is told of it. */
   brief(panel, pane) {
-    return { id: panel.id, kind: panel.kind, title: panel.title, ...(panel.url && { url: panel.url }), ...(panel.pinned && { pinned: true }), ...(pane.active === panel.id && { in_front: true }) };
+    return {
+      id: panel.id,
+      kind: panel.kind,
+      title: panel.title,
+      ...(panel.url && { url: panel.url }),
+      ...(panel.kind === "device" && {
+        hostId: panel.hostId,
+        hostName: panel.hostName,
+        deviceId: panel.deviceId,
+        deviceName: panel.deviceName,
+        platform: panel.platform,
+      }),
+      ...(panel.pinned && { pinned: true }),
+      ...(pane.active === panel.id && { in_front: true }),
+    };
   }
   drop(chat, panel) {
     const pane = this.pane(chat);

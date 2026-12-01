@@ -161,6 +161,7 @@ function ChatMenu({ chat, bot, bots, started, projects, settings, onDelete, pane
   const multiple = useCapability("project-folders-v1");
   const savesMode = useCapability("project-mode-v1");
   const canShare = useCapability("team-people-v1") && !chat.hostDispatch;
+  const simulatorsOn = useCapability("simulators-v1") && settings?.deviceSimulators === true;
   const teamSize = usePart("team")?.people?.length ?? 0;
   const person = myself(usePart("meta"));
   const ownMain = chat.main && (chat.createdBy ?? "owner") === person;
@@ -180,6 +181,7 @@ function ChatMenu({ chat, bot, bots, started, projects, settings, onDelete, pane
     ...(started || !mine ? [] : projectActions({ chat, projects, settings, bots }, multiple)),
     ...(project?.folder ? [{ id: "changes", title: "Changes", image: "plus.forwardslash.minus" }] : []),
     ...(panes > 0 ? [{ id: "pane", title: "Side pane", image: "sidebar.right" }] : []),
+    ...(simulatorsOn && person === "owner" ? [{ id: "simulator", title: "Device simulator", image: "iphone" }] : []),
     { id: "pin", title: chat.pinned ? "Unpin" : "Pin", image: chat.pinned ? "pin.slash" : "pin" },
     ...(mine && !chat.main ? [{ id: "rename", title: "Rename", image: "pencil" }] : []),
     ...(canRegenerate && !chat.main ? [regenerateTitleAction] : []),
@@ -200,6 +202,10 @@ function ChatMenu({ chat, bot, bots, started, projects, settings, onDelete, pane
         if (runProjectChoice(chat, action, savesMode)) return;
         if (action === "context") return void router.push({ pathname: "/chat/context", params: { id: chat.id } });
         if (action === "pane") return void onPane?.();
+        if (action === "simulator")
+          return void attempt(api["simulators.open"]({ chatId: chat.id })).then((res) => {
+            if (res?.panel?.id) router.push({ pathname: "/chat/pane", params: { chatId: chat.id, panel: res.panel.id } });
+          });
         if (action === "people") return void router.push({ pathname: "/chat/people", params: { id: chat.id } });
         if (action === "changes" && project) router.push(("/chat/changes?id=" + encodeURIComponent(project.id) + "&chatId=" + encodeURIComponent(chat.id)) as Href);
         else if (action === "new" && bot)

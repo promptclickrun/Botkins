@@ -1018,7 +1018,7 @@ export type Run = RunSummary & {
  */
 export type PanePanel = {
   id: string;
-  kind: "rich_ui" | "table" | "web" | "screen";
+  kind: "rich_ui" | "table" | "web" | "screen" | "device";
   title: string;
   botId: string;
   createdAt: number;
@@ -1029,7 +1029,70 @@ export type PanePanel = {
   columns?: string[];
   rows?: string[][];
   url?: string;
+  hostId?: string;
+  hostName?: string;
+  deviceId?: string;
+  deviceName?: string;
+  platform?: "ios" | "android";
 };
+export type SimulatorHost = {
+  id: string;
+  name: string;
+  local: boolean;
+  platform: string;
+  online: boolean;
+  ios: boolean;
+  android: boolean;
+};
+export type SimulatorDevice = {
+  id: string;
+  name: string;
+  platform: "ios" | "android";
+  state: string;
+  os?: string;
+  hostId: string;
+  hostName: string;
+  local: boolean;
+  emulator?: boolean;
+};
+export type SimulatorStatus = {
+  enabled: boolean;
+  agentControl: boolean;
+  platform: string;
+  capabilities: {
+    platform: string;
+    ios: boolean;
+    android: boolean;
+    emulator: boolean;
+    ffmpeg: boolean;
+  };
+  toolchain: {
+    installed: boolean;
+    installing: boolean;
+    dir: string;
+    versions: Record<string, string>;
+    hub: { available: boolean; bin: string };
+    agentDevice: { available: boolean; bin: string };
+    lastError: string;
+  };
+  hubRunning: boolean;
+};
+export type SimulatorFrame = {
+  mime: string;
+  data: string;
+  bytes: number;
+  width: number;
+  height: number;
+  capturedAt: number;
+  hostId: string;
+  deviceId: string;
+  platform: "ios" | "android";
+};
+export type SimulatorInputAction =
+  | { kind: "tap"; x: number; y: number }
+  | { kind: "swipe"; x1: number; y1: number; x2: number; y2: number; durationMs?: number }
+  | { kind: "text"; text: string }
+  | { kind: "key"; key: "home" | "back" | "lock" | "enter" | "backspace" | "volume_up" | "volume_down" };
 /** A chat's side pane: its tabs, the one in front (null: the chat's own details), the latest time a bot asked something of it, and whether the person closed it. */
 export type ChatPane = {
   panels: PanePanel[];
@@ -1530,6 +1593,10 @@ export type Preferences = {
   computerUse?: boolean;
   /** Off by default: lets bots in interactive owner chats browse public web pages with the built-in isolated Chromium engine. */
   nativeBrowser?: boolean;
+  /** Off by default: live iOS Simulator & Android Emulator viewer and Node Host forwarding. */
+  deviceSimulators?: boolean;
+  /** Off by default: opt-in bot tools (simulator_list/open/screenshot/input/close) in attended owner chats only. */
+  deviceSimulatorAgentControl?: boolean;
   foldTools: boolean;
   showThinking: boolean;
   foldThinking?: boolean;
@@ -2763,6 +2830,16 @@ export type Calls = {
   "claudeArtifacts.setModel"(model: "haiku" | "sonnet" | "opus"): { available: boolean; installed: boolean; signedIn: boolean; subscription: boolean; version?: string; account?: string; plan?: string; reason?: string; model: "haiku" | "sonnet" | "opus"; models: ("haiku" | "sonnet" | "opus")[]; grants: { botId: string; botName: string; grantedAt: number }[] };
   "claudeArtifacts.setBotApproval"(botId: string, allowed: boolean): { available: boolean; installed: boolean; signedIn: boolean; subscription: boolean; version?: string; account?: string; plan?: string; reason?: string; model: "haiku" | "sonnet" | "opus"; models: ("haiku" | "sonnet" | "opus")[]; grants: { botId: string; botName: string; grantedAt: number }[] };
   "claudeArtifacts.revokeBotApproval"(botId: string): { available: boolean; installed: boolean; signedIn: boolean; subscription: boolean; version?: string; account?: string; plan?: string; reason?: string; model: "haiku" | "sonnet" | "opus"; models: ("haiku" | "sonnet" | "opus")[]; grants: { botId: string; botName: string; grantedAt: number }[] };
+  /** Live iOS Simulator and Android Emulator host/node management ("simulators-v1", owner-only). */
+  "simulators.status"(options?: { force?: boolean }): SimulatorStatus;
+  "simulators.install"(): SimulatorStatus;
+  "simulators.hosts"(): SimulatorHost[];
+  "simulators.list"(options?: { hostId?: string }): { devices: SimulatorDevice[]; errors: { hostId: string; hostName: string; error: string }[] };
+  "simulators.boot"(options: { hostId?: string; deviceId: string; platform?: "ios" | "android" }): { ok: boolean; hostId: string; deviceId: string; platform: "ios" | "android"; state: string };
+  "simulators.shutdown"(options: { hostId?: string; deviceId: string; platform?: "ios" | "android" }): { ok: boolean; hostId: string; deviceId: string; platform: "ios" | "android"; state: string };
+  "simulators.frame"(options: { hostId?: string; deviceId: string; platform?: "ios" | "android"; maxWidth?: number; quality?: number }): SimulatorFrame;
+  "simulators.input"(options: { hostId?: string; deviceId: string; platform?: "ios" | "android"; action: SimulatorInputAction }): { ok: boolean; hostId: string; deviceId: string; action: SimulatorInputAction };
+  "simulators.open"(options: { chatId: string; hostId?: string; hostName?: string; deviceId?: string; deviceName?: string; platform?: "ios" | "android"; boot?: boolean }): { panel: PanePanel };
   setProviderEnabled(id: string, enabled: boolean): void;
   signIn(providerId?: string): void;
   cancelSignIn(providerId?: string): void;

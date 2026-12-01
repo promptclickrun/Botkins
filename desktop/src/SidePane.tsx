@@ -3,11 +3,12 @@
 // table, a website in the app's own viewer, or the Screen panel. The tabs live in the chat's state,
 // so a phone sees the same ones; what the person does with them goes back through sidePane().
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
-import { AppWindow, ArrowLeft, ArrowRight, ExternalLink, File, FileAudio, FileImage, FileText, FileVideo, Folder, Globe, Info, ListTree, Maximize2, Monitor, MonitorUp, Pin, RotateCw, Table2, TriangleAlert, Users, X } from "lucide-react";
+import { AppWindow, ArrowLeft, ArrowRight, ExternalLink, File, FileAudio, FileImage, FileText, FileVideo, Folder, Globe, Info, ListTree, Maximize2, Monitor, MonitorUp, Pin, RotateCw, Smartphone, Table2, TriangleAlert, Users, X } from "lucide-react";
 import { BotAvatar, type AvatarState } from "./Avatar";
 import { PullRequestPanel } from "./PullRequestPanel";
 import ChatSide, { type CardComputer, type ChatDetails } from "./ChatSide";
 import ComputerPanel from "./ComputerPanel";
+import DeviceSimulatorPanel from "./DeviceSimulatorPanel";
 import { talk } from "./ComposerVoice";
 import { useLive } from "./voice";
 import OpenedPanel from "./SpacePanelOpen";
@@ -104,8 +105,8 @@ export function useNarrow(beside = false) {
   return narrow;
 }
 
-const KIND_ICONS = { rich_ui: AppWindow, table: Table2, web: Globe, screen: MonitorUp } as const;
-const KIND_NAMES = { rich_ui: "View", table: "Table", web: "Website", screen: "Screen" } as const;
+const KIND_ICONS = { rich_ui: AppWindow, table: Table2, web: Globe, screen: MonitorUp, device: Smartphone } as const;
+const KIND_NAMES = { rich_ui: "View", table: "Table", web: "Website", screen: "Screen", device: "Simulator" } as const;
 const DETAILS = "details";
 const ARTIFACTS = "artifacts";
 // The turn's work (ActivityInspector.tsx): local tabs, like Artifacts, for the chat's latest turn or the one clicked in the chat.
@@ -283,7 +284,17 @@ export default function SidePane({
     if (full && !fullPanel) setFull(null);
   }, [full, fullPanel]);
   const panelBody = (panel: PanePanel, large: boolean) =>
-    panel.kind === "web" ? (
+    panel.kind === "device" ? (
+      <DeviceSimulatorPanel
+        state={state}
+        chatId={chat.id}
+        panel={panel}
+        fullscreen={large}
+        onPin={large ? undefined : () => pin(panel)}
+        onFullscreen={large ? undefined : () => setFull(panel.id)}
+        onClose={large ? undefined : () => remove(panel)}
+      />
+    ) : panel.kind === "web" ? (
       <WebPanel panel={panel} />
     ) : panel.kind === "table" ? (
       <TablePanel panel={panel} />
@@ -298,9 +309,10 @@ export default function SidePane({
     ) : (
       <ScreenPanel state={state} />
     );
+  const deviceFull = shownPanel?.kind === "device" && front === shownPanel.id;
   return (
     <aside
-      className={"side-pane" + (shownPanel || inspecting || front === COMPUTER ? " wide" : "") + (inspecting ? " inspector" : "") + (drawer ? " drawer" : "")}
+      className={"side-pane" + (shownPanel || inspecting || front === COMPUTER ? " wide" : "") + (deviceFull ? " device-full" : "") + (inspecting ? " inspector" : "") + (drawer ? " drawer" : "")}
       aria-label="Side pane"
       onKeyDown={(e) => {
         // ⇧⌘F on a panel in front opens it full screen; the opened panel takes the key from there.
@@ -374,7 +386,7 @@ export default function SidePane({
           </button>
         </div>
       )}
-      {shownPanel && front === shownPanel.id && (
+      {shownPanel && front === shownPanel.id && shownPanel.kind !== "device" && (
         <div className="pane-meta">
           {opener && <BotAvatar bot={opener} size={18} badge={false} />}
           <span className="pane-opener">
@@ -418,6 +430,15 @@ export default function SidePane({
               talk={canTalk ? { start: () => talk(chat.id), on: !!live && live.status !== "error" } : undefined}
               thread={newThread}
               computer={cardComputer}
+              simulator={
+                !using?.member && state.settings.deviceSimulators === true
+                  ? {
+                      open: () => {
+                        void window.botkins["simulators.open"]?.({ chatId: chat.id }).catch(() => {});
+                      },
+                    }
+                  : undefined
+              }
               openMade={(item) => {
                 setMade(item);
                 setPicked(ARTIFACTS);
@@ -481,10 +502,12 @@ export default function SidePane({
           close={() => setFull(null)}
         >
           <div className={"pane-opened " + fullPanel.kind}>
-            <div className="pane-opened-head">
-              {botOf(fullPanel.botId) && <BotAvatar bot={botOf(fullPanel.botId)!} size={22} badge={false} />}
-              <strong>{fullPanel.title}</strong>
-            </div>
+            {fullPanel.kind !== "device" && (
+              <div className="pane-opened-head">
+                {botOf(fullPanel.botId) && <BotAvatar bot={botOf(fullPanel.botId)!} size={22} badge={false} />}
+                <strong>{fullPanel.title}</strong>
+              </div>
+            )}
             {panelBody(fullPanel, true)}
           </div>
         </OpenedPanel>
