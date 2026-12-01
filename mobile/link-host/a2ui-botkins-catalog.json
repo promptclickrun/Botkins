@@ -23,6 +23,7 @@
     "anyFunction": {
       "oneOf": [
         { "$ref": "#/functions/copyToClipboard" },
+        { "$ref": "#/functions/openSpace" },
         { "$ref": "#/functions/getThemeMode" },
         { "$ref": "#/functions/computeSummary" }
       ]
@@ -212,6 +213,33 @@
       "returnType": "boolean",
       "allowedCallers": "rendererOnly",
       "requiresUserActivation": true
+    },
+    "openSpace": {
+      "type": "object",
+      "description": "Navigates the viewer to a Botkins space they can open (by space id or name) and optionally scrolls to and highlights a panel by its key.",
+      "properties": {
+        "@call": { "const": "openSpace" },
+        "args": {
+          "type": "object",
+          "properties": {
+            "space": {
+              "description": "Target space ID (e.g. s_mf5nguxqz5) or space name (e.g. Today).",
+              "$ref": "common_types.json#/$defs/DynamicString"
+            },
+            "panel": {
+              "description": "Optional panel key to scroll to and highlight within the space (e.g. morning-brief).",
+              "$ref": "common_types.json#/$defs/DynamicString"
+            }
+          },
+          "required": ["space"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "void",
+      "allowedCallers": "rendererOnly",
+      "requiresUserActivation": true,
+      "sideEffecting": true
     },
     "getThemeMode": {
       "type": "object",

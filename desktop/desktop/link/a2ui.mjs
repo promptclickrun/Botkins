@@ -101,6 +101,7 @@ export const A2UI_BASIC_FUNCTION_DEFS = Object.freeze({
 
 export const A2UI_BOTKINS_FUNCTION_DEFS = Object.freeze({
   copyToClipboard: { returnType: "boolean", allowedCallers: "rendererOnly", requiresUserActivation: true, sideEffecting: true },
+  openSpace: { returnType: "void", allowedCallers: "rendererOnly", requiresUserActivation: true, sideEffecting: true },
   getThemeMode: { returnType: "string", allowedCallers: "rendererOrAgent", requiresUserActivation: false },
   computeSummary: { returnType: "object", allowedCallers: "rendererOrAgent", requiresUserActivation: false },
 });
@@ -144,14 +145,66 @@ function byteSize(value) {
 }
 
 /**
+ * Parses a Botkins space deep link (`botkins://space/<id>?panel=<key>`).
+ * Returns `{ space, panel? }` when valid, or `null` otherwise.
+ */
+export function parseSpaceDeepLink(raw) {
+  if (typeof raw !== "string") return null;
+  const s = raw.trim();
+  if (!s || s.length > 2048 || /[\u0000-\u001f]/.test(s)) return null;
+  let parsed;
+  try {
+    parsed = new URL(s);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "botkins:") return null;
+  if (parsed.hostname.toLowerCase() !== "space") return null;
+  const trimmedPath = parsed.pathname.replace(/^\/+|\/+$/g, "");
+  if (!trimmedPath || trimmedPath.includes("/")) return null;
+  let space;
+  try {
+    space = decodeURIComponent(trimmedPath).trim();
+  } catch {
+    return null;
+  }
+  if (!space) return null;
+  const panelRaw = parsed.searchParams.get("panel");
+  const panel = typeof panelRaw === "string" && panelRaw.trim() ? panelRaw.trim() : undefined;
+  return panel ? { space, panel } : { space };
+}
+
+/**
+ * Resolves a space reference (id or name) strictly against the list of spaces the viewer can open.
+ * Matches exact id first, then case-insensitive name (preferring non-builtin or viewer's own built-in space).
+ * Returns `null` when the space is unknown or not accessible to the viewer.
+ */
+export function resolveAccessibleSpace(spaces, reference) {
+  if (typeof reference !== "string") return null;
+  const wanted = reference.trim();
+  if (!wanted || !Array.isArray(spaces) || !spaces.length) return null;
+  const open = spaces.filter((item) => item && typeof item === "object" && typeof item.id === "string" && item.id.trim() && item.can !== null);
+  const byId = open.find((item) => item.id === wanted);
+  if (byId) return byId;
+  const lower = wanted.toLowerCase();
+  return (
+    open.find((item) => typeof item.name === "string" && item.name.toLowerCase() === lower && (!item.builtin || item.mine)) ??
+    open.find((item) => typeof item.name === "string" && item.name.toLowerCase() === lower) ??
+    null
+  );
+}
+
+/**
  * Checks that a URL is safe for external openLink or image display.
+ * When `allowDeepLink` is true (e.g. `openUrl`), valid `botkins://space/<id>?panel=<key>` deep links are allowed.
  * For Video/AudioPlayer inline playback, use `isSafeA2uiMediaUrl`.
  */
-export function isSafeA2uiUrl(raw, { allowDataImage = false } = {}) {
+export function isSafeA2uiUrl(raw, { allowDataImage = false, allowDeepLink = false } = {}) {
   if (typeof raw !== "string") return false;
   const s = raw.trim();
   if (!s || s.length > 4096 || /[\u0000-\u001f]/.test(s)) return false;
   if (/^https?:\/\//i.test(s)) return true;
+  if (allowDeepLink && parseSpaceDeepLink(s) !== null) return true;
   if (allowDataImage && /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(s)) return true;
   return false;
 }
@@ -244,6 +297,24 @@ function validateFunctionCall(v, where, depth = 0) {
           else if (isPlainObject(item) && "@path" in item) validateDataBinding(item, `${where}.args.${ak}[${idx}]`);
         });
       }
+    }
+  }
+  if (v["@call"] === "openSpace") {
+    if (!isPlainObject(v.args)) throw new Error(`${where}.args must be an object with a non-empty "space" string.`);
+    for (const ak of Object.keys(v.args)) {
+      if (ak !== "space" && ak !== "panel") {
+        throw new Error(`${where}.args has unknown openSpace argument "${ak}".`);
+      }
+    }
+    if (v.args.space === undefined) {
+      throw new Error(`${where}.args.space is required for openSpace.`);
+    }
+    validateDynamic(v.args.space, "string", `${where}.args.space`);
+    if (typeof v.args.space === "string" && !v.args.space.trim()) {
+      throw new Error(`${where}.args.space must be a non-empty string.`);
+    }
+    if (v.args.panel !== undefined) {
+      validateDynamic(v.args.panel, "string", `${where}.args.panel`);
     }
   }
 }
@@ -1820,7 +1891,7 @@ export async function executeRendererFunctionCall(callMessage, {
   // Side-effecting functions require confirmation / user activation.
   if (fnName === "openUrl") {
     const url = typeof resolvedArgs.url === "string" ? resolvedArgs.url.trim() : "";
-    if (!isSafeA2uiUrl(url)) {
+    if (!isSafeA2uiUrl(url, { allowDeepLink: true })) {
       return buildRendererFunctionResponseEnvelope({
         functionCallId,
         error: { code: "UNSAFE_URL", message: "Refused unsafe URL." },
@@ -1842,6 +1913,42 @@ export async function executeRendererFunctionCall(callMessage, {
     }
     if (typeof handlers.openUrl === "function") {
       await handlers.openUrl(url);
+    }
+    return buildRendererFunctionResponseEnvelope({ functionCallId, value: null });
+  }
+
+  if (fnName === "openSpace") {
+    const space = typeof resolvedArgs.space === "string" ? resolvedArgs.space.trim() : "";
+    if (!space) {
+      return buildRendererFunctionResponseEnvelope({
+        functionCallId,
+        error: { code: "INVALID_ARGS", message: "openSpace requires a non-empty space string." },
+      });
+    }
+    const panel = typeof resolvedArgs.panel === "string" && resolvedArgs.panel.trim() ? resolvedArgs.panel.trim() : undefined;
+    if (typeof handlers.confirmSideEffect === "function") {
+      const ok = await handlers.confirmSideEffect({ name: fnName, catalogId, args: resolvedArgs });
+      if (!ok) {
+        return buildRendererFunctionResponseEnvelope({
+          functionCallId,
+          error: { code: "USER_DECLINED", message: "User declined opening space." },
+        });
+      }
+    } else if (!userActivated) {
+      return buildRendererFunctionResponseEnvelope({
+        functionCallId,
+        error: { code: "USER_ACTIVATION_REQUIRED", message: "openSpace requires user activation." },
+      });
+    }
+    if (typeof handlers.openSpace === "function") {
+      try {
+        await handlers.openSpace(panel ? { space, panel } : { space });
+      } catch (err) {
+        return buildRendererFunctionResponseEnvelope({
+          functionCallId,
+          error: { code: "SPACE_ACCESS_DENIED", message: err instanceof Error ? err.message : String(err) },
+        });
+      }
     }
     return buildRendererFunctionResponseEnvelope({ functionCallId, value: null });
   }
@@ -2392,6 +2499,7 @@ export function summarizeA2uiSurface(surface) {
         break;
       case "Modal":
         visit(c.trigger, ctx, depth + 1);
+        visit(c.content, ctx, depth + 1);
         break;
       default: {
         // Generic fallback for unknown custom catalog components so they never crash and remain usable.

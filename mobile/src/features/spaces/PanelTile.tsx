@@ -22,9 +22,11 @@ type Props = {
   foot?: string;
   /** Unified merged built-in space: host label shown when 2+ hosts contribute. */
   hostLabel?: string;
+  /** Temporarily highlights this panel when navigated to via openSpace / deep link. */
+  highlighted?: boolean;
 };
 
-export function PanelTile({ panel, spaceId, bot, changed = false, wide = false, foot, hostLabel }: Props) {
+export function PanelTile({ panel, spaceId, bot, changed = false, wide = false, foot, hostLabel, highlighted = false }: Props) {
   const theme = useTheme();
   const { colors, dark } = theme;
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
@@ -116,8 +118,14 @@ export function PanelTile({ panel, spaceId, bot, changed = false, wide = false, 
             gap: gap.xs,
             borderRadius: radius.lg,
             backgroundColor: hasBackdrop ? tint(colors.surface, dark ? 0.62 : 0.84) : colors.surface,
-            borderWidth: StyleSheet.hairlineWidth,
-            borderColor: hasBackdrop ? (dark ? "rgba(255,255,255,0.16)" : "rgba(15,23,42,0.09)") : colors.line,
+            borderWidth: highlighted ? 2 : StyleSheet.hairlineWidth,
+            borderColor: highlighted
+              ? colors.accent
+              : hasBackdrop
+                ? dark
+                  ? "rgba(255,255,255,0.16)"
+                  : "rgba(15,23,42,0.09)"
+                : colors.line,
           },
           lift(theme),
         ]}

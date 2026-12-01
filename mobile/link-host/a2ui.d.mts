@@ -61,7 +61,12 @@ export function getA2uiRendererCapabilities(extraCatalogIds?: string[], inlineCa
   "1.0": { supportedCatalogIds: string[]; inlineCatalogs?: Array<Record<string, any>> };
 };
 
-export function isSafeA2uiUrl(raw: unknown, opts?: { allowDataImage?: boolean }): boolean;
+export function parseSpaceDeepLink(raw: unknown): { space: string; panel?: string } | null;
+export function resolveAccessibleSpace<T extends { id: string; name?: string; builtin?: string; mine?: boolean; can?: string | null }>(
+  spaces: readonly T[] | null | undefined,
+  reference: unknown,
+): T | null;
+export function isSafeA2uiUrl(raw: unknown, opts?: { allowDataImage?: boolean; allowDeepLink?: boolean }): boolean;
 export function isSafeA2uiMediaUrl(raw: unknown): boolean;
 export function sanitizeJsonValue(value: unknown, depth?: number): any;
 export function validateCatalogDefinition(raw: unknown): Record<string, any>;
@@ -115,6 +120,7 @@ export function executeRendererFunctionCall(
     handlers?: {
       confirmSideEffect?: (info: { name: string; catalogId: string; args: Record<string, any> }) => boolean | Promise<boolean>;
       openUrl?: (url: string) => void | Promise<void>;
+      openSpace?: (target: { space: string; panel?: string }) => void | Promise<void>;
       copyToClipboard?: (text: string) => boolean | Promise<boolean>;
       custom?: (info: { name: string; catalogId: string; args: Record<string, any> }) => any | Promise<any>;
     };

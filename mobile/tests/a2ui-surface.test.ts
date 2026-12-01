@@ -12,17 +12,25 @@ type Calls = {
   functions: unknown[][];
   openedLinks: string[];
   openedChats: string[];
+  openedSpaces: Array<{ spaceId: string; panelKey?: string }>;
   audioPlays: string[];
   audioPauses: number;
 };
 
 function makeCalls(): Calls {
-  return { actions: [], functions: [], openedLinks: [], openedChats: [], audioPlays: [], audioPauses: 0 };
+  return { actions: [], functions: [], openedLinks: [], openedChats: [], openedSpaces: [], audioPlays: [], audioPauses: 0 };
 }
 
 let windowSize = { width: 390, height: 844 };
 
-function loadSurface(calls: Calls) {
+function loadSurface(
+  calls: Calls,
+  mockSpaces: Array<{ id: string; name?: string; builtin?: string; mine?: boolean; can?: string | null }> = [
+    { id: "s_mf5nguxqz5", name: "Today", builtin: "today", mine: true, can: "own" },
+    { id: "s_team", name: "Launch Ops", mine: false, can: "view" },
+    { id: "s_secret", name: "Private Vault", mine: false, can: null },
+  ],
+) {
   const iconStubs = new Proxy(
     {},
     {
@@ -67,6 +75,7 @@ function loadSurface(calls: Calls) {
         { id: "bot-alfie", name: "Alfie", role: "Chief of Staff" },
         { id: "bot-gordie", name: "Gordie", role: "Household" },
       ],
+      usePart: (key: string) => (key === "spaces" ? mockSpaces : undefined),
     },
     "@/state/link": {
       chatA2uiAction: (...args: unknown[]) => {
@@ -106,13 +115,16 @@ function loadSurface(calls: Calls) {
     },
     "./navigate": {
       openChat: (id: string) => calls.openedChats.push(id),
+      openSpace: (spaceId: string, panelKey?: string) => calls.openedSpaces.push({ spaceId, panelKey }),
     },
   }) as {
     A2uiSurface: (props: {
       chatId: string;
       surface: A2uiSurfaceData;
       rich: boolean;
+      spaces?: Array<{ id: string; name?: string; builtin?: string; mine?: boolean; can?: string | null }>;
       onOpenChat?: (chatId: string) => void;
+      onOpenSpace?: (spaceId: string, panelKey?: string) => void;
     }) => ReturnType<typeof el>;
   };
 }
@@ -416,6 +428,162 @@ test("Mobile A2uiSurface dispatches callAgentFunction and responds to pendingRen
     calls.functions.some((c) => (c[1] as any)?.kind === "callAgentFunction" && (c[1] as any)?.callFunction?.["@call"] === "computeSummary"),
     "Pressing functionCall button should invoke callAgentFunction over Link",
   );
+});
+
+test("Mobile A2uiSurface Modal with Button trigger opens RNModal directly (no nested Tap) and handles both event and noop actions", async (t) => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+
+  // Exact repro structure: Card > Column > Modal{trigger: Button(event open_brief), content: Text}
+  const modalSurface: A2uiSurfaceData = {
+    surfaceId: "modal-repro-1",
+    version: "1.0",
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+    components: [
+      { id: "root", component: "Card", child: "col" },
+      { id: "col", component: "Column", children: ["m1", "m2"] },
+      { id: "m1", component: "Modal", trigger: "open_btn", content: "brief_text" },
+      { id: "open_btn", component: "Button", child: "open_lbl", variant: "primary", action: { event: { name: "open_brief" } } },
+      { id: "open_lbl", component: "Text", text: "Open brief" },
+      { id: "brief_text", component: "Text", text: "Today's brief details inside modal" },
+      { id: "m2", component: "Modal", trigger: "noop_btn", content: "noop_body" },
+      { id: "noop_btn", component: "Button", child: "noop_lbl", action: { event: { name: "noop" } } },
+      { id: "noop_lbl", component: "Text", text: "Local dialog" },
+      { id: "noop_body", component: "Text", text: "Local dialog body" },
+    ],
+    dataModel: {},
+  };
+
+  const screen = await mount(el(A2uiSurface, { chatId: "chat-1", surface: modalSurface, rich: true }));
+  t.after(screen.unmount);
+
+  const tree = screen.root.root;
+  // Neither Modal with a Button trigger should wrap its trigger in an outer Tap
+  assert.equal(tree.findAllByType("Tap" as never).length, 0, "Modal with Button trigger must not render a nested Tap wrapper");
+  // Initially no Modal is open
+  assert.equal(tree.findAllByType("Modal" as never).length, 0);
+
+  // Tap the trigger Button with event action -> opens Modal AND dispatches event
+  const openBtn = tree.findAllByType("Button" as never).find((b) => b.props.title === "Open brief");
+  assert.ok(openBtn);
+  await act(async () => {
+    openBtn!.props.onPress();
+  });
+  const modals = tree.findAllByType("Modal" as never);
+  assert.equal(modals.length, 1, "Pressing Button trigger must open RNModal");
+  const modalTexts = modals[0].findAllByType("T" as never).map((n) => n.props.children);
+  assert.ok(modalTexts.includes("Today's brief details inside modal"), "Modal content must be rendered");
+  assert.equal(calls.actions.length, 1);
+  assert.equal((calls.actions[0][1] as any).name, "open_brief");
+
+  // Close button dismisses Modal
+  const closeBtn = modals[0].findAllByType("Button" as never).find((b) => b.props.title === "Close");
+  assert.ok(closeBtn);
+  await act(async () => {
+    closeBtn!.props.onPress();
+  });
+  assert.equal(tree.findAllByType("Modal" as never).length, 0);
+
+  // Trigger Button with noop action opens Modal WITHOUT dispatching an event to the bot
+  const noopBtn = tree.findAllByType("Button" as never).find((b) => b.props.title === "Local dialog");
+  assert.ok(noopBtn);
+  await act(async () => {
+    noopBtn!.props.onPress();
+  });
+  assert.equal(tree.findAllByType("Modal" as never).length, 1);
+  assert.equal(calls.actions.length, 1, "Noop trigger action should not send an event to the bot");
+});
+
+test("Mobile A2uiSurface openSpace navigates to accessible spaces with panel key and rejects unknown or forbidden spaces", async (t) => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+
+  const surface: A2uiSurfaceData = {
+    surfaceId: "gordie-brief-card",
+    version: "1.0",
+    catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+    components: [
+      { id: "root", component: "Column", children: ["btn_ok", "btn_name", "btn_deeplink", "btn_forbidden", "btn_unknown"] },
+      {
+        id: "btn_ok",
+        component: "Button",
+        variant: "primary",
+        child: "lbl_ok",
+        action: { functionCall: { "@call": "openSpace", args: { space: "s_mf5nguxqz5", panel: "morning-brief" } } },
+      },
+      { id: "lbl_ok", component: "Text", text: "Open today's brief" },
+      {
+        id: "btn_name",
+        component: "Button",
+        child: "lbl_name",
+        action: { functionCall: { "@call": "openSpace", args: { space: "Launch Ops", panel: "status" } } },
+      },
+      { id: "lbl_name", component: "Text", text: "Open Launch Ops" },
+      {
+        id: "btn_deeplink",
+        component: "Button",
+        child: "lbl_deeplink",
+        action: { functionCall: { "@call": "openUrl", args: { url: "botkins://space/s_mf5nguxqz5?panel=morning-brief" } } },
+      },
+      { id: "lbl_deeplink", component: "Text", text: "Deep link brief" },
+      {
+        id: "btn_forbidden",
+        component: "Button",
+        child: "lbl_forbidden",
+        action: { functionCall: { "@call": "openSpace", args: { space: "s_secret", panel: "vault" } } },
+      },
+      { id: "lbl_forbidden", component: "Text", text: "Forbidden space" },
+      {
+        id: "btn_unknown",
+        component: "Button",
+        child: "lbl_unknown",
+        action: { functionCall: { "@call": "openSpace", args: { space: "s_missing" } } },
+      },
+      { id: "lbl_unknown", component: "Text", text: "Unknown space" },
+    ],
+    dataModel: {},
+  };
+
+  const screen = await mount(el(A2uiSurface, { chatId: "chat-1", surface, rich: true }));
+  t.after(screen.unmount);
+
+  const tree = screen.root.root;
+  const findBtn = (title: string) => tree.findAllByType("Button" as never).find((b) => b.props.title === title)!;
+
+  // 1. Accessible space by id + panel
+  await act(async () => {
+    await findBtn("Open today's brief").props.onPress();
+  });
+  assert.deepEqual(calls.openedSpaces, [{ spaceId: "s_mf5nguxqz5", panelKey: "morning-brief" }]);
+
+  // 2. Accessible space by name + panel
+  await act(async () => {
+    await findBtn("Open Launch Ops").props.onPress();
+  });
+  assert.deepEqual(calls.openedSpaces[1], { spaceId: "s_team", panelKey: "status" });
+
+  // 3. openUrl with botkins://space/<id>?panel=<key> routes through the same ACL + openSpace navigation
+  await act(async () => {
+    await findBtn("Deep link brief").props.onPress();
+  });
+  assert.deepEqual(calls.openedSpaces[2], { spaceId: "s_mf5nguxqz5", panelKey: "morning-brief" });
+  assert.equal(calls.openedLinks.length, 0);
+
+  // 4. Forbidden space (can: null) shows inline error and never navigates
+  await act(async () => {
+    await findBtn("Forbidden space").props.onPress();
+  });
+  assert.equal(calls.openedSpaces.length, 3, "Forbidden space must never trigger navigation");
+  const dangerTexts1 = tree.findAllByType("T" as never).filter((n) => n.props.color === "danger").map((n) => n.props.children);
+  assert.ok(dangerTexts1.some((msg) => typeof msg === "string" && msg.includes("s_secret")), "Inline error should mention forbidden space");
+
+  // 5. Unknown space shows inline error and never navigates
+  await act(async () => {
+    await findBtn("Unknown space").props.onPress();
+  });
+  assert.equal(calls.openedSpaces.length, 3, "Unknown space must never trigger navigation");
+  const dangerTexts2 = tree.findAllByType("T" as never).filter((n) => n.props.color === "danger").map((n) => n.props.children);
+  assert.ok(dangerTexts2.some((msg) => typeof msg === "string" && msg.includes("s_missing")), "Inline error should mention unknown space");
 });
 
 test("Mobile A2uiSurface maps primary, default, and borderless Button variants and child Text labels", async (t) => {

@@ -3,16 +3,17 @@
 import { MenuView } from "@react-native-menu/menu";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { Ellipsis, Pin, PinOff, Plus, Share } from "lucide-react-native";
-import { useEffect } from "react";
-import { Alert, View } from "react-native";
+import { type ComponentRef, useCallback, useEffect, useRef } from "react";
+import { Alert, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { SpaceSummary } from "@/link/types";
 import { useCan, usePart } from "@/state/hooks";
 import { trackResource } from "@/state/ledger";
 import { api, attempt } from "@/state/link";
-import { useApp } from "@/state/store";
+import { showToast, useApp } from "@/state/store";
 import { useAppActive } from "@/state/useAppActive";
 import { EmptyState, IconButton, Loading, Page, space as gap, type TextPromptOptions, useOnShow, useTextPrompt, useTheme } from "@/ui";
+import { resolveAccessibleSpace } from "../../../link-host/a2ui.mjs";
 import { lookingAt, openNewPanel, openShare, setPinned, useSpaces, useSpacesOn } from "./data";
 import { holds, NOTIFY, spaceTitle, whoCanOpen } from "./logic";
 import { SpaceView } from "./SpaceView";
@@ -93,14 +94,26 @@ function AddPanelButton({ space }: { space: SpaceSummary }) {
 }
 
 export default function SpacePage() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, panel } = useLocalSearchParams<{ id: string; panel?: string }>();
   const on = useSpacesOn();
   const synced = useApp((state) => state.synced);
   const spaces = useSpaces();
-  const space = spaces.find((one) => one.id === id);
+  const space = resolveAccessibleSpace(spaces, id);
   const projects = usePart("projects");
   const shown = useOnShow();
   const active = useAppActive(shown);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const deniedToastForRef = useRef("");
+  const scrollToPanelY = useCallback((y: number) => {
+    scrollRef.current?.scrollTo({ y: Math.max(0, y - 24), animated: true });
+  }, []);
+  // Surface a clear error toast when a deep link targets an unknown or forbidden space.
+  useEffect(() => {
+    if (!on || !synced || space || !id) return;
+    if (deniedToastForRef.current === id) return;
+    deniedToastForRef.current = id;
+    showToast(`Space "${id}" isn't available or you don't have access to it.`, "error");
+  }, [on, synced, space, id]);
   // The computer is told who is looking, so others see it and no alert is sent about what is on screen.
   // It forgets after a while, so the page says it again — only while visible and the app is active.
   useEffect(() => {
@@ -124,13 +137,13 @@ export default function SpacePage() {
         <EmptyState title="Update the app on your computer" />
       </Page>
     );
-  if (!space) return <Page title="Space">{synced ? <EmptyState title="This space no longer exists." /> : <Loading />}</Page>;
+  if (!space) return <Page title="Space">{synced ? <EmptyState title="Space unavailable" text="This space doesn't exist or you don't have access to it." /> : <Loading />}</Page>;
   const project = space.projectId ? projects?.find((one) => one.id === space.projectId)?.name : undefined;
   return (
     <View style={{ flex: 1 }}>
-      <Page title={spaceTitle(space)} caption={[whoCanOpen(space), project].filter(Boolean).join(" · ")} contentStyle={{ paddingBottom: 96 }}>
+      <Page scrollRef={scrollRef} title={spaceTitle(space)} caption={[whoCanOpen(space), project].filter(Boolean).join(" · ")} contentStyle={{ paddingBottom: 96 }}>
         <Stack.Screen options={{ headerRight: () => <BarButtons space={space} spaces={spaces} /> }} />
-        <SpaceView space={space} />
+        <SpaceView space={space} focusPanelKey={panel} onFocusPanelY={scrollToPanelY} />
       </Page>
       <AddPanelButton space={space} />
     </View>

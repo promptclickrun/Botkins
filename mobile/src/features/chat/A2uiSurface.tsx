@@ -60,7 +60,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Image, Modal as RNModal, ScrollView, StyleSheet, Switch, TextInput, useWindowDimensions, View } from "react-native";
 import { Svg, Circle, Line, Polyline } from "react-native-svg";
 import type { A2uiActionPayload, A2uiComponent, A2uiFunctionRpcPayload, A2uiSurface as A2uiSurfaceData } from "@/link/types";
-import { type AvatarState, useBots } from "@/state/hooks";
+import { type AvatarState, useBots, usePart } from "@/state/hooks";
 import { chatA2uiAction, chatA2uiFunction } from "@/state/link";
 import { openLink } from "@/ui/LinkHold";
 import { Badge, BotAvatar, Button, radius, space, T, Tap, useTheme } from "@/ui";
@@ -77,6 +77,8 @@ import {
   isSafeA2uiUrl,
   lookupCatalogFunction,
   normalizeA2uiTable,
+  parseSpaceDeepLink,
+  resolveAccessibleSpace,
   stackA2uiTable,
   resolveActionEvent,
   resolveDynamicBoolean,
@@ -87,7 +89,7 @@ import {
   setDataAtPointer,
   summarizeA2uiSurface,
 } from "../../../link-host/a2ui.mjs";
-import { openChat } from "./navigate";
+import { openChat, openSpace } from "./navigate";
 
 // Single active media coordinator across all A2UI surfaces on the phone.
 let activeMediaStop: (() => void) | null = null;
@@ -162,16 +164,40 @@ const ICON_MAP: Record<string, typeof Info> = {
 type RenderCtx = {
   scopePath: string;
   itemIndex?: number;
+  modalOpener?: () => void;
+};
+
+type AccessibleSpace = {
+  id: string;
+  name?: string;
+  builtin?: string;
+  mine?: boolean;
+  can?: string | null;
 };
 
 type Props = {
   chatId: string;
   surface: A2uiSurfaceData;
   rich: boolean;
+  spaces?: AccessibleSpace[];
   onOpenChat?: (chatId: string) => void;
+  onOpenSpace?: (spaceId: string, panelKey?: string) => void;
   onAction?: (chatId: string, payload: A2uiActionPayload) => Promise<unknown>;
   onFunctionRpc?: (chatId: string, payload: A2uiFunctionRpcPayload) => Promise<unknown>;
 };
+
+function isNoopA2uiAction(actionObj: any): boolean {
+  if (!actionObj || typeof actionObj !== "object") return true;
+  if (actionObj.functionCall && typeof actionObj.functionCall === "object") {
+    const name = typeof actionObj.functionCall["@call"] === "string" ? actionObj.functionCall["@call"].trim() : "";
+    return !name || name === "noop";
+  }
+  if (actionObj.event && typeof actionObj.event === "object") {
+    const name = typeof actionObj.event.name === "string" ? actionObj.event.name.trim() : "";
+    return !name || name === "noop";
+  }
+  return true;
+}
 
 function boundPathOf(v: unknown, scopePath: string): string | null {
   if (v && typeof v === "object" && !Array.isArray(v) && typeof (v as Record<string, unknown>)["@path"] === "string") {
@@ -413,9 +439,11 @@ function MobileInlineVideoPlayer({ url, posterUrl, description }: { url: string;
   );
 }
 
-export function A2uiSurface({ chatId, surface, rich, onOpenChat, onAction, onFunctionRpc }: Props) {
+export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc }: Props) {
   const { colors, dark } = useTheme();
   const bots = useBots();
+  const storeSpaces = usePart?.("spaces") ?? [];
+  const accessibleSpaces = spacesProp ?? storeSpaces;
   const screen = useWindowDimensions();
   const portrait = screen.height >= screen.width;
   const [dataModel, setDataModel] = useState<Record<string, unknown>>(() => structuredClone(surface.dataModel ?? {}));
@@ -459,8 +487,14 @@ export function A2uiSurface({ chatId, surface, rich, onOpenChat, onAction, onFun
             userActivated: false,
             handlers: {
               openUrl: (u) => {
+                const spaceLink = parseSpaceDeepLink(u);
+                if (spaceLink) {
+                  handleOpenSpace(spaceLink.space, spaceLink.panel);
+                  return;
+                }
                 if (isSafeA2uiUrl(u)) openLink(u);
               },
+              openSpace: ({ space, panel }) => handleOpenSpace(space, panel),
             },
           },
         );
@@ -490,6 +524,22 @@ export function A2uiSurface({ chatId, surface, rich, onOpenChat, onAction, onFun
     });
   };
 
+  const handleOpenSpace = (spaceRef: unknown, panelRaw?: unknown) => {
+    const ref = typeof spaceRef === "string" ? spaceRef.trim() : "";
+    if (!ref) {
+      setError("Missing space target.");
+      return;
+    }
+    const panel = typeof panelRaw === "string" && panelRaw.trim() ? panelRaw.trim() : undefined;
+    const resolved = resolveAccessibleSpace(accessibleSpaces, ref);
+    if (!resolved) {
+      setError(`Space "${ref}" was not found or you don't have access to it.`);
+      return;
+    }
+    setError("");
+    (onOpenSpace ?? openSpace)(resolved.id, panel);
+  };
+
   const triggerAction = async (comp: A2uiComponent, actionObj: any, ctx: RenderCtx) => {
     if (!actionObj || typeof actionObj !== "object") return;
     if (actionObj.functionCall) {
@@ -498,7 +548,18 @@ export function A2uiSurface({ chatId, surface, rich, onOpenChat, onAction, onFun
       const catalogId = fn.catalogId || comp["@catalogId"] || surface.catalogId || A2UI_BASIC_CATALOG_ID;
       if (fnName === "openUrl") {
         const url = resolveDynamicString(fn.args?.url, dataModel, ctx);
+        const spaceLink = parseSpaceDeepLink(url);
+        if (spaceLink) {
+          handleOpenSpace(spaceLink.space, spaceLink.panel);
+          return;
+        }
         if (isSafeA2uiUrl(url)) openLink(url);
+        return;
+      }
+      if (fnName === "openSpace") {
+        const rawSpace = resolveDynamicValue(fn.args?.space, dataModel, ctx);
+        const rawPanel = fn.args?.panel !== undefined ? resolveDynamicValue(fn.args.panel, dataModel, ctx) : undefined;
+        handleOpenSpace(rawSpace, rawPanel);
         return;
       }
       const found = lookupCatalogFunction(fnName, catalogId, {
@@ -1359,8 +1420,11 @@ export function A2uiSurface({ chatId, surface, rich, onOpenChat, onAction, onFun
       case "Button": {
         const variant = comp.variant === "primary" ? "primary" : comp.variant === "borderless" ? "ghost" : "secondary";
         const label = typeof comp.child === "string" ? labelOfChild(comp.child, ctx) : "";
+        const fnName = (comp.action as any)?.functionCall?.["@call"];
+        const isClientNav = fnName === "openUrl" || fnName === "openSpace" || fnName === "copyToClipboard";
+        const hasModalOpener = typeof ctx.modalOpener === "function";
         const checkErrs = evaluateChecks(comp, dataModel, ctx);
-        const disabled = busyId !== null || checkErrs.length > 0;
+        const disabled = (!hasModalOpener && !isClientNav && busyId !== null) || checkErrs.length > 0;
         return (
           <Button
             title={label || (comp.action as any)?.event?.name || (comp.action as any)?.functionCall?.["@call"] || "Action"}
@@ -1369,7 +1433,10 @@ export function A2uiSurface({ chatId, surface, rich, onOpenChat, onAction, onFun
             loading={busyId === comp.id}
             disabled={disabled}
             accessibilityLabel={a11yLabel || label || "Action"}
-            onPress={() => void triggerAction(comp, comp.action, ctx)}
+            onPress={() => {
+              if (ctx.modalOpener) ctx.modalOpener();
+              if (!isNoopA2uiAction(comp.action)) void triggerAction(comp, comp.action, ctx);
+            }}
           />
         );
       }
@@ -1635,11 +1702,19 @@ export function A2uiSurface({ chatId, surface, rich, onOpenChat, onAction, onFun
         const triggerId = typeof comp.trigger === "string" ? comp.trigger : "";
         const contentId = typeof comp.content === "string" ? comp.content : "";
         const isOpen = openModalId === comp.id;
+        const openModal = () => setOpenModalId(comp.id);
+        const triggerComp = byId.get(triggerId);
+        const triggerCtx: RenderCtx = { ...ctx, modalOpener: openModal };
+        const contentCtx: RenderCtx = { ...ctx, modalOpener: undefined };
         return (
           <View style={flexStyle}>
-            <Tap onPress={() => setOpenModalId(comp.id)} accessibilityLabel={a11yLabel || "Open modal"}>
-              {renderNode(triggerId, ctx, depth + 1)}
-            </Tap>
+            {triggerComp?.component === "Button" ? (
+              renderNode(triggerId, triggerCtx, depth + 1)
+            ) : (
+              <Tap onPress={openModal} accessibilityLabel={a11yLabel || "Open modal"}>
+                {renderNode(triggerId, triggerCtx, depth + 1)}
+              </Tap>
+            )}
             {isOpen && (
               <RNModal visible transparent animationType="fade" onRequestClose={() => setOpenModalId(null)}>
                 <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.5)", justifyContent: "center", padding: space.lg }}>
@@ -1647,7 +1722,7 @@ export function A2uiSurface({ chatId, surface, rich, onOpenChat, onAction, onFun
                     <View style={{ alignItems: "flex-end" }}>
                       <Button title="Close" variant="secondary" size="sm" onPress={() => setOpenModalId(null)} accessibilityLabel="Close dialog" />
                     </View>
-                    {renderNode(contentId, ctx, depth + 1)}
+                    {renderNode(contentId, contentCtx, depth + 1)}
                   </View>
                 </View>
               </RNModal>

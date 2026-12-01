@@ -6,11 +6,14 @@
 // recognized. A press held as long as a hold is not a tap (`isTap`): a finger lifted after the
 // drawer opened must not also open the link.
 import * as Clipboard from "expo-clipboard";
+import { type Href, router } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef } from "react";
 import { Share, View } from "react-native";
 import { GestureDetector, useLongPressGesture } from "react-native-gesture-handler";
-import { showToast } from "@/state/store";
+import { spaceRoute } from "@/features/spaces/logic";
+import { showToast, useApp } from "@/state/store";
+import { parseSpaceDeepLink, resolveAccessibleSpace } from "../../link-host/a2ui.mjs";
 import { haptic } from "./haptics";
 import { isWebLink, linkText, linkTitle } from "./linkMenu";
 import { HOLD_MS, InHoldMenu } from "./Tap";
@@ -24,6 +27,17 @@ const RELEASE_MS = 250;
 const nothing = () => {};
 
 export function openLink(url: string) {
+  const spaceLink = parseSpaceDeepLink(url);
+  if (spaceLink) {
+    const spaces = useApp.getState().parts.spaces ?? [];
+    const resolved = resolveAccessibleSpace(spaces, spaceLink.space);
+    if (!resolved) {
+      showToast(`Space "${spaceLink.space}" isn't available or you don't have access to it.`, "error");
+      return;
+    }
+    router.push(spaceRoute(resolved.id, undefined, spaceLink.panel) as unknown as Href);
+    return;
+  }
   if (!isWebLink(url)) return;
   void WebBrowser.openBrowserAsync(url).catch(() => {});
 }

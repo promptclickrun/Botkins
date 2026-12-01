@@ -2,7 +2,7 @@
 // as cards (PanelTile: a title and the one thing each says, nothing running) until the person sets
 // the space to Open; then small ones sit two up and an app runs right in its card.
 import { Maximize2 } from "lucide-react-native";
-import { type ReactNode, useEffect, useMemo } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { ItemCard } from "@/features/today/Today";
 import type { Bot, PanelView, SpaceSummary } from "@/link/types";
@@ -20,14 +20,48 @@ const VIEWS: { value: "cards" | "open"; label: string }[] = [
   { value: "open", label: "Open" },
 ];
 
-function Card({ children }: { children: ReactNode }) {
+function Card({ children, highlighted = false }: { children: ReactNode; highlighted?: boolean }) {
   const theme = useTheme();
   const { colors } = theme;
-  return <View style={[{ flex: 1, minWidth: 0, padding: space.lg, gap: space.md, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line }, lift(theme)]}>{children}</View>;
+  return (
+    <View
+      style={[
+        {
+          flex: 1,
+          minWidth: 0,
+          padding: space.lg,
+          gap: space.md,
+          borderRadius: radius.lg,
+          backgroundColor: colors.surface,
+          borderWidth: highlighted ? 2 : StyleSheet.hairlineWidth,
+          borderColor: highlighted ? colors.accent : colors.line,
+        },
+        lift(theme),
+      ]}
+    >
+      {children}
+    </View>
+  );
 }
 
 /** A panel in its space. Its heading opens it; an app panel runs right here. `half`: it shares its row with another small panel. */
-export function PanelCard({ panel, bot, changed, half, space: summary, hostLabel }: { panel: PanelView; bot?: Bot; changed: boolean; half: boolean; space: SpaceSummary; hostLabel?: string }) {
+export function PanelCard({
+  panel,
+  bot,
+  changed,
+  half,
+  space: summary,
+  hostLabel,
+  highlighted = false,
+}: {
+  panel: PanelView;
+  bot?: Bot;
+  changed: boolean;
+  half: boolean;
+  space: SpaceSummary;
+  hostLabel?: string;
+  highlighted?: boolean;
+}) {
   const { colors } = useTheme();
   const canUse = useCan("today", "use");
   const spaceId = summary.id;
@@ -40,7 +74,7 @@ export function PanelCard({ panel, bot, changed, half, space: summary, hostLabel
   };
   const label = panel.title + (hostLabel ? ", on " + hostLabel : "") + (changed ? ", changed" : "") + ", open";
   return (
-    <Card>
+    <Card highlighted={highlighted}>
       {half ? (
         <Tap onPress={open} feel="select" sink={0.98} accessibilityLabel={label} style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 28 }}>
           <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
@@ -85,19 +119,62 @@ export function PanelCard({ panel, bot, changed, half, space: summary, hostLabel
  * A space's content, on its own page: being here counts as seen (its dots clear the next time). A
  * panel opened on its own loses its dot at once.
  */
-export function SpaceView({ space: summary }: { space: SpaceSummary }) {
+export function SpaceView({
+  space: summary,
+  focusPanelKey,
+  onFocusPanelY,
+}: {
+  space: SpaceSummary;
+  focusPanelKey?: string;
+  onFocusPanelY?: (y: number) => void;
+}) {
   const { content, error, loading, retry } = useSpaceContent(summary.id);
   const allBots = useBots();
   const canCreate = useCan("today", "create");
   const bots = useMemo(() => new Map(allBots.map((bot) => [bot.id, bot])), [allBots]);
   const open = useSpaceOpen(summary.id);
   const rev = content?.rev;
+  const [highlightedPanelId, setHighlightedPanelId] = useState<string | null>(null);
+  const handledFocusRef = useRef("");
+  const scrolledFocusRef = useRef("");
+  const panelYRef = useRef<Map<string, number>>(new Map());
   useEffect(() => {
     // Seen once its content is on screen; again when it changes while the person is here.
     if (rev !== undefined) markSeen(summary.id);
   }, [rev, summary.id]);
 
   const panels = useMemo(() => (content?.panels ?? []).filter((panel) => !panel.hidden), [content]);
+  useEffect(() => {
+    if (!focusPanelKey || !content) return;
+    const wanted = focusPanelKey.trim();
+    if (!wanted) return;
+    const token = `${summary.id}:${wanted}`;
+    if (handledFocusRef.current === token) return;
+    const target = panels.find((p) => p.key === wanted) ?? panels.find((p) => p.id === wanted);
+    if (!target) return;
+    handledFocusRef.current = token;
+    scrolledFocusRef.current = "";
+    setHighlightedPanelId(target.id);
+    const knownY = panelYRef.current.get(target.id);
+    if (knownY !== undefined && onFocusPanelY) {
+      scrolledFocusRef.current = target.id;
+      onFocusPanelY(knownY);
+    }
+    const timer = setTimeout(() => {
+      setHighlightedPanelId((cur) => (cur === target.id ? null : cur));
+    }, 3500);
+    return () => clearTimeout(timer);
+  }, [focusPanelKey, content, panels, summary.id, onFocusPanelY]);
+
+  const recordRowLayout = (rowPanels: PanelView[], y: number) => {
+    for (const p of rowPanels) {
+      panelYRef.current.set(p.id, y);
+      if (highlightedPanelId === p.id && scrolledFocusRef.current !== p.id && onFocusPanelY) {
+        scrolledFocusRef.current = p.id;
+        onFocusPanelY(y);
+      }
+    }
+  };
   const cards = useMemo(() => (content?.cards ?? []).filter((card) => card.status === "open").sort((a, b) => Number(a.read) - Number(b.read) || b.createdAt - a.createdAt), [content]);
   // Host labels on panels are shown only when 2+ hosts contribute to this merged space.
   const panelHostCount = useMemo(() => new Set(panels.map((p) => p.hostId).filter(Boolean)).size, [panels]);
@@ -139,9 +216,22 @@ export function SpaceView({ space: summary }: { space: SpaceSummary }) {
       {!open && (
         <TwoUp>
           {panelRows(panels).map((row) => (
-            <View key={row.map((panel) => panel.id).join("+")} style={{ flexDirection: "row", gap: space.md }}>
+            <View
+              key={row.map((panel) => panel.id).join("+")}
+              onLayout={(e) => recordRowLayout(row, e.nativeEvent.layout.y)}
+              style={{ flexDirection: "row", gap: space.md }}
+            >
               {row.map((panel) => (
-                <PanelTile key={panel.id} panel={panel} spaceId={summary.id} bot={bots.get(panel.botId)} changed={changed.has(panel.id)} wide={row.length === 1 && panel.size !== "small"} hostLabel={showPanelHosts ? panel.hostName : undefined} />
+                <PanelTile
+                  key={panel.id}
+                  panel={panel}
+                  spaceId={summary.id}
+                  bot={bots.get(panel.botId)}
+                  changed={changed.has(panel.id)}
+                  wide={row.length === 1 && panel.size !== "small"}
+                  hostLabel={showPanelHosts ? panel.hostName : undefined}
+                  highlighted={highlightedPanelId === panel.id}
+                />
               ))}
               {/* A small panel alone in its row keeps a card's width. */}
               {row.length === 1 && row[0].size === "small" && <View style={{ flex: 1 }} />}
@@ -152,11 +242,36 @@ export function SpaceView({ space: summary }: { space: SpaceSummary }) {
       {/* Open, with room: two panels to a row whatever their size (an even split at the Duo's fold); small ones share a row otherwise. */}
       {open && <TwoUp>
         {wide
-          ? panels.map((panel) => <PanelCard key={panel.id} panel={panel} bot={bots.get(panel.botId)} changed={changed.has(panel.id)} half={false} space={summary} hostLabel={showPanelHosts ? panel.hostName : undefined} />)
+          ? panels.map((panel) => (
+              <View key={panel.id} onLayout={(e) => recordRowLayout([panel], e.nativeEvent.layout.y)}>
+                <PanelCard
+                  panel={panel}
+                  bot={bots.get(panel.botId)}
+                  changed={changed.has(panel.id)}
+                  half={false}
+                  space={summary}
+                  hostLabel={showPanelHosts ? panel.hostName : undefined}
+                  highlighted={highlightedPanelId === panel.id}
+                />
+              </View>
+            ))
           : panelRows(panels).map((row) => (
-              <View key={row.map((panel) => panel.id).join("+")} style={{ flexDirection: "row", gap: space.md }}>
+              <View
+                key={row.map((panel) => panel.id).join("+")}
+                onLayout={(e) => recordRowLayout(row, e.nativeEvent.layout.y)}
+                style={{ flexDirection: "row", gap: space.md }}
+              >
                 {row.map((panel) => (
-                  <PanelCard key={panel.id} panel={panel} bot={bots.get(panel.botId)} changed={changed.has(panel.id)} half={row.length > 1} space={summary} hostLabel={showPanelHosts ? panel.hostName : undefined} />
+                  <PanelCard
+                    key={panel.id}
+                    panel={panel}
+                    bot={bots.get(panel.botId)}
+                    changed={changed.has(panel.id)}
+                    half={row.length > 1}
+                    space={summary}
+                    hostLabel={showPanelHosts ? panel.hostName : undefined}
+                    highlighted={highlightedPanelId === panel.id}
+                  />
                 ))}
               </View>
             ))}

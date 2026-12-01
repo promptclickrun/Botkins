@@ -12,7 +12,7 @@ Both catalogs are advertised in `render_ui` and in Link `Meta.a2uiRendererCapabi
    - **Inputs & Actions:** `Button`, `TextField`, `CheckBox`, `ChoicePicker`, `Slider`, `DateTimeInput`
 2. **Botkins Catalog v1** (`https://botkins.app/a2ui/catalog/v1.json`, mirrored in `desktop/desktop/link/a2ui-botkins-catalog.json` and `mobile/link-host/a2ui-botkins-catalog.json`):
    - `BotAvatar`, `Badge`, `StatusBadge`, `Metric`, `Progress`, `Chart` (`bar` and `line`), `Table`, `TaskCard`, `ApprovalCard`
-   - Functions: `copyToClipboard`, `getThemeMode`, `computeSummary`
+   - Functions: `copyToClipboard`, `openSpace` (`{ space, panel? }`), `getThemeMode`, `computeSummary`
 3. **Custom & Inline Catalogs:**
    - Mix components from multiple catalogs in one surface via `createSurface.catalogId` and per-component `@catalogId`.
    - Attach inline catalog definitions (`$schema`, `$id`, `catalogId`, `components`, `functions`) via `render_ui({ messages, inlineCatalogs })`.
@@ -32,7 +32,7 @@ Botkins supports bidirectional A2UI v1.0 function RPC over Link (`chat.a2uiFunct
 
 - **Agent → Renderer (`callRendererFunction` → `rendererFunctionResponse`):**
   - The renderer executes only functions declared in active catalogs (`Basic`, `Botkins`, or inline catalogs).
-  - Side-effecting functions (`openUrl`, `copyToClipboard`) still require explicit confirmation / user activation.
+  - Side-effecting functions (`openUrl`, `openSpace`, `copyToClipboard`) still require explicit confirmation / user activation.
   - Responses are validated against the declared `returnType`, correlated by `functionCallId`, idempotent on replay, and timed out cleanly if unanswered.
 - **Renderer → Agent (`callAgentFunction` → `agentFunctionResponse`):**
   - Routes to a workflow resume/trigger (for workflow-backed surfaces) or a follow-up bot turn with arguments framed as untrusted user data.

@@ -2446,6 +2446,8 @@ declare global {
       cancelTeamJoin(id: string): Promise<void>;
       /** A join link received by the operating system before this window opened. */
       takeTeamJoin(): Promise<string | null>;
+      /** A space deep link (`botkins://space/<id>?panel=<key>`) received before this window opened. */
+      takeOpenSpace(): Promise<{ space: string; panel?: string } | null>;
       /** The owner view of this computer's team, managed by Settings › Team. */
       team(): Promise<OwnerTeam>;
       /** Who started a chat ("owner" or a member's id) and who was invited into it. */
@@ -2527,6 +2529,7 @@ declare global {
       onOpenChat(fn: (chatId: string) => void): () => void;
       onOpenSettings(fn: (tab: string) => void): () => void;
       onTeamJoin(fn: (url: string) => void): () => void;
+      onOpenSpace(fn: (target: { space: string; panel?: string }) => void): () => void;
     };
   }
 }
