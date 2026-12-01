@@ -91,11 +91,12 @@ function startFakeLinkServer(state) {
           const params = new URLSearchParams(rawBody);
           assert.equal(params.get("client_id"), DEFAULT_LINK_CLIENT_ID);
           assert.equal(params.has("client_secret"), false, "device flow must never send client_secret");
+          const verificationBase = state.verificationBaseUrl || "https://app.link.com/device";
           return send(200, {
             device_code: SENTINEL_DEVICE,
             user_code: "BOTK-1234",
-            verification_uri: "https://login.link.com/device",
-            verification_uri_complete: "https://login.link.com/device?user_code=BOTK-1234",
+            verification_uri: verificationBase,
+            verification_uri_complete: `${verificationBase}?user_code=BOTK-1234`,
             expires_in: 600,
             interval: 1,
           });
@@ -814,6 +815,7 @@ test("Real LinkHost + createRuntime wire paymentInspect/paymentLptFill, advertis
 
 test("URL host pinning rejects non-Link, lookalike, http, and javascript URLs everywhere (High #6)", () => {
   assert.equal(validateLinkExternalUrl("https://app.link.com/approve/1", LINK_APPROVAL_HOSTS), "https://app.link.com/approve/1");
+  assert.equal(validateLinkExternalUrl("https://app.link.com/device?code=1", LINK_VERIFICATION_HOSTS), "https://app.link.com/device?code=1");
   assert.equal(validateLinkExternalUrl("https://login.link.com/device?code=1", LINK_VERIFICATION_HOSTS), "https://login.link.com/device?code=1");
 
   for (const bad of [
@@ -828,6 +830,11 @@ test("URL host pinning rejects non-Link, lookalike, http, and javascript URLs ev
       () => validateLinkExternalUrl(bad, LINK_APPROVAL_HOSTS),
       { code: "untrusted_link_url" },
       `must reject ${bad}`,
+    );
+    assert.throws(
+      () => validateLinkExternalUrl(bad, LINK_VERIFICATION_HOSTS),
+      { code: "untrusted_link_url" },
+      `verification must reject ${bad}`,
     );
   }
 
