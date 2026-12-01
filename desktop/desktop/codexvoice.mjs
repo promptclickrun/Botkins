@@ -23,6 +23,9 @@ import { StdioRpc, cliEnv } from "./providers/cli.mjs";
 const NAMESPACE = "botkins";
 const ANSWER_MS = 20_000;
 const VOICES_FRESH_MS = 10 * 60_000;
+const PREVIEW_MAX_MS = 25_000;
+const PREVIEW_VOICE_RULES =
+  "You are demonstrating your voice. Wait until a sample sentence is sent, then read that exact sentence aloud naturally once and stop. Do not add commentary, greetings, or follow-up questions.";
 // Codex's own tools, all off: the voice's thread only relays to the bot.
 const NO_FEATURES = {
   shell_tool: false,
@@ -268,6 +271,99 @@ export class CodexVoice {
     }
   }
   /**
+   * Starts a short, zero-tool, read-only WebRTC voice session solely to preview a Codex voice.
+   * Uses a receive-only offer from the client (no microphone needed) and auto-stops after PREVIEW_MAX_MS.
+   */
+  async preview({ sdp, voice } = {}) {
+    const id = "codex-preview-" + randomUUID();
+    const session = { id, threadId: null, rpc: null, dir: null, ended: false, preview: true, watchdog: null };
+    this.sessions.set(id, session);
+    try {
+      session.dir = await mkdtemp(join(tmpdir(), "botkins-voice-preview-"));
+      const rpc = (session.rpc = await this.connect());
+      let answer;
+      const answered = new Promise((resolve, reject) => (answer = { resolve, reject }));
+      answered.catch(() => {});
+      rpc.onNotification((method, params) => {
+        if (!method.startsWith("thread/realtime/") || !session.threadId || params?.threadId !== session.threadId) return;
+        if (method === "thread/realtime/sdp" && typeof params.sdp === "string") answer.resolve(params.sdp);
+        else if (method === "thread/realtime/error") {
+          const message = String(params.message ?? "Codex reported an error.");
+          this.log("Codex voice preview error: " + message);
+          answer.reject(new Error(message));
+          this.closed(session, "Codex ended the voice preview.");
+        } else if (method === "thread/realtime/closed") {
+          answer.reject(new Error("Codex closed the voice preview."));
+          this.closed(session, null);
+        }
+      });
+      rpc.onRequest(async () => {
+        throw Object.assign(new Error("Voice previews have no tools."), { code: -32601 });
+      });
+      rpc.exited?.then(() => this.closed(session, session.ended ? null : "Codex stopped."));
+      await rpc.request("initialize", { clientInfo: { name: "botkins-voice", title: "Botkins voice", version: "1" }, capabilities: { experimentalApi: true } }, 30_000);
+      rpc.notify("initialized");
+      const config = await rpc.request("config/read", { includeLayers: false }, 15_000).catch(() => null);
+      const servers = Object.keys(config?.config?.mcp_servers ?? {});
+      const started = await rpc.request(
+        "thread/start",
+        {
+          cwd: session.dir,
+          ephemeral: true,
+          persistSession: false,
+          sandbox: "read-only",
+          approvalPolicy: "never",
+          dynamicTools: [],
+          baseInstructions: PREVIEW_VOICE_RULES,
+          config: {
+            web_search: "disabled",
+            mcp_servers: Object.fromEntries(servers.map((s) => [s, { enabled: false }])),
+            features: NO_FEATURES,
+            agents: { enabled: false },
+          },
+        },
+        30_000,
+      );
+      let usable = false;
+      if (voice) {
+        if (this.voiceList && Date.now() - this.voiceList.time < VOICES_FRESH_MS) {
+          usable = this.voiceList.list.some((item) => item.id === voice);
+        } else {
+          const listed = await rpc.request("thread/realtime/listVoices", {}, 15_000).catch(() => null);
+          const ids = Array.isArray(listed?.voices?.v3) ? listed.voices.v3.filter((v) => typeof v === "string" && v) : [];
+          if (ids.length) this.voiceList = { time: Date.now(), list: ids.map((v) => ({ id: v, name: v.charAt(0).toUpperCase() + v.slice(1) })) };
+          usable = ids.includes(voice);
+        }
+      }
+      session.threadId = started?.thread?.id;
+      if (!session.threadId) throw new Error("Codex didn't start a thread.");
+      await rpc.request(
+        "thread/realtime/start",
+        {
+          threadId: session.threadId,
+          outputModality: "audio",
+          transport: { type: "webrtc", sdp },
+          version: "v3",
+          includeStartupContext: false,
+          delegationAckFiller: false,
+          realtimeStartInstructions: PREVIEW_VOICE_RULES,
+          initialItems: [{ role: "developer", text: PREVIEW_VOICE_RULES }],
+          ...(usable && { voice }),
+        },
+        30_000,
+      );
+      const timer = setTimeout(() => answer.reject(new Error("Codex didn't answer in time.")), ANSWER_MS);
+      const remote = await answered.finally(() => clearTimeout(timer));
+      session.watchdog = setTimeout(() => void this.stop(session), PREVIEW_MAX_MS);
+      session.watchdog.unref?.();
+      return { sdp: remote, id };
+    } catch (error) {
+      this.log("Codex voice preview: " + (error?.message ?? error));
+      void this.stop(session);
+      throw error;
+    }
+  }
+  /**
    * Puts words into a session's conversation outside a tool call, for the voice to act on: the
    * bot's answer to a request that outlasted its tool call. False when the session is gone.
    */
@@ -290,6 +386,10 @@ export class CodexVoice {
   async stop(session) {
     if (session.ended) return;
     session.ended = true;
+    if (session.watchdog) {
+      clearTimeout(session.watchdog);
+      session.watchdog = null;
+    }
     this.sessions.delete(session.id);
     const { rpc, threadId, dir } = session;
     if (rpc && threadId) await rpc.request("thread/realtime/stop", { threadId }, 10_000).catch(() => {});

@@ -531,6 +531,7 @@ for (const name of [
   "voiceOptions",
   "transcribe",
   "speak",
+  "previewLiveVoice",
   "startDictation",
   "startLiveVoice",
   "liveVoiceTranscript",

@@ -5,7 +5,8 @@ import type { DeskVoiceSettings, LiveProvider, SttProvider, State, TtsProvider, 
 import { Group, Row, SwitchRow, errorText } from "./SettingsRows";
 import { stopCancel } from "./SkillsSettings";
 import { Choices } from "./Preferences";
-import { readAloud, systemVoices, useReading } from "./voice";
+import { canPreviewLiveProvider, previewLiveVoice, readAloud, stopReading, systemVoices, useReading } from "./voice";
+import { providerLack } from "./botVoice";
 import "./voice.css";
 
 const api = window.botkins;
@@ -277,6 +278,7 @@ export default function VoiceSettings({ state }: { state: State }) {
   const [platform, setPlatform] = useState("");
   const [deviceVoices, setDeviceVoices] = useState<{ id: string; name: string }[]>([]);
   const reading = useReading();
+  useEffect(() => () => stopReading(), [page]);
   const load = () =>
     api
       .voiceSettings()
@@ -451,7 +453,7 @@ export default function VoiceSettings({ state }: { state: State }) {
             {reading.key === "voice-sample" ? "Stop" : "Play a sample"}
           </button>
         }
-        footer={reading.error ? <span className="error-text" role="alert">{reading.error}</span> : undefined}
+        footer={reading.error && reading.errorKey === "voice-sample" ? <span className="error-text" role="alert">{reading.error}</span> : undefined}
       >
         <Pick
           label="Text to speech"
@@ -496,7 +498,29 @@ export default function VoiceSettings({ state }: { state: State }) {
       )}
 
       {page === "live" && (
-      <Group title="Live voice" footer="Press the Live Voice button where Send is when the message box is empty. Talk, and the bot answers out loud.">
+      <Group
+        title="Live voice"
+        actions={
+          canPreviewLiveProvider(s.live.provider) && !providerLack("live", s.live.provider, s) ? (
+            <button
+              type="button"
+              className="set-button"
+              aria-label={reading.key === "voice-live-sample" ? "Stop the live voice sample" : "Play a live voice sample"}
+              onClick={() => void previewLiveVoice("voice-live-sample", { provider: s.live.provider!, ...(s.live.voice && { voice: s.live.voice }) })}
+            >
+              {reading.key === "voice-live-sample" ? <Square size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
+              {reading.key === "voice-live-sample" ? "Stop" : "Play a sample"}
+            </button>
+          ) : undefined
+        }
+        footer={
+          reading.error && reading.errorKey === "voice-live-sample" ? (
+            <span className="error-text" role="alert">{reading.error}</span>
+          ) : (
+            "Press the Live Voice button where Send is when the message box is empty. Talk, and the bot answers out loud."
+          )
+        }
+      >
         <Pick
           label="Live voice by"
           help={liveHelp}
@@ -504,7 +528,10 @@ export default function VoiceSettings({ state }: { state: State }) {
           options={LIVE.filter((p) => p.id)}
           empty="None chosen yet"
           disabledIds={codex.available ? [] : ["codex"]}
-          change={(provider) => void change({ live: { provider: (provider || null) as LiveProvider | null } }).catch(() => {})}
+          change={(provider) => {
+            if (reading.key === "voice-live-sample") stopReading();
+            void change({ live: { provider: (provider || null) as LiveProvider | null } }).catch(() => {});
+          }}
         />
         {!!s.live.provider && keyNote(s, s.live.provider, "live") && KEYED.includes(s.live.provider as VoiceKeyProvider) && <SetupButton provider={NAMES[s.live.provider as VoiceKeyProvider]} onClick={() => goKeys(s.live.provider as VoiceKeyProvider)} />}
         {/* On Azure the model is the realtime deployment's name, so it may be typed. */}
@@ -513,7 +540,17 @@ export default function VoiceSettings({ state }: { state: State }) {
         ) : (
           liveOptions.options.models.length > 0 && <Pick label="Model" value={s.live.model ?? ""} options={liveOptions.options.models} change={(model) => void change({ live: { model } }).catch(() => {})} />
         )}
-        {liveOptions.options.voices.length > 0 && <Pick label="Voice" value={s.live.voice ?? ""} options={liveOptions.options.voices} change={(voice) => void change({ live: { voice } }).catch(() => {})} />}
+        {liveOptions.options.voices.length > 0 && (
+          <Pick
+            label="Voice"
+            value={s.live.voice ?? ""}
+            options={liveOptions.options.voices}
+            change={(voice) => {
+              if (reading.key === "voice-live-sample") stopReading();
+              void change({ live: { voice } }).catch(() => {});
+            }}
+          />
+        )}
         {liveOptions.error && <p className="set-status error-text voice-inline">{liveOptions.error}</p>}
         <div className="set-row">
           <div className="set-label"><span className="set-name">How you talk</span><small>{liveInput === "ptt" ? "Hold the key while you talk. Let go and it answers." : "Talk freely. It listens while you speak and answers when you pause."}</small></div>

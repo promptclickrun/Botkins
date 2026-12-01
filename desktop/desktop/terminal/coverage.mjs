@@ -437,7 +437,7 @@ export const WORKSPACE = {
   ...each("revealProject revealSkill revealWiki revealWikiExport openChatPath openLink openAppRelease", no("window")), // opens a folder, a file or a link on the computer's screen
   ...each("copyText copyReply", no("window")), // the clipboard
   ...each("exportTemplate importTemplate exportUsage exportWiki", no("window")), // a save or open dialog; the text forms have commands
-  ...each("startDictation startLiveVoice endLiveVoice liveVoiceTool liveVoiceTranscript recordVoiceLine transcribe speak", no("window")), // the window's microphone and speaker
+  ...each("startDictation startLiveVoice endLiveVoice liveVoiceTool liveVoiceTranscript previewLiveVoice recordVoiceLine transcribe speak", no("window")), // the window's microphone and speaker
   ...each("testNotification requestScreenPermission allowLocalNetwork grantMacTool setPhoneScreen computerUseStatus requestComputerUsePermission nativeBrowserStatus", no("window")), // a notification or a permission the system asks for on the screen
   // ── What only the window uses to draw itself ──
   ...each("sidePane stepDetail frameAnswer frameOpenLink linkPreview previewChatPath thumbnailChatPath inspectChatPaths artifacts.thumbnail warmChat", no("window's own")),
@@ -500,7 +500,7 @@ export const LINK = {
   ...each("link.screen.frame link.screen.grant.begin link.screen.grant.confirm link.screen.info link.screen.input link.screen.revoke link.screen.stop link.screen.video.open link.screen.video.read link.screen.video.close", no("phone's own")),
   ...each("link.pullRequest link.pullRequestDiff", no("window's own")),
   ...each("link.frame.chat link.frame.page", no("phone's own")),
-  ...each("link.voice.endLive link.voice.key link.voice.live link.voice.options link.voice.set link.voice.speak link.voice.transcribe", no("phone's own")),
+  ...each("link.voice.endLive link.voice.key link.voice.live link.voice.options link.voice.previewLive link.voice.set link.voice.speak link.voice.transcribe", no("phone's own")),
 };
 
 /**

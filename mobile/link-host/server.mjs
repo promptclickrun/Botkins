@@ -90,7 +90,7 @@ const PROFILE_REQUEST_TIMEOUT = 10_000;
 // "maintenance-v1": this copy lets a phone clear the cache and send the computer's own test notification.
 /** The link tells people of notes and changes in their spaces (space-alerts.mjs). Named only while the app has spaces. */
 const SPACE_ALERTS_CAPABILITY = "space-alerts-v1";
-const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", BROWSER_CAPABILITY, "voice-v1", "devices-v1", "device-person-v1", "maintenance-v1", "teams-v1", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-section-filters-v1", "message-pins-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "feedback-v1"];
+const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", BROWSER_CAPABILITY, "voice-v1", "live-voice-preview-v1", "devices-v1", "device-person-v1", "maintenance-v1", "teams-v1", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-section-filters-v1", "message-pins-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "feedback-v1"];
 /** A custom view (an html block): the page a bot wrote and its data, at the sizes the desktop app keeps them to. */
 /** Calls that make a chat and answer its id. */
 const MAKES_CHAT = new Set(["createChat", "createGroupChat", "forkChat", "startProjectChat"]);
@@ -357,6 +357,21 @@ export class LinkHost extends EventEmitter {
       },
       "link.voice.live": (session, a) => this.liveVoice(a[0], session.principal, session.deviceId),
       "link.voice.endLive": async (_session, a) => this.voice.endLive(a[0]),
+      "link.voice.previewLive": async (_session, a) => {
+        const input = a[0] && typeof a[0] === "object" ? a[0] : {};
+        const result = await this.voice.previewLive({
+          provider: input.provider,
+          voice: input.voice,
+          text: input.text,
+          sdp: input.sdp,
+          id: input.id,
+          say: input.say,
+          stop: input.stop,
+          override: this.botVoice(input.botId)?.live,
+        });
+        if (result?.kind === "audio") return { kind: "audio", audio: result.audio.toString("base64"), format: result.format };
+        return result;
+      },
       // Gadgets (gadget.mjs; the contract is gadget/docs/contract.md). An owner device names a gadget by its
       // key ("link.gadgets.add"); the rest are a gadget's own calls.
       "link.gadgets.add": async (_session, a) => this.gadgets.add(a[0]),

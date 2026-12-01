@@ -1028,6 +1028,23 @@ else
         // While another computer is in use, the window's calls go there. Calls about this window
         // itself stay here; synced settings update both local and remote hosts.
         if (remote.inUse() && !HERE.has(name)) {
+          if (name === "previewLiveVoice") {
+            const opts = args[0] && typeof args[0] === "object" ? args[0] : {};
+            if (opts.prepare) return void host.window.peerToPeer(true);
+            if (opts.stop) {
+              try {
+                return await remote.call(name, args);
+              } finally {
+                host.window.peerToPeer(false);
+              }
+            }
+            try {
+              return await remote.call(name, args);
+            } catch (error) {
+              if (opts.sdp) host.window.peerToPeer(false);
+              throw error;
+            }
+          }
           if (name !== "setPreferences") return remote.call(name, args);
           const { own, theirs } = splitPreferences(args[0]);
           if (own) fn(own);

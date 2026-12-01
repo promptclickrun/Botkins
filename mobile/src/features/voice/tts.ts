@@ -3,16 +3,24 @@
 // cache file and played in order with expo-audio, at most two parts asked ahead of the one playing.
 // If the computer fails part-way, the phone's own voice reads the rest.
 import { create } from "zustand";
-import type { TtsProvider } from "@/link/types";
+import type { LiveProvider, TtsProvider } from "@/link/types";
 import { api } from "@/state/link";
 import { showToast } from "@/state/store";
-import { audioModule, fileSystemModule, speechModule } from "./native";
+import { audioModule, fileSystemModule, speechModule, webrtcModule } from "./native";
 import { effectiveTts } from "./botVoice";
 import { usePhoneVoice } from "./prefs";
 import { speakable, splitForSpeech } from "./speakable";
 import { botVoiceOf, botVoiceSupported, ttsProvider, voiceSettings } from "./state";
 
 export const NEEDS_APP_UPDATE = "This needs the newest Botkins app.";
+export const LIVE_PREVIEW_SAMPLE = "Hi! This is how I sound in live voice.";
+export const LIVE_PREVIEW_PROVIDERS: readonly LiveProvider[] = ["codex", "openai", "gemini", "elevenlabs"];
+
+export function canPreviewLiveProvider(provider: LiveProvider | null | undefined): provider is LiveProvider {
+  if (!provider || !LIVE_PREVIEW_PROVIDERS.includes(provider)) return false;
+  if (provider === "codex") return !!webrtcModule();
+  return true;
+}
 
 /** What is being read aloud now, by the id its caller gave, or null. */
 export const useSpeakingNow = create<{ id: string | null }>(() => ({ id: null }));
@@ -244,6 +252,222 @@ export function stopSpeech() {
   current = null;
   reading?.stop();
   useSpeakingNow.setState({ id: null });
+}
+
+export type LivePreviewOptions = {
+  provider: LiveProvider;
+  voice?: string;
+  botId?: string;
+  text?: string;
+};
+
+/**
+ * Plays a short sample of a live voice (or stops when `id` is already playing).
+ * - Gemini, OpenAI, and ElevenLabs play a cached sample clip from the computer.
+ * - Codex (ChatGPT sign-in) opens a short receive-only WebRTC preview (no microphone needed).
+ */
+export function previewLiveVoice(id: string, options: LivePreviewOptions) {
+  if (useSpeakingNow.getState().id === id) {
+    stopSpeech();
+    return;
+  }
+  stopSpeech();
+  const sample = options.text?.trim() || LIVE_PREVIEW_SAMPLE;
+  const reading = new Reading({ id, text: sample, ...(options.voice && { voice: options.voice }), ...(options.botId && botVoiceSupported() && { botId: options.botId }) });
+  current = reading;
+  useSpeakingNow.setState({ id });
+  void runLivePreview(reading, options.provider, sample);
+}
+
+async function runLivePreview(reading: Reading, provider: LiveProvider, sample: string) {
+  try {
+    await playbackSession();
+    if (reading.stopped) return;
+    if (provider === "codex") {
+      await previewCodexWebRtc(reading, sample);
+    } else {
+      if (!audioModule() || !fileSystemModule()) throw new Error(NEEDS_APP_UPDATE);
+      const result = await api["link.voice.previewLive"]({
+        provider,
+        ...(reading.job.voice && { voice: reading.job.voice }),
+        ...(reading.job.botId && { botId: reading.job.botId }),
+        text: sample,
+      });
+      if (reading.stopped) return;
+      if (!result || !("kind" in result) || result.kind !== "audio") throw new Error("Your computer sent back an unexpected voice preview.");
+      const clip = await writeClip(0, result.audio, result.format);
+      if (reading.stopped) {
+        clip.remove();
+        return;
+      }
+      reading.keep(clip);
+      await playClip(reading, clip);
+      reading.drop(clip);
+    }
+  } catch (error) {
+    if (!reading.stopped) showToast(sentence(error), "error");
+  } finally {
+    reading.stop();
+    if (current === reading) {
+      current = null;
+      const next = waiting.shift();
+      if (next) void run(next);
+      else useSpeakingNow.setState({ id: null });
+    }
+  }
+}
+
+async function previewCodexWebRtc(reading: Reading, sample: string) {
+  const webrtc = webrtcModule();
+  if (!webrtc) throw new Error(NEEDS_APP_UPDATE);
+  const { RTCPeerConnection } = webrtc;
+  const peer = new RTCPeerConnection({});
+  peer.addTransceiver("audio", { direction: "recvonly" });
+  const channel = peer.createDataChannel("oai-events");
+  let sessionId: string | null = null;
+  let done = false;
+  let said = false;
+  let audioStarted = false;
+  let finishTimer: ReturnType<typeof setTimeout> | null = null;
+  let connectTimer: ReturnType<typeof setTimeout> | null = null;
+  let resolvePlay: () => void = () => {};
+  let rejectPlay: (error: Error) => void = () => {};
+
+  const cleanup = () => {
+    if (done) return;
+    done = true;
+    if (finishTimer) clearTimeout(finishTimer);
+    if (connectTimer) clearTimeout(connectTimer);
+    finishTimer = null;
+    connectTimer = null;
+    reading.playing(null);
+    try {
+      channel.close();
+    } catch {
+      // Already closed.
+    }
+    try {
+      peer.close();
+    } catch {
+      // Already closed.
+    }
+    const id = sessionId;
+    sessionId = null;
+    if (id) void api["link.voice.previewLive"]({ id, stop: true }).catch(() => {});
+  };
+
+  reading.playing(() => {
+    cleanup();
+    resolvePlay();
+  });
+
+  const triggerSpeak = () => {
+    if (done || said || !sessionId || reading.stopped) return;
+    said = true;
+    if (connectTimer) {
+      clearTimeout(connectTimer);
+      connectTimer = null;
+    }
+    finishTimer = setTimeout(() => {
+      cleanup();
+      resolvePlay();
+    }, 12_000);
+    void api["link.voice.previewLive"]({ id: sessionId, say: sample }).then(
+      (res) => {
+        if (!done && res && "ok" in res && !res.ok) {
+          cleanup();
+          rejectPlay(new Error("Codex couldn't play the voice preview."));
+        }
+      },
+      (err) => {
+        if (!done) {
+          cleanup();
+          rejectPlay(err instanceof Error ? err : new Error(sentence(err)));
+        }
+      },
+    );
+  };
+
+  channel.addEventListener("open", () => triggerSpeak());
+  channel.addEventListener("close", () => {
+    if (!done && audioStarted) {
+      cleanup();
+      resolvePlay();
+    }
+  });
+  channel.addEventListener("message", (event: { data: unknown }) => {
+    if (done) return;
+    let msg: { type?: string };
+    try {
+      msg = JSON.parse(String(event.data));
+    } catch {
+      return;
+    }
+    if (msg.type === "output_audio_buffer.started" || msg.type === "response.output_audio.delta") {
+      audioStarted = true;
+    } else if ((msg.type === "output_audio_buffer.stopped" || msg.type === "output_audio_buffer.cleared") && audioStarted) {
+      cleanup();
+      resolvePlay();
+    } else if (msg.type === "response.done" && said && !audioStarted) {
+      if (finishTimer) clearTimeout(finishTimer);
+      finishTimer = setTimeout(() => {
+        cleanup();
+        resolvePlay();
+      }, 2000);
+    }
+  });
+  peer.addEventListener("connectionstatechange", () => {
+    if (done) return;
+    const state = peer.connectionState;
+    if (state === "connected") triggerSpeak();
+    else if (state === "failed") {
+      cleanup();
+      rejectPlay(new Error("The voice preview couldn't connect."));
+    } else if (state === "closed" || state === "disconnected") {
+      cleanup();
+      resolvePlay();
+    }
+  });
+
+  try {
+    const offer = (await peer.createOffer({})) as { sdp: string; type: string };
+    await peer.setLocalDescription(offer as never);
+    if (reading.stopped || done) return;
+    const result = await api["link.voice.previewLive"]({
+      provider: "codex",
+      ...(reading.job.voice && { voice: reading.job.voice }),
+      ...(reading.job.botId && { botId: reading.job.botId }),
+      text: sample,
+      sdp: offer.sdp,
+    });
+    if (reading.stopped || done) {
+      if (result && "id" in result) sessionId = result.id;
+      return;
+    }
+    if (!result || !("kind" in result) || result.kind !== "webrtc") {
+      throw new Error("Codex answered in an unexpected way.");
+    }
+    sessionId = result.id;
+    await new Promise<void>((resolve, reject) => {
+      resolvePlay = resolve;
+      rejectPlay = reject;
+      connectTimer = setTimeout(() => {
+        cleanup();
+        reject(new Error("The voice preview timed out while connecting."));
+      }, 15_000);
+      peer.setRemoteDescription({ type: "answer", sdp: result.sdp } as never).then(
+        () => {
+          if (!done && (channel.readyState === "open" || peer.connectionState === "connected")) triggerSpeak();
+        },
+        (err) => {
+          cleanup();
+          reject(err instanceof Error ? err : new Error(sentence(err)));
+        },
+      );
+    });
+  } finally {
+    cleanup();
+  }
 }
 
 export type PhoneVoice = { id: string; name: string; language: string; quality: "premium" | "enhanced" | "default" };

@@ -1450,6 +1450,22 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     voiceOptions: (kind, provider, model) => voiceDesk.options(kind, provider, model),
     transcribe: (bytes, format, language) => voiceDesk.transcribe(bytes, format, language),
     speak: (text, options) => voiceDesk.speak(text, options ?? {}),
+    previewLiveVoice: async (options = {}) => {
+      if (options?.prepare) return void host.window.peerToPeer(true);
+      if (options?.stop) {
+        try {
+          return await voiceDesk.previewLive(options);
+        } finally {
+          if (!voiceDesk.hasOwnLive()) host.window.peerToPeer(false);
+        }
+      }
+      try {
+        return await voiceDesk.previewLive(options);
+      } catch (error) {
+        if (options?.sdp && !voiceDesk.hasOwnLive()) host.window.peerToPeer(false);
+        throw error;
+      }
+    },
     startDictation: () => voiceDesk.startDictation(),
     startLiveVoice: async (chatId, options) => {
       // A WebRTC session needs UDP to the provider: this window allows it only while one is open.
