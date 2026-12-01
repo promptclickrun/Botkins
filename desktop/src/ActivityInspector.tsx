@@ -10,6 +10,8 @@
 // open crew card or a pane tab on a running turn ticks a clock, once a second.
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowLeft, Ban, Brain, Check, ChevronRight, Copy, ExternalLink, ListChecks, MessageSquareText, Square, Terminal, Users, X } from "lucide-react";
+import { AgentMessageRail } from "./AgentMessageRail";
+import { buildTurnDispatches } from "./agentRailModel";
 import { StepDetailBody, stepIcon, useNow, useStepDetail } from "./ChatActivity";
 import type { ChatFiles } from "./ChatFileLink";
 import { RichText } from "./RichText";
@@ -19,7 +21,7 @@ import { crewLanes, crewLine, crewOf, isLive, storyChapters, thoughtHeading, typ
 import { FILTER_NAMES, clock, crewColor, filterChips, filterOf, initial, laneTicks, linkWords, outputLinks, pickSelection, thoughtBefore, took, type Filter } from "./inspector";
 import { duration } from "./island";
 import { useAsk } from "./Pages";
-import type { Run, Step } from "./types";
+import type { Bot, BotTask, Run, Step } from "./types";
 import "./activity.css";
 
 /** What a click in the chat asked the pane to show: a run, and in it a step, thought, chapter or crew member. */
@@ -96,8 +98,9 @@ function storyRows(chapters: Chapter<Step>[], filter: Filter): Row[] {
   return rows;
 }
 
-export function ActivityPanel({ run, updates, files, target, onCrew }: { run: Run; updates: StoryUpdate[]; files?: ChatFiles; target?: InspectTarget; /** Opens the Crew tab, on a helper when given its id. */ onCrew?: (id?: string) => void }) {
+export function ActivityPanel({ run, updates, files, target, bots = [], tasks, openChat, onCrew }: { run: Run; updates: StoryUpdate[]; files?: ChatFiles; target?: InspectTarget; bots?: Bot[]; tasks?: BotTask[]; openChat?: (id: string) => void; /** Opens the Crew tab, on a helper when given its id. */ onCrew?: (id?: string) => void }) {
   const chapters = useMemo(() => storyChapters(run, updates), [run.steps, run.reasoning, run.teamwork, run.taskHandoffs, updates]);
+  const dispatchInfo = useMemo(() => buildTurnDispatches(run, { bots, tasks }), [run, bots, tasks]);
   const chips = useMemo(() => filterChips(chapters), [chapters]);
   const [filter, setFilter] = useState<Filter>("all");
   const [picked, setPicked] = useState<string | undefined>(() => target?.select);
@@ -153,6 +156,7 @@ export function ActivityPanel({ run, updates, files, target, onCrew }: { run: Ru
           </span>
           <span className="insp-muted">
             <Since from={run.time} to={end} /> · {steps} {steps === 1 ? "step" : "steps"}
+            {dispatchInfo ? ` · ${dispatchInfo.receiptLine}` : ""}
           </span>
           {crew && (
             <button type="button" className="insp-link" onClick={() => onCrew()}>
@@ -172,8 +176,13 @@ export function ActivityPanel({ run, updates, files, target, onCrew }: { run: Ru
           </div>
         )}
       </div>
+      {dispatchInfo && (
+        <div className={"insp-dispatches" + (!rows.length ? " only" : "")}>
+          <AgentMessageRail run={run} bots={bots} tasks={tasks} openChat={openChat} embedded defaultOpen={!rows.length} />
+        </div>
+      )}
       {!rows.length ? (
-        <p className="insp-empty">{chapters.length ? "Nothing of this kind." : live ? "Nothing yet. Steps show here as the bot works." : "No steps were recorded for this turn."}</p>
+        !dispatchInfo && <p className="insp-empty">{chapters.length ? "Nothing of this kind." : live ? "Nothing yet. Steps show here as the bot works." : "No steps were recorded for this turn."}</p>
       ) : (
         <div className="insp-body">
           <div className="insp-list" ref={list} role="listbox" aria-label="How it went" onKeyDown={onKeys}>

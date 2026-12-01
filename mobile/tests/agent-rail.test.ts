@@ -14,9 +14,12 @@ import {
   buildOutgoingRail,
   buildTaskHandoffGroup,
   buildTaskHandoffRail,
+  buildTurnDispatches,
+  finishedDispatchesLine,
   formatCompactElapsed,
   groupAsks,
   groupRailAsks,
+  hasLiveDispatches,
   isAgentMessage,
   isAnswerReceipt,
 } from "../src/features/chat/agentRailModel";
@@ -24,6 +27,7 @@ import { finishedCrewLine, crewOf } from "../src/features/chat/activityStory";
 import { formatFeedWork, isStepCoveredByRail } from "../src/features/chat/activityModel";
 import { baseParts } from "../link-host/parts.mjs";
 import { continuingKeys } from "../src/features/chat/chatSides";
+import { inlineFoldLabel } from "../src/features/chat/fold";
 import { islandLines } from "../src/features/chat/islandModel";
 import { chatTimeline } from "../src/features/chat/turn";
 import type { Bot, Message, Run } from "../src/link/types";
@@ -299,7 +303,7 @@ test("mobile IncomingAgentRail renders accessible rail card with source link and
   assert.ok(expandBtn, "collapsible body starts folded with accessibilityState.expanded = false");
 });
 
-test("mobile AgentMessageRail renders outgoing ask and task handoff cards with folded reply & task link", async (t) => {
+test("mobile AgentMessageRail renders one collapsed Option B card by default and expands to sub-sections/rows", async (t) => {
   const { AgentMessageRail } = loadMobileRail();
   const run: Run = {
     id: "r2",
@@ -339,22 +343,40 @@ test("mobile AgentMessageRail renders outgoing ask and task handoff cards with f
   const handoffModel = buildTaskHandoffRail(run.taskHandoffs![0], { bots });
   assert.equal(handoffModel.ariaLabel, "Task handed to Glory: Polish mobile cards, Ready for review");
 
+  // Default collapsed Option B hairline bar.
   const screen = await mount(el(AgentMessageRail, { run, bots: botMap }));
   t.after(screen.unmount);
 
-  const outgoingRow = screen.root.root.find(
+  const summaryBtn = screen.root.root.find(
+    (n) => n.props?.accessibilityRole === "button" && n.props?.accessibilityLabel === "1 ask · 1 task, all done",
+  );
+  assert.ok(summaryBtn, "single collapsed Option B turn dispatch bar is rendered");
+  assert.equal(summaryBtn.props?.accessibilityState?.expanded, false, "outer card starts collapsed");
+
+  // Expanded multi-category card shows sub-sections.
+  const expanded = await mount(el(AgentMessageRail, { run, bots: botMap, defaultOpen: true }));
+  t.after(expanded.unmount);
+  assert.ok(
+    expanded.root.root.find(
+      (n) => n.props?.accessibilityRole === "button" && n.props?.accessibilityLabel === "1 ask to Glory · answered",
+    ),
+    "asks sub-section renders when expanded",
+  );
+  assert.ok(
+    expanded.root.root.find(
+      (n) => n.props?.accessibilityRole === "button" && n.props?.accessibilityLabel === "1 task to Glory · ready for review",
+    ),
+    "tasks sub-section renders when expanded",
+  );
+
+  // Single-category expanded card opens directly to its ask row.
+  const single = await mount(el(AgentMessageRail, { run: { ...run, taskHandoffs: [] }, bots: botMap, defaultOpen: true }));
+  t.after(single.unmount);
+  const outgoingRow = single.root.root.find(
     (n) => n.props?.accessibilityRole === "button" && n.props?.accessibilityLabel === "Message to Glory, Answered",
   );
-  assert.ok(outgoingRow, "outgoing ask row rendered as expandable button with accessible label");
-  assert.equal(outgoingRow.props?.accessibilityState?.expanded, false, "outgoing ask row starts folded");
-
-  const handoffRow = screen.root.root.find(
-    (n) =>
-      n.props?.accessibilityRole === "button" &&
-      n.props?.accessibilityLabel === "Task handed to Glory: Polish mobile cards, Ready for review",
-  );
-  assert.ok(handoffRow, "task handoff row rendered as expandable button with accessible label");
-  assert.equal(handoffRow.props?.accessibilityState?.expanded, false, "task handoff row starts folded");
+  assert.ok(outgoingRow, "single-category expanded card exposes individual ask rows");
+  assert.equal(outgoingRow.props?.accessibilityState?.expanded, false, "ask row itself starts folded");
 });
 
 test("groupAsks groups consecutive teammate asks into one quiet card header and leaves node calls separate", () => {
@@ -453,7 +475,7 @@ const nodeAsk = (id: string, status: "working" | "answered" | "failed", host = "
   started: T0,
 });
 
-test("back-to-back node calls fold into one group; teammate asks and lone node calls stay as cards", async (t) => {
+test("alternating node calls and asks consolidate into one collapsed Option B card while running", async (t) => {
   const teammate = { id: "ask-g", botId: "glory", fromBotId: "alfie", message: "Review", status: "answered" as const, started: T0 };
   const items = groupRailAsks([nodeAsk("a", "answered"), nodeAsk("b", "failed"), nodeAsk("c", "working"), teammate, nodeAsk("d", "answered")]);
   assert.deepEqual(items.map((i) => i.kind), ["node-group", "ask", "ask"]);
@@ -470,11 +492,111 @@ test("back-to-back node calls fold into one group; teammate asks and lone node c
   assert.equal(spread[0].kind === "node-group" && spread[0].title, "2 node calls on 2 hosts");
   assert.equal(spread[0].kind === "node-group" && spread[0].summary, "All done");
 
+  // groupAsks merges non-adjacent node calls and non-adjacent teammate asks across the whole turn.
+  const interleaved = [
+    nodeAsk("n1", "answered"),
+    teammate,
+    nodeAsk("n2", "answered"),
+    { id: "ask-a", botId: "alfie", fromBotId: "glory", message: "Confirm", status: "answered" as const, started: T0 + 50 },
+    nodeAsk("n3", "answered"),
+  ];
+  const consolidated = groupAsks(interleaved, bots);
+  assert.deepEqual(consolidated.map((c) => c.kind), ["node-group", "ask-group"]);
+  assert.equal(consolidated[0].asks.length, 3);
+  assert.equal(consolidated[1].asks.length, 2);
+
+  const dispatches = buildTurnDispatches({ teamwork: interleaved, taskHandoffs: [] }, { bots });
+  assert.equal(dispatches?.title, "2 asks · 3 node calls");
+  assert.equal(finishedDispatchesLine({ teamwork: interleaved, taskHandoffs: [] }), "2 asks · 3 node calls");
+
   const { AgentMessageRail } = loadMobileRail();
   const run: Run = { id: "r9", chatId: "c1", title: "Node", time: T0, status: "Working", teamwork: Array.from({ length: 12 }, (_, i) => nodeAsk("n" + i, "answered")) };
   const screen = await mount(el(AgentMessageRail, { run, bots: botMap }));
   t.after(screen.unmount);
-  const toggle = screen.root.root.find((n) => n.props?.accessibilityLabel === "12 node calls on Mac Studio, all done, expand");
-  assert.ok(toggle, "one folded group card instead of 12 cards");
+  const toggle = screen.root.root.find((n) => n.props?.accessibilityLabel === "12 node calls on Mac Studio, all done");
+  assert.ok(toggle, "one folded Option B card instead of 12 cards");
+  assert.equal(toggle.props?.accessibilityState?.expanded, false);
   assert.equal(screen.root.root.findAll((n) => n.props?.accessibilityLabel === "Message to system.run on Mac Studio, Answered" && n.props?.accessible).length, 0);
+});
+
+test("chatTimeline folds finished dispatches into the turn receipt (Option A) and keeps live dispatches visible (Option B)", () => {
+  const finishedInterleaved: Run = {
+    id: "r-folded",
+    chatId: "c1",
+    title: "Check fleet",
+    time: T0,
+    finished: T0 + 18_000,
+    status: "Completed",
+    steps: [{ id: "s1", name: "read_file", label: "Read config", status: "Done", started: T0 + 100, finished: T0 + 400 }],
+    teamwork: [
+      nodeAsk("n1", "answered"),
+      { id: "a1", botId: "glory", message: "Audit", status: "answered", reply: "All clear", started: T0 + 500, finished: T0 + 1000 },
+      nodeAsk("n2", "answered"),
+    ],
+  };
+  // Finished + folded (island on): zero standalone agent-rail items; receipt appends dispatch summary.
+  const foldedPrefs = { thinking: "show" as const, steps: "open" as const, foldFinishedSteps: true, island: true };
+  const foldedItems = chatTimeline({
+    messages: [
+      { role: "user", text: "Check fleet", runId: "r-folded", time: T0 },
+      { role: "assistant", text: "Fleet looks healthy.", runId: "r-folded", time: T0 + 18_000 },
+    ],
+    from: 0,
+    runs: { "r-folded": finishedInterleaved },
+    group: false,
+    prefs: foldedPrefs,
+  });
+  assert.equal(foldedItems.filter((i) => i.kind === "agent-rail").length, 0, "finished dispatches fold into receipt");
+  const foldItem = foldedItems.find((i) => i.kind === "fold");
+  assert.ok(foldItem && foldItem.kind === "fold");
+  assert.match(foldItem.line, /1 ask · 2 node calls/);
+
+  // Dispatch-only finished turn (0 steps, 0 thoughts) still folds into a receipt with no standalone rail.
+  const dispatchOnly: Run = {
+    id: "r-only",
+    chatId: "c1",
+    title: "Ask team",
+    time: T0,
+    finished: T0 + 5_000,
+    status: "Completed",
+    teamwork: [{ id: "a-fail", botId: "glory", message: "Ping", status: "failed", error: "Timeout", started: T0, finished: T0 + 5_000 }],
+  };
+  const dispatchOnlyItems = chatTimeline({
+    messages: [
+      { role: "user", text: "Ping Glory", runId: "r-only", time: T0 },
+      { role: "assistant", text: "Glory timed out.", runId: "r-only", time: T0 + 5_000 },
+    ],
+    from: 0,
+    runs: { "r-only": dispatchOnly },
+    group: false,
+    prefs: foldedPrefs,
+  });
+  assert.equal(dispatchOnlyItems.filter((i) => i.kind === "agent-rail").length, 0);
+  const onlyFold = dispatchOnlyItems.find((i) => i.kind === "fold");
+  assert.ok(onlyFold && onlyFold.kind === "fold");
+  assert.match(onlyFold.line, /1 ask · 1 failed/);
+  assert.equal(inlineFoldLabel(onlyFold).failed, true, "failed folded dispatch tints the inline receipt");
+
+  // Finished turn whose task handoff is still working keeps its Option B card visible until done.
+  const liveHandoff: Run = {
+    id: "r-live-task",
+    chatId: "c1",
+    title: "Delegate",
+    time: T0,
+    finished: T0 + 4_000,
+    status: "Completed",
+    taskHandoffs: [{ id: "th1", taskId: "t1", botId: "glory", fromBotId: "alfie", title: "Ship PR", status: "working", started: T0 }],
+  };
+  assert.equal(hasLiveDispatches(liveHandoff), true);
+  const liveHandoffItems = chatTimeline({
+    messages: [
+      { role: "user", text: "Hand off", runId: "r-live-task", time: T0 },
+      { role: "assistant", text: "Handed to Glory.", runId: "r-live-task", time: T0 + 4_000 },
+    ],
+    from: 0,
+    runs: { "r-live-task": liveHandoff },
+    group: false,
+    prefs: foldedPrefs,
+  });
+  assert.equal(liveHandoffItems.filter((i) => i.kind === "agent-rail").length, 1, "active task handoff stays visible as Option B card");
 });

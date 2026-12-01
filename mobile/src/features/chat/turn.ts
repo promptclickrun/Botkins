@@ -16,7 +16,7 @@ import { isSilentMessage } from "../../../link-host/silent-reply.mjs";
 import type { Message, PanePanel, Reasoning, Run, Step, Subagent } from "@/link/types";
 import { isBridgeWrapperTool, isLookupStep, isStepCoveredByRail, stepHeadline } from "./activityModel";
 import { crewOf, finishedCrewLine } from "./activityStory";
-import { isAnswerReceipt } from "./agentRailModel";
+import { finishedDispatchesLine, hasDispatches, hasLiveDispatches, isAnswerReceipt } from "./agentRailModel";
 import { crewFace } from "./crew";
 import { type FoldEntry, foldLine, foldParts, liveLine, type StepsChoice, stepCount } from "./fold";
 import { collectReplyMediaAndSurfaces, interimCanvasPayload } from "./interimMedia";
@@ -775,20 +775,24 @@ export function chatTimeline(input: TimelineInput): Item[] {
     const crewRaw = crewOf(run);
     const crewDone = crewRaw && crewRaw.running === 0 ? finishedCrewLine(crewRaw) : "";
     const crew = crewRaw && crewRaw.running > 0 ? crewItem(run, false) : undefined;
+    const dispatchesPresent = hasDispatches(run);
+    const dispatchesLive = dispatchesPresent && hasLiveDispatches(run);
+    const dispatchesDone = dispatchesPresent && !dispatchesLive ? finishedDispatchesLine(run) : "";
+    const extraDone = [crewDone, dispatchesDone].filter(Boolean).join(" · ");
     const counted = own.length;
-    if (fold.some((entry) => entry.kind !== "person") || run.agents?.length || run.todos?.length || run.summary || crewRaw) {
+    if (fold.some((entry) => entry.kind !== "person") || run.agents?.length || run.todos?.length || run.summary || crewRaw || dispatchesDone) {
       const took = run.finished ? run.finished - run.time : run.usage?.durationMs;
-      const onlyThinking = fold.length > 0 && fold.every((entry) => entry.kind === "thought");
+      const onlyThinking = fold.length > 0 && fold.every((entry) => entry.kind === "thought") && !extraDone;
       const facts = { took, steps: counted, onlyThinking };
       const parts = foldParts(facts);
       const baseLine = island ? receiptLine(facts) : foldLine(facts);
-      const line = [baseLine === "Show work" && crewDone ? "" : baseLine, crewDone].filter(Boolean).join(" · ") || baseLine;
-      const lead = parts.lead === "Show work" && crewDone ? "" : parts.lead;
-      const count = [parts.count, crewDone].filter(Boolean).join(" · ");
+      const line = [baseLine === "Show work" && extraDone ? "" : baseLine, extraDone].filter(Boolean).join(" · ") || baseLine;
+      const lead = parts.lead === "Show work" && extraDone ? "" : parts.lead;
+      const count = [parts.count, extraDone].filter(Boolean).join(" · ");
       items.push({ kind: "fold", key: "f:" + run.id, run, entries: fold, live: false, line, lead, count, ...(island && { island: true as const }) });
     }
     if (crew) items.push(crew);
-    if (hasAgentRail(run)) items.push(agentRailItem(run));
+    if (dispatchesLive) items.push(agentRailItem(run));
     items.push(...note());
   };
 

@@ -1,6 +1,6 @@
 // Pure presentation helpers for bot-to-bot rail cards (T3 Code-style vertical accent rail).
 // Kept aligned with desktop/src/agentRailModel.ts (tested by desktop/test/agent-rail.test.mjs).
-import type { Bot, BotTask, Message, MessageFrom, TaskHandoff, TaskStatus, TeamAsk } from "@/link/types";
+import type { Bot, BotTask, Message, MessageFrom, Run, TaskHandoff, TaskStatus, TeamAsk } from "@/link/types";
 
 export const BODY_PREVIEW_LINES = 2;
 export const BODY_COLLAPSE_CHARS = 160;
@@ -438,35 +438,37 @@ export function buildAskGroup(
   };
 }
 
-/** Groups consecutive teammate asks into one card and consecutive node calls into one node-call card. */
+/** Consolidates all teammate asks into at most one ask group and all node calls into at most one node-call group. */
 export function groupAsks(
   asks: ReadonlyArray<TeamAsk>,
   bots: ReadonlyArray<Pick<Bot, "id" | "name">> = [],
 ): GroupedRailItem[] {
-  const items: GroupedRailItem[] = [];
-  let teamRun: TeamAsk[] = [];
-  let nodeRun: TeamAsk[] = [];
-  const flushTeam = () => {
-    if (!teamRun.length) return;
-    items.push(buildAskGroup(teamRun, bots));
-    teamRun = [];
-  };
-  const flushNode = () => {
-    if (!nodeRun.length) return;
-    items.push(nodeCallGroup(nodeRun));
-    nodeRun = [];
-  };
+  const teamAsks: TeamAsk[] = [];
+  const nodeAsks: TeamAsk[] = [];
+  let firstKind: "ask" | "node" | null = null;
   for (const ask of asks) {
     if (isNodeAsk(ask)) {
-      flushTeam();
-      nodeRun.push(ask);
+      if (!firstKind) firstKind = "node";
+      nodeAsks.push(ask);
     } else {
-      flushNode();
-      teamRun.push(ask);
+      if (!firstKind) firstKind = "ask";
+      teamAsks.push(ask);
     }
   }
-  flushTeam();
-  flushNode();
+  const items: GroupedRailItem[] = [];
+  const pushTeam = () => {
+    if (teamAsks.length) items.push(buildAskGroup(teamAsks, bots));
+  };
+  const pushNode = () => {
+    if (nodeAsks.length) items.push(nodeCallGroup(nodeAsks));
+  };
+  if (firstKind === "node") {
+    pushNode();
+    pushTeam();
+  } else {
+    pushTeam();
+    pushNode();
+  }
   return items;
 }
 
@@ -580,4 +582,164 @@ export function answerReceiptLabel(message: Pick<Message, "text">): string {
   const text = String(message.text ?? "").trim();
   if (!text || text === "Answered") return "You answered";
   return "You answered · " + text;
+}
+
+export type TurnDispatchSection = AskGroupModel | NodeCallGroupModel | TaskHandoffGroupModel;
+
+export type TurnDispatchesModel = {
+  askGroup: AskGroupModel | null;
+  nodeGroup: NodeCallGroupModel | null;
+  handoffGroup: TaskHandoffGroupModel | null;
+  sections: TurnDispatchSection[];
+  totalCount: number;
+  runningCount: number;
+  failedCount: number;
+  blockedCount: number;
+  live: boolean;
+  title: string;
+  subtitle: string;
+  statusLabel: string;
+  statusTone: AgentRailTone;
+  receiptLine: string;
+  ariaLabel: string;
+};
+
+/** True when a run dispatched any teammate asks, remote asks, node calls, or task handoffs. */
+export function hasDispatches(run: Pick<Run, "teamwork" | "taskHandoffs"> | null | undefined): boolean {
+  return !!(run?.teamwork?.length || run?.taskHandoffs?.length);
+}
+
+/** True when any dispatch in a run is still actively running or waiting. */
+export function hasLiveDispatches(
+  run: Pick<Run, "teamwork" | "taskHandoffs"> | null | undefined,
+  tasks?: ReadonlyArray<Pick<BotTask, "id" | "status">>,
+): boolean {
+  if (!run) return false;
+  if (run.teamwork?.some((a) => a.status === "waiting" || a.status === "working")) return true;
+  if (run.taskHandoffs?.some((h) => (tasks?.find((t) => t.id === h.taskId)?.status ?? h.status) === "working")) return true;
+  return false;
+}
+
+/** Consolidates all dispatches in a turn (teammate asks, node calls, task handoffs) into one summary model. */
+export function buildTurnDispatches(
+  run: Pick<Run, "teamwork" | "taskHandoffs"> | null | undefined,
+  options: {
+    bots?: ReadonlyArray<Pick<Bot, "id" | "name">>;
+    tasks?: ReadonlyArray<Pick<BotTask, "id" | "status" | "chatId" | "result" | "problem" | "title" | "botId">>;
+  } = {},
+): TurnDispatchesModel | null {
+  if (!run) return null;
+  const bots = options.bots ?? [];
+  const grouped = groupAsks(run.teamwork ?? [], bots);
+  const askGroup = grouped.find((item): item is AskGroupModel => item.kind === "ask-group") ?? null;
+  const nodeGroup = grouped.find((item): item is NodeCallGroupModel => item.kind === "node-group") ?? null;
+  const handoffGroup = buildTaskHandoffGroup(run.taskHandoffs ?? [], options);
+  const sections: TurnDispatchSection[] = [...grouped, ...(handoffGroup ? [handoffGroup] : [])];
+  if (!sections.length) return null;
+
+  const totalCount = (askGroup?.count ?? 0) + (nodeGroup?.count ?? 0) + (handoffGroup?.count ?? 0);
+  const runningCount = (askGroup?.working ?? 0) + (nodeGroup?.running ?? 0) + (handoffGroup?.working ?? 0);
+  const failedCount = (askGroup?.failed ?? 0) + (nodeGroup?.failed ?? 0);
+  const blockedCount = handoffGroup?.blocked ?? 0;
+  const live = runningCount > 0;
+
+  const countParts: string[] = [];
+  if (askGroup) countParts.push(askGroup.count + (askGroup.count === 1 ? " ask" : " asks"));
+  if (nodeGroup) countParts.push(nodeGroup.count + (nodeGroup.count === 1 ? " node call" : " node calls"));
+  if (handoffGroup) countParts.push(handoffGroup.count + (handoffGroup.count === 1 ? " task" : " tasks"));
+
+  const receiptParts = [...countParts];
+  if (failedCount) receiptParts.push(failedCount + " failed");
+  if (blockedCount) receiptParts.push(blockedCount + " blocked");
+  const receiptLine = receiptParts.join(" · ");
+
+  let title: string;
+  if (sections.length === 1) {
+    if (askGroup) title = askGroup.count + (askGroup.count === 1 ? " ask to " : " asks to ") + joinNames(askGroup.names);
+    else if (nodeGroup) title = nodeGroup.title;
+    else title = handoffGroup!.count + (handoffGroup!.count === 1 ? " task to " : " tasks to ") + joinNames(handoffGroup!.names);
+  } else {
+    title = countParts.join(" · ");
+  }
+
+  let subtitle = "";
+  if (live) {
+    const activeAsk = askGroup ? [...askGroup.asks].reverse().find((a) => a.status === "working" || a.status === "waiting") : undefined;
+    const activeNode = nodeGroup ? [...nodeGroup.asks].reverse().find((a) => a.status === "working" || a.status === "waiting") : undefined;
+    const activeHandoff = handoffGroup ? [...handoffGroup.items].reverse().find((i) => i.live) : undefined;
+    if (activeAsk) {
+      const m = buildOutgoingRail(activeAsk, bots);
+      subtitle = activeAsk.intent ? m.targetName + " · " + activeAsk.intent : m.targetName + " · " + askRowSummary(m);
+    } else if (activeNode) {
+      subtitle = activeNode.message;
+    } else if (activeHandoff) {
+      subtitle = activeHandoff.targetName + " · " + activeHandoff.title;
+    }
+  } else if (sections.length === 1) {
+    if (askGroup) subtitle = askGroup.header.split(" · ").slice(1).join(" · ") || "Done";
+    else if (nodeGroup) subtitle = nodeGroup.summary;
+    else subtitle = handoffGroup!.header.split(" · ").slice(1).join(" · ") || "Done";
+  } else {
+    const targets: string[] = [];
+    const seen = new Set<string>();
+    const addTarget = (value: string) => {
+      if (value && !seen.has(value)) {
+        seen.add(value);
+        targets.push(value);
+      }
+    };
+    if (askGroup) addTarget(joinNames(askGroup.names));
+    if (nodeGroup) addTarget(nodeGroup.hostLabel);
+    if (handoffGroup) addTarget(joinNames(handoffGroup.names));
+    subtitle = targets.join(" · ");
+  }
+
+  const statusLabel = live
+    ? runningCount + " running"
+    : failedCount
+      ? failedCount + " failed"
+      : blockedCount
+        ? blockedCount + " blocked"
+        : "Done";
+  const statusTone: AgentRailTone = live
+    ? "accent"
+    : failedCount
+      ? "danger"
+      : blockedCount
+        ? "warning"
+        : "success";
+
+  const ariaTail = live
+    ? runningCount + " running"
+    : failedCount
+      ? failedCount + " failed"
+      : blockedCount
+        ? blockedCount + " blocked"
+        : "all done";
+
+  return {
+    askGroup,
+    nodeGroup,
+    handoffGroup,
+    sections,
+    totalCount,
+    runningCount,
+    failedCount,
+    blockedCount,
+    live,
+    title,
+    subtitle,
+    statusLabel,
+    statusTone,
+    receiptLine,
+    ariaLabel: title + ", " + ariaTail,
+  };
+}
+
+/** Compact summary appended to a finished turn's fold/receipt line (e.g. "8 asks · 38 node calls"). */
+export function finishedDispatchesLine(
+  run: Pick<Run, "teamwork" | "taskHandoffs"> | null | undefined,
+  tasks?: ReadonlyArray<Pick<BotTask, "id" | "title" | "status" | "botId" | "chatId" | "result" | "problem">>,
+): string {
+  return buildTurnDispatches(run, { tasks })?.receiptLine ?? "";
 }

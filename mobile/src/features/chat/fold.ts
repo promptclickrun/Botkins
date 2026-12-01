@@ -81,7 +81,8 @@ export function inlineFoldLabel(fold: { line: string; run: Run }): { label: stri
     };
   }
   const compact = fold.line.replace(/^Worked(?: for)?\s+/i, "").replace(/^Thought for\s+/i, "Thought ");
-  return { label: compact || fold.line, failed: false };
+  const failedDispatches = (fold.run.teamwork ?? []).some((ask) => ask.status === "failed");
+  return { label: compact || fold.line, failed: failedDispatches };
 }
 
 /** Summary for the always-on "Turn activity" entry in a held reply's menu; undefined when the run has no activity. */

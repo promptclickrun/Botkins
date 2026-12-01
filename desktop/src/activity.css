@@ -73,6 +73,19 @@
   padding: 14px 16px 12px;
   border-bottom: 1px solid var(--line);
 }
+.insp-dispatches {
+  flex: none;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  max-height: 45%;
+  overflow-y: auto;
+}
+.insp-dispatches.only {
+  flex: 1 1 auto;
+  max-height: none;
+  border-bottom: 0;
+  padding: 12px 16px;
+}
 .insp-title {
   margin: 0;
   font-size: calc(14.5px * var(--text-scale));
