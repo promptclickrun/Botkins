@@ -1082,7 +1082,8 @@ export class LinkHost extends EventEmitter {
     let pending = this.profileStatusPending.get(statusKey);
     if (!pending) {
       // Do not let a burst of distinct revoked/forged keys grow in-flight state without bound.
-      if (this.profileStatusPending.size >= PROFILE_MAX_CACHE) return false;
+      // A full table is "can't tell right now", never "inactive": callers must not unpair on it.
+      if (this.profileStatusPending.size >= PROFILE_MAX_CACHE) throw new Failure("The profile service is busy right now.");
       pending = (async () => {
         const value = await this.profileRequest("devices/status", { statusKey });
         const active = value?.active === true;
@@ -2275,7 +2276,8 @@ export class LinkHost extends EventEmitter {
         return json(200, await this.session(message, gate));
       } catch (error) {
         // Only a failure counts, and a source that is refused already isn't counted again.
-        if (error instanceof Refused && error.status !== 429) failures.add(from);
+        // A 503 is this computer's own outage after the device proved its key, not the caller's failure.
+        if (error instanceof Refused && error.status !== 429 && error.status !== 503) failures.add(from);
         throw error;
       }
     } catch (error) {
@@ -2355,8 +2357,14 @@ export class LinkHost extends EventEmitter {
    */
   async profileDeviceAllowed(device) {
     if (!device?.profile) return true;
-    let active = false;
-    try { active = await this.profileActive(device.profile.statusKey); } catch { /* fail closed on an unavailable status service */ }
+    let active;
+    try {
+      active = await this.profileActive(device.profile.statusKey);
+    } catch {
+      // Fail closed without forgetting the device: a timeout, a DNS blip or a busy profile service is not a
+      // revocation. The phone is refused for now (503, retryable) and keeps its pairing.
+      throw new Refused(503, "profile_unavailable");
+    }
     if (!active) {
       this.removeDevice(device.id, { keepProfileBinding: true });
       return false;

@@ -20,8 +20,10 @@ test("binds an owner profile and connects with a fresh encrypted device", async 
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const redeemed: { ticket: string; purpose: string; serverId: string; serverKey: string; publicKey?: string }[] = [];
   const inactive = new Set<string>();
+  let statusDown = false;
   const profileFetch = async (url: string, init?: { body?: string | Uint8Array }) => {
     const body = JSON.parse(String(init?.body ?? "{}"));
+    if (statusDown && url.endsWith("/devices/status")) throw new TypeError("fetch failed");
     if (url.endsWith("/proofs/redeem")) {
       redeemed.push(body);
       return response(200, {
@@ -80,6 +82,12 @@ test("binds an owner profile and connects with a fresh encrypted device", async 
     assert.equal(link.status().devices.length, 2, "a different cloud device does not replace an existing profile installation");
     const client = new LinkClient(reconnected, { fetch: fetch as unknown as FetchLike, onParts() {}, onState() {} });
     assert.ok(Array.isArray(await client.call("models")));
+    statusDown = true;
+    link.profileStatus.clear();
+    await assert.rejects(client.call("models"), (error: unknown) => error instanceof LinkError && error.code !== "revoked", "an unreachable profile service refuses for now without revoking");
+    assert.equal(link.status().devices.length, 2, "an unreachable profile service never forgets a paired device");
+    statusDown = false;
+    assert.ok(Array.isArray(await client.call("models")), "the device reconnects once the profile service answers again");
     inactive.add("connect-status-2");
     link.profileStatus.clear();
     assert.equal(await link.profileActive("connect-status-2"), false);
