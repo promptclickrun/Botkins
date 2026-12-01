@@ -1178,3 +1178,221 @@ test("Desktop A2uiSurface Phase 2 review fixes: lock-like toggle confirm, fallba
     globalThis.window = prevWin;
   }
 });
+
+test("Desktop A2uiSurface Phase 3: CardDeck progression, HeroArtifact all 8 variants + tones, OptionList inline & sheet picker", async () => {
+  // Verify Light, Mesh, and Dark CSS tokens exist for CardDeck, HeroArtifact tones, and OptionList sheet
+  const css = readFileSync(new URL("../src/a2uiSurface.css", import.meta.url), "utf8");
+  for (const selector of [
+    ".a2ui-deck-rail",
+    ".a2ui-deck-pill.is-active",
+    ".a2ui-deck-check-badge",
+    ".a2ui-deck-done-card",
+    ".a2ui-hero-artifact.hero-tone-lavender",
+    ".a2ui-hero-artifact.hero-tone-sage",
+    ".a2ui-hero-artifact.hero-tone-peach",
+    ".a2ui-hero-artifact.hero-tone-blue",
+    ".a2ui-hero-artifact.hero-tone-neutral",
+    ':root[data-backdrop]:not([data-backdrop="clean"]):not([data-mode="dark"]) .a2ui-hero-artifact.hero-tone-lavender',
+    ':root[data-mode="dark"] .a2ui-hero-artifact.hero-tone-lavender',
+    ".a2ui-option-sheet-backdrop",
+    ".a2ui-option-chip.is-selected",
+  ]) {
+    assert.ok(css.includes(selector), `a2uiSurface.css must define ${selector}`);
+  }
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = { body: { nodeType: 1 }, addEventListener() {}, removeEventListener() {} };
+  globalThis.window = {
+    location: { origin: "http://127.0.0.1:4321" },
+    open() {
+      return null;
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  try {
+    const patches = [];
+    const actions = [];
+    const surface = {
+      surfaceId: "desk-phase3-deck",
+      version: "1.0",
+      updatedAt: 1,
+      catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+      dataModel: {
+        deck: { activeIndex: 0, completed: {} },
+        slot: "thu_10",
+        slotLabel: "Thu 10:00 AM",
+        mergeMode: "squash",
+        prStatus: "pending",
+      },
+      components: [
+        {
+          id: "root",
+          component: "CardDeck",
+          title: "Morning Focus Deck",
+          subtitle: "2 items",
+          activeIndex: { "@path": "/deck/activeIndex" },
+          completedPath: "/deck/completed",
+          allowSkip: true,
+          completeTitle: "All done!",
+          completeSubtitle: "Everything resolved.",
+          steps: [
+            { id: "cal", label: "Calendar", icon: "calendar", child: "step1" },
+            { id: "pr", label: "PR #491", icon: "checkCircle", child: "step2" },
+          ],
+        },
+        { id: "step1", component: "Column", children: ["hero_cal", "sheet_opt", "live_btn"] },
+        {
+          id: "hero_cal",
+          component: "HeroArtifact",
+          variant: "calendar",
+          tone: "lavender",
+          eyebrow: "Tue Apr 21",
+          title: "Design sync conflict",
+          items: [
+            { id: "c1", time: "2:00 PM", label: "Design sync", status: "conflict" },
+            { id: "c2", time: "4:00 PM", label: "Open slot", status: "open" },
+          ],
+        },
+        {
+          id: "sheet_opt",
+          component: "OptionList",
+          presentation: "sheet",
+          title: "Pick a new slot",
+          subtitle: "Everyone is free",
+          triggerLabelTemplate: "Choose time ({{slotLabel}})",
+          confirmLabelTemplate: "Move to {{slotLabel}}",
+          selected: { "@path": "/slot" },
+          labelPath: "/slotLabel",
+          options: [
+            { id: "o1", value: "thu_10", title: "Thu 10:00 AM", subtitle: "Best match", badge: "Best" },
+            { id: "o2", value: "fri_14", title: "Fri 2:00 PM", subtitle: "Open", badge: "Open" },
+          ],
+          action: { event: { name: "move_meeting" } },
+        },
+        {
+          id: "live_btn",
+          component: "Button",
+          variant: "default",
+          labelTemplate: "Booked: {{slotLabel}}",
+          action: { event: { name: "noop" } },
+        },
+        {
+          id: "step2",
+          component: "Column",
+          children: ["hero_pr", "hero_weather", "hero_bill", "hero_home", "hero_habits", "hero_team", "hero_metric", "inline_opt", "pr_row"],
+        },
+        {
+          id: "hero_pr",
+          component: "HeroArtifact",
+          variant: "pr-checks",
+          tone: "sage",
+          title: "Phase 3 PR",
+          additions: 240,
+          deletions: 12,
+          items: [{ id: "k1", label: "Tests", status: "pass" }],
+        },
+        { id: "hero_weather", component: "HeroArtifact", variant: "weather", tone: "peach", title: "Clear skies", value: "74°" },
+        { id: "hero_bill", component: "HeroArtifact", variant: "receipt", tone: "peach", title: "Fiber Internet", value: "$79.00" },
+        { id: "hero_home", component: "HeroArtifact", variant: "home-scene", tone: "sage", title: "Workday", items: [{ id: "d1", label: "Office", status: "on" }] },
+        { id: "hero_habits", component: "HeroArtifact", variant: "habit-rings", tone: "sage", title: "Habits", items: [{ id: "h1", label: "Steps", progress: 75 }] },
+        { id: "hero_team", component: "HeroArtifact", variant: "bot-team", tone: "blue", title: "Team", items: [{ id: "b1", label: "Glory", subtitle: "Partner" }] },
+        { id: "hero_metric", component: "HeroArtifact", variant: "metric-hero", tone: "neutral", title: "Focus", value: "92%", delta: "+4%" },
+        {
+          id: "inline_opt",
+          component: "OptionList",
+          presentation: "inline",
+          title: "Merge method",
+          selected: { "@path": "/mergeMode" },
+          options: [
+            { id: "sq", value: "squash", title: "Squash" },
+            { id: "rb", value: "rebase", title: "Rebase" },
+          ],
+        },
+        {
+          id: "pr_row",
+          component: "ActionRow",
+          title: "Approve PR",
+          status: { "@path": "/prStatus" },
+          actions: [{ id: "ok", label: "Approve", variant: "primary", action: { event: { name: "approve_pr" } } }],
+        },
+      ],
+    };
+
+    const html = renderToStaticMarkup(
+      React.createElement(A2uiSurface, { chatId: "chat-1", surface, rich: true, onAction: async () => {}, onPatchData: async () => {} }),
+    );
+    assert.match(html, /a2ui-deck-rail/);
+    assert.match(html, /hero-tone-lavender/);
+    assert.match(html, /variant-pr-checks/);
+    assert.match(html, /variant-habit-rings/);
+    assert.match(html, /Choose time \(Thu 10:00 AM\)/);
+    assert.match(html, /Booked: Thu 10:00 AM/);
+
+    const props = {
+      chatId: "chat-1",
+      surface,
+      rich: true,
+      onPatchData: async (_cid, p) => patches.push(p),
+      onAction: async (_cid, a) => actions.push(a),
+    };
+    interactiveMod.__resetHooks();
+    const render = () => {
+      interactiveMod.__beginRender();
+      const t = interactiveMod.A2uiSurface(props);
+      interactiveMod.__flushEffects();
+      return t;
+    };
+
+    let tree = render();
+
+    // 1. Open OptionList sheet picker, choose Fri 2:00 PM (staging updates CTA live), and confirm
+    const openSheetBtn = findElements(tree, (el) => el.type === "button" && collectText(el).includes("Choose time (Thu 10:00 AM)"))[0];
+    assert.ok(openSheetBtn);
+    openSheetBtn.props.onClick();
+    tree = render();
+    assert.ok(findElements(tree, (el) => el.props?.role === "dialog").length === 1, "Sheet OptionList must open a dialog picker");
+
+    const friOpt = findElements(tree, (el) => el.type === "button" && el.props?.role === "radio" && collectText(el).includes("Fri 2:00 PM"))[0];
+    assert.ok(friOpt);
+    friOpt.props.onClick();
+    tree = render();
+
+    const confirmSheetBtn = findElements(tree, (el) => el.type === "button" && collectText(el) === "Move to Fri 2:00 PM")[0];
+    assert.ok(confirmSheetBtn, "Sheet CTA must update live to Move to Fri 2:00 PM");
+    confirmSheetBtn.props.onClick();
+    await Promise.resolve();
+    await Promise.resolve();
+    tree = render();
+
+    // Confirmed sheet patches /slot + /slotLabel, updates live Button.labelTemplate, fires action, and auto-advances deck to step 2
+    assert.ok(patches.some((p) => Array.isArray(p.patches) && p.patches.some((x) => x.path === "/slot" && x.value === "fri_14")));
+    assert.ok(patches.some((p) => Array.isArray(p.patches) && p.patches.some((x) => x.path === "/deck/activeIndex" && x.value === 1)));
+    assert.equal(actions.length, 1);
+    assert.equal(actions[0].name, "move_meeting");
+    assert.ok(collectText(tree).includes("Booked: Fri 2:00 PM"), "External Button.labelTemplate must update live after sheet confirm");
+
+    // 2. Complete final step via ActionRow -> All done! summary card appears
+    const approveBtn = findElements(tree, (el) => el.type === "button" && collectText(el) === "Approve")[0];
+    assert.ok(approveBtn);
+    approveBtn.props.onClick();
+    await Promise.resolve();
+    await Promise.resolve();
+    tree = render();
+    assert.ok(collectText(tree).includes("All done!"), "Completing every step must show the All done! summary card");
+
+    // 3. Review steps brings back the step carousel
+    const reviewBtn = findElements(tree, (el) => el.type === "button" && collectText(el) === "Review steps")[0];
+    assert.ok(reviewBtn);
+    reviewBtn.props.onClick();
+    tree = render();
+    assert.ok(findElements(tree, (el) => el.props?.className?.includes("a2ui-deck-track")).length === 1);
+  } finally {
+    interactiveMod.__resetHooks();
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+

@@ -75,9 +75,11 @@ import {
   A2UI_BOTKINS_CATALOG_ID,
   evaluateChecks,
   executeRendererFunctionCall,
+  findNextPendingCardDeckIndex,
   getDataAtPointer,
   hasUnsupportedA2uiComponent,
   interpolateA2uiTemplate,
+  isCardDeckStepResolved,
   isSafeA2uiMediaUrl,
   isSafeA2uiUrl,
   lookupCatalogFunction,
@@ -214,6 +216,8 @@ type RenderCtx = {
   scopePath: string;
   itemIndex?: number;
   modalOpener?: () => void;
+  inDeck?: boolean;
+  onDeckStepComplete?: (outcome?: "done" | "skipped" | "confirmed" | "dismissed") => void;
 };
 
 type AccessibleSpace = {
@@ -375,6 +379,11 @@ export default function A2uiSurface({
   const [dataModel, setDataModel] = useState<Record<string, unknown>>(() => structuredClone(surface.dataModel ?? {}));
   const [tabSelection, setTabSelection] = useState<Record<string, number>>({});
   const [openModalId, setOpenModalId] = useState<string | null>(null);
+  const [openOptionSheetId, setOpenOptionSheetId] = useState<string | null>(null);
+  const [stagedSheetValue, setStagedSheetValue] = useState<Record<string, string>>({});
+  const [localDeckIndex, setLocalDeckIndex] = useState<Record<string, number>>({});
+  const [localDeckStatus, setLocalDeckStatus] = useState<Record<string, string>>({});
+  const [deckReviewMode, setDeckReviewMode] = useState<Record<string, boolean>>({});
   const [choiceFilter, setChoiceFilter] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [optimisticButtons, setOptimisticButtons] = useState<Record<string, "sending" | "sent">>({});
@@ -439,13 +448,16 @@ export default function A2uiSurface({
   }, [surface.updatedAt, surface.surfaceId]);
 
   useEffect(() => {
-    if (!openModalId || typeof window === "undefined") return;
+    if ((!openModalId && !openOptionSheetId) || typeof window === "undefined") return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpenModalId(null);
+      if (e.key === "Escape") {
+        setOpenModalId(null);
+        setOpenOptionSheetId(null);
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [openModalId]);
+  }, [openModalId, openOptionSheetId]);
 
   const byId = useMemo(() => {
     const m = new Map<string, A2uiComponent>();
@@ -1518,7 +1530,11 @@ export default function A2uiSurface({
             if (!ok) {
               if (statusPointer) persistPointerPatch(statusPointer, "pending");
               else setLocalRowStatus((prev) => ({ ...prev, [compKey]: { status: "pending" } }));
+              return;
             }
+          }
+          if (ctx.onDeckStepComplete) {
+            ctx.onDeckStepComplete(nextStatus === "dismissed" ? "skipped" : "done");
           }
         };
 
@@ -2398,6 +2414,929 @@ export default function A2uiSurface({
                 );
               })}
             </div>
+          </div>
+        );
+      }
+      case "CardDeck": {
+        const compKey = scopedId(comp.id, ctx.scopePath);
+        const heading = comp.title !== undefined ? resolveDynamicString(comp.title, dataModel, ctx) : "";
+        const deckSubtitle = comp.subtitle !== undefined ? resolveDynamicString(comp.subtitle, dataModel, ctx) : "";
+        const steps = Array.isArray(comp.steps)
+          ? (comp.steps as Array<Record<string, unknown>>).filter((s) => s && typeof s === "object")
+          : [];
+        if (steps.length === 0) return null;
+
+        const activeIndexPointer = boundPathOf(comp.activeIndex, ctx.scopePath);
+        const completedPointer =
+          typeof comp.completedPath === "string" && comp.completedPath.startsWith("/") ? comp.completedPath : null;
+        const completedVal = completedPointer ? getDataAtPointer(dataModel, completedPointer, ctx.scopePath) : null;
+        const autoAdvance =
+          comp.autoAdvance !== undefined ? resolveDynamicBoolean(comp.autoAdvance, dataModel, ctx) : true;
+        const deckAllowSkip =
+          comp.allowSkip !== undefined ? resolveDynamicBoolean(comp.allowSkip, dataModel, ctx) : false;
+        const skipLabel = comp.skipLabel !== undefined ? resolveDynamicString(comp.skipLabel, dataModel, ctx) : "Skip";
+        const completeTitle =
+          comp.completeTitle !== undefined ? resolveDynamicString(comp.completeTitle, dataModel, ctx) : "All done!";
+        const completeSubtitle =
+          comp.completeSubtitle !== undefined ? resolveDynamicString(comp.completeSubtitle, dataModel, ctx) : "";
+        const completeActionLabel =
+          comp.completeActionLabel !== undefined
+            ? resolveDynamicString(comp.completeActionLabel, dataModel, ctx)
+            : "Done";
+
+        const getStepStatus = (step: Record<string, unknown>): string => {
+          const stepId = String(step.id ?? "");
+          if (step.status !== undefined) {
+            const bound = resolveDynamicString(step.status, dataModel, ctx).trim();
+            if (bound) return bound;
+          }
+          if (completedPointer && completedVal && typeof completedVal === "object") {
+            if (Array.isArray(completedVal)) {
+              if (completedVal.includes(stepId)) return "done";
+            } else {
+              const entry = (completedVal as Record<string, unknown>)[stepId];
+              if (typeof entry === "string" && entry.trim()) return entry.trim();
+              if (entry === true) return "done";
+            }
+          }
+          return localDeckStatus[`${compKey}:${stepId}`] || "pending";
+        };
+
+        const statuses = steps.map((step) => getStepStatus(step));
+        const resolvedCount = statuses.filter((st) => isCardDeckStepResolved(st)).length;
+        const allDone = resolvedCount === steps.length;
+        const rawActiveIndex = activeIndexPointer
+          ? Math.trunc(resolveDynamicNumber(comp.activeIndex, dataModel, ctx))
+          : compKey in localDeckIndex
+            ? localDeckIndex[compKey]
+            : comp.activeIndex !== undefined
+              ? Math.trunc(resolveDynamicNumber(comp.activeIndex, dataModel, ctx))
+              : 0;
+        const activeIdx = Math.max(0, Math.min(steps.length - 1, Number.isFinite(rawActiveIndex) ? rawActiveIndex : 0));
+        const showAllDone = allDone && !deckReviewMode[compKey];
+
+        const goToStep = (nextIdx: number) => {
+          const clamped = Math.max(0, Math.min(steps.length - 1, nextIdx));
+          setDeckReviewMode((prev) => (allDone ? { ...prev, [compKey]: true } : prev));
+          if (activeIndexPointer) persistPointerPatch(activeIndexPointer, clamped);
+          else setLocalDeckIndex((prev) => ({ ...prev, [compKey]: clamped }));
+        };
+
+        const resolveStepAt = (stepIdx: number, outcome: "done" | "skipped" | "confirmed" | "dismissed" = "done") => {
+          const step = steps[stepIdx];
+          if (!step) return;
+          const stepId = String(step.id ?? stepIdx);
+          const stepStatusPtr = boundPathOf(step.status, ctx.scopePath);
+          const patches: Array<{ path: string; value: unknown }> = [];
+          if (stepStatusPtr) {
+            patches.push({ path: stepStatusPtr, value: outcome });
+          } else if (completedPointer) {
+            if (Array.isArray(completedVal)) {
+              const nextArr = completedVal.includes(stepId) ? completedVal : [...completedVal, stepId];
+              patches.push({ path: completedPointer, value: nextArr });
+            } else {
+              const curMap =
+                completedVal && typeof completedVal === "object"
+                  ? { ...(completedVal as Record<string, unknown>) }
+                  : {};
+              curMap[stepId] = outcome;
+              patches.push({ path: completedPointer, value: curMap });
+            }
+          } else {
+            setLocalDeckStatus((prev) => ({ ...prev, [`${compKey}:${stepId}`]: outcome }));
+          }
+
+          const nextStatuses = statuses.slice();
+          nextStatuses[stepIdx] = outcome;
+          const willBeAllDone = nextStatuses.every((st) => isCardDeckStepResolved(st));
+          if (willBeAllDone) {
+            setDeckReviewMode((prev) => {
+              const copy = { ...prev };
+              delete copy[compKey];
+              return copy;
+            });
+          }
+          if (autoAdvance) {
+            const nextPending = findNextPendingCardDeckIndex(nextStatuses, stepIdx);
+            if (nextPending >= 0) {
+              if (activeIndexPointer) patches.push({ path: activeIndexPointer, value: nextPending });
+              else setLocalDeckIndex((prev) => ({ ...prev, [compKey]: nextPending }));
+            }
+          }
+          if (patches.length) persistPointerPatches(patches);
+        };
+
+        const activeStep = steps[activeIdx];
+        const activeSub =
+          activeStep?.subtitle !== undefined
+            ? resolveDynamicString(activeStep.subtitle, dataModel, ctx)
+            : deckSubtitle;
+        const resolvedCompleteSub =
+          completeSubtitle || `${steps.length} ${steps.length === 1 ? "step" : "steps"} handled cleanly.`;
+
+        return (
+          <div
+            className="a2ui-card-deck"
+            style={weightStyle}
+            tabIndex={0}
+            aria-label={a11yLabel || heading || "Card deck"}
+            onKeyDown={(e) => {
+              const tag = (e.target as HTMLElement | null)?.tagName;
+              if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+              if (e.key === "ArrowLeft" && activeIdx > 0) {
+                e.preventDefault();
+                goToStep(activeIdx - 1);
+              } else if (e.key === "ArrowRight" && activeIdx < steps.length - 1) {
+                e.preventDefault();
+                goToStep(activeIdx + 1);
+              }
+            }}
+          >
+            {(heading || activeSub || steps.length > 1) && (
+              <div className="a2ui-deck-header">
+                <div className="a2ui-deck-heading">
+                  {heading && <strong className="a2ui-deck-title">{heading}</strong>}
+                  {activeSub && <span className="a2ui-deck-sub">{showAllDone ? resolvedCompleteSub : activeSub}</span>}
+                </div>
+                <div className="a2ui-deck-controls">
+                  <span className="a2ui-deck-counter" aria-live="polite">
+                    {showAllDone ? `${resolvedCount}/${steps.length}` : `${activeIdx + 1} of ${steps.length}`}
+                  </span>
+                  {!showAllDone && steps.length > 1 && (
+                    <div className="a2ui-deck-arrows">
+                      <button
+                        type="button"
+                        className="a2ui-deck-arrow"
+                        aria-label="Previous card"
+                        disabled={activeIdx <= 0}
+                        onClick={() => goToStep(activeIdx - 1)}
+                      >
+                        <ArrowLeft size={14} aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        className="a2ui-deck-arrow"
+                        aria-label="Next card"
+                        disabled={activeIdx >= steps.length - 1}
+                        onClick={() => goToStep(activeIdx + 1)}
+                      >
+                        <ArrowRight size={14} aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="a2ui-deck-rail" role="tablist" aria-label={heading || "Deck steps"}>
+              {steps.map((step, idx) => {
+                const stepId = String(step.id ?? idx);
+                const lbl = resolveDynamicString(step.label, dataModel, ctx);
+                const iconStr = step.icon !== undefined ? resolveDynamicString(step.icon, dataModel, ctx) : "";
+                const IconComp = iconStr && ICON_MAP[iconStr] ? ICON_MAP[iconStr] : null;
+                const st = statuses[idx];
+                const isResolved = isCardDeckStepResolved(st);
+                const isActive = !showAllDone && idx === activeIdx;
+                return (
+                  <button
+                    key={stepId}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    aria-label={`${lbl}${isResolved ? " (completed)" : ""}`}
+                    className={`a2ui-deck-pill${isActive ? " is-active" : ""}${isResolved ? " is-done" : ""}`}
+                    onClick={() => goToStep(idx)}
+                  >
+                    <span className="a2ui-deck-pill-icon" aria-hidden="true">
+                      {IconComp ? <IconComp size={14} /> : iconStr || String(idx + 1)}
+                    </span>
+                    <span className="a2ui-deck-pill-label">{lbl}</span>
+                    {isActive && <span className="a2ui-deck-live-dot" aria-hidden="true" />}
+                    {isResolved && (
+                      <span className="a2ui-deck-check-badge" aria-hidden="true">
+                        <Check size={10} />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {showAllDone ? (
+              <div className="a2ui-deck-done-card" role="status" aria-live="polite">
+                <div className="a2ui-deck-done-orb" aria-hidden="true">
+                  <Check size={24} />
+                </div>
+                <strong className="a2ui-deck-done-title">{completeTitle}</strong>
+                <span className="a2ui-deck-done-sub">{resolvedCompleteSub}</span>
+                <div className="a2ui-deck-done-chips">
+                  {steps.map((step, idx) => {
+                    const stepId = String(step.id ?? idx);
+                    const lbl = resolveDynamicString(step.label, dataModel, ctx);
+                    const st = statuses[idx];
+                    return (
+                      <button
+                        key={stepId}
+                        type="button"
+                        className={`a2ui-deck-done-chip${st === "skipped" || st === "dismissed" ? " is-skipped" : ""}`}
+                        onClick={() => goToStep(idx)}
+                      >
+                        <Check size={11} aria-hidden="true" />
+                        <span>{lbl}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="a2ui-deck-done-actions">
+                  {Boolean(comp.completeAction) && !isNoopA2uiAction(comp.completeAction) && (
+                    <button
+                      type="button"
+                      className="a2ui-btn primary"
+                      disabled={readOnly || busyId !== null}
+                      onClick={() => void triggerAction({ ...comp, id: `${comp.id}:complete` }, comp.completeAction, ctx)}
+                    >
+                      {completeActionLabel}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="a2ui-btn default a2ui-btn-sm"
+                    onClick={() => goToStep(0)}
+                  >
+                    Review steps
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="a2ui-deck-viewport">
+                <div
+                  className="a2ui-deck-track"
+                  style={{
+                    transform:
+                      steps.length > 1
+                        ? `translateX(calc(-${activeIdx} * (var(--a2ui-deck-slide-w) + var(--a2ui-deck-gap))))`
+                        : undefined,
+                  }}
+                >
+                  {steps.map((step, idx) => {
+                    const stepId = String(step.id ?? idx);
+                    const childId = typeof step.child === "string" ? step.child : "";
+                    const isActive = idx === activeIdx;
+                    const st = statuses[idx];
+                    const isResolved = isCardDeckStepResolved(st);
+                    const canSkip =
+                      step.skippable !== undefined
+                        ? resolveDynamicBoolean(step.skippable, dataModel, ctx)
+                        : deckAllowSkip;
+                    const stepCtx: RenderCtx = {
+                      ...ctx,
+                      inDeck: true,
+                      onDeckStepComplete: (outcome = "done") => resolveStepAt(idx, outcome),
+                    };
+                    return (
+                      <div
+                        key={stepId}
+                        role="tabpanel"
+                        aria-hidden={!isActive}
+                        className={`a2ui-deck-slide${isActive ? " is-active" : " is-peek"}${isResolved ? " is-resolved" : ""}`}
+                        onClick={() => {
+                          if (!isActive) goToStep(idx);
+                        }}
+                      >
+                        <div className="a2ui-deck-slide-body">
+                          {renderNode(childId, stepCtx, depth + 1)}
+                        </div>
+                        {(canSkip || isResolved) && (
+                          <div className="a2ui-deck-slide-foot">
+                            {isResolved ? (
+                              <span className="a2ui-deck-resolved-pill">
+                                <Check size={12} aria-hidden="true" />
+                                {st === "skipped" || st === "dismissed" ? "Skipped" : "Completed"}
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                className="a2ui-deck-skip-btn"
+                                disabled={readOnly}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  resolveStepAt(idx, "skipped");
+                                }}
+                              >
+                                {skipLabel}
+                              </button>
+                            )}
+                            {allDone && (
+                              <button
+                                type="button"
+                                className="a2ui-deck-skip-btn"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setDeckReviewMode((prev) => {
+                                    const copy = { ...prev };
+                                    delete copy[compKey];
+                                    return copy;
+                                  });
+                                }}
+                              >
+                                Summary
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      }
+      case "HeroArtifact": {
+        const variant = typeof comp.variant === "string" ? comp.variant : "metric-hero";
+        const tone = typeof comp.tone === "string" ? comp.tone : "neutral";
+        const eyebrow = comp.eyebrow !== undefined ? resolveDynamicString(comp.eyebrow, dataModel, ctx) : "";
+        const meta = comp.meta !== undefined ? resolveDynamicString(comp.meta, dataModel, ctx) : "";
+        const title = comp.title !== undefined ? resolveDynamicString(comp.title, dataModel, ctx) : "";
+        const subtitle = comp.subtitle !== undefined ? resolveDynamicString(comp.subtitle, dataModel, ctx) : "";
+        const value = comp.value !== undefined ? resolveDynamicString(comp.value, dataModel, ctx) : "";
+        const delta = comp.delta !== undefined ? resolveDynamicString(comp.delta, dataModel, ctx) : "";
+        const badge = comp.badge !== undefined ? resolveDynamicString(comp.badge, dataModel, ctx) : "";
+        const badgeTone = typeof comp.badgeTone === "string" ? comp.badgeTone : variant === "alert" ? "warning" : "accent";
+        const iconStr = comp.icon !== undefined ? resolveDynamicString(comp.icon, dataModel, ctx) : "";
+        const IconComp = iconStr && ICON_MAP[iconStr] ? ICON_MAP[iconStr] : null;
+        const additions = comp.additions !== undefined ? resolveDynamicNumber(comp.additions, dataModel, ctx) : null;
+        const deletions = comp.deletions !== undefined ? resolveDynamicNumber(comp.deletions, dataModel, ctx) : null;
+        const rawItems = comp.items !== undefined ? resolveDynamicValue(comp.items, dataModel, ctx) : [];
+        const items = Array.isArray(rawItems)
+          ? rawItems.filter((it: any) => it && typeof it === "object")
+          : [];
+
+        const renderHeroHeader = () =>
+          eyebrow || meta || badge ? (
+            <div className="a2ui-hero-top">
+              <span className="a2ui-hero-eyebrow">{eyebrow || title}</span>
+              <div className="a2ui-hero-top-right">
+                {meta && <span className="a2ui-hero-meta">{meta}</span>}
+                {badge && <span className={`a2ui-badge tone-${badgeTone}`}>{badge}</span>}
+              </div>
+            </div>
+          ) : null;
+
+        let inner: ReactNode = null;
+        if (variant === "calendar") {
+          const isDayGrid = items.some((it: any) => it.day !== undefined || it.date !== undefined);
+          inner = (
+            <>
+              {renderHeroHeader()}
+              {isDayGrid ? (
+                <div className="a2ui-hero-cal-grid">
+                  {items.slice(0, 4).map((it: any, i: number) => {
+                    const day = resolveDynamicString(it.day, dataModel, ctx);
+                    const date = resolveDynamicString(it.date, dataModel, ctx);
+                    const time = resolveDynamicString(it.time ?? it.slot, dataModel, ctx);
+                    const conflict = Boolean(it.conflict);
+                    return (
+                      <div key={i} className={`a2ui-hero-cal-day${conflict ? " is-conflict" : ""}`}>
+                        {day && <span className="a2ui-hero-cal-dow">{day}</span>}
+                        {date && <strong className="a2ui-hero-cal-num">{date}</strong>}
+                        {time && <span className={`a2ui-hero-cal-pill${conflict ? " is-conflict" : ""}`}>{time}</span>}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="a2ui-hero-timeline">
+                  {items.slice(0, 4).map((it: any, i: number) => {
+                    const evTitle = resolveDynamicString(it.title ?? it.label, dataModel, ctx);
+                    const evTime = resolveDynamicString(it.time ?? it.subtitle, dataModel, ctx);
+                    const evConflict = Boolean(it.conflict);
+                    return (
+                      <div key={i} className={`a2ui-hero-event${evConflict ? " is-conflict" : ""}`}>
+                        <span className="a2ui-hero-event-bar" aria-hidden="true" />
+                        <div className="a2ui-hero-event-copy">
+                          <strong>{evTitle}</strong>
+                          {evTime && <span>{evTime}</span>}
+                        </div>
+                        {evConflict && <span className="a2ui-badge tone-warning">Clash</span>}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {title && eyebrow && <span className="a2ui-hero-caption">{title}</span>}
+            </>
+          );
+        } else if (variant === "weather" || variant === "alert") {
+          inner = (
+            <>
+              {renderHeroHeader()}
+              <div className="a2ui-hero-weather-row">
+                <div className="a2ui-hero-weather-main">
+                  {(IconComp || iconStr) && (
+                    <span className="a2ui-hero-icon-badge" aria-hidden="true">
+                      {IconComp ? <IconComp size={20} /> : iconStr}
+                    </span>
+                  )}
+                  {value && <strong className="a2ui-hero-big-val">{value}</strong>}
+                </div>
+                <div className="a2ui-hero-weather-copy">
+                  {title && <strong className="a2ui-hero-title">{title}</strong>}
+                  {subtitle && <span className="a2ui-hero-sub">{subtitle}</span>}
+                </div>
+              </div>
+              {items.length > 0 && (
+                <div className="a2ui-hero-chip-row">
+                  {items.slice(0, 4).map((it: any, i: number) => (
+                    <span key={i} className="a2ui-hero-mini-chip">
+                      <span className="a2ui-hero-mini-label">{resolveDynamicString(it.label ?? it.title, dataModel, ctx)}</span>
+                      <strong>{resolveDynamicString(it.value, dataModel, ctx)}</strong>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </>
+          );
+        } else if (variant === "receipt" || variant === "bill") {
+          inner = (
+            <>
+              {renderHeroHeader()}
+              <div className="a2ui-hero-receipt-card">
+                <div className="a2ui-hero-receipt-head">
+                  <div className="a2ui-hero-receipt-copy">
+                    {title && <strong className="a2ui-hero-title">{title}</strong>}
+                    {subtitle && <span className="a2ui-hero-sub">{subtitle}</span>}
+                  </div>
+                  {value && <strong className="a2ui-hero-receipt-amt">{value}</strong>}
+                </div>
+                {items.length > 0 && (
+                  <div className="a2ui-hero-receipt-lines">
+                    {items.slice(0, 4).map((it: any, i: number) => (
+                      <div key={i} className="a2ui-hero-receipt-line">
+                        <span>{resolveDynamicString(it.label ?? it.title, dataModel, ctx)}</span>
+                        <strong>{resolveDynamicString(it.value, dataModel, ctx)}</strong>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
+          );
+        } else if (variant === "pr-checks") {
+          inner = (
+            <>
+              {renderHeroHeader()}
+              <div className="a2ui-hero-pr-head">
+                <div className="a2ui-hero-pr-copy">
+                  {title && <strong className="a2ui-hero-title">{title}</strong>}
+                  {subtitle && <span className="a2ui-hero-sub">{subtitle}</span>}
+                </div>
+                <div className="a2ui-hero-diff-pills">
+                  {additions !== null && <span className="a2ui-diff-pill is-add">+{Math.round(additions)}</span>}
+                  {deletions !== null && <span className="a2ui-diff-pill is-del">-{Math.round(deletions)}</span>}
+                  {additions === null && deletions === null && delta && (
+                    <span className="a2ui-hero-mini-chip">{delta}</span>
+                  )}
+                </div>
+              </div>
+              {items.length > 0 && (
+                <div className="a2ui-hero-checks-row">
+                  {items.slice(0, 6).map((it: any, i: number) => {
+                    const lbl = resolveDynamicString(it.label ?? it.title, dataModel, ctx);
+                    const st = resolveDynamicString(it.status, dataModel, ctx).toLowerCase() || "pass";
+                    const stClass = st === "fail" || st === "failed" ? "is-fail" : st === "running" || st === "pending" ? "is-run" : "is-pass";
+                    return (
+                      <span key={i} className={`a2ui-hero-check-pill ${stClass}`}>
+                        {stClass === "is-pass" ? <Check size={11} aria-hidden="true" /> : stClass === "is-fail" ? <X size={11} aria-hidden="true" /> : <span className="a2ui-hero-dot" aria-hidden="true" />}
+                        <span>{lbl}</span>
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          );
+        } else if (variant === "home-scene") {
+          inner = (
+            <>
+              {renderHeroHeader()}
+              <div className="a2ui-hero-scene-head">
+                {(IconComp || iconStr) && (
+                  <span className="a2ui-hero-icon-badge" aria-hidden="true">
+                    {IconComp ? <IconComp size={18} /> : iconStr}
+                  </span>
+                )}
+                <div className="a2ui-hero-scene-copy">
+                  {title && <strong className="a2ui-hero-title">{title}</strong>}
+                  {subtitle && <span className="a2ui-hero-sub">{subtitle}</span>}
+                </div>
+                {value && <strong className="a2ui-hero-scene-val">{value}</strong>}
+              </div>
+              {items.length > 0 && (
+                <div className="a2ui-hero-chip-row">
+                  {items.slice(0, 6).map((it: any, i: number) => {
+                    const on = it.active !== undefined ? Boolean(resolveDynamicValue(it.active, dataModel, ctx)) : true;
+                    return (
+                      <span key={i} className={`a2ui-hero-mini-chip${on ? " is-active" : ""}`}>
+                        <span className="a2ui-hero-mini-label">{resolveDynamicString(it.label ?? it.title, dataModel, ctx)}</span>
+                        {it.value !== undefined && <strong>{resolveDynamicString(it.value, dataModel, ctx)}</strong>}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          );
+        } else if (variant === "habit-rings") {
+          const r = 18;
+          const circ = 2 * Math.PI * r;
+          inner = (
+            <>
+              {renderHeroHeader()}
+              <div className="a2ui-hero-rings">
+                {items.slice(0, 4).map((it: any, i: number) => {
+                  const lbl = resolveDynamicString(it.label ?? it.title, dataModel, ctx);
+                  const cur = resolveDynamicNumber(it.value, dataModel, ctx);
+                  const max = Math.max(1, resolveDynamicNumber(it.max ?? 100, dataModel, ctx) || 100);
+                  const ratio = Math.max(0, Math.min(1, cur / max));
+                  const pct = Math.round(ratio * 100);
+                  const unit = it.unit !== undefined ? resolveDynamicString(it.unit, dataModel, ctx) : "";
+                  const ringTone = typeof it.tone === "string" ? it.tone : ["blue", "sage", "peach", "lavender"][i % 4];
+                  return (
+                    <div key={i} className={`a2ui-hero-ring-item ring-${ringTone}`}>
+                      <div className="a2ui-hero-ring-svg-wrap">
+                        <svg width="48" height="48" viewBox="0 0 48 48" aria-hidden="true">
+                          <circle className="a2ui-hero-ring-track" cx="24" cy="24" r={r} strokeWidth="4.5" fill="none" />
+                          <circle
+                            className="a2ui-hero-ring-fill"
+                            cx="24"
+                            cy="24"
+                            r={r}
+                            strokeWidth="4.5"
+                            fill="none"
+                            strokeLinecap="round"
+                            strokeDasharray={`${circ}`}
+                            strokeDashoffset={`${circ * (1 - ratio)}`}
+                            transform="rotate(-90 24 24)"
+                          />
+                        </svg>
+                        <span className="a2ui-hero-ring-pct">{pct}%</span>
+                      </div>
+                      <strong className="a2ui-hero-ring-label">{lbl}</strong>
+                      <span className="a2ui-hero-ring-meta">
+                        {cur}/{max}
+                        {unit ? ` ${unit}` : ""}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          );
+        } else if (variant === "bot-team") {
+          inner = (
+            <>
+              {renderHeroHeader()}
+              {title && eyebrow && <strong className="a2ui-hero-title">{title}</strong>}
+              <div className="a2ui-hero-bots">
+                {items.slice(0, 5).map((it: any, i: number) => {
+                  const name = resolveDynamicString(it.name ?? it.label ?? it.title, dataModel, ctx);
+                  const role = it.role !== undefined ? resolveDynamicString(it.role, dataModel, ctx) : "";
+                  const st = resolveDynamicString(it.status, dataModel, ctx).toLowerCase() || "working";
+                  const prog = it.progress !== undefined ? Math.max(0, Math.min(100, resolveDynamicNumber(it.progress, dataModel, ctx))) : null;
+                  const initials = name.trim().slice(0, 2).toUpperCase() || "B";
+                  return (
+                    <div key={i} className="a2ui-hero-bot-chip">
+                      <span className={`a2ui-hero-bot-avatar status-${st}`}>
+                        {initials}
+                        <span className={`a2ui-hero-bot-dot status-${st}`} aria-hidden="true" />
+                      </span>
+                      <div className="a2ui-hero-bot-copy">
+                        <strong>{name}</strong>
+                        {role && <span>{role}</span>}
+                        {prog !== null && (
+                          <div className="a2ui-hero-bot-bar">
+                            <span style={{ width: `${prog}%` }} />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          );
+        } else {
+          // metric-hero (default)
+          inner = (
+            <>
+              {renderHeroHeader()}
+              <div className="a2ui-hero-metric-row">
+                {value && <strong className="a2ui-hero-big-val">{value}</strong>}
+                {delta && <span className="a2ui-badge tone-positive">{delta}</span>}
+              </div>
+              {title && eyebrow && <strong className="a2ui-hero-title">{title}</strong>}
+              {subtitle && <span className="a2ui-hero-sub">{subtitle}</span>}
+              {items.length > 0 && (
+                <div className="a2ui-hero-chip-row">
+                  {items.slice(0, 4).map((it: any, i: number) => (
+                    <span key={i} className="a2ui-hero-mini-chip">
+                      <span className="a2ui-hero-mini-label">{resolveDynamicString(it.label ?? it.title, dataModel, ctx)}</span>
+                      <strong>{resolveDynamicString(it.value, dataModel, ctx)}</strong>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </>
+          );
+        }
+
+        return (
+          <div
+            className={`a2ui-hero-artifact variant-${variant} hero-tone-${tone}`}
+            style={weightStyle}
+            aria-label={a11yLabel || title || eyebrow || variant}
+          >
+            {inner}
+          </div>
+        );
+      }
+      case "OptionList": {
+        const compKey = scopedId(comp.id, ctx.scopePath);
+        const presentation = comp.presentation === "sheet" ? "sheet" : "inline";
+        const heading = comp.title !== undefined ? resolveDynamicString(comp.title, dataModel, ctx) : "";
+        const subtitle = comp.subtitle !== undefined ? resolveDynamicString(comp.subtitle, dataModel, ctx) : "";
+        const rawOptions = resolveDynamicValue(comp.options, dataModel, ctx);
+        const options = Array.isArray(rawOptions)
+          ? rawOptions
+              .filter((o: any) => o && typeof o === "object")
+              .map((opt: any, idx: number) => {
+                const id = String(opt.id ?? `opt-${idx}`);
+                const title = resolveDynamicString(opt.title ?? opt.label, dataModel, ctx);
+                const val =
+                  opt.value !== undefined ? resolveDynamicString(opt.value, dataModel, ctx) : id;
+                const sub =
+                  opt.subtitle !== undefined
+                    ? resolveDynamicString(opt.subtitle, dataModel, ctx)
+                    : opt.sub !== undefined
+                      ? resolveDynamicString(opt.sub, dataModel, ctx)
+                      : "";
+                const badge =
+                  opt.badge !== undefined
+                    ? resolveDynamicString(opt.badge, dataModel, ctx)
+                    : opt.chip !== undefined
+                      ? resolveDynamicString(opt.chip, dataModel, ctx)
+                      : "";
+                const cta =
+                  opt.cta !== undefined
+                    ? resolveDynamicString(opt.cta, dataModel, ctx)
+                    : opt.confirmLabel !== undefined
+                      ? resolveDynamicString(opt.confirmLabel, dataModel, ctx)
+                      : "";
+                const disabled = Boolean(opt.disabled);
+                return { id, value: val, title: title || val, subtitle: sub, badge, cta, disabled };
+              })
+          : [];
+
+        const selectedPointer = boundPathOf(comp.selected, ctx.scopePath);
+        const labelPointer = typeof comp.labelPath === "string" && comp.labelPath.startsWith("/") ? comp.labelPath : null;
+        const boundSelected = comp.selected !== undefined ? resolveDynamicString(comp.selected, dataModel, ctx) : "";
+        const currentSelected = selectedPointer ? boundSelected : (localSelections[compKey] ?? boundSelected);
+        const selectedOption =
+          options.find((o) => currentSelected !== "" && (o.value === currentSelected || o.id === currentSelected)) ||
+          null;
+
+        const commitOption = (opt: (typeof options)[number]) => {
+          const patches: Array<{ path: string; value: unknown }> = [];
+          if (selectedPointer) patches.push({ path: selectedPointer, value: opt.value });
+          else setLocalSelections((prev) => ({ ...prev, [compKey]: opt.value }));
+          if (labelPointer) patches.push({ path: labelPointer, value: opt.title });
+          if (patches.length) persistPointerPatches(patches);
+          const baseAction = comp.action as any;
+          if (baseAction && !isNoopA2uiAction(baseAction)) {
+            const act = baseAction?.event
+              ? {
+                  ...baseAction,
+                  event: {
+                    ...baseAction.event,
+                    context: {
+                      ...(baseAction.event.context || {}),
+                      id: opt.id,
+                      value: opt.value,
+                      title: opt.title,
+                      badge: opt.badge,
+                    },
+                  },
+                }
+              : baseAction;
+            void triggerAction({ ...comp, id: `${comp.id}:${opt.id}` }, act, ctx);
+          }
+          const shouldComplete =
+            comp.completeStep !== undefined
+              ? resolveDynamicBoolean(comp.completeStep, dataModel, ctx)
+              : presentation === "sheet";
+          if (shouldComplete && ctx.onDeckStepComplete) {
+            ctx.onDeckStepComplete("done");
+          }
+        };
+
+        if (presentation === "inline") {
+          return (
+            <div className="a2ui-option-list" style={weightStyle} aria-label={a11yLabel || heading || "Options"}>
+              {(heading || subtitle) && (
+                <div className="a2ui-option-head">
+                  {heading && <span className="a2ui-section-title">{heading}</span>}
+                  {subtitle && <span className="a2ui-option-sub">{subtitle}</span>}
+                </div>
+              )}
+              <div className="a2ui-option-rows" role="radiogroup" aria-label={heading || "Options"}>
+                {options.map((opt) => {
+                  const isSel = currentSelected !== "" && (currentSelected === opt.value || currentSelected === opt.id);
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={isSel}
+                      disabled={opt.disabled || readOnly}
+                      className={`a2ui-option-row${isSel ? " is-selected" : ""}`}
+                      onClick={() => commitOption(opt)}
+                    >
+                      <div className="a2ui-option-row-copy">
+                        <strong className="a2ui-option-row-title">{opt.title}</strong>
+                        {opt.subtitle && <span className="a2ui-option-row-sub">{opt.subtitle}</span>}
+                      </div>
+                      {opt.badge && (
+                        <span className={`a2ui-option-chip${isSel ? " is-selected" : ""}`}>{opt.badge}</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        }
+
+        // presentation === "sheet" (Desktop blurred popover/modal picker)
+        const isOpen = openOptionSheetId === compKey;
+        const firstEnabled = options.find((o) => !o.disabled) || options[0] || null;
+        const activeStagedVal =
+          stagedSheetValue[compKey] ?? currentSelected ?? firstEnabled?.value ?? "";
+        const stagedOpt =
+          options.find((o) => o.value === activeStagedVal || o.id === activeStagedVal) || firstEnabled;
+
+        const openSheet = () => {
+          if (readOnly) return;
+          const initial = currentSelected || firstEnabled?.value || "";
+          setStagedSheetValue((prev) => ({ ...prev, [compKey]: initial }));
+          setOpenOptionSheetId(compKey);
+        };
+
+        const rawTriggerLabel =
+          comp.triggerLabelTemplate !== undefined
+            ? interpolateA2uiTemplate(resolveDynamicString(comp.triggerLabelTemplate, dataModel, ctx), dataModel, ctx)
+            : comp.triggerLabel !== undefined
+              ? resolveDynamicString(comp.triggerLabel, dataModel, ctx)
+              : selectedOption
+                ? selectedOption.title
+                : heading || "Choose an option";
+
+        const confirmText = (() => {
+          if (stagedOpt?.cta) return stagedOpt.cta;
+          if (comp.confirmLabelTemplate !== undefined) {
+            const tpl = resolveDynamicString(comp.confirmLabelTemplate, dataModel, ctx);
+            let previewModel: Record<string, unknown> = {
+              ...dataModel,
+              selected: stagedOpt?.value ?? "",
+              selectedLabel: stagedOpt?.title ?? "",
+            };
+            if (selectedPointer) previewModel = setDataAtPointer(previewModel, selectedPointer, stagedOpt?.value ?? "");
+            if (labelPointer) previewModel = setDataAtPointer(previewModel, labelPointer, stagedOpt?.title ?? "");
+            return interpolateA2uiTemplate(tpl, previewModel, ctx);
+          }
+          if (comp.confirmLabel !== undefined) return resolveDynamicString(comp.confirmLabel, dataModel, ctx);
+          return stagedOpt ? `Confirm ${stagedOpt.title}` : "Confirm";
+        })();
+
+        const triggerId = typeof comp.trigger === "string" ? comp.trigger : "";
+        const triggerComp = triggerId ? byId.get(triggerId) : null;
+        const triggerVariant = comp.triggerVariant === "row" ? "row" : "button";
+        const triggerCtx: RenderCtx = { ...ctx, modalOpener: openSheet };
+
+        const sheetOverlay = isOpen ? (
+          <div
+            className="a2ui-option-sheet-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label={heading || a11yLabel || "Choose an option"}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setOpenOptionSheetId(null);
+            }}
+          >
+            <div className="a2ui-option-sheet-panel">
+              <div className="a2ui-option-sheet-handle" aria-hidden="true" />
+              <div className="a2ui-option-sheet-head">
+                <div className="a2ui-option-sheet-head-copy">
+                  {heading && <span className="a2ui-option-sheet-tag">{heading}</span>}
+                  {subtitle && <span className="a2ui-option-sheet-sub">{subtitle}</span>}
+                </div>
+                <button
+                  type="button"
+                  className="a2ui-option-sheet-close"
+                  aria-label="Close picker"
+                  onClick={() => setOpenOptionSheetId(null)}
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              </div>
+              <div className="a2ui-option-rows" role="radiogroup" aria-label={heading || "Options"}>
+                {options.map((opt) => {
+                  const isSel = stagedOpt?.id === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={isSel}
+                      disabled={opt.disabled}
+                      className={`a2ui-option-row${isSel ? " is-selected" : ""}`}
+                      onClick={() => setStagedSheetValue((prev) => ({ ...prev, [compKey]: opt.value }))}
+                    >
+                      <div className="a2ui-option-row-copy">
+                        <strong className="a2ui-option-row-title">{opt.title}</strong>
+                        {opt.subtitle && <span className="a2ui-option-row-sub">{opt.subtitle}</span>}
+                      </div>
+                      {opt.badge && (
+                        <span className={`a2ui-option-chip${isSel ? " is-selected" : ""}`}>{opt.badge}</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                className="a2ui-option-sheet-cta"
+                disabled={!stagedOpt || readOnly}
+                onClick={() => {
+                  if (!stagedOpt) return;
+                  commitOption(stagedOpt);
+                  setOpenOptionSheetId(null);
+                }}
+              >
+                {confirmText}
+              </button>
+            </div>
+          </div>
+        ) : null;
+
+        const portal =
+          sheetOverlay && typeof document !== "undefined" && document.body
+            ? createPortal(sheetOverlay, document.body)
+            : sheetOverlay;
+
+        return (
+          <div className="a2ui-option-sheet-wrap" style={weightStyle}>
+            {triggerId && triggerComp ? (
+              triggerComp.component === "Button" ? (
+                renderNode(triggerId, triggerCtx, depth + 1)
+              ) : (
+                <div onClick={openSheet} style={{ cursor: readOnly ? "default" : "pointer" }}>
+                  {renderNode(triggerId, triggerCtx, depth + 1)}
+                </div>
+              )
+            ) : triggerVariant === "row" ? (
+              <button
+                type="button"
+                className="a2ui-option-trigger-row"
+                disabled={readOnly}
+                onClick={openSheet}
+              >
+                <div className="a2ui-option-row-copy">
+                  <strong className="a2ui-option-row-title">{rawTriggerLabel}</strong>
+                  {subtitle && <span className="a2ui-option-row-sub">{subtitle}</span>}
+                </div>
+                <div className="a2ui-option-trigger-right">
+                  {selectedOption && (
+                    <span className="a2ui-option-chip is-selected">{selectedOption.badge || selectedOption.title}</span>
+                  )}
+                  <ArrowRight size={14} aria-hidden="true" />
+                </div>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="a2ui-option-sheet-trigger"
+                disabled={readOnly}
+                onClick={openSheet}
+              >
+                <span>{rawTriggerLabel}</span>
+                {selectedOption?.badge && (
+                  <span className="a2ui-option-chip is-selected">{selectedOption.badge}</span>
+                )}
+              </button>
+            )}
+            {portal}
           </div>
         );
       }

@@ -74,9 +74,11 @@ import {
   A2UI_BOTKINS_CATALOG_ID,
   evaluateChecks,
   executeRendererFunctionCall,
+  findNextPendingCardDeckIndex,
   getDataAtPointer,
   hasUnsupportedA2uiComponent,
   interpolateA2uiTemplate,
+  isCardDeckStepResolved,
   isDestructiveA2uiAction,
   isSafeA2uiMediaUrl,
   isSafeA2uiUrl,
@@ -172,6 +174,8 @@ type RenderCtx = {
   scopePath: string;
   itemIndex?: number;
   modalOpener?: () => void;
+  inDeck?: boolean;
+  onDeckStepComplete?: (outcome?: "done" | "skipped" | "confirmed" | "dismissed") => void;
 };
 
 type AccessibleSpace = {
@@ -220,6 +224,39 @@ function metricTonePalette(
       : { bg: "rgba(37, 99, 235, 0.08)", border: "rgba(37, 99, 235, 0.24)", figure: colors.accent, label: colors.muted };
   }
   return { bg: colors.sunken, border: colors.line, figure: colors.ink, label: colors.muted };
+}
+
+function heroTonePalette(
+  tone: unknown,
+  colors: { sunken: string; line: string; ink: string; muted: string; accent: string; surface: string },
+  dark: boolean,
+) {
+  if (tone === "lavender") {
+    return dark
+      ? { bg: "rgba(139, 92, 246, 0.20)", border: "rgba(167, 139, 250, 0.34)", accent: "#C4B5FD", chipBg: "rgba(255, 255, 255, 0.08)" }
+      : { bg: "#F3E8FF", border: "#DDD6FE", accent: "#7C3AED", chipBg: "rgba(255, 255, 255, 0.78)" };
+  }
+  if (tone === "sage") {
+    return dark
+      ? { bg: "rgba(16, 185, 129, 0.18)", border: "rgba(52, 211, 153, 0.32)", accent: "#6EE7B7", chipBg: "rgba(255, 255, 255, 0.08)" }
+      : { bg: "#ECFDF5", border: "#BBF7D0", accent: "#059669", chipBg: "rgba(255, 255, 255, 0.78)" };
+  }
+  if (tone === "peach") {
+    return dark
+      ? { bg: "rgba(249, 115, 22, 0.18)", border: "rgba(251, 146, 60, 0.32)", accent: "#FDBA74", chipBg: "rgba(255, 255, 255, 0.08)" }
+      : { bg: "#FFF7ED", border: "#FED7AA", accent: "#EA580C", chipBg: "rgba(255, 255, 255, 0.78)" };
+  }
+  if (tone === "blue") {
+    return dark
+      ? { bg: "rgba(59, 130, 246, 0.20)", border: "rgba(96, 165, 250, 0.34)", accent: "#93C5FD", chipBg: "rgba(255, 255, 255, 0.08)" }
+      : { bg: "#EFF6FF", border: "#BAE6FD", accent: "#2563EB", chipBg: "rgba(255, 255, 255, 0.78)" };
+  }
+  return {
+    bg: colors.sunken,
+    border: colors.line,
+    accent: colors.accent,
+    chipBg: dark ? "rgba(255, 255, 255, 0.07)" : colors.surface,
+  };
 }
 
 function isNoopA2uiAction(actionObj: any): boolean {
@@ -487,6 +524,13 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
   dataModelRef.current = dataModel;
   const [tabSelection, setTabSelection] = useState<Record<string, number>>({});
   const [openModalId, setOpenModalId] = useState<string | null>(null);
+  const [openOptionSheetId, setOpenOptionSheetId] = useState<string | null>(null);
+  const [stagedSheetValue, setStagedSheetValue] = useState<Record<string, string>>({});
+  const [localDeckIndex, setLocalDeckIndex] = useState<Record<string, number>>({});
+  const [localDeckStatus, setLocalDeckStatus] = useState<Record<string, string>>({});
+  const [deckReviewMode, setDeckReviewMode] = useState<Record<string, boolean>>({});
+  const [deckWidths, setDeckWidths] = useState<Record<string, number>>({});
+  const deckScrollRefs = useRef<Map<string, { scrollTo?: (opts: { x: number; animated?: boolean }) => void } | null>>(new Map());
   const [choiceFilter, setChoiceFilter] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [optimisticButtons, setOptimisticButtons] = useState<Record<string, "sending" | "sent">>({});
@@ -1798,7 +1842,13 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                 {title}
               </T>
             )}
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
+            <ScrollView
+              horizontal
+              nestedScrollEnabled
+              showsHorizontalScrollIndicator={false}
+              style={{ maxWidth: "100%" }}
+              contentContainerStyle={{ gap: 10 }}
+            >
               {items.map((raw, idx) => {
                 const tile = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
                 const tileId = String(tile.id ?? idx);
@@ -1808,6 +1858,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                 const tag = tile.tag !== undefined ? resolveDynamicString(tile.tag, dataModel, ctx) : "";
                 const active = resolvedActive === tileId;
                 const pal = scheduleTonePalette(tile.tone);
+                const compactTile = Boolean(ctx.inDeck) || screen.width < 390;
                 return (
                   <Tap
                     key={tileId}
@@ -1816,8 +1867,8 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                     accessibilityLabel={`${time} ${tileTitle}`}
                     onPress={() => selectTile(tile, idx)}
                     style={{
-                      minWidth: 152,
-                      maxWidth: 204,
+                      minWidth: compactTile ? 132 : 152,
+                      maxWidth: compactTile ? 176 : 204,
                       paddingHorizontal: 13,
                       paddingVertical: 11,
                       borderRadius: 14,
@@ -1934,7 +1985,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                       accessibilityState={{ checked }}
                       accessibilityLabel={label}
                       onPress={() => toggleItem(item, srcIdx)}
-                      style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1 }}
+                      style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 0 }}
                     >
                       <View
                         style={{
@@ -1961,7 +2012,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                           </Svg>
                         )}
                       </View>
-                      <View style={{ flex: 1, gap: 1 }}>
+                      <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
                         <T
                           variant="footnote"
                           weight="500"
@@ -1980,28 +2031,34 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                       </View>
                     </Tap>
                     {!!actionLabel && itemAction ? (
-                      <Button
-                        title={actionLabel}
-                        variant="secondary"
-                        size="sm"
-                        style={{ borderRadius: 999 }}
-                        disabled={busyId !== null}
-                        onPress={() => triggerChecklistAction(itemAction)}
-                        accessibilityLabel={actionLabel}
-                      />
-                    ) : !!pill &&
-                      (item.pillAction ? (
+                      <View style={{ flexShrink: 0 }}>
                         <Button
-                          title={pill}
+                          title={actionLabel}
                           variant="secondary"
                           size="sm"
                           style={{ borderRadius: 999 }}
                           disabled={busyId !== null}
-                          onPress={() => triggerChecklistAction(item.pillAction)}
-                          accessibilityLabel={pill}
+                          onPress={() => triggerChecklistAction(itemAction)}
+                          accessibilityLabel={actionLabel}
                         />
+                      </View>
+                    ) : !!pill &&
+                      (item.pillAction ? (
+                        <View style={{ flexShrink: 0 }}>
+                          <Button
+                            title={pill}
+                            variant="secondary"
+                            size="sm"
+                            style={{ borderRadius: 999 }}
+                            disabled={busyId !== null}
+                            onPress={() => triggerChecklistAction(item.pillAction)}
+                            accessibilityLabel={pill}
+                          />
+                        </View>
                       ) : (
-                        <Badge label={pill} tone={badgeTone(item.pillTone)} />
+                        <View style={{ flexShrink: 0 }}>
+                          <Badge label={pill} tone={badgeTone(item.pillTone)} />
+                        </View>
                       ))}
                   </View>
                 );
@@ -2074,6 +2131,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
           });
           if (statusPointer) void persistPointerPatch(statusPointer, nextStatus);
           else setLocalActionRowStatus((prev) => ({ ...prev, [compKey]: nextStatus }));
+          const deckOutcome = nextStatus === "dismissed" ? "dismissed" : "confirmed";
           if (act.action && !isNoopA2uiAction(act.action)) {
             void triggerAction({ ...comp, id: `${comp.id}:${actId}` }, act.action, ctx).then((ok) => {
               if (!ok) {
@@ -2085,8 +2143,12 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                     return copy;
                   });
                 }
+              } else {
+                ctx.onDeckStepComplete?.(deckOutcome);
               }
             });
+          } else {
+            ctx.onDeckStepComplete?.(deckOutcome);
           }
         };
 
@@ -2123,9 +2185,9 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                   <IconComp size={15} color={colors.accent} />
                 </View>
               )}
-              <View style={{ flex: 1, gap: 2 }}>
+              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                  <T variant="footnote" weight="600">
+                  <T variant="footnote" weight="600" style={{ flexShrink: 1 }}>
                     {title}
                   </T>
                   {!!badge && <Badge label={badge} tone={badgeTone(comp.badgeTone)} />}
@@ -2137,10 +2199,12 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                 )}
               </View>
               {status !== "pending" && (
-                <Badge
-                  label={resolvedLabel || (status === "confirmed" ? "Done" : "Dismissed")}
-                  tone={status === "confirmed" ? "success" : "neutral"}
-                />
+                <View style={{ flexShrink: 0 }}>
+                  <Badge
+                    label={resolvedLabel || (status === "confirmed" ? "Done" : "Dismissed")}
+                    tone={status === "confirmed" ? "success" : "neutral"}
+                  />
+                </View>
               )}
             </View>
             {status === "pending" && !activeConfirmEntry && actions.length > 0 && (
@@ -2185,10 +2249,10 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                     backgroundColor: warnPal.bg,
                   }}
                 >
-                  <T variant="caption" weight="600" style={{ flex: 1, minWidth: 120 }}>
+                  <T variant="caption" weight="600" style={{ flex: 1, minWidth: 110 }}>
                     {cfg.prompt}
                   </T>
-                  <View style={{ flexDirection: "row", gap: 6 }}>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
                     <Button
                       title={cfg.confirmLabel}
                       variant="primary"
@@ -2221,6 +2285,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
       }
       case "PipelineStepper": {
         const title = comp.title !== undefined ? resolveDynamicString(comp.title, dataModel, ctx) : "";
+        const subtitle = comp.subtitle !== undefined ? resolveDynamicString(comp.subtitle, dataModel, ctx) : "";
         const rawSteps = resolveDynamicValue(comp.steps, dataModel, ctx);
         const steps = Array.isArray(rawSteps) ? rawSteps : [];
         return (
@@ -2238,10 +2303,19 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
               flexStyle,
             ]}
           >
-            {!!title && (
-              <T variant="caption" weight="600" color="muted">
-                {title}
-              </T>
+            {(!!title || !!subtitle) && (
+              <View style={{ gap: 2 }}>
+                {!!title && (
+                  <T variant="caption" weight="600" color="muted">
+                    {title}
+                  </T>
+                )}
+                {!!subtitle && (
+                  <T variant="caption" color="muted">
+                    {subtitle}
+                  </T>
+                )}
+              </View>
             )}
             <View style={{ gap: 10 }}>
               {steps.map((raw, idx) => {
@@ -2303,9 +2377,9 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                         />
                       )}
                     </View>
-                    <View style={{ flex: 1, gap: 2, paddingBottom: idx < steps.length - 1 ? 6 : 0 }}>
+                    <View style={{ flex: 1, minWidth: 0, gap: 2, paddingBottom: idx < steps.length - 1 ? 6 : 0 }}>
                       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline", gap: 6 }}>
-                        <T variant="footnote" weight="600">
+                        <T variant="footnote" weight="600" style={{ flex: 1, flexShrink: 1 }}>
                           {label}
                         </T>
                         {progress !== null && (
@@ -2487,6 +2561,8 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                         ? resolveDynamicString(replyCfg.sendLabel, dataModel, ctx)
                         : "Send";
 
+                  const compactRow = Boolean(ctx.inDeck) || screen.width < 390;
+                  const rowIndent = compactRow ? 0 : 42;
                   return (
                     <View
                       key={itemId}
@@ -2517,14 +2593,14 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                             {avatar}
                           </T>
                         </View>
-                        <View style={{ flex: 1, gap: 2 }}>
+                        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-                            <T variant="footnote" weight="600" numberOfLines={1} style={{ flex: 1 }}>
+                            <T variant="footnote" weight="600" numberOfLines={1} style={{ flex: 1, minWidth: 0 }}>
                               {itemTitle}
                             </T>
                             {!!badge && <Badge label={badge} tone={badgeTone(item.badgeTone)} />}
                             {!!meta && (
-                              <T variant="caption" color="muted" style={{ fontVariant: ["tabular-nums"] }}>
+                              <T variant="caption" color="muted" style={{ fontVariant: ["tabular-nums"], flexShrink: 0 }}>
                                 {meta}
                               </T>
                             )}
@@ -2537,7 +2613,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                         </View>
                       </View>
                       {isResolved ? (
-                        <View style={{ paddingLeft: 42 }}>
+                        <View style={{ paddingLeft: rowIndent }}>
                           <Badge label={resolvedLabel} tone={itemStatus === "flagged" ? "warning" : "success"} />
                         </View>
                       ) : pendingRowConfirm ? (() => {
@@ -2549,7 +2625,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                         return (
                           <View
                             style={{
-                              marginLeft: 42,
+                              marginLeft: rowIndent,
                               padding: 9,
                               borderRadius: 12,
                               borderWidth: 1,
@@ -2565,7 +2641,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                             <T variant="caption" weight="600" style={{ flex: 1, minWidth: 110 }}>
                               {cfg.prompt}
                             </T>
-                            <View style={{ flexDirection: "row", gap: 6 }}>
+                            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
                               <Button
                                 title={cfg.confirmLabel}
                                 variant="primary"
@@ -2594,7 +2670,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                         );
                       })() : (
                         <>
-                          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingLeft: 42 }}>
+                          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingLeft: rowIndent }}>
                             {rowActions.map((act, aIdx) => {
                               const actId = String(act.id ?? aIdx);
                               const actLabel = resolveTriageActLabel(act);
@@ -2624,7 +2700,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                             )}
                           </View>
                           {canReply && replyOpen && (
-                            <View style={{ paddingLeft: 42, gap: 6 }}>
+                            <View style={{ paddingLeft: rowIndent, gap: 6 }}>
                               <TextInput
                                 multiline
                                 value={draftVal}
@@ -2747,7 +2823,10 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
           ? resolveDynamicString(comp.activeScene, dataModel, ctx)
           : (localSelections[`${compKey}:scene`] ?? (comp.activeScene !== undefined ? resolveDynamicString(comp.activeScene, dataModel, ctx) : ""));
         const cols = typeof comp.columns === "number" && comp.columns >= 1 && comp.columns <= 3 ? comp.columns : 2;
-        const tileWidth = cols === 1 ? "100%" : cols === 3 ? "31%" : "48%";
+        const compactGrid = Boolean(ctx.inDeck) || screen.width < 390;
+        const effectiveCols = compactGrid ? Math.min(cols, 2) : cols;
+        const tileWidth = effectiveCols === 1 ? "100%" : effectiveCols === 3 ? "31%" : "47%";
+        const wideControlWidth = compactGrid ? "100%" : tileWidth;
 
         const tileValuePtr = (tile: Record<string, unknown>, srcIdx: number) =>
           boundPathOf(tile.value, ctx.scopePath) || (tilesPointer ? `${tilesPointer}/${srcIdx}/value` : null);
@@ -3000,7 +3079,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                     <View
                       key={tileId}
                       style={{
-                        width: tileWidth,
+                        width: wideControlWidth,
                         flexGrow: 1,
                         padding: 12,
                         borderRadius: 14,
@@ -3010,8 +3089,8 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                         gap: 7,
                       }}
                     >
-                      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                        <T variant="footnote" weight="600" style={{ flex: 1 }}>
+                      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                        <T variant="footnote" weight="600" style={{ flex: 1, minWidth: 0 }}>
                           {label}
                         </T>
                         <T variant="footnote" weight="700" style={{ fontVariant: ["tabular-nums"] }}>
@@ -3071,7 +3150,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                     <View
                       key={tileId}
                       style={{
-                        width: tileWidth,
+                        width: wideControlWidth,
                         flexGrow: 1,
                         padding: 12,
                         borderRadius: 14,
@@ -3211,7 +3290,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
             ? comp.labelPath
             : boundPathOf(comp.labelPath ?? comp.selectedLabelPath, ctx.scopePath);
         const cols = typeof comp.columns === "number" && (comp.columns === 2 || comp.columns === 3) ? comp.columns : cards.length >= 3 ? 3 : 2;
-        const cardWidth = cols === 2 ? "48%" : "100%";
+        const cardWidth = Boolean(ctx.inDeck) || screen.width < 390 ? "100%" : cols === 2 ? "47%" : "100%";
 
         const selectCard = (card: Record<string, unknown>, idx: number) => {
           const cardId = String(card.id ?? idx);
@@ -3384,6 +3463,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                               paddingHorizontal: 13,
                               paddingVertical: 7,
                               borderRadius: 999,
+                              maxWidth: "100%",
                               borderWidth: 1,
                               borderColor: isSelected ? activeBorder : colors.line,
                               backgroundColor: isSelected ? activeBg : colors.sunken,
@@ -3408,6 +3488,1349 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                 );
               })}
             </View>
+          </View>
+        );
+      }
+      case "CardDeck": {
+        const compKey = scopedId(comp.id, ctx.scopePath);
+        const title = comp.title !== undefined ? resolveDynamicString(comp.title, dataModel, ctx) : "";
+        const subtitle = comp.subtitle !== undefined ? resolveDynamicString(comp.subtitle, dataModel, ctx) : "";
+        const steps = Array.isArray(comp.steps) ? (comp.steps as Array<Record<string, unknown>>) : [];
+        if (steps.length === 0) return null;
+
+        const activeIndexPtr = boundPathOf(comp.activeIndex, ctx.scopePath);
+        const rawActiveIndex = activeIndexPtr
+          ? resolveDynamicNumber(comp.activeIndex, dataModel, ctx)
+          : compKey in localDeckIndex
+            ? localDeckIndex[compKey]
+            : comp.activeIndex !== undefined
+              ? resolveDynamicNumber(comp.activeIndex, dataModel, ctx)
+              : 0;
+        const clampedIdx = Math.max(0, Math.min(steps.length - 1, Math.round(Number.isFinite(rawActiveIndex) ? rawActiveIndex : 0)));
+        const completedPath =
+          typeof comp.completedPath === "string" && comp.completedPath.startsWith("/") ? comp.completedPath : null;
+        const completedData = completedPath ? getDataAtPointer(dataModel, completedPath, undefined) : null;
+        const autoAdvance = comp.autoAdvance !== undefined ? resolveDynamicBoolean(comp.autoAdvance, dataModel, ctx) : true;
+        const allowSkip = comp.allowSkip !== undefined ? resolveDynamicBoolean(comp.allowSkip, dataModel, ctx) : false;
+        const skipLabel = comp.skipLabel !== undefined ? resolveDynamicString(comp.skipLabel, dataModel, ctx) : "Skip for now";
+        const completeTitle = comp.completeTitle !== undefined ? resolveDynamicString(comp.completeTitle, dataModel, ctx) : "All done!";
+        const completeSubtitle = comp.completeSubtitle !== undefined ? resolveDynamicString(comp.completeSubtitle, dataModel, ctx) : "";
+        const completeActionLabel =
+          comp.completeActionLabel !== undefined ? resolveDynamicString(comp.completeActionLabel, dataModel, ctx) : "";
+
+        const getStepStatus = (step: Record<string, unknown>, idx: number): string => {
+          const stepId = String(step.id ?? idx);
+          if (step.status !== undefined) {
+            const s = resolveDynamicString(step.status, dataModel, ctx).trim();
+            if (s) return s;
+          }
+          if (Array.isArray(completedData) && completedData.includes(stepId)) return "done";
+          if (completedData && typeof completedData === "object" && !Array.isArray(completedData)) {
+            const v = (completedData as Record<string, unknown>)[stepId];
+            if (typeof v === "string" && v.trim()) return v.trim();
+            if (v === true) return "done";
+          }
+          return localDeckStatus[`${compKey}:${stepId}`] || "pending";
+        };
+
+        const statuses = steps.map((step, idx) => getStepStatus(step, idx));
+        const resolvedFlags = statuses.map((s) => isCardDeckStepResolved(s));
+        const resolvedCount = resolvedFlags.filter(Boolean).length;
+        const allStepsResolved = resolvedCount === steps.length;
+        const allDone = allStepsResolved && !deckReviewMode[compKey];
+
+        const measuredWidth = deckWidths[compKey] || Math.max(260, Math.min(screen.width - 40, 420));
+        const slideGap = 10;
+        const peekWidth = steps.length > 1 ? Math.max(18, Math.round(measuredWidth * 0.08)) : 0;
+        const slideWidth = steps.length > 1 ? Math.max(220, measuredWidth - peekWidth - slideGap) : measuredWidth;
+        const snapInterval = slideWidth + slideGap;
+
+        const goToStep = (nextIdx: number, shouldScroll = true) => {
+          const bounded = Math.max(0, Math.min(steps.length - 1, nextIdx));
+          setDeckReviewMode((prev) => (allStepsResolved ? { ...prev, [compKey]: true } : prev));
+          if (activeIndexPtr) {
+            void persistPointerPatch(activeIndexPtr, bounded);
+          } else {
+            setLocalDeckIndex((prev) => ({ ...prev, [compKey]: bounded }));
+          }
+          if (shouldScroll) {
+            const scroller = deckScrollRefs.current.get(compKey);
+            if (scroller && typeof scroller.scrollTo === "function") {
+              scroller.scrollTo({ x: bounded * snapInterval, animated: true });
+            }
+          }
+          try {
+            haptic?.select?.();
+          } catch {}
+        };
+
+        const resolveStep = (stepIdx: number, outcome: "done" | "skipped" | "confirmed" | "dismissed" = "done") => {
+          const step = steps[stepIdx];
+          if (!step) return;
+          const stepId = String(step.id ?? stepIdx);
+          const nextStatuses = [...statuses];
+          nextStatuses[stepIdx] = outcome;
+          const willBeAllDone = nextStatuses.every((st) => isCardDeckStepResolved(st));
+          const nextIdx = autoAdvance ? findNextPendingCardDeckIndex(nextStatuses, stepIdx) : stepIdx;
+
+          const patches: Array<{ path: string; value: unknown }> = [];
+          const stepStatusPtr = boundPathOf(step.status, ctx.scopePath);
+          if (stepStatusPtr) {
+            patches.push({ path: stepStatusPtr, value: outcome });
+          } else if (completedPath) {
+            if (Array.isArray(completedData)) {
+              const nextArr = completedData.includes(stepId) ? completedData : [...completedData, stepId];
+              patches.push({ path: completedPath, value: nextArr });
+            } else {
+              const curMap =
+                completedData && typeof completedData === "object" ? { ...(completedData as Record<string, unknown>) } : {};
+              curMap[stepId] = outcome;
+              patches.push({ path: completedPath, value: curMap });
+            }
+          } else {
+            setLocalDeckStatus((prev) => ({ ...prev, [`${compKey}:${stepId}`]: outcome }));
+          }
+
+          if (willBeAllDone) {
+            setDeckReviewMode((prev) => {
+              const copy = { ...prev };
+              delete copy[compKey];
+              return copy;
+            });
+          } else if (autoAdvance && nextIdx >= 0 && nextIdx !== clampedIdx) {
+            if (activeIndexPtr) patches.push({ path: activeIndexPtr, value: nextIdx });
+            else setLocalDeckIndex((prev) => ({ ...prev, [compKey]: nextIdx }));
+            const scroller = deckScrollRefs.current.get(compKey);
+            if (scroller && typeof scroller.scrollTo === "function") {
+              scroller.scrollTo({ x: nextIdx * snapInterval, animated: true });
+            }
+          }
+
+          if (patches.length) void persistPointerPatches(patches);
+          try {
+            haptic?.select?.();
+          } catch {}
+        };
+
+        return (
+          <View
+            accessibilityLabel={a11yLabel || title || "Focus deck"}
+            style={[{ gap: 10 }, flexStyle]}
+            onLayout={(e) => {
+              const w = Math.floor(e.nativeEvent.layout.width);
+              if (w > 120 && Math.abs((deckWidths[compKey] || 0) - w) >= 2) {
+                setDeckWidths((prev) => ({ ...prev, [compKey]: w }));
+              }
+            }}
+          >
+            {(!!title || !!subtitle) && (
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  {!!title && (
+                    <T variant="footnote" weight="700" numberOfLines={1}>
+                      {title}
+                    </T>
+                  )}
+                  {!!subtitle && (
+                    <T variant="caption" color="muted" numberOfLines={1}>
+                      {subtitle}
+                    </T>
+                  )}
+                </View>
+                <T variant="caption" weight="600" color="muted" style={{ fontVariant: ["tabular-nums"] }}>
+                  {allDone ? `${steps.length}/${steps.length} done` : `${clampedIdx + 1} / ${steps.length}`}
+                </T>
+              </View>
+            )}
+
+            <ScrollView
+              horizontal
+              nestedScrollEnabled
+              showsHorizontalScrollIndicator={false}
+              style={{ maxWidth: "100%" }}
+              contentContainerStyle={{ gap: 6, paddingTop: 4, paddingBottom: 2 }}
+            >
+              {steps.map((step, idx) => {
+                const stepId = String(step.id ?? idx);
+                const label = resolveDynamicString(step.label, dataModel, ctx);
+                const iconName = step.icon !== undefined ? resolveDynamicString(step.icon, dataModel, ctx) : "";
+                const IconComp = iconName && ICON_MAP[iconName] ? ICON_MAP[iconName] : null;
+                const isDone = resolvedFlags[idx];
+                const isActive = !allDone && idx === clampedIdx;
+                const pillBg = isActive
+                  ? (dark ? "#F4F4F5" : "#18181B")
+                  : isDone
+                    ? (dark ? "rgba(16, 185, 129, 0.14)" : "rgba(16, 185, 129, 0.10)")
+                    : colors.sunken;
+                const pillBorder = isActive
+                  ? "transparent"
+                  : isDone
+                    ? (dark ? "rgba(52, 211, 153, 0.36)" : "rgba(16, 185, 129, 0.34)")
+                    : colors.line;
+                const pillInk = isActive
+                  ? (dark ? "#18181B" : "#FFFFFF")
+                  : isDone
+                    ? (dark ? "#6EE7B7" : "#047857")
+                    : colors.muted;
+                return (
+                  <Tap
+                    key={stepId}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: isActive }}
+                    accessibilityLabel={`${label}${isDone ? ", completed" : ""}`}
+                    onPress={() => goToStep(idx, true)}
+                    style={{
+                      position: "relative",
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 5,
+                      paddingHorizontal: 11,
+                      paddingVertical: 6,
+                      borderRadius: 999,
+                      borderWidth: 1,
+                      borderColor: pillBorder,
+                      backgroundColor: pillBg,
+                    }}
+                  >
+                    {IconComp && <IconComp size={12} color={pillInk} />}
+                    <T variant="caption" weight={isActive ? "700" : "600"} style={{ color: pillInk }}>
+                      {label}
+                    </T>
+                    {isActive && !isDone && (
+                      <View
+                        style={{
+                          width: 6,
+                          height: 6,
+                          borderRadius: 999,
+                          backgroundColor: "#A3E635",
+                        }}
+                      />
+                    )}
+                    {isDone && (
+                      <View
+                        style={{
+                          position: "absolute",
+                          top: -4,
+                          right: -3,
+                          width: 15,
+                          height: 15,
+                          borderRadius: 999,
+                          backgroundColor: "#10B981",
+                          borderWidth: 1.5,
+                          borderColor: colors.surface,
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        <Check size={9} color="#FFFFFF" />
+                      </View>
+                    )}
+                  </Tap>
+                );
+              })}
+            </ScrollView>
+
+            {allDone ? (
+              <View
+                style={{
+                  padding: 18,
+                  borderRadius: 20,
+                  borderWidth: 1,
+                  borderColor: dark ? "rgba(52, 211, 153, 0.36)" : "rgba(16, 185, 129, 0.34)",
+                  backgroundColor: dark ? "rgba(16, 185, 129, 0.14)" : "rgba(16, 185, 129, 0.08)",
+                  alignItems: "center",
+                  gap: 10,
+                }}
+              >
+                <View
+                  style={{
+                    width: 44,
+                    height: 44,
+                    borderRadius: 999,
+                    backgroundColor: "#10B981",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Check size={22} color="#FFFFFF" />
+                </View>
+                <T variant="headline" weight="700" style={{ textAlign: "center" }}>
+                  {completeTitle}
+                </T>
+                <T variant="caption" color="muted" style={{ textAlign: "center" }}>
+                  {completeSubtitle || `${steps.length} of ${steps.length} steps resolved.`}
+                </T>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 6 }}>
+                  {steps.map((step, idx) => {
+                    const stepId = String(step.id ?? idx);
+                    const label = resolveDynamicString(step.label, dataModel, ctx);
+                    return (
+                      <Tap
+                        key={stepId}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Review ${label}`}
+                        onPress={() => goToStep(idx, true)}
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 4,
+                          paddingHorizontal: 10,
+                          paddingVertical: 5,
+                          borderRadius: 999,
+                          borderWidth: StyleSheet.hairlineWidth,
+                          borderColor: colors.line,
+                          backgroundColor: colors.surface,
+                        }}
+                      >
+                        <Check size={11} color="#10B981" />
+                        <T variant="caption" weight="600">
+                          {label}
+                        </T>
+                      </Tap>
+                    );
+                  })}
+                </View>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8, marginTop: 2 }}>
+                  {Boolean(comp.completeAction) && !isNoopA2uiAction(comp.completeAction) && (
+                    <Button
+                      title={completeActionLabel || "Continue"}
+                      variant="primary"
+                      size="sm"
+                      style={{ borderRadius: 999 }}
+                      disabled={busyId !== null}
+                      onPress={() => void triggerAction({ ...comp, id: `${comp.id}:complete` }, comp.completeAction, ctx)}
+                      accessibilityLabel={completeActionLabel || "Continue"}
+                    />
+                  )}
+                  <Button
+                    title="Review steps"
+                    variant="secondary"
+                    size="sm"
+                    style={{ borderRadius: 999 }}
+                    onPress={() => goToStep(0, true)}
+                    accessibilityLabel="Review steps"
+                  />
+                </View>
+              </View>
+            ) : (
+              <ScrollView
+                ref={(el) => {
+                  deckScrollRefs.current.set(compKey, el);
+                }}
+                horizontal
+                nestedScrollEnabled
+                showsHorizontalScrollIndicator={false}
+                snapToInterval={snapInterval}
+                snapToAlignment="start"
+                decelerationRate="fast"
+                disableIntervalMomentum
+                contentOffset={{ x: clampedIdx * snapInterval, y: 0 }}
+                onMomentumScrollEnd={(ev) => {
+                  const offsetX = ev.nativeEvent.contentOffset.x;
+                  const snapped = Math.max(0, Math.min(steps.length - 1, Math.round(offsetX / snapInterval)));
+                  if (snapped !== clampedIdx) {
+                    goToStep(snapped, false);
+                  }
+                }}
+                style={{ maxWidth: "100%" }}
+                contentContainerStyle={{ gap: slideGap, paddingRight: peekWidth }}
+              >
+                {steps.map((step, idx) => {
+                  const stepId = String(step.id ?? idx);
+                  const stepLabel = resolveDynamicString(step.label, dataModel, ctx);
+                  const stepSub = step.subtitle !== undefined ? resolveDynamicString(step.subtitle, dataModel, ctx) : "";
+                  const childId = typeof step.child === "string" ? step.child : "";
+                  const isActive = idx === clampedIdx;
+                  const isDone = resolvedFlags[idx];
+                  const canSkip =
+                    step.skippable !== undefined ? resolveDynamicBoolean(step.skippable, dataModel, ctx) : allowSkip;
+                  const stepCtx: RenderCtx = {
+                    ...ctx,
+                    inDeck: true,
+                    onDeckStepComplete: (outcome = "done") => resolveStep(idx, outcome),
+                  };
+
+                  return (
+                    <View
+                      key={stepId}
+                      style={{
+                        width: slideWidth,
+                        padding: 13,
+                        borderRadius: 20,
+                        borderWidth: 1,
+                        borderColor: isActive ? colors.line : colors.line,
+                        backgroundColor: colors.surface,
+                        gap: 10,
+                        opacity: isActive ? 1 : 0.65,
+                        transform: [{ scale: isActive ? 1 : 0.96 }],
+                      }}
+                    >
+                      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                        <Tap
+                          accessibilityRole="button"
+                          accessibilityLabel={`Step ${idx + 1}: ${stepLabel}`}
+                          onPress={() => {
+                            if (!isActive) goToStep(idx, true);
+                          }}
+                          style={{ flex: 1, minWidth: 0, gap: 1 }}
+                        >
+                          <T variant="caption" weight="700" color="muted" numberOfLines={1}>
+                            {stepLabel.toUpperCase()}
+                          </T>
+                          {!!stepSub && (
+                            <T variant="caption" color="muted" numberOfLines={1}>
+                              {stepSub}
+                            </T>
+                          )}
+                        </Tap>
+                        {isDone && (
+                          <Badge
+                            label={statuses[idx] === "skipped" ? "Skipped" : "Done"}
+                            tone={statuses[idx] === "skipped" ? "neutral" : "success"}
+                          />
+                        )}
+                      </View>
+                      <View style={{ gap: 8, minWidth: 0 }}>
+                        {childId ? renderNode(childId, stepCtx, depth + 1) : null}
+                      </View>
+                      {(canSkip || isDone || steps.length > 1) && (
+                        <View
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 8,
+                            paddingTop: 6,
+                            borderTopWidth: StyleSheet.hairlineWidth,
+                            borderTopColor: colors.line,
+                          }}
+                        >
+                          {canSkip && !isDone ? (
+                            <Tap
+                              accessibilityRole="button"
+                              accessibilityLabel={`${skipLabel} ${stepLabel}`}
+                              onPress={() => resolveStep(idx, "skipped")}
+                              style={{ paddingVertical: 4, paddingHorizontal: 6 }}
+                            >
+                              <T variant="caption" weight="600" color="muted">
+                                {skipLabel}
+                              </T>
+                            </Tap>
+                          ) : (
+                            <View />
+                          )}
+                          <View style={{ flexDirection: "row", gap: 6 }}>
+                            {idx > 0 && (
+                              <Tap
+                                accessibilityRole="button"
+                                accessibilityLabel="Previous step"
+                                onPress={() => goToStep(idx - 1, true)}
+                                style={{
+                                  width: 28,
+                                  height: 28,
+                                  borderRadius: 999,
+                                  borderWidth: StyleSheet.hairlineWidth,
+                                  borderColor: colors.line,
+                                  backgroundColor: colors.sunken,
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                }}
+                              >
+                                <ArrowLeft size={13} color={colors.ink} />
+                              </Tap>
+                            )}
+                            {idx < steps.length - 1 && (
+                              <Tap
+                                accessibilityRole="button"
+                                accessibilityLabel="Next step"
+                                onPress={() => goToStep(idx + 1, true)}
+                                style={{
+                                  width: 28,
+                                  height: 28,
+                                  borderRadius: 999,
+                                  borderWidth: StyleSheet.hairlineWidth,
+                                  borderColor: colors.line,
+                                  backgroundColor: colors.sunken,
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                }}
+                              >
+                                <ArrowRight size={13} color={colors.ink} />
+                              </Tap>
+                            )}
+                          </View>
+                        </View>
+                      )}
+                    </View>
+                  );
+                })}
+              </ScrollView>
+            )}
+          </View>
+        );
+      }
+      case "HeroArtifact": {
+        const variant = typeof comp.variant === "string" ? comp.variant : "metric-hero";
+        const defaultTone =
+          variant === "calendar"
+            ? "lavender"
+            : variant === "weather" || variant === "alert" || variant === "receipt" || variant === "bill"
+              ? "peach"
+              : variant === "pr-checks" || variant === "habit-rings" || variant === "home-scene"
+                ? "sage"
+                : variant === "bot-team"
+                  ? "blue"
+                  : "neutral";
+        const tone = typeof comp.tone === "string" ? comp.tone : defaultTone;
+        const pal = heroTonePalette(tone, colors, dark);
+        const eyebrow = comp.eyebrow !== undefined ? resolveDynamicString(comp.eyebrow, dataModel, ctx) : "";
+        const meta = comp.meta !== undefined ? resolveDynamicString(comp.meta, dataModel, ctx) : "";
+        const title = comp.title !== undefined ? resolveDynamicString(comp.title, dataModel, ctx) : "";
+        const subtitle = comp.subtitle !== undefined ? resolveDynamicString(comp.subtitle, dataModel, ctx) : "";
+        const value = comp.value !== undefined ? resolveDynamicString(comp.value, dataModel, ctx) : "";
+        const delta = comp.delta !== undefined ? resolveDynamicString(comp.delta, dataModel, ctx) : "";
+        const badge = comp.badge !== undefined ? resolveDynamicString(comp.badge, dataModel, ctx) : "";
+        const iconName = comp.icon !== undefined ? resolveDynamicString(comp.icon, dataModel, ctx) : "";
+        const IconComp = iconName && ICON_MAP[iconName] ? ICON_MAP[iconName] : null;
+        const additions = comp.additions !== undefined ? resolveDynamicNumber(comp.additions, dataModel, ctx) : null;
+        const deletions = comp.deletions !== undefined ? resolveDynamicNumber(comp.deletions, dataModel, ctx) : null;
+        const rawItems = comp.items !== undefined ? resolveDynamicValue(comp.items, dataModel, ctx) : null;
+        const items = Array.isArray(rawItems) ? (rawItems as Array<Record<string, unknown>>) : [];
+
+        return (
+          <View
+            accessibilityLabel={a11yLabel || title || eyebrow || variant}
+            style={[
+              {
+                padding: 13,
+                borderRadius: 16,
+                borderWidth: 1,
+                borderColor: pal.border,
+                backgroundColor: pal.bg,
+                gap: 9,
+              },
+              flexStyle,
+            ]}
+          >
+            {(!!eyebrow || !!meta || !!badge || !!IconComp) && (
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6, flexWrap: "wrap" }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1, minWidth: 0 }}>
+                  {IconComp && (
+                    <View
+                      style={{
+                        width: 24,
+                        height: 24,
+                        borderRadius: 8,
+                        backgroundColor: pal.chipBg,
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      <IconComp size={13} color={pal.accent} />
+                    </View>
+                  )}
+                  {!!eyebrow && (
+                    <T variant="caption" weight="700" style={{ color: pal.accent, letterSpacing: 0.4 }}>
+                      {eyebrow.toUpperCase()}
+                    </T>
+                  )}
+                </View>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                  {!!badge && <Badge label={badge} tone={badgeTone(comp.badgeTone)} />}
+                  {!!meta && (
+                    <T variant="caption" color="muted" style={{ fontVariant: ["tabular-nums"] }}>
+                      {meta}
+                    </T>
+                  )}
+                </View>
+              </View>
+            )}
+
+            {(!!title || !!value || !!subtitle) && (
+              <View style={{ flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  {!!title && (
+                    <T variant="body" weight="700" style={{ color: colors.ink }}>
+                      {title}
+                    </T>
+                  )}
+                  {!!subtitle && (
+                    <T variant="caption" color="muted">
+                      {subtitle}
+                    </T>
+                  )}
+                </View>
+                {(!!value || !!delta) && (
+                  <View style={{ alignItems: "flex-end", flexShrink: 0 }}>
+                    {!!value && (
+                      <T variant="title3" weight="700" style={{ color: colors.ink, fontVariant: ["tabular-nums"] }}>
+                        {value}
+                      </T>
+                    )}
+                    {!!delta && (
+                      <T variant="caption" weight="600" style={{ color: pal.accent, fontVariant: ["tabular-nums"] }}>
+                        {delta}
+                      </T>
+                    )}
+                  </View>
+                )}
+              </View>
+            )}
+
+            {variant === "calendar" && items.length > 0 && (
+              <View style={{ gap: 6 }}>
+                {items.map((it, idx) => {
+                  const label = resolveDynamicString(it.label ?? it.title, dataModel, ctx);
+                  const time = it.time !== undefined ? resolveDynamicString(it.time, dataModel, ctx) : "";
+                  const sub = it.subtitle !== undefined ? resolveDynamicString(it.subtitle, dataModel, ctx) : "";
+                  const status = it.status !== undefined ? resolveDynamicString(it.status, dataModel, ctx) : "";
+                  const isConflict = status === "conflict" || status === "warning" || status === "negative";
+                  const isOpen = status === "open" || status === "positive";
+                  return (
+                    <View
+                      key={String(it.id ?? idx)}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 8,
+                        paddingHorizontal: 10,
+                        paddingVertical: 7,
+                        borderRadius: 11,
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderColor: isConflict
+                          ? (dark ? "rgba(248, 113, 113, 0.45)" : "rgba(220, 38, 38, 0.35)")
+                          : isOpen
+                            ? (dark ? "rgba(52, 211, 153, 0.42)" : "rgba(16, 185, 129, 0.35)")
+                            : pal.border,
+                        borderStyle: isOpen ? "dashed" : "solid",
+                        backgroundColor: isConflict
+                          ? (dark ? "rgba(239, 68, 68, 0.16)" : "rgba(254, 226, 226, 0.72)")
+                          : pal.chipBg,
+                      }}
+                    >
+                      {!!time && (
+                        <T variant="caption" weight="700" style={{ color: pal.accent, fontVariant: ["tabular-nums"] }}>
+                          {time}
+                        </T>
+                      )}
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <T variant="caption" weight="600" numberOfLines={1}>
+                          {label}
+                        </T>
+                        {!!sub && (
+                          <T variant="caption" color="muted" numberOfLines={1}>
+                            {sub}
+                          </T>
+                        )}
+                      </View>
+                      {!!status && (
+                        <Badge
+                          label={status}
+                          tone={isConflict ? "danger" : isOpen ? "success" : "neutral"}
+                        />
+                      )}
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+
+            {(variant === "weather" || variant === "alert") && items.length > 0 && (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                {items.map((it, idx) => {
+                  const label = resolveDynamicString(it.label ?? it.title, dataModel, ctx);
+                  const val = it.value !== undefined ? resolveDynamicString(it.value, dataModel, ctx) : "";
+                  return (
+                    <View
+                      key={String(it.id ?? idx)}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 5,
+                        paddingHorizontal: 9,
+                        paddingVertical: 5,
+                        borderRadius: 999,
+                        backgroundColor: pal.chipBg,
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderColor: pal.border,
+                      }}
+                    >
+                      <T variant="caption" color="muted">
+                        {label}
+                      </T>
+                      {!!val && (
+                        <T variant="caption" weight="700" style={{ fontVariant: ["tabular-nums"] }}>
+                          {val}
+                        </T>
+                      )}
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+
+            {(variant === "receipt" || variant === "bill") && items.length > 0 && (
+              <View style={{ gap: 5, paddingTop: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: pal.border }}>
+                {items.map((it, idx) => {
+                  const label = resolveDynamicString(it.label ?? it.title, dataModel, ctx);
+                  const val = it.value !== undefined ? resolveDynamicString(it.value, dataModel, ctx) : "";
+                  return (
+                    <View key={String(it.id ?? idx)} style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
+                      <T variant="caption" color="muted" style={{ flex: 1, minWidth: 0 }}>
+                        {label}
+                      </T>
+                      <T variant="caption" weight="700" style={{ fontVariant: ["tabular-nums"] }}>
+                        {val}
+                      </T>
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+
+            {variant === "pr-checks" && (
+              <View style={{ gap: 7 }}>
+                {(additions !== null || deletions !== null) && (
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                    {additions !== null && (
+                      <Badge label={`+${Math.max(0, Math.round(additions))}`} tone="success" />
+                    )}
+                    {deletions !== null && (
+                      <Badge label={`-${Math.max(0, Math.round(deletions))}`} tone="danger" />
+                    )}
+                  </View>
+                )}
+                {items.length > 0 && (
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                    {items.map((it, idx) => {
+                      const label = resolveDynamicString(it.label ?? it.title, dataModel, ctx);
+                      const status = it.status !== undefined ? resolveDynamicString(it.status, dataModel, ctx) : "pass";
+                      const isFail = status === "fail" || status === "failed" || status === "negative";
+                      const isPending = status === "pending" || status === "running";
+                      return (
+                        <View
+                          key={String(it.id ?? idx)}
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 5,
+                            paddingHorizontal: 9,
+                            paddingVertical: 5,
+                            borderRadius: 999,
+                            backgroundColor: pal.chipBg,
+                            borderWidth: StyleSheet.hairlineWidth,
+                            borderColor: pal.border,
+                          }}
+                        >
+                          <View
+                            style={{
+                              width: 7,
+                              height: 7,
+                              borderRadius: 999,
+                              backgroundColor: isFail ? colors.danger : isPending ? "#F59E0B" : "#10B981",
+                            }}
+                          />
+                          <T variant="caption" weight="600">
+                            {label}
+                          </T>
+                        </View>
+                      );
+                    })}
+                  </View>
+                )}
+              </View>
+            )}
+
+            {variant === "home-scene" && items.length > 0 && (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                {items.map((it, idx) => {
+                  const label = resolveDynamicString(it.label ?? it.title, dataModel, ctx);
+                  const val = it.value !== undefined ? resolveDynamicString(it.value, dataModel, ctx) : "";
+                  const status = it.status !== undefined ? resolveDynamicString(it.status, dataModel, ctx) : "";
+                  const isOn = status === "on" || status === "active" || status === "positive";
+                  return (
+                    <View
+                      key={String(it.id ?? idx)}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 6,
+                        paddingHorizontal: 10,
+                        paddingVertical: 6,
+                        borderRadius: 12,
+                        backgroundColor: pal.chipBg,
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderColor: isOn ? pal.accent : pal.border,
+                      }}
+                    >
+                      <View
+                        style={{
+                          width: 7,
+                          height: 7,
+                          borderRadius: 999,
+                          backgroundColor: isOn ? pal.accent : colors.muted,
+                        }}
+                      />
+                      <T variant="caption" weight="600">
+                        {label}
+                      </T>
+                      {!!val && (
+                        <T variant="caption" color="muted" style={{ fontVariant: ["tabular-nums"] }}>
+                          {val}
+                        </T>
+                      )}
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+
+            {variant === "habit-rings" && items.length > 0 && (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10, justifyContent: "space-around" }}>
+                {items.map((it, idx) => {
+                  const label = resolveDynamicString(it.label ?? it.title, dataModel, ctx);
+                  const val = it.value !== undefined ? resolveDynamicString(it.value, dataModel, ctx) : "";
+                  const pct =
+                    it.progress !== undefined
+                      ? Math.max(0, Math.min(100, resolveDynamicNumber(it.progress, dataModel, ctx)))
+                      : 0;
+                  const r = 18;
+                  const circ = 2 * Math.PI * r;
+                  const dashOffset = circ - (pct / 100) * circ;
+                  return (
+                    <View key={String(it.id ?? idx)} style={{ alignItems: "center", gap: 4, minWidth: 64 }}>
+                      <View style={{ width: 46, height: 46, alignItems: "center", justifyContent: "center" }}>
+                        <Svg width={46} height={46} viewBox="0 0 46 46">
+                          <Circle
+                            cx={23}
+                            cy={23}
+                            r={r}
+                            stroke={dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.08)"}
+                            strokeWidth={4.5}
+                            fill="none"
+                          />
+                          <Circle
+                            cx={23}
+                            cy={23}
+                            r={r}
+                            stroke={pal.accent}
+                            strokeWidth={4.5}
+                            strokeDasharray={`${circ} ${circ}`}
+                            strokeDashoffset={dashOffset}
+                            strokeLinecap="round"
+                            rotation={-90}
+                            origin="23, 23"
+                            fill="none"
+                          />
+                        </Svg>
+                        <T
+                          variant="caption"
+                          weight="700"
+                          style={{ position: "absolute", fontSize: 10, fontVariant: ["tabular-nums"] }}
+                        >
+                          {val || `${Math.round(pct)}%`}
+                        </T>
+                      </View>
+                      <T variant="caption" weight="600" color="muted" numberOfLines={1}>
+                        {label}
+                      </T>
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+
+            {variant === "bot-team" && items.length > 0 && (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 7 }}>
+                {items.map((it, idx) => {
+                  const label = resolveDynamicString(it.label ?? it.title, dataModel, ctx);
+                  const role = it.subtitle !== undefined ? resolveDynamicString(it.subtitle, dataModel, ctx) : "";
+                  const avatarText =
+                    it.avatar !== undefined
+                      ? resolveDynamicString(it.avatar, dataModel, ctx)
+                      : label.trim().slice(0, 2).toUpperCase();
+                  return (
+                    <View
+                      key={String(it.id ?? idx)}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 7,
+                        paddingHorizontal: 9,
+                        paddingVertical: 6,
+                        borderRadius: 12,
+                        backgroundColor: pal.chipBg,
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderColor: pal.border,
+                      }}
+                    >
+                      <View
+                        style={{
+                          width: 24,
+                          height: 24,
+                          borderRadius: 999,
+                          backgroundColor: pal.bg,
+                          borderWidth: 1,
+                          borderColor: pal.border,
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        <T variant="caption" weight="700" style={{ color: pal.accent, fontSize: 10 }}>
+                          {avatarText}
+                        </T>
+                      </View>
+                      <View style={{ minWidth: 0 }}>
+                        <T variant="caption" weight="700" numberOfLines={1}>
+                          {label}
+                        </T>
+                        {!!role && (
+                          <T variant="caption" color="muted" numberOfLines={1} style={{ fontSize: 10 }}>
+                            {role}
+                          </T>
+                        )}
+                      </View>
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+
+            {variant === "metric-hero" && items.length > 0 && (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                {items.map((it, idx) => {
+                  const label = resolveDynamicString(it.label ?? it.title, dataModel, ctx);
+                  const val = it.value !== undefined ? resolveDynamicString(it.value, dataModel, ctx) : "";
+                  return (
+                    <View
+                      key={String(it.id ?? idx)}
+                      style={{
+                        paddingHorizontal: 10,
+                        paddingVertical: 6,
+                        borderRadius: 12,
+                        backgroundColor: pal.chipBg,
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderColor: pal.border,
+                        gap: 1,
+                      }}
+                    >
+                      <T variant="caption" color="muted" style={{ fontSize: 10 }}>
+                        {label}
+                      </T>
+                      {!!val && (
+                        <T variant="footnote" weight="700" style={{ fontVariant: ["tabular-nums"] }}>
+                          {val}
+                        </T>
+                      )}
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+          </View>
+        );
+      }
+      case "OptionList": {
+        const compKey = scopedId(comp.id, ctx.scopePath);
+        const presentation = comp.presentation === "sheet" ? "sheet" : "inline";
+        const title = comp.title !== undefined ? resolveDynamicString(comp.title, dataModel, ctx) : "";
+        const subtitle = comp.subtitle !== undefined ? resolveDynamicString(comp.subtitle, dataModel, ctx) : "";
+        const rawOptions = resolveDynamicValue(comp.options, dataModel, ctx);
+        const options = Array.isArray(rawOptions)
+          ? (rawOptions as Array<Record<string, unknown>>).filter((o) => o && typeof o === "object")
+          : [];
+        const selectedPtr = boundPathOf(comp.selected, ctx.scopePath);
+        const boundSelected = comp.selected !== undefined ? resolveDynamicString(comp.selected, dataModel, ctx) : "";
+        const selectedVal = selectedPtr ? boundSelected : (localSelections[compKey] ?? boundSelected);
+        const labelPtr =
+          typeof comp.labelPath === "string" && comp.labelPath.startsWith("/")
+            ? comp.labelPath
+            : boundPathOf(comp.labelPath, ctx.scopePath);
+        const completeStep =
+          comp.completeStep !== undefined
+            ? resolveDynamicBoolean(comp.completeStep, dataModel, ctx)
+            : presentation === "sheet";
+
+        const getOptVal = (opt: Record<string, unknown>, idx: number) =>
+          opt.value !== undefined ? resolveDynamicString(opt.value, dataModel, ctx) : String(opt.id ?? idx);
+        const getOptTitle = (opt: Record<string, unknown>, idx: number) =>
+          resolveDynamicString(opt.title ?? opt.label ?? opt.value ?? opt.id ?? idx, dataModel, ctx);
+        const getOptSub = (opt: Record<string, unknown>) =>
+          opt.subtitle !== undefined
+            ? resolveDynamicString(opt.subtitle, dataModel, ctx)
+            : opt.sub !== undefined
+              ? resolveDynamicString(opt.sub, dataModel, ctx)
+              : "";
+        const getOptBadge = (opt: Record<string, unknown>) =>
+          opt.badge !== undefined
+            ? resolveDynamicString(opt.badge, dataModel, ctx)
+            : opt.chip !== undefined
+              ? resolveDynamicString(opt.chip, dataModel, ctx)
+              : "";
+        const getOptCta = (opt: Record<string, unknown>) =>
+          opt.cta !== undefined
+            ? resolveDynamicString(opt.cta, dataModel, ctx)
+            : opt.confirmLabel !== undefined
+              ? resolveDynamicString(opt.confirmLabel, dataModel, ctx)
+              : "";
+
+        const commitSelection = (opt: Record<string, unknown>, idx: number, shouldFireAction: boolean) => {
+          const optVal = getOptVal(opt, idx);
+          const optTitle = getOptTitle(opt, idx);
+          const patches: Array<{ path: string; value: unknown }> = [];
+          if (selectedPtr) patches.push({ path: selectedPtr, value: optVal });
+          else setLocalSelections((prev) => ({ ...prev, [compKey]: optVal }));
+          if (labelPtr) patches.push({ path: labelPtr, value: optTitle });
+          if (patches.length) void persistPointerPatches(patches);
+          try {
+            haptic?.select?.();
+          } catch {}
+
+          const finishDeck = () => {
+            if (completeStep) ctx.onDeckStepComplete?.("confirmed");
+          };
+
+          if (shouldFireAction && comp.action && !isNoopA2uiAction(comp.action)) {
+            const act =
+              (comp.action as any).event
+                ? {
+                    ...(comp.action as any),
+                    event: {
+                      ...(comp.action as any).event,
+                      context: {
+                        ...((comp.action as any).event.context ?? {}),
+                        id: String(opt.id ?? idx),
+                        value: optVal,
+                        title: optTitle,
+                      },
+                    },
+                  }
+                : comp.action;
+            void triggerAction({ ...comp, id: `${comp.id}:${String(opt.id ?? idx)}` }, act, { ...ctx, itemIndex: idx }).then((ok) => {
+              if (ok) finishDeck();
+            });
+          } else if (shouldFireAction) {
+            finishDeck();
+          }
+        };
+
+        const activeBg = dark ? "#A3E635" : "#D9F99D";
+        const activeBorder = dark ? "#BEF264" : "#84CC16";
+        const activeText = dark ? "#1A2E05" : "#365314";
+
+        const renderOptionRows = (activeValue: string, onPick: (opt: Record<string, unknown>, idx: number) => void) => (
+          <View style={{ gap: 7 }}>
+            {options.map((opt, idx) => {
+              const optVal = getOptVal(opt, idx);
+              const optTitle = getOptTitle(opt, idx);
+              const optSub = getOptSub(opt);
+              const optBadge = getOptBadge(opt);
+              const disabled = Boolean(opt.disabled);
+              const isSelected = activeValue !== "" && (activeValue === optVal || activeValue === String(opt.id ?? idx));
+              return (
+                <Tap
+                  key={String(opt.id ?? idx)}
+                  disabled={disabled}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: isSelected, disabled }}
+                  accessibilityLabel={optTitle}
+                  onPress={() => onPick(opt, idx)}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 10,
+                    paddingHorizontal: 12,
+                    paddingVertical: 10,
+                    borderRadius: 14,
+                    borderWidth: 1,
+                    borderColor: isSelected ? activeBorder : colors.line,
+                    backgroundColor: isSelected
+                      ? (dark ? "rgba(163, 230, 53, 0.14)" : "rgba(217, 249, 157, 0.42)")
+                      : colors.sunken,
+                    opacity: disabled ? 0.45 : 1,
+                  }}
+                >
+                  <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                    <T variant="footnote" weight="600">
+                      {optTitle}
+                    </T>
+                    {!!optSub && (
+                      <T variant="caption" color="muted">
+                        {optSub}
+                      </T>
+                    )}
+                  </View>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                    {!!optBadge && (
+                      <View
+                        style={{
+                          paddingHorizontal: 9,
+                          paddingVertical: 4,
+                          borderRadius: 999,
+                          backgroundColor: isSelected ? activeBg : colors.surface,
+                          borderWidth: StyleSheet.hairlineWidth,
+                          borderColor: isSelected ? activeBorder : colors.line,
+                        }}
+                      >
+                        <T variant="caption" weight="700" style={{ color: isSelected ? activeText : colors.muted }}>
+                          {optBadge}
+                        </T>
+                      </View>
+                    )}
+                    <View
+                      style={{
+                        width: 20,
+                        height: 20,
+                        borderRadius: 999,
+                        borderWidth: 1.5,
+                        borderColor: isSelected ? activeBorder : colors.line,
+                        backgroundColor: isSelected ? activeBg : "transparent",
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      {isSelected && <Check size={12} color={activeText} />}
+                    </View>
+                  </View>
+                </Tap>
+              );
+            })}
+          </View>
+        );
+
+        if (presentation === "inline") {
+          return (
+            <View accessibilityLabel={a11yLabel || title || "Options"} style={[{ gap: 8 }, flexStyle]}>
+              {(!!title || !!subtitle) && (
+                <View style={{ gap: 2 }}>
+                  {!!title && (
+                    <T variant="caption" weight="600" color="muted">
+                      {title}
+                    </T>
+                  )}
+                  {!!subtitle && (
+                    <T variant="caption" color="muted">
+                      {subtitle}
+                    </T>
+                  )}
+                </View>
+              )}
+              {renderOptionRows(selectedVal, (opt, idx) => commitSelection(opt, idx, true))}
+            </View>
+          );
+        }
+
+        // presentation === "sheet": translucent blurred bottom-sheet picker
+        const isOpen = openOptionSheetId === compKey;
+        const currentSelectedOpt = options.find((opt, idx) => {
+          const ov = getOptVal(opt, idx);
+          return selectedVal !== "" && (selectedVal === ov || selectedVal === String(opt.id ?? idx));
+        });
+        const stagedVal = stagedSheetValue[compKey] ?? selectedVal ?? (options[0] ? getOptVal(options[0], 0) : "");
+        const stagedIdx = Math.max(
+          0,
+          options.findIndex((opt, idx) => getOptVal(opt, idx) === stagedVal || String(opt.id ?? idx) === stagedVal),
+        );
+        const stagedOpt = options[stagedIdx];
+
+        const openSheet = () => {
+          const initial = selectedVal || (options[0] ? getOptVal(options[0], 0) : "");
+          setStagedSheetValue((prev) => ({ ...prev, [compKey]: initial }));
+          setOpenOptionSheetId(compKey);
+          try {
+            haptic?.select?.();
+          } catch {}
+        };
+
+        const triggerLabel =
+          comp.triggerLabelTemplate !== undefined
+            ? interpolateA2uiTemplate(resolveDynamicString(comp.triggerLabelTemplate, dataModel, ctx), dataModel, ctx)
+            : comp.triggerLabel !== undefined
+              ? resolveDynamicString(comp.triggerLabel, dataModel, ctx)
+              : currentSelectedOpt
+                ? getOptTitle(currentSelectedOpt, 0)
+                : title || "Choose an option";
+
+        let confirmLabel = "Confirm";
+        if (stagedOpt) {
+          const perOptCta = getOptCta(stagedOpt);
+          if (perOptCta) {
+            confirmLabel = perOptCta;
+          } else if (comp.confirmLabelTemplate !== undefined) {
+            let previewModel: Record<string, unknown> = {
+              ...dataModel,
+              selected: getOptVal(stagedOpt, stagedIdx),
+              selectedLabel: getOptTitle(stagedOpt, stagedIdx),
+            };
+            if (selectedPtr) previewModel = setDataAtPointer(previewModel, selectedPtr, getOptVal(stagedOpt, stagedIdx));
+            if (labelPtr) previewModel = setDataAtPointer(previewModel, labelPtr, getOptTitle(stagedOpt, stagedIdx));
+            confirmLabel = interpolateA2uiTemplate(
+              resolveDynamicString(comp.confirmLabelTemplate, previewModel, ctx),
+              previewModel,
+              ctx,
+            );
+          } else if (comp.confirmLabel !== undefined) {
+            confirmLabel = resolveDynamicString(comp.confirmLabel, dataModel, ctx);
+          } else {
+            confirmLabel = `Confirm · ${getOptTitle(stagedOpt, stagedIdx)}`;
+          }
+        }
+
+        const triggerVariant = comp.triggerVariant === "row" ? "row" : "button";
+        const triggerChildId = typeof comp.trigger === "string" ? comp.trigger : "";
+
+        return (
+          <View style={[{ gap: 6 }, flexStyle]}>
+            {triggerChildId ? (
+              renderNode(triggerChildId, { ...ctx, modalOpener: openSheet }, depth + 1)
+            ) : triggerVariant === "row" ? (
+              <Tap
+                accessibilityRole="button"
+                accessibilityLabel={triggerLabel}
+                onPress={openSheet}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 10,
+                  paddingHorizontal: 13,
+                  paddingVertical: 11,
+                  borderRadius: 14,
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: colors.line,
+                  backgroundColor: colors.sunken,
+                }}
+              >
+                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <T variant="footnote" weight="600">
+                    {triggerLabel}
+                  </T>
+                  {!!subtitle && (
+                    <T variant="caption" color="muted" numberOfLines={1}>
+                      {subtitle}
+                    </T>
+                  )}
+                </View>
+                <ArrowRight size={14} color={colors.muted} />
+              </Tap>
+            ) : (
+              <Button
+                title={triggerLabel}
+                variant="primary"
+                size="md"
+                style={{ borderRadius: 999 }}
+                onPress={openSheet}
+                accessibilityLabel={triggerLabel}
+              />
+            )}
+
+            <RNModal
+              visible={isOpen}
+              transparent
+              animationType="slide"
+              onRequestClose={() => setOpenOptionSheetId(null)}
+            >
+              <View
+                style={{
+                  flex: 1,
+                  justifyContent: "flex-end",
+                  backgroundColor: "rgba(0, 0, 0, 0.42)",
+                }}
+              >
+                <Tap
+                  accessibilityLabel="Dismiss sheet"
+                  onPress={() => setOpenOptionSheetId(null)}
+                  style={{ flex: 1 }}
+                >
+                  <View style={{ flex: 1 }} />
+                </Tap>
+                <View
+                  style={{
+                    borderTopLeftRadius: 26,
+                    borderTopRightRadius: 26,
+                    overflow: "hidden",
+                    borderWidth: 1,
+                    borderColor: dark ? "rgba(255,255,255,0.14)" : "rgba(255,255,255,0.8)",
+                    maxHeight: "78%",
+                  }}
+                >
+                  <BlurView
+                    intensity={dark ? 55 : 70}
+                    tint={dark ? "dark" : "light"}
+                    style={{
+                      backgroundColor: dark ? "rgba(24, 24, 27, 0.86)" : "rgba(255, 255, 255, 0.88)",
+                      paddingHorizontal: 18,
+                      paddingTop: 10,
+                      paddingBottom: 24,
+                      gap: 12,
+                    }}
+                  >
+                    <View
+                      style={{
+                        width: 38,
+                        height: 4,
+                        borderRadius: 999,
+                        backgroundColor: dark ? "rgba(255,255,255,0.22)" : "rgba(0,0,0,0.16)",
+                        alignSelf: "center",
+                      }}
+                    />
+                    <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 10 }}>
+                      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                        {!!title && (
+                          <T variant="headline" weight="700">
+                            {title}
+                          </T>
+                        )}
+                        {!!subtitle && (
+                          <T variant="caption" color="muted">
+                            {subtitle}
+                          </T>
+                        )}
+                      </View>
+                      <Tap
+                        accessibilityRole="button"
+                        accessibilityLabel="Close picker"
+                        onPress={() => setOpenOptionSheetId(null)}
+                        style={{
+                          width: 30,
+                          height: 30,
+                          borderRadius: 999,
+                          backgroundColor: colors.sunken,
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        <X size={15} color={colors.ink} />
+                      </Tap>
+                    </View>
+                    <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 320 }}>
+                      {renderOptionRows(stagedVal, (opt, idx) => {
+                        const ov = getOptVal(opt, idx);
+                        setStagedSheetValue((prev) => ({ ...prev, [compKey]: ov }));
+                        try {
+                          haptic?.select?.();
+                        } catch {}
+                      })}
+                    </ScrollView>
+                    <Button
+                      title={confirmLabel}
+                      variant="primary"
+                      size="md"
+                      style={{ borderRadius: 999 }}
+                      disabled={busyId !== null || !stagedOpt}
+                      onPress={() => {
+                        if (stagedOpt) {
+                          commitSelection(stagedOpt, stagedIdx, true);
+                          setOpenOptionSheetId(null);
+                        }
+                      }}
+                      accessibilityLabel={confirmLabel}
+                    />
+                  </BlurView>
+                </View>
+              </View>
+            </RNModal>
           </View>
         );
       }

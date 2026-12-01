@@ -1417,3 +1417,247 @@ test("Mobile A2uiSurface Phase 2 review fixes: lock-like toggle confirm, fallbac
   const cancelBtns = s4.root.root.findAllByType("Button" as never).filter((b) => b.props.title === "Cancel");
   assert.equal(cancelBtns.length, 1, "Arming confirmation on List row 0 must NOT arm row 1");
 });
+
+test("Mobile A2uiSurface Phase 3: CardDeck peeking carousel, HeroArtifact all 8 variants, blurred sheet OptionList, and narrow-screen Phase 2 parity", async (t) => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+
+  const surface: A2uiSurfaceData = {
+    surfaceId: "mobile-phase3-deck",
+    version: "1.0",
+    catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+    components: [
+      {
+        id: "root",
+        component: "CardDeck",
+        title: "Morning Focus Deck",
+        subtitle: "2 quick items",
+        activeIndex: { "@path": "/deck/activeIndex" },
+        completedPath: "/deck/completed",
+        allowSkip: true,
+        completeTitle: "All done!",
+        completeSubtitle: "Ready for the day.",
+        steps: [
+          { id: "cal", label: "Calendar", icon: "calendar", child: "step1" },
+          { id: "parity", label: "Checks", icon: "checkCircle", child: "step2" },
+        ],
+      },
+      { id: "step1", component: "Column", children: ["hero_cal", "sheet_opt", "live_cta"] },
+      {
+        id: "hero_cal",
+        component: "HeroArtifact",
+        variant: "calendar",
+        tone: "lavender",
+        eyebrow: "Tue Apr 21",
+        title: "Design sync conflict",
+        items: [
+          { id: "c1", time: "2:00 PM", label: "Design sync", status: "conflict" },
+          { id: "c2", time: "4:00 PM", label: "Open window", status: "open" },
+        ],
+      },
+      {
+        id: "sheet_opt",
+        component: "OptionList",
+        presentation: "sheet",
+        title: "Reschedule sync",
+        subtitle: "Pick a free slot",
+        triggerLabelTemplate: "Pick slot ({{slotLabel}})",
+        confirmLabelTemplate: "Confirm {{slotLabel}}",
+        selected: { "@path": "/slot" },
+        labelPath: "/slotLabel",
+        options: [
+          { id: "o1", value: "thu_10", title: "Thu 10:00 AM", subtitle: "All free", badge: "Best" },
+          { id: "o2", value: "fri_14", title: "Fri 2:00 PM", subtitle: "Open", badge: "Open" },
+        ],
+        action: { event: { name: "move_meeting" } },
+      },
+      {
+        id: "live_cta",
+        component: "Button",
+        variant: "default",
+        labelTemplate: "Slot: {{slotLabel}}",
+        action: { event: { name: "noop" } },
+      },
+      {
+        id: "step2",
+        component: "Column",
+        children: [
+          "hero_pr",
+          "hero_weather",
+          "hero_bill",
+          "hero_home",
+          "hero_habits",
+          "hero_team",
+          "hero_metric",
+          "inline_opt",
+          "sched",
+          "chk",
+          "pipe",
+          "triage",
+          "ctrl",
+          "cmp",
+          "slots",
+          "arow",
+        ],
+      },
+      {
+        id: "hero_pr",
+        component: "HeroArtifact",
+        variant: "pr-checks",
+        tone: "sage",
+        title: "PR #491",
+        additions: 120,
+        deletions: 14,
+        items: [{ id: "k1", label: "CI", status: "pass" }],
+      },
+      { id: "hero_weather", component: "HeroArtifact", variant: "weather", tone: "peach", title: "Sunny", value: "74°" },
+      { id: "hero_bill", component: "HeroArtifact", variant: "receipt", tone: "peach", title: "Internet", value: "$79" },
+      { id: "hero_home", component: "HeroArtifact", variant: "home-scene", tone: "sage", title: "Home", items: [{ id: "h1", label: "Desk", status: "on" }] },
+      { id: "hero_habits", component: "HeroArtifact", variant: "habit-rings", tone: "sage", title: "Rings", items: [{ id: "r1", label: "Move", progress: 80 }] },
+      { id: "hero_team", component: "HeroArtifact", variant: "bot-team", tone: "blue", title: "Squad", items: [{ id: "b1", label: "Glory", subtitle: "Code" }] },
+      { id: "hero_metric", component: "HeroArtifact", variant: "metric-hero", tone: "neutral", title: "Focus", value: "95%", delta: "+5%" },
+      {
+        id: "inline_opt",
+        component: "OptionList",
+        presentation: "inline",
+        title: "Merge mode",
+        selected: { "@path": "/mergeMode" },
+        options: [
+          { id: "sq", value: "squash", title: "Squash" },
+          { id: "rb", value: "rebase", title: "Rebase" },
+        ],
+      },
+      {
+        id: "sched",
+        component: "ScheduleStrip",
+        title: "Schedule",
+        items: [{ id: "e1", time: "9:00 AM", title: "Standup" }],
+      },
+      {
+        id: "chk",
+        component: "Checklist",
+        title: "Tasks",
+        items: [{ id: "t1", label: "Long checklist item that wraps cleanly on narrow iPhone screens", done: false, pill: "Due" }],
+      },
+      {
+        id: "pipe",
+        component: "PipelineStepper",
+        title: "Deploy",
+        subtitle: "Release 0.17.35",
+        steps: [{ id: "p1", label: "Build", status: "done", progress: 100 }],
+      },
+      {
+        id: "triage",
+        component: "TriageList",
+        title: "Inbox",
+        items: [{ id: "m1", title: "Sam", subtitle: "Ping", status: "open", actions: [{ id: "arch", label: "Archive" }] }],
+      },
+      {
+        id: "ctrl",
+        component: "ControlGrid",
+        title: "Home",
+        columns: 3,
+        tiles: [
+          { id: "temp", kind: "stepper", label: "Thermostat", value: 70, min: 60, max: 80, step: 1, unit: "°" },
+          { id: "lamp", kind: "toggle", label: "Desk lamp", value: true },
+        ],
+      },
+      {
+        id: "cmp",
+        component: "CompareCards",
+        title: "Plans",
+        columns: 2,
+        selected: { "@path": "/plan" },
+        options: [
+          { id: "p1", title: "Pro", price: "$24", specs: ["Fast"] },
+          { id: "p2", title: "Max", price: "$49", specs: ["Faster"] },
+        ],
+      },
+      {
+        id: "slots",
+        component: "SlotGrid",
+        title: "Slots",
+        selected: { "@path": "/slot" },
+        days: [{ label: "Tue", slots: [{ id: "s1", label: "10:00 AM", value: "thu_10" }] }],
+      },
+      {
+        id: "arow",
+        component: "ActionRow",
+        title: "Approve release",
+        status: { "@path": "/releaseStatus" },
+        actions: [{ id: "ok", label: "Approve", variant: "primary", action: { event: { name: "approve_release" } } }],
+      },
+    ],
+    dataModel: {
+      deck: { activeIndex: 0, completed: {} },
+      slot: "thu_10",
+      slotLabel: "Thu 10:00 AM",
+      mergeMode: "squash",
+      plan: "p1",
+      releaseStatus: "pending",
+    },
+  };
+
+  const screen = await mount(el(A2uiSurface, { chatId: "chat-1", surface, rich: true }));
+  t.after(screen.unmount);
+
+  const tree = screen.root.root;
+  const allTexts = () => tree.findAllByType("T" as never).map((n) => n.props.children);
+  const allButtons = () => tree.findAllByType("Button" as never);
+
+  // Peeking carousel uses snapToInterval + decelerationRate="fast" and renders PipelineStepper.subtitle + HeroArtifact variants
+  const snapScrollers = tree.findAllByType("ScrollView" as never).filter((s) => typeof s.props.snapToInterval === "number" && s.props.decelerationRate === "fast");
+  assert.equal(snapScrollers.length, 1, "CardDeck must render a horizontal peeking ScrollView with fast snap physics");
+  assert.ok(allTexts().includes("Release 0.17.35"), "Mobile PipelineStepper must render subtitle");
+  assert.ok(allTexts().includes("Design sync conflict"), "HeroArtifact calendar title should render");
+  assert.ok(allTexts().includes("95%"), "HeroArtifact metric-hero value should render");
+
+  // Narrow-screen parity inside CardDeck: CompareCards stacks at 100% width and ScheduleStrip sets nestedScrollEnabled
+  const compareRadio = tree.findAllByType("Tap" as never).find((n) => n.props.accessibilityRole === "radio" && n.props.accessibilityLabel === "Pro");
+  assert.ok(compareRadio);
+  assert.equal(compareRadio!.props.style.width, "100%", "CompareCards inside CardDeck must stack to 100% width on narrow screens");
+  assert.ok(
+    tree.findAllByType("ScrollView" as never).some((s) => s.props.horizontal && s.props.nestedScrollEnabled),
+    "Horizontal ScrollViews inside CardDeck must enable nestedScrollEnabled",
+  );
+
+  // Open blurred sheet OptionList, select Fri 2:00 PM, confirm -> patches /slot + /slotLabel, updates Button.labelTemplate, auto-advances deck
+  const triggerBtn = allButtons().find((b) => b.props.title === "Pick slot (Thu 10:00 AM)");
+  assert.ok(triggerBtn);
+  await act(async () => {
+    triggerBtn!.props.onPress();
+  });
+  const sheetModal = tree.findAllByType("Modal" as never).find((m) => m.props.visible === true);
+  assert.ok(sheetModal, "OptionList presentation=sheet must open RNModal bottom sheet");
+  assert.ok(sheetModal!.findAllByType("BlurView" as never).length >= 1, "Mobile OptionList sheet must use translucent BlurView");
+
+  const friChip = sheetModal!.findAllByType("Tap" as never).find((n) => n.props.accessibilityRole === "radio" && n.props.accessibilityLabel === "Fri 2:00 PM");
+  assert.ok(friChip);
+  await act(async () => {
+    friChip!.props.onPress();
+  });
+  const confirmSheetBtn = sheetModal!.findAllByType("Button" as never).find((b) => b.props.title === "Confirm Fri 2:00 PM");
+  assert.ok(confirmSheetBtn, "Sheet CTA must live-update to Confirm Fri 2:00 PM");
+  await act(async () => {
+    await confirmSheetBtn!.props.onPress();
+  });
+
+  assert.ok(
+    calls.patches.some(([, p]: any) => Array.isArray(p.patches) && p.patches.some((x: any) => x.path === "/slot" && x.value === "fri_14")),
+    "Confirming sheet must persist @path via chat.a2uiPatchData",
+  );
+  assert.ok(
+    calls.patches.some(([, p]: any) => Array.isArray(p.patches) && p.patches.some((x: any) => x.path === "/deck/activeIndex" && x.value === 1)),
+    "Confirming sheet inside CardDeck must persist activeIndex advance via chat.a2uiPatchData",
+  );
+  assert.ok(allButtons().some((b) => b.props.title === "Slot: Fri 2:00 PM"), "External Button.labelTemplate must live-update after sheet confirm");
+
+  // Complete step 2 via ActionRow -> All done! completion card renders
+  const approveBtn = allButtons().find((b) => b.props.title === "Approve");
+  assert.ok(approveBtn);
+  await act(async () => {
+    await approveBtn!.props.onPress();
+  });
+  assert.ok(allTexts().includes("All done!"), "Resolving all CardDeck steps must render the All done! completion summary card");
+});
+

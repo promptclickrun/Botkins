@@ -76,7 +76,57 @@ export const A2UI_BOTKINS_COMPONENTS = new Set([
   "ControlGrid",
   "CompareCards",
   "SlotGrid",
+  "CardDeck",
+  "HeroArtifact",
+  "OptionList",
 ]);
+
+export const A2UI_HERO_VARIANTS = new Set([
+  "calendar",
+  "weather",
+  "alert",
+  "receipt",
+  "bill",
+  "pr-checks",
+  "home-scene",
+  "habit-rings",
+  "bot-team",
+  "metric-hero",
+]);
+
+export const A2UI_HERO_TONES = new Set([
+  "lavender",
+  "sage",
+  "peach",
+  "blue",
+  "neutral",
+]);
+
+const CARD_DECK_RESOLVED_STATUSES = new Set([
+  "done",
+  "completed",
+  "confirmed",
+  "approved",
+  "resolved",
+  "skipped",
+  "dismissed",
+]);
+
+export function isCardDeckStepResolved(status) {
+  if (typeof status !== "string") return false;
+  return CARD_DECK_RESOLVED_STATUSES.has(status.trim().toLowerCase());
+}
+
+export function findNextPendingCardDeckIndex(statuses, fromIndex = 0) {
+  if (!Array.isArray(statuses) || statuses.length === 0) return -1;
+  const n = statuses.length;
+  const start = Math.max(0, Math.min(n - 1, Math.trunc(Number(fromIndex) || 0)));
+  for (let offset = 1; offset <= n; offset++) {
+    const idx = (start + offset) % n;
+    if (!isCardDeckStepResolved(statuses[idx])) return idx;
+  }
+  return -1;
+}
 
 export const A2UI_BASIC_ICONS = new Set([
   "accountCircle", "add", "arrowBack", "arrowForward", "attachFile", "calendarToday",
@@ -694,6 +744,55 @@ const BOTKINS_COMPONENT_ALLOWED_PROPS = {
   ControlGrid: new Set([...COMMON_PROPS, "title", "columns", "scenes", "activeScene", "tiles"]),
   CompareCards: new Set([...COMMON_PROPS, "title", "options", "selected", "labelPath", "action"]),
   SlotGrid: new Set([...COMMON_PROPS, "title", "days", "selected", "labelPath", "action"]),
+  CardDeck: new Set([
+    ...COMMON_PROPS,
+    "title",
+    "subtitle",
+    "activeIndex",
+    "completedPath",
+    "autoAdvance",
+    "allowSkip",
+    "skipLabel",
+    "completeTitle",
+    "completeSubtitle",
+    "completeAction",
+    "completeActionLabel",
+    "steps",
+  ]),
+  HeroArtifact: new Set([
+    ...COMMON_PROPS,
+    "variant",
+    "tone",
+    "eyebrow",
+    "meta",
+    "title",
+    "subtitle",
+    "value",
+    "delta",
+    "badge",
+    "badgeTone",
+    "icon",
+    "additions",
+    "deletions",
+    "items",
+  ]),
+  OptionList: new Set([
+    ...COMMON_PROPS,
+    "presentation",
+    "title",
+    "subtitle",
+    "trigger",
+    "triggerLabel",
+    "triggerLabelTemplate",
+    "triggerVariant",
+    "confirmLabel",
+    "confirmLabelTemplate",
+    "options",
+    "selected",
+    "labelPath",
+    "completeStep",
+    "action",
+  ]),
 };
 
 const NUTRITION_ROW_KEYS = new Set(["name", "amount", "dailyValue", "indent", "bold"]);
@@ -749,7 +848,7 @@ function validateBotkinsComponent(comp, where) {
   for (const key of Object.keys(comp)) {
     if (!allowed.has(key)) throw new Error(`${where} (${type}) has unknown property "${key}".`);
   }
-  if (comp.tone !== undefined && !TONE_VALUES.has(comp.tone)) {
+  if (type !== "HeroArtifact" && comp.tone !== undefined && !TONE_VALUES.has(comp.tone)) {
     throw new Error(`${where} (${type}) invalid tone "${comp.tone}".`);
   }
   switch (type) {
@@ -982,6 +1081,98 @@ function validateBotkinsComponent(comp, where) {
       if (comp.labelPath !== undefined && (typeof comp.labelPath !== "string" || !comp.labelPath.startsWith("/"))) {
         throw new Error(`${where} (SlotGrid) labelPath must be a JSON Pointer starting with "/".`);
       }
+      if (comp.action !== undefined) validateAction(comp.action, `${where}.action`);
+      break;
+    case "CardDeck":
+      if (comp.title !== undefined) validateDynamic(comp.title, "string", `${where}.title`);
+      if (comp.subtitle !== undefined) validateDynamic(comp.subtitle, "string", `${where}.subtitle`);
+      if (comp.activeIndex !== undefined) validateDynamic(comp.activeIndex, "number", `${where}.activeIndex`);
+      if (comp.completedPath !== undefined && (typeof comp.completedPath !== "string" || !comp.completedPath.startsWith("/"))) {
+        throw new Error(`${where} (CardDeck) completedPath must be a JSON Pointer starting with "/".`);
+      }
+      if (comp.autoAdvance !== undefined) validateDynamic(comp.autoAdvance, "boolean", `${where}.autoAdvance`);
+      if (comp.allowSkip !== undefined) validateDynamic(comp.allowSkip, "boolean", `${where}.allowSkip`);
+      if (comp.skipLabel !== undefined) validateDynamic(comp.skipLabel, "string", `${where}.skipLabel`);
+      if (comp.completeTitle !== undefined) validateDynamic(comp.completeTitle, "string", `${where}.completeTitle`);
+      if (comp.completeSubtitle !== undefined) validateDynamic(comp.completeSubtitle, "string", `${where}.completeSubtitle`);
+      if (comp.completeAction !== undefined) validateAction(comp.completeAction, `${where}.completeAction`);
+      if (comp.completeActionLabel !== undefined) validateDynamic(comp.completeActionLabel, "string", `${where}.completeActionLabel`);
+      if (!Array.isArray(comp.steps) || comp.steps.length === 0) {
+        throw new Error(`${where} (CardDeck) requires non-empty "steps" array.`);
+      }
+      if (comp.steps.length > 12) {
+        throw new Error(`${where} (CardDeck) allows at most 12 steps.`);
+      }
+      {
+        const seenStepIds = new Set();
+        comp.steps.forEach((step, idx) => {
+          const sw = `${where}.steps[${idx}]`;
+          if (!isPlainObject(step)) throw new Error(`${sw} must be an object.`);
+          for (const k of Object.keys(step)) {
+            if (!["id", "label", "icon", "subtitle", "status", "skippable", "child"].includes(k)) {
+              throw new Error(`${sw} has unknown property "${k}".`);
+            }
+          }
+          if (typeof step.id !== "string" || !step.id.trim()) throw new Error(`${sw} requires non-empty string "id".`);
+          if (seenStepIds.has(step.id)) throw new Error(`${sw} duplicate step id "${step.id}".`);
+          seenStepIds.add(step.id);
+          if (step.label === undefined) throw new Error(`${sw} requires "label".`);
+          validateDynamic(step.label, "string", `${sw}.label`);
+          if (step.icon !== undefined) validateDynamic(step.icon, "string", `${sw}.icon`);
+          if (step.subtitle !== undefined) validateDynamic(step.subtitle, "string", `${sw}.subtitle`);
+          if (step.status !== undefined) validateDynamic(step.status, "string", `${sw}.status`);
+          if (step.skippable !== undefined) validateDynamic(step.skippable, "boolean", `${sw}.skippable`);
+          if (typeof step.child !== "string" || !step.child.trim()) {
+            throw new Error(`${sw} requires non-empty component ID "child".`);
+          }
+        });
+      }
+      break;
+    case "HeroArtifact":
+      if (typeof comp.variant !== "string" || !A2UI_HERO_VARIANTS.has(comp.variant)) {
+        throw new Error(`${where} (HeroArtifact) invalid variant "${comp.variant}". Expected one of: ${[...A2UI_HERO_VARIANTS].join(", ")}.`);
+      }
+      if (comp.tone !== undefined && !A2UI_HERO_TONES.has(comp.tone)) {
+        throw new Error(`${where} (HeroArtifact) invalid tone "${comp.tone}". Expected one of: ${[...A2UI_HERO_TONES].join(", ")}.`);
+      }
+      if (comp.eyebrow !== undefined) validateDynamic(comp.eyebrow, "string", `${where}.eyebrow`);
+      if (comp.meta !== undefined) validateDynamic(comp.meta, "string", `${where}.meta`);
+      if (comp.title !== undefined) validateDynamic(comp.title, "string", `${where}.title`);
+      if (comp.subtitle !== undefined) validateDynamic(comp.subtitle, "string", `${where}.subtitle`);
+      if (comp.value !== undefined) validateDynamic(comp.value, "string", `${where}.value`);
+      if (comp.delta !== undefined) validateDynamic(comp.delta, "string", `${where}.delta`);
+      if (comp.badge !== undefined) validateDynamic(comp.badge, "string", `${where}.badge`);
+      if (comp.badgeTone !== undefined && !TONE_VALUES.has(comp.badgeTone)) {
+        throw new Error(`${where} (HeroArtifact) invalid badgeTone "${comp.badgeTone}".`);
+      }
+      if (comp.icon !== undefined) validateDynamic(comp.icon, "string", `${where}.icon`);
+      if (comp.additions !== undefined) validateDynamic(comp.additions, "number", `${where}.additions`);
+      if (comp.deletions !== undefined) validateDynamic(comp.deletions, "number", `${where}.deletions`);
+      if (comp.items !== undefined) validateDynamic(comp.items, "array", `${where}.items`);
+      break;
+    case "OptionList":
+      if (comp.presentation !== undefined && comp.presentation !== "inline" && comp.presentation !== "sheet") {
+        throw new Error(`${where} (OptionList) presentation must be "inline" or "sheet".`);
+      }
+      if (comp.title !== undefined) validateDynamic(comp.title, "string", `${where}.title`);
+      if (comp.subtitle !== undefined) validateDynamic(comp.subtitle, "string", `${where}.subtitle`);
+      if (comp.trigger !== undefined && (typeof comp.trigger !== "string" || !comp.trigger.trim())) {
+        throw new Error(`${where} (OptionList) trigger must be a non-empty component ID.`);
+      }
+      if (comp.triggerLabel !== undefined) validateDynamic(comp.triggerLabel, "string", `${where}.triggerLabel`);
+      if (comp.triggerLabelTemplate !== undefined) validateDynamic(comp.triggerLabelTemplate, "string", `${where}.triggerLabelTemplate`);
+      if (comp.triggerVariant !== undefined && comp.triggerVariant !== "button" && comp.triggerVariant !== "row") {
+        throw new Error(`${where} (OptionList) triggerVariant must be "button" or "row".`);
+      }
+      if (comp.confirmLabel !== undefined) validateDynamic(comp.confirmLabel, "string", `${where}.confirmLabel`);
+      if (comp.confirmLabelTemplate !== undefined) validateDynamic(comp.confirmLabelTemplate, "string", `${where}.confirmLabelTemplate`);
+      if (comp.options === undefined) throw new Error(`${where} (OptionList) requires "options".`);
+      validateDynamic(comp.options, "array", `${where}.options`);
+      if (comp.selected !== undefined) validateDynamic(comp.selected, "string", `${where}.selected`);
+      if (comp.labelPath !== undefined && (typeof comp.labelPath !== "string" || !comp.labelPath.startsWith("/"))) {
+        throw new Error(`${where} (OptionList) labelPath must be a JSON Pointer starting with "/".`);
+      }
+      if (comp.completeStep !== undefined) validateDynamic(comp.completeStep, "boolean", `${where}.completeStep`);
       if (comp.action !== undefined) validateAction(comp.action, `${where}.action`);
       break;
   }
@@ -2390,6 +2581,13 @@ function childRefsOfComponent(c, registry, surfaceCatalogId) {
       if (typeof tab.child === "string") refs.push({ field: "tabs.child", id: tab.child });
     }
   }
+  if (c.component === "CardDeck" && Array.isArray(c.steps)) {
+    for (const step of c.steps) {
+      if (isPlainObject(step) && typeof step.child === "string") {
+        refs.push({ field: "steps.child", id: step.child });
+      }
+    }
+  }
   if (typeof c.trigger === "string") refs.push({ field: "trigger", id: c.trigger });
   if (typeof c.content === "string") refs.push({ field: "content", id: c.content });
 
@@ -2954,6 +3152,95 @@ export function summarizeA2uiSurface(surface) {
               : [];
             if (dayLabel) lines.push(`${dayLabel}: ${slots.join(", ")}`);
           }
+        }
+        break;
+      }
+      case "CardDeck": {
+        const heading = c.title !== undefined ? resolveDynamicString(c.title, data, ctx).trim() : "";
+        const sub = c.subtitle !== undefined ? resolveDynamicString(c.subtitle, data, ctx).trim() : "";
+        if (heading) lines.push(sub ? `${heading}: ${sub}` : heading);
+        const completedMap = typeof c.completedPath === "string" ? getDataAtPointer(data, c.completedPath, ctx.scopePath || "") : null;
+        if (Array.isArray(c.steps)) {
+          c.steps.forEach((step, idx) => {
+            if (!isPlainObject(step)) return;
+            const lbl = resolveDynamicString(step.label, data, ctx).trim();
+            const mapStatus = isPlainObject(completedMap) && typeof completedMap[step.id] === "string"
+              ? completedMap[step.id]
+              : Array.isArray(completedMap) && completedMap.includes(step.id)
+                ? "done"
+                : "";
+            const st = step.status !== undefined ? resolveDynamicString(step.status, data, ctx).trim() : mapStatus;
+            const resolved = isCardDeckStepResolved(st);
+            if (lbl) lines.push(`${idx + 1}. [${resolved ? "x" : " "}] ${lbl}`);
+            if (typeof step.child === "string") visit(step.child, ctx, depth + 1);
+          });
+        }
+        if (c.completeAction) {
+          actions.push({
+            componentId: `${c.id}:complete`,
+            label: c.completeActionLabel ? resolveDynamicString(c.completeActionLabel, data, ctx).trim() : "Finish",
+            variant: "primary",
+            action: c.completeAction,
+            scopePath: ctx.scopePath || "",
+            itemIndex: ctx.itemIndex,
+          });
+        }
+        break;
+      }
+      case "HeroArtifact": {
+        const parts = [];
+        const eyebrow = c.eyebrow !== undefined ? resolveDynamicString(c.eyebrow, data, ctx).trim() : "";
+        const title = c.title !== undefined ? resolveDynamicString(c.title, data, ctx).trim() : "";
+        const value = c.value !== undefined ? resolveDynamicString(c.value, data, ctx).trim() : "";
+        const badge = c.badge !== undefined ? resolveDynamicString(c.badge, data, ctx).trim() : "";
+        const meta = c.meta !== undefined ? resolveDynamicString(c.meta, data, ctx).trim() : "";
+        if (eyebrow) parts.push(eyebrow);
+        if (title) parts.push(title);
+        if (value) parts.push(value);
+        if (badge) parts.push(`[${badge}]`);
+        if (meta) parts.push(`(${meta})`);
+        if (parts.length > 0) lines.push(parts.join(" "));
+        const sub = c.subtitle !== undefined ? resolveDynamicString(c.subtitle, data, ctx).trim() : "";
+        if (sub) lines.push(sub);
+        break;
+      }
+      case "OptionList": {
+        const heading = c.title !== undefined ? resolveDynamicString(c.title, data, ctx).trim() : "";
+        const selected = c.selected !== undefined ? resolveDynamicString(c.selected, data, ctx).trim() : "";
+        if (heading) lines.push(selected ? `${heading} (Selected: ${selected})` : heading);
+        const options = resolveDynamicValue(c.options, data, ctx);
+        if (Array.isArray(options)) {
+          for (const opt of options.slice(0, 12)) {
+            if (!isPlainObject(opt)) continue;
+            const title = resolveDynamicString(opt.title ?? opt.label, data, ctx).trim();
+            const badge = opt.badge !== undefined
+              ? resolveDynamicString(opt.badge, data, ctx).trim()
+              : opt.chip !== undefined
+                ? resolveDynamicString(opt.chip, data, ctx).trim()
+                : "";
+            const val = opt.value !== undefined ? resolveDynamicString(opt.value, data, ctx).trim() : String(opt.id ?? "");
+            const isSel = selected && (val === selected || String(opt.id ?? "") === selected);
+            if (title) lines.push(`${isSel ? "* " : ""}${title}${badge ? ` (${badge})` : ""}`);
+          }
+        }
+        if (typeof c.trigger === "string") visit(c.trigger, ctx, depth + 1);
+        if (c.action) {
+          const confirmLbl = c.confirmLabelTemplate !== undefined
+            ? interpolateA2uiTemplate(resolveDynamicString(c.confirmLabelTemplate, data, ctx), data, ctx).trim()
+            : c.confirmLabel !== undefined
+              ? resolveDynamicString(c.confirmLabel, data, ctx).trim()
+              : c.triggerLabel !== undefined
+                ? resolveDynamicString(c.triggerLabel, data, ctx).trim()
+                : "Confirm";
+          actions.push({
+            componentId: c.id,
+            label: confirmLbl || "Confirm",
+            title: heading || confirmLbl || "OptionList",
+            variant: "primary",
+            action: c.action,
+            scopePath: ctx.scopePath || "",
+            itemIndex: ctx.itemIndex,
+          });
         }
         break;
       }
