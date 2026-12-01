@@ -93,6 +93,7 @@ export const SPACE_METHODS = [
 /** Event-based Workflows in Routines ("workflows-v1", desktop/workflows.mjs). */
 export const WORKFLOW_METHODS = [
   "workflowsList", "workflowCreate", "workflowUpdate", "workflowDelete", "workflowPause", "workflowResume",
+  "workflowCredentialChoices",
   "workflowRun", "workflowRetryRun", "workflowRespondApproval", "workflowCancelRun",
   "workflowRotateWebhookSecret", "workflowExportText", "workflowImportText",
   "workflowGithubStatus", "workflowGithubSignInStart", "workflowGithubSignInCancel",
@@ -646,6 +647,11 @@ export function remoteArgs(method, args, { deviceId, uploads } = {}) {
   if (method === "workflowGithubStatus") {
     const opts = args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) ? args[0] : {};
     return [{ includeRepos: opts.includeRepos === true }];
+  }
+  if (method === "workflowCredentialChoices") {
+    const opts = args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) ? args[0] : {};
+    const query = typeof opts.query === "string" ? opts.query.trim().slice(0, 200) : "";
+    return [{ ...(query ? { query } : {}), ...(opts.refresh === true ? { refresh: true } : {}) }];
   }
   if (method === "workflowGithubSignInStart" || method === "workflowGithubSignInCancel") {
     return [];

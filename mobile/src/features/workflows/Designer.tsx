@@ -5,7 +5,7 @@ import * as ScreenOrientation from "expo-screen-orientation";
 import { router, Stack, usePreventRemove } from "expo-router";
 import { HeaderHeightContext } from "expo-router/react-navigation";
 import { MenuView } from "@react-native-menu/menu";
-import { CornerDownRight, Ellipsis, LayoutGrid, List, Play, Plus, TriangleAlert } from "lucide-react-native";
+import { CornerDownRight, Ellipsis, KeyRound, LayoutGrid, List, Play, Plus, TriangleAlert } from "lucide-react-native";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Modal, Platform, ScrollView, Switch, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -22,9 +22,11 @@ import {
   BRANCH_LABEL,
   type Branch,
   canRemove,
+  credentialBadgeText,
   flowFrom,
   type FlowItem,
   type Graph,
+  hasExternalTrigger,
   insertStep,
   KIND_HINT,
   KIND_LABEL,
@@ -109,6 +111,7 @@ function Designer({ id }: { id: string }) {
   const [draft, setDraft] = useState<Graph | null>(null);
   const [base, setBase] = useState<Graph | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  const [autoOpenCredsNodeId, setAutoOpenCredsNodeId] = useState<string | null>(null);
   const [adding, setAdding] = useState<Adding>(null);
   const [saving, setSaving] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -161,11 +164,15 @@ function Designer({ id }: { id: string }) {
   const issues = useMemo(() => {
     if (!draft) return [];
     const out: { nodeId: string; text: string }[] = [];
+    const externalTrigger = hasExternalTrigger(draft.nodes);
     for (const n of draft.nodes) {
       for (const p of analysis[n.id]?.problems ?? []) out.push({ nodeId: n.id, text: `${n.label}: ${p.message}` });
       if (n.kind === "output" && n.config?.destination !== "github" && !n.config?.card && !n.config?.a2ui && !String(n.config?.template ?? "").trim()) out.push({ nodeId: n.id, text: `${n.label}: the message is empty, so the run fails here.` });
       if (n.kind === "agent" && !n.config?.botId && !n.config?.botName) out.push({ nodeId: n.id, text: `${n.label}: choose a bot.` });
       if (n.kind === "agent" && !String(n.config?.prompt ?? "").trim()) out.push({ nodeId: n.id, text: `${n.label}: write a prompt.` });
+      if (n.kind === "agent" && Array.isArray(n.config?.credentials) && n.config.credentials.length > 0 && externalTrigger && n.config.allowExternalCredentials !== true) {
+        out.push({ nodeId: n.id, text: `${n.label}: confirm external-trigger credentials opt-in.` });
+      }
     }
     for (const n of orphans(draft)) out.push({ nodeId: n.id, text: `${n.label}: no step leads here, so it never runs.` });
     return out;
@@ -194,11 +201,12 @@ function Designer({ id }: { id: string }) {
     }
   }
 
-  const add = (kind: StepKind) => {
+  const add = (kind: StepKind, opts?: { preset?: "credentials" }) => {
     if (!adding || "trigger" in adding) return;
-    const step = newStep(kind, newId(kind, draft.nodes.map((n) => n.id)));
+    const step = newStep(kind, newId(kind, draft.nodes.map((n) => n.id)), opts);
     change(insertStep(draft, adding.from, adding.branch, step));
     setAdding(null);
+    if (opts?.preset === "credentials") setAutoOpenCredsNodeId(step.id);
     setTimeout(() => setEditing(step.id), 350);
   };
   const addTriggerOf = (kind: WorkflowTriggerKind) => {
@@ -376,6 +384,8 @@ function Designer({ id }: { id: string }) {
         triggerNodes={triggers}
         runs={runs}
         isOwner={isOwner}
+        autoOpenCredentials={!!editingNode && editingNode.id === autoOpenCredsNodeId}
+        onAutoOpenCredentialsHandled={() => setAutoOpenCredsNodeId(null)}
         node={editingNode}
         analysis={editingNode ? analysis[editingNode.id] : undefined}
         canRemove={!!editingNode && editable && canRemove(draft, editingNode.id)}
@@ -387,7 +397,7 @@ function Designer({ id }: { id: string }) {
           setTab("runs");
         }}
       />
-      <AddSheet adding={adding} onStep={add} onTrigger={addTriggerOf} onClose={() => setAdding(null)} />
+      <AddSheet adding={adding} isOwner={isOwner} onStep={add} onTrigger={addTriggerOf} onClose={() => setAdding(null)} />
       {prompt.node}
     </View>
   );
@@ -419,23 +429,31 @@ function StepCard({ node, caption, problems, onPress }: { node: WorkflowNode; ca
   const kindColor = useKindColor();
   const color = kindColor(node.kind);
   const Icon = iconFor(node);
+  const credBadge = credentialBadgeText(node);
   return (
     <Tap
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={`${node.label}. ${caption}${problems ? ". Needs a fix" : ""}`}
+      accessibilityLabel={`${node.label}. ${credBadge ? `Uses ${credBadge}. ` : ""}${caption}${problems ? ". Needs a fix" : ""}`}
       style={{ flexDirection: "row", alignItems: "center", gap: space.md, padding: space.md, borderRadius: radius.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: problems ? colors.warning : colors.line }}
     >
       <View style={{ width: 38, height: 38, borderRadius: 11, backgroundColor: tint(color, 0.18), alignItems: "center", justifyContent: "center" }}>
         <Icon size={19} color={color} strokeWidth={2.2} />
       </View>
-      <View style={{ flex: 1, minWidth: 0 }}>
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <T variant="caption" color="muted" weight="600">
           {node.kind === "trigger" ? "Trigger" : KIND_LABEL[node.kind]}
         </T>
         <T variant="callout" weight="700" numberOfLines={1}>
           {node.label}
         </T>
+        {credBadge && (
+          <View style={{ alignSelf: "flex-start", paddingHorizontal: 8, paddingVertical: 2, borderRadius: radius.pill, backgroundColor: colors.warningSoft, borderWidth: 1, borderColor: tint(colors.warning, 0.45) }}>
+            <T variant="caption" weight="700" numberOfLines={1}>
+              {`🔑 ${credBadge}`}
+            </T>
+          </View>
+        )}
         <T variant="footnote" color="muted" numberOfLines={2}>
           {caption}
         </T>
@@ -528,7 +546,19 @@ function Flow({ items, graph, analysis, botName, editable, onOpen, onAdd }: {
   );
 }
 
-function AddSheet({ adding, onStep, onTrigger, onClose }: { adding: Adding; onStep: (kind: StepKind) => void; onTrigger: (kind: WorkflowTriggerKind) => void; onClose: () => void }) {
+function AddSheet({
+  adding,
+  isOwner = true,
+  onStep,
+  onTrigger,
+  onClose,
+}: {
+  adding: Adding;
+  isOwner?: boolean;
+  onStep: (kind: StepKind, opts?: { preset?: "credentials" }) => void;
+  onTrigger: (kind: WorkflowTriggerKind) => void;
+  onClose: () => void;
+}) {
   const kindColor = useKindColor();
   const { colors } = useTheme();
   const trigger = !!adding && "trigger" in adding;
@@ -542,9 +572,26 @@ function AddSheet({ adding, onStep, onTrigger, onClose }: { adding: Adding; onSt
                 const Icon = TRIGGER_ICON[k];
                 return <Row key={k} title={TRIGGER_LABEL[k]} leading={<Icon size={20} color={colors.accent} />} chevron onPress={() => onTrigger(k)} />;
               })
-            : STEP_KINDS.map((k) => {
+            : STEP_KINDS.flatMap((k) => {
                 const Icon = iconFor({ kind: k });
-                return <Row key={k} title={KIND_LABEL[k]} subtitle={KIND_HINT[k]} subtitleLines={2} leading={<Icon size={20} color={kindColor(k)} />} chevron onPress={() => onStep(k)} />;
+                const base = (
+                  <Row key={k} title={KIND_LABEL[k]} subtitle={KIND_HINT[k]} subtitleLines={2} leading={<Icon size={20} color={kindColor(k)} />} chevron onPress={() => onStep(k)} />
+                );
+                if (k === "agent" && isOwner) {
+                  return [
+                    base,
+                    <Row
+                      key="credentials"
+                      title="Use Credentials"
+                      subtitle="Attach saved logins, API keys, or cards for a bot to use."
+                      subtitleLines={2}
+                      leading={<KeyRound size={20} color={colors.warning} />}
+                      chevron
+                      onPress={() => onStep("agent", { preset: "credentials" })}
+                    />,
+                  ];
+                }
+                return [base];
               })}
         </Group>
       </Sheet>

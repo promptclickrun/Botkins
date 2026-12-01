@@ -14,6 +14,8 @@ import { collectChatSurfaces } from "./a2ui-host.mjs";
 import {
   NODE_KINDS,
   TRIGGER_KINDS,
+  WORKFLOW_EXTERNAL_TRIGGER_KINDS,
+  MAX_WORKFLOW_CREDENTIALS,
   OUTPUT_DESTINATIONS,
   defaultNodeLabel,
   nodeOutputFields,
@@ -573,6 +575,66 @@ export function sanitizeWorkflow(wf) {
   };
 }
 
+/** Keeps only non-secret credential attachment metadata on an agent step. */
+export function cleanWorkflowCredentials(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const raw of list) {
+    if (!raw || typeof raw !== "object") continue;
+    const id = clampStr(raw.id, 200);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const name = clampStr(raw.name, 120) || id;
+    const source = clampStr(raw.source, 40) || "vault";
+    const kind = clampStr(raw.kind, 40);
+    out.push({
+      id,
+      name,
+      source,
+      ...(kind ? { kind } : {}),
+    });
+    if (out.length >= MAX_WORKFLOW_CREDENTIALS) break;
+  }
+  return out;
+}
+
+/** Whether `next` keeps only credential IDs already present in `prev` (cannot add or swap). */
+export function onlyKeepsWorkflowCredentials(prev, next) {
+  const had = new Set((Array.isArray(prev) ? prev : []).map((c) => String(c?.id ?? "").trim()).filter(Boolean));
+  return (Array.isArray(next) ? next : []).every((c) => had.has(String(c?.id ?? "").trim()));
+}
+
+function scrubWorkflowValue(value, scrubFn) {
+  if (typeof scrubFn !== "function") return value;
+  if (typeof value === "string") return scrubFn(value);
+  if (Array.isArray(value)) return value.map((v) => scrubWorkflowValue(v, scrubFn));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, scrubWorkflowValue(v, scrubFn)]));
+  }
+  return value;
+}
+
+function summarizeCredentialAuditForStep(grants, workflowRunId, workflowNodeId) {
+  if (!grants || typeof grants.audit !== "function") return [];
+  return grants
+    .audit({ workflowRunId, workflowNodeId, limit: 25 })
+    .reverse()
+    .map((a) => ({
+      id: a.id,
+      at: a.at,
+      credentialId: a.credentialId,
+      credentialName: a.credentialName || a.credentialId,
+      source: a.source || "vault",
+      destination: a.destination || "",
+      operation: a.operation || "",
+      operationLabel: a.operationLabel || a.operation || "",
+      outcome: a.outcome || "",
+      ...(a.grantLevel ? { grantLevel: a.grantLevel } : {}),
+      ...(a.reason ? { reason: a.reason } : {}),
+    }));
+}
+
 export class Workflows {
   constructor(ws, options = {}) {
     this.ws = ws;
@@ -996,6 +1058,51 @@ export class Workflows {
           if (checked.length) node.config.channels = checked;
           else delete node.config.channels;
         }
+      }
+
+      // Attached credentials on an Agent step are owner-only (mirroring output.channels):
+      // non-owners (bot, import, socket) may keep or remove existing entries, never add, swap,
+      // or enable allowExternalCredentials.
+      if (node.kind === "agent") {
+        const before = prev?.kind === "agent" && Array.isArray(prev.config?.credentials) ? cleanWorkflowCredentials(prev.config.credentials) : [];
+        const beforeAllowExt = prev?.kind === "agent" && prev.config?.allowExternalCredentials === true;
+        if (by === "bot" && cfg.credentials === undefined && before.length) cfg.credentials = before;
+        if (by === "bot" && cfg.allowExternalCredentials === undefined && beforeAllowExt) cfg.allowExternalCredentials = true;
+
+        if (cfg.credentials !== undefined) {
+          if (Array.isArray(cfg.credentials)) {
+            if (cfg.credentials.length > MAX_WORKFLOW_CREDENTIALS) {
+              // Keep raw array so validateWorkflow reports the max-credentials error clearly.
+              if (by !== "owner") {
+                throw new Error("Only the computer's owner can attach or change credentials on a workflow step.");
+              }
+            } else {
+              // Check for invalid items before cleaning so validateWorkflow catches empty IDs.
+              const hasInvalid = cfg.credentials.some((c) => !c || typeof c !== "object" || typeof c.id !== "string" || !c.id.trim());
+              if (!hasInvalid) {
+                const wanted = cleanWorkflowCredentials(cfg.credentials);
+                if (by !== "owner" && !onlyKeepsWorkflowCredentials(before, wanted)) {
+                  throw new Error("Only the computer's owner can attach or change credentials on a workflow step.");
+                }
+                if (wanted.length) node.config.credentials = wanted;
+                else delete node.config.credentials;
+              } else if (by !== "owner") {
+                throw new Error("Only the computer's owner can attach or change credentials on a workflow step.");
+              }
+            }
+          } else if (by !== "owner") {
+            throw new Error("Only the computer's owner can attach or change credentials on a workflow step.");
+          }
+        }
+
+        if (cfg.allowExternalCredentials === true && !beforeAllowExt && by !== "owner") {
+          throw new Error("Only the computer's owner can allow credentials on externally triggered workflows.");
+        }
+        if (!Array.isArray(node.config.credentials) || !node.config.credentials.length) {
+          if (cfg.allowExternalCredentials !== true) delete node.config.allowExternalCredentials;
+        }
+      } else if (by !== "owner" && (cfg.credentials !== undefined || cfg.allowExternalCredentials !== undefined)) {
+        throw new Error("Only the computer's owner can attach or change credentials on a workflow step.");
       }
 
       return node;
@@ -2565,11 +2672,16 @@ export class Workflows {
           }
           if (outcome?.chatId) step.chatId = outcome.chatId;
           if (Array.isArray(outcome?.channelNotifications)) step.channelNotifications = outcome.channelNotifications;
+          if (Array.isArray(outcome?.credentialUses) && outcome.credentialUses.length) step.credentialUses = outcome.credentialUses;
           this.ws.save();
         } catch (err) {
+          const scrub = (s) => (typeof this.ws.secureInputs?.scrubRecent === "function" ? this.ws.secureInputs.scrubRecent(s) : s);
+          const rawErr = err?.message || String(err);
           step.status = "failed";
           step.finishedAt = Date.now();
-          step.error = err?.message || String(err);
+          step.error = scrub(rawErr);
+          const failedCredUses = summarizeCredentialAuditForStep(this.ws.secureInputs?.getStandingGrants?.(), run.id, node.id);
+          if (failedCredUses.length) step.credentialUses = failedCredUses;
           const uncertain = err?.githubUncertain && typeof err.githubUncertain === "object"
             ? {
                 nodeId: node.id,
@@ -2641,10 +2753,25 @@ export class Workflows {
   /** Runs an Agent step by handing off to a Botkins bot via `ws.send(...)`; ends when its turn ends. */
   async executeAgentNode(wf, run, node) {
     const bot = this.resolveBotForNode(node);
-    const reader = ["github", "webhook", "channel"].includes(run.triggerKind) && !run.manual ? "model" : "person";
+    const isExternalRun = WORKFLOW_EXTERNAL_TRIGGER_KINDS.includes(run.triggerKind) && !run.manual;
+    const reader = isExternalRun ? "model" : "person";
     const stepPrompt = resolveTemplate(node.config?.prompt || "", run.context, { reader });
     if (!stepPrompt.trim()) throw new Error("Agent step prompt is empty.");
     const basePrompt = frameExternalPrompt(stepPrompt, run);
+
+    const workflowCredentials = cleanWorkflowCredentials(node.config?.credentials);
+    if (workflowCredentials.length > 0 && isExternalRun && node.config?.allowExternalCredentials !== true) {
+      throw new Error(
+        `Step "${node.label}" has attached credentials on an externally triggered workflow (${run.triggerKind}) without allowExternalCredentials enabled.`,
+      );
+    }
+
+    const credentialsNote = workflowCredentials.length
+      ? `\n\n[Authorized credentials for this step]\nThe owner attached these saved credentials for this step. Call \`use_credential\` (or \`find_saved_credentials\` / \`browser_form\`) using whichever HTTPS destination, browser tab, or app the instructions above specify:\n` +
+        workflowCredentials
+          .map((c) => `- id: ${c.id} | name: ${c.name}${c.kind ? ` | kind: ${c.kind}` : ""} | source: ${c.source}`)
+          .join("\n")
+      : "";
 
     const outputFields = Array.isArray(node.config?.outputFields)
       ? node.config.outputFields.filter((f) => f && isValidFieldName(f.name))
@@ -2670,6 +2797,9 @@ export class Workflows {
           started = this.ws.send(chatId, promptText, {
             workflowRunId: run.id,
             workflowNodeId: node.id,
+            workflowName: wf.name,
+            workflowNodeLabel: node.label,
+            ...(workflowCredentials.length ? { workflowCredentials } : {}),
             title: `Workflow · ${wf.name.slice(0, 60)} · ${node.label.slice(0, 40)}`,
           });
         } catch (err) {
@@ -2691,17 +2821,22 @@ export class Workflows {
       });
     };
 
-    let attempt = await runOneAttempt(basePrompt + schemaNote);
+    const scrub = (s) => (typeof this.ws.secureInputs?.scrubRecent === "function" ? this.ws.secureInputs.scrubRecent(s) : s);
+
+    let attempt = await runOneAttempt(basePrompt + credentialsNote + schemaNote);
+    const scrubbedReply = scrub(attempt.reply || "");
+    const credentialUses = summarizeCredentialAuditForStep(this.ws.secureInputs?.getStandingGrants?.(), run.id, node.id);
 
     if (!outputFields.length) {
       return {
         chatId,
-        summary: attempt.reply.slice(0, 240),
-        outputs: { [outputKey]: attempt.reply },
+        summary: scrubbedReply.slice(0, 240),
+        outputs: { [outputKey]: scrubbedReply },
+        ...(credentialUses.length ? { credentialUses } : {}),
       };
     }
 
-    let parsed = attempt.structuredAnswer ?? extractJsonObject(attempt.reply);
+    let parsed = attempt.structuredAnswer ? scrubWorkflowValue(attempt.structuredAnswer, scrub) : extractJsonObject(scrubbedReply);
     let check = validateStructuredFields(parsed, outputFields);
     if (!check.ok) {
       // Retry once with a concise correction prompt.
@@ -2709,21 +2844,27 @@ export class Workflows {
         `Your previous response did not provide valid structured workflow fields (${check.error}). ` +
         `Call workflow_answer or reply ONLY with a valid JSON object containing: ${outputFields.map((f) => f.name).join(", ")}.`;
       attempt = await runOneAttempt(correction);
-      parsed = attempt.structuredAnswer ?? extractJsonObject(attempt.reply);
+      const retryReply = scrub(attempt.reply || "");
+      parsed = attempt.structuredAnswer ? scrubWorkflowValue(attempt.structuredAnswer, scrub) : extractJsonObject(retryReply);
       check = validateStructuredFields(parsed, outputFields);
       if (!check.ok) {
         throw new Error(`Agent step did not return valid output fields (${check.error}).`);
       }
+      attempt = { ...attempt, reply: retryReply };
+    } else {
+      attempt = { ...attempt, reply: scrubbedReply };
     }
 
-    const outputs = { ...check.fields };
+    const outputs = scrubWorkflowValue({ ...check.fields }, scrub);
     if (isValidFieldName(node.config?.outputKey) && outputs[node.config.outputKey] === undefined) {
       outputs[node.config.outputKey] = attempt.reply;
     }
+    const finalCredentialUses = summarizeCredentialAuditForStep(this.ws.secureInputs?.getStandingGrants?.(), run.id, node.id);
     return {
       chatId,
-      summary: JSON.stringify(check.fields).slice(0, 240),
+      summary: scrub(JSON.stringify(outputs)).slice(0, 240),
       outputs,
+      ...(finalCredentialUses.length ? { credentialUses: finalCredentialUses } : {}),
     };
   }
 

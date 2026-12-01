@@ -8,9 +8,11 @@ import {
   addTrigger,
   bounds,
   canRemove,
+  credentialBadgeText,
   flowFrom,
   type FlowItem,
   type Graph,
+  hasExternalTrigger,
   insertStep,
   needsTidy,
   newStep,
@@ -178,4 +180,40 @@ test("GitHub trigger exposes mention/issue fields and formats event summaries", 
   assert.deepEqual(fields.o_gh.problems, []);
   assert.equal(summary(gh), "promptclickrun/Botkins · Issue opened, Bot mentioned");
 });
+
+test("Use Credentials preset creates an agent step with badge helpers and external-trigger checks", () => {
+  const step = newStep("agent", "cred_step", { preset: "credentials" });
+  assert.equal(step.kind, "agent");
+  assert.equal(step.label, "Use Credentials");
+  assert.equal(credentialBadgeText(step), null);
+
+  step.config.credentials = [
+    { id: "c1", name: "Billing Portal", source: "vault", kind: "login" },
+  ];
+  assert.equal(credentialBadgeText(step), "Billing Portal");
+
+  step.config.credentials.push({
+    id: "mgr:1password:djE:aTE",
+    name: "Stripe Prod",
+    source: "1password",
+    kind: "api_key",
+  });
+  assert.equal(credentialBadgeText(step), "Billing Portal +1");
+
+  const manualGraph = insertStep(starter(), "trigger_1", "default", step);
+  assert.equal(hasExternalTrigger(manualGraph.nodes), false);
+  valid(manualGraph);
+
+  const webhookGraph: Graph = {
+    nodes: [newTrigger("webhook", "t_wh"), step],
+    edges: [{ id: "e1", from: "t_wh", to: step.id, branch: "default" }],
+  };
+  assert.equal(hasExternalTrigger(webhookGraph.nodes), true);
+  const blocked = validateWorkflow({ name: "wh", ...webhookGraph });
+  assert.ok(blocked.errors.some((e: string) => /external trigger/i.test(e)));
+
+  step.config.allowExternalCredentials = true;
+  valid(webhookGraph);
+});
+
 

@@ -105,6 +105,9 @@ export function exportWorkflow(workflow, bots = [], appVersion = "0.17.17") {
     }
     // Strip local-only IDs and secrets. Channel destinations name this computer's own connections and people.
     if (node.kind === "output") delete cfg.channels;
+    // Strip attached credential references and external-trigger opt-in from portable exports.
+    delete cfg.credentials;
+    delete cfg.allowExternalCredentials;
     if (node.kind === "trigger" && node.triggerKind === "webhook") {
       delete cfg.secretRef;
       delete cfg.secret;
@@ -244,7 +247,9 @@ export function parseImportedWorkflow(raw, bots = [], agentMap = {}) {
       if (match) cfg.card.dispatch.botId = match.id;
       else if (!unresolvedAgents.includes(dName)) unresolvedAgents.push(dName);
     }
-    // Never accept imported secrets or route IDs
+    // Never accept imported secrets, credential attachments, or route IDs
+    delete cfg.credentials;
+    delete cfg.allowExternalCredentials;
     if (node.kind === "trigger" && node.triggerKind === "webhook") {
       delete cfg.secretRef;
       delete cfg.secret;

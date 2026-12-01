@@ -16,6 +16,7 @@ import {
   GitPullRequest,
   Globe,
   Hand,
+  KeyRound,
   Link2,
   LoaderCircle,
   MessageSquare,
@@ -41,7 +42,7 @@ import type {
 } from "./types";
 import type { NodeFieldAnalysis } from "./workflowAnalysis";
 import { parseTemplateTokens } from "./workflowAnalysis";
-import { flowFrom, orphanNodes, type FlowItem } from "./workflowGraph";
+import { flowFrom, orphanNodes, workflowCredentialBadgeText, type FlowItem } from "./workflowGraph";
 import {
   extractConfiguredRepos,
   isGithubUncertainStep,
@@ -55,20 +56,38 @@ interface Props {
   analysis: Record<string, NodeFieldAnalysis>;
   activeRun: WorkflowRun | null;
   selectedNodeId: string | null;
+  isOwner?: boolean;
   onSelectNode: (id: string) => void;
-  onInsertStep: (afterId: string, branch: string, kind: WorkflowNodeKind) => void;
+  onInsertStep: (afterId: string, branch: string, kind: WorkflowNodeKind, opts?: { preset?: "credentials" }) => void;
   onAddTrigger: (triggerKind: WorkflowTriggerKind) => void;
   onConnectOrphan: (fromId: string, toId: string, branch: string) => void;
   onDeleteNode: (nodeId: string) => void;
   onResume: () => void;
 }
 
-const STEP_CHOICES: Array<{ kind: WorkflowNodeKind; label: string; desc: string; icon: typeof BotIcon }> = [
-  { kind: "agent", label: "Ask a bot", desc: "Hand off work to a Botkins bot", icon: BotIcon },
-  { kind: "model", label: "Ask a model", desc: "Extract structured fields in one shot", icon: Sparkles },
-  { kind: "condition", label: "Check a condition", desc: "Branch Yes / No without a model", icon: GitBranch },
-  { kind: "approval", label: "Wait for approval", desc: "Pause until you approve or reject", icon: ShieldCheck },
-  { kind: "output", label: "Send a result", desc: "Post to chat, Feed, Ideas, Goals, or GitHub", icon: Send },
+const STEP_CHOICES: Array<{
+  key: string;
+  kind: WorkflowNodeKind;
+  preset?: "credentials";
+  ownerOnly?: boolean;
+  label: string;
+  desc: string;
+  icon: typeof BotIcon;
+}> = [
+  { key: "agent", kind: "agent", label: "Ask a bot", desc: "Hand off work to a Botkins bot", icon: BotIcon },
+  {
+    key: "credentials",
+    kind: "agent",
+    preset: "credentials",
+    ownerOnly: true,
+    label: "Use Credentials",
+    desc: "Attach saved logins, keys, or cards for a bot to use",
+    icon: KeyRound,
+  },
+  { key: "model", kind: "model", label: "Ask a model", desc: "Extract structured fields in one shot", icon: Sparkles },
+  { key: "condition", kind: "condition", label: "Check a condition", desc: "Branch Yes / No without a model", icon: GitBranch },
+  { key: "approval", kind: "approval", label: "Wait for approval", desc: "Pause until you approve or reject", icon: ShieldCheck },
+  { key: "output", kind: "output", label: "Send a result", desc: "Post to chat, Feed, Ideas, Goals, or GitHub", icon: Send },
 ];
 
 const TRIGGER_CHOICES: Array<{ kind: WorkflowTriggerKind; label: string; icon: typeof Zap }> = [
@@ -169,10 +188,19 @@ function StepSummaryBody({ node, bots, analysis }: { node: WorkflowNode; bots: B
   }
   if (node.kind === "agent") {
     const bot = bots.find((b) => b.id === cfg.botId);
+    const credBadge = workflowCredentialBadgeText(node);
+    const credTitle = Array.isArray(cfg.credentials)
+      ? cfg.credentials.map((c: any) => c?.name || c?.id).filter(Boolean).join(", ")
+      : undefined;
     return (
       <>
         <div className="wf-node-meta-lines">
           <span className="wf-pill">{bot ? bot.name : "Choose bot"}</span>
+          {credBadge && (
+            <span className="wf-pill wf-pill-cred" title={credTitle}>
+              🔑 {credBadge}
+            </span>
+          )}
           {cfg.outputKey && <span className="wf-pill muted">→ {cfg.outputKey}</span>}
         </div>
         <StepPreviewChips text={cfg.prompt || ""} analysis={analysis} />
@@ -272,11 +300,13 @@ function stepKindLabel(node: WorkflowNode): string {
 function StepInsertControl({
   label,
   compact,
+  isOwner = true,
   onPick,
 }: {
   label: string;
   compact?: boolean;
-  onPick: (kind: WorkflowNodeKind) => void;
+  isOwner?: boolean;
+  onPick: (kind: WorkflowNodeKind, opts?: { preset?: "credentials" }) => void;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement | null>(null);
@@ -325,20 +355,20 @@ function StepInsertControl({
 
       {open && (
         <div className="wf-picker-popover" role="menu" aria-label={label}>
-          {STEP_CHOICES.map((choice) => {
+          {STEP_CHOICES.filter((c) => !c.ownerOnly || isOwner).map((choice) => {
             const Icon = choice.icon;
             return (
               <button
-                key={choice.kind}
+                key={choice.key}
                 type="button"
                 role="menuitem"
                 className="wf-picker-item"
                 onClick={() => {
                   setOpen(false);
-                  onPick(choice.kind);
+                  onPick(choice.kind, choice.preset ? { preset: choice.preset } : undefined);
                 }}
               >
-                <span className={`wf-picker-icon wf-node-${choice.kind}`}>
+                <span className={`wf-picker-icon wf-node-${choice.kind}${choice.preset ? " wf-picker-cred" : ""}`}>
                   <Icon size={14} aria-hidden="true" />
                 </span>
                 <span className="wf-picker-copy">
@@ -360,6 +390,7 @@ export function WorkflowStepsList({
   analysis,
   activeRun,
   selectedNodeId,
+  isOwner = true,
   onSelectNode,
   onInsertStep,
   onAddTrigger,
@@ -521,7 +552,8 @@ export function WorkflowStepsList({
                     ) : (
                       <StepInsertControl
                         label={`Add step to ${arm.label}`}
-                        onPick={(kind) => onInsertStep(item.node.id, arm.key, kind)}
+                        isOwner={isOwner}
+                        onPick={(kind, opts) => onInsertStep(item.node.id, arm.key, kind, opts)}
                       />
                     )}
                   </div>
@@ -541,15 +573,17 @@ export function WorkflowStepsList({
           {hasNext ? (
             <StepInsertControl
               compact
+              isOwner={isOwner}
               label={`Insert step after ${item.node.label || item.node.kind}`}
-              onPick={(kind) => onInsertStep(item.node.id, "default", kind)}
+              onPick={(kind, opts) => onInsertStep(item.node.id, "default", kind, opts)}
             />
           ) : item.node.kind !== "output" ? (
             <>
               <div className="wf-connector-stub" aria-hidden="true" />
               <StepInsertControl
+                isOwner={isOwner}
                 label="Add next step"
-                onPick={(kind) => onInsertStep(item.node.id, "default", kind)}
+                onPick={(kind, opts) => onInsertStep(item.node.id, "default", kind, opts)}
               />
             </>
           ) : null}
@@ -561,8 +595,9 @@ export function WorkflowStepsList({
       out.push(
         <StepInsertControl
           key={`empty-${tailAfterId}-${tailBranch}`}
+          isOwner={isOwner}
           label="Add first step"
-          onPick={(kind) => onInsertStep(tailAfterId, tailBranch, kind)}
+          onPick={(kind, opts) => onInsertStep(tailAfterId, tailBranch, kind, opts)}
         />,
       );
     }
@@ -631,8 +666,9 @@ export function WorkflowStepsList({
                         <>
                           <StepInsertControl
                             compact
+                            isOwner={isOwner}
                             label={`Insert step after ${trig.label || "trigger"}`}
-                            onPick={(kind) => onInsertStep(trig.id, "default", kind)}
+                            onPick={(kind, opts) => onInsertStep(trig.id, "default", kind, opts)}
                           />
                           {renderItems(triggerFlow, trig.id, "default")}
                         </>
@@ -640,8 +676,9 @@ export function WorkflowStepsList({
                         <>
                           <div className="wf-connector-stub" aria-hidden="true" />
                           <StepInsertControl
+                            isOwner={isOwner}
                             label="Add first step"
-                            onPick={(kind) => onInsertStep(trig.id, "default", kind)}
+                            onPick={(kind, opts) => onInsertStep(trig.id, "default", kind, opts)}
                           />
                         </>
                       )}

@@ -33,6 +33,7 @@ import {
 import { categories as goalCategories } from "./Board";
 import { useAsk } from "./Pages";
 import { WorkflowFieldInput } from "./WorkflowFieldInput";
+import { WorkflowCredentialsSection } from "./WorkflowCredentialsSection";
 import { ChannelTargetsPicker, useChannelDestinations } from "./ChannelTargetsPicker";
 import type {
   Bot,
@@ -1324,6 +1325,8 @@ interface Props {
   runs: WorkflowRun[];
   selectedRunId: string | null;
   isOwner?: boolean;
+  autoOpenCredentialsNodeId?: string | null;
+  onAutoOpenCredentialsHandled?: () => void;
   tab: "step" | "runs";
   onTab: (t: "step" | "runs") => void;
   onSelectRun: (runId: string | null) => void;
@@ -1440,6 +1443,8 @@ export function WorkflowInspector({
   runs,
   selectedRunId,
   isOwner = true,
+  autoOpenCredentialsNodeId,
+  onAutoOpenCredentialsHandled,
   tab,
   onTab,
   onSelectRun,
@@ -1916,6 +1921,16 @@ export function WorkflowInspector({
                     onChange={(prompt) => setConfig({ prompt })}
                     analysis={analysis}
                     placeholder="What should the bot do? Type {{ to insert trigger or upstream fields…"
+                  />
+                  <WorkflowCredentialsSection
+                    workflow={workflow}
+                    nodeId={node.id}
+                    credentials={Array.isArray(node.config.credentials) ? node.config.credentials : []}
+                    allowExternalCredentials={node.config.allowExternalCredentials === true}
+                    isOwner={isOwner}
+                    autoOpen={autoOpenCredentialsNodeId === node.id}
+                    onAutoOpenHandled={onAutoOpenCredentialsHandled}
+                    onChange={(patch) => setConfig(patch)}
                   />
                   <div className="wf-field-group">
                     <label className="wf-label">Reply field name</label>
@@ -2702,6 +2717,26 @@ export function WorkflowInspector({
                               </span>
                             </div>
                             {st.summary && <div className="wf-step-summary">{st.summary}</div>}
+                            {Array.isArray(st.credentialUses) && st.credentialUses.length > 0 && (
+                              <div className="wf-cred-audit-list" aria-label="Credential uses">
+                                {st.credentialUses.map((use, idx) => (
+                                  <div key={use.id || `${use.credentialId}-${idx}`} className="wf-cred-audit-row">
+                                    <span className="wf-cred-audit-name">
+                                      <KeyRound size={11} aria-hidden="true" />
+                                      <strong>{use.credentialName}</strong>
+                                    </span>
+                                    {use.destination && (
+                                      <span className="wf-cred-audit-dest" title={use.destination}>
+                                        {use.destination}
+                                      </span>
+                                    )}
+                                    <span className="wf-cred-audit-op">{use.operationLabel || use.operation}</span>
+                                    <span className={`wf-cred-audit-outcome outcome-${use.outcome}`}>{use.outcome}</span>
+                                    {use.reason && <span className="wf-cred-audit-reason">{use.reason}</span>}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
                             {stepUncertain && (
                               <div className="wf-step-uncertain-note">
                                 <span>

@@ -484,3 +484,130 @@ test("a member can join through the relay and open a session", async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("members cannot list workflow credentials or attach or swap them on workflows", () => {
+  const team = {
+    roles: [
+      {
+        id: "r_member",
+        name: "Member",
+        perms: { agents: ["view", "chat", "manage"], today: ["view", "create", "manage"], skills: ["read"], mcp: [], plugins: [], settings: [] },
+        bots: ["b1"],
+      },
+    ],
+    groups: [{ id: "g_member", name: "Members", roleId: "r_member" }],
+    members: [{ id: "m_one", name: "Sam", groupId: "g_member" }],
+  };
+  const principal = { kind: "member", memberId: "m_one", name: "Sam", groupId: "g_member" };
+  const existing = {
+    id: "wf-1",
+    nodes: [
+      { id: "t1", kind: "trigger", triggerKind: "manual", config: {} },
+      {
+        id: "a1",
+        kind: "agent",
+        config: {
+          botId: "b1",
+          prompt: "Check billing",
+          credentials: [{ id: "c1", name: "Billing", source: "vault", kind: "login" }],
+        },
+      },
+    ],
+    edges: [{ id: "e1", from: "t1", to: "a1", branch: "default" }],
+  };
+  const lookups = {
+    bot: (id: string) => (id === "b1" ? { id: "b1" } : null),
+    chat: () => null,
+    request: () => null,
+    run: () => null,
+    workflow: (id: string) => (id === "wf-1" ? existing : null),
+  };
+
+  assert.match(authorize(principal, team, "workflowCredentialChoices", [{}], lookups), /owner/i);
+  assert.match(
+    authorize(
+      principal,
+      team,
+      "workflowCreate",
+      [{ name: "New", nodes: existing.nodes, edges: existing.edges }],
+      lookups,
+    ),
+    /owner.*credential/i,
+  );
+  assert.match(
+    authorize(
+      principal,
+      team,
+      "workflowUpdate",
+      [
+        "wf-1",
+        {
+          nodes: [
+            existing.nodes[0],
+            {
+              id: "a1",
+              kind: "agent",
+              config: {
+                botId: "b1",
+                prompt: "Check billing",
+                credentials: [{ id: "c2", name: "Swapped", source: "vault", kind: "login" }],
+              },
+            },
+          ],
+          edges: existing.edges,
+        },
+      ],
+      lookups,
+    ),
+    /owner.*credential/i,
+  );
+  assert.match(
+    authorize(
+      principal,
+      team,
+      "workflowUpdate",
+      [
+        "wf-1",
+        {
+          nodes: [
+            existing.nodes[0],
+            {
+              id: "a1",
+              kind: "agent",
+              config: {
+                botId: "b1",
+                prompt: "Check billing",
+                credentials: existing.nodes[1].config.credentials,
+                allowExternalCredentials: true,
+              },
+            },
+          ],
+          edges: existing.edges,
+        },
+      ],
+      lookups,
+    ),
+    /owner.*credential/i,
+  );
+  // Keeping or removing existing credentials stays allowed for a member who can manage workflows.
+  assert.equal(
+    authorize(
+      principal,
+      team,
+      "workflowUpdate",
+      [
+        "wf-1",
+        {
+          nodes: [
+            existing.nodes[0],
+            { id: "a1", kind: "agent", config: { botId: "b1", prompt: "Updated prompt", credentials: [] } },
+          ],
+          edges: existing.edges,
+        },
+      ],
+      lookups,
+    ),
+    "",
+  );
+});
+

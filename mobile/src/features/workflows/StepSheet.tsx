@@ -36,6 +36,7 @@ import {
 } from "./GithubPickers";
 import { CONDITION_OPS, DAYS, DESTINATIONS, GOAL_CATEGORIES, KIND_LABEL, newTrigger, OP_LABEL, OPS_WITHOUT_VALUE, TASK_STATUSES, TRIGGER_KINDS, TRIGGER_LABEL } from "./graph";
 import { Choice, TemplateField } from "./parts";
+import { CredentialsSection } from "./CredentialsSection";
 import { ChannelTargets, useChannelDestinations } from "@/features/work/ChannelTargets";
 import { CHANNEL_NOTIFY } from "@/features/work/channelNotify";
 
@@ -44,6 +45,8 @@ type Props = {
   triggerNodes: WorkflowNode[];
   runs?: WorkflowRun[];
   isOwner?: boolean;
+  autoOpenCredentials?: boolean;
+  onAutoOpenCredentialsHandled?: () => void;
   node: WorkflowNode | null;
   analysis?: NodeFieldAnalysis;
   canRemove: boolean;
@@ -56,7 +59,7 @@ type Props = {
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, " ");
 const problemsFor = (analysis: NodeFieldAnalysis | undefined, prop: string) => analysis?.problems.filter((p) => p.prop === prop && p.kind === "missing").map((p) => p.field);
 
-export function StepSheet({ workflowId, triggerNodes, runs, isOwner = true, node, analysis, canRemove, onChange, onRemove, onClose, onReplayed }: Props) {
+export function StepSheet({ workflowId, triggerNodes, runs, isOwner = true, autoOpenCredentials, onAutoOpenCredentialsHandled, node, analysis, canRemove, onChange, onRemove, onClose, onReplayed }: Props) {
   return (
     <Modal visible={!!node} animationType="slide" presentationStyle="pageSheet" supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]} onRequestClose={onClose}>
       {node && (
@@ -65,6 +68,8 @@ export function StepSheet({ workflowId, triggerNodes, runs, isOwner = true, node
           triggerNodes={triggerNodes}
           runs={runs}
           isOwner={isOwner}
+          autoOpenCredentials={autoOpenCredentials}
+          onAutoOpenCredentialsHandled={onAutoOpenCredentialsHandled}
           node={node}
           analysis={analysis}
           canRemove={canRemove}
@@ -78,7 +83,7 @@ export function StepSheet({ workflowId, triggerNodes, runs, isOwner = true, node
   );
 }
 
-function StepBody({ workflowId, triggerNodes, runs, isOwner = true, node: given, analysis, canRemove, onChange, onRemove, onClose, onReplayed }: Props & { node: WorkflowNode }) {
+function StepBody({ workflowId, triggerNodes, runs, isOwner = true, autoOpenCredentials, onAutoOpenCredentialsHandled, node: given, analysis, canRemove, onChange, onRemove, onClose, onReplayed }: Props & { node: WorkflowNode }) {
   const [node, setNode] = useState(given);
   useEffect(() => setNode(given), [given.id]);
   const set = (patch: Partial<WorkflowNode>) => setNode((n) => ({ ...n, ...patch }));
@@ -109,7 +114,18 @@ function StepBody({ workflowId, triggerNodes, runs, isOwner = true, node: given,
             }
           />
         )}
-        {(node.kind === "agent" || node.kind === "model") && <AskEditor node={node} setConfig={setConfig} fields={fields} analysis={analysis} />}
+        {(node.kind === "agent" || node.kind === "model") && (
+          <AskEditor
+            node={node}
+            triggerNodes={triggerNodes}
+            isOwner={isOwner}
+            autoOpenCredentials={autoOpenCredentials}
+            onAutoOpenCredentialsHandled={onAutoOpenCredentialsHandled}
+            setConfig={setConfig}
+            fields={fields}
+            analysis={analysis}
+          />
+        )}
         {node.kind === "condition" && <ConditionEditor cfg={cfg} setConfig={setConfig} fields={fields.map((f) => f.name)} />}
         {node.kind === "approval" && (
           <>
@@ -927,7 +943,25 @@ function GithubOutputEditor({
   );
 }
 
-function AskEditor({ node, setConfig, fields, analysis }: { node: WorkflowNode; setConfig: (patch: Record<string, unknown>) => void; fields: NodeFieldAnalysis["available"]; analysis?: NodeFieldAnalysis }) {
+function AskEditor({
+  node,
+  triggerNodes,
+  isOwner,
+  autoOpenCredentials,
+  onAutoOpenCredentialsHandled,
+  setConfig,
+  fields,
+  analysis,
+}: {
+  node: WorkflowNode;
+  triggerNodes: WorkflowNode[];
+  isOwner: boolean;
+  autoOpenCredentials?: boolean;
+  onAutoOpenCredentialsHandled?: () => void;
+  setConfig: (patch: Record<string, unknown>) => void;
+  fields: NodeFieldAnalysis["available"];
+  analysis?: NodeFieldAnalysis;
+}) {
   const cfg = node.config ?? {};
   const bots = useBots();
   const models = useModels();
@@ -941,6 +975,17 @@ function AskEditor({ node, setConfig, fields, analysis }: { node: WorkflowNode; 
         <Choice label="Model" options={[{ value: "", label: "Default" }, ...(models ?? []).slice(0, 24).map((m) => ({ value: m.id, label: m.name }))]} value={cfg.model ?? ""} onChange={(model: string) => setConfig({ model: model || undefined })} />
       )}
       <TemplateField label="Prompt" value={cfg.prompt ?? ""} onChange={(prompt) => setConfig({ prompt })} fields={fields} problems={problemsFor(analysis, "prompt")} placeholder={node.kind === "agent" ? "What should the bot do?" : "What should the model answer?"} />
+      {node.kind === "agent" && (
+        <CredentialsSection
+          triggerNodes={triggerNodes}
+          credentials={Array.isArray(cfg.credentials) ? cfg.credentials : []}
+          allowExternalCredentials={cfg.allowExternalCredentials === true}
+          isOwner={isOwner}
+          autoOpen={autoOpenCredentials}
+          onAutoOpenHandled={onAutoOpenCredentialsHandled}
+          onChange={(patch) => setConfig(patch)}
+        />
+      )}
       <View style={{ gap: space.sm }}>
         <T variant="footnote" color="muted" weight="600">
           Answer fields

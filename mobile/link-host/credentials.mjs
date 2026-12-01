@@ -919,6 +919,113 @@ export class Credentials {
       .sort((a, b) => b._score - a._score || a.name.localeCompare(b.name))
       .map(({ _score, ...rest }) => rest);
   }
+  /**
+   * Unified searchable list for the Workflow "Use Credentials" picker: all Botkins Vault entries
+   * (including linked entries, TOTP, API keys, payment/ID cards) plus live items from every
+   * configured & ready password manager using direct `mgr:<manager>:<vaultB64>:<itemB64>` IDs,
+   * alongside manager statuses so locked managers can be unlocked inline. Never returns secrets.
+   */
+  async workflowChoices({ query = "", refresh = false } = {}) {
+    const cleanQuery = String(query ?? "").trim().toLowerCase();
+    const items = [];
+    const linkedKeys = new Set();
+
+    for (const entry of this.vault.entries) {
+      if (entry.ref?.manager && entry.ref?.vaultId && entry.ref?.itemId) {
+        linkedKeys.add(`${entry.ref.manager}:${entry.ref.vaultId}:${entry.ref.itemId}`);
+      }
+      if (cleanQuery) {
+        const hay = [
+          entry.name,
+          entry.kind,
+          entry.source,
+          entry.username,
+          entry.website,
+          ...(entry.aliases ?? []),
+          entry.reference,
+          entry.notes,
+          entry.card?.brand,
+          entry.card?.last4,
+          entry.idCard?.idType,
+          entry.idCard?.last4,
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(cleanQuery)) continue;
+      }
+      items.push({
+        id: entry.id,
+        name: entry.name,
+        kind: entry.kind,
+        source: entry.source,
+        linked: entry.source !== "vault",
+        ...(entry.username && { username: entry.username }),
+        ...(entry.website && { website: entry.website }),
+        ...(entry.reference && { reference: entry.reference }),
+        ...((entry.totpSecret || entry.kind === "totp" || entry.ref?.totp || entry.ref?.fieldId === "totp") && { hasTotp: true }),
+      });
+    }
+
+    const statuses = await this.managers(refresh === true).catch(() => []);
+    for (const status of statuses) {
+      if (!status || !READY_MANAGER_STATES.has(status.state)) continue;
+      const driver = this.drivers.get(status.id);
+      if (!driver) continue;
+      let vaults = [];
+      try {
+        vaults = await this.guard(driver, (d) => d.vaults());
+      } catch {
+        continue;
+      }
+      for (const vault of vaults.slice(0, 10)) {
+        let pmItems = [];
+        try {
+          pmItems = await this.guard(driver, (d) => d.items(vault.id, cleanQuery));
+        } catch {
+          continue;
+        }
+        for (const item of pmItems) {
+          const key = `${status.id}:${vault.id}:${item.id}`;
+          if (linkedKeys.has(key)) continue;
+          if (cleanQuery) {
+            const hay = [item.title, item.subtitle, vault.name, status.name, ...(item.urls ?? [])]
+              .filter(Boolean)
+              .join(" ")
+              .toLowerCase();
+            if (!hay.includes(cleanQuery)) continue;
+          }
+          let directId = null;
+          try {
+            directId = makeManagerCredentialId(status.id, vault.id, item.id);
+          } catch {
+            continue;
+          }
+          items.push({
+            id: directId,
+            name: item.title,
+            kind: "login",
+            source: status.id,
+            linked: false,
+            ...(item.subtitle && { username: item.subtitle }),
+            ...(item.urls?.[0] && { website: item.urls[0] }),
+            reference: [vault.name, item.title].join(" / ").slice(0, 300),
+          });
+        }
+      }
+    }
+
+    items.sort((a, b) => {
+      if ((a.source === "vault") !== (b.source === "vault")) return a.source === "vault" ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+
+    return {
+      locked: !!this.vault.locked,
+      items,
+      managers: statuses,
+    };
+  }
   /** Whether a credential can be read right now. The value is dropped. */
   async check(id) {
     try {

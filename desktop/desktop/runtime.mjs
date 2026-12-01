@@ -938,6 +938,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     workflowsList: () => ({ workflows: workspace.workflows.list(), runs: workspace.workflows.listRuns(null, 100) }),
     workflowCreate: (data) => workspace.workflows.create(data),
     workflowUpdate: (id, patch) => workspace.workflows.update(id, patch),
+    workflowCredentialChoices: (input) => savedCredentials.workflowChoices(input),
     workflowDelete: (id) => workspace.workflows.remove(id),
     workflowPause: (id) => workspace.workflows.pause(id),
     workflowResume: (id) => workspace.workflows.resume(id),

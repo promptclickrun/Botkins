@@ -396,15 +396,23 @@ export class CredentialGrants {
     outcome,
     grantLevel = null,
     reason = "",
+    workflowRunId = "",
+    workflowName = "",
+    workflowNodeId = "",
+    workflowNodeLabel = "",
     scrubFn = null,
   }) {
     const cleanReason = reason ? safeText(scrubFn ? scrubFn(reason) : reason, 200) : "";
+    const cleanWfRunId = workflowRunId ? safeText(workflowRunId, 80) : "";
+    const cleanWfName = workflowName ? safeText(workflowName, 120) : "";
+    const cleanWfNodeId = workflowNodeId ? safeText(workflowNodeId, 80) : "";
+    const cleanWfNodeLabel = workflowNodeLabel ? safeText(workflowNodeLabel, 120) : "";
     const entry = {
       id: id("ca"),
       at: this.now(),
       botId: safeText(botId, 80),
       botName: safeText(botName || botId, 80),
-      credentialId: safeText(credentialId, 80),
+      credentialId: safeText(credentialId, 200),
       credentialName: safeText(credentialName || credentialId, 120),
       source: safeText(source || "vault", 40),
       destination: safeText(destination, 160),
@@ -413,6 +421,10 @@ export class CredentialGrants {
       outcome: safeText(outcome, 40),
       ...(grantLevel && { grantLevel: safeText(grantLevel, 20) }),
       ...(cleanReason && { reason: cleanReason }),
+      ...(cleanWfRunId && { workflowRunId: cleanWfRunId }),
+      ...(cleanWfName && { workflowName: cleanWfName }),
+      ...(cleanWfNodeId && { workflowNodeId: cleanWfNodeId }),
+      ...(cleanWfNodeLabel && { workflowNodeLabel: cleanWfNodeLabel }),
     };
     this.auditEntries.push(entry);
     if (this.auditEntries.length > MAX_AUDIT) this.auditEntries.splice(0, this.auditEntries.length - MAX_AUDIT);
@@ -421,10 +433,16 @@ export class CredentialGrants {
   }
 
   /** Return recent audit entries, newest first. */
-  listAudit({ limit = 100, botId, credentialId } = {}) {
+  listAudit({ limit = 100, botId, credentialId, workflowRunId, workflowNodeId } = {}) {
     const cap = Math.max(1, Math.min(Number(limit) || 100, MAX_AUDIT));
     return this.auditEntries
-      .filter((a) => (!botId || a.botId === botId) && (!credentialId || a.credentialId === credentialId))
+      .filter(
+        (a) =>
+          (!botId || a.botId === botId) &&
+          (!credentialId || a.credentialId === credentialId) &&
+          (!workflowRunId || a.workflowRunId === workflowRunId) &&
+          (!workflowNodeId || a.workflowNodeId === workflowNodeId),
+      )
       .slice(-cap)
       .reverse()
       .map((a) => ({ ...a }));

@@ -570,8 +570,23 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
 
   // Unattended turns (helper, panel refresh, routine, task, workflow)
   if (unattended) {
-    if (UNATTENDED_DENIED_TOOLS.has(toolName)) return true;
-    if (UNATTENDED_DENIED_FAMILIES.has(family)) return true;
+    // Narrow exception: an owner-configured workflow step with attached credentials may use
+    // ONLY use_credential, find_saved_credentials, and browser_form (never request_secure_input,
+    // use_secure_input, or payments). Routines, tasks, panels, helpers, and workflow steps without
+    // attached credentials stay denied.
+    const allowWorkflowCredentialTool =
+      isWorkflow &&
+      !isHelper &&
+      !isPanelRefresh &&
+      !isRoutine &&
+      !isTask &&
+      Array.isArray(run?.workflowCredentials) &&
+      run.workflowCredentials.length > 0 &&
+      (toolName === "use_credential" || toolName === "find_saved_credentials" || toolName === "browser_form");
+    if (!allowWorkflowCredentialTool) {
+      if (UNATTENDED_DENIED_TOOLS.has(toolName)) return true;
+      if (UNATTENDED_DENIED_FAMILIES.has(family)) return true;
+    }
   }
 
   // Helper, panel, routine, or task turns (non-interactive)

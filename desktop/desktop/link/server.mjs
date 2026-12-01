@@ -432,6 +432,7 @@ export class LinkHost extends EventEmitter {
         return this.credentialGrants.revoke(a[0]);
       },
       "link.credentials.audit": (_session, a) => (this.credentialGrants ? this.credentialGrants.audit(a[0] ?? {}) : []),
+      workflowCredentialChoices: (_session, a) => this.credentials.workflowChoices(a[0] ?? {}),
       "link.credentials.protonPassInstallPlan": () => this.protonPass("protonPassInstallPlan"),
       "link.credentials.protonPassInstall": (_session, a) => this.protonPass("protonPassInstall", a[0]),
       "link.credentials.protonPassSignInStart": (_session, a) => this.protonPass("protonPassSignInStart", a[0]),
