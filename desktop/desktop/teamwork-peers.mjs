@@ -117,7 +117,7 @@ export function installTeamworkPeers({ workspace, link }, profile, transport = g
   // Approval and terminal replies also bypass reads started before the decision or result.
   function readHome(token, mode) {
     const now = Date.now();
-    if ((mode === "status" || mode === "job.status" || mode === "channel.status") && cached?.token === token && now < cached.until) return cached.home;
+    if ((mode === "status" || mode === "job.status" || mode === "channel.status" || mode === "simulator.rpc") && cached?.token === token && now < cached.until) return cached.home;
     if (mode !== "fresh" && lookup?.token === token) return lookup.promise;
     cached = null;
     const entry = { token };
@@ -232,8 +232,9 @@ export function installTeamworkPeers({ workspace, link }, profile, transport = g
       const body = JSON.stringify({ teamwork: 1, from: local.serverId, publicKey: local.serverKey, box: box(key, request, "teamwork/request") });
       if (Buffer.byteLength(body) > 512 * 1024) throw new Error("That teamwork request is too large.");
       let response;
+      const requestTimeoutMs = operation === "simulator.rpc" && payload?.action === "boot" ? 45_000 : 12_000;
       try {
-        response = await fetchPeer("http://" + found.host + "/botkins/v1/profile", { method: "POST", headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(12_000) });
+        response = await fetchPeer("http://" + found.host + "/botkins/v1/profile", { method: "POST", headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(requestTimeoutMs) });
       } catch { throw offline(); }
       if (response.status === 429 || response.status >= 500) throw offline();
       if (!response.ok) throw denied();

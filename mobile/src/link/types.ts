@@ -2869,15 +2869,15 @@ export type Calls = {
   "claudeArtifacts.setBotApproval"(botId: string, allowed: boolean): { available: boolean; installed: boolean; signedIn: boolean; subscription: boolean; version?: string; account?: string; plan?: string; reason?: string; model: "haiku" | "sonnet" | "opus"; models: ("haiku" | "sonnet" | "opus")[]; grants: { botId: string; botName: string; grantedAt: number }[] };
   "claudeArtifacts.revokeBotApproval"(botId: string): { available: boolean; installed: boolean; signedIn: boolean; subscription: boolean; version?: string; account?: string; plan?: string; reason?: string; model: "haiku" | "sonnet" | "opus"; models: ("haiku" | "sonnet" | "opus")[]; grants: { botId: string; botName: string; grantedAt: number }[] };
   /** Live iOS Simulator and Android Emulator host/node management ("simulators-v1", owner-only). */
-  "simulators.status"(options?: { force?: boolean }): SimulatorStatus;
-  "simulators.install"(): SimulatorStatus;
-  "simulators.hosts"(): SimulatorHost[];
-  "simulators.list"(options?: { hostId?: string }): { devices: SimulatorDevice[]; errors: { hostId: string; hostName: string; error: string }[] };
-  "simulators.boot"(options: { hostId?: string; deviceId: string; platform?: "ios" | "android" }): { ok: boolean; hostId: string; deviceId: string; platform: "ios" | "android"; state: string };
-  "simulators.shutdown"(options: { hostId?: string; deviceId: string; platform?: "ios" | "android" }): { ok: boolean; hostId: string; deviceId: string; platform: "ios" | "android"; state: string };
-  "simulators.frame"(options: { hostId?: string; deviceId: string; platform?: "ios" | "android"; maxWidth?: number; quality?: number }): SimulatorFrame;
-  "simulators.input"(options: { hostId?: string; deviceId: string; platform?: "ios" | "android"; action: SimulatorInputAction }): { ok: boolean; hostId: string; deviceId: string; action: SimulatorInputAction };
-  "simulators.open"(options: { chatId: string; hostId?: string; hostName?: string; deviceId?: string; deviceName?: string; platform?: "ios" | "android"; boot?: boolean }): { panel: PanePanel };
+  "simulators.status"(options?: { chatId?: string; force?: boolean }): SimulatorStatus;
+  "simulators.install"(options?: { chatId?: string }): SimulatorStatus;
+  "simulators.hosts"(options?: { chatId?: string }): SimulatorHost[];
+  "simulators.list"(options?: { chatId?: string; hostId?: string }): { devices: SimulatorDevice[]; errors: { hostId: string; hostName: string; error: string }[] };
+  "simulators.boot"(options: { chatId?: string; hostId?: string; deviceId: string; platform?: "ios" | "android" }): { ok: boolean; hostId: string; deviceId: string; platform: "ios" | "android"; state: string };
+  "simulators.shutdown"(options: { chatId?: string; hostId?: string; deviceId: string; platform?: "ios" | "android" }): { ok: boolean; hostId: string; deviceId: string; platform: "ios" | "android"; state: string };
+  "simulators.frame"(options: { chatId?: string; hostId?: string; deviceId: string; platform?: "ios" | "android"; maxWidth?: number; quality?: number }): SimulatorFrame;
+  "simulators.input"(options: { chatId?: string; hostId?: string; deviceId: string; platform?: "ios" | "android"; action: SimulatorInputAction }): { ok: boolean; hostId: string; deviceId: string; action: SimulatorInputAction };
+  "simulators.open"(options: { chatId: string; hostId?: string; hostName?: string; deviceId?: string; deviceName?: string; platform?: "ios" | "android"; query?: string; boot?: boolean }): { panel: PanePanel };
   setProviderEnabled(id: string, enabled: boolean): void;
   signIn(providerId?: string): void;
   cancelSignIn(providerId?: string): void;

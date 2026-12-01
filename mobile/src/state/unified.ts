@@ -868,6 +868,10 @@ const SETTINGS_HOST_METHODS = new Set([
   "workflowCreate",
   "workflowImportText",
   "workflowGithubStatus",
+  "simulators.status",
+  "simulators.install",
+  "simulators.hosts",
+  "simulators.list",
   "workflowGithubSignInStart",
   "workflowGithubSignInCancel",
   "workflowGithubCatalog",
@@ -1049,6 +1053,31 @@ export function routeMobileCall(
       hostId: target,
       args: target === ctx.primaryId ? cleaned : unscopeValueForHost(cleaned, target),
     };
+  }
+
+  // Device simulator calls: `args[0].hostId` is the simulator execution host ON the target Botkins server
+  // ("local", "all", or a paired Node Host ID), NOT the Link server receiving this RPC.
+  // Route by `args[0].chatId` when present (else `settingsHostId` / `primaryId`) and keep `args[0].hostId` intact.
+  if (method.startsWith("simulators.")) {
+    const first =
+      args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) ? (args[0] as Record<string, unknown>) : null;
+    const chatId = first && typeof first.chatId === "string" && first.chatId ? first.chatId : null;
+    const chatHost = chatId ? hostOfId(chatId, ctx.primaryId) : null;
+    const candidate = chatHost ?? (SETTINGS_HOST_METHODS.has(method) ? ctx.settingsHostId : null) ?? ctx.primaryId;
+    const target = candidate && ctx.poolIds.includes(candidate) ? candidate : ctx.primaryId;
+    let nextArgs: unknown[];
+    if (method === "simulators.open" && first) {
+      const nextChatId = target === ctx.primaryId || !chatId ? chatId : unscopeId(chatId);
+      nextArgs = [{ ...first, ...(chatId ? { chatId: nextChatId } : {}) }, ...args.slice(1)];
+    } else if (method === "simulators.hosts" || method === "simulators.install") {
+      nextArgs = [];
+    } else if (first && chatId) {
+      const { chatId: _stripChat, ...rest } = first;
+      nextArgs = [rest, ...args.slice(1)];
+    } else {
+      nextArgs = args;
+    }
+    return { kind: "single", hostId: target, args: nextArgs };
   }
 
   // Explicit hostId on first object argument (e.g. addBot({ ..., hostId }))

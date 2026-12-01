@@ -23,6 +23,7 @@ function makeWorkspace(overrides = {}) {
       saved += 1;
     },
     emit: () => {},
+    active: new Map(),
     runningOf: () => null,
     teamworkPeers: overrides.teamworkPeers ?? null,
     nodeHost: overrides.nodeHost ?? null,
@@ -404,3 +405,117 @@ test("Bug 2 regression: remote input() and forwardToNode() never overwrite RPC a
     remoteWs.cleanup();
   }
 });
+
+test("multi-hop auto-resolution: Linux host routes omitted, friendly, or stale local hostId to paired Mac Node Host and tools default to active chat panel", async () => {
+  const sampleJpeg = makeTestJpeg(390, 844);
+  const forwarded = [];
+  const udid = "28A56F1A-53DB-4918-958C-4F9D9D9E29A7";
+  let remoteBooted = false;
+
+  const ws = makeWorkspace({
+    settings: { deviceSimulators: true, deviceSimulatorAgentControl: true },
+    teamworkPeers: {
+      available: () => true,
+      hosts: async () => [{ serverId: "mac-studio", name: "Mac Studio" }],
+      call: async (hostId, operation, payload) => {
+        forwarded.push({ hostId, operation, payload });
+        if (operation === "capabilities") {
+          return {
+            simulators: { enabled: true, platform: "darwin", ios: true, android: false },
+            operations: ["simulator.list"],
+          };
+        }
+        if (payload.action === "list") {
+          return {
+            hostName: "Mac Studio",
+            devices: [
+              { id: udid, name: "iPhone 16 Pro", platform: "ios", state: remoteBooted ? "booted" : "shutdown", osVersion: "iOS 18.2" },
+            ],
+          };
+        }
+        if (payload.action === "boot") {
+          remoteBooted = true;
+          return { ok: true, hostId: "local", deviceId: payload.deviceId, platform: "ios", state: "booted" };
+        }
+        if (payload.action === "shutdown") {
+          remoteBooted = false;
+          return { ok: true, hostId: "local", deviceId: payload.deviceId, platform: "ios", state: "shutdown" };
+        }
+        if (payload.action === "frame") {
+          return {
+            hostId: "local",
+            deviceId: payload.deviceId,
+            platform: "ios",
+            mime: "image/jpeg",
+            width: 390,
+            height: 844,
+            bytes: sampleJpeg.length,
+            ts: Date.now(),
+            data: sampleJpeg.toString("base64"),
+          };
+        }
+        if (payload.action === "input") {
+          return { ok: true, hostId: "local", deviceId: payload.deviceId, action: payload.input };
+        }
+        throw new Error(`Unexpected action ${payload.action}`);
+      },
+    },
+  });
+
+  try {
+    const sims = new DeviceSimulators(ws, {
+      platform: "linux",
+      probe: async () => ({
+        platform: "linux",
+        arch: "x64",
+        ios: { available: false, reason: "iOS Simulators require macOS." },
+        android: { available: false, reason: "no adb", avds: [] },
+        ffmpeg: false,
+      }),
+    });
+
+    // 1. Opening a bare picker when paired peers exist defaults hostId to "all" (not "local").
+    const picker = await sims.openInChat({ chatId: "chat-1", botId: "bot-1" });
+    assert.equal(picker.panel.hostId, "all");
+
+    // 2. Agent tool `simulator_open` works with zero arguments, auto-picks the Mac iOS simulator, boots it, and saves the real Node Host ID on the panel.
+    const task = { stopped: false };
+    ws.active.set("chat-1", task);
+    const tools = Object.fromEntries(sims.tools({ id: "bot-1", name: "Glory" }, ws.chat("chat-1"), { id: "run-1" }, task).map((t) => [t.name, t]));
+    const opened = JSON.parse(await tools.simulator_open.handler({}));
+    assert.equal(opened.opened, true);
+    assert.equal(opened.hostId, "mac-studio");
+    assert.equal(opened.hostName, "Mac Studio");
+    assert.equal(opened.deviceId, udid);
+    assert.equal(opened.platform, "ios");
+    assert.equal(remoteBooted, true);
+
+    // 3. Stale `hostId: "local"` on frame() or input() auto-resolves to the paired Mac Node Host instead of throwing "iOS Simulators require macOS.".
+    const staleFrame = await sims.frame({ hostId: "local", deviceId: udid, platform: "ios" });
+    assert.equal(staleFrame.hostId, "mac-studio");
+    assert.equal(staleFrame.data, sampleJpeg.toString("base64"));
+
+    // 4. Friendly host name ("Mac Studio") resolves to the peer's serverId.
+    const byFriendly = await sims.list({ hostId: "Mac Studio" });
+    assert.equal(byFriendly.devices.length, 1);
+    assert.equal(byFriendly.devices[0].hostId, "mac-studio");
+
+    // 5. `simulator_screenshot`, `simulator_input`, and `simulator_close` work with omitted deviceId/hostId using the chat's active device panel.
+    const shot = JSON.parse(await tools.simulator_screenshot.handler({}));
+    assert.equal(shot.hostId, "mac-studio");
+    assert.equal(shot.deviceId, udid);
+
+    const tapped = JSON.parse(await tools.simulator_input.handler({ action: { type: "tap", x: 0.5, y: 0.5 } }));
+    assert.equal(tapped.ok, true);
+    assert.equal(tapped.hostId, "mac-studio");
+
+    const closed = JSON.parse(await tools.simulator_close.handler({ shutdown: true }));
+    assert.equal(closed.closed, true);
+    assert.equal(closed.shutdown, true);
+    assert.equal(closed.hostId, "mac-studio");
+    assert.equal(remoteBooted, false);
+  } finally {
+    ws.cleanup();
+  }
+});
+

@@ -643,3 +643,58 @@ test("unified desktop rescopes projectArtifacts and add/removeProjectArtifact ID
   ]);
   assert.deepEqual(rescopeResult("removeProjectArtifact", "srv-a", ["art-2"]), [scopeId("srv-a", "art-2")]);
 });
+
+test("routeUnifiedCall routes simulators.* by chatId without stripping args[0].hostId for multi-hop Node Hosts", () => {
+  const remoteChat = scopeId("srv-linux", "chat-42");
+
+  assert.deepEqual(
+    routeUnifiedCall("simulators.frame", [{ chatId: remoteChat, hostId: "mac-studio", deviceId: "UDID-1", platform: "ios" }]),
+    {
+      kind: "remote",
+      hostId: "srv-linux",
+      name: "simulators.frame",
+      args: [{ hostId: "mac-studio", deviceId: "UDID-1", platform: "ios" }],
+    },
+  );
+
+  assert.deepEqual(
+    routeUnifiedCall("simulators.list", [{ chatId: remoteChat, hostId: "all" }]),
+    {
+      kind: "remote",
+      hostId: "srv-linux",
+      name: "simulators.list",
+      args: [{ hostId: "all" }],
+    },
+  );
+
+  assert.deepEqual(
+    routeUnifiedCall("simulators.open", [{ chatId: remoteChat, hostId: "mac-studio", deviceId: "UDID-1", platform: "ios" }]),
+    {
+      kind: "remote",
+      hostId: "srv-linux",
+      name: "simulators.open",
+      args: [{ chatId: "chat-42", hostId: "mac-studio", deviceId: "UDID-1", platform: "ios" }],
+    },
+  );
+
+  // Local chat stays local with hostId preserved and chatId stripped on non-open calls.
+  assert.deepEqual(
+    routeUnifiedCall("simulators.frame", [{ chatId: "chat-local", hostId: "mac-studio", deviceId: "UDID-1" }]),
+    {
+      kind: "local",
+      args: [{ hostId: "mac-studio", deviceId: "UDID-1" }],
+    },
+  );
+
+  // Calls without chatId (for example from Settings) follow settingsHost while preserving hostId.
+  assert.deepEqual(
+    routeUnifiedCall("simulators.list", [{ hostId: "all" }], { settingsHost: "srv-linux" }),
+    {
+      kind: "remote",
+      hostId: "srv-linux",
+      name: "simulators.list",
+      args: [{ hostId: "all" }],
+    },
+  );
+});
+

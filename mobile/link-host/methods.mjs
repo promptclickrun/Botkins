@@ -855,7 +855,7 @@ function simulatorArgs(method, args) {
       if (!id(object.deviceId)) refuse("Choose a simulator device.");
       const a = object.action;
       if (!a || typeof a !== "object" || Array.isArray(a)) refuse("Input action is required.");
-      const kind = String(a.kind ?? "");
+      const kind = String(a.kind ?? a.type ?? "");
       let action;
       if (kind === "tap") {
         const x = Number(a.x);
@@ -872,7 +872,7 @@ function simulatorArgs(method, args) {
         action = { kind: "text", text: a.text };
       } else if (kind === "key") {
         const key = String(a.key ?? "").toLowerCase();
-        if (!["home", "back", "lock", "enter", "backspace", "volume_up", "volume_down"].includes(key)) refuse("Unsupported hardware key.");
+        if (!["home", "back", "recents", "power", "lock", "enter", "backspace", "volume_up", "volume_down", "rotate"].includes(key)) refuse("Unsupported hardware key.");
         action = { kind: "key", key };
       } else {
         refuse("Unsupported simulator input action.");
@@ -884,7 +884,8 @@ function simulatorArgs(method, args) {
       const deviceId = object.deviceId ? (id(object.deviceId) ? object.deviceId.trim() : refuse("Invalid simulator device.")) : "";
       const deviceName = typeof object.deviceName === "string" && object.deviceName.trim() ? object.deviceName.trim().slice(0, 60) : undefined;
       const hostName = typeof object.hostName === "string" && object.hostName.trim() ? object.hostName.trim().slice(0, 60) : undefined;
-      return [{ chatId: object.chatId, ...(hostId && { hostId }), ...(hostName && { hostName }), ...(deviceId && { deviceId }), ...(deviceName && { deviceName }), ...(platform && { platform }), ...(object.boot === true && { boot: true }) }];
+      const query = typeof object.query === "string" && object.query.trim() ? object.query.trim().slice(0, 120) : undefined;
+      return [{ chatId: object.chatId, ...(hostId && { hostId }), ...(hostName && { hostName }), ...(deviceId && { deviceId }), ...(deviceName && { deviceName }), ...(platform && { platform }), ...(query && { query }), ...(object.boot === true && { boot: true }) }];
     }
     default:
       return null;

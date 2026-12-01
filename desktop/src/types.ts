@@ -2414,15 +2414,15 @@ declare global {
       /** Built-in isolated Chromium browser availability and running status on this computer. */
       nativeBrowserStatus(): Promise<NativeBrowserStatus>;
       /** Live iOS Simulator and Android Emulator host/node management ("simulators-v1"). */
-      "simulators.status"(options?: { force?: boolean }): Promise<SimulatorStatus>;
-      "simulators.install"(): Promise<SimulatorStatus>;
-      "simulators.hosts"(): Promise<SimulatorHost[]>;
-      "simulators.list"(options?: { hostId?: string }): Promise<{ devices: SimulatorDevice[]; errors: { hostId: string; hostName: string; error: string }[] }>;
-      "simulators.boot"(options: { hostId?: string; deviceId: string; platform?: "ios" | "android" }): Promise<{ ok: boolean; hostId: string; deviceId: string; platform: "ios" | "android"; state: string }>;
-      "simulators.shutdown"(options: { hostId?: string; deviceId: string; platform?: "ios" | "android" }): Promise<{ ok: boolean; hostId: string; deviceId: string; platform: "ios" | "android"; state: string }>;
-      "simulators.frame"(options: { hostId?: string; deviceId: string; platform?: "ios" | "android"; maxWidth?: number; quality?: number }): Promise<SimulatorFrame>;
-      "simulators.input"(options: { hostId?: string; deviceId: string; platform?: "ios" | "android"; action: SimulatorInputAction }): Promise<{ ok: boolean; hostId: string; deviceId: string; action: SimulatorInputAction }>;
-      "simulators.open"(options: { chatId: string; hostId?: string; hostName?: string; deviceId?: string; deviceName?: string; platform?: "ios" | "android"; boot?: boolean }): Promise<{ panel: PanePanel }>;
+      "simulators.status"(options?: { chatId?: string; force?: boolean }): Promise<SimulatorStatus>;
+      "simulators.install"(options?: { chatId?: string }): Promise<SimulatorStatus>;
+      "simulators.hosts"(options?: { chatId?: string }): Promise<SimulatorHost[]>;
+      "simulators.list"(options?: { chatId?: string; hostId?: string }): Promise<{ devices: SimulatorDevice[]; errors: { hostId: string; hostName: string; error: string }[] }>;
+      "simulators.boot"(options: { chatId?: string; hostId?: string; deviceId: string; platform?: "ios" | "android" }): Promise<{ ok: boolean; hostId: string; deviceId: string; platform: "ios" | "android"; state: string }>;
+      "simulators.shutdown"(options: { chatId?: string; hostId?: string; deviceId: string; platform?: "ios" | "android" }): Promise<{ ok: boolean; hostId: string; deviceId: string; platform: "ios" | "android"; state: string }>;
+      "simulators.frame"(options: { chatId?: string; hostId?: string; deviceId: string; platform?: "ios" | "android"; maxWidth?: number; quality?: number }): Promise<SimulatorFrame>;
+      "simulators.input"(options: { chatId?: string; hostId?: string; deviceId: string; platform?: "ios" | "android"; action: SimulatorInputAction }): Promise<{ ok: boolean; hostId: string; deviceId: string; action: SimulatorInputAction }>;
+      "simulators.open"(options: { chatId: string; hostId?: string; hostName?: string; deviceId?: string; deviceName?: string; platform?: "ios" | "android"; query?: string; boot?: boolean }): Promise<{ panel: PanePanel }>;
       /** Opens the page of System Settings where macOS lets Botkins use the local network. */
       allowLocalNetwork(): Promise<PhoneLink>;
       // iMessage and Mail tools for bots (Settings › MCP servers › On this Mac). Only this window can make these calls.

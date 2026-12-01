@@ -9,21 +9,31 @@ import { Pressable, StyleSheet, TextInput, View, type GestureResponderEvent } fr
 import { fitPicture } from "@/features/remote/gestures";
 import type { PanePanel, SimulatorDevice, SimulatorFrame, SimulatorHost, SimulatorInputAction } from "@/link/types";
 import { useOnline, usePart, useSettings } from "@/state/hooks";
-import { api } from "@/state/link";
+import { api, callHost, pooledEntries } from "@/state/link";
 import { useApp } from "@/state/store";
+import { hostOfId } from "@/state/unified";
 import { useAppActive } from "@/state/useAppActive";
 import { Button, EmptyState, radius, space, T, useOnShow, useTheme } from "@/ui";
 import { simulatorFeedPlan, touchToNormalized } from "./deviceMath";
 
 export function PaneDevice({ panel, chatId }: { panel: PanePanel; chatId: string }) {
   const { colors } = useTheme();
-  const meta = usePart("meta");
-  const settings = useSettings();
-  const online = useOnline();
+  const unified = useApp((s) => s.unified);
+  const primaryId = useApp((s) => s.pairing?.serverId ?? null);
+  const unifiedHosts = useApp((s) => s.unifiedHosts);
+  const primaryMeta = usePart("meta");
+  const primarySettings = useSettings();
+  const primaryOnline = useOnline();
   const route = useApp((s) => s.route);
   const focused = useIsFocused();
   const shown = useOnShow();
   const active = useAppActive(focused && shown);
+
+  const chatHostId = unified ? hostOfId(chatId, primaryId) : primaryId;
+  const hostEntry = unified ? pooledEntries().find((e) => e.pairing.serverId === chatHostId) : undefined;
+  const meta = unified ? hostEntry?.parts.meta ?? primaryMeta : primaryMeta;
+  const settings = unified ? hostEntry?.parts.settings ?? primarySettings : primarySettings;
+  const online = unified ? unifiedHosts.find((h) => h.id === chatHostId)?.state === "online" : primaryOnline;
 
   const supported = Boolean(meta?.capabilities.includes("simulators-v1"));
   const isMember = meta?.you?.kind === "member";
@@ -32,7 +42,7 @@ export function PaneDevice({ panel, chatId }: { panel: PanePanel; chatId: string
   const [hosts, setHosts] = useState<SimulatorHost[]>([]);
   const [devices, setDevices] = useState<SimulatorDevice[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState(panel.deviceId || "");
-  const [selectedHostId, setSelectedHostId] = useState(panel.hostId || "all");
+  const [selectedHostId, setSelectedHostId] = useState(panel.deviceId && panel.hostId ? panel.hostId : "all");
   const [loading, setLoading] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [paused, setPaused] = useState(false);
@@ -46,7 +56,9 @@ export function PaneDevice({ panel, chatId }: { panel: PanePanel; chatId: string
 
   useEffect(() => {
     if (panel.deviceId && panel.deviceId !== selectedDeviceId) setSelectedDeviceId(panel.deviceId);
-    if (panel.hostId && panel.hostId !== selectedHostId && selectedHostId !== "all") setSelectedHostId(panel.hostId);
+    if (panel.deviceId && panel.hostId && panel.hostId !== selectedHostId && selectedHostId !== "all") {
+      setSelectedHostId(panel.hostId);
+    }
   }, [panel.deviceId, panel.hostId]);
 
   const refresh = useCallback(async () => {
@@ -55,14 +67,15 @@ export function PaneDevice({ panel, chatId }: { panel: PanePanel; chatId: string
     setError("");
     try {
       const [h, res] = await Promise.all([
-        api["simulators.hosts"](),
-        api["simulators.list"]({ hostId: selectedHostId === "all" ? "all" : selectedHostId }),
+        api["simulators.hosts"]({ chatId }),
+        api["simulators.list"]({ chatId, hostId: "all" }),
       ]);
       setHosts(h);
       setDevices(res.devices);
       if (!selectedDeviceId && res.devices.length > 0) {
         const booted = res.devices.find((d) => d.state.toLowerCase() === "booted") ?? res.devices[0];
         setSelectedDeviceId(booted.id);
+        setSelectedHostId(booted.hostId);
       }
       if (res.errors?.length && res.devices.length === 0) {
         setError(res.errors.map((e) => `${e.hostName}: ${e.error}`).join("; "));
@@ -72,15 +85,20 @@ export function PaneDevice({ panel, chatId }: { panel: PanePanel; chatId: string
     } finally {
       setLoading(false);
     }
-  }, [supported, isMember, enabled, online, selectedHostId, selectedDeviceId]);
+  }, [supported, isMember, enabled, online, chatId, selectedDeviceId]);
 
   useEffect(() => {
     void refresh();
-  }, [supported, isMember, enabled, online, selectedHostId]);
+  }, [supported, isMember, enabled, online, chatId]);
 
   const activeDevice = useMemo(() => {
-    const found = devices.find((d) => d.id === selectedDeviceId && (selectedHostId === "all" || d.hostId === selectedHostId));
-    if (found) return found;
+    const exact =
+      selectedHostId !== "all"
+        ? devices.find((d) => d.id === selectedDeviceId && d.hostId === selectedHostId)
+        : undefined;
+    if (exact) return exact;
+    const byId = devices.find((d) => d.id === selectedDeviceId);
+    if (byId) return byId;
     if (panel.deviceId && panel.deviceId === selectedDeviceId) {
       return {
         id: panel.deviceId,
@@ -112,6 +130,7 @@ export function PaneDevice({ panel, chatId }: { panel: PanePanel; chatId: string
       inFlight.current = true;
       try {
         const next = await api["simulators.frame"]({
+          chatId,
           hostId: activeDevice.hostId,
           deviceId: activeDevice.id,
           platform: activeDevice.platform,
@@ -135,13 +154,14 @@ export function PaneDevice({ panel, chatId }: { panel: PanePanel; chatId: string
       alive = false;
       if (timer) clearTimeout(timer);
     };
-  }, [supported, isMember, enabled, online, active, paused, activeDevice?.id, activeDevice?.hostId, activeDevice?.platform, isBooted, plan.gapMs, plan.maxWidth, plan.quality]);
+  }, [supported, isMember, enabled, online, active, paused, chatId, activeDevice?.id, activeDevice?.hostId, activeDevice?.platform, isBooted, plan.gapMs, plan.maxWidth, plan.quality]);
 
   const sendInput = useCallback(
     async (action: SimulatorInputAction) => {
       if (!activeDevice || !isBooted) return;
       try {
         await api["simulators.input"]({
+          chatId,
           hostId: activeDevice.hostId,
           deviceId: activeDevice.id,
           platform: activeDevice.platform,
@@ -151,7 +171,7 @@ export function PaneDevice({ panel, chatId }: { panel: PanePanel; chatId: string
         setError(e instanceof Error ? e.message : String(e));
       }
     },
-    [activeDevice, isBooted],
+    [chatId, activeDevice, isBooted],
   );
 
   const toggleBoot = async () => {
@@ -160,10 +180,10 @@ export function PaneDevice({ panel, chatId }: { panel: PanePanel; chatId: string
     setError("");
     try {
       if (isBooted) {
-        await api["simulators.shutdown"]({ hostId: activeDevice.hostId, deviceId: activeDevice.id, platform: activeDevice.platform });
+        await api["simulators.shutdown"]({ chatId, hostId: activeDevice.hostId, deviceId: activeDevice.id, platform: activeDevice.platform });
         setFrame(null);
       } else {
-        await api["simulators.boot"]({ hostId: activeDevice.hostId, deviceId: activeDevice.id, platform: activeDevice.platform });
+        await api["simulators.boot"]({ chatId, hostId: activeDevice.hostId, deviceId: activeDevice.id, platform: activeDevice.platform });
       }
       await refresh();
     } catch (e) {
@@ -183,7 +203,16 @@ export function PaneDevice({ panel, chatId }: { panel: PanePanel; chatId: string
     return (
       <View style={{ flex: 1, justifyContent: "center", alignItems: "center", padding: space.xl, gap: space.md }}>
         <EmptyState icon={Smartphone} title="Device simulators are off" text="Enable Device simulators in Settings › Access to stream and control simulators." />
-        <Button title="Enable simulators" onPress={() => void api.setPreferences({ deviceSimulators: true }).catch(() => {})} />
+        <Button
+          title="Enable simulators"
+          onPress={() => {
+            const req =
+              unified && chatHostId
+                ? callHost(chatHostId, "setPreferences", { deviceSimulators: true })
+                : api.setPreferences({ deviceSimulators: true });
+            void req.catch(() => {});
+          }}
+        />
       </View>
     );
   }
@@ -217,17 +246,20 @@ export function PaneDevice({ panel, chatId }: { panel: PanePanel; chatId: string
       {/* Slim Option A top bar */}
       <View style={[styles.bar, { backgroundColor: colors.surface, borderBottomColor: colors.line }]}>
         <MenuView
+          style={styles.pickerMenu}
           actions={
             devices.length > 0
               ? devices.map((d) => ({
                   id: `${d.hostId}::${d.id}`,
                   title: `${d.state.toLowerCase() === "booted" ? "● " : "○ "}${d.name}`,
-                  subtitle: `${d.platform === "ios" ? "iOS" : "Android"}${hosts.length > 1 ? ` · ${d.hostName}` : ""}`,
+                  subtitle: `${d.platform === "ios" ? "iOS" : "Android"}${hosts.length > 1 || !d.local ? ` · ${d.hostName}` : ""}`,
                 }))
               : [{ id: "none", title: loading ? "Scanning…" : "No simulators found", attributes: { disabled: true } }]
           }
           onPressAction={({ nativeEvent }) => {
-            const [hostId, deviceId] = nativeEvent.event.split("::");
+            const sep = nativeEvent.event.indexOf("::");
+            const hostId = sep >= 0 ? nativeEvent.event.slice(0, sep) : "";
+            const deviceId = sep >= 0 ? nativeEvent.event.slice(sep + 2) : nativeEvent.event;
             const chosen = devices.find((d) => d.hostId === hostId && d.id === deviceId);
             if (!chosen) return;
             setSelectedHostId(chosen.hostId);
@@ -246,7 +278,11 @@ export function PaneDevice({ panel, chatId }: { panel: PanePanel; chatId: string
           <View style={[styles.picker, { borderColor: colors.line, backgroundColor: colors.canvas }]}>
             <Smartphone size={14} color={colors.ink2} />
             <T variant="footnote" numberOfLines={1} style={{ flex: 1 }}>
-              {activeDevice ? `${activeDevice.name} · ${activeDevice.platform === "ios" ? "iOS" : "Android"}` : loading ? "Scanning…" : "Pick device"}
+              {activeDevice
+                ? `${activeDevice.name} · ${activeDevice.platform === "ios" ? "iOS" : "Android"}${!activeDevice.local ? ` · ${activeDevice.hostName}` : ""}`
+                : loading
+                  ? "Scanning…"
+                  : "Pick device"}
             </T>
           </View>
         </MenuView>
@@ -300,7 +336,10 @@ export function PaneDevice({ panel, chatId }: { panel: PanePanel; chatId: string
           <View style={styles.center}>
             <Smartphone size={26} color="#94a3b8" />
             <T variant="footnote" style={{ color: "#cbd5e1" }} center>
-              {error || (activeDevice ? `Connecting to ${activeDevice.name}…` : "No simulators found")}
+              {error ||
+                (activeDevice
+                  ? `Connecting to ${activeDevice.name}${!activeDevice.local ? ` on ${activeDevice.hostName}` : ""}…`
+                  : "No simulators found")}
             </T>
           </View>
         )}
@@ -363,8 +402,12 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  picker: {
+  pickerMenu: {
     flex: 1,
+    minWidth: 0,
+  },
+  picker: {
+    width: "100%",
     flexDirection: "row",
     alignItems: "center",
     gap: 6,

@@ -20,7 +20,12 @@ test("all 9 simulators.* Link methods are owner-only and validate arguments", ()
     assert.ok(REMOTE_METHODS.has(m), `${m} should be in REMOTE_METHODS`);
     assert.equal(TEAM_METHODS[m], "owner", `${m} should be owner-only`);
   }
-  assert.deepEqual(remoteArgs("simulators.open", [{ chatId: "chat-1", hostId: "local" }]), [{ chatId: "chat-1", hostId: "local" }]);
+  assert.deepEqual(remoteArgs("simulators.open", [{ chatId: "chat-1", hostId: "local", query: "iPhone 16" }]), [
+    { chatId: "chat-1", hostId: "local", query: "iPhone 16" },
+  ]);
+  assert.deepEqual(remoteArgs("simulators.input", [{ deviceId: "UDID", action: { type: "key", key: "lock" } }]), [
+    { deviceId: "UDID", action: { kind: "key", key: "lock" } },
+  ]);
   assert.deepEqual(remoteArgs("simulators.frame", [{ deviceId: "UDID", maxWidth: 420, quality: 58 }]), [
     { deviceId: "UDID", maxWidth: 420, quality: 58 },
   ]);

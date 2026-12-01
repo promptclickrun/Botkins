@@ -40,11 +40,16 @@ export const SIMULATOR_HARDWARE_KEYS = Object.freeze([
 ]);
 
 const ENV_PROBE_TTL_MS = 30_000;
+const HOSTS_CACHE_TTL_MS = 15_000;
+const DEVICE_HOST_CACHE_TTL_MS = 60_000;
 const HUB_START_TIMEOUT_MS = 15_000;
 const DEFAULT_FRAME_MAX_WIDTH = 720;
 const DEFAULT_FRAME_QUALITY = 70;
 const MAX_TEXT_LENGTH = 500;
 const DEVICE_ID_RE = /^[A-Za-z0-9._:@-]{1,128}$/;
+const UUID_RE = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i;
+const IOS_REQUIRES_MAC_MSG =
+  "iOS Simulators require macOS. Pair a Mac running Botkins in Node Host mode (with Device simulators enabled) to run iOS simulators from this host.";
 
 const clamp = (value, low, high, fallback) =>
   typeof value === "number" && Number.isFinite(value) ? Math.min(high, Math.max(low, value)) : fallback;
@@ -335,6 +340,8 @@ export class DeviceSimulators {
     this.installing = null;
     this.lastInstallError = "";
     this.envCache = null;
+    this.hostsCache = null; // { at, value }
+    this.deviceHostCache = new Map(); // deviceId -> { hostId, hostName, platform, name, state, at }
     this.lastDimensions = new Map(); // deviceId -> { width, height }
     this.simNative = undefined;
     this.simHids = new Map(); // deviceId -> { hid, orientation }
@@ -596,7 +603,186 @@ export class DeviceSimulators {
         // Paired peer directory temporarily unreachable; still return local host.
       }
     }
+    this.hostsCache = { at: Date.now(), value: out };
     return out;
+  }
+
+  /** Remembers discovered device locations so high-frequency frame/input calls resolve Node Hosts without re-scanning. */
+  rememberDevices(devices) {
+    if (!Array.isArray(devices)) return;
+    const now = Date.now();
+    for (const d of devices) {
+      if (!d?.id || !d?.hostId) continue;
+      this.deviceHostCache.set(d.id, {
+        hostId: d.hostId,
+        hostName: d.hostName || (d.hostId === LOCAL_HOST_ID ? "This computer" : d.hostId),
+        platform: d.platform,
+        name: d.name || d.id,
+        state: d.state || "shutdown",
+        at: now,
+      });
+    }
+  }
+
+  /** Resolves an optional hostId or friendly host name (e.g. "Mac Studio") to a validated host ID. */
+  async resolveHostId(rawHostId) {
+    if (rawHostId === undefined || rawHostId === null) return "";
+    const h = String(rawHostId).trim();
+    if (!h) return "";
+    if (h === LOCAL_HOST_ID || h === "all") return h;
+    const lower = h.toLowerCase();
+    const cachedHosts =
+      this.hostsCache && Date.now() - this.hostsCache.at < HOSTS_CACHE_TTL_MS ? this.hostsCache.value : null;
+    const matchIn = (list) =>
+      list?.find((item) => item.id === h || (typeof item.name === "string" && item.name.toLowerCase() === lower));
+    let matched = matchIn(cachedHosts);
+    if (!matched && this.ws.teamworkPeers?.available?.()) {
+      const fresh = await this.hosts();
+      matched = matchIn(fresh);
+    }
+    if (matched) return matched.id;
+    return cleanHostId(h);
+  }
+
+  /**
+   * Resolves the real execution host for a device ID, transparently routing to paired Node Hosts
+   * when hostId is omitted, "all", a friendly name, or a stale "local" targeting a Node Host device
+   * (such as an iOS Simulator requested from a Linux host paired with a Mac Node Host).
+   */
+  async resolveExecutionTarget({ hostId, deviceId, platform } = {}) {
+    const id = cleanId(deviceId);
+    const plat = cleanPlatform(platform);
+    const rawHost = await this.resolveHostId(hostId);
+
+    if (rawHost && rawHost !== LOCAL_HOST_ID && rawHost !== "all") {
+      const cached = this.deviceHostCache.get(id);
+      return {
+        hostId: rawHost,
+        hostName: cached?.hostId === rawHost ? cached.hostName : undefined,
+        deviceId: id,
+        deviceName: cached?.hostId === rawHost ? cached.name : undefined,
+        platform: plat ?? (cached?.hostId === rawHost ? cached.platform : undefined),
+      };
+    }
+
+    const now = Date.now();
+    const cached = this.deviceHostCache.get(id);
+    const freshCached = cached && now - cached.at < DEVICE_HOST_CACHE_TTL_MS ? cached : null;
+    const needsMac = this.platform !== "darwin" && (plat === "ios" || (!plat && UUID_RE.test(id)));
+
+    if (freshCached && freshCached.hostId !== LOCAL_HOST_ID) {
+      return {
+        hostId: freshCached.hostId,
+        hostName: freshCached.hostName,
+        deviceId: id,
+        deviceName: freshCached.name,
+        platform: plat ?? freshCached.platform,
+      };
+    }
+
+    const peersAvailable = Boolean(this.ws.teamworkPeers?.available?.());
+    if (peersAvailable && (needsMac || !rawHost || rawHost === "all" || (rawHost === LOCAL_HOST_ID && !freshCached))) {
+      // Only scan peers when either we cannot run locally (iOS on non-macOS) or the caller omitted hostId / passed "all",
+      // or when the device is not present locally.
+      let foundLocally = false;
+      if (!needsMac && rawHost === LOCAL_HOST_ID) {
+        try {
+          const localDevices = await this.listLocal();
+          this.rememberDevices(localDevices);
+          foundLocally = localDevices.some((d) => d.id === id);
+        } catch {
+          foundLocally = false;
+        }
+      }
+      if (!foundLocally) {
+        try {
+          const { devices } = await this.list({ hostId: "all" });
+          const exact =
+            (needsMac ? devices.find((d) => d.id === id && d.hostId !== LOCAL_HOST_ID) : null) ??
+            devices.find((d) => d.id === id);
+          if (exact) {
+            return {
+              hostId: exact.hostId,
+              hostName: exact.hostName,
+              deviceId: exact.id,
+              deviceName: exact.name,
+              platform: plat ?? exact.platform,
+            };
+          }
+        } catch {
+          // Fall through to local handling / actionable error.
+        }
+      }
+    }
+
+    if (needsMac) {
+      throw new Error(IOS_REQUIRES_MAC_MSG);
+    }
+    return {
+      hostId: LOCAL_HOST_ID,
+      hostName: "This computer",
+      deviceId: id,
+      deviceName: freshCached?.name,
+      platform: plat ?? freshCached?.platform,
+    };
+  }
+
+  /**
+   * Finds the best matching simulator across local and paired Node Hosts by ID, friendly name,
+   * platform, or host. Used by `simulator_open` and `openInChat` so agents and users can open
+   * simulators without memorizing UDIDs or opaque Node Host server IDs.
+   */
+  async resolveDevice({ hostId, deviceId, device, deviceName, platform, query, allowAutoPick = false } = {}) {
+    const plat = cleanPlatform(platform);
+    const requestedHost = await this.resolveHostId(hostId);
+    const search = [deviceId, device, query, deviceName].find((v) => typeof v === "string" && v.trim())?.trim() || "";
+    const listTarget =
+      requestedHost && requestedHost !== LOCAL_HOST_ID && requestedHost !== "all" ? requestedHost : "all";
+    const { devices } = await this.list({ hostId: listTarget });
+
+    let candidates = plat ? devices.filter((d) => d.platform === plat) : devices;
+    if (requestedHost && requestedHost !== "all") {
+      const onRequestedHost = candidates.filter((d) => d.hostId === requestedHost);
+      // If the caller asked for "local" (e.g. default) and nothing matches locally, keep Node Host candidates.
+      if (onRequestedHost.length > 0 || requestedHost !== LOCAL_HOST_ID) {
+        candidates = onRequestedHost;
+      }
+    }
+
+    let matched = candidates;
+    if (search) {
+      const lower = search.toLowerCase();
+      const byExactId = candidates.filter((d) => d.id === search || d.id.toLowerCase() === lower);
+      const byExactName = candidates.filter((d) => d.name.toLowerCase() === lower);
+      const byPartial = candidates.filter(
+        (d) => d.name.toLowerCase().includes(lower) || d.id.toLowerCase().includes(lower),
+      );
+      matched = byExactId.length ? byExactId : byExactName.length ? byExactName : byPartial;
+    } else if (!allowAutoPick) {
+      return null;
+    }
+
+    if (matched.length === 0) return null;
+
+    const score = (d) => {
+      let s = 0;
+      if (d.state === "booted") s += 1000;
+      if (requestedHost && requestedHost !== "all" && d.hostId === requestedHost) s += 200;
+      if (d.local) s += 20;
+      if (/iphone|pixel/i.test(d.name)) s += 10;
+      if (/watch|tv|vision/i.test(d.name)) s -= 50;
+      return s;
+    };
+    matched.sort((a, b) => score(b) - score(a) || a.name.localeCompare(b.name));
+    const best = matched[0];
+    return {
+      hostId: best.hostId,
+      hostName: best.hostName || (best.hostId === LOCAL_HOST_ID ? "This computer" : best.hostId),
+      deviceId: best.id,
+      deviceName: best.name,
+      platform: best.platform,
+      state: best.state,
+    };
   }
 
   async listLocal() {
@@ -678,17 +864,18 @@ export class DeviceSimulators {
     if (!this.enabled()) {
       throw new Error("Device simulators are disabled. Enable them in Settings › Access.");
     }
-    const target = cleanHostId(hostId);
+    const target = (await this.resolveHostId(hostId)) || "all";
     if (target === LOCAL_HOST_ID) {
-      return { devices: (await this.listLocal()).map((d) => ({ ...d, local: true })), errors: [] };
+      const devices = (await this.listLocal()).map((d) => ({ ...d, local: true }));
+      this.rememberDevices(devices);
+      return { devices, errors: [] };
     }
     if (target !== "all") {
       const res = await this.forwardToNode(target, "list", {});
       const devices = Array.isArray(res?.devices) ? res.devices : [];
-      return {
-        devices: devices.map((d) => ({ ...d, hostId: target, hostName: res?.hostName || d.hostName || target, local: false })),
-        errors: [],
-      };
+      const mapped = devices.map((d) => ({ ...d, hostId: target, hostName: res?.hostName || d.hostName || target, local: false }));
+      this.rememberDevices(mapped);
+      return { devices: mapped, errors: [] };
     }
     const allHosts = await this.hosts();
     const results = await Promise.all(
@@ -714,18 +901,21 @@ export class DeviceSimulators {
     const errors = results.map((r) => r.error).filter(Boolean);
     const rank = (d) => (d.state === "booted" ? 0 : 1);
     devices.sort((a, b) => rank(a) - rank(b) || a.platform.localeCompare(b.platform) || a.name.localeCompare(b.name));
+    this.rememberDevices(devices);
     return { devices, errors };
   }
 
-  async boot({ hostId = LOCAL_HOST_ID, deviceId, platform } = {}) {
+  async boot({ hostId, deviceId, platform } = {}) {
     if (!this.enabled()) {
       throw new Error("Device simulators are disabled. Enable them in Settings › Access.");
     }
-    const target = cleanHostId(hostId);
-    const id = cleanId(deviceId);
-    const plat = cleanPlatform(platform);
+    const resolved = await this.resolveExecutionTarget({ hostId, deviceId, platform });
+    const target = resolved.hostId;
+    const id = resolved.deviceId;
+    const plat = resolved.platform;
     if (target !== LOCAL_HOST_ID) {
-      return this.forwardToNode(target, "boot", { deviceId: id, platform: plat });
+      const remote = await this.forwardToNode(target, "boot", { deviceId: id, platform: plat });
+      return remote && typeof remote === "object" ? { ...remote, hostId: target } : remote;
     }
     // Prefer expo-device-hub when available.
     try {
@@ -778,15 +968,17 @@ export class DeviceSimulators {
     throw new Error("Could not determine platform for simulator.");
   }
 
-  async shutdown({ hostId = LOCAL_HOST_ID, deviceId, platform } = {}) {
+  async shutdown({ hostId, deviceId, platform } = {}) {
     if (!this.enabled()) {
       throw new Error("Device simulators are disabled. Enable them in Settings › Access.");
     }
-    const target = cleanHostId(hostId);
-    const id = cleanId(deviceId);
-    const plat = cleanPlatform(platform);
+    const resolved = await this.resolveExecutionTarget({ hostId, deviceId, platform });
+    const target = resolved.hostId;
+    const id = resolved.deviceId;
+    const plat = resolved.platform;
     if (target !== LOCAL_HOST_ID) {
-      return this.forwardToNode(target, "shutdown", { deviceId: id, platform: plat });
+      const remote = await this.forwardToNode(target, "shutdown", { deviceId: id, platform: plat });
+      return remote && typeof remote === "object" ? { ...remote, hostId: target } : remote;
     }
     const resolvedPlatform = plat ?? (await this.inferLocalPlatform(id));
     try {
@@ -1033,13 +1225,14 @@ export class DeviceSimulators {
   }
 
   /** Captures one size-bounded frame (<= 512 KiB) for streaming over Link / Node Host or screenshots. */
-  async frame({ hostId = LOCAL_HOST_ID, deviceId, platform, maxWidth = DEFAULT_FRAME_MAX_WIDTH, quality = DEFAULT_FRAME_QUALITY } = {}) {
+  async frame({ hostId, deviceId, platform, maxWidth = DEFAULT_FRAME_MAX_WIDTH, quality = DEFAULT_FRAME_QUALITY } = {}) {
     if (!this.enabled()) {
       throw new Error("Device simulators are disabled. Enable them in Settings › Access.");
     }
-    const target = cleanHostId(hostId);
-    const id = cleanId(deviceId);
-    const plat = cleanPlatform(platform);
+    const resolved = await this.resolveExecutionTarget({ hostId, deviceId, platform });
+    const target = resolved.hostId;
+    const id = resolved.deviceId;
+    const plat = resolved.platform;
     const boundedWidth = Math.round(clamp(Number(maxWidth), 240, 1280, DEFAULT_FRAME_MAX_WIDTH));
     const boundedQuality = Math.round(clamp(Number(quality), 25, 90, DEFAULT_FRAME_QUALITY));
 
@@ -1050,8 +1243,12 @@ export class DeviceSimulators {
         maxWidth: boundedWidth,
         quality: boundedQuality,
       });
-      if (remote && typeof remote === "object" && !remote.data && typeof remote.dataBase64 === "string") {
-        return { ...remote, data: remote.dataBase64 };
+      if (remote && typeof remote === "object") {
+        return {
+          ...remote,
+          hostId: target,
+          ...(!remote.data && typeof remote.dataBase64 === "string" && { data: remote.dataBase64 }),
+        };
       }
       return remote;
     }
@@ -1153,17 +1350,19 @@ export class DeviceSimulators {
   }
 
   /** Sends validated pointer/swipe/text/hardware input to a simulator/emulator. */
-  async input({ hostId = LOCAL_HOST_ID, deviceId, platform, action } = {}) {
+  async input({ hostId, deviceId, platform, action } = {}) {
     if (!this.enabled()) {
       throw new Error("Device simulators are disabled. Enable them in Settings › Access.");
     }
-    const target = cleanHostId(hostId);
-    const id = cleanId(deviceId);
-    const plat = cleanPlatform(platform);
+    const resolved = await this.resolveExecutionTarget({ hostId, deviceId, platform });
+    const target = resolved.hostId;
+    const id = resolved.deviceId;
+    const plat = resolved.platform;
     const cleanAction = validateSimulatorInput(action);
 
     if (target !== LOCAL_HOST_ID) {
-      return this.forwardToNode(target, "input", { deviceId: id, platform: plat, input: cleanAction });
+      const remote = await this.forwardToNode(target, "input", { deviceId: id, platform: plat, input: cleanAction });
+      return remote && typeof remote === "object" ? { ...remote, hostId: target } : remote;
     }
     const resolvedPlatform = plat ?? (await this.inferLocalPlatform(id));
     const dims = this.lastDimensions.get(id) ?? { width: 390, height: 844 };
@@ -1283,24 +1482,73 @@ export class DeviceSimulators {
     const isObj = chatIdOrOptions && typeof chatIdOrOptions === "object";
     const opts = isObj ? chatIdOrOptions : (maybeOptions ?? {});
     const chatId = isObj ? chatIdOrOptions.chatId : chatIdOrOptions;
-    const { hostId = LOCAL_HOST_ID, hostName, deviceId = "", deviceName, platform, boot = false } = opts;
+    const { hostId, hostName, deviceId = "", deviceName, platform, query, boot = false } = opts;
     const chat = this.ws.chat(String(chatId));
-    const target = cleanHostId(hostId);
-    const id = typeof deviceId === "string" && deviceId.trim() ? cleanId(deviceId) : "";
-    const plat = cleanPlatform(platform) ?? (id && target === LOCAL_HOST_ID ? await this.inferLocalPlatform(id) : undefined);
+    const explicitHost = hostId !== undefined && hostId !== null && String(hostId).trim() !== "" ? await this.resolveHostId(hostId) : "";
+    let target = explicitHost || LOCAL_HOST_ID;
+    let id = typeof deviceId === "string" && deviceId.trim() ? cleanId(deviceId) : "";
+    let plat = cleanPlatform(platform);
+    let resolvedDeviceName = typeof deviceName === "string" && deviceName.trim() ? deviceName.trim() : "";
+    let resolvedHostName = typeof hostName === "string" && hostName.trim() ? hostName.trim() : "";
+
+    const peersAvailable = Boolean(this.ws.teamworkPeers?.available?.());
+    if (!id) {
+      if (query || plat || peersAvailable) {
+        try {
+          const picked = await this.resolveDevice({
+            hostId: explicitHost || undefined,
+            platform: plat,
+            query,
+            allowAutoPick: true,
+          });
+          if (picked && (picked.state === "booted" || query || plat)) {
+            target = picked.hostId;
+            id = picked.deviceId;
+            plat = picked.platform;
+            resolvedDeviceName ||= picked.deviceName;
+            resolvedHostName ||= picked.hostName;
+          } else if (!explicitHost && peersAvailable) {
+            target = "all";
+          }
+        } catch {
+          if (!explicitHost && peersAvailable) target = "all";
+        }
+      }
+    } else if (!explicitHost || explicitHost === "all" || (explicitHost === LOCAL_HOST_ID && peersAvailable)) {
+      try {
+        const execTarget = await this.resolveExecutionTarget({ hostId: explicitHost || undefined, deviceId: id, platform: plat });
+        target = execTarget.hostId;
+        id = execTarget.deviceId;
+        plat = execTarget.platform ?? plat;
+        resolvedDeviceName ||= execTarget.deviceName || "";
+        resolvedHostName ||= execTarget.hostName || "";
+      } catch {
+        // Keep caller values if discovery failed and boot wasn't requested.
+      }
+    }
+
+    if (!plat && id && target === LOCAL_HOST_ID) {
+      plat = await this.inferLocalPlatform(id);
+    }
     if (boot && id) {
       await this.boot({ hostId: target, deviceId: id, platform: plat });
     }
-    const label = (typeof deviceName === "string" && deviceName.trim() ? deviceName.trim() : id || "Simulator").slice(0, 60);
-    const resolvedHostName =
-      typeof hostName === "string" && hostName.trim()
-        ? hostName.trim().slice(0, 60)
-        : target === LOCAL_HOST_ID
-          ? "This computer"
-          : target;
+    const label = (resolvedDeviceName || id || "Simulator").slice(0, 60);
+    if (!resolvedHostName) {
+      if (target === LOCAL_HOST_ID) {
+        resolvedHostName = "This computer";
+      } else if (target === "all") {
+        resolvedHostName = "All hosts";
+      } else {
+        const cachedHost = this.hostsCache?.value?.find((h) => h.id === target);
+        resolvedHostName = cachedHost?.name || target;
+      }
+    }
+    resolvedHostName = resolvedHostName.slice(0, 60);
     const pane = this.ws.sidepane.pane(chat);
     const existing = id
-      ? pane.panels.find((p) => p.kind === "device" && p.deviceId === id && (p.hostId || LOCAL_HOST_ID) === target)
+      ? pane.panels.find((p) => p.kind === "device" && p.deviceId === id && (p.hostId || LOCAL_HOST_ID) === target) ??
+        pane.panels.find((p) => p.kind === "device" && p.deviceId === id)
       : pane.panels.find((p) => p.kind === "device");
     let panel;
     if (existing) {
@@ -1399,15 +1647,44 @@ export class DeviceSimulators {
       ? `Local agent-device CLI: ${tc.agentDeviceBin}`
       : "Install simulator toolchain in Settings › Simulators for local agent-device CLI.";
 
+    const activeChatDevice = () => {
+      const pane = this.ws.sidepane.pane(chat);
+      const panels = Array.isArray(pane?.panels) ? pane.panels.filter((p) => p.kind === "device" && p.deviceId) : [];
+      if (!panels.length) return null;
+      return panels.find((p) => p.id === pane.active) ?? panels[panels.length - 1];
+    };
+
+    const resolveToolDevice = async (args) => {
+      const active = activeChatDevice();
+      const rawDeviceId = typeof args?.deviceId === "string" && args.deviceId.trim() ? args.deviceId.trim() : "";
+      const rawHostId = typeof args?.hostId === "string" && args.hostId.trim() ? args.hostId.trim() : "";
+      if (!rawDeviceId && active) {
+        return {
+          hostId: rawHostId ? (await this.resolveHostId(rawHostId)) || active.hostId : active.hostId || LOCAL_HOST_ID,
+          deviceId: active.deviceId,
+          platform: cleanPlatform(args?.platform) ?? active.platform,
+        };
+      }
+      if (!rawDeviceId) {
+        throw new Error("No simulator is open in this chat yet. Call simulator_open first or pass deviceId.");
+      }
+      const fallbackHost = rawHostId || (active && active.deviceId === rawDeviceId ? active.hostId : undefined);
+      return this.resolveExecutionTarget({
+        hostId: fallbackHost,
+        deviceId: rawDeviceId,
+        platform: args?.platform ?? (active && active.deviceId === rawDeviceId ? active.platform : undefined),
+      });
+    };
+
     return [
       defineTool("simulator_list", {
         family: "simulators",
         description:
-          "List available iOS Simulators and Android Emulators across this computer and paired Node Hosts, including booted/shutdown state and host IDs.",
+          "List available iOS Simulators and Android Emulators across this computer and paired Node Hosts, including booted/shutdown state, host IDs, and host names.",
         parameters: {
           type: "object",
           properties: {
-            hostId: { type: "string", description: "Optional host ID ('local', 'all', or a Node Host ID). Defaults to 'all'." },
+            hostId: { type: "string", description: "Optional host ID or host name ('local', 'all', a Node Host ID, or a computer name). Defaults to 'all'." },
           },
           additionalProperties: false,
         },
@@ -1422,38 +1699,82 @@ export class DeviceSimulators {
       defineTool("simulator_open", {
         family: "simulators",
         description:
-          "Boot (if needed) an iOS Simulator or Android Emulator and show its live interactive display in the chat's Side Pane. Works for both local simulators and paired Node Hosts.",
+          "Load an interactive iOS Simulator or Android Emulator into this chat's Side Pane so the user can see and control it on any device (desktop or phone). Automatically finds local simulators and paired Node Host simulators (such as a Mac Node Host from a Linux host), boots the device if needed, and displays it immediately. All parameters are optional: pass platform ('ios' or 'android'), a friendly device name like 'iPhone 16 Pro', an exact deviceId, or nothing to open the best available simulator.",
         parameters: {
           type: "object",
           properties: {
-            deviceId: { type: "string", description: "Simulator UDID, ADB serial, or Android AVD name from simulator_list." },
-            platform: { type: "string", enum: ["ios", "android"], description: "Simulator platform." },
-            hostId: { type: "string", description: "Host ID from simulator_list (defaults to 'local')." },
+            deviceId: { type: "string", description: "Optional simulator UDID, ADB serial, AVD name, or friendly device name (e.g. 'iPhone 16 Pro'). Omit to pick a booted or best available simulator." },
+            device: { type: "string", description: "Optional device name or query to match (e.g. 'iPhone 16', 'Pixel 9')." },
+            platform: { type: "string", enum: ["ios", "android"], description: "Optional platform filter ('ios' or 'android')." },
+            hostId: { type: "string", description: "Optional host ID or friendly computer name (e.g. 'local', 'all', Node Host ID, or 'Mac Studio'). Defaults to searching all available hosts." },
             deviceName: { type: "string", description: "Optional display name for the Side Pane tab." },
             boot: { type: "boolean", description: "Boot the simulator if it is currently shut down (default true)." },
           },
-          required: ["deviceId"],
           additionalProperties: false,
         },
         skipPermission: false,
         defer: "auto",
         handler: async (args) => {
           assertActive();
-          const hostId = cleanHostId(args?.hostId ?? LOCAL_HOST_ID);
-          const deviceId = cleanId(args?.deviceId);
-          const platform = cleanPlatform(args?.platform);
           const shouldBoot = args?.boot !== false;
-          if (shouldBoot) {
-            await this.boot({ hostId, deviceId, platform });
+          const requestedPlatform = cleanPlatform(args?.platform);
+          const requestedDevice =
+            (typeof args?.deviceId === "string" && args.deviceId.trim()) ||
+            (typeof args?.device === "string" && args.device.trim()) ||
+            "";
+          let resolved = await this.resolveDevice({
+            hostId: args?.hostId,
+            deviceId: args?.deviceId,
+            device: args?.device,
+            platform: requestedPlatform,
+            allowAutoPick: true,
+          });
+          if (!resolved && requestedDevice && DEVICE_ID_RE.test(requestedDevice)) {
+            const direct = await this.resolveExecutionTarget({
+              hostId: args?.hostId,
+              deviceId: requestedDevice,
+              platform: requestedPlatform,
+            });
+            resolved = {
+              hostId: direct.hostId,
+              hostName: direct.hostName,
+              deviceId: direct.deviceId,
+              deviceName: args?.deviceName || direct.deviceName || direct.deviceId,
+              platform: direct.platform,
+              state: "shutdown",
+            };
           }
-          const hosts = await this.hosts();
-          const hostName = hosts.find((h) => h.id === hostId)?.name || (hostId === LOCAL_HOST_ID ? "This computer" : hostId);
+          if (!resolved) {
+            if (requestedPlatform === "ios" && this.platform !== "darwin") {
+              throw new Error(IOS_REQUIRES_MAC_MSG);
+            }
+            throw new Error(
+              requestedDevice
+                ? `No matching simulator found for '${requestedDevice}'. Run simulator_list to inspect available local and Node Host simulators.`
+                : "No simulators found on this computer or paired Node Hosts. Install Xcode / Android SDK locally or pair a Mac/Android Node Host with Device simulators enabled.",
+            );
+          }
+
+          if (shouldBoot && resolved.state !== "booted") {
+            await this.boot({
+              hostId: resolved.hostId,
+              deviceId: resolved.deviceId,
+              platform: resolved.platform,
+            });
+            resolved.state = "booted";
+          }
+          let hostName = resolved.hostName;
+          if (!hostName) {
+            const hosts = await this.hosts();
+            hostName = hosts.find((h) => h.id === resolved.hostId)?.name || (resolved.hostId === LOCAL_HOST_ID ? "This computer" : resolved.hostId);
+          }
           const { panel } = await this.openInChat(chat.id, {
-            hostId,
+            botId: bot.id,
+            hostId: resolved.hostId,
             hostName,
-            deviceId,
-            deviceName: args?.deviceName || deviceId,
-            platform,
+            deviceId: resolved.deviceId,
+            deviceName: args?.deviceName || resolved.deviceName || resolved.deviceId,
+            platform: resolved.platform,
             boot: false,
           });
           // Trigger side pane open request respecting person's closed/pinned state.
@@ -1462,10 +1783,12 @@ export class DeviceSimulators {
           return JSON.stringify({
             opened: front.opened,
             panelId: panel.id,
-            hostId,
-            hostName,
-            deviceId,
+            hostId: panel.hostId,
+            hostName: panel.hostName,
+            deviceId: panel.deviceId,
+            deviceName: panel.deviceName,
             platform: panel.platform,
+            state: resolved.state,
             hint: agentHint,
             ...(front.note && { note: front.note }),
           });
@@ -1474,26 +1797,26 @@ export class DeviceSimulators {
       defineTool("simulator_screenshot", {
         family: "simulators",
         description:
-          "Capture a current screenshot of a running iOS Simulator or Android Emulator (local or on a paired Node Host) and return image metadata + base64 JPEG.",
+          "Capture a current screenshot of a running iOS Simulator or Android Emulator (local or on a paired Node Host) and return image metadata + base64 JPEG. Omit deviceId/hostId to capture the simulator currently open in this chat.",
         parameters: {
           type: "object",
           properties: {
-            deviceId: { type: "string", description: "Simulator UDID or ADB serial." },
+            deviceId: { type: "string", description: "Optional simulator UDID or ADB serial. Defaults to the active simulator in this chat." },
             platform: { type: "string", enum: ["ios", "android"] },
-            hostId: { type: "string", description: "Host ID (defaults to 'local')." },
+            hostId: { type: "string", description: "Optional host ID or friendly name. Auto-resolved when omitted." },
             maxWidth: { type: "number", description: "Optional max width in pixels (240..1280, default 720)." },
           },
-          required: ["deviceId"],
           additionalProperties: false,
         },
         skipPermission: true,
         defer: "auto",
         handler: async (args) => {
           assertActive();
+          const target = await resolveToolDevice(args);
           const captured = await this.frame({
-            hostId: args?.hostId ?? LOCAL_HOST_ID,
-            deviceId: args?.deviceId,
-            platform: args?.platform,
+            hostId: target.hostId,
+            deviceId: target.deviceId,
+            platform: target.platform,
             maxWidth: args?.maxWidth ?? DEFAULT_FRAME_MAX_WIDTH,
           });
           return JSON.stringify(captured);
@@ -1502,29 +1825,30 @@ export class DeviceSimulators {
       defineTool("simulator_input", {
         family: "simulators",
         description:
-          "Send an interactive touch, swipe, text, or hardware key event to a running iOS Simulator or Android Emulator.",
+          "Send an interactive touch, swipe, text, or hardware key event to a running iOS Simulator or Android Emulator. Omit deviceId/hostId to target the simulator currently open in this chat.",
         parameters: {
           type: "object",
           properties: {
-            deviceId: { type: "string", description: "Simulator UDID or ADB serial." },
+            deviceId: { type: "string", description: "Optional simulator UDID or ADB serial. Defaults to the active simulator in this chat." },
             platform: { type: "string", enum: ["ios", "android"] },
-            hostId: { type: "string", description: "Host ID (defaults to 'local')." },
+            hostId: { type: "string", description: "Optional host ID or friendly name. Auto-resolved when omitted." },
             action: {
               type: "object",
               description: "One action: {type:'tap',x,y}, {type:'swipe',x1,y1,x2,y2,durationMs?}, {type:'text',text}, or {type:'key',key}. Coordinates are 0..1 normalized.",
             },
           },
-          required: ["deviceId", "action"],
+          required: ["action"],
           additionalProperties: false,
         },
         skipPermission: false,
         defer: "auto",
         handler: async (args) => {
           assertActive();
+          const target = await resolveToolDevice(args);
           const res = await this.input({
-            hostId: args?.hostId ?? LOCAL_HOST_ID,
-            deviceId: args?.deviceId,
-            platform: args?.platform,
+            hostId: target.hostId,
+            deviceId: target.deviceId,
+            platform: target.platform,
             action: args?.action,
           });
           return JSON.stringify(res);
@@ -1533,33 +1857,53 @@ export class DeviceSimulators {
       defineTool("simulator_close", {
         family: "simulators",
         description:
-          "Close a simulator's Side Pane tab in this chat, and optionally shut down the simulator/emulator.",
+          "Close a simulator's Side Pane tab in this chat, and optionally shut down the simulator/emulator. Omit deviceId/hostId to close the simulator currently open in this chat.",
         parameters: {
           type: "object",
           properties: {
-            deviceId: { type: "string", description: "Simulator UDID or ADB serial." },
+            deviceId: { type: "string", description: "Optional simulator UDID or ADB serial. Defaults to the active simulator in this chat." },
             platform: { type: "string", enum: ["ios", "android"] },
-            hostId: { type: "string", description: "Host ID (defaults to 'local')." },
+            hostId: { type: "string", description: "Optional host ID or friendly name. Auto-resolved when omitted." },
             shutdown: { type: "boolean", description: "Also shut down the simulator/emulator (default false)." },
           },
-          required: ["deviceId"],
           additionalProperties: false,
         },
         skipPermission: false,
         defer: "auto",
         handler: async (args) => {
           assertActive();
-          const hostId = cleanHostId(args?.hostId ?? LOCAL_HOST_ID);
-          const deviceId = cleanId(args?.deviceId);
-          const platform = cleanPlatform(args?.platform);
           const pane = this.ws.sidepane.pane(chat);
-          const panel = pane.panels.find((p) => p.kind === "device" && p.deviceId === deviceId && (p.hostId || LOCAL_HOST_ID) === hostId);
+          const active = activeChatDevice();
+          const rawDeviceId = typeof args?.deviceId === "string" && args.deviceId.trim() ? args.deviceId.trim() : "";
+          let panel = null;
+          let hostId = LOCAL_HOST_ID;
+          let deviceId = rawDeviceId;
+          let platform = cleanPlatform(args?.platform);
+
+          if (!rawDeviceId) {
+            panel = active ?? pane.panels.find((p) => p.kind === "device") ?? null;
+            if (panel) {
+              hostId = panel.hostId || LOCAL_HOST_ID;
+              deviceId = panel.deviceId || "";
+              platform = platform ?? panel.platform;
+            }
+          } else {
+            const resolved = await resolveToolDevice(args);
+            hostId = resolved.hostId;
+            deviceId = resolved.deviceId;
+            platform = resolved.platform;
+            panel =
+              pane.panels.find((p) => p.kind === "device" && p.deviceId === deviceId && (p.hostId || LOCAL_HOST_ID) === hostId) ??
+              pane.panels.find((p) => p.kind === "device" && p.deviceId === deviceId) ??
+              null;
+          }
+
           if (panel) this.ws.sidepane.drop(chat, panel);
-          if (args?.shutdown === true) {
+          if (args?.shutdown === true && deviceId) {
             await this.shutdown({ hostId, deviceId, platform });
           }
           this.ws.save();
-          return JSON.stringify({ closed: true, shutdown: args?.shutdown === true, hostId, deviceId });
+          return JSON.stringify({ closed: Boolean(panel), shutdown: args?.shutdown === true && Boolean(deviceId), hostId, deviceId });
         },
       }),
     ];
