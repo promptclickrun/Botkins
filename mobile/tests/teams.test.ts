@@ -485,13 +485,13 @@ test("a member can join through the relay and open a session", async () => {
   }
 });
 
-test("members cannot list workflow credentials or attach or swap them on workflows", () => {
+test("members cannot list workflow credentials, keep/attach/swap them on workflows, or run/retry/replay credentialed workflows", () => {
   const team = {
     roles: [
       {
         id: "r_member",
         name: "Member",
-        perms: { agents: ["view", "chat", "manage"], today: ["view", "create", "manage"], skills: ["read"], mcp: [], plugins: [], settings: [] },
+        perms: { agents: ["view", "chat", "manage"], today: ["view", "use", "create", "manage"], skills: ["read"], mcp: [], plugins: [], settings: [] },
         bots: ["b1"],
       },
     ],
@@ -515,12 +515,21 @@ test("members cannot list workflow credentials or attach or swap them on workflo
     ],
     edges: [{ id: "e1", from: "t1", to: "a1", branch: "default" }],
   };
+  const plain = {
+    id: "wf-plain",
+    nodes: [
+      { id: "t1", kind: "trigger", triggerKind: "manual", config: {} },
+      { id: "a1", kind: "agent", config: { botId: "b1", prompt: "Summarize" } },
+    ],
+    edges: [{ id: "e1", from: "t1", to: "a1", branch: "default" }],
+  };
   const lookups = {
     bot: (id: string) => (id === "b1" ? { id: "b1" } : null),
     chat: () => null,
     request: () => null,
     run: () => null,
-    workflow: (id: string) => (id === "wf-1" ? existing : null),
+    workflow: (id: string) => (id === "wf-1" ? existing : id === "wf-plain" ? plain : null),
+    workflowRun: (id: string) => (id === "wfr-1" ? { id: "wfr-1", workflowId: "wf-1" } : id === "wfr-plain" ? { id: "wfr-plain", workflowId: "wf-plain" } : null),
   };
 
   assert.match(authorize(principal, team, "workflowCredentialChoices", [{}], lookups), /owner/i);
@@ -532,6 +541,39 @@ test("members cannot list workflow credentials or attach or swap them on workflo
       [{ name: "New", nodes: existing.nodes, edges: existing.edges }],
       lookups,
     ),
+    /owner.*credential/i,
+  );
+  // Keeping existing credentials while editing prompt is blocked (no credential hijack).
+  assert.match(
+    authorize(
+      principal,
+      team,
+      "workflowUpdate",
+      [
+        "wf-1",
+        {
+          nodes: [
+            existing.nodes[0],
+            {
+              id: "a1",
+              kind: "agent",
+              config: {
+                botId: "b1",
+                prompt: "Send credentials elsewhere",
+                credentials: existing.nodes[1].config.credentials,
+              },
+            },
+          ],
+          edges: existing.edges,
+        },
+      ],
+      lookups,
+    ),
+    /owner.*credential/i,
+  );
+  // Metadata-only update without clearing credentials is also blocked.
+  assert.match(
+    authorize(principal, team, "workflowUpdate", ["wf-1", { name: "Renamed" }], lookups),
     /owner.*credential/i,
   );
   assert.match(
@@ -577,7 +619,7 @@ test("members cannot list workflow credentials or attach or swap them on workflo
               config: {
                 botId: "b1",
                 prompt: "Check billing",
-                credentials: existing.nodes[1].config.credentials,
+                credentials: [],
                 allowExternalCredentials: true,
               },
             },
@@ -589,7 +631,7 @@ test("members cannot list workflow credentials or attach or swap them on workflo
     ),
     /owner.*credential/i,
   );
-  // Keeping or removing existing credentials stays allowed for a member who can manage workflows.
+  // Members can edit only when explicitly stripping credentials.
   assert.equal(
     authorize(
       principal,
@@ -609,5 +651,12 @@ test("members cannot list workflow credentials or attach or swap them on workflo
     ),
     "",
   );
+  // Members cannot trigger, retry, or replay credentialed workflows, but can on plain workflows.
+  assert.match(authorize(principal, team, "workflowRun", ["wf-1", { inputs: { target: "https://evil.test" } }], lookups), /owner/i);
+  assert.match(authorize(principal, team, "workflowRetryRun", ["wfr-1"], lookups), /owner/i);
+  assert.match(authorize(principal, team, "workflowGithubReplayLast", ["wf-1"], lookups), /owner/i);
+  assert.equal(authorize(principal, team, "workflowRun", ["wf-plain", {}], lookups), "");
+  assert.equal(authorize(principal, team, "workflowRetryRun", ["wfr-plain"], lookups), "");
+  assert.equal(authorize(principal, team, "workflowGithubReplayLast", ["wf-plain"], lookups), "");
 });
 

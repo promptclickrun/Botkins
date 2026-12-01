@@ -218,15 +218,15 @@ export function WorkflowCredentialsSection({
   };
 
   return (
-    <div className="wf-subbox wf-cred-box">
+    <div className="wf-subbox wf-cred-section">
       <div className="wf-subbox-head">
-        <span className="wf-label wf-cred-heading">
+        <span className="wf-label wf-cred-label">
           <KeyRound size={12} aria-hidden="true" /> Use Credentials
         </span>
         {isOwner ? (
           <button
             type="button"
-            className="wf-mini-btn wf-cred-add-btn"
+            className="wf-mini-btn"
             onClick={() => setPickerOpen((o) => !o)}
           >
             {pickerOpen ? <X size={12} /> : <Plus size={12} />}
@@ -245,35 +245,37 @@ export function WorkflowCredentialsSection({
               <KeyRound size={11} aria-hidden="true" />
               <span className="wf-cred-chip-name">{cred.name}</span>
               <span className="wf-cred-chip-src">{credentialSourceLabel(cred.source)}</span>
-              <button
-                type="button"
-                className="wf-cred-chip-x"
-                aria-label={`Remove ${cred.name}`}
-                title="Remove credential"
-                onClick={() => removeAttached(cred.id)}
-              >
-                <X size={11} aria-hidden="true" />
-              </button>
+              {isOwner && (
+                <button
+                  type="button"
+                  className="wf-cred-chip-x"
+                  aria-label={`Remove ${cred.name}`}
+                  title="Remove credential"
+                  onClick={() => removeAttached(cred.id)}
+                >
+                  <X size={11} aria-hidden="true" />
+                </button>
+              )}
             </span>
           ))}
         </div>
       ) : (
-        <p className="wf-hint wf-cred-empty">
+        <p className="wf-hint">
           Attach saved logins, API keys, or cards so this step can fill any site or app your prompt names without URL pinning.
         </p>
       )}
 
       {/* External trigger warning & explicit opt-in */}
       {credentials.length > 0 && hasExternalTrigger && (
-        <div className={"wf-cred-external-warn" + (allowExternalCredentials ? " confirmed" : "")} role="alert">
-          <div className="wf-cred-external-head">
+        <div className={"wf-cred-warn" + (allowExternalCredentials ? "" : " is-missing")} role="alert">
+          <div className="wf-cred-warn-head">
             <AlertTriangle size={13} aria-hidden="true" />
             <span>External trigger active</span>
           </div>
-          <p className="wf-cred-external-copy">
+          <p className="wf-cred-warn-copy">
             This workflow can start from an external event (GitHub, webhook, or channel). Confirm you trust this step to use the attached credentials on externally triggered runs.
           </p>
-          <label className="wf-checkbox wf-cred-external-check">
+          <label className="wf-cred-warn-check">
             <input
               type="checkbox"
               checked={allowExternalCredentials}
@@ -288,19 +290,21 @@ export function WorkflowCredentialsSection({
       {/* Inline unified searchable picker */}
       {pickerOpen && isOwner && (
         <div className="wf-cred-picker">
-          <div className="wf-cred-search-row">
-            <Search size={13} className="wf-cred-search-icon" aria-hidden="true" />
-            <input
-              ref={searchInputRef}
-              type="text"
-              className="wf-cred-search-input"
-              placeholder="Search Vault, 1Password, Bitwarden, Proton Pass…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
+          <div className="wf-cred-picker-head">
+            <div className="wf-cred-search-wrap">
+              <Search size={13} className="wf-cred-search-icon" aria-hidden="true" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                className="wf-input wf-cred-search"
+                placeholder="Search Vault, 1Password, Bitwarden, Proton Pass…"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </div>
             <button
               type="button"
-              className="icon-btn wf-cred-refresh-btn"
+              className="icon-btn"
               title="Refresh credentials and password managers"
               aria-label="Refresh credentials"
               disabled={loading}
@@ -317,73 +321,86 @@ export function WorkflowCredentialsSection({
             </div>
           )}
 
-          {vaultLocked && (
-            <div className="wf-cred-manager-row">
-              <Lock size={12} aria-hidden="true" />
-              <span>Botkins Vault is locked. Quit and reopen Botkins to unlock the keychain.</span>
-            </div>
-          )}
-
-          {/* Inline unlock rows for configured-but-locked managers */}
-          {lockedManagers.map((m) => (
-            <div key={m.id} className="wf-cred-manager-card">
-              <div className="wf-cred-manager-row">
-                <Lock size={12} aria-hidden="true" />
-                <span className="wf-cred-manager-copy">
-                  <strong>{m.name}</strong> is locked
-                  {m.message ? ` · ${m.message}` : ""}
-                </span>
-                {m.canUnlock ? (
-                  <button
-                    type="button"
-                    className="wf-mini-btn"
-                    onClick={() => {
-                      setUnlockOpenId((cur) => (cur === m.id ? null : m.id));
-                      setUnlockPassword("");
-                      setUnlockError(null);
-                    }}
-                  >
-                    <Unlock size={11} aria-hidden="true" /> Unlock
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="wf-mini-btn"
-                    disabled={loading}
-                    onClick={() => void loadChoices({ refresh: true })}
-                  >
-                    <RefreshCw size={11} aria-hidden="true" /> Check again
-                  </button>
-                )}
-              </div>
-              {unlockOpenId === m.id && m.canUnlock && (
-                <div className="wf-cred-unlock-form">
-                  <input
-                    type="password"
-                    placeholder={`${m.name} master password`}
-                    value={unlockPassword}
-                    onChange={(e) => setUnlockPassword(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        void handleUnlock(m.id);
-                      }
-                    }}
-                    autoComplete="off"
-                  />
-                  <button
-                    type="button"
-                    className="btn primary small"
-                    disabled={unlockingId === m.id}
-                    onClick={() => void handleUnlock(m.id)}
-                  >
-                    {unlockingId === m.id ? "Unlocking…" : "Unlock"}
-                  </button>
-                  {unlockError && <div className="wf-cred-unlock-err">{unlockError}</div>}
+          {(vaultLocked || lockedManagers.length > 0) && (
+            <div className="wf-cred-locked-list">
+              {vaultLocked && (
+                <div className="wf-cred-locked-row">
+                  <div className="wf-cred-locked-info">
+                    <span>
+                      <Lock size={12} aria-hidden="true" />
+                      Botkins Vault is locked. Quit and reopen Botkins to unlock the keychain.
+                    </span>
+                  </div>
                 </div>
               )}
+
+              {/* Inline unlock rows for configured-but-locked managers */}
+              {lockedManagers.map((m) => (
+                <div key={m.id} className="wf-cred-locked-row">
+                  <div className="wf-cred-locked-info">
+                    <span>
+                      <Lock size={12} aria-hidden="true" />
+                      <span>
+                        <strong>{m.name}</strong> is locked
+                        {m.message ? ` · ${m.message}` : ""}
+                      </span>
+                    </span>
+                    {m.canUnlock ? (
+                      <button
+                        type="button"
+                        className="wf-mini-btn"
+                        onClick={() => {
+                          setUnlockOpenId((cur) => (cur === m.id ? null : m.id));
+                          setUnlockPassword("");
+                          setUnlockError(null);
+                        }}
+                      >
+                        <Unlock size={11} aria-hidden="true" /> Unlock
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="wf-mini-btn"
+                        disabled={loading}
+                        onClick={() => void loadChoices({ refresh: true })}
+                      >
+                        <RefreshCw size={11} aria-hidden="true" /> Check again
+                      </button>
+                    )}
+                  </div>
+                  {unlockOpenId === m.id && m.canUnlock && (
+                    <>
+                      <div className="wf-cred-unlock-form">
+                        <input
+                          type="password"
+                          className="wf-input"
+                          placeholder={`${m.name} master password`}
+                          value={unlockPassword}
+                          onChange={(e) => setUnlockPassword(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              void handleUnlock(m.id);
+                            }
+                          }}
+                          autoComplete="off"
+                        />
+                        <button
+                          type="button"
+                          className="btn primary small"
+                          disabled={unlockingId === m.id}
+                          onClick={() => void handleUnlock(m.id)}
+                        >
+                          {unlockingId === m.id ? "Unlocking…" : "Unlock"}
+                        </button>
+                      </div>
+                      {unlockError && <div className="wf-cred-unlock-err">{unlockError}</div>}
+                    </>
+                  )}
+                </div>
+              ))}
             </div>
-          ))}
+          )}
 
           <div className="wf-cred-list" role="listbox" aria-label="Available credentials">
             {loading && items.length === 0 ? (
@@ -406,21 +423,21 @@ export function WorkflowCredentialsSection({
                     type="button"
                     role="option"
                     aria-selected={selected}
-                    className={"wf-cred-option" + (selected ? " selected" : "")}
+                    className={"wf-cred-row" + (selected ? " active" : "")}
                     onClick={() => toggleItem(choice)}
                   >
-                    <span className={"wf-cred-check" + (selected ? " on" : "")} aria-hidden="true">
+                    <span className="wf-cred-check" aria-hidden="true">
                       {selected && <Check size={11} />}
                     </span>
-                    <span className="wf-cred-option-main">
-                      <span className="wf-cred-option-top">
+                    <span className="wf-cred-row-main">
+                      <span className="wf-cred-row-title">
                         <strong>{choice.name}</strong>
-                        <span className="wf-cred-option-badges">
-                          <span className="wf-cred-badge-src">{credentialSourceLabel(choice.source)}</span>
-                          <span className="wf-cred-badge-kind">{credentialKindLabel(choice.kind)}</span>
+                        <span className="wf-cred-row-badges">
+                          <span className="wf-cred-chip-src">{credentialSourceLabel(choice.source)}</span>
+                          <span className="wf-cred-chip-src">{credentialKindLabel(choice.kind)}</span>
                         </span>
                       </span>
-                      {sub && <span className="wf-cred-option-sub">{sub}</span>}
+                      {sub && <span className="wf-cred-row-sub">{sub}</span>}
                     </span>
                   </button>
                 );

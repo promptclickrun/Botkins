@@ -2678,6 +2678,9 @@
 .wf-cred-warn.is-missing .wf-cred-warn-head svg {
   color: var(--danger);
 }
+.wf-cred-warn-copy {
+  margin: 0;
+}
 .wf-cred-warn-check {
   display: flex;
   align-items: flex-start;
@@ -2796,6 +2799,7 @@
 .wf-cred-row-title {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 6px;
   font-size: 12px;
 }
@@ -2803,6 +2807,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.wf-cred-row-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
 }
 .wf-cred-row-sub {
   font-size: 11px;
@@ -2826,13 +2836,25 @@
   border-color: var(--accent);
   color: var(--on-accent, #fff);
 }
-.wf-cred-loading {
+.wf-cred-loading,
+.wf-cred-none {
   display: flex;
   align-items: center;
   gap: 6px;
   padding: 10px;
   font-size: 12px;
   color: var(--muted);
+}
+.wf-cred-error,
+.wf-cred-unlock-err {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 11.5px;
 }
 .wf-cred-audit-list {
   display: flex;
@@ -2878,14 +2900,15 @@
   font-weight: 600;
   text-transform: capitalize;
 }
-.wf-cred-audit-outcome.outcome-executed {
+.wf-cred-audit-outcome.outcome-allowed {
   background: var(--success-soft);
   color: var(--success);
 }
 .wf-cred-audit-outcome.outcome-denied,
 .wf-cred-audit-outcome.outcome-locked,
 .wf-cred-audit-outcome.outcome-error,
-.wf-cred-audit-outcome.outcome-rate_limited {
+.wf-cred-audit-outcome.outcome-rate_limited,
+.wf-cred-audit-outcome.outcome-origin_mismatch {
   background: var(--danger-soft);
   color: var(--danger);
 }

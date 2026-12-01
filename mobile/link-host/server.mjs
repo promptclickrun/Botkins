@@ -2498,6 +2498,7 @@ export class LinkHost extends EventEmitter {
       scriptCommand: (name) => Object.hasOwn(state.skills?.scripts ?? {}, name),
       run: (id) => (state.runs ?? []).find((run) => run.id === id),
       workflow: (id) => (state.workflows ?? []).find((wf) => wf.id === id),
+      workflowRun: (id) => (state.workflowRuns ?? []).find((run) => run.id === id),
       // The app says who made each routine once it names "routine-owner-v1".
       routineOwners: Array.isArray(this.backend.capabilities) && this.backend.capabilities.includes("routine-owner-v1"),
       // With spaces, a call also needs the space of the panel or card it names.

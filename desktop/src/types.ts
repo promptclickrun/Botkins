@@ -826,7 +826,7 @@ export interface WorkflowCredentialChoicesResponse {
 
 export interface WorkflowCredentialUseAudit {
   id?: string;
-  time?: number;
+  at?: number;
   credentialId: string;
   credentialName: string;
   source?: string;

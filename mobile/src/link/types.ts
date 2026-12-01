@@ -2264,7 +2264,7 @@ export type WorkflowCredentialChoice = {
 export type WorkflowCredentialChoicesResponse = {
   items: WorkflowCredentialChoice[];
   managers: PasswordManagerStatus[];
-  vaultLocked?: boolean;
+  locked?: boolean;
   vaultSupported?: boolean;
 };
 export type WorkflowCredentialUseAudit = {

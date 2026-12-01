@@ -72,7 +72,7 @@ export function CredentialsSection({
       const res = await api.workflowCredentialChoices({ refresh });
       setItems(Array.isArray(res?.items) ? res.items : []);
       setManagers(Array.isArray(res?.managers) ? res.managers : []);
-      setVaultLocked(Boolean(res?.vaultLocked));
+      setVaultLocked(Boolean(res?.locked));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {

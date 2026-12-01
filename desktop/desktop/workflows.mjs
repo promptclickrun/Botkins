@@ -599,12 +599,6 @@ export function cleanWorkflowCredentials(list) {
   return out;
 }
 
-/** Whether `next` keeps only credential IDs already present in `prev` (cannot add or swap). */
-export function onlyKeepsWorkflowCredentials(prev, next) {
-  const had = new Set((Array.isArray(prev) ? prev : []).map((c) => String(c?.id ?? "").trim()).filter(Boolean));
-  return (Array.isArray(next) ? next : []).every((c) => had.has(String(c?.id ?? "").trim()));
-}
-
 function scrubWorkflowValue(value, scrubFn) {
   if (typeof scrubFn !== "function") return value;
   if (typeof value === "string") return scrubFn(value);
@@ -1060,49 +1054,46 @@ export class Workflows {
         }
       }
 
-      // Attached credentials on an Agent step are owner-only (mirroring output.channels):
-      // non-owners (bot, import, socket) may keep or remove existing entries, never add, swap,
-      // or enable allowExternalCredentials.
+      // Attached credentials on an Agent step are strictly owner-only: because workflow credentials
+      // have no URL pinning, the step's prompt, bot, triggers, and graph are the authorization boundary.
+      // Non-owners (bot, import, socket) must never keep, add, swap, or opt into credentials; they may
+      // only edit a workflow if every credential and external-trigger opt-in is explicitly cleared.
       if (node.kind === "agent") {
-        const before = prev?.kind === "agent" && Array.isArray(prev.config?.credentials) ? cleanWorkflowCredentials(prev.config.credentials) : [];
-        const beforeAllowExt = prev?.kind === "agent" && prev.config?.allowExternalCredentials === true;
-        if (by === "bot" && cfg.credentials === undefined && before.length) cfg.credentials = before;
-        if (by === "bot" && cfg.allowExternalCredentials === undefined && beforeAllowExt) cfg.allowExternalCredentials = true;
-
-        if (cfg.credentials !== undefined) {
-          if (Array.isArray(cfg.credentials)) {
-            if (cfg.credentials.length > MAX_WORKFLOW_CREDENTIALS) {
-              // Keep raw array so validateWorkflow reports the max-credentials error clearly.
-              if (by !== "owner") {
-                throw new Error("Only the computer's owner can attach or change credentials on a workflow step.");
-              }
-            } else {
-              // Check for invalid items before cleaning so validateWorkflow catches empty IDs.
-              const hasInvalid = cfg.credentials.some((c) => !c || typeof c !== "object" || typeof c.id !== "string" || !c.id.trim());
-              if (!hasInvalid) {
-                const wanted = cleanWorkflowCredentials(cfg.credentials);
-                if (by !== "owner" && !onlyKeepsWorkflowCredentials(before, wanted)) {
-                  throw new Error("Only the computer's owner can attach or change credentials on a workflow step.");
+        if (by !== "owner") {
+          const hasRawCreds =
+            cfg.credentials !== undefined &&
+            !(Array.isArray(cfg.credentials) && cfg.credentials.length === 0);
+          if (hasRawCreds || cfg.allowExternalCredentials === true) {
+            throw new Error("Only the computer's owner can attach, keep, or edit credentials on a workflow step.");
+          }
+          delete node.config.credentials;
+          delete node.config.allowExternalCredentials;
+        } else {
+          if (cfg.credentials !== undefined) {
+            if (Array.isArray(cfg.credentials)) {
+              if (cfg.credentials.length <= MAX_WORKFLOW_CREDENTIALS) {
+                // Check for invalid items before cleaning so validateWorkflow catches empty IDs.
+                const hasInvalid = cfg.credentials.some(
+                  (c) => !c || typeof c !== "object" || typeof c.id !== "string" || !c.id.trim(),
+                );
+                if (!hasInvalid) {
+                  const wanted = cleanWorkflowCredentials(cfg.credentials);
+                  if (wanted.length) node.config.credentials = wanted;
+                  else delete node.config.credentials;
                 }
-                if (wanted.length) node.config.credentials = wanted;
-                else delete node.config.credentials;
-              } else if (by !== "owner") {
-                throw new Error("Only the computer's owner can attach or change credentials on a workflow step.");
               }
             }
-          } else if (by !== "owner") {
-            throw new Error("Only the computer's owner can attach or change credentials on a workflow step.");
+          }
+          if (
+            !Array.isArray(node.config.credentials) ||
+            !node.config.credentials.length ||
+            node.config.allowExternalCredentials !== true
+          ) {
+            delete node.config.allowExternalCredentials;
           }
         }
-
-        if (cfg.allowExternalCredentials === true && !beforeAllowExt && by !== "owner") {
-          throw new Error("Only the computer's owner can allow credentials on externally triggered workflows.");
-        }
-        if (!Array.isArray(node.config.credentials) || !node.config.credentials.length) {
-          if (cfg.allowExternalCredentials !== true) delete node.config.allowExternalCredentials;
-        }
       } else if (by !== "owner" && (cfg.credentials !== undefined || cfg.allowExternalCredentials !== undefined)) {
-        throw new Error("Only the computer's owner can attach or change credentials on a workflow step.");
+        throw new Error("Only the computer's owner can attach, keep, or edit credentials on a workflow step.");
       }
 
       return node;

@@ -205,7 +205,7 @@ function RunCard({ run, nodes, canUse, isOwner, open, onToggle }: { run: Workflo
                           <T variant="caption" color="muted">
                             {use.operationLabel || use.operation}
                           </T>
-                          <T variant="caption" weight="700" color={use.outcome === "executed" ? "success" : "danger"}>
+                          <T variant="caption" weight="700" color={use.outcome === "allowed" ? "success" : "danger"}>
                             {use.outcome}
                           </T>
                           {!!use.reason && (

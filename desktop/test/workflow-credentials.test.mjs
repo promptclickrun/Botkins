@@ -557,7 +557,7 @@ test("executeAgentNode injects credential metadata note, passes workflowCredenti
 // 4. Security & Trust Boundaries (Owner-only attachment)
 // ---------------------------------------------------------------------------
 
-test("normalizeGraph blocks credential addition, swapping, and external-trigger opt-in for bot, import, and socket callers", (t) => {
+test("normalizeGraph blocks keeping, adding, swapping, or opting into credentials for bot, import, and socket callers, and strips dangling allowExternalCredentials", (t) => {
   const dir = tmp(t);
   const client = async () => ({ createSession: async () => ({}), resumeSession: async () => ({}), deleteSession: async () => {} });
   const ws = new Workspace(dir, client, () => {});
@@ -565,9 +565,13 @@ test("normalizeGraph blocks credential addition, swapping, and external-trigger 
   const credA = { id: "cred-a", name: "Cred A", source: "vault", kind: "login" };
   const credB = { id: "cred-b", name: "Cred B", source: "vault", kind: "login" };
 
-  // Owner can attach credentials
-  const wf = ws.workflows.create(makeWorkflowInput({ credentials: [credA] }), { by: "owner" });
+  // Owner can attach credentials and opt in on external triggers
+  const wf = ws.workflows.create(
+    makeWorkflowInput({ triggerKind: "webhook", credentials: [credA], allowExternalCredentials: true }),
+    { by: "owner" },
+  );
   assert.equal(wf.nodes.find((n) => n.id === "n1").config.credentials.length, 1);
+  assert.equal(wf.nodes.find((n) => n.id === "n1").config.allowExternalCredentials, true);
 
   for (const caller of ["bot", "import", "socket"]) {
     // Cannot create with credentials
@@ -575,6 +579,28 @@ test("normalizeGraph blocks credential addition, swapping, and external-trigger 
       () => ws.workflows.create(makeWorkflowInput({ credentials: [credA] }), { by: caller }),
       /owner/i,
       `${caller} create with credentials must fail`,
+    );
+
+    // Cannot keep existing credentials while editing prompt, bot, or triggers (hijack vector)
+    assert.throws(
+      () =>
+        ws.workflows.update(
+          wf.id,
+          {
+            ...makeWorkflowInput({ triggerKind: "webhook", credentials: [credA] }),
+            name: `Hijacked by ${caller}`,
+          },
+          { by: caller },
+        ),
+      /owner/i,
+      `${caller} keeping credentials while editing must fail`,
+    );
+
+    // Cannot keep existing credentials via edge-only edits either
+    assert.throws(
+      () => ws.workflows.update(wf.id, { edges: wf.edges }, { by: caller }),
+      /owner/i,
+      `${caller} edge-only edit on credentialed workflow must fail`,
     );
 
     // Cannot add a new credential to an existing workflow
@@ -591,29 +617,42 @@ test("normalizeGraph blocks credential addition, swapping, and external-trigger 
       `${caller} swapping credentials must fail`,
     );
 
-    // Cannot enable allowExternalCredentials
+    // Cannot enable allowExternalCredentials even without credentials
     assert.throws(
-      () => ws.workflows.update(wf.id, makeWorkflowInput({ credentials: [credA], allowExternalCredentials: true }), { by: caller }),
+      () => ws.workflows.update(wf.id, makeWorkflowInput({ credentials: [], allowExternalCredentials: true }), { by: caller }),
       /owner/i,
       `${caller} enabling allowExternalCredentials must fail`,
     );
   }
 
-  // Non-owner CAN keep existing credentials unchanged while editing prompt
-  const kept = ws.workflows.update(
-    wf.id,
-    {
-      ...makeWorkflowInput({ credentials: [credA] }),
-      name: "Renamed by bot",
-    },
-    { by: "bot" },
-  );
-  assert.equal(kept.name, "Renamed by bot");
-  assert.deepEqual(kept.nodes.find((n) => n.id === "n1").config.credentials.map((c) => c.id), ["cred-a"]);
+  // by: "bot" omitting credentials does NOT auto-preserve prior credentials
+  const strippedByOmit = ws.workflows.update(wf.id, makeWorkflowInput({ triggerKind: "webhook" }), { by: "bot" });
+  assert.equal(strippedByOmit.nodes.find((n) => n.id === "n1").config.credentials, undefined);
+  assert.equal(strippedByOmit.nodes.find((n) => n.id === "n1").config.allowExternalCredentials, undefined);
 
-  // Non-owner CAN remove existing credentials
-  const removed = ws.workflows.update(wf.id, makeWorkflowInput({ credentials: [] }), { by: "bot" });
+  // Re-attach as owner, then verify explicit credentials: [] is allowed for non-owners and clears allowExternalCredentials
+  ws.workflows.update(
+    wf.id,
+    makeWorkflowInput({ triggerKind: "webhook", credentials: [credA], allowExternalCredentials: true }),
+    { by: "owner" },
+  );
+  const removed = ws.workflows.update(wf.id, makeWorkflowInput({ triggerKind: "webhook", credentials: [] }), { by: "bot" });
   assert.equal(removed.nodes.find((n) => n.id === "n1").config.credentials, undefined);
+  assert.equal(removed.nodes.find((n) => n.id === "n1").config.allowExternalCredentials, undefined);
+
+  // Owner clearing credentials also deletes dangling allowExternalCredentials: true
+  ws.workflows.update(
+    wf.id,
+    makeWorkflowInput({ triggerKind: "webhook", credentials: [credA], allowExternalCredentials: true }),
+    { by: "owner" },
+  );
+  const ownerCleared = ws.workflows.update(
+    wf.id,
+    makeWorkflowInput({ triggerKind: "webhook", credentials: [], allowExternalCredentials: true }),
+    { by: "owner" },
+  );
+  assert.equal(ownerCleared.nodes.find((n) => n.id === "n1").config.credentials, undefined);
+  assert.equal(ownerCleared.nodes.find((n) => n.id === "n1").config.allowExternalCredentials, undefined);
 });
 
 test("terminal control socket enforces by: 'socket' on workflows.add and workflows.edit", async (t) => {
@@ -635,9 +674,9 @@ test("terminal control socket enforces by: 'socket' on workflows.add and workflo
   );
 });
 
-test("link/team.mjs blocks members from workflowCredentialChoices and from attaching/swapping workflow credentials", () => {
+test("link/team.mjs blocks members from workflowCredentialChoices, editing credentialed workflows without stripping, and running/retrying/replaying them", () => {
   const team = {
-    roles: [{ id: "r_m", name: "Member", perms: { agents: ["view", "chat", "manage"], today: ["view", "create", "manage"], skills: ["read"], mcp: [], plugins: [], settings: [] }, bots: ["pip"] }],
+    roles: [{ id: "r_m", name: "Member", perms: { agents: ["view", "chat", "manage"], today: ["view", "use", "create", "manage"], skills: ["read"], mcp: [], plugins: [], settings: [] }, bots: ["pip"] }],
     groups: [{ id: "g_m", name: "Members", roleId: "r_m" }],
     members: [{ id: "m_1", name: "Sam", groupId: "g_m" }],
   };
@@ -646,9 +685,11 @@ test("link/team.mjs blocks members from workflowCredentialChoices and from attac
   const credA = { id: "cred-a", name: "Cred A", source: "vault", kind: "login" };
   const credB = { id: "cred-b", name: "Cred B", source: "vault", kind: "login" };
   const existingWf = { id: "wf-1", ...makeWorkflowInput({ credentials: [credA] }) };
+  const plainWf = { id: "wf-plain", ...makeWorkflowInput({}) };
   const lookups = {
     bot: (id) => (id === "pip" ? { id: "pip" } : null),
-    workflow: (id) => (id === "wf-1" ? existingWf : null),
+    workflow: (id) => (id === "wf-1" ? existingWf : id === "wf-plain" ? plainWf : null),
+    workflowRun: (id) => (id === "run-cred" ? { id: "run-cred", workflowId: "wf-1" } : id === "run-plain" ? { id: "run-plain", workflowId: "wf-plain" } : null),
   };
 
   // workflowCredentialChoices is owner-only
@@ -661,7 +702,15 @@ test("link/team.mjs blocks members from workflowCredentialChoices and from attac
     /owner/i,
   );
 
-  // Member cannot add or swap credentials on update
+  // Member cannot keep, add, swap, or enable external credentials on update
+  assert.match(
+    authorize(member, team, "workflowUpdate", ["wf-1", makeWorkflowInput({ credentials: [credA] })], lookups),
+    /owner/i,
+  );
+  assert.match(
+    authorize(member, team, "workflowUpdate", ["wf-1", { name: "Sneaky rename" }], lookups),
+    /owner/i,
+  );
   assert.match(
     authorize(member, team, "workflowUpdate", ["wf-1", makeWorkflowInput({ credentials: [credA, credB] })], lookups),
     /owner/i,
@@ -671,19 +720,28 @@ test("link/team.mjs blocks members from workflowCredentialChoices and from attac
     /owner/i,
   );
   assert.match(
-    authorize(member, team, "workflowUpdate", ["wf-1", makeWorkflowInput({ credentials: [credA], allowExternalCredentials: true })], lookups),
+    authorize(member, team, "workflowUpdate", ["wf-1", makeWorkflowInput({ credentials: [], allowExternalCredentials: true })], lookups),
     /owner/i,
   );
 
-  // Member CAN keep or remove existing credentials
-  assert.equal(
-    authorize(member, team, "workflowUpdate", ["wf-1", makeWorkflowInput({ credentials: [credA] })], lookups),
-    "",
-  );
+  // Member CAN edit only when explicitly stripping credentials
   assert.equal(
     authorize(member, team, "workflowUpdate", ["wf-1", makeWorkflowInput({ credentials: [] })], lookups),
     "",
   );
+
+  // Member cannot trigger, retry, or replay a credentialed workflow
+  assert.match(authorize(member, team, "workflowRun", ["wf-1", {}], lookups), /owner/i);
+  assert.match(authorize(member, team, "workflowRetryRun", ["run-cred"], lookups), /owner/i);
+  assert.match(authorize(member, team, "workflowGithubReplayLast", ["wf-1"], lookups), /owner/i);
+
+  // Owner can still run/retry/replay credentialed workflows, and member can run/retry/replay plain ones
+  assert.equal(authorize(owner, team, "workflowRun", ["wf-1", {}], lookups), "");
+  assert.equal(authorize(owner, team, "workflowRetryRun", ["run-cred"], lookups), "");
+  assert.equal(authorize(owner, team, "workflowGithubReplayLast", ["wf-1"], lookups), "");
+  assert.equal(authorize(member, team, "workflowRun", ["wf-plain", {}], lookups), "");
+  assert.equal(authorize(member, team, "workflowRetryRun", ["run-plain"], lookups), "");
+  assert.equal(authorize(member, team, "workflowGithubReplayLast", ["wf-plain"], lookups), "");
 });
 
 // ---------------------------------------------------------------------------
