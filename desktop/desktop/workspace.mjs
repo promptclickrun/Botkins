@@ -1342,6 +1342,10 @@ export class Workspace {
       });
     }
     run.recovery = { extra, ...(proactiveCheck && { proactiveCheck }), ...(message.voiceId && { voicePrompt: prompt }) };
+    // Keep or resume a task in Working when the person continues or retries in its chat.
+    if (!context.panelId && context.scheduleId == null && !proactiveCheck && !context.reaction && !context.workflowRunId && !chat.helper && !isGroup(chat)) {
+      this.tasks?.chatTurnStarted(chat, run, prompt);
+    }
     // With auto-summarize on, the first message is named while the bot replies (desktop/summaries.mjs).
     if (first && !context.panelId && context.scheduleId == null) this.summaries.started(chat);
     return this.startTurn(chat, bot, joined.length ? this.joinMessages(chat, run, message, refs, joined) : message, run, false);
@@ -3508,7 +3512,7 @@ export class Workspace {
 
   async sendTurn(session, run, task, bot, input) {
     const chat = this.chat(run.chatId);
-    const allowSteer = !isGroup(chat) && run.scheduleId == null && !run.panelId && !run.taskId;
+    const allowSteer = !isGroup(chat) && run.scheduleId == null && !run.panelId;
     const onReady = allowSteer ? deliver => {
       task.deliverSteer = deliver;
       this.notify();

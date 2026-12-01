@@ -29,6 +29,7 @@ const MAX_HISTORY = 50;
 export const MAX_DEPENDS = 8; // tasks one task may wait on
 const MAX_DEPTH = 5; // a task, its parent, that one's parent, and so on
 const RESULT_SHOWN = 1500; // characters of a finished task's result in the message of a task that waited on it
+export const STOP_IDLE_MS = 15 * 60 * 1000; // wait 15 minutes of idle chat before marking a stopped task Blocked
 
 function body(value) {
   if (value == null) return "";
@@ -64,16 +65,35 @@ export function allowedTransition(from, to) {
 }
 
 export class Tasks {
-  constructor(ws) {
+  constructor(ws, { stopIdleMs = STOP_IDLE_MS } = {}) {
     this.ws = ws;
+    this.stopIdleMs = stopIdleMs;
     ws.state.tasks ??= [];
     // A working task follows its recovered run through the normal completion listener.
+    // A task stopped by the person keeps its idle grace window across restart unless already expired.
+    const now = Date.now();
     for (const task of ws.state.tasks) {
       if (task.status !== "working") continue;
-      if (ws.state.runs?.some((run) => run.taskId === task.id && run.status === "Working")) continue;
+      if (ws.state.runs?.some((run) => (run.taskId === task.id || run.chatTaskId === task.id) && run.status === "Working")) continue;
+      if (task.stoppedAt != null) {
+        if (now - task.stoppedAt < this.stopIdleMs) continue;
+        delete task.stoppedAt;
+        Object.assign(task, { status: "blocked", problem: "Stopped" });
+        continue;
+      }
       Object.assign(task, { status: "blocked", problem: "Botkins closed before this task finished." });
     }
-    ws.events?.on("turn", ({ run }) => run.taskId && this.finished(run));
+    ws.events?.on("turn", ({ run }) => (run.taskId || run.chatTaskId) && this.finished(run));
+  }
+  /** True when a working task's run was stopped by the person and its chat is currently idle in the grace window. */
+  isStoppedIdle(task) {
+    return Boolean(task && task.status === "working" && task.stoppedAt != null && !(task.chatId && this.ws.active?.has(task.chatId)));
+  }
+  /** True when a task's chat is running a turn or has a ready queued message about to drain. */
+  hasPendingChatWork(chatId) {
+    if (!chatId) return false;
+    if (this.ws.active?.has(chatId)) return true;
+    return Boolean(this.ws.queues?.get(chatId)?.some((item) => !item.heldAfterStop));
   }
   get all() {
     return this.ws.state.tasks;
@@ -247,7 +267,7 @@ export class Tasks {
     const now = Date.now();
     if (id) {
       const task = this.get(id);
-      if (task.status === "working") throw new Error("Wait until the task stops working to edit it.");
+      if (task.status === "working" && !this.isStoppedIdle(task)) throw new Error("Wait until the task stops working to edit it.");
       const nextKind = kind ?? task.kind ?? "task";
       const nextBotId = nextKind === "epic" ? null : (botId ?? null);
       const links = this.links(id, nextBotId, { projectId, parentId, dependsOn });
@@ -342,13 +362,15 @@ export class Tasks {
     const task = this.get(id);
     if (!LANES.includes(status) && status !== "archived") throw new Error("Unknown lane");
     if (status === "working") throw new Error("Tasks start working on their own once they're Ready with a bot.");
-    if (task.status === "working") throw new Error("Stop the task's chat before moving it.");
+    const canLeaveWorking = task.status === "working" && (this.isStoppedIdle(task) || options?.allowWorking === true);
+    if (task.status === "working" && !canLeaveWorking) throw new Error("Stop the task's chat before moving it.");
     const from = task.status;
-    if (!allowedTransition(from, status)) throw new Error("Cannot move a task from " + from + " to " + status + ".");
+    if (!canLeaveWorking && !allowedTransition(from, status)) throw new Error("Cannot move a task from " + from + " to " + status + ".");
     const note = noteField(options?.note);
     const by = options?.by ?? "person";
     const now = Date.now();
     task.status = status;
+    delete task.stoppedAt;
     if (status === "ready" || status === "later") {
       delete task.problem;
       delete task.reviewerBotId;
@@ -404,7 +426,7 @@ export class Tasks {
   }
   remove(id) {
     const task = this.get(id);
-    if (task.status === "working") throw new Error("Stop the task's chat before deleting it.");
+    if (task.status === "working" && !this.isStoppedIdle(task)) throw new Error("Stop the task's chat before deleting it.");
     this.clearPendingReviews(task.id);
     this.ws.state.tasks = this.all.filter((t) => t !== task);
     // Nothing waits on a task that is gone, or is a part of it.
@@ -529,6 +551,7 @@ export class Tasks {
       throw error;
     }
     Object.assign(task, { chatId, status: "working", updatedAt: Date.now() });
+    delete task.stoppedAt;
     delete task.problem;
     delete task.pendingNote;
     delete task.reviewerBotId;
@@ -706,9 +729,102 @@ export class Tasks {
     this.ws.events?.emit("task.creatorNotified", { task, chatId, autoAccepted: false, mode: "posted" });
     return { chatId, mode: "posted" };
   }
+  /**
+   * Keeps a task in `working` (or resumes it from `blocked` / `review`) when the person sends
+   * a follow-up message in the task's chat (including interrupt-and-send, steer fallback, or
+   * replying to a question/mockup). Uses `run.chatTaskId` rather than `run.taskId` so the
+   * person's turn keeps full interactive/attended tools.
+   */
+  chatTurnStarted(chat, run, prompt = "") {
+    if (!chat || !run) return;
+    if (run.taskId) {
+      const task = this.all.find((t) => t.id === run.taskId);
+      if (!task) return;
+      if (task.status === "working" && task.stoppedAt != null) {
+        delete task.stoppedAt;
+        task.runId = run.id;
+        task.updatedAt = Date.now();
+        this.ws.save();
+      } else if (task.status === "blocked") {
+        const now = Date.now();
+        delete task.stoppedAt;
+        delete task.problem;
+        delete task.pendingNote;
+        delete task.reviewerBotId;
+        this.clearPendingReviews(task.id);
+        task.status = "working";
+        task.runId = run.id;
+        task.updatedAt = now;
+        this.recordHistory(task, "blocked", "working", { by: "person", note: "Retried in task chat.", at: now });
+        this.ws.save();
+        this.ws.events?.emit("task.status", { task, from: "blocked", to: "working", by: "person" });
+      }
+      return;
+    }
+    if (run.scheduleId != null || run.panelId || run.reaction || run.workflowRunId || run.taskReviewId || chat.helper) return;
+    if (typeof prompt === "string" && /^\/(?:compact|models?)(?:\s|$)/i.test(prompt.trim())) return;
+    const task = this.all.find(
+      (t) =>
+        t.kind !== "epic" &&
+        t.chatId === chat.id &&
+        (t.status === "working" || t.status === "blocked" || t.status === "review"),
+    );
+    if (!task) return;
+    const from = task.status;
+    const now = Date.now();
+    run.chatTaskId = task.id;
+    delete task.stoppedAt;
+    delete task.problem;
+    delete task.pendingNote;
+    delete task.reviewerBotId;
+    this.clearPendingReviews(task.id);
+    task.status = "working";
+    task.runId = run.id;
+    task.updatedAt = now;
+    if (from !== "working") {
+      this.recordHistory(task, from, "working", { by: "person", note: "Continued in task chat.", at: now });
+      this.ws.events?.emit("task.status", { task, from, to: "working", by: "person" });
+    }
+    this.ws.save();
+  }
+  /**
+   * Moves stopped tasks to Blocked only after their chat has stayed idle (no active run and no
+   * ready queued message) for `stopIdleMs` (default 15 minutes).
+   */
+  expireStopped(now = Date.now()) {
+    let changed = false;
+    const notifications = [];
+    for (const task of this.all) {
+      if (task.status !== "working" || task.stoppedAt == null) continue;
+      if (this.hasPendingChatWork(task.chatId)) {
+        if (task.chatId && this.ws.active?.has(task.chatId)) {
+          delete task.stoppedAt;
+          changed = true;
+        }
+        continue;
+      }
+      if (now - task.stoppedAt < this.stopIdleMs) continue;
+      const from = task.status;
+      delete task.stoppedAt;
+      delete task.reviewerBotId;
+      Object.assign(task, { status: "blocked", problem: "Stopped", updatedAt: now });
+      this.recordHistory(task, from, "blocked", { by: "system", note: "Stopped", at: now });
+      changed = true;
+      const resolvedReviewer = this.resolveOrchestratorBotId(task);
+      notifications.push({ task, from, resolvedReviewer });
+    }
+    if (!changed) return;
+    this.ws.save();
+    for (const { task, from, resolvedReviewer } of notifications) {
+      this.ws.events?.emit("task.status", { task, from, to: "blocked" });
+      if (resolvedReviewer) this.notifyCreator(task, { autoAccepted: false, failed: true, reply: "Stopped" });
+    }
+  }
   finished(run) {
-    const task = this.all.find((t) => t.id === run.taskId);
+    const taskId = run.taskId || run.chatTaskId;
+    const task = taskId ? this.all.find((t) => t.id === taskId) : null;
     if (!task || task.status !== "working") return;
+    if (task.runId && task.runId !== run.id && task.chatId && this.ws.active?.has(task.chatId)) return;
     const from = task.status;
     const chat = this.ws.state.chats.find((c) => c.id === run.chatId);
     const reply = chat?.messages.findLast((m) => m.runId === run.id && m.role === "assistant" && !m.interim)?.text;
@@ -720,7 +836,8 @@ export class Tasks {
     let nextStatus;
     let notifyOpts = null;
     if (run.status === "Completed") {
-      const resultText = (reply ?? "").slice(0, 4000);
+      delete task.stoppedAt;
+      const resultText = reply != null ? reply.slice(0, 4000) : (run.chatTaskId ? (task.result ?? "") : "");
       if (mode === "auto" && hasAutoRecipient) {
         nextStatus = "done";
         Object.assign(task, { status: "done", result: resultText });
@@ -738,7 +855,16 @@ export class Tasks {
         delete task.reviewerBotId;
         this.recordHistory(task, from, "review", { by: "system", at: now });
       }
+    } else if (run.status === "Stopped" || run.ending === "stopped") {
+      // Keep the task in Working across interrupt-and-send, steer fallback, or a brief pause.
+      // If no follow-up message arrives within `stopIdleMs`, `expireStopped` moves it to Blocked.
+      if (task.stoppedAt != null) return;
+      task.stoppedAt = now;
+      task.updatedAt = now;
+      this.ws.save();
+      return;
     } else {
+      delete task.stoppedAt;
       nextStatus = "blocked";
       Object.assign(task, { status: "blocked", problem: run.detail || run.status });
       delete task.reviewerBotId;
@@ -756,14 +882,15 @@ export class Tasks {
    * Starts the most urgent Ready tasks, as many as the limits allow (desktop/task-limits.mjs): Tasks at once on the
    * whole computer, and Tasks at once per bot. Each task runs in its own chat, so one bot's tasks run side by side.
    */
-  tick() {
+  tick(now = Date.now()) {
     if (this.ws.closing) return;
+    this.expireStopped(now);
     // Drain any queued creator reviews whose creator chat is now idle (e.g. if a turn cleared outside drain).
     for (const [chatId, list] of this.ws.queues ?? []) {
       if (!this.ws.active.has(chatId) && list.some((item) => item.taskReviewId)) this.ws.drain(chatId);
     }
     const { tasksMax, tasksPerBot } = taskLimits(this.ws.state.settings);
-    const running = this.all.filter((t) => t.status === "working");
+    const running = this.all.filter((t) => t.status === "working" && !this.isStoppedIdle(t));
     const perBot = new Map();
     for (const t of running) perBot.set(t.botId, (perBot.get(t.botId) ?? 0) + 1);
     // Most urgent first; among equals, the oldest (new tasks are added at the front of the list).
@@ -1066,7 +1193,7 @@ export class Tasks {
           const nextProjectId = projectByRef(project, forBot);
           const nextOrchestratorId = orchRef !== undefined ? (orchRef === "" || orchRef === null ? null : botByName(orchRef)) : undefined;
           if (title !== undefined || details !== undefined || priority !== undefined || kind !== undefined || review !== undefined || nextOrchestratorId !== undefined) {
-            if (t.status === "working" && t.id !== run.taskId) throw new Error("That task is running.");
+            if (t.status === "working" && t.id !== run.taskId && t.id !== run.chatTaskId && !this.isStoppedIdle(t)) throw new Error("That task is running.");
             const prevReviewer = t.reviewerBotId ?? null;
             Object.assign(t, {
               ...(title !== undefined && { title: textField(title, 160, "task title") }),
@@ -1101,11 +1228,13 @@ export class Tasks {
             }
           }
           if (retie) {
-            if (t.status === "working") throw new Error("That task is running.");
+            if (t.status === "working" && t.id !== run.chatTaskId && !this.isStoppedIdle(t)) throw new Error("That task is running.");
             this.tie(t, this.links(t.id, t.botId, { ...tiesFrom({ depends_on: waits, parent }), ...(nextProjectId !== undefined && { projectId: nextProjectId }) }), bot.id);
             t.updatedAt = Date.now();
           }
-          if (status && t.id !== run.taskId) this.move(id, status, { by: bot.id, note });
+          if (status && t.id !== run.taskId) {
+            this.move(id, status, { by: bot.id, note, ...(t.id === run.chatTaskId && { allowWorking: true }) });
+          }
           this.ws.save();
           return view(t);
         },

@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
-import { Tasks, taskNeedsPerson } from "../desktop/tasks.mjs";
+import { Tasks, STOP_IDLE_MS, taskNeedsPerson } from "../desktop/tasks.mjs";
 
 function setup(t, reply = (prompt) => "Done: " + prompt.split("\n")[2]) {
   const dir = mkdtempSync(join(tmpdir(), "botkins-tasks-"));
@@ -884,3 +884,253 @@ test("mentions expose active epics and tasks for the owner and resolve full task
   assert.match(resolved.context, /Project: Botkins App/);
   assert.match(resolved.context, /Parent Epic: Orchestration v2/);
 });
+
+function setupControllable(t, { allowImmediate = true } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "botkins-tasks-ctrl-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const handlers = new Set();
+  const sends = [];
+  let seq = 0;
+  let activeSend = null;
+  const session = {
+    on: (handler) => (handlers.add(handler), () => handlers.delete(handler)),
+    emit: (event) => handlers.forEach((handler) => handler(event)),
+    disconnect: async () => {},
+    abort: async () => {
+      if (activeSend) {
+        const cur = activeSend;
+        activeSend = null;
+        session.emit({ type: "session.idle", data: { mode: "interactive", aborted: true } });
+        cur.aborted = true;
+      }
+    },
+    send: async (opts) => {
+      if (opts.mode === "immediate" && !allowImmediate) throw new Error("Immediate steering unavailable");
+      const id = "msg:" + (++seq);
+      sends.push({ id, ...opts });
+      session.emit({
+        type: "user.message",
+        id,
+        data: { messageId: id, ...(opts.clientTurnId && { clientTurnId: opts.clientTurnId }) },
+      });
+      if (opts.mode === "immediate") return id;
+      activeSend = {
+        id,
+        prompt: opts.prompt,
+        finish: (reply = "Done: " + opts.prompt.slice(0, 40)) => {
+          if (activeSend?.id === id) activeSend = null;
+          session.emit({ type: "assistant.message", data: { originatingMessageId: id, content: reply } });
+          session.emit({ type: "session.idle", data: { mode: "interactive" } });
+        },
+      };
+      return id;
+    },
+  };
+  const waitForSend = async (count) => {
+    for (let i = 0; i < 100 && sends.length < count; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.ok(sends.length >= count, `expected at least ${count} send(s), got ${sends.length}`);
+  };
+  const ws = new Workspace(dir, async () => ({ createSession: async () => session, resumeSession: async () => session }), () => {});
+  return {
+    ws,
+    tasks: ws.tasks,
+    pip: ws.state.bots[0].id,
+    sends,
+    currentSend: () => activeSend,
+    waitForSend,
+  };
+}
+
+test("live steering works on a running task and keeps it in Working until completion", async (t) => {
+  const { ws, tasks, pip, sends, currentSend, waitForSend } = setupControllable(t);
+  const events = [];
+  ws.events.on("task.status", (e) => events.push({ from: e.from, to: e.to }));
+
+  const id = tasks.save({ title: "Apple Watch UI", body: "Redesign layout", botId: pip, status: "ready" });
+  tasks.tick();
+  await waitForSend(1);
+  assert.equal(tasks.get(id).status, "working");
+
+  const chatId = tasks.get(id).chatId;
+  // Wait briefly for onReady/deliverSteer to attach on the running turn.
+  for (let i = 0; i < 50 && !ws.active.get(chatId)?.deliverSteer; i++) await new Promise((r) => setTimeout(r, 5));
+  const res = ws.submit(chatId, "Provide a mockup first", { delivery: "steer" });
+  assert.equal(res, null, "submit queues/steers when the chat is active");
+  await waitForSend(2);
+  assert.equal(sends[1].mode, "immediate", "steer is delivered live into the running task turn");
+  assert.equal(tasks.get(id).status, "working");
+  assert.equal(tasks.get(id).stoppedAt, undefined);
+
+  currentSend().finish("Mockup delivered and approved work finished");
+  await settle(ws);
+  assert.equal(tasks.get(id).status, "review");
+  assert.equal(events.some((e) => e.to === "blocked"), false, "live steer never marks the task blocked");
+});
+
+test("interrupt and send in a task chat keeps the task Working with attended tools and finishes to Review", async (t) => {
+  const { ws, tasks, pip, currentSend, waitForSend } = setupControllable(t, { allowImmediate: false });
+  const events = [];
+  ws.events.on("task.status", (e) => events.push({ from: e.from, to: e.to }));
+
+  const id = tasks.save({ title: "Watch cleanup", body: "Fix overlap", botId: pip, status: "ready" });
+  tasks.tick();
+  await waitForSend(1);
+  const chatId = tasks.get(id).chatId;
+
+  const queued = ws.submit(chatId, "Here is a screenshot, mock up first");
+  assert.equal(queued, null);
+  const item = ws.queues.get(chatId)?.[0];
+  assert.ok(item?.id, "message is queued behind the running task turn");
+  await ws.sendNow(chatId, item.id);
+  await waitForSend(2);
+
+  assert.equal(tasks.get(id).status, "working", "interrupt & send keeps task in Working");
+  assert.equal(tasks.get(id).stoppedAt, undefined, "follow-up turn cleared stoppedAt");
+  assert.equal(events.some((e) => e.to === "blocked"), false, "task never flashes Blocked during interrupt & send");
+
+  const followRun = ws.state.runs.find((r) => r.chatId === chatId && r.status === "Working");
+  assert.equal(followRun.taskId, undefined, "human follow-up keeps attended tools (no unattended taskId)");
+  assert.equal(followRun.chatTaskId, id, "human follow-up is still linked to the task");
+
+  currentSend().finish("Built the approved Watch UI.");
+  await settle(ws);
+  assert.equal(tasks.get(id).status, "review");
+  assert.equal(tasks.get(id).result, "Built the approved Watch UI.");
+});
+
+test("stopping a task chat waits 15 minutes of idle time before moving to Blocked, frees concurrency, and unlocks board actions", async (t) => {
+  const { ws, tasks, pip, currentSend, waitForSend } = setupControllable(t);
+  const t1 = tasks.save({ title: "First task", botId: pip, priority: "urgent", status: "ready" });
+  const t2 = tasks.save({ title: "Second task", botId: pip, priority: "normal", status: "ready" });
+
+  tasks.tick();
+  await waitForSend(1);
+  assert.equal(tasks.get(t1).status, "working");
+  assert.equal(tasks.get(t2).status, "ready");
+
+  await ws.stop(tasks.get(t1).chatId);
+  await settle(ws);
+  const stopped = tasks.get(t1);
+  assert.equal(stopped.status, "working", "plain stop does not immediately block");
+  assert.equal(typeof stopped.stoppedAt, "number");
+  assert.equal(tasks.isStoppedIdle(stopped), true);
+
+  // Stopped-idle tasks can still be edited and do not starve the bot's ready queue.
+  tasks.save({ id: t1, title: "First task (paused)", body: "", botId: pip, priority: "urgent" });
+  assert.equal(tasks.get(t1).title, "First task (paused)");
+
+  tasks.tick(stopped.stoppedAt + STOP_IDLE_MS - 1);
+  await waitForSend(2);
+  assert.equal(tasks.get(t2).status, "working", "stopped-idle task frees the bot's concurrency slot");
+  assert.equal(tasks.get(t1).status, "working", "still inside the 15-minute grace window");
+  currentSend().finish("Second finished");
+  await settle(ws);
+
+  // Survives a restart inside the grace window, then blocks once idle for >= STOP_IDLE_MS.
+  const reloaded = new Tasks(ws);
+  assert.equal(reloaded.get(t1).status, "working");
+  reloaded.tick(stopped.stoppedAt + STOP_IDLE_MS);
+  assert.equal(reloaded.get(t1).status, "blocked");
+  assert.equal(reloaded.get(t1).problem, "Stopped");
+  assert.equal(reloaded.get(t1).stoppedAt, undefined);
+});
+
+test("follow-up messages resume stopped-idle, review, and blocked task chats while ignoring /compact and Done tasks", async (t) => {
+  const { ws, tasks, pip, currentSend, waitForSend } = setupControllable(t);
+  const id = tasks.save({ title: "Iterated task", botId: pip, status: "ready" });
+  tasks.tick();
+  await waitForSend(1);
+  const chatId = tasks.get(id).chatId;
+
+  // 1) Stopped-idle resumed by human follow-up before timeout.
+  await ws.stop(chatId);
+  await settle(ws);
+  assert.equal(typeof tasks.get(id).stoppedAt, "number");
+  ws.submit(chatId, "Actually do approach B");
+  await waitForSend(2);
+  assert.equal(tasks.get(id).status, "working");
+  assert.equal(tasks.get(id).stoppedAt, undefined);
+  currentSend().finish("Approach B done");
+  await settle(ws);
+  assert.equal(tasks.get(id).status, "review");
+
+  // 2) /compact in a review chat does not pull it back to Working.
+  ws.submit(chatId, "/compact");
+  await settle(ws);
+  assert.equal(tasks.get(id).status, "review");
+
+  // 3) Human follow-up in a review chat moves it back to Working and finishes to Review.
+  ws.submit(chatId, "One tweak to the header");
+  await waitForSend(3);
+  assert.equal(tasks.get(id).status, "working");
+  currentSend().finish("Header tweaked");
+  await settle(ws);
+  assert.equal(tasks.get(id).status, "review");
+  assert.equal(tasks.get(id).result, "Header tweaked");
+
+  // 4) Human follow-up in a blocked task chat moves it back to Working.
+  tasks.move(id, "blocked", { note: "Stopped" });
+  ws.submit(chatId, "Resume and finish up");
+  await waitForSend(4);
+  assert.equal(tasks.get(id).status, "working");
+  assert.equal(tasks.get(id).problem, undefined);
+  currentSend().finish("Recovered and finished");
+  await settle(ws);
+  assert.equal(tasks.get(id).status, "review");
+
+  // 5) Chatting in a Done task chat does not reopen it.
+  tasks.move(id, "done");
+  ws.submit(chatId, "Thanks!");
+  await waitForSend(5);
+  assert.equal(tasks.get(id).status, "done");
+  currentSend().finish("You're welcome");
+  await settle(ws);
+  assert.equal(tasks.get(id).status, "done");
+});
+
+test("task_update can close a task from an attended follow-up turn without being overwritten on completion", async (t) => {
+  const { ws, tasks, pip, currentSend, waitForSend } = setupControllable(t);
+  const id = tasks.save({ title: "Closeable task", botId: pip, status: "ready" });
+  tasks.tick();
+  await waitForSend(1);
+  currentSend().finish("Initial work done");
+  await settle(ws);
+  assert.equal(tasks.get(id).status, "review");
+
+  const chatId = tasks.get(id).chatId;
+  const chat = ws.chat(chatId);
+  ws.submit(chatId, "Close out this task");
+  await waitForSend(2);
+  const run = ws.state.runs.find((r) => r.chatId === chatId && r.status === "Working");
+  assert.equal(run.chatTaskId, id);
+  assert.equal(run.taskId, undefined);
+
+  const bot = ws.bot(pip);
+  const activeTask = ws.active.get(chatId);
+  const updateTool = tasks.tools(bot, chat, run, activeTask).find((tool) => tool.name === "task_update");
+  await updateTool.handler({ id, status: "done" });
+  assert.equal(tasks.get(id).status, "done");
+
+  currentSend().finish("Closed out the task.");
+  await settle(ws);
+  assert.equal(tasks.get(id).status, "done", "completing the turn preserves the Done status set by task_update");
+});
+
+test("retrying a blocked task run moves it back to Working and finishes to Review", async (t) => {
+  let shouldFail = true;
+  const { ws, tasks, pip } = setup(t, () => (shouldFail ? new Error("Transient failure") : "Succeeded on retry"));
+  const id = tasks.save({ title: "Retryable task", botId: pip, status: "ready" });
+  tasks.tick();
+  await settle(ws);
+  assert.equal(tasks.get(id).status, "blocked");
+
+  const failedRun = ws.state.runs.find((r) => r.taskId === id);
+  shouldFail = false;
+  ws.retry(failedRun.id);
+  assert.equal(tasks.get(id).status, "working");
+  assert.equal(tasks.get(id).problem, undefined);
+  await settle(ws);
+  assert.equal(tasks.get(id).status, "review");
+  assert.equal(tasks.get(id).result, "Succeeded on retry");
+});
+

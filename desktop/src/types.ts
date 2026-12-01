@@ -3941,6 +3941,7 @@ export type BotTask = {
   updatedAt: number;
   chatId?: string;
   runId?: string;
+  stoppedAt?: number;
   result?: string;
   hostId?: string;
   hostName?: string;

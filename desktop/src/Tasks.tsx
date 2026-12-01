@@ -155,17 +155,21 @@ export default function TasksPage({
   const activeEpic = epicFilter ? epicMap.get(epicFilter) : undefined;
   const visibleTasks = workerTasks.filter((t) => matchesProject(t) && (!epicFilter || t.parentId === epicFilter));
 
+  const isRunning = (t?: BotTask | null) => Boolean(t && t.status === "working" && !t.stoppedAt);
+  const currentRunning = isRunning(current);
+
   const card = (t: BotTask) => {
     const bot = state.bots.find((b) => b.id === t.botId);
     const project = t.projectId ? projectMap.get(t.projectId) : undefined;
     const parentEpic = t.parentId ? epicMap.get(t.parentId) : undefined;
     const reviewer = t.status === "review" && t.reviewerBotId ? botName(t.reviewerBotId) : null;
     const orchestrator = !reviewer && t.orchestratorBotId ? botName(t.orchestratorBotId) : null;
+    const running = isRunning(t);
     return (
       <article
         key={t.id}
         className={"task-tile priority-" + t.priority + (dragged === t.id ? " dragging" : "")}
-        draggable={t.status !== "working"}
+        draggable={!running}
         onDragStart={(e) => {
           e.dataTransfer.effectAllowed = "move";
           setDragged(t.id);
@@ -191,7 +195,7 @@ export default function TasksPage({
           )}
           <span className="task-tile-title">{t.title}</span>
           <span className="task-meta">
-            {bot ? <BotAvatar bot={bot} size={20} badge={false} state={t.status === "working" ? "thinking" : "idle"} /> : <span className="work-avatar-blank small" aria-hidden="true" />}
+            {bot ? <BotAvatar bot={bot} size={20} badge={false} state={running ? "thinking" : "idle"} /> : <span className="work-avatar-blank small" aria-hidden="true" />}
             <small>{bot?.name ?? "Anyone"}</small>
             {reviewer && <span className="task-reviewer-badge">Reviewing: {reviewer}</span>}
             {orchestrator && <span className="task-orch-badge">Orch: {orchestrator}</span>}
@@ -521,7 +525,7 @@ export default function TasksPage({
                 <select
                   name="kind"
                   value={formKind}
-                  disabled={current?.status === "working"}
+                  disabled={currentRunning}
                   onChange={(e) => {
                     const next = e.target.value as TaskKind;
                     setFormKind(next);
@@ -534,7 +538,7 @@ export default function TasksPage({
               </label>
               <label>
                 Priority
-                <select name="priority" defaultValue={current?.priority ?? "normal"} disabled={current?.status === "working"}>
+                <select name="priority" defaultValue={current?.priority ?? "normal"} disabled={currentRunning}>
                   {priorities.map((p) => (
                     <option key={p} value={p}>
                       {p[0].toUpperCase() + p.slice(1)}
@@ -546,11 +550,11 @@ export default function TasksPage({
 
             <label>
               Title
-              <input name="title" required maxLength={160} defaultValue={current?.title} autoFocus={!current && !changing} disabled={current?.status === "working"} />
+              <input name="title" required maxLength={160} defaultValue={current?.title} autoFocus={!current && !changing} disabled={currentRunning} />
             </label>
             <label>
               Details
-              <textarea name="body" rows={4} maxLength={8000} defaultValue={current?.body} disabled={current?.status === "working"} />
+              <textarea name="body" rows={4} maxLength={8000} defaultValue={current?.body} disabled={currentRunning} />
             </label>
 
             <div className="pref-columns">
@@ -559,7 +563,7 @@ export default function TasksPage({
                 <select
                   name="project"
                   value={formProjectId}
-                  disabled={current?.status === "working"}
+                  disabled={currentRunning}
                   onChange={(e) => setFormProjectId(e.target.value)}
                 >
                   <option value="">No project</option>
@@ -576,7 +580,7 @@ export default function TasksPage({
                   <select
                     name="parent"
                     value={formParentId}
-                    disabled={current?.status === "working"}
+                    disabled={currentRunning}
                     onChange={(e) => {
                       const nextId = e.target.value;
                       setFormParentId(nextId);
@@ -609,7 +613,7 @@ export default function TasksPage({
               {formKind !== "epic" ? (
                 <label>
                   Assignee bot
-                  <select name="bot" defaultValue={current?.botId ?? state.bots[0]?.id ?? ""} disabled={current?.status === "working"}>
+                  <select name="bot" defaultValue={current?.botId ?? state.bots[0]?.id ?? ""} disabled={currentRunning}>
                     <option value="">Anyone</option>
                     {state.bots.map((b) => (
                       <option key={b.id} value={b.id}>
@@ -624,7 +628,7 @@ export default function TasksPage({
                 <select
                   name="orchestrator"
                   value={formOrchestratorId}
-                  disabled={current?.status === "working"}
+                  disabled={currentRunning}
                   onChange={(e) => {
                     const next = e.target.value;
                     setFormOrchestratorId(next);
@@ -646,7 +650,7 @@ export default function TasksPage({
                   <select
                     name="review"
                     value={formReview}
-                    disabled={current?.status === "working"}
+                    disabled={currentRunning}
                     onChange={(e) => setFormReview(e.target.value as TaskReviewMode)}
                   >
                     <option value="person">Person reviews</option>
@@ -749,12 +753,12 @@ export default function TasksPage({
                   Retry
                 </Button>
               )}
-              {current && current.status !== "working" && (
+              {current && !currentRunning && (
                 <Button variant="glass" destructive className="lg-compact" icon={<Trash2 size={15} />} onClick={() => void act(() => api.deleteTask(current.id), true)}>
                   Delete
                 </Button>
               )}
-              {current?.status !== "working" && (
+              {!currentRunning && (
                 <Button type="submit" variant="filled" className="lg-compact">
                   {current ? "Save" : formKind === "epic" ? "Add epic" : "Add task"}
                 </Button>
