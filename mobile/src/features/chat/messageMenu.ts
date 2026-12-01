@@ -4,6 +4,7 @@
 // drawer closes. The desktop's menu is the same (desktop/src/messageMenu.ts).
 // Plain logic, tested by tests/message-menu.test.ts; the drawer is opened by messageMenuOpen.ts.
 import type { CopyFormat } from "./messageExport";
+import type { ReminderWhen } from "./messageReminder";
 
 /** The eleven reactions in the drawer's first rows, in order. The twelfth place opens the rest. */
 export const QUICK_REACTIONS = ["👍", "👎", "❤️", "😂", "🎉", "😮", "🔥", "👏", "🙏", "🤔", "👀"] as const;
@@ -18,6 +19,12 @@ export const MORE_REACTIONS = [
 export type MessageMenuActions = {
   react?: (emoji: string) => void;
   reply?: () => void;
+  /** Open the in-sheet reminder picker to schedule a one-shot self-destructing reminder for this message. */
+  remind?: {
+    preview?: string;
+    autoDelete?: boolean;
+    schedule: (when: ReminderWhen) => Promise<void> | void;
+  };
   /** Fork the chat from here: one choice, or two in the person's own Main chat. */
   fork?: () => void;
   mainFork?: () => void;
@@ -77,6 +84,7 @@ export function messageMenuGroups(target: MessageMenuTarget): MenuItem[][] {
   }
   const chat: MenuItem[] = [];
   if (a.reply) chat.push({ id: "reply", label: "Reply", run: a.reply });
+  if (a.remind) chat.push({ id: "remind", label: "Remind me", run: () => {} });
   if (a.mainFork) chat.push({ id: "main-fork", label: "Fork in Main chat", disabled: a.busy, run: a.mainFork });
   if (a.fork) chat.push({ id: "fork", label: a.mainFork ? "Fork as new chat" : "Fork from here", disabled: a.busy, run: a.fork });
   if (a.markUnread) chat.push({ id: "unread", label: "Mark unread", run: a.markUnread });

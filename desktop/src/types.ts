@@ -1538,6 +1538,10 @@ export type ChatSchedule = {
   followUp?: boolean;
   /** Owner-approved opt-in: lets this routine create Ready tasks assigned to a bot. */
   allowReadyTasks?: boolean;
+  /** On a one-time routine: delete the routine automatically after its scheduled run completes ("routine-self-destruct-v1"). */
+  deleteAfterRun?: boolean;
+  /** Timestamp when a completed self-destructing one-time routine is scheduled to be removed. */
+  deleteAfterRunAt?: number;
 };
 export type Cadence =
   | { kind: "once"; date: string; time: string }
@@ -1578,6 +1582,8 @@ export type RoutineInput = {
   notifyChannels?: ChannelNotifyTarget[] | null;
   /** Owner-approved opt-in: lets this routine create Ready tasks assigned to a bot. */
   allowReadyTasks?: boolean;
+  /** On a one-time routine: delete the routine automatically after its scheduled run completes ("routine-self-destruct-v1"). */
+  deleteAfterRun?: boolean;
 };
 export type UsageTotals = {
   turns: number;

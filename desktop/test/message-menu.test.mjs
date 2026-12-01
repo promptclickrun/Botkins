@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { firstEmoji, MORE_REACTIONS, messageMenuGroups, QUICK_REACTIONS } from "../src/messageMenu.ts";
+import { buildMessageReminderInput, reminderPresets, validateReminderDateTime } from "../src/messageReminder.ts";
 
 const nothing = () => {};
 const ids = (actions, extra = {}) => messageMenuGroups({ actions, ...extra }).map((group) => group.map((item) => item.id));
@@ -72,4 +73,50 @@ test("the phone offers the same reactions", { skip: !existsSync(new URL("../../m
   assert.deepEqual(list("QUICK_REACTIONS"), QUICK_REACTIONS);
   assert.deepEqual(list("MORE_REACTIONS"), MORE_REACTIONS);
   assert.equal(QUICK_REACTIONS.length, 11, "two rows of six with the place that opens more");
+});
+
+test("Remind me sits right after Reply in the chat group and builds a self-destructing one-time routine", () => {
+  const actions = { reply: nothing, remind: { schedule: nothing }, fork: nothing, copy: nothing };
+  assert.deepEqual(ids(actions), [["reply", "remind", "fork"], ["copy"]]);
+  const item = messageMenuGroups({ actions }).flat().find((entry) => entry.id === "remind");
+  assert.equal(item?.label, "Remind me");
+
+  const now = new Date(2026, 11, 1, 14, 30, 0, 0);
+  const presets = reminderPresets(now);
+  assert.deepEqual(
+    presets.map((p) => [p.id, p.label, p.date, p.time]),
+    [
+      ["1h", "1 hour", "2026-12-01", "15:30"],
+      ["4h", "4 hours", "2026-12-01", "18:30"],
+      ["8h", "8 hours", "2026-12-01", "22:30"],
+      ["tomorrow-9am", "Tomorrow at 9am", "2026-12-02", "09:00"],
+      ["tomorrow-4pm", "Tomorrow at 4pm", "2026-12-02", "16:00"],
+    ],
+  );
+  assert.equal(validateReminderDateTime("2026-12-01", "14:00", now).ok, false);
+  assert.equal(validateReminderDateTime("2026-12-01", "15:00", now).ok, true);
+
+  const direct = buildMessageReminderInput({
+    chat: { id: "c1", title: "Release prep", botId: "alfie" },
+    message: { role: "assistant", text: "Check TestFlight build 49 after upload.", time: now.getTime(), botId: "alfie" },
+    when: { date: "2026-12-02", time: "09:00" },
+    timezone: "America/Chicago",
+  });
+  assert.equal(direct.botId, "alfie");
+  assert.deepEqual(direct.cadence, { kind: "once", date: "2026-12-02", time: "09:00" });
+  assert.deepEqual(direct.deliver, { to: "chat", chatId: "c1" });
+  assert.equal(direct.notify, true);
+  assert.equal(direct.deleteAfterRun, true);
+  assert.match(direct.prompt, /Release prep/);
+  assert.match(direct.prompt, /Check TestFlight build 49/);
+
+  // Shared/group chats route the private reminder to the person's 1:1 chat with the bot.
+  const group = buildMessageReminderInput({
+    chat: { id: "g1", title: "Team room", botId: "alfie", botIds: ["alfie", "glory"] },
+    message: { role: "user", text: "Review PR #470", time: now.getTime() },
+    when: { date: "2026-12-02", time: "16:00" },
+    timezone: "America/Chicago",
+  });
+  assert.deepEqual(group.deliver, { to: "chat" });
+  assert.equal(group.deleteAfterRun, true);
 });

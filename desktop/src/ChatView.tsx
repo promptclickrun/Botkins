@@ -74,6 +74,7 @@ import { thoughtParts, type IslandUpdate } from "./island";
 import { clearReadingError, readAloud, useReading } from "./voice";
 import MessageDrawer from "./MessageDrawer";
 import type { MessageMenuTarget } from "./messageMenu";
+import { buildMessageReminderInput, formatReminderConfirmation, reminderExcerpt } from "./messageReminder";
 import {
   formatAsPlainText,
   formatForIMessage,
@@ -774,6 +775,8 @@ function ChatViewBody({
   };
   // What a message's drawer offers (MessageDrawer.tsx, messageMenu.ts). A reaction is sent at once.
   const reactionsOn = !state.remote?.using || state.remote.using.capabilities.includes("message-reactions-v1");
+  const canRemind = teamCan(state, "today", "create");
+  const selfDestructOn = !state.remote?.using || state.remote.using.capabilities.includes("routine-self-destruct-v1");
   const me = state.team && "me" in state.team ? "member:" + state.team.me.memberId : "owner";
   const reactNow = async (index: number, time: number | null, emoji: string) => {
     try {
@@ -805,6 +808,24 @@ function ChatViewBody({
       actions: {
         react: index >= 0 && reactionsOn ? (emoji) => void reactNow(index, m.time ?? null, emoji) : undefined,
         reply: m.text ? () => act.reply(m) : undefined,
+        remind:
+          canRemind && index >= 0
+            ? {
+                preview: reminderExcerpt(m.text, 120),
+                autoDelete: selfDestructOn,
+                schedule: async (when) => {
+                  const input = buildMessageReminderInput({
+                    chat,
+                    message: m,
+                    when,
+                    botId: m.botId ?? bot.id,
+                    deleteAfterRun: selfDestructOn,
+                  });
+                  await window.botkins.createRoutine(input);
+                  setNotice(formatReminderConfirmation(when.date, when.time));
+                },
+              }
+            : undefined,
         fork: index >= 0 && !group ? () => act.fork(index) : undefined,
         forkLabel,
         newChatFork: index >= 0 && ownMain ? () => void forkThread(index).catch((e) => setNotice(e.message)) : undefined,

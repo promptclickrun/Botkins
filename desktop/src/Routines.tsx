@@ -490,6 +490,7 @@ export default function RoutinesPage({
                             <span className="row-sub">
                               {cadenceSummary(i.entry.cadence)} · {i.bot?.name}
                               {deliveryLabel(i.entry.deliver) && " · " + deliveryLabel(i.entry.deliver)}
+                              {i.entry.deleteAfterRun && " · Deletes after running"}
                               {notifyNote && " · " + notifyNote}
                             </span>
                           </span>
@@ -695,7 +696,13 @@ function RoutineDetail({
                 {cadenceSummary(entry.cadence)} · {entry.timezone}
               </span>
               <span className="row-sub wrap">
-                {[deliveryLabel(entry.deliver) || "Result stays in the routine chat", notifyNote].filter(Boolean).join(" · ")}
+                {[
+                  deliveryLabel(entry.deliver) || "Result stays in the routine chat",
+                  entry.deleteAfterRun ? "Deletes after running" : null,
+                  notifyNote,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
               </span>
             </span>
           </div>
@@ -882,6 +889,7 @@ function RoutineEditor({
   const followUpId = useId();
   const notifyId = useId();
   const readyTasksId = useId();
+  const deleteAfterRunId = useId();
   const [bot, setBot] = useState(item?.chat.botId ?? botId);
   const [name, setName] = useState(item?.entry.name ?? "");
   const [prompt, setPrompt] = useState(item?.entry.prompt ?? "");
@@ -890,12 +898,14 @@ function RoutineEditor({
   const using = state.remote?.using;
   const scriptsAllowed = (!using || !!using.capabilities?.includes("routine-scripts-v1")) && !using?.member;
   const modelsAllowed = !using || !!using.capabilities?.includes("routine-models-v1");
+  const selfDestructAllowed = !using || !!using.capabilities?.includes("routine-self-destruct-v1");
   const [runs, setRuns] = useState<"instructions" | "script">(item?.entry.script ? "script" : "instructions");
   const [script, setScript] = useState(item?.entry.script ?? "");
   const [followUp, setFollowUp] = useState(item?.entry.followUp === true);
   // The routine's own model; undefined uses the Default routines model.
   const [model, setModel] = useState<ModelChoice | undefined>(item?.chat.model);
   const [allowReadyTasks, setAllowReadyTasks] = useState(item?.entry.allowReadyTasks === true);
+  const [deleteAfterRun, setDeleteAfterRun] = useState(item?.entry.deleteAfterRun === true);
   // The owner's Channel Hooks as notification destinations ("channel-notify-v1").
   const channelsAllowed = canPickChannels(state);
   const savedChannels = item?.entry.notifyChannels ?? [];
@@ -972,6 +982,11 @@ function RoutineEditor({
               : {}),
             ...(scripted ? { script, followUp } : item?.entry.script ? { script: null } : {}),
             ...(!using?.member && { allowReadyTasks }),
+            ...(selfDestructAllowed && cadence.kind === "once"
+              ? { deleteAfterRun }
+              : item?.entry.deleteAfterRun
+                ? { deleteAfterRun: false }
+                : {}),
             ...(channelsAllowed && (item ? channelsChanged : channels.length > 0) && { notifyChannels: channels.length ? channels : null }),
             ...(modelsAllowed && modelChanged && { model: model ?? null }),
           };
@@ -1217,6 +1232,22 @@ function RoutineEditor({
               </small>
               <ChannelTargetsPicker destinations={channelDestinations.list} loaded={channelDestinations.loaded} value={channels} onChange={setChannels} />
             </fieldset>
+          )}
+          {selfDestructAllowed && cadence.kind === "once" && (
+            <div className="routine-notify">
+              <GlassSwitch
+                id={deleteAfterRunId}
+                aria-label="Delete after running"
+                checked={deleteAfterRun}
+                onCheckedChange={setDeleteAfterRun}
+              />
+              <label htmlFor={deleteAfterRunId}>
+                Delete after running
+                <small className="muted">
+                  Removes this one-time routine automatically once it finishes delivering.
+                </small>
+              </label>
+            </div>
           )}
           {!using?.member && (
             <div className="routine-notify">

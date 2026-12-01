@@ -8,9 +8,13 @@ import {
   Activity,
   AlertCircle,
   AlignLeft,
+  Bell,
+  CalendarClock,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Clock,
   Copy,
   FileCode2,
   FileText,
@@ -29,12 +33,14 @@ import {
 } from "lucide-react";
 import { COPY_FORMATS, type CopyFormat } from "./messageExport";
 import { firstEmoji, MORE_REACTIONS, messageMenuGroups, QUICK_REACTIONS, sentLine, type MessageMenuTarget } from "./messageMenu";
+import { defaultCustomReminder, localDay, reminderPresets, validateReminderDateTime, type ReminderWhen } from "./messageReminder";
 import "./messagedrawer.css";
 
 const ICONS: Record<string, LucideIcon> = {
   "save-card-image": ImageDown,
   activity: Activity,
   reply: Reply,
+  remind: Bell,
   fork: GitFork,
   "new-fork": GitFork,
   unread: MailPlus,
@@ -54,9 +60,14 @@ const FORMAT_ICONS: Record<CopyFormat, LucideIcon> = {
 const HOLD_MS = 350;
 
 export default function MessageDrawer({ target, close }: { target: MessageMenuTarget; close: () => void }) {
+  const [view, setView] = useState<"menu" | "remind">("menu");
   const [more, setMore] = useState(false);
   const [typed, setTyped] = useState("");
   const [showFormats, setShowFormats] = useState(false);
+  const [customDate, setCustomDate] = useState(() => defaultCustomReminder().date);
+  const [customTime, setCustomTime] = useState(() => defaultCustomReminder().time);
+  const [remindError, setRemindError] = useState("");
+  const [savingRemind, setSavingRemind] = useState(false);
   const sheet = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const before = useRef<Element | null>(null);
@@ -87,9 +98,36 @@ export default function MessageDrawer({ target, close }: { target: MessageMenuTa
     }, HOLD_MS);
   };
   const react = target.actions.react;
+  const remind = target.actions.remind;
   const run = (action: () => void) => {
     close();
     action();
+  };
+  const openRemind = () => {
+    const def = defaultCustomReminder();
+    setCustomDate(def.date);
+    setCustomTime(def.time);
+    setRemindError("");
+    setView("remind");
+    requestAnimationFrame(() => sheet.current?.focus());
+  };
+  const submitReminder = async (when: ReminderWhen) => {
+    if (!remind || savingRemind) return;
+    const check = validateReminderDateTime(when.date, when.time);
+    if (!check.ok) {
+      setRemindError(check.error);
+      return;
+    }
+    setSavingRemind(true);
+    setRemindError("");
+    try {
+      await remind.schedule(when);
+      close();
+    } catch (err) {
+      setRemindError(String((err as Error)?.message ?? err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ""));
+    } finally {
+      setSavingRemind(false);
+    }
   };
   const send = (emoji: string) => react && run(() => react(emoji));
   const take = (text: string) => {
@@ -102,11 +140,16 @@ export default function MessageDrawer({ target, close }: { target: MessageMenuTa
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      close();
+      if (view === "remind") {
+        setView("menu");
+        setRemindError("");
+      } else {
+        close();
+      }
       return;
     }
     if (e.key !== "Tab") return;
-    const all = [...(sheet.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input") ?? [])];
+    const all = [...(sheet.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled)") ?? [])];
     const at = all.indexOf(document.activeElement as HTMLElement);
     const next = e.shiftKey ? (at <= 0 ? all.length - 1 : at - 1) : at === all.length - 1 ? 0 : at + 1;
     e.preventDefault();
@@ -117,6 +160,90 @@ export default function MessageDrawer({ target, close }: { target: MessageMenuTa
       {emoji}
     </button>
   );
+  if (view === "remind" && remind) {
+    const presets = reminderPresets();
+    const minDate = localDay(new Date());
+    return (
+      <div className="md-layer" onKeyDown={keys}>
+        <div className="md-scrim" aria-hidden="true" onMouseDown={close} />
+        <div className="md-sheet" role="dialog" aria-modal="true" aria-label="Remind me" ref={sheet} tabIndex={-1}>
+          <i className="md-grabber" aria-hidden="true" />
+          <div className="md-remind-head">
+            <button type="button" className="md-back" onClick={() => setView("menu")} disabled={savingRemind}>
+              <ChevronLeft size={16} aria-hidden="true" />
+              Back
+            </button>
+            <span className="md-remind-title">Remind me</span>
+            <span className="md-remind-spacer" aria-hidden="true" />
+          </div>
+          {remind.preview && <p className="md-remind-quote">“{remind.preview}”</p>}
+          <div className="md-group" role="group" aria-label="Quick reminder times">
+            {presets.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                className="md-row"
+                disabled={savingRemind}
+                onClick={() => void submitReminder({ date: preset.date, time: preset.time })}
+              >
+                <Clock size={18} aria-hidden="true" />
+                <span className="md-row-label">{preset.label}</span>
+                <span className="md-row-hint">{preset.detail}</span>
+              </button>
+            ))}
+          </div>
+          <form
+            className="md-group md-custom"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submitReminder({ date: customDate, time: customTime });
+            }}
+          >
+            <div className="md-custom-head">
+              <CalendarClock size={16} aria-hidden="true" />
+              <span>Pick date &amp; time</span>
+            </div>
+            <div className="md-custom-fields">
+              <label className="md-custom-field">
+                <span>Date</span>
+                <input
+                  type="date"
+                  value={customDate}
+                  min={minDate}
+                  disabled={savingRemind}
+                  onChange={(e) => {
+                    setCustomDate(e.target.value);
+                    if (remindError) setRemindError("");
+                  }}
+                />
+              </label>
+              <label className="md-custom-field">
+                <span>Time</span>
+                <input
+                  type="time"
+                  value={customTime}
+                  disabled={savingRemind}
+                  onChange={(e) => {
+                    setCustomTime(e.target.value);
+                    if (remindError) setRemindError("");
+                  }}
+                />
+              </label>
+            </div>
+            {remindError && <p className="md-remind-error" role="alert">{remindError}</p>}
+            <button type="submit" className="btn primary md-custom-submit" disabled={savingRemind || !customDate || !customTime}>
+              {savingRemind ? "Setting reminder…" : "Set reminder"}
+            </button>
+          </form>
+          <p className="md-time">
+            {remind.autoDelete === false
+              ? "Creates a one-time routine to remind you about this message."
+              : "Creates a one-time routine that deletes itself after reminding you."}
+          </p>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="md-layer" onKeyDown={keys}>
       <div className="md-scrim" aria-hidden="true" onMouseDown={close} />
@@ -224,12 +351,19 @@ export default function MessageDrawer({ target, close }: { target: MessageMenuTa
                   </Fragment>
                 );
               }
+              const isRemind = item.id === "remind";
               return (
-                <button key={item.id} type="button" className={"md-row" + (item.tone === "danger" ? " danger" : "")} disabled={item.disabled} onClick={() => run(item.run)}>
+                <button
+                  key={item.id}
+                  type="button"
+                  className={"md-row" + (item.tone === "danger" ? " danger" : "")}
+                  disabled={item.disabled}
+                  onClick={() => (isRemind ? openRemind() : run(item.run))}
+                >
                   <Icon size={18} aria-hidden="true" />
                   <span className="md-row-label">{item.label}</span>
                   {item.subtitle && <span className={"md-row-hint" + (item.tone === "danger" ? " danger" : "")}>{item.subtitle}</span>}
-                  {item.id === "activity" && <ChevronRight size={15} className="md-row-chevron" aria-hidden="true" />}
+                  {(item.id === "activity" || isRemind) && <ChevronRight size={15} className="md-row-chevron" aria-hidden="true" />}
                 </button>
               );
             })}

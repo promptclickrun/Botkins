@@ -5,6 +5,7 @@
 // sent. A reaction is one click: it is sent at once and the drawer closes.
 
 import type { CopyFormat } from "./messageExport";
+import type { ReminderWhen } from "./messageReminder";
 
 /** The eleven reactions in the drawer's first rows, in order. The twelfth place opens the rest. */
 export const QUICK_REACTIONS = ["👍", "👎", "❤️", "😂", "🎉", "😮", "🔥", "👏", "🙏", "🤔", "👀"];
@@ -19,6 +20,12 @@ export const MORE_REACTIONS = [
 export type MessageMenuActions = {
   react?: (emoji: string) => void;
   reply?: () => void;
+  /** Open the in-drawer reminder picker to schedule a one-shot self-destructing reminder for this message. */
+  remind?: {
+    preview?: string;
+    autoDelete?: boolean;
+    schedule: (when: ReminderWhen) => Promise<void> | void;
+  };
   /** Fork the chat from here; in the person's own Main chat, a second choice forks it as a new chat. */
   fork?: () => void;
   forkLabel?: string;
@@ -68,6 +75,7 @@ export function messageMenuGroups(target: MessageMenuTarget): MenuItem[][] {
   }
   const chat: MenuItem[] = [];
   if (a.reply) chat.push({ id: "reply", label: "Reply", run: a.reply });
+  if (a.remind) chat.push({ id: "remind", label: "Remind me", run: () => {} });
   if (a.fork) chat.push({ id: "fork", label: a.forkLabel ?? "Fork from here", disabled: a.busy, run: a.fork });
   if (a.newChatFork) chat.push({ id: "new-fork", label: "Fork as new chat", disabled: a.busy, run: a.newChatFork });
   if (a.markUnread) chat.push({ id: "unread", label: "Mark unread", run: a.markUnread });
