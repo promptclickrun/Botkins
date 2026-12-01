@@ -67,6 +67,7 @@ export const A2UI_BOTKINS_COMPONENTS = new Set([
   "Table",
   "TaskCard",
   "ApprovalCard",
+  "NutritionFacts",
 ]);
 
 export const A2UI_BASIC_ICONS = new Set([
@@ -675,7 +676,36 @@ const BOTKINS_COMPONENT_ALLOWED_PROPS = {
   Table: new Set([...COMMON_PROPS, "title", "columns", "rows", "emptyText"]),
   TaskCard: new Set([...COMMON_PROPS, "title", "summary", "status", "priority", "botName", "due", "child", "action", "actionLabel"]),
   ApprovalCard: new Set([...COMMON_PROPS, "title", "summary", "status", "risk", "approveLabel", "rejectLabel", "approveAction", "rejectAction", "child"]),
+  NutritionFacts: new Set([...COMMON_PROPS, "title", "subtitle", "servings", "servingSize", "calories", "nutrients", "vitamins", "footnote"]),
 };
+
+const NUTRITION_ROW_KEYS = new Set(["name", "amount", "dailyValue", "indent", "bold"]);
+
+function validateNutritionRows(rows, where) {
+  if (isPlainObject(rows) && ("@path" in rows || "@call" in rows)) {
+    validateDynamic(rows, "any", where);
+    return;
+  }
+  if (!Array.isArray(rows)) throw new Error(`${where} must be an array of rows or {"@path": "..."}.`);
+  if (rows.length > 40) throw new Error(`${where} allows at most 40 rows.`);
+  rows.forEach((row, i) => {
+    const rw = `${where}[${i}]`;
+    if (!isPlainObject(row)) throw new Error(`${rw} must be an object.`);
+    for (const k of Object.keys(row)) {
+      if (!NUTRITION_ROW_KEYS.has(k)) throw new Error(`${rw} has unknown property "${k}".`);
+    }
+    if (row.name === undefined) throw new Error(`${rw} requires "name".`);
+    validateDynamic(row.name, "string", `${rw}.name`);
+    for (const k of ["amount", "dailyValue"]) {
+      if (row[k] === undefined || (typeof row[k] === "number" && Number.isFinite(row[k]))) continue;
+      validateDynamic(row[k], "string", `${rw}.${k}`);
+    }
+    if (row.indent !== undefined && (!Number.isInteger(row.indent) || row.indent < 0 || row.indent > 2)) {
+      throw new Error(`${rw}.indent must be 0, 1 or 2.`);
+    }
+    if (row.bold !== undefined && typeof row.bold !== "boolean") throw new Error(`${rw}.bold must be a boolean.`);
+  });
+}
 
 const JUSTIFY_VALUES = new Set(["start", "center", "end", "spaceBetween", "spaceAround", "spaceEvenly", "stretch"]);
 const ALIGN_VALUES = new Set(["start", "center", "end", "stretch"]);
@@ -779,6 +809,18 @@ function validateBotkinsComponent(comp, where) {
       }
       if (comp.action !== undefined) validateAction(comp.action, where);
       if (comp.actionLabel !== undefined) validateDynamic(comp.actionLabel, "string", `${where}.actionLabel`);
+      break;
+    case "NutritionFacts":
+      for (const k of ["title", "subtitle", "servings", "servingSize", "footnote"]) {
+        if (comp[k] !== undefined) validateDynamic(comp[k], "string", `${where}.${k}`);
+      }
+      if (comp.calories === undefined) throw new Error(`${where} (NutritionFacts) requires "calories".`);
+      if (!(typeof comp.calories === "number" && Number.isFinite(comp.calories))) {
+        validateDynamic(comp.calories, "string", `${where}.calories`);
+      }
+      if (comp.nutrients === undefined) throw new Error(`${where} (NutritionFacts) requires "nutrients".`);
+      validateNutritionRows(comp.nutrients, `${where}.nutrients`);
+      if (comp.vitamins !== undefined) validateNutritionRows(comp.vitamins, `${where}.vitamins`);
       break;
     case "ApprovalCard":
       if (comp.title === undefined) throw new Error(`${where} (ApprovalCard) requires "title".`);
@@ -1583,6 +1625,54 @@ export function resolveDynamicNumber(value, dataModel, ctx = {}) {
 
 export function resolveDynamicBoolean(value, dataModel, ctx = {}) {
   return coerceBool(resolveDynamicValue(value, dataModel, ctx));
+}
+
+function nutritionText(v, dataModel, ctx) {
+  if (typeof v === "number" && Number.isFinite(v)) return String(v);
+  if (v === undefined || v === null) return "";
+  const r = resolveDynamicValue(v, dataModel, ctx);
+  if (typeof r === "number" && Number.isFinite(r)) return String(r);
+  return typeof r === "string" ? r.trim() : "";
+}
+
+function nutritionRows(raw, dataModel, ctx, allowBold) {
+  const rows = isPlainObject(raw) ? resolveDynamicValue(raw, dataModel, ctx) : raw;
+  if (!Array.isArray(rows)) return [];
+  const out = [];
+  for (const row of rows.slice(0, 40)) {
+    if (!isPlainObject(row)) continue;
+    const name = nutritionText(row.name, dataModel, ctx);
+    if (!name) continue;
+    const indent = Number.isInteger(row.indent) ? Math.max(0, Math.min(2, row.indent)) : 0;
+    let dailyValue = nutritionText(row.dailyValue, dataModel, ctx);
+    if (dailyValue && /^\d+(\.\d+)?$/.test(dailyValue)) dailyValue += "%";
+    out.push({
+      name,
+      amount: nutritionText(row.amount, dataModel, ctx),
+      dailyValue,
+      indent,
+      bold: allowBold && (typeof row.bold === "boolean" ? row.bold : indent === 0),
+    });
+  }
+  return out;
+}
+
+/**
+ * Normalizes a NutritionFacts component into plain strings and rows for renderers and text fallback.
+ * Numeric `dailyValue` entries get a "%" suffix; `bold` defaults to true for top-level nutrients.
+ */
+export function resolveNutritionFacts(comp, dataModel, ctx = {}) {
+  const title = nutritionText(comp?.title, dataModel, ctx);
+  return {
+    title: title || "Nutrition Facts",
+    subtitle: nutritionText(comp?.subtitle, dataModel, ctx),
+    servings: nutritionText(comp?.servings, dataModel, ctx),
+    servingSize: nutritionText(comp?.servingSize, dataModel, ctx),
+    calories: nutritionText(comp?.calories, dataModel, ctx),
+    nutrients: nutritionRows(comp?.nutrients, dataModel, ctx, true),
+    vitamins: nutritionRows(comp?.vitamins, dataModel, ctx, false),
+    footnote: nutritionText(comp?.footnote, dataModel, ctx),
+  };
 }
 
 export function resolveDynamicStringList(value, dataModel, ctx = {}) {
@@ -2439,6 +2529,19 @@ export function summarizeA2uiSurface(surface) {
           });
         }
         if (c.child) visit(c.child, ctx, depth + 1);
+        break;
+      }
+      case "NutritionFacts": {
+        const nf = resolveNutritionFacts(c, data, ctx);
+        lines.push(nf.subtitle ? `${nf.title}: ${nf.subtitle}` : nf.title);
+        if (nf.servings) lines.push(nf.servings);
+        if (nf.servingSize) lines.push(`Serving size: ${nf.servingSize}`);
+        if (nf.calories) lines.push(`Calories: ${nf.calories}`);
+        for (const row of [...nf.nutrients, ...nf.vitamins]) {
+          const amt = row.amount ? ` ${row.amount}` : "";
+          const dv = row.dailyValue ? ` (${row.dailyValue} DV)` : "";
+          lines.push(`${"  ".repeat(row.indent)}${row.name}${amt}${dv}`);
+        }
         break;
       }
       case "ApprovalCard": {

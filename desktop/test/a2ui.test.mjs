@@ -2036,3 +2036,45 @@ test("Botkins catalog openSpace: schema, validation, render_ui docs, deep-link p
   assert.equal(res.rendererFunctionResponse.error, undefined);
   assert.deepEqual(calls, [{ space: "s_mf5nguxqz5", panel: "morning-brief" }]);
 });
+
+test("NutritionFacts validates rows, rejects bad rows, and summarizes as a text label", () => {
+  const msg = {
+    version: "1.0",
+    createSurface: {
+      surfaceId: "nf-1",
+      catalogId: A2UI_BOTKINS_CATALOG_ID,
+      dataModel: { kcal: 222 },
+      components: [
+        {
+          id: "root",
+          component: "NutritionFacts",
+          subtitle: "Homemade Maple Dijon Dressing",
+          servings: "Approximately 4.9 servings per recipe",
+          servingSize: "50 g",
+          calories: { "@path": "/kcal" },
+          nutrients: [
+            { name: "Total Fat", amount: "22.4 g", dailyValue: 29 },
+            { name: "Saturated Fat", amount: "3.1 g", dailyValue: "16%", indent: 1 },
+            { name: "Trans Fat", amount: "0 g", indent: 1 },
+          ],
+          vitamins: [{ name: "Iron", amount: "0.3 mg", dailyValue: 2 }],
+        },
+      ],
+    },
+  };
+  assert.equal(validateA2uiMessages([msg]).length, 1);
+  const surface = applyA2uiMessages([], [msg], { botId: "bot-1" }).surfaces.get("nf-1");
+  const { lines } = summarizeA2uiSurface(surface);
+  assert.ok(lines.includes("Nutrition Facts: Homemade Maple Dijon Dressing"));
+  assert.ok(lines.includes("Calories: 222"));
+  assert.ok(lines.includes("Total Fat 22.4 g (29% DV)"));
+  assert.ok(lines.includes("  Saturated Fat 3.1 g (16% DV)"));
+  assert.ok(lines.includes("  Trans Fat 0 g"));
+
+  const bad = (nutrients) => () =>
+    validateA2uiMessages([{ ...msg, createSurface: { ...msg.createSurface, components: [{ ...msg.createSurface.components[0], nutrients }] } }]);
+  assert.throws(bad([{ amount: "1 g" }]), /requires "name"/);
+  assert.throws(bad([{ name: "Fat", indent: 3 }]), /indent must be 0, 1 or 2/);
+  assert.throws(bad([{ name: "Fat", color: "red" }]), /unknown property "color"/);
+  assert.throws(bad("Fat"), /must be an array/);
+});
