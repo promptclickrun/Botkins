@@ -9,13 +9,31 @@ struct WatchSnapshot: Codable {
   let at: Double
   let computer: WatchComputer?
   let bot: WatchBot?
+  /// Every Botkin a session row names, primary first. Missing from older iPhones.
+  let bots: [WatchBot]?
+  /// Recent one-to-one chats across visible Botkins, newest first. Missing from older iPhones.
+  let sessions: [WatchSessionRow]?
   let chat: WatchChat?
   let voice: WatchVoice
 
   enum CodingKeys: String, CodingKey {
     case version = "protocol"
-    case revision, at, computer, bot, chat, voice
+    case revision, at, computer, bot, bots, sessions, chat, voice
   }
+
+  func botFor(_ id: String?) -> WatchBot? {
+    guard let id else { return nil }
+    if bot?.id == id { return bot }
+    return bots?.first { $0.id == id }
+  }
+}
+
+struct WatchSessionRow: Codable, Identifiable {
+  let id: String
+  let botId: String
+  let title: String
+  let updatedAt: Double
+  let activity: String
 }
 
 struct WatchComputer: Codable {
@@ -40,6 +58,7 @@ struct WatchBot: Codable {
 
 struct WatchChat: Codable {
   let id: String
+  let botId: String?
   let title: String
   let updatedAt: Double
   let activity: String
@@ -139,6 +158,8 @@ extension WatchSnapshot {
     at: 0,
     computer: nil,
     bot: nil,
+    bots: nil,
+    sessions: nil,
     chat: nil,
     voice: WatchVoice(status: "idle", sessionId: nil, chatId: nil, muted: false, push: false, problem: nil, level: 0)
   )

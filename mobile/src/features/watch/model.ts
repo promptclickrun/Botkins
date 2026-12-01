@@ -1,5 +1,5 @@
 // The small, versioned state sent from iPhone to the companion Watch app. Pure logic keeps it easy
-// to prove that one bot, one host and bounded chat text cross the device boundary.
+// to prove that one host, its visible Botkins' recent sessions and bounded chat text cross the device boundary.
 import type { Bot, BotkinLook, ChatSummary, Message } from "@/link/types";
 import { lookOf } from "@/data/botLook";
 import { chatForTap } from "@/features/chat/habits";
@@ -30,17 +30,24 @@ export type WatchBot = {
 export type WatchMessage = { id: string; who: "you" | "bot"; text: string; at?: number; final: boolean };
 export type WatchChat = {
   id: string;
+  botId: string;
   title: string;
   updatedAt: number;
   activity: string;
   messages: WatchMessage[];
 };
+/** One row of the Watch's Sessions page: a recent one-to-one chat of any visible Botkin. */
+export type WatchSessionRow = { id: string; botId: string; title: string; updatedAt: number; activity: string };
 export type WatchSnapshot = {
   protocol: typeof WATCH_PROTOCOL;
   revision: number;
   at: number;
   computer: { id: string; name: string; online: boolean } | null;
+  /** The primary Watch Botkin: the one Start session talks to. */
   bot: WatchBot | null;
+  /** Every Botkin a session row names, primary first. */
+  bots: WatchBot[];
+  sessions: WatchSessionRow[];
   chat: WatchChat | null;
   voice: WatchVoice;
 };
@@ -51,7 +58,31 @@ export type WatchSnapshotInput = {
   voice?: Partial<WatchVoice>;
   /** Keep the active voice conversation visible even if a newer chat is opened on iPhone. */
   chatId?: string;
+  /** The Botkin picked in Settings › Apple Watch for this computer. */
+  primaryId?: string | null;
 };
+
+export const WATCH_SESSION_LIMIT = 12;
+
+/** The primary Watch Botkin: the picked one while it is still visible, else the first visible one. */
+export function watchPrimaryBot<T extends Pick<Bot, "id" | "hidden">>(bots: readonly T[] | undefined, primaryId?: string | null): T | undefined {
+  const visible = (bots ?? []).filter((bot) => !bot.hidden);
+  return (primaryId ? visible.find((bot) => bot.id === primaryId) : undefined) ?? visible[0];
+}
+
+/** A chat the Watch can talk in: one Botkin, one-to-one, not a panel, routine or dispatch chat. */
+export function watchTalkable(chat: ChatSummary) {
+  return !chat.botIds && !chat.panelId && !chat.hostDispatch && !chat.schedules?.some((schedule) => schedule.routine);
+}
+
+/** Recent sessions across every visible Botkin, newest first. */
+export function watchSessions(chats: readonly ChatSummary[] | undefined, bots: readonly Pick<Bot, "id" | "hidden">[] | undefined, keep?: string): ChatSummary[] {
+  const visible = new Set((bots ?? []).filter((bot) => !bot.hidden).map((bot) => bot.id));
+  return (chats ?? [])
+    .filter((chat) => visible.has(chat.botId) && watchTalkable(chat) && (chat.id === keep || (!chat.archived && chat.count > 0)))
+    .sort((a, b) => b.time - a.time)
+    .slice(0, WATCH_SESSION_LIMIT);
+}
 
 const clip = (text: unknown, max = WATCH_TEXT_LIMIT) => {
   if (typeof text !== "string") return "";
@@ -97,24 +128,20 @@ function visibleMessages(view: ChatView | undefined, chat: ChatSummary): WatchMe
   }];
 }
 
-/** One bounded Watch view, with no pairing fields or unrelated bot/host data. */
-export function watchSnapshotOf({ state, revision, voice = {}, chatId }: WatchSnapshotInput): WatchSnapshot {
+/** One bounded Watch view, with no pairing fields or unrelated host data. */
+export function watchSnapshotOf({ state, revision, voice = {}, chatId, primaryId }: WatchSnapshotInput): WatchSnapshot {
   const pairing = state.pairing;
   const bots = state.parts.bots ?? [];
-  const primary = bots.find((bot) => !bot.hidden);
+  const primary = watchPrimaryBot(bots, primaryId);
+  const visible = new Set(bots.filter((bot) => !bot.hidden).map((bot) => bot.id));
   const selectedId = chatId ?? (primary ? chatForTap(state.parts.chats ?? [], primary.id, "latest")?.id : undefined);
-  const summary = state.parts.chats?.find((chat) =>
-    chat.id === selectedId &&
-    !!primary &&
-    chat.botId === primary.id &&
-    !chat.botIds &&
-    !chat.panelId &&
-    !chat.schedules?.some((schedule) => schedule.routine),
-  );
+  const summary = state.parts.chats?.find((chat) => chat.id === selectedId && visible.has(chat.botId) && watchTalkable(chat));
+  const chatBot = summary ? bots.find((bot) => bot.id === summary.botId) : undefined;
   const view = summary ? state.chats[summary.id] : undefined;
-  const chat: WatchChat | null = primary && summary ? {
+  const chat: WatchChat | null = chatBot && summary ? {
     id: summary.id,
-    title: clip(summary.title, 300) || primary.name,
+    botId: summary.botId,
+    title: clip(summary.title, 300) || chatBot.name,
     updatedAt: summary.time,
     activity: activityLabel(chatActivity(state.parts.live, summary.id)),
     messages: visibleMessages(view, summary),
@@ -128,12 +155,22 @@ export function watchSnapshotOf({ state, revision, voice = {}, chatId }: WatchSn
       final: false,
     }].slice(-WATCH_MESSAGE_LIMIT);
   }
+  const sessions = watchSessions(state.parts.chats, bots, chat?.id).map((item) => ({
+    id: item.id,
+    botId: item.botId,
+    title: clip(item.title, 120) || bots.find((bot) => bot.id === item.botId)?.name || "Chat",
+    updatedAt: item.time,
+    activity: activityLabel(chatActivity(state.parts.live, item.id)),
+  }));
+  const named = new Set([primary?.id, chat?.botId, ...sessions.map((item) => item.botId)]);
   return {
     protocol: WATCH_PROTOCOL,
     revision,
     at: Date.now(),
     computer: pairing ? { id: pairing.serverId, name: clip(pairing.name, 160), online: state.link === "online" } : null,
     bot: primary ? watchBot(primary) : null,
+    bots: [...(primary ? [primary] : []), ...bots.filter((bot) => bot !== primary && !bot.hidden && named.has(bot.id))].map(watchBot),
+    sessions,
     chat,
     voice: {
       status: voice.status ?? "idle",
@@ -155,6 +192,10 @@ export function encodeWatchSnapshot(snapshot: WatchSnapshot): string {
     value = { ...value, chat: value.chat && { ...value.chat, messages: value.chat.messages.slice(1) } };
     json = JSON.stringify(value);
   }
+  while (utf8Bytes(json) > WATCH_SNAPSHOT_BYTES && value.sessions.length) {
+    value = { ...value, sessions: value.sessions.slice(0, -1) };
+    json = JSON.stringify(value);
+  }
   return json;
 }
 
@@ -168,7 +209,8 @@ function utf8Bytes(value: string) {
 }
 
 export type WatchCommand =
-  | { command: "startVoice" }
+  /** No chatId: the primary Botkin's latest chat (older Watches). `fresh`: a new chat with it. */
+  | { command: "startVoice"; chatId?: string; fresh?: boolean }
   | { command: "mute"; value: boolean }
   | { command: "interrupt" }
   | { command: "press" }
@@ -187,7 +229,12 @@ export function parseWatchCommand(value: unknown): WatchCommand | null {
     const chatId = typeof input.chatId === "string" && input.chatId.length <= 200 ? input.chatId : undefined;
     return { command, ...(chatId && { chatId }) };
   }
-  if (command === "startVoice" || command === "interrupt" || command === "press" || command === "release" || command === "endVoice" || command === "refresh") {
+  if (command === "startVoice") {
+    const chatId = typeof input.chatId === "string" && input.chatId.length > 0 && input.chatId.length <= 200 ? input.chatId : undefined;
+    if (chatId) return { command, chatId };
+    return input.fresh === true ? { command, fresh: true } : { command };
+  }
+  if (command === "interrupt" || command === "press" || command === "release" || command === "endVoice" || command === "refresh") {
     return { command };
   }
   return null;

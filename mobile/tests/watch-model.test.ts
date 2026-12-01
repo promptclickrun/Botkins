@@ -50,6 +50,32 @@ test("Watch sees the first visible Botkin, its latest one-to-one chat and a boun
   assert.equal(watchSnapshotOf({ state: state(), revision: 5, chatId: older.id }).chat?.id, older.id);
 });
 
+test("the picked primary Watch Botkin wins while visible and sessions span every visible Botkin", () => {
+  const input = state();
+  const second = { ...bot, id: "bot-second", name: "Gordie" };
+  const routine = { ...chat, id: "chat-routine", botId: second.id, time: 40, schedules: [{ routine: true }] };
+  const secondChat = { ...chat, id: "chat-second", botId: second.id, title: "Thursday plan", time: 30 };
+  const empty = { ...chat, id: "chat-empty", botId: second.id, time: 50, count: 0 };
+  const hiddenChat = { ...chat, id: "chat-hidden", botId: otherBot.id, time: 60 };
+  input.parts.bots = [otherBot, bot, second];
+  input.parts.chats = [older, chat, secondChat, routine, empty, hiddenChat];
+
+  const picked = watchSnapshotOf({ state: input, revision: 1, primaryId: second.id });
+  assert.equal(picked.bot?.id, second.id);
+  assert.equal(picked.chat?.id, empty.id);
+  assert.deepEqual(picked.sessions.map((item) => item.id), [empty.id, secondChat.id, chat.id, older.id]);
+  assert.deepEqual(picked.bots.map((item) => item.id), [second.id, bot.id]);
+
+  const fallback = watchSnapshotOf({ state: input, revision: 2, primaryId: otherBot.id });
+  assert.equal(fallback.bot?.id, bot.id);
+  assert.deepEqual(fallback.sessions.map((item) => item.id), [secondChat.id, chat.id, older.id]);
+
+  const otherCall = watchSnapshotOf({ state: input, revision: 3, chatId: secondChat.id });
+  assert.equal(otherCall.bot?.id, bot.id);
+  assert.equal(otherCall.chat?.id, secondChat.id);
+  assert.equal(otherCall.chat?.botId, second.id);
+});
+
 test("Watch transcript clips text, drops excess entries and follows the current stream", () => {
   const input = state();
   input.chats[chat.id].messages = Array.from({ length: 30 }, (_, index) => ({
@@ -74,6 +100,10 @@ test("an encoded Watch snapshot remains inside application-context size and pars
   assert.deepEqual(parseWatchCommand({ command: "mute", value: true }), { command: "mute", value: true });
   assert.deepEqual(parseWatchCommand({ command: "openOnPhone", chatId: "chat-1" }), { command: "openOnPhone", chatId: "chat-1" });
   assert.deepEqual(parseWatchCommand({ command: "endVoice", value: 4 }), { command: "endVoice" });
+  assert.deepEqual(parseWatchCommand({ command: "startVoice" }), { command: "startVoice" });
+  assert.deepEqual(parseWatchCommand({ command: "startVoice", fresh: true }), { command: "startVoice", fresh: true });
+  assert.deepEqual(parseWatchCommand({ command: "startVoice", chatId: "chat-1", fresh: true }), { command: "startVoice", chatId: "chat-1" });
+  assert.deepEqual(parseWatchCommand({ command: "startVoice", chatId: "x".repeat(201) }), { command: "startVoice" });
   assert.equal(parseWatchCommand({ command: "mute", value: "yes" }), null);
   assert.equal(parseWatchCommand({ command: "unknown" }), null);
 });
