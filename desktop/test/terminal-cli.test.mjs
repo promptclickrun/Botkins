@@ -537,3 +537,48 @@ test("channels CLI passes flat positional arguments to control-socket methods (n
     assert.deepEqual(service.calls.at(-1), expectedCall, argv.join(" "));
   }
 });
+
+test("payments CLI passes flat positional arguments to control-socket methods (no extra array wrapper)", async () => {
+  const service = fakeService({
+    "payments.connectStart": () => ({
+      id: "conn_1",
+      userCode: "ABCD-1234",
+      verificationUrl: "https://login.link.com/device",
+      verificationUrlComplete: "https://login.link.com/device?user_code=ABCD-1234",
+      intervalSec: 0.01,
+    }),
+    "payments.connectPoll": (id) => {
+      assert.equal(Array.isArray(id), false);
+      return { status: "connected", wallet: { connected: true, email: "colt@example.com" } };
+    },
+    "payments.status": (opts) => {
+      assert.equal(Array.isArray(opts), false);
+      return { connected: true, email: "colt@example.com", defaultCurrency: "usd" };
+    },
+    "payments.list": (opts) => {
+      assert.equal(Array.isArray(opts), false);
+      return [];
+    },
+    "payments.audit": (opts) => {
+      assert.equal(Array.isArray(opts), false);
+      return [];
+    },
+    "payments.cancel": (id) => {
+      assert.equal(Array.isArray(id), false);
+      return { id, status: "canceled" };
+    },
+  });
+
+  const runs = [
+    [["payments", "connect"], ["payments.connectPoll", "conn_1"]],
+    [["payments", "status", "--refresh"], ["payments.status", { refresh: true }]],
+    [["payments", "list"], ["payments.list", { includeHistory: true }]],
+    [["payments", "list", "--audit", "--limit", "10"], ["payments.audit", { limit: 10 }]],
+    [["payments", "cancel", "lsrq_123", "--yes"], ["payments.cancel", "lsrq_123"]],
+  ];
+  for (const [argv, expectedCall] of runs) {
+    const res = await botkins(argv, { service });
+    assert.equal(res.exit, EXIT.ok, `${argv.join(" ")} failed: ${res.err}`);
+    assert.deepEqual(service.calls.at(-1), expectedCall, argv.join(" "));
+  }
+});
