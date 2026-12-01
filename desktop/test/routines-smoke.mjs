@@ -118,6 +118,53 @@ try {
   await expect(main().getByRole("button", { name: /Scheduled · Morning scan/ })).toBeVisible();
   await main().getByRole("button", { name: /^All/ }).click();
 
+  // A row opens its run beside the list, and the list stays. The rows are one Tab stop: the arrows move,
+  // and the open run follows the row; Esc goes back to the list on the row that was open.
+  const runPane = () => main().getByRole("complementary", { name: /^Run: / });
+  const rowsOf = () => main().locator("[data-run]");
+  await rowsOf().first().click();
+  await expect(runPane()).toBeVisible();
+  await expect(rowsOf().first()).toBeVisible();
+  await expect(main().locator(".activity-split")).toHaveAttribute("data-showing", "both");
+  const firstTitle = (await rowsOf().first().locator(".row-title").textContent()).trim();
+  await expect(runPane().getByRole("heading", { level: 2 })).toHaveText(firstTitle);
+  await expect(main().locator("[data-run][tabindex='0']")).toHaveCount(1);
+  await rowsOf().first().focus();
+  await page.keyboard.press("ArrowDown");
+  const second = rowsOf().nth(1);
+  await expect(second).toBeFocused();
+  await expect(runPane().getByRole("heading", { level: 2 })).toHaveText((await second.locator(".row-title").textContent()).trim());
+  await page.keyboard.press("Enter");
+  await expect(runPane().getByRole("heading", { level: 2 })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(second).toBeFocused();
+  await expect(runPane()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(runPane()).toHaveCount(0);
+  // A narrow page: the run takes the page, and Back returns to the list on the same row. The window
+  // can't be made that narrow under every display, so the page is held narrow instead (the split follows
+  // the page's own width, not the window's).
+  const narrowStyle = await page.addStyleTag({ content: ".content > .activity-split { width: 480px !important; max-width: 480px !important; }" });
+  await second.focus();
+  await page.keyboard.press("Enter");
+  await expect(main().locator(".activity-split")).toHaveAttribute("data-showing", "run");
+  await expect(rowsOf().first()).toBeHidden();
+  await expect(runPane().getByRole("heading", { level: 2 })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(main().locator(".activity-split")).toHaveAttribute("data-showing", "list");
+  await expect(second).toBeFocused();
+  await narrowStyle.evaluate((el) => el.remove());
+  // Open chat leaves for the run's chat.
+  await rowsOf().first().click();
+  await runPane().getByRole("button", { name: "Open chat", exact: true }).click();
+  await expect(main().locator(".activity-split")).toHaveCount(0);
+  await navTo("Work");
+  await main().getByRole("button", { name: "Activity", exact: true }).click();
+  // The run that was open is still open after the visit to its chat.
+  await expect(runPane()).toBeVisible();
+  await runPane().getByRole("button", { name: "Close run", exact: true }).click();
+  await expect(runPane()).toHaveCount(0);
+
   // Routines: create through the editor. "Work" above Activity leads back to the tab.
   await shot("activity");
   await main().getByRole("button", { name: "Work", exact: true }).click();
