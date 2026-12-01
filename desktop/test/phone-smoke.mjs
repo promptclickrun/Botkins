@@ -53,7 +53,8 @@ try {
   // ---- Settings › Phone: on, then a code.
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("tablist", { name: "Settings" }).getByRole("tab", { name: "Phone", exact: true }).click();
+  await settings.getByRole("tablist", { name: "Settings" }).getByRole("tab", { name: "This computer", exact: true }).click();
+  await settings.getByRole("tablist", { name: "This computer" }).getByRole("tab", { name: "Phones", exact: true }).click();
   await settings.getByRole("switch", { name: "Let a phone connect" }).click();
   await settings.getByRole("button", { name: "Pair a phone", exact: true }).click();
   const status = await page.evaluate(() => window.botkins.phoneLink());

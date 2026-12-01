@@ -50,7 +50,8 @@ const a = await launch("a", { BOTKINS_LINK_PORT: String(PORT) });
 let b = await launch("b");
 const settingsPhone = async (w) => {
   await w.page.getByRole("button", { name: "Settings", exact: true }).first().click();
-  await w.page.getByRole("tablist", { name: "Settings" }).getByRole("tab", { name: "Phone", exact: true }).click();
+  await w.page.getByRole("tablist", { name: "Settings" }).getByRole("tab", { name: "This computer", exact: true }).click();
+  await w.page.getByRole("tablist", { name: "This computer" }).getByRole("tab", { name: "Phones", exact: true }).click();
 };
 try {
   // The host is given a name a person would read, so no real computer name is in a picture.
@@ -59,9 +60,9 @@ try {
   await a.page.evaluate(() => window.botkins.createChat("pip"));
   await a.page.evaluate(() => window.botkins.saveSavedCredential({ name: "Fixture login", kind: "login", value: "fixture-vault-secret" }));
   const url = (await a.page.evaluate(() => window.botkins.startPhonePairing())).pairing.url;
-  // B: Settings › Computers and teams, Connect another computer, paste the link, Connect.
+  // B: Settings › All computers, Connect another computer, paste the link, Connect.
   await b.page.getByRole("button", { name: "Settings", exact: true }).first().click();
-  await b.page.getByRole("tablist", { name: "Settings" }).getByRole("tab", { name: "Computers and teams", exact: true }).click();
+  await b.page.getByRole("tablist", { name: "Settings" }).getByRole("tab", { name: "All computers", exact: true }).click();
   const block = b.page.getByRole("dialog").locator("#set-pane");
   await block.getByText("This computer", { exact: true }).waitFor({ timeout: 30000 });
   await b.shot("1-b-settings-computers-empty.png");

@@ -1,7 +1,7 @@
-// Settings › General, as on the computer: the default model, the harness bots' turns run in, and the
-// computer's own background settings (run at startup, storage), each on its page.
+// Settings › General, as on the computer: the default model, the harness bots' turns run in and
+// Claude artifacts. The computer's own background and storage are on its page in Settings › Computers.
 import { type Href, router } from "expo-router";
-import { Cpu, HardDrive, Sparkles } from "lucide-react-native";
+import { Cpu, Sparkles } from "lucide-react-native";
 import { describeChoice, useDefaultProvider } from "@/features/models/shared";
 import { useCapability, useModels, usePart, useSettings } from "@/state/hooks";
 import { brand, Group, IconTile, Page, ProviderIcon, Row } from "@/ui";
@@ -30,8 +30,6 @@ export default function General() {
             onPress={() => router.push("/settings/claude-artifacts" as Href)}
           />
         )}
-        {owner && <Row leading={<IconTile icon={HardDrive} color={brand.tide} />} title="Storage" subtitle="Workspace size, run pruning, cache" chevron onPress={() => router.push("/settings/storage" as Href)} />}
-        {owner && <Row leading={<IconTile icon={HardDrive} color={brand.tide} />} title="Background" subtitle="Run at startup, keep running" chevron onPress={() => router.push("/settings/desktop" as Href)} />}
       </Group>
     </Page>
   );

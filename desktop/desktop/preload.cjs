@@ -398,6 +398,10 @@ for (const name of [
   "setSettingsHost",
   "forgetRemoteHost",
   "renameRemoteHost",
+  "fleetStatus",
+  "fleetCheck",
+  "fleetInstall",
+  "fleetSetAuto",
   // Hosted profile identity and its public directory. Tokens/verifiers never reach this bridge.
   "profileStatus",
   "profileStart",

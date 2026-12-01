@@ -165,7 +165,7 @@ export default function Desktop() {
       {/* The other computers and teams, and adding one, are one page of their own. */}
       <Group>
         {!member && <Row leading={<IconTile icon={ScreenShare} color={brand.tide} />} title="Control computer" chevron onPress={() => router.push("/remote")} />}
-        <Row leading={<IconTile icon={MonitorSmartphone} color={brand.tide} />} title="Computers and teams" value={others ? String(count) : undefined} chevron onPress={() => router.push("/settings/computers")} />
+        <Row leading={<IconTile icon={MonitorSmartphone} color={brand.tide} />} title="Computers" value={others ? String(count) : undefined} chevron onPress={() => router.push("/settings/computers")} />
       </Group>
 
       {(meta || hosts.length > 0 || awayFromHome) && (

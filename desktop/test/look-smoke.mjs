@@ -238,12 +238,12 @@ try {
       await page.waitForTimeout(500);
     },
     ...Object.fromEntries(
-      ["General", "Appearance", "Side menu", "Chat", "Notifications", "Bots & capabilities", "Skills", "MCP servers", "Credentials", "Teamwork", "Access", "Phone", "Usage", "Storage", "Model providers", "About"].map((tab) => [
+      ["General", "Appearance", "Side menu", "Chat", "Notifications", "Bots & capabilities", "Skills", "MCP servers", "Credentials", "Teamwork", "Access", "Computers", "Running", "Phone", "Usage", "Storage", "Model providers", "About"].map((tab) => [
         "settings-" + tab.toLowerCase().replace(/[^a-z]+/g, "-"),
         async () => {
+          // Opening Settings by a page's name lands on it, a page under an entry (Phone, Storage, Skills) too.
           await event("botkins-open-settings", tab === "Model providers" ? "Account" : tab === "Bots & capabilities" ? "Bot" : tab);
-          const settings = page.getByRole("dialog", { name: "Settings" });
-          await settings.getByRole("tablist", { name: "Settings" }).getByRole("tab", { name: tab, exact: true }).click();
+          await page.getByRole("dialog", { name: "Settings" }).getByRole("tablist", { name: "Settings" }).waitFor();
           await page.waitForTimeout(350);
         },
       ]),
@@ -289,7 +289,8 @@ try {
     if (change) await app.evaluate((_electron, change) => Object.assign(globalThis.__phone, change), change);
     for (let i = 0; i < 2 && (await page.locator("dialog[open]").count()); i++) await escape();
     await event("botkins-open-settings", "Phone");
-    await phone.getByRole("tablist", { name: "Settings" }).getByRole("tab", { name: "Phone", exact: true }).click();
+    await phone.getByRole("tablist", { name: "Settings" }).getByRole("tab", { name: "This computer", exact: true }).click();
+    await phone.getByRole("tablist", { name: "This computer" }).getByRole("tab", { name: "Phones", exact: true }).click();
     await phone.getByRole("switch", { name: "Let a phone connect" }).waitFor();
   };
   const away = phone.getByRole("switch", { name: "Use away from home" });

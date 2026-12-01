@@ -304,25 +304,24 @@ try {
   await button("Settings").click();
   const dialog = page.getByRole("dialog", { name: "Settings" });
   const sections = [
-    "General",
+    "Profile",
     "Appearance",
-    "Side menu",
-    "Chat",
     "Notifications",
-    "Bots & capabilities",
-    "Skills",
-    "Marketplace",
-    "MCP servers",
-    "Credentials",
-    "Teamwork",
+    "All computers",
+    "This computer",
     "Team",
-    "Access",
-    "Computers and teams",
-    "Phone",
-    "Voice",
-    "Usage",
-    "Storage",
+    "General",
     "Model providers",
+    "Bots & capabilities",
+    "Chat",
+    "Access",
+    "Teamwork",
+    "Voice",
+    "Tools and skills",
+    "Channels",
+    "GitHub",
+    "Credentials",
+    "Usage",
     "Experimental",
     "About",
   ];
@@ -353,7 +352,7 @@ try {
   assert.ok(!/Error invoking|^Error:/.test(await refused.textContent()), "the reason is said plainly: " + (await refused.textContent()));
   await app.evaluate(() => void (globalThis.fetch = globalThis.__realFetch));
   // Arrow keys move through the menu and wrap.
-  await tabs.getByRole("tab", { name: "General", exact: true }).click();
+  await tabs.getByRole("tab", { name: "Profile", exact: true }).click();
   await page.keyboard.press("ArrowDown");
   await expect(tabs.getByRole("tab", { name: "Appearance", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(tabs.getByRole("tab", { name: "Appearance", exact: true })).toBeFocused();

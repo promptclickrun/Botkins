@@ -327,7 +327,8 @@ try {
   const paneRows = await paneScreen.locator(".set-row").evaluateAll((rows) => rows.map((r) => r.innerText.replace(/\s+/g, " ").trim()));
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("tablist", { name: "Settings" }).getByRole("tab", { name: "Phone", exact: true }).click();
+  await settings.getByRole("tablist", { name: "Settings" }).getByRole("tab", { name: "This computer", exact: true }).click();
+  await settings.getByRole("tablist", { name: "This computer" }).getByRole("tab", { name: "Phones", exact: true }).click();
   await expect(settings.getByRole("radiogroup", { name: "Screen" })).toBeVisible(long);
   const settingsRows = await settings.locator(".set-row").evaluateAll((rows) => rows.map((r) => r.innerText.replace(/\s+/g, " ").trim()));
   for (const row of paneRows) assert.ok(settingsRows.includes(row), "Settings › Phone shows the same row: " + row);

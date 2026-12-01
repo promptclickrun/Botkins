@@ -949,6 +949,20 @@ export type UnifiedHostStatus = {
   bots?: number;
   requests?: number;
 };
+/** One computer on Settings › Computers (desktop/fleet.mjs). "local" is this computer. */
+export type FleetHost = {
+  id: string;
+  name: string;
+  local: boolean;
+  member?: boolean;
+  team?: string;
+  included?: boolean;
+  state: UnifiedHostStatus["state"];
+  route: "direct" | "relay" | null;
+  version: string | null;
+  bots?: number;
+};
+export type FleetView = { hosts: FleetHost[]; updates: Record<string, AppUpdate>; errors: Record<string, string> };
 export type ProfileHost = {
   serverId: string;
   serverKey: string;
@@ -2465,6 +2479,14 @@ declare global {
       setSettingsHost(id: string): Promise<string>;
       forgetRemoteHost(id: string): Promise<void>;
       renameRemoteHost(id: string, name: string): Promise<void>;
+      /** Settings › Computers: every computer this window reaches, with each one's update or why it couldn't be asked. */
+      fleetStatus(): Promise<FleetView>;
+      /** Asks every reachable computer to look for a newer release. */
+      fleetCheck(): Promise<FleetView>;
+      /** Installs the ready update on the given computers (all that can, when left out), this computer last. */
+      fleetInstall(ids?: string[]): Promise<FleetView>;
+      /** Turns installing by itself on or off on one computer ("local" for this one). */
+      fleetSetAuto(id: string, on: boolean): Promise<AppUpdate>;
       /** Renames a paired phone or computer as this computer lists it. */
       renamePhone(id: string, name: string): Promise<void>;
       setPhonePerson(id: string, person: string): Promise<void>;
@@ -3298,7 +3320,16 @@ export type PhoneLink = {
     permissions: { system: boolean; screenRecording: boolean; accessibility: boolean };
   };
 };
-export type AppUpdate = { auto?: boolean; status: "idle" | "checking" | "current" | "available" | "downloading" | "restarting" | "error"; current: string; latest?: string; message?: string; canInstall: boolean };
+export type AppUpdate = {
+  auto?: boolean;
+  status: "idle" | "checking" | "current" | "available" | "downloading" | "restarting" | "error";
+  current: string;
+  latest?: string;
+  message?: string;
+  canInstall: boolean;
+  /** How the last install ended, kept across the restart it caused. */
+  last?: { at: string; from: string; to: string; ok: boolean; message?: string };
+};
 export type AppInfo = { version: string; electron: string; chrome: string; platform: string };
 export type BackdropId = "clean" | "mesh" | "botkins" | "grid";
 export type Appearance = {

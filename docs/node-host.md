@@ -49,7 +49,7 @@ Approval decisions always stay on the node host, and pending node-job requests a
 
 ## Controls
 
-- **Desktop Settings › Node host** (`desktop/src/NodeHostSettings.tsx`): online/paused toggle (kill switch), exec policy mode selector, per-bot allowlist editor, whole-computer opt-in toggle, shared project folder toggles, saved grants with **Revoke**, recent audit log, one-step conversion wizard, and snapshot undo.
+- **Desktop Settings › This computer › Node host** (`desktop/src/NodeHostSettings.tsx`): online/paused toggle (kill switch), exec policy mode selector, per-bot allowlist editor, whole-computer opt-in toggle, shared project folder toggles, saved grants with **Revoke**, recent audit log, one-step conversion wizard, and snapshot undo.
 - **CLI** (`desktop/cli/commands/node.mjs`): `botkins node status|approvals|approve|policy|allowlist|whole-computer|audit|setup|rename|pause|resume|share|unshare|revoke|disconnect|convert|remote` (all supporting `--json`, covered by `desktop/desktop/terminal/coverage.mjs` and audited in the control log).
 
 ### Convert an existing full host to a Node Host
@@ -57,7 +57,7 @@ Approval decisions always stay on the node host, and pending node-job requests a
 People who previously configured a second Mac or Linux computer as a full Botkins host can convert it in one guided flow without losing data or duplicating scheduled routines:
 
 - **Entry points**:
-  - **Settings › Node host** shows **Convert this computer to a Node host** whenever local bots or chats exist, **Resume conversion** if a previous run was interrupted, and **Undo conversion** while a local backup snapshot is available.
+  - **Settings › This computer › Node host** shows **Convert this computer to a Node host** whenever local bots or chats exist, **Resume conversion** if a previous run was interrupted, and **Undo conversion** while a local backup snapshot is available.
   - CLI: `botkins node convert` (interactive by default, plus non-interactive flags `--name`, `--all move|keep|delete`, `--target <host>`, `--bot <id=move[:host]|keep|delete>`, `--share <project>`, `--confirm-delete DELETE`, `--dry-run`, `--resume`, `--undo`, `--yes`, and `--json`).
 - **Six-step wizard** (`desktop/src/ConvertToNodeWizard.tsx`):
   1. **Overview**: explains what changes, what stays untouched (phone link & pairings, encrypted vault), and how the automatic local backup snapshot works.
