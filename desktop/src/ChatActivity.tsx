@@ -817,7 +817,7 @@ export function TimelineFold({
   todoRail?: ReactNode;
   /** Render compactly inside the final reply's footer alongside message actions. */
   inline?: boolean;
-  /** A step failed in this turn: show a subtle alert icon instead of the check mark. */
+  /** True when a folded dispatch failed in this turn: show a subtle alert icon instead of the check mark. */
   failed?: boolean;
   /** Hover message actions rendered on the same baseline when `inline` is set. */
   inlineActions?: ReactNode;

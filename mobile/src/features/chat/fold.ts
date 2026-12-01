@@ -69,17 +69,8 @@ export function statusLead(intent?: string): string {
   return intent?.trim() || "Working…";
 }
 
-/** Compact inline footer label for a finished folded turn: "42s · 7 steps" or "1 step failed · 42s". */
+/** Compact inline footer label for a finished folded turn: "42s · 7 steps". */
 export function inlineFoldLabel(fold: { line: string; run: Run }): { label: string; failed: boolean } {
-  const failedSteps = (fold.run.steps ?? []).filter((step) => step.status === "Failed").length;
-  if (failedSteps > 0) {
-    const took = fold.run.finished ? fold.run.finished - fold.run.time : fold.run.usage?.durationMs;
-    const failedText = failedSteps === 1 ? "1 step failed" : `${failedSteps} steps failed`;
-    return {
-      label: took && took > 0 ? `${failedText} · ${spentTime(took)}` : failedText,
-      failed: true,
-    };
-  }
   const compact = fold.line.replace(/^Worked(?: for)?\s+/i, "").replace(/^Thought for\s+/i, "Thought ");
   const failedDispatches = (fold.run.teamwork ?? []).some((ask) => ask.status === "failed");
   return { label: compact || fold.line, failed: failedDispatches };
@@ -101,16 +92,11 @@ export function runActivityMenuSummary(run: Run | undefined): { detail?: string;
     || usedTools.length > 0;
   if (!hasActivity) return undefined;
   const totalSteps = steps.length || usedTools.length;
-  const failedCount = steps.filter((step) => step.status === "Failed").length;
   if (run.status === "Working") {
-    return { detail: liveLine(totalSteps), failed: failedCount > 0 };
+    return { detail: liveLine(totalSteps), failed: false };
   }
   const took = run.finished ? run.finished - run.time : run.usage?.durationMs;
   const timeText = took && took > 0 ? spentTime(took) : "";
-  if (failedCount > 0) {
-    const failedText = failedCount === 1 ? "1 step failed" : `${failedCount} steps failed`;
-    return { detail: [failedText, timeText].filter(Boolean).join(" · ") || undefined, failed: true };
-  }
   const parts = [timeText, stepCount(totalSteps)].filter(Boolean);
   return { detail: parts.join(" · ") || undefined, failed: false };
 }

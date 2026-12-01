@@ -1178,7 +1178,7 @@ function ChatViewBody({
     const endingLabel = run.ending === "timed-out" ? "Timed out" : run.ending === "interrupted" ? "Interrupted" : run.ending === "stopped" ? "Stopped" : run.ending === "failed" ? "Needs you" : "";
     const countLabel = count ? count + (count === 1 ? " step" : " steps") : undefined;
     const hasActivity = !!olderWork || !!crewFinished || !!dispatchesFinished || activityEvents.length > 0 || !!run.agents?.length || !!run.todos?.length;
-    const hasFailedStep = allSteps.some((step) => step.status === "Failed") || (foldDispatches && (dispatchInfo?.failedCount ?? 0) > 0);
+    const hasFailedDispatch = foldDispatches && (dispatchInfo?.failedCount ?? 0) > 0;
     // The bot speaking now leads a turn under way; a finished turn keeps the face of its own last speaker.
     const currentBot = group ? (live ? speaker : undefined) ?? state.bots.find((b) => b.id === run.speakers?.at(-1)) : bot;
     // What the working bot is doing, as the header says it, without the trailing dots: "Coding".
@@ -1209,7 +1209,7 @@ function ChatViewBody({
         todoRail={run === latest && todoBesideFold && todoRail}
         avatar={stillFace(20)}
         count={countLabel}
-        failed={hasFailedStep}
+        failed={hasFailedDispatch}
         onDetails={openerFor(run.id)}
         onToggle={disclosed}
       />
@@ -1229,7 +1229,7 @@ function ChatViewBody({
           <TimelineFold
             key="completed-fold"
             inline
-            failed={hasFailedStep}
+            failed={hasFailedDispatch}
             inlineActions={actions(message, index)}
             line={line}
             live={false}

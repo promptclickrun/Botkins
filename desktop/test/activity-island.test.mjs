@@ -111,7 +111,7 @@ test("runActivityMenuSummary summarizes inspectable run activity regardless of d
   );
   assert.deepEqual(
     runActivityMenuSummary({ time: 0, finished: 42_000, steps: [step("a", 10), step("b", 20, "Failed")] }),
-    { detail: "1 step failed · 42s", failed: true },
+    { detail: "42s · 2 steps", failed: false },
   );
   assert.deepEqual(
     runActivityMenuSummary({ time: 0, finished: 8_000, reasoning: [thought("t1", 1, "Comparing options.")] }),
