@@ -589,6 +589,7 @@ Botkins keeps three kinds of secret on this computer. These commands show that e
 - **Saved credentials** (`botkins credentials`): a key, a login, a note, a 2FA secret (`totp`), a payment card (`payment-card`), or an identification card (`id-card`) that you saved. A phone keeps the same list. Payment cards seal the card number, CVV, and PIN per field while keeping only safe display metadata (brand, type, last 4, expiry, cardholder, billing ZIP); ID cards seal the ID and document numbers while keeping type, issuer, state/country, and dates.
 - **The vault** (`botkins vault`): the keys, header values and sign-ins of your tools, and the token that `providers login --token` kept.
 - **Password managers** (`botkins password-managers`): 1Password, Bitwarden and Proton Pass, which a saved credential can be read from.
+- **Agent payments** (`botkins payments`): connect your Stripe Link wallet via OAuth device flow (`connect`, `status`, `disconnect`, `list`, `cancel`). Tokens stay sealed in the vault and are never printed.
 
 ```sh
 printf '%s' "$GITHUB_TOKEN" | botkins credentials save "GitHub token" --website github.com

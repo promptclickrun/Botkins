@@ -28,7 +28,8 @@ import { ARTIFACTS, SIDE_PANE } from "./sidepane.mjs";
 import { cloneProjectRepository } from "./project-clone.mjs";
 import { PROJECT_ARTIFACTS, PROJECT_ARTIFACT_CALLS } from "./projects.mjs";
 import { JOB_CALLS, PROJECT_JOBS } from "./jobs.mjs";
-import { CHANNEL_METHODS, MCP_APP_METHODS, PI_PACKAGE_METHODS, REMOTE_METHODS, WORKFLOW_METHODS } from "./link/methods.mjs";
+import { CHANNEL_METHODS, MCP_APP_METHODS, PAYMENT_METHODS, PI_PACKAGE_METHODS, REMOTE_METHODS, WORKFLOW_METHODS } from "./link/methods.mjs";
+import { sanitizeSpendRequestForModel } from "./link-wallet.mjs";
 import { chunk, fileDetails, openChatPath, publicFile, thumbnail } from "./artifact-files.mjs";
 import { REMOTE_HOSTS } from "./remotehosts.mjs";
 import { FILES, usageFile, wikiExportName, wikiFile } from "./phonefiles.mjs";
@@ -152,13 +153,15 @@ export const A2UI_CAPABILITY = "a2ui-v1";
 export const WORKSPACE_PRUNE = "workspace-prune-v1";
 /** Per-bot tool policy (Always / On demand / Off) and catalog inspection (`tool-policy-v1`). */
 export const TOOL_POLICY = "tool-policy-v1";
-export const CAPABILITIES = ["main-chat-v1", "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "models-v2", "fast-mode-v1", LOOKS_CAPABILITY, ...headCapabilities, BOT_VOICE, ROUTINE_DELIVERY, "routine-no-output-v1", ROUTINE_OWNER, ROUTINE_SCRIPTS, ROUTINE_MODELS, ROUTINE_SILENT, ROUTINE_NOTIFY_TARGETS, WORKFLOWS, CHANNELS, CHANNEL_NOTIFY, A2UI_CAPABILITY, WORKSPACE_PRUNE, TOOL_POLICY, PROACTIVE, PROACTIVE_LEARNING, PROACTIVE_TEAM, SELF_IMPROVEMENT, BOARD_MENTIONS, PROVIDER_USAGE, SIDE_PANE, REMOTE_HOSTS, FILES, FOLDERS, ARTIFACTS, PROJECT_ARTIFACTS, "project-folders-v1", "project-mode-v1", "project-clone-v1", PROJECT_JOBS, "secure-input-v1", "native-browser-v1", "turn-timeline-v1", PLUGINS, PLUGIN_STARTS, PROVIDER_SIGNIN, SPACES, AGENT_TEMPLATES, "agent-template-bundles-v1", COMPOSIO_APPS, MARKET_REFRESH, MCP_APPS, "pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", MARKETPLACE_V2, SCRIPT_COMMANDS_CAPABILITY, MCP_CATALOG_CAPABILITY, CHAT_TITLE_REGENERATION, MARK_CHATS_READ, STOP_HELPER, KEYED_PROVIDERS, CLAUDE_ARTIFACTS_CAPABILITY];
+/** Link Agent Wallet connect, spend requests, and payment audit (`payments-v1`). */
+export const PAYMENTS = "payments-v1";
+export const CAPABILITIES = ["main-chat-v1", "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "models-v2", "fast-mode-v1", LOOKS_CAPABILITY, ...headCapabilities, BOT_VOICE, ROUTINE_DELIVERY, "routine-no-output-v1", ROUTINE_OWNER, ROUTINE_SCRIPTS, ROUTINE_MODELS, ROUTINE_SILENT, ROUTINE_NOTIFY_TARGETS, WORKFLOWS, CHANNELS, CHANNEL_NOTIFY, A2UI_CAPABILITY, WORKSPACE_PRUNE, TOOL_POLICY, PAYMENTS, PROACTIVE, PROACTIVE_LEARNING, PROACTIVE_TEAM, SELF_IMPROVEMENT, BOARD_MENTIONS, PROVIDER_USAGE, SIDE_PANE, REMOTE_HOSTS, FILES, FOLDERS, ARTIFACTS, PROJECT_ARTIFACTS, "project-folders-v1", "project-mode-v1", "project-clone-v1", PROJECT_JOBS, "secure-input-v1", "native-browser-v1", "turn-timeline-v1", PLUGINS, PLUGIN_STARTS, PROVIDER_SIGNIN, SPACES, AGENT_TEMPLATES, "agent-template-bundles-v1", COMPOSIO_APPS, MARKET_REFRESH, MCP_APPS, "pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", MARKETPLACE_V2, SCRIPT_COMMANDS_CAPABILITY, MCP_CATALOG_CAPABILITY, CHAT_TITLE_REGENERATION, MARK_CHATS_READ, STOP_HELPER, KEYED_PROVIDERS, CLAUDE_ARTIFACTS_CAPABILITY];
 /**
  * What a paired device is told this app supports. A feature whose calls the link does not carry
  * (desktop/link/methods.mjs) is left out, so a device never asks for what it cannot reach.
  */
 export const linkCapabilities = (methods = REMOTE_METHODS) =>
-  CAPABILITIES.filter((name) => (name !== "agent-template-bundles-v1" || (methods.has("addBot") && methods.has("agents.template"))) && (name !== "message-reactions-v1" || methods.has("reactToMessage")) && (!["voice-history-v1", "voice-turns-v1"].includes(name) || methods.has("recordVoiceLine")) && (name !== "project-folders-v1" || (methods.has("editProjectFolder") && methods.has("setChatFolder") && methods.has("chatProjectFolder"))) && (name !== "project-clone-v1" || methods.has("cloneProjectRepository")) && (name !== PROJECT_JOBS || JOB_CALLS.every((call) => methods.has(call))) && (name !== "project-mode-v1" || methods.has("updateProject")) && (name !== PROJECT_ARTIFACTS || PROJECT_ARTIFACT_CALLS.every((call) => methods.has(call))) && (name !== SPACES || SPACE_CALLS.every((call) => methods.has(call))) && (name !== MARKET_REFRESH || methods.has("plugins.refresh")) && (name !== "pi-packages-v1" || PI_PACKAGE_METHODS.every((call) => methods.has(call))) && (name !== "pi-packages-remove-v1" || methods.has("piPackages.remove")) && (name !== "skill-upload-v1" || methods.has("skills.upload")) && (name !== "skills-catalog-v1" || ["search", "preview", "install"].every(key => methods.has("skillsCatalog." + key))) && (name !== "skills-featured-v1" || methods.has("skillsCatalog.featured")) && (name !== MARKETPLACE_V2 || MARKET_V2_METHODS.every((call) => methods.has(call))) && (name !== SCRIPT_COMMANDS_CAPABILITY || ["skills.saveScript", "skills.readScript"].every((call) => methods.has(call))) && (name !== MCP_CATALOG_CAPABILITY || MCP_CATALOG_METHODS.every((call) => methods.has(call))) && (name !== MCP_APPS || MCP_APP_METHODS.every((call) => methods.has(call))) && (name !== CLAUDE_ARTIFACTS_CAPABILITY || CLAUDE_ARTIFACT_METHODS.every((call) => methods.has(call))) && (name !== CHAT_TITLE_REGENERATION || methods.has("regenerateChatTitle")) && (name !== MARK_CHATS_READ || methods.has("markChatsRead")) && (name !== STOP_HELPER || methods.has("stopHelper")) && (name !== WORKFLOWS || WORKFLOW_METHODS.every((call) => methods.has(call))) && (name !== CHANNELS || CHANNEL_METHODS.every((call) => methods.has(call))) && (name !== WORKSPACE_PRUNE || (methods.has("workspaceStats") && methods.has("workspacePrune"))) && (name !== TOOL_POLICY || (methods.has("botTools") && methods.has("setBotToolPolicy"))));
+  CAPABILITIES.filter((name) => (name !== "agent-template-bundles-v1" || (methods.has("addBot") && methods.has("agents.template"))) && (name !== "message-reactions-v1" || methods.has("reactToMessage")) && (!["voice-history-v1", "voice-turns-v1"].includes(name) || methods.has("recordVoiceLine")) && (name !== "project-folders-v1" || (methods.has("editProjectFolder") && methods.has("setChatFolder") && methods.has("chatProjectFolder"))) && (name !== "project-clone-v1" || methods.has("cloneProjectRepository")) && (name !== PROJECT_JOBS || JOB_CALLS.every((call) => methods.has(call))) && (name !== "project-mode-v1" || methods.has("updateProject")) && (name !== PROJECT_ARTIFACTS || PROJECT_ARTIFACT_CALLS.every((call) => methods.has(call))) && (name !== SPACES || SPACE_CALLS.every((call) => methods.has(call))) && (name !== MARKET_REFRESH || methods.has("plugins.refresh")) && (name !== "pi-packages-v1" || PI_PACKAGE_METHODS.every((call) => methods.has(call))) && (name !== "pi-packages-remove-v1" || methods.has("piPackages.remove")) && (name !== "skill-upload-v1" || methods.has("skills.upload")) && (name !== "skills-catalog-v1" || ["search", "preview", "install"].every(key => methods.has("skillsCatalog." + key))) && (name !== "skills-featured-v1" || methods.has("skillsCatalog.featured")) && (name !== MARKETPLACE_V2 || MARKET_V2_METHODS.every((call) => methods.has(call))) && (name !== SCRIPT_COMMANDS_CAPABILITY || ["skills.saveScript", "skills.readScript"].every((call) => methods.has(call))) && (name !== MCP_CATALOG_CAPABILITY || MCP_CATALOG_METHODS.every((call) => methods.has(call))) && (name !== MCP_APPS || MCP_APP_METHODS.every((call) => methods.has(call))) && (name !== CLAUDE_ARTIFACTS_CAPABILITY || CLAUDE_ARTIFACT_METHODS.every((call) => methods.has(call))) && (name !== CHAT_TITLE_REGENERATION || methods.has("regenerateChatTitle")) && (name !== MARK_CHATS_READ || methods.has("markChatsRead")) && (name !== STOP_HELPER || methods.has("stopHelper")) && (name !== WORKFLOWS || WORKFLOW_METHODS.every((call) => methods.has(call))) && (name !== CHANNELS || CHANNEL_METHODS.every((call) => methods.has(call))) && (name !== WORKSPACE_PRUNE || (methods.has("workspaceStats") && methods.has("workspacePrune"))) && (name !== TOOL_POLICY || (methods.has("botTools") && methods.has("setBotToolPolicy"))) && (name !== PAYMENTS || PAYMENT_METHODS.every((call) => methods.has(call))));
 /** The calls of spaces (docs/spaces.md). The capability is named to a device only when the link carries them all. */
 export const SPACE_CALLS = ["read", "create", "rename", "remove", "setProject", "setPanelProject", "newPanel", "ask", "movePanel", "patchState", "note", "removeNote"].map((name) => "spaces." + name);
 
@@ -350,6 +353,8 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       call: (name, args, options) => link.callBrowserTool(name, args, options),
       devices: () => link.browserDevices(),
       secureFill: (deviceId, payload, options) => link.secureFillBrowser(deviceId, payload, options),
+      paymentInspect: (deviceId, payload, options) => link.paymentInspectBrowser(deviceId, payload, options),
+      paymentLptFill: (deviceId, payload, options) => link.paymentLptFillBrowser(deviceId, payload, options),
     } : null),
     nativeEngine: nativeBrowser,
     nativeEnabled: () => workspace?.state?.settings?.nativeBrowser === true,
@@ -720,6 +725,31 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     setCredentialGrant: (input) => savedCredentials.setGrant(input),
     revokeCredentialGrant: (id) => savedCredentials.revokeGrant(id),
     credentialAudit: (options) => savedCredentials.audit(options),
+    // Link Agent Wallet (desktop/link-wallet.mjs): OAuth device-flow connect/status/disconnect and payment audit.
+    // Tokens stay sealed in vault.mjs and never cross IPC or Link.
+    linkWalletStatus: (opts) => workspace.linkWallet.status({ refresh: opts?.refresh === true }),
+    linkWalletConnectStart: () => workspace.linkWallet.startConnect(),
+    linkWalletConnectPoll: (id) => workspace.linkWallet.pollConnect(id),
+    linkWalletConnectCancel: () => workspace.linkWallet.cancelConnect(),
+    linkWalletDisconnect: () => workspace.linkWallet.disconnect(),
+    linkWalletList: (opts) => workspace.linkWallet.listSpendRequests({ includeHistory: opts?.includeHistory !== false }),
+    linkWalletCancel: async (id) => {
+      const raw = await workspace.linkWallet.cancelSpendRequest(id);
+      const safe = sanitizeSpendRequestForModel(raw);
+      workspace.linkWallet.recordAudit({
+        spendRequestId: safe.id || String(id || ""),
+        merchant: safe.merchantName || safe.merchantAccountId || "Merchant",
+        merchantUrl: safe.merchantUrl || "",
+        amount: safe.amount ?? 0,
+        currency: safe.currency || "usd",
+        credentialType: safe.credentialType || "link_pay_token",
+        status: safe.status || "canceled",
+        action: "canceled",
+        note: "Canceled by owner",
+      });
+      return safe;
+    },
+    linkWalletAudit: (opts) => workspace.linkWallet.listAudit({ limit: opts?.limit }),
     importMcpServers: (json) => workspace.integrations.importServers(String(json ?? "").slice(0, 1_000_000)),
     importMcpServerFile: async () => {
       const paths = await host.dialogs.open({

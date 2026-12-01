@@ -440,6 +440,15 @@ const POLICY = {
   channelTest: "owner",
   channelLogs: "owner",
   channelNotifyDestinations: "owner",
+  // Link Agent Wallet & payments ("payments-v1"): strictly owner-only.
+  linkWalletStatus: "owner",
+  linkWalletConnectStart: "owner",
+  linkWalletConnectPoll: "owner",
+  linkWalletConnectCancel: "owner",
+  linkWalletDisconnect: "owner",
+  linkWalletList: "owner",
+  linkWalletCancel: "owner",
+  linkWalletAudit: "owner",
 };
 
 export const TEAM_METHODS = Object.freeze(Object.fromEntries(Object.entries(POLICY).map(([name, value]) => [name, value === "owner" ? "owner" : Object.freeze(value)])));

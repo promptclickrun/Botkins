@@ -77,6 +77,30 @@ export class BrowserRouter {
     return ext.secureFill(deviceId, payload, options);
   }
 
+  /** Dedicated checkout inspection path — paired browser extensions only. */
+  paymentInspect(deviceId, payload, options) {
+    const ext = this._extensionBridge();
+    if (!ext || typeof ext.paymentInspect !== "function") {
+      return Promise.reject(new Error("No connected Botkins Chromium extension is available for payment checkout inspection."));
+    }
+    if (isNativeSelector(deviceId)) {
+      return Promise.reject(new Error("Agent payments are only supported on paired browser extensions, not the built-in browser."));
+    }
+    return ext.paymentInspect(deviceId, payload, options);
+  }
+
+  /** Dedicated Link Pay Token fill path — paired browser extensions only. */
+  paymentLptFill(deviceId, payload, options) {
+    const ext = this._extensionBridge();
+    if (!ext || typeof ext.paymentLptFill !== "function") {
+      return Promise.reject(new Error("No connected Botkins Chromium extension is available for Link Pay Token checkout."));
+    }
+    if (isNativeSelector(deviceId)) {
+      return Promise.reject(new Error("Agent payments are only supported on paired browser extensions, not the built-in browser."));
+    }
+    return ext.paymentLptFill(deviceId, payload, options);
+  }
+
   /** Tools available for this turn context. */
   tools({ unattended = false, member = false } = {}) {
     if (member) return [];

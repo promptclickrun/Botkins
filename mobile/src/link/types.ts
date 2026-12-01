@@ -1108,6 +1108,62 @@ export type CredentialGrant = {
   expiresAt?: number | null;
   lastUsedAt?: number | null;
 };
+export type LinkSpendLimitWindow = {
+  limit: number | null;
+  used?: number;
+  remaining?: number | null;
+};
+
+export type LinkWalletStatus = {
+  connected: boolean;
+  vaultLocked?: boolean;
+  email?: string | null;
+  name?: string | null;
+  scope?: string;
+  connectedAt?: number | null;
+  defaultCurrency?: string;
+  spendLimits?: {
+    per_transaction?: { limit: number | null };
+    daily?: LinkSpendLimitWindow;
+    thirty_day?: LinkSpendLimitWindow;
+  } | null;
+  verificationRequirement?: {
+    status: string;
+    actionUrl?: string | null;
+  } | null;
+  lastCheckedAt?: number | null;
+  error?: string;
+  pending?: {
+    id: string;
+    userCode: string;
+    verificationUrl: string;
+    verificationUrlComplete: string;
+    expiresAt: number;
+    intervalSec: number;
+    status: string;
+    error?: string | null;
+  } | null;
+};
+
+export type LinkPaymentAuditEntry = {
+  id: string;
+  spendRequestId: string;
+  merchant: string;
+  merchantUrl?: string;
+  amount: number;
+  currency: string;
+  credentialType: "link_pay_token" | "card";
+  status: string;
+  action?: string;
+  chatId?: string;
+  botId?: string;
+  botName?: string;
+  cardBrand?: string;
+  cardLast4?: string;
+  note?: string;
+  at: number;
+};
+
 export type CredentialAuditEntry = {
   id: string;
   at: number;
@@ -3058,6 +3114,22 @@ export type Calls = {
   "link.credentials.revokeGrant"(id: string): boolean;
   /** Lists recent credential use audit entries (never values). */
   "link.credentials.audit"(options?: { limit?: number }): CredentialAuditEntry[];
+  /** Stripe Link Agent Wallet connection status, spend limits, and verification status (never tokens). */
+  linkWalletStatus(options?: { refresh?: boolean }): LinkWalletStatus;
+  /** Start Link OAuth device-flow sign-in (returns public URL + user_code only). */
+  linkWalletConnectStart(): NonNullable<LinkWalletStatus["pending"]>;
+  /** Poll active Link OAuth device-flow sign-in once. */
+  linkWalletConnectPoll(id?: string): { status: string; intervalSec?: number; error?: string; wallet?: LinkWalletStatus };
+  /** Cancel pending Link OAuth device-flow sign-in. */
+  linkWalletConnectCancel(): { cancelled: boolean };
+  /** Revoke and wipe connected Link wallet tokens from the vault. */
+  linkWalletDisconnect(): { disconnected: boolean; revoked: boolean };
+  /** List recent spend requests from Link (metadata only). */
+  linkWalletList(options?: { includeHistory?: boolean }): Array<Record<string, unknown>>;
+  /** Cancel an open Link spend request by ID. */
+  linkWalletCancel(id: string): Record<string, unknown>;
+  /** Local agent payment audit log entries (never contains PAN, CVC, or tokens). */
+  linkWalletAudit(options?: { limit?: number }): LinkPaymentAuditEntry[];
   "link.screen.video.open"(id: string, options: { display: string; maxWidth: number; fps: number; mimeTypes: string[] }): { mimeType: string };
   "link.screen.video.read"(id: string, sequence: number): string;
   "link.screen.video.close"(id: string): void;

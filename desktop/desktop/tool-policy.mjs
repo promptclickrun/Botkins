@@ -53,6 +53,7 @@ export const TOOL_FAMILIES = [
   { id: "computerUse", label: "Computer use", description: "Inspect and interact with native desktop apps.", aliases: ["computer_use"] },
   { id: "composio", label: "Connected apps", description: "Connect and call Composio and MCP app tools.", aliases: ["connects", "mcp"] },
   { id: "secureInputs", label: "Vault & passwords", description: "Saved credentials and secure input prompts.", aliases: ["vault", "secure_inputs"] },
+  { id: "payments", label: "Agent payments", description: "Stripe Link wallet spend requests and checkout fill.", aliases: ["link_payments", "linkWallet"] },
   { id: "plugins", label: "Plugins", description: "Search and propose Botkins plugins." },
   { id: "mcp", label: "MCP apps", description: "Tools provided by connected MCP servers." },
   { id: "scriptCommands", label: "Script commands", description: "List and propose approved shell script commands.", aliases: ["script_commands"] },
@@ -70,8 +71,11 @@ for (const family of TOOL_FAMILIES) {
 
 /**
  * Core tools that default to `"always"` so a new user never needs to tune tool settings.
+ * Families in `DEFAULT_OFF_FAMILIES` default to `"off"` (explicit opt-in per bot).
  * Everything else defaults to `"deferred"` ("On demand").
  */
+export const DEFAULT_OFF_FAMILIES = new Set(["payments"]);
+
 export const DEFAULT_ALWAYS_TOOLS = new Set([
   "memory_read",
   "memory_save",
@@ -216,6 +220,11 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["browser_form", "secureInputs"],
   ["find_saved_credentials", "secureInputs"],
   ["use_credential", "secureInputs"],
+  // payments
+  ["payment_request", "payments"],
+  ["payment_status", "payments"],
+  ["payment_cancel", "payments"],
+  ["payment_fill", "payments"],
   // plugins
   ["search_plugins", "plugins"],
   ["propose_plugin", "plugins"],
@@ -268,10 +277,10 @@ const UNATTENDED_DENIED_TOOLS = new Set([
 ]);
 
 /** Families omitted completely in unattended runs (helper, panel refresh, routine, task, workflow). */
-const UNATTENDED_DENIED_FAMILIES = new Set(["plugins", "scriptCommands", "secureInputs"]);
+const UNATTENDED_DENIED_FAMILIES = new Set(["plugins", "scriptCommands", "secureInputs", "payments"]);
 
 /** Families omitted in helper, panel refresh, routine, or task runs (allowed in interactive workflow agent turns only if module allows). */
-const NON_INTERACTIVE_DENIED_FAMILIES = new Set(["updates", "sidepane", "reactions"]);
+const NON_INTERACTIVE_DENIED_FAMILIES = new Set(["updates", "sidepane", "reactions", "payments"]);
 
 /** Families omitted in panel refresh turns (`run.panelId`). */
 const PANEL_REFRESH_DENIED_FAMILIES = new Set([
@@ -288,6 +297,7 @@ const PANEL_REFRESH_DENIED_FAMILIES = new Set([
   "routines",
   "updates",
   "secureInputs",
+  "payments",
   "scriptCommands",
   "plugins",
   "notes",
@@ -297,7 +307,7 @@ const PANEL_REFRESH_DENIED_FAMILIES = new Set([
 const PANEL_REFRESH_DENIED_TOOLS = new Set(["render_card", "today_routine", "today_remove", "ask_user"]);
 
 /** Tools restricted to the host owner (denied in member turns). */
-const OWNER_ONLY_FAMILIES = new Set(["notes", "scriptCommands", "browser", "computerUse", "claudeArtifacts"]);
+const OWNER_ONLY_FAMILIES = new Set(["notes", "scriptCommands", "browser", "computerUse", "claudeArtifacts", "payments"]);
 const OWNER_ONLY_TOOLS = new Set([
   "find_saved_credentials",
   "use_credential",
@@ -355,6 +365,7 @@ export function familyForTool(toolName, toolObj = null, catalogMap = null) {
   if (known) return known;
   if (name.startsWith("phone_")) return "phone";
   if (name.startsWith("imessage_") || name.startsWith("mail_")) return "mac";
+  if (name.startsWith("payment_")) return "payments";
   if (name.startsWith("browser_")) return "browser";
   if (name.startsWith("computer_")) return "computerUse";
   if (name.startsWith("routine_")) return "routines";
@@ -373,8 +384,9 @@ export function familyForTool(toolName, toolObj = null, catalogMap = null) {
   return "other";
 }
 
-/** Return the shipped default setting for a tool ("always" for core tools, "deferred" otherwise). */
-export function defaultSettingForTool(toolName) {
+/** Return the shipped default setting for a tool ("off" for opt-in families, "always" for core tools, "deferred" otherwise). */
+export function defaultSettingForTool(toolName, family = familyForTool(toolName)) {
+  if (DEFAULT_OFF_FAMILIES.has(family)) return "off";
   return DEFAULT_ALWAYS_TOOLS.has(toolName) ? "always" : "deferred";
 }
 
@@ -413,7 +425,7 @@ export function resolveBotToolSetting(policy, toolName, family = familyForTool(t
   if (SETTING_SET.has(toolOverride)) return { setting: toolOverride, source: "tool" };
   const familyOverride = policy?.families?.[family];
   if (SETTING_SET.has(familyOverride)) return { setting: familyOverride, source: "family" };
-  return { setting: defaultSettingForTool(toolName), source: "default" };
+  return { setting: defaultSettingForTool(toolName, family), source: "default" };
 }
 
 /**
@@ -484,6 +496,22 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
 
   // Reaction turns and proactive checks cannot use script commands
   if ((run?.reaction || run?.recovery?.proactiveCheck) && family === "scriptCommands") return true;
+
+  // Agent payments are strictly restricted to interactive, private owner chats.
+  // Deny in reaction/proactive/proactiveCheck turns, all channel chats (including standard profile),
+  // subagent chats, temporary chats, and shared/multi-person chats (fail-closed).
+  if (family === "payments") {
+    if (run?.reaction || run?.proactive || run?.recovery?.proactiveCheck) return true;
+    if (isChannel || isSubagent || chat?.temporary) return true;
+    if (typeof context?.peopleOf === "function") {
+      try {
+        const people = context.peopleOf(chat?.id);
+        if (!people || !Array.isArray(people.invited) || people.invited.length !== 0) return true;
+      } catch {
+        return true;
+      }
+    }
+  }
 
   return false;
 }

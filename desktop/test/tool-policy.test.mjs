@@ -7,7 +7,7 @@ import { Readable } from "node:stream";
 import { Workspace, seedBots } from "./starter.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
 import { SqliteWorkspaceStore, WORKSPACE_DB_FILENAME, SCHEMA_VERSION } from "../desktop/workspace-sqlite.mjs";
-import { DEFAULT_ALWAYS_TOOLS, TOOL_FAMILIES, familyForTool, normalizeFamilyId, normalizeToolSetting } from "../desktop/tool-policy.mjs";
+import { DEFAULT_ALWAYS_TOOLS, DEFAULT_OFF_FAMILIES, TOOL_FAMILIES, familyForTool, normalizeFamilyId, normalizeToolSetting } from "../desktop/tool-policy.mjs";
 import { readProfile, writeProfile } from "../desktop/bot-profile-files.mjs";
 import { main as cliMain } from "../cli/main.mjs";
 import { ControlError } from "../desktop/terminal/socket.mjs";
@@ -394,3 +394,64 @@ test("CLI bots tools list and set work end-to-end against control-tools handlers
   assert.match(textList.out, /panels\s+today_publish\s+always\s+tool/i);
   assert.match(textList.out, /panels\s+today_list\s+off\s+family/i);
 });
+
+test("payments family defaults to off and is denied in all non-private/non-interactive contexts even when set to always (Crit #4)", (t) => {
+  assert.equal(DEFAULT_OFF_FAMILIES.has("payments"), true);
+
+  let peopleResponse = { invited: [] };
+  let peopleThrows = false;
+  const { ws } = makeWorkspace(t, {
+    people: () => {
+      if (peopleThrows) throw new Error("team snapshot expired");
+      return peopleResponse;
+    },
+  });
+  const bot = ws.state.bots[0];
+  const chatId = ws.createChat(bot.id);
+  const chat = ws.state.chats.find((c) => c.id === chatId);
+  const run = { id: "r-pay", chatId: chat.id, botId: bot.id, status: "Working", steps: [] };
+  const task = { stopped: false, ended: false };
+  ws.active.set(chat.id, task);
+
+  // 1. Ships OFF by default in private owner chats
+  for (const name of ["payment_request", "payment_status", "payment_cancel", "payment_fill"]) {
+    assert.equal(ws.policyFor(bot, chat, run, task, name), "off", `${name} must default to off`);
+  }
+  const defaultNames = new Set(ws.sessionTools(bot, chat, run, task).map((tool) => tool.name));
+  assert.equal(defaultNames.has("payment_request"), false, "payment_request omitted until opted in");
+
+  // 2. Opt in to payments -> allowed ONLY in interactive private owner chat
+  ws.setBotToolPolicy(bot.id, "payments", "always", { scope: "family" });
+  assert.equal(ws.policyFor(bot, chat, run, task, "payment_request"), "always");
+  const optedInNames = new Set(ws.sessionTools(bot, chat, run, task).map((tool) => tool.name));
+  assert.equal(optedInNames.has("payment_request"), true, "payment_request offered once opted in");
+
+  // 3. Even when opted in ("always"), denied across ALL non-interactive / non-private contexts
+  assert.equal(ws.policyFor(bot, chat, { ...run, reaction: true }, task, "payment_request"), "denied", "reaction turn");
+  assert.equal(ws.policyFor(bot, chat, { ...run, proactive: true }, task, "payment_request"), "denied", "proactive turn");
+  assert.equal(ws.policyFor(bot, chat, { ...run, recovery: { proactiveCheck: true } }, task, "payment_request"), "denied", "proactiveCheck turn");
+  assert.equal(ws.policyFor(bot, { ...chat, subagent: true }, run, task, "payment_request"), "denied", "subagent chat");
+  assert.equal(ws.policyFor(bot, { ...chat, temporary: true }, run, task, "payment_request"), "denied", "temporary chat");
+  assert.equal(ws.policyFor(bot, { ...chat, helper: true }, run, task, "payment_request"), "denied", "helper chat");
+  assert.equal(ws.policyFor(bot, chat, { ...run, scheduleId: "s1" }, task, "payment_request"), "denied", "routine");
+  assert.equal(ws.policyFor(bot, chat, { ...run, taskId: "t1" }, task, "payment_request"), "denied", "task");
+  assert.equal(ws.policyFor(bot, chat, { ...run, workflowRunId: "w1" }, task, "payment_request"), "denied", "workflow");
+  assert.equal(ws.policyFor(bot, chat, { ...run, panelId: "p1" }, task, "payment_request"), "denied", "panel refresh");
+
+  // Channel chats: denied for BOTH restricted AND standard profiles
+  const origChannels = ws.channels;
+  ws.channels = { toolProfileForChat: () => "standard" };
+  assert.equal(ws.policyFor(bot, { ...chat, channel: { id: "ch1" } }, run, task, "payment_request"), "denied", "standard channel chat");
+  ws.channels = { toolProfileForChat: () => "restricted" };
+  assert.equal(ws.policyFor(bot, { ...chat, channel: { id: "ch1" } }, run, task, "payment_request"), "denied", "restricted channel chat");
+  ws.channels = origChannels;
+
+  // Shared chat / fail-closed when peopleOf returns invited, null, or throws
+  peopleResponse = { invited: ["member-1"] };
+  assert.equal(ws.policyFor(bot, chat, run, task, "payment_request"), "denied", "shared chat with invited member");
+  peopleResponse = null;
+  assert.equal(ws.policyFor(bot, chat, run, task, "payment_request"), "denied", "null peopleOf fails closed");
+  peopleThrows = true;
+  assert.equal(ws.policyFor(bot, chat, run, task, "payment_request"), "denied", "throwing peopleOf fails closed");
+});
+

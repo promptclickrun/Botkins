@@ -129,7 +129,11 @@ async function executeAsk(serverId, client, controller, ask) {
     const result =
       ask.tool === "secure.fill"
         ? await controller.runSecureFill(ask.args || {})
-        : await controller.run(ask.tool, ask.args || {});
+        : ask.tool === "payment.inspect"
+          ? await controller.runPaymentInspect(ask.args || {})
+          : ask.tool === "payment.lptFill"
+            ? await controller.runPaymentLptFill(ask.args || {})
+            : await controller.run(ask.tool, ask.args || {});
     await client.answerAsk(ask.id, { ok: true, result });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err || "Browser tool failed.");
@@ -144,6 +148,10 @@ async function executeAsk(serverId, client, controller, ask) {
         if (f && typeof f === "object") f.value = "";
       }
       ask.args.fields.length = 0;
+    }
+    if (ask.tool === "payment.lptFill" && ask.args && typeof ask.args === "object") {
+      ask.args.token = "";
+      delete ask.args.token;
     }
   }
 }

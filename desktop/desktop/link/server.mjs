@@ -640,6 +640,14 @@ export class LinkHost extends EventEmitter {
   secureFillBrowser(deviceId, payload, options) {
     return this.browser.secureFill(deviceId, payload, options);
   }
+  /** Sends an internal `payment.inspect` request to a paired Chromium extension. */
+  paymentInspectBrowser(deviceId, payload, options) {
+    return this.browser.paymentInspect(deviceId, payload, options);
+  }
+  /** Sends an internal `payment.lptFill` request to a paired Chromium extension. */
+  paymentLptFillBrowser(deviceId, payload, options) {
+    return this.browser.paymentLptFill(deviceId, payload, options);
+  }
   /** Browser tools currently exposed by paired Chromium extensions (`browser-v1`). */
   browserTools() {
     return this.browser.tools();

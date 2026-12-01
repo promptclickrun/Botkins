@@ -83,6 +83,12 @@ export class BrowserExtensionTools {
             });
             const raw = typeof result === "string" ? result : JSON.stringify(result ?? null);
             return this.ws.secureInputs?.scrubRecent ? this.ws.secureInputs.scrubRecent(raw) : raw;
+          } catch (err) {
+            const rawMsg = err instanceof Error ? err.message : String(err);
+            const cleanMsg = this.ws.secureInputs?.scrubRecent ? this.ws.secureInputs.scrubRecent(rawMsg) : rawMsg;
+            const out = new Error(cleanMsg);
+            if (err && typeof err === "object" && "code" in err) out.code = err.code;
+            throw out;
           } finally {
             clearInterval(watch);
           }

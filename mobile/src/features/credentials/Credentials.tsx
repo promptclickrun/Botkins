@@ -9,6 +9,7 @@ import { usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { Badge, brand, Dot, Group, IconTile, Label, Loading, Page, Row, space, T, Tap, useTheme } from "@/ui";
 import { byName, CredentialMark, credentialLine, desktopVault, GateView, KeptNote, loadManagers, ManagerMark, managerBadge, type ToolCredential, useComputerName, useGate, useManagers, useProtonSupport } from "./shared";
+import { LinkWalletSection } from "./LinkWalletSection";
 
 const GRANT_META: Record<string, { label: string; tone: "success" | "warning" | "danger" | "neutral" }> = {
   always: { label: "Always allow", tone: "success" },
@@ -51,6 +52,7 @@ function Body() {
   const [grants, setGrants] = useState<CredentialGrant[] | undefined>(undefined);
   const [audit, setAudit] = useState<CredentialAuditEntry[] | undefined>(undefined);
   const [refreshing, setRefreshing] = useState(false);
+  const [walletRefreshKey, setWalletRefreshKey] = useState(0);
 
   const loadGrantsAndAudit = async () => {
     const [g, a] = await Promise.all([
@@ -76,6 +78,7 @@ function Body() {
 
   const reload = async () => {
     setRefreshing(true);
+    setWalletRefreshKey((n) => n + 1);
     const keys = attempt(desktopVault.credentials()).then((vault) => vault && setToolKeys(vault.entries));
     await Promise.all([loadManagers(true), keys, loadGrantsAndAudit()]);
     setRefreshing(false);
@@ -251,6 +254,8 @@ function Body() {
           </Group>
         </View>
       )}
+
+      <LinkWalletSection refreshKey={walletRefreshKey} />
     </Page>
   );
 }

@@ -1,0 +1,1076 @@
+// Agent Payment tools (Stripe Link Agent Wallet): payment_request, payment_status,
+// payment_cancel, payment_fill.
+//
+// Security invariants:
+// 1. Offered ONLY in interactive, private owner chats. Withheld in routines, tasks, workflows,
+//    helpers, subagents, panel refreshes, and member / multi-person chats.
+// 2. Model context NEVER receives PAN, CVC, Link Pay Token, or OAuth tokens. The model gets an
+//    opaque handle plus safe metadata (status, amount, currency, merchant, card brand/last4).
+// 3. Credentials (Link Pay Token in PR 1) are fetched from Link at the exact point of use inside
+//    `payment_fill`, sent straight to the paired browser extension over the internal sealed
+//    `payment.lptFill` ask, and immediately wiped in memory.
+// 4. Final-submit guard: `payment_fill { submit: true }` refuses to click "Pay" unless the cart
+//    total read from the checkout page by the host/extension equals the approved spend-request
+//    amount (±0 minor units). On mismatch it refuses and tells the model to update the spend
+//    request and get re-approval.
+// 5. Approval UX: posts and updates an A2UI v1.0 approval card in the chat with an "Open in Link"
+//    button (openUrl) and live status updates across desktop and phone.
+import { randomUUID } from "node:crypto";
+import { defineTool } from "./providers/provider.mjs";
+import { applyBotA2uiMessages } from "./a2ui-host.mjs";
+import { A2UI_BOTKINS_CATALOG_ID, A2UI_VERSION } from "./link/a2ui.mjs";
+import {
+  LINK_APPROVAL_HOSTS,
+  LINK_EXTERNAL_HOSTS,
+  LPT_VALIDITY_MS,
+  formatMinorUnits,
+  redactPaymentSecrets,
+  sanitizeSpendRequestForModel,
+  shouldContinuePolling,
+  validateLinkExternalUrl,
+  validateSpendRequestInput,
+} from "./link-wallet.mjs";
+
+const HANDLE_TTL_MS = 35 * 60_000;
+const DEFAULT_POLL_INTERVAL_MS = 2000;
+const DEFAULT_POLL_TIMEOUT_MS = 120_000;
+
+const text = { type: "string" };
+
+const lineItemSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["name"],
+  properties: {
+    name: text,
+    quantity: { type: "integer", minimum: 1 },
+    unitAmount: { type: "integer", minimum: 0 },
+    unit_amount: { type: "integer", minimum: 0 },
+    description: text,
+    sku: text,
+    url: text,
+    imageUrl: text,
+    productUrl: text,
+  },
+};
+
+const totalSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["type", "displayText", "amount"],
+  properties: {
+    type: {
+      type: "string",
+      enum: [
+        "subtotal",
+        "tax",
+        "total",
+        "items_base_amount",
+        "items_discount",
+        "discount",
+        "fulfillment",
+        "shipping",
+        "fee",
+        "gift_wrap",
+        "tip",
+        "store_credit",
+      ],
+    },
+    displayText: text,
+    amount: { type: "integer" },
+  },
+};
+
+function cleanLine(s, limit = 140) {
+  if (typeof s !== "string") return "";
+  return s.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, limit);
+}
+
+function browserLabel(device) {
+  const name = cleanLine(device?.name, 80);
+  if (name) return name;
+  const parts = [cleanLine(device?.browser, 40), cleanLine(device?.profile, 60)].filter(Boolean);
+  return parts.join(" ") || cleanLine(device?.id, 40) || "Connected browser";
+}
+
+function pickBrowser(browsers, selector) {
+  const query = cleanLine(selector, 120);
+  if (!query) return null;
+  const byId = browsers.find((d) => d.id === query);
+  if (byId) return byId;
+  const lower = query.toLowerCase();
+  const exact = browsers.filter((d) => (d.name || "").toLowerCase() === lower || (d.profile || "").toLowerCase() === lower);
+  if (exact.length === 1) return exact[0];
+  const partial = browsers.filter((d) => (d.name || "").toLowerCase().includes(lower) || (d.profile || "").toLowerCase().includes(lower));
+  if (partial.length === 1) return partial[0];
+  return null;
+}
+
+function statusBadgeFor(status) {
+  switch (status) {
+    case "approved":
+    case "submitted":
+    case "succeeded":
+      return { label: status === "approved" ? "Approved" : status === "succeeded" ? "Paid" : "Submitted", tone: "positive" };
+    case "denied":
+    case "failed":
+      return { label: status === "denied" ? "Denied" : "Failed", tone: "negative" };
+    case "expired":
+    case "canceled":
+      return { label: status === "expired" ? "Expired" : "Canceled", tone: "neutral" };
+    case "requires_action":
+      return { label: "Action needed", tone: "warning" };
+    default:
+      return { label: "Waiting for approval", tone: "accent" };
+  }
+}
+
+/**
+ * Builds A2UI v1.0 messages for the Link spend-request approval card (renders on desktop and phone).
+ * Contains only safe metadata + the approval_url button (openUrl). Never contains credentials.
+ */
+export function buildPaymentApprovalA2uiMessages({
+  surfaceId,
+  merchant,
+  amount,
+  currency,
+  context,
+  status,
+  approvalUrl,
+  actionUrl,
+  spendRequestId,
+  credentialType,
+  cardBrand,
+  cardLast4,
+  note,
+  isUpdate = false,
+  allowLoopback = false,
+}) {
+  const badge = statusBadgeFor(status);
+  const formatted = formatMinorUnits(amount, currency);
+  const rawOpenTarget = actionUrl || approvalUrl || "";
+  const openTarget = rawOpenTarget
+    ? validateLinkExternalUrl(rawOpenTarget, LINK_EXTERNAL_HOSTS, { allowLoopback, strict: false }) || ""
+    : "";
+  const showOpenBtn = Boolean(
+    openTarget && ["created", "pending_approval", "requires_action"].includes(status),
+  );
+  const summaryParts = [
+    `${merchant} · ${formatted}`,
+    credentialType === "link_pay_token" ? "Link Pay Token" : "Link virtual card",
+    cardBrand && cardLast4 ? `${cardBrand} •••• ${cardLast4}` : null,
+  ].filter(Boolean);
+
+  const components = [
+    {
+      id: "root",
+      component: "Card",
+      child: "body",
+    },
+    {
+      id: "body",
+      component: "Column",
+      children: [
+        "header_row",
+        "amount_metric",
+        "context_text",
+        ...(note ? ["note_text"] : []),
+        ...(showOpenBtn ? ["open_btn"] : []),
+        "footer_meta",
+      ],
+    },
+    {
+      id: "header_row",
+      component: "Row",
+      justify: "spaceBetween",
+      align: "center",
+      children: ["title_text", "status_badge"],
+    },
+    {
+      id: "title_text",
+      component: "Text",
+      text: "Approve purchase in Link",
+      variant: "h4",
+    },
+    {
+      id: "status_badge",
+      component: "StatusBadge",
+      label: badge.label,
+      tone: badge.tone,
+    },
+    {
+      id: "amount_metric",
+      component: "Metric",
+      label: summaryParts.join(" · "),
+      value: formatted,
+    },
+    {
+      id: "context_text",
+      component: "Text",
+      text: cleanLine(context, 400),
+      variant: "body",
+    },
+    ...(note
+      ? [
+          {
+            id: "note_text",
+            component: "Text",
+            text: cleanLine(note, 260),
+            variant: "caption",
+          },
+        ]
+      : []),
+    ...(showOpenBtn
+      ? [
+          {
+            id: "open_btn",
+            component: "Button",
+            child: "open_btn_label",
+            variant: "primary",
+            action: {
+              functionCall: {
+                "@call": "openUrl",
+                args: { url: openTarget },
+              },
+            },
+          },
+          {
+            id: "open_btn_label",
+            component: "Text",
+            text: status === "requires_action" ? "Continue in Link" : "Open in Link",
+          },
+        ]
+      : []),
+    {
+      id: "footer_meta",
+      component: "Text",
+      text: `Request ${cleanLine(spendRequestId, 64)} · Approved inside Link — Botkins never sees your card number or token.`,
+      variant: "caption",
+    },
+  ];
+
+  const messages = [];
+  if (!isUpdate) {
+    messages.push({
+      version: A2UI_VERSION,
+      createSurface: {
+        surfaceId,
+        catalogId: A2UI_BOTKINS_CATALOG_ID,
+      },
+    });
+  }
+  messages.push({
+    version: A2UI_VERSION,
+    updateComponents: {
+      surfaceId,
+      components,
+    },
+  });
+  return messages;
+}
+
+export class AgentPayments {
+  #handles = new Map(); // handle -> { handle, spendRequestId, chatId, botId, botName, credentialType, amount, currency, merchantName, merchantUrl, merchantAccountId, tabId, browserDeviceId, tabOrigin, surfaceId, approvalUrl, context, status, createdAt, expiresAt }
+  #inFlight = new Map(); // AbortController -> chatId
+
+  constructor(
+    ws,
+    {
+      linkWallet,
+      browserTools,
+      pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
+      pollTimeoutMs = DEFAULT_POLL_TIMEOUT_MS,
+      now = Date.now,
+    } = {},
+  ) {
+    this.ws = ws;
+    this.linkWallet = linkWallet;
+    this.browserTools = browserTools;
+    this.pollIntervalMs = pollIntervalMs;
+    this.pollTimeoutMs = pollTimeoutMs;
+    this.now = now;
+  }
+
+  getWallet() {
+    return typeof this.linkWallet === "function" ? this.linkWallet() : this.linkWallet ?? null;
+  }
+
+  #browserBridge() {
+    return typeof this.browserTools === "function" ? this.browserTools() : this.browserTools ?? null;
+  }
+
+  cancel(chatId) {
+    for (const [controller, id] of this.#inFlight) {
+      if (!chatId || id === chatId) controller.abort();
+    }
+  }
+
+  async #resolveBrowserForTab(tabId, browserSelector) {
+    const bridge = this.#browserBridge();
+    if (!bridge) {
+      throw new Error("No connected Botkins browser extension is available.");
+    }
+    const devices = typeof bridge.devices === "function"
+      ? (bridge.devices() || []).filter((d) => d && d.connected && d.enabled !== false)
+      : [];
+    if (!devices.length) {
+      throw new Error("No connected Botkins Chromium extension is enabled on this host. Connect the extension and try again.");
+    }
+    let candidates = devices;
+    if (browserSelector) {
+      const picked = pickBrowser(devices, browserSelector);
+      if (!picked) {
+        const available = devices.map((d) => `${browserLabel(d)} (${d.id})`).join(", ");
+        throw new Error(`Could not match browser "${browserSelector}". Connected browsers: ${available}.`);
+      }
+      candidates = [picked];
+    }
+    const hits = [];
+    for (const device of candidates) {
+      try {
+        const res = await bridge.call("browser_tabs", { browser: device.id });
+        const tabs = Array.isArray(res?.tabs) ? res.tabs : [];
+        const match = tabs.find((t) => t.id === tabId);
+        if (match) hits.push({ device, tab: match });
+      } catch {}
+    }
+    if (hits.length === 0) {
+      throw new Error(`Tab ${tabId} is not open or not eligible in the connected browser.`);
+    }
+    if (hits.length > 1) {
+      const choices = hits.map(({ device }) => `${browserLabel(device)} (${device.id})`).join(", ");
+      throw new Error(`Tab ${tabId} matches more than one browser (${choices}). Specify browser as well.`);
+    }
+    const { device, tab } = hits[0];
+    let origin = "";
+    try {
+      origin = new URL(tab.url || "").origin;
+    } catch {}
+    return {
+      deviceId: device.id,
+      browserLabel: browserLabel(device),
+      tabId: tab.id,
+      tabUrl: tab.url || "",
+      tabOrigin: origin,
+      tabTitle: cleanLine(tab.title, 140),
+    };
+  }
+
+  #postApprovalCard(bot, chat, run, state, { isUpdate = false } = {}) {
+    try {
+      const wallet = this.getWallet();
+      const allowLoopback = Boolean(wallet?.allowsLoopbackExternalUrls?.());
+      const messages = buildPaymentApprovalA2uiMessages({
+        surfaceId: state.surfaceId,
+        merchant: state.merchantName || state.merchantAccountId || "Stripe Checkout",
+        amount: state.amount,
+        currency: state.currency,
+        context: state.context,
+        status: state.status,
+        approvalUrl: state.approvalUrl,
+        actionUrl: state.actionUrl,
+        spendRequestId: state.spendRequestId,
+        credentialType: state.credentialType,
+        cardBrand: state.cardBrand,
+        cardLast4: state.cardLast4,
+        note: state.note,
+        isUpdate,
+        allowLoopback,
+      });
+      applyBotA2uiMessages(this.ws, bot, chat, run, messages, { allowMembers: false });
+    } catch {
+      // Never break payment execution if A2UI surface attachment is unavailable in a minimal test harness.
+    }
+  }
+
+  #scrubError(err, extraSecrets = []) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    let msg = redactPaymentSecrets(rawMsg, extraSecrets);
+    if (this.ws.secureInputs?.scrubRecent) {
+      msg = this.ws.secureInputs.scrubRecent(msg);
+    }
+    const out = new Error(msg);
+    if (err && typeof err === "object" && "code" in err) out.code = err.code;
+    return out;
+  }
+
+  #lookupHandle(handle, chat, bot) {
+    const clean = typeof handle === "string" ? handle.trim() : "";
+    const entry = clean ? this.#handles.get(clean) : null;
+    if (!entry || entry.chatId !== chat.id || entry.botId !== bot.id) {
+      throw new Error("Unknown or expired payment handle for this chat.");
+    }
+    if (entry.expiresAt <= this.now()) {
+      this.#handles.delete(clean);
+      throw new Error("Payment handle has expired.");
+    }
+    return entry;
+  }
+
+  /**
+   * Payment tools offered ONLY in an interactive, private owner chat.
+   * Withheld in routines, tasks, workflows, helpers, subagents, panel refreshes, and member chats.
+   */
+  tools(bot, chat, run, task, { catalog = false } = {}) {
+    if (
+      !catalog &&
+      (!task ||
+        !run ||
+        chat.helper ||
+        chat.subagent ||
+        chat.channel ||
+        chat.temporary ||
+        run.panelId ||
+        run.scheduleId != null ||
+        run.taskId ||
+        run.workflowRunId ||
+        run.reaction ||
+        run.proactive ||
+        run.recovery?.proactiveCheck ||
+        task.unattended)
+    ) {
+      return [];
+    }
+
+    const active = () => {
+      if (task.stopped || task.ended || this.ws.closing || this.ws.active.get(chat.id) !== task) {
+        throw new Error("This turn has ended.");
+      }
+    };
+
+    const privateOwnerChat = () => {
+      if (chat.channel || chat.subagent || chat.temporary || chat.helper) return false;
+      if (run?.reaction || run?.proactive || run?.recovery?.proactiveCheck) return false;
+      if (typeof this.ws.accessForTurn === "function" && this.ws.accessForTurn(chat, task)?.member) return false;
+      if (typeof this.ws.peopleOf === "function") {
+        try {
+          const people = this.ws.peopleOf(chat.id);
+          if (!people || !Array.isArray(people.invited) || people.invited.length !== 0) return false;
+        } catch {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    if (!catalog && !privateOwnerChat()) {
+      return [];
+    }
+
+    const checkPrivate = () => {
+      active();
+      if (!privateOwnerChat()) {
+        throw new Error("Agent payments are only allowed in an interactive private owner chat.");
+      }
+    };
+
+    const paymentRequest = defineTool("payment_request", {
+      family: "payments",
+      description:
+        "Create a Stripe Link spend request for the person to approve inside Link, display an inline approval card with an Open in Link button, and poll for approval. For Stripe checkouts supporting Link Pay Token, pass credentialType: \"link_pay_token\" and tabId (Botkins reads the merchant account directly from the checkout tab). For virtual cards, pass credentialType: \"card\" with merchantName and merchantUrl. Amount is in minor units (max 50000 cents USD) and context must be at least 100 characters explaining what is being bought and why. Returns an opaque handle, status, amount, merchant, and brand/last4 only — never a card number, CVC, or token.",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        required: ["credentialType", "amount", "context"],
+        properties: {
+          credentialType: { type: "string", enum: ["link_pay_token", "card"] },
+          amount: { type: "integer", minimum: 1, description: "Amount in minor units (e.g. 3500 for $35.00 USD; max 50000 cents USD)." },
+          currency: { type: "string", description: "Three-letter ISO currency code (default usd)." },
+          merchantName: { type: "string", description: "Required for card requests; omit for link_pay_token." },
+          merchantUrl: { type: "string", description: "Required for card requests; omit for link_pay_token." },
+          tabId: { type: "integer", minimum: 1, description: "Required for link_pay_token: browser tab ID of the Stripe checkout page." },
+          browser: { type: "string", description: "Optional browser extension name or ID when multiple browsers are connected." },
+          context: { type: "string", minLength: 100, description: "At least 100 characters describing what is being purchased and why (shown to the user in Link)." },
+          lineItems: { type: "array", items: lineItemSchema },
+          totals: { type: "array", items: totalSchema },
+          idempotencyKey: { type: "string", description: "Optional idempotency key (1-255 bytes, no PII)." },
+          paymentDetails: { type: "string", description: "Optional eligible payment method ID." },
+          waitForApproval: { type: "boolean", description: "Poll for approval after posting the card (default true)." },
+          pollTimeoutSec: { type: "integer", minimum: 5, maximum: 600, description: "How long to wait before returning POLLING_TIMEOUT (default 120s)." },
+        },
+      },
+      handler: async (args) => {
+        checkPrivate();
+        const wallet = this.getWallet();
+        if (!wallet || !wallet.isConnected()) {
+          throw new Error("Link wallet is not connected. Ask the user to connect Link in Settings › Credentials or run `botkins payments connect`.");
+        }
+
+        // Validate input upfront before touching the browser or Link API.
+        const validated = validateSpendRequestInput(args);
+        let tabInfo = null;
+        let merchantAccountId = validated.merchantAccountId;
+        let merchantLabel = validated.merchantName || "";
+
+        if (validated.credentialType === "link_pay_token") {
+          const bridge = this.#browserBridge();
+          if (validated.tabId != null) {
+            tabInfo = await this.#resolveBrowserForTab(validated.tabId, validated.browser);
+            checkPrivate();
+            if (typeof bridge?.paymentInspect !== "function") {
+              throw new Error("The connected browser extension does not support Link Pay Token inspection. Update the extension.");
+            }
+            const inspected = await bridge.paymentInspect(tabInfo.deviceId, {
+              tabId: tabInfo.tabId,
+              origin: tabInfo.tabOrigin,
+            });
+            if (!inspected?.supported || !inspected?.merchantAccountId) {
+              throw new Error(
+                inspected?.reason ||
+                  "This checkout page does not expose Link Pay Token support (WebMCP get_link_pay_token_merchant or data-stripe-merchant-account). Use a virtual card instead.",
+              );
+            }
+            merchantAccountId = inspected.merchantAccountId;
+            merchantLabel = cleanLine(inspected.merchantName || tabInfo.tabTitle || merchantAccountId, 120);
+          }
+          if (!merchantAccountId) {
+            throw new Error("Could not determine the Stripe merchant account ID from the checkout page.");
+          }
+        }
+
+        const controller = new AbortController();
+        this.#inFlight.set(controller, chat.id);
+        try {
+          const { request: created } = await wallet.createSpendRequest(
+            {
+              ...validated,
+              ...(merchantAccountId && { merchantAccountId }),
+            },
+            { signal: controller.signal },
+          );
+          checkPrivate();
+
+          const allowLoopback = Boolean(wallet.allowsLoopbackExternalUrls?.());
+          let approvalUrl = created.approval_url || created.approval_link || "";
+          if (approvalUrl) {
+            approvalUrl = validateLinkExternalUrl(approvalUrl, LINK_APPROVAL_HOSTS, { allowLoopback, strict: true });
+          } else if (["created", "pending_approval"].includes(created.status)) {
+            const approval = await wallet.requestApproval(created.id, { signal: controller.signal });
+            approvalUrl = approval.approvalUrl;
+          }
+
+          const handle = `pay_${randomUUID()}`;
+          const surfaceId = `payment_approval_${created.id}`;
+          const state = {
+            handle,
+            spendRequestId: created.id,
+            chatId: chat.id,
+            botId: bot.id,
+            botName: bot.name,
+            credentialType: validated.credentialType,
+            amount: validated.amount,
+            currency: validated.currency,
+            merchantName: merchantLabel || created.merchant_name || merchantAccountId || "Merchant",
+            merchantUrl: validated.merchantUrl || created.merchant_url || tabInfo?.tabUrl || "",
+            merchantAccountId: merchantAccountId || created.merchant_account_id || "",
+            tabId: tabInfo?.tabId ?? validated.tabId ?? null,
+            browserDeviceId: tabInfo?.deviceId ?? null,
+            tabOrigin: tabInfo?.tabOrigin ?? null,
+            surfaceId,
+            approvalUrl,
+            actionUrl: null,
+            context: validated.context,
+            status: created.status || "pending_approval",
+            cardBrand: created.card?.brand ?? null,
+            cardLast4: created.card?.last4 ?? null,
+            note: null,
+            createdAt: this.now(),
+            expiresAt: this.now() + HANDLE_TTL_MS,
+          };
+          this.#handles.set(handle, state);
+
+          wallet.recordAudit({
+            spendRequestId: state.spendRequestId,
+            merchant: state.merchantName,
+            merchantUrl: state.merchantUrl,
+            amount: state.amount,
+            currency: state.currency,
+            credentialType: state.credentialType,
+            status: state.status,
+            action: "created",
+            chatId: chat.id,
+            botId: bot.id,
+            botName: bot.name,
+          });
+
+          // Render inline A2UI approval card with Open in Link button.
+          this.#postApprovalCard(bot, chat, run, state, { isUpdate: false });
+
+          let finalReq = created;
+          let timedOut = false;
+
+          if (args.waitForApproval !== false && shouldContinuePolling(created)) {
+            const timeoutMs = args.pollTimeoutSec
+              ? Math.min(Math.max(Number(args.pollTimeoutSec) * 1000, 5000), 600_000)
+              : this.pollTimeoutMs;
+
+            const pollResult = await wallet.pollSpendRequest(created.id, {
+              intervalMs: this.pollIntervalMs,
+              timeoutMs,
+              signal: controller.signal,
+              onAutoResumeAction: (nextAction) => {
+                state.status = "requires_action";
+                const safeActionUrl = nextAction.action_url
+                  ? validateLinkExternalUrl(nextAction.action_url, LINK_EXTERNAL_HOSTS, { allowLoopback, strict: false })
+                  : null;
+                state.actionUrl = safeActionUrl || state.approvalUrl;
+                state.note = "Link needs a quick follow-up action. Click Continue in Link; approval will resume automatically.";
+                this.#postApprovalCard(bot, chat, run, state, { isUpdate: true });
+              },
+            });
+
+            if (pollResult.request) {
+              finalReq = pollResult.request;
+              state.status = finalReq.status;
+              state.cardBrand = finalReq.card?.brand ?? state.cardBrand;
+              state.cardLast4 = finalReq.card?.last4 ?? state.cardLast4;
+              if (finalReq.status === "requires_action" && finalReq.status_details?.requires_action?.next_action?.action_url) {
+                state.actionUrl = validateLinkExternalUrl(
+                  finalReq.status_details.requires_action.next_action.action_url,
+                  LINK_EXTERNAL_HOSTS,
+                  { allowLoopback, strict: false },
+                );
+              } else if (finalReq.status !== "requires_action") {
+                state.actionUrl = null;
+              }
+              if (pollResult.timedOut) {
+                timedOut = true;
+                state.note = "Still waiting for approval in Link. Call payment_status on this handle instead of creating a new request.";
+              } else if (finalReq.status === "approved") {
+                state.note = "Approved in Link. Ready for checkout.";
+              } else if (finalReq.status === "denied") {
+                state.note = "Declined in Link.";
+              } else if (finalReq.status === "expired") {
+                state.note = "Approval window expired.";
+              } else if (finalReq.status === "canceled") {
+                state.note = "Spend request canceled.";
+              } else if (finalReq.status === "failed") {
+                state.note = finalReq.status_details?.failed?.message || "Payment failed.";
+              }
+              this.#postApprovalCard(bot, chat, run, state, { isUpdate: true });
+            }
+
+            if (!pollResult.aborted) {
+              wallet.recordAudit({
+                spendRequestId: state.spendRequestId,
+                merchant: state.merchantName,
+                merchantUrl: state.merchantUrl,
+                amount: state.amount,
+                currency: state.currency,
+                credentialType: state.credentialType,
+                status: state.status,
+                action: timedOut ? "polling_timeout" : "status_update",
+                chatId: chat.id,
+                botId: bot.id,
+                botName: bot.name,
+                cardBrand: state.cardBrand ?? undefined,
+                cardLast4: state.cardLast4 ?? undefined,
+              });
+            }
+          }
+
+          const safe = sanitizeSpendRequestForModel(finalReq, {
+            handle,
+            merchantName: state.merchantName,
+            merchantUrl: state.merchantUrl,
+            merchantAccountId: state.merchantAccountId,
+            allowLoopback,
+          });
+          return JSON.stringify({
+            ...safe,
+            ...(timedOut && {
+              pollingTimeout: true,
+              code: "POLLING_TIMEOUT",
+              message: "The spend request is still pending approval in Link. Call payment_status with this handle to continue checking — do not create a duplicate request.",
+            }),
+          });
+        } catch (err) {
+          throw this.#scrubError(err);
+        } finally {
+          this.#inFlight.delete(controller);
+        }
+      },
+    });
+
+    const paymentStatus = defineTool("payment_status", {
+      family: "payments",
+      description:
+        "Check (and optionally continue polling) the current status of a Link spend request created earlier in this chat using its opaque handle. Can also update the spend request amount and re-request approval when a checkout total changes before use. Never returns PAN, CVC, or tokens.",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        required: ["handle"],
+        properties: {
+          handle: text,
+          waitForApproval: { type: "boolean", description: "Continue polling if still pending approval (default false)." },
+          pollTimeoutSec: { type: "integer", minimum: 5, maximum: 600 },
+          updateAmount: { type: "integer", minimum: 1, description: "Optional new total in minor units (not the delta) to update the spend request and re-request approval." },
+        },
+      },
+      handler: async ({ handle, waitForApproval = false, pollTimeoutSec, updateAmount }) => {
+        checkPrivate();
+        const wallet = this.getWallet();
+        if (!wallet || !wallet.isConnected()) {
+          throw new Error("Link wallet is not connected.");
+        }
+        const state = this.#lookupHandle(handle, chat, bot);
+        const allowLoopback = Boolean(wallet.allowsLoopbackExternalUrls?.());
+        const controller = new AbortController();
+        this.#inFlight.set(controller, chat.id);
+        try {
+          if (updateAmount !== undefined) {
+            const updated = await wallet.updateSpendRequest(
+              state.spendRequestId,
+              { amount: updateAmount, currency: state.currency },
+              { signal: controller.signal },
+            );
+            state.amount = updateAmount;
+            state.status = updated.status || "pending_approval";
+            const approval = await wallet.requestApproval(state.spendRequestId, { signal: controller.signal });
+            if (approval.approvalUrl) state.approvalUrl = approval.approvalUrl;
+            state.note = `Updated total to ${formatMinorUnits(updateAmount, state.currency)}. Re-approval requested in Link.`;
+            wallet.recordAudit({
+              spendRequestId: state.spendRequestId,
+              merchant: state.merchantName,
+              merchantUrl: state.merchantUrl,
+              amount: state.amount,
+              currency: state.currency,
+              credentialType: state.credentialType,
+              status: state.status,
+              action: "updated",
+              chatId: chat.id,
+              botId: bot.id,
+              botName: bot.name,
+            });
+            this.#postApprovalCard(bot, chat, run, state, { isUpdate: true });
+          }
+
+          let req = await wallet.retrieveSpendRequest(state.spendRequestId, { signal: controller.signal });
+          if (!req) throw new Error("Spend request was not found in Link.");
+          let timedOut = false;
+
+          if (waitForApproval && shouldContinuePolling(req)) {
+            const timeoutMs = pollTimeoutSec
+              ? Math.min(Math.max(Number(pollTimeoutSec) * 1000, 5000), 600_000)
+              : this.pollTimeoutMs;
+            const pollResult = await wallet.pollSpendRequest(state.spendRequestId, {
+              intervalMs: this.pollIntervalMs,
+              timeoutMs,
+              signal: controller.signal,
+              onAutoResumeAction: (nextAction) => {
+                state.status = "requires_action";
+                const safeActionUrl = nextAction.action_url
+                  ? validateLinkExternalUrl(nextAction.action_url, LINK_EXTERNAL_HOSTS, { allowLoopback, strict: false })
+                  : null;
+                state.actionUrl = safeActionUrl || state.approvalUrl;
+                state.note = "Link needs a quick follow-up action. Click Continue in Link.";
+                this.#postApprovalCard(bot, chat, run, state, { isUpdate: true });
+              },
+            });
+            if (pollResult.request) req = pollResult.request;
+            timedOut = pollResult.timedOut === true;
+          }
+
+          state.status = req.status;
+          state.cardBrand = req.card?.brand ?? state.cardBrand;
+          state.cardLast4 = req.card?.last4 ?? state.cardLast4;
+          if (req.status === "requires_action" && req.status_details?.requires_action?.next_action?.action_url) {
+            state.actionUrl = validateLinkExternalUrl(
+              req.status_details.requires_action.next_action.action_url,
+              LINK_EXTERNAL_HOSTS,
+              { allowLoopback, strict: false },
+            );
+          } else if (req.status !== "requires_action") {
+            state.actionUrl = null;
+          }
+          if (req.status === "approved") state.note = "Approved in Link. Ready for checkout.";
+          else if (timedOut) state.note = "Still pending approval in Link.";
+          this.#postApprovalCard(bot, chat, run, state, { isUpdate: true });
+
+          const safe = sanitizeSpendRequestForModel(req, {
+            handle: state.handle,
+            merchantName: state.merchantName,
+            merchantUrl: state.merchantUrl,
+            merchantAccountId: state.merchantAccountId,
+            allowLoopback,
+          });
+          return JSON.stringify({
+            ...safe,
+            ...(timedOut && {
+              pollingTimeout: true,
+              code: "POLLING_TIMEOUT",
+              message: "The spend request is still pending approval in Link. Check again with payment_status rather than creating a duplicate request.",
+            }),
+          });
+        } catch (err) {
+          throw this.#scrubError(err);
+        } finally {
+          this.#inFlight.delete(controller);
+        }
+      },
+    });
+
+    const paymentCancel = defineTool("payment_cancel", {
+      family: "payments",
+      description:
+        "Cancel an open Link spend request (in created, pending_approval, or approved status) by its opaque handle.",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        required: ["handle"],
+        properties: {
+          handle: text,
+        },
+      },
+      handler: async ({ handle }) => {
+        checkPrivate();
+        const wallet = this.getWallet();
+        if (!wallet || !wallet.isConnected()) {
+          throw new Error("Link wallet is not connected.");
+        }
+        const state = this.#lookupHandle(handle, chat, bot);
+        try {
+          const canceled = await wallet.cancelSpendRequest(state.spendRequestId);
+          state.status = canceled.status || "canceled";
+          state.note = "Spend request canceled.";
+          this.#postApprovalCard(bot, chat, run, state, { isUpdate: true });
+
+          wallet.recordAudit({
+            spendRequestId: state.spendRequestId,
+            merchant: state.merchantName,
+            merchantUrl: state.merchantUrl,
+            amount: state.amount,
+            currency: state.currency,
+            credentialType: state.credentialType,
+            status: state.status,
+            action: "canceled",
+            chatId: chat.id,
+            botId: bot.id,
+            botName: bot.name,
+          });
+
+          return JSON.stringify(
+            sanitizeSpendRequestForModel(canceled, {
+              handle: state.handle,
+              merchantName: state.merchantName,
+              merchantUrl: state.merchantUrl,
+              merchantAccountId: state.merchantAccountId,
+              allowLoopback: Boolean(wallet.allowsLoopbackExternalUrls?.()),
+            }),
+          );
+        } catch (err) {
+          throw this.#scrubError(err);
+        }
+      },
+    });
+
+    const paymentFill = defineTool("payment_fill", {
+      family: "payments",
+      description:
+        "Inject an approved Link Pay Token into the checkout tab without exposing the token to model context. The host fetches the token at the point of use, delivers it directly to the browser extension (WebMCP set_link_pay_token or Stripe DOM fallback), marks the tab secret-bearing, and zeroes the value immediately. Pass submit: true only when you want Botkins to submit checkout after verifying that the page's displayed total equals the approved amount (±0). On a total mismatch, submit is refused and you must update the spend request and re-approve.",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        required: ["handle", "tabId"],
+        properties: {
+          handle: text,
+          tabId: { type: "integer", minimum: 1 },
+          browser: { type: "string" },
+          submit: { type: "boolean", description: "Submit checkout after verifying the page total equals the approved amount (default false)." },
+        },
+      },
+      handler: async ({ handle, tabId, browser, submit = false }) => {
+        checkPrivate();
+        const wallet = this.getWallet();
+        if (!wallet || !wallet.isConnected()) {
+          throw new Error("Link wallet is not connected.");
+        }
+        const state = this.#lookupHandle(handle, chat, bot);
+        if (state.credentialType !== "link_pay_token") {
+          throw new Error("Virtual card checkout fill arrives in PR 2. This handle is not a Link Pay Token.");
+        }
+
+        const bridge = this.#browserBridge();
+        if (typeof bridge?.paymentLptFill !== "function") {
+          throw new Error("The connected browser extension does not support Link Pay Token fill.");
+        }
+
+        const tabInfo = await this.#resolveBrowserForTab(tabId, browser);
+        checkPrivate();
+        if (state.tabOrigin && tabInfo.tabOrigin && state.tabOrigin !== tabInfo.tabOrigin) {
+          throw new Error(
+            `Refused payment fill: tab ${tabId} is on ${tabInfo.tabOrigin}, which does not match the approved checkout origin ${state.tabOrigin}.`,
+          );
+        }
+
+        const controller = new AbortController();
+        this.#inFlight.set(controller, chat.id);
+        let token = "";
+        try {
+          // Retrieve the Link Pay Token only at the exact point of use.
+          const retrieved = await wallet.retrieveSpendRequest(state.spendRequestId, {
+            include: ["link_pay_token"],
+            signal: controller.signal,
+          });
+          if (!retrieved) {
+            throw new Error("Spend request was not found in Link.");
+          }
+          if (retrieved.status !== "approved") {
+            throw new Error(`Cannot fill checkout: spend request status is "${retrieved.status}", expected "approved".`);
+          }
+          token = typeof retrieved.link_pay_token === "string" ? retrieved.link_pay_token : "";
+          if (!token) {
+            throw new Error("Link did not return a Link Pay Token for this approved spend request. Check status or re-request.");
+          }
+
+          // Remember secret for the full Link Pay Token validity window (30 min) for host-side scrubbing.
+          this.ws.secureInputs?.rememberSecrets?.([token], LPT_VALIDITY_MS);
+
+          // Send token straight to extension over dedicated internal ask (never through model context).
+          const outcome = await bridge.paymentLptFill(
+            tabInfo.deviceId,
+            {
+              tabId: tabInfo.tabId,
+              origin: tabInfo.tabOrigin,
+              token,
+              expectedAmount: state.amount,
+              currency: state.currency,
+              merchantAccountId: state.merchantAccountId || undefined,
+              submit: submit === true,
+            },
+            { signal: controller.signal },
+          );
+
+          // Scrub immediately from local scope.
+          token = "";
+
+          if (outcome?.submitRefused === "amount_mismatch") {
+            const pageTotal = outcome.pageTotal;
+            wallet.recordAudit({
+              spendRequestId: state.spendRequestId,
+              merchant: state.merchantName,
+              merchantUrl: state.merchantUrl,
+              amount: state.amount,
+              currency: state.currency,
+              credentialType: state.credentialType,
+              status: state.status,
+              action: "submit_refused_mismatch",
+              chatId: chat.id,
+              botId: bot.id,
+              botName: bot.name,
+              note: `Page total ${pageTotal ?? "unknown"} != approved ${state.amount}`,
+            });
+            return JSON.stringify({
+              applied: outcome.filled === true,
+              method: outcome.method || "webmcp",
+              submitted: false,
+              submitRefused: "amount_mismatch",
+              approvedAmount: state.amount,
+              pageTotal: outcome.pageTotal ?? null,
+              currency: state.currency,
+              message:
+                `Final submit refused${outcome.filled === true ? "" : " (Link Pay Token was not injected)"}: the checkout page total (${pageTotal != null ? formatMinorUnits(pageTotal, state.currency) : "unreadable"}) does not equal the approved amount (${formatMinorUnits(state.amount, state.currency)}). ` +
+                "Update the spend request with payment_status { handle, updateAmount } and obtain re-approval from the user before submitting.",
+            });
+          }
+
+          if (outcome?.submitRefused === "total_unreadable") {
+            wallet.recordAudit({
+              spendRequestId: state.spendRequestId,
+              merchant: state.merchantName,
+              merchantUrl: state.merchantUrl,
+              amount: state.amount,
+              currency: state.currency,
+              credentialType: state.credentialType,
+              status: state.status,
+              action: "submit_refused_unreadable_total",
+              chatId: chat.id,
+              botId: bot.id,
+              botName: bot.name,
+            });
+            return JSON.stringify({
+              applied: outcome.filled === true,
+              method: outcome.method || "webmcp",
+              submitted: false,
+              submitRefused: "total_unreadable",
+              approvedAmount: state.amount,
+              currency: state.currency,
+              message:
+                `${outcome.filled === true ? "Token filled, but final" : "Final"} submit was refused${outcome.filled === true ? "" : " without injecting the Link Pay Token"} because Botkins could not verify the checkout page total against the approved amount. Ask the user to verify and click Pay, or confirm the page total.`,
+            });
+          }
+
+          if (outcome?.submitRefused === "no_submit_button") {
+            state.note = "Link Pay Token applied, but Botkins could not find the checkout submit button. Ask the user to click Pay.";
+            this.#postApprovalCard(bot, chat, run, state, { isUpdate: true });
+            wallet.recordAudit({
+              spendRequestId: state.spendRequestId,
+              merchant: state.merchantName,
+              merchantUrl: state.merchantUrl,
+              amount: state.amount,
+              currency: state.currency,
+              credentialType: state.credentialType,
+              status: state.status,
+              action: "filled_submit_button_missing",
+              chatId: chat.id,
+              botId: bot.id,
+              botName: bot.name,
+            });
+            return JSON.stringify({
+              applied: outcome.filled === true,
+              method: outcome.method || "webmcp",
+              submitted: false,
+              submitRefused: "no_submit_button",
+              amount: state.amount,
+              currency: state.currency,
+              formattedAmount: formatMinorUnits(state.amount, state.currency),
+              ...(outcome?.pageTotal !== undefined && { pageTotal: outcome.pageTotal }),
+              secretTabProtected: true,
+              message:
+                "Link Pay Token applied and page total matched, but Botkins could not find a Pay/Submit button in the verified checkout frame. Ask the user to click Pay to finish.",
+            });
+          }
+
+          const nextStatus = outcome?.submitted ? "submitted" : state.status;
+          state.status = nextStatus;
+          state.note = outcome?.submitted
+            ? `Checkout submitted for ${formatMinorUnits(state.amount, state.currency)}.`
+            : "Link Pay Token applied to checkout. Waiting for final submission.";
+          this.#postApprovalCard(bot, chat, run, state, { isUpdate: true });
+
+          wallet.recordAudit({
+            spendRequestId: state.spendRequestId,
+            merchant: state.merchantName,
+            merchantUrl: state.merchantUrl,
+            amount: state.amount,
+            currency: state.currency,
+            credentialType: state.credentialType,
+            status: nextStatus,
+            action: outcome?.submitted ? "filled_and_submitted" : "filled",
+            chatId: chat.id,
+            botId: bot.id,
+            botName: bot.name,
+          });
+
+          return JSON.stringify({
+            applied: outcome?.filled === true,
+            method: outcome?.method || "webmcp",
+            submitted: outcome?.submitted === true,
+            amount: state.amount,
+            currency: state.currency,
+            formattedAmount: formatMinorUnits(state.amount, state.currency),
+            ...(outcome?.pageTotal !== undefined && { pageTotal: outcome.pageTotal }),
+            secretTabProtected: true,
+          });
+        } catch (err) {
+          throw this.#scrubError(err, token ? [token] : []);
+        } finally {
+          token = "";
+          this.#inFlight.delete(controller);
+        }
+      },
+    });
+
+    return [paymentRequest, paymentStatus, paymentCancel, paymentFill];
+  }
+}
