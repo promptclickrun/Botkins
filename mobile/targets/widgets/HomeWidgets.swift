@@ -32,7 +32,7 @@ private func eyesFor(_ bot: Snapshot.Bot) -> String {
 }
 
 private func face(_ bot: Snapshot.Bot, _ size: CGFloat) -> some View {
-  BotkinFace(look: Look(head: bot.head, palette: bot.palette, eyes: bot.eyes), expression: eyesFor(bot), size: size)
+  BotkinFace(look: Look(head: bot.head, palette: bot.palette, eyes: bot.eyes, colors: bot.colors ?? []), expression: eyesFor(bot), size: size)
 }
 
 // ── Choosing what a widget shows (Edit Widget) ─────────────────────────────────────────────────

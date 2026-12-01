@@ -14,6 +14,7 @@ const subscribe = (listener: () => void) => {
   };
 };
 export const getFaces = () => faces;
+export const watchFaces = subscribe;
 export const useFaces = () => useSyncExternalStore(subscribe, getFaces);
 export function setFaces(rows: InstalledFace[]) {
   faces = new Map(rows.map((row) => [row.head.id, row]));

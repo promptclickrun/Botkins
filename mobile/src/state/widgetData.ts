@@ -14,6 +14,8 @@ export type WidgetBot = {
   head: string;
   palette: string;
   eyes: string;
+  /** Four hex colors [shell, accent, paper, ink] when `palette` is "custom". */
+  colors?: [string, string, string, string];
   provider?: string;
   state: AvatarState;
   label: string;
@@ -30,7 +32,19 @@ export type WidgetChat = { id: string; title: string; provider?: string; state: 
  * and a short line under it), its space and its bot's Botkin. `at` is when it last changed, in Unix
  * seconds. A tap opens the panel in its space.
  */
-export type WidgetPanel = { id: string; spaceId: string; space: string; title: string; value?: string; note?: string; head: string; palette: string; eyes: string; at: number };
+export type WidgetPanel = {
+  id: string;
+  spaceId: string;
+  space: string;
+  title: string;
+  value?: string;
+  note?: string;
+  head: string;
+  palette: string;
+  eyes: string;
+  colors?: [string, string, string, string];
+  at: number;
+};
 export type WidgetComputer = {
   name: string;
   /** When this part was written, in Unix seconds. */
@@ -49,6 +63,14 @@ export type WidgetSnapshot = { v: 1; at: number; inUse?: string; computers: Reco
 
 const secs = (ms: number) => Math.floor(ms / 1000);
 const WORKING = new Set<AvatarState>(["thinking", "planning", "browsing", "coding", "working", "talking", "listening", "retrying"]);
+const HEX = /^#[0-9a-f]{6}$/i;
+
+type LookInput = { head: string; palette: string; eyes?: string; colors?: readonly string[] };
+function customColors(face: LookInput): [string, string, string, string] | undefined {
+  if (face.palette !== "custom" || !Array.isArray(face.colors) || face.colors.length !== 4) return undefined;
+  const normalized = face.colors.map((c) => (typeof c === "string" ? c.toLowerCase() : ""));
+  return normalized.every((c) => HEX.test(c)) ? (normalized as [string, string, string, string]) : undefined;
+}
 
 type Looked = Pick<Bot, "id" | "name" | "role" | "model" | "pinned" | "hidden" | "look">;
 type Input = {
@@ -61,7 +83,7 @@ type Input = {
   defaultProvider?: string;
   models: ModelInfo[] | undefined;
   usage?: { items?: ProviderUsage[]; fetchedAt?: number };
-  look: (bot: Looked) => { head: string; palette: string; eyes?: string };
+  look: (bot: Looked) => LookInput;
   now: number;
   /** The panels a widget can show (`panelParts`). */
   panels?: WidgetPanel[];
@@ -159,7 +181,19 @@ export function panelParts(
           .map((panel): WidgetPanel => {
             const bot = bots.find((one) => one.id === panel.botId);
             const face = bot ? look(bot) : { head: "beacon", palette: "original" };
-            return { id: panel.id, spaceId: space.id, space: name, title: cut(panel.title, PANEL_WIDGET.title), ...panelHeadline(panel), head: face.head, palette: face.palette, eyes: face.eyes ?? "oval", at: secs(panel.updatedAt) };
+            const colors = customColors(face);
+            return {
+              id: panel.id,
+              spaceId: space.id,
+              space: name,
+              title: cut(panel.title, PANEL_WIDGET.title),
+              ...panelHeadline(panel),
+              head: face.head,
+              palette: face.palette,
+              eyes: face.eyes ?? "oval",
+              ...(colors && { colors }),
+              at: secs(panel.updatedAt),
+            };
           })
       : previous.filter((panel) => panel.spaceId === space.id).map((panel) => ({ ...panel, space: name }));
     out.push(...panels);
@@ -210,6 +244,7 @@ export function computerPart({ name, bots, chats, runs, live, defaultProvider, m
     const busy = request ? chats.find((chat) => chat.id === request.chatId) : mine.find((chat) => live?.active.includes(chat.id));
     const busyRun = busy ? latest.get(busy.id) : undefined;
     const lookNow = look(bot);
+    const colors = customColors(lookNow);
     const provider = bot.model?.provider ?? defaultProvider;
     return {
       id: bot.id,
@@ -218,6 +253,7 @@ export function computerPart({ name, bots, chats, runs, live, defaultProvider, m
       head: lookNow.head,
       palette: lookNow.palette,
       eyes: lookNow.eyes ?? "oval",
+      ...(colors && { colors }),
       ...(provider && { provider }),
       state,
       label: activityLabel(state) || bot.role,

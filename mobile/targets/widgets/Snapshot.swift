@@ -32,6 +32,7 @@ struct Snapshot: Decodable {
     let head: String
     let palette: String
     let eyes: String
+    let colors: [String]?
     /// When it last changed, in Unix seconds.
     let at: Double
   }
@@ -43,6 +44,7 @@ struct Snapshot: Decodable {
     let head: String
     let palette: String
     let eyes: String
+    let colors: [String]?
     let provider: String?
     /// The avatar's state, as the app names it (sessionActivity.ts): idle, thinking, coding, waiting…
     let state: String
@@ -104,10 +106,15 @@ struct Snapshot: Decodable {
     }
   }
 
+  /// The shared App Group folder the app writes `widgets.json` and mirrored faces into.
+  static func appGroupFolder() -> URL? {
+    guard let group = Bundle.main.object(forInfoDictionaryKey: "BotkinsAppGroup") as? String, !group.isEmpty else { return nil }
+    return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
+  }
+
   /// The snapshot the app last wrote, or nil (not paired yet, or the app never ran).
   static func load() -> Snapshot? {
-    guard let group = Bundle.main.object(forInfoDictionaryKey: "BotkinsAppGroup") as? String, !group.isEmpty,
-          let folder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group),
+    guard let folder = appGroupFolder(),
           let data = try? Data(contentsOf: folder.appendingPathComponent("widgets.json")) else { return nil }
     return try? JSONDecoder().decode(Snapshot.self, from: data)
   }

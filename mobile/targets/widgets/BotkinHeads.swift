@@ -49,3 +49,13 @@ let botkinPaletteInk: [String: String] = [
   "bluebell": "#32303c",
   "fig": "#482d39",
 ]
+
+/// The four colors [shell, accent, paper, ink] of each kit palette, for tinting downloaded faces.
+let botkinPaletteColors: [String: [String]] = [
+  "terracotta": ["#c75e35", "#788449", "#ffe5b7", "#502e1e"],
+  "honey": ["#dfa12e", "#a65c39", "#ffebc5", "#553819"],
+  "fern": ["#748848", "#dfae52", "#f4e8c4", "#373722"],
+  "tidepool": ["#518477", "#dfad58", "#f6e7c7", "#303b30"],
+  "bluebell": ["#738da4", "#bf8061", "#f8e5cf", "#32303c"],
+  "fig": ["#946079", "#b99655", "#f7e1cf", "#482d39"],
+]
