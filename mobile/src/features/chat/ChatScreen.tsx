@@ -33,6 +33,8 @@ import { completions } from "./completion";
 import { useChatScreenState } from "./useChatScreenState";
 import { createChatViewport, latestMessageKeys } from "./scroll";
 import { ScrollToLatest } from "./ScrollToLatest";
+import { ScrollTimeline } from "./ScrollTimeline";
+import type { MobileTimelineAnchor } from "./scrollTimeline";
 import { GroupFace, workWidth } from "./bits";
 import { arrived, composeSlashPrompt, type DraftMention, MAX_MENTIONS, queuedActionLabel, waitingCopies, withBoardQuote } from "./compose";
 import { archivesWhenLeft } from "./habits";
@@ -646,6 +648,18 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
   const finishDrag = (offset: number) => {
     if (position === "history" && offset <= FOLLOW_LATEST_SLOP) followLatest();
   };
+  const jumpToTimelineAnchor = useCallback((anchor: MobileTimelineAnchor) => {
+    const idx = data.findIndex((item) => item.key === anchor.itemKey);
+    if (idx < 0) return;
+    scrollTries.current = 0;
+    clearTimeout(retry.current);
+    latest.jumpToMessage();
+    setPosition("history");
+    viewPosition.current = 0.6;
+    viewOffset.current = 0;
+    setHighlight(anchor.itemKey);
+    list.current?.scrollToIndex({ index: idx, viewPosition: 0.6, animated: !still });
+  }, [data, latest, setPosition, still, list]);
   // This zero-height sibling reports the row's lower edge. Moving the marker
   // to a new message leaves the previous message and its open folds mounted.
   const rowEnd = (key: string) => <View onLayout={event => latest.measure(key, event.nativeEvent.layout.y)} />;
@@ -729,6 +743,14 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
           windowSize={11}
         />
       </EdgeFree>
+      <ScrollTimeline
+        data={data}
+        viewport={viewport}
+        top={room.top}
+        bottom={room.bottom}
+        atLatest={!awayNow && position === "latest"}
+        onJump={jumpToTimelineAnchor}
+      />
       <ScrollToLatest
         bottom={room.bottom + space.sm}
         shown={awayNow}

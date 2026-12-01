@@ -42,6 +42,8 @@ import { isSilentMessage } from "../desktop/link/silent-reply.mjs";
 import { collectReplyMediaAndSurfaces, interimCanvasPayload } from "./interimMedia";
 import { pullRequestUrl } from "../desktop/link/pr-url.mjs";
 import { RichText } from "./RichText";
+import { ScrollTimeline } from "./ScrollTimeline";
+import type { TimelineAnchor } from "./scrollTimeline";
 import { StreamingText } from "./StreamingText";
 import { inkOn } from "./themes";
 import { useStableFunctions } from "./stable";
@@ -561,6 +563,43 @@ function ChatViewBody({
     gliding.current = false;
     readingBeginning.current = false;
   };
+  const highlightTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const highlightedRow = useRef<HTMLElement | null>(null);
+  useEffect(() => () => {
+    clearTimeout(highlightTimer.current);
+    highlightedRow.current?.classList.remove("timeline-jump-highlight");
+    highlightedRow.current = null;
+  }, [chat.id]);
+  const jumpToTimelineAnchor = useCallback(
+    (anchor: TimelineAnchor, options: { highlight: boolean; instant?: boolean }) => {
+      const el = scroller.current;
+      const row = document.getElementById(`message-${chat.id}-${anchor.messageIndex}`);
+      if (!el || !row || !el.contains(row)) return;
+      gliding.current = false;
+      readingBeginning.current = false;
+      const targetTop = Math.max(
+        0,
+        el.scrollTop + row.getBoundingClientRect().top - el.getBoundingClientRect().top - Math.min(el.clientHeight * 0.24, 140),
+      );
+      const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      el.scrollTo({ top: targetTop, behavior: options.instant || reduced ? "instant" : "smooth" });
+      const nearBottom = el.scrollHeight - targetTop - el.clientHeight <= 40;
+      stick.current = nearBottom;
+      setAway(!nearBottom);
+      if (options.highlight) {
+        clearTimeout(highlightTimer.current);
+        highlightedRow.current?.classList.remove("timeline-jump-highlight");
+        void row.offsetWidth;
+        row.classList.add("timeline-jump-highlight");
+        highlightedRow.current = row;
+        highlightTimer.current = setTimeout(() => {
+          row.classList.remove("timeline-jump-highlight");
+          if (highlightedRow.current === row) highlightedRow.current = null;
+        }, 1650);
+      }
+    },
+    [chat.id],
+  );
   // The composer floats over the bottom of the messages. Its height, kept in --compose-room on the
   // middle column, is the room the messages leave at their end, so the newest rests just above it.
   const main = useRef<HTMLDivElement>(null);
@@ -1901,6 +1940,13 @@ function ChatViewBody({
             // From the keyboard, focus moves on to the composer, since the button hides.
             if (e.detail === 0) document.querySelector<HTMLElement>(".composewrap textarea")?.focus();
           }}
+        />
+        <ScrollTimeline
+          chatId={chat.id}
+          messages={chat.messages}
+          loadedFrom={loadedFrom}
+          scrollerRef={scroller}
+          onJump={jumpToTimelineAnchor}
         />
         {notice && (
           <Glass className="canvas-notice" role="status">
