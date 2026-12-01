@@ -205,7 +205,7 @@ function mergeHookOutput(event, current, output) {
 function runHook(command, input, options) {
   return new Promise((resolve) => {
     const { timeoutMs } = options;
-    const child = spawn(command, { cwd: options.cwd, env: options.env, shell: true, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(command, { cwd: options.cwd, env: options.env, shell: true, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     let output = "";
     let done = false;
     const finish = (value = null) => {

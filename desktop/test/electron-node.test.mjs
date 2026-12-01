@@ -108,3 +108,24 @@ test("ELECTRON_RUN_AS_NODE spawn sites route through electronNodeExecutable inst
     );
   }
 });
+
+test("cross-platform background child-process sites pass windowsHide: true", () => {
+  const sites = [
+    ["plugin-mcp-launcher.mjs", 1],
+    ["plugin-runtime.mjs", 1],
+    ["projects.mjs", 1],
+    ["jobs.mjs", 3],
+    ["node-exec.mjs", 1],
+    ["runtime.mjs", 1],
+    ["workflow-github.mjs", 3],
+    ["workflow-github-output.mjs", 1],
+  ];
+  for (const [rel, expected] of sites) {
+    const source = readFileSync(join(DESKTOP_ROOT, rel), "utf8");
+    const count = (source.match(/\bwindowsHide\s*:\s*true\b/g) ?? []).length;
+    assert.ok(
+      count >= expected,
+      `${rel} should set windowsHide: true on at least ${expected} background child-process call(s) (found ${count})`,
+    );
+  }
+});

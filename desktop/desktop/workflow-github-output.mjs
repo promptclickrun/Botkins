@@ -307,7 +307,7 @@ export function createDefaultGithubOutputClient(options = {}) {
             const child = execFile(
               bin,
               args,
-              { timeout: 25_000, maxBuffer: 4 * 1024 * 1024, env },
+              { timeout: 25_000, maxBuffer: 4 * 1024 * 1024, env, windowsHide: true },
               (err, stdout, stderr) => {
                 if (err) {
                   err.stdout = stdout;

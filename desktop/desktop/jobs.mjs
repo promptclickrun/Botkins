@@ -49,7 +49,7 @@ const lastLine = (error) => String(error?.stderr || error?.message || "git faile
 /** Runs git with the repository's own programs off. `long` is for work that can take a while (a new worktree, a merge). */
 async function git(cwd, args, { allowFail = false, long = false } = {}) {
   try {
-    const { stdout } = await run("git", ["-C", cwd, ...SAFE, ...(await filterOverrides(cwd)), ...args], { maxBuffer: 16 * 1024 * 1024, timeout: long ? SETUP_LIMIT_MS : 30_000, env: ENV });
+    const { stdout } = await run("git", ["-C", cwd, ...SAFE, ...(await filterOverrides(cwd)), ...args], { maxBuffer: 16 * 1024 * 1024, timeout: long ? SETUP_LIMIT_MS : 30_000, env: ENV, windowsHide: true });
     return stdout;
   } catch (error) {
     if (allowFail) return null;
@@ -59,7 +59,7 @@ async function git(cwd, args, { allowFail = false, long = false } = {}) {
 /** The same, with the exit code: `{ code, stdout }`. */
 async function gitCode(cwd, args) {
   try {
-    const { stdout } = await run("git", ["-C", cwd, ...SAFE, ...(await filterOverrides(cwd)), ...args], { maxBuffer: 16 * 1024 * 1024, timeout: SETUP_LIMIT_MS, env: ENV });
+    const { stdout } = await run("git", ["-C", cwd, ...SAFE, ...(await filterOverrides(cwd)), ...args], { maxBuffer: 16 * 1024 * 1024, timeout: SETUP_LIMIT_MS, env: ENV, windowsHide: true });
     return { code: 0, stdout };
   } catch (error) {
     return { code: typeof error.code === "number" ? error.code : -1, stdout: String(error.stdout ?? ""), stderr: String(error.stderr ?? "") };
@@ -345,7 +345,7 @@ export class Jobs {
       for (const command of job.commands ?? []) {
         try {
           const shell = process.platform === "win32" ? ["cmd.exe", ["/d", "/s", "/c", command]] : ["/bin/sh", ["-c", command]];
-          await run(shell[0], shell[1], { cwd: job.path, timeout: SETUP_LIMIT_MS, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, BOTKINS_CHECKOUT: job.root, ROOT_WORKTREE_PATH: job.root, BOTKINS_WORKTREE: job.path } });
+          await run(shell[0], shell[1], { cwd: job.path, timeout: SETUP_LIMIT_MS, maxBuffer: 8 * 1024 * 1024, windowsHide: true, env: { ...process.env, BOTKINS_CHECKOUT: job.root, ROOT_WORKTREE_PATH: job.root, BOTKINS_WORKTREE: job.path } });
         } catch (error) {
           job.setup = "failed";
           const said = String(error?.stderr || error?.stdout || error?.message || "").trim().split("\n").slice(-3).join("\n");
