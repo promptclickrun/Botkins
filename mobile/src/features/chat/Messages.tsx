@@ -728,11 +728,25 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
     const person = side === "left" ? (people.get(author) ?? { id: author, name: personTag(message, undefined, me, people) }) : undefined;
     return <UserBubble message={message} index={item.index} timestamps={timestamps} id={chatId + ":" + item.key} actions={actions} paths={links.paths} media={links.media} side={side} speaker={personTag(message, run, me, people)} person={person} first={!continues} />;
   }
-  if (message.role === "command") return (
-    <MessageHold onHold={() => holdMenu(message, item.index, actions, { copy: copyText(message.text), copyFormat: copyInFormat(message.text, "Command output") })}>
-      <View><CommandBlock message={message} /><Reactions message={message} /></View>
-    </MessageHold>
-  );
+  if (message.role === "command") {
+    const hasSurfaces = !!message.a2uiSurfaces?.length;
+    return (
+      <View style={{ gap: space.sm }}>
+        {(!message.textFromCards || !hasSurfaces) && (
+          <MessageHold onHold={() => holdMenu(message, item.index, actions, { copy: copyText(message.text), copyFormat: copyInFormat(message.text, "Command output") })}>
+            <View><CommandBlock message={message} /></View>
+          </MessageHold>
+        )}
+        {hasSurfaces &&
+          message.a2uiSurfaces!.map((surface) => (
+            <CardHold key={surface.surfaceId} message={message} index={item.index} actions={actions} copyContent={message.text || ""} title="Command output">
+              <A2uiSurface chatId={chatId} surface={surface} rich={rich} onOpenChat={onOpenChat} />
+            </CardHold>
+          ))}
+        <Reactions message={message} />
+      </View>
+    );
+  }
   const speakerBot = speaker ? bots.get(speaker) : undefined;
   const exportTitle = speakerBot?.name ? `Message from ${speakerBot.name}` : "Message";
   const activitySummary = run ? runActivityMenuSummary(run) : undefined;

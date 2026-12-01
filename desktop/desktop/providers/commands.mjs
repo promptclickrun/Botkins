@@ -14,6 +14,7 @@ const COMMANDS = [
   ["reset-allowed-tools", [], "Forget the approvals remembered in this chat and ask again."],
   ["compact", [], "Summarize the conversation so far to free up room."],
   ["reload-tools", [], "Reconnect this chat's tools: Botkins' own and the bot's MCP servers."],
+  ["pair", [], "Open a single-use device pairing code card.", "[minutes]"],
   ["config", ["settings"], "Open Botkins settings and global defaults."],
   ["theme", [], "Customize appearance, chat bubbles and tool folding."],
   ["new", ["clear"], "Start a fresh conversation with this bot."],

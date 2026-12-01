@@ -1338,6 +1338,7 @@ article .command-output {
   overflow-wrap: anywhere;
   max-height: 45vh;
   font-size: calc(13px * var(--text-scale));
+  user-select: text;
 }
 
 /* ------------------------------------------------------------ the side menu: collapse to icons */

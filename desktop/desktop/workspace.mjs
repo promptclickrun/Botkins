@@ -167,6 +167,7 @@ import { HowToBotkins } from "./how-to-botkins.mjs";
 import { memberCanSpaces, narrower, personName, speakerContext, speakerPrompt, turnAccess } from "./team-turn.mjs";
 import { Spaces } from "./spaces.mjs";
 import { a2uiTools, attachRunA2uiSurfaces, handleChatA2uiAction, handleChatA2uiFunction } from "./a2ui-host.mjs";
+import { PAIR_COMMAND, buildPairA2uiSurface, parsePairCommand } from "./pair-command.mjs";
 
 // This identifier only correlates a local bubble with its echo. The host still owns every queue and run ID.
 const clientMessageTag = id => typeof id === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(id) ? { clientMessageId: id } : {};
@@ -273,6 +274,8 @@ export class Workspace {
     this.teamOf = options?.team ?? (() => null);
     // (chatId) => { createdBy, invited }: a chat's people, from the link, which keeps invites.
     this.peopleOf = options?.people ?? null;
+    // ({ minutes }?) => Promise<PairInfo>: opens a single-use pairing code for built-in `/pair`.
+    this.startPairing = typeof options?.startPairing === "function" ? options.startPairing : null;
     // (chatId) => whether the computer's owner is one of a chat's people, when the link answers that itself.
     this.ownerIn = options?.notifiesOwner ?? null;
     // () => { team, devices, host, profiles, ownerName }: context for granular routine alerts ("routine-notify-targets-v1").
@@ -1249,6 +1252,16 @@ export class Workspace {
     const chat = this.state.chats.find((c) => c.id === chatId);
     if (chat?.main && MAIN_RESET.test(prompt.trim())) return this.changeMainFork(chat.id, "reset", undefined, undefined, author?.memberId ?? "owner");
     if (chat && RELOAD_TOOLS.test(prompt.trim())) return this.reloadTools(chat.id);
+    if (chat && PAIR_COMMAND.test(prompt.trim())) {
+      return this.runPairCommand(chat.id, prompt, {
+        ...context,
+        author,
+        allowScript,
+        clientMessageId,
+        from,
+        proactiveCheck,
+      });
+    }
     if (chat?.hostDispatch) throw new Error("Start a new chat to send this teammate a message.");
     if (!chat || this.active.has(chatId))
       throw new Error("Chat unavailable or already working");
@@ -1451,6 +1464,7 @@ export class Workspace {
     if (chat.main && typeof text === "string" && MAIN_RESET.test(text.trim()))
       return this.changeMainFork(chat.id, "reset", undefined, undefined, options.author?.memberId ?? "owner");
     if (typeof text === "string" && RELOAD_TOOLS.test(text.trim())) return this.reloadTools(chat.id);
+    if (typeof text === "string" && PAIR_COMMAND.test(text.trim())) return this.runPairCommand(chat.id, text, options);
     const { delivery, ...messageOptions } = options;
     if (!this.active.has(chat.id)) return this.send(chat.id, text, messageOptions);
     if (isGroup(chat) && options.attachments?.length)
@@ -3243,6 +3257,61 @@ export class Workspace {
     this.save();
     return chat.id;
   }
+  /** Whether this person may run built-in `/pair` in `chat` (owner only, private interactive chat). */
+  canRunPairInChat(chat, person = "owner") {
+    if (person !== "owner" || !this.startPairing) return false;
+    if (!chat) return true;
+    if (chat.channel || chat.createdBy || chat.helper || chat.hostDispatch) return false;
+    return this.chatPeople(chat.id).invited.length === 0;
+  }
+  /**
+   * Built-in `/pair [minutes]`: opens a single-use device pairing code on this host without
+   * spending a model turn and appends an interactive A2UI v1.0 card to the chat.
+   */
+  async runPairCommand(chatId, text, options = {}) {
+    const chat = this.chat(chatId);
+    const prompt = textField(text, 32000, "message");
+    const parsed = parsePairCommand(prompt);
+    if (!parsed) throw new Error("Not a /pair command.");
+    if (
+      options.allowScript !== true ||
+      options.author?.memberId ||
+      options.scheduleId != null ||
+      options.taskId ||
+      options.panelId ||
+      options.reaction ||
+      options.proactiveCheck ||
+      options.from
+    ) {
+      throw new Error("Only the host owner can run /pair interactively.");
+    }
+    if (!this.canRunPairInChat(chat, "owner")) {
+      throw new Error(
+        this.startPairing
+          ? "/pair only runs in a private owner chat so other people cannot see the pairing code."
+          : "Phone pairing is not available in this host process. Run `botkins pair` on the host.",
+      );
+    }
+    const info = await this.startPairing({ minutes: parsed.minutes });
+    const now = Date.now();
+    const { surface, text: fallbackText } = buildPairA2uiSurface(info, { now });
+    addUserMessage(chat, {
+      role: "user",
+      text: prompt,
+      ...clientMessageTag(options.clientMessageId),
+      time: now,
+    });
+    chat.messages.push({
+      role: "command",
+      text: fallbackText,
+      textFromCards: true,
+      a2uiSurfaces: [surface],
+      time: now,
+    });
+    chat.time = now;
+    this.save();
+    return chat.id;
+  }
   /** `reloadTools` for every chat of a bot (`botkins bots reload-tools`). Chats in a turn reload when it ends. */
   reloadBotTools(botId) {
     this.bot(botId);
@@ -3297,14 +3366,18 @@ export class Workspace {
     const data = await this.inventory(botId, chatId, fresh);
     const chat = chatId ? this.state.chats.find((c) => c.id === chatId) : null;
     if (!Array.isArray(data?.choices)) return data;
+    const allowPair = this.canRunPairInChat(chat, person);
+    const baseChoices = allowPair ? data.choices : data.choices.filter((entry) => entry.command !== "pair");
     const team = this.teamOf();
     if (![person, chat?.createdBy].every((id) => !id || id === "owner" || turnAccess({ memberId: id }, team).skills)) {
       // The provider's cached menu may have been built for the owner.
-      return { ...data, choices: data.choices.filter((entry) => entry.kind !== "Skill") };
+      return { ...data, choices: baseChoices.filter((entry) => entry.kind !== "Skill") };
     }
-    const taken = commandNames(data.choices);
+    const taken = commandNames(baseChoices);
     const scripts = this.integrations.scriptCommands().filter((c) => c.enabled && !c.unavailable && !taken.has(c.name)).map(scriptChoice);
-    return scripts.length ? { ...data, choices: [...data.choices, ...scripts] } : data;
+    return scripts.length || baseChoices !== data.choices
+      ? { ...data, choices: [...baseChoices, ...scripts] }
+      : data;
   }
   /** The provider's own menu for a chat (the part of `catalog` that opens a session). */
   async inventory(botId, chatId, fresh = false) {

@@ -34,6 +34,7 @@ export const desktopCommands = [
   ],
   ["version", [], "Show the running Copilot harness version."],
   ["reload-tools", [], "Reconnect this chat's tools: Botkins' own and the bot's MCP servers."],
+  ["pair", [], "Open a single-use device pairing code card.", "[minutes]"],
   ["search", [], "Search the messages in this conversation.", "<text>"],
   ["copy", [], "Copy the most recent assistant reply."],
 ];

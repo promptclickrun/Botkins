@@ -370,6 +370,25 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     // A chat's people and whether its alerts are the owner's: the link keeps invites (capability
     // "team-people-v1"). A link without them answers nothing, and a chat has its creator only.
     people: told ? told.people : (chatId) => link?.chatPeople?.(chatId),
+    ...(!splitHost && {
+      startPairing: ({ minutes } = {}) => {
+        if (!link) throw new Error("Phone pairing is still starting. Try again in a moment.");
+        const st = link.status();
+        if (st.locked) throw new Error("Phone access is managed by the installed Botkins app on this computer.");
+        if (!st.enabled || !st.listening) {
+          throw new Error("Phone access is off. Turn it on in Settings › Phone (or run `botkins config set link.enabled true`) first.");
+        }
+        const pairing = link.startPairing(minutes ? minutes * 60_000 : undefined);
+        const next = link.status();
+        return {
+          ...pairing,
+          hostName: next.name,
+          addresses: next.addresses.map((entry) => `${entry.address}:${next.port}`),
+          relayEnabled: next.relay.enabled,
+          relayConnected: next.relay.connected,
+        };
+      },
+    }),
     // What a person may do with a space: the link keeps who each one is shared with. A link from
     // before spaces answers nothing, and the app's own rules hold (desktop/spaces.mjs).
     spaceCan: told ? told.spaceCan : (space, person) => link?.spaceCan?.(space, person),

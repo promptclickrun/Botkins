@@ -853,6 +853,8 @@ If the owner of the phone gets the code later, keep it open for longer. `--ttl` 
 botkins pair --ttl 60 --no-wait --json
 ```
 
+In any private owner chat (on Desktop or a paired phone), you can also type `/pair` (or `/pair 15` for a 15-minute code). It opens a single-use pairing code without using a model turn and posts an interactive card with **Copy link**, **Copy code**, **Copy address**, and **Dismiss** buttons.
+
 A phone on another network needs an address that it can reach. Use one of these:
 
 - Turn the relay on: `botkins relay on`. The host keeps one outgoing connection to `relay.botkins.app`, and the phone connects through it. The relay cannot read the messages, because the phone and the host seal them.
