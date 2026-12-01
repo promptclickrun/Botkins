@@ -198,7 +198,10 @@ function follow(pairing: Pairing) {
     runSummaryDeltas: true,
     textStreaming: (route) => textMode(useChatPrefs.getState().textStreaming && AppState.currentState === "active" && replies.shown().length > 0,
       route, useApp.getState().parts.meta?.capabilities),
-    onParts: partsBatcher.push,
+    onParts: (incoming) => {
+      if (incoming.meta) adoptName(pairing.serverId, incoming);
+      partsBatcher.push(incoming);
+    },
     onState: (link) => {
       useApp.setState({ link, unified: false, unifiedHosts: [] });
       if (link === "online") nearbyPace.reset();
@@ -271,6 +274,7 @@ function followUnified() {
         ),
       onParts: (incoming) => {
         if (pool.get(pairing.serverId) !== entry) return;
+        if (incoming.meta) adoptName(pairing.serverId, incoming);
         const name = (incoming.meta as { name?: string } | undefined)?.name || entry.parts.meta?.name || entry.pairing.name || "Computer";
         const scoped = scopePartsForHost(incoming, pairing.serverId, name, primaryId);
         const extra: Record<string, unknown> = {};
@@ -705,6 +709,57 @@ export async function tellOthers(method: string, ...args: unknown[]) {
       }
     }),
   );
+}
+
+/** Keeps a paired computer's new name, saved for the next start, and tells the profile directory. */
+function keepName(serverId: string, name: string) {
+  const pairing = kept.list.find((item) => item.serverId === serverId);
+  if (!pairing || !name || pairing.name === name) return;
+  const next = { ...pairing, name };
+  kept = withDetails(kept, next);
+  const entry = pool.get(serverId);
+  if (entry) entry.pairing = next;
+  useApp.setState(kept.current === serverId ? { pairing: next, pairings: kept.list } : { pairings: kept.list });
+  void savePairing(next).catch(() => {});
+  void import("@/state/profile").then((profile) => profile.syncLocalPairings()).catch(() => {});
+}
+
+/** An owner's computer that can be renamed for every device announced its name: the phone keeps it. */
+function adoptName(serverId: string, incoming: Partial<Parts>) {
+  const meta = incoming.meta as { name?: string; capabilities?: string[]; you?: { kind?: string } } | undefined;
+  const pairing = kept.list.find((item) => item.serverId === serverId);
+  if (!meta?.name || !pairing || pairing.member || !meta.capabilities?.includes("host-rename-v1")) return;
+  keepName(serverId, meta.name);
+}
+
+/**
+ * Renames a paired computer. An owner's computer with "host-rename-v1" takes the name itself, so
+ * every device and the profile directory show it (`synced`); a team or an older computer is renamed
+ * on this phone only.
+ */
+export async function renameComputer(serverId: string, name: string): Promise<{ name: string; synced: boolean }> {
+  const clean = name.trim();
+  if (!clean || clean.length > 60) throw new Error("Give the computer a name of up to 60 characters.");
+  const pairing = kept.list.find((item) => item.serverId === serverId);
+  if (!pairing) throw new Error("That computer is no longer paired.");
+  const live = pool.get(serverId) ?? (client && kept.current === serverId ? { client, parts: useApp.getState().parts } : null);
+  const capabilities = live?.parts.meta?.capabilities;
+  let synced = false;
+  let named = clean;
+  if (!pairing.member && (!capabilities || capabilities.includes("host-rename-v1"))) {
+    const caller = live?.client ?? new LinkClient(pairing, { fetch: fetcher, onParts() {}, onState() {} });
+    try {
+      named = (await caller.call<{ name: string }>("link.host.rename", clean))?.name || clean;
+      synced = true;
+    } catch (error) {
+      if (error instanceof LinkError && error.code === "offline") throw new Error(pairing.name + " can't be reached right now. Try again when it is online.");
+      if (!/support that yet|can't be done from a phone/i.test(error instanceof Error ? error.message : String(error))) throw error;
+    } finally {
+      if (!live) caller.stop();
+    }
+  }
+  keepName(serverId, named);
+  return { name: named, synced };
 }
 
 /** Forgets the computer in use. It is told first, when it can be reached. The phone goes on with another computer when it has one. */

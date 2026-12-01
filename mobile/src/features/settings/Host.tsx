@@ -3,13 +3,13 @@
 // over its own link (`callHost`), so this page never changes which computer the rest of Settings is
 // for; Running and Storage are pages of that computer's Settings, so they open only for it.
 import { router, useLocalSearchParams } from "expo-router";
-import { Download, History, MonitorCog, HardDrive, QrCode, RefreshCw, ScreenShare, Unplug, Zap, ArrowRightLeft } from "lucide-react-native";
+import { Download, History, MonitorCog, HardDrive, Pencil, QrCode, RefreshCw, ScreenShare, Unplug, Zap, ArrowRightLeft } from "lucide-react-native";
 import { useState } from "react";
 import { Alert, View } from "react-native";
 import { checkHostUpdate, installHostUpdate, setHostUpdateAuto } from "@/state/fleet";
-import { unpair } from "@/state/link";
-import { useApp } from "@/state/store";
-import { Badge, brand, Button, Dot, Group, IconTile, Label, Loading, Page, Row, space, T, useTheme } from "@/ui";
+import { renameComputer, unpair } from "@/state/link";
+import { showToast, useApp } from "@/state/store";
+import { Badge, brand, Button, Dot, Group, IconTile, Label, Loading, Page, Row, space, T, useTextPrompt, useTheme } from "@/ui";
 import { switchTo } from "@/features/home/computers";
 import { Devices } from "./Devices";
 import { hostLine, resultLine, stateLabel, stateTone, updateBadge } from "./fleet";
@@ -33,6 +33,7 @@ export default function Host() {
   const settingsFor = useApp((state) => state.parts.meta?.serverId ?? state.pairing?.serverId);
   const [working, setWorking] = useState(false);
   const [problem, setProblem] = useState<string>();
+  const prompt = useTextPrompt();
 
   if (!host)
     return (
@@ -79,6 +80,19 @@ export default function Host() {
       { text: "Cancel", style: "cancel" },
       { text: host.member ? "Leave" : "Unpair", style: "destructive", onPress: () => void unpair().then(() => router.canGoBack() && router.back()) },
     ]);
+  const rename = () =>
+    prompt.ask({
+      title: "Rename computer",
+      message: owner ? "Every phone and computer signed in as you shows the new name." : "The team's name is the owner's. This renames it on this phone only.",
+      value: host.name,
+      max: 60,
+      onSubmit: (next) => {
+        if (next === host.name) return;
+        void renameComputer(host.id, next)
+          .then((done) => showToast(done.synced ? "Renamed on every device" : "Renamed on this phone", "success"))
+          .catch((error: unknown) => showToast(messageOf(error), "error"));
+      },
+    });
   const last = lastLine(update?.last);
   const line = problem ?? resultLine(result) ?? updateLine(update);
 
@@ -136,6 +150,11 @@ export default function Host() {
           )}
         </View>
       )}
+
+      <Group>
+        <Row leading={<IconTile icon={Pencil} color={brand.tide} />} title="Name" subtitle={host.name} chevron onPress={rename} />
+      </Group>
+      {prompt.node}
 
       {owner && host.state !== "away" && (
         <View>

@@ -399,6 +399,7 @@ for (const name of [
   "setSettingsHost",
   "forgetRemoteHost",
   "renameRemoteHost",
+  "renameLocalHost",
   "fleetStatus",
   "fleetCheck",
   "fleetInstall",

@@ -450,6 +450,7 @@ export const LINK = {
   "link.devices.rename": cmd("devices rename"),
   "link.devices.setPerson": cmd("devices set-person"),
   "link.devices.remove": cmd("devices remove"),
+  "link.host.rename": cmd("hosts rename"),
   // Gadgets (desktop/link/gadget.mjs). A person names one from a cable; the rest are a gadget's own calls,
   // which only a paired gadget makes, as a phone makes its own.
   "link.gadgets.add": cmd("gadgets add"),
@@ -838,6 +839,7 @@ export const CHANGES = {
   "hosts.unified": (args) => (args?.[0] === true ? "on" : "off"),
   "hosts.include": (args) => levelOf(args?.[0], args?.[1] === true ? "included" : "excluded"),
   "hosts.focus": (args) => args?.[0] || "local",
+  "hosts.rename": (args) => args?.[0] || "local",
   // Channel Hooks: log connection label/id only, never tokens or message bodies.
   "channels.add": (args, value) => value?.label ?? args?.[0]?.label ?? args?.[0]?.kind,
   "channels.update": (args, value) => value?.label ?? args?.[0],

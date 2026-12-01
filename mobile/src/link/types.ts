@@ -1781,6 +1781,7 @@ export type UsageReport = {
  * `removeFromChat`, `team.people`; a chat's alerts go to its people only; and each member's own
  * view of bots and chats, kept by the computer for them).
  * "member-rename-v1" (the owner renames a member: `link.team.renameMember`).
+ * "host-rename-v1" (the owner renames the computer itself for every device: `link.host.rename`).
  * "project-folders-v1" (ordered folders and chat folder choice), "project-mode-v1" (saved project mode),
  * "project-clone-v1" (clone from GitHub on the computer),
  * "project-jobs-v1" (a project's jobs: a prompt per bot, each in its own chat and git worktree; `ChatSummary.job` and eight calls),
@@ -3151,6 +3152,8 @@ export type Calls = {
   "link.gadgets.restart"(id: string): null;
   /** Renames a paired device (this one or another). Answers the list as it is afterwards. */
   "link.devices.rename"(id: string, name: string): PairedDevice[];
+  /** Renames the computer itself, for every device and the profile directory. Owner only; needs "host-rename-v1". */
+  "link.host.rename"(name: string): { name: string };
   /** Names the person a paired device belongs to (a team member's device names the member). Needs "device-person-v1". Answers the list as it is afterwards. */
   "link.devices.setPerson"(id: string, person: string): PairedDevice[];
   /** Removes a paired device: it can't reach the computer any more. Removing this device is unpairing. Answers the devices that are left. */

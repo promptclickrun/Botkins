@@ -178,6 +178,31 @@ test("removing one device stops that one and only that one", async () => {
   await link.stop();
 });
 
+test("the owner renames the computer from one device, and every device hears the new name", async () => {
+  const { link, at } = await host();
+  const clients = [];
+  for (const device of THREE) clients.push(follow(await pair(real, { hosts: [at], code: link.startPairing().code }, device)));
+  for (const each of clients) await until(() => each.states.at(-1) === "online", "online");
+  const [first] = clients;
+  assert.ok((first.parts.meta as Meta).capabilities.includes("host-rename-v1"));
+  const heard: string[] = [];
+  link.on("renamed", (name: string) => heard.push(name));
+
+  assert.deepEqual(await first.client.call("link.host.rename", "  Studio server  "), { name: "Studio server" });
+  assert.equal(link.status().name, "Studio server");
+  assert.deepEqual(heard, ["Studio server"]);
+  for (const each of clients) await until(() => (each.parts.meta as Meta | undefined)?.name === "Studio server", each.pairing.name + " to hear the new name");
+  // The same name again changes nothing; a blank, too long or control-character name is refused.
+  await first.client.call("link.host.rename", "Studio server");
+  assert.deepEqual(heard, ["Studio server"]);
+  await assert.rejects(first.client.call("link.host.rename", "   "), /up to 60 characters/);
+  await assert.rejects(first.client.call("link.host.rename", "x".repeat(61)), /up to 60 characters/);
+  await assert.rejects(first.client.call("link.host.rename", "a\u0000b"), /up to 60 characters/);
+  assert.equal(link.status().name, "Studio server");
+  for (const each of clients) each.client.stop();
+  await link.stop();
+});
+
 test("another computer's app in front quiets a reply's ping, as this computer's own window does; a phone in front doesn't speak for the others", async () => {
   const { link, at } = await host();
   const phone = follow(await pair(real, { hosts: [at], code: link.startPairing().code }, THREE[0]));

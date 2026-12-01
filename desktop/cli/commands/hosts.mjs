@@ -73,6 +73,16 @@ export const hostsCommands = {
           context.print(await context.client.call("hosts.include", ref, included), formatHosts);
         },
       },
+      rename: {
+        summary: "Rename this host or a paired computer on every device",
+        usage: "botkins hosts rename <host> <name>",
+        details: "Give `local` for this host, or a paired computer's name or id from `botkins hosts list`. An owner's computer on a current release takes the name itself, so every phone, computer and the profile directory show it; a team or an older computer is renamed here only.",
+        async run(context) {
+          if (context.args.length !== 2) throw usage("Give the computer and its new name: `botkins hosts rename local \"Studio server\"`.");
+          const result = await context.client.call("hosts.rename", context.args[0], context.args[1]);
+          context.print(result, (status) => formatHosts(status) + (status.synced ? "" : "\n\nThat computer can't take the name itself, so it is renamed on this host only."));
+        },
+      },
       focus: {
         summary: "Focus on a single computer (or local) and leave unified view",
         usage: "botkins hosts focus <host>",

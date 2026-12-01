@@ -90,7 +90,7 @@ const PROFILE_REQUEST_TIMEOUT = 10_000;
 // "maintenance-v1": this copy lets a phone clear the cache and send the computer's own test notification.
 /** The link tells people of notes and changes in their spaces (space-alerts.mjs). Named only while the app has spaces. */
 const SPACE_ALERTS_CAPABILITY = "space-alerts-v1";
-const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", BROWSER_CAPABILITY, "voice-v1", "live-voice-preview-v1", "devices-v1", "device-person-v1", "maintenance-v1", "teams-v1", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-section-filters-v1", "message-pins-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "feedback-v1"];
+const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", BROWSER_CAPABILITY, "voice-v1", "live-voice-preview-v1", "devices-v1", "device-person-v1", "maintenance-v1", "teams-v1", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-section-filters-v1", "message-pins-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "host-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "feedback-v1"];
 /** A custom view (an html block): the page a bot wrote and its data, at the sizes the desktop app keeps them to. */
 /** Calls that make a chat and answer its id. */
 const MAKES_CHAT = new Set(["createChat", "createGroupChat", "forkChat", "startProjectChat"]);
@@ -396,6 +396,9 @@ export class LinkHost extends EventEmitter {
       "link.devices.rename": async (session, a) => this.renameDevice(a[0], a[1], session.deviceId),
       "link.devices.setPerson": async (session, a) => this.setDevicePerson(a[0], a[1], session.deviceId),
       "link.devices.remove": async (session, a) => this.revokeDevice(a[0], session.deviceId),
+      // The owner names this computer from any of their devices ("host-rename-v1"). The name is the
+      // one every device and the profile directory show, so it is changed here and nowhere else.
+      "link.host.rename": async (_session, a) => this.renameHost(a[0]),
       "link.frame.page": async (_session, a) => this.framePage(a[0]),
       "link.frame.chat": async (_session, a) => this.frameChat(a[0]),
       "link.upload": (session, a) => this.uploads.put(session.deviceId, a[0]),
@@ -1015,6 +1018,17 @@ export class LinkHost extends EventEmitter {
     this.dirty = true;
     this.changed();
     this.emit("status");
+  }
+  /** A new name for this computer, from the owner on another device. The app hears "renamed" to keep it. */
+  renameHost(name) {
+    const clean = typeof name === "string" ? name.trim() : "";
+    if (!clean || clean.length > 60 || /[\u0000-\u001f\u007f]/.test(clean)) throw new Failure("Give the computer a name of up to 60 characters.");
+    if (this.store.data.locked) throw new Failure("This computer's name can't be changed right now.");
+    if (clean !== this.store.data.name) {
+      this.setName(clean);
+      this.emit("renamed", clean);
+    }
+    return { name: this.store.name };
   }
   /** The public descriptor shared by a bound owner/member profile and its Link enrollment. */
   profileDescriptor(principal) {

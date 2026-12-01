@@ -747,7 +747,19 @@ else
         if (settingsHost === String(id)) settingsHost = LOCAL_HOST_ID;
         return remote.forget(String(id));
       },
-      renameRemoteHost: (id, name) => remote.rename(String(id), name),
+      renameRemoteHost: async (id, name) => {
+        const result = await remote.rename(String(id), name);
+        if (profile?.token()) void profile.bindAll().catch((error) => console.error("Profile bind:", error.message));
+        return result;
+      },
+      // This computer's own name: the one its phones, paired computers and the profile directory show.
+      renameLocalHost: (name) => {
+        const clean = String(name ?? "").trim();
+        if (!clean || clean.length > 60 || /[\u0000-\u001f\u007f]/.test(clean)) throw new Error("Give the computer a name of up to 60 characters.");
+        if (!link || link.store.data.locked) throw new Error("This computer's name can't be changed right now.");
+        link.renameHost(clean);
+        return link.status().name;
+      },
       // Settings › Computers (desktop/fleet.mjs): every computer and its update, asked of each over
       // its link. Update all installs on the others first and on this computer last, as it restarts.
       fleetStatus: () => fleetView((h) => (h.local ? runtime.handlers.appUpdateStatus() : remote.callHost(h.id, "appUpdateStatus"))),

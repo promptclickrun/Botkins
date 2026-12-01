@@ -32,6 +32,8 @@ const UPLOAD_CHUNK_BYTES = Math.min(3 * 1024 * 1024, MAX_CALL);
 
 /** What this app can do as a client, by the name another build would look for. */
 export const REMOTE_HOSTS = "remote-hosts-v1";
+/** A host whose owner can rename it from any device (`link.host.rename`). */
+const HOST_RENAME = "host-rename-v1";
 /** A client follows at most this many chats in detail (the link's own limit). */
 const WATCHED = 4;
 
@@ -76,6 +78,7 @@ export const HERE = new Set([
   "setSettingsHost",
   "forgetRemoteHost",
   "renameRemoteHost",
+  "renameLocalHost",
   "fleetStatus",
   "fleetCheck",
   "fleetInstall",
@@ -400,6 +403,7 @@ export class RemoteHosts {
             if (value === null || value === undefined) delete slot.parts[name];
             else slot.parts[name] = value;
           }
+          if (parts.meta) this.adoptName(host, slot.parts);
           if (!slot.initialized && (slot.parts.bots || slot.parts.chats || slot.parts.live)) {
             slot.initialized = true;
           } else if (slot.initialized) {
@@ -831,12 +835,45 @@ export class RemoteHosts {
     this.changed();
     return { id: entry.id, name: entry.name };
   }
-  rename(id, name) {
+  /**
+   * Renames a paired computer. An owner's computer that names "host-rename-v1" takes the name itself,
+   * so every device and the profile directory show it; a team or an older computer keeps it here only.
+   */
+  async rename(id, name) {
     const host = this.find(id);
-    if (!text(name)) throw new Error("Give the computer a name.");
-    host.name = text(name);
+    const clean = text(name);
+    if (!clean) throw new Error("Give the computer a name.");
+    if (clean.length > 60) throw new Error("Give the computer a name of up to 60 characters.");
+    let synced = false;
+    if (!host.member) {
+      const slot = this.pool.get(id);
+      const live = slot ? { client: slot.client, parts: slot.parts } : this.current === id && this.client ? { client: this.client, parts: this.parts } : null;
+      const capabilities = live?.parts.meta?.capabilities;
+      if (!Array.isArray(capabilities) || capabilities.includes(HOST_RENAME)) {
+        const client = live?.client ?? new this.lib.LinkClient(host.pairing, { fetch: this.transport(), onParts() {}, onState() {} });
+        try {
+          const answer = await client.call("link.host.rename", clean);
+          host.name = text(answer?.name) || clean;
+          synced = true;
+        } catch (error) {
+          if (error?.code === "offline") throw new Error(host.name + " can't be reached right now. Try again when it is online.");
+          if (!/support that yet|can't be done from a phone/i.test(String(error?.message ?? error))) throw new Error(String(error?.message ?? error));
+        } finally {
+          if (!live) client.stop();
+        }
+      }
+    }
+    if (!synced) host.name = clean;
     this.save();
     this.changed();
+    return { name: host.name, synced };
+  }
+  /** The owner's computer announced a new name (`meta.name`): remembered, so lists show it while it is offline too. */
+  adoptName(host, parts) {
+    const announced = text(parts.meta?.name);
+    if (host.member || !announced || announced === host.name || !(parts.meta?.capabilities ?? []).includes(HOST_RENAME)) return;
+    host.name = announced;
+    this.save();
   }
   /** Unpairs. The host is told when it can be reached; either way the credential is gone from here. */
   async forget(id) {
@@ -909,6 +946,7 @@ export class RemoteHosts {
         if (this.client !== client) return;
         const prev = initialized ? { live: this.parts.live, runs: this.parts.runs } : null;
         for (const [name, value] of Object.entries(parts)) value === null || value === undefined ? delete this.parts[name] : (this.parts[name] = value);
+        if (parts.meta) this.adoptName(host, this.parts);
         if (!initialized && (this.parts.bots || this.parts.chats || this.parts.live)) {
           initialized = true;
         } else if (initialized) {
