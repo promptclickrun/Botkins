@@ -7,7 +7,7 @@
 // 6. LiquidSlider handles accessibility increment/decrement and step clamping.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act, createElement as el } from "react";
+import { act, createElement as el, useRef } from "react";
 import { mount, phoneModule } from "./render-phone";
 
 const mockTheme = {
@@ -45,7 +45,11 @@ function makeReanimatedMock() {
     Easing: { linear: "linear", ease: "ease", sin: "sin", inOut: () => "inOut" },
     cancelAnimation: () => { cancelled++; },
     useAnimatedStyle: (fn: () => unknown) => fn(),
-    useSharedValue: (v: unknown) => ({ value: v }),
+    useSharedValue: (v: unknown) => {
+      const ref = useRef<{ value: unknown } | null>(null);
+      if (!ref.current) ref.current = { value: v };
+      return ref.current;
+    },
     withRepeat: (v: unknown) => { started++; return v; },
     withTiming: (v: unknown) => v,
     withSpring: (v: unknown) => v,
@@ -288,4 +292,77 @@ test("LiquidToggle, LiquidSegmented, and LiquidSlider emit expected values and h
   });
   assert.equal(sliderVal, 60);
   assert.equal(sliderEnd, 60);
+});
+
+test("LiquidSegmented supports lg header size, accessibilityHint, and measured uneven segment widths", async (t) => {
+  const reanim = makeReanimatedMock();
+  const { LiquidSegmented } = phoneModule(
+    "../src/ui/liquid-glass/LiquidControls",
+    {
+      "react-native": { StyleSheet: { hairlineWidth: 0.5 }, View: "View" },
+      "react-native-gesture-handler": {
+        GestureDetector: (p: { children?: unknown }) => el("GestureDetector", null, p.children as never),
+        useCompetingGestures: () => ({}),
+        usePanGesture: () => ({}),
+        useTapGesture: () => ({}),
+      },
+      "react-native-reanimated": reanim.mock,
+      "../Glass": {
+        Glass: (p: { children?: unknown }) => el("Glass", p, p.children as never),
+        hasGlass: () => false,
+      },
+      "../haptics": { haptic: { select: () => {} } },
+      "../Tap": { Tap: (p: { children?: unknown }) => el("Tap", p, p.children as never) },
+      "../Text": { T: (p: { children?: unknown }) => el("T", p, p.children as never) },
+      "../theme": { radius: { pill: 999 }, slopFor: () => 6, useTheme: () => mockTheme },
+      "./useReducedMotion": { useReducedMotion: () => false },
+    },
+  );
+
+  const options = [
+    { value: "routines", label: "Routines" },
+    { value: "workflows", label: "Workflows" },
+  ];
+  const screen = await mount(
+    el(LiquidSegmented, {
+      options,
+      value: "routines",
+      onChange: () => {},
+      size: "lg",
+      accessibilityLabel: "Automations",
+      accessibilityHint: "Hold to choose default",
+    }),
+  );
+  t.after(screen.unmount);
+
+  const tablist = screen.root.root.find((n) => n.type === ("View" as never) && n.props.accessibilityRole === "tablist");
+  assert.equal(tablist.props.style.minHeight, 44);
+  assert.equal(tablist.props.accessibilityHint, "Hold to choose default");
+
+  const tabs = screen.root.root.findAll((n) => n.type === ("Tap" as never) && n.props.accessibilityRole === "tab");
+  await act(async () => {
+    tabs[0]!.props.onLayout({ nativeEvent: { layout: { x: 0, width: 100 } } });
+    tabs[1]!.props.onLayout({ nativeEvent: { layout: { x: 100, width: 120 } } });
+  });
+
+  const renderWorkflows = () =>
+    el(LiquidSegmented, {
+      options,
+      value: "workflows",
+      onChange: () => {},
+      size: "lg",
+      accessibilityLabel: "Automations",
+      accessibilityHint: "Hold to choose default",
+    });
+  await act(async () => {
+    screen.root.update(renderWorkflows());
+  });
+  await act(async () => {
+    screen.root.update(renderWorkflows());
+  });
+
+  const lens = screen.root.root.findByType("AnimatedView" as never);
+  const animatedPart = lens.props.style[1];
+  assert.equal(animatedPart.width, 112);
+  assert.equal(animatedPart.transform[0].translateX, 104);
 });

@@ -214,10 +214,11 @@ export interface LiquidSegmentedProps<V extends string = string> {
   options: readonly LiquidSegmentedOption<V>[];
   value: V;
   onChange: (value: V) => void;
-  size?: "sm" | "md";
+  size?: LiquidSize;
   fullWidth?: boolean;
   disabled?: boolean;
   accessibilityLabel?: string;
+  accessibilityHint?: string;
   testID?: string;
 }
 
