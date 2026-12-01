@@ -56,13 +56,14 @@ import {
   Volume2,
   X,
 } from "lucide-react-native";
+import { BlurView } from "expo-blur";
 import * as Clipboard from "expo-clipboard";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Image, Modal as RNModal, ScrollView, StyleSheet, Switch, TextInput, useWindowDimensions, View } from "react-native";
+import { Image, Modal as RNModal, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import { Svg, Circle, Line, Polyline } from "react-native-svg";
-import type { A2uiActionPayload, A2uiComponent, A2uiFunctionRpcPayload, A2uiSurface as A2uiSurfaceData } from "@/link/types";
+import type { A2uiActionPayload, A2uiComponent, A2uiFunctionRpcPayload, A2uiPatchDataPayload, A2uiSurface as A2uiSurfaceData } from "@/link/types";
 import { type AvatarState, useBots, usePart } from "@/state/hooks";
-import { chatA2uiAction, chatA2uiFunction } from "@/state/link";
+import { chatA2uiAction, chatA2uiFunction, chatA2uiPatchData } from "@/state/link";
 import { showToast } from "@/state/store";
 import { openLink } from "@/ui/LinkHold";
 import { Badge, BotAvatar, Button, haptic, radius, space, T, Tap, useTheme } from "@/ui";
@@ -186,7 +187,36 @@ type Props = {
   onOpenSpace?: (spaceId: string, panelKey?: string) => void;
   onAction?: (chatId: string, payload: A2uiActionPayload) => Promise<unknown>;
   onFunctionRpc?: (chatId: string, payload: A2uiFunctionRpcPayload) => Promise<unknown>;
+  onPatchData?: (chatId: string, payload: A2uiPatchDataPayload) => Promise<unknown>;
 };
+
+function metricTonePalette(
+  tone: unknown,
+  colors: { sunken: string; line: string; ink: string; muted: string; accent: string; danger: string },
+  dark: boolean,
+) {
+  if (tone === "warning") {
+    return dark
+      ? { bg: "rgba(245, 158, 11, 0.15)", border: "rgba(245, 158, 11, 0.34)", figure: "#FBBF24", label: "#EAB364" }
+      : { bg: "#FEF6E7", border: "#F4D399", figure: "#B76A09", label: "#8F5610" };
+  }
+  if (tone === "positive") {
+    return dark
+      ? { bg: "rgba(16, 185, 129, 0.15)", border: "rgba(16, 185, 129, 0.32)", figure: "#4ADE80", label: "#86EFAC" }
+      : { bg: "#EAF8F0", border: "#A7DFC1", figure: "#15803D", label: "#1C6B3A" };
+  }
+  if (tone === "negative") {
+    return dark
+      ? { bg: "rgba(239, 68, 68, 0.15)", border: "rgba(239, 68, 68, 0.34)", figure: "#F87171", label: "#FCA5A5" }
+      : { bg: "#FDECEC", border: "#F4B4B4", figure: colors.danger, label: colors.danger };
+  }
+  if (tone === "accent") {
+    return dark
+      ? { bg: "rgba(96, 165, 250, 0.16)", border: "rgba(96, 165, 250, 0.32)", figure: colors.accent, label: colors.muted }
+      : { bg: "rgba(37, 99, 235, 0.08)", border: "rgba(37, 99, 235, 0.24)", figure: colors.accent, label: colors.muted };
+  }
+  return { bg: colors.sunken, border: colors.line, figure: colors.ink, label: colors.muted };
+}
 
 function isNoopA2uiAction(actionObj: any): boolean {
   if (!actionObj || typeof actionObj !== "object") return true;
@@ -441,7 +471,7 @@ function MobileInlineVideoPlayer({ url, posterUrl, description }: { url: string;
   );
 }
 
-export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc }: Props) {
+export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData }: Props) {
   const { colors, dark } = useTheme();
   const bots = useBots();
   const storeSpaces = usePart?.("spaces") ?? [];
@@ -449,19 +479,26 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
   const screen = useWindowDimensions();
   const portrait = screen.height >= screen.width;
   const [dataModel, setDataModel] = useState<Record<string, unknown>>(() => structuredClone(surface.dataModel ?? {}));
+  const dataModelRef = useRef<Record<string, unknown>>(dataModel);
+  dataModelRef.current = dataModel;
   const [tabSelection, setTabSelection] = useState<Record<string, number>>({});
   const [openModalId, setOpenModalId] = useState<string | null>(null);
   const [choiceFilter, setChoiceFilter] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [optimisticButtons, setOptimisticButtons] = useState<Record<string, "sending" | "sent">>({});
+  const [optimisticApprovals, setOptimisticApprovals] = useState<Record<string, "approved" | "rejected">>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [expandedDismissed, setExpandedDismissed] = useState(false);
   const handledCallsRef = useRef<Set<string>>(new Set());
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const optimisticTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
   useEffect(() => {
     return () => {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      for (const timer of optimisticTimersRef.current.values()) clearTimeout(timer);
+      optimisticTimersRef.current.clear();
     };
   }, []);
 
@@ -478,7 +515,13 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
   };
 
   useEffect(() => {
-    setDataModel(structuredClone(surface.dataModel ?? {}));
+    const next = structuredClone(surface.dataModel ?? {});
+    dataModelRef.current = next;
+    setDataModel(next);
+    setOptimisticButtons({});
+    setOptimisticApprovals({});
+    for (const timer of optimisticTimersRef.current.values()) clearTimeout(timer);
+    optimisticTimersRef.current.clear();
   }, [surface.updatedAt, surface.surfaceId]);
 
   const byId = useMemo(() => {
@@ -540,11 +583,70 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
     if (!pointer) return;
     setDataModel((prev) => {
       try {
-        return setDataAtPointer(prev, pointer, nextVal) as Record<string, unknown>;
+        const next = setDataAtPointer(prev, pointer, nextVal) as Record<string, unknown>;
+        dataModelRef.current = next;
+        return next;
       } catch {
         return prev;
       }
     });
+  };
+
+  const persistPointerPatch = async (pointer: string | null, nextVal: unknown) => {
+    if (!pointer) return;
+    const prevSnapshot = dataModelRef.current;
+    let nextSnapshot: Record<string, unknown>;
+    try {
+      nextSnapshot = setDataAtPointer(prevSnapshot, pointer, nextVal) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    dataModelRef.current = nextSnapshot;
+    setDataModel(nextSnapshot);
+    setError("");
+    haptic?.tap?.();
+    const payload: A2uiPatchDataPayload = {
+      surfaceId: surface.surfaceId,
+      path: pointer,
+      value: nextVal,
+    };
+    try {
+      if (onPatchData) await onPatchData(chatId, payload);
+      else await chatA2uiPatchData(chatId, payload);
+    } catch (e) {
+      dataModelRef.current = prevSnapshot;
+      setDataModel(prevSnapshot);
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const markOptimisticButton = (id: string, state: "sending" | "sent" | null) => {
+    const existing = optimisticTimersRef.current.get(id);
+    if (existing) {
+      clearTimeout(existing);
+      optimisticTimersRef.current.delete(id);
+    }
+    setOptimisticButtons((prev) => {
+      if (state === null) {
+        if (!(id in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[id];
+        return copy;
+      }
+      return { ...prev, [id]: state };
+    });
+    if (state === "sent") {
+      const timer = setTimeout(() => {
+        optimisticTimersRef.current.delete(id);
+        setOptimisticButtons((prev) => {
+          if (prev[id] !== "sent") return prev;
+          const copy = { ...prev };
+          delete copy[id];
+          return copy;
+        });
+      }, 1600);
+      optimisticTimersRef.current.set(id, timer);
+    }
   };
 
   const handleOpenSpace = (spaceRef: unknown, panelRaw?: unknown) => {
@@ -563,8 +665,8 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
     (onOpenSpace ?? openSpace)(resolved.id, panel);
   };
 
-  const triggerAction = async (comp: A2uiComponent, actionObj: any, ctx: RenderCtx) => {
-    if (!actionObj || typeof actionObj !== "object") return;
+  const triggerAction = async (comp: A2uiComponent, actionObj: any, ctx: RenderCtx): Promise<boolean> => {
+    if (!actionObj || typeof actionObj !== "object") return false;
     if (actionObj.functionCall) {
       const fn = actionObj.functionCall as { "@call": string; catalogId?: string; args?: Record<string, unknown> };
       const fnName = fn["@call"];
@@ -574,26 +676,27 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         const spaceLink = parseSpaceDeepLink(url);
         if (spaceLink) {
           handleOpenSpace(spaceLink.space, spaceLink.panel);
-          return;
+          return true;
         }
         if (isSafeA2uiUrl(url)) openLink(url);
-        return;
+        return true;
       }
       if (fnName === "openSpace") {
         const rawSpace = resolveDynamicValue(fn.args?.space, dataModel, ctx);
         const rawPanel = fn.args?.panel !== undefined ? resolveDynamicValue(fn.args.panel, dataModel, ctx) : undefined;
         handleOpenSpace(rawSpace, rawPanel);
-        return;
+        return true;
       }
       if (fnName === "copyToClipboard") {
         const text = resolveDynamicString(fn.args?.text, dataModel, ctx);
         try {
           await copyTextValue(text, comp.id);
           setError("");
+          return true;
         } catch (err) {
           setError(err instanceof Error ? err.message : "Could not copy to clipboard.");
+          return false;
         }
-        return;
       }
       const found = lookupCatalogFunction(fnName, catalogId, {
         surfaceCatalogId: surface.catalogId || A2UI_BASIC_CATALOG_ID,
@@ -601,9 +704,9 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
       });
       if (!found || found.def.allowedCallers === "rendererOnly") {
         setError(`Function "${fnName}" is not callable on the agent.`);
-        return;
+        return false;
       }
-      if (busyId) return;
+      if (busyId) return false;
       const resolvedArgs: Record<string, unknown> = {};
       if (fn.args && typeof fn.args === "object") {
         for (const [k, v] of Object.entries(fn.args)) {
@@ -612,7 +715,9 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
       }
       const callId = `${surface.surfaceId}:${comp.id}:${fnName}:${Date.now()}`;
       setBusyId(comp.id);
+      markOptimisticButton(comp.id, "sending");
       setError("");
+      haptic?.tap?.();
       try {
         await sendFunctionRpc({
           kind: "callAgentFunction",
@@ -621,23 +726,27 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
           callFunction: { "@call": fnName, catalogId, args: resolvedArgs },
           ...(surface.sendDataModel ? { dataModel } : {}),
         });
+        markOptimisticButton(comp.id, "sent");
+        haptic?.success?.();
+        return true;
       } catch (e) {
+        markOptimisticButton(comp.id, null);
         setError(e instanceof Error ? e.message : String(e));
+        return false;
       } finally {
         setBusyId(null);
       }
-      return;
     }
-    if (!actionObj.event || busyId) return;
+    if (!actionObj.event || busyId) return false;
 
     const checkErrors = evaluateChecks(comp, dataModel, ctx);
     if (checkErrors.length) {
       setError(checkErrors[0]);
-      return;
+      return false;
     }
 
     const resolved = resolveActionEvent(actionObj, dataModel, ctx);
-    if (!resolved) return;
+    if (!resolved) return false;
     const actionId = `${surface.surfaceId}:${comp.id}:${resolved.name}:${ctx.itemIndex ?? 0}`;
     const payload: A2uiActionPayload = {
       version: "1.0",
@@ -652,12 +761,19 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
     };
 
     setBusyId(comp.id);
+    markOptimisticButton(comp.id, "sending");
     setError("");
+    haptic?.tap?.();
     try {
       if (onAction) await onAction(chatId, payload);
       else await chatA2uiAction(chatId, payload);
+      markOptimisticButton(comp.id, "sent");
+      haptic?.success?.();
+      return true;
     } catch (e) {
+      markOptimisticButton(comp.id, null);
       setError(e instanceof Error ? e.message : String(e));
+      return false;
     } finally {
       setBusyId(null);
     }
@@ -721,10 +837,10 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
     );
   }
 
-  const renderChildren = (children: unknown, ctx: RenderCtx, depth: number): ReactNode => {
+  const renderChildren = (children: unknown, ctx: RenderCtx, depth: number, itemStyle?: any): ReactNode => {
     if (Array.isArray(children)) {
       return children.map((cid, idx) => (
-        <View key={`${String(cid)}-${idx}`}>{renderNode(String(cid), ctx, depth + 1)}</View>
+        <View key={`${String(cid)}-${idx}`} style={itemStyle}>{renderNode(String(cid), ctx, depth + 1)}</View>
       ));
     }
     if (children && typeof children === "object" && typeof (children as any).componentId === "string" && typeof (children as any).path === "string") {
@@ -735,7 +851,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         ? tpl.path.replace(/\/$/, "")
         : `${ctx.scopePath.replace(/\/$/, "")}/${tpl.path}`;
       return arr.slice(0, 50).map((_, idx) => (
-        <View key={`${tpl.componentId}-${idx}`}>{renderNode(tpl.componentId, { scopePath: `${base}/${idx}`, itemIndex: idx }, depth + 1)}</View>
+        <View key={`${tpl.componentId}-${idx}`} style={itemStyle}>{renderNode(tpl.componentId, { scopePath: `${base}/${idx}`, itemIndex: idx }, depth + 1)}</View>
       ));
     }
     return null;
@@ -823,33 +939,45 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         const value = resolveDynamicString(comp.value, dataModel, ctx);
         const note = comp.note !== undefined ? resolveDynamicString(comp.note, dataModel, ctx) : "";
         const delta = comp.delta !== undefined ? resolveDynamicString(comp.delta, dataModel, ctx) : "";
+        const palette = metricTonePalette(comp.tone, colors, dark);
         return (
           <View
             accessibilityLabel={a11yLabel || `${label}: ${value}`}
             style={[
               {
-                padding: space.sm,
-                borderRadius: radius.sm,
-                borderWidth: StyleSheet.hairlineWidth,
-                borderColor: colors.line,
-                backgroundColor: colors.sunken,
-                gap: 2,
-                minWidth: 108,
+                paddingHorizontal: 14,
+                paddingVertical: 12,
+                borderRadius: 14,
+                borderWidth: 1,
+                borderColor: palette.border,
+                backgroundColor: palette.bg,
+                gap: 4,
+                minWidth: 96,
               },
               flexStyle,
             ]}
           >
-            <T variant="caption" color="muted">
+            <T variant="caption" style={{ color: palette.label }}>
               {label}
             </T>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <T variant="headline" weight="700">
+            <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6, flexWrap: "wrap" }}>
+              <T
+                variant="headline"
+                weight="700"
+                style={{
+                  color: palette.figure,
+                  fontSize: 24,
+                  lineHeight: 28,
+                  letterSpacing: -0.6,
+                  fontVariant: ["tabular-nums"],
+                }}
+              >
                 {value}
               </T>
               {!!delta && <Badge label={delta} tone={badgeTone(comp.tone)} />}
             </View>
             {!!note && (
-              <T variant="caption" color="muted">
+              <T variant="caption" style={{ color: palette.label }}>
                 {note}
               </T>
             )}
@@ -1174,13 +1302,14 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         const botName = comp.botName !== undefined ? resolveDynamicString(comp.botName, dataModel, ctx) : "";
         const due = comp.due !== undefined ? resolveDynamicString(comp.due, dataModel, ctx) : "";
         const actionLabel = comp.actionLabel !== undefined ? resolveDynamicString(comp.actionLabel, dataModel, ctx) : "Open";
+        const optState = optimisticButtons[comp.id];
         return (
           <View
             accessibilityLabel={a11yLabel || title}
             style={[
               {
-                padding: space.md,
-                borderRadius: radius.md,
+                padding: 14,
+                borderRadius: 14,
                 borderWidth: StyleSheet.hairlineWidth,
                 borderColor: colors.line,
                 backgroundColor: colors.sunken,
@@ -1210,10 +1339,12 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
             {!!comp.action && (
               <View style={{ alignItems: "flex-end", marginTop: 4 }}>
                 <Button
-                  title={actionLabel}
+                  title={optState === "sent" ? "Sent" : actionLabel}
+                  icon={optState === "sent" ? Check : undefined}
                   variant="primary"
                   size="sm"
-                  loading={busyId === comp.id}
+                  style={{ borderRadius: 999 }}
+                  loading={busyId === comp.id || optState === "sending"}
                   disabled={busyId !== null}
                   onPress={() => void triggerAction(comp, comp.action, ctx)}
                   accessibilityLabel={actionLabel}
@@ -1226,20 +1357,42 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
       case "ApprovalCard": {
         const title = resolveDynamicString(comp.title, dataModel, ctx);
         const summary = comp.summary !== undefined ? resolveDynamicString(comp.summary, dataModel, ctx) : "";
-        const status = typeof comp.status === "string" ? comp.status : "pending";
+        const rawStatus = typeof comp.status === "string" ? comp.status : "pending";
+        const optimisticStatus = optimisticApprovals[comp.id];
+        const status = rawStatus === "pending" && optimisticStatus ? optimisticStatus : rawStatus;
         const risk = typeof comp.risk === "string" ? comp.risk : "";
         const approveLabel = comp.approveLabel !== undefined ? resolveDynamicString(comp.approveLabel, dataModel, ctx) : "Approve";
         const rejectLabel = comp.rejectLabel !== undefined ? resolveDynamicString(comp.rejectLabel, dataModel, ctx) : "Reject";
+        const approvalPalette =
+          status === "approved"
+            ? metricTonePalette("positive", colors, dark)
+            : status === "rejected"
+              ? metricTonePalette("negative", colors, dark)
+              : { bg: colors.sunken, border: status === "pending" ? colors.accent : colors.line, figure: colors.ink, label: colors.muted };
+        const runApproval = (decision: "approved" | "rejected", actionObj: unknown) => {
+          const decisionId = `${comp.id}:${decision === "approved" ? "approve" : "reject"}`;
+          setOptimisticApprovals((prev) => ({ ...prev, [comp.id]: decision }));
+          void triggerAction({ ...comp, id: decisionId }, actionObj, ctx).then((ok) => {
+            if (!ok) {
+              setOptimisticApprovals((prev) => {
+                if (prev[comp.id] !== decision) return prev;
+                const copy = { ...prev };
+                delete copy[comp.id];
+                return copy;
+              });
+            }
+          });
+        };
         return (
           <View
             accessibilityLabel={a11yLabel || title}
             style={[
               {
-                padding: space.md,
-                borderRadius: radius.md,
-                borderWidth: StyleSheet.hairlineWidth,
-                borderColor: status === "pending" ? colors.accent : colors.line,
-                backgroundColor: colors.sunken,
+                padding: 14,
+                borderRadius: 14,
+                borderWidth: 1,
+                borderColor: approvalPalette.border,
+                backgroundColor: approvalPalette.bg,
                 gap: space.xs,
               },
               flexStyle,
@@ -1247,7 +1400,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
           >
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.xs }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
-                <ShieldAlert size={15} color={colors.accent} />
+                <ShieldAlert size={15} color={status === "approved" ? approvalPalette.figure : status === "rejected" ? approvalPalette.figure : colors.accent} />
                 <T variant="body" weight="600" style={{ flex: 1 }}>
                   {title}
                 </T>
@@ -1268,9 +1421,10 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                     title={approveLabel}
                     variant="primary"
                     size="sm"
+                    style={{ borderRadius: 999 }}
                     loading={busyId === `${comp.id}:approve`}
                     disabled={busyId !== null}
-                    onPress={() => void triggerAction({ ...comp, id: `${comp.id}:approve` }, comp.approveAction, ctx)}
+                    onPress={() => runApproval("approved", comp.approveAction)}
                     accessibilityLabel={approveLabel}
                   />
                 )}
@@ -1279,9 +1433,10 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                     title={rejectLabel}
                     variant="secondary"
                     size="sm"
+                    style={{ borderRadius: 999 }}
                     loading={busyId === `${comp.id}:reject`}
                     disabled={busyId !== null}
-                    onPress={() => void triggerAction({ ...comp, id: `${comp.id}:reject` }, comp.rejectAction, ctx)}
+                    onPress={() => runApproval("rejected", comp.rejectAction)}
                     accessibilityLabel={rejectLabel}
                   />
                 )}
@@ -1372,24 +1527,29 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         const desc = comp.description !== undefined ? resolveDynamicString(comp.description, dataModel, ctx) : undefined;
         return <MobileInlineAudioPlayer url={url} description={desc} />;
       }
-      case "Row":
+      case "Row": {
+        const isMetricsRow =
+          Array.isArray(comp.children) &&
+          comp.children.length > 1 &&
+          comp.children.every((cid) => byId.get(String(cid))?.component === "Metric");
         return (
           <View
             accessibilityLabel={a11yLabel}
             style={[
               {
                 flexDirection: "row",
-                flexWrap: "wrap",
-                gap: space.sm,
+                flexWrap: isMetricsRow ? "nowrap" : "wrap",
+                gap: 10,
                 justifyContent: justifyStyle(comp.justify),
-                alignItems: alignStyle(comp.align),
+                alignItems: isMetricsRow ? "stretch" : alignStyle(comp.align),
               },
               flexStyle,
             ]}
           >
-            {renderChildren(comp.children, ctx, depth)}
+            {renderChildren(comp.children, ctx, depth, isMetricsRow ? { flex: 1, minWidth: 0 } : undefined)}
           </View>
         );
+      }
       case "Column":
         return (
           <View
@@ -1397,7 +1557,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
             style={[
               {
                 flexDirection: "column",
-                gap: space.sm,
+                gap: 12,
                 justifyContent: justifyStyle(comp.justify),
                 alignItems: alignStyle(comp.align ?? "stretch"),
               },
@@ -1411,13 +1571,13 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         const horizontal = comp.direction === "horizontal";
         if (horizontal) {
           return (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.sm }}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
               {renderChildren(comp.children, ctx, depth)}
             </ScrollView>
           );
         }
         return (
-          <View style={[{ gap: space.sm, alignItems: alignStyle(comp.align ?? "stretch") }, flexStyle]} accessibilityLabel={a11yLabel}>
+          <View style={[{ gap: 10, alignItems: alignStyle(comp.align ?? "stretch") }, flexStyle]} accessibilityLabel={a11yLabel}>
             {renderChildren(comp.children, ctx, depth)}
           </View>
         );
@@ -1429,10 +1589,10 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
             style={[
               {
                 backgroundColor: colors.sunken,
-                borderRadius: radius.sm,
+                borderRadius: 14,
                 borderWidth: StyleSheet.hairlineWidth,
                 borderColor: colors.line,
-                padding: space.sm,
+                padding: 14,
               },
               flexStyle,
             ]}
@@ -1461,12 +1621,15 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         const checkErrs = evaluateChecks(comp, dataModel, ctx);
         const disabled = (!hasModalOpener && !isClientNav && busyId !== null) || checkErrs.length > 0;
         const baseTitle = label || (comp.action as any)?.event?.name || (comp.action as any)?.functionCall?.["@call"] || "Action";
+        const optState = optimisticButtons[comp.id];
         return (
           <Button
-            title={copiedId === comp.id ? "Copied" : baseTitle}
+            title={copiedId === comp.id ? "Copied" : optState === "sent" ? "Sent" : baseTitle}
+            icon={optState === "sent" ? Check : undefined}
             variant={variant}
             size="sm"
-            loading={busyId === comp.id}
+            style={{ borderRadius: 999 }}
+            loading={busyId === comp.id || optState === "sending"}
             disabled={disabled}
             accessibilityLabel={a11yLabel || baseTitle}
             onPress={() => {
@@ -1523,12 +1686,49 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         const checkErrs = evaluateChecks(comp, dataModel, ctx);
         return (
           <View style={[{ gap: 4 }, flexStyle]}>
-            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
-              <T variant="body" style={{ flex: 1 }}>
+            <Tap
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked }}
+              accessibilityLabel={a11yLabel || label}
+              onPress={() => void persistPointerPatch(pointer, !checked)}
+              style={{ flexDirection: "row", alignItems: "center", gap: 11, paddingVertical: 3 }}
+            >
+              <View
+                style={{
+                  width: 22,
+                  height: 22,
+                  borderRadius: 6,
+                  borderWidth: 1.5,
+                  borderColor: checked ? colors.accent : colors.line,
+                  backgroundColor: checked ? colors.accent : colors.surface,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                {checked && (
+                  <Svg width={13} height={13} viewBox="0 0 12 12">
+                    <Polyline
+                      points="2.2,6.2 4.8,8.8 9.8,3.4"
+                      fill="none"
+                      stroke={colors.onAccent}
+                      strokeWidth={2.2}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </Svg>
+                )}
+              </View>
+              <T
+                variant="body"
+                style={{
+                  flex: 1,
+                  color: checked ? colors.muted : colors.ink,
+                  textDecorationLine: checked ? "line-through" : "none",
+                }}
+              >
                 {label}
               </T>
-              <Switch value={checked} accessibilityLabel={a11yLabel || label} onValueChange={(next) => updatePointer(pointer, next)} />
-            </View>
+            </Tap>
             {checkErrs.length > 0 && (
               <T variant="caption" color="danger">
                 {checkErrs[0]}
@@ -1553,7 +1753,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
               ? selected.filter((s) => s !== val)
               : [...selected, val]
             : [val];
-          updatePointer(pointer, next);
+          void persistPointerPatch(pointer, next);
         };
         const checkErrs = evaluateChecks(comp, dataModel, ctx);
         return (
@@ -1753,12 +1953,54 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
             )}
             {isOpen && (
               <RNModal visible transparent animationType="fade" onRequestClose={() => setOpenModalId(null)}>
-                <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.5)", justifyContent: "center", padding: space.lg }}>
-                  <View style={{ backgroundColor: colors.surface, borderRadius: radius.lg, padding: space.md, gap: space.md }}>
+                <View
+                  style={{
+                    flex: 1,
+                    backgroundColor: dark ? "rgba(0, 0, 0, 0.56)" : "rgba(15, 23, 42, 0.28)",
+                    justifyContent: "flex-end",
+                    padding: space.md,
+                  }}
+                >
+                  <BlurView
+                    intensity={dark ? 45 : 32}
+                    tint={dark ? "dark" : "light"}
+                    style={StyleSheet.absoluteFill}
+                  />
+                  <View
+                    style={{
+                      backgroundColor: colors.surface,
+                      borderRadius: 22,
+                      borderWidth: 1,
+                      borderColor: colors.line,
+                      padding: 20,
+                      gap: space.md,
+                      maxHeight: "82%",
+                    }}
+                  >
                     <View style={{ alignItems: "flex-end" }}>
-                      <Button title="Close" variant="secondary" size="sm" onPress={() => setOpenModalId(null)} accessibilityLabel="Close dialog" />
+                      <Tap
+                        onPress={() => setOpenModalId(null)}
+                        accessibilityRole="button"
+                        accessibilityLabel="Close dialog"
+                        style={{
+                          width: 32,
+                          height: 32,
+                          borderRadius: 999,
+                          borderWidth: StyleSheet.hairlineWidth,
+                          borderColor: colors.line,
+                          backgroundColor: colors.sunken,
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        <X size={16} color={colors.muted} />
+                      </Tap>
                     </View>
-                    {renderNode(contentId, contentCtx, depth + 1)}
+                    <ScrollView showsVerticalScrollIndicator={false}>
+                      <View style={{ gap: 12 }}>
+                        {renderNode(contentId, contentCtx, depth + 1)}
+                      </View>
+                    </ScrollView>
                   </View>
                 </View>
               </RNModal>
@@ -1784,16 +2026,24 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
     }
   };
 
+  const renderRootContent = () => {
+    const rootComp = byId.get("root");
+    if (rootComp?.component === "Card" && typeof rootComp.child === "string") {
+      return renderNode(rootComp.child, { scopePath: "" }, 1);
+    }
+    return renderNode("root", { scopePath: "" }, 0);
+  };
+
   if (surface.state === "dismissed") {
     const summary = summarizeA2uiSurface({ ...surface, dataModel });
     return (
       <View
         style={{
           backgroundColor: colors.sunken,
-          borderRadius: radius.lg,
+          borderRadius: 22,
           borderWidth: StyleSheet.hairlineWidth,
           borderColor: colors.line,
-          padding: space.md,
+          padding: 16,
           gap: space.sm,
           opacity: 0.72,
         }}
@@ -1809,7 +2059,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
             </T>
           </Tap>
         </View>
-        {expandedDismissed && renderNode("root", { scopePath: "" }, 0)}
+        {expandedDismissed && renderRootContent()}
       </View>
     );
   }
@@ -1819,14 +2069,14 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
       accessibilityLabel={`Interactive UI ${surface.surfaceId}`}
       style={{
         backgroundColor: colors.surface,
-        borderRadius: radius.lg,
-        borderWidth: StyleSheet.hairlineWidth,
+        borderRadius: 22,
+        borderWidth: 1,
         borderColor: colors.line,
-        padding: space.md,
-        gap: space.sm,
+        padding: 18,
+        gap: 12,
       }}
     >
-      {renderNode("root", { scopePath: "" }, 0)}
+      {renderRootContent()}
       {surface.state === "dispatched" && (
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm, paddingTop: space.xs, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>

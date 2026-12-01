@@ -466,6 +466,26 @@ export type ChatA2uiFunctionResult = {
   envelope?: Record<string, unknown>;
 };
 
+export type A2uiDataPatch = {
+  path: string;
+  value: unknown;
+};
+
+export type A2uiPatchDataPayload = {
+  version?: "1.0";
+  surfaceId: string;
+  path?: string;
+  value?: unknown;
+  patches?: A2uiDataPatch[];
+};
+
+export type ChatA2uiPatchDataResult = {
+  ok: true;
+  surfaceId: string;
+  updatedAt: number;
+  surface: A2uiSurface;
+};
+
 export type A2uiActionPayload = {
   version?: "1.0";
   surfaceId: string;
@@ -2826,6 +2846,7 @@ export type Calls = {
   "chat.cardAction"(chatId: string, target: number | string, action: "dispatch" | "dismiss"): ChatCardActionResult;
   "chat.a2uiAction"(chatId: string, payload: A2uiActionPayload): ChatA2uiActionResult;
   "chat.a2uiFunction"(chatId: string, payload: A2uiFunctionRpcPayload): ChatA2uiFunctionResult;
+  "chat.a2uiPatchData"(chatId: string, payload: A2uiPatchDataPayload): ChatA2uiPatchDataResult;
   forkChat(chatId: string, messageIndex: number): string;
   warmChat(chatId: string): void;
   startProjectChat(botIds: string[], projectId: string, mode?: ChatMode, folder?: string | null): string;

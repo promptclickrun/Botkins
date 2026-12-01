@@ -16,9 +16,11 @@ import {
   getA2uiRendererCapabilities,
   lookupCatalogFunction,
   sanitizeJsonValue,
+  setDataAtPointer,
   summarizeA2uiSurface,
   validateA2uiActionPayload,
   validateA2uiFunctionRpcPayload,
+  validateA2uiPatchDataPayload,
   validateFunctionReturnValue,
 } from "./link/a2ui.mjs";
 
@@ -993,6 +995,51 @@ export function handleChatA2uiAction(ws, chatId, rawPayload, actor = "owner") {
     delivery: "queue",
   });
   return { ...res, turn };
+}
+
+/**
+ * Zero-LLM live data model patch for an A2UI surface (`chat.a2uiPatchData`).
+ * Enforces the exact same owner/member ACL as `chat.a2uiAction`, updates `surface.dataModel`
+ * via JSON Pointer patches, persists state, and broadcasts the updated surface across Desktop
+ * and connected Mobile Link clients without starting an LLM turn or workflow run.
+ */
+export function handleChatA2uiPatchData(ws, chatId, rawPayload, actor = "owner") {
+  const parsed = validateA2uiPatchDataPayload(rawPayload);
+  const chat = ws.chat(chatId);
+  const found = findChatSurface(chat, ws.state.runs, parsed.surfaceId);
+  if (!found || found.surface.deleted) {
+    throw new Error(`A2UI surface "${parsed.surfaceId}" not found in this chat.`);
+  }
+  const surface = found.surface;
+
+  if (surface.workflow?.workflowId && surface.workflow?.onAction) {
+    enforceWorkflowTriggerAcl(ws, surface, actor);
+  } else {
+    enforceBotTurnTriggerAcl(ws, surface, actor);
+  }
+
+  let nextDataModel = isPlainObject(surface.dataModel) ? structuredClone(surface.dataModel) : {};
+  for (const patch of parsed.patches) {
+    nextDataModel = setDataAtPointer(nextDataModel, patch.path, patch.value);
+  }
+  if (Buffer.byteLength(JSON.stringify(nextDataModel), "utf8") > A2UI_LIMITS.maxDataModelBytes) {
+    throw new Error(`Surface dataModel exceeds ${A2UI_LIMITS.maxDataModelBytes} bytes.`);
+  }
+
+  const nextSurface = {
+    ...surface,
+    dataModel: nextDataModel,
+    updatedAt: Date.now(),
+  };
+  found.replace(nextSurface);
+  ws.save();
+
+  return {
+    ok: true,
+    surfaceId: nextSurface.surfaceId,
+    updatedAt: nextSurface.updatedAt,
+    surface: nextSurface,
+  };
 }
 
 const RENDER_UI_SHORT_DESCRIPTION =

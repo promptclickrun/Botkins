@@ -317,6 +317,23 @@ export type ChatA2uiFunctionResult = {
   route?: "bot" | "workflow";
   envelope?: Record<string, unknown>;
 };
+export type A2uiDataPatch = {
+  path: string;
+  value: unknown;
+};
+export type A2uiPatchDataPayload = {
+  version?: "1.0";
+  surfaceId: string;
+  path?: string;
+  value?: unknown;
+  patches?: A2uiDataPatch[];
+};
+export type ChatA2uiPatchDataResult = {
+  ok: true;
+  surfaceId: string;
+  updatedAt: number;
+  surface: A2uiSurface;
+};
 export type A2uiActionPayload = {
   version?: "1.0";
   surfaceId: string;
@@ -2024,6 +2041,7 @@ declare global {
       "chat.cardAction"(chatId: string, target: number | string, action: "dispatch" | "dismiss"): Promise<ChatCardActionResult>;
       "chat.a2uiAction"(chatId: string, payload: A2uiActionPayload): Promise<ChatA2uiActionResult>;
       "chat.a2uiFunction"(chatId: string, payload: A2uiFunctionRpcPayload): Promise<ChatA2uiFunctionResult>;
+      "chat.a2uiPatchData"(chatId: string, payload: A2uiPatchDataPayload): Promise<ChatA2uiPatchDataResult>;
       showEmojiPanel(): Promise<void>;
       forkChat(chatId: string, messageIndex: number): Promise<string>;
       retry(runId: string): Promise<void>;

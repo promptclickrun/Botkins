@@ -100,6 +100,7 @@ export const WORKSPACE = {
   "chat.cardAction": cmd("chats card"),
   "chat.a2uiAction": no("window's own"),
   "chat.a2uiFunction": no("window's own"),
+  "chat.a2uiPatchData": no("window's own"),
   forkChat: cmd("chats fork"),
   compact: cmd("chats compact"),
   setChatFlags: cmd("chats flags"),

@@ -99,6 +99,7 @@ import type {
   A2uiActionPayload,
   A2uiComponent,
   A2uiFunctionRpcPayload,
+  A2uiPatchDataPayload,
   A2uiSurface as A2uiSurfaceData,
   Bot as BotRecord,
 } from "./types";
@@ -230,6 +231,7 @@ type Props = {
   openSpace?: (spaceId: string, panelKey?: string) => void;
   onAction?: (chatId: string, payload: A2uiActionPayload) => Promise<unknown>;
   onFunctionRpc?: (chatId: string, payload: A2uiFunctionRpcPayload) => Promise<unknown>;
+  onPatchData?: (chatId: string, payload: A2uiPatchDataPayload) => Promise<unknown>;
   onOpenLink?: (url: string) => void;
 };
 
@@ -363,6 +365,7 @@ export default function A2uiSurface({
   openSpace,
   onAction,
   onFunctionRpc,
+  onPatchData,
   onOpenLink,
 }: Props) {
   const [dataModel, setDataModel] = useState<Record<string, unknown>>(() => structuredClone(surface.dataModel ?? {}));
@@ -370,15 +373,20 @@ export default function A2uiSurface({
   const [openModalId, setOpenModalId] = useState<string | null>(null);
   const [choiceFilter, setChoiceFilter] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [optimisticButtons, setOptimisticButtons] = useState<Record<string, "sending" | "sent">>({});
+  const [optimisticApprovals, setOptimisticApprovals] = useState<Record<string, { decision: "approved" | "rejected"; syncing: boolean }>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [expandedDismissed, setExpandedDismissed] = useState(false);
   const handledCallsRef = useRef<Set<string>>(new Set());
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const optimisticTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
   useEffect(() => {
     return () => {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      for (const timer of optimisticTimersRef.current.values()) clearTimeout(timer);
+      optimisticTimersRef.current.clear();
     };
   }, []);
 
@@ -399,9 +407,17 @@ export default function A2uiSurface({
     return copied;
   };
 
-  // Sync incoming live updates from updateDataModel / server state.
+  // Sync incoming live updates from updateDataModel / server state and reconcile optimistic feedback.
   useEffect(() => {
     setDataModel(structuredClone(surface.dataModel ?? {}));
+    setOptimisticApprovals((prev) => (Object.keys(prev).length ? {} : prev));
+    setOptimisticButtons((prev) => {
+      const next: Record<string, "sending" | "sent"> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (v === "sending") next[k] = v;
+      }
+      return Object.keys(next).length === Object.keys(prev).length ? prev : next;
+    });
   }, [surface.updatedAt, surface.surfaceId]);
 
   useEffect(() => {
@@ -503,8 +519,70 @@ export default function A2uiSurface({
     });
   };
 
-  const triggerAction = async (comp: A2uiComponent, actionObj: any, ctx: RenderCtx) => {
-    if (!actionObj || typeof actionObj !== "object") return;
+  const persistPointerPatch = (pointer: string | null, nextVal: unknown) => {
+    if (!pointer) return;
+    const prevValue = getDataAtPointer(dataModel, pointer, "");
+    updatePointer(pointer, nextVal);
+    if (readOnly) return;
+    const payload: A2uiPatchDataPayload = {
+      version: "1.0",
+      surfaceId: surface.surfaceId,
+      path: pointer,
+      value: nextVal,
+    };
+    const sendPatch = onPatchData
+      ? () => onPatchData(chatId, payload)
+      : typeof window !== "undefined" && typeof window.botkins?.["chat.a2uiPatchData"] === "function"
+        ? () => window.botkins["chat.a2uiPatchData"](chatId, payload)
+        : null;
+    if (!sendPatch) return;
+    setError("");
+    void Promise.resolve(sendPatch()).catch((err) => {
+      // Roll back only if the field still holds the failed optimistic value.
+      setDataModel((cur) => {
+        try {
+          if (JSON.stringify(getDataAtPointer(cur, pointer, "")) !== JSON.stringify(nextVal)) return cur;
+          return setDataAtPointer(cur, pointer, prevValue === undefined ? null : prevValue) as Record<string, unknown>;
+        } catch {
+          return cur;
+        }
+      });
+      setError(errorText(err));
+    });
+  };
+
+  const markOptimisticSent = (id: string) => {
+    setOptimisticButtons((prev) => ({ ...prev, [id]: "sent" }));
+    const existing = optimisticTimersRef.current.get(id);
+    if (existing) clearTimeout(existing);
+    const timer = setTimeout(() => {
+      optimisticTimersRef.current.delete(id);
+      setOptimisticButtons((prev) => {
+        if (prev[id] !== "sent") return prev;
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+    }, 1400);
+    optimisticTimersRef.current.set(id, timer);
+  };
+
+  const clearOptimisticButton = (id: string) => {
+    const existing = optimisticTimersRef.current.get(id);
+    if (existing) {
+      clearTimeout(existing);
+      optimisticTimersRef.current.delete(id);
+    }
+    setOptimisticButtons((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  };
+
+  const triggerAction = async (comp: A2uiComponent, actionObj: any, ctx: RenderCtx): Promise<boolean> => {
+    if (!actionObj || typeof actionObj !== "object") return false;
     if (actionObj.functionCall) {
       const fn = actionObj.functionCall as { "@call": string; catalogId?: string; args?: Record<string, unknown> };
       const fnName = fn["@call"];
@@ -512,23 +590,24 @@ export default function A2uiSurface({
       if (fnName === "openUrl") {
         const url = resolveDynamicString(fn.args?.url, dataModel, ctx);
         openExternal(url);
-        return;
+        return true;
       }
       if (fnName === "openSpace") {
         const rawSpace = resolveDynamicValue(fn.args?.space, dataModel, ctx);
         const rawPanel = fn.args?.panel !== undefined ? resolveDynamicValue(fn.args.panel, dataModel, ctx) : undefined;
         handleOpenSpace(rawSpace, rawPanel);
-        return;
+        return true;
       }
       if (fnName === "copyToClipboard") {
         const text = resolveDynamicString(fn.args?.text, dataModel, ctx);
         try {
           await copyTextValue(text, comp.id);
           setError("");
+          return true;
         } catch (err) {
           setError(err instanceof Error ? err.message : "Could not copy to clipboard.");
+          return false;
         }
-        return;
       }
       // Check if function is declared and routable to agent via callAgentFunction
       const found = lookupCatalogFunction(fnName, catalogId, {
@@ -537,9 +616,9 @@ export default function A2uiSurface({
       });
       if (!found || found.def.allowedCallers === "rendererOnly") {
         setError(`Function "${fnName}" is not callable on the agent.`);
-        return;
+        return false;
       }
-      if (readOnly || busyId) return;
+      if (readOnly || busyId) return false;
       const resolvedArgs: Record<string, unknown> = {};
       if (fn.args && typeof fn.args === "object") {
         for (const [k, v] of Object.entries(fn.args)) {
@@ -548,6 +627,7 @@ export default function A2uiSurface({
       }
       const callId = `${surface.surfaceId}:${comp.id}:${fnName}:${Date.now()}`;
       setBusyId(comp.id);
+      setOptimisticButtons((prev) => ({ ...prev, [comp.id]: "sending" }));
       setError("");
       try {
         await sendFunctionRpc({
@@ -557,25 +637,28 @@ export default function A2uiSurface({
           callFunction: { "@call": fnName, catalogId, args: resolvedArgs },
           ...(surface.sendDataModel ? { dataModel } : {}),
         });
+        markOptimisticSent(comp.id);
+        return true;
       } catch (e) {
+        clearOptimisticButton(comp.id);
         setError(errorText(e));
+        return false;
       } finally {
         setBusyId(null);
       }
-      return;
     }
 
-    if (!actionObj.event) return;
-    if (readOnly || busyId) return;
+    if (!actionObj.event) return false;
+    if (readOnly || busyId) return false;
 
     const checkErrors = evaluateChecks(comp, dataModel, ctx);
     if (checkErrors.length) {
       setError(checkErrors[0]);
-      return;
+      return false;
     }
 
     const resolved = resolveActionEvent(actionObj, dataModel, ctx);
-    if (!resolved) return;
+    if (!resolved) return false;
     const actionId = `${surface.surfaceId}:${comp.id}:${resolved.name}:${ctx.itemIndex ?? 0}`;
     const payload: A2uiActionPayload = {
       version: "1.0",
@@ -590,12 +673,17 @@ export default function A2uiSurface({
     };
 
     setBusyId(comp.id);
+    setOptimisticButtons((prev) => ({ ...prev, [comp.id]: "sending" }));
     setError("");
     try {
       if (onAction) await onAction(chatId, payload);
       else await window.botkins["chat.a2uiAction"](chatId, payload);
+      markOptimisticSent(comp.id);
+      return true;
     } catch (e) {
+      clearOptimisticButton(comp.id);
       setError(errorText(e));
+      return false;
     } finally {
       setBusyId(null);
     }
@@ -646,6 +734,14 @@ export default function A2uiSurface({
     );
   }
 
+  const rootComp = byId.get("root");
+  const unwrapRootCard = rootComp?.component === "Card" && typeof rootComp.child === "string";
+  const rootRenderId = unwrapRootCard ? (rootComp.child as string) : "root";
+  const rootA11yLabel =
+    unwrapRootCard && rootComp?.["@accessibility"]?.label !== undefined
+      ? resolveDynamicString(rootComp["@accessibility"].label, dataModel, { scopePath: "" })
+      : undefined;
+
   if (surface.state === "dismissed") {
     const summary = summarizeA2uiSurface({ ...surface, dataModel });
     return (
@@ -656,7 +752,7 @@ export default function A2uiSurface({
             {expandedDismissed ? "Hide" : "Show"}
           </button>
         </div>
-        {expandedDismissed && renderNode("root", { scopePath: "" }, 0)}
+        {expandedDismissed && renderNode(rootRenderId, { scopePath: "" }, 0)}
       </section>
     );
   }
@@ -974,31 +1070,65 @@ export default function A2uiSurface({
               </div>
             )}
             {typeof comp.child === "string" && renderNode(comp.child, ctx, depth + 1)}
-            {Boolean(comp.action) && (
-              <div className="a2ui-row" style={{ justifyContent: "flex-end" }}>
-                <button
-                  type="button"
-                  className="a2ui-btn primary"
-                  disabled={readOnly || busyId !== null}
-                  onClick={() => void triggerAction(comp, comp.action, ctx)}
-                >
-                  {busyId === comp.id ? "Working…" : actionLabel}
-                </button>
-              </div>
-            )}
+            {Boolean(comp.action) && (() => {
+              const optState = optimisticButtons[comp.id];
+              const isSending = busyId === comp.id || optState === "sending";
+              const isSent = !isSending && optState === "sent";
+              const btnClass = `a2ui-btn primary${isSending ? " is-optimistic is-sending" : isSent ? " is-optimistic is-sent" : ""}`;
+              return (
+                <div className="a2ui-row" style={{ justifyContent: "flex-end" }}>
+                  <button
+                    type="button"
+                    className={btnClass}
+                    disabled={readOnly || busyId !== null}
+                    onClick={() => void triggerAction(comp, comp.action, ctx)}
+                  >
+                    {isSending && <span className="a2ui-btn-spinner" aria-hidden="true" />}
+                    {isSent && <Check size={13} className="a2ui-btn-check" aria-hidden="true" />}
+                    <span>{actionLabel}</span>
+                  </button>
+                </div>
+              );
+            })()}
           </div>
         );
       }
       case "ApprovalCard": {
         const title = resolveDynamicString(comp.title, dataModel, ctx);
         const summary = comp.summary !== undefined ? resolveDynamicString(comp.summary, dataModel, ctx) : "";
-        const status = typeof comp.status === "string" ? comp.status : "pending";
+        const serverStatus = typeof comp.status === "string" ? comp.status : "pending";
+        const optimisticApproval = optimisticApprovals[comp.id];
+        const status = serverStatus === "pending" && optimisticApproval ? optimisticApproval.decision : serverStatus;
+        const isOptimisticPending = serverStatus === "pending" && Boolean(optimisticApproval);
         const risk = typeof comp.risk === "string" ? comp.risk : "";
         const approveLabel = comp.approveLabel !== undefined ? resolveDynamicString(comp.approveLabel, dataModel, ctx) : "Approve";
         const rejectLabel = comp.rejectLabel !== undefined ? resolveDynamicString(comp.rejectLabel, dataModel, ctx) : "Reject";
         const riskTone = risk === "high" ? "negative" : risk === "medium" ? "warning" : "positive";
+        const handleDecision = async (decision: "approved" | "rejected", actionObj: any) => {
+          if (readOnly || busyId !== null) return;
+          setOptimisticApprovals((prev) => ({ ...prev, [comp.id]: { decision, syncing: true } }));
+          const ok = await triggerAction(
+            { ...comp, id: `${comp.id}:${decision === "approved" ? "approve" : "reject"}` },
+            actionObj,
+            ctx,
+          );
+          if (ok) {
+            setOptimisticApprovals((prev) => (prev[comp.id] ? { ...prev, [comp.id]: { decision, syncing: false } } : prev));
+          } else {
+            setOptimisticApprovals((prev) => {
+              if (!(comp.id in prev)) return prev;
+              const next = { ...prev };
+              delete next[comp.id];
+              return next;
+            });
+          }
+        };
         return (
-          <div className={`a2ui-botkins-card a2ui-approval-card status-${status}`} style={weightStyle} aria-label={a11yLabel || title}>
+          <div
+            className={`a2ui-botkins-card a2ui-approval-card status-${status}${isOptimisticPending ? " is-optimistic" : ""}`}
+            style={weightStyle}
+            aria-label={a11yLabel || title}
+          >
             <div className="a2ui-botkins-card-head">
               <span className="a2ui-botkins-card-title" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                 <ShieldAlert size={15} aria-hidden="true" />
@@ -1007,7 +1137,7 @@ export default function A2uiSurface({
               <div className="a2ui-row" style={{ gap: 6 }}>
                 {risk && <span className={`a2ui-badge tone-${riskTone}`}>{risk} risk</span>}
                 <span className={`a2ui-badge tone-${status === "approved" ? "positive" : status === "rejected" ? "negative" : "warning"}`}>
-                  {status}
+                  {optimisticApproval?.syncing ? `${status}…` : status}
                 </span>
               </div>
             </div>
@@ -1020,9 +1150,9 @@ export default function A2uiSurface({
                     type="button"
                     className="a2ui-btn primary"
                     disabled={readOnly || busyId !== null}
-                    onClick={() => void triggerAction({ ...comp, id: `${comp.id}:approve` }, comp.approveAction, ctx)}
+                    onClick={() => void handleDecision("approved", comp.approveAction)}
                   >
-                    {busyId === `${comp.id}:approve` ? "Working…" : approveLabel}
+                    {approveLabel}
                   </button>
                 )}
                 {Boolean(comp.rejectAction) && (
@@ -1030,9 +1160,9 @@ export default function A2uiSurface({
                     type="button"
                     className="a2ui-btn default"
                     disabled={readOnly || busyId !== null}
-                    onClick={() => void triggerAction({ ...comp, id: `${comp.id}:reject` }, comp.rejectAction, ctx)}
+                    onClick={() => void handleDecision("rejected", comp.rejectAction)}
                   >
-                    {busyId === `${comp.id}:reject` ? "Working…" : rejectLabel}
+                    {rejectLabel}
                   </button>
                 )}
               </div>
@@ -1119,6 +1249,11 @@ export default function A2uiSurface({
         );
       }
       case "Row": {
+        const isMetricRow =
+          !inline &&
+          Array.isArray(comp.children) &&
+          comp.children.length > 0 &&
+          comp.children.every((cid) => typeof cid === "string" && byId.get(cid)?.component === "Metric");
         const style: CSSProperties = {
           ...weightStyle,
           ...(typeof comp.justify === "string" && JUSTIFY_MAP[comp.justify] ? { justifyContent: JUSTIFY_MAP[comp.justify] } : {}),
@@ -1126,7 +1261,7 @@ export default function A2uiSurface({
         };
         const Tag = inline ? "span" : "div";
         return (
-          <Tag className="a2ui-row" style={style} aria-label={a11yLabel} aria-live={a11yLive}>
+          <Tag className={`a2ui-row${isMetricRow ? " a2ui-metrics-row" : ""}`} style={style} aria-label={a11yLabel} aria-live={a11yLive}>
             {renderChildren(comp.children, ctx, depth, inline)}
           </Tag>
         );
@@ -1176,19 +1311,26 @@ export default function A2uiSurface({
           (!hasModalOpener && !isClientNav && busyId !== null) ||
           checkErrs.length > 0;
         const childNode = typeof comp.child === "string" ? renderNode(comp.child, { ...ctx, modalOpener: undefined }, depth + 1, true) : null;
+        const optState = optimisticButtons[comp.id];
+        const isSending = busyId === comp.id || optState === "sending";
+        const isSent = !isSending && optState === "sent";
+        const btnClass = `a2ui-btn ${variant}${isSending ? " is-optimistic is-sending" : isSent ? " is-optimistic is-sent" : ""}`;
         return (
           <button
             type="button"
-            className={`a2ui-btn ${variant}`}
+            className={btnClass}
             style={weightStyle}
             disabled={disabled}
             aria-label={a11yLabel}
+            aria-busy={isSending || undefined}
             onClick={() => {
               if (ctx.modalOpener) ctx.modalOpener();
               if (!isNoopA2uiAction(comp.action)) void triggerAction(comp, comp.action, ctx);
             }}
           >
-            {busyId === comp.id ? "Working…" : copiedId === comp.id ? "Copied" : childNode ?? "Action"}
+            {isSending && <span className="a2ui-btn-spinner" aria-hidden="true" />}
+            {isSent && <Check size={13} className="a2ui-btn-check" aria-hidden="true" />}
+            {copiedId === comp.id ? "Copied" : childNode ?? "Action"}
           </button>
         );
       }
@@ -1233,15 +1375,21 @@ export default function A2uiSurface({
         const checkErrs = evaluateChecks(comp, dataModel, ctx);
         return (
           <div className="a2ui-field" style={weightStyle}>
-            <label className="a2ui-checkbox">
+            <label className={`a2ui-checkbox${checked ? " is-checked" : ""}`}>
               <input
                 type="checkbox"
+                className="a2ui-checkbox-input"
                 checked={checked}
                 disabled={readOnly}
                 aria-label={a11yLabel || label}
-                onChange={(e) => updatePointer(pointer, e.target.checked)}
+                onChange={(e) => persistPointerPatch(pointer, e.target.checked)}
               />
-              <span>{label}</span>
+              <span className="a2ui-checkbox-box" aria-hidden="true">
+                <svg className="a2ui-checkbox-mark" viewBox="0 0 12 12" fill="none">
+                  <path d="M2.2 6.2L4.8 8.8L9.8 3.4" />
+                </svg>
+              </span>
+              <span className="a2ui-checkbox-label">{label}</span>
             </label>
             {checkErrs.length > 0 && <span className="a2ui-check-error">{checkErrs[0]}</span>}
           </div>
@@ -1265,7 +1413,7 @@ export default function A2uiSurface({
               ? selected.filter((s) => s !== val)
               : [...selected, val]
             : [val];
-          updatePointer(pointer, next);
+          persistPointerPatch(pointer, next);
         };
         const checkErrs = evaluateChecks(comp, dataModel, ctx);
         return (
@@ -1299,15 +1447,25 @@ export default function A2uiSurface({
                   );
                 }
                 return (
-                  <label key={opt.value} className="a2ui-checkbox">
+                  <label key={opt.value} className={`a2ui-checkbox a2ui-choice-item${isSelected ? " is-selected" : ""}`}>
                     <input
                       type={multiple ? "checkbox" : "radio"}
+                      className="a2ui-checkbox-input"
                       name={`${surface.surfaceId}-${comp.id}`}
                       checked={isSelected}
                       disabled={readOnly}
                       onChange={() => toggle(opt.value)}
                     />
-                    <span>{optLabel}</span>
+                    <span className={`a2ui-checkbox-box${multiple ? "" : " is-radio"}`} aria-hidden="true">
+                      {multiple ? (
+                        <svg className="a2ui-checkbox-mark" viewBox="0 0 12 12" fill="none">
+                          <path d="M2.2 6.2L4.8 8.8L9.8 3.4" />
+                        </svg>
+                      ) : (
+                        <span className="a2ui-radio-dot" />
+                      )}
+                    </span>
+                    <span className="a2ui-choice-label">{optLabel}</span>
                   </label>
                 );
               })}
@@ -1421,13 +1579,13 @@ export default function A2uiSurface({
             <div className="a2ui-modal-dialog">
               <button
                 type="button"
-                className="a2ui-btn borderless a2ui-modal-close"
+                className="a2ui-modal-close"
                 aria-label="Close dialog"
                 onClick={() => setOpenModalId(null)}
               >
-                <X size={16} aria-hidden="true" /> Close
+                <X size={15} aria-hidden="true" />
               </button>
-              {renderNode(contentId, contentCtx, depth + 1)}
+              <div className="a2ui-modal-body">{renderNode(contentId, contentCtx, depth + 1)}</div>
             </div>
           </div>
         ) : null;
@@ -1462,9 +1620,9 @@ export default function A2uiSurface({
       className="a2ui-surface"
       data-card-capture="true"
       data-card-title={surface.surfaceId}
-      aria-label={`Interactive UI ${surface.surfaceId}`}
+      aria-label={rootA11yLabel || `Interactive UI ${surface.surfaceId}`}
     >
-      {renderNode("root", { scopePath: "" }, 0)}
+      {renderNode(rootRenderId, { scopePath: "" }, 0)}
       {surface.state === "dispatched" && (
         <div className="a2ui-status-row">
           <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>

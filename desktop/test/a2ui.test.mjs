@@ -42,6 +42,7 @@ import {
   validateA2uiActionPayload,
   validateA2uiMessage,
   validateA2uiMessages,
+  validateA2uiPatchDataPayload,
   validateCatalogDefinition,
   validateRendererToAgentMessage,
 } from "../desktop/link/a2ui.mjs";
@@ -51,6 +52,7 @@ import {
   attachRunA2uiSurfaces,
   handleChatA2uiAction,
   handleChatA2uiFunction,
+  handleChatA2uiPatchData,
   settleAgentFunctionResponse,
   waitForRendererFunctionResponse,
 } from "../desktop/a2ui-host.mjs";
@@ -919,6 +921,102 @@ test("Link remoteArgs & team ACL permit owner and chat-member chat.a2uiAction", 
     bot: () => ({ id: "b1", name: "Alfie" }),
   });
   assert.ok(refused, "Outsider member must be refused chat.a2uiAction");
+
+  // chat.a2uiPatchData uses the exact same Link remoteArgs validation and team ACL
+  const checkedPatch = remoteArgs("chat.a2uiPatchData", [
+    "chat-1",
+    { surfaceId: "s1", path: "/tasks/0/done", value: true },
+  ]);
+  assert.equal(checkedPatch[0], "chat-1");
+  assert.equal(checkedPatch[1].path, "/tasks/0/done");
+  assert.equal(checkedPatch[1].value, true);
+  assert.equal(
+    authorize(member, team, "chat.a2uiPatchData", ["chat-1", { surfaceId: "s1", path: "/done", value: true }], {
+      chat: () => chat,
+      bot: () => ({ id: "b1", name: "Alfie" }),
+    }),
+    "",
+  );
+  assert.ok(
+    authorize(outsider, outsiderTeam, "chat.a2uiPatchData", ["chat-1", { surfaceId: "s1", path: "/done", value: true }], {
+      chat: () => chat,
+      bot: () => ({ id: "b1", name: "Alfie" }),
+    }),
+    "Outsider member must be refused chat.a2uiPatchData",
+  );
+});
+
+test("handleChatA2uiPatchData persists dataModel mutations without triggering an LLM turn and enforces owner/member ACL", () => {
+  const { ws, saved, submitted } = makeFakeWorkspace();
+  const chat = ws.chat("chat-main");
+  chat.messages.push({
+    role: "assistant",
+    text: "Checklist",
+    time: Date.now(),
+    a2uiSurfaces: [
+      {
+        surfaceId: "living-checklist",
+        version: "1.0",
+        catalogId: A2UI_BASIC_CATALOG_ID,
+        sendDataModel: true,
+        components: [
+          { id: "root", component: "Column", children: ["chk1"] },
+          { id: "chk1", component: "CheckBox", label: "Review PR", value: { "@path": "/done" } },
+        ],
+        dataModel: { done: false, tags: ["alpha"] },
+      },
+    ],
+  });
+
+  // Validation rejects invalid JSON Pointer or prototype-polluting segments
+  assert.throws(() => validateA2uiPatchDataPayload({ surfaceId: "living-checklist", path: "done", value: true }), /JSON Pointer/);
+  assert.throws(
+    () => validateA2uiPatchDataPayload({ surfaceId: "living-checklist", path: "/__proto__/polluted", value: true }),
+    /Forbidden path segment/,
+  );
+
+  // Owner patch updates surface.dataModel, saves workspace state, and triggers ZERO LLM turns
+  const savesBefore = saved.count;
+  const res = handleChatA2uiPatchData(
+    ws,
+    chat.id,
+    { surfaceId: "living-checklist", path: "/done", value: true },
+    "owner",
+  );
+  assert.equal(res.ok, true);
+  assert.equal(res.surfaceId, "living-checklist");
+  assert.equal(res.surface.dataModel.done, true);
+  assert.equal(chat.messages[0].a2uiSurfaces[0].dataModel.done, true);
+  assert.equal(saved.count, savesBefore + 1);
+  assert.equal(submitted.length, 0, "Zero-LLM patch must never enqueue an agent turn");
+
+  // Non-owner member is rejected when allowMembers is not true
+  assert.throws(
+    () => handleChatA2uiPatchData(ws, chat.id, { surfaceId: "living-checklist", path: "/done", value: false }, "member:m1"),
+    /Only the host owner/,
+  );
+  assert.equal(chat.messages[0].a2uiSurfaces[0].dataModel.done, true);
+
+  // When allowMembers is true, member patch succeeds without starting an LLM turn
+  chat.messages[0].a2uiSurfaces[0].allowMembers = true;
+  const memberRes = handleChatA2uiPatchData(
+    ws,
+    chat.id,
+    { surfaceId: "living-checklist", path: "/tags", value: ["alpha", "beta"] },
+    "member:m1",
+  );
+  assert.deepEqual(memberRes.surface.dataModel.tags, ["alpha", "beta"]);
+  assert.equal(submitted.length, 0);
+
+  // Removing a key (value === null) deletes the pointer cleanly
+  const removeRes = handleChatA2uiPatchData(
+    ws,
+    chat.id,
+    { surfaceId: "living-checklist", path: "/tags", value: null },
+    "owner",
+  );
+  assert.equal("tags" in removeRes.surface.dataModel, false);
+  assert.equal(submitted.length, 0);
 });
 
 // ── Desktop React renderer SSR test ────────────────────────────────────────
