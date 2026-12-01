@@ -1,0 +1,7 @@
+/* The page around Settings › Channels in the fixture. Ink theme tokens only. */
+body {
+  margin: 0;
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--font-body);
+}

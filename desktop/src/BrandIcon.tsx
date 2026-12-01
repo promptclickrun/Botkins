@@ -2,7 +2,7 @@
 // that reads in light and dark, or its first letter on a tinted gradient when it has no mark.
 // The same tile as the phone's (mobile/src/features/market/art.tsx).
 import type { CSSProperties } from "react";
-import { APP_ICONS } from "./appIcons.generated";
+import { APP_ICONS, CHANNEL_ICONS } from "./appIcons.generated";
 import { brandOf, hashOf, markStyle } from "./marketColors";
 
 /** How much of a tile its glyph fills, and how round its corners are (of its size). */
@@ -23,9 +23,14 @@ export function LetterTile({ name, letter, size = 48 }: { name: string; letter?:
   );
 }
 
+/** The mark of a message channel's kind (Telegram, Discord, iMessage), or its letter (Slack). */
+export function ChannelIcon({ kind, name, size = 30 }: { kind: string; name: string; size?: number }) {
+  return <BrandIcon id={kind} name={name} size={size} icons={CHANNEL_ICONS} />;
+}
+
 /** The mark of a catalog app. */
-export function BrandIcon({ id, name, letter, size = 48 }: { id: string; name: string; letter?: string; size?: number }) {
-  const icon = APP_ICONS[id];
+export function BrandIcon({ id, name, letter, size = 48, icons = APP_ICONS }: { id: string; name: string; letter?: string; size?: number; icons?: typeof APP_ICONS }) {
+  const icon = icons[id];
   if (!icon) return <LetterTile name={name} letter={letter} size={size} />;
   const mark = markStyle(icon.hex);
   const style = { width: size, height: size, borderRadius: Math.round(size * CORNER), background: mark.tile } as CSSProperties;

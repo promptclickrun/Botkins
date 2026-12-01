@@ -1354,6 +1354,8 @@ export interface ChannelConnection {
     detail?: string;
     updatedAt?: number;
   };
+  /** Turns answered on the day `date` (YYYY-MM-DD, this computer's time). */
+  dailyUsage?: { date: string; turns: number };
   createdAt?: number;
   updatedAt?: number;
 }

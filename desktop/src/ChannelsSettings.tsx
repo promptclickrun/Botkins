@@ -12,6 +12,9 @@ import type {
   State,
 } from "./types";
 import { Group, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
+import { NavList, NavPage } from "./NavRows";
+import { ChannelIcon } from "./BrandIcon";
+import "./marketapps.css";
 
 const api = window.botkins;
 
@@ -137,6 +140,19 @@ function statusClass(state?: string): string {
   return "set-badge";
 }
 
+function todayKey(now = new Date()): string {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+/** Turns answered on this channel today. */
+export function turnsToday(conn: Pick<ChannelConnection, "dailyUsage">, now = new Date()): number {
+  return conn.dailyUsage?.date === todayKey(now) && Number.isFinite(conn.dailyUsage.turns) ? conn.dailyUsage.turns : 0;
+}
+
+const ADD = "add";
+const PAIRINGS = "pairings";
+const AUDIT = "audit";
+
 function formatTime(iso?: string): string {
   if (!iso) return "";
   try {
@@ -159,6 +175,14 @@ export default function ChannelsSettings({ state }: { state: State }) {
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [testResults, setTestResults] = useState<Record<string, { ok: boolean; detail: string }>>({});
+  // The page one level under the index (a connection's id, or ADD, PAIRINGS, AUDIT), and the row it was opened from.
+  const [page, setPage] = useState<string | null>(null);
+  const [openedFrom, setOpenedFrom] = useState<string | null>(null);
+  const openPage = (key: string) => {
+    setOpenedFrom(key);
+    setPage(key);
+  };
+  const backToIndex = () => setPage(null);
 
   // Add-channel form state
   const [kind, setKind] = useState<ChannelKind>("slack");
@@ -284,6 +308,7 @@ export default function ChannelsSettings({ state }: { state: State }) {
       setNodeHostId("");
       setNote(`${guide.name} channel saved. Tokens are stored in your vault and never echoed.`);
       await refresh();
+      backToIndex();
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -326,11 +351,62 @@ export default function ChannelsSettings({ state }: { state: State }) {
     }
   }
 
+  const activeConn = connections.find((c) => c.id === page);
+  // A connection that was removed while its page was open falls back to the index.
+  const view = page === ADD || page === PAIRINGS || page === AUDIT || activeConn ? page : null;
+
   return (
     <div className="set-stack">
       {error && <p className="set-error" role="alert">{error}</p>}
       {note && <p className="set-note" role="status">{note}</p>}
 
+      {view === null && (
+        <>
+          <Group title="Connected" footer="Counts are turns answered today.">
+            {connections.length === 0 ? (
+              <ValueRow label="No channels connected" value="Add one below" />
+            ) : (
+              <NavList
+                label="Connected channels"
+                focusKey={openedFrom}
+                onOpen={openPage}
+                items={connections.map((conn) => {
+                  const turns = turnsToday(conn);
+                  return {
+                    key: conn.id,
+                    title: conn.label,
+                    subtitle: `${conn.botName || bots.find((b) => b.id === conn.botId)?.name || conn.botId} · ${statusLabel(conn.status?.state)}`,
+                    leading: <ChannelIcon kind={conn.kind} name={CHANNEL_GUIDES[conn.kind]?.name ?? conn.kind} />,
+                    count: turns,
+                    countLabel: turns === 1 ? "turn today" : "turns today",
+                  };
+                })}
+              />
+            )}
+          </Group>
+          <Group title="Manage">
+            <NavList
+              label="Manage channels"
+              focusKey={openedFrom}
+              onOpen={openPage}
+              items={[
+                { key: ADD, title: "Add a channel", subtitle: "Slack, Telegram, Discord or iMessage" },
+                {
+                  key: PAIRINGS,
+                  title: "Pairing approvals",
+                  subtitle: "People who asked to talk to a bot",
+                  count: pairings.length,
+                  countLabel: "waiting",
+                },
+                { key: AUDIT, title: "Audit log", subtitle: "Metadata only, no message bodies", count: audit.length, countLabel: "recent events" },
+              ]}
+            />
+          </Group>
+        </>
+      )}
+
+      {view === ADD && (
+      <NavPage back="Channels" title="Add a channel" onBack={backToIndex}>
       <Group
         title="Publish a bot to a channel"
         footer="Secrets are stored in the encrypted vault."
@@ -500,9 +576,13 @@ export default function ChannelsSettings({ state }: { state: State }) {
           </Row>
         ))}
       </Group>
+      </NavPage>
+      )}
 
+      {view === PAIRINGS && (
+      <NavPage back="Channels" title="Pairing approvals" onBack={backToIndex}>
       <Group
-        title={`Pairing approvals (${pairings.length})`}
+        title={`Waiting (${pairings.length})`}
         footer="Approve one-time DM pairing codes here or on your phone."
       >
         {pairings.length === 0 ? (
@@ -542,20 +622,18 @@ export default function ChannelsSettings({ state }: { state: State }) {
           })
         )}
       </Group>
+      </NavPage>
+      )}
 
-      {connections.length === 0 ? (
-        <Group title="Connected channels">
-          <ValueRow label="No channels configured yet" value="Add one above" />
-        </Group>
-      ) : (
-        connections.map((conn) => {
+      {activeConn &&
+        [activeConn].map((conn) => {
           const test = testResults[conn.id];
           const groupText = groupDrafts[conn.id] ?? (conn.policy.groups?.channels ?? []).join(", ");
           const capText = capDrafts[conn.id] ?? String(conn.policy.limits?.dailyTurnCap ?? 100);
           return (
+            <NavPage key={conn.id} back="Channels" title={conn.label} onBack={backToIndex}>
             <Group
-              key={conn.id}
-              title={`${conn.label} (${conn.kind})`}
+              title={CHANNEL_GUIDES[conn.kind]?.name ?? conn.kind}
               footer={
                 conn.status?.detail
                   ? `Status: ${statusLabel(conn.status.state)} — ${conn.status.detail}`
@@ -590,7 +668,10 @@ export default function ChannelsSettings({ state }: { state: State }) {
                     type="button"
                     className="set-button danger"
                     disabled={busy}
-                    onClick={() => void runAction(() => api.channelRemove(conn.id), `Removed ${conn.label}.`)}
+                    onClick={() => {
+                      if (!window.confirm(`Remove ${conn.label}? Its saved tokens are deleted from the vault.`)) return;
+                      void runAction(() => api.channelRemove(conn.id), `Removed ${conn.label}.`).then(backToIndex);
+                    }}
                   >
                     Remove
                   </button>
@@ -891,12 +972,14 @@ export default function ChannelsSettings({ state }: { state: State }) {
                 value={conn.policy.allowlist.length ? conn.policy.allowlist.join(", ") : "None"}
               />
             </Group>
+            </NavPage>
           );
-        })
-      )}
+        })}
 
+      {view === AUDIT && (
+      <NavPage back="Channels" title="Audit log" onBack={backToIndex}>
       <Group
-        title="Audit log (metadata only)"
+        title="Recent events (metadata only)"
         footer="Records connection, sender ID, conversation, and decision without storing message bodies."
         actions={
           <div style={{ display: "flex", gap: 6 }}>
@@ -927,6 +1010,8 @@ export default function ChannelsSettings({ state }: { state: State }) {
           ))
         )}
       </Group>
+      </NavPage>
+      )}
     </div>
   );
 }
