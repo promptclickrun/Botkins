@@ -49,9 +49,11 @@ import {
   WORKFLOW_GITHUB_ACTION_OPTIONS,
   workflowStepStatusLabel,
 } from "./workflowGithub";
+import { estimateNodeHeight, WORKFLOW_NODE_W } from "./workflowGraph";
 
-const NODE_W = 248;
-const NODE_H_DEFAULT = 116;
+const NODE_W = WORKFLOW_NODE_W;
+const MIN_ZOOM = 0.35;
+const MAX_ZOOM = 1.5;
 
 interface Props {
   workflow: Workflow;
@@ -60,6 +62,7 @@ interface Props {
   activeRun: WorkflowRun | null;
   selectedNodeId: string | null;
   selectedEdgeId: string | null;
+  layoutVersion?: number;
   onSelectNode: (id: string | null) => void;
   onSelectEdge: (id: string | null) => void;
   onMoveNode: (id: string, pos: { x: number; y: number }) => void;
@@ -67,7 +70,7 @@ interface Props {
   onDeleteEdge: (edgeId: string) => void;
   onAddNode: (kind: WorkflowNodeKind, triggerKind?: WorkflowTriggerKind) => void;
   onDeleteNode: (nodeId: string) => void;
-  onAutoLayout: () => void;
+  onAutoLayout: (measuredHeights?: Record<string, number>) => void;
   onResume: () => void;
 }
 
@@ -256,6 +259,7 @@ export function WorkflowCanvas({
   activeRun,
   selectedNodeId,
   selectedEdgeId,
+  layoutVersion = 0,
   onSelectNode,
   onSelectEdge,
   onMoveNode,
@@ -267,6 +271,7 @@ export function WorkflowCanvas({
   onResume,
 }: Props) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const userAdjustedRef = useRef(false);
   const [pan, setPan] = useState({ x: 24, y: 24 });
   const [zoom, setZoom] = useState(1);
   const [draggingNode, setDraggingNode] = useState<{ id: string; startX: number; startY: number; origX: number; origY: number } | null>(null);
@@ -297,35 +302,69 @@ export function WorkflowCanvas({
     [pan, zoom],
   );
 
+  const measureNodeHeights = useCallback((): Record<string, number> => {
+    const heights: Record<string, number> = {};
+    const wrap = wrapRef.current;
+    if (!wrap) return heights;
+    wrap.querySelectorAll<HTMLElement>("[data-node-id]").forEach((el) => {
+      const id = el.dataset.nodeId;
+      if (id && el.offsetHeight > 0) heights[id] = el.offsetHeight;
+    });
+    return heights;
+  }, []);
+
   const fitView = useCallback(() => {
     const rect = wrapRef.current?.getBoundingClientRect();
-    if (!rect || !workflow.nodes.length) return;
+    if (!rect || rect.width < 40 || rect.height < 40 || !workflow.nodes.length) return;
+    const measured = measureNodeHeights();
     let minX = Infinity,
       minY = Infinity,
       maxX = -Infinity,
       maxY = -Infinity;
     for (const n of workflow.nodes) {
+      const nodeH = measured[n.id] ?? estimateNodeHeight(n);
       minX = Math.min(minX, n.position.x);
       minY = Math.min(minY, n.position.y);
       maxX = Math.max(maxX, n.position.x + NODE_W);
-      maxY = Math.max(maxY, n.position.y + NODE_H_DEFAULT + 24);
+      maxY = Math.max(maxY, n.position.y + nodeH);
     }
-    const pad = 48;
-    const w = Math.max(200, maxX - minX + pad * 2);
-    const h = Math.max(200, maxY - minY + pad * 2);
-    const nextZoom = Math.min(1.0, Math.max(0.5, Math.min(rect.width / w, rect.height / h)));
-    setZoom(Number(nextZoom.toFixed(2)));
+    const pad = 44;
+    const contentW = Math.max(180, maxX - minX);
+    const contentH = Math.max(140, maxY - minY);
+    const availW = Math.max(120, rect.width - pad * 2);
+    const availH = Math.max(120, rect.height - pad * 2 - 44); // leave room for bottom-right zoom controls
+    const nextZoom = Math.min(1.0, Math.max(MIN_ZOOM, Math.min(availW / contentW, availH / contentH)));
+    const roundedZoom = Number(nextZoom.toFixed(2));
+    setZoom(roundedZoom);
     setPan({
-      x: Math.round((rect.width - (maxX - minX) * nextZoom) / 2 - minX * nextZoom),
-      y: Math.round((rect.height - (maxY - minY) * nextZoom) / 2 - minY * nextZoom - 16),
+      x: Math.round((rect.width - contentW * roundedZoom) / 2 - minX * roundedZoom),
+      y: Math.round((rect.height - 28 - contentH * roundedZoom) / 2 - minY * roundedZoom),
     });
-  }, [workflow.nodes]);
+  }, [workflow.nodes, measureNodeHeights]);
 
-  // Fit whenever switching to a different workflow.
+  // Fit whenever switching to a different workflow or after an explicit auto-layout.
   useEffect(() => {
-    const id = requestAnimationFrame(fitView);
+    userAdjustedRef.current = false;
+    const id = requestAnimationFrame(() => requestAnimationFrame(fitView));
     return () => cancelAnimationFrame(id);
-  }, [workflow.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [workflow.id, layoutVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Re-fit smoothly on container resize (window resize, side-column fold) unless user manually panned/zoomed.
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let raf = 0;
+    const obs = new ResizeObserver(() => {
+      if (userAdjustedRef.current) return;
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(fitView);
+    });
+    obs.observe(el);
+    return () => {
+      cancelAnimationFrame(raf);
+      obs.disconnect();
+    };
+  }, [fitView]);
 
   useEffect(() => {
     const handleMove = (e: MouseEvent) => {
@@ -439,12 +478,14 @@ export function WorkflowCanvas({
           if (e.target !== wrapRef.current && !(e.target as HTMLElement).classList.contains("wf-canvas-svg")) return;
           onSelectNode(null);
           onSelectEdge(null);
+          userAdjustedRef.current = true;
           setPanning({ startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y });
         }}
         onWheel={(e) => {
           if (e.ctrlKey || e.metaKey) {
             e.preventDefault();
-            setZoom((z) => Number(Math.min(1.5, Math.max(0.45, z - e.deltaY * 0.0015)).toFixed(2)));
+            userAdjustedRef.current = true;
+            setZoom((z) => Number(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z - e.deltaY * 0.0015)).toFixed(2)));
           }
         }}
       >
@@ -664,17 +705,17 @@ export function WorkflowCanvas({
 
         {/* Zoom & layout controls */}
         <div className="wf-canvas-controls">
-          <button type="button" onClick={() => setZoom((z) => Number(Math.max(0.45, z - 0.1).toFixed(2)))} title="Zoom out" aria-label="Zoom out">
+          <button type="button" onClick={() => { userAdjustedRef.current = true; setZoom((z) => Number(Math.max(MIN_ZOOM, z - 0.1).toFixed(2))); }} title="Zoom out" aria-label="Zoom out">
             <Minus size={13} />
           </button>
           <span className="wf-zoom-readout">{Math.round(zoom * 100)}%</span>
-          <button type="button" onClick={() => setZoom((z) => Number(Math.min(1.5, z + 0.1).toFixed(2)))} title="Zoom in" aria-label="Zoom in">
+          <button type="button" onClick={() => { userAdjustedRef.current = true; setZoom((z) => Number(Math.min(MAX_ZOOM, z + 0.1).toFixed(2))); }} title="Zoom in" aria-label="Zoom in">
             <Plus size={13} />
           </button>
-          <button type="button" onClick={fitView} title="Fit workflow to view" aria-label="Fit to view">
+          <button type="button" onClick={() => { userAdjustedRef.current = false; fitView(); }} title="Fit workflow to view" aria-label="Fit to view">
             <Maximize2 size={13} />
           </button>
-          <button type="button" onClick={onAutoLayout} title="Auto-arrange steps" aria-label="Tidy layout">
+          <button type="button" onClick={() => onAutoLayout(measureNodeHeights())} title="Auto-arrange steps" aria-label="Tidy layout">
             <LayoutGrid size={13} />
           </button>
         </div>

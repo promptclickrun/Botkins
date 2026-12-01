@@ -180,7 +180,7 @@ export function SidebarSpaces({
           );
         })}
         <button className={"spacenav-all" + (selected === "all" ? " selected" : "")} aria-current={selected === "all" ? "page" : undefined} onClick={openAll}>
-          <LayoutList size={24} className="spacenav-all-icon" aria-hidden="true" />
+          <LayoutList size={collapsed ? 24 : 20} className="spacenav-all-icon" aria-hidden="true" />
           <span className="nav-label">All spaces</span>
         </button>
       </nav>
