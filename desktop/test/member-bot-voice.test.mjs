@@ -39,6 +39,10 @@ test("every field of a bot's voice, reading and live, is the member's to set on 
 test("a member who manages bots may list a provider's voices, but never set the shared voice or a key", () => {
   assert.equal(authorize(maker, team, "link.voice.options", ["tts", "openai"], lookups), "");
   assert.equal(authorize(guest, team, "link.voice.options", ["tts", "openai"], lookups), "Your team role can't do that.");
+  assert.equal(authorize(maker, team, "link.voice.previewLive", [{ provider: "gemini", voice: "Puck", botId: "pip" }], lookups), "");
+  assert.equal(authorize(maker, team, "link.voice.previewLive", [{ provider: "gemini", voice: "Puck" }], lookups), "");
+  assert.equal(authorize(maker, team, "link.voice.previewLive", [{ provider: "gemini", voice: "Puck", botId: "scout" }], lookups), "That bot isn't available to your team role.");
+  assert.equal(authorize(guest, team, "link.voice.previewLive", [{ provider: "gemini", voice: "Puck", botId: "pip" }], lookups), "Your team role can't do that.");
   for (const method of ["link.voice.set", "link.voice.key"]) assert.equal(authorize(maker, team, method, [{}], lookups), "Only the owner can do that.", method);
 });
 

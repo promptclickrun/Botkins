@@ -189,6 +189,29 @@ export class VoiceDesk {
     return { parts };
   }
 
+  /** Previews a live voice before choosing it (audio clip for Gemini/OpenAI/ElevenLabs, recv-only WebRTC for Codex). */
+  async previewLive({ provider, voice, text, sdp, id, say, stop, botId } = {}) {
+    const override = this.botVoice(botId)?.live;
+    const result = await this.voice.previewLive({
+      ...(provider !== undefined && { provider }),
+      ...(voice !== undefined && { voice }),
+      ...(text !== undefined && { text }),
+      ...(sdp !== undefined && { sdp }),
+      ...(id !== undefined && { id }),
+      ...(say !== undefined && { say }),
+      ...(stop !== undefined && { stop }),
+      ...(override && { override }),
+    });
+    if (result?.kind === "audio") return { kind: "audio", audio: new Uint8Array(result.audio), format: result.format };
+    return result;
+  }
+
+  /** True while this window has an active full live voice session. */
+  hasOwnLive() {
+    for (const session of this.sessions.values()) if (session.own === true) return true;
+    return false;
+  }
+
   /** A bot's own voice as saved on the bot (checked again here), or null. An unknown bot has none. */
   botVoice(botId) {
     if (typeof botId !== "string" || !botId) return null;

@@ -1049,6 +1049,12 @@ export class RemoteHosts {
       const spoken = await this.callHost(hostId, "link.voice.speak", [{ text, ...options }]);
       return { parts: [{ audio: new Uint8Array(Buffer.from(spoken.audio, "base64")), format: spoken.format }] };
     }
+    if (name === "previewLiveVoice") {
+      const options = args[0] && typeof args[0] === "object" ? args[0] : {};
+      const result = await this.callHost(hostId, "link.voice.previewLive", [options]);
+      if (result?.kind === "audio") return { kind: "audio", audio: new Uint8Array(Buffer.from(result.audio, "base64")), format: result.format };
+      return result;
+    }
     name = LINK_NAMES[name] ?? name;
     if (!name.startsWith("link.") && !REMOTE_METHODS.has(name)) throw new Error("That can only be done on " + host.name + " itself.");
     if (state === "revoked") throw new Error(host.name + " no longer knows this computer. Pair again to use it.");

@@ -2246,6 +2246,17 @@ export type Calls = {
    */
   "link.voice.live"(input: { chatId: string; botId: string; provider?: LiveProvider; sdp?: string; context?: LiveContext }): LiveSession & { tools: LiveTool[] };
   "link.voice.endLive"(id: string): void;
+  /** Previews a live voice ("live-voice-preview-v1"): base64 audio for Gemini/OpenAI/ElevenLabs, or a short recv-only WebRTC session for Codex (`{ id, say }` to speak, `{ id, stop: true }` to close). */
+  "link.voice.previewLive"(input: {
+    provider?: LiveProvider;
+    voice?: string;
+    text?: string;
+    sdp?: string;
+    botId?: string;
+    id?: string;
+    say?: string;
+    stop?: boolean;
+  }): { kind: "audio"; audio: string; format: "mp3" | "wav" } | { kind: "webrtc"; id: string; sdp: string } | { ok: boolean };
   /** Hands the desktop a sign-in the phone finished, for an MCP server that signs in with OAuth. */
   "link.adoptMcpSignIn"(serverId: string, grant: { clientId: string; accessToken: string; refreshToken?: string; expiresIn?: number; scope?: string; redirectUri: string }): { status: string; tools: string[] };
   // ---- The wiki. Paths are relative to the wiki and use "/". Every change bumps revs.wiki.

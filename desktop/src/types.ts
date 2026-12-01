@@ -2382,6 +2382,18 @@ declare global {
       transcribe(bytes: Uint8Array, format: "wav" | "m4a" | "mp3" | "webm", language?: string): Promise<{ text: string }>;
       /** { device: true }: speak it with the page's own voices. Otherwise the audio, in parts. */
       speak(text: string, options?: { voice?: string; speed?: number; botId?: string }): Promise<{ device: true } | { parts: { audio: Uint8Array; format: "mp3" | "wav" }[] }>;
+      /** Previews a live voice: audio clip for Gemini/OpenAI/ElevenLabs, or recv-only WebRTC for Codex. */
+      previewLiveVoice(options?: {
+        prepare?: boolean;
+        provider?: LiveProvider;
+        voice?: string;
+        text?: string;
+        sdp?: string;
+        botId?: string;
+        id?: string;
+        say?: string;
+        stop?: boolean;
+      }): Promise<{ kind: "audio"; audio: Uint8Array; format: "mp3" | "wav" } | { kind: "webrtc"; id: string; sdp: string } | { ok: boolean } | void>;
       /** Starts the system's own dictation into the focused field (macOS). started is false where there is none. */
       startDictation(): Promise<{ started: boolean; platform: string }>;
       /** { prepare: true } readies this window for WebRTC, before the offer is made. */

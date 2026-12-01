@@ -339,6 +339,7 @@ const POLICY = {
   "link.voice.key": "owner",
   // The voices a provider lists, for choosing a bot's own voice ("bot-voice-v1"): a role that manages bots needs it, and it lists only names.
   "link.voice.options": ["agents", "manage"],
+  "link.voice.previewLive": ["agents", "manage"],
   "link.voice.transcribe": ["agents", "chat"],
   "link.voice.speak": ["agents", "chat"],
   "link.voice.live": ["agents", "chat"],
@@ -1141,6 +1142,7 @@ function botIdOf(method, args) {
   if (method === "link.voice.live") return args[0]?.botId;
   // Reading aloud in a bot's own voice ("bot-voice-v1") names the bot: a member uses only one their role can see.
   if (method === "link.voice.speak") return args[0]?.botId ?? null;
+  if (method === "link.voice.previewLive") return args[0]?.botId ?? null;
   if (method === "setModel" && args[0] === "bot") return args[1];
   if (method === "plugins.setBots") return args[1];
   if (method === "plugins.install" && Array.isArray(args[1]?.bots)) return args[1].bots;

@@ -5,10 +5,13 @@ import { useApp } from "@/state/store";
 import { BOT_VOICE_CAPABILITY, effectiveLive } from "./botVoice";
 
 export const VOICE_CAPABILITY = "voice-v1";
+export const LIVE_VOICE_PREVIEW_CAPABILITY = "live-voice-preview-v1";
 export const UPDATE_COMPUTER = "Update Botkins on your computer";
 
 export const voiceSupported = () => !!useApp.getState().parts.meta?.capabilities?.includes(VOICE_CAPABILITY);
 export const useVoiceSupported = () => !!usePart("meta")?.capabilities?.includes(VOICE_CAPABILITY);
+export const liveVoicePreviewSupported = () => !!useApp.getState().parts.meta?.capabilities?.includes(LIVE_VOICE_PREVIEW_CAPABILITY);
+export const useLiveVoicePreviewSupported = () => !!usePart("meta")?.capabilities?.includes(LIVE_VOICE_PREVIEW_CAPABILITY);
 
 /** The shared settings, or undefined when the computer has no voice-v1 (or they haven't arrived). */
 export function voiceSettings(): VoiceSettings | undefined {

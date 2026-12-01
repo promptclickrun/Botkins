@@ -1785,3 +1785,34 @@ test("live on Azure: a resource without realtime, and a deployment it doesn't ha
   missing.voice.setKey("azure", AZURE_KEY);
   await assert.rejects(missing.voice.live({}), { message: "Your Azure resource has no deployment named \u201cMAI-Realtime-1\u201d. Deploy one in Microsoft Foundry, or type your deployment's name as the live model." });
 });
+
+test("live voice preview over the link: advertises capability, returns base64 audio for Gemini, and caches repeats", async () => {
+  const dir = scratch();
+  const pcm = Buffer.alloc(320, 5);
+  let calls = 0;
+  const net = fake({
+    "POST generativelanguage.googleapis.com/v1beta/interactions": (seen) => {
+      calls++;
+      assert.equal(json(seen).generation_config.speech_config[0].voice, "Puck");
+      return { steps: [{ type: "model_output", content: [{ type: "audio", data: pcm.toString("base64") }] }] };
+    },
+  });
+  const backend = new MockBackend({ speed: 0.01 });
+  const link = new LinkHost({ dir, backend, relay: false, port: 0, fetch: net.fetch as any });
+  (link as any).voice.setKey("gemini", "AIza-gemini-key-123456");
+  try {
+    await link.setEnabled(true);
+    assert.ok(link.meta().capabilities.includes("live-voice-preview-v1"));
+    const preview = await link.dispatch({}, { m: "link.voice.previewLive", a: [{ provider: "gemini", voice: "Puck", text: "Hi!" }] });
+    assert.equal(preview.kind, "audio");
+    assert.equal(preview.format, "wav");
+    assert.equal(Buffer.from(preview.audio, "base64").subarray(0, 4).toString(), "RIFF");
+    assert.equal(calls, 1);
+    const second = await link.dispatch({}, { m: "link.voice.previewLive", a: [{ provider: "gemini", voice: "Puck", text: "Hi!" }] });
+    assert.equal(second.audio, preview.audio);
+    assert.equal(calls, 1);
+  } finally {
+    await link.stop();
+  }
+});
+

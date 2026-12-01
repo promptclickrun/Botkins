@@ -19,14 +19,19 @@ import { Failure } from "./tools.mjs";
 export const STT_PROVIDERS = ["device", "openai", "azure", "elevenlabs", "custom", "local"];
 export const TTS_PROVIDERS = ["device", "openai", "azure", "elevenlabs", "gemini", "custom", "local"];
 export const LIVE_PROVIDERS = ["codex", "openai", "azure", "gemini", "elevenlabs"];
+export const LIVE_PREVIEW_PROVIDERS = ["codex", "openai", "gemini", "elevenlabs"];
 export const KEY_PROVIDERS = ["openai", "azure", "elevenlabs", "gemini", "custom"];
 
 export const MAX_SPEAK = 4000;
+export const MAX_PREVIEW_TEXT = 300;
 export const MAX_AUDIO = 25 * 1024 * 1024;
 const MAX_ANSWER = 40 * 1024 * 1024; // the most audio a provider may send back
 const REQUEST_MS = 60_000;
 const LIST_MS = 15_000;
 const CACHE_MS = 5 * 60_000;
+const PREVIEW_CACHE_MS = 30 * 60_000;
+const MAX_PREVIEW_CACHE = 24;
+const DEFAULT_PREVIEW_SAMPLE = "Hi! This is how I sound in live voice.";
 /** How often the ChatGPT sign-in (backend.voice.codex) is asked again when the settings are read. */
 const CODEX_CHECK_MS = 15_000;
 const MAX_TOOLS = 64;
@@ -406,7 +411,9 @@ export class Voice {
     this.timeouts = { request: timeouts.request ?? REQUEST_MS, list: timeouts.list ?? LIST_MS };
     this.abort = new AbortController();
     this.cache = new Map();
+    this.previewCache = new Map();
     this.sessions = new Map();
+    this.previews = new Set();
     this.data = this.load();
   }
 
@@ -480,6 +487,7 @@ export class Voice {
     }
     if (!notify) return;
     this.cache.clear();
+    this.previewCache.clear();
     this.onChange();
   }
 
@@ -1136,6 +1144,7 @@ export class Voice {
 
   /** Ends a session this module set up. An id it doesn't know is ignored. */
   endLive(id) {
+    if (typeof id === "string") this.previews.delete(id);
     const known = typeof id === "string" ? this.sessions.get(id) : undefined;
     if (!known) return;
     this.sessions.delete(id);
@@ -1145,6 +1154,73 @@ export class Voice {
     } catch {
       this.log("voice: a Codex live session did not end cleanly");
     }
+  }
+
+  /**
+   * Previews a live voice so a person can hear it before choosing it.
+   * - For Gemini, OpenAI, and ElevenLabs: synthesizes a short sample clip via the provider's TTS
+   *   endpoint using the same voice name and returns { kind: "audio", audio: Buffer, format } (cached).
+   * - For Codex (ChatGPT sign-in): starts an ephemeral zero-tool WebRTC session with a receive-only
+   *   offer (`{ provider: "codex", voice, sdp }`), then speaks the sample once connected via
+   *   `{ id, say }` and tears down via `{ id, stop: true }`.
+   */
+  async previewLive({ provider, voice, text, sdp, id, say, stop, override } = {}) {
+    if (stop === true) {
+      if (typeof id === "string" && this.previews.has(id)) this.endLive(id);
+      return { ok: true };
+    }
+    if (say != null) {
+      if (typeof id !== "string" || !this.previews.has(id)) throw new Failure("That voice preview has already ended.");
+      if (typeof say !== "string" || !say.trim()) throw new Failure("There is nothing to preview.");
+      if (say.length > MAX_PREVIEW_TEXT) throw new Failure("The sample text is up to " + MAX_PREVIEW_TEXT + " characters.");
+      const codex = this.helpers().codex;
+      if (!codex || typeof codex.say !== "function") throw new Failure("Codex isn't available in this app.");
+      const ok = await codex.say(id, "Say only the following sample aloud, word for word, with no extra words: " + say.trim());
+      return { ok: Boolean(ok) };
+    }
+    const resolved = effectiveLive(this.data.live, override, provider);
+    const choice = resolved.provider;
+    if (!choice) throw new Failure("Pick a live voice in Settings › Voice first.");
+    if (!LIVE_PREVIEW_PROVIDERS.includes(choice)) throw new Failure("Live voice previews aren't available for this provider.");
+    if (voice != null && (typeof voice !== "string" || !NAME.test(voice))) throw new Failure("That voice isn't valid.");
+    if (text != null && (typeof text !== "string" || text.length > MAX_PREVIEW_TEXT)) throw new Failure("The sample text is up to " + MAX_PREVIEW_TEXT + " characters.");
+    const sample = typeof text === "string" && text.trim() ? text.trim() : DEFAULT_PREVIEW_SAMPLE;
+    const who = voice || resolved.voice;
+    if (choice === "codex") {
+      if (typeof sdp !== "string" || sdp.length > 100_000 || !sdp.startsWith("v=0")) throw new Failure("That connection offer isn't valid.");
+      const codex = this.helpers().codex;
+      if (!codex || typeof codex.preview !== "function") throw new Failure("Codex isn't available in this app.");
+      const signedIn = await this.refreshCodex();
+      if (signedIn !== this.codexShown) this.onChange();
+      if (!signedIn) throw new Failure("Sign in to Codex on your computer first.");
+      let answer;
+      try {
+        answer = await codex.preview({ sdp, voice: who });
+      } catch (error) {
+        if (error instanceof Failure) throw error;
+        this.log("voice: Codex preview failed");
+        throw new Failure("Codex couldn't start a voice preview.");
+      }
+      if (typeof answer?.sdp !== "string" || !answer.sdp || typeof answer.id !== "string" || !answer.id) throw new Failure("Codex sent back something unexpected.");
+      this.sessions.set(answer.id, { provider: "codex", at: this.now(), preview: true });
+      this.previews.add(answer.id);
+      while (this.sessions.size > MAX_SESSIONS) this.endLive(this.sessions.keys().next().value);
+      return { kind: "webrtc", id: answer.id, sdp: answer.sdp };
+    }
+    const model = choice === "gemini" ? DEFAULTS.geminiTts : choice === "openai" ? DEFAULTS.openai.tts : DEFAULTS.elevenTts;
+    const targetVoice = who || (choice === "gemini" ? DEFAULTS.geminiVoice : choice === "openai" ? DEFAULTS.openai.liveVoice : undefined);
+    const cacheKey = JSON.stringify([choice, model, targetVoice ?? "", sample]);
+    const hit = this.previewCache.get(cacheKey);
+    if (hit && this.now() - hit.at < PREVIEW_CACHE_MS) {
+      this.previewCache.delete(cacheKey);
+      this.previewCache.set(cacheKey, hit);
+      return { kind: "audio", audio: hit.audio, format: hit.format };
+    }
+    const spoken = await this.speak({ text: sample, ...(targetVoice && { voice: targetVoice }), override: { provider: choice, model, ...(targetVoice && { voice: targetVoice }) } });
+    if (hit) this.previewCache.delete(cacheKey);
+    this.previewCache.set(cacheKey, { at: this.now(), audio: spoken.audio, format: spoken.format });
+    while (this.previewCache.size > MAX_PREVIEW_CACHE) this.previewCache.delete(this.previewCache.keys().next().value);
+    return { kind: "audio", audio: spoken.audio, format: spoken.format };
   }
 
   tools(tools) {

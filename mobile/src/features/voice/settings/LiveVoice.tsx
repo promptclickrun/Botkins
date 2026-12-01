@@ -1,30 +1,41 @@
 // Settings › Voice › Live voice: who talks back, with which model and voice (the computer's,
 // shared by every phone), and how this phone listens: a live conversation or push to talk (kept on
 // this phone, prefs.ts).
+import { Play, Square } from "lucide-react-native";
+import { useEffect } from "react";
 import { View } from "react-native";
 import type { LiveProvider } from "@/link/types";
 import { useOnline } from "@/state/hooks";
-import { Group, Label, Loading, Page, Row, Segmented } from "@/ui";
+import { Button, Group, Label, Loading, Page, Row, Segmented } from "@/ui";
 import { LIVE_PROVIDERS, missing, OTHER_MODEL, providerName } from "../choices";
 import { planFor } from "../live/index";
 import { duplexAudio, webrtcModule } from "../native";
 import { useVoiceOptions } from "../options";
 import { setPhoneVoice, usePhoneVoice } from "../prefs";
-import { UPDATE_COMPUTER, useVoiceSettings, useVoiceSupported } from "../state";
+import { UPDATE_COMPUTER, useLiveVoicePreviewSupported, useVoiceSettings, useVoiceSupported } from "../state";
+import { canPreviewLiveProvider, previewLiveVoice, stopSpeech, useSpeakingNow } from "../tts";
 import { Choice, Note, type Option, save, SetupRow, TypedChoice, useProviderSheet, withDefault } from "./shared";
 import { LIVE_INPUTS, liveInputLine, UNBUILT } from "./summary";
+
+const LIVE_SAMPLE_ID = "voice-live-sample";
 
 /** Whether this build has what a live provider needs. */
 export const builtFor = (provider: LiveProvider) => !!planFor(provider, { webrtc: webrtcModule(), duplex: duplexAudio() });
 
 export default function LiveVoice() {
   const supported = useVoiceSupported();
+  const previewSupported = useLiveVoicePreviewSupported();
   const voice = useVoiceSettings();
   const online = useOnline();
   const input = usePhoneVoice((prefs) => prefs.liveInput);
+  const playing = useSpeakingNow((state) => state.id === LIVE_SAMPLE_ID);
   const [openSheet, sheet] = useProviderSheet(voice);
   const provider = voice?.live.provider ?? null;
   const options = useVoiceOptions("live", provider, voice);
+
+  useEffect(() => () => {
+    if (useSpeakingNow.getState().id === LIVE_SAMPLE_ID) stopSpeech();
+  }, []);
 
   if (!supported)
     return (
@@ -37,19 +48,53 @@ export default function LiveVoice() {
   if (!voice) return <Page title="Live voice">{online && <Loading />}</Page>;
 
   const lack = provider ? (missing("live", provider, voice) ?? (builtFor(provider) ? null : UNBUILT)) : null;
+  const canPreview = previewSupported && canPreviewLiveProvider(provider) && !lack;
+  const stopLiveSample = () => {
+    if (useSpeakingNow.getState().id === LIVE_SAMPLE_ID) stopSpeech();
+  };
   const choices: Option[] = [{ value: "", label: "Off" }, ...LIVE_PROVIDERS.map((item) => ({ value: item, label: providerName(item), subtitle: missing("live", item, voice) ?? (builtFor(item) ? undefined : UNBUILT) }))];
   return (
     <Page title="Live voice">
       <Group>
-        <Choice title="Provider" subtitle={lack ?? undefined} value={provider ?? ""} options={choices} onChange={(next) => save({ live: { provider: (next || null) as LiveProvider | null } })} />
+        <Choice
+          title="Provider"
+          subtitle={lack ?? undefined}
+          value={provider ?? ""}
+          options={choices}
+          onChange={(next) => {
+            stopLiveSample();
+            save({ live: { provider: (next || null) as LiveProvider | null } });
+          }}
+        />
         {/* On Azure the model is the realtime deployment's name, so it may be typed. */}
         {provider === "azure" ? (
           <TypedChoice title="Model" value={voice.live.model ?? ""} items={withDefault(options?.models ?? [])} typing={OTHER_MODEL} onChange={(model) => save({ live: { model } })} />
         ) : (
           !!provider && !!options?.models.length && <Choice title="Model" value={voice.live.model ?? ""} options={withDefault(options.models)} onChange={(model) => save({ live: { model: model || undefined } })} />
         )}
-        {!!provider && !!options?.voices.length && <Choice title="Voice" value={voice.live.voice ?? ""} options={withDefault(options.voices)} onChange={(next) => save({ live: { voice: next || undefined } })} />}
+        {!!provider && !!options?.voices.length && (
+          <Choice
+            title="Voice"
+            value={voice.live.voice ?? ""}
+            options={withDefault(options.voices)}
+            onChange={(next) => {
+              stopLiveSample();
+              save({ live: { voice: next || undefined } });
+            }}
+          />
+        )}
       </Group>
+      {canPreview && provider && (
+        <View style={{ alignItems: "flex-start" }}>
+          <Button
+            title={playing ? "Stop" : "Play sample"}
+            icon={playing ? Square : Play}
+            variant="secondary"
+            size="sm"
+            onPress={playing ? stopSpeech : () => previewLiveVoice(LIVE_SAMPLE_ID, { provider, ...(voice.live.voice && { voice: voice.live.voice }) })}
+          />
+        </View>
+      )}
       <SetupRow kind="live" provider={provider} voice={voice} onOpen={openSheet} />
       {!!provider && (
         <View>

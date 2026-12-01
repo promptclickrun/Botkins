@@ -789,3 +789,104 @@ test("Codex item transcripts stream once when the flat events are also delivered
   event("transcript/done", { role: "assistant", text: "Hello!" });
   assert.deepEqual(ws.chat("chat-1").messages.map(m => [m.role, m.text]), [["assistant", "Hello!"]]);
 });
+
+test("Codex live preview: ephemeral read-only zero-tool WebRTC session, speaks sample and cleans up", async () => {
+  const peer = fakeCodex();
+  const codex = new CodexVoice({ provider: { status: async () => ({ installed: true, connected: true }) }, spawn: async () => peer, onTool: async () => assert.fail("preview has no tools") });
+  const { id, sdp } = await codex.preview({ sdp: "v=0 recvonly offer", voice: "juniper" });
+  assert.equal(sdp, "v=0 codex answer");
+  assert.match(id, /^codex-/);
+  const thread = peer.seen.find(([method]) => method === "thread/start")[1];
+  assert.equal(thread.ephemeral, true);
+  assert.equal(thread.sandbox, "read-only");
+  assert.equal(thread.approvalPolicy, "never");
+  assert.deepEqual(thread.dynamicTools, [], "preview thread registers zero tools");
+  assert.deepEqual(thread.config.mcp_servers, { notes: { enabled: false }, mail: { enabled: false } });
+  const start = peer.seen.find(([method]) => method === "thread/realtime/start")[1];
+  assert.equal(start.version, "v3");
+  assert.equal(start.includeStartupContext, false);
+  assert.equal(start.delegationAckFiller, false);
+  assert.equal(start.voice, "juniper");
+  assert.deepEqual(start.transport, { type: "webrtc", sdp: "v=0 recvonly offer" });
+  assert.equal(await codex.say(id, "Hi! This is how I sound."), true);
+  const appended = peer.seen.filter(([method]) => method === "thread/realtime/appendText").at(-1)[1];
+  assert.equal(appended.text, "Hi! This is how I sound.");
+  codex.end(id);
+  await peer.exited;
+  assert.equal(codex.sessions.size, 0);
+});
+
+test("Voice.previewLive: caches Gemini/OpenAI clips, scopes Codex preview say/stop, and rejects unsupported providers", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "botkins-live-preview-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let geminiCalls = 0;
+  const pcm = Buffer.alloc(480, 3);
+  const fetch = async (url, init) => {
+    const u = new URL(String(url));
+    if (u.host === "generativelanguage.googleapis.com") {
+      geminiCalls++;
+      const body = JSON.parse(String(init.body));
+      assert.equal(body.generation_config.speech_config[0].voice, "Puck");
+      return Response.json({ steps: [{ type: "model_output", content: [{ type: "audio", data: pcm.toString("base64") }] }] });
+    }
+    throw new Error("unexpected fetch " + url);
+  };
+  const peers = [];
+  const codex = new CodexVoice({ provider: { status: async () => ({ installed: true, connected: true }) }, spawn: async () => (peers.push(fakeCodex()), peers.at(-1)), onTool: async () => "ok" });
+  await codex.refresh();
+  const voice = new Voice({ dir, adapter: () => ({ codex }), fetch });
+  t.after(() => voice.close?.());
+  voice.setKey("gemini", "AIza-gemini-key-123456");
+
+  // Gemini audio clip is synthesized and cached; changing the key invalidates the cache.
+  const first = await voice.previewLive({ provider: "gemini", voice: "Puck", text: "Hi there!" });
+  assert.equal(first.kind, "audio");
+  assert.equal(first.format, "wav");
+  assert.ok(Buffer.isBuffer(first.audio) && first.audio.subarray(0, 4).toString() === "RIFF");
+  assert.equal(geminiCalls, 1);
+  const cached = await voice.previewLive({ provider: "gemini", voice: "Puck", text: "Hi there!" });
+  assert.equal(geminiCalls, 1, "repeat preview hits the cache");
+  assert.deepEqual(cached.audio, first.audio);
+  voice.setKey("gemini", "AIza-gemini-key-654321");
+  await voice.previewLive({ provider: "gemini", voice: "Puck", text: "Hi there!" });
+  assert.equal(geminiCalls, 2, "key change clears preview cache");
+
+  // Codex WebRTC preview can only say/stop its own preview sessions, never a live chat session.
+  const chatLive = await voice.live({ provider: "codex", sdp: "v=0 chat offer", tools: [ASK_BOT] });
+  const preview = await voice.previewLive({ provider: "codex", voice: "juniper", sdp: "v=0 preview offer" });
+  assert.equal(preview.kind, "webrtc");
+  assert.equal(preview.sdp, "v=0 codex answer");
+  assert.deepEqual(await voice.previewLive({ id: preview.id, say: "Testing voice." }), { ok: true });
+  await assert.rejects(voice.previewLive({ id: chatLive.id, say: "Inject!" }), /already ended/);
+  assert.deepEqual(await voice.previewLive({ id: chatLive.id, stop: true }), { ok: true });
+  assert.equal(codex.sessions.has(chatLive.id), true, "stopping with a live chat id never closes the chat session");
+  assert.deepEqual(await voice.previewLive({ id: preview.id, stop: true }), { ok: true });
+  await peers[1].exited;
+  assert.equal(codex.sessions.has(chatLive.id), true, "stopping a preview leaves live chat sessions intact");
+  voice.endLive(chatLive.id);
+  await peers[0].exited;
+
+  // Azure does not support live voice previews.
+  await assert.rejects(voice.previewLive({ provider: "azure" }), /aren't available for this provider/);
+});
+
+test("VoiceDesk.previewLive passes bot override, converts audio to Uint8Array, and reports own live status", async () => {
+  const voice = fakeVoice();
+  voice.previewLive = async (args) => {
+    voice.calls.push(["previewLive", args]);
+    return { kind: "audio", audio: Buffer.from([9, 8, 7]), format: "wav" };
+  };
+  const ws = fakeWorkspace({ voice: { live: { provider: "gemini", voice: "Kore" } } });
+  const desk = new VoiceDesk({ voice: () => voice, workspace: () => ws });
+  assert.equal(desk.hasOwnLive(), false);
+  const out = await desk.previewLive({ botId: "bot-1", provider: "gemini", voice: "Puck", text: "Hello." });
+  assert.equal(out.kind, "audio");
+  assert.ok(out.audio instanceof Uint8Array);
+  assert.deepEqual([...out.audio], [9, 8, 7]);
+  assert.deepEqual(voice.calls.at(-1), ["previewLive", { provider: "gemini", voice: "Puck", text: "Hello.", override: { provider: "gemini", voice: "Kore" } }]);
+  const live = await desk.startLive("chat-1");
+  assert.equal(desk.hasOwnLive(), true);
+  desk.endLive(live.id);
+  assert.equal(desk.hasOwnLive(), false);
+});
+

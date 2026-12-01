@@ -13,8 +13,8 @@ import { useVoiceOptions } from "@/features/voice/options";
 import { setBotDeviceVoice, usePhoneVoice } from "@/features/voice/prefs";
 import { Choice, Note, type Option, speedLabel, useSpeed } from "@/features/voice/settings/shared";
 import { builtFor } from "@/features/voice/settings/LiveVoice";
-import { useBotVoiceSupported, useVoiceSettings } from "@/features/voice/state";
-import { type PhoneVoice, phoneLanguage, phoneVoices, speakText, stopSpeech, useSpeakingNow } from "@/features/voice/tts";
+import { useBotVoiceSupported, useLiveVoicePreviewSupported, useVoiceSettings } from "@/features/voice/state";
+import { canPreviewLiveProvider, type PhoneVoice, phoneLanguage, phoneVoices, previewLiveVoice, speakText, stopSpeech, useSpeakingNow } from "@/features/voice/tts";
 import { useBot, useOnline } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
@@ -127,19 +127,58 @@ function Live({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
   const effective = effectiveLive(voice.live, own);
   const provider: LiveProvider | null = effective.provider;
   const options = useVoiceOptions("live", provider, voice);
+  const previewSupported = useLiveVoicePreviewSupported();
+  const playing = useSpeakingNow((state) => state.id === "bot-live-voice-sample");
   const lackOf = (item: LiveProvider) => missing("live", item, voice) ?? (builtFor(item) ? null : "Update the app for this one");
   const ready = LIVE_PROVIDERS.filter((item) => item === own?.provider || !lackOf(item));
   const providerChoices: Option[] = [same(voice.live.provider ? providerName(voice.live.provider) : "Off"), ...ready.map((item) => ({ value: item, label: providerName(item), subtitle: lackOf(item) ?? undefined }))];
   const none = provider === voice.live.provider ? "Same as Settings" : "Default";
+  const canPreview = previewSupported && canPreviewLiveProvider(provider) && !lackOf(provider);
+  useEffect(() => () => {
+    if (useSpeakingNow.getState().id === "bot-live-voice-sample") stopSpeech();
+  }, [bot.id]);
+  const stopLiveSample = () => {
+    if (useSpeakingNow.getState().id === "bot-live-voice-sample") stopSpeech();
+  };
   return (
     <View>
       <Label>Live voice</Label>
       <Group>
-        <Choice title="Provider" subtitle={provider ? (lackOf(provider) ?? undefined) : undefined} value={own?.provider ?? ""} options={providerChoices} onChange={(next) => saveVoice(bot, withProvider(bot.voice, "live", next || undefined))} />
+        <Choice
+          title="Provider"
+          subtitle={provider ? (lackOf(provider) ?? undefined) : undefined}
+          value={own?.provider ?? ""}
+          options={providerChoices}
+          onChange={(next) => {
+            stopLiveSample();
+            saveVoice(bot, withProvider(bot.voice, "live", next || undefined));
+          }}
+        />
         {!!provider && !!options?.models.length && <Choice title="Model" value={own?.model ?? ""} options={listed(none, options.models)} onChange={(model) => saveVoice(bot, unpinIfBare(withSection(bot.voice, "live", { ...(model ? { provider: own?.provider ?? provider ?? undefined } : {}), model: model || undefined }), "live", voice.live.provider))} />}
-        {!!provider && !!options?.voices.length && <Choice title="Voice" value={own?.voice ?? ""} options={listed(none, options.voices)} onChange={(next) => saveVoice(bot, unpinIfBare(withSection(bot.voice, "live", { ...(next ? { provider: own?.provider ?? provider ?? undefined } : {}), voice: next || undefined }), "live", voice.live.provider))} />}
+        {!!provider && !!options?.voices.length && (
+          <Choice
+            title="Voice"
+            value={own?.voice ?? ""}
+            options={listed(none, options.voices)}
+            onChange={(next) => {
+              stopLiveSample();
+              saveVoice(bot, unpinIfBare(withSection(bot.voice, "live", { ...(next ? { provider: own?.provider ?? provider ?? undefined } : {}), voice: next || undefined }), "live", voice.live.provider));
+            }}
+          />
+        )}
       </Group>
       <Note>Keys and sign-ins are set in Settings › Voice.</Note>
+      {canPreview && provider && (
+        <View style={{ alignItems: "flex-start", marginTop: space.md }}>
+          <Button
+            title={playing ? "Stop" : "Play sample"}
+            icon={playing ? Square : Play}
+            variant="secondary"
+            size="sm"
+            onPress={playing ? stopSpeech : () => previewLiveVoice("bot-live-voice-sample", { provider, ...(effective.voice && { voice: effective.voice }), botId: bot.id })}
+          />
+        </View>
+      )}
     </View>
   );
 }

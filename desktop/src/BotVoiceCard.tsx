@@ -9,12 +9,13 @@ import { botDeviceVoices, botVoiceSummary, effectiveLive, effectiveTts, LIVE_NAM
 import type { Bot, BotVoice, DeskVoiceSettings, LiveProvider, TtsProvider } from "./types";
 import { errorText } from "./SettingsRows";
 import { useOptions } from "./VoiceSettings";
-import { readAloud, systemVoices, useReading } from "./voice";
+import { canPreviewLiveProvider, previewLiveVoice, readAloud, stopReading, systemVoices, useReading } from "./voice";
 import "./voice.css";
 
 const api = window.botkins;
 const SAMPLE = "Hello. This is how Botkins reads replies aloud.";
 const SAMPLE_KEY = "bot-voice-sample";
+const LIVE_SAMPLE_KEY = "bot-live-voice-sample";
 const TTS_ORDER = Object.keys(TTS_NAMES) as TtsProvider[];
 const LIVE_ORDER = Object.keys(LIVE_NAMES) as LiveProvider[];
 
@@ -55,6 +56,7 @@ export default function BotVoiceCard({ bot }: { bot: Bot }) {
     };
   }, [bot.id]);
   const reading = useReading();
+  useEffect(() => () => stopReading(), [bot.id]);
   const own = bot.voice;
   const tts = shared ? effectiveTts(shared.tts, own?.tts) : undefined;
   const live = shared ? effectiveLive(shared.live, own?.live) : undefined;
@@ -102,6 +104,13 @@ export default function BotVoiceCard({ bot }: { bot: Bot }) {
   });
   const lackOf = (kind: "tts" | "live", provider: string | null) => (provider ? providerLack(kind, provider, shared) : null);
   const playing = reading.key === SAMPLE_KEY;
+  const livePlaying = reading.key === LIVE_SAMPLE_KEY;
+  const livePreviewable = canPreviewLiveProvider(live.provider) && !lackOf("live", live.provider);
+  const readingError = reading.error && reading.key === null && reading.errorKey === SAMPLE_KEY ? reading.error : "";
+  const liveError = reading.error && reading.key === null && reading.errorKey === LIVE_SAMPLE_KEY ? reading.error : "";
+  const stopLiveSample = () => {
+    if (reading.key === LIVE_SAMPLE_KEY) stopReading();
+  };
   return (
     <section className="profile-card bot-voice" aria-labelledby="bot-voice-title">
       <h2 id="bot-voice-title">Voice</h2>
@@ -150,7 +159,7 @@ export default function BotVoiceCard({ bot }: { bot: Bot }) {
             {playing ? "Stop" : "Play sample"}
           </button>
         </div>
-        {reading.error && reading.key === null && <small className="error-text" role="alert">{reading.error}</small>}
+        {readingError && <small className="error-text" role="alert">{readingError}</small>}
       </fieldset>
       <fieldset>
         <legend>Live voice</legend>
@@ -160,15 +169,41 @@ export default function BotVoiceCard({ bot }: { bot: Bot }) {
           empty={"Same as Settings (" + (shared.live.provider ? LIVE_NAMES[shared.live.provider] : "Off") + ")"}
           items={liveItems}
           disabledIds={LIVE_ORDER.filter((id) => lackOf("live", id))}
-          change={(provider) => save(withProvider(own, "live", provider || undefined))}
+          change={(provider) => {
+            stopLiveSample();
+            save(withProvider(own, "live", provider || undefined));
+          }}
         />
         {lackOf("live", live.provider) && <small className="muted">This provider {lackOf("live", live.provider)}. Set it up in Settings › Voice.</small>}
         {!!live.provider && liveOptions.options.models.length > 0 && (
           <Pick label="Model" value={own?.live?.model ?? ""} empty={none(live.provider === shared.live.provider)} items={liveOptions.options.models} change={(model) => save(unpinIfBare(withSection(own, "live", { ...(model ? { provider: own?.live?.provider ?? live.provider ?? undefined } : {}), model: model || undefined }), "live", shared.live.provider))} />
         )}
         {!!live.provider && liveOptions.options.voices.length > 0 && (
-          <Pick label="Voice" value={own?.live?.voice ?? ""} empty={none(live.provider === shared.live.provider)} items={liveOptions.options.voices} change={(voice) => save(unpinIfBare(withSection(own, "live", { ...(voice ? { provider: own?.live?.provider ?? live.provider ?? undefined } : {}), voice: voice || undefined }), "live", shared.live.provider))} />
+          <Pick
+            label="Voice"
+            value={own?.live?.voice ?? ""}
+            empty={none(live.provider === shared.live.provider)}
+            items={liveOptions.options.voices}
+            change={(voice) => {
+              stopLiveSample();
+              save(unpinIfBare(withSection(own, "live", { ...(voice ? { provider: own?.live?.provider ?? live.provider ?? undefined } : {}), voice: voice || undefined }), "live", shared.live.provider));
+            }}
+          />
         )}
+        {livePreviewable && live.provider && (
+          <div className="bot-voice-actions">
+            <button
+              type="button"
+              className="secondary"
+              aria-label={livePlaying ? "Stop the live voice sample" : "Play a live voice sample"}
+              onClick={() => void previewLiveVoice(LIVE_SAMPLE_KEY, { provider: live.provider!, ...(live.voice && { voice: live.voice }), botId: bot.id })}
+            >
+              {livePlaying ? <Square size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
+              {livePlaying ? "Stop" : "Play sample"}
+            </button>
+          </div>
+        )}
+        {liveError && <small className="error-text" role="alert">{liveError}</small>}
         <small className="muted">Keys and sign-ins are set in Settings › Voice.</small>
       </fieldset>
       {error && <p className="field-error" role="alert">{error}</p>}

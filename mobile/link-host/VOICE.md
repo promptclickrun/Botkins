@@ -32,6 +32,7 @@ await voice.options("tts", "elevenlabs"); // { models, voices }
 await voice.transcribe({ audio, format: "m4a", language: "en" }); // { text }
 await voice.speak({ text, voice, speed });                         // { audio, format }
 await voice.live({ provider, sdp, instructions, voice, tools });   // a LiveSession
+await voice.previewLive({ provider, voice, text, sdp, id, say, stop }); // { kind: "audio", audio, format } | { kind: "webrtc", id, sdp } | { ok }
 voice.endLive(id);
 voice.close();                           // stops every request that is waiting
 ```

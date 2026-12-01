@@ -62,6 +62,7 @@ test("a member who manages a bot sets its voice; another bot, the shared voice a
 
     // Another bot, the shared voice and the keys are not the member's.
     await assert.rejects(client.call("updateBot", "bot-patch", { voice: { tts: { speed: 1.5 } } }), /isn't available to your team role/);
+    await assert.rejects(client.call("link.voice.previewLive", { provider: "gemini", voice: "Puck", botId: "bot-patch" }), /isn't available to your team role/);
     assert.equal(backend.state.bots.find((bot: any) => bot.id === "bot-patch").voice, undefined);
     await assert.rejects(client.call("link.voice.set", { tts: { provider: "device" } }), /Only the owner/);
     await assert.rejects(client.call("link.voice.key", "openai", "sk-member-key"), /Only the owner/);
