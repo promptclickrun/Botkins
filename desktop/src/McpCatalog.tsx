@@ -28,10 +28,34 @@ export function supportsMcpCatalog(state: State) {
 // ── The list, kept while the view is closed, read again when the tools change ─────────────────
 
 const cache = new Map<string, McpCatalog>();
+const inflight = new Map<string, Promise<McpCatalog>>();
 const reloads = new Set<() => void>();
 /** Reads the catalog again in every view that shows it (the Marketplace's refresh). */
 export function reloadMcpCatalog() {
   for (const reload of reloads) reload();
+}
+
+function fetchMcpCatalog(where: string) {
+  const active = inflight.get(where);
+  if (active) return active;
+  const pending = api["mcpCatalog.list"]()
+    .then((next) => {
+      cache.set(where, next);
+      return next;
+    })
+    .finally(() => {
+      if (inflight.get(where) === pending) inflight.delete(where);
+    });
+  inflight.set(where, pending);
+  return pending;
+}
+
+/** Quietly warms the apps catalog into memory before the user opens Marketplace. */
+export function warmMcpCatalog(state: State) {
+  if (!supportsMcpCatalog(state)) return;
+  const where = state.remote?.using?.id ?? "here";
+  if (cache.has(where)) return;
+  void fetchMcpCatalog(where).catch(() => {});
 }
 
 export function useMcpCatalog(state: State) {
@@ -51,10 +75,9 @@ export function useMcpCatalog(state: State) {
     if (!supported) return;
     let live = true;
     setCatalog(cache.get(where));
-    api["mcpCatalog.list"]().then(
+    fetchMcpCatalog(where).then(
       (next) => {
         if (!live) return;
-        cache.set(where, next);
         setCatalog(next);
         setError("");
       },

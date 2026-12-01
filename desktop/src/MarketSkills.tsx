@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { Button, SearchField } from "glisse";
-import type { CatalogSkill, CatalogPreview, FeaturedSkill, SkillInfo, SkillSource, State } from "./types";
+import type { CatalogSkill, CatalogPreview, FeaturedSkill, SkillSource, State } from "./types";
 import { Group, Sheet, errorText } from "./SettingsRows";
 import { useAsk } from "./Pages";
 import { teamCan } from "./teamAccess";
 import MarketCatalog, { supportsMarketV2 } from "./MarketCatalog";
+import { useBuiltInSkills, useFeaturedSkills } from "./marketCache";
 import "./plugins.css";
 
 // Marketplace › Skills: with no search, a featured shelf (skills from known repositories at a
@@ -23,8 +24,6 @@ const short = (commit: string) => commit.slice(0, 7);
 export default function MarketSkills({ state, refreshed, openSkill }: { state: State; refreshed: number; openSkill: (name: string) => void }) {
   const [query, setQuery] = useState("");
   const [rows, setRows] = useState<CatalogSkill[]>();
-  const [featured, setFeatured] = useState<FeaturedSkill[]>();
-  const [builtIn, setBuiltIn] = useState<SkillInfo[]>();
   const [detail, setDetail] = useState<{ from: Origin; preview: CatalogPreview }>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -33,6 +32,9 @@ export default function MarketSkills({ state, refreshed, openSkill }: { state: S
   const using = state.remote?.using;
   const supported = !using || using.capabilities.includes("skills-catalog-v1");
   const shelf = supported && (!using || using.capabilities.includes(FEATURED)) && typeof api["skillsCatalog.featured"] === "function";
+  const cacheKey = refreshed + revision;
+  const { data: featured, error: featuredError } = useFeaturedSkills(state.remote, shelf, cacheKey);
+  const { data: builtIn } = useBuiltInSkills(state.remote, supported, cacheKey);
   useEffect(() => {
     let live = true;
     setRows(undefined);
@@ -55,22 +57,6 @@ export default function MarketSkills({ state, refreshed, openSkill }: { state: S
       clearTimeout(timer);
     };
   }, [query, supported, refreshed, revision]);
-  // The shelf and the built-in skills, read on the first visit and after each install.
-  useEffect(() => {
-    let live = true;
-    if (shelf)
-      api["skillsCatalog.featured"]().then(
-        (next) => live && setFeatured(next),
-        (e) => live && setError(errorText(e)),
-      );
-    api.skills().then(
-      (next) => live && setBuiltIn(next.skills.filter((skill) => skill.origin === "built-in")),
-      () => live && setBuiltIn([]),
-    );
-    return () => {
-      live = false;
-    };
-  }, [shelf, refreshed, revision, using?.id]);
   const groups = useMemo(() => {
     const out = new Map<string, FeaturedSkill[]>();
     for (const skill of featured ?? []) out.set(skill.group, [...(out.get(skill.group) ?? []), skill]);
@@ -102,9 +88,10 @@ export default function MarketSkills({ state, refreshed, openSkill }: { state: S
   }
   const preview = (from: Origin) => void act(async () => setDetail({ from, preview: await api["skillsCatalog.preview"](from.id) }));
   if (!supported) return <p className="set-status">Update the app on your computer to browse skills.</p>;
-  const message = error && (
+  const shownError = error || featuredError;
+  const message = shownError && (
     <p role="alert" className="set-status error-text">
-      {error}
+      {shownError}
     </p>
   );
   const outLink = (url: string, text: string) => (

@@ -27,6 +27,7 @@ import Today from "./Today";
 import BoardPanel from "./Board";
 import Settings from "./Settings";
 import MarketPage from "./MarketPage";
+import { warmMarketCache } from "./marketCache";
 import ModelPicker, { chatDefault, isRoutineChat, modelLabel } from "./ModelPicker";
 import ProviderIcon from "./ProviderIcon";
 import { isConnected, useModelCatalog, useProviders } from "./providers";
@@ -200,6 +201,12 @@ function App() {
     ...snapshot.settings, ...settleChatDisplay(display, snapshot.settings.showThinking)
   }), [snapshot?.settings, display]);
   const state = useMemo(() => snapshot && shownSettings && ({ ...snapshot, settings: shownSettings }), [snapshot, shownSettings]);
+  const marketHostKey = state ? (state.remote?.using?.id ?? "here") : "";
+  useEffect(() => {
+    if (!state) return;
+    const timer = window.setTimeout(() => warmMarketCache(state), 2500);
+    return () => window.clearTimeout(timer);
+  }, [marketHostKey]);
   const [page, setPage] = useState<Page>("Home");
   const [chatId, setChatId] = useState("");
   /** The space whose page is open (page "Space"). */

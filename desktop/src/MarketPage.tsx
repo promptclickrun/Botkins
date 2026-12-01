@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { ChevronRight, Package, Sparkles, Wrench } from "lucide-react";
-import type { Bot, FeaturedSkill, MarketAgent, MarketAgentTemplate, State } from "./types";
+import type { Bot, MarketAgentTemplate, State } from "./types";
 import PluginsSettings, { type MarketView } from "./PluginsSettings";
 import { AgentPage, BotArt, BotCard, supportsAgentTemplates, useInstall } from "./MarketAgents";
 import { supportsTemplateBundles } from "./TemplateBundle";
 import { CatalogEntryPage, FeaturedCard, AppCard, useMcpCatalog } from "./McpCatalog";
+import { useFeaturedSkills, useMarketAgents } from "./marketCache";
 import { appsBlocks, botSections, jobLine } from "./marketLogic";
 import { teamCan } from "./teamAccess";
-import { errorText } from "./SettingsRows";
 import "./settings.css";
 import "./plugins.css";
 import "./marketapps.css";
@@ -62,39 +62,15 @@ function Discover({
   createBot?: (template: MarketAgentTemplate) => void;
   refreshed: number;
 }) {
-  const using = state.remote?.using;
   const botsAllowed = supportsAgentTemplates(state.remote) && teamCan(state, "agents", "create");
   const skillsAllowed = teamCan(state, "skills", "read") && typeof api["skillsCatalog.featured"] === "function";
-  const [agents, setAgents] = useState<MarketAgent[]>();
-  const [skills, setSkills] = useState<FeaturedSkill[]>();
-  const [error, setError] = useState("");
+  const { data: agents, error } = useMarketAgents(state.remote, botsAllowed, refreshed);
+  const { data: skills } = useFeaturedSkills(state.remote, skillsAllowed, refreshed, true);
   const [agentId, setAgentId] = useState<string>();
   const [appId, setAppId] = useState<string>();
   const bundlesSupported = supportsTemplateBundles(state.remote);
   const install = useInstall(bundlesSupported, createBot);
   const apps = useMcpCatalog(state);
-
-  useEffect(() => {
-    if (!botsAllowed) return;
-    let live = true;
-    api["agents.browse"]({})
-      .then((result) => live && setAgents(result.agents))
-      .catch((e) => live && setError(errorText(e)));
-    return () => {
-      live = false;
-    };
-  }, [botsAllowed, refreshed, using?.id]);
-  useEffect(() => {
-    if (!skillsAllowed) return;
-    let live = true;
-    api["skillsCatalog.featured"]().then(
-      (next) => live && setSkills(next),
-      () => live && setSkills([]),
-    );
-    return () => {
-      live = false;
-    };
-  }, [skillsAllowed, refreshed, using?.id]);
 
   // The starters lead, as on the phone; with none, the first templates of any kind.
   const popular = useMemo(() => {

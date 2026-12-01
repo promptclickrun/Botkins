@@ -1,7 +1,7 @@
-// Market's lists from the computer: the direct apps catalog (shared by the landing, the Apps page and
-// an app's sheet, and asked again when the computer's tools change), the featured skills and the
-// templates. Nothing polls: a list is asked when a screen needs it and when what is behind it changed.
-import { useEffect, useState } from "react";
+// Market's lists from the computer: the direct apps catalog, the featured skills and the bot
+// templates, each shared across the landing, the section pages and Create a bot so switching tabs
+// or revisiting Market renders immediately without waiting on another round trip.
+import { useEffect } from "react";
 import { create } from "zustand";
 import type { FeaturedSkill, MarketAgent, McpCatalog } from "@/link/types";
 import { useCan, useCapability, useOnline, usePart } from "@/state/hooks";
@@ -10,9 +10,11 @@ import { useApp } from "@/state/store";
 import { AGENTS_CAPABILITY } from "./agents/logic";
 import { CATALOG_CAPABILITY, FEATURED_CAPABILITY } from "./catalog";
 
+const CLIENT_TTL = 5 * 60_000;
+
 type CatalogSlot = { host?: string; catalog?: McpCatalog; error?: string };
 const useCatalogStore = create<CatalogSlot>(() => ({}));
-const EMPTY: CatalogSlot = {};
+const EMPTY_CATALOG: CatalogSlot = {};
 
 let running: Promise<void> | undefined;
 let again = false;
@@ -58,29 +60,8 @@ export function useMcpCatalog() {
     const timer = setTimeout(() => void loadMcpCatalog(), 120);
     return () => clearTimeout(timer);
   }, [ready, host, tools]);
-  const slot = useCatalogStore((state) => (state.host === host ? state : EMPTY));
+  const slot = useCatalogStore((state) => (state.host === host ? state : EMPTY_CATALOG));
   return { supported, allowed, catalog: slot.catalog, error: slot.error };
-}
-
-/** One list asked of the computer, again when `key` changes or on `retry`. */
-function useAsked<T>(key: string | undefined, load: () => Promise<T>) {
-  const [slot, setSlot] = useState<{ key: string; value?: T; error?: string }>();
-  const [tries, setTries] = useState(0);
-  useEffect(() => {
-    if (!key) return;
-    let live = true;
-    load().then(
-      (value) => live && setSlot({ key, value }),
-      (error: unknown) => live && setSlot((was) => ({ key, value: was?.value, error: error instanceof Error ? error.message : "That didn't load." })),
-    );
-    return () => {
-      live = false;
-    };
-    // `load` is a call by name; `key` says when to ask again.
-  }, [key, tries]);
-  // A list from another computer is never shown.
-  const shown = slot && key && slot.key.split("|")[0] === key.split("|")[0] ? slot : undefined;
-  return { value: shown?.value, error: shown && shown.key === key ? shown.error : undefined, loading: !!key && shown?.key !== key, retry: () => setTries((n) => n + 1) };
 }
 
 // A number for each version of a part, so a key can say "the skills changed".
@@ -92,6 +73,74 @@ const versionOf = (part: object | undefined) => {
   return versions.get(part)!;
 };
 
+type ListSlot<T> = { host?: string; key?: string; value?: T; error?: string; at?: number; loading?: boolean };
+const useFeaturedStore = create<ListSlot<FeaturedSkill[]>>(() => ({}));
+const useTemplatesStore = create<ListSlot<MarketAgent[]>>(() => ({}));
+const EMPTY_FEATURED: ListSlot<FeaturedSkill[]> = {};
+const EMPTY_TEMPLATES: ListSlot<MarketAgent[]> = {};
+
+let featuredInflight: { key: string; promise: Promise<void> } | undefined;
+let templatesInflight: { host: string; promise: Promise<void> } | undefined;
+
+export function loadFeaturedSkills(skillsVersion: number, force = false): Promise<void> {
+  const host = useApp.getState().pairing?.serverId;
+  if (!host) return Promise.resolve();
+  const key = host + "|" + skillsVersion;
+  const current = useFeaturedStore.getState();
+  if (!force && current.key === key && current.value && current.at && Date.now() - current.at < CLIENT_TTL) {
+    return Promise.resolve();
+  }
+  if (!force && featuredInflight?.key === key) return featuredInflight.promise;
+  useFeaturedStore.setState((was) => (was.host === host ? { ...was, loading: true, error: undefined } : { host, loading: true }));
+  const promise = api["skillsCatalog.featured"]()
+    .then(
+      (value) => {
+        if (useApp.getState().pairing?.serverId === host) {
+          useFeaturedStore.setState({ host, key, value, error: undefined, at: Date.now(), loading: false });
+        }
+      },
+      (error: unknown) => {
+        if (useApp.getState().pairing?.serverId !== host) return;
+        const message = error instanceof Error ? error.message : "That didn't load.";
+        useFeaturedStore.setState((was) => (was.host === host ? { ...was, key, error: message, loading: false } : { host, key, error: message, loading: false }));
+      },
+    )
+    .finally(() => {
+      if (featuredInflight?.promise === promise) featuredInflight = undefined;
+    });
+  featuredInflight = { key, promise };
+  return promise;
+}
+
+export function loadTemplates(force = false): Promise<void> {
+  const host = useApp.getState().pairing?.serverId;
+  if (!host) return Promise.resolve();
+  const current = useTemplatesStore.getState();
+  if (!force && current.host === host && current.value && current.at && Date.now() - current.at < CLIENT_TTL) {
+    return Promise.resolve();
+  }
+  if (!force && templatesInflight?.host === host) return templatesInflight.promise;
+  useTemplatesStore.setState((was) => (was.host === host ? { ...was, loading: true, error: undefined } : { host, loading: true }));
+  const promise = api["agents.browse"]({})
+    .then(
+      (page) => {
+        if (useApp.getState().pairing?.serverId === host) {
+          useTemplatesStore.setState({ host, value: page.agents, error: undefined, at: Date.now(), loading: false });
+        }
+      },
+      (error: unknown) => {
+        if (useApp.getState().pairing?.serverId !== host) return;
+        const message = error instanceof Error ? error.message : "That didn't load.";
+        useTemplatesStore.setState((was) => (was.host === host ? { ...was, error: message, loading: false } : { host, error: message, loading: false }));
+      },
+    )
+    .finally(() => {
+      if (templatesInflight?.promise === promise) templatesInflight = undefined;
+    });
+  templatesInflight = { host, promise };
+  return promise;
+}
+
 /** The featured skills (skills-featured-v1), asked again when the skills change (to show Installed). */
 export function useFeaturedSkills() {
   const supported = useCapability(FEATURED_CAPABILITY);
@@ -99,9 +148,21 @@ export function useFeaturedSkills() {
   const online = useOnline();
   const host = useApp((state) => state.pairing?.serverId);
   const skills = usePart("skills");
-  const key = supported && allowed && online && host ? host + "|" + versionOf(skills) : undefined;
-  const asked = useAsked<FeaturedSkill[]>(key, () => api["skillsCatalog.featured"]());
-  return { supported, allowed, ...asked };
+  const skillsVer = versionOf(skills);
+  const ready = supported && allowed && online && !!host;
+  useEffect(() => {
+    if (!ready) return;
+    void loadFeaturedSkills(skillsVer);
+  }, [ready, host, skillsVer]);
+  const slot = useFeaturedStore((state) => (state.host === host ? state : EMPTY_FEATURED));
+  return {
+    supported,
+    allowed,
+    value: slot.value,
+    error: slot.error,
+    loading: ready && slot.value === undefined && !slot.error,
+    retry: () => loadFeaturedSkills(skillsVer, true),
+  };
 }
 
 /** Every template the computer's marketplaces offer (agents.browse with nothing narrowed). */
@@ -110,8 +171,19 @@ export function useTemplates() {
   const allowed = useCan("agents", "create");
   const online = useOnline();
   const host = useApp((state) => state.pairing?.serverId);
-  const [tick, setTick] = useState(0);
-  const key = supported && allowed && online && host ? host + "|" + tick : undefined;
-  const asked = useAsked<MarketAgent[]>(key, () => api["agents.browse"]({}).then((page) => page.agents));
-  return { supported, allowed, ...asked, reload: () => setTick((n) => n + 1) };
+  const ready = supported && allowed && online && !!host;
+  useEffect(() => {
+    if (!ready) return;
+    void loadTemplates();
+  }, [ready, host]);
+  const slot = useTemplatesStore((state) => (state.host === host ? state : EMPTY_TEMPLATES));
+  return {
+    supported,
+    allowed,
+    value: slot.value,
+    error: slot.error,
+    loading: ready && slot.value === undefined && !slot.error,
+    retry: () => loadTemplates(true),
+    reload: () => loadTemplates(true),
+  };
 }

@@ -5,6 +5,7 @@ import { BotAvatar } from "./Avatar";
 import { colorsOf, lookOf } from "./botkins";
 import { asksFirst, botChips, botSections, deliverableLine, jobLine, tooLong } from "./marketLogic";
 import { supportsTemplateBundles, TemplateBundle } from "./TemplateBundle";
+import { useMarketAgents } from "./marketCache";
 import { Group, errorText } from "./SettingsRows";
 import { teamCan } from "./teamAccess";
 import type { MarketAgent, MarketAgentTemplate, State } from "./types";
@@ -39,30 +40,14 @@ const INSTRUCTION_LINES = 4;
 
 /** Marketplace › Bots: agent templates from the marketplaces. Add opens Create a bot, filled in. */
 export default function MarketAgents({ state, createBot, refreshed = 0 }: { state: State; createBot?: (template: MarketAgentTemplate) => void; /** Counts the Marketplace's refreshes: each one reads the list again, keeping the one shown. */ refreshed?: number }) {
-  const using = state.remote?.using;
   const supported = supportsAgentTemplates(state.remote);
   const allowed = teamCan(state, "agents", "create");
   const [query, setQuery] = useState("");
   const [chip, setChip] = useState("all");
-  const [agents, setAgents] = useState<MarketAgent[]>();
-  const [error, setError] = useState("");
-  const [revision, setRevision] = useState(0);
+  const { data: agents, error, retry } = useMarketAgents(state.remote, supported && allowed, refreshed);
   const [openId, setOpenId] = useState<string>();
   const bundlesSupported = supportsTemplateBundles(state.remote);
   const install = useInstall(bundlesSupported, createBot);
-
-  // One read of every template; the search and the chips narrow it here, as on the phone.
-  useEffect(() => {
-    if (!supported || !allowed) return;
-    let live = true;
-    setError("");
-    api["agents.browse"]({})
-      .then((result) => live && setAgents(result.agents))
-      .catch((e) => live && setError(errorText(e)));
-    return () => {
-      live = false;
-    };
-  }, [supported, allowed, revision, refreshed, using?.id]);
 
   const chips = useMemo(() => botChips(agents ?? []), [agents]);
   const sections = useMemo(() => botSections(agents ?? [], { query, chip }), [agents, query, chip]);
@@ -90,7 +75,7 @@ export default function MarketAgents({ state, createBot, refreshed = 0 }: { stat
         <p className="set-status error-text plugin-error" role="alert">
           <span>{error || install.error}</span>
           {error && (
-            <button type="button" className="set-link" onClick={() => setRevision((n) => n + 1)}>
+            <button type="button" className="set-link" onClick={retry}>
               Retry
             </button>
           )}

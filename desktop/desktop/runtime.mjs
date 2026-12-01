@@ -1875,6 +1875,11 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       void workspace.channels.startAll().catch((error) => console.error("Channels:", error.message));
       // The default harness's runtime starts now, in the background, instead of with the first message.
       checking.push(setTimeout(() => void workspace.warmUp(), 1500));
+      // Warm marketplace catalogs and agent templates in the background so opening Marketplace is instant.
+      if (!trial) {
+        const warmCatalog = () => void workspace.plugins.catalog.warm().catch(() => {});
+        checking.push(setTimeout(warmCatalog, 2000), setInterval(warmCatalog, 60 * 60 * 1000));
+      }
       // Automatic workspace pruning: when enabled in settings.workspacePrune, runs shortly after
       // startup and once every 24 hours.
       const autoPrune = () => {
