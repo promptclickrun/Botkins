@@ -3,9 +3,9 @@
   "$id": "https://botkins.app/a2ui/catalog/v1.json",
   "protocolVersion": "1.0",
   "title": "Botkins A2UI Catalog v1",
-  "description": "Botkins native UI components and functions extending the A2UI v1.0 Basic Catalog for avatars, status badges, KPI metrics, progress bars, data charts, tables, task cards, and approval cards.",
+  "description": "Botkins native UI components and functions extending the A2UI v1.0 Basic Catalog for avatars, status badges, KPI metrics, progress bars, data charts, tables, task cards, approval cards, and living-card primitives (ScheduleStrip, Checklist, ActionRow, PipelineStepper, TriageList, ControlGrid, CompareCards, SlotGrid).",
   "catalogId": "https://botkins.app/a2ui/catalog/v1.json",
-  "instructions": "Use the Botkins Catalog alongside the A2UI Basic Catalog by setting catalogId on createSurface or @catalogId on individual components. Prefer Botkins components (BotAvatar, Badge, StatusBadge, Metric, Progress, Chart, Table, TaskCard, ApprovalCard, NutritionFacts) for rich operational dashboards, interactive approval/task flows and food nutrition labels.",
+  "instructions": "Use the Botkins Catalog alongside the A2UI Basic Catalog by setting catalogId on createSurface or @catalogId on individual components. Prefer Botkins living-card primitives (ScheduleStrip, Checklist, ActionRow, PipelineStepper, TriageList, ControlGrid, CompareCards, SlotGrid, BotAvatar, Badge, StatusBadge, Metric, Progress, Chart, Table, TaskCard, ApprovalCard, NutritionFacts) for interactive briefs, approvals, pipelines, triage lists, smart-home/habit controls, comparison pickers, slot selectors, and food nutrition labels.",
   "$defs": {
     "anyComponent": {
       "oneOf": [
@@ -18,7 +18,15 @@
         { "$ref": "#/components/Table" },
         { "$ref": "#/components/TaskCard" },
         { "$ref": "#/components/ApprovalCard" },
-        { "$ref": "#/components/NutritionFacts" }
+        { "$ref": "#/components/NutritionFacts" },
+        { "$ref": "#/components/ScheduleStrip" },
+        { "$ref": "#/components/Checklist" },
+        { "$ref": "#/components/ActionRow" },
+        { "$ref": "#/components/PipelineStepper" },
+        { "$ref": "#/components/TriageList" },
+        { "$ref": "#/components/ControlGrid" },
+        { "$ref": "#/components/CompareCards" },
+        { "$ref": "#/components/SlotGrid" }
       ]
     },
     "anyFunction": {
@@ -33,6 +41,17 @@
       "type": "string",
       "enum": ["neutral", "positive", "warning", "negative", "accent"],
       "default": "neutral"
+    },
+    "ActionConfirm": {
+      "type": "object",
+      "description": "Inline two-step confirmation specification required before firing destructive, security, or merge actions.",
+      "properties": {
+        "prompt": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "confirmLabel": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "cancelLabel": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "tone": { "$ref": "#/$defs/Tone" }
+      },
+      "required": ["prompt"]
     }
   },
   "components": {
@@ -109,12 +128,13 @@
     },
     "Progress": {
       "type": "object",
-      "description": "Linear progress indicator showing value out of max with optional note.",
+      "description": "Linear progress indicator showing value out of max with optional right-aligned valueLabel, note, and semantic tone.",
       "properties": {
         "component": { "const": "Progress" },
         "label": { "$ref": "common_types.json#/$defs/DynamicString" },
         "value": { "$ref": "common_types.json#/$defs/DynamicNumber" },
         "max": { "$ref": "common_types.json#/$defs/DynamicNumber" },
+        "valueLabel": { "$ref": "common_types.json#/$defs/DynamicString" },
         "note": { "$ref": "common_types.json#/$defs/DynamicString" },
         "tone": { "$ref": "#/$defs/Tone" }
       },
@@ -215,6 +235,122 @@
         "footnote": { "$ref": "common_types.json#/$defs/DynamicString" }
       },
       "required": ["component", "calories", "nutrients"]
+    },
+    "ScheduleStrip": {
+      "type": "object",
+      "description": "Horizontal scrollable schedule tiles with active selection bound via @path or local state and optional click action.",
+      "properties": {
+        "component": { "const": "ScheduleStrip" },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "items": { "$ref": "common_types.json#/$defs/DynamicValue" },
+        "activeId": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "action": { "$ref": "common_types.json#/$defs/Action" }
+      },
+      "required": ["component", "items"]
+    },
+    "Checklist": {
+      "type": "object",
+      "description": "Interactive checkable list bound to @path via chat.a2uiPatchData with live doneCount/total header counter, animated strikethrough, and optional trailing pill or action.",
+      "properties": {
+        "component": { "const": "Checklist" },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "items": { "$ref": "common_types.json#/$defs/DynamicValue" },
+        "showCount": { "$ref": "common_types.json#/$defs/DynamicBoolean" },
+        "action": { "$ref": "common_types.json#/$defs/Action" }
+      },
+      "required": ["component", "items"]
+    },
+    "ActionRow": {
+      "type": "object",
+      "description": "Compact single-line morphing action row with optional inline two-step confirmation for destructive, security, or merge actions.",
+      "properties": {
+        "component": { "const": "ActionRow" },
+        "icon": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "subtitle": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "badge": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "badgeTone": { "$ref": "#/$defs/Tone" },
+        "status": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "label": { "$ref": "common_types.json#/$defs/DynamicString" },
+              "labelTemplate": { "$ref": "common_types.json#/$defs/DynamicString" },
+              "variant": { "type": "string", "enum": ["default", "primary", "borderless"] },
+              "tone": { "$ref": "#/$defs/Tone" },
+              "nextStatus": { "type": "string", "enum": ["pending", "confirmed", "dismissed"] },
+              "action": { "$ref": "common_types.json#/$defs/Action" },
+              "confirm": { "$ref": "#/$defs/ActionConfirm" }
+            }
+          }
+        }
+      },
+      "required": ["component", "title"]
+    },
+    "PipelineStepper": {
+      "type": "object",
+      "description": "Responsive multi-stage progress rail live-updatable via updateDataModel for CI/release pipelines and multi-bot orchestration.",
+      "properties": {
+        "component": { "const": "PipelineStepper" },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "subtitle": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "steps": { "$ref": "common_types.json#/$defs/DynamicValue" },
+        "orientation": { "type": "string", "enum": ["horizontal", "vertical"] }
+      },
+      "required": ["component", "steps"]
+    },
+    "TriageList": {
+      "type": "object",
+      "description": "Structured triage list with avatar/initial badge, title, 1-line TL;DR subtitle, per-row quick action pills, optional inline reply drawer bound to @path, and in-place resolved badge morph.",
+      "properties": {
+        "component": { "const": "TriageList" },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "items": { "$ref": "common_types.json#/$defs/DynamicValue" },
+        "draftPathPrefix": { "type": "string" }
+      },
+      "required": ["component", "items"]
+    },
+    "ControlGrid": {
+      "type": "object",
+      "description": "2-column responsive interactive device/habit tile grid supporting toggle, slider, stepper, counter, scene pills, and two-step confirmToggle bound to @path via chat.a2uiPatchData.",
+      "properties": {
+        "component": { "const": "ControlGrid" },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "columns": { "type": "integer", "minimum": 1, "maximum": 3 },
+        "scenes": { "$ref": "common_types.json#/$defs/DynamicValue" },
+        "activeScene": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "tiles": { "$ref": "common_types.json#/$defs/DynamicValue" }
+      },
+      "required": ["component", "tiles"]
+    },
+    "CompareCards": {
+      "type": "object",
+      "description": "2-to-3 column selectable option cards bound to @path with active highlight and live pairing with ActionRow or Button labelTemplate.",
+      "properties": {
+        "component": { "const": "CompareCards" },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "options": { "$ref": "common_types.json#/$defs/DynamicValue" },
+        "selected": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "labelPath": { "type": "string" },
+        "action": { "$ref": "common_types.json#/$defs/Action" }
+      },
+      "required": ["component", "options"]
+    },
+    "SlotGrid": {
+      "type": "object",
+      "description": "Day-grouped interactive time-slot chip grid with lime active-pill selection bound to @path via chat.a2uiPatchData.",
+      "properties": {
+        "component": { "const": "SlotGrid" },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "days": { "$ref": "common_types.json#/$defs/DynamicValue" },
+        "selected": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "labelPath": { "type": "string" },
+        "action": { "$ref": "common_types.json#/$defs/Action" }
+      },
+      "required": ["component", "days"]
     }
   },
   "functions": {

@@ -76,12 +76,15 @@ import {
   executeRendererFunctionCall,
   getDataAtPointer,
   hasUnsupportedA2uiComponent,
+  interpolateA2uiTemplate,
+  isDestructiveA2uiAction,
   isSafeA2uiMediaUrl,
   isSafeA2uiUrl,
   lookupCatalogFunction,
   normalizeA2uiTable,
   parseSpaceDeepLink,
   resolveAccessibleSpace,
+  resolveActionConfirmConfig,
   stackA2uiTable,
   resolveActionEvent,
   resolveDynamicBoolean,
@@ -488,18 +491,35 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
   const [busyId, setBusyId] = useState<string | null>(null);
   const [optimisticButtons, setOptimisticButtons] = useState<Record<string, "sending" | "sent">>({});
   const [optimisticApprovals, setOptimisticApprovals] = useState<Record<string, "approved" | "rejected">>({});
+  const [pendingConfirm, setPendingConfirm] = useState<Record<string, { prompt: string; confirmLabel: string; tone: "warning" | "negative" }>>({});
+  const [activeSchedule, setActiveSchedule] = useState<Record<string, string>>({});
+  const [localSelections, setLocalSelections] = useState<Record<string, string>>({});
+  const [localCheckDone, setLocalCheckDone] = useState<Record<string, boolean>>({});
+  const [expandedReply, setExpandedReply] = useState<Record<string, boolean>>({});
+  const [localDrafts, setLocalDrafts] = useState<Record<string, string>>({});
+  const [localControlValues, setLocalControlValues] = useState<Record<string, unknown>>({});
+  const [localActionRowStatus, setLocalActionRowStatus] = useState<Record<string, string>>({});
+  const [localTriageStatus, setLocalTriageStatus] = useState<Record<string, { status: string; label?: string }>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [expandedDismissed, setExpandedDismissed] = useState(false);
   const handledCallsRef = useRef<Set<string>>(new Set());
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const optimisticTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const sliderTimersRef = useRef<Map<string, { timer: ReturnType<typeof setTimeout>; flush: () => void }>>(new Map());
+  const sliderOriginRef = useRef<Map<string, unknown>>(new Map());
+  const scopedId = (id: string, scopePath: string) => `${id}@${scopePath}`;
 
   useEffect(() => {
     return () => {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
       for (const timer of optimisticTimersRef.current.values()) clearTimeout(timer);
       optimisticTimersRef.current.clear();
+      for (const entry of sliderTimersRef.current.values()) {
+        clearTimeout(entry.timer);
+        entry.flush();
+      }
+      sliderTimersRef.current.clear();
     };
   }, []);
 
@@ -534,6 +554,10 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
       return kept;
     });
     setOptimisticApprovals({});
+    setPendingConfirm({});
+    setLocalActionRowStatus({});
+    setLocalTriageStatus({});
+    setLocalControlValues({});
   }, [surface.updatedAt, surface.surfaceId]);
 
   const byId = useMemo(() => {
@@ -604,13 +628,25 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
     });
   };
 
-  const persistPointerPatch = async (pointer: string | null, nextVal: unknown) => {
-    if (!pointer) return;
+  const persistPointerPatches = async (
+    patches: Array<{ path: string; value: unknown }>,
+    rollbackOverrides?: Record<string, unknown>,
+  ) => {
+    const valid = patches.filter((p) => typeof p.path === "string" && p.path.startsWith("/"));
+    if (!valid.length) return;
     const currentSnapshot = dataModelRef.current;
-    const prevVal = getDataAtPointer(currentSnapshot, pointer, undefined);
-    let nextSnapshot: Record<string, unknown>;
+    const prevVals = valid.map((p) => ({
+      path: p.path,
+      prev: rollbackOverrides && p.path in rollbackOverrides
+        ? rollbackOverrides[p.path]
+        : getDataAtPointer(currentSnapshot, p.path, undefined),
+      next: p.value,
+    }));
+    let nextSnapshot: Record<string, unknown> = currentSnapshot;
     try {
-      nextSnapshot = setDataAtPointer(currentSnapshot, pointer, nextVal) as Record<string, unknown>;
+      for (const p of valid) {
+        nextSnapshot = setDataAtPointer(nextSnapshot, p.path, p.value) as Record<string, unknown>;
+      }
     } catch {
       return;
     }
@@ -618,27 +654,80 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
     setDataModel(nextSnapshot);
     setError("");
     haptic?.tap?.();
-    const payload: A2uiPatchDataPayload = {
-      surfaceId: surface.surfaceId,
-      path: pointer,
-      value: nextVal,
-    };
+    const payload: A2uiPatchDataPayload =
+      valid.length === 1
+        ? { surfaceId: surface.surfaceId, path: valid[0].path, value: valid[0].value }
+        : { surfaceId: surface.surfaceId, patches: valid };
     try {
       if (onPatchData) await onPatchData(chatId, payload);
       else await chatA2uiPatchData(chatId, payload);
     } catch (e) {
       setDataModel((cur) => {
-        if (JSON.stringify(getDataAtPointer(cur, pointer, undefined)) !== JSON.stringify(nextVal)) return cur;
-        try {
-          const rolledBack = setDataAtPointer(cur, pointer, prevVal) as Record<string, unknown>;
-          dataModelRef.current = rolledBack;
-          return rolledBack;
-        } catch {
-          return cur;
+        let rolled = cur;
+        for (const item of prevVals) {
+          if (JSON.stringify(getDataAtPointer(rolled, item.path, undefined)) !== JSON.stringify(item.next)) continue;
+          try {
+            rolled = setDataAtPointer(rolled, item.path, item.prev) as Record<string, unknown>;
+          } catch {
+            // ignore
+          }
         }
+        dataModelRef.current = rolled;
+        return rolled;
       });
       setError(e instanceof Error ? e.message : String(e));
     }
+  };
+
+  const persistPointerPatch = async (pointer: string | null, nextVal: unknown, rollbackVal?: { has: boolean; value: unknown }) => {
+    if (!pointer) return;
+    await persistPointerPatches(
+      [{ path: pointer, value: nextVal }],
+      rollbackVal?.has ? { [pointer]: rollbackVal.value } : undefined,
+    );
+  };
+
+  const scheduleSliderCommit = (key: string, fn: () => void, delayMs = 250) => {
+    const existing = sliderTimersRef.current.get(key);
+    if (existing) clearTimeout(existing.timer);
+    const flush = () => {
+      sliderTimersRef.current.delete(key);
+      fn();
+    };
+    const timer = setTimeout(flush, delayMs);
+    sliderTimersRef.current.set(key, { timer, flush });
+  };
+
+  const progressFillColor = (tone: unknown) => {
+    if (tone === "positive") return "#10b981";
+    if (tone === "warning") return "#f59e0b";
+    if (tone === "negative") return colors.danger;
+    if (tone === "neutral") return colors.muted;
+    return colors.accent;
+  };
+
+  const scheduleTonePalette = (tone: unknown) => {
+    if (tone === "lavender" || tone === "accent") {
+      return dark
+        ? { bg: "rgba(139, 92, 246, 0.16)", border: "rgba(139, 92, 246, 0.34)" }
+        : { bg: "#F3EFFE", border: "#D5C6FA" };
+    }
+    if (tone === "sage" || tone === "positive") {
+      return dark
+        ? { bg: "rgba(16, 185, 129, 0.15)", border: "rgba(16, 185, 129, 0.34)" }
+        : { bg: "#EAF8F0", border: "#B7E4C7" };
+    }
+    if (tone === "peach" || tone === "warning") {
+      return dark
+        ? { bg: "rgba(245, 158, 11, 0.16)", border: "rgba(245, 158, 11, 0.34)" }
+        : { bg: "#FEF6E7", border: "#F4D399" };
+    }
+    if (tone === "negative") {
+      return dark
+        ? { bg: "rgba(239, 68, 68, 0.16)", border: "rgba(239, 68, 68, 0.34)" }
+        : { bg: "#FDECEC", border: "#F4B4B4" };
+    }
+    return { bg: colors.sunken, border: colors.line };
   };
 
   const markOptimisticButton = (id: string, state: "sending" | "sent" | null) => {
@@ -834,6 +923,81 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
               const comp = byId.get(act.componentId) ?? { id: act.componentId, component: "Button" };
               const fnName = (act.action?.functionCall as Record<string, unknown> | undefined)?.["@call"];
               const isClientNav = fnName === "openUrl" || fnName === "openSpace" || fnName === "copyToClipboard";
+              const actCtx = { scopePath: act.scopePath, itemIndex: act.itemIndex };
+              const confirmCfg = !isClientNav && !isNoopA2uiAction(act.action)
+                ? resolveActionConfirmConfig(
+                    {
+                      confirm: act.confirm,
+                      action: act.action,
+                      label: act.label,
+                      title: act.title || act.label,
+                      id: act.componentId,
+                      tone: act.tone,
+                    },
+                    dataModel,
+                    actCtx,
+                  )
+                : null;
+              const fbKey = `fallback:${scopedId(act.componentId, act.scopePath)}:${idx}`;
+              const activeConfirm = pendingConfirm[fbKey];
+              if (activeConfirm && confirmCfg) {
+                const warnPal = metricTonePalette(activeConfirm.tone, colors, dark);
+                return (
+                  <View
+                    key={`${act.componentId}-${idx}`}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      flexWrap: "wrap",
+                      gap: 8,
+                      padding: 9,
+                      borderRadius: 12,
+                      borderWidth: 1,
+                      borderColor: warnPal.border,
+                      backgroundColor: warnPal.bg,
+                      width: "100%",
+                    }}
+                  >
+                    <T variant="caption" weight="600" style={{ flex: 1, minWidth: 110 }}>
+                      {activeConfirm.prompt}
+                    </T>
+                    <View style={{ flexDirection: "row", gap: 6 }}>
+                      <Button
+                        title={activeConfirm.confirmLabel}
+                        variant="primary"
+                        size="sm"
+                        style={{ borderRadius: 999 }}
+                        loading={busyId === act.componentId}
+                        disabled={busyId !== null}
+                        accessibilityLabel={activeConfirm.confirmLabel}
+                        onPress={() => {
+                          setPendingConfirm((prev) => {
+                            const copy = { ...prev };
+                            delete copy[fbKey];
+                            return copy;
+                          });
+                          void triggerAction(comp, act.action, actCtx);
+                        }}
+                      />
+                      <Button
+                        title="Cancel"
+                        variant="secondary"
+                        size="sm"
+                        style={{ borderRadius: 999 }}
+                        accessibilityLabel="Cancel confirmation"
+                        onPress={() =>
+                          setPendingConfirm((prev) => {
+                            const copy = { ...prev };
+                            delete copy[fbKey];
+                            return copy;
+                          })
+                        }
+                      />
+                    </View>
+                  </View>
+                );
+              }
               return (
                 <Button
                   key={`${act.componentId}-${idx}`}
@@ -843,7 +1007,20 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                   loading={busyId === act.componentId}
                   disabled={!isClientNav && busyId !== null}
                   accessibilityLabel={act.label}
-                  onPress={() => void triggerAction(comp, act.action, { scopePath: act.scopePath, itemIndex: act.itemIndex })}
+                  onPress={() => {
+                    if (confirmCfg) {
+                      setPendingConfirm((prev) => ({
+                        ...prev,
+                        [fbKey]: {
+                          prompt: confirmCfg.prompt,
+                          confirmLabel: confirmCfg.confirmLabel,
+                          tone: confirmCfg.tone === "negative" ? "negative" : "warning",
+                        },
+                      }));
+                      return;
+                    }
+                    void triggerAction(comp, act.action, actCtx);
+                  }}
                 />
               );
             })}
@@ -1010,20 +1187,33 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         const val = resolveDynamicNumber(comp.value, dataModel, ctx);
         const max = Math.max(1e-6, resolveDynamicNumber(comp.max, dataModel, ctx) || 100);
         const pct = Math.max(0, Math.min(100, (val / max) * 100));
+        const valueLabel = comp.valueLabel !== undefined ? resolveDynamicString(comp.valueLabel, dataModel, ctx) : "";
         const note = comp.note !== undefined ? resolveDynamicString(comp.note, dataModel, ctx) : `${Math.round(pct)}%`;
+        const rightText = valueLabel || note;
+        const fill = progressFillColor(comp.tone);
         return (
-          <View accessibilityLabel={a11yLabel || `${label} ${Math.round(pct)}%`} style={[{ gap: 4 }, flexStyle]}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-              <T variant="footnote" weight="600">
+          <View accessibilityLabel={a11yLabel || `${label} ${rightText}`} style={[{ gap: 5 }, flexStyle]}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+              <T variant="footnote" weight="600" style={{ flex: 1 }}>
                 {label}
               </T>
-              <T variant="caption" color="muted">
-                {note}
+              <T
+                variant={valueLabel ? "footnote" : "caption"}
+                weight={valueLabel ? "600" : undefined}
+                color={valueLabel ? undefined : "muted"}
+                style={{ fontVariant: ["tabular-nums"] }}
+              >
+                {rightText}
               </T>
             </View>
             <View style={{ height: 7, borderRadius: 99, backgroundColor: colors.sunken, overflow: "hidden" }}>
-              <View style={{ height: "100%", width: `${pct}%`, borderRadius: 99, backgroundColor: colors.accent }} />
+              <View style={{ height: "100%", width: `${pct}%`, borderRadius: 99, backgroundColor: fill }} />
             </View>
+            {!!valueLabel && comp.note !== undefined && (
+              <T variant="caption" color="muted">
+                {note}
+              </T>
+            )}
           </View>
         );
       }
@@ -1566,6 +1756,1661 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
           </View>
         );
       }
+      case "ScheduleStrip": {
+        const compKey = scopedId(comp.id, ctx.scopePath);
+        const title = comp.title !== undefined ? resolveDynamicString(comp.title, dataModel, ctx) : "";
+        const rawItems = resolveDynamicValue(comp.items, dataModel, ctx);
+        const items = Array.isArray(rawItems) ? rawItems : [];
+        const activePointer = boundPathOf(comp.activeId, ctx.scopePath);
+        const resolvedActive =
+          comp.activeId !== undefined
+            ? resolveDynamicString(comp.activeId, dataModel, ctx)
+            : (activeSchedule[compKey] ?? "");
+        const selectTile = (tile: Record<string, unknown>, idx: number) => {
+          const tileId = String(tile.id ?? idx);
+          if (activePointer) void persistPointerPatch(activePointer, tileId);
+          else setActiveSchedule((prev) => ({ ...prev, [compKey]: tileId }));
+          const tileAction = tile.action ?? comp.action;
+          if (tileAction && !isNoopA2uiAction(tileAction)) {
+            const tileCtx = { ...ctx, itemIndex: idx };
+            const actCopy =
+              (tileAction as any).event
+                ? {
+                    ...(tileAction as any),
+                    event: {
+                      ...(tileAction as any).event,
+                      context: {
+                        ...((tileAction as any).event.context ?? {}),
+                        id: tileId,
+                        time: resolveDynamicString(tile.time, dataModel, tileCtx),
+                        title: resolveDynamicString(tile.title, dataModel, tileCtx),
+                      },
+                    },
+                  }
+                : tileAction;
+            void triggerAction({ ...comp, id: `${comp.id}:${tileId}` }, actCopy, tileCtx);
+          }
+        };
+        return (
+          <View accessibilityLabel={a11yLabel || title || "Schedule"} style={[{ gap: 8 }, flexStyle]}>
+            {!!title && (
+              <T variant="caption" weight="600" color="muted">
+                {title}
+              </T>
+            )}
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
+              {items.map((raw, idx) => {
+                const tile = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+                const tileId = String(tile.id ?? idx);
+                const time = resolveDynamicString(tile.time, dataModel, ctx);
+                const tileTitle = resolveDynamicString(tile.title, dataModel, ctx);
+                const duration = tile.duration !== undefined ? resolveDynamicString(tile.duration, dataModel, ctx) : "";
+                const tag = tile.tag !== undefined ? resolveDynamicString(tile.tag, dataModel, ctx) : "";
+                const active = resolvedActive === tileId;
+                const pal = scheduleTonePalette(tile.tone);
+                return (
+                  <Tap
+                    key={tileId}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    accessibilityLabel={`${time} ${tileTitle}`}
+                    onPress={() => selectTile(tile, idx)}
+                    style={{
+                      minWidth: 152,
+                      maxWidth: 204,
+                      paddingHorizontal: 13,
+                      paddingVertical: 11,
+                      borderRadius: 14,
+                      borderWidth: active ? 1.5 : 1,
+                      borderColor: active ? colors.accent : pal.border,
+                      backgroundColor: pal.bg,
+                      gap: 4,
+                    }}
+                  >
+                    <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                      <T variant="caption" weight="700" style={{ color: colors.accent, fontVariant: ["tabular-nums"] }}>
+                        {time}
+                      </T>
+                      {!!duration && (
+                        <T variant="caption" color="muted" style={{ fontVariant: ["tabular-nums"] }}>
+                          {duration}
+                        </T>
+                      )}
+                    </View>
+                    <T variant="footnote" weight="600" numberOfLines={2}>
+                      {tileTitle}
+                    </T>
+                    {!!tag && (
+                      <T variant="caption" color="muted" numberOfLines={1}>
+                        {tag}
+                      </T>
+                    )}
+                  </Tap>
+                );
+              })}
+            </ScrollView>
+          </View>
+        );
+      }
+      case "Checklist": {
+        const compKey = scopedId(comp.id, ctx.scopePath);
+        const title = comp.title !== undefined ? resolveDynamicString(comp.title, dataModel, ctx) : "";
+        const itemsPointer = boundPathOf(comp.items, ctx.scopePath);
+        const rawItems = resolveDynamicValue(comp.items, dataModel, ctx);
+        const items = Array.isArray(rawItems)
+          ? rawItems
+              .map((raw, srcIdx) => ({ item: raw as Record<string, unknown>, srcIdx }))
+              .filter(({ item }) => item && typeof item === "object")
+          : [];
+        const isItemDone = (item: Record<string, unknown>, srcIdx: number) => {
+          const itemId = String(item.id ?? srcIdx);
+          const rawDone = item.checked ?? item.done;
+          if (itemsPointer) return resolveDynamicBoolean(rawDone, dataModel, ctx);
+          const localKey = `${compKey}:${itemId}`;
+          return localKey in localCheckDone ? localCheckDone[localKey] : resolveDynamicBoolean(rawDone, dataModel, ctx);
+        };
+        const checkedCount = items.filter(({ item, srcIdx }) => isItemDone(item, srcIdx)).length;
+        const toggleItem = (item: Record<string, unknown>, srcIdx: number) => {
+          const itemId = String(item.id ?? srcIdx);
+          const curChecked = isItemDone(item, srcIdx);
+          const nextChecked = !curChecked;
+          const itemPtr = boundPathOf(item.checked ?? item.done, ctx.scopePath);
+          const fieldName = "done" in item ? "done" : "checked" in item ? "checked" : "done";
+          const targetPtr = itemPtr || (itemsPointer ? `${itemsPointer}/${srcIdx}/${fieldName}` : null);
+          if (targetPtr) void persistPointerPatch(targetPtr, nextChecked);
+          else setLocalCheckDone((prev) => ({ ...prev, [`${compKey}:${itemId}`]: nextChecked }));
+        };
+        return (
+          <View accessibilityLabel={a11yLabel || title || "Checklist"} style={[{ gap: 8 }, flexStyle]}>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              {!!title && (
+                <T variant="caption" weight="600" color="muted">
+                  {title}
+                </T>
+              )}
+              <Badge label={`${checkedCount}/${items.length}`} tone={checkedCount === items.length && items.length > 0 ? "success" : "accent"} />
+            </View>
+            <View style={{ gap: 6 }}>
+              {items.map(({ item, srcIdx }) => {
+                const itemId = String(item.id ?? srcIdx);
+                const label = resolveDynamicString(item.label ?? item.title, dataModel, ctx);
+                const note = item.note !== undefined ? resolveDynamicString(item.note, dataModel, ctx) : "";
+                const checked = isItemDone(item, srcIdx);
+                const pill = item.pill !== undefined ? resolveDynamicString(item.pill, dataModel, ctx) : "";
+                const itemAction = item.action ?? item.pillAction ?? comp.action;
+                const actionLabel = item.actionLabel !== undefined ? resolveDynamicString(item.actionLabel, dataModel, ctx) : "";
+                const triggerChecklistAction = (act: unknown) => {
+                  const mergedAct =
+                    act && typeof act === "object" && (act as any).event
+                      ? {
+                          ...(act as any),
+                          event: {
+                            ...(act as any).event,
+                            context: { ...((act as any).event.context ?? {}), itemId, label, done: checked },
+                          },
+                        }
+                      : act;
+                  void triggerAction({ ...comp, id: `${comp.id}:${itemId}` }, mergedAct, { ...ctx, itemIndex: srcIdx });
+                };
+                return (
+                  <View
+                    key={itemId}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 10,
+                      paddingHorizontal: 10,
+                      paddingVertical: 8,
+                      borderRadius: 12,
+                      borderWidth: StyleSheet.hairlineWidth,
+                      borderColor: colors.line,
+                      backgroundColor: colors.sunken,
+                      opacity: checked ? 0.72 : 1,
+                    }}
+                  >
+                    <Tap
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked }}
+                      accessibilityLabel={label}
+                      onPress={() => toggleItem(item, srcIdx)}
+                      style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1 }}
+                    >
+                      <View
+                        style={{
+                          width: 21,
+                          height: 21,
+                          borderRadius: 6,
+                          borderWidth: 1.5,
+                          borderColor: checked ? colors.accent : colors.line,
+                          backgroundColor: checked ? colors.accent : colors.surface,
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        {checked && (
+                          <Svg width={13} height={13} viewBox="0 0 12 12">
+                            <Polyline
+                              points="2.2,6.2 4.8,8.8 9.8,3.4"
+                              fill="none"
+                              stroke={colors.onAccent}
+                              strokeWidth={2.2}
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          </Svg>
+                        )}
+                      </View>
+                      <View style={{ flex: 1, gap: 1 }}>
+                        <T
+                          variant="footnote"
+                          weight="500"
+                          style={{
+                            color: checked ? colors.muted : colors.ink,
+                            textDecorationLine: checked ? "line-through" : "none",
+                          }}
+                        >
+                          {label}
+                        </T>
+                        {!!note && (
+                          <T variant="caption" color="muted">
+                            {note}
+                          </T>
+                        )}
+                      </View>
+                    </Tap>
+                    {!!actionLabel && itemAction ? (
+                      <Button
+                        title={actionLabel}
+                        variant="secondary"
+                        size="sm"
+                        style={{ borderRadius: 999 }}
+                        disabled={busyId !== null}
+                        onPress={() => triggerChecklistAction(itemAction)}
+                        accessibilityLabel={actionLabel}
+                      />
+                    ) : !!pill &&
+                      (item.pillAction ? (
+                        <Button
+                          title={pill}
+                          variant="secondary"
+                          size="sm"
+                          style={{ borderRadius: 999 }}
+                          disabled={busyId !== null}
+                          onPress={() => triggerChecklistAction(item.pillAction)}
+                          accessibilityLabel={pill}
+                        />
+                      ) : (
+                        <Badge label={pill} tone={badgeTone(item.pillTone)} />
+                      ))}
+                  </View>
+                );
+              })}
+            </View>
+          </View>
+        );
+      }
+      case "ActionRow": {
+        const compKey = scopedId(comp.id, ctx.scopePath);
+        const title = resolveDynamicString(comp.title, dataModel, ctx);
+        const subtitle = comp.subtitle !== undefined ? resolveDynamicString(comp.subtitle, dataModel, ctx) : "";
+        const badge = comp.badge !== undefined ? resolveDynamicString(comp.badge, dataModel, ctx) : "";
+        const statusPointer = boundPathOf(comp.status, ctx.scopePath);
+        const resolvedStatus = comp.status !== undefined ? resolveDynamicString(comp.status, dataModel, ctx) : "";
+        const status = (resolvedStatus || localActionRowStatus[compKey] || "pending") as "pending" | "confirmed" | "dismissed";
+        const resolvedLabel = comp.resolvedLabel !== undefined ? resolveDynamicString(comp.resolvedLabel, dataModel, ctx) : "";
+        const iconName = comp.icon !== undefined ? resolveDynamicString(comp.icon, dataModel, ctx) : "";
+        const IconComp = iconName && ICON_MAP[iconName] ? ICON_MAP[iconName] : null;
+        const actions = Array.isArray(comp.actions) ? (comp.actions as Array<Record<string, unknown>>) : [];
+        const rowPalette =
+          status === "confirmed"
+            ? metricTonePalette("positive", colors, dark)
+            : { bg: colors.sunken, border: colors.line, figure: colors.ink, label: colors.muted };
+
+        const resolveActLabel = (act: Record<string, unknown>) =>
+          act.labelTemplate !== undefined
+            ? interpolateA2uiTemplate(resolveDynamicString(act.labelTemplate, dataModel, ctx), dataModel, ctx)
+            : resolveDynamicString(act.label, dataModel, ctx);
+
+        const executeRowAction = (act: Record<string, unknown>, idx: number, bypassConfirm = false) => {
+          const actId = String(act.id ?? idx);
+          const actLabel = resolveActLabel(act);
+          const nextStatus =
+            typeof act.nextStatus === "string"
+              ? act.nextStatus
+              : typeof act.resolveStatus === "string"
+                ? act.resolveStatus
+                : /dismiss|cancel|skip|ignore|decline|reject/i.test(actLabel)
+                  ? "dismissed"
+                  : "confirmed";
+          const confirmCfg = resolveActionConfirmConfig(
+            {
+              confirm: act.confirm,
+              action: act.action,
+              label: actLabel,
+              title,
+              id: actId,
+              tone: typeof act.tone === "string" ? act.tone : undefined,
+            },
+            dataModel,
+            ctx,
+          );
+          if (confirmCfg && !bypassConfirm) {
+            setPendingConfirm((prev) => ({
+              ...prev,
+              [`${compKey}::${actId}`]: {
+                prompt: confirmCfg.prompt,
+                confirmLabel: confirmCfg.confirmLabel,
+                tone: confirmCfg.tone === "negative" ? "negative" : "warning",
+              },
+            }));
+            return;
+          }
+          setPendingConfirm((prev) => {
+            const copy = { ...prev };
+            delete copy[`${compKey}::${actId}`];
+            delete copy[compKey];
+            return copy;
+          });
+          if (statusPointer) void persistPointerPatch(statusPointer, nextStatus);
+          else setLocalActionRowStatus((prev) => ({ ...prev, [compKey]: nextStatus }));
+          if (act.action && !isNoopA2uiAction(act.action)) {
+            void triggerAction({ ...comp, id: `${comp.id}:${actId}` }, act.action, ctx).then((ok) => {
+              if (!ok) {
+                if (statusPointer) void persistPointerPatch(statusPointer, "pending");
+                else {
+                  setLocalActionRowStatus((prev) => {
+                    const copy = { ...prev };
+                    delete copy[compKey];
+                    return copy;
+                  });
+                }
+              }
+            });
+          }
+        };
+
+        const activeConfirmEntry = Object.entries(pendingConfirm).find(([k]) => k.startsWith(`${compKey}::`));
+
+        return (
+          <View
+            accessibilityLabel={a11yLabel || title}
+            style={[
+              {
+                padding: 12,
+                borderRadius: 14,
+                borderWidth: 1,
+                borderColor: rowPalette.border,
+                backgroundColor: rowPalette.bg,
+                gap: 8,
+                opacity: status === "dismissed" ? 0.68 : 1,
+              },
+              flexStyle,
+            ]}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+              {IconComp && (
+                <View
+                  style={{
+                    width: 30,
+                    height: 30,
+                    borderRadius: 9,
+                    backgroundColor: colors.surface,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <IconComp size={15} color={colors.accent} />
+                </View>
+              )}
+              <View style={{ flex: 1, gap: 2 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                  <T variant="footnote" weight="600">
+                    {title}
+                  </T>
+                  {!!badge && <Badge label={badge} tone={badgeTone(comp.badgeTone)} />}
+                </View>
+                {!!subtitle && (
+                  <T variant="caption" color="muted">
+                    {subtitle}
+                  </T>
+                )}
+              </View>
+              {status !== "pending" && (
+                <Badge
+                  label={resolvedLabel || (status === "confirmed" ? "Done" : "Dismissed")}
+                  tone={status === "confirmed" ? "success" : "neutral"}
+                />
+              )}
+            </View>
+            {status === "pending" && !activeConfirmEntry && actions.length > 0 && (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, justifyContent: "flex-end" }}>
+                {actions.map((act, idx) => {
+                  const actId = String(act.id ?? idx);
+                  const actLabel = resolveActLabel(act);
+                  const variant = act.variant === "primary" ? "primary" : act.variant === "borderless" ? "ghost" : "secondary";
+                  return (
+                    <Button
+                      key={actId}
+                      title={actLabel || "Action"}
+                      variant={variant}
+                      size="sm"
+                      style={{ borderRadius: 999 }}
+                      disabled={busyId !== null}
+                      onPress={() => executeRowAction(act, idx, false)}
+                      accessibilityLabel={actLabel || "Action"}
+                    />
+                  );
+                })}
+              </View>
+            )}
+            {status === "pending" && activeConfirmEntry && (() => {
+              const [confirmKey, cfg] = activeConfirmEntry;
+              const targetActId = confirmKey.slice(`${compKey}::`.length);
+              const idx = actions.findIndex((a, i) => String(a.id ?? i) === targetActId);
+              const targetAct = idx >= 0 ? actions[idx] : null;
+              const warnPal = metricTonePalette(cfg.tone, colors, dark);
+              return (
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: 8,
+                    padding: 9,
+                    borderRadius: 12,
+                    borderWidth: 1,
+                    borderColor: warnPal.border,
+                    backgroundColor: warnPal.bg,
+                  }}
+                >
+                  <T variant="caption" weight="600" style={{ flex: 1, minWidth: 120 }}>
+                    {cfg.prompt}
+                  </T>
+                  <View style={{ flexDirection: "row", gap: 6 }}>
+                    <Button
+                      title={cfg.confirmLabel}
+                      variant="primary"
+                      size="sm"
+                      style={{ borderRadius: 999 }}
+                      disabled={busyId !== null}
+                      onPress={() => targetAct && executeRowAction(targetAct, idx, true)}
+                      accessibilityLabel={cfg.confirmLabel}
+                    />
+                    <Button
+                      title="Cancel"
+                      variant="secondary"
+                      size="sm"
+                      style={{ borderRadius: 999 }}
+                      onPress={() =>
+                        setPendingConfirm((prev) => {
+                          const copy = { ...prev };
+                          delete copy[confirmKey];
+                          return copy;
+                        })
+                      }
+                      accessibilityLabel="Cancel confirmation"
+                    />
+                  </View>
+                </View>
+              );
+            })()}
+          </View>
+        );
+      }
+      case "PipelineStepper": {
+        const title = comp.title !== undefined ? resolveDynamicString(comp.title, dataModel, ctx) : "";
+        const rawSteps = resolveDynamicValue(comp.steps, dataModel, ctx);
+        const steps = Array.isArray(rawSteps) ? rawSteps : [];
+        return (
+          <View
+            accessibilityLabel={a11yLabel || title || "Pipeline"}
+            style={[
+              {
+                padding: 12,
+                borderRadius: 14,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: colors.line,
+                backgroundColor: colors.sunken,
+                gap: 10,
+              },
+              flexStyle,
+            ]}
+          >
+            {!!title && (
+              <T variant="caption" weight="600" color="muted">
+                {title}
+              </T>
+            )}
+            <View style={{ gap: 10 }}>
+              {steps.map((raw, idx) => {
+                const step = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+                const stepId = String(step.id ?? idx);
+                const label = resolveDynamicString(step.label, dataModel, ctx);
+                const sublabel = step.sublabel !== undefined ? resolveDynamicString(step.sublabel, dataModel, ctx) : "";
+                const status = resolveDynamicString(step.status, dataModel, ctx) || "idle";
+                const progress = step.progress !== undefined ? Math.max(0, Math.min(100, resolveDynamicNumber(step.progress, dataModel, ctx))) : null;
+                const dotBg =
+                  status === "done" ? "#10b981" : status === "failed" ? colors.danger : colors.surface;
+                const dotBorder =
+                  status === "done"
+                    ? "#10b981"
+                    : status === "running"
+                      ? colors.accent
+                      : status === "failed"
+                        ? colors.danger
+                        : colors.line;
+                return (
+                  <View key={stepId} style={{ flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
+                    <View style={{ alignItems: "center", width: 22 }}>
+                      <View
+                        style={{
+                          width: 22,
+                          height: 22,
+                          borderRadius: 999,
+                          borderWidth: 2,
+                          borderColor: dotBorder,
+                          backgroundColor: dotBg,
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        {status === "done" ? (
+                          <Check size={12} color="#ffffff" />
+                        ) : status === "failed" ? (
+                          <X size={12} color="#ffffff" />
+                        ) : (
+                          <View
+                            style={{
+                              width: 7,
+                              height: 7,
+                              borderRadius: 999,
+                              backgroundColor: status === "running" ? colors.accent : colors.muted,
+                            }}
+                          />
+                        )}
+                      </View>
+                      {idx < steps.length - 1 && (
+                        <View
+                          style={{
+                            width: 2,
+                            flex: 1,
+                            minHeight: 16,
+                            marginTop: 3,
+                            backgroundColor: status === "done" ? "#10b981" : colors.line,
+                          }}
+                        />
+                      )}
+                    </View>
+                    <View style={{ flex: 1, gap: 2, paddingBottom: idx < steps.length - 1 ? 6 : 0 }}>
+                      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline", gap: 6 }}>
+                        <T variant="footnote" weight="600">
+                          {label}
+                        </T>
+                        {progress !== null && (
+                          <T variant="caption" color="muted" style={{ fontVariant: ["tabular-nums"] }}>
+                            {`${Math.round(progress)}%`}
+                          </T>
+                        )}
+                      </View>
+                      {!!sublabel && (
+                        <T variant="caption" color="muted">
+                          {sublabel}
+                        </T>
+                      )}
+                      {progress !== null && (
+                        <View style={{ height: 4, borderRadius: 99, backgroundColor: colors.line, overflow: "hidden", marginTop: 3 }}>
+                          <View
+                            style={{
+                              height: "100%",
+                              width: `${progress}%`,
+                              borderRadius: 99,
+                              backgroundColor: status === "done" ? "#10b981" : status === "failed" ? colors.danger : colors.accent,
+                            }}
+                          />
+                        </View>
+                      )}
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          </View>
+        );
+      }
+      case "TriageList": {
+        const compKey = scopedId(comp.id, ctx.scopePath);
+        const title = comp.title !== undefined ? resolveDynamicString(comp.title, dataModel, ctx) : "";
+        const itemsPointer = boundPathOf(comp.items, ctx.scopePath);
+        const draftPrefix = typeof comp.draftPathPrefix === "string" ? comp.draftPathPrefix.replace(/\/$/, "") : "";
+        const rawItems = resolveDynamicValue(comp.items, dataModel, ctx);
+        const items = Array.isArray(rawItems)
+          ? rawItems
+              .map((raw, srcIdx) => ({ item: raw as Record<string, unknown>, srcIdx }))
+              .filter(({ item }) => item && typeof item === "object")
+          : [];
+        const emptyText = comp.emptyText !== undefined ? resolveDynamicString(comp.emptyText, dataModel, ctx) : "All clear";
+
+        const resolveTriageActLabel = (act: Record<string, unknown>) =>
+          act.labelTemplate !== undefined
+            ? interpolateA2uiTemplate(resolveDynamicString(act.labelTemplate, dataModel, ctx), dataModel, ctx)
+            : resolveDynamicString(act.label, dataModel, ctx);
+
+        const resolveRow = (item: Record<string, unknown>, srcIdx: number, act: Record<string, unknown>, actIdx: number, bypassConfirm = false) => {
+          const itemId = String(item.id ?? srcIdx);
+          const rowKey = `${compKey}:${itemId}`;
+          const actId = String(act.id ?? actIdx);
+          const actLabel = resolveTriageActLabel(act);
+          const isReply = act.kind === "reply" || actId === "reply";
+          if (isReply) {
+            setExpandedReply((prev) => ({ ...prev, [rowKey]: !prev[rowKey] }));
+            return;
+          }
+          const confirmKey = `${rowKey}:${actId}`;
+          const confirmCfg = resolveActionConfirmConfig(
+            {
+              confirm: act.confirm,
+              action: act.action,
+              label: actLabel,
+              title: resolveDynamicString(item.title, dataModel, ctx),
+              id: actId,
+              tone: typeof act.tone === "string" ? act.tone : undefined,
+            },
+            dataModel,
+            ctx,
+          );
+          if (confirmCfg && !bypassConfirm) {
+            setPendingConfirm((prev) => ({
+              ...prev,
+              [confirmKey]: {
+                prompt: confirmCfg.prompt,
+                confirmLabel: confirmCfg.confirmLabel,
+                tone: confirmCfg.tone === "negative" ? "negative" : "warning",
+              },
+            }));
+            return;
+          }
+          setPendingConfirm((prev) => {
+            const copy = { ...prev };
+            delete copy[confirmKey];
+            return copy;
+          });
+          const nextStatus =
+            typeof act.nextStatus === "string"
+              ? act.nextStatus
+              : typeof act.resolveStatus === "string"
+                ? act.resolveStatus
+                : "resolved";
+          const nextBadge =
+            act.resolvedLabel !== undefined
+              ? resolveDynamicString(act.resolvedLabel, dataModel, ctx)
+              : actLabel;
+          const statusPtr = boundPathOf(item.status, ctx.scopePath) || (itemsPointer ? `${itemsPointer}/${srcIdx}/status` : null);
+          const badgePtr = itemsPointer ? `${itemsPointer}/${srcIdx}/resolvedLabel` : null;
+          if (statusPtr) {
+            const patches: Array<{ path: string; value: unknown }> = [{ path: statusPtr, value: nextStatus }];
+            if (badgePtr) patches.push({ path: badgePtr, value: nextBadge });
+            void persistPointerPatches(patches);
+          } else {
+            setLocalTriageStatus((prev) => ({ ...prev, [rowKey]: { status: nextStatus, label: nextBadge } }));
+          }
+          if (act.action && !isNoopA2uiAction(act.action)) {
+            void triggerAction({ ...comp, id: `${comp.id}:${itemId}:${actId}` }, act.action, { ...ctx, itemIndex: srcIdx });
+          }
+        };
+
+        return (
+          <View accessibilityLabel={a11yLabel || title || "Triage list"} style={[{ gap: 8 }, flexStyle]}>
+            {!!title && (
+              <T variant="caption" weight="600" color="muted">
+                {title}
+              </T>
+            )}
+            {items.length === 0 ? (
+              <T variant="footnote" color="muted">
+                {emptyText}
+              </T>
+            ) : (
+              <View style={{ gap: 8 }}>
+                {items.map(({ item, srcIdx }) => {
+                  const itemId = String(item.id ?? srcIdx);
+                  const rowKey = `${compKey}:${itemId}`;
+                  const itemTitle = resolveDynamicString(item.title, dataModel, ctx);
+                  const subtitle = item.subtitle !== undefined ? resolveDynamicString(item.subtitle, dataModel, ctx) : "";
+                  const meta = item.meta !== undefined ? resolveDynamicString(item.meta, dataModel, ctx) : "";
+                  const avatar = item.avatar !== undefined ? resolveDynamicString(item.avatar, dataModel, ctx) : itemTitle.trim().slice(0, 2).toUpperCase();
+                  const badge = item.badge !== undefined ? resolveDynamicString(item.badge, dataModel, ctx) : "";
+                  const itemStatus = resolveDynamicString(item.status, dataModel, ctx) || localTriageStatus[rowKey]?.status || "open";
+                  const resolvedLabel =
+                    (item.resolvedLabel !== undefined ? resolveDynamicString(item.resolvedLabel, dataModel, ctx) : "") ||
+                    localTriageStatus[rowKey]?.label ||
+                    itemStatus;
+                  const isResolved = itemStatus !== "open" && itemStatus !== "pending";
+                  const rowActions = Array.isArray(item.actions) ? (item.actions as Array<Record<string, unknown>>) : [];
+                  const replyCfg = item.reply && typeof item.reply === "object" ? (item.reply as Record<string, unknown>) : null;
+                  const hasReplyActionBtn = rowActions.some((a, i) => a?.kind === "reply" || String(a?.id ?? i) === "reply");
+                  const canReply = Boolean(replyCfg || item.replyAction || hasReplyActionBtn);
+                  const replyOpen = Boolean(expandedReply[rowKey]);
+                  const draftPointer =
+                    boundPathOf(item.draft, ctx.scopePath) ||
+                    (replyCfg ? boundPathOf(replyCfg.draft, ctx.scopePath) : null) ||
+                    (draftPrefix ? `${draftPrefix}/${itemId}` : itemsPointer ? `${itemsPointer}/${srcIdx}/draft` : null);
+                  const boundDraftVal = draftPointer
+                    ? resolveDynamicString(
+                        item.draft !== undefined && typeof item.draft === "object"
+                          ? item.draft
+                          : replyCfg?.draft !== undefined && typeof replyCfg.draft === "object"
+                            ? replyCfg.draft
+                            : { "@path": draftPointer },
+                        dataModel,
+                        ctx,
+                      )
+                    : resolveDynamicString(item.draft ?? replyCfg?.draft, dataModel, ctx);
+                  const draftVal = rowKey in localDrafts ? localDrafts[rowKey] : boundDraftVal;
+                  const pendingRowConfirm = Object.entries(pendingConfirm).find(([k]) => k.startsWith(`${rowKey}:`));
+                  const avatarPal = metricTonePalette(item.avatarTone || "accent", colors, dark);
+                  const replySendAction =
+                    item.replyAction ??
+                    replyCfg?.sendAction ??
+                    rowActions.find((a, i) => a?.kind === "reply" || String(a?.id ?? i) === "reply")?.action;
+                  const replyPlaceholder =
+                    item.replyPlaceholder !== undefined
+                      ? resolveDynamicString(item.replyPlaceholder, dataModel, ctx)
+                      : replyCfg?.placeholder !== undefined
+                        ? resolveDynamicString(replyCfg.placeholder, dataModel, ctx)
+                        : "Write a quick reply...";
+                  const replySendLabel =
+                    item.replyActionLabel !== undefined
+                      ? resolveDynamicString(item.replyActionLabel, dataModel, ctx)
+                      : replyCfg?.sendLabel !== undefined
+                        ? resolveDynamicString(replyCfg.sendLabel, dataModel, ctx)
+                        : "Send";
+
+                  return (
+                    <View
+                      key={itemId}
+                      style={{
+                        padding: 12,
+                        borderRadius: 14,
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderColor: colors.line,
+                        backgroundColor: colors.sunken,
+                        gap: 8,
+                        opacity: isResolved ? 0.72 : 1,
+                      }}
+                    >
+                      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
+                        <View
+                          style={{
+                            width: 32,
+                            height: 32,
+                            borderRadius: 999,
+                            backgroundColor: avatarPal.bg,
+                            borderWidth: StyleSheet.hairlineWidth,
+                            borderColor: avatarPal.border,
+                            alignItems: "center",
+                            justifyContent: "center",
+                          }}
+                        >
+                          <T variant="caption" weight="700" style={{ color: avatarPal.figure }}>
+                            {avatar}
+                          </T>
+                        </View>
+                        <View style={{ flex: 1, gap: 2 }}>
+                          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                            <T variant="footnote" weight="600" numberOfLines={1} style={{ flex: 1 }}>
+                              {itemTitle}
+                            </T>
+                            {!!badge && <Badge label={badge} tone={badgeTone(item.badgeTone)} />}
+                            {!!meta && (
+                              <T variant="caption" color="muted" style={{ fontVariant: ["tabular-nums"] }}>
+                                {meta}
+                              </T>
+                            )}
+                          </View>
+                          {!!subtitle && (
+                            <T variant="caption" color="muted" numberOfLines={1}>
+                              {subtitle}
+                            </T>
+                          )}
+                        </View>
+                      </View>
+                      {isResolved ? (
+                        <View style={{ paddingLeft: 42 }}>
+                          <Badge label={resolvedLabel} tone={itemStatus === "flagged" ? "warning" : "success"} />
+                        </View>
+                      ) : pendingRowConfirm ? (() => {
+                        const [cKey, cfg] = pendingRowConfirm;
+                        const actId = cKey.slice(`${rowKey}:`.length);
+                        const aIdx = rowActions.findIndex((a, i) => String(a.id ?? i) === actId);
+                        const targetAct = aIdx >= 0 ? rowActions[aIdx] : null;
+                        const warnPal = metricTonePalette(cfg.tone, colors, dark);
+                        return (
+                          <View
+                            style={{
+                              marginLeft: 42,
+                              padding: 9,
+                              borderRadius: 12,
+                              borderWidth: 1,
+                              borderColor: warnPal.border,
+                              backgroundColor: warnPal.bg,
+                              flexDirection: "row",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              flexWrap: "wrap",
+                              gap: 8,
+                            }}
+                          >
+                            <T variant="caption" weight="600" style={{ flex: 1, minWidth: 110 }}>
+                              {cfg.prompt}
+                            </T>
+                            <View style={{ flexDirection: "row", gap: 6 }}>
+                              <Button
+                                title={cfg.confirmLabel}
+                                variant="primary"
+                                size="sm"
+                                style={{ borderRadius: 999 }}
+                                disabled={busyId !== null}
+                                onPress={() => targetAct && resolveRow(item, srcIdx, targetAct, aIdx, true)}
+                                accessibilityLabel={cfg.confirmLabel}
+                              />
+                              <Button
+                                title="Cancel"
+                                variant="secondary"
+                                size="sm"
+                                style={{ borderRadius: 999 }}
+                                onPress={() =>
+                                  setPendingConfirm((prev) => {
+                                    const copy = { ...prev };
+                                    delete copy[cKey];
+                                    return copy;
+                                  })
+                                }
+                                accessibilityLabel="Cancel confirmation"
+                              />
+                            </View>
+                          </View>
+                        );
+                      })() : (
+                        <>
+                          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingLeft: 42 }}>
+                            {rowActions.map((act, aIdx) => {
+                              const actId = String(act.id ?? aIdx);
+                              const actLabel = resolveTriageActLabel(act);
+                              const isReplyAct = act.kind === "reply" || actId === "reply";
+                              return (
+                                <Button
+                                  key={actId}
+                                  title={actLabel || "Action"}
+                                  variant={isReplyAct && replyOpen ? "primary" : "secondary"}
+                                  size="sm"
+                                  style={{ borderRadius: 999 }}
+                                  disabled={busyId !== null}
+                                  onPress={() => resolveRow(item, srcIdx, act, aIdx, false)}
+                                  accessibilityLabel={`${actLabel || "Action"} ${itemTitle}`}
+                                />
+                              );
+                            })}
+                            {Boolean(replyCfg || item.replyAction) && !hasReplyActionBtn && (
+                              <Button
+                                title={replyOpen ? "Close reply" : "Reply"}
+                                variant={replyOpen ? "primary" : "secondary"}
+                                size="sm"
+                                style={{ borderRadius: 999 }}
+                                onPress={() => setExpandedReply((prev) => ({ ...prev, [rowKey]: !prev[rowKey] }))}
+                                accessibilityLabel={`Reply to ${itemTitle}`}
+                              />
+                            )}
+                          </View>
+                          {canReply && replyOpen && (
+                            <View style={{ paddingLeft: 42, gap: 6 }}>
+                              <TextInput
+                                multiline
+                                value={draftVal}
+                                placeholder={replyPlaceholder}
+                                placeholderTextColor={colors.muted}
+                                onChangeText={(next) => {
+                                  setLocalDrafts((prev) => ({ ...prev, [rowKey]: next }));
+                                }}
+                                onBlur={() => {
+                                  if (rowKey in localDrafts && draftPointer) {
+                                    const committed = localDrafts[rowKey];
+                                    void persistPointerPatch(draftPointer, committed);
+                                    setLocalDrafts((prev) => {
+                                      if (!(rowKey in prev)) return prev;
+                                      const copy = { ...prev };
+                                      delete copy[rowKey];
+                                      return copy;
+                                    });
+                                  }
+                                }}
+                                style={{
+                                  borderRadius: radius.sm,
+                                  borderWidth: StyleSheet.hairlineWidth,
+                                  borderColor: colors.line,
+                                  backgroundColor: colors.surface,
+                                  color: colors.ink,
+                                  paddingHorizontal: space.sm,
+                                  paddingVertical: space.xs,
+                                  minHeight: 62,
+                                }}
+                              />
+                              <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 6 }}>
+                                <Button
+                                  title="Cancel"
+                                  variant="secondary"
+                                  size="sm"
+                                  style={{ borderRadius: 999 }}
+                                  onPress={() => {
+                                    setLocalDrafts((prev) => {
+                                      if (!(rowKey in prev)) return prev;
+                                      const copy = { ...prev };
+                                      delete copy[rowKey];
+                                      return copy;
+                                    });
+                                    setExpandedReply((prev) => ({ ...prev, [rowKey]: false }));
+                                  }}
+                                  accessibilityLabel="Cancel reply"
+                                />
+                                <Button
+                                  title={replySendLabel}
+                                  variant="primary"
+                                  size="sm"
+                                  style={{ borderRadius: 999 }}
+                                  disabled={busyId !== null || !draftVal.trim()}
+                                  onPress={() => {
+                                    const finalDraft = draftVal;
+                                    const patches: Array<{ path: string; value: unknown }> = [];
+                                    if (draftPointer) patches.push({ path: draftPointer, value: finalDraft });
+                                    const statusPtr = boundPathOf(item.status, ctx.scopePath) || (itemsPointer ? `${itemsPointer}/${srcIdx}/status` : null);
+                                    if (statusPtr) patches.push({ path: statusPtr, value: "replied" });
+                                    if (itemsPointer) patches.push({ path: `${itemsPointer}/${srcIdx}/resolvedLabel`, value: "Replied" });
+                                    if (patches.length) void persistPointerPatches(patches);
+                                    else setLocalTriageStatus((prev) => ({ ...prev, [rowKey]: { status: "replied", label: "Replied" } }));
+                                    setLocalDrafts((prev) => {
+                                      if (!(rowKey in prev)) return prev;
+                                      const copy = { ...prev };
+                                      delete copy[rowKey];
+                                      return copy;
+                                    });
+                                    setExpandedReply((prev) => ({ ...prev, [rowKey]: false }));
+                                    if (replySendAction && !isNoopA2uiAction(replySendAction)) {
+                                      const sendAct =
+                                        (replySendAction as any).event
+                                          ? {
+                                              ...(replySendAction as any),
+                                              event: {
+                                                ...(replySendAction as any).event,
+                                                context: {
+                                                  ...((replySendAction as any).event.context ?? {}),
+                                                  id: itemId,
+                                                  itemId,
+                                                  title: itemTitle,
+                                                  draft: finalDraft,
+                                                },
+                                              },
+                                            }
+                                          : replySendAction;
+                                      void triggerAction({ ...comp, id: `${comp.id}:${itemId}:reply` }, sendAct, { ...ctx, itemIndex: srcIdx });
+                                    }
+                                  }}
+                                  accessibilityLabel={`Send reply to ${itemTitle}`}
+                                />
+                              </View>
+                            </View>
+                          )}
+                        </>
+                      )}
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+          </View>
+        );
+      }
+      case "ControlGrid": {
+        const compKey = scopedId(comp.id, ctx.scopePath);
+        const title = comp.title !== undefined ? resolveDynamicString(comp.title, dataModel, ctx) : "";
+        const tilesPointer = boundPathOf(comp.tiles, ctx.scopePath);
+        const rawTiles = resolveDynamicValue(comp.tiles, dataModel, ctx);
+        const tiles = Array.isArray(rawTiles)
+          ? rawTiles
+              .map((raw, srcIdx) => ({ tile: raw as Record<string, unknown>, srcIdx }))
+              .filter(({ tile }) => tile && typeof tile === "object")
+          : [];
+        const rawScenes = comp.scenes !== undefined ? resolveDynamicValue(comp.scenes, dataModel, ctx) : null;
+        const scenes = Array.isArray(rawScenes) ? rawScenes : [];
+        const activeScenePtr = boundPathOf(comp.activeScene, ctx.scopePath);
+        const activeScene = activeScenePtr
+          ? resolveDynamicString(comp.activeScene, dataModel, ctx)
+          : (localSelections[`${compKey}:scene`] ?? (comp.activeScene !== undefined ? resolveDynamicString(comp.activeScene, dataModel, ctx) : ""));
+        const cols = typeof comp.columns === "number" && comp.columns >= 1 && comp.columns <= 3 ? comp.columns : 2;
+        const tileWidth = cols === 1 ? "100%" : cols === 3 ? "31%" : "48%";
+
+        const tileValuePtr = (tile: Record<string, unknown>, srcIdx: number) =>
+          boundPathOf(tile.value, ctx.scopePath) || (tilesPointer ? `${tilesPointer}/${srcIdx}/value` : null);
+
+        const commitTileValue = (
+          tile: Record<string, unknown>,
+          srcIdx: number,
+          nextVal: unknown,
+          fireAction = true,
+          rollbackVal?: { has: boolean; value: unknown },
+        ) => {
+          const tileId = String(tile.id ?? srcIdx);
+          const tileKey = `${compKey}:${tileId}`;
+          const ptr = tileValuePtr(tile, srcIdx);
+          if (ptr) void persistPointerPatch(ptr, nextVal, rollbackVal);
+          else setLocalControlValues((prev) => ({ ...prev, [tileKey]: nextVal }));
+          if (fireAction && tile.action && !isNoopA2uiAction(tile.action)) {
+            const act =
+              (tile.action as any).event
+                ? {
+                    ...(tile.action as any),
+                    event: {
+                      ...(tile.action as any).event,
+                      context: {
+                        ...((tile.action as any).event.context ?? {}),
+                        id: tileId,
+                        value: nextVal,
+                      },
+                    },
+                  }
+                : tile.action;
+            void triggerAction({ ...comp, id: `${comp.id}:${tileId}` }, act, { ...ctx, itemIndex: srcIdx });
+          }
+        };
+
+        return (
+          <View accessibilityLabel={a11yLabel || title || "Controls"} style={[{ gap: 10 }, flexStyle]}>
+            {!!title && (
+              <T variant="caption" weight="600" color="muted">
+                {title}
+              </T>
+            )}
+            {scenes.length > 0 && (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                {scenes.map((raw, sIdx) => {
+                  const scene = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+                  const sceneId = String(scene.id ?? sIdx);
+                  const sceneLabel = resolveDynamicString(scene.label, dataModel, ctx);
+                  const isActive = activeScene === sceneId;
+                  return (
+                    <Tap
+                      key={sceneId}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: isActive }}
+                      accessibilityLabel={sceneLabel}
+                      onPress={() => {
+                        if (activeScenePtr) void persistPointerPatch(activeScenePtr, sceneId);
+                        else setLocalSelections((prev) => ({ ...prev, [`${compKey}:scene`]: sceneId }));
+                        if (scene.action && !isNoopA2uiAction(scene.action)) {
+                          void triggerAction({ ...comp, id: `${comp.id}:scene:${sceneId}` }, scene.action, ctx);
+                        }
+                      }}
+                      style={{
+                        paddingHorizontal: 12,
+                        paddingVertical: 6,
+                        borderRadius: 999,
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderColor: isActive ? colors.accent : colors.line,
+                        backgroundColor: isActive ? colors.accent : colors.sunken,
+                      }}
+                    >
+                      <T variant="caption" weight="600" style={{ color: isActive ? colors.onAccent : colors.ink }}>
+                        {sceneLabel}
+                      </T>
+                    </Tap>
+                  );
+                })}
+              </View>
+            )}
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+              {tiles.map(({ tile, srcIdx }) => {
+                const tileId = String(tile.id ?? srcIdx);
+                const tileKey = `${compKey}:${tileId}`;
+                const kind = typeof tile.kind === "string" ? tile.kind : "toggle";
+                const label = resolveDynamicString(tile.label, dataModel, ctx);
+                const subtitle = tile.subtitle !== undefined ? resolveDynamicString(tile.subtitle, dataModel, ctx) : "";
+                const unit = tile.unit !== undefined ? resolveDynamicString(tile.unit, dataModel, ctx) : "";
+                const tileTone = typeof tile.tone === "string" ? tile.tone : "accent";
+                const iconName = tile.icon !== undefined ? resolveDynamicString(tile.icon, dataModel, ctx) : "";
+                const IconComp = iconName && ICON_MAP[iconName] ? ICON_MAP[iconName] : null;
+                const rawVal = tileKey in localControlValues ? localControlValues[tileKey] : resolveDynamicValue(tile.value, dataModel, ctx);
+                const min = typeof tile.min === "number" ? tile.min : 0;
+                const max = typeof tile.max === "number" ? tile.max : 100;
+                const step = typeof tile.step === "number" && tile.step > 0 ? tile.step : 1;
+
+                if (kind === "toggle" || kind === "confirmToggle") {
+                  const isOn = Boolean(rawVal);
+                  const confirmState = pendingConfirm[tileKey];
+                  const isLockLike = /lock|unlock|door|alarm|security|disarm/i.test(`${tileId} ${label} ${(tile.action as any)?.event?.name || ""}`);
+                  const needsConfirm =
+                    kind === "confirmToggle" ||
+                    Boolean(tile.confirm) ||
+                    isLockLike ||
+                    isDestructiveA2uiAction({ action: tile.action, label, title: subtitle, id: tileId });
+                  const onLabel = tile.onLabel !== undefined ? resolveDynamicString(tile.onLabel, dataModel, ctx) : "On";
+                  const offLabel = tile.offLabel !== undefined ? resolveDynamicString(tile.offLabel, dataModel, ctx) : "Off";
+
+                  const handleToggle = (bypass = false) => {
+                    const nextVal = !isOn;
+                    const nextStateLabel = nextVal ? onLabel : offLabel;
+                    if (needsConfirm && !bypass) {
+                      const confirmCfg = resolveActionConfirmConfig(
+                        {
+                          confirm: tile.confirm || {
+                            prompt: `Confirm changing ${label} to ${nextStateLabel}?`,
+                            confirmLabel: nextStateLabel,
+                            tone: tileTone === "negative" ? "negative" : "warning",
+                          },
+                          action: tile.action,
+                          label: nextStateLabel,
+                          title: label,
+                          id: tileId,
+                          tone: tileTone === "negative" ? "negative" : "warning",
+                        },
+                        dataModel,
+                        ctx,
+                      ) ?? {
+                        prompt: `Confirm changing ${label} to ${nextStateLabel}?`,
+                        confirmLabel: nextStateLabel,
+                        tone: "warning" as const,
+                      };
+                      setPendingConfirm((prev) => ({
+                        ...prev,
+                        [tileKey]: {
+                          prompt: confirmCfg.prompt,
+                          confirmLabel: confirmCfg.confirmLabel,
+                          tone: confirmCfg.tone === "negative" ? "negative" : "warning",
+                        },
+                      }));
+                      return;
+                    }
+                    setPendingConfirm((prev) => {
+                      const copy = { ...prev };
+                      delete copy[tileKey];
+                      return copy;
+                    });
+                    commitTileValue(tile, srcIdx, nextVal, true);
+                  };
+
+                  return (
+                    <View
+                      key={tileId}
+                      style={{
+                        width: tileWidth,
+                        flexGrow: 1,
+                        padding: 12,
+                        borderRadius: 14,
+                        borderWidth: 1,
+                        borderColor: isOn ? colors.accent : colors.line,
+                        backgroundColor: colors.sunken,
+                        gap: 6,
+                      }}
+                    >
+                      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                        {IconComp ? <IconComp size={15} color={colors.accent} /> : <View />}
+                        <Tap
+                          accessibilityRole="switch"
+                          accessibilityState={{ checked: isOn }}
+                          accessibilityLabel={label}
+                          onPress={() => handleToggle(false)}
+                          style={{
+                            width: 38,
+                            height: 22,
+                            borderRadius: 999,
+                            padding: 2,
+                            backgroundColor: isOn ? colors.accent : colors.line,
+                            justifyContent: "center",
+                            alignItems: isOn ? "flex-end" : "flex-start",
+                          }}
+                        >
+                          <View style={{ width: 18, height: 18, borderRadius: 999, backgroundColor: "#ffffff" }} />
+                        </Tap>
+                      </View>
+                      <T variant="footnote" weight="600">
+                        {label}
+                      </T>
+                      <T variant="caption" color="muted">
+                        {subtitle || (isOn ? onLabel : offLabel)}
+                      </T>
+                      {confirmState && (
+                        <View style={{ gap: 6, marginTop: 4 }}>
+                          <T variant="caption" weight="600" color="danger">
+                            {confirmState.prompt}
+                          </T>
+                          <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
+                            <Button
+                              title={confirmState.confirmLabel}
+                              variant="primary"
+                              size="sm"
+                              style={{ borderRadius: 999 }}
+                              onPress={() => handleToggle(true)}
+                              accessibilityLabel={confirmState.confirmLabel}
+                            />
+                            <Button
+                              title="Cancel"
+                              variant="secondary"
+                              size="sm"
+                              style={{ borderRadius: 999 }}
+                              onPress={() =>
+                                setPendingConfirm((prev) => {
+                                  const copy = { ...prev };
+                                  delete copy[tileKey];
+                                  return copy;
+                                })
+                              }
+                              accessibilityLabel="Cancel toggle"
+                            />
+                          </View>
+                        </View>
+                      )}
+                    </View>
+                  );
+                }
+
+                if (kind === "slider") {
+                  const numVal = Number.isFinite(Number(rawVal)) ? Number(rawVal) : min;
+                  const pct = max > min ? Math.max(0, Math.min(100, ((numVal - min) / (max - min)) * 100)) : 0;
+                  const clamp = (n: number) => Math.max(min, Math.min(max, Math.round(n * 100) / 100));
+                  const nudge = (delta: number) => {
+                    const nextNum = clamp(numVal + delta);
+                    const ptr = tileValuePtr(tile, srcIdx);
+                    if (!sliderOriginRef.current.has(tileKey)) {
+                      const initialVal = ptr ? getDataAtPointer(dataModelRef.current, ptr, undefined) : rawVal;
+                      sliderOriginRef.current.set(tileKey, initialVal);
+                    }
+                    if (ptr) updatePointer(ptr, nextNum);
+                    else setLocalControlValues((prev) => ({ ...prev, [tileKey]: nextNum }));
+                    scheduleSliderCommit(
+                      tileKey,
+                      () => {
+                        const hasOrigin = sliderOriginRef.current.has(tileKey);
+                        const originVal = sliderOriginRef.current.get(tileKey);
+                        sliderOriginRef.current.delete(tileKey);
+                        commitTileValue(tile, srcIdx, nextNum, true, { has: hasOrigin, value: originVal });
+                      },
+                      250,
+                    );
+                  };
+                  return (
+                    <View
+                      key={tileId}
+                      style={{
+                        width: tileWidth,
+                        flexGrow: 1,
+                        padding: 12,
+                        borderRadius: 14,
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderColor: colors.line,
+                        backgroundColor: colors.sunken,
+                        gap: 7,
+                      }}
+                    >
+                      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                        <T variant="footnote" weight="600" style={{ flex: 1 }}>
+                          {label}
+                        </T>
+                        <T variant="footnote" weight="700" style={{ fontVariant: ["tabular-nums"] }}>
+                          {`${numVal}${unit}`}
+                        </T>
+                      </View>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                        <Tap
+                          accessibilityLabel={`Decrease ${label}`}
+                          onPress={() => nudge(-step)}
+                          style={{
+                            width: 26,
+                            height: 26,
+                            borderRadius: 999,
+                            borderWidth: StyleSheet.hairlineWidth,
+                            borderColor: colors.line,
+                            backgroundColor: colors.surface,
+                            alignItems: "center",
+                            justifyContent: "center",
+                          }}
+                        >
+                          <Minus size={13} color={colors.ink} />
+                        </Tap>
+                        <View style={{ flex: 1, height: 6, borderRadius: 99, backgroundColor: colors.line, overflow: "hidden" }}>
+                          <View style={{ height: "100%", width: `${pct}%`, backgroundColor: colors.accent }} />
+                        </View>
+                        <Tap
+                          accessibilityLabel={`Increase ${label}`}
+                          onPress={() => nudge(step)}
+                          style={{
+                            width: 26,
+                            height: 26,
+                            borderRadius: 999,
+                            borderWidth: StyleSheet.hairlineWidth,
+                            borderColor: colors.line,
+                            backgroundColor: colors.surface,
+                            alignItems: "center",
+                            justifyContent: "center",
+                          }}
+                        >
+                          <Plus size={13} color={colors.ink} />
+                        </Tap>
+                      </View>
+                      {!!subtitle && (
+                        <T variant="caption" color="muted">
+                          {subtitle}
+                        </T>
+                      )}
+                    </View>
+                  );
+                }
+
+                if (kind === "stepper") {
+                  const numVal = Number.isFinite(Number(rawVal)) ? Number(rawVal) : min;
+                  const clamp = (n: number) => Math.max(min, Math.min(max, Math.round(n * 100) / 100));
+                  return (
+                    <View
+                      key={tileId}
+                      style={{
+                        width: tileWidth,
+                        flexGrow: 1,
+                        padding: 12,
+                        borderRadius: 14,
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderColor: colors.line,
+                        backgroundColor: colors.sunken,
+                        gap: 6,
+                      }}
+                    >
+                      <T variant="footnote" weight="600">
+                        {label}
+                      </T>
+                      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                        <Tap
+                          accessibilityLabel={`Decrease ${label}`}
+                          disabled={numVal <= min}
+                          onPress={() => commitTileValue(tile, srcIdx, clamp(numVal - step), true)}
+                          style={{
+                            width: 28,
+                            height: 28,
+                            borderRadius: 999,
+                            borderWidth: StyleSheet.hairlineWidth,
+                            borderColor: colors.line,
+                            backgroundColor: colors.surface,
+                            alignItems: "center",
+                            justifyContent: "center",
+                            opacity: numVal <= min ? 0.4 : 1,
+                          }}
+                        >
+                          <Minus size={14} color={colors.ink} />
+                        </Tap>
+                        <T variant="headline" weight="700" style={{ fontVariant: ["tabular-nums"] }}>
+                          {`${numVal}${unit}`}
+                        </T>
+                        <Tap
+                          accessibilityLabel={`Increase ${label}`}
+                          disabled={numVal >= max}
+                          onPress={() => commitTileValue(tile, srcIdx, clamp(numVal + step), true)}
+                          style={{
+                            width: 28,
+                            height: 28,
+                            borderRadius: 999,
+                            borderWidth: StyleSheet.hairlineWidth,
+                            borderColor: colors.line,
+                            backgroundColor: colors.surface,
+                            alignItems: "center",
+                            justifyContent: "center",
+                            opacity: numVal >= max ? 0.4 : 1,
+                          }}
+                        >
+                          <Plus size={14} color={colors.ink} />
+                        </Tap>
+                      </View>
+                      {!!subtitle && (
+                        <T variant="caption" color="muted">
+                          {subtitle}
+                        </T>
+                      )}
+                    </View>
+                  );
+                }
+
+                // kind === "counter"
+                const numVal = Number.isFinite(Number(rawVal)) ? Number(rawVal) : 0;
+                const goal =
+                  typeof tile.target === "number" && tile.target > 0
+                    ? tile.target
+                    : typeof tile.goal === "number" && tile.goal > 0
+                      ? tile.goal
+                      : typeof tile.max === "number" && tile.max > 0
+                        ? tile.max
+                        : null;
+                const pct = goal ? Math.max(0, Math.min(100, (numVal / goal) * 100)) : 0;
+                const incrementLabel =
+                  tile.incrementLabel !== undefined ? resolveDynamicString(tile.incrementLabel, dataModel, ctx) : `+${step}${unit}`;
+                const completePal = goal && numVal >= goal ? metricTonePalette("positive", colors, dark) : null;
+                return (
+                  <View
+                    key={tileId}
+                    style={{
+                      width: tileWidth,
+                      flexGrow: 1,
+                      padding: 12,
+                      borderRadius: 14,
+                      borderWidth: 1,
+                      borderColor: completePal ? completePal.border : colors.line,
+                      backgroundColor: completePal ? completePal.bg : colors.sunken,
+                      gap: 7,
+                    }}
+                  >
+                    <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                      <T variant="footnote" weight="600" style={{ flex: 1 }}>
+                        {label}
+                      </T>
+                      <T variant="caption" weight="700" style={{ fontVariant: ["tabular-nums"] }}>
+                        {goal ? `${numVal}/${goal}${unit}` : `${numVal}${unit}`}
+                      </T>
+                    </View>
+                    {goal !== null && (
+                      <View style={{ height: 5, borderRadius: 99, backgroundColor: colors.line, overflow: "hidden" }}>
+                        <View
+                          style={{
+                            height: "100%",
+                            width: `${pct}%`,
+                            borderRadius: 99,
+                            backgroundColor: numVal >= goal ? "#10b981" : colors.accent,
+                          }}
+                        />
+                      </View>
+                    )}
+                    <Button
+                      title={incrementLabel}
+                      variant="secondary"
+                      size="sm"
+                      style={{ borderRadius: 999 }}
+                      onPress={() => commitTileValue(tile, srcIdx, Math.round((numVal + step) * 100) / 100, true)}
+                      accessibilityLabel={`${label} ${incrementLabel}`}
+                    />
+                  </View>
+                );
+              })}
+            </View>
+          </View>
+        );
+      }
+      case "CompareCards": {
+        const compKey = scopedId(comp.id, ctx.scopePath);
+        const title = comp.title !== undefined ? resolveDynamicString(comp.title, dataModel, ctx) : "";
+        const rawCards = resolveDynamicValue(comp.options ?? comp.cards, dataModel, ctx);
+        const cards = Array.isArray(rawCards) ? rawCards : [];
+        const selectedRaw = comp.selected ?? comp.selectedId;
+        const selectedPtr = boundPathOf(selectedRaw, ctx.scopePath);
+        const boundSelectedId = selectedRaw !== undefined ? resolveDynamicString(selectedRaw, dataModel, ctx) : "";
+        const selectedId = selectedPtr ? boundSelectedId : (localSelections[compKey] ?? boundSelectedId);
+        const selectedLabelPtr =
+          typeof comp.labelPath === "string" && comp.labelPath.startsWith("/")
+            ? comp.labelPath
+            : boundPathOf(comp.labelPath ?? comp.selectedLabelPath, ctx.scopePath);
+        const cols = typeof comp.columns === "number" && (comp.columns === 2 || comp.columns === 3) ? comp.columns : cards.length >= 3 ? 3 : 2;
+        const cardWidth = cols === 2 ? "48%" : "100%";
+
+        const selectCard = (card: Record<string, unknown>, idx: number) => {
+          const cardId = String(card.id ?? idx);
+          const cardVal = typeof card.value === "string" ? card.value : cardId;
+          const cardTitle = resolveDynamicString(card.title, dataModel, ctx);
+          const patches: Array<{ path: string; value: unknown }> = [];
+          if (selectedPtr) patches.push({ path: selectedPtr, value: cardVal });
+          else setLocalSelections((prev) => ({ ...prev, [compKey]: cardVal }));
+          if (selectedLabelPtr) patches.push({ path: selectedLabelPtr, value: cardTitle });
+          if (patches.length) void persistPointerPatches(patches);
+          if (comp.action && !isNoopA2uiAction(comp.action)) {
+            const act =
+              (comp.action as any).event
+                ? {
+                    ...(comp.action as any),
+                    event: {
+                      ...(comp.action as any).event,
+                      context: { ...((comp.action as any).event.context ?? {}), id: cardId, value: cardVal, title: cardTitle },
+                    },
+                  }
+                : comp.action;
+            void triggerAction({ ...comp, id: `${comp.id}:${cardId}` }, act, { ...ctx, itemIndex: idx });
+          }
+        };
+
+        return (
+          <View accessibilityLabel={a11yLabel || title || "Compare options"} style={[{ gap: 8 }, flexStyle]}>
+            {!!title && (
+              <T variant="caption" weight="600" color="muted">
+                {title}
+              </T>
+            )}
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+              {cards.map((raw, idx) => {
+                const card = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+                const cardId = String(card.id ?? idx);
+                const cardVal = typeof card.value === "string" ? card.value : cardId;
+                const cardTitle = resolveDynamicString(card.title, dataModel, ctx);
+                const price = card.price !== undefined ? resolveDynamicString(card.price, dataModel, ctx) : "";
+                const tag = card.tag !== undefined ? resolveDynamicString(card.tag, dataModel, ctx) : "";
+                const note = card.note !== undefined ? resolveDynamicString(card.note, dataModel, ctx) : "";
+                const specs = Array.isArray(card.specs) ? card.specs.map((s) => resolveDynamicString(s, dataModel, ctx)).filter(Boolean) : [];
+                const selected = selectedId !== "" && (selectedId === cardVal || selectedId === cardId);
+                return (
+                  <Tap
+                    key={cardId}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected }}
+                    accessibilityLabel={cardTitle}
+                    onPress={() => selectCard(card, idx)}
+                    style={{
+                      width: cardWidth,
+                      flexGrow: 1,
+                      padding: 13,
+                      borderRadius: 14,
+                      borderWidth: selected ? 1.5 : 1,
+                      borderColor: selected ? colors.accent : colors.line,
+                      backgroundColor: selected
+                        ? (dark ? "rgba(96, 165, 250, 0.14)" : "rgba(37, 99, 235, 0.07)")
+                        : colors.sunken,
+                      gap: 5,
+                    }}
+                  >
+                    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                      {tag ? <Badge label={tag} tone={badgeTone(card.tagTone)} /> : <View />}
+                      <View
+                        style={{
+                          width: 20,
+                          height: 20,
+                          borderRadius: 999,
+                          borderWidth: 1.5,
+                          borderColor: selected ? colors.accent : colors.line,
+                          backgroundColor: selected ? colors.accent : "transparent",
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        {selected && <Check size={12} color={colors.onAccent} />}
+                      </View>
+                    </View>
+                    <T variant="footnote" weight="700">
+                      {cardTitle}
+                    </T>
+                    {!!price && (
+                      <T variant="body" weight="700" style={{ color: colors.accent, fontVariant: ["tabular-nums"] }}>
+                        {price}
+                      </T>
+                    )}
+                    {specs.map((sp, sIdx) => (
+                      <T key={sIdx} variant="caption" color="muted">
+                        {`• ${sp}`}
+                      </T>
+                    ))}
+                    {!!note && (
+                      <T variant="caption" color="muted" style={{ marginTop: 2 }}>
+                        {note}
+                      </T>
+                    )}
+                  </Tap>
+                );
+              })}
+            </View>
+          </View>
+        );
+      }
+      case "SlotGrid": {
+        const compKey = scopedId(comp.id, ctx.scopePath);
+        const title = comp.title !== undefined ? resolveDynamicString(comp.title, dataModel, ctx) : "";
+        const rawDays = resolveDynamicValue(comp.days, dataModel, ctx);
+        const days = Array.isArray(rawDays) ? rawDays : [];
+        const selectedPtr = boundPathOf(comp.selected, ctx.scopePath);
+        const boundSelectedVal = comp.selected !== undefined ? resolveDynamicString(comp.selected, dataModel, ctx) : "";
+        const selectedVal = selectedPtr ? boundSelectedVal : (localSelections[compKey] ?? boundSelectedVal);
+        const selectedLabelPtr =
+          typeof comp.labelPath === "string" && comp.labelPath.startsWith("/")
+            ? comp.labelPath
+            : boundPathOf(comp.labelPath ?? comp.selectedLabelPath, ctx.scopePath);
+
+        const selectSlot = (dayLabel: string, slot: Record<string, unknown>, sIdx: number) => {
+          const slotId = String(slot.id ?? sIdx);
+          const slotLabel = resolveDynamicString(slot.label, dataModel, ctx);
+          const slotValue = slot.value !== undefined ? resolveDynamicString(slot.value, dataModel, ctx) : slotId;
+          const patches: Array<{ path: string; value: unknown }> = [];
+          if (selectedPtr) patches.push({ path: selectedPtr, value: slotValue });
+          else setLocalSelections((prev) => ({ ...prev, [compKey]: slotValue }));
+          if (selectedLabelPtr) patches.push({ path: selectedLabelPtr, value: `${dayLabel} ${slotLabel}`.trim() });
+          if (patches.length) void persistPointerPatches(patches);
+          if (comp.action && !isNoopA2uiAction(comp.action)) {
+            void triggerAction({ ...comp, id: `${comp.id}:${slotId}` }, comp.action, ctx);
+          }
+        };
+
+        return (
+          <View accessibilityLabel={a11yLabel || title || "Time slots"} style={[{ gap: 10 }, flexStyle]}>
+            {!!title && (
+              <T variant="caption" weight="600" color="muted">
+                {title}
+              </T>
+            )}
+            <View style={{ gap: 10 }}>
+              {days.map((rawDay, dIdx) => {
+                const day = (rawDay && typeof rawDay === "object" ? rawDay : {}) as Record<string, unknown>;
+                const dayLabel = resolveDynamicString(day.label, dataModel, ctx);
+                const slots = Array.isArray(day.slots) ? day.slots : [];
+                return (
+                  <View key={`${dayLabel}-${dIdx}`} style={{ gap: 6 }}>
+                    <T variant="caption" weight="700" color="muted">
+                      {dayLabel.toUpperCase()}
+                    </T>
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 7 }}>
+                      {slots.map((rawSlot, sIdx) => {
+                        const slot = (rawSlot && typeof rawSlot === "object" ? rawSlot : {}) as Record<string, unknown>;
+                        const slotId = String(slot.id ?? sIdx);
+                        const slotLabel = resolveDynamicString(slot.label, dataModel, ctx);
+                        const slotValue = slot.value !== undefined ? resolveDynamicString(slot.value, dataModel, ctx) : slotId;
+                        const disabled = Boolean(slot.disabled);
+                        const isSelected = selectedVal === slotValue || selectedVal === slotId;
+                        const activeBg = dark ? "#a3e635" : "#d9f99d";
+                        const activeBorder = dark ? "#bef264" : "#84cc16";
+                        const activeText = dark ? "#1a2e05" : "#365314";
+                        return (
+                          <Tap
+                            key={slotId}
+                            disabled={disabled}
+                            accessibilityRole="radio"
+                            accessibilityState={{ selected: isSelected, disabled }}
+                            accessibilityLabel={`${dayLabel} ${slotLabel}`}
+                            onPress={() => selectSlot(dayLabel, slot, sIdx)}
+                            style={{
+                              paddingHorizontal: 13,
+                              paddingVertical: 7,
+                              borderRadius: 999,
+                              borderWidth: 1,
+                              borderColor: isSelected ? activeBorder : colors.line,
+                              backgroundColor: isSelected ? activeBg : colors.sunken,
+                              opacity: disabled ? 0.42 : 1,
+                            }}
+                          >
+                            <T
+                              variant="footnote"
+                              weight="600"
+                              style={{
+                                color: isSelected ? activeText : colors.ink,
+                                fontVariant: ["tabular-nums"],
+                              }}
+                            >
+                              {slotLabel}
+                            </T>
+                          </Tap>
+                        );
+                      })}
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          </View>
+        );
+      }
       default:
         return null;
     }
@@ -1734,8 +3579,14 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         );
       }
       case "Button": {
+        const compKey = scopedId(comp.id, ctx.scopePath);
         const variant = comp.variant === "primary" ? "primary" : comp.variant === "borderless" ? "ghost" : "secondary";
-        const label = typeof comp.child === "string" ? labelOfChild(comp.child, ctx) : "";
+        const label =
+          comp.labelTemplate !== undefined
+            ? interpolateA2uiTemplate(resolveDynamicString(comp.labelTemplate, dataModel, ctx), dataModel, ctx)
+            : typeof comp.child === "string"
+              ? labelOfChild(comp.child, ctx)
+              : "";
         const fnName = (comp.action as any)?.functionCall?.["@call"];
         const isClientNav = fnName === "openUrl" || fnName === "openSpace" || fnName === "copyToClipboard";
         const hasModalOpener = typeof ctx.modalOpener === "function";
@@ -1743,6 +3594,79 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         const disabled = (!hasModalOpener && !isClientNav && busyId !== null) || checkErrs.length > 0;
         const baseTitle = label || (comp.action as any)?.event?.name || (comp.action as any)?.functionCall?.["@call"] || "Action";
         const optState = optimisticButtons[comp.id];
+        const confirmCfg = resolveActionConfirmConfig(
+          {
+            confirm: comp.confirm,
+            action: comp.action,
+            label: baseTitle,
+            title: a11yLabel || baseTitle,
+            id: comp.id,
+            tone: typeof comp.tone === "string" ? comp.tone : undefined,
+          },
+          dataModel,
+          ctx,
+        );
+        const activeConfirm = pendingConfirm[compKey];
+        if (activeConfirm) {
+          const warnPal = metricTonePalette(activeConfirm.tone, colors, dark);
+          return (
+            <View
+              style={[
+                {
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: 8,
+                  padding: 9,
+                  borderRadius: 12,
+                  borderWidth: 1,
+                  borderColor: warnPal.border,
+                  backgroundColor: warnPal.bg,
+                },
+                flexStyle,
+              ]}
+            >
+              <T variant="caption" weight="600" style={{ flex: 1, minWidth: 120 }}>
+                {activeConfirm.prompt}
+              </T>
+              <View style={{ flexDirection: "row", gap: 6 }}>
+                <Button
+                  title={activeConfirm.confirmLabel}
+                  variant="primary"
+                  size="sm"
+                  style={{ borderRadius: 999 }}
+                  loading={busyId === comp.id || optState === "sending"}
+                  disabled={disabled}
+                  accessibilityLabel={activeConfirm.confirmLabel}
+                  onPress={() => {
+                    setPendingConfirm((prev) => {
+                      const copy = { ...prev };
+                      delete copy[compKey];
+                      return copy;
+                    });
+                    if (ctx.modalOpener) ctx.modalOpener();
+                    if (!isNoopA2uiAction(comp.action)) void triggerAction(comp, comp.action, ctx);
+                  }}
+                />
+                <Button
+                  title="Cancel"
+                  variant="secondary"
+                  size="sm"
+                  style={{ borderRadius: 999 }}
+                  accessibilityLabel="Cancel confirmation"
+                  onPress={() =>
+                    setPendingConfirm((prev) => {
+                      const copy = { ...prev };
+                      delete copy[compKey];
+                      return copy;
+                    })
+                  }
+                />
+              </View>
+            </View>
+          );
+        }
         return (
           <Button
             title={copiedId === comp.id ? "Copied" : optState === "sent" ? "Sent" : baseTitle}
@@ -1754,6 +3678,17 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
             disabled={disabled}
             accessibilityLabel={a11yLabel || baseTitle}
             onPress={() => {
+              if (confirmCfg) {
+                setPendingConfirm((prev) => ({
+                  ...prev,
+                  [compKey]: {
+                    prompt: confirmCfg.prompt,
+                    confirmLabel: confirmCfg.confirmLabel,
+                    tone: confirmCfg.tone === "negative" ? "negative" : "warning",
+                  },
+                }));
+                return;
+              }
               if (ctx.modalOpener) ctx.modalOpener();
               if (!isNoopA2uiAction(comp.action)) void triggerAction(comp, comp.action, ctx);
             }}

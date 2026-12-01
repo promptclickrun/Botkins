@@ -30,12 +30,15 @@ import {
   executeRendererFunctionCall,
   getA2uiRendererCapabilities,
   hasUnsupportedA2uiComponent,
+  interpolateA2uiTemplate,
+  isDestructiveA2uiAction,
   isSafeA2uiMediaUrl,
   isSafeA2uiUrl,
   lookupCatalogFunction,
   normalizeA2uiTable,
   parseSpaceDeepLink,
   resolveAccessibleSpace,
+  resolveActionConfirmConfig,
   stackA2uiTable,
   resolveDynamicString,
   summarizeA2uiSurface,
@@ -2077,4 +2080,358 @@ test("NutritionFacts validates rows, rejects bad rows, and summarizes as a text 
   assert.throws(bad([{ name: "Fat", indent: 3 }]), /indent must be 0, 1 or 2/);
   assert.throws(bad([{ name: "Fat", color: "red" }]), /unknown property "color"/);
   assert.throws(bad("Fat"), /must be an array/);
+});
+
+// ── Phase 2: Living-Card Primitive Suite (all 8 archetypes) ────────────────
+
+test("Phase 2 Botkins catalog validates all 8 living-card primitives, Progress.valueLabel, Button.labelTemplate, and link-host parity", () => {
+  // Byte-identical mirror parity across catalog JSON, runtime validator, and TypeScript declarations
+  for (const file of ["a2ui-botkins-catalog.json", "a2ui.mjs", "a2ui.d.mts"]) {
+    const desk = readFileSync(new URL(`../desktop/link/${file}`, import.meta.url));
+    const mob = readFileSync(new URL(`../../mobile/link-host/${file}`, import.meta.url));
+    assert.ok(desk.equals(mob), `desktop/desktop/link/${file} must be byte-identical to mobile/link-host/${file}`);
+  }
+
+  const botkinsCat = JSON.parse(readFileSync(new URL("../desktop/link/a2ui-botkins-catalog.json", import.meta.url), "utf8"));
+  const validatedCat = validateCatalogDefinition(botkinsCat);
+  for (const name of [
+    "ScheduleStrip",
+    "Checklist",
+    "ActionRow",
+    "PipelineStepper",
+    "TriageList",
+    "ControlGrid",
+    "CompareCards",
+    "SlotGrid",
+  ]) {
+    assert.ok(validatedCat.components[name], `Botkins catalog must define ${name}`);
+  }
+
+  // Full surface exercising all 8 primitives + upgraded Progress + upgraded Button.labelTemplate
+  const messages = [
+    {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "phase2-all-primitives",
+        catalogId: A2UI_BOTKINS_CATALOG_ID,
+        sendDataModel: true,
+        components: [
+          {
+            id: "root",
+            component: "Column",
+            children: ["sched", "chk", "arow", "pipe", "triage", "ctrl", "cmp", "slots", "prog", "cta"],
+          },
+          {
+            id: "sched",
+            component: "ScheduleStrip",
+            title: "Today's schedule",
+            activeId: { "@path": "/activeEvent" },
+            items: [
+              { id: "e1", time: "9:30 AM", title: "Standup", duration: "15m", tag: "Zoom", tone: "lavender" },
+              { id: "e2", time: "2:00 PM", title: "Design review", duration: "45m", tone: "sage" },
+            ],
+          },
+          {
+            id: "chk",
+            component: "Checklist",
+            title: "Before lunch",
+            items: { "@path": "/tasks" },
+          },
+          {
+            id: "arow",
+            component: "ActionRow",
+            icon: "lock",
+            title: "Merge PR #489",
+            subtitle: "All 6 checks passing",
+            badge: "Ready",
+            status: { "@path": "/mergeStatus" },
+            actions: [
+              {
+                id: "merge",
+                label: "Merge",
+                variant: "primary",
+                tone: "warning",
+                confirm: { prompt: "Merge PR #489 to main?", confirmLabel: "Confirm merge", tone: "warning" },
+                action: { event: { name: "merge_pr" } },
+              },
+            ],
+          },
+          {
+            id: "pipe",
+            component: "PipelineStepper",
+            title: "Release pipeline",
+            steps: { "@path": "/pipeline" },
+          },
+          {
+            id: "triage",
+            component: "TriageList",
+            title: "Inbox triage",
+            items: { "@path": "/inbox" },
+          },
+          {
+            id: "ctrl",
+            component: "ControlGrid",
+            title: "Smart home",
+            columns: 2,
+            activeScene: { "@path": "/scene" },
+            scenes: [{ id: "night", label: "Goodnight" }],
+            tiles: { "@path": "/devices" },
+          },
+          {
+            id: "cmp",
+            component: "CompareCards",
+            title: "Choose plan",
+            selected: { "@path": "/selectedPlan" },
+            labelPath: "/selectedPlanLabel",
+            options: [
+              { id: "pro", tag: "Recommended", tagTone: "positive", title: "Pro", price: "$24/mo", specs: ["Unlimited bots"] },
+              { id: "team", title: "Team", price: "$49/mo", specs: ["Shared spaces"] },
+            ],
+          },
+          {
+            id: "slots",
+            component: "SlotGrid",
+            title: "Pick a time",
+            selected: { "@path": "/selectedSlot" },
+            labelPath: "/selectedSlotLabel",
+            days: [
+              {
+                label: "Tomorrow",
+                slots: [
+                  { id: "s1", label: "10:00 AM", value: "2026-04-19T10:00" },
+                  { id: "s2", label: "2:30 PM", value: "2026-04-19T14:30" },
+                ],
+              },
+            ],
+          },
+          {
+            id: "prog",
+            component: "Progress",
+            label: "Dining budget",
+            value: 640,
+            max: 800,
+            tone: "warning",
+            valueLabel: "$640",
+          },
+          {
+            id: "cta",
+            component: "Button",
+            variant: "primary",
+            labelTemplate: "Confirm {{selectedSlotLabel}}",
+            action: { event: { name: "confirm_slot" } },
+          },
+        ],
+        dataModel: {
+          activeEvent: "e1",
+          mergeStatus: "pending",
+          scene: "night",
+          selectedPlan: "pro",
+          selectedPlanLabel: "Pro",
+          selectedSlot: "2026-04-19T10:00",
+          selectedSlotLabel: "Tomorrow 10:00 AM",
+          tasks: [
+            { id: "t1", label: "Send invoice", done: true },
+            { id: "t2", label: "Review mockups", done: false },
+          ],
+          pipeline: [
+            { id: "p1", label: "Build", status: "done", progress: 100 },
+            { id: "p2", label: "Test", status: "running", progress: 65 },
+          ],
+          inbox: [
+            {
+              id: "m1",
+              title: "Alex Rivera",
+              subtitle: "Can we push the demo to Thursday?",
+              status: "open",
+              actions: [{ id: "arch", label: "Archive", resolveStatus: "archived" }],
+              reply: { draft: "Thursday works!" },
+            },
+          ],
+          devices: [
+            { id: "lamp", kind: "toggle", label: "Desk lamp", value: true },
+            { id: "lock", kind: "confirmToggle", label: "Front door", value: true },
+            { id: "therm", kind: "stepper", label: "Thermostat", value: 70, min: 60, max: 80, step: 1, unit: "°F" },
+            { id: "water", kind: "counter", label: "Water", value: 24, goal: 64, step: 8, unit: " oz", incrementLabel: "+8 oz" },
+          ],
+        },
+      },
+    },
+  ];
+
+  const applied = applyA2uiMessages([], messages);
+  assert.equal(applied.surfaces.size, 1);
+  const surface = applied.surfaces.get("phase2-all-primitives");
+  assert.ok(surface);
+  assert.equal(hasUnsupportedA2uiComponent(surface), false);
+
+  // Plain-text fallback summary covers all 8 primitives cleanly
+  const summary = summarizeA2uiSurface(surface);
+  assert.match(summary.text, /9:30 AM Standup/);
+  assert.match(summary.text, /\[x\] Send invoice/);
+  assert.match(summary.text, /\[ \] Review mockups/);
+  assert.match(summary.text, /Merge PR #489/);
+  assert.match(summary.text, /Build: done/);
+  assert.match(summary.text, /Alex Rivera/);
+  assert.match(summary.text, /Thermostat: 70°F/);
+  assert.match(summary.text, /\* Pro \(\$24\/mo\)/);
+  assert.match(summary.text, /Pick a time/);
+  assert.ok(summary.actions.some((a) => a.label === "Confirm Tomorrow 10:00 AM"));
+
+  const progressSummary = summarizeA2uiSurface({
+    ...surface,
+    components: [
+      { id: "root", component: "Progress", label: "Dining budget", value: 640, max: 800, tone: "warning", valueLabel: "$640" },
+    ],
+  });
+  assert.match(progressSummary.text, /Dining budget: \$640/);
+
+  // Reject malformed Phase 2 components
+  assert.throws(
+    () =>
+      validateA2uiMessages([
+        {
+          version: "1.0",
+          createSurface: {
+            surfaceId: "bad-slots",
+            catalogId: A2UI_BOTKINS_CATALOG_ID,
+            components: [{ id: "root", component: "SlotGrid", days: "not-an-array" }],
+          },
+        },
+      ]),
+    /days must be/,
+  );
+  assert.throws(
+    () =>
+      validateA2uiMessages([
+        {
+          version: "1.0",
+          createSurface: {
+            surfaceId: "bad-btn",
+            catalogId: A2UI_BASIC_CATALOG_ID,
+            components: [{ id: "root", component: "Button", action: { event: { name: "go" } } }],
+          },
+        },
+      ]),
+    /labelTemplate/,
+  );
+});
+
+test("Phase 2 helpers: interpolateA2uiTemplate, destructive two-step confirmation policy, and batched array patches", () => {
+  // Template interpolation
+  const model = {
+    selected: "Thu 2:30 PM",
+    plan: { title: "Pro Plan", price: "$24" },
+    tags: ["fast", "local"],
+  };
+  assert.equal(interpolateA2uiTemplate("Confirm {{selected}}", model), "Confirm Thu 2:30 PM");
+  assert.equal(interpolateA2uiTemplate("Pick {{/plan/title}} ({{plan.price}})", model), "Pick Pro Plan ($24)");
+  assert.equal(interpolateA2uiTemplate("Tags: {{tags}}", model), "Tags: fast, local");
+  assert.equal(interpolateA2uiTemplate("Missing: {{none}}", model), "Missing: ");
+
+  // Destructive confirmation policy
+  assert.equal(isDestructiveA2uiAction({ label: "Unlock front door", action: { event: { name: "unlock_door" } } }), true);
+  assert.equal(isDestructiveA2uiAction({ label: "Delete account", action: { event: { name: "delete_user" } } }), true);
+  assert.equal(isDestructiveA2uiAction({ label: "Merge PR #489", action: { event: { name: "merge_pr" } } }), true);
+  assert.equal(isDestructiveA2uiAction({ label: "Flag cancel", action: { event: { name: "flag_cancel" } } }), true);
+  assert.equal(isDestructiveA2uiAction({ label: "Archive", action: { event: { name: "archive_mail" } } }), false);
+  assert.equal(isDestructiveA2uiAction({ label: "Confirm slot", action: { event: { name: "book_slot" } } }), false);
+
+  const implicitUnlock = resolveActionConfirmConfig({
+    label: "Unlock",
+    title: "Front Door",
+    action: { event: { name: "unlock_front_door" } },
+  });
+  assert.ok(implicitUnlock);
+  assert.equal(implicitUnlock.tone, "negative");
+
+  const explicit = resolveActionConfirmConfig({
+    confirm: { prompt: "Really merge?", confirmLabel: "Yes, merge", tone: "warning" },
+    label: "Merge",
+  });
+  assert.equal(explicit?.prompt, "Really merge?");
+  assert.equal(explicit?.confirmLabel, "Yes, merge");
+  assert.equal(explicit?.tone, "warning");
+
+  // Batched chat.a2uiPatchData updates array indices and multiple paths in one zero-LLM call
+  const { ws, submitted } = makeFakeWorkspace();
+  const chat = ws.chat("chat-main");
+  chat.messages.push({
+    role: "assistant",
+    text: "Living card",
+    time: Date.now(),
+    a2uiSurfaces: [
+      {
+        surfaceId: "batch-card",
+        version: "1.0",
+        catalogId: A2UI_BOTKINS_CATALOG_ID,
+        components: [{ id: "root", component: "Text", text: "Hi" }],
+        dataModel: {
+          tasks: [{ id: "t1", checked: false }],
+          selectedSlot: "",
+          selectedSlotLabel: "",
+        },
+      },
+    ],
+  });
+  const res = handleChatA2uiPatchData(
+    ws,
+    chat.id,
+    {
+      surfaceId: "batch-card",
+      patches: [
+        { path: "/tasks/0/checked", value: true },
+        { path: "/selectedSlot", value: "2026-04-19T14:30" },
+        { path: "/selectedSlotLabel", value: "Tomorrow 2:30 PM" },
+      ],
+    },
+    "owner",
+  );
+  assert.equal(res.surface.dataModel.tasks[0].checked, true);
+  assert.equal(res.surface.dataModel.selectedSlot, "2026-04-19T14:30");
+  assert.equal(res.surface.dataModel.selectedSlotLabel, "Tomorrow 2:30 PM");
+  assert.equal(submitted.length, 0, "Batched living-state patch must trigger zero LLM turns");
+
+  // summarizeA2uiSurface preserves confirm, tone, and title metadata for fallback confirmation checks
+  const summary = summarizeA2uiSurface({
+    surfaceId: "fallback-meta",
+    catalogId: A2UI_BOTKINS_CATALOG_ID,
+    components: [
+      { id: "root", component: "Column", children: ["arow", "btn"] },
+      {
+        id: "arow",
+        component: "ActionRow",
+        title: "Production deploy",
+        actions: [
+          {
+            id: "go",
+            label: "Proceed",
+            tone: "negative",
+            confirm: { prompt: "Proceed with production deploy?", confirmLabel: "Deploy", tone: "negative" },
+            action: { event: { name: "proceed_prod" } },
+          },
+        ],
+      },
+      {
+        id: "btn",
+        component: "Button",
+        labelTemplate: "Remove key",
+        confirm: { prompt: "Remove API key?", confirmLabel: "Remove", tone: "warning" },
+        action: { event: { name: "remove_key" } },
+      },
+    ],
+    dataModel: {},
+  });
+  assert.equal(summary.actions.length, 2);
+  assert.equal(summary.actions[0].title, "Production deploy");
+  assert.equal(summary.actions[0].tone, "negative");
+  assert.deepEqual(summary.actions[0].confirm, {
+    prompt: "Proceed with production deploy?",
+    confirmLabel: "Deploy",
+    tone: "negative",
+  });
+  assert.deepEqual(summary.actions[1].confirm, {
+    prompt: "Remove API key?",
+    confirmLabel: "Remove",
+    tone: "warning",
+  });
 });
