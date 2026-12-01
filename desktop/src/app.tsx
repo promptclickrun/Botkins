@@ -315,6 +315,8 @@ function App() {
   };
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("All");
+  /** The run open beside Activity's list, still open after a visit to its chat. */
+  const [activityRun, setActivityRun] = useState<string>();
   /** The tab Work shows when it is opened from the side menu: the one last looked at. */
   const [workTab, setWorkTab] = useState<WorkTab>("Routines");
   useEffect(() => {
@@ -1400,7 +1402,7 @@ function App() {
               />
             )}
             {deferredPage === "Activity" && (
-              <ActivityPage state={state} actions={actions} filter={filter} setFilter={setFilter} routines={routines} back={openWork} side={work.side} />
+              <ActivityPage state={state} actions={actions} filter={filter} setFilter={setFilter} routines={routines} back={openWork} side={work.side} selected={activityRun} select={setActivityRun} />
             )}
             {deferredPage === "Home" && state.bots.length === 0 && (
               <div className="empty">

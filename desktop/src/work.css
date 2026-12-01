@@ -909,3 +909,136 @@
 .content > .usage-page {
   max-width: calc(var(--page-max) + 2 * var(--page-pad-x));
 }
+
+/* ---- Activity: the run opens beside the list ------------------------------------------------- */
+/* With nothing open the list is the page as before. Open, the list takes a third and the run the
+   rest, held in view while the list scrolls. Below ACTIVITY_SPLIT_AT (Work.tsx) the run takes the
+   page alone and the list waits, hidden, where it was. */
+.content > .activity-split {
+  max-width: calc(var(--page-max) + 2 * var(--page-pad-x));
+}
+.content > .activity-split[data-showing="both"] {
+  max-width: none;
+}
+/* `.page` is a flex column, which would beat the list's `hidden` while the run takes the page. */
+.activity-split > .activity-list[hidden] {
+  display: none;
+}
+.activity-split[data-showing="both"] {
+  display: grid;
+  grid-template-columns: minmax(240px, 1fr) minmax(320px, 2fr);
+  align-items: start;
+}
+.activity-split[data-showing="both"] .activity-list {
+  --page-pad-x: 16px;
+  padding-left: 0;
+  min-width: 0;
+}
+.activity-split[data-showing="both"] .activity-list .page-sub {
+  display: none;
+}
+.activity-split[data-showing="both"] .work-row .work-activity {
+  display: none;
+}
+.activity-run {
+  position: sticky;
+  top: 0;
+  min-width: 0;
+  max-height: calc(100dvh - 64px);
+  overflow: auto;
+  margin-top: 32px;
+  border-radius: var(--card-radius);
+  background: var(--card);
+}
+.activity-split[data-showing="run"] .activity-run {
+  position: static;
+  max-height: none;
+  margin-top: 16px;
+  background: transparent;
+}
+.run-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 20px 22px;
+}
+.activity-split[data-showing="run"] .run-detail {
+  padding: 0 0 32px;
+}
+.run-detail-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 28px;
+  margin-bottom: -6px;
+}
+.run-detail-title {
+  margin: 0;
+  font-size: calc(20px * var(--text-scale));
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.run-detail-title:focus {
+  outline: none;
+}
+.run-detail-title:focus-visible {
+  outline: 2px solid var(--focus, var(--accent));
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+.run-detail-sub {
+  margin: -8px 0 0;
+  color: var(--muted);
+  font-size: calc(13px * var(--text-scale));
+}
+.run-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+.run-metrics > div {
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--sunken);
+}
+.run-metrics dt {
+  color: var(--muted);
+  font-size: calc(11.5px * var(--text-scale));
+}
+.run-metrics dd {
+  margin: 2px 0 0;
+  font-size: calc(16px * var(--text-scale));
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.run-asks {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.run-asks p,
+.run-detail-note {
+  margin: 0;
+}
+.run-detail-note {
+  color: var(--muted);
+}
+.run-detail .group-label {
+  margin: 0 0 6px;
+}
+.run-reply {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.run-detail-actions {
+  display: flex;
+  gap: 8px;
+}

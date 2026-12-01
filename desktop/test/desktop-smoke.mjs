@@ -92,7 +92,9 @@ try {
     assert.ok(data.chats[0].messages.at(-1).text.includes(nonce));
     await page.getByRole("button", { name: "Work", exact: true }).click();
     await page.getByRole("button", { name: "Activity", exact: true }).click();
+    // A row opens the run beside the list; its chat is one more click.
     await page.getByRole("button", { name: /What was the code/ }).click();
+    await page.getByRole("complementary", { name: /^Run: / }).getByRole("button", { name: "Open chat" }).click();
     assert.equal(await page.locator("article.assistant").count(), 2);
     console.log(
       "Live reply, packaged restart, context recall and Work navigation passed.",
