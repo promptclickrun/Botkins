@@ -575,9 +575,11 @@ function BotCard({
   const activity = botActivity(state, b.id);
   const status = activityLabel(activity);
   const primary = state.bots[0]?.id === b.id;
+  const hostChip = state.remote?.unified && b.hostName ? <HostChip name={b.hostName} local={b.hostId === "local"} /> : null;
   const last = chat?.messages.at(-1)?.text;
   // What it is doing, else what was said last, else what it is for.
   const line = status || (last ? previewOf(last) : b.role);
+  const hasMeta = primary || !!hostChip;
   return (
     <div
       {...drag}
@@ -585,31 +587,56 @@ function BotCard({
       onContextMenu={(e) => menu(e, b)}
     >
       <button className="botcard" aria-current={selected ? "true" : undefined} onClick={() => actions.botChat(b)}>
-        <BotAvatar bot={b} state={activity} size={selected ? 60 : 44} />
-        <span className="botcard-text">
-          <span className="botcard-top">
-            <strong>{b.name}</strong>
-            {state.remote?.unified && b.hostName && <HostChip name={b.hostName} local={b.hostId === "local"} />}
-            {primary && <span className="botbadge">Primary</span>}
-            {!primary && b.pinned && <Pin size={12} className="botcard-flag" aria-label="Pinned" />}
-            {b.hidden && <EyeOff size={12} className="botcard-flag" aria-label="Hidden" />}
-            {chat && <time className={unread ? "unread" : undefined}>{shortTime(chat.time)}</time>}
-          </span>
-          {selected ? (
-            <>
-              {b.role && <small className="botcard-role">{b.role}</small>}
+        {selected ? (
+          <>
+            <span className="botcard-hero-top">
+              <BotAvatar bot={b} state={activity} size={52} />
+              <span className="botcard-text">
+                <span className="botcard-top">
+                  <strong>{b.name}</strong>
+                  {!primary && b.pinned && <Pin size={12} className="botcard-flag" aria-label="Pinned" />}
+                  {b.hidden && <EyeOff size={12} className="botcard-flag" aria-label="Hidden" />}
+                  {chat && <time className={unread ? "unread" : undefined}>{shortTime(chat.time)}</time>}
+                </span>
+                {b.role && <small className="botcard-role">{b.role}</small>}
+              </span>
+            </span>
+            <span className="botcard-hero-foot">
               <small className={"botcard-state " + (status ? activity : "ready")}>
                 <i aria-hidden="true" />
                 {status || "Ready"}
               </small>
-            </>
-          ) : (
-            <span className="botcard-line">
-              <small className={status ? "botcard-status " + activity : undefined}>{line}</small>
-              {unread && <i className="unread-dot" aria-label="Unread" />}
+              {hasMeta && (
+                <span className="botcard-hero-badges">
+                  {primary && <span className="botbadge">Primary</span>}
+                  {hostChip}
+                </span>
+              )}
             </span>
-          )}
-        </span>
+          </>
+        ) : (
+          <>
+            <BotAvatar bot={b} state={activity} size={44} />
+            <span className="botcard-text">
+              <span className="botcard-top">
+                <strong>{b.name}</strong>
+                {!primary && b.pinned && <Pin size={12} className="botcard-flag" aria-label="Pinned" />}
+                {b.hidden && <EyeOff size={12} className="botcard-flag" aria-label="Hidden" />}
+                {chat && <time className={unread ? "unread" : undefined}>{shortTime(chat.time)}</time>}
+              </span>
+              <span className="botcard-line">
+                <small className={status ? "botcard-status " + activity : undefined}>{line}</small>
+                {unread && <i className="unread-dot" aria-label="Unread" />}
+              </span>
+              {hasMeta && (
+                <span className="botcard-meta">
+                  {primary && <span className="botbadge">Primary</span>}
+                  {hostChip}
+                </span>
+              )}
+            </span>
+          </>
+        )}
       </button>
       <button
         className="menu-button icon-btn"
@@ -697,6 +724,15 @@ export function BotCards({
     );
   } else {
     const { primary, pinned, sections, rest } = arrangeBots(state);
+    // In unified mode, two computers can have sections with the same name (e.g. "Engineering").
+    // Show a quiet computer name beside duplicates so each section's origin is clear at a glance.
+    const sectionNameCounts = new Map<string, number>();
+    if (state.remote?.unified) {
+      for (const { section } of sections) {
+        const key = section.name.trim().toLowerCase();
+        sectionNameCounts.set(key, (sectionNameCounts.get(key) ?? 0) + 1);
+      }
+    }
     body = (
       <>
         <div className="group bots">
@@ -708,6 +744,12 @@ export function BotCards({
           const open = !collapsed.includes(section.id);
           const sectionMenu = (e: ReactMouseEvent<HTMLElement>) =>
             menu.show(e, section.name, sectionMenuItems(state.sections, section, actions, dialogs.ask));
+          const isDuplicateName = (sectionNameCounts.get(section.name.trim().toLowerCase()) ?? 0) > 1;
+          const sectionHost =
+            isDuplicateName
+              ? (bots.find((b) => b.hostName)?.hostName ??
+                  state.bots.find((b) => b.sectionId === section.id && b.hostName)?.hostName)
+              : undefined;
           return (
             <div {...drag.place({ pinned: false, sectionId: section.id })} className="botgroup" key={section.id} onContextMenu={sectionMenu}>
               <div className="botgroup-head group-label">
@@ -717,6 +759,7 @@ export function BotCards({
                   <ChevronDown size={14} className="botgroup-chevron" />
                 </button>
                 <span className="spacer" />
+                {sectionHost && <span className="botgroup-host">{sectionHost}</span>}
                 <button
                   className="menu-button icon-btn"
                   aria-label={"Options for section " + section.name}
@@ -787,80 +830,110 @@ export function BotsSection({
   const pinned = state.bots.filter((b) => b.pinned && !b.hidden).length;
   const search = searching || !!query;
   const chips = !column || hidden > 0 || pinned > 0 || filter !== "All";
+  const chipBar = chips ? (
+    <div className="chip-row" role="group" aria-label="Show bots">
+      {[
+        ["All", "All"],
+        ["Pinned", pinned ? "Pinned · " + pinned : "Pinned"],
+        ["Hidden", "Hidden · " + hidden],
+      ].map(([f, label]) => (
+        <button key={f} className="chip" aria-pressed={filter === f} onClick={() => setFilter(f)}>
+          {label}
+        </button>
+      ))}
+    </div>
+  ) : null;
+  const searchBar = search ? (
+    <SearchField
+      className="lg-search-compact bots-search"
+      aria-label="Search bots"
+      placeholder="Search bots"
+      autoFocus
+      value={query}
+      onValueChange={setQuery}
+    />
+  ) : null;
+  const headActions = (
+    <>
+      <span className="spacer" />
+      <button
+        className="icon-btn"
+        aria-label="Bot tools"
+        aria-expanded={search}
+        title="Search bots"
+        onClick={() => {
+          // Closing clears the search, so nothing is left filtered out of sight.
+          if (search) setQuery("");
+          setSearching(!search);
+        }}
+      >
+        <Search size={16} />
+      </button>
+      {teamCan(state, "agents", "manage") && (
+        <button
+          className="link-button"
+          title="New section"
+          onClick={() =>
+            run(
+              actions,
+              (async () => {
+                const name = await dialogs.ask({
+                  title: "New section",
+                  body: "Group bots into a section. Move bots in from their ⋯ menu.",
+                  confirm: "Create section",
+                  field: { label: "Section name", value: "", max: 40 },
+                });
+                if (name) await api().addSection(name);
+              })(),
+            )
+          }
+        >
+          <FolderPlus size={15} />
+          <span className="link-button-label">New section</span>
+        </button>
+      )}
+    </>
+  );
+  if (column) {
+    return (
+      <section className={"page-section bots-section" + (className ? " " + className : "")} aria-labelledby="home-bots-title">
+        <div className="bots-head">
+          <div className="board-head">
+            <h2 id="home-bots-title" className="board-title">
+              Your bots
+            </h2>
+            {column.collapse}
+            {headActions}
+          </div>
+          {chipBar}
+          {searchBar}
+        </div>
+        <div className="bots-scroll">
+          <BotCards state={state} actions={actions} query={query} filter={filter} selected={selected} />
+          {column.canAdd && (
+            <button type="button" className="bots-add" onClick={actions.addBot}>
+              <span aria-hidden="true">
+                <Plus size={16} />
+              </span>
+              Add a bot
+            </button>
+          )}
+        </div>
+        {dialogs.node}
+      </section>
+    );
+  }
   return (
     <section className={"page-section bots-section" + (className ? " " + className : "")} aria-labelledby="home-bots-title">
       <div className="board-head">
         <h2 id="home-bots-title" className="board-title">
           Your bots
         </h2>
-        {column?.collapse}
-        {chips && <div className="chip-row" role="group" aria-label="Show bots">
-          {[
-            ["All", "All"],
-            ["Pinned", pinned ? "Pinned · " + pinned : "Pinned"],
-            ["Hidden", "Hidden · " + hidden],
-          ].map(([f, label]) => (
-            <button key={f} className="chip" aria-pressed={filter === f} onClick={() => setFilter(f)}>
-              {label}
-            </button>
-          ))}
-        </div>}
-        <span className="spacer" />
-        <button
-          className="icon-btn"
-          aria-label="Bot tools"
-          aria-expanded={search}
-          title="Search bots"
-          onClick={() => {
-            // Closing clears the search, so nothing is left filtered out of sight.
-            if (search) setQuery("");
-            setSearching(!search);
-          }}
-        >
-          <Search size={16} />
-        </button>
-        {teamCan(state, "agents", "manage") && (
-          <button
-            className="link-button"
-            onClick={() =>
-              run(
-                actions,
-                (async () => {
-                  const name = await dialogs.ask({
-                    title: "New section",
-                    body: "Group bots into a section. Move bots in from their ⋯ menu.",
-                    confirm: "Create section",
-                    field: { label: "Section name", value: "", max: 40 },
-                  });
-                  if (name) await api().addSection(name);
-                })(),
-              )
-            }
-          >
-            <FolderPlus size={15} />
-            <span className="link-button-label">New section</span>
-          </button>
-        )}
+        {chipBar}
+        {headActions}
       </div>
-      {search && (
-        <SearchField
-          className="lg-search-compact bots-search"
-          aria-label="Search bots"
-          placeholder="Search bots"
-          autoFocus
-          value={query}
-          onValueChange={setQuery}
-        />
-      )}
+      {searchBar}
       <BotCards state={state} actions={actions} query={query} filter={filter} selected={selected} />
-      {column?.canAdd && (
-        <button type="button" className="bots-add" onClick={actions.addBot}>
-          <span aria-hidden="true">
-            <Plus size={16} />
-          </span>
-          Add a bot
-        </button>
-      )}
       {dialogs.node}
     </section>
   );

@@ -6,8 +6,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import {
+  clampSideColumnWidth,
+  defaultSideColumnWidth,
+  maxSideColumnWidth,
+  SIDE_COL_MAX,
+  SIDE_COL_MIN,
+} from "../src/sideColumnWidth.ts";
 
 const redoCss = readFileSync(new URL("../src/redo.css", import.meta.url), "utf8");
+const pagesTsx = readFileSync(new URL("../src/Pages.tsx", import.meta.url), "utf8");
 
 test("Threads side-column '+' button keeps accent contrast over .sidecol .icon-btn", () => {
   const iconBtnIdx = redoCss.indexOf(".sidecol .icon-btn,");
@@ -46,4 +54,45 @@ test("Main mode side column avoids backdrop/card/grid clashes on .bots-col and a
     redoCss,
     /\.sidecol \.bots-col \.botcard-wrap\s*\{[\s\S]*?padding:\s*0/,
   );
+});
+
+test("Main mode side column pins .bots-head above scrollable .bots-scroll so chips cannot overlap rows", () => {
+  assert.match(redoCss, /\.sidecol \.bots-col\s*\{[\s\S]*?overflow:\s*hidden/);
+  assert.match(redoCss, /\.sidecol \.bots-col \.bots-head\s*\{[\s\S]*?flex:\s*none/);
+  assert.match(redoCss, /\.sidecol \.bots-col \.bots-scroll\s*\{[\s\S]*?flex:\s*1;[\s\S]*?min-height:\s*0;[\s\S]*?overflow-y:\s*auto/);
+  // Crossfade time when the row menu button appears, and reserve room on touch devices.
+  assert.match(redoCss, /\.sidecol \.bots-col \.botcard-wrap:hover \.botcard-top time[\s\S]*?opacity:\s*0/);
+  assert.match(redoCss, /@media\s*\(hover:\s*none\)\s*\{[\s\S]*?\.sidecol \.bots-col \.botcard-wrap \.botcard-top\s*\{[\s\S]*?padding-right:/);
+  // Drag-resize handle and CSS variable width wiring.
+  assert.match(redoCss, /:root \.shell\.collapsed\.with-side\s*\{[\s\S]*?var\(--side-col-width,\s*320px\)/);
+  assert.match(redoCss, /\.sidecol-resizer\s*\{[\s\S]*?cursor:\s*col-resize/);
+  // BotCard keeps HostChip and Primary off `.botcard-top` so names own Line 1.
+  const topLines = [...pagesTsx.matchAll(/<span className="botcard-top">([\s\S]*?)<\/span>/g)].map((m) => m[1]);
+  assert.ok(topLines.length >= 2, "expected spotlight and row .botcard-top blocks in Pages.tsx");
+  for (const block of topLines) {
+    assert.doesNotMatch(block, /HostChip|botbadge/, "badges must not share .botcard-top with the bot name");
+  }
+});
+
+test("sideColumnWidth defaults and clamps safely across viewport sizes", () => {
+  assert.equal(defaultSideColumnWidth(1440), 320);
+  assert.equal(defaultSideColumnWidth(1280), 284);
+  assert.equal(defaultSideColumnWidth(1190), 284);
+  assert.equal(defaultSideColumnWidth(900), 256);
+  assert.equal(defaultSideColumnWidth(760), 256);
+
+  // Unset or invalid saved widths fall back to the responsive default.
+  assert.equal(clampSideColumnWidth(null, 1440), 320);
+  assert.equal(clampSideColumnWidth(undefined, 1190), 284);
+  assert.equal(clampSideColumnWidth(Number.NaN, 900), 256);
+
+  // Saved widths clamp to [SIDE_COL_MIN, maxSideColumnWidth(viewport)] while keeping chat room.
+  assert.equal(clampSideColumnWidth(120, 1440), SIDE_COL_MIN);
+  assert.equal(clampSideColumnWidth(900, 1440), SIDE_COL_MAX);
+  assert.equal(clampSideColumnWidth(400, 1440), 400);
+
+  // Narrow viewport caps max width so the main chat pane keeps at least 360px.
+  assert.equal(maxSideColumnWidth(760), 328);
+  assert.equal(clampSideColumnWidth(450, 760), 328);
+  assert.equal(maxSideColumnWidth(500), SIDE_COL_MIN);
 });

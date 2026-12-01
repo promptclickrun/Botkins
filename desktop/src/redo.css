@@ -28,7 +28,12 @@
   transition: none;
 }
 :root .shell.collapsed.with-side {
-  grid-template-columns: 72px 300px minmax(0, 1fr);
+  grid-template-columns: 72px var(--side-col-width, 320px) minmax(0, 1fr);
+}
+:root .shell.resizing-side,
+:root .shell.resizing-side * {
+  user-select: none;
+  cursor: col-resize !important;
 }
 :root[data-backdrop]:not([data-backdrop="clean"]) .shell.collapsed {
   background: color-mix(in srgb, var(--ground) 68%, transparent);
@@ -211,12 +216,46 @@
 
 /* ---- The side column ---------------------------------------------------------------------- */
 .sidecol {
+  position: relative;
   min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
   padding: 14px 8px 8px 4px;
   overflow: hidden;
+}
+.sidecol-resizer {
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  right: 0;
+  width: 8px;
+  z-index: 6;
+  cursor: col-resize;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.sidecol-resizer::after {
+  content: "";
+  width: 3px;
+  height: 36px;
+  border-radius: 999px;
+  background: transparent;
+  transition: background 0.14s ease, height 0.14s ease;
+}
+.sidecol-resizer:hover::after,
+.sidecol-resizer:focus-visible::after {
+  background: var(--line-strong);
+  height: 48px;
+}
+.sidecol-resizer.dragging::after {
+  background: var(--accent);
+  height: 64px;
+}
+.sidecol-resizer:focus-visible {
+  outline: none;
 }
 .sidecol .board-title,
 .sidecol .chatlist-title h2 {
@@ -299,33 +338,47 @@
   padding: 16px 12px 4px;
 }
 
-/* Your bots, as Main's column (Pages.tsx BotsSection with `column`). The bot whose chat is open is
-   drawn large on a raised card, as the phone draws the bot on show; the rest are quiet rows. */
+/* Your bots, as Main's column (Pages.tsx BotsSection with `column`). The header and filter chips
+   stay pinned in `.bots-head` while the list scrolls in `.bots-scroll`, matching Threads' column.
+   The bot whose chat is open is drawn as a two-part spotlight card with full-width name and a
+   dedicated status/host footer bar; the rest are clean two-tier rows. */
 .sidecol .bots-col {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0;
   margin: 0;
   padding: 0;
 }
+.sidecol .bots-col .bots-head {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 4px 8px 10px;
+  border-bottom: 1px solid var(--line);
+}
 .sidecol .bots-col .board-head {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 0;
-  padding: 0 0 6px 10px;
+  gap: 2px;
+  padding: 0;
   margin: 0;
-  min-height: 36px;
+  min-height: 34px;
 }
 .sidecol .bots-col .board-head .board-title {
   order: 0;
+  margin: 0;
+  white-space: nowrap;
+  flex: none;
 }
 .sidecol .bots-col .board-head .spacer {
   order: 1;
   flex: 1;
+  min-width: 4px;
 }
 .sidecol .bots-col .board-head .side-fold {
   order: 2;
@@ -333,14 +386,19 @@
 .sidecol .bots-col .board-head > .icon-btn:not(.side-fold) {
   order: 3;
 }
+.sidecol .bots-col .board-head .icon-btn,
+.sidecol .bots-col .board-head .side-fold,
+.sidecol .bots-col .board-head .link-button {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+}
 .sidecol .bots-col .board-head .link-button {
   order: 4;
-  width: 36px;
-  height: 36px;
   padding: 0;
   justify-content: center;
-  border-radius: 10px;
   color: var(--muted);
+  flex: none;
 }
 .sidecol .bots-col .board-head .link-button:hover {
   background: var(--hover);
@@ -354,13 +412,25 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.sidecol .bots-col .board-head .chip-row {
-  order: 5;
-  flex-basis: 100%;
-  padding: 6px 0 2px;
+.sidecol .bots-col .bots-head .chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0;
 }
 .sidecol .bots-col .bots-search {
-  margin: 0 4px 4px 6px;
+  margin: 0;
+}
+.sidecol .bots-col .bots-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 4px 8px 2px;
+  scrollbar-width: thin;
 }
 .sidecol .bots-col .group.bots,
 :root[data-backdrop]:not([data-backdrop="clean"]) .sidecol .bots-col .group.bots {
@@ -406,44 +476,108 @@
   background: none;
 }
 .sidecol .bots-col .botcard > .bot-avatar {
-  width: 40px !important;
-  height: 40px !important;
+  width: 38px !important;
+  height: 38px !important;
 }
 .sidecol .bots-col .botcard-top strong {
-  font-size: calc(14px * var(--text-scale));
-  font-weight: 600;
+  font-size: calc(14.5px * var(--text-scale));
+  font-weight: 700;
+}
+.sidecol .bots-col .botcard-top time {
+  transition: opacity 0.12s ease;
 }
 .sidecol .bots-col .botcard-wrap > .menu-button {
   position: absolute;
-  right: 4px;
-  top: 50%;
-  transform: translateY(-50%);
+  right: 6px;
+  top: 5px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
   opacity: 0;
+  pointer-events: none;
   background: var(--ground);
+  transition: opacity 0.12s ease;
 }
 .sidecol .bots-col .botcard-wrap:hover > .menu-button,
+.sidecol .bots-col .botcard-wrap:focus-within > .menu-button,
 .sidecol .bots-col .botcard-wrap > .menu-button:focus-visible,
 .sidecol .bots-col .botcard-wrap > .menu-button[aria-expanded="true"] {
   opacity: 1;
+  pointer-events: auto;
+}
+.sidecol .bots-col .botcard-wrap:hover .botcard-top time,
+.sidecol .bots-col .botcard-wrap:focus-within .botcard-top time,
+.sidecol .bots-col .botcard-wrap:has(> .menu-button[aria-expanded="true"]) .botcard-top time {
+  opacity: 0;
+}
+@media (hover: none) {
+  .sidecol .bots-col .botcard-wrap > .menu-button {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .sidecol .bots-col .botcard-wrap .botcard-top {
+    padding-right: 30px;
+  }
+  .sidecol .bots-col .botcard-wrap:hover .botcard-top time,
+  .sidecol .bots-col .botcard-wrap:focus-within .botcard-top time {
+    opacity: 1;
+  }
 }
 .sidecol .bots-col .botcard-wrap.selected {
   background: var(--raised);
   box-shadow: var(--shadow);
 }
 .sidecol .bots-col .botcard-wrap.selected > .menu-button {
+  top: 8px;
+  right: 8px;
   background: var(--raised);
 }
 .sidecol .bots-col .botcard-wrap.selected .botcard {
+  flex-direction: column;
+  align-items: stretch;
   padding: 12px;
-  gap: 12px;
+  gap: 8px;
 }
-.sidecol .bots-col .botcard-wrap.selected .botcard > .bot-avatar {
-  width: 60px !important;
-  height: 60px !important;
+.sidecol .bots-col .botcard-wrap.selected .botcard-hero-top > .bot-avatar {
+  width: 52px !important;
+  height: 52px !important;
 }
 .sidecol .bots-col .botcard-wrap.selected .botcard-top strong {
-  font-size: calc(17px * var(--text-scale));
+  font-size: calc(16.5px * var(--text-scale));
   font-weight: 700;
+}
+.botcard-hero-top {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+.botcard-hero-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.botcard-hero-foot .botcard-state {
+  margin-top: 0;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.botcard-hero-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.botcard-hero-badges .host-chip {
+  max-width: 140px;
+}
+.botcard-hero-badges .botbadge {
+  flex: none;
 }
 .botcard-role,
 .botcard-state {
@@ -1175,12 +1309,12 @@
 /* ---- A smaller window: the column gives the chat some of its room ----------------------------- */
 @media (max-width: 1280px) {
   :root .shell.collapsed.with-side {
-    grid-template-columns: 72px 264px minmax(0, 1fr);
+    grid-template-columns: 72px var(--side-col-width, 284px) minmax(0, 1fr);
   }
 }
 @media (max-width: 900px) {
   :root .shell.collapsed.with-side {
-    grid-template-columns: 72px 232px minmax(0, 1fr);
+    grid-template-columns: 72px var(--side-col-width, 256px) minmax(0, 1fr);
   }
 }
 

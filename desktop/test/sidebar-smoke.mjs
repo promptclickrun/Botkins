@@ -279,13 +279,28 @@ try {
   await page.getByRole("button", { name: "Show your bots", exact: true }).click();
   await expect.poll(folded).toBe(false);
   await expect.poll(railWidth).toBe(72);
-  await expect.poll(columnWidth).toBe(264);
+  await expect.poll(columnWidth).toBe(284);
   await expect.poll(savedMenu).toEqual({ order: kept, collapsed: false, picked: true });
   const bots = page.getByRole("complementary", { name: "Your bots" });
   await expect(bots.getByRole("heading", { name: "Your bots" })).toBeVisible();
   await expect(bots.locator(".botcard-wrap.selected")).toContainText("Pip");
   await expect(botrow).toHaveCount(0);
   await expect(page.locator(".chathead").getByRole("heading", { name: "Pip" })).toBeVisible();
+  // The pinned header never overlaps the scrollable bot list.
+  const headBox = await bots.locator(".bots-head").boundingBox();
+  const scrollBox = await bots.locator(".bots-scroll").boundingBox();
+  assert.ok(headBox && scrollBox && headBox.y + headBox.height <= scrollBox.y + 1, "bots-head overlaps bots-scroll");
+  // Dragging the side-column separator widens the column; double-clicking resets to default.
+  const resizer = bots.getByRole("separator", { name: "Resize side menu" });
+  const rBox = await resizer.boundingBox();
+  assert.ok(rBox, "expected side-column resize handle");
+  await page.mouse.move(rBox.x + rBox.width / 2, rBox.y + rBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(rBox.x + rBox.width / 2 + 76, rBox.y + rBox.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(columnWidth).toBe(360);
+  await resizer.dblclick();
+  await expect.poll(columnWidth).toBe(284);
   await page.mouse.move(600, 420);
   await fits("the column open 1190×830");
   await shot("main-bots");
@@ -349,7 +364,7 @@ try {
   await shot("sidebar-min");
   await page.keyboard.press(MOD + "+b");
   await expect.poll(folded).toBe(false);
-  await expect.poll(columnWidth).toBe(232);
+  await expect.poll(columnWidth).toBe(256);
   await fits("open 760×560");
   assert.ok((await page.locator(".conversation").boundingBox()).width > 300, "the chat has no room beside the column");
   await shot("sidebar-open-min");

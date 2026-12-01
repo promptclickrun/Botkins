@@ -154,6 +154,7 @@
   align-items: center;
 }
 .botcard-top strong {
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -163,8 +164,20 @@
   font-weight: 700;
   color: var(--ink);
 }
+.botcard-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.botcard-meta .botbadge,
 .botcard-top .botbadge {
   flex: none;
+}
+.botcard-meta .host-chip {
+  max-width: 100%;
 }
 .botcard-flag {
   flex: none;
@@ -174,8 +187,9 @@
 .botcard-top time {
   flex: none;
   margin-left: auto;
-  font-size: calc(12.5px * var(--text-scale));
+  font-size: calc(12px * var(--text-scale));
   color: var(--muted);
+  white-space: nowrap;
 }
 .botcard-top time.unread {
   font-weight: 600;
@@ -262,6 +276,17 @@
   width: 28px;
   height: 28px;
   color: var(--faint);
+}
+.botgroup-host {
+  font-size: calc(11px * var(--text-scale));
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 120px;
 }
 .bots-none {
   margin-top: 0;

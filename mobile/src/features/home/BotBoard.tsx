@@ -119,13 +119,11 @@ export function BotRow({ bot, chat, unread, actions }: { bot: Bot; chat?: ChatSu
         style={{ flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: space.lg, paddingVertical: 10 }}
       >
         <BotAvatar bot={bot} state={state} size={AVATAR} />
-        <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-            <T variant="name" numberOfLines={1} style={{ flexShrink: 1 }}>
+            <T variant="name" numberOfLines={1} style={{ flex: 1, minWidth: 0 }}>
               {bot.name}
             </T>
-            {unified && !!bot.hostName && <Badge label={bot.hostName} tone="neutral" />}
-            <View style={{ flex: 1 }} />
             {!!chat && (
               <T variant="footnote" color="muted">
                 {ago(chat.time)}
@@ -138,6 +136,11 @@ export function BotRow({ bot, chat, unread, actions }: { bot: Bot; chat?: ChatSu
             </T>
             {unread && <Dot />}
           </View>
+          {unified && !!bot.hostName && (
+            <View style={{ flexDirection: "row", alignItems: "center", marginTop: 2 }}>
+              <Badge label={bot.hostName} tone="neutral" />
+            </View>
+          )}
         </View>
       </Tap>
     </BotMenu>
