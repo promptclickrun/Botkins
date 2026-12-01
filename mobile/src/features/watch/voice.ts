@@ -4,8 +4,9 @@ import { WatchAudioEndpoint } from "./audio";
 import { lastOrNewChat } from "@/features/open/opening";
 import { LiveSessionController, type LiveSessionState, companionLiveKit, selectedLiveProvider } from "@/features/voice/live/session";
 import { useLiveCall } from "@/features/voice/liveCall";
-import type { WatchVoice } from "./model";
-import { holdBackgroundLink, syncForPush } from "@/state/link";
+import { watchPrimaryBot, watchTalkable, type WatchVoice } from "./model";
+import { usePrefs } from "@/state/prefs";
+import { api, attempt as tryLink, holdBackgroundLink, syncForPush } from "@/state/link";
 import { useApp } from "@/state/store";
 
 type Listener = (voice: WatchVoice) => void;
@@ -37,14 +38,26 @@ function sessionCapability(name: string) {
   return !!useApp.getState().parts.meta?.capabilities.includes(name);
 }
 
-/** Starts the selected full live provider for the primary Botkin's latest chat. */
-export async function startWatchVoice() {
+/**
+ * Where a Watch call talks: `chatId` is a session picked on the Watch, `fresh` a new chat with the
+ * primary Watch Botkin. Neither (an older Watch): the primary Botkin's latest chat.
+ */
+export type WatchVoiceTarget = { chatId?: string; fresh?: boolean };
+
+/** The primary Watch Botkin of the computer in use (Settings › Apple Watch). */
+export function watchPrimaryOf(state = useApp.getState()) {
+  const host = state.pairing?.serverId;
+  return watchPrimaryBot(state.parts.bots, host ? usePrefs.getState().watchPrimary[host] : undefined);
+}
+
+/** Starts the selected full live provider in the target chat. */
+export async function startWatchVoice(target: WatchVoiceTarget = {}) {
   if (current.status === "connecting" || controller) return;
   const attempt = ++generation;
   update({ status: "connecting", sessionId: undefined, chatId: undefined, problem: undefined });
   const releaseHold = holdBackgroundLink("watch");
   try {
-    await connect(attempt);
+    await connect(attempt, target);
   } catch (error) {
     if (attempt === generation) endWatchVoice(error instanceof Error ? error.message : "The Watch call could not start.");
   } finally {
@@ -54,7 +67,7 @@ export async function startWatchVoice() {
   }
 }
 
-async function connect(attempt: number) {
+async function connect(attempt: number, target: WatchVoiceTarget) {
   if (useLiveCall.getState().call) throw new Error("A live voice call is already open on iPhone. End it there before starting from Watch.");
   // A suspended phone can still show "online" for a dead path. Let a fresh sync reconnect before
   // starting a chat or a voice session, since either write can take effect even if its reply is lost.
@@ -64,11 +77,13 @@ async function connect(attempt: number) {
   const computer = state.pairing?.serverId;
   if (!computer) throw new Error("Pair Botkins with a computer first.");
   if (!synced) throw new Error("Your computer can't be reached right now.");
-  const bot = state.parts.bots?.find((item) => !item.hidden);
-  if (!bot) throw new Error("Add a Botkin before starting a Watch call.");
+  const picked = target.chatId ? state.parts.chats?.find((item) => item.id === target.chatId) : undefined;
+  if (target.chatId && (!picked || !watchTalkable(picked))) throw new Error("That chat can't take a Watch call. Pick another.");
+  const bot = picked ? state.parts.bots?.find((item) => item.id === picked.botId && !item.hidden) : watchPrimaryOf(state);
+  if (!bot) throw new Error(picked ? "That chat's Botkin is no longer available." : "Add a Botkin before starting a Watch call.");
   const provider = selectedLiveProvider(bot.id);
   if (!provider) throw new Error("Pick a live voice in Settings › Voice.");
-  const chatId = await lastOrNewChat(bot.id);
+  const chatId = picked ? picked.id : target.fresh ? await tryLink(api.createChat(bot.id)) : await lastOrNewChat(bot.id);
   if (generation !== attempt || useApp.getState().pairing?.serverId !== computer) return;
   if (!chatId) throw new Error("A chat could not be opened.");
   const id = `watch-${computer}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;

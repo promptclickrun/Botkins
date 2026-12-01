@@ -1,4 +1,5 @@
-// Keeps the native companion Watch in step with the selected computer and primary Botkin. It reads
+// Keeps the native companion Watch in step with the selected computer, its primary Watch Botkin
+// (Settings › Apple Watch) and the recent sessions of every visible Botkin. It reads
 // only one bounded chat page and never registers that page as a visible iPhone chat.
 import { WatchCompanion } from "../../modules/botkins-watch";
 import { chatForTap } from "@/features/chat/habits";
@@ -6,6 +7,7 @@ import { chatActivity } from "./sessionActivity";
 import type { ChatSummary } from "@/link/types";
 import { showChat } from "@/features/open/opening";
 import { encodeWatchSnapshot, parseWatchCommand, WATCH_MESSAGE_LIMIT, watchSnapshotOf, type WatchVoice } from "@/features/watch/model";
+import { usePrefs } from "./prefs";
 import {
   endWatchVoice,
   interruptWatchVoice,
@@ -14,6 +16,7 @@ import {
   releaseWatchVoice,
   startWatchVoice,
   subscribeWatchVoice,
+  watchPrimaryOf,
   watchVoiceState,
 } from "@/features/watch/voice";
 import { api, holdBackgroundLink, syncForPush } from "./link";
@@ -41,23 +44,31 @@ let selection: {
   bots?: PhoneParts["bots"];
   chats?: PhoneParts["chats"];
   voiceChat?: string;
+  primary?: string;
   chat: ChatSummary | null;
 } | undefined;
 
+function primaryId() {
+  const host = useApp.getState().pairing?.serverId;
+  return host ? usePrefs.getState().watchPrimary[host] : undefined;
+}
+
+/** The chat the Watch shows: the call's chat while one is open, else the primary Botkin's latest. */
 function selectedChat(): ChatSummary | null {
   const { bots, chats } = useApp.getState().parts;
   const voiceChat = watchVoiceState().chatId;
-  if (selection && selection.bots === bots && selection.chats === chats && selection.voiceChat === voiceChat) return selection.chat;
-  const bot = bots?.find((item) => !item.hidden);
+  const primary = primaryId();
+  if (selection && selection.bots === bots && selection.chats === chats && selection.voiceChat === voiceChat && selection.primary === primary) return selection.chat;
+  const bot = watchPrimaryOf();
   let chat: ChatSummary | undefined;
-  if (bot && chats) {
-    if (voiceChat) chat = chats.find((item) => item.id === voiceChat && item.botId === bot.id);
-    if (!chat) {
+  if (chats) {
+    if (voiceChat) chat = chats.find((item) => item.id === voiceChat);
+    if (!chat && bot) {
       const latest = chatForTap(chats, bot.id, "latest");
       if (latest) chat = chats.find((item) => item.id === latest.id);
     }
   }
-  selection = { bots, chats, voiceChat, chat: chat ?? null };
+  selection = { bots, chats, voiceChat, primary, chat: chat ?? null };
   return selection.chat;
 }
 
@@ -82,6 +93,7 @@ function publish(durable = true) {
     revision: revision + 1,
     voice,
     chatId: voice.chatId ?? selectedChat()?.id,
+    primaryId: primaryId(),
   });
   if (!state.pairing) {
     if (!cleared) {
@@ -175,7 +187,7 @@ function onCommand(value: unknown, commandRevision?: number, sessionId?: string)
   }
   switch (command.command) {
     case "startVoice":
-      void startWatchVoice();
+      void startWatchVoice({ chatId: command.chatId, fresh: command.fresh });
       return;
     case "mute":
       muteWatchVoice(command.value);
@@ -250,6 +262,11 @@ export async function startWatchCompanion() {
       publishSoon(true);
     }),
   );
+  stops.push(usePrefs.subscribe((prefs, before) => {
+    if (prefs.watchPrimary === before.watchPrimary || !installed) return;
+    void refreshPage(false, true);
+    publishSoon(true);
+  }));
   let previousVoice: WatchVoice | undefined;
   let previousChat = selectedChat();
   stops.push(
@@ -280,7 +297,7 @@ export async function startWatchCompanion() {
       const milestone = selectionChanged || state.link !== before.link || (activityChanged &&
         (activity === "waiting" || oldActivity === "waiting" || activity === "needs-input" || oldActivity === "needs-input" || activity === "idle" || oldActivity === "idle"));
       if (selectionChanged || selected?.count !== beforeSelected?.count || state.link !== before.link) void refreshPage(false, milestone);
-      if (milestone || activityChanged || selected !== beforeSelected || state.parts.bots !== before.parts.bots ||
+      if (milestone || activityChanged || selected !== beforeSelected || state.parts.bots !== before.parts.bots || state.parts.chats !== before.parts.chats ||
           (id && (state.chats[id] !== before.chats[id] || state.texts[id]?.stream !== before.texts[id]?.stream))) publishSoon(milestone);
     }),
   );

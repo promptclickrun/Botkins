@@ -28,10 +28,12 @@ test("Watch ignores other chats, paces its selected stream by reachability, and 
       return { remove() {} };
     },
   } });
+  standIn("../src/state/prefs", { usePrefs: { getState: () => ({ watchPrimary: {} }), subscribe: () => () => {} } });
   standIn("../src/features/open/opening", {});
   standIn("../src/features/watch/voice", {
     watchVoiceState: () => ({ status: "idle", muted: false, push: false, level: 0 }),
     subscribeWatchVoice: () => () => {},
+    watchPrimaryOf: () => (load("../src/state/store").useApp.getState().parts.bots ?? []).find((bot: any) => !bot.hidden),
     endWatchVoice() {},
   });
   let reads = 0;
@@ -93,10 +95,12 @@ test("Watch startVoice and refresh commands bypass stale revision filtering and 
       return { remove() {} };
     },
   } });
+  standIn("../src/state/prefs", { usePrefs: { getState: () => ({ watchPrimary: {} }), subscribe: () => () => {} } });
   standIn("../src/features/open/opening", {});
   standIn("../src/features/watch/voice", {
     watchVoiceState: () => ({ status: "idle", muted: false, push: false, level: 0 }),
     subscribeWatchVoice: () => () => {},
+    watchPrimaryOf: () => (load("../src/state/store").useApp.getState().parts.bots ?? []).find((bot: any) => !bot.hidden),
     startWatchVoice: async () => { voiceStarts++; },
     endWatchVoice() {},
   });

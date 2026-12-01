@@ -76,10 +76,12 @@ export type Prefs = {
   threadsMenuWidth: number | null;
   /** Which view opens by default on the Automations page: Routines or Workflows. */
   automationsDefault: AutomationsView;
+  /** The Botkin that Start session on the Apple Watch talks to, for each computer (serverId → bot id). Missing: the first visible bot. */
+  watchPrimary: Record<string, string>;
 };
 export type AutomationsView = "routines" | "workflows";
 export type PanelPin = { spaceId: string; panelId: string };
-const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, textSize: 16, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, foldedProviders: [], toldNotices: [], bar: USUAL_BAR, allOrder: [], allHidden: [], homeBot: null, carouselOrders: {}, nameTag: true, mainChat: "carousel", openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null, automationsDefault: "routines" };
+const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, textSize: 16, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, foldedProviders: [], toldNotices: [], bar: USUAL_BAR, allOrder: [], allHidden: [], homeBot: null, carouselOrders: {}, nameTag: true, mainChat: "carousel", openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null, automationsDefault: "routines", watchPrimary: {} };
 
 export const usePrefs = create<Prefs>(() => defaults);
 
@@ -142,6 +144,9 @@ export function readPrefs(saved: Record<string, unknown>): Prefs {
         ? Math.round(Math.max(200, Math.min(600, saved.threadsMenuWidth)))
         : defaults.threadsMenuWidth,
     automationsDefault: saved.automationsDefault === "workflows" ? "workflows" : defaults.automationsDefault,
+    watchPrimary: saved.watchPrimary && typeof saved.watchPrimary === "object" && !Array.isArray(saved.watchPrimary)
+      ? Object.fromEntries(Object.entries(saved.watchPrimary).filter(([host, bot]) => isId(host) && isId(bot)).slice(0, 50)) as Record<string, string>
+      : {},
   };
 }
 

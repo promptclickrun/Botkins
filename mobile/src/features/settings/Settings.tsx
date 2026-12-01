@@ -29,12 +29,13 @@ import {
   UserRound,
   Users,
   UsersRound,
+  Watch,
   Wrench,
   X,
   Boxes,
 } from "lucide-react-native";
 import { type ReactNode, useState } from "react";
-import { Alert, ScrollView, TextInput, View } from "react-native";
+import { Alert, Platform, ScrollView, TextInput, View } from "react-native";
 import type { Preferences } from "@/link/types";
 import { usePart, useProviders, useSettings, useSkills } from "@/state/hooks";
 import { setSettingsHost, unpair } from "@/state/link";
@@ -251,6 +252,7 @@ export default function Settings() {
       rows: [
         row("tabs", "Tabs", <Row leading={<IconTile icon={PanelBottom} color={brand.rose} />} title="Tabs" chevron onPress={go("/settings/tabs")} />, { words: "tab bar order pin all" }),
         row("device", "Device access", <Row leading={<IconTile icon={Smartphone} color={brand.rose} />} title="Device access" chevron onPress={go("/tools/device")} />, { words: "calendar contacts health location photos music mail" }),
+        ...(Platform.OS === "ios" ? [row("watch", "Apple Watch", <Row leading={<IconTile icon={Watch} color={brand.rose} />} title="Apple Watch" subtitle="Primary agent for voice" chevron onPress={go("/settings/watch")} />, { subtitle: "Primary agent for voice", words: "watch watchos wrist voice primary agent bot session" })] : []),
       ],
     },
     {

@@ -12,103 +12,267 @@ struct BotkinsWatchApp: App {
   }
 }
 
+/// Three places, one primary action each, and nothing drawn under the clock: Home (Start session with
+/// the primary Botkin), Sessions (recent chats of every Botkin, a swipe or Crown turn away) and, while
+/// a call is open, the call with its transcript one page below.
 struct WatchHome: View {
+  @EnvironmentObject private var session: WatchSession
+  @State private var showingProblem = false
+
+  private var problem: String? { session.issue ?? session.voice.problem }
+
+  var body: some View {
+    NavigationStack {
+      if let bot = session.snapshot.bot {
+        if session.voice.active {
+          CallPages(fallback: bot)
+        } else {
+          TabView {
+            HomePage(bot: bot)
+              .navigationTitle("Botkins")
+            SessionsPage()
+              .navigationTitle("Sessions")
+          }
+          .tabViewStyle(.verticalPage)
+        }
+      } else {
+        SetupPage()
+      }
+    }
+    .task { session.refresh() }
+    .onChange(of: problem, initial: true) { _, value in
+      showingProblem = value != nil
+    }
+    .alert("Watch voice", isPresented: $showingProblem) {
+      Button("OK") {}
+    } message: {
+      Text(problem ?? "")
+    }
+  }
+}
+
+private struct SetupPage: View {
+  @EnvironmentObject private var session: WatchSession
+
+  var body: some View {
+    ScrollView {
+      VStack(spacing: 10) {
+        Image(systemName: "iphone.gen2")
+          .font(.system(size: 30))
+          .foregroundStyle(.orange)
+        Text("Open Botkins")
+          .font(.headline)
+        Text(session.snapshot.computer == nil ? "Pair with a computer on your iPhone." : "Your Botkins are loading.")
+          .font(.footnote)
+          .foregroundStyle(.secondary)
+          .multilineTextAlignment(.center)
+        Button("Refresh") { session.refresh() }
+          .buttonStyle(.bordered)
+      }
+      .frame(maxWidth: .infinity)
+    }
+    .navigationTitle("Botkins")
+  }
+}
+
+private struct HomePage: View {
+  @EnvironmentObject private var session: WatchSession
+  let bot: WatchBot
+
+  private var online: Bool { session.reachable && session.snapshot.computer?.online == true }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      Spacer(minLength: 0)
+      Button { session.refresh() } label: {
+        BotkinFace(look: bot.look, size: 72)
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel("Refresh \(bot.name)")
+      Text(bot.name)
+        .font(.headline)
+        .lineLimit(1)
+        .padding(.top, 4)
+      HStack(spacing: 4) {
+        Circle()
+          .fill(online ? Color.green : Color.secondary)
+          .frame(width: 6, height: 6)
+        Text(session.snapshot.computer?.name ?? "Phone unavailable")
+          .lineLimit(1)
+      }
+      .font(.caption2)
+      .foregroundStyle(.secondary)
+      Spacer(minLength: 6)
+      Button {
+        session.startVoice()
+      } label: {
+        Label("Start session", systemImage: "mic.fill")
+          .font(.body.weight(.semibold))
+          .frame(maxWidth: .infinity)
+      }
+      .buttonStyle(.borderedProminent)
+      .tint(.orange)
+      .foregroundStyle(.black)
+      .disabled(!session.reachable)
+      .accessibilityHint("Starts voice in a new chat with \(bot.name)")
+    }
+    .padding(.horizontal, 4)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+}
+
+private struct SessionsPage: View {
   @EnvironmentObject private var session: WatchSession
 
   var body: some View {
     Group {
-      if let bot = session.snapshot.bot {
-        ConversationView(bot: bot)
-      } else {
-        VStack(spacing: 10) {
-          Image(systemName: "iphone.gen2")
-            .font(.system(size: 34))
-            .foregroundStyle(.orange)
-          Text("Open Botkins")
-            .font(.headline)
-          Text(session.snapshot.computer == nil ? "Pair with a computer on your iPhone." : "The primary Botkin is loading.")
+      if let rows = session.snapshot.sessions {
+        if rows.isEmpty {
+          Text("No recent chats yet. Start a session to make one.")
             .font(.footnote)
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
-          Button("Refresh") { session.refresh() }
-            .buttonStyle(.bordered)
-        }
-        .padding()
-      }
-    }
-    .task { session.refresh() }
-  }
-}
-
-private struct ConversationView: View {
-  @EnvironmentObject private var session: WatchSession
-  let bot: WatchBot
-
-  @State private var showingChat = false
-
-  var body: some View {
-    NavigationStack {
-      VStack(spacing: 2) {
-        Button {
-          showingChat = true
-        } label: {
-          Label("Chat", systemImage: "chevron.down")
-            .font(.caption)
-        }
-        .buttonStyle(.plain)
-        Spacer(minLength: 0)
-        Header(bot: bot)
-        Spacer(minLength: 0)
-        VoiceDock()
-      }
-      .padding(.horizontal, 5)
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .contentShape(Rectangle())
-      .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { drag in
-        if drag.translation.height > 30 && drag.translation.height > abs(drag.translation.width) {
-          showingChat = true
-        }
-      })
-      .navigationDestination(isPresented: $showingChat) {
-        if let chat = session.snapshot.chat {
-          Conversation(chat: chat)
-            .navigationTitle(chat.title)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-          Text("No chat yet")
+          List(rows) { row in
+            Button {
+              session.startVoice(chatId: row.id)
+            } label: {
+              SessionRow(row: row, bot: session.snapshot.botFor(row.botId))
+            }
+            .disabled(!session.reachable)
+            .accessibilityHint("Starts voice in this chat")
+          }
         }
+      } else {
+        Text("Update Botkins on your iPhone to pick a session here.")
+          .font(.footnote)
+          .foregroundStyle(.secondary)
+          .multilineTextAlignment(.center)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     }
   }
 }
 
-private struct Header: View {
-  @EnvironmentObject private var session: WatchSession
-  let bot: WatchBot
+private struct SessionRow: View {
+  let row: WatchSessionRow
+  let bot: WatchBot?
 
   var body: some View {
     HStack(spacing: 8) {
-      Button {
-        if session.voice.status == "talking" { session.interrupt() }
-        else { session.refresh() }
-      } label: {
-        BotkinFace(look: bot.look, size: 38, talking: session.voice.status == "talking")
+      if let bot {
+        BotkinFace(look: bot.look, size: 30)
       }
-      .buttonStyle(.plain)
-      .accessibilityLabel(session.voice.status == "talking" ? "Interrupt \(bot.name)" : "Refresh \(bot.name)")
       VStack(alignment: .leading, spacing: 1) {
-        Text(bot.name).font(.headline).lineLimit(1)
-        Text(session.snapshot.computer?.name ?? "Phone unavailable")
+        Text(row.title)
+          .font(.footnote.weight(.semibold))
+          .lineLimit(1)
+        Text([bot?.name, row.activity.isEmpty ? shortAge(row.updatedAt) : row.activity].compactMap { $0 }.joined(separator: " · "))
           .font(.caption2)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(row.activity.isEmpty ? Color.secondary : Color.orange)
           .lineLimit(1)
       }
-      Spacer(minLength: 2)
-      Circle()
-        .fill(session.reachable && session.snapshot.computer?.online == true ? Color.green : Color.secondary)
-        .frame(width: 6, height: 6)
+      Spacer(minLength: 0)
     }
-    .padding(.horizontal, 4)
-    .padding(.vertical, 3)
+    .padding(.vertical, 2)
+  }
+}
+
+/// "now", "5m", "3h", "2d": short enough for one Watch line.
+private func shortAge(_ millis: Double) -> String {
+  let seconds = max(0, Date().timeIntervalSince1970 - millis / 1000)
+  if seconds < 60 { return "now" }
+  if seconds < 3600 { return "\(Int(seconds / 60))m" }
+  if seconds < 86_400 { return "\(Int(seconds / 3600))h" }
+  return "\(Int(seconds / 86_400))d"
+}
+
+private struct CallPages: View {
+  @EnvironmentObject private var session: WatchSession
+  let fallback: WatchBot
+
+  private var chat: WatchChat? {
+    guard let chat = session.snapshot.chat, chat.id == session.voice.chatId else { return nil }
+    return chat
+  }
+
+  private var bot: WatchBot { session.snapshot.botFor(chat?.botId) ?? fallback }
+
+  var body: some View {
+    TabView {
+      CallPage(bot: bot)
+        .navigationTitle(bot.name)
+      Group {
+        if let chat {
+          Conversation(chat: chat)
+        } else {
+          Text("The transcript shows here once the chat starts.")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+      }
+      .navigationTitle("Transcript")
+    }
+    .tabViewStyle(.verticalPage)
+  }
+}
+
+private struct CallPage: View {
+  @EnvironmentObject private var session: WatchSession
+  let bot: WatchBot
+  @State private var holding = false
+
+  private var voice: WatchVoice { session.voice }
+
+  var body: some View {
+    VStack(spacing: 4) {
+      Spacer(minLength: 0)
+      Button {
+        if voice.status == "talking" { session.interrupt() }
+      } label: {
+        BotkinFace(look: bot.look, size: 56, talking: voice.status == "talking")
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(voice.status == "talking" ? "Interrupt \(bot.name)" : bot.name)
+      if voice.push {
+        PressToTalk(holding: $holding)
+          .padding(.horizontal, 12)
+      } else {
+        Wave(level: voice.level, active: voice.status == "talking")
+      }
+      Text(session.audioPaused ? "Call paused" : voice.label)
+        .font(.caption2.weight(.semibold))
+        .foregroundStyle(voice.status == "talking" ? .orange : .secondary)
+        .lineLimit(1)
+      Spacer(minLength: 4)
+      HStack(spacing: 12) {
+        Button {
+          session.mute(!voice.muted)
+        } label: {
+          Image(systemName: voice.muted ? "mic.slash.fill" : "mic.fill")
+            .font(.title3)
+            .frame(width: 44, height: 44)
+        }
+        .buttonStyle(.plain)
+        .background(Circle().fill(voice.muted ? Color.white.opacity(0.35) : Color.white.opacity(0.14)))
+        .accessibilityLabel(voice.muted ? "Unmute" : "Mute")
+
+        Button {
+          session.endVoice()
+        } label: {
+          Image(systemName: "phone.down.fill")
+            .font(.title3)
+            .frame(width: 44, height: 44)
+        }
+        .buttonStyle(.plain)
+        .background(Circle().fill(Color.red))
+        .accessibilityLabel("End session")
+      }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 }
 
@@ -152,80 +316,6 @@ private struct MessageBubble: View {
         .background(message.who == "you" ? Color.orange.opacity(0.22) : Color.white.opacity(0.075))
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
       if message.who != "you" { Spacer(minLength: 18) }
-    }
-  }
-}
-
-private struct VoiceDock: View {
-  @EnvironmentObject private var session: WatchSession
-  @State private var holding = false
-  @State private var showingProblem = false
-
-  private var problem: String? { session.issue ?? voice.problem }
-
-  private var voice: WatchVoice { session.voice }
-
-  var body: some View {
-    VStack(spacing: 5) {
-      if problem != nil {
-        Button("Call details") { showingProblem = true }
-          .font(.caption2)
-          .buttonStyle(.plain)
-      } else {
-        Text(session.audioPaused ? "Call paused" : voice.label)
-          .font(.caption2.weight(.semibold))
-          .foregroundStyle(voice.status == "talking" ? .orange : .secondary)
-          .lineLimit(1)
-      }
-
-      if voice.active {
-        HStack(spacing: 7) {
-          Button {
-            session.mute(!voice.muted)
-          } label: {
-            Image(systemName: voice.muted ? "mic.slash.fill" : "mic.fill")
-          }
-          .buttonStyle(.bordered)
-          .tint(voice.muted ? .gray : .blue)
-          .frame(width: 40)
-
-          if voice.push {
-            PressToTalk(holding: $holding)
-              .frame(maxWidth: .infinity)
-          } else {
-            Wave(level: voice.level, active: voice.status == "talking")
-              .frame(maxWidth: .infinity)
-          }
-
-          Button(role: .destructive) {
-            session.endVoice()
-          } label: {
-            Image(systemName: "phone.down.fill")
-          }
-          .buttonStyle(.bordered)
-          .frame(width: 40)
-        }
-      } else {
-        Button {
-          session.startVoice()
-        } label: {
-          Label("Talk to \(session.snapshot.bot?.name ?? "Botkin")", systemImage: "mic.fill")
-            .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.borderedProminent)
-        .tint(.orange)
-        .disabled(!session.reachable || session.snapshot.bot == nil)
-      }
-    }
-    .padding(.top, 3)
-    .padding(.bottom, 2)
-    .onChange(of: problem, initial: true) { _, value in
-      showingProblem = value != nil
-    }
-    .alert("Watch voice", isPresented: $showingProblem) {
-      Button("OK") {}
-    } message: {
-      Text(problem ?? "")
     }
   }
 }

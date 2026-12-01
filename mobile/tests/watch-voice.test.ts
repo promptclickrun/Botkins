@@ -151,6 +151,7 @@ test("startWatchVoice acquires the hold and refreshes the link even with a cache
   const chat = { id: "chat-1", botId: "bot-1", title: "Chat", count: 0, time: 1 };
   const { useApp } = load("../src/state/store");
   let canSync = true;
+  let synced: { bots: unknown[]; chats: unknown[] } = { bots: [bot], chats: [chat] };
   useApp.setState({
     booted: true,
     pairing: { serverId: "host-1", name: "Mac" },
@@ -164,11 +165,18 @@ test("startWatchVoice acquires the hold and refreshes the link even with a cache
     syncForPush: async () => {
       events.push("syncForPush");
       if (!canSync) return false;
-      useApp.setState({ link: "online", parts: { bots: [bot], chats: [chat] } });
+      useApp.setState({ link: "online", parts: synced });
       return true;
     },
-    api: {},
+    api: {
+      createChat: async (botId: string) => {
+        events.push(`createChat:${botId}`);
+        return "chat-new";
+      },
+    },
+    attempt: <T,>(value: Promise<T>) => value,
   });
+  standIn("../src/state/prefs", { usePrefs: { getState: () => ({ watchPrimary: {} }) } });
   standIn("../src/features/open/opening", {
     lastOrNewChat: async (botId: string) => {
       events.push(`lastOrNewChat:${botId}`);
@@ -224,6 +232,22 @@ test("startWatchVoice acquires the hold and refreshes the link even with a cache
     ], link);
     endWatchVoice();
   }
+
+  const other = { ...bot, id: "bot-2", name: "Glory" };
+  const otherChat = { ...chat, id: "chat-2", botId: other.id, count: 4 };
+  synced = { bots: [bot, other], chats: [chat, otherChat] };
+  events.length = 0;
+  await startWatchVoice({ fresh: true });
+  assert.equal(watchVoiceState().chatId, "chat-new");
+  assert.ok(events.includes("createChat:bot-1") && !events.some((event) => event.startsWith("lastOrNewChat")));
+  endWatchVoice();
+
+  events.length = 0;
+  await startWatchVoice({ chatId: otherChat.id });
+  assert.equal(watchVoiceState().chatId, otherChat.id);
+  assert.ok(events.includes("selectedLiveProvider:bot-2"));
+  assert.ok(!events.some((event) => event.startsWith("createChat") || event.startsWith("lastOrNewChat")));
+  endWatchVoice();
 
   canSync = false;
   events.length = 0;

@@ -61,7 +61,8 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
     send(["command": "openOnPhone", "chatId": chat.id])
   }
 
-  func startVoice() {
+  /// `chatId`: talk in a session picked on the Watch. Neither: a new chat with the primary Botkin.
+  func startVoice(chatId: String? = nil) {
     issue = nil
     Task { [weak self] in
       guard await AVAudioApplication.requestRecordPermission() else {
@@ -72,13 +73,15 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
       self.localVoice = WatchVoice(
         status: "connecting",
         sessionId: nil,
-        chatId: self.snapshot.chat?.id,
+        chatId: chatId,
         muted: false,
         push: self.snapshot.voice.push,
         problem: nil,
         level: 0
       )
-      self.send(["command": "startVoice"], onFailure: { [weak self] in
+      var command: [String: Any] = ["command": "startVoice"]
+      if let chatId { command["chatId"] = chatId } else { command["fresh"] = true }
+      self.send(command, onFailure: { [weak self] in
         if self?.activeSessionId == nil, self?.localVoice?.status == "connecting" {
           self?.localVoice = nil
         }

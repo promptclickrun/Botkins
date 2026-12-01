@@ -603,6 +603,7 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
     guard let command = message["command"] as? String else { return }
     var value: [String: Any] = ["command": command]
     if let flag = message["value"] as? Bool { value["value"] = flag }
+    if message["fresh"] as? Bool == true { value["fresh"] = true }
     if let chat = message["chatId"] as? String, !chat.isEmpty, chat.count <= 200 { value["chatId"] = chat }
     var event: [String: Any] = ["command": value]
     if let revision = message["revision"] as? NSNumber { event["revision"] = revision.int64Value }
