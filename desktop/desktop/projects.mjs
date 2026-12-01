@@ -35,7 +35,7 @@ export const SAFE = [
 export const ENV = { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_LITERAL_PATHSPECS: "1", GIT_TERMINAL_PROMPT: "0", GIT_PAGER: "cat" };
 
 async function raw(cwd, args) {
-  return run("git", ["-C", cwd, ...args], { maxBuffer: 16 * 1024 * 1024, timeout: 20000, env: ENV });
+  return run("git", ["-C", cwd, ...args], { maxBuffer: 16 * 1024 * 1024, timeout: 20000, env: ENV, windowsHide: true });
 }
 /**
  * Overrides every filter driver and merge driver the repository's config names, so reading status, checking

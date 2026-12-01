@@ -186,6 +186,7 @@ export class WorkflowGithubAuth {
             timeout: opts.timeout ?? 15_000,
             maxBuffer: opts.maxBuffer ?? 1024 * 1024,
             env: ghProcessEnv(this.searchPath),
+            windowsHide: true,
           });
           return { ok: true, stdout: res.stdout || "", stderr: res.stderr || "" };
         } catch (err) {
@@ -335,7 +336,7 @@ export class WorkflowGithubAuth {
       "repo,read:org",
     ];
 
-    const child = this.spawnGh(bin, args, { stdio: ["pipe", "pipe", "pipe"], env });
+    const child = this.spawnGh(bin, args, { stdio: ["pipe", "pipe", "pipe"], env, windowsHide: true });
     this.child = child;
 
     let combined = "";
@@ -559,6 +560,7 @@ export function createDefaultGithubPoller(auth, options = {}) {
       timeout: 20_000,
       maxBuffer: 2 * 1024 * 1024,
       env: ghProcessEnv(searchPath),
+      windowsHide: true,
     });
     return JSON.parse(stdout || "[]");
   };

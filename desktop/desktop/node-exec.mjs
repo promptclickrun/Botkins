@@ -569,6 +569,7 @@ export function runBoundExec(approvedBinding, { timeoutMs = DEFAULT_TIMEOUT_MS, 
     shell: false,
     detached: process.platform !== "win32",
     stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
   });
 
   const stdoutBuf = { chunks: [], bytes: 0, truncated: false };

@@ -69,6 +69,7 @@ try {
     env: environment,
     shell: false,
     stdio: ["pipe", "pipe", "pipe"],
+    windowsHide: true,
   });
 } catch {
   process.exit(1);

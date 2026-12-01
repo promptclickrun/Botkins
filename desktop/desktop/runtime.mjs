@@ -110,7 +110,7 @@ export function trialGitHub() {
   if (!token) {
     for (const gh of ["gh", "/opt/homebrew/bin/gh", "/usr/local/bin/gh"]) {
       try {
-        token = execFileSync(gh, ["auth", "token"], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+        token = execFileSync(gh, ["auth", "token"], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"], windowsHide: true }).trim();
         if (token) break;
       } catch {
         // Not installed there, or not signed in.
