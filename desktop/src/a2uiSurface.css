@@ -941,6 +941,73 @@
   font-weight: 500;
 }
 
+/* NutritionFacts: printed-label look in every theme (white stock, black ink). */
+.a2ui-nf {
+  display: flex;
+  flex-direction: column;
+  max-width: 420px;
+  padding: 10px 14px 12px;
+  border: 1.5px solid #111;
+  border-radius: 6px;
+  background: #fff;
+  color: #111;
+  font-family: "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  font-size: calc(14px * var(--text-scale, 1));
+  line-height: 1.3;
+}
+.a2ui-nf-title {
+  margin: 0 0 2px;
+  font-size: calc(30px * var(--text-scale, 1));
+  font-weight: 900;
+  letter-spacing: -0.5px;
+  line-height: 1.05;
+}
+.a2ui-nf-line { padding: 1px 0; }
+.a2ui-nf-serving,
+.a2ui-nf-calories,
+.a2ui-nf-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+.a2ui-nf-serving {
+  padding-top: 2px;
+  font-weight: 800;
+  font-size: calc(16px * var(--text-scale, 1));
+}
+.a2ui-nf-rule { background: #111; }
+.a2ui-nf-rule.thick { height: 10px; margin: 4px 0 2px; }
+.a2ui-nf-rule.medium { height: 5px; margin: 2px 0; }
+.a2ui-nf-aps { font-weight: 800; font-size: calc(12px * var(--text-scale, 1)); }
+.a2ui-nf-calories {
+  font-weight: 900;
+  font-size: calc(22px * var(--text-scale, 1));
+  line-height: 1;
+}
+.a2ui-nf-calories-value { font-size: calc(36px * var(--text-scale, 1)); }
+.a2ui-nf-dv-head {
+  text-align: right;
+  font-weight: 800;
+  font-size: calc(12px * var(--text-scale, 1));
+  padding: 2px 0 3px;
+  border-bottom: 1px solid #111;
+}
+.a2ui-nf-row {
+  padding: 3px 0;
+  border-bottom: 1px solid #111;
+}
+.a2ui-nf-row.indent-1 { padding-left: 16px; }
+.a2ui-nf-row.indent-2 { padding-left: 32px; }
+.a2ui-nf-row.is-bold .a2ui-nf-row-label { font-weight: 800; }
+.a2ui-nf-row-dv { font-weight: 800; white-space: nowrap; }
+.a2ui-nf-footnote {
+  margin: 4px 0 0;
+  font-size: calc(11px * var(--text-scale, 1));
+  line-height: 1.35;
+}
+
 .a2ui-botkins-card {
   display: flex;
   flex-direction: column;

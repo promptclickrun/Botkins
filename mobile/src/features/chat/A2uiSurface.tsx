@@ -89,6 +89,7 @@ import {
   resolveDynamicString,
   resolveDynamicStringList,
   resolveDynamicValue,
+  resolveNutritionFacts,
   setDataAtPointer,
   summarizeA2uiSurface,
 } from "../../../link-host/a2ui.mjs";
@@ -1371,6 +1372,106 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                 />
               </View>
             )}
+          </View>
+        );
+      }
+      case "NutritionFacts": {
+        const nf = resolveNutritionFacts(comp, dataModel, ctx);
+        const ink = "#111111";
+        const rule = (h: number) => <View style={{ height: h, backgroundColor: ink, marginVertical: h > 6 ? 4 : 2 }} />;
+        const renderRow = (row: (typeof nf.nutrients)[number], i: number, kind: string) => (
+          <View
+            key={`${kind}-${i}`}
+            style={{
+              flexDirection: "row",
+              justifyContent: "space-between",
+              alignItems: "baseline",
+              gap: 12,
+              paddingVertical: 3,
+              paddingLeft: row.indent * 16,
+              borderBottomWidth: 1,
+              borderBottomColor: ink,
+            }}
+          >
+            <T variant="footnote" color={ink} style={{ flex: 1, fontVariant: ["tabular-nums"] }}>
+              <T variant="footnote" color={ink} weight={row.bold ? "800" : undefined}>
+                {row.name}
+              </T>
+              {row.amount ? ` ${row.amount}` : ""}
+            </T>
+            {!!row.dailyValue && (
+              <T variant="footnote" color={ink} weight="800" style={{ fontVariant: ["tabular-nums"] }}>
+                {row.dailyValue}
+              </T>
+            )}
+          </View>
+        );
+        return (
+          <View
+            accessible
+            accessibilityLabel={a11yLabel || `${nf.title}${nf.subtitle ? `: ${nf.subtitle}` : ""}, ${nf.calories} calories`}
+            style={[
+              {
+                backgroundColor: "#ffffff",
+                borderWidth: 1.5,
+                borderColor: ink,
+                borderRadius: 6,
+                paddingHorizontal: 12,
+                paddingTop: 8,
+                paddingBottom: 10,
+              },
+              flexStyle,
+            ]}
+          >
+            <T variant="headline" color={ink} weight="800" style={{ fontSize: 28, lineHeight: 32, fontWeight: "900" }}>
+              {nf.title}
+            </T>
+            {!!nf.subtitle && (
+              <T variant="footnote" color={ink}>
+                {nf.subtitle}
+              </T>
+            )}
+            {!!nf.servings && (
+              <T variant="footnote" color={ink}>
+                {nf.servings}
+              </T>
+            )}
+            {!!nf.servingSize && (
+              <View style={{ flexDirection: "row", justifyContent: "space-between", paddingTop: 2 }}>
+                <T variant="body" color={ink} weight="800">
+                  Serving size
+                </T>
+                <T variant="body" color={ink} weight="800">
+                  {nf.servingSize}
+                </T>
+              </View>
+            )}
+            {rule(10)}
+            <T variant="caption" color={ink} weight="800">
+              Amount per serving
+            </T>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-end" }}>
+              <T variant="headline" color={ink} weight="800" style={{ fontSize: 22, fontWeight: "900" }}>
+                Calories
+              </T>
+              <T variant="headline" color={ink} weight="800" style={{ fontSize: 34, lineHeight: 38, fontWeight: "900", fontVariant: ["tabular-nums"] }}>
+                {nf.calories}
+              </T>
+            </View>
+            {rule(5)}
+            <View style={{ borderBottomWidth: 1, borderBottomColor: ink, paddingVertical: 2 }}>
+              <T variant="caption" color={ink} weight="800" style={{ textAlign: "right" }}>
+                % Daily Value*
+              </T>
+            </View>
+            {nf.nutrients.map((row, i) => renderRow(row, i, "nutrient"))}
+            {nf.vitamins.length > 0 && rule(10)}
+            {nf.vitamins.map((row, i) => renderRow(row, i, "vitamin"))}
+            {rule(5)}
+            <T variant="caption" color={ink} style={{ fontSize: 11, lineHeight: 15 }}>
+              {nf.footnote ||
+                "* The % Daily Value (DV) tells you how much a nutrient in a serving of food contributes to a daily diet. 2,000 calories a day is used for general nutrition advice."}
+            </T>
           </View>
         );
       }

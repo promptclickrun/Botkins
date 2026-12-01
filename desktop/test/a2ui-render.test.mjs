@@ -694,3 +694,34 @@ test("Desktop A2uiSurface Phase 1: root Card unwrap, equal-width Metric row, zer
   }
 });
 
+
+test("Desktop A2uiSurface renders NutritionFacts as a label with bold, indented and %DV rows", () => {
+  const html = renderToStaticMarkup(
+    React.createElement(A2uiSurface, {
+      chatId: "chat-1",
+      surface: {
+        surfaceId: "nf-desk",
+        catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+        dataModel: {},
+        components: [
+          {
+            id: "root",
+            component: "NutritionFacts",
+            servingSize: "50 g",
+            calories: 222,
+            nutrients: [
+              { name: "Total Fat", amount: "22.4 g", dailyValue: 29 },
+              { name: "Saturated Fat", amount: "3.1 g", dailyValue: 16, indent: 1 },
+            ],
+          },
+        ],
+      },
+    }),
+  );
+  assert.match(html, /class="a2ui-nf"/);
+  assert.match(html, /Nutrition Facts/);
+  assert.match(html, /a2ui-nf-calories-value">222</);
+  assert.match(html, /a2ui-nf-row indent-0 is-bold"><span class="a2ui-nf-row-name"><span class="a2ui-nf-row-label">Total Fat/);
+  assert.match(html, /a2ui-nf-row indent-1">.*Saturated Fat.*16%/);
+  assert.match(html, /2,000 calories a day/);
+});

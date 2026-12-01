@@ -108,6 +108,27 @@ export function resolveDynamicValue(value: unknown, dataModel: unknown, ctx?: Re
 export function resolveDynamicString(value: unknown, dataModel: unknown, ctx?: Record<string, any>): string;
 export function resolveDynamicNumber(value: unknown, dataModel: unknown, ctx?: Record<string, any>): number;
 export function resolveDynamicBoolean(value: unknown, dataModel: unknown, ctx?: Record<string, any>): boolean;
+export interface A2uiNutritionRow {
+  name: string;
+  amount: string;
+  dailyValue: string;
+  indent: number;
+  bold: boolean;
+}
+export function resolveNutritionFacts(
+  comp: unknown,
+  dataModel: unknown,
+  ctx?: Record<string, any>,
+): {
+  title: string;
+  subtitle: string;
+  servings: string;
+  servingSize: string;
+  calories: string;
+  nutrients: A2uiNutritionRow[];
+  vitamins: A2uiNutritionRow[];
+  footnote: string;
+};
 export function resolveDynamicStringList(value: unknown, dataModel: unknown, ctx?: Record<string, any>): string[];
 export function executeRendererFunctionCall(
   callMessage: unknown,

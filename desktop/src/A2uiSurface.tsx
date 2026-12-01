@@ -89,6 +89,7 @@ import {
   resolveDynamicString,
   resolveDynamicStringList,
   resolveDynamicValue,
+  resolveNutritionFacts,
   setDataAtPointer,
   summarizeA2uiSurface,
 } from "../desktop/link/a2ui.mjs";
@@ -1091,6 +1092,47 @@ export default function A2uiSurface({
               );
             })()}
           </div>
+        );
+      }
+      case "NutritionFacts": {
+        const nf = resolveNutritionFacts(comp, dataModel, ctx);
+        const renderRow = (row: (typeof nf.nutrients)[number], i: number, kind: "nutrient" | "vitamin") => (
+          <div key={`${kind}-${i}`} className={`a2ui-nf-row indent-${row.indent}${row.bold ? " is-bold" : ""}`}>
+            <span className="a2ui-nf-row-name">
+              <span className="a2ui-nf-row-label">{row.name}</span>
+              {row.amount && <span className="a2ui-nf-row-amount"> {row.amount}</span>}
+            </span>
+            {row.dailyValue && <span className="a2ui-nf-row-dv">{row.dailyValue}</span>}
+          </div>
+        );
+        return (
+          <section className="a2ui-nf" style={weightStyle} aria-label={a11yLabel || [nf.title, nf.subtitle].filter(Boolean).join(": ")}>
+            <h3 className="a2ui-nf-title">{nf.title}</h3>
+            {nf.subtitle && <div className="a2ui-nf-line">{nf.subtitle}</div>}
+            {nf.servings && <div className="a2ui-nf-line">{nf.servings}</div>}
+            {nf.servingSize && (
+              <div className="a2ui-nf-serving">
+                <span>Serving size</span>
+                <span>{nf.servingSize}</span>
+              </div>
+            )}
+            <div className="a2ui-nf-rule thick" />
+            <div className="a2ui-nf-aps">Amount per serving</div>
+            <div className="a2ui-nf-calories">
+              <span>Calories</span>
+              <span className="a2ui-nf-calories-value">{nf.calories}</span>
+            </div>
+            <div className="a2ui-nf-rule medium" />
+            <div className="a2ui-nf-dv-head">% Daily Value*</div>
+            {nf.nutrients.map((row, i) => renderRow(row, i, "nutrient"))}
+            {nf.vitamins.length > 0 && <div className="a2ui-nf-rule thick" />}
+            {nf.vitamins.map((row, i) => renderRow(row, i, "vitamin"))}
+            <div className="a2ui-nf-rule medium" />
+            <p className="a2ui-nf-footnote">
+              {nf.footnote ||
+                "* The % Daily Value (DV) tells you how much a nutrient in a serving of food contributes to a daily diet. 2,000 calories a day is used for general nutrition advice."}
+            </p>
+          </section>
         );
       }
       case "ApprovalCard": {

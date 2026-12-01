@@ -944,3 +944,41 @@ test("Mobile A2uiSurface Phase 1: root Card unwrap, tinted Metric row, zero-LLM 
   });
 });
 
+
+test("Mobile A2uiSurface renders NutritionFacts label rows", async (t) => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  const surface: A2uiSurfaceData = {
+    surfaceId: "nf-mobile",
+    version: "1.0",
+    catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+    components: [
+      {
+        id: "root",
+        component: "NutritionFacts",
+        subtitle: "Maple Dijon",
+        servingSize: "50 g",
+        calories: 222,
+        nutrients: [
+          { name: "Total Fat", amount: "22.4 g", dailyValue: 29 },
+          { name: "Saturated Fat", amount: "3.1 g", dailyValue: 16, indent: 1 },
+        ],
+      },
+    ],
+    dataModel: {},
+  };
+  const screen = await mount(el(A2uiSurface, { chatId: "chat-1", surface, rich: true }));
+  t.after(screen.unmount);
+  const flat = screen.root.root
+    .findAllByType("T" as never)
+    .flatMap((n) => [n.props.children].flat())
+    .filter((c) => typeof c === "string" || typeof c === "number")
+    .join("|");
+  for (const s of ["Nutrition Facts", "Maple Dijon", "Serving size", "222", "Total Fat", "29%", "Saturated Fat", "16%"]) {
+    assert.ok(flat.includes(s), `missing ${s}`);
+  }
+  const fat = screen.root.root.findAllByType("T" as never).find((n) => n.props.children === "Total Fat");
+  assert.equal(fat!.props.weight, "800");
+  const sat = screen.root.root.findAllByType("T" as never).find((n) => n.props.children === "Saturated Fat");
+  assert.equal(sat!.props.weight, undefined);
+});

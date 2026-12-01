@@ -11,7 +11,8 @@ Both catalogs are advertised in `render_ui` and in Link `Meta.a2uiRendererCapabi
    - **Layout:** `Row`, `Column`, `List` (static child IDs or `{ componentId, path }` data templates), `Card`, `Tabs`, `Modal`
    - **Inputs & Actions:** `Button`, `TextField`, `CheckBox`, `ChoicePicker`, `Slider`, `DateTimeInput`
 2. **Botkins Catalog v1** (`https://botkins.app/a2ui/catalog/v1.json`, mirrored in `desktop/desktop/link/a2ui-botkins-catalog.json` and `mobile/link-host/a2ui-botkins-catalog.json`):
-   - `BotAvatar`, `Badge`, `StatusBadge`, `Metric`, `Progress`, `Chart` (`bar` and `line`), `Table`, `TaskCard`, `ApprovalCard`
+   - `BotAvatar`, `Badge`, `StatusBadge`, `Metric`, `Progress`, `Chart` (`bar` and `line`), `Table`, `TaskCard`, `ApprovalCard`, `NutritionFacts`
+   - `NutritionFacts` draws an FDA-style label: `title` (default "Nutrition Facts"), `subtitle`, `servings`, `servingSize`, `calories`, `nutrients` rows `{ name, amount?, dailyValue?, indent?: 0-2, bold? }` (bold defaults on at indent 0; a numeric `dailyValue` gets a `%`), optional `vitamins` rows below a thick rule, and an optional `footnote`. Rows can be literal or `{"@path"}` bound. It always renders as a white printed label, in every theme.
    - Functions: `copyToClipboard`, `openSpace` (`{ space, panel? }`), `getThemeMode`, `computeSummary`
 3. **Custom & Inline Catalogs:**
    - Mix components from multiple catalogs in one surface via `createSurface.catalogId` and per-component `@catalogId`.

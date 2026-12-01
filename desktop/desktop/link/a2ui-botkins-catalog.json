@@ -5,7 +5,7 @@
   "title": "Botkins A2UI Catalog v1",
   "description": "Botkins native UI components and functions extending the A2UI v1.0 Basic Catalog for avatars, status badges, KPI metrics, progress bars, data charts, tables, task cards, and approval cards.",
   "catalogId": "https://botkins.app/a2ui/catalog/v1.json",
-  "instructions": "Use the Botkins Catalog alongside the A2UI Basic Catalog by setting catalogId on createSurface or @catalogId on individual components. Prefer Botkins components (BotAvatar, Badge, StatusBadge, Metric, Progress, Chart, Table, TaskCard, ApprovalCard) for rich operational dashboards and interactive approval/task flows.",
+  "instructions": "Use the Botkins Catalog alongside the A2UI Basic Catalog by setting catalogId on createSurface or @catalogId on individual components. Prefer Botkins components (BotAvatar, Badge, StatusBadge, Metric, Progress, Chart, Table, TaskCard, ApprovalCard, NutritionFacts) for rich operational dashboards, interactive approval/task flows and food nutrition labels.",
   "$defs": {
     "anyComponent": {
       "oneOf": [
@@ -17,7 +17,8 @@
         { "$ref": "#/components/Chart" },
         { "$ref": "#/components/Table" },
         { "$ref": "#/components/TaskCard" },
-        { "$ref": "#/components/ApprovalCard" }
+        { "$ref": "#/components/ApprovalCard" },
+        { "$ref": "#/components/NutritionFacts" }
       ]
     },
     "anyFunction": {
@@ -192,6 +193,28 @@
         "child": { "$ref": "common_types.json#/$defs/Child" }
       },
       "required": ["component", "title"]
+    },
+    "NutritionFacts": {
+      "type": "object",
+      "description": "FDA-style Nutrition Facts label: product name, servings, serving size, large calories line, % Daily Value rows (bold main nutrients, indented sub-nutrients), a vitamins/minerals block and a footnote.",
+      "properties": {
+        "component": { "const": "NutritionFacts" },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "subtitle": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "servings": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "servingSize": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "calories": { "$ref": "common_types.json#/$defs/DynamicValue" },
+        "nutrients": {
+          "description": "Rows in label order. Each row: { name, amount?, dailyValue?, indent? (0-2), bold? (defaults to true at indent 0) }. Literal array or {\"@path\"} binding.",
+          "$ref": "common_types.json#/$defs/DynamicValue"
+        },
+        "vitamins": {
+          "description": "Rows shown below the thick rule (vitamin D, calcium, iron, potassium...). Same row shape as nutrients, never bold.",
+          "$ref": "common_types.json#/$defs/DynamicValue"
+        },
+        "footnote": { "$ref": "common_types.json#/$defs/DynamicString" }
+      },
+      "required": ["component", "calories", "nutrients"]
     }
   },
   "functions": {
