@@ -518,10 +518,21 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
     const next = structuredClone(surface.dataModel ?? {});
     dataModelRef.current = next;
     setDataModel(next);
-    setOptimisticButtons({});
+    setOptimisticButtons((prev) => {
+      const kept: Record<string, "sending" | "sent"> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (v === "sending") kept[k] = v;
+        else {
+          const timer = optimisticTimersRef.current.get(k);
+          if (timer) {
+            clearTimeout(timer);
+            optimisticTimersRef.current.delete(k);
+          }
+        }
+      }
+      return kept;
+    });
     setOptimisticApprovals({});
-    for (const timer of optimisticTimersRef.current.values()) clearTimeout(timer);
-    optimisticTimersRef.current.clear();
   }, [surface.updatedAt, surface.surfaceId]);
 
   const byId = useMemo(() => {
@@ -594,10 +605,11 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
 
   const persistPointerPatch = async (pointer: string | null, nextVal: unknown) => {
     if (!pointer) return;
-    const prevSnapshot = dataModelRef.current;
+    const currentSnapshot = dataModelRef.current;
+    const prevVal = getDataAtPointer(currentSnapshot, pointer, undefined);
     let nextSnapshot: Record<string, unknown>;
     try {
-      nextSnapshot = setDataAtPointer(prevSnapshot, pointer, nextVal) as Record<string, unknown>;
+      nextSnapshot = setDataAtPointer(currentSnapshot, pointer, nextVal) as Record<string, unknown>;
     } catch {
       return;
     }
@@ -614,8 +626,16 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
       if (onPatchData) await onPatchData(chatId, payload);
       else await chatA2uiPatchData(chatId, payload);
     } catch (e) {
-      dataModelRef.current = prevSnapshot;
-      setDataModel(prevSnapshot);
+      setDataModel((cur) => {
+        if (JSON.stringify(getDataAtPointer(cur, pointer, undefined)) !== JSON.stringify(nextVal)) return cur;
+        try {
+          const rolledBack = setDataAtPointer(cur, pointer, prevVal) as Record<string, unknown>;
+          dataModelRef.current = rolledBack;
+          return rolledBack;
+        } catch {
+          return cur;
+        }
+      });
       setError(e instanceof Error ? e.message : String(e));
     }
   };
