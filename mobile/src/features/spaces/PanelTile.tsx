@@ -7,7 +7,7 @@ import type { Bot, PanelView } from "@/link/types";
 import { usePrefs } from "@/state/prefs";
 import { ago } from "@/state/time";
 import { panelHeadline } from "@/state/widgetData";
-import { Badge, BotAvatar, Dot, Glass, HoldMenu, lift, radius, space as gap, T, Tap, tint, useTheme } from "@/ui";
+import { Badge, BotAvatar, Dot, HoldMenu, lift, prefetchFrame, radius, space as gap, T, Tap, tint, useTheme } from "@/ui";
 import { markItemSeen, openPanel, setPanelPinned, usePanelPinned } from "./data";
 import { isApp } from "./logic";
 
@@ -31,6 +31,9 @@ export function PanelTile({ panel, spaceId, bot, changed = false, wide = false, 
   const pinned = usePanelPinned(spaceId, panel.id);
   const { value, note } = panelHeadline(panel);
   const open = () => {
+    for (const block of panel.blocks) {
+      if (block.type === "html" && block.frame) prefetchFrame(block.frame);
+    }
     if (changed) markItemSeen(spaceId, panel.id, panel.updatedAt);
     openPanel(spaceId, panel.id);
   };
@@ -96,41 +99,31 @@ export function PanelTile({ panel, spaceId, bot, changed = false, wide = false, 
       onPressAction={({ nativeEvent }) => (nativeEvent.event === "pin" ? pin() : open())}
       style={{ flex: 1, minWidth: 0 }}
     >
-      {hasBackdrop ? (
-        <Tap
-          onPress={open}
-          feel="select"
-          sink={0.98}
-          hitSlop={0}
-          accessibilityLabel={[panel.title, value, note, changed ? "changed" : "", pinned ? "on Home" : ""].filter(Boolean).join(", ")}
-          accessibilityHint="Long press for more"
-          accessibilityActions={[{ name: "pin", label: pinWord }]}
-          onAccessibilityAction={pin}
-          style={[{ flex: 1 }, lift(theme)]}
-        >
-          <Glass
-            interactive
-            tintColor={tint(colors.surface, dark ? 0.3 : 0.44)}
-            style={{ flex: 1, minHeight: wide ? undefined : 124, padding: gap.lg, gap: gap.xs, borderRadius: radius.lg, overflow: "hidden" }}
-          >
-            {cardBody}
-          </Glass>
-        </Tap>
-      ) : (
-        <Tap
-          onPress={open}
-          feel="select"
-          sink={0.98}
-          hitSlop={0}
-          accessibilityLabel={[panel.title, value, note, changed ? "changed" : "", pinned ? "on Home" : ""].filter(Boolean).join(", ")}
-          accessibilityHint="Long press for more"
-          accessibilityActions={[{ name: "pin", label: pinWord }]}
-          onAccessibilityAction={pin}
-          style={[{ flex: 1, minHeight: wide ? undefined : 124, padding: gap.lg, gap: gap.xs, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line }, lift(theme)]}
-        >
-          {cardBody}
-        </Tap>
-      )}
+      <Tap
+        onPress={open}
+        feel="select"
+        sink={0.98}
+        hitSlop={0}
+        accessibilityLabel={[panel.title, value, note, changed ? "changed" : "", pinned ? "on Home" : ""].filter(Boolean).join(", ")}
+        accessibilityHint="Long press for more"
+        accessibilityActions={[{ name: "pin", label: pinWord }]}
+        onAccessibilityAction={pin}
+        style={[
+          {
+            flex: 1,
+            minHeight: wide ? undefined : 124,
+            padding: gap.lg,
+            gap: gap.xs,
+            borderRadius: radius.lg,
+            backgroundColor: hasBackdrop ? tint(colors.surface, dark ? 0.62 : 0.84) : colors.surface,
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: hasBackdrop ? (dark ? "rgba(255,255,255,0.16)" : "rgba(15,23,42,0.09)") : colors.line,
+          },
+          lift(theme),
+        ]}
+      >
+        {cardBody}
+      </Tap>
     </HoldMenu>
   );
 }

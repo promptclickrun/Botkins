@@ -70,9 +70,13 @@ export type Prefs = {
   agentMessages: "canvas" | "bubbles";
   /** Default bubble fill for agent replies ("theme" or #rrggbb). */
   agentBubbleColor: string;
+  /** On iPad/wide Threads: auto-close the side menu when selecting a chat, or keep it open in sticky mode. */
+  threadsMenuMode: "auto-close" | "sticky";
+  /** Saved user-dragged width (in points) for the Threads side menu on iPad; null uses the default width. */
+  threadsMenuWidth: number | null;
 };
 export type PanelPin = { spaceId: string; panelId: string };
-const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, textSize: 16, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, foldedProviders: [], toldNotices: [], bar: USUAL_BAR, allOrder: [], allHidden: [], homeBot: null, carouselOrders: {}, nameTag: true, mainChat: "carousel", openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme" };
+const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, textSize: 16, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, foldedProviders: [], toldNotices: [], bar: USUAL_BAR, allOrder: [], allHidden: [], homeBot: null, carouselOrders: {}, nameTag: true, mainChat: "carousel", openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null };
 
 export const usePrefs = create<Prefs>(() => defaults);
 
@@ -129,6 +133,11 @@ export function readPrefs(saved: Record<string, unknown>): Prefs {
     foldedProviders: Array.isArray(saved.foldedProviders) ? saved.foldedProviders.filter((id): id is string => typeof id === "string" && id.length <= 100).slice(0, 100) : defaults.foldedProviders,
     agentMessages: saved.agentMessages === "bubbles" ? "bubbles" : defaults.agentMessages,
     agentBubbleColor: normalizeAgentBubbleColor(saved.agentBubbleColor),
+    threadsMenuMode: saved.threadsMenuMode === "sticky" ? "sticky" : defaults.threadsMenuMode,
+    threadsMenuWidth:
+      typeof saved.threadsMenuWidth === "number" && Number.isFinite(saved.threadsMenuWidth) && saved.threadsMenuWidth > 0
+        ? Math.round(Math.max(200, Math.min(600, saved.threadsMenuWidth)))
+        : defaults.threadsMenuWidth,
   };
 }
 

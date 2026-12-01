@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import { usePart, useWatchedChat } from "@/state/hooks";
 import { api } from "@/state/link";
 import { useApp } from "@/state/store";
+import { prefetchFrame } from "@/ui/frameCache";
 import { usePaneInbox } from "./inbox";
 import { paneFront, paneMove } from "./pane";
 
@@ -46,8 +47,13 @@ export function usePane(chatId: string, onText: (text: string) => void) {
         open.byBot = true;
         if (router.canGoBack()) router.back();
       }
-    } else if (open?.chatId !== chatId) router.push(sheet(chatId, next.move.open));
-    else router.setParams({ panel: next.move.open });
+    } else {
+      const targetId = next.move.open;
+      const target = pane.panels.find((panel) => panel.id === targetId);
+      if (target?.kind === "rich_ui") prefetchFrame(target.frame);
+      if (open?.chatId !== chatId) router.push(sheet(chatId, targetId));
+      else router.setParams({ panel: targetId });
+    }
   }, [controlling, supported, pane, chatId, active]);
 
   // Text a view in the pane handed over goes to this chat's message box.
@@ -67,6 +73,7 @@ export function usePane(chatId: string, onText: (text: string) => void) {
     show: (panelId?: string) => {
       const front = (panelId ? pane?.panels.find((panel) => panel.id === panelId) : undefined) ?? paneFront(pane);
       if (!front) return;
+      if (front.kind === "rich_ui") prefetchFrame(front.frame);
       void api.sidePane(chatId, "opened").catch(() => {});
       router.push(sheet(chatId, front.id));
     },

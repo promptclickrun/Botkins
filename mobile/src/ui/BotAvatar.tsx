@@ -8,7 +8,7 @@
 // The bot's own eye style takes the place of the kit's open "oval" eyes; a state with an expression
 // of its own (curious, smiling, sleepy) keeps it.
 import { Image, type ImageRef } from "expo-image";
-import { memo, type ReactNode, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { memo, type ReactNode, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import { AccessibilityInfo, Animated, Easing, type StyleProp, useAnimatedValue, View, type ViewStyle } from "react-native";
 import { trackResource } from "@/state/ledger";
 import { useAppActive } from "@/state/useAppActive";
@@ -228,24 +228,51 @@ function fxFrontSvg(state: AvatarState, primary: string, secondary: string, spar
   return null;
 }
 
-/** Hold still until the phone answers, and follow changes while the avatar or dot is mounted. */
-export function useReducedMotion() {
-  const [reduced, setReduced] = useState(true);
-  useEffect(() => {
+/** Shared Reduce Motion subscription: one native listener across every mounted avatar and indicator. */
+let reducedMotionValue = true;
+let reducedMotionSub: { remove(): void } | null = null;
+let reducedMotionPending = false;
+const reducedMotionListeners = new Set<() => void>();
+
+function notifyReducedMotion(value: boolean) {
+  if (reducedMotionValue === value) return;
+  reducedMotionValue = value;
+  for (const listener of reducedMotionListeners) listener();
+}
+
+function subscribeReducedMotion(listener: () => void) {
+  reducedMotionListeners.add(listener);
+  if (!reducedMotionSub) {
     let acceptInitial = true;
-    const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", (value) => {
+    reducedMotionSub = AccessibilityInfo.addEventListener("reduceMotionChanged", (value) => {
       acceptInitial = false;
-      setReduced(value);
+      notifyReducedMotion(value);
     });
-    void AccessibilityInfo.isReduceMotionEnabled().then((value) => {
-      if (acceptInitial) setReduced(value);
-    }, () => {});
-    return () => {
-      acceptInitial = false;
-      subscription.remove();
-    };
-  }, []);
-  return reduced;
+    if (!reducedMotionPending) {
+      reducedMotionPending = true;
+      void AccessibilityInfo.isReduceMotionEnabled().then(
+        (value) => {
+          reducedMotionPending = false;
+          if (acceptInitial && reducedMotionListeners.size > 0) notifyReducedMotion(value);
+        },
+        () => {
+          reducedMotionPending = false;
+        },
+      );
+    }
+  }
+  return () => {
+    reducedMotionListeners.delete(listener);
+    if (reducedMotionListeners.size === 0 && reducedMotionSub) {
+      reducedMotionSub.remove();
+      reducedMotionSub = null;
+    }
+  };
+}
+
+/** Hold still until the phone answers, and follow changes while any avatar or dot is mounted. */
+export function useReducedMotion() {
+  return useSyncExternalStore(subscribeReducedMotion, () => reducedMotionValue, () => true);
 }
 
 export type BotAvatarProps = {
@@ -315,23 +342,81 @@ export function StillBotkin({ texture, size }: { texture: BotkinTexture; size: n
   );
 }
 
-export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "idle", size = 52, animated: asked, style }: BotAvatarProps) {
-  const screenMoves = useAvatarMotion();
-  const animations = usePrefs((prefs) => prefs.avatarAnimations);
-  const installed = useFaces();
-  const spec = given ?? lookOf(bot ?? {});
-  const colorKey = spec.colors?.join(",");
-  const look = useMemo(() => resolveLook(spec), [spec.head, spec.palette, spec.eyes, colorKey, installed]);
+type AvatarRenderProps = {
+  look: ResolvedLook;
+  clip: BotkinClip;
+  eyes: BotkinClip["eyes"];
+  state: AvatarState;
+  inner: number;
+  dots: ReturnType<typeof typingDotSize> | null;
+  style?: StyleProp<ViewStyle>;
+};
+
+/** Fast path for non-moving avatars (list rows, chips, cards): zero Animated values, keyframes, or visibility hooks. */
+function StillAvatar({ look, clip, eyes, state, inner, dots, style }: AvatarRenderProps) {
   const { head, ink } = look;
-  const clip: BotkinClip = CLIPS[CLIP_FOR[state] ?? "idle"];
-  const eyes = clip.eyes === "oval" ? look.eyes : clip.eyes;
-  const inner = size;
+  const { left, right, y } = head;
+  const { open, drawn, place } = eyeMarks(look, eyes);
+  if (clip.mouth) drawn.push(<Path key="mouth" transform={`translate(${(left + right) / 2} ${y + 17})`} d={MOUTHS[clip.mouth]} fill={clip.mouth === "laugh" ? ink : "none"} stroke={ink} strokeWidth={3} strokeLinecap="round" />);
+  const meta = STATE_META[state] ?? STATE_META.idle;
+  return (
+    <View style={style}>
+      <View style={{ width: inner, height: inner }}>
+        <Head look={look} size={inner} />
+        {(drawn.length > 0 || open.length > 0) && (
+          <Svg width={inner} height={inner} viewBox={BOX} style={fill} pointerEvents="none">
+            <G transform={place}>
+              {drawn}
+              {open}
+            </G>
+          </Svg>
+        )}
+        {dots && (
+          <View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              top: inner - 1,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: dots.gap,
+            }}
+          >
+            {DOT_DELAYS.map((_, i) => (
+              <View
+                key={i}
+                style={{
+                  width: dots.dot,
+                  height: dots.dot,
+                  borderRadius: dots.dot / 2,
+                  backgroundColor: meta.fxPrimary,
+                  opacity: 0.72,
+                }}
+              />
+            ))}
+          </View>
+        )}
+      </View>
+    </View>
+  );
+}
+
+function AnimatedAvatar({
+  look,
+  clip,
+  eyes,
+  state,
+  inner,
+  dots,
+  moves,
+  dotsMove,
+  style,
+}: AvatarRenderProps & { moves: boolean; dotsMove: boolean }) {
+  const { head, ink } = look;
   const unit = inner / 256;
-  const reducedMotion = useReducedMotion();
-  const moves = avatarCanMove(animations, reducedMotion, asked ?? screenMoves);
-  const working = isWorkingState(state);
-  const dots = working ? typingDotSize(inner) : null;
-  const dotsMove = !!dots && animations && !reducedMotion;
   // Under another page, or in a tab that isn't selected, the head holds the pose it has: nothing
   // jumps while the next screen slides over it, and it starts its clip again when it is seen.
   const visible = useOnShow(moves);
@@ -593,4 +678,25 @@ export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "id
     </View>
   );
   return <View style={style}>{figure}</View>;
+}
+
+export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "idle", size = 52, animated: asked, style }: BotAvatarProps) {
+  const screenMoves = useAvatarMotion();
+  const animations = usePrefs((prefs) => prefs.avatarAnimations);
+  const installed = useFaces();
+  const spec = given ?? lookOf(bot ?? {});
+  const colorKey = spec.colors?.join(",");
+  const look = useMemo(() => resolveLook(spec), [spec.head, spec.palette, spec.eyes, colorKey, installed]);
+  const clip: BotkinClip = CLIPS[CLIP_FOR[state] ?? "idle"];
+  const eyes = clip.eyes === "oval" ? look.eyes : clip.eyes;
+  const reducedMotion = useReducedMotion();
+  const moves = avatarCanMove(animations, reducedMotion, asked ?? screenMoves);
+  const working = isWorkingState(state);
+  const dots = working ? typingDotSize(size) : null;
+  const dotsMove = !!dots && animations && !reducedMotion;
+
+  if (!moves && !dotsMove) {
+    return <StillAvatar look={look} clip={clip} eyes={eyes} state={state} inner={size} dots={dots} style={style} />;
+  }
+  return <AnimatedAvatar look={look} clip={clip} eyes={eyes} state={state} inner={size} dots={dots} moves={moves} dotsMove={dotsMove} style={style} />;
 });

@@ -5,7 +5,7 @@ import { buildFrostBands, buildFrostVeil, FROST_INTENSITIES, frostBandHeight } f
 
 test("progressive frost builds strictly decreasing overlapping blur bands with increasing intensity", () => {
   const bands = buildFrostBands(97, 140);
-  assert.equal(bands.length, 7);
+  assert.equal(bands.length, 4);
   assert.equal(bands[0].height, 140, "outermost band starts at full reach");
   assert.ok(bands[0].intensity <= 3, "outermost onset is sub-pixel gentle so there is no hard line");
   for (let i = 1; i < bands.length; i++) {

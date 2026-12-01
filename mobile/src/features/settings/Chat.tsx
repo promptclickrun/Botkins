@@ -8,6 +8,7 @@ import { api, attempt } from "@/state/link";
 import { BOT_TAPS } from "@/features/chat/habits";
 import { islandOn } from "@/features/chat/islandModel";
 import { type ChatPrefs, setChatPrefs, useChatPrefs } from "@/state/chatPrefs";
+import { type Prefs, setPrefs, usePrefs } from "@/state/prefs";
 import { type Href, router } from "expo-router";
 import { ShieldCheck } from "lucide-react-native";
 import { brand, Group, IconTile, Label, Page, Row, space, T, useTheme } from "@/ui";
@@ -24,6 +25,11 @@ const THINKING: { value: ChatPrefs["thinking"]; label: string; subtitle: string 
   { value: "show", label: "Open", subtitle: "The latest lines of thought, in the same window" },
   { value: "hide", label: "Hidden", subtitle: "Not shown while a bot works" },
 ];
+const THREADS_MENU_MODES: { value: Prefs["threadsMenuMode"]; label: string; subtitle: string }[] = [
+  { value: "auto-close", label: "Auto-close", subtitle: "Closes when you select a chat" },
+  { value: "sticky", label: "Sticky", subtitle: "Stays open until you tap collapse" },
+];
+
 /** Under the row's title: what the choice made does. */
 const choiceLine = (options: { value: string; label: string; subtitle: string }[], value: string, fallback: string) => {
   const option = options.find((entry) => entry.value === value);
@@ -57,6 +63,7 @@ export function ChoiceMenu<V extends string>({ title, subtitle, value, options, 
 
 export default function Chat() {
   const prefs = useChatPrefs();
+  const threadsMenuMode = usePrefs((state) => state.threadsMenuMode);
   const settings = useSettings();
   const owner = usePart("meta")?.you?.kind !== "member";
   const chatMode = usePart("proactive")?.chatMode;
@@ -94,6 +101,13 @@ export default function Chat() {
           {chatMode && <ChoiceMenu title="Proactive signals" subtitle="Where your bots send alerts delivered to chat." value={chatMode}
             options={[{ value: "main", label: "Main chat" }, { value: "new", label: "New chat every time" }]}
             onChange={mode => void attempt(api.setProactiveChatMode(mode))} />}
+          <ChoiceMenu
+            title="Threads side menu"
+            subtitle={threadsMenuMode === "sticky" ? "Stays open on Threads until you tap collapse" : "Closes automatically when you select a chat"}
+            value={threadsMenuMode}
+            options={THREADS_MENU_MODES}
+            onChange={(next) => setPrefs({ threadsMenuMode: next })}
+          />
           <Row
             title="Show routine chats"
             subtitle="Include chats created and owned by routines in your chat list"

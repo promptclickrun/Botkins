@@ -15,13 +15,13 @@ export type FrostBand = {
  * Small incremental steps keep every band transition optically invisible while compounding into a
  * smooth variable-radius Gaussian blur.
  */
-export const FROST_INTENSITIES = [2, 3, 5, 7, 10, 14, 18] as const;
+export const FROST_INTENSITIES = [2, 6, 11, 18] as const;
 
-const OUTER_WEIGHTS = [1, 0.68, 0.35] as const;
-const INNER_WEIGHTS = [1, 0.76, 0.52, 0.28] as const;
+const OUTER_WEIGHTS = [1, 0.48] as const;
+const INNER_WEIGHTS = [0.85, 0.34] as const;
 
 /**
- * Continuous band height for band `index` (0 = outermost, 6 = innermost) given `(whole, end)`.
+ * Continuous band height for band `index` (0 = outermost, 3 = innermost) given `(whole, end)`.
  * Runs as a Reanimated worklet on the UI thread so dynamic transitions (carousel <-> pill,
  * composer <-> status capsule) resize every band smoothly without threshold jumps or remounts.
  */

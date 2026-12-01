@@ -6,7 +6,7 @@
 import { useScrollToTop } from "expo-router";
 import { MailOpen, Plus } from "lucide-react-native";
 import { memo, type ReactNode, useEffect, useMemo, useState } from "react";
-import { useWindowDimensions, View } from "react-native";
+import { StyleSheet, useWindowDimensions, View } from "react-native";
 import Animated, { useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { changedSpaces } from "@/features/chat/unread";
@@ -17,17 +17,32 @@ import { api, attempt } from "@/state/link";
 import { type PanelPin, usePrefs } from "@/state/prefs";
 import { panelHeadline } from "@/state/widgetData";
 import { useApp } from "@/state/store";
-import { BackdropLayer, Dot, EmptyState, Glass, HoldMenu, IconButton, IconTile, Label, LinkBanner, Loading, Page, radius, space as gap, T, Tap, type TextPromptOptions, tint, useFrozenWhenHidden, useShape, useTabReady, useTextPrompt, useTheme } from "@/ui";
+import { BackdropLayer, Dot, EmptyState, HoldMenu, IconButton, IconTile, Label, LinkBanner, Loading, Page, radius, space as gap, T, Tap, type TextPromptOptions, tint, useFrozenWhenHidden, useShape, useTabReady, useTextPrompt, useTheme } from "@/ui";
 import { markSpacesRead, openPanel, openShare, openSpace, setPanelPinned, setPinned, useArranging, useSpaceContent, useSpaces, useSpacesOn } from "./data";
 import { spaceIcon } from "./icons";
 import { panelPinsHere, rowLine, spaceSections, spaceTitle, withMove } from "./logic";
 
-/** A tile's ground: glass over a backdrop, the surface color without one (as `Group` does). */
+/** A tile's ground: translucent surface over a backdrop, solid surface without one (as `Group` does). */
 function Tile({ children, height, style }: { children: ReactNode; height: number; style?: object }) {
   const { colors, dark } = useTheme();
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   const frame = { minHeight: height, borderRadius: radius.lg, padding: gap.md + 2, overflow: "hidden" as const, ...style };
-  if (hasBackdrop) return <Glass tintColor={tint(colors.surface, dark ? 0.3 : 0.42)} style={frame}>{children}</Glass>;
+  if (hasBackdrop) {
+    return (
+      <View
+        style={[
+          frame,
+          {
+            backgroundColor: tint(colors.surface, dark ? 0.62 : 0.84),
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: dark ? "rgba(255,255,255,0.16)" : "rgba(15,23,42,0.09)",
+          },
+        ]}
+      >
+        {children}
+      </View>
+    );
+  }
   return <View style={[frame, { backgroundColor: colors.surface }]}>{children}</View>;
 }
 

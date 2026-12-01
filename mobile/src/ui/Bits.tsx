@@ -5,10 +5,9 @@ import { type StyleProp, StyleSheet, View, type ViewStyle } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { usePrefs } from "@/state/prefs";
 import { Button } from "./Button";
-import { Glass, hasGlass } from "./Glass";
 import { Tap, type TapProps } from "./Tap";
 import { T } from "./Text";
-import { type Colors, radius, slopFor, space, useTheme } from "./theme";
+import { type Colors, radius, slopFor, space, tint, useTheme } from "./theme";
 
 /** A pill a person picks: a filter, a choice. */
 export function Chip({ label, selected, onPress, icon: Icon, leading, accessibilityLabel, accessibilityActions, onAccessibilityAction }: { label: string; selected?: boolean; onPress?: () => void; icon?: LucideIcon; leading?: ReactNode; /** What VoiceOver reads in place of the label, when the chip says more than its words (a dot). */ accessibilityLabel?: string } & Pick<TapProps, "accessibilityActions" | "onAccessibilityAction">) {
@@ -26,33 +25,18 @@ export function Chip({ label, selected, onPress, icon: Icon, leading, accessibil
     </>
   );
 
-  if (!selected && (hasBackdrop || hasGlass())) {
-    return (
-      <Tap
-        onPress={onPress}
-        feel="select"
-        accessibilityState={{ selected: false }}
-        {...(accessibilityLabel && { accessibilityLabel })}
-        {...actions}
-        hitSlop={slopFor(control.chip)}
-      >
-        <Glass
-          interactive
-          style={{
-            minHeight: control.chip,
-            paddingHorizontal: 14,
-            borderRadius: radius.pill,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 6,
-            overflow: "hidden",
-          }}
-        >
-          {body}
-        </Glass>
-      </Tap>
-    );
-  }
+  // Scrolling filter chips use a crisp translucent fill over backdrops instead of mounting
+  // a live BlurView / LiquidGlassView per pill.
+  const backgroundColor = selected
+    ? colors.primary
+    : hasBackdrop
+      ? tint(colors.surface, dark ? 0.62 : 0.82)
+      : colors.surface;
+  const borderColor = selected
+    ? dark ? "rgba(255,255,255,0.22)" : colors.primary
+    : hasBackdrop
+      ? dark ? "rgba(255,255,255,0.16)" : "rgba(15,23,42,0.10)"
+      : colors.line;
 
   return (
     <Tap
@@ -66,9 +50,9 @@ export function Chip({ label, selected, onPress, icon: Icon, leading, accessibil
         minHeight: control.chip,
         paddingHorizontal: 14,
         borderRadius: radius.pill,
-        backgroundColor: selected ? colors.primary : colors.surface,
+        backgroundColor,
         borderWidth: 1,
-        borderColor: selected ? (dark ? "rgba(255,255,255,0.22)" : colors.primary) : colors.line,
+        borderColor,
         flexDirection: "row",
         alignItems: "center",
         gap: 6,
@@ -83,7 +67,6 @@ export function Chip({ label, selected, onPress, icon: Icon, leading, accessibil
 export function Segmented<V extends string>({ options, value, onChange, style }: { options: { value: V; label: string }[]; value: V; onChange: (value: V) => void; style?: StyleProp<ViewStyle> }) {
   const { colors, dark, control } = useTheme();
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
-  const useGlass = hasBackdrop || hasGlass();
   const slop = slopFor(control.segmented);
   const width = useSharedValue(0);
   const index = Math.max(0, options.findIndex((option) => option.value === value));
@@ -157,26 +140,21 @@ export function Segmented<V extends string>({ options, value, onChange, style }:
     </>
   );
 
-  if (useGlass) {
-    return (
-      <Glass
-        style={[{ minHeight: control.segmented, borderRadius: radius.md, overflow: "hidden" }, style]}
-      >
-        <View
-          onLayout={(event) => (width.value = event.nativeEvent.layout.width)}
-          style={{ minHeight: control.segmented, flexDirection: "row", alignItems: "center" }}
-          accessibilityRole="tablist"
-        >
-          {trackContent}
-        </View>
-      </Glass>
-    );
-  }
-
   return (
     <View
       onLayout={(event) => (width.value = event.nativeEvent.layout.width)}
-      style={[{ minHeight: control.segmented, borderRadius: radius.md, backgroundColor: colors.sunken, flexDirection: "row", alignItems: "center" }, style]}
+      style={[
+        {
+          minHeight: control.segmented,
+          borderRadius: radius.md,
+          backgroundColor: hasBackdrop ? tint(colors.surface, dark ? 0.56 : 0.72) : colors.sunken,
+          borderWidth: hasBackdrop ? StyleSheet.hairlineWidth : 0,
+          borderColor: dark ? "rgba(255,255,255,0.16)" : "rgba(15,23,42,0.10)",
+          flexDirection: "row",
+          alignItems: "center",
+        },
+        style,
+      ]}
       accessibilityRole="tablist"
     >
       {trackContent}

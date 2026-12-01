@@ -219,7 +219,7 @@ export default function Settings() {
                 "chat",
                 "Chat",
                 <Row leading={<IconTile icon={MessagesSquare} color={brand.fern} />} title="Chat" subtitle="Thinking, steps, approvals" value={owner && settings ? APPROVAL_SHORT[settings.approval] : undefined} chevron onPress={go("/settings/chat")} />,
-                { subtitle: "Thinking, steps, approvals", words: "approvals ask first allow permissions steps thinking rich cards markdown streaming bot tap typing return sends keep keyboard open after send composer style compressed full width" },
+                { subtitle: "Thinking, steps, approvals", words: "approvals ask first allow permissions steps thinking rich cards markdown streaming bot tap typing return sends keep keyboard open after send composer style compressed full width threads side menu sticky auto-close sidebar drawer width" },
               ),
             ]
           : []),

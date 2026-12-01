@@ -340,12 +340,14 @@ const DragHandle = memo(function DragHandle({
 }) {
   const board = use(BoardContext)!;
   const { colors } = useTheme();
+  const [revealed, setRevealed] = useState(false);
   const down = useSharedValue({ t: 0, x: 0, y: 0 });
   const swipeDown = useSharedValue({ t: 0, x: 0, y: 0 });
   const swiping = useSharedValue(false);
   const translateX = useSharedValue(0);
   const armed = useSharedValue(false);
   const pop = useSharedValue(1);
+  const showReveal = useCallback(() => setRevealed(true), []);
 
   const toggleState = useRef({ chatId, nextUnread, onToggleRead });
   toggleState.current = { chatId, nextUnread, onToggleRead };
@@ -421,6 +423,7 @@ const DragHandle = memo(function DragHandle({
     onActivate: () => {
       "worklet";
       swiping.value = true;
+      scheduleOnRN(showReveal);
     },
     onUpdate: (event) => {
       "worklet";
@@ -480,7 +483,7 @@ const DragHandle = memo(function DragHandle({
   return (
     <GestureDetector gesture={gesture}>
       <View collapsable={false} style={{ position: "relative" }}>
-        {nextUnread !== null && (
+        {revealed && nextUnread !== null && (
           <Animated.View
             pointerEvents="none"
             importantForAccessibility="no-hide-descendants"
@@ -578,9 +581,11 @@ export type ChatBoardProps = {
   onDragging: (on: boolean) => void;
   /** One list ("Recent") with pinned chats left out (the screen draws them as a row), as the Chats screen does since the redesign. */
   flat?: boolean;
+  /** Changing this key (e.g. switching filter chip or search query) resets progressive batching back to the first screenful. */
+  batchKey?: string;
 };
 
-export const ChatBoard = memo(function ChatBoard({ chats, archived, sections, bots, searching, scroll, onDragging, flat }: ChatBoardProps) {
+export const ChatBoard = memo(function ChatBoard({ chats, archived, sections, bots, searching, scroll, onDragging, flat, batchKey }: ChatBoardProps) {
   const canView = useCan("agents", "view");
   const canChat = useCan("agents", "chat");
   const canRegenerateTitle = useCapability("chat-title-regeneration-v1");
@@ -600,9 +605,15 @@ export const ChatBoard = memo(function ChatBoard({ chats, archived, sections, bo
   const closed = searching ? NO_FOLDS : folded;
   const items = useMemo(() => listItems(groups, closed), [groups, closed]);
   // Render the first screenful immediately so switching filters/tabs stays fast, then fill in the
-  // rest in a transition. Full virtualization (FlatList) is skipped here because ChatBoard shares
-  // the outer ScrollView with PinnedChat and needs measured frames for every drop zone during drag.
+  // rest in small progressive transitions. Reset back to INITIAL_BATCH whenever the active filter
+  // or search view changes so returning to "All" doesn't dump 100+ rows in one JS frame.
   const [limit, setLimit] = useState(() => Math.min(items.length, INITIAL_BATCH));
+  const prevBatchKey = useRef(batchKey);
+  if (prevBatchKey.current !== batchKey) {
+    prevBatchKey.current = batchKey;
+    const reset = Math.min(items.length, INITIAL_BATCH);
+    if (limit !== reset) setLimit(reset);
+  }
   useEffect(() => {
     if (dragging) {
       setLimit(items.length);
@@ -616,7 +627,7 @@ export const ChatBoard = memo(function ChatBoard({ chats, archived, sections, bo
     let cancelled = false;
     const step = () => {
       if (cancelled) return;
-      startTransition(() => setLimit((now) => Math.min(items.length, Math.max(INITIAL_BATCH, now + 60))));
+      startTransition(() => setLimit((now) => Math.min(items.length, Math.max(INITIAL_BATCH, now + 24))));
     };
     const handle =
       typeof requestAnimationFrame === "function"
@@ -627,7 +638,7 @@ export const ChatBoard = memo(function ChatBoard({ chats, archived, sections, bo
       if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(handle);
       else clearTimeout(handle);
     };
-  }, [items.length, limit, dragging]);
+  }, [items.length, limit, dragging, batchKey]);
   const visibleItems = useMemo(
     () => (dragging || items.length <= limit ? items : items.slice(0, limit)),
     [items, limit, dragging],
