@@ -266,7 +266,7 @@ export const ActivityIsland = memo(function ActivityIsland({ run, who, avatar, w
 /** A finished turn's island, folded into a receipt under the answer: "Worked 42s · 9 steps".
  * When `inline`, it merges into the final reply's footer alongside message actions with no extra row gap.
  * Clicking it opens the side pane's Activity on the turn (`onOpen`), or else the same full list in place. */
-export const IslandReceipt = memo(function IslandReceipt({ run, thoughts, updates, files, extra, inline = false, onToggle, onOpen }: { run: Run; thoughts: boolean; /** What the bot wrote before it moved on: it folds in here with the thinking. */ updates?: IslandUpdate[]; files?: ChatFiles; /** Optional finished helper/command summary appended to the receipt line. */ extra?: string; /** Render compactly inside the reply footer alongside hover actions. */ inline?: boolean; onToggle?: () => void; onOpen?: (key?: string) => void }) {
+export const IslandReceipt = memo(function IslandReceipt({ run, thoughts, updates, files, extra, failed = false, dispatches, inline = false, onToggle, onOpen }: { run: Run; thoughts: boolean; /** What the bot wrote before it moved on: it folds in here with the thinking. */ updates?: IslandUpdate[]; files?: ChatFiles; /** Optional finished helper/command/dispatch summary appended to the receipt line. */ extra?: string; /** True when a folded dispatch failed even if all other steps succeeded. */ failed?: boolean; /** Folded dispatch rail rendered inside the expanded receipt when onOpen is not used. */ dispatches?: ReactNode; /** Render compactly inside the reply footer alongside hover actions. */ inline?: boolean; onToggle?: () => void; onOpen?: (key?: string) => void }) {
   const [open, setOpen] = useState(false);
   const card = useRef<HTMLElement>(null);
   const all = useMemo(() => islandLines(run, { thoughts, keep: shownFor(run), updates }), [run.steps, run.reasoning, run.teamwork, run.taskHandoffs, thoughts, updates]);
@@ -275,9 +275,13 @@ export const IslandReceipt = memo(function IslandReceipt({ run, thoughts, update
   }, [open]);
   if (!all.length && !extra) return null;
   const elapsed = run.finished === undefined ? run.usage?.durationMs : run.finished - run.time;
-  const baseLabel = all.length ? receiptLabel(elapsed, all.filter((line) => line.kind === "step").length) : "";
+  const baseLabel = all.length
+    ? receiptLabel(elapsed, all.filter((line) => line.kind === "step").length)
+    : elapsed !== undefined
+      ? receiptLabel(elapsed, 0)
+      : "";
   const label = [baseLabel, extra].filter(Boolean).join(" · ");
-  const hasFailure = all.some((line) => line.kind === "step" && line.step.status === "Failed");
+  const hasFailure = failed || all.some((line) => line.kind === "step" && line.step.status === "Failed");
   const toggle = () => {
     if (onOpen) return onOpen();
     onToggle?.();
@@ -307,7 +311,8 @@ export const IslandReceipt = memo(function IslandReceipt({ run, thoughts, update
         <span className="island-label">{label}</span>
         <ChevronRight size={14} className="island-chevron" aria-hidden="true" />
       </button>
-      <IslandFullList lines={all} chatId={run.chatId} runId={run.id} files={files} close={toggle} onToggle={onToggle} onOpen={onOpen} />
+      {dispatches}
+      {all.length > 0 && <IslandFullList lines={all} chatId={run.chatId} runId={run.id} files={files} close={toggle} onToggle={onToggle} onOpen={onOpen} />}
     </section>
   );
-}, (a, b) => a.run === b.run && a.thoughts === b.thoughts && a.files === b.files && a.extra === b.extra && a.inline === b.inline && a.onToggle === b.onToggle && a.onOpen === b.onOpen && sameUpdates(a.updates, b.updates));
+}, (a, b) => a.run === b.run && a.thoughts === b.thoughts && a.files === b.files && a.extra === b.extra && a.failed === b.failed && a.dispatches === b.dispatches && a.inline === b.inline && a.onToggle === b.onToggle && a.onOpen === b.onOpen && sameUpdates(a.updates, b.updates));

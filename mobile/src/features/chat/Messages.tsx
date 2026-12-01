@@ -583,6 +583,7 @@ function ReplyFooter({
   timestamps,
   fold,
   bot,
+  bots,
   holdFold,
 }: {
   chatId: string;
@@ -592,6 +593,7 @@ function ReplyFooter({
   timestamps: boolean;
   fold?: Extract<Item, { kind: "fold" }>;
   bot?: Bot;
+  bots: Map<string, Bot>;
   holdFold?: FoldHold;
 }) {
   const { colors } = useTheme();
@@ -670,9 +672,9 @@ function ReplyFooter({
       </View>
       {fold && open && (
         fold.island ? (
-          <IslandReceiptExpanded chatId={chatId} run={fold.run} line={fold.line} entries={fold.entries} onClose={toggle} />
+          <IslandReceiptExpanded chatId={chatId} run={fold.run} line={fold.line} entries={fold.entries} bots={bots} onClose={toggle} />
         ) : (
-          <FoldBody chatId={chatId} run={fold.run} entries={fold.entries} bot={bot} />
+          <FoldBody chatId={chatId} run={fold.run} entries={fold.entries} bot={bot} bots={bots} />
         )
       )}
     </View>
@@ -763,6 +765,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
         timestamps={timestamps}
         fold={item.fold}
         bot={speakerBot}
+        bots={bots}
         holdFold={holdFold}
       />
       {end && run && <Cards run={run} latest={latest} rich={rich} onSend={onSend} onDraft={onDraft} message={message} index={item.index} actions={actions} activity={activityAction} title={exportTitle} />}

@@ -5,10 +5,10 @@
 // Then the turn's crew (its helpers and background commands, each opening its own sheet) and its
 // teamwork. Settings › Chat decides whether thoughts and updates show.
 import { router, useLocalSearchParams } from "expo-router";
-import { ChevronDown, ChevronRight, CircleDashed, MessageCircle } from "lucide-react-native";
+import { ChevronDown, ChevronRight, CircleDashed } from "lucide-react-native";
 import { memo, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
-import type { Step, StepDetail, TeamAsk } from "@/link/types";
+import type { Step, StepDetail } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { useBots, useModels, useWatchedChat } from "@/state/hooks";
 import { api } from "@/state/link";
@@ -16,6 +16,8 @@ import { useWatchedReasoning } from "./useWatchedReasoning";
 import { modelName } from "@/state/models";
 import { useApp } from "@/state/store";
 import { compactNumber, duration } from "@/state/time";
+import { AgentMessageRail } from "./AgentMessageRail";
+import { hasDispatches } from "./agentRailModel";
 import { UpdateBody } from "./Aside";
 import { Badge, EmptyState, Group, Label, Markdown, Row, Sheet, space, T, Tap, type Tone, useTheme } from "@/ui";
 import { CommandCard, DiffCard, KindIcon, StepDetailView } from "./ActivityWidgets";
@@ -122,7 +124,6 @@ export function StepRow({ step, chatId, runId, startOpen = false, helperName, fo
   );
 }
 
-const TEAM_TONE: Record<TeamAsk["status"], Tone> = { waiting: "neutral", working: "accent", answered: "success", failed: "danger", stopped: "neutral" };
 
 /** What the bot wrote before it moved on, where it came: quiet text in a thin frame. */
 function UpdateText({ chatId, text }: { chatId: string; text: string }) {
@@ -308,6 +309,7 @@ export default function RunActivity() {
   );
   const chapters = useMemo(() => (run ? storyChapters(run, updates) : []), [run, updates]);
   const crew = useMemo(() => (run ? crewOf(run) : null), [run]);
+  const botMap = useMemo(() => new Map(allBots.map((bot) => [bot.id, bot])), [allBots]);
 
   if (!run)
     return (
@@ -316,7 +318,6 @@ export default function RunActivity() {
       </Sheet>
     );
 
-  const botName = (id: string) => allBots.find((bot) => bot.id === id)?.name ?? "a bot";
   const took = run.finished ? duration(run.finished - run.time) : run.usage?.durationMs ? duration(run.usage.durationMs) : undefined;
   const model = run.usage?.model ?? (run.model ? modelName(run.model, models) : undefined);
   const counted = visibleSteps(run.steps);
@@ -394,21 +395,10 @@ export default function RunActivity() {
         </View>
       )}
 
-      {!!run.teamwork?.length && (
+      {hasDispatches(run) && (
         <View>
-          <Label>Teamwork</Label>
-          <Group>
-            {run.teamwork.map((ask) => (
-              <Row
-                key={ask.id}
-                leading={<MessageCircle size={18} color={colors.muted} strokeWidth={2.2} />}
-                title={"Asked " + (ask.remote ? ask.remote.botName + " on " + ask.remote.hostName : botName(ask.botId)) + ": " + ask.message}
-                subtitle={ask.reply ?? ask.error ?? ask.intent}
-                subtitleLines={2}
-                trailing={<Badge label={ask.status} tone={TEAM_TONE[ask.status]} />}
-              />
-            ))}
-          </Group>
+          <Label>Dispatches</Label>
+          <AgentMessageRail run={run} bots={botMap} embedded defaultOpen={!chapters.length} />
         </View>
       )}
     </Sheet>

@@ -155,6 +155,7 @@ test("an opened work receipt shows the entire update alongside its steps", async
     "react-native-svg": {}, "lucide-react-native": { Check: "Check", ChevronRight: "Chevron", ChevronDown: "Chevron", ChevronUp: "Chevron", MessageSquareText: "MessageIcon" },
     "react-native-reanimated": { FadeInDown: motion, LinearTransition: motion, ReduceMotion: {} },
     "expo-router": {}, "@/state/chatPrefs": prefs, "@/ui": { ...uiStub, tint: () => "" }, "@/ui/Shimmer": { Shimmer: "Shimmer" },
+    "./AgentMessageRail": { AgentMessageRail: "AgentMessageRail" },
     "./Aside": { UpdateBody }, "./WorkRows": { stepIcon: () => "StepIcon" }, "./useElapsedClock": {},
   });
   const run = { id: "receipt-long", time: 100, status: "Completed" };
@@ -239,6 +240,7 @@ test("mobile TurnText and Aside render InlineMedia for known MEDIA: in interim u
     "lucide-react-native": { ChevronDown: "ChevronDown", ChevronRight: "ChevronRight", CornerDownRight: "CornerDownRight" },
     "react-native-reanimated": { __esModule: true, default: { View: "View" }, FadeIn: { duration: () => ({}) } },
     "@/ui": uiStub,
+    "./AgentMessageRail": { AgentMessageRail: "AgentMessageRail" },
     "./Aside": { Aside },
     "./bits": { workWidth: {} },
     "./WorkRows": { FACE: 18, FACE_INDENT: 26, StepLine: "StepLine" },
@@ -310,6 +312,7 @@ test("mobile RunActivity sheet renders InlineMedia for MEDIA: in interim updates
   ];
 
   const { default: RunActivity } = phoneModule("../src/features/chat/RunActivity", {
+    "./AgentMessageRail": { AgentMessageRail: "AgentMessageRail" },
     "react-native": native,
     "expo-router": { router: { push: () => {} }, useLocalSearchParams: () => ({ chatId: "chat-1", runId: "r1" }) },
     "lucide-react-native": { ChevronDown: "ChevronDown", ChevronRight: "ChevronRight", CircleDashed: "CircleDashed", MessageCircle: "MessageCircle" },

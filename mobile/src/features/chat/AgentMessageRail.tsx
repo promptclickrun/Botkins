@@ -11,13 +11,10 @@ import {
   askRowSummary,
   buildIncomingRail,
   buildOutgoingRail,
-  buildTaskHandoffGroup,
+  buildTurnDispatches,
   formatCompactElapsed,
-  groupAsks,
-  type AskGroupModel,
-  type NodeCallGroupModel,
-  type TaskHandoffGroupModel,
   type TaskHandoffRailModel,
+  type TurnDispatchSection,
 } from "./agentRailModel";
 import { openChat as openChatRoute } from "./navigate";
 import { useElapsedClock } from "./useElapsedClock";
@@ -258,81 +255,6 @@ const AskRow = memo(function AskRow({ ask, bots }: { ask: TeamAsk; bots: Map<str
   );
 });
 
-const AskGroupCard = memo(function AskGroupCard({ group, bots }: { group: AskGroupModel; bots: Map<string, Bot> }) {
-  const { colors } = useTheme();
-  return (
-    <View
-      accessible={false}
-      style={[
-        styles.groupCard,
-        {
-          backgroundColor: colors.surface,
-          borderColor: colors.line,
-        },
-      ]}
-    >
-      <View style={styles.groupHead}>
-        {group.live && <PulseDot color={colors.accent} size={6} />}
-        <T variant="footnote" color="muted" numberOfLines={1} style={{ flex: 1 }}>
-          {group.header}
-        </T>
-      </View>
-      {group.asks.map((ask) => (
-        <AskRow key={ask.id} ask={ask} bots={bots} />
-      ))}
-    </View>
-  );
-});
-
-/** Back-to-back node calls folded into one quiet card; tap to see each call row. */
-const NodeCallGroupCard = memo(function NodeCallGroupCard({ group, bots }: { group: NodeCallGroupModel; bots: Map<string, Bot> }) {
-  const { colors } = useTheme();
-  const [open, setOpen] = useState(false);
-  return (
-    <View
-      accessible={false}
-      style={[styles.groupCard, { backgroundColor: colors.surface, borderColor: colors.line }]}
-    >
-      <Tap
-        onPress={() => setOpen((v) => !v)}
-        feel="select"
-        sink={0.99}
-        accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
-        accessibilityLabel={group.ariaLabel + (open ? ", collapse" : ", expand")}
-        style={styles.groupHead}
-      >
-        {open ? (
-          <ChevronDown size={13} color={colors.muted} strokeWidth={2.2} />
-        ) : (
-          <ChevronRight size={13} color={colors.muted} strokeWidth={2.2} />
-        )}
-        <RailFace remote size={18} />
-        <T variant="footnote" weight="600" color="ink" numberOfLines={1}>
-          {group.title}
-        </T>
-        {!open && (
-          <T variant="footnote" color="muted" numberOfLines={1} style={styles.rowSummary}>
-            {group.summary.replace(/\s+/g, " ").trim()}
-          </T>
-        )}
-        <View style={styles.rowTrail}>
-          {group.live ? (
-            <T variant="caption" color="accentText" style={styles.tabular}>
-              {group.running + " running"}
-            </T>
-          ) : group.failed ? (
-            <XIcon size={14} color={colors.danger} strokeWidth={2.4} />
-          ) : (
-            <Check size={14} color={colors.success} strokeWidth={2.4} />
-          )}
-        </View>
-      </Tap>
-      {open && group.asks.map((ask) => <AskRow key={ask.id} ask={ask} bots={bots} />)}
-    </View>
-  );
-});
-
 const TaskHandoffRow = memo(function TaskHandoffRow({
   model,
   bots,
@@ -426,73 +348,187 @@ const TaskHandoffRow = memo(function TaskHandoffRow({
   );
 });
 
-const TaskHandoffGroupCard = memo(function TaskHandoffGroupCard({
-  group,
+/** One collapsible category sub-section inside a multi-category turn dispatch card. */
+const DispatchSubSection = memo(function DispatchSubSection({
+  section,
   bots,
   onOpenChat,
 }: {
-  group: TaskHandoffGroupModel;
+  section: TurnDispatchSection;
   bots: Map<string, Bot>;
   onOpenChat?: (chatId: string) => void;
 }) {
   const { colors } = useTheme();
+  const [open, setOpen] = useState(false);
+  const isNode = section.kind === "node-group";
+  const isAsk = section.kind === "ask-group";
+  const label = isNode ? section.title : section.header;
+  const summary = isNode ? section.summary.replace(/\s+/g, " ").trim() : "";
+  const live = section.live;
+  const liveCount = isNode ? section.running : section.working;
+  const failed = isNode ? section.failed : isAsk ? section.failed : 0;
+  const blocked = !isNode && !isAsk ? section.blocked : 0;
+
   return (
-    <View
-      accessible={false}
-      style={[
-        styles.groupCard,
-        {
-          backgroundColor: colors.surface,
-          borderColor: colors.line,
-        },
-      ]}
-    >
-      <View style={styles.groupHead}>
-        {group.live && <PulseDot color={colors.accent} size={6} />}
-        <T variant="footnote" color="muted" numberOfLines={1} style={{ flex: 1 }}>
-          {group.header}
+    <View style={[styles.rowWrap, { borderTopColor: colors.line }]}>
+      <Tap
+        onPress={() => setOpen((v) => !v)}
+        feel="select"
+        sink={0.99}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        accessibilityLabel={section.ariaLabel}
+        style={[styles.rowButton, { backgroundColor: colors.canvas }]}
+      >
+        {open ? (
+          <ChevronDown size={13} color={colors.muted} strokeWidth={2.2} />
+        ) : (
+          <ChevronRight size={13} color={colors.muted} strokeWidth={2.2} />
+        )}
+        {live && <PulseDot color={colors.accent} size={6} />}
+        <T variant="footnote" weight="500" color="ink2" numberOfLines={1} style={styles.rowSummary}>
+          {label}
         </T>
-      </View>
-      {group.items.map((model) => (
-        <TaskHandoffRow key={model.id} model={model} bots={bots} onOpenChat={onOpenChat} />
-      ))}
+        {!open && !!summary && (
+          <T variant="caption" color="muted" numberOfLines={1} style={{ maxWidth: "35%" }}>
+            {summary}
+          </T>
+        )}
+        <View style={styles.rowTrail}>
+          {live ? (
+            <T variant="caption" color="accentText" style={styles.tabular}>
+              {liveCount + " running"}
+            </T>
+          ) : failed ? (
+            <T variant="caption" color="danger" style={styles.tabular}>
+              {failed + " failed"}
+            </T>
+          ) : blocked ? (
+            <T variant="caption" color="warning" style={styles.tabular}>
+              {blocked + " blocked"}
+            </T>
+          ) : (
+            <Check size={14} color={colors.success} strokeWidth={2.4} />
+          )}
+        </View>
+      </Tap>
+
+      {open &&
+        (section.kind === "task-handoff-group"
+          ? section.items.map((model) => (
+              <TaskHandoffRow key={model.id} model={model} bots={bots} onOpenChat={onOpenChat} />
+            ))
+          : section.asks.map((ask) => <AskRow key={ask.id} ask={ask} bots={bots} />))}
     </View>
   );
 });
 
-/** Sender-side stack of quiet grouped agent cards for one turn on phone. */
+/** Single collapsible hairline card holding all sender-side dispatches for one turn on phone. */
 export const AgentMessageRail = memo(function AgentMessageRail({
   run,
   bots,
   onOpenChat = openChatRoute,
+  defaultOpen = false,
+  embedded = false,
 }: {
   run: Pick<Run, "id" | "teamwork" | "taskHandoffs">;
   bots: Map<string, Bot>;
   onOpenChat?: (chatId: string) => void;
+  defaultOpen?: boolean;
+  embedded?: boolean;
 }) {
+  const { colors } = useTheme();
   const tasks = usePart("tasks");
-  const asks = run.teamwork ?? [];
-  const handoffs = run.taskHandoffs ?? [];
   const botList = useMemo(() => [...bots.values()], [bots]);
-  const groupedAsks = useMemo(() => groupAsks(asks, botList), [asks, botList]);
-  const handoffGroup = useMemo(() => buildTaskHandoffGroup(handoffs, { bots: botList, tasks }), [handoffs, botList, tasks]);
-  if (!groupedAsks.length && !handoffGroup) return null;
+  const model = useMemo(() => buildTurnDispatches(run, { bots: botList, tasks }), [run, botList, tasks]);
+  const [open, setOpen] = useState(defaultOpen);
+  const singleSection = model && model.sections.length === 1 ? model.sections[0] : null;
+  const singleBot = useMemo(() => {
+    if (!singleSection || singleSection.kind === "node-group") return undefined;
+    const ids = singleSection.kind === "ask-group"
+      ? [...new Set(singleSection.asks.filter((a) => !a.remote).map((a) => a.botId))]
+      : [...new Set(singleSection.items.map((i) => i.targetBotId))];
+    if (ids.length !== 1) return undefined;
+    return bots.get(ids[0]);
+  }, [singleSection, bots]);
+  if (!model) return null;
+
+  const isRemoteOnly =
+    singleSection?.kind === "node-group" ||
+    (singleSection?.kind === "ask-group" && singleSection.asks.every((a) => !!a.remote));
 
   return (
-    <View style={{ gap: space.sm }} accessibilityLabel="Agent messages">
-      {groupedAsks.map((item) =>
-        item.kind === "ask-group" ? (
-          <AskGroupCard key={item.id} group={item} bots={bots} />
-        ) : (
-          <NodeCallGroupCard key={item.id} group={item} bots={bots} />
-        ),
-      )}
-      {handoffGroup && <TaskHandoffGroupCard group={handoffGroup} bots={bots} onOpenChat={onOpenChat} />}
+    <View style={embedded ? styles.embeddedWrap : undefined} accessibilityLabel="Agent messages">
+      <View
+        accessible={false}
+        style={[styles.groupCard, { backgroundColor: colors.surface, borderColor: colors.line }]}
+      >
+        <Tap
+          onPress={() => setOpen((v) => !v)}
+          feel="select"
+          sink={0.99}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: open }}
+          accessibilityLabel={model.ariaLabel}
+          style={styles.groupHead}
+        >
+          {open ? (
+            <ChevronDown size={13} color={colors.muted} strokeWidth={2.2} />
+          ) : (
+            <ChevronRight size={13} color={colors.muted} strokeWidth={2.2} />
+          )}
+          {model.live && <PulseDot color={colors.accent} size={6} />}
+          <RailFace bot={singleBot} remote={isRemoteOnly} size={18} />
+          <T variant="footnote" weight="600" color="ink" numberOfLines={1} style={styles.rowName}>
+            {model.title}
+          </T>
+          {!open && !!model.subtitle && (
+            <T variant="footnote" color="muted" numberOfLines={1} style={styles.rowSummary}>
+              {model.subtitle.replace(/\s+/g, " ").trim()}
+            </T>
+          )}
+          <View style={styles.rowTrail}>
+            {model.live ? (
+              <T variant="caption" color="accentText" style={styles.tabular}>
+                {model.statusLabel}
+              </T>
+            ) : model.failedCount > 0 ? (
+              <T variant="caption" color="danger" style={styles.tabular}>
+                {model.statusLabel}
+              </T>
+            ) : model.blockedCount > 0 ? (
+              <T variant="caption" color="warning" style={styles.tabular}>
+                {model.statusLabel}
+              </T>
+            ) : (
+              <Check size={14} color={colors.success} strokeWidth={2.4} />
+            )}
+          </View>
+        </Tap>
+
+        {open &&
+          (singleSection ? (
+            singleSection.kind === "task-handoff-group" ? (
+              singleSection.items.map((item) => (
+                <TaskHandoffRow key={item.id} model={item} bots={bots} onOpenChat={onOpenChat} />
+              ))
+            ) : (
+              singleSection.asks.map((ask) => <AskRow key={ask.id} ask={ask} bots={bots} />)
+            )
+          ) : (
+            model.sections.map((section) => (
+              <DispatchSubSection key={section.id} section={section} bots={bots} onOpenChat={onOpenChat} />
+            ))
+          ))}
+      </View>
     </View>
   );
 });
 
 const styles = StyleSheet.create({
+  embeddedWrap: {
+    marginVertical: 4,
+  },
   groupCard: {
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: 14,

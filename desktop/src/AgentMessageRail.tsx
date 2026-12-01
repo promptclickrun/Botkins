@@ -19,13 +19,10 @@ import {
   askRowSummary,
   buildIncomingRail,
   buildOutgoingRail,
-  buildTaskHandoffGroup,
+  buildTurnDispatches,
   formatCompactElapsed,
-  groupAsks,
-  type AskGroupModel,
-  type NodeCallGroupModel,
-  type TaskHandoffGroupModel,
   type TaskHandoffRailModel,
+  type TurnDispatchSection,
 } from "./agentRailModel";
 import type { Bot, BotTask, Message, Run, TeamAsk } from "./types";
 import "./agent-rail.css";
@@ -222,23 +219,6 @@ function AskRow({ ask, bots }: { ask: TeamAsk; bots: Bot[] }) {
   );
 }
 
-/** One quiet hairline card holding consecutive teammate/remote asks as 1-line expandable rows. */
-function AskGroupCard({ group, bots }: { group: AskGroupModel; bots: Bot[] }) {
-  return (
-    <article className="agent-rail-group" aria-label={group.header}>
-      <div className="agent-rail-group-head">
-        {group.live && <span className="agent-rail-dot" aria-hidden="true" />}
-        <span className="agent-rail-group-title">{group.header}</span>
-      </div>
-      <div className="agent-rail-rows">
-        {group.asks.map((ask) => (
-          <AskRow key={ask.id} ask={ask} bots={bots} />
-        ))}
-      </div>
-    </article>
-  );
-}
-
 /** One compact expandable task handoff row inside a grouped handoff card. */
 function TaskHandoffRow({
   model,
@@ -319,100 +299,166 @@ function TaskHandoffRow({
   );
 }
 
-/** One quiet hairline card grouping bot-to-bot Task Board handoffs for a turn. */
-function TaskHandoffGroupCard({
-  group,
+/** One collapsible category sub-section inside a multi-category turn dispatch card. */
+function DispatchSubSection({
+  section,
   bots,
   openChat,
 }: {
-  group: TaskHandoffGroupModel;
+  section: TurnDispatchSection;
   bots: Bot[];
   openChat?: (chatId: string) => void;
 }) {
-  return (
-    <article className="agent-rail-group" aria-label={group.header}>
-      <div className="agent-rail-group-head">
-        {group.live && <span className="agent-rail-dot" aria-hidden="true" />}
-        <span className="agent-rail-group-title">{group.header}</span>
-      </div>
-      <div className="agent-rail-rows">
-        {group.items.map((model) => (
-          <TaskHandoffRow key={model.id} model={model} bots={bots} openChat={openChat} />
-        ))}
-      </div>
-    </article>
-  );
-}
-
-/** Back-to-back node calls folded into one quiet hairline card; open it to inspect each call row. */
-function NodeCallGroupCard({ group, bots }: { group: NodeCallGroupModel; bots: Bot[] }) {
   const [open, setOpen] = useState(false);
   const bodyId = useId();
+  const isNode = section.kind === "node-group";
+  const isAsk = section.kind === "ask-group";
+  const label = isNode ? section.title : section.header;
+  const summary = isNode ? section.summary.replace(/\s+/g, " ").trim() : "";
+  const live = section.live;
+  const liveCount = isNode ? section.running : section.working;
+  const failed = isNode ? section.failed : isAsk ? section.failed : 0;
+  const blocked = !isNode && !isAsk ? section.blocked : 0;
+
   return (
-    <article className={`agent-rail-group agent-rail-node-group${open ? " open" : ""}`} aria-label={group.ariaLabel}>
+    <div className={`agent-rail-row agent-rail-subsection${open ? " open" : ""}`}>
       <button
         type="button"
-        className="agent-rail-row-btn"
+        className="agent-rail-row-btn agent-rail-subhead"
         aria-expanded={open}
         aria-controls={bodyId}
+        aria-label={section.ariaLabel}
         onClick={() => setOpen((v) => !v)}
       >
-        {open ? <ChevronDown size={13} className="agent-rail-chev" aria-hidden="true" /> : <ChevronRight size={13} className="agent-rail-chev" aria-hidden="true" />}
-        <RailFace size={18} remote />
-        <strong className="agent-rail-name">{group.title}</strong>
-        {!open && <span className="agent-rail-row-summary">{group.summary.replace(/\s+/g, " ").trim()}</span>}
+        {open ? (
+          <ChevronDown size={13} className="agent-rail-chev" aria-hidden="true" />
+        ) : (
+          <ChevronRight size={13} className="agent-rail-chev" aria-hidden="true" />
+        )}
+        {live && <span className="agent-rail-dot" aria-hidden="true" />}
+        <span className="agent-rail-sub-title">{label}</span>
+        {!open && summary && <span className="agent-rail-row-summary">{summary}</span>}
         <span className="agent-rail-row-trail">
-          {group.live ? (
-            <span className="agent-rail-live-time">{group.running} running</span>
-          ) : group.failed ? (
-            <span className="agent-rail-fail-text">{group.failed} failed</span>
+          {live ? (
+            <span className="agent-rail-live-time">{liveCount} running</span>
+          ) : failed ? (
+            <span className="agent-rail-fail-text">{failed} failed</span>
+          ) : blocked ? (
+            <span className="agent-rail-warn-text">{blocked} blocked</span>
           ) : (
             <Check size={14} className="agent-rail-check" aria-hidden="true" />
           )}
         </span>
       </button>
+
       {open && (
-        <div id={bodyId} className="agent-rail-rows">
-          {group.asks.map((ask) => (
-            <AskRow key={ask.id} ask={ask} bots={bots} />
-          ))}
+        <div id={bodyId} className="agent-rail-rows agent-rail-subrows">
+          {section.kind === "task-handoff-group"
+            ? section.items.map((model) => (
+                <TaskHandoffRow key={model.id} model={model} bots={bots} openChat={openChat} />
+              ))
+            : section.asks.map((ask) => <AskRow key={ask.id} ask={ask} bots={bots} />)}
         </div>
       )}
-    </article>
+    </div>
   );
 }
 
 /**
- * Renders all sender-side quiet grouped agent cards for a turn (outgoing teamwork/remote asks,
- * folded node calls, and bot-to-bot Task Board handoffs).
+ * Renders one unified collapsible hairline card for all sender-side dispatches in a turn
+ * (teammate/remote asks, node calls, and Task Board handoffs). Starts collapsed by default.
  */
 export function AgentMessageRail({
   run,
   bots,
   tasks,
   openChat,
+  defaultOpen = false,
+  embedded = false,
 }: {
   run: Run;
   bots: Bot[];
   tasks?: BotTask[];
   openChat?: (chatId: string) => void;
+  defaultOpen?: boolean;
+  embedded?: boolean;
 }) {
-  const asks = run.teamwork ?? [];
-  const handoffs = run.taskHandoffs ?? [];
-  const groupedAsks = useMemo(() => groupAsks(asks, bots), [asks, bots]);
-  const handoffGroup = useMemo(() => buildTaskHandoffGroup(handoffs, { bots, tasks }), [handoffs, bots, tasks]);
-  if (!groupedAsks.length && !handoffGroup) return null;
+  const model = useMemo(() => buildTurnDispatches(run, { bots, tasks }), [run, bots, tasks]);
+  const [open, setOpen] = useState(defaultOpen);
+  const bodyId = useId();
+  const singleSection = model && model.sections.length === 1 ? model.sections[0] : null;
+  const singleBot = useMemo(() => {
+    if (!singleSection || singleSection.kind === "node-group") return undefined;
+    const ids = singleSection.kind === "ask-group"
+      ? [...new Set(singleSection.asks.filter((a) => !a.remote).map((a) => a.botId))]
+      : [...new Set(singleSection.items.map((i) => i.targetBotId))];
+    if (ids.length !== 1) return undefined;
+    return bots.find((b) => b.id === ids[0]);
+  }, [singleSection, bots]);
+  if (!model) return null;
+  const isRemoteOnly =
+    singleSection?.kind === "node-group" ||
+    (singleSection?.kind === "ask-group" && singleSection.asks.every((a) => !!a.remote));
 
   return (
-    <section className="agent-rail-stack" aria-label="Agent messages">
-      {groupedAsks.map((item) =>
-        item.kind === "ask-group" ? (
-          <AskGroupCard key={item.id} group={item} bots={bots} />
-        ) : (
-          <NodeCallGroupCard key={item.id} group={item} bots={bots} />
-        ),
-      )}
-      {handoffGroup && <TaskHandoffGroupCard group={handoffGroup} bots={bots} openChat={openChat} />}
+    <section
+      className={embedded ? "agent-rail-stack embedded" : "agent-rail-stack"}
+      aria-label="Agent messages"
+    >
+      <article
+        className={`agent-rail-group agent-rail-turn${open ? " open" : ""}`}
+        aria-label={model.ariaLabel}
+      >
+        <button
+          type="button"
+          className="agent-rail-row-btn"
+          aria-expanded={open}
+          aria-controls={bodyId}
+          aria-label={model.ariaLabel}
+          onClick={() => setOpen((v) => !v)}
+        >
+          {open ? (
+            <ChevronDown size={13} className="agent-rail-chev" aria-hidden="true" />
+          ) : (
+            <ChevronRight size={13} className="agent-rail-chev" aria-hidden="true" />
+          )}
+          {model.live && <span className="agent-rail-dot" aria-hidden="true" />}
+          <RailFace bot={singleBot} size={18} remote={isRemoteOnly} />
+          <strong className="agent-rail-name">{model.title}</strong>
+          {!open && model.subtitle && (
+            <span className="agent-rail-row-summary">{model.subtitle.replace(/\s+/g, " ").trim()}</span>
+          )}
+          <span className="agent-rail-row-trail">
+            {model.live ? (
+              <span className="agent-rail-live-time">{model.statusLabel}</span>
+            ) : model.failedCount > 0 ? (
+              <span className="agent-rail-fail-text">{model.statusLabel}</span>
+            ) : model.blockedCount > 0 ? (
+              <span className="agent-rail-warn-text">{model.statusLabel}</span>
+            ) : (
+              <Check size={14} className="agent-rail-check" aria-hidden="true" />
+            )}
+          </span>
+        </button>
+
+        {open && (
+          <div id={bodyId} className="agent-rail-rows">
+            {singleSection ? (
+              singleSection.kind === "task-handoff-group" ? (
+                singleSection.items.map((item) => (
+                  <TaskHandoffRow key={item.id} model={item} bots={bots} openChat={openChat} />
+                ))
+              ) : (
+                singleSection.asks.map((ask) => <AskRow key={ask.id} ask={ask} bots={bots} />)
+              )
+            ) : (
+              model.sections.map((section) => (
+                <DispatchSubSection key={section.id} section={section} bots={bots} openChat={openChat} />
+              ))
+            )}
+          </div>
+        )}
+      </article>
     </section>
   );
 }

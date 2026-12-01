@@ -71,9 +71,13 @@ const {
   buildOutgoingRail,
   buildTaskHandoffGroup,
   buildTaskHandoffRail,
+  buildTurnDispatches,
+  finishedDispatchesLine,
   foldPreview,
   formatCompactElapsed,
   groupAsks,
+  hasDispatches,
+  hasLiveDispatches,
   isAgentMessage,
   isAnswerReceipt,
   readableAgentBody,
@@ -198,60 +202,143 @@ test("desktop IncomingAgentRail renders semantic rail card with a11y labels, sou
   assert.equal(html.includes("user-bubble"), false, "never renders as a person bubble");
 });
 
-test("desktop AgentMessageRail renders grouped sender teamwork asks and task handoff rows", () => {
-  const html = renderToStaticMarkup(
-    React.createElement(AgentMessageRail, {
-      run: {
-        id: "r1",
-        chatId: "c1",
-        title: "Turn",
-        time: 1000,
-        status: "Completed",
-        teamwork: [
-          {
-            id: "a1",
-            botId: "glory",
-            message: "Audit the sidebar spacing.",
-            status: "answered",
-            reply: "Spacing matches #259 tokens.",
-            started: 1000,
-            finished: 2500,
-            from: { kind: "bot", botId: "alfie", name: "Alfie", chatId: "c1", via: "teamwork" },
-          },
-          {
-            id: "a2",
-            botId: "alfie",
-            message: "Confirm release date.",
-            status: "working",
-            started: 1100,
-            from: { kind: "bot", botId: "glory", name: "Glory", chatId: "c1", via: "teamwork" },
-          },
-        ],
-        taskHandoffs: [
-          {
-            id: "t1",
-            taskId: "t1",
-            botId: "glory",
-            fromBotId: "alfie",
-            title: "Ship rail cards",
-            status: "review",
-            chatId: "task-chat-1",
-            started: 1200,
-            from: { kind: "bot", botId: "alfie", name: "Alfie", chatId: "c1", via: "task" },
-          },
-        ],
+test("desktop AgentMessageRail collapses all turn dispatches into one Option B card and expands cleanly", () => {
+  const run = {
+    id: "r1",
+    chatId: "c1",
+    title: "Turn",
+    time: 1000,
+    status: "Completed",
+    teamwork: [
+      {
+        id: "a1",
+        botId: "glory",
+        message: "Audit the sidebar spacing.",
+        status: "answered",
+        reply: "Spacing matches #259 tokens.",
+        started: 1000,
+        finished: 2500,
+        from: { kind: "bot", botId: "alfie", name: "Alfie", chatId: "c1", via: "teamwork" },
       },
+      {
+        id: "a2",
+        botId: "alfie",
+        message: "Confirm release date.",
+        status: "working",
+        started: 1100,
+        from: { kind: "bot", botId: "glory", name: "Glory", chatId: "c1", via: "teamwork" },
+      },
+    ],
+    taskHandoffs: [
+      {
+        id: "t1",
+        taskId: "t1",
+        botId: "glory",
+        fromBotId: "alfie",
+        title: "Ship rail cards",
+        status: "review",
+        chatId: "task-chat-1",
+        started: 1200,
+        from: { kind: "bot", botId: "alfie", name: "Alfie", chatId: "c1", via: "task" },
+      },
+    ],
+  };
+
+  // Default collapsed Option B hairline card: single <article> with summary and live status.
+  const collapsed = renderToStaticMarkup(
+    React.createElement(AgentMessageRail, { run, bots, openChat: () => {} }),
+  );
+  assert.equal((collapsed.match(/<article\b/g) ?? []).length, 1, "renders exactly one unified card per turn");
+  assert.match(collapsed, /2 asks · 1 task/);
+  assert.match(collapsed, /1 running/);
+  assert.match(collapsed, /aria-expanded="false"/);
+  assert.equal(collapsed.includes("agent-rail-pill"), false, "no status pills in quiet cards");
+
+  // Expanded multi-category card shows collapsible sub-sections for asks and tasks.
+  const expanded = renderToStaticMarkup(
+    React.createElement(AgentMessageRail, { run, bots, openChat: () => {}, defaultOpen: true }),
+  );
+  assert.match(expanded, /aria-expanded="true"/);
+  assert.match(expanded, /2 asks to Glory and Alfie · 1 answered · 1 working/);
+  assert.match(expanded, /1 task to Glory · ready for review/);
+
+  // Single-category expanded card opens straight to individual ask rows.
+  const singleCategory = renderToStaticMarkup(
+    React.createElement(AgentMessageRail, {
+      run: { ...run, taskHandoffs: [] },
       bots,
       openChat: () => {},
+      defaultOpen: true,
     }),
   );
-  assert.match(html, /2 asks to Glory and Alfie · 1 answered · 1 working/);
-  assert.match(html, /aria-label="Message to Glory, Answered"/);
-  assert.match(html, /aria-label="Message to Alfie, Working"/);
-  assert.match(html, /aria-expanded="false"/);
-  assert.match(html, /Spacing matches #259 tokens\./);
-  assert.match(html, /aria-label="Task handed to Glory: Ship rail cards, Ready for review"/);
-  assert.equal(html.includes("agent-rail-pill"), false, "no status pills in quiet cards");
+  assert.match(singleCategory, /aria-label="Message to Glory, Answered"/);
+  assert.match(singleCategory, /aria-label="Message to Alfie, Working"/);
+  assert.match(singleCategory, /Spacing matches #259 tokens\./);
+});
+
+test("groupAsks and buildTurnDispatches consolidate alternating asks and node calls into one summary", () => {
+  const nodeCall = (id, status = "answered") => ({
+    id,
+    botId: "node:system.run",
+    fromBotId: "alfie",
+    remote: { hostId: "mac", hostName: "Mac Studio", botName: "system.run" },
+    message: "system.run: check " + id,
+    status,
+    started: 1000,
+    finished: status === "working" ? undefined : 1500,
+  });
+  const teamAsk = (id, botId, status = "answered") => ({
+    id,
+    botId,
+    message: "Review " + id,
+    status,
+    reply: status === "answered" ? "Looks good" : undefined,
+    error: status === "failed" ? "Timed out" : undefined,
+    started: 1000,
+    finished: status === "working" ? undefined : 1800,
+  });
+
+  // Alternating node calls and teammate asks collapse into 2 consolidated sections (not 5).
+  const interleaved = [
+    nodeCall("n1"),
+    teamAsk("a1", "alfie"),
+    nodeCall("n2"),
+    teamAsk("a2", "glory", "failed"),
+    nodeCall("n3"),
+  ];
+  const groups = groupAsks(interleaved, bots);
+  assert.deepEqual(groups.map((g) => g.kind), ["node-group", "ask-group"]);
+  assert.equal(groups[0].asks.length, 3);
+  assert.equal(groups[1].asks.length, 2);
+
+  const run = { teamwork: interleaved, taskHandoffs: [] };
+  assert.equal(hasDispatches(run), true);
+  assert.equal(hasLiveDispatches(run), false);
+  const dispatches = buildTurnDispatches(run, { bots });
+  assert.ok(dispatches);
+  assert.equal(dispatches.title, "2 asks · 3 node calls");
+  assert.equal(dispatches.failedCount, 1);
+  assert.equal(dispatches.receiptLine, "2 asks · 3 node calls · 1 failed");
+  assert.equal(finishedDispatchesLine(run), "2 asks · 3 node calls · 1 failed");
+
+  // Active task handoffs keep hasLiveDispatches true until resolved.
+  assert.equal(
+    hasLiveDispatches({
+      teamwork: [teamAsk("a1", "alfie", "answered")],
+      taskHandoffs: [{ id: "th1", taskId: "t1", botId: "glory", fromBotId: "alfie", title: "Ship", status: "working", started: 1000 }],
+    }),
+    true,
+  );
+  assert.equal(
+    hasLiveDispatches(
+      {
+        teamwork: [teamAsk("a1", "alfie", "answered")],
+        taskHandoffs: [{ id: "th1", taskId: "t1", botId: "glory", fromBotId: "alfie", title: "Ship", status: "working", started: 1000 }],
+      },
+      [{ id: "t1", status: "done" }],
+    ),
+    false,
+  );
 });
 
 test("groupAsks, isAnswerReceipt, answerReceiptLabel and finishedCrewLine match across desktop and mobile", () => {

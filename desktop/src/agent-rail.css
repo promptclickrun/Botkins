@@ -10,6 +10,10 @@
   max-width: 100%;
 }
 
+.agent-rail-stack.embedded {
+  margin: 4px 0 2px;
+}
+
 .agent-rail,
 .agent-rail-group {
   position: relative;
@@ -117,6 +121,30 @@
 .agent-rail-fail-text {
   color: var(--danger);
   font-size: calc(12.5px * var(--text-scale));
+}
+
+.agent-rail-warn-text {
+  color: var(--warning);
+  font-size: calc(12.5px * var(--text-scale));
+}
+
+.agent-rail-subhead {
+  background: var(--canvas);
+  font-size: calc(13px * var(--text-scale));
+}
+
+.agent-rail-sub-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
+.agent-rail-subrows .agent-rail-row-btn {
+  padding-left: 22px;
 }
 
 .agent-rail-muted-tag {

@@ -16,6 +16,8 @@ import { create } from "zustand";
 import type { Bot, Run } from "@/link/types";
 import { BotAvatar, space, T, Tap, useTheme } from "@/ui";
 import { Aside } from "./Aside";
+import { AgentMessageRail } from "./AgentMessageRail";
+import { hasDispatches } from "./agentRailModel";
 import { workWidth } from "./bits";
 import { type FoldEntry } from "./fold";
 import { type Item } from "./turn";
@@ -44,7 +46,7 @@ const ROW = 36;
 const activity = (chatId: string, runId: string, stepId?: string) => router.push({ pathname: "/chat/activity", params: stepId ? { chatId, runId, stepId } : { chatId, runId } });
 
 /** The fold's contents, in order. Steps next to each other sit together, in the work's column under the face. */
-export function FoldBody({ chatId, run, entries, bot }: { chatId: string; run: Run; entries: FoldEntry[]; bot?: Bot }) {
+export function FoldBody({ chatId, run, entries, bot, bots }: { chatId: string; run: Run; entries: FoldEntry[]; bot?: Bot; bots?: Map<string, Bot> }) {
   const { colors } = useTheme();
   const runId = run.id;
   const helpers = new Map(run.agents?.map((agent) => [agent.id, agent.name]));
@@ -56,6 +58,11 @@ export function FoldBody({ chatId, run, entries, bot }: { chatId: string; run: R
   }
   return (
     <Animated.View entering={FadeIn.duration(160)} style={{ gap: space.sm, marginTop: space.sm }}>
+      {hasDispatches(run) && bots && (
+        <View style={{ paddingLeft: FACE_INDENT }}>
+          <AgentMessageRail run={run} bots={bots} embedded defaultOpen={groups.length === 0} />
+        </View>
+      )}
       {groups.map((group) => {
         const first = group[0];
         if (first.kind === "step")
@@ -86,7 +93,7 @@ export function FoldBody({ chatId, run, entries, bot }: { chatId: string; run: R
 }
 
 /** `bot`: whose face leads the line; in a group chat, the turn's last speaker. */
-export const FoldRow = memo(function FoldRow({ chatId, bot, group, item, hold }: { chatId: string; bot?: Bot; group: boolean; item: Extract<Item, { kind: "fold" }>; hold?: FoldHold }) {
+export const FoldRow = memo(function FoldRow({ chatId, bot, bots, group, item, hold }: { chatId: string; bot?: Bot; bots?: Map<string, Bot>; group: boolean; item: Extract<Item, { kind: "fold" }>; hold?: FoldHold }) {
   const { colors } = useTheme();
   const key = chatId + ":" + item.run.id;
   const open = useOpenFolds((state) => !!state[key]);
@@ -132,7 +139,7 @@ export const FoldRow = memo(function FoldRow({ chatId, bot, group, item, hold }:
           <Chevron size={14} color={colors.faint} strokeWidth={2.4} />
         </View>
       </Tap>
-      {open && <FoldBody chatId={chatId} run={item.run} entries={item.entries} bot={bot} />}
+      {open && <FoldBody chatId={chatId} run={item.run} entries={item.entries} bot={bot} bots={bots} />}
     </View>
   );
 });

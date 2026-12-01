@@ -65,7 +65,7 @@ import { finishedCrewLine, storyChapters, storySteps, type StoryUpdate } from ".
 import { QuoteContext } from "./Composer";
 import { MentionChips } from "./MentionMenu";
 import { AgentMessageRail, IncomingAgentRail } from "./AgentMessageRail";
-import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
+import { answerReceiptLabel, buildTurnDispatches, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import { isStepCoveredByRail } from "./activityModel";
 import RequestPanel from "./RequestPanel";
 import { LinkPreviewCard, useReadAloud } from "./Extras";
@@ -1125,6 +1125,11 @@ function ChatViewBody({
     const crewInfo = crewCardProps(run);
     const crewRunning = !!crewInfo && crewInfo.crew.running > 0;
     const crewFinished = !live && crewInfo && !crewRunning ? finishedCrewLine(crewInfo.crew) : undefined;
+    const dispatchInfo = buildTurnDispatches(run, { bots: state.bots, tasks: state.tasks });
+    const dispatchesRunning = !!dispatchInfo?.live;
+    const foldDispatches = !!dispatchInfo && !live && !dispatchesRunning && (folded || islandMode);
+    const dispatchesFinished = foldDispatches ? dispatchInfo.receiptLine : undefined;
+    const receiptExtra = [crewFinished, dispatchesFinished].filter(Boolean).join(" · ") || undefined;
     const crewCard = crewInfo && (live || crewRunning) ? (
       <CrewCard key={"crew-" + run.id} run={run} line={crewInfo.line} marks={crewInfo.marks} open={crewOpen.has(run.id)} toggle={toggleCrew} openMember={openMember} botName={bot.name} canStop={canStop} />
     ) : null;
@@ -1137,11 +1142,25 @@ function ChatViewBody({
     const olderWork = !allSteps.length && (run.summary || run.usedTools?.length)
       ? <div className="timeline-legacy-work">{run.summary && <p>{run.summary}</p>}{!!run.usedTools?.length && <ul>{run.usedTools.map((name) => <li key={name}>{name}</li>)}</ul>}</div>
       : null;
-    // The fold opened in place: the turn's chapters, one line each, and the person's own messages.
+    const elapsed = run.finished === undefined ? run.usage?.durationMs : run.finished - run.time;
+    // The bot's own steps, as the island's receipt and the Activity tab count them: a helper's steps are the crew card's.
+    const count = storySteps(allSteps, run).length;
+    const foldedDispatchRail = foldDispatches ? (
+      <AgentMessageRail
+        run={run}
+        bots={state.bots}
+        tasks={state.tasks}
+        openChat={openChat}
+        embedded
+        defaultOpen={!count && !activityEvents.length && !olderWork}
+      />
+    ) : null;
+    // The fold opened in place: the turn's chapters, one line each, folded dispatches, and the person's own messages.
     // Details opens the whole story in the side pane.
     const eventBody = (
       <>
         <FoldChapters run={run} updates={receiptUpdates} thoughts={showThinking} open={openerFor(run.id)} files={files} />
+        {foldedDispatchRail}
         {olderWork}
         {activityEvents.filter((event) => event.kind === "person" || event.kind === "command").map((event) => <Fragment key={event.key}>{event.fold}</Fragment>)}
       </>
@@ -1151,13 +1170,10 @@ function ChatViewBody({
     const personBody = events
       .filter((event) => event.kind === "person" || event.kind === "command" || event.kind === "interim-canvas")
       .map((event) => <Fragment key={event.key}>{event.body}</Fragment>);
-    const elapsed = run.finished === undefined ? run.usage?.durationMs : run.finished - run.time;
-    // The bot's own steps, as the island's receipt and the Activity tab count them: a helper's steps are the crew card's.
-    const count = storySteps(allSteps, run).length;
     const endingLabel = run.ending === "timed-out" ? "Timed out" : run.ending === "interrupted" ? "Interrupted" : run.ending === "stopped" ? "Stopped" : run.ending === "failed" ? "Needs you" : "";
     const countLabel = count ? count + (count === 1 ? " step" : " steps") : undefined;
-    const hasActivity = !!olderWork || !!crewFinished || activityEvents.length > 0 || !!run.agents?.length || !!run.todos?.length;
-    const hasFailedStep = allSteps.some((step) => step.status === "Failed");
+    const hasActivity = !!olderWork || !!crewFinished || !!dispatchesFinished || activityEvents.length > 0 || !!run.agents?.length || !!run.todos?.length;
+    const hasFailedStep = allSteps.some((step) => step.status === "Failed") || (foldDispatches && (dispatchInfo?.failedCount ?? 0) > 0);
     // The bot speaking now leads a turn under way; a finished turn keeps the face of its own last speaker.
     const currentBot = group ? (live ? speaker : undefined) ?? state.bots.find((b) => b.id === run.speakers?.at(-1)) : bot;
     // What the working bot is doing, as the header says it, without the trailing dots: "Coding".
@@ -1166,7 +1182,7 @@ function ChatViewBody({
     const baseLine = live
       ? doingNow === "Needs you" ? who + " needs you" : who + " is " + doingNow[0].toLowerCase() + doingNow.slice(1)
       : elapsed === undefined ? endingLabel || "Turn activity" : `Worked for ${duration(elapsed)}`;
-    const line = [baseLine, crewFinished].filter(Boolean).join(" · ");
+    const line = [baseLine, receiptExtra].filter(Boolean).join(" · ");
 
     // Faces in the work log hold still.
     const stillFace = (size: number, moving = false) => <BotAvatar bot={currentBot ?? bot} state={live ? (group && currentBot ? botActivity(state, currentBot.id) : activity) : "idle"} size={size} animated={moving} />;
@@ -1198,7 +1214,7 @@ function ChatViewBody({
       if (canInlineReceipt) {
         return (
           <div className="msg-footer">
-            <IslandReceipt inline run={orderedRun} thoughts={showThinking} updates={receiptUpdates} files={files} extra={crewFinished} onToggle={disclosed} onOpen={openerFor(run.id)} />
+            <IslandReceipt inline run={orderedRun} thoughts={showThinking} updates={receiptUpdates} files={files} extra={receiptExtra} failed={foldDispatches && (dispatchInfo?.failedCount ?? 0) > 0} dispatches={foldedDispatchRail} onToggle={disclosed} onOpen={openerFor(run.id)} />
             {actions(message, index)}
           </div>
         );
@@ -1255,7 +1271,7 @@ function ChatViewBody({
             {renderAssistantBody(currentBot ?? bot, <LiveReply updates={updates} files={files} follow={follow} />)}
           </article>
         )}
-        {islandMode && !live && !canInlineReceipt && <IslandReceipt run={orderedRun} thoughts={showThinking} updates={receiptUpdates} files={files} extra={crewFinished} onToggle={disclosed} onOpen={openerFor(run.id)} />}
+        {islandMode && !live && !canInlineReceipt && <IslandReceipt run={orderedRun} thoughts={showThinking} updates={receiptUpdates} files={files} extra={receiptExtra} failed={foldDispatches && (dispatchInfo?.failedCount ?? 0) > 0} dispatches={foldedDispatchRail} onToggle={disclosed} onOpen={openerFor(run.id)} />}
         {islandMode && !live && crewRunning && crewCard}
         {islandMode && live ? (
           <ActivityIsland
@@ -1273,7 +1289,7 @@ function ChatViewBody({
           />
         ) : !live && group && !canInlineFold && (folded || hasActivity) && fold}
         {group && !live && crewRunning && crewCard}
-        <AgentMessageRail run={run} bots={state.bots} tasks={state.tasks} openChat={openChat} />
+        {!foldDispatches && <AgentMessageRail run={run} bots={state.bots} tasks={state.tasks} openChat={openChat} />}
         <RunCards
           run={run}
           prefill={prefill}

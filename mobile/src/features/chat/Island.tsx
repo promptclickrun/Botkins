@@ -26,6 +26,8 @@ import { useApp } from "@/state/store";
 import { duration } from "@/state/time";
 import { BotAvatar, T, Tap, tint, useTheme } from "@/ui";
 import { Shimmer } from "@/ui/Shimmer";
+import { AgentMessageRail } from "./AgentMessageRail";
+import { hasDispatches } from "./agentRailModel";
 import { UpdateBody } from "./Aside";
 import type { FoldHold } from "./FoldRow";
 import { type IslandLine, islandFacts, islandLabel, islandLines, islandWindow, reasoningTail, REASONING_LINES, thinkingHeading, thoughtParts } from "./islandModel";
@@ -391,12 +393,14 @@ export function IslandReceiptExpanded({
   run,
   line,
   entries,
+  bots,
   onClose,
 }: {
   chatId: string;
   run: Run;
   line: string;
   entries: Extract<Item, { kind: "fold" }>["entries"];
+  bots?: Map<string, Bot>;
   onClose: () => void;
 }) {
   const lines = useMemo(
@@ -418,6 +422,11 @@ export function IslandReceiptExpanded({
         waiting={false}
         header={<Header label={line} facts="" open onPress={onClose} face={<Face waiting={false} done />} shimmer={false} tone="muted" hint="Shows less" />}
       >
+        {hasDispatches(run) && bots && (
+          <View style={{ paddingHorizontal: 2, paddingBottom: lines.length ? 6 : 2 }}>
+            <AgentMessageRail run={run} bots={bots} embedded defaultOpen={lines.length === 0} />
+          </View>
+        )}
         <FullList chatId={chatId} run={run} lines={lines} onLess={onClose} />
       </Card>
     </View>
@@ -425,7 +434,7 @@ export function IslandReceiptExpanded({
 }
 
 /** A finished turn: the receipt under its answer, which opens the full list in place. */
-function Receipt({ chatId, run, line, entries, hold }: { chatId: string; run: Run; line: string; entries: Extract<Item, { kind: "fold" }>["entries"]; hold?: FoldHold }) {
+function Receipt({ chatId, run, line, entries, bots, hold }: { chatId: string; run: Run; line: string; entries: Extract<Item, { kind: "fold" }>["entries"]; bots?: Map<string, Bot>; hold?: FoldHold }) {
   const { colors } = useTheme();
   const key = chatId + ":" + run.id + ":done";
   const open = useOpenIslands((state) => !!state[key]);
@@ -466,6 +475,11 @@ function Receipt({ chatId, run, line, entries, hold }: { chatId: string; run: Ru
           </View>
         }
       >
+        {hasDispatches(run) && bots && (
+          <View style={{ paddingHorizontal: 2, paddingBottom: lines.length ? 6 : 2 }}>
+            <AgentMessageRail run={run} bots={bots} embedded defaultOpen={lines.length === 0} />
+          </View>
+        )}
         <FullList chatId={chatId} run={run} lines={lines} onLess={() => toggle(key)} />
       </Card>
     </View>
@@ -476,9 +490,9 @@ function Receipt({ chatId, run, line, entries, hold }: { chatId: string; run: Ru
  * The fold row's place with the island on (TurnPrefs.island): the island while the turn runs, its
  * receipt once it ended. `inView`: the row is on screen, so its clock may tick.
  */
-export const Island = memo(function Island({ chatId, bot, group, item, inView, hold, onHeight }: { chatId: string; bot?: Bot; group: boolean; item: Extract<Item, { kind: "fold" }>; inView: boolean; hold?: FoldHold; /** The live island reports its height, so the screen knows when it is under the message box. */ onHeight?: (height: number) => void }) {
+export const Island = memo(function Island({ chatId, bot, bots, group, item, inView, hold, onHeight }: { chatId: string; bot?: Bot; bots?: Map<string, Bot>; group: boolean; item: Extract<Item, { kind: "fold" }>; inView: boolean; hold?: FoldHold; /** The live island reports its height, so the screen knows when it is under the message box. */ onHeight?: (height: number) => void }) {
   // The turn under way as it is now (steps and growing thoughts); the row's own copy can be a moment old.
   const latest = useApp((state) => (item.live && state.running[chatId]?.id === item.run.id ? state.running[chatId] : undefined));
   if (item.live) return <LiveIsland chatId={chatId} bot={bot} group={group} run={latest ?? item.run} inView={inView} hold={hold} onHeight={onHeight} />;
-  return <Receipt chatId={chatId} run={item.run} line={item.line} entries={item.entries} hold={hold} />;
+  return <Receipt chatId={chatId} run={item.run} line={item.line} entries={item.entries} bots={bots} hold={hold} />;
 });

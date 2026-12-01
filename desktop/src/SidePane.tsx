@@ -21,6 +21,7 @@ import { AddToProjectDialog, canAddToProject } from "./ProjectExtras";
 import { ActivityPanel, CrewPanel, canStopHelpers, type InspectTarget } from "./ActivityInspector";
 import type { ChatFiles } from "./ChatFileLink";
 import { crewOf, storySteps, type StoryUpdate } from "./activityStory";
+import { hasDispatches } from "./agentRailModel";
 import { isVoiceTranscriptInterim } from "./chatTimeline";
 import type { Artifact, Bot, Chat, PanePanel, State } from "./types";
 import "./blocks.css";
@@ -197,7 +198,7 @@ export default function SidePane({
     () => (activityRun ? chat.messages.flatMap((m, i) => (m.interim && !isVoiceTranscriptInterim(m) && m.runId === activityRun.id && m.text.trim() ? [{ key: "interim-" + i, at: m.time ?? activityRun.time, text: m.text }] : [])) : []),
     [chat.messages, activityRun?.id],
   );
-  const hasActivity = !!activityRun && (storySteps(activityRun.steps, activityRun).length > 0 || !!activityRun.reasoning?.some((t) => t.text.trim()) || updates.length > 0);
+  const hasActivity = !!activityRun && (storySteps(activityRun.steps, activityRun).length > 0 || !!activityRun.reasoning?.some((t) => t.text.trim()) || updates.length > 0 || hasDispatches(activityRun));
   // The Computer tab is there once the card's Computer control button opened it.
   const [computerTab, setComputerTab] = useState(false);
   // An artifact picked on the card, shown in the Artifacts tab as a click in the chat shows one.
@@ -454,6 +455,9 @@ export default function SidePane({
               run={activityRun}
               updates={updates}
               files={files}
+              bots={state.bots}
+              tasks={state.tasks}
+              openChat={openChat}
               target={targets.activity?.runId === activityRun.id ? targets.activity : undefined}
               onCrew={crew && crewRun?.id === activityRun.id ? (id) => {
                 if (id) setTargets((old) => ({ ...old, crew: { runId: activityRun.id, select: id, seq: (old.crew?.seq ?? 0) + 1 } }));
