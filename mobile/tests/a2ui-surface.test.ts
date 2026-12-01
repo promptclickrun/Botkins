@@ -15,10 +15,24 @@ type Calls = {
   openedSpaces: Array<{ spaceId: string; panelKey?: string }>;
   audioPlays: string[];
   audioPauses: number;
+  copied: string[];
+  toasts: Array<{ message: string; tone?: string }>;
+  haptics: string[];
 };
 
 function makeCalls(): Calls {
-  return { actions: [], functions: [], openedLinks: [], openedChats: [], openedSpaces: [], audioPlays: [], audioPauses: 0 };
+  return {
+    actions: [],
+    functions: [],
+    openedLinks: [],
+    openedChats: [],
+    openedSpaces: [],
+    audioPlays: [],
+    audioPauses: 0,
+    copied: [],
+    toasts: [],
+    haptics: [],
+  };
 }
 
 let windowSize = { width: 390, height: 844 };
@@ -39,6 +53,15 @@ function loadSurface(
   );
   return phoneModule("../src/features/chat/A2uiSurface", {
     "lucide-react-native": iconStubs,
+    "expo-clipboard": {
+      setStringAsync: async (text: string) => {
+        calls.copied.push(text);
+        return true;
+      },
+    },
+    "@/state/store": {
+      showToast: (message: string, tone?: string) => calls.toasts.push({ message, tone }),
+    },
     "react-native-svg": {
       default: "Svg",
       Svg: "Svg",
@@ -94,6 +117,9 @@ function loadSurface(
       Badge: "Badge",
       BotAvatar: "BotAvatar",
       Button: "Button",
+      haptic: {
+        success: () => calls.haptics.push("success"),
+      },
       T: "T",
       Tap: "Tap",
       radius: { sm: 8, md: 12, lg: 14 },
@@ -726,3 +752,70 @@ test("Mobile A2uiSurface Table stacks a comparison by option in portrait, withou
     0,
   );
 });
+
+test("Mobile A2uiSurface copyToClipboard copies text locally with feedback and without agent RPC", async (t) => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  const surface: A2uiSurfaceData = {
+    surfaceId: "mobile-pair-copy",
+    version: "1.0",
+    catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+    components: [
+      { id: "root", component: "Card", child: "col" },
+      { id: "col", component: "Column", children: ["actions"] },
+      { id: "actions", component: "Row", children: ["copy_link", "copy_code", "dismiss_btn"] },
+      {
+        id: "copy_link",
+        component: "Button",
+        variant: "primary",
+        child: "copy_link_lbl",
+        action: { functionCall: { "@call": "copyToClipboard", args: { text: "botkins://pair?code=ABCD1234EFGH" } } },
+      },
+      { id: "copy_link_lbl", component: "Text", text: "Copy link" },
+      {
+        id: "copy_code",
+        component: "Button",
+        variant: "default",
+        child: "copy_code_lbl",
+        action: { functionCall: { "@call": "copyToClipboard", args: { text: "ABCD-1234-EFGH" } } },
+      },
+      { id: "copy_code_lbl", component: "Text", text: "Copy code" },
+      {
+        id: "dismiss_btn",
+        component: "Button",
+        variant: "borderless",
+        child: "dismiss_lbl",
+        action: { event: { name: "dismiss" } },
+      },
+      { id: "dismiss_lbl", component: "Text", text: "Dismiss" },
+    ],
+    dataModel: {},
+  };
+
+  const screen = await mount(el(A2uiSurface, { chatId: "chat-1", surface, rich: true }));
+  t.after(screen.unmount);
+
+  const buttons = screen.root.root.findAllByType("Button" as never);
+  const copyLinkBtn = buttons.find((b) => b.props.title === "Copy link");
+  const copyCodeBtn = buttons.find((b) => b.props.title === "Copy code");
+  assert.ok(copyLinkBtn && copyCodeBtn);
+
+  await act(async () => {
+    await copyLinkBtn.props.onPress();
+  });
+  assert.deepEqual(calls.copied, ["botkins://pair?code=ABCD1234EFGH"]);
+  assert.deepEqual(calls.haptics, ["success"]);
+  assert.equal(calls.toasts.at(-1)?.message, "Copied");
+  assert.equal(calls.actions.length, 0);
+  assert.equal(calls.functions.length, 0);
+  assert.equal(
+    screen.root.root.findAllByType("Button" as never).some((b) => b.props.title === "Copied"),
+    true,
+  );
+
+  await act(async () => {
+    await copyCodeBtn.props.onPress();
+  });
+  assert.deepEqual(calls.copied, ["botkins://pair?code=ABCD1234EFGH", "ABCD-1234-EFGH"]);
+});
+

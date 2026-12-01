@@ -370,9 +370,34 @@ export default function A2uiSurface({
   const [openModalId, setOpenModalId] = useState<string | null>(null);
   const [choiceFilter, setChoiceFilter] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [expandedDismissed, setExpandedDismissed] = useState(false);
   const handledCallsRef = useRef<Set<string>>(new Set());
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const copyTextValue = async (text: string, buttonId?: string): Promise<boolean> => {
+    let copied = false;
+    if (typeof window !== "undefined" && window.botkins?.copyText) {
+      await window.botkins.copyText(text);
+      copied = true;
+    } else if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+    }
+    if (copied && buttonId) {
+      setCopiedId(buttonId);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopiedId((cur) => (cur === buttonId ? null : cur)), 1500);
+    }
+    return copied;
+  };
 
   // Sync incoming live updates from updateDataModel / server state.
   useEffect(() => {
@@ -421,13 +446,7 @@ export default function A2uiSurface({
             handlers: {
               openUrl: (u) => openExternal(u),
               openSpace: ({ space, panel }) => handleOpenSpace(space, panel),
-              copyToClipboard: async (txt) => {
-                if (window.botkins?.copyText) {
-                  await window.botkins.copyText(txt);
-                  return true;
-                }
-                return false;
-              },
+              copyToClipboard: async (txt) => copyTextValue(txt),
             },
           },
         );
@@ -503,7 +522,12 @@ export default function A2uiSurface({
       }
       if (fnName === "copyToClipboard") {
         const text = resolveDynamicString(fn.args?.text, dataModel, ctx);
-        if (window.botkins?.copyText) await window.botkins.copyText(text);
+        try {
+          await copyTextValue(text, comp.id);
+          setError("");
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Could not copy to clipboard.");
+        }
         return;
       }
       // Check if function is declared and routable to agent via callAgentFunction
@@ -607,7 +631,7 @@ export default function A2uiSurface({
                   disabled={(!isClientNav && readOnly) || (!isClientNav && busyId !== null)}
                   onClick={() => void triggerAction(comp, act.action, { scopePath: act.scopePath, itemIndex: act.itemIndex })}
                 >
-                  {busyId === act.componentId ? "Working…" : act.label}
+                  {busyId === act.componentId ? "Working…" : copiedId === act.componentId ? "Copied" : act.label}
                 </button>
               );
             })}
@@ -1164,7 +1188,7 @@ export default function A2uiSurface({
               if (!isNoopA2uiAction(comp.action)) void triggerAction(comp, comp.action, ctx);
             }}
           >
-            {busyId === comp.id ? "Working…" : childNode ?? "Action"}
+            {busyId === comp.id ? "Working…" : copiedId === comp.id ? "Copied" : childNode ?? "Action"}
           </button>
         );
       }

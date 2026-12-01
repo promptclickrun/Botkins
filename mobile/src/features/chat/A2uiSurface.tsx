@@ -56,14 +56,16 @@ import {
   Volume2,
   X,
 } from "lucide-react-native";
+import * as Clipboard from "expo-clipboard";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Image, Modal as RNModal, ScrollView, StyleSheet, Switch, TextInput, useWindowDimensions, View } from "react-native";
 import { Svg, Circle, Line, Polyline } from "react-native-svg";
 import type { A2uiActionPayload, A2uiComponent, A2uiFunctionRpcPayload, A2uiSurface as A2uiSurfaceData } from "@/link/types";
 import { type AvatarState, useBots, usePart } from "@/state/hooks";
 import { chatA2uiAction, chatA2uiFunction } from "@/state/link";
+import { showToast } from "@/state/store";
 import { openLink } from "@/ui/LinkHold";
-import { Badge, BotAvatar, Button, radius, space, T, Tap, useTheme } from "@/ui";
+import { Badge, BotAvatar, Button, haptic, radius, space, T, Tap, useTheme } from "@/ui";
 import { resolveA2uiAvatarState } from "../../../link-host/avatar-activity.mjs";
 import { audioModule } from "@/features/voice/native";
 import {
@@ -451,9 +453,29 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
   const [openModalId, setOpenModalId] = useState<string | null>(null);
   const [choiceFilter, setChoiceFilter] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [expandedDismissed, setExpandedDismissed] = useState(false);
   const handledCallsRef = useRef<Set<string>>(new Set());
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const copyTextValue = async (text: string, buttonId?: string): Promise<boolean> => {
+    await Clipboard.setStringAsync(text);
+    haptic?.success?.();
+    showToast?.("Copied", "success");
+    if (buttonId) {
+      setCopiedId(buttonId);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopiedId((cur) => (cur === buttonId ? null : cur)), 1500);
+    }
+    return true;
+  };
 
   useEffect(() => {
     setDataModel(structuredClone(surface.dataModel ?? {}));
@@ -495,6 +517,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                 if (isSafeA2uiUrl(u)) openLink(u);
               },
               openSpace: ({ space, panel }) => handleOpenSpace(space, panel),
+              copyToClipboard: async (txt) => copyTextValue(txt),
             },
           },
         );
@@ -560,6 +583,16 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         const rawSpace = resolveDynamicValue(fn.args?.space, dataModel, ctx);
         const rawPanel = fn.args?.panel !== undefined ? resolveDynamicValue(fn.args.panel, dataModel, ctx) : undefined;
         handleOpenSpace(rawSpace, rawPanel);
+        return;
+      }
+      if (fnName === "copyToClipboard") {
+        const text = resolveDynamicString(fn.args?.text, dataModel, ctx);
+        try {
+          await copyTextValue(text, comp.id);
+          setError("");
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Could not copy to clipboard.");
+        }
         return;
       }
       const found = lookupCatalogFunction(fnName, catalogId, {
@@ -662,14 +695,16 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
             {summary.actions.map((act, idx) => {
               const comp = byId.get(act.componentId) ?? { id: act.componentId, component: "Button" };
+              const fnName = (act.action?.functionCall as Record<string, unknown> | undefined)?.["@call"];
+              const isClientNav = fnName === "openUrl" || fnName === "openSpace" || fnName === "copyToClipboard";
               return (
                 <Button
                   key={`${act.componentId}-${idx}`}
-                  title={act.label}
+                  title={copiedId === act.componentId ? "Copied" : act.label}
                   variant={act.variant === "primary" ? "primary" : "secondary"}
                   size="sm"
                   loading={busyId === act.componentId}
-                  disabled={busyId !== null}
+                  disabled={!isClientNav && busyId !== null}
                   accessibilityLabel={act.label}
                   onPress={() => void triggerAction(comp, act.action, { scopePath: act.scopePath, itemIndex: act.itemIndex })}
                 />
@@ -1425,14 +1460,15 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         const hasModalOpener = typeof ctx.modalOpener === "function";
         const checkErrs = evaluateChecks(comp, dataModel, ctx);
         const disabled = (!hasModalOpener && !isClientNav && busyId !== null) || checkErrs.length > 0;
+        const baseTitle = label || (comp.action as any)?.event?.name || (comp.action as any)?.functionCall?.["@call"] || "Action";
         return (
           <Button
-            title={label || (comp.action as any)?.event?.name || (comp.action as any)?.functionCall?.["@call"] || "Action"}
+            title={copiedId === comp.id ? "Copied" : baseTitle}
             variant={variant}
             size="sm"
             loading={busyId === comp.id}
             disabled={disabled}
-            accessibilityLabel={a11yLabel || label || "Action"}
+            accessibilityLabel={a11yLabel || baseTitle}
             onPress={() => {
               if (ctx.modalOpener) ctx.modalOpener();
               if (!isNoopA2uiAction(comp.action)) void triggerAction(comp, comp.action, ctx);
