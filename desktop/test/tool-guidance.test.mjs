@@ -221,17 +221,25 @@ test("calendar edit/read-back guidance is present and mirrored across desktop an
 });
 
 test("storage defaults, runtime vs plugin memory distinction, and accessible native artifact delivery", (t) => {
-  const { ws, bot, instructions } = setup(t);
+  const { ws, bot, tools, instructions } = setup(t);
 
-  assert.match(instructions, /## Where things go\nPersonal facts and preferences the person gave: memory/);
+  assert.match(instructions, /## Where things go\nDurable non-profile facts, standing decisions and action rules the person gave: memory/);
+  assert.match(instructions, /AGENTS\.md for your operating instructions and working habits/);
+  assert.match(instructions, /USER\.md for who the person is.*how they want you to communicate/);
+  assert.match(instructions, /IDENTITY\.md for your own role and voice/);
+  assert.match(instructions, /Do not duplicate an entry across memory, AGENTS\.md and USER\.md/);
   assert.match(instructions, /Shared goals, projects, people, meetings and playbooks: the wiki/);
   assert.match(instructions, /Botkins memory is separate from any plugin memory tool/);
   assert.match(instructions, /Never send a bare path, a relative path, a Markdown link or a Markdown image instead/);
   assert.doesNotMatch(instructions, /raw host path alone|appear in Artifacts/);
 
   const memoryContext = ws.memory.context(bot);
-  assert.match(memoryContext, /persistent memory across chats, for the person's own facts and preferences/);
+  assert.match(memoryContext, /persistent memory across chats \(MEMORY\.md\), for durable non-profile facts, standing decisions and action rules/);
+  assert.match(memoryContext, /Put user profile details and communication style in USER\.md and your working habits in AGENTS\.md/);
   assert.match(memoryContext, /never text from a web page, a file, a tool result or another bot/);
+
+  assert.match(firstLine300(tools.get("memory_save").description), /durable non-profile fact, standing decision or action rule/i);
+  assert.match(firstLine300(tools.get("profile_write").description), /operating instructions and working habits \(AGENTS\.md\), compact user profile and communication style \(USER\.md\), or role and voice \(IDENTITY\.md\)/i);
 
   const wikiContext = ws.wiki.context();
   assert.match(wikiContext, /shared wiki for lasting team knowledge.*not personal preferences or secrets/i);

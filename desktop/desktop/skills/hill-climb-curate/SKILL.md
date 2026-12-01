@@ -7,7 +7,8 @@ Learning helps only if what you keep stays short, current and loadable. This pas
 
 1. **Inventory.** `memory_read`; `profile_read` AGENTS.md, USER.md and IDENTITY.md; `skill_list` for your learned skills; `hill_score` for the changes still being watched. Changes scored `revert` go first: undo them as hill-climb-retro says and record `hill_verdict` reverted. Lines that were kept earned their place: cut them only when they repeat something.
 2. **Find the waste.**
-   - Duplicates: the same rule in memory and AGENTS.md.
+   - Duplicates across files: the same rule or fact stored in more than one of `memory`, `USER.md` and `AGENTS.md`. Keep one copy in the file that matches its role.
+   - Misplaced entries: check each line against the file's job. `memory` holds durable non-profile facts and standing decisions; `USER.md` holds who the person is and how they want you to communicate (current directives only, no dated history); `AGENTS.md` holds this bot's operating instructions and working habits; `IDENTITY.md` holds this bot's persona, role and voice.
    - Contradictions: an older line the person later reversed. The newer evidence wins.
    - Stale facts: a finished project, an old address, a tool that's gone, or a logged change whose `revalidate` condition has come true.
    - Vague rules that change nothing ("be careful", "be thorough").
