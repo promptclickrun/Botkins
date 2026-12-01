@@ -443,9 +443,12 @@ test("forgetting a host unpairs on both sides", async (t) => {
   const { id } = await b.remote.pair({ address: a.address, code: a.link.startPairing().code });
   b.remote.use(id);
   await until("the host to answer", () => b.remote.state === "online");
-  b.remote.rename(id, "  The studio computer ");
+  // The owner's rename reaches the host itself, so every device and the profile directory get it.
+  assert.deepEqual(await b.remote.rename(id, "  The studio computer "), { name: "The studio computer", synced: true });
   assert.equal(b.remote.list()[0].name, "The studio computer");
-  assert.throws(() => b.remote.rename(id, " "), /Give the computer a name/);
+  assert.equal(a.link.status().name, "The studio computer");
+  await until("the new name to come back", () => b.remote.inUse()?.name === "The studio computer");
+  await assert.rejects(b.remote.rename(id, " "), /Give the computer a name/);
   await b.remote.forget(id);
   assert.deepEqual([b.remote.list(), b.remote.inUse()], [[], null]);
   assert.deepEqual(a.link.status().devices, [], "the host no longer lists this app");

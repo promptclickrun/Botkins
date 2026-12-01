@@ -1705,6 +1705,16 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     announce();
     push();
   });
+  // The owner renamed this computer from another device: a node host goes by the same name.
+  link.on("renamed", (name) => {
+    if (workspace.nodeHost?.enabled && workspace.nodeHost.name !== name) {
+      try {
+        workspace.nodeHost.rename(name);
+      } catch (error) {
+        console.error("Node host rename:", error.message);
+      }
+    }
+  });
   const syncGithubSubscriptions = () => {
     const wfRepos = workspace.workflows.subscribedGithubRepos();
     const mentionRepos = workspace.githubAgent.mentionEnabledRepos();

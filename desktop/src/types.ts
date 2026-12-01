@@ -2478,7 +2478,10 @@ declare global {
       /** Selects which computer host-scoped Settings target while unified view is active ("local" or host id). */
       setSettingsHost(id: string): Promise<string>;
       forgetRemoteHost(id: string): Promise<void>;
-      renameRemoteHost(id: string, name: string): Promise<void>;
+      /** Renames a paired computer. `synced`: the computer took the name itself, so every device shows it. */
+      renameRemoteHost(id: string, name: string): Promise<{ name: string; synced: boolean }>;
+      /** Renames this computer for every device and the profile directory. */
+      renameLocalHost(name: string): Promise<string>;
       /** Settings › Computers: every computer this window reaches, with each one's update or why it couldn't be asked. */
       fleetStatus(): Promise<FleetView>;
       /** Asks every reachable computer to look for a newer release. */

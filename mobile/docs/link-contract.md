@@ -211,6 +211,7 @@ Any paired client may read the list of paired devices, rename one and remove one
 | `link.devices.rename(id, name)` | `PairedDevice[]` as it is afterwards |
 | `link.devices.setPerson(id, person)` (`device-person-v1`, owner only) | `PairedDevice[]` as it is afterwards |
 | `link.devices.remove(id)` | `PairedDevice[]` that are left |
+| `link.host.rename(name)` (`host-rename-v1`, owner only) | `{ name }`: the computer's own name, up to 60 characters. Every device hears it as `meta.name`, and the computer's profile directory entry is updated with it. |
 
 ```ts
 type PairedDevice = {

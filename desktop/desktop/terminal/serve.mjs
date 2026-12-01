@@ -191,6 +191,16 @@ export async function startService({ paths, version, trial = false, reach = !tri
       if (profile.token()) void profile.bindAll().catch((error) => log.error("Profile bind: " + error.message));
       bump();
     };
+    // The owner renamed this host from another device: the config keeps it, or the next start would put the old name back.
+    runtime.link.on?.("renamed", (name) => {
+      try {
+        if (config.name !== name) config = saveConfig(paths.config, { ...config, name });
+      } catch (error) {
+        log.error("Host rename: " + error.message);
+      }
+      if (profile.token()) void profile.bindAll().catch((error) => log.error("Profile bind: " + error.message));
+      bump();
+    });
     // The link's own start comes first: two starts at once would both try to take the port.
     await runtime.listening;
     await apply(config);

@@ -58,6 +58,25 @@ export function hostsApi(service) {
       service.changed?.();
       return statusView(service);
     },
+    // `local` renames this host (the name every device and the profile directory show); a paired
+    // owner's computer that names "host-rename-v1" takes the new name for every device too.
+    "hosts.rename": async ([ref, name]) => {
+      const clean = String(name ?? "").trim();
+      if (!clean || clean.length > 60 || /[\u0000-\u001f\u007f]/.test(clean)) throw new ControlError("Give a name of up to 60 characters.", "BAD_ARGUMENT");
+      const wanted = String(ref ?? "").trim();
+      let synced = true;
+      if (!wanted || wanted.toLowerCase() === "local") {
+        const link = service.runtime?.link;
+        if (!link || link.store?.data?.locked) throw new ControlError("This host's name can't be changed right now.", "UNAVAILABLE");
+        link.renameHost(clean);
+      } else {
+        const remote = needRemote();
+        ({ synced } = await remote.rename(hostRef(remote, wanted).id, clean));
+        if (service.profile?.token?.()) void service.profile.bindAll().catch(() => {});
+      }
+      service.changed?.();
+      return { ...statusView(service), synced };
+    },
     "hosts.focus": ([ref]) => {
       const remote = needRemote();
       const wanted = String(ref ?? "").trim();

@@ -17,6 +17,8 @@ const said = (e: unknown) => errorText(e);
 const memberLabel = (team?: string) => (team ? "Member of " + team : "");
 /** A paired computer by its name; a team by the team's name. */
 const rowName = (host: RemoteHost) => (host.member && host.team) || host.name;
+/** The rename form's id for this computer's own row. */
+const LOCAL_ID = "local";
 
 /** How a host in use is doing, in a few words. */
 export function hostLine(using: NonNullable<State["remote"]>["using"]) {
@@ -737,6 +739,39 @@ export function ComputersAndTeams({ state, initialJoin }: { state: State; initia
       In use
     </span>
   );
+  // One rename form for this computer and each paired one; `save` answers the note to show.
+  const renameForm = (id: string, label: string, save: (name: string) => Promise<string>) => (
+    <form
+      className="host-rename"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const name = renaming?.name.trim() ?? "";
+        if (!name) return;
+        void (async () => {
+          setBusy(true);
+          setError("");
+          setNote("");
+          try {
+            setNote(await save(name));
+            setRenaming(null);
+          } catch (err) {
+            setError(said(err));
+          } finally {
+            setBusy(false);
+          }
+        })();
+      }}
+    >
+      <input aria-label={"Name for " + label} value={renaming?.name ?? ""} maxLength={60} autoFocus onChange={(e) => setRenaming({ id, name: e.target.value })} />
+      <button type="submit" className="set-button" disabled={busy || !renaming?.name.trim()}>
+        Save
+      </button>
+      <button type="button" className="set-button" onClick={() => setRenaming(null)}>
+        Cancel
+      </button>
+    </form>
+  );
+  const localName = state.remote?.localName || "This computer";
   const localBots = unified ? state.bots.filter((b) => !b.hostId || b.hostId === "local").length : state.bots.length;
   const row = (host: RemoteHost) => {
     const included = host.included !== false;
@@ -748,21 +783,10 @@ export function ComputersAndTeams({ state, initialJoin }: { state: State; initia
         </span>
         <div className="set-label">
           {renaming?.id === host.id ? (
-            <form
-              className="host-rename"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void run(() => api.renameRemoteHost(host.id, renaming.name)).then(() => setRenaming(null));
-              }}
-            >
-              <input aria-label={"Name for " + host.name} value={renaming.name} maxLength={60} autoFocus onChange={(e) => setRenaming({ id: host.id, name: e.target.value })} />
-              <button type="submit" className="set-button" disabled={busy || !renaming.name.trim()}>
-                Save
-              </button>
-              <button type="button" className="set-button" onClick={() => setRenaming(null)}>
-                Cancel
-              </button>
-            </form>
+            renameForm(host.id, host.name, async (name) => {
+              const result = await api.renameRemoteHost(host.id, name);
+              return result?.synced ? "Renamed on every device." : "Renamed on this computer only.";
+            })
           ) : (
             <span className="set-name">{rowName(host)}</span>
           )}
@@ -854,8 +878,15 @@ export function ComputersAndTeams({ state, initialJoin }: { state: State; initia
             <Monitor size={17} />
           </span>
           <div className="set-label">
-            <span className="set-name">This computer</span>
-            <small className="int-line">{using ? "Its own bots and chats" : localBots === 1 ? "1 bot" : localBots + " bots"}</small>
+            {renaming?.id === LOCAL_ID ? (
+              renameForm(LOCAL_ID, "this computer", async (name) => {
+                await api.renameLocalHost(name);
+                return "Renamed on every device.";
+              })
+            ) : (
+              <span className="set-name">{localName}</span>
+            )}
+            <small className="int-line">{["This computer", using ? "Its own bots and chats" : localBots === 1 ? "1 bot" : localBots + " bots"].join(" · ")}</small>
           </div>
           <div className="set-control">
             {unified ? (
@@ -875,6 +906,9 @@ export function ComputersAndTeams({ state, initialJoin }: { state: State; initia
             ) : (
               inUse
             )}
+            <button type="button" className="set-button host-more-button" disabled={busy} aria-label={"Rename " + localName} onClick={() => setRenaming({ id: LOCAL_ID, name: state.remote?.localName ?? "" })}>
+              <Pencil size={15} aria-hidden="true" />
+            </button>
           </div>
         </div>
         {hosts.filter((host) => !host.member).map(row)}

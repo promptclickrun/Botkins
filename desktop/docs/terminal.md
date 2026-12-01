@@ -806,12 +806,15 @@ botkins hosts include "Studio Mac" off
 botkins hosts include "Studio Mac" on
 botkins hosts focus "Studio Mac"
 botkins hosts focus local
+botkins hosts rename local "Studio server"
+botkins hosts rename "Studio Mac" "Office Mac"
 ```
 
 - **`botkins hosts list`** lists paired computers, their connection state, whether each is included in the unified view, and bot / pending-approval counts.
 - **`botkins hosts unified on|off`** enables or disables operating all included computers together. While unified view is on, `botkins bots list`, `botkins chat`, `botkins chats approve <chat-id>`, `botkins status`, and the TUI dashboard merge local and remote bots, chats, approvals and runs with host labels.
 - **`botkins hosts include <host> on|off`** controls which paired computers participate in the unified view.
 - **`botkins hosts focus <host|local>`** switches back to operating a single computer (either `local` or a paired host) and turns unified view off.
+- **`botkins hosts rename <host|local> <name>`** renames this host or one of your paired computers. The computer keeps the name itself, so every phone and computer paired with it, and your Botkins profile, show it. A team you joined, or a computer on an older release, is renamed on this host only.
 
 ## Device simulators (iOS & Android)
 
