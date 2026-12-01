@@ -10,7 +10,7 @@ import { Alert, View } from "react-native";
 import type { PairedDevice } from "@/link/types";
 import { deviceSubtitle, deviceTitle } from "@/features/pair/person";
 import { useOnline, usePart } from "@/state/hooks";
-import { api, attempt } from "@/state/link";
+import { api, attempt, callHost } from "@/state/link";
 import { ago } from "@/state/time";
 import { GADGET_SETTINGS } from "./gadget";
 import { brand, Group, IconTile, Label, Row, useTextPrompt } from "@/ui";
@@ -26,9 +26,17 @@ function statusOf(device: PairedDevice): string {
   return "Seen " + (seen === "Yesterday" ? "yesterday" : seen);
 }
 
-export function Devices() {
-  const online = useOnline();
-  const capabilities = usePart("meta")?.capabilities;
+/**
+ * `host` points the list at one computer over its own link (a computer's page in Settings ›
+ * Computers); without it, the calls go where Settings' calls go.
+ */
+export function Devices({ host, label = "Devices" }: { host?: { id: string; capabilities?: string[]; online: boolean }; label?: string } = {}) {
+  const linkOnline = useOnline();
+  const settingsCapabilities = usePart("meta")?.capabilities;
+  const online = host ? host.online : linkOnline;
+  const capabilities = host ? host.capabilities : settingsCapabilities;
+  const call = <M extends "link.devices.list" | "link.devices.rename" | "link.devices.setPerson" | "link.devices.remove">(method: M, ...args: Parameters<(typeof api)[M]>): Promise<PairedDevice[]> =>
+    host ? callHost<PairedDevice[]>(host.id, method, ...args) : (api[method] as (...a: unknown[]) => Promise<PairedDevice[]>)(...args);
   const supported = capabilities?.includes("devices-v1");
   const named = capabilities?.includes("device-person-v1");
   const prompt = useTextPrompt();
@@ -40,14 +48,14 @@ export function Devices() {
   useEffect(() => {
     if (!supported || !online) return;
     let live = true;
-    void api["link.devices.list"]().then(
+    void call("link.devices.list").then(
       (list) => live && setDevices(list),
       () => {},
     );
     return () => {
       live = false;
     };
-  }, [supported, online, stamp]);
+  }, [supported, online, stamp, host?.id]);
 
   if (!supported || !devices?.length) return null;
 
@@ -57,7 +65,7 @@ export function Devices() {
       message: "Who this " + (device.kind === "desktop" ? "computer" : device.kind === "gadget" ? "gadget" : "phone") + " belongs to",
       value: device.person ?? "",
       onSubmit: (next) => {
-        if (next !== device.person) void attempt(api["link.devices.setPerson"](device.id, next)).then((list) => list && setDevices(list));
+        if (next !== device.person) void attempt(call("link.devices.setPerson", device.id, next)).then((list) => list && setDevices(list));
       },
     });
   const rename = (device: PairedDevice) =>
@@ -65,13 +73,13 @@ export function Devices() {
       title: "Rename device",
       value: device.name,
       onSubmit: (name) => {
-        if (name !== device.name) void attempt(api["link.devices.rename"](device.id, name)).then((list) => list && setDevices(list));
+        if (name !== device.name) void attempt(call("link.devices.rename", device.id, name)).then((list) => list && setDevices(list));
       },
     });
   const remove = (device: PairedDevice) =>
     Alert.alert("Remove " + deviceTitle(device) + "?", "It can't reach your computer until it is paired again.", [
       { text: "Cancel", style: "cancel" },
-      { text: "Remove", style: "destructive", onPress: () => void attempt(api["link.devices.remove"](device.id), "Removed").then((list) => list && setDevices(list)) },
+      { text: "Remove", style: "destructive", onPress: () => void attempt(call("link.devices.remove", device.id), "Removed").then((list) => list && setDevices(list)) },
     ]);
   const open = (device: PairedDevice) =>
     device.kind === "gadget" && gadgetPages
@@ -87,7 +95,7 @@ export function Devices() {
   return (
     <View>
       {prompt.node}
-      <Label>Devices</Label>
+      <Label>{label}</Label>
       <Group>
         {devices.map((device) => (
           <Row

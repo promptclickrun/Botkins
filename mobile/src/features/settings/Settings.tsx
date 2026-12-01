@@ -1,8 +1,9 @@
-// Settings, grouped as the desktop app's Settings groups them (its side list in desktop/src/Settings.tsx):
-// the computer in use, then a group of who and where (General, Profile, Computers and teams, Team,
-// Control computer), "Your bots' toolbox", "How bots work", "This phone", and last Usage, Experimental,
-// Send feedback and About. A search at the top keeps the rows whose words match (search.ts).
-// Approvals are reached from Chat, and the harness from General, as on the computer.
+// Settings: one card for the computers this phone reaches (Settings › Computers, where each computer's
+// page holds its updates, screen, running, storage and devices), then "You", "Bots", "Connections",
+// "This phone", and last Usage, Experimental, Send feedback and About. With several computers joined,
+// "Settings for computer" picks which one the rest of Settings is for. A search at the top keeps the
+// rows whose words match (search.ts). Approvals are reached from Chat, and the harness from General,
+// as on the computer.
 import { type Href, router } from "expo-router";
 import {
   AudioLines,
@@ -12,7 +13,6 @@ import {
   ChartColumn,
   FlaskConical,
   FolderLock,
-  HardDrive,
   GitBranch,
   Info,
   KeyRound,
@@ -20,10 +20,8 @@ import {
   LibraryBig,
   MessagesSquare,
   Monitor,
-  MonitorSmartphone,
   PanelBottom,
   Radio,
-  ScreenShare,
   Search,
   Settings2,
   Smartphone,
@@ -42,18 +40,23 @@ import { usePart, useProviders, useSettings, useSkills } from "@/state/hooks";
 import { setSettingsHost, unpair } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
-import { useProfile, useProfileHosts } from "@/state/profile";
+import { useProfile } from "@/state/profile";
 import { can } from "@/state/team";
 import { Badge, backdropById, brand, Chip, Dot, Glass, Group, IconTile, Label, Page, radius, Row, space, T, Tap, tint, useTheme } from "@/ui";
 import { themeById } from "@/ui/themes";
+import { HostChips } from "./Fleet";
+import { fleetSummary } from "./fleet";
 import { findSettings } from "./search";
-import { linkLabel } from "./shared";
+import { useFleetHosts, useFleetUpdates } from "./useFleet";
 
 export const APPROVAL_SHORT: Record<Preferences["approval"], string> = { ask: "Always ask", read: "Reading", assisted: "Model decides", all: "Everything" };
 
 /** A row of Settings: what search reads, and the row itself. */
 type Item = { key: string; title: string; subtitle?: string; words?: string; node: ReactNode };
 type Section = { key: string; label?: string; rows: Item[] };
+
+/** What a search for the computers' own settings finds: the fleet card, as a row. */
+export const COMPUTERS_WORDS = "computers hosts teams pair connect join switch unified update updates version storage cache background running startup control screen remote devices phones gadgets forget unpair";
 
 function SearchField({ value, onChange }: { value: string; onChange: (text: string) => void }) {
   const { colors, dark, type, control } = useTheme();
@@ -88,17 +91,39 @@ function SearchField({ value, onChange }: { value: string; onChange: (text: stri
   return <View style={[frame, { backgroundColor: colors.sunken }]}>{inner}</View>;
 }
 
+/** The card at the top: every computer in one line, each as a small chip, opening Settings › Computers. */
+function ComputersCard() {
+  const { colors } = useTheme();
+  const hosts = useFleetHosts();
+  const { updates } = useFleetUpdates(hosts);
+  const summary = fleetSummary(hosts, updates);
+  const one = hosts.length === 1 ? hosts[0] : undefined;
+  return (
+    <Tap onPress={() => router.push("/settings/computers")} feel="select" accessibilityRole="button" accessibilityLabel={(one ? one.name : "All computers") + ", " + summary.line} style={{ backgroundColor: colors.surface, borderRadius: radius.lg, padding: space.lg, gap: space.md }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
+        <IconTile icon={one ? Monitor : Layers} color={one ? brand.tide : brand.fern} size={40} />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <T variant="headline" numberOfLines={1}>
+            {one ? one.name : "All computers"}
+          </T>
+          <T variant="footnote" color="muted" numberOfLines={1}>
+            {summary.line}
+          </T>
+        </View>
+        {summary.ready > 0 && <Badge label="Update" tone="warning" />}
+      </View>
+      {hosts.length > 1 && <HostChips hosts={hosts} />}
+    </Tap>
+  );
+}
+
 export default function Settings() {
   const { colors } = useTheme();
   const [query, setQuery] = useState("");
-  const name = useApp((state) => state.pairing?.name) ?? "Your computer";
   const primaryId = useApp((state) => state.pairing?.serverId);
   const unified = useApp((state) => state.unified);
   const unifiedHosts = useApp((state) => state.unifiedHosts);
   const settingsHostPref = usePrefs((prefs) => prefs.settingsHost);
-  const link = useApp((state) => state.link);
-  const route = useApp((state) => state.route);
-  const localComputers = useApp((state) => state.pairings);
   const settings = useSettings();
   const providers = useProviders();
   const servers = usePart("mcp");
@@ -112,13 +137,10 @@ export default function Settings() {
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const member = meta?.you?.kind === "member" && team && "me" in team ? team : undefined;
   const profile = useProfile((state) => state.session);
-  const profileHosts = useProfileHosts();
-  const computers = localComputers.length + profileHosts.filter((host) => !localComputers.some((pairing) => pairing.serverId === host.serverId)).length;
   const permission = (scope: Parameters<typeof can>[1], action: string) => can({ meta, team }, scope, action);
   const owner = meta?.you?.kind !== "member";
 
   const includedHosts = unifiedHosts.filter((h) => h.included);
-  const onlineCount = includedHosts.filter((h) => h.state === "online").length;
   const activeSettingsHost = includedHosts.some((h) => h.id === settingsHostPref) ? settingsHostPref : primaryId ?? includedHosts[0]?.id ?? null;
   const toolsOn = servers?.filter((server) => server.enabled).length;
   const skillsOn = skills?.filter((skill) => skill.enabled && !skillsOff?.includes(skill.name)).length;
@@ -132,10 +154,8 @@ export default function Settings() {
   const sections: Section[] = [
     {
       key: "you",
+      label: "You",
       rows: [
-        ...(owner || permission("agents", "view")
-          ? [row("general", "General", <Row leading={<IconTile icon={Settings2} color={brand.tide} />} title="General" subtitle="Default model, harness, Claude artifacts, background" chevron onPress={go("/settings/general")} />, { subtitle: "Default model, harness, Claude artifacts, background", words: "model harness copilot claude artifacts grants codex pi omp background startup storage" })]
-          : []),
         row(
           "profile",
           "Profile",
@@ -148,7 +168,8 @@ export default function Settings() {
           />,
           { words: "botkins profile name picture photo account sign in" },
         ),
-        row("computers", "Computers and teams", <Row leading={<IconTile icon={MonitorSmartphone} color={brand.tide} />} title="Computers and teams" value={unified ? "All" : computers > 1 ? String(computers) : undefined} chevron onPress={go("/settings/computers")} />, { words: "pair connect join switch host" }),
+        row("appearance", "Appearance", <Row leading={<IconTile icon={SunMoon} color={brand.tide} />} title="Appearance" value={themeById(lightTheme).name + " · " + backdropById(backdrop).name} chevron onPress={go("/settings/appearance")} />, { words: "theme dark light mode color backdrop grid font text size" }),
+        row("notifications", "Notifications", <Row leading={<IconTile icon={Bell} color={brand.tide} />} title="Notifications" subtitle="Replies, requests, Live Activities" chevron onPress={go("/settings/notifications")} />, { subtitle: "Replies, requests, Live Activities", words: "alerts push quiet" }),
         ...(owner && meta?.capabilities.includes("teams-v1")
           ? [
               row(
@@ -166,14 +187,35 @@ export default function Settings() {
               ),
             ]
           : []),
-        ...(owner ? [row("remote", "Control computer", <Row leading={<IconTile icon={ScreenShare} color={brand.tide} />} title="Control computer" subtitle="Open the screen, pointer and keyboard" chevron onPress={go("/remote")} />, { subtitle: "Open the screen, pointer and keyboard", words: "screen remote" })] : []),
       ],
     },
     {
-      key: "toolbox",
-      label: "Your bots’ toolbox",
+      key: "bots",
+      label: "Bots",
       rows: [
-        ...(permission("agents", "view") ? [row("models", "Model providers", <Row leading={<IconTile icon={Boxes} color={brand.clay} />} title="Model providers" value={count(signedIn, "signed in")} chevron onPress={go("/models")} />, { words: "models default sign in api key copilot chatgpt claude opencode openrouter limits" })] : []),
+        ...(owner || permission("agents", "view")
+          ? [row("general", "General", <Row leading={<IconTile icon={Settings2} color={brand.fern} />} title="General" subtitle="Default model, harness, Claude artifacts" chevron onPress={go("/settings/general")} />, { subtitle: "Default model, harness, Claude artifacts", words: "model harness copilot claude artifacts grants codex pi omp" })]
+          : []),
+        ...(permission("agents", "view") ? [row("models", "Model providers", <Row leading={<IconTile icon={Boxes} color={brand.fern} />} title="Model providers" value={count(signedIn, "signed in")} chevron onPress={go("/models")} />, { words: "models default sign in api key copilot chatgpt claude opencode openrouter limits" })] : []),
+        ...(chatSettings
+          ? [
+              row(
+                "chat",
+                "Chat",
+                <Row leading={<IconTile icon={MessagesSquare} color={brand.fern} />} title="Chat" subtitle="Thinking, steps, approvals" value={owner && settings ? APPROVAL_SHORT[settings.approval] : undefined} chevron onPress={go("/settings/chat")} />,
+                { subtitle: "Thinking, steps, approvals", words: "approvals ask first allow permissions steps thinking rich cards markdown streaming bot tap typing return sends keep keyboard open after send composer style compressed full width threads side menu sticky auto-close sidebar drawer width" },
+              ),
+            ]
+          : []),
+        ...(owner && !!settings?.access ? [row("access", "Access", <Row leading={<IconTile icon={FolderLock} color={brand.fern} />} title="Access" value={settings.access.allBots ? "Every project" : "By bot"} chevron onPress={go("/settings/access")} />, { words: "projects folders files permissions" })] : []),
+        ...(owner ? [row("teamwork", "Teamwork", <Row leading={<IconTile icon={UsersRound} color={brand.fern} />} title="Teamwork" value={settings ? (settings.teamwork !== false ? "On" : "Off") : undefined} chevron onPress={go("/settings/teamwork")} />, { words: "handoff delegate help other computer" })] : []),
+        ...(owner ? [row("voice", "Voice", <Row leading={<IconTile icon={AudioLines} color={brand.fern} />} title="Voice" subtitle="Dictation, reading aloud, live voice" chevron onPress={go("/settings/voice")} />, { subtitle: "Dictation, reading aloud, live voice", words: "speech microphone speak" })] : []),
+      ],
+    },
+    {
+      key: "connections",
+      label: "Connections",
+      rows: [
         ...(owner
           ? [
               row(
@@ -192,13 +234,7 @@ export default function Settings() {
               row(
                 "github",
                 "GitHub",
-                <Row
-                  leading={<IconTile icon={GitBranch} color={brand.clay} />}
-                  title="GitHub"
-                  subtitle="Botkins Agent · @botkins-agent mentions"
-                  chevron
-                  onPress={go("/settings/github")}
-                />,
+                <Row leading={<IconTile icon={GitBranch} color={brand.clay} />} title="GitHub" subtitle="Botkins Agent · @botkins-agent mentions" chevron onPress={go("/settings/github")} />,
                 { subtitle: "Botkins Agent · @botkins-agent mentions", words: "github app botkins-agent mention repo install webhook pull request issue" },
               ),
             ]
@@ -210,30 +246,9 @@ export default function Settings() {
       ],
     },
     {
-      key: "how",
-      label: "How bots work",
-      rows: [
-        ...(chatSettings
-          ? [
-              row(
-                "chat",
-                "Chat",
-                <Row leading={<IconTile icon={MessagesSquare} color={brand.fern} />} title="Chat" subtitle="Thinking, steps, approvals" value={owner && settings ? APPROVAL_SHORT[settings.approval] : undefined} chevron onPress={go("/settings/chat")} />,
-                { subtitle: "Thinking, steps, approvals", words: "approvals ask first allow permissions steps thinking rich cards markdown streaming bot tap typing return sends keep keyboard open after send composer style compressed full width threads side menu sticky auto-close sidebar drawer width" },
-              ),
-            ]
-          : []),
-        ...(owner && !!settings?.access ? [row("access", "Access", <Row leading={<IconTile icon={FolderLock} color={brand.fern} />} title="Access" value={settings.access.allBots ? "Every project" : "By bot"} chevron onPress={go("/settings/access")} />, { words: "projects folders files permissions" })] : []),
-        ...(owner ? [row("teamwork", "Teamwork", <Row leading={<IconTile icon={UsersRound} color={brand.fern} />} title="Teamwork" value={settings ? (settings.teamwork !== false ? "On" : "Off") : undefined} chevron onPress={go("/settings/teamwork")} />, { words: "handoff delegate help other computer" })] : []),
-        ...(owner ? [row("voice", "Voice", <Row leading={<IconTile icon={AudioLines} color={brand.fern} />} title="Voice" subtitle="Dictation, reading aloud, live voice" chevron onPress={go("/settings/voice")} />, { subtitle: "Dictation, reading aloud, live voice", words: "speech microphone speak" })] : []),
-        row("notifications", "Notifications", <Row leading={<IconTile icon={Bell} color={brand.fern} />} title="Notifications" subtitle="Replies, requests, Live Activities" chevron onPress={go("/settings/notifications")} />, { subtitle: "Replies, requests, Live Activities", words: "alerts push quiet" }),
-      ],
-    },
-    {
       key: "phone",
       label: "This phone",
       rows: [
-        row("appearance", "Appearance", <Row leading={<IconTile icon={SunMoon} color={brand.rose} />} title="Appearance" value={themeById(lightTheme).name + " · " + backdropById(backdrop).name} chevron onPress={go("/settings/appearance")} />, { words: "theme dark light mode color backdrop grid font text size" }),
         row("tabs", "Tabs", <Row leading={<IconTile icon={PanelBottom} color={brand.rose} />} title="Tabs" chevron onPress={go("/settings/tabs")} />, { words: "tab bar order pin all" }),
         row("device", "Device access", <Row leading={<IconTile icon={Smartphone} color={brand.rose} />} title="Device access" chevron onPress={go("/tools/device")} />, { words: "calendar contacts health location photos music mail" }),
       ],
@@ -241,7 +256,6 @@ export default function Settings() {
     {
       key: "more",
       rows: [
-        row("storage", "Storage", <Row leading={<IconTile icon={HardDrive} color={brand.rose} />} title="Storage" subtitle={owner ? "Downloaded faces, run pruning, cache" : "Downloaded faces on this phone"} chevron onPress={go("/settings/storage")} />, { subtitle: "Workspace size, run pruning, cache", words: "storage downloaded faces purge prune workspace trim runs archive cache clear" }),
         ...(owner ? [row("usage", "Usage", <Row leading={<IconTile icon={ChartColumn} color={colors.ink2} />} title="Usage" chevron onPress={go("/settings/usage")} />, { words: "tokens cost plans limits" })] : []),
         ...(owner && meta?.capabilities.includes("proactive-agent-v2")
           ? [row("experimental", "Experimental", <Row leading={<IconTile icon={FlaskConical} color={colors.ink2} />} title="Experimental" value={settings?.proactive?.enabled ? "Proactive agent on" : undefined} chevron onPress={go("/settings/experimental")} />, { words: "proactive beta" })]
@@ -251,27 +265,18 @@ export default function Settings() {
       ],
     },
   ];
-  const found = findSettings(sections, query);
+  // While searching, the card is a row like the others, so "storage" or "update" still finds it.
+  const computersRow: Section = {
+    key: "computers",
+    rows: [row("computers", "Computers", <Row leading={<IconTile icon={Layers} color={brand.fern} />} title="Computers" subtitle="Updates, running, storage, devices" chevron onPress={go("/settings/computers")} />, { subtitle: "Updates, running, storage, devices", words: COMPUTERS_WORDS })],
+  };
   const searching = !!query.trim();
+  const found = findSettings(searching ? [computersRow, ...sections] : sections, query);
 
   return (
     <Page title="Settings" keyboard>
       <SearchField value={query} onChange={setQuery} />
-      {!searching && (
-        <Group>
-          {unified ? (
-            <Row
-              leading={<IconTile icon={Layers} color={brand.fern} size={36} />}
-              title="All computers"
-              subtitle={onlineCount + " of " + includedHosts.length + " connected"}
-              chevron
-              onPress={go("/settings/computers")}
-            />
-          ) : (
-            <Row leading={<IconTile icon={Monitor} color={brand.tide} size={36} />} title={name} subtitle={linkLabel(link, route)} chevron onPress={go("/settings/desktop")} />
-          )}
-        </Group>
-      )}
+      {!searching && <ComputersCard />}
 
       {member && !searching && (
         <Group>

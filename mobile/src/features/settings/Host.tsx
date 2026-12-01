@@ -1,0 +1,180 @@
+// A computer's page, the same for every computer in Settings › Computers: its state and bots, Update
+// and Control screen, its version and updates, then what is kept for each computer. Its own calls go
+// over its own link (`callHost`), so this page never changes which computer the rest of Settings is
+// for; Running and Storage are pages of that computer's Settings, so they open only for it.
+import { router, useLocalSearchParams } from "expo-router";
+import { Download, History, MonitorCog, HardDrive, QrCode, RefreshCw, ScreenShare, Unplug, Zap, ArrowRightLeft } from "lucide-react-native";
+import { useState } from "react";
+import { Alert, View } from "react-native";
+import { checkHostUpdate, installHostUpdate, setHostUpdateAuto } from "@/state/fleet";
+import { unpair } from "@/state/link";
+import { useApp } from "@/state/store";
+import { Badge, brand, Button, Dot, Group, IconTile, Label, Loading, Page, Row, space, T, useTheme } from "@/ui";
+import { switchTo } from "@/features/home/computers";
+import { Devices } from "./Devices";
+import { hostLine, resultLine, stateLabel, stateTone, updateBadge } from "./fleet";
+import { linkLabel } from "./shared";
+import { installQuestion, lastLine, UPDATE_CAPABILITY, updateBusy, updateLine } from "./updates";
+import { useFleetHosts, useFleetUpdates, useHostMeta } from "./useFleet";
+
+const messageOf = (error: unknown) => (error instanceof Error && error.message ? error.message : "That didn't work. Try again.");
+
+export default function Host() {
+  const { colors } = useTheme();
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const hosts = useFleetHosts();
+  const host = hosts.find((item) => item.id === id);
+  const { updates, results } = useFleetUpdates(host ? [host] : []);
+  const meta = useHostMeta(id);
+  const pairing = useApp((state) => state.pairing);
+  const link = useApp((state) => state.link);
+  const route = useApp((state) => state.route);
+  // The computer whose `meta` the phone holds is the one the rest of Settings is for.
+  const settingsFor = useApp((state) => state.parts.meta?.serverId ?? state.pairing?.serverId);
+  const [working, setWorking] = useState(false);
+  const [problem, setProblem] = useState<string>();
+
+  if (!host)
+    return (
+      <Page title="Computer">
+        <T variant="callout" color="muted" center style={{ paddingVertical: space.xl }}>
+          This computer isn't paired with this phone.
+        </T>
+      </Page>
+    );
+
+  const update = updates[host.id];
+  const result = results[host.id];
+  const online = host.state === "online";
+  const inUse = pairing?.serverId === host.id;
+  const owner = !host.member;
+  const capable = !!meta?.capabilities.includes(UPDATE_CAPABILITY);
+  const badge = updateBadge(host, update);
+  const busy = updateBusy(update) || result?.kind === "installing" || result?.kind === "restarting";
+  const canInstall = owner && online && update?.status === "available" && update.canInstall && !busy;
+  const hostsSettings = settingsFor === host.id;
+  const stateText = inUse && host.state !== "away" ? linkLabel(link, route) : stateLabel(host.state);
+
+  const install = () => {
+    const question = installQuestion(host.name, update?.latest);
+    Alert.alert(question.title, question.message, [
+      { text: "Cancel", style: "cancel" },
+      { text: "Update and restart", onPress: () => void installHostUpdate(host.id) },
+    ]);
+  };
+  const check = async () => {
+    setWorking(true);
+    setProblem(undefined);
+    try {
+      await checkHostUpdate(host.id);
+    } catch (error) {
+      setProblem(messageOf(error));
+    } finally {
+      setWorking(false);
+    }
+  };
+  const setAuto = (on: boolean) => void setHostUpdateAuto(host.id, on).catch((error) => setProblem(messageOf(error)));
+  const forget = () =>
+    Alert.alert(host.member ? "Leave this team?" : "Unpair from " + host.name + "?", host.member ? "This phone will be disconnected from the team." : hosts.length > 1 ? "Your other computers stay paired." : undefined, [
+      { text: "Cancel", style: "cancel" },
+      { text: host.member ? "Leave" : "Unpair", style: "destructive", onPress: () => void unpair().then(() => router.canGoBack() && router.back()) },
+    ]);
+  const last = lastLine(update?.last);
+  const line = problem ?? resultLine(result) ?? updateLine(update);
+
+  return (
+    <Page>
+      <View style={{ gap: space.sm, alignItems: "center" }}>
+        <IconTile icon={MonitorCog} color={host.member ? brand.clay : brand.tide} size={56} />
+        <T variant="title1" center accessibilityRole="header" numberOfLines={2}>
+          {host.name}
+        </T>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }} accessible accessibilityLabel={"Status: " + stateText}>
+          <Dot tone={stateTone(host.state)} size={8} />
+          <T variant="footnote" color="muted">
+            {stateText}
+          </T>
+        </View>
+        <T variant="footnote" color="muted" center>
+          {hostLine(host, update)}
+        </T>
+      </View>
+
+      <View style={{ gap: space.sm }}>
+        {host.state === "away" && <Button title="Use this computer" icon={ArrowRightLeft} size="lg" wide onPress={() => switchTo(host.id)} />}
+        {host.state === "revoked" && <Button title="Pair again" icon={QrCode} size="lg" wide onPress={() => router.push("/pair/scan")} />}
+        {owner && update?.status === "available" && update.canInstall && <Button title={"Update to " + (update.latest ?? "the latest")} icon={Download} size="lg" wide loading={result?.kind === "installing"} disabled={!canInstall} onPress={install} />}
+        {owner && inUse && online && <Button title="Control screen" icon={ScreenShare} variant="secondary" wide onPress={() => router.push({ pathname: "/remote", params: { computer: host.id } })} />}
+      </View>
+
+      {online && owner && (
+        <View>
+          <Label>Status</Label>
+          {!capable ? (
+            <Group>
+              <Row leading={<IconTile icon={RefreshCw} color={colors.ink2} />} title={meta ? "Botkins " + meta.version : "Botkins"} subtitle="Update the app on your computer" subtitleLines={2} />
+            </Group>
+          ) : !update ? (
+            <Loading />
+          ) : (
+            <View style={{ gap: space.md }}>
+              <Group>
+                <Row
+                  leading={<IconTile icon={Download} color={colors.ink2} />}
+                  title={"Botkins " + update.current}
+                  subtitle={line || " "}
+                  subtitleLines={0}
+                  trailing={result?.kind === "failed" ? <Badge label="Failed" tone="danger" /> : badge ? <Badge label={badge.label} tone={badge.tone} /> : undefined}
+                />
+                {!!last && update.last && <Row leading={<IconTile icon={History} color={update.last.ok ? colors.ink2 : colors.danger} />} title="Last update" subtitle={last} subtitleLines={0} />}
+                {typeof update.auto === "boolean" && (
+                  <Row leading={<IconTile icon={Zap} color={colors.ink2} />} title="Install updates automatically" subtitle={"Botkins on " + host.name + " installs a new version by itself"} subtitleLines={2} toggled={update.auto} onToggle={setAuto} />
+                )}
+              </Group>
+              {update.status !== "available" && <Button title="Check for updates" icon={RefreshCw} variant="secondary" wide loading={working} disabled={busy} onPress={() => void check()} />}
+            </View>
+          )}
+        </View>
+      )}
+
+      {owner && host.state !== "away" && (
+        <View>
+          <Label>Manage</Label>
+          <Group>
+            <Row
+              leading={<IconTile icon={MonitorCog} color={brand.tide} />}
+              title="Running"
+              subtitle={hostsSettings ? "Background, screen, address" : "Choose it under Settings for computer"}
+              subtitleLines={2}
+              chevron={hostsSettings}
+              disabled={!hostsSettings}
+              onPress={hostsSettings ? () => router.push("/settings/desktop") : undefined}
+            />
+            <Row
+              leading={<IconTile icon={HardDrive} color={brand.tide} />}
+              title="Storage"
+              subtitle={hostsSettings ? "Workspace size, run pruning, cache" : "Choose it under Settings for computer"}
+              subtitleLines={2}
+              chevron={hostsSettings}
+              disabled={!hostsSettings}
+              onPress={hostsSettings ? () => router.push("/settings/storage") : undefined}
+            />
+          </Group>
+        </View>
+      )}
+
+      {owner && online && <Devices key={host.id} host={{ id: host.id, capabilities: meta?.capabilities, online }} />}
+
+      {inUse && (
+        <Group>
+          <Row leading={<IconTile icon={Unplug} color={colors.danger} />} title={host.member ? "Leave team" : "Unpair from " + host.name} titleLines={2} tone="danger" onPress={forget} />
+        </Group>
+      )}
+      {!inUse && host.state !== "away" && (
+        <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
+          To unpair it, turn off the unified view and use it first.
+        </T>
+      )}
+    </Page>
+  );
+}
