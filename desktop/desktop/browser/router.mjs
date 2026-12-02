@@ -17,7 +17,7 @@ import { validateBatchSteps } from "./native-engine.mjs";
 const NATIVE_ALIASES = new Set(["native", "built-in", "builtin", "built-in chromium", "chromium", "local"]);
 const UNATTENDED_BLOCKED_TOOLS = new Set(["browser_eval", "browser_cdp"]);
 
-function isNativeSelector(selector) {
+export function isNativeSelector(selector) {
   if (!selector || typeof selector !== "string") return false;
   return NATIVE_ALIASES.has(selector.trim().toLowerCase());
 }

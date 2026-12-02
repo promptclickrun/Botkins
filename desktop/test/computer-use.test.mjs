@@ -606,3 +606,110 @@ test("tree_markdown AT-SPI password text, rotating snapshot_id tokens, integer w
     /no longer a secure\/password field/i,
   );
 });
+
+test("strict cua-driver v0.63.2 schema compliance for computer_desktop, computer_apps, scroll, drag, and allow_fallback", async (t) => {
+  const screenHost = new Screen({
+    mode: () => "view",
+    platform: "linux",
+    dirs: [],
+    adapter: () => ({
+      displays: async () => [{ id: "main", label: "Main", width: 1440, height: 900, primary: true }],
+      capture: async () => ({ jpeg: TINY_JPEG, width: 1, height: 1 }),
+      input: async () => {},
+    }),
+  });
+  const { ws, chat, bot, run, task, readLog } = makeWorkspace(t, {
+    computerUse: true,
+    approval: "all",
+    screenHost,
+    env: { FAKE_CUA_STRICT_SCHEMA: "1" },
+  });
+  const tools = new Map(ws.sessionTools(bot, chat, run, task).map((tool) => [tool.name, tool]));
+
+  // 1. computer_desktop omits screenshot by default and does not send include_screenshot to cua-driver.
+  const desktopDefault = JSON.parse(await tools.get("computer_desktop").handler({}));
+  assert.equal(desktopDefault.screenshot, undefined);
+  assert.equal(desktopDefault.windows.length, 1);
+  const frame = await screenHost.frame("phone-1", { display: "main", wait: false });
+  assert.ok(frame.jpeg && frame.jpeg.length > 10);
+  assert.equal(frame.activity.action, "desktop");
+
+  // 2. computer_desktop with include_screenshot: true returns screenshot pixels while still sending {}.
+  const desktopWithShot = JSON.parse(await tools.get("computer_desktop").handler({ include_screenshot: true }));
+  assert.equal(desktopWithShot.screenshot.mimeType, "image/jpeg");
+  assert.ok(desktopWithShot.screenshot.data.length > 10);
+
+  // 3. computer_apps filters background apps client-side without sending include_background to cua-driver.
+  const fgApps = JSON.parse(await tools.get("computer_apps").handler({}));
+  assert.equal(fgApps.apps.length, 2);
+  assert.ok(fgApps.apps.every((app) => app.background !== true));
+  const allApps = JSON.parse(await tools.get("computer_apps").handler({ include_background: true }));
+  assert.equal(allApps.apps.length, 3);
+  assert.ok(allApps.apps.some((app) => app.name === "HelperDaemon" && app.background === true));
+
+  // 4. computer_act maps scroll deltas to direction/amount, maps drag x/y to from_x/from_y, and strips allow_fallback.
+  const scrollRes = JSON.parse(
+    await tools.get("computer_act").handler({
+      action: "scroll",
+      pid: 4242,
+      window_id: "win-1",
+      delta_y: -5,
+      allow_fallback: true,
+    }),
+  );
+  assert.equal(scrollRes.ok, true);
+
+  const dragRes = JSON.parse(
+    await tools.get("computer_act").handler({
+      action: "drag",
+      pid: 4242,
+      window_id: "win-1",
+      x: 10,
+      y: 20,
+      to_x: 100,
+      to_y: 200,
+      allow_fallback: true,
+    }),
+  );
+  assert.equal(dragRes.ok, true);
+
+  const clickRes = JSON.parse(
+    await tools.get("computer_act").handler({
+      action: "click",
+      pid: 4242,
+      x: 50,
+      y: 60,
+      allow_fallback: true,
+    }),
+  );
+  assert.equal(clickRes.ok, true);
+
+  const log = readLog();
+  const desktopCalls = log.filter((entry) => entry.name === "get_desktop_state");
+  assert.equal(desktopCalls.length, 2);
+  assert.deepEqual(desktopCalls[0].args, {});
+  assert.deepEqual(desktopCalls[1].args, {});
+
+  const listAppCalls = log.filter((entry) => entry.name === "list_apps");
+  assert.equal(listAppCalls.length, 2);
+  assert.deepEqual(listAppCalls[0].args, {});
+  assert.deepEqual(listAppCalls[1].args, {});
+
+  const scrollCall = log.find((entry) => entry.name === "scroll");
+  assert.equal(scrollCall.args.direction, "up");
+  assert.equal(scrollCall.args.amount, 5);
+  assert.equal(scrollCall.args.delta_y, undefined);
+  assert.equal(scrollCall.args.allow_fallback, undefined);
+
+  const dragCall = log.find((entry) => entry.name === "drag");
+  assert.equal(dragCall.args.from_x, 10);
+  assert.equal(dragCall.args.from_y, 20);
+  assert.equal(dragCall.args.to_x, 100);
+  assert.equal(dragCall.args.to_y, 200);
+  assert.equal(dragCall.args.x, undefined);
+  assert.equal(dragCall.args.y, undefined);
+  assert.equal(dragCall.args.allow_fallback, undefined);
+
+  const clickCall = log.find((entry) => entry.name === "click");
+  assert.equal(clickCall.args.allow_fallback, undefined);
+});

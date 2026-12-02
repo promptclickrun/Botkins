@@ -120,6 +120,7 @@ export class ScreenBrowser {
     session.send = (method, params) => command(method, params, sessionId);
     session.subscribe = (fn) => command.subscribe(sessionId, fn);
     session.boundaryGuard = null;
+    await session.send("Page.enable");
     await session.send("Page.bringToFront");
     return session;
   }
@@ -172,9 +173,17 @@ export class ScreenBrowser {
     return page;
   }
   async bind(chatId, url) {
-    const document = await bindForm(this.page(chatId), url);
-    if (!document) throw closed();
-    return document;
+    const result = await bindForm(this.page(chatId), url);
+    if (!result) throw new Error("Bring the sign-in tab to the front. Secure fill needs a visible HTTPS page.");
+    if (result.ok === false) {
+      if (result.reason === "url_mismatch") {
+        throw new Error(
+          `The screen browser is open on ${result.currentUrl || "a different page"}, not ${url}. Navigate to the matching sign-in page or pass the current URL.`,
+        );
+      }
+      throw new Error("Bring the sign-in tab to the front. Secure fill needs a visible HTTPS page.");
+    }
+    return result;
   }
   async fill(plan, values, signal) {
     if (!plan.document) throw closed();
@@ -183,7 +192,12 @@ export class ScreenBrowser {
     await this.clearBoundaryGuard(session);
     await fillPageFields(send, plan, values, signal, {
       subscribe: session.subscribe,
-      keepGuard: (guard) => { session.boundaryGuard = guard; },
+      keepGuard: (guard) => {
+        session.boundaryGuard = guard;
+        guard.onDetach?.(() => {
+          if (session.boundaryGuard === guard) session.boundaryGuard = null;
+        });
+      },
     });
   }
   stop() {

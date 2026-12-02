@@ -61,6 +61,24 @@ export function isApprovedHttpsUrl(address, expectedOrigin, { allowLocalHttp = f
   }
 }
 
+/** True when address is an HTTPS URL with no embedded credentials on expectedOrigin or its exact www/apex sibling (for example www.linkedin.com and linkedin.com). */
+export function isWwwSiblingHttpsUrl(address, expectedOrigin) {
+  try {
+    const url = new URL(String(address));
+    const expected = new URL(String(expectedOrigin));
+    if (url.protocol !== "https:" || expected.protocol !== "https:") return false;
+    if (url.username || url.password) return false;
+    if ((url.port || "") !== (expected.port || "")) return false;
+    const hostA = url.hostname.toLowerCase();
+    const hostB = expected.hostname.toLowerCase();
+    if (hostA === hostB) return true;
+    const stripWww = (host) => (host.startsWith("www.") && host.slice(4).includes(".") ? host.slice(4) : host);
+    return stripWww(hostA) === stripWww(hostB);
+  } catch {
+    return false;
+  }
+}
+
 export function pinGuestOrigin(guest, origin) {
   if (!guest || !origin) return;
   guestOriginPins.set(guest, { origin });
@@ -115,7 +133,19 @@ function browserForm(action, url, fields, values, token, submit) {
   if (document.visibilityState !== "visible" || location.protocol !== "https:" || location.username || location.password) return false;
   const address = location.origin + location.pathname;
   if (action === "bind") {
-    if (address !== url) return false;
+    const normalizePath = (pathname) => String(pathname || "/").replace(/\/+$/, "") || "/";
+    let parsed;
+    try {
+      parsed = new URL(String(url || ""));
+    } catch {
+      return { ok: false, reason: "url_mismatch", currentUrl: address };
+    }
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
+      return { ok: false, reason: "url_mismatch", currentUrl: address };
+    }
+    if (location.origin !== parsed.origin || normalizePath(location.pathname) !== normalizePath(parsed.pathname)) {
+      return { ok: false, reason: "url_mismatch", currentUrl: address };
+    }
     // This random mark lives only in this document's isolated world. Reloading even the
     // exact same URL invalidates approval, as does switching tabs or starting a new browser.
     globalThis.botkinsFormDocument ??= crypto.randomUUID();
@@ -512,16 +542,121 @@ export function bindForm(send, url) {
   return callInPage(send, browserForm, ["bind", url]);
 }
 
-/** Installs a CDP Fetch browser-boundary guard that aborts any request leaving expectedOrigin or downgrading off HTTPS. */
-export async function attachOriginBoundaryGuard(send, subscribe, expectedOrigin) {
+const STATIC_SUBRESOURCE_TYPES = new Set([
+  "Stylesheet",
+  "Image",
+  "Media",
+  "Font",
+  "Script",
+  "Manifest",
+  "TextTrack",
+  "Preflight",
+]);
+const SAFE_SUBRESOURCE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+function isHttpsWithoutCredentials(address) {
+  try {
+    const url = new URL(String(address));
+    return url.protocol === "https:" && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+function extractSecretNeedles(values) {
+  if (!values || typeof values !== "object") return [];
+  const needles = new Set();
+  for (const [key, raw] of Object.entries(values)) {
+    if (typeof raw !== "string") continue;
+    const minLen = /pass|secret|token|pin|cvv|code|otp/i.test(key) ? 4 : 6;
+    if (raw.length < minLen) continue;
+    needles.add(raw);
+    const encoded = encodeURIComponent(raw);
+    if (encoded.length >= minLen) needles.add(encoded);
+    const b64 = Buffer.from(raw, "utf8").toString("base64");
+    if (b64.length >= 6) {
+      needles.add(b64);
+      const b64Unpadded = b64.replace(/=+$/, "");
+      if (b64Unpadded.length >= 6) needles.add(b64Unpadded);
+    }
+  }
+  return [...needles];
+}
+
+function carriesSecret(text, needles) {
+  if (!text || !needles.length) return false;
+  for (const needle of needles) {
+    if (text.includes(needle)) return true;
+  }
+  return false;
+}
+
+/**
+ * Installs a CDP Fetch browser-boundary guard that blocks cross-origin credential submission
+ * and exfiltration while allowing benign HTTPS static subresources and auto-detaching once
+ * the main frame navigates cleanly away from the sign-in document.
+ */
+export async function attachOriginBoundaryGuard(send, subscribe, expectedOrigin, options = {}) {
+  const {
+    secrets = [],
+    detachOnNavigation = true,
+    onDetach = null,
+  } = options;
   let blocked = null;
   let onBlocked = null;
+  let onDetached = null;
+  let detached = false;
+  let maxTimer = null;
+  let detachPromise = null;
+  const detachCallbacks = new Set();
+  if (typeof onDetach === "function") detachCallbacks.add(onDetach);
+
+  const detach = () => {
+    if (detachPromise) return detachPromise;
+    detached = true;
+    if (maxTimer) {
+      clearTimeout(maxTimer);
+      maxTimer = null;
+    }
+    unsubscribe();
+    onDetached?.();
+    onDetached = null;
+    for (const cb of detachCallbacks) {
+      try { cb(); } catch {}
+    }
+    detachCallbacks.clear();
+    detachPromise = Promise.resolve(send("Fetch.disable")).catch(() => {});
+    return detachPromise;
+  };
+
+  const shouldAllowRequest = (params) => {
+    const targetUrl = params?.request?.url || "";
+    if (isApprovedHttpsUrl(targetUrl, expectedOrigin)) return true;
+    if (!isHttpsWithoutCredentials(targetUrl)) return false;
+    const method = String(params?.request?.method || "GET").toUpperCase();
+    const hasPostData = Boolean(params?.request?.hasPostData || params?.request?.postData);
+    if (!SAFE_SUBRESOURCE_METHODS.has(method) || hasPostData) return false;
+    if (carriesSecret(targetUrl, secrets)) return false;
+    const resourceType = String(params?.resourceType || "");
+    if (STATIC_SUBRESOURCE_TYPES.has(resourceType)) return true;
+    if (resourceType === "Document" && isWwwSiblingHttpsUrl(targetUrl, expectedOrigin)) return true;
+    return false;
+  };
+
   const unsubscribe = subscribe((method, params) => {
+    if (detached) return;
+    if (detachOnNavigation && method === "Page.frameNavigated") {
+      const frame = params?.frame;
+      if (frame && !frame.parentId && isWwwSiblingHttpsUrl(frame.url, expectedOrigin)) {
+        void detach();
+      }
+      return;
+    }
     if (method !== "Fetch.requestPaused") return;
     const requestId = params?.requestId;
     const targetUrl = params?.request?.url || "";
     if (!requestId) return;
-    if (isApprovedHttpsUrl(targetUrl, expectedOrigin)) {
+    if (shouldAllowRequest(params)) {
       void send("Fetch.continueRequest", { requestId }).catch(() => {});
       return;
     }
@@ -532,34 +667,51 @@ export async function attachOriginBoundaryGuard(send, subscribe, expectedOrigin)
     void send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }).catch(() => {});
   });
   try {
+    if (detachOnNavigation) {
+      await Promise.resolve(send("Page.enable")).catch(() => {});
+    }
     await send("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Request" }] });
   } catch (error) {
+    detached = true;
     unsubscribe();
     throw error;
   }
   return {
     get blocked() { return blocked; },
+    get active() { return !detached; },
+    onDetach(cb) {
+      if (typeof cb !== "function") return;
+      if (detached) {
+        try { cb(); } catch {}
+        return;
+      }
+      detachCallbacks.add(cb);
+    },
+    armTimeout(ms) {
+      if (detached || !Number.isFinite(ms) || ms <= 0) return;
+      if (maxTimer) clearTimeout(maxTimer);
+      maxTimer = setTimeout(() => { void detach(); }, ms);
+      maxTimer.unref?.();
+    },
     waitForBlock(ms, signal) {
       if (blocked) return Promise.resolve(blocked);
+      if (detached) return Promise.resolve(null);
       return new Promise((resolve) => {
         const done = (value) => {
           clearTimeout(timer);
           signal?.removeEventListener("abort", onAbort);
           onBlocked = null;
+          onDetached = null;
           resolve(value);
         };
         const onAbort = () => done(blocked);
         const timer = setTimeout(() => done(blocked), ms);
         onBlocked = (info) => done(info);
+        onDetached = () => done(blocked);
         signal?.addEventListener("abort", onAbort, { once: true });
       });
     },
-    async detach() {
-      unsubscribe();
-      try {
-        await send("Fetch.disable");
-      } catch {}
-    },
+    detach,
   };
 }
 
@@ -572,14 +724,17 @@ export async function fillPageFields(send, plan, values, signal, options = {}) {
   } catch {}
   if (!expectedOrigin) throw new Error("Open an HTTPS sign-in page.");
 
-  const { subscribe, keepGuard, settleMs = 150 } = options;
+  const { subscribe, keepGuard, settleMs = 150, maxGuardMs } = options;
   if (plan.submit && typeof subscribe !== "function") {
     throw new Error("Auto-submit is disabled because browser-boundary destination enforcement is unavailable.");
   }
 
   let guard = null;
   if (typeof subscribe === "function") {
-    guard = await attachOriginBoundaryGuard(send, subscribe, expectedOrigin);
+    guard = await attachOriginBoundaryGuard(send, subscribe, expectedOrigin, {
+      secrets: extractSecretNeedles(values),
+      detachOnNavigation: true,
+    });
   }
   let keepActive = false;
   try {
@@ -596,7 +751,9 @@ export async function fillPageFields(send, plan, values, signal, options = {}) {
       if (blocked) {
         throw new Error("Blocked credential submission outside the approved HTTPS origin at the browser boundary.");
       }
-      if (keepGuard) {
+      if (keepGuard && guard.active) {
+        const ttl = Number.isFinite(maxGuardMs) ? maxGuardMs : (plan.submit ? 15_000 : 120_000);
+        if (ttl > 0) guard.armTimeout(ttl);
         keepGuard(guard);
         keepActive = true;
       }
