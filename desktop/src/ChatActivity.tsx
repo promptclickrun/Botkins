@@ -1229,25 +1229,35 @@ export function RunCards({
       {run.a2uiSurfaces?.map((surface) => (
         <A2uiSurface key={surface.surfaceId} chatId={run.chatId} surface={surface} spaces={spaces} openSpace={openSpace} />
       ))}
-      {run.cards?.map((card) => (
-        <section className="chat-card" key={card.id} data-card-capture="true" data-card-title={card.title || "Card"} aria-label={card.title}>
-          <h3>{card.title}</h3>
-          <div className="panel-blocks">
-            {card.blocks.map((b, i) => (
-              <Block key={b.type === "html" ? b.frame : i} block={b} title={card.title} />
-            ))}
-          </div>
-          {!!card.replies.length && (
-            <div className="actionrow">
-              {card.replies.map((r, i) => (
-                <button key={i} onClick={() => prefill(r)}>
-                  {r}
-                </button>
+      {run.cards?.map((card) => {
+        const singleHtml = card.blocks.length === 1 && card.blocks[0]?.type === "html";
+        return (
+          <section
+            className={`chat-card${singleHtml ? " chat-card-html-only" : ""}`}
+            key={card.id}
+            data-card-capture="true"
+            data-card-title={card.title || "Card"}
+            data-frameless={singleHtml ? "true" : undefined}
+            aria-label={card.title || "Card"}
+          >
+            {!singleHtml && !!card.title && <h3>{card.title}</h3>}
+            <div className="panel-blocks">
+              {card.blocks.map((b, i) => (
+                <Block key={b.type === "html" ? b.frame : i} block={b} title={card.title} />
               ))}
             </div>
-          )}
-        </section>
-      ))}
+            {!!card.replies.length && (
+              <div className="actionrow">
+                {card.replies.map((r, i) => (
+                  <button key={i} onClick={() => prefill(r)}>
+                    {r}
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+        );
+      })}
       {!!run.options?.length && (
         <div className="actionrow">
           {run.options.map((o) => (

@@ -1677,4 +1677,98 @@ test("Desktop A2uiSurface Phase 3 review fixes: confirmations, fresh model on co
   }
 });
 
+test("Desktop A2uiSurface editorial polish: single-shell framing, HeroArtifact calendar single title, and frameless single-HTML render_card", () => {
+  const renderOnce = (surface) => {
+    interactiveMod.__resetHooks();
+    interactiveMod.__beginRender();
+    const t = interactiveMod.A2uiSurface({ chatId: "chat-ed", surface, rich: true });
+    interactiveMod.__flushEffects();
+    return t;
+  };
+
+  try {
+    // 1) Self-contained root HeroArtifact (including wrapped in root Card) uses frameless outer shell and prints calendar title once
+    const calSurface = {
+      surfaceId: "desk-cal-single",
+      version: "1.0",
+      catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+      components: [
+        { id: "root", component: "Card", child: "hero_cal" },
+        {
+          id: "hero_cal",
+          component: "HeroArtifact",
+          variant: "calendar",
+          eyebrow: "Thursday",
+          title: "Afternoon schedule",
+          items: [{ id: "e1", time: "2:00 PM", label: "Design review", subtitle: "Studio" }],
+        },
+      ],
+    };
+    const calTree = renderOnce(calSurface);
+    assert.equal(calTree.props["data-frameless"], "true");
+    assert.ok(String(calTree.props.className).includes("is-frameless"));
+    assert.equal(findElements(calTree, (el) => el.props?.className === "a2ui-card").length, 0, "Root Card wrapping HeroArtifact must not render a nested .a2ui-card");
+    const allCalText = collectText(calTree);
+    const occurrences = allCalText.split("Afternoon schedule").length - 1;
+    assert.equal(occurrences, 1, "HeroArtifact calendar with both eyebrow and title must render title exactly once");
+    assert.equal(
+      findElements(calTree, (el) => el.props?.className === "a2ui-hero-caption" && collectText(el) === "Afternoon schedule").length,
+      0,
+      "HeroArtifact calendar must not duplicate title as .a2ui-hero-caption",
+    );
+
+    // 2) Root CardDeck uses frameless shell and unwraps Card inside a slide
+    const deckSurface = {
+      surfaceId: "desk-deck-single",
+      version: "1.0",
+      catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+      components: [
+        {
+          id: "root",
+          component: "CardDeck",
+          title: "Briefing",
+          steps: [{ id: "s1", label: "Step 1", child: "slide_card" }],
+        },
+        { id: "slide_card", component: "Card", child: "slide_txt" },
+        { id: "slide_txt", component: "Text", text: "Inside slide" },
+      ],
+    };
+    const deckTree = renderOnce(deckSurface);
+    assert.equal(deckTree.props["data-frameless"], "true");
+    assert.equal(findElements(deckTree, (el) => el.props?.className === "a2ui-card").length, 0, "CardDeck slide Card must be unwrapped");
+
+    // 3) Root NutritionFacts uses frameless shell, while standard root Column keeps the outer card shell
+    const nfSurface = {
+      surfaceId: "desk-nf-single",
+      version: "1.0",
+      catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+      components: [{ id: "root", component: "NutritionFacts", title: "Nutrition Facts", calories: 210 }],
+    };
+    const nfTree = renderOnce(nfSurface);
+    assert.equal(nfTree.props["data-frameless"], "true");
+
+    const colSurface = {
+      surfaceId: "desk-col-standard",
+      version: "1.0",
+      catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+      components: [
+        { id: "root", component: "Column", children: ["t1"] },
+        { id: "t1", component: "Text", text: "Standard card" },
+      ],
+    };
+    const colTree = renderOnce(colSurface);
+    assert.equal(colTree.props["data-frameless"], undefined);
+    assert.ok(!String(colTree.props.className).includes("is-frameless"));
+
+    // 4) Frameless single-HTML render_card renderer & CSS contract
+    const activitySrc = readFileSync(new URL("../src/ChatActivity.tsx", import.meta.url), "utf8");
+    const styleSrc = readFileSync(new URL("../src/style.css", import.meta.url), "utf8");
+    assert.ok(activitySrc.includes("chat-card-html-only"), "ChatActivity.tsx must mark single-HTML render_cards with chat-card-html-only");
+    assert.ok(styleSrc.includes(".chat-card.chat-card-html-only"), "style.css must style .chat-card.chat-card-html-only framelessly");
+  } finally {
+    interactiveMod.__resetHooks();
+  }
+});
+
+
 

@@ -2,6 +2,7 @@
 // Covers Basic Catalog rendering, data-model binding + user edits, action dispatch with sendDataModel,
 // rich-cards-off plain-text + action-buttons fallback, unsafe URL blocking, and dispatched/dismissed states.
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { test } from "node:test";
 import { act, createElement as el } from "react";
 import type { A2uiSurface as A2uiSurfaceData } from "../src/link/types";
@@ -1903,5 +1904,95 @@ test("Mobile A2uiSurface Phase 3 review fixes: confirmations, fresh model on com
   assert.equal(calls.actions.length, actionsBeforeComplete + 1);
   assert.equal((calls.actions[calls.actions.length - 1] as any)[1].name, "delete_cache");
 });
+
+test("Mobile A2uiSurface editorial polish: single-shell framing, HeroArtifact calendar single title, and frameless single-HTML render_card", async (t) => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+
+  // 1) Root Card wrapping HeroArtifact (calendar) renders frameless outer View and prints title once
+  const calSurface: A2uiSurfaceData = {
+    surfaceId: "mob-cal-single",
+    version: "1.0",
+    catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+    state: "dispatched",
+    dispatchedBotName: "Gordie",
+    dispatchedChatId: "chat-gordie",
+    components: [
+      { id: "root", component: "Card", child: "hero_cal" },
+      {
+        id: "hero_cal",
+        component: "HeroArtifact",
+        variant: "calendar",
+        eyebrow: "Thursday",
+        title: "Afternoon schedule",
+        items: [{ id: "e1", time: "2:00 PM", label: "Design review", subtitle: "Studio" }],
+      },
+    ],
+  };
+  const calScreen = await mount(el(A2uiSurface, { chatId: "chat-ed-mob", surface: calSurface, rich: true }));
+  t.after(calScreen.unmount);
+  const calTree = calScreen.root.root;
+  const framelessOuter = calTree.findAllByType("View" as never).find((v) => v.props.testID === "a2ui-surface-frameless-mob-cal-single");
+  assert.ok(framelessOuter, "Root Card -> HeroArtifact must render with frameless outer surface container");
+  assert.equal(framelessOuter!.props.style.borderWidth, undefined, "Frameless outer View must not draw a second card border");
+  assert.equal(framelessOuter!.props.style.padding, undefined, "Frameless outer View must not add dead outer padding");
+  const titleNodes = calTree.findAllByType("T" as never).filter((n) => n.props.children === "Afternoon schedule");
+  assert.equal(titleNodes.length, 1, "HeroArtifact calendar with both eyebrow and title must render title exactly once");
+  // Dispatched footer still renders cleanly
+  assert.ok(
+    calTree.findAllByType("T" as never).some((n) => n.props.children === "Dispatched to Gordie"),
+    "Dispatched footer must still render on frameless surfaces",
+  );
+
+  // 2) Root CardDeck renders framelessly and unwraps Card inside a slide
+  const deckSurface: A2uiSurfaceData = {
+    surfaceId: "mob-deck-single",
+    version: "1.0",
+    catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+    components: [
+      {
+        id: "root",
+        component: "CardDeck",
+        title: "Briefing",
+        steps: [{ id: "s1", label: "Step 1", child: "slide_card" }],
+      },
+      { id: "slide_card", component: "Card", child: "slide_txt" },
+      { id: "slide_txt", component: "Text", text: "Unwrapped slide text" },
+    ],
+  };
+  const deckScreen = await mount(el(A2uiSurface, { chatId: "chat-ed-mob", surface: deckSurface, rich: true }));
+  t.after(deckScreen.unmount);
+  const deckTree = deckScreen.root.root;
+  assert.ok(
+    deckTree.findAllByType("View" as never).some((v) => v.props.testID === "a2ui-surface-frameless-mob-deck-single"),
+    "Root CardDeck must render framelessly",
+  );
+  assert.ok(
+    deckTree.findAllByType("T" as never).some((n) => n.props.children === "Unwrapped slide text"),
+    "Unwrapped CardDeck slide content must render",
+  );
+
+  // 3) Root NutritionFacts renders framelessly
+  const nfSurface: A2uiSurfaceData = {
+    surfaceId: "mob-nf-single",
+    version: "1.0",
+    catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+    components: [{ id: "root", component: "NutritionFacts", title: "Nutrition Facts", calories: 180 }],
+  };
+  const nfScreen = await mount(el(A2uiSurface, { chatId: "chat-ed-mob", surface: nfSurface, rich: true }));
+  t.after(nfScreen.unmount);
+  assert.ok(
+    nfScreen.root.root.findAllByType("View" as never).some((v) => v.props.testID === "a2ui-surface-frameless-mob-nf-single"),
+    "Root NutritionFacts must render framelessly",
+  );
+
+  // 4) Frameless single-HTML render_card contract in Messages.tsx
+  const messagesSrc = fs.readFileSync(new URL("../src/features/chat/Messages.tsx", import.meta.url), "utf8");
+  assert.ok(
+    messagesSrc.includes("singleHtml") && messagesSrc.includes('card.blocks[0]?.type === "html"'),
+    "Messages.tsx must detect single-HTML render_card and render it framelessly",
+  );
+});
+
 
 
