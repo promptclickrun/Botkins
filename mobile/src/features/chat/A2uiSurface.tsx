@@ -17,6 +17,8 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   CircleHelp,
   CreditCard,
   Download,
@@ -59,7 +61,7 @@ import {
 import { BlurView } from "expo-blur";
 import * as Clipboard from "expo-clipboard";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Image, Modal as RNModal, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
+import { Image, Modal as RNModal, Platform, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import { Svg, Circle, Line, Polyline } from "react-native-svg";
 import type { A2uiActionPayload, A2uiComponent, A2uiFunctionRpcPayload, A2uiPatchDataPayload, A2uiSurface as A2uiSurfaceData } from "@/link/types";
 import { type AvatarState, useBots, usePart } from "@/state/hooks";
@@ -307,6 +309,62 @@ function heroTonePalette(
     accent: colors.accent,
     chipBg: dark ? "rgba(255, 255, 255, 0.05)" : "rgba(24, 24, 38, 0.03)",
   };
+}
+
+function bannerTonePalette(
+  tone: unknown,
+  colors: { sunken: string; line: string; ink: string; muted: string; accent: string; surface: string; danger: string; warning: string },
+  dark: boolean,
+) {
+  switch (tone) {
+    case "dawn":
+      return dark
+        ? { bg: "rgba(245, 158, 108, 0.18)", glow: "rgba(196, 181, 253, 0.14)", border: "rgba(251, 191, 36, 0.28)" }
+        : { bg: "#FFF4EC", glow: "rgba(196, 181, 253, 0.22)", border: "#FCD9BD" };
+    case "day":
+      return dark
+        ? { bg: "rgba(59, 130, 246, 0.18)", glow: "rgba(186, 230, 253, 0.12)", border: "rgba(96, 165, 250, 0.30)" }
+        : { bg: "#EFF6FF", glow: "rgba(186, 230, 253, 0.32)", border: "#BFDBFE" };
+    case "dusk":
+      return dark
+        ? { bg: "rgba(129, 140, 248, 0.20)", glow: "rgba(249, 115, 22, 0.16)", border: "rgba(165, 180, 252, 0.30)" }
+        : { bg: "#F5F3FF", glow: "rgba(253, 186, 116, 0.28)", border: "#DDD6FE" };
+    case "night":
+      return dark
+        ? { bg: "rgba(49, 46, 129, 0.36)", glow: "rgba(99, 102, 241, 0.18)", border: "rgba(129, 140, 248, 0.34)" }
+        : { bg: "#EEF2FF", glow: "rgba(99, 102, 241, 0.16)", border: "#C7D2FE" };
+    case "clear":
+      return dark
+        ? { bg: "rgba(56, 189, 248, 0.18)", glow: "rgba(253, 230, 138, 0.14)", border: "rgba(125, 211, 252, 0.30)" }
+        : { bg: "#F0F9FF", glow: "rgba(254, 240, 138, 0.30)", border: "#BAE6FD" };
+    case "cloudy":
+      return dark
+        ? { bg: "rgba(148, 163, 184, 0.18)", glow: "rgba(203, 213, 225, 0.10)", border: "rgba(148, 163, 184, 0.28)" }
+        : { bg: "#F8FAFC", glow: "rgba(203, 213, 225, 0.32)", border: "#E2E8F0" };
+    case "rain":
+      return dark
+        ? { bg: "rgba(2, 132, 199, 0.22)", glow: "rgba(100, 116, 139, 0.16)", border: "rgba(56, 189, 248, 0.30)" }
+        : { bg: "#ECFEFF", glow: "rgba(148, 163, 184, 0.22)", border: "#A5F3FC" };
+    case "lavender":
+      return dark
+        ? { bg: "rgba(139, 92, 246, 0.20)", glow: "rgba(196, 181, 253, 0.14)", border: "rgba(167, 139, 250, 0.32)" }
+        : { bg: "#F5F3FF", glow: "rgba(221, 214, 254, 0.34)", border: "#DDD6FE" };
+    case "sage":
+      return dark
+        ? { bg: "rgba(16, 185, 129, 0.18)", glow: "rgba(110, 231, 183, 0.12)", border: "rgba(52, 211, 153, 0.30)" }
+        : { bg: "#ECFDF5", glow: "rgba(187, 247, 208, 0.34)", border: "#BBF7D0" };
+    case "peach":
+      return dark
+        ? { bg: "rgba(249, 115, 22, 0.18)", glow: "rgba(253, 186, 116, 0.14)", border: "rgba(251, 146, 60, 0.30)" }
+        : { bg: "#FFF7ED", glow: "rgba(254, 215, 170, 0.34)", border: "#FED7AA" };
+    case "slate":
+    default:
+      return {
+        bg: colors.sunken,
+        glow: dark ? "rgba(255, 255, 255, 0.05)" : "rgba(15, 23, 42, 0.04)",
+        border: colors.line,
+      };
+  }
 }
 
 function isNoopA2uiAction(actionObj: any): boolean {
@@ -596,6 +654,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
   const [stagedSheetValue, setStagedSheetValue] = useState<Record<string, string>>({});
   const [localDeckIndex, setLocalDeckIndex] = useState<Record<string, number>>({});
   const [localDeckStatus, setLocalDeckStatus] = useState<Record<string, string>>({});
+  const [localCollapsibleOpen, setLocalCollapsibleOpen] = useState<Record<string, boolean>>({});
   const [deckReviewMode, setDeckReviewMode] = useState<Record<string, boolean>>({});
   const [deckWidths, setDeckWidths] = useState<Record<string, number>>({});
   const deckScrollRefs = useRef<Map<string, { scrollTo?: (opts: { x: number; animated?: boolean }) => void } | null>>(new Map());
@@ -5305,6 +5364,264 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
           </View>
         );
       }
+      case "Collapsible": {
+        const compKey = `${comp.id}@${ctx.scopePath || ""}`;
+        const openPath = typeof comp.openPath === "string" && comp.openPath.startsWith("/") ? comp.openPath : null;
+        const defaultOpen = comp.defaultOpen !== undefined ? resolveDynamicBoolean(comp.defaultOpen, dataModel, ctx) : false;
+        const boundVal = openPath ? getDataAtPointer(dataModel, openPath, ctx.scopePath) : undefined;
+        const isOpen = openPath
+          ? (typeof boundVal === "boolean" ? boundVal : defaultOpen)
+          : (compKey in localCollapsibleOpen ? localCollapsibleOpen[compKey] : defaultOpen);
+        const collapsedLabel = resolveDynamicString(comp.label, dataModel, ctx);
+        const expandedLabel = comp.expandedLabel !== undefined ? resolveDynamicString(comp.expandedLabel, dataModel, ctx) : "";
+        const displayLabel = isOpen && expandedLabel ? expandedLabel : collapsedLabel;
+        const variant = comp.variant === "row" || comp.variant === "card" ? comp.variant : "subtle";
+
+        const toggleOpen = () => {
+          const next = !isOpen;
+          haptic?.select?.();
+          if (openPath) {
+            void persistPointerPatch(openPath, next);
+          } else {
+            setLocalCollapsibleOpen((prev) => ({ ...prev, [compKey]: next }));
+          }
+        };
+
+        const containerStyle =
+          variant === "card"
+            ? {
+                borderWidth: 1,
+                borderColor: colors.line,
+                borderRadius: radius.md,
+                backgroundColor: colors.sunken,
+                overflow: "hidden" as const,
+              }
+            : variant === "row"
+              ? {
+                  borderTopWidth: StyleSheet.hairlineWidth,
+                  borderBottomWidth: StyleSheet.hairlineWidth,
+                  borderColor: colors.line,
+                }
+              : undefined;
+
+        return (
+          <View style={[containerStyle, flexStyle]} accessibilityLabel={a11yLabel}>
+            <Tap
+              onPress={toggleOpen}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: isOpen }}
+              accessibilityLabel={displayLabel}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 8,
+                paddingVertical: variant === "subtle" ? 6 : 10,
+                paddingHorizontal: variant === "card" ? 12 : 2,
+              }}
+            >
+              <T
+                variant="footnote"
+                weight="500"
+                color={variant === "card" ? undefined : "muted"}
+                style={{ flex: 1 }}
+              >
+                {displayLabel}
+              </T>
+              {isOpen ? (
+                <ChevronDown size={14} color={colors.muted} />
+              ) : (
+                <ChevronRight size={14} color={colors.muted} />
+              )}
+            </Tap>
+            {isOpen && (
+              <View
+                style={{
+                  gap: 8,
+                  paddingHorizontal: variant === "card" ? 12 : 0,
+                  paddingTop: variant === "card" ? 10 : 4,
+                  paddingBottom: variant === "subtle" ? 4 : 12,
+                  borderTopWidth: variant === "card" ? StyleSheet.hairlineWidth : 0,
+                  borderTopColor: colors.line,
+                }}
+              >
+                {typeof comp.child === "string" ? renderNode(comp.child, ctx, depth + 1) : null}
+                {comp.children !== undefined ? renderChildren(comp.children, ctx, depth + 1) : null}
+              </View>
+            )}
+          </View>
+        );
+      }
+      case "Banner": {
+        const tone = typeof comp.tone === "string" ? comp.tone : "day";
+        const pal = bannerTonePalette(tone, colors, dark);
+        const heroValue = comp.heroValue !== undefined ? resolveDynamicString(comp.heroValue, dataModel, ctx) : "";
+        const heroSubtitle = comp.heroSubtitle !== undefined ? resolveDynamicString(comp.heroSubtitle, dataModel, ctx) : "";
+        const rawStats = comp.stats !== undefined ? resolveDynamicValue(comp.stats, dataModel, ctx) : [];
+        const stats = Array.isArray(rawStats)
+          ? rawStats
+              .slice(0, 3)
+              .filter((st): st is Record<string, unknown> => Boolean(st && typeof st === "object" && !Array.isArray(st)))
+              .map((st) => ({
+                value: resolveDynamicString(st.value, dataModel, ctx),
+                label: resolveDynamicString(st.label, dataModel, ctx),
+              }))
+              .filter((st) => st.value || st.label)
+          : [];
+        const rawSegments = comp.segments !== undefined ? resolveDynamicValue(comp.segments, dataModel, ctx) : [];
+        const segments = Array.isArray(rawSegments)
+          ? rawSegments
+              .slice(0, 32)
+              .filter((seg): seg is Record<string, unknown> => Boolean(seg && typeof seg === "object" && !Array.isArray(seg)))
+              .map((seg) => {
+                const startPct = Math.max(0, Math.min(100, Number(seg.startPct) || 0));
+                const maxWidth = Math.max(0, 100 - startPct);
+                const widthPct = Math.max(0, Math.min(maxWidth, Number(seg.widthPct) || 0));
+                const segTone = typeof seg.tone === "string" ? seg.tone : "accent";
+                const segLabel = seg.label !== undefined ? resolveDynamicString(seg.label, dataModel, ctx) : "";
+                return { startPct, widthPct, tone: segTone, label: segLabel };
+              })
+              .filter((seg) => seg.widthPct > 0)
+          : [];
+        const axisLabels = comp.axisLabels !== undefined ? resolveDynamicStringList(comp.axisLabels, dataModel, ctx).slice(0, 12) : [];
+
+        const segColor = (segTone: string) => {
+          if (segTone === "work") return colors.ink;
+          if (segTone === "warning") return colors.warning;
+          if (segTone === "negative") return colors.danger;
+          if (segTone === "muted") return colors.muted;
+          return colors.accent;
+        };
+
+        return (
+          <View
+            accessibilityLabel={a11yLabel || [heroValue, heroSubtitle].filter(Boolean).join(" ")}
+            style={[
+              {
+                position: "relative",
+                overflow: "hidden",
+                padding: 14,
+                borderRadius: 14,
+                borderWidth: 1,
+                borderColor: pal.border,
+                backgroundColor: pal.bg,
+                gap: 10,
+              },
+              flexStyle,
+            ]}
+          >
+            <View
+              pointerEvents="none"
+              style={{
+                position: "absolute",
+                top: -32,
+                right: -24,
+                width: 148,
+                height: 148,
+                borderRadius: 74,
+                backgroundColor: pal.glow,
+              }}
+            />
+            {(heroValue || heroSubtitle) && (
+              <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
+                <View style={{ gap: 2, minWidth: 0, flexShrink: 1 }}>
+                  {heroValue ? (
+                    <T
+                      variant="title2"
+                      weight="700"
+                      numberOfLines={1}
+                      style={{ fontSize: 28, lineHeight: 32, fontVariant: ["tabular-nums"] }}
+                    >
+                      {heroValue}
+                    </T>
+                  ) : null}
+                  {heroSubtitle ? (
+                    <T variant="caption" color="muted" numberOfLines={1} ellipsizeMode="tail">
+                      {heroSubtitle}
+                    </T>
+                  ) : null}
+                </View>
+              </View>
+            )}
+            {stats.length > 0 && (
+              <View
+                style={{
+                  flexDirection: "row",
+                  flexWrap: "nowrap",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                }}
+              >
+                {stats.map((st, idx) => (
+                  <View key={idx} style={{ flex: 1, minWidth: 0 }}>
+                    <T
+                      variant="footnote"
+                      weight="600"
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
+                      style={{ fontVariant: ["tabular-nums"] }}
+                    >
+                      {st.value}
+                    </T>
+                    <T variant="caption" color="muted" numberOfLines={1} ellipsizeMode="tail">
+                      {st.label}
+                    </T>
+                  </View>
+                ))}
+              </View>
+            )}
+            {(segments.length > 0 || axisLabels.length > 0) && (
+              <View style={{ gap: 5 }}>
+                {segments.length > 0 && (
+                  <View
+                    style={{
+                      position: "relative",
+                      height: 9,
+                      width: "100%",
+                      borderRadius: 999,
+                      backgroundColor: dark ? "rgba(255, 255, 255, 0.12)" : "rgba(15, 23, 42, 0.08)",
+                      overflow: "hidden",
+                    }}
+                  >
+                    {segments.map((seg, idx) => (
+                      <View
+                        key={idx}
+                        style={{
+                          position: "absolute",
+                          top: 1,
+                          bottom: 1,
+                          left: `${seg.startPct}%`,
+                          width: `${seg.widthPct}%`,
+                          minWidth: 3,
+                          borderRadius: 999,
+                          backgroundColor: segColor(seg.tone),
+                          opacity: seg.tone === "work" ? 0.72 : seg.tone === "muted" ? 0.55 : 0.92,
+                        }}
+                      />
+                    ))}
+                  </View>
+                )}
+                {axisLabels.length > 0 && (
+                  <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 4 }}>
+                    {axisLabels.map((lbl, idx) => (
+                      <T
+                        key={idx}
+                        variant="caption"
+                        color="muted"
+                        numberOfLines={1}
+                        style={{ fontSize: 10.5, fontVariant: ["tabular-nums"] }}
+                      >
+                        {lbl}
+                      </T>
+                    ))}
+                  </View>
+                )}
+              </View>
+            )}
+          </View>
+        );
+      }
       default:
         return null;
     }
@@ -5329,6 +5646,43 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
       case "Text": {
         const text = resolveDynamicString(comp.text, dataModel, ctx);
         const variant = typeof comp.variant === "string" ? comp.variant : "body";
+        if (variant === "eyebrow") {
+          return (
+            <T
+              variant="caption"
+              weight="500"
+              color="muted"
+              accessibilityLabel={a11yLabel}
+              style={[{ fontSize: 12, letterSpacing: 0.2 }, flexStyle]}
+            >
+              {text}
+            </T>
+          );
+        }
+        if (variant === "meta") {
+          const serifFamily = Platform?.OS === "android" ? "serif" : "Georgia";
+          return (
+            <T
+              variant="footnote"
+              color="muted"
+              accessibilityLabel={a11yLabel}
+              style={[{ fontFamily: serifFamily, fontStyle: "italic" }, flexStyle]}
+            >
+              {text}
+            </T>
+          );
+        }
+        if (variant === "tabular") {
+          return (
+            <T
+              variant="subhead"
+              accessibilityLabel={a11yLabel}
+              style={[{ fontVariant: ["tabular-nums"] }, flexStyle]}
+            >
+              {text}
+            </T>
+          );
+        }
         const isEyebrow = variant === "h4" || variant === "h5";
         const tVariant = variant === "caption" || isEyebrow ? "caption" : variant === "h1" || variant === "h2" || variant === "h3" ? "headline" : "body";
         const editorialTextStyle =

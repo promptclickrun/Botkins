@@ -1,0 +1,371 @@
+// Local Botkins A2UI Recipe Library registry.
+// Manages read-only built-in recipes shipped under desktop/desktop/a2ui-recipes/
+// and immutable SHA-256 content-addressed local recipes under <ws.dir>/a2ui-recipes/.
+
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  canonicalRecipeJson,
+  formatRecipeErrors,
+  isBuiltinRecipeId,
+  isLocalRecipeId,
+  parseRecipeId,
+  validateRecipe,
+} from "./link/a2ui-recipe.mjs";
+
+const BUILTIN_RECIPES_DIR = fileURLToPath(new URL("./a2ui-recipes/", import.meta.url));
+const INDEX_SCHEMA_VERSION = 1;
+const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
+
+let cachedBuiltins = null;
+
+/** Computes the deterministic SHA-256 hex digest of a canonical recipe envelope. */
+export function computeRecipeDigest(envelope) {
+  return createHash("sha256").update(canonicalRecipeJson(envelope), "utf8").digest("hex");
+}
+
+/** Resolves a recipe reference; bare slugs like "daily-brief" map to "botkins/daily-brief". */
+export function resolveRecipeId(rawId) {
+  if (typeof rawId !== "string") return "";
+  const trimmed = rawId.trim().toLowerCase();
+  if (!trimmed) return "";
+  if (!trimmed.includes("/")) return `botkins/${trimmed}`;
+  return trimmed;
+}
+
+/** Loads and validates all read-only built-in recipes shipped with Botkins. */
+export function loadBuiltinRecipes() {
+  if (cachedBuiltins) return cachedBuiltins;
+  const map = new Map();
+  if (existsSync(BUILTIN_RECIPES_DIR)) {
+    const files = readdirSync(BUILTIN_RECIPES_DIR)
+      .filter((f) => f.endsWith(".recipe.json"))
+      .sort();
+    for (const file of files) {
+      const fullPath = join(BUILTIN_RECIPES_DIR, file);
+      const rawText = readFileSync(fullPath, "utf8");
+      const check = validateRecipe(rawText, { allowedPublishers: ["botkins"] });
+      if (!check.valid || !check.recipe) {
+        throw new Error(`Invalid built-in recipe ${file}: ${formatRecipeErrors(check.errors)}`);
+      }
+      const recipe = check.recipe;
+      if (map.has(recipe.id)) {
+        throw new Error(`Duplicate built-in recipe id "${recipe.id}" in ${file}.`);
+      }
+      const sha256 = computeRecipeDigest(recipe);
+      map.set(recipe.id, Object.freeze({
+        id: recipe.id,
+        version: recipe.version,
+        sha256,
+        source: "builtin",
+        visibility: "builtin",
+        readOnly: true,
+        envelope: recipe,
+      }));
+    }
+  }
+  cachedBuiltins = map;
+  return map;
+}
+
+function storeDirFor(ws) {
+  const base = ws?.dir;
+  if (typeof base !== "string" || !base.trim()) return null;
+  return join(base, "a2ui-recipes");
+}
+
+function blobsDirFor(storeDir) {
+  return join(storeDir, "blobs");
+}
+
+function indexPathFor(storeDir) {
+  return join(storeDir, "index.json");
+}
+
+function atomicWriteFile(targetPath, content) {
+  mkdirSync(dirname(targetPath), { recursive: true });
+  const tmpPath = `${targetPath}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
+  writeFileSync(tmpPath, content, "utf8");
+  renameSync(tmpPath, targetPath);
+}
+
+function readLocalIndex(storeDir) {
+  if (!storeDir) return { schemaVersion: INDEX_SCHEMA_VERSION, recipes: {} };
+  const idxPath = indexPathFor(storeDir);
+  if (!existsSync(idxPath)) return { schemaVersion: INDEX_SCHEMA_VERSION, recipes: {} };
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync(idxPath, "utf8"));
+  } catch (err) {
+    throw new Error(`Corrupted local a2ui-recipes index.json: ${err?.message || err}`);
+  }
+  if (!parsed || typeof parsed !== "object" || typeof parsed.recipes !== "object" || Array.isArray(parsed.recipes)) {
+    return { schemaVersion: INDEX_SCHEMA_VERSION, recipes: {} };
+  }
+  return {
+    schemaVersion: INDEX_SCHEMA_VERSION,
+    recipes: { ...parsed.recipes },
+  };
+}
+
+function writeLocalIndex(storeDir, index) {
+  const payload = JSON.stringify(
+    {
+      schemaVersion: INDEX_SCHEMA_VERSION,
+      recipes: index.recipes || {},
+    },
+    null,
+    2,
+  ) + "\n";
+  atomicWriteFile(indexPathFor(storeDir), payload);
+}
+
+function readBlobChecked(storeDir, expectedDigest) {
+  if (!SHA256_HEX_RE.test(String(expectedDigest || ""))) {
+    throw new Error(`Invalid recipe digest "${expectedDigest}".`);
+  }
+  const blobPath = join(blobsDirFor(storeDir), `${expectedDigest}.recipe.json`);
+  if (!existsSync(blobPath)) {
+    throw new Error(`Missing content-addressed recipe blob for digest ${expectedDigest}.`);
+  }
+  const rawText = readFileSync(blobPath, "utf8");
+  const check = validateRecipe(rawText);
+  if (!check.valid || !check.recipe) {
+    throw new Error(`Stored recipe blob ${expectedDigest} failed validation: ${formatRecipeErrors(check.errors)}`);
+  }
+  const actualDigest = computeRecipeDigest(check.recipe);
+  if (actualDigest !== expectedDigest) {
+    throw new Error(`Recipe blob integrity mismatch: expected ${expectedDigest}, got ${actualDigest}.`);
+  }
+  return check.recipe;
+}
+
+function writeImmutableBlob(storeDir, recipe, digest) {
+  const blobPath = join(blobsDirFor(storeDir), `${digest}.recipe.json`);
+  if (existsSync(blobPath)) {
+    // Verify existing content-addressed file matches digest; never overwrite immutable blobs.
+    readBlobChecked(storeDir, digest);
+    return blobPath;
+  }
+  const canonical = canonicalRecipeJson(recipe);
+  atomicWriteFile(blobPath, canonical);
+  return blobPath;
+}
+
+function matchesQuery(entry, query) {
+  if (!query) return true;
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  if (entry.id.toLowerCase().includes(q)) return true;
+  if (entry.title.toLowerCase().includes(q)) return true;
+  if (entry.description.toLowerCase().includes(q)) return true;
+  if (Array.isArray(entry.tags) && entry.tags.some((t) => String(t).toLowerCase().includes(q))) return true;
+  return false;
+}
+
+/**
+ * Lists visible built-in and local recipes with summary metadata.
+ */
+export function listRecipes(ws, opts = {}) {
+  const query = typeof opts.query === "string" ? opts.query : "";
+  const results = [];
+
+  const builtins = loadBuiltinRecipes();
+  for (const item of builtins.values()) {
+    const summary = {
+      id: item.id,
+      version: item.version,
+      sha256: item.sha256,
+      title: item.envelope.title,
+      description: item.envelope.description,
+      tags: [...item.envelope.tags],
+      minCatalogVersion: item.envelope.minCatalogVersion,
+      source: item.source,
+      visibility: item.visibility,
+      readOnly: true,
+    };
+    if (matchesQuery(summary, query)) results.push(summary);
+  }
+
+  const storeDir = storeDirFor(ws);
+  if (storeDir) {
+    const index = readLocalIndex(storeDir);
+    for (const [id, rec] of Object.entries(index.recipes)) {
+      if (!rec || typeof rec !== "object" || builtins.has(id)) continue;
+      const activeVersion = rec.activeVersion;
+      const meta = rec.versions?.[activeVersion];
+      if (!meta || !meta.digest) continue;
+      const summary = {
+        id,
+        version: String(meta.version || activeVersion),
+        sha256: String(meta.digest),
+        title: String(meta.title || id),
+        description: String(meta.description || ""),
+        tags: Array.isArray(meta.tags) ? [...meta.tags] : [],
+        minCatalogVersion: Number(meta.minCatalogVersion || 1),
+        source: String(rec.source || "local"),
+        visibility: String(rec.visibility || "private"),
+        readOnly: rec.source !== "local",
+      };
+      if (matchesQuery(summary, query)) results.push(summary);
+    }
+  }
+
+  results.sort((a, b) => a.id.localeCompare(b.id));
+  return results;
+}
+
+/**
+ * Resolves and reads one recipe (built-in or local), verifying content-addressed integrity.
+ */
+export function getRecipe(ws, rawId, opts = {}) {
+  const resolvedId = resolveRecipeId(rawId);
+  if (!resolvedId) return null;
+
+  const builtins = loadBuiltinRecipes();
+  if (builtins.has(resolvedId)) {
+    const item = builtins.get(resolvedId);
+    const envelope = JSON.parse(JSON.stringify(item.envelope));
+    return {
+      id: item.id,
+      version: item.version,
+      sha256: item.sha256,
+      source: item.source,
+      visibility: item.visibility,
+      readOnly: true,
+      dataSchema: envelope.dataSchema,
+      sampleData: envelope.sampleData,
+      envelope,
+    };
+  }
+
+  const storeDir = storeDirFor(ws);
+  if (!storeDir) return null;
+  const index = readLocalIndex(storeDir);
+  const rec = index.recipes[resolvedId];
+  if (!rec || typeof rec !== "object") return null;
+
+  const targetVersion = typeof opts.version === "string" && opts.version.trim()
+    ? opts.version.trim()
+    : rec.activeVersion;
+  const verEntry = rec.versions?.[targetVersion];
+  if (!verEntry || !verEntry.digest) return null;
+
+  const envelope = readBlobChecked(storeDir, verEntry.digest);
+  return {
+    id: resolvedId,
+    version: envelope.version,
+    sha256: verEntry.digest,
+    source: String(rec.source || "local"),
+    visibility: String(rec.visibility || "private"),
+    readOnly: rec.source !== "local",
+    dataSchema: envelope.dataSchema,
+    sampleData: envelope.sampleData,
+    envelope,
+  };
+}
+
+/**
+ * Validates and saves a private `local/<slug>` draft recipe into `<ws.dir>/a2ui-recipes/`.
+ * Enforces read-only built-ins/installed releases, `ifMatch` digest locking on updates,
+ * and rejects routines or callers attempting to write to a shared library.
+ */
+export function saveLocalRecipe(ws, opts = {}) {
+  const { envelope, ifMatch, visibility, isRoutine = false } = opts;
+
+  if (visibility !== undefined && visibility !== "private") {
+    if (isRoutine) {
+      throw new Error("Routines are not allowed to write to the shared recipe library.");
+    }
+    throw new Error('Only private "local/<slug>" drafts can be saved with recipe_library (visibility must be "private").');
+  }
+  if (isRoutine && opts.targetScope === "shared") {
+    throw new Error("Routines are not allowed to write to the shared recipe library.");
+  }
+
+  const storeDir = storeDirFor(ws);
+  if (!storeDir) {
+    throw new Error("Workspace directory is unavailable for saving local recipes.");
+  }
+
+  const validated = validateRecipe(envelope);
+  if (!validated.valid || !validated.recipe) {
+    throw new Error(`Invalid recipe envelope: ${formatRecipeErrors(validated.errors)}`);
+  }
+  const recipe = validated.recipe;
+  const parsed = parseRecipeId(recipe.id);
+  if (!parsed || isBuiltinRecipeId(recipe.id) || !isLocalRecipeId(recipe.id)) {
+    throw new Error(
+      `Built-in and installed recipes are read-only; save edits under "local/<slug>" (got "${recipe.id}").`,
+    );
+  }
+
+  const builtins = loadBuiltinRecipes();
+  if (builtins.has(recipe.id)) {
+    throw new Error(`Built-in recipe "${recipe.id}" is read-only; save edits under "local/<slug>".`);
+  }
+
+  const index = readLocalIndex(storeDir);
+  const existing = index.recipes[recipe.id];
+  if (existing && existing.source && existing.source !== "local") {
+    throw new Error(`Installed recipe "${recipe.id}" is read-only; save edits under "local/<slug>".`);
+  }
+
+  const normalizedIfMatch = typeof ifMatch === "string" ? ifMatch.trim().toLowerCase() : "";
+  if (existing) {
+    const currentDigest = String(existing.activeDigest || "");
+    if (!normalizedIfMatch) {
+      throw new Error(
+        `Updating existing recipe "${recipe.id}" requires ifMatch matching the current digest (${currentDigest}).`,
+      );
+    }
+    if (normalizedIfMatch !== currentDigest) {
+      throw new Error(
+        `Recipe "${recipe.id}" digest conflict: expected ifMatch "${currentDigest}", received "${normalizedIfMatch}".`,
+      );
+    }
+  } else if (normalizedIfMatch) {
+    throw new Error(`ifMatch was provided for "${recipe.id}", but no existing local recipe was found.`);
+  }
+
+  const sha256 = computeRecipeDigest(recipe);
+  writeImmutableBlob(storeDir, recipe, sha256);
+
+  const now = Date.now();
+  const prevVersions = existing?.versions && typeof existing.versions === "object" ? { ...existing.versions } : {};
+  prevVersions[recipe.version] = {
+    version: recipe.version,
+    digest: sha256,
+    source: "local",
+    visibility: "private",
+    title: recipe.title,
+    description: recipe.description,
+    tags: [...recipe.tags],
+    minCatalogVersion: recipe.minCatalogVersion,
+    savedAt: now,
+  };
+
+  index.recipes[recipe.id] = {
+    id: recipe.id,
+    activeVersion: recipe.version,
+    activeDigest: sha256,
+    source: "local",
+    visibility: "private",
+    updatedAt: now,
+    versions: prevVersions,
+  };
+
+  writeLocalIndex(storeDir, index);
+
+  return {
+    id: recipe.id,
+    version: recipe.version,
+    sha256,
+    source: "local",
+    visibility: "private",
+    updated: Boolean(existing),
+    previousSha256: existing?.activeDigest || null,
+  };
+}

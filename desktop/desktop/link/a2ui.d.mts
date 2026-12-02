@@ -1,4 +1,5 @@
 export const A2UI_VERSION: "1.0";
+export const A2UI_BOTKINS_CATALOG_VERSION: number;
 export const A2UI_BASIC_CATALOG_ID: string;
 export const A2UI_BOTKINS_CATALOG_ID: string;
 export const A2UI_SUPPORTED_CATALOG_IDS: readonly string[];
@@ -26,8 +27,12 @@ export const A2UI_LIMITS: {
 
 export const A2UI_BASIC_COMPONENTS: Set<string>;
 export const A2UI_BOTKINS_COMPONENTS: Set<string>;
+export const A2UI_TEXT_VARIANTS: Set<string>;
 export const A2UI_HERO_VARIANTS: Set<string>;
 export const A2UI_HERO_TONES: Set<string>;
+export const A2UI_BANNER_TONES: Set<string>;
+export const A2UI_BANNER_SEGMENT_TONES: Set<string>;
+export const A2UI_COLLAPSIBLE_VARIANTS: Set<string>;
 export function isCardDeckStepResolved(status: unknown): boolean;
 export function findNextPendingCardDeckIndex(statuses: readonly unknown[], fromIndex?: number): number;
 export const A2UI_BASIC_ICONS: Set<string>;
@@ -46,6 +51,7 @@ export interface A2uiSurfaceState {
   inlineCatalogs?: Array<Record<string, any>>;
   allowMembers?: boolean;
   metadata?: Record<string, any>;
+  recipe?: { recipeId: string; version: string; sha256: string };
   ownerBotId?: string;
   workflow?: { workflowId: string; workflowName?: string; runId?: string; onAction?: "bot" | "resume" | "trigger"; targetWorkflowId?: string };
   dispatch?: { prompt?: string; botId?: string; botName?: string; label?: string; chatTitle?: string };
@@ -62,7 +68,7 @@ export interface A2uiSurfaceState {
 }
 
 export function getA2uiRendererCapabilities(extraCatalogIds?: string[], inlineCatalogs?: Array<Record<string, any>>): {
-  "1.0": { supportedCatalogIds: string[]; inlineCatalogs?: Array<Record<string, any>> };
+  "1.0": { supportedCatalogIds: string[]; catalogVersion: number; inlineCatalogs?: Array<Record<string, any>> };
 };
 
 export function parseSpaceDeepLink(raw: unknown): { space: string; panel?: string } | null;

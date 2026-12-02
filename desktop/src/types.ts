@@ -265,6 +265,7 @@ export type A2uiSurface = {
   components: A2uiComponent[];
   dataModel: Record<string, unknown>;
   metadata?: { extensions?: Record<string, unknown> };
+  recipe?: { recipeId: string; version: string; sha256: string };
   ownerBotId?: string;
   workflow?: {
     workflowId: string;

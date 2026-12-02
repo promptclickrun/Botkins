@@ -1,6 +1,7 @@
-// Host-side A2UI 1.0 surface lifecycle, multi-catalog support, bot tools (`render_ui`, `a2ui_respond`),
+// Host-side A2UI 1.0 surface lifecycle, multi-catalog support, bot tools (`render_ui`, `a2ui_respond`, `recipe_library`),
 // two-way function RPC (`callRendererFunction` <-> `rendererFunctionResponse`, `callAgentFunction` <-> `agentFunctionResponse`),
 // bot-turn trigger ACL (owner-default, opt-in `allowMembers` with rate limiting), and action routing.
+import { randomUUID } from "node:crypto";
 import { defineTool } from "./providers/provider.mjs";
 import { memberCanSpaces } from "./team-turn.mjs";
 import { SILENT, isSilentMessage } from "./link/silent-reply.mjs";
@@ -24,6 +25,16 @@ import {
   validateA2uiPatchDataPayload,
   validateFunctionReturnValue,
 } from "./link/a2ui.mjs";
+import {
+  expandRecipeToA2uiMessages,
+  formatRecipeErrors,
+  validateRecipeLiveData,
+} from "./link/a2ui-recipe.mjs";
+import {
+  getRecipe,
+  listRecipes,
+  saveLocalRecipe,
+} from "./a2ui-recipes.mjs";
 
 const BUILTIN_ACTIONS = new Set(["dispatch", "dismiss"]);
 const MEMBER_RATE_WINDOW_MS = 60_000;
@@ -267,6 +278,13 @@ export function applyBotA2uiMessages(ws, bot, chat, run, rawMessages, extra = {}
         if (!run.a2uiUpdatedIds.length) delete run.a2uiUpdatedIds;
       }
     } else if (result.createdIds.includes(id)) {
+      if (extra.recipeProvenance && isPlainObject(extra.recipeProvenance)) {
+        next.recipe = {
+          recipeId: String(extra.recipeProvenance.recipeId),
+          version: String(extra.recipeProvenance.version),
+          sha256: String(extra.recipeProvenance.sha256),
+        };
+      }
       (run.a2uiSurfaces ??= []).push(next);
     }
   }
@@ -336,6 +354,111 @@ export function applyBotA2uiMessages(ws, bot, chat, run, rawMessages, extra = {}
     deleted: result.deletedIds,
     ...(queuedRendererCalls.length ? { rendererFunctionCalls: queuedRendererCalls } : {}),
     ...(settledAgentResponses.length ? { agentFunctionResponses: settledAgentResponses } : {}),
+  };
+}
+
+/**
+ * Expands and applies a Botkins A2UI Recipe (`render_ui({ recipe, dataModel, surfaceId? })`).
+ * Resolves bare slugs like `"daily-brief"` to `"botkins/daily-brief"`, validates live `dataModel`
+ * strictly against the recipe's `dataSchema` and post-resolution checks (never substituting
+ * `sampleData`), attaches provenance (`recipeId`, `version`, `sha256`), and when `surfaceId`
+ * targets an existing surface owned by this bot in this chat with a matching pinned recipe,
+ * emits `updateDataModel` (preserving PR #514 promotion behavior).
+ */
+export function applyBotA2uiRecipe(ws, bot, chat, run, args = {}) {
+  const recipeRef = typeof args?.recipe === "string" ? args.recipe.trim() : "";
+  if (!recipeRef) {
+    throw new Error('render_ui recipe mode requires a non-empty string "recipe" ID.');
+  }
+  if (!isPlainObject(args?.dataModel)) {
+    throw new Error(
+      'render_ui recipe mode requires a live "dataModel" object matching the recipe dataSchema (sampleData is never substituted).',
+    );
+  }
+  if (args?.inlineCatalogs !== undefined) {
+    throw new Error("Recipes only use Basic and Botkins catalogs; inlineCatalogs is not allowed in recipe mode.");
+  }
+
+  const record = getRecipe(ws, recipeRef);
+  if (!record) {
+    throw new Error(`Recipe "${recipeRef}" not found. Call recipe_library with op: "list" to browse available recipes.`);
+  }
+
+  const capabilities = getA2uiRendererCapabilities();
+  const currentCatalogVersion = Number(capabilities?.["1.0"]?.catalogVersion ?? capabilities?.catalogVersion ?? 1);
+  if (record.envelope.minCatalogVersion > currentCatalogVersion) {
+    throw new Error(
+      `Recipe "${record.id}" requires catalogVersion ${record.envelope.minCatalogVersion}, but renderer advertises ${currentCatalogVersion}.`,
+    );
+  }
+
+  const liveCheck = validateRecipeLiveData(record.envelope, args.dataModel);
+  if (!liveCheck.valid) {
+    throw new Error(`Recipe "${record.id}" dataModel validation failed: ${formatRecipeErrors(liveCheck.errors)}`);
+  }
+
+  const provenance = {
+    recipeId: record.id,
+    version: record.version,
+    sha256: record.sha256,
+  };
+
+  const requestedSurfaceId = typeof args?.surfaceId === "string" ? args.surfaceId.trim() : "";
+  if (requestedSurfaceId) {
+    const existing = findChatSurface(chat, ws.state.runs, requestedSurfaceId);
+    if (existing && !existing.surface.deleted) {
+      if (existing.surface.ownerBotId && existing.surface.ownerBotId !== bot.id) {
+        throw new Error(`Surface "${requestedSurfaceId}" belongs to another bot and cannot be updated.`);
+      }
+      const pinned = existing.surface.recipe;
+      if (
+        !pinned ||
+        pinned.recipeId !== provenance.recipeId ||
+        pinned.version !== provenance.version ||
+        pinned.sha256 !== provenance.sha256
+      ) {
+        const pinnedDesc = pinned
+          ? `${pinned.recipeId}@${pinned.version} (${String(pinned.sha256).slice(0, 12)})`
+          : "a non-recipe surface";
+        throw new Error(
+          `Surface "${requestedSurfaceId}" is pinned to ${pinnedDesc} and cannot be updated with ${provenance.recipeId}@${provenance.version} (${provenance.sha256.slice(0, 12)}). Use a new surfaceId or deleteSurface first.`,
+        );
+      }
+      const updateMessages = [
+        {
+          version: A2UI_VERSION,
+          updateDataModel: {
+            surfaceId: requestedSurfaceId,
+            value: args.dataModel,
+          },
+        },
+      ];
+      const res = applyBotA2uiMessages(ws, bot, chat, run, updateMessages, {
+        allowMembers: args?.allowMembers === true,
+      });
+      return {
+        ...res,
+        surfaceId: requestedSurfaceId,
+        mode: "updateDataModel",
+        recipe: provenance,
+      };
+    }
+  }
+
+  const surfaceId = requestedSurfaceId || `${record.id.replace(/\//g, "-")}-${randomUUID().slice(0, 8)}`;
+  const expanded = expandRecipeToA2uiMessages(record.envelope, args.dataModel, {
+    surfaceId,
+    sendDataModel: true,
+  });
+  const res = applyBotA2uiMessages(ws, bot, chat, run, expanded.messages, {
+    allowMembers: args?.allowMembers === true,
+    recipeProvenance: provenance,
+  });
+  return {
+    ...res,
+    surfaceId,
+    mode: "createSurface",
+    recipe: provenance,
   };
 }
 
@@ -1156,20 +1279,24 @@ export function handleChatA2uiPatchData(ws, chatId, rawPayload, actor = "owner")
 }
 
 const RENDER_UI_SHORT_DESCRIPTION =
-  "Render or update an interactive A2UI v1.0 surface in chat (living primitives, CardDeck, forms, Actions). " +
-  "Reuse surfaceId with updateDataModel/updateComponents instead of duplicate cards. " +
+  "Render or update an interactive A2UI v1.0 surface in chat (CardDeck, living primitives, forms, or `recipe` + `dataModel`; never both `messages` and `recipe`). " +
+  "Reuse surfaceId with updateDataModel instead of duplicates. " +
   "Shows BELOW reply text (never say \"the card above\"). " +
-  `Catalogs: Basic (${A2UI_BASIC_CATALOG_ID}), Botkins (${A2UI_BOTKINS_CATALOG_ID}).`;
+  `Catalogs: Basic (${A2UI_BASIC_CATALOG_ID}), Botkins v2 (${A2UI_BOTKINS_CATALOG_ID}).`;
 
 const RENDER_UI_FULL_DESCRIPTION =
   "Render or update an interactive A2UI v1.0 UI surface inline inside this chat message (works natively on desktop and mobile). " +
+  "Pass EITHER `messages` (raw A2UI v1.0 envelope messages) OR `recipe` + `dataModel` (a curated Botkins or local `.recipe.json` template; bare slugs like \"daily-brief\" resolve to \"botkins/daily-brief\"), never both. " +
+  "When updating an existing recipe surface owned by this bot in this chat, pass the same `surfaceId` and `recipe` with updated `dataModel` to update it in place via `updateDataModel`. Never omit required live fields; `sampleData` is never substituted. " +
   "The surface shows BELOW your reply's text in the same message, on desktop and phone: never write \"the card above\"; refer to it as below, or let the card speak for itself. Never repeat the card contents as plain prose above or below it. " +
   "IN-PLACE MUTATION LOOP: When a user clicks an action or work progresses, mutate the existing card in place by reusing its surfaceId with updateDataModel (for bound state/status/progress) or updateComponents (for structural updates) instead of calling createSurface to emit a duplicate card. " +
-  "Choose render_ui over render_card for interactive inputs (TextField, CheckBox, ChoicePicker, Slider, DateTimeInput), living operational cards, multi-step focus decks, Tabs, Modals, live data-bound updates, two-way function calls, or Action buttons whose clicks return structured action events + dataModel back to you. " +
+  "Choose render_ui over render_card for interactive inputs (TextField, CheckBox, ChoicePicker, Slider, DateTimeInput), living operational cards, curated editorial recipes (daily-brief, flight-status, trip-day, recipe-card, track-list, contact-card), multi-step focus decks, Tabs, Modals, live data-bound updates, two-way function calls, or Action buttons whose clicks return structured action events + dataModel back to you. " +
   "Use render_card for quick static summary cards. " +
-  `Supported catalogs (advertised in renderer capabilities): ` +
-  `1) Basic Catalog (${A2UI_BASIC_CATALOG_ID}): Text, Image, Icon, Video, AudioPlayer, Row, Column, List, Card, Tabs, Modal, Divider, Button (supports live labelTemplate e.g. "Confirm {{selectedLabel}}" and inline two-step confirm: {prompt, confirmLabel?, cancelLabel?, tone?}), TextField, CheckBox, ChoicePicker, Slider, DateTimeInput; ` +
-  `2) Botkins Catalog (${A2UI_BOTKINS_CATALOG_ID}, v1.1 living suite): ` +
+  `Supported catalogs (advertised in renderer capabilities, catalogVersion: 2): ` +
+  `1) Basic Catalog (${A2UI_BASIC_CATALOG_ID}): Text (supports editorial variants eyebrow, meta, tabular in addition to h1-h5, body, caption), Image, Icon, Video, AudioPlayer, Row, Column, List, Card, Tabs, Modal, Divider, Button (supports live labelTemplate e.g. "Confirm {{selectedLabel}}" and inline two-step confirm: {prompt, confirmLabel?, cancelLabel?, tone?}), TextField, CheckBox, ChoicePicker, Slider, DateTimeInput; ` +
+  `2) Botkins Catalog (${A2UI_BOTKINS_CATALOG_ID}, catalogVersion 2): ` +
+  `Collapsible (zero-LLM inline disclosure: label, expandedLabel?, defaultOpen?, openPath?, variant: subtle|row|card, child/children), ` +
+  `Banner (self-contained atmospheric header block: tone dawn|day|dusk|night|clear|cloudy|rain|lavender|sage|peach|slate, heroValue?, heroSubtitle?, stats[<=3], segments?, axisLabels?), ` +
   `BotAvatar (expression/state: wave, happy, like, love, laugh, sad, completed, thinking, working, coding, browsing, planning, listening, waiting, needs-input, retrying, pending, talking, sleeping, error, idle; animated; optional action), ` +
   `Badge (label, tone: neutral|positive|warning|negative|accent, icon?), StatusBadge (label, tone?, pulse?), Metric (label, value, note?, delta?, tone?), ` +
   `Progress (label, value, max, valueLabel?, note?, tone: neutral|positive|warning|negative|accent), Chart (bar|line), Table (columns: string[], rows: string[][]), TaskCard, ApprovalCard, ` +
@@ -1186,9 +1313,9 @@ const RENDER_UI_FULL_DESCRIPTION =
   `HeroArtifact (visual card/deck header mini-widget across variants calendar, weather, alert, receipt, bill, pr-checks, home-scene, habit-rings, bot-team, metric-hero in lavender|sage|peach|blue|neutral tones), ` +
   `OptionList (presentation: "inline" | "sheet" blurred bottom-sheet/popover picker with lime active-pill chips bound to @path + labelPath, optional confirm, and live Button.labelTemplate updates); ` +
   `functions: copyToClipboard({text}), openSpace({space, panel?}) (navigates to a space by id or name and optionally scrolls to + highlights a panel by key, e.g. action: {"functionCall": {"@call": "openSpace", "args": {"space": "s_mf5nguxqz5", "panel": "morning-brief"}}}), getThemeMode(), computeSummary({topic, includeMetrics?}). ` +
-  "ZERO-LLM LIVING STATE: Interactive selections, checklist toggles, control tiles, triage states, and deck progress bound to @path persist directly into surface.dataModel over chat.a2uiPatchData without starting a model turn. " +
+  "ZERO-LLM LIVING STATE: Interactive selections, checklist toggles, collapsible folds, control tiles, triage states, and deck progress bound to @path persist directly into surface.dataModel over chat.a2uiPatchData without starting a model turn. " +
   "Mix catalogs in one surface using createSurface.catalogId (recommended) or per-component \"@catalogId\", or attach custom inlineCatalogs ($schema/$id/catalogId). " +
-  "Pass an array of A2UI v1.0 envelope messages (version: \"1.0\" with createSurface, updateComponents, updateDataModel, deleteSurface, callRendererFunction, or agentFunctionResponse). " +
+  "Pass an array of A2UI v1.0 envelope messages (version: \"1.0\" with createSurface, updateComponents, updateDataModel, deleteSurface, callRendererFunction, or agentFunctionResponse) OR pass `{ recipe, dataModel, surfaceId? }`. " +
   "Dynamic bindings use {\"@path\": \"/pointer\"} or {\"@call\": \"formatString\", \"args\": {...}}. " +
   "Do NOT include \"theme\" on createSurface. By default only the host owner can trigger follow-up turns on a surface; pass allowMembers: true to opt shared chat members in (rate-limited).";
 
@@ -1244,13 +1371,19 @@ const A2UI_RESPOND_DESCRIPTION =
   "Respond to an A2UI v1.0 `callAgentFunction` request from a surface in this chat. " +
   "Provide the exact `functionCallId` and either `value` (validated against the function's declared catalog returnType) or `error` ({ code, message }).";
 
-/** Bot tools (`render_ui`, `a2ui_respond`) exposed during chat turns, routines, and tasks. */
+const RECIPE_LIBRARY_DESCRIPTION =
+  "Browse, inspect, or save reusable Botkins A2UI `.recipe.json` templates in the local Recipe Library. " +
+  "Ops: `list` (optional `query`), `get` (`id`, e.g. \"daily-brief\" or \"botkins/daily-brief\" -> returns dataSchema, sampleData, and editable envelope), " +
+  "`save` (`envelope`, optional `ifMatch` SHA-256 digest required when updating an existing `local/<slug>` draft). " +
+  "Built-in `botkins/*` recipes are read-only; save customizations under `local/<slug>`. Never copy live user chat data into `sampleData`.";
+
+/** Bot tools (`render_ui`, `a2ui_respond`, `recipe_library`) exposed during chat turns, routines, and tasks. */
 export function a2uiTools(ws, bot, chat, run, task) {
   if (run?.panelId) return [];
   return [
     defineTool("render_ui", {
       family: "a2ui",
-      shortDescription: "Render or update an interactive A2UI v1.0 UI surface inline in chat (forms, inputs, tabs, live data, actions).",
+      shortDescription: "Render or update an interactive A2UI v1.0 UI surface inline in chat (via messages or a curated recipe + dataModel).",
       description: RENDER_UI_SHORT_DESCRIPTION,
       fullDescription: RENDER_UI_FULL_DESCRIPTION,
       parameters: {
@@ -1258,8 +1391,20 @@ export function a2uiTools(ws, bot, chat, run, task) {
         properties: {
           messages: {
             type: "array",
-            description: "Array of A2UI v1.0 envelope messages (createSurface, updateComponents, updateDataModel, deleteSurface, callRendererFunction, agentFunctionResponse).",
+            description: "Array of A2UI v1.0 envelope messages (createSurface, updateComponents, updateDataModel, deleteSurface, callRendererFunction, agentFunctionResponse). Do not pass together with recipe.",
             items: { type: "object" },
+          },
+          recipe: {
+            type: "string",
+            description: "Recipe ID to render (e.g. \"daily-brief\", \"botkins/daily-brief\", or \"local/my-card\"). Alternative to messages; never pass both.",
+          },
+          dataModel: {
+            type: "object",
+            description: "Live data object matching the recipe's dataSchema (required when recipe is passed; sampleData is never substituted).",
+          },
+          surfaceId: {
+            type: "string",
+            description: "Optional surface ID for recipe mode. Reusing an existing surfaceId owned by this bot with the same pinned recipe updates it in place via updateDataModel.",
           },
           allowMembers: {
             type: "boolean",
@@ -1267,11 +1412,10 @@ export function a2uiTools(ws, bot, chat, run, task) {
           },
           inlineCatalogs: {
             type: "array",
-            description: "Optional inline A2UI v1.0 catalog definitions.",
+            description: "Optional inline A2UI v1.0 catalog definitions (only valid with messages).",
             items: { type: "object" },
           },
         },
-        required: ["messages"],
         additionalProperties: false,
       },
       fullParameters: {
@@ -1280,8 +1424,23 @@ export function a2uiTools(ws, bot, chat, run, task) {
           messages: {
             type: "array",
             description:
-              "Array of A2UI v1.0 agent-to-renderer messages (version: \"1.0\" with createSurface, updateComponents, updateDataModel, deleteSurface, callRendererFunction, or agentFunctionResponse).",
+              "Array of A2UI v1.0 agent-to-renderer messages (version: \"1.0\" with createSurface, updateComponents, updateDataModel, deleteSurface, callRendererFunction, or agentFunctionResponse). Mutually exclusive with recipe.",
             items: { type: "object" },
+          },
+          recipe: {
+            type: "string",
+            description:
+              "Recipe ID to render from the Recipe Library (bare slugs like \"daily-brief\" resolve to \"botkins/daily-brief\"). Mutually exclusive with messages.",
+          },
+          dataModel: {
+            type: "object",
+            description:
+              "Live data model object validated against the recipe's dataSchema (required when recipe is given; sampleData is never substituted).",
+          },
+          surfaceId: {
+            type: "string",
+            description:
+              "Optional surface ID in recipe mode. When naming an existing surface owned by this bot in this chat with matching pinned recipe provenance, emits updateDataModel.",
           },
           allowMembers: {
             type: "boolean",
@@ -1289,11 +1448,10 @@ export function a2uiTools(ws, bot, chat, run, task) {
           },
           inlineCatalogs: {
             type: "array",
-            description: "Optional inline A2UI v1.0 catalog definitions ($schema, $id, catalogId, components, functions) used by this surface.",
+            description: "Optional inline A2UI v1.0 catalog definitions ($schema, $id, catalogId, components, functions) used by this surface (only valid with messages).",
             items: { type: "object" },
           },
         },
-        required: ["messages"],
         additionalProperties: false,
       },
       inputExamples: RENDER_UI_EXAMPLES,
@@ -1302,6 +1460,17 @@ export function a2uiTools(ws, bot, chat, run, task) {
       handler: (args) => {
         if (task.stopped || ws.closing || !run || ws.active.get(chat.id) !== task) {
           throw new Error("This turn is no longer active");
+        }
+        const hasMessages = args?.messages !== undefined;
+        const hasRecipe = args?.recipe !== undefined;
+        if (hasMessages && hasRecipe) {
+          throw new Error('render_ui accepts either "messages" or "recipe" (never both).');
+        }
+        if (!hasMessages && !hasRecipe) {
+          throw new Error('render_ui requires either "messages" or "recipe" + "dataModel".');
+        }
+        if (hasRecipe) {
+          return JSON.stringify(applyBotA2uiRecipe(ws, bot, chat, run, args));
         }
         return JSON.stringify(
           applyBotA2uiMessages(ws, bot, chat, run, args?.messages, {
@@ -1345,6 +1514,80 @@ export function a2uiTools(ws, bot, chat, run, task) {
           throw new Error("This turn is no longer active");
         }
         return JSON.stringify(settleAgentFunctionResponse(ws, chat.id, args));
+      },
+    }),
+    defineTool("recipe_library", {
+      family: "a2ui",
+      shortDescription: "List, inspect, or save reusable Botkins A2UI editorial recipes (`list`, `get`, `save`).",
+      description: RECIPE_LIBRARY_DESCRIPTION,
+      parameters: {
+        type: "object",
+        properties: {
+          op: {
+            type: "string",
+            enum: ["list", "get", "save"],
+            description: 'Operation: "list" available recipes, "get" one recipe schema/sample/envelope, or "save" a private local/<slug> draft.',
+          },
+          query: {
+            type: "string",
+            description: 'Optional search filter for op: "list" (matches id, title, description, or tags).',
+          },
+          id: {
+            type: "string",
+            description: 'Recipe ID for op: "get" (bare slugs like "daily-brief" resolve to "botkins/daily-brief").',
+          },
+          envelope: {
+            type: "object",
+            description: 'Canonical botkins.a2ui-recipe JSON envelope for op: "save" (id must be "local/<slug>"; never copy live chat data into sampleData).',
+          },
+          ifMatch: {
+            type: "string",
+            description: 'Current SHA-256 digest required by op: "save" when updating an existing local/<slug> recipe.',
+          },
+          visibility: {
+            type: "string",
+            enum: ["private", "shared"],
+            description: 'Optional visibility for op: "save". Only "private" local drafts are supported; shared writes are rejected.',
+          },
+        },
+        required: ["op"],
+        additionalProperties: false,
+      },
+      skipPermission: true,
+      defer: "never",
+      handler: (args) => {
+        if (task.stopped || ws.closing || !run || ws.active.get(chat.id) !== task) {
+          throw new Error("This turn is no longer active");
+        }
+        const op = typeof args?.op === "string" ? args.op.trim() : "";
+        if (op === "list") {
+          return JSON.stringify({
+            recipes: listRecipes(ws, { query: args?.query }),
+          });
+        }
+        if (op === "get") {
+          const id = typeof args?.id === "string" ? args.id.trim() : "";
+          if (!id) throw new Error('recipe_library op "get" requires a non-empty "id".');
+          const found = getRecipe(ws, id);
+          if (!found) {
+            throw new Error(`Recipe "${id}" not found.`);
+          }
+          return JSON.stringify({ recipe: found });
+        }
+        if (op === "save") {
+          if (!isPlainObject(args?.envelope)) {
+            throw new Error('recipe_library op "save" requires a recipe "envelope" object.');
+          }
+          const isRoutine = Boolean(run?.routineId || run?.workflowId || run?.panelId);
+          const saved = saveLocalRecipe(ws, {
+            envelope: args.envelope,
+            ifMatch: args?.ifMatch,
+            visibility: args?.visibility,
+            isRoutine,
+          });
+          return JSON.stringify({ ok: true, saved });
+        }
+        throw new Error(`Unknown recipe_library op "${op}". Expected "list", "get", or "save".`);
       },
     }),
   ];

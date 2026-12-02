@@ -1,0 +1,484 @@
+{
+  "format": "botkins.a2ui-recipe",
+  "schemaVersion": 1,
+  "protocolVersion": "1.0",
+  "id": "botkins/daily-brief",
+  "version": "1.0.0",
+  "author": {
+    "id": "botkins",
+    "name": "Botkins Editorial"
+  },
+  "title": "Daily Brief",
+  "description": "Editorial daily brief with atmospheric weather and density banner, hairline schedule timeline, overlap attendance picker, collapsible quiet blocks, checkable footer notes, and quick action pills.",
+  "tags": ["brief", "calendar", "daily", "editorial", "weather"],
+  "minCatalogVersion": 2,
+  "dataSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "eyebrow",
+      "meta",
+      "headline",
+      "lead",
+      "banner",
+      "schedule",
+      "activeEventId",
+      "overlap",
+      "details",
+      "quietBlocks",
+      "notesTitle",
+      "notes",
+      "ui",
+      "calendarUrl"
+    ],
+    "properties": {
+      "eyebrow": { "type": "string", "minLength": 1, "maxLength": 80 },
+      "meta": { "type": "string", "minLength": 1, "maxLength": 140 },
+      "headline": { "type": "string", "minLength": 1, "maxLength": 140 },
+      "lead": { "type": "string", "minLength": 1, "maxLength": 360 },
+      "banner": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["heroValue", "heroSubtitle", "stats", "segments", "axisLabels"],
+        "properties": {
+          "heroValue": { "type": "string", "minLength": 1, "maxLength": 24 },
+          "heroSubtitle": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "stats": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["value", "label"],
+              "properties": {
+                "value": { "type": "string", "minLength": 1, "maxLength": 24 },
+                "label": { "type": "string", "minLength": 1, "maxLength": 24 }
+              }
+            }
+          },
+          "segments": {
+            "type": "array",
+            "maxItems": 24,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["startPct", "widthPct", "tone"],
+              "properties": {
+                "startPct": { "type": "number", "minimum": 0, "maximum": 100 },
+                "widthPct": { "type": "number", "minimum": 0, "maximum": 100 },
+                "tone": { "type": "string", "enum": ["work", "accent", "warning", "negative", "muted"] },
+                "label": { "type": "string", "maxLength": 80 }
+              }
+            }
+          },
+          "axisLabels": {
+            "type": "array",
+            "maxItems": 8,
+            "items": { "type": "string", "minLength": 1, "maxLength": 16 }
+          }
+        }
+      },
+      "schedule": {
+        "type": "array",
+        "maxItems": 24,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "time", "title"],
+          "properties": {
+            "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "time": { "type": "string", "minLength": 1, "maxLength": 32 },
+            "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+            "location": { "type": "string", "maxLength": 80 },
+            "tag": { "type": "string", "maxLength": 32 },
+            "tone": { "type": "string", "enum": ["neutral", "positive", "warning", "negative", "accent"] }
+          }
+        }
+      },
+      "activeEventId": { "type": "string", "maxLength": 64 },
+      "overlap": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "subtitle", "selectedId", "selectedLabel", "options"],
+        "properties": {
+          "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "subtitle": { "type": "string", "maxLength": 160 },
+          "selectedId": { "type": "string", "maxLength": 64 },
+          "selectedLabel": { "type": "string", "maxLength": 120 },
+          "options": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 6,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "title"],
+              "properties": {
+                "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+                "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+                "subtitle": { "type": "string", "maxLength": 120 },
+                "badge": { "type": "string", "maxLength": 32 }
+              }
+            }
+          }
+        }
+      },
+      "details": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["label", "expandedLabel", "summary", "rows"],
+        "properties": {
+          "label": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "expandedLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "summary": { "type": "string", "maxLength": 240 },
+          "rows": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["time", "note"],
+              "properties": {
+                "time": { "type": "string", "minLength": 1, "maxLength": 32 },
+                "note": { "type": "string", "minLength": 1, "maxLength": 160 }
+              }
+            }
+          }
+        }
+      },
+      "quietBlocks": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["label", "expandedLabel", "blocks"],
+        "properties": {
+          "label": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "expandedLabel": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "blocks": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["time", "title"],
+              "properties": {
+                "time": { "type": "string", "minLength": 1, "maxLength": 32 },
+                "title": { "type": "string", "minLength": 1, "maxLength": 100 }
+              }
+            }
+          }
+        }
+      },
+      "notesTitle": { "type": "string", "minLength": 1, "maxLength": 80 },
+      "notes": {
+        "type": "array",
+        "maxItems": 12,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "label", "checked"],
+          "properties": {
+            "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "label": { "type": "string", "minLength": 1, "maxLength": 160 },
+            "note": { "type": "string", "maxLength": 120 },
+            "checked": { "type": "boolean" }
+          }
+        }
+      },
+      "ui": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["detailsOpen", "quietBlocksOpen"],
+        "properties": {
+          "detailsOpen": { "type": "boolean" },
+          "quietBlocksOpen": { "type": "boolean" }
+        }
+      },
+      "calendarUrl": { "type": "string", "format": "uri", "maxLength": 512 }
+    }
+  },
+  "sampleData": {
+    "eyebrow": "Wednesday · May 14",
+    "meta": "Austin, TX · Clear sky, light north breeze",
+    "headline": "Front-loaded morning with one 2:00 PM conflict",
+    "lead": "Four meetings sit before 3:30 PM, leaving a clean two-hour build window after breakfast and an open evening.",
+    "banner": {
+      "heroValue": "46°",
+      "heroSubtitle": "Clear · 84% humidity",
+      "stats": [
+        { "value": "4", "label": "Meetings" },
+        { "value": "2h 30m", "label": "Focus" },
+        { "value": "1", "label": "Overlap" }
+      ],
+      "segments": [
+        { "startPct": 8, "widthPct": 16, "tone": "muted", "label": "Morning focus" },
+        { "startPct": 28, "widthPct": 10, "tone": "work", "label": "Design sync" },
+        { "startPct": 44, "widthPct": 12, "tone": "work", "label": "Architecture review" },
+        { "startPct": 64, "widthPct": 12, "tone": "warning", "label": "2:00 PM overlap" },
+        { "startPct": 80, "widthPct": 10, "tone": "accent", "label": "Release check" }
+      ],
+      "axisLabels": ["7 AM", "10 AM", "12 PM", "2 PM", "5 PM"]
+    },
+    "schedule": [
+      { "id": "ev-standup", "time": "9:30 AM", "title": "Design & Editorial Sync", "location": "Studio Room", "tag": "30m", "tone": "accent" },
+      { "id": "ev-arch", "time": "11:00 AM", "title": "A2UI Recipe Architecture Review", "location": "Zoom", "tag": "45m", "tone": "neutral" },
+      { "id": "ev-overlap", "time": "2:00 PM", "title": "2:00 PM Overlap (2 events)", "location": "Pick below", "tag": "Conflict", "tone": "warning" },
+      { "id": "ev-release", "time": "4:00 PM", "title": "Release Readiness Check", "location": "Huddle", "tag": "30m", "tone": "positive" }
+    ],
+    "activeEventId": "ev-standup",
+    "overlap": {
+      "title": "2:00 PM Overlap · Attend",
+      "subtitle": "Choose which session to prioritize; the other can get an async note.",
+      "selectedId": "att-mobile",
+      "selectedLabel": "Mobile Renderer Walkthrough",
+      "options": [
+        { "id": "att-mobile", "title": "Mobile Renderer Walkthrough", "subtitle": "2:00–2:45 PM · Core team", "badge": "Attend" },
+        { "id": "att-budget", "title": "Q2 Infrastructure Review", "subtitle": "2:00–2:30 PM · Ops", "badge": "Async ok" }
+      ]
+    },
+    "details": {
+      "label": "Briefing details & prep notes",
+      "expandedLabel": "Hide briefing details",
+      "summary": "Review mobile single-line banner breakpoints before 2:00 PM; release notes draft is already staged.",
+      "rows": [
+        { "time": "9:30 AM", "note": "Bring 375pt iPhone screenshot for Banner stats spacing." },
+        { "time": "11:00 AM", "note": "Confirm local/<slug> ifMatch digest conflict behavior." }
+      ]
+    },
+    "quietBlocks": {
+      "label": "+ 3 focus, lunch & walk blocks",
+      "expandedLabel": "Hide focus & break blocks",
+      "blocks": [
+        { "time": "7:30–9:15 AM", "title": "Deep focus · Recipe validator tests" },
+        { "time": "12:15–1:00 PM", "title": "Lunch break away from screen" },
+        { "time": "5:15–5:45 PM", "title": "Neighborhood walk" }
+      ]
+    },
+    "notesTitle": "Before end of day",
+    "notes": [
+      { "id": "n-1", "label": "Send async update to Ops if skipping 2:00 PM infra call", "checked": false },
+      { "id": "n-2", "label": "Verify TestFlight build upload status", "note": "Before 4:30 PM", "checked": false },
+      { "id": "n-3", "label": "Pick up coffee beans on the way home", "checked": true }
+    ],
+    "ui": {
+      "detailsOpen": false,
+      "quietBlocksOpen": false
+    },
+    "calendarUrl": "https://calendar.google.com/"
+  },
+  "components": [
+    {
+      "id": "root",
+      "component": "Column",
+      "children": [
+        "header-group",
+        "headline-group",
+        "hero-banner",
+        "timeline",
+        "overlap-picker",
+        "details-fold",
+        "quiet-blocks-fold",
+        "footer-divider",
+        "footer-notes",
+        "bottom-actions"
+      ]
+    },
+    {
+      "id": "header-group",
+      "component": "Column",
+      "children": ["eyebrow-text", "meta-text"]
+    },
+    {
+      "id": "eyebrow-text",
+      "component": "Text",
+      "variant": "eyebrow",
+      "text": { "@path": "/eyebrow" }
+    },
+    {
+      "id": "meta-text",
+      "component": "Text",
+      "variant": "meta",
+      "text": { "@path": "/meta" }
+    },
+    {
+      "id": "headline-group",
+      "component": "Column",
+      "children": ["headline-text", "lead-text"]
+    },
+    {
+      "id": "headline-text",
+      "component": "Text",
+      "variant": "h2",
+      "text": { "@path": "/headline" }
+    },
+    {
+      "id": "lead-text",
+      "component": "Text",
+      "variant": "body",
+      "text": { "@path": "/lead" }
+    },
+    {
+      "id": "hero-banner",
+      "component": "Banner",
+      "tone": "dawn",
+      "heroValue": { "@path": "/banner/heroValue" },
+      "heroSubtitle": { "@path": "/banner/heroSubtitle" },
+      "stats": { "@path": "/banner/stats" },
+      "segments": { "@path": "/banner/segments" },
+      "axisLabels": { "@path": "/banner/axisLabels" }
+    },
+    {
+      "id": "timeline",
+      "component": "ScheduleStrip",
+      "title": "Schedule",
+      "items": { "@path": "/schedule" },
+      "activeId": { "@path": "/activeEventId" }
+    },
+    {
+      "id": "overlap-picker",
+      "component": "OptionList",
+      "presentation": "inline",
+      "title": { "@path": "/overlap/title" },
+      "subtitle": { "@path": "/overlap/subtitle" },
+      "options": { "@path": "/overlap/options" },
+      "selected": { "@path": "/overlap/selectedId" },
+      "labelPath": "/overlap/selectedLabel"
+    },
+    {
+      "id": "details-fold",
+      "component": "Collapsible",
+      "variant": "row",
+      "label": { "@path": "/details/label" },
+      "expandedLabel": { "@path": "/details/expandedLabel" },
+      "openPath": "/ui/detailsOpen",
+      "child": "details-body"
+    },
+    {
+      "id": "details-body",
+      "component": "Column",
+      "children": ["details-summary", "details-list"]
+    },
+    {
+      "id": "details-summary",
+      "component": "Text",
+      "variant": "body",
+      "text": { "@path": "/details/summary" }
+    },
+    {
+      "id": "details-list",
+      "component": "List",
+      "children": { "componentId": "detail-row", "path": "/details/rows" }
+    },
+    {
+      "id": "detail-row",
+      "component": "Row",
+      "justify": "spaceBetween",
+      "align": "start",
+      "children": ["detail-row-time", "detail-row-note"]
+    },
+    {
+      "id": "detail-row-time",
+      "component": "Text",
+      "variant": "tabular",
+      "text": { "@path": "time" }
+    },
+    {
+      "id": "detail-row-note",
+      "component": "Text",
+      "variant": "body",
+      "weight": 1,
+      "text": { "@path": "note" }
+    },
+    {
+      "id": "quiet-blocks-fold",
+      "component": "Collapsible",
+      "variant": "subtle",
+      "label": { "@path": "/quietBlocks/label" },
+      "expandedLabel": { "@path": "/quietBlocks/expandedLabel" },
+      "openPath": "/ui/quietBlocksOpen",
+      "child": "quiet-blocks-list"
+    },
+    {
+      "id": "quiet-blocks-list",
+      "component": "List",
+      "children": { "componentId": "quiet-block-row", "path": "/quietBlocks/blocks" }
+    },
+    {
+      "id": "quiet-block-row",
+      "component": "Row",
+      "justify": "spaceBetween",
+      "align": "center",
+      "children": ["quiet-block-time", "quiet-block-title"]
+    },
+    {
+      "id": "quiet-block-time",
+      "component": "Text",
+      "variant": "tabular",
+      "text": { "@path": "time" }
+    },
+    {
+      "id": "quiet-block-title",
+      "component": "Text",
+      "variant": "meta",
+      "weight": 1,
+      "text": { "@path": "title" }
+    },
+    {
+      "id": "footer-divider",
+      "component": "Divider",
+      "axis": "horizontal"
+    },
+    {
+      "id": "footer-notes",
+      "component": "Checklist",
+      "title": { "@path": "/notesTitle" },
+      "items": { "@path": "/notes" },
+      "showCount": true
+    },
+    {
+      "id": "bottom-actions",
+      "component": "Row",
+      "justify": "start",
+      "align": "center",
+      "children": ["btn-prep", "btn-open-calendar"]
+    },
+    {
+      "id": "btn-prep",
+      "component": "Button",
+      "variant": "primary",
+      "child": "btn-prep-label",
+      "action": {
+        "event": {
+          "name": "prep_day",
+          "userMessage": "Help me prep for my upcoming meetings today."
+        }
+      }
+    },
+    {
+      "id": "btn-prep-label",
+      "component": "Text",
+      "variant": "body",
+      "text": "Prep next meeting"
+    },
+    {
+      "id": "btn-open-calendar",
+      "component": "Button",
+      "variant": "default",
+      "child": "btn-open-calendar-label",
+      "action": {
+        "functionCall": {
+          "@call": "openUrl",
+          "args": {
+            "url": { "@path": "/calendarUrl" }
+          }
+        }
+      }
+    },
+    {
+      "id": "btn-open-calendar-label",
+      "component": "Text",
+      "variant": "body",
+      "text": "Open calendar"
+    }
+  ]
+}

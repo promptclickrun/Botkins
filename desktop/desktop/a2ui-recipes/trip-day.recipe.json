@@ -1,0 +1,305 @@
+{
+  "format": "botkins.a2ui-recipe",
+  "schemaVersion": 1,
+  "protocolVersion": "1.0",
+  "id": "botkins/trip-day",
+  "version": "1.0.0",
+  "author": {
+    "id": "botkins",
+    "name": "Botkins Editorial"
+  },
+  "title": "Trip Day",
+  "description": "Day itinerary card for travel with atmospheric pace banner, timed stops strip, collapsible transit and reservation logistics, checkable day-bag list, and map link.",
+  "tags": ["travel", "itinerary", "trip", "editorial"],
+  "minCatalogVersion": 2,
+  "dataSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "eyebrow",
+      "meta",
+      "headline",
+      "lead",
+      "banner",
+      "stops",
+      "activeStopId",
+      "logistics",
+      "checklist",
+      "ui",
+      "mapUrl"
+    ],
+    "properties": {
+      "eyebrow": { "type": "string", "minLength": 1, "maxLength": 80 },
+      "meta": { "type": "string", "minLength": 1, "maxLength": 140 },
+      "headline": { "type": "string", "minLength": 1, "maxLength": 140 },
+      "lead": { "type": "string", "minLength": 1, "maxLength": 360 },
+      "banner": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["heroValue", "heroSubtitle", "stats", "segments", "axisLabels"],
+        "properties": {
+          "heroValue": { "type": "string", "minLength": 1, "maxLength": 24 },
+          "heroSubtitle": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "stats": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["value", "label"],
+              "properties": {
+                "value": { "type": "string", "minLength": 1, "maxLength": 24 },
+                "label": { "type": "string", "minLength": 1, "maxLength": 24 }
+              }
+            }
+          },
+          "segments": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["startPct", "widthPct", "tone"],
+              "properties": {
+                "startPct": { "type": "number", "minimum": 0, "maximum": 100 },
+                "widthPct": { "type": "number", "minimum": 0, "maximum": 100 },
+                "tone": { "type": "string", "enum": ["work", "accent", "warning", "negative", "muted"] },
+                "label": { "type": "string", "maxLength": 80 }
+              }
+            }
+          },
+          "axisLabels": {
+            "type": "array",
+            "maxItems": 6,
+            "items": { "type": "string", "minLength": 1, "maxLength": 20 }
+          }
+        }
+      },
+      "stops": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 20,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "time", "title"],
+          "properties": {
+            "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "time": { "type": "string", "minLength": 1, "maxLength": 32 },
+            "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+            "location": { "type": "string", "maxLength": 80 },
+            "tag": { "type": "string", "maxLength": 32 },
+            "tone": { "type": "string", "enum": ["neutral", "positive", "warning", "negative", "accent"] }
+          }
+        }
+      },
+      "activeStopId": { "type": "string", "maxLength": 64 },
+      "logistics": {
+        "type": "array",
+        "maxItems": 12,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["label", "detail"],
+          "properties": {
+            "label": { "type": "string", "minLength": 1, "maxLength": 48 },
+            "detail": { "type": "string", "minLength": 1, "maxLength": 180 }
+          }
+        }
+      },
+      "checklist": {
+        "type": "array",
+        "maxItems": 12,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "label", "checked"],
+          "properties": {
+            "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "label": { "type": "string", "minLength": 1, "maxLength": 140 },
+            "checked": { "type": "boolean" }
+          }
+        }
+      },
+      "ui": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["logisticsOpen"],
+        "properties": {
+          "logisticsOpen": { "type": "boolean" }
+        }
+      },
+      "mapUrl": { "type": "string", "format": "uri", "maxLength": 512 }
+    }
+  },
+  "sampleData": {
+    "eyebrow": "Day 2 · Kyoto",
+    "meta": "Higashiyama & Kamogawa · Mild 68°, light breeze",
+    "headline": "Early temple walk, slow lunch, riverside dinner",
+    "lead": "Start before 8:00 AM to beat the Kiyomizu crowds, then drift north along the canal toward Nanzen-ji.",
+    "banner": {
+      "heroValue": "4 stops",
+      "heroSubtitle": "5.2 mi walking · 2 reservations",
+      "stats": [
+        { "value": "7:30 AM", "label": "Start" },
+        { "value": "5.2 mi", "label": "Walk" },
+        { "value": "2", "label": "Booked" }
+      ],
+      "segments": [
+        { "startPct": 5, "widthPct": 24, "tone": "accent", "label": "Morning temples" },
+        { "startPct": 38, "widthPct": 16, "tone": "work", "label": "Lunch" },
+        { "startPct": 60, "widthPct": 18, "tone": "muted", "label": "Canal walk" },
+        { "startPct": 84, "widthPct": 14, "tone": "accent", "label": "Dinner" }
+      ],
+      "axisLabels": ["7:30", "12:00", "3:30", "7:00"]
+    },
+    "stops": [
+      { "id": "s-1", "time": "7:30 AM", "title": "Kiyomizu-dera & Sannenzaka", "location": "Higashiyama", "tag": "Walk", "tone": "accent" },
+      { "id": "s-2", "time": "12:00 PM", "title": "Soba Lunch at Honke Owariya", "location": "Nakagyo", "tag": "Booked", "tone": "positive" },
+      { "id": "s-3", "time": "3:00 PM", "title": "Philosopher's Path & Nanzen-ji", "location": "Sakyo", "tag": "Stroll", "tone": "neutral" },
+      { "id": "s-4", "time": "7:00 PM", "title": "Pontocho Riverside Dinner", "location": "Kamogawa", "tag": "Booked", "tone": "positive" }
+    ],
+    "activeStopId": "s-1",
+    "logistics": [
+      { "label": "IC Card", "detail": "Suica in Apple Wallet covers Keihan line and city buses." },
+      { "label": "Dinner Conf", "detail": "Reservation #KY-4418 under Coan, counter seats." }
+    ],
+    "checklist": [
+      { "id": "p-1", "label": "Comfortable walking shoes", "checked": true },
+      { "id": "p-2", "label": "Small cash bills for temple entry", "checked": false },
+      { "id": "p-3", "label": "Compact umbrella", "checked": false }
+    ],
+    "ui": {
+      "logisticsOpen": false
+    },
+    "mapUrl": "https://maps.google.com/?q=Higashiyama+Kyoto"
+  },
+  "components": [
+    {
+      "id": "root",
+      "component": "Column",
+      "children": [
+        "top-meta",
+        "title-group",
+        "trip-banner",
+        "stops-strip",
+        "logistics-fold",
+        "day-bag",
+        "map-btn"
+      ]
+    },
+    {
+      "id": "top-meta",
+      "component": "Column",
+      "children": ["eyebrow", "meta"]
+    },
+    {
+      "id": "eyebrow",
+      "component": "Text",
+      "variant": "eyebrow",
+      "text": { "@path": "/eyebrow" }
+    },
+    {
+      "id": "meta",
+      "component": "Text",
+      "variant": "meta",
+      "text": { "@path": "/meta" }
+    },
+    {
+      "id": "title-group",
+      "component": "Column",
+      "children": ["headline", "lead"]
+    },
+    {
+      "id": "headline",
+      "component": "Text",
+      "variant": "h2",
+      "text": { "@path": "/headline" }
+    },
+    {
+      "id": "lead",
+      "component": "Text",
+      "variant": "body",
+      "text": { "@path": "/lead" }
+    },
+    {
+      "id": "trip-banner",
+      "component": "Banner",
+      "tone": "sage",
+      "heroValue": { "@path": "/banner/heroValue" },
+      "heroSubtitle": { "@path": "/banner/heroSubtitle" },
+      "stats": { "@path": "/banner/stats" },
+      "segments": { "@path": "/banner/segments" },
+      "axisLabels": { "@path": "/banner/axisLabels" }
+    },
+    {
+      "id": "stops-strip",
+      "component": "ScheduleStrip",
+      "title": "Itinerary",
+      "items": { "@path": "/stops" },
+      "activeId": { "@path": "/activeStopId" }
+    },
+    {
+      "id": "logistics-fold",
+      "component": "Collapsible",
+      "variant": "card",
+      "label": "Transit & reservation notes",
+      "expandedLabel": "Hide transit & reservation notes",
+      "openPath": "/ui/logisticsOpen",
+      "child": "logistics-list"
+    },
+    {
+      "id": "logistics-list",
+      "component": "List",
+      "children": { "componentId": "logistics-row", "path": "/logistics" }
+    },
+    {
+      "id": "logistics-row",
+      "component": "Row",
+      "justify": "spaceBetween",
+      "align": "start",
+      "children": ["logistics-key", "logistics-val"]
+    },
+    {
+      "id": "logistics-key",
+      "component": "Text",
+      "variant": "eyebrow",
+      "text": { "@path": "label" }
+    },
+    {
+      "id": "logistics-val",
+      "component": "Text",
+      "variant": "body",
+      "weight": 1,
+      "text": { "@path": "detail" }
+    },
+    {
+      "id": "day-bag",
+      "component": "Checklist",
+      "title": "Day bag",
+      "items": { "@path": "/checklist" },
+      "showCount": true
+    },
+    {
+      "id": "map-btn",
+      "component": "Button",
+      "variant": "default",
+      "child": "map-btn-label",
+      "action": {
+        "functionCall": {
+          "@call": "openUrl",
+          "args": {
+            "url": { "@path": "/mapUrl" }
+          }
+        }
+      }
+    },
+    {
+      "id": "map-btn-label",
+      "component": "Text",
+      "variant": "body",
+      "text": "Open route map"
+    }
+  ]
+}

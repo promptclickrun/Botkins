@@ -19,6 +19,7 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  ChevronRight,
   CircleHelp,
   CreditCard,
   Download,
@@ -110,6 +111,7 @@ import type {
   Bot as BotRecord,
 } from "./types";
 import "./a2uiSurface.css";
+import "./a2uiEditorial.css";
 
 // Single active media element coordinator across all A2UI surfaces in the desktop window.
 let activeMediaElement: HTMLMediaElement | null = null;
@@ -428,6 +430,7 @@ export default function A2uiSurface({
   const [stagedSheetValue, setStagedSheetValue] = useState<Record<string, string>>({});
   const [localDeckIndex, setLocalDeckIndex] = useState<Record<string, number>>({});
   const [localDeckStatus, setLocalDeckStatus] = useState<Record<string, string>>({});
+  const [localCollapsibleOpen, setLocalCollapsibleOpen] = useState<Record<string, boolean>>({});
   const [deckReviewMode, setDeckReviewMode] = useState<Record<string, boolean>>({});
   const [choiceFilter, setChoiceFilter] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -3702,6 +3705,134 @@ export default function A2uiSurface({
               </button>
             )}
             {portal}
+          </div>
+        );
+      }
+      case "Collapsible": {
+        const compKey = `${comp.id}@${ctx.scopePath || ""}`;
+        const openPath = typeof comp.openPath === "string" && comp.openPath.startsWith("/") ? comp.openPath : null;
+        const defaultOpen = comp.defaultOpen !== undefined ? resolveDynamicBoolean(comp.defaultOpen, dataModel, ctx) : false;
+        const boundVal = openPath ? getDataAtPointer(dataModel, openPath, ctx.scopePath) : undefined;
+        const isOpen = openPath
+          ? (typeof boundVal === "boolean" ? boundVal : defaultOpen)
+          : (compKey in localCollapsibleOpen ? localCollapsibleOpen[compKey] : defaultOpen);
+        const collapsedLabel = resolveDynamicString(comp.label, dataModel, ctx);
+        const expandedLabel = comp.expandedLabel !== undefined ? resolveDynamicString(comp.expandedLabel, dataModel, ctx) : "";
+        const displayLabel = isOpen && expandedLabel ? expandedLabel : collapsedLabel;
+        const variant = comp.variant === "row" || comp.variant === "card" ? comp.variant : "subtle";
+
+        const toggleOpen = () => {
+          const next = !isOpen;
+          if (openPath) {
+            void persistPointerPatches([{ path: openPath, value: next }]);
+          } else {
+            setLocalCollapsibleOpen((prev) => ({ ...prev, [compKey]: next }));
+          }
+        };
+
+        return (
+          <div
+            className={`a2ui-collapsible is-${variant}${isOpen ? " is-open" : ""}`}
+            style={weightStyle}
+            aria-label={a11yLabel}
+          >
+            <button
+              type="button"
+              className="a2ui-collapsible-trigger"
+              aria-expanded={isOpen}
+              onClick={toggleOpen}
+            >
+              <span className="a2ui-collapsible-label">{displayLabel}</span>
+              <ChevronRight size={14} className="a2ui-collapsible-chevron" aria-hidden="true" />
+            </button>
+            {isOpen && (
+              <div className="a2ui-collapsible-body">
+                {typeof comp.child === "string" ? renderNode(comp.child, ctx, depth + 1) : null}
+                {comp.children !== undefined ? renderChildren(comp.children, ctx, depth + 1) : null}
+              </div>
+            )}
+          </div>
+        );
+      }
+      case "Banner": {
+        const tone = typeof comp.tone === "string" ? comp.tone : "day";
+        const heroValue = comp.heroValue !== undefined ? resolveDynamicString(comp.heroValue, dataModel, ctx) : "";
+        const heroSubtitle = comp.heroSubtitle !== undefined ? resolveDynamicString(comp.heroSubtitle, dataModel, ctx) : "";
+        const rawStats = comp.stats !== undefined ? resolveDynamicValue(comp.stats, dataModel, ctx) : [];
+        const stats = Array.isArray(rawStats)
+          ? rawStats
+              .slice(0, 3)
+              .filter((st): st is Record<string, unknown> => Boolean(st && typeof st === "object" && !Array.isArray(st)))
+              .map((st) => ({
+                value: resolveDynamicString(st.value, dataModel, ctx),
+                label: resolveDynamicString(st.label, dataModel, ctx),
+              }))
+              .filter((st) => st.value || st.label)
+          : [];
+        const rawSegments = comp.segments !== undefined ? resolveDynamicValue(comp.segments, dataModel, ctx) : [];
+        const segments = Array.isArray(rawSegments)
+          ? rawSegments
+              .slice(0, 32)
+              .filter((seg): seg is Record<string, unknown> => Boolean(seg && typeof seg === "object" && !Array.isArray(seg)))
+              .map((seg) => {
+                const startPct = Math.max(0, Math.min(100, Number(seg.startPct) || 0));
+                const maxWidth = Math.max(0, 100 - startPct);
+                const widthPct = Math.max(0, Math.min(maxWidth, Number(seg.widthPct) || 0));
+                const segTone = typeof seg.tone === "string" ? seg.tone : "accent";
+                const segLabel = seg.label !== undefined ? resolveDynamicString(seg.label, dataModel, ctx) : "";
+                return { startPct, widthPct, tone: segTone, label: segLabel };
+              })
+              .filter((seg) => seg.widthPct > 0)
+          : [];
+        const axisLabels = comp.axisLabels !== undefined ? resolveDynamicStringList(comp.axisLabels, dataModel, ctx).slice(0, 12) : [];
+
+        return (
+          <div className={`a2ui-banner tone-${tone}`} style={weightStyle} aria-label={a11yLabel}>
+            {(heroValue || heroSubtitle || stats.length > 0) && (
+              <div className="a2ui-banner-top">
+                {(heroValue || heroSubtitle) && (
+                  <div className="a2ui-banner-hero">
+                    {heroValue && <div className="a2ui-banner-hero-value">{heroValue}</div>}
+                    {heroSubtitle && <div className="a2ui-banner-hero-sub">{heroSubtitle}</div>}
+                  </div>
+                )}
+                {stats.length > 0 && (
+                  <div className="a2ui-banner-stats">
+                    {stats.map((st, idx) => (
+                      <div key={idx} className="a2ui-banner-stat">
+                        <span className="a2ui-banner-stat-value">{st.value}</span>
+                        <span className="a2ui-banner-stat-label">{st.label}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            {(segments.length > 0 || axisLabels.length > 0) && (
+              <div className="a2ui-banner-density">
+                {segments.length > 0 && (
+                  <div className="a2ui-banner-track" role="img" aria-label={segments.map((s) => s.label).filter(Boolean).join(", ") || "Density timeline"}>
+                    {segments.map((seg, idx) => (
+                      <div
+                        key={idx}
+                        className={`a2ui-banner-segment tone-${seg.tone}`}
+                        style={{ left: `${seg.startPct}%`, width: `${seg.widthPct}%` }}
+                        title={seg.label || undefined}
+                      />
+                    ))}
+                  </div>
+                )}
+                {axisLabels.length > 0 && (
+                  <div className="a2ui-banner-axis">
+                    {axisLabels.map((lbl, idx) => (
+                      <span key={idx} className="a2ui-banner-axis-label">
+                        {lbl}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         );
       }

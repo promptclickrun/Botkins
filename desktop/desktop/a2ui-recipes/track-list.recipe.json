@@ -1,0 +1,273 @@
+{
+  "format": "botkins.a2ui-recipe",
+  "schemaVersion": 1,
+  "protocolVersion": "1.0",
+  "id": "botkins/track-list",
+  "version": "1.0.0",
+  "author": {
+    "id": "botkins",
+    "name": "Botkins Editorial"
+  },
+  "title": "Track List",
+  "description": "Editorial album or playlist card with atmospheric dusk banner, energy arc strip, tabular numbered tracklist, collapsible liner notes, and streaming link.",
+  "tags": ["music", "playlist", "album", "editorial"],
+  "minCatalogVersion": 2,
+  "dataSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "eyebrow",
+      "meta",
+      "title",
+      "lead",
+      "banner",
+      "tracks",
+      "linerNotes",
+      "ui",
+      "listenUrl"
+    ],
+    "properties": {
+      "eyebrow": { "type": "string", "minLength": 1, "maxLength": 80 },
+      "meta": { "type": "string", "minLength": 1, "maxLength": 140 },
+      "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+      "lead": { "type": "string", "minLength": 1, "maxLength": 320 },
+      "banner": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["heroValue", "heroSubtitle", "stats", "segments", "axisLabels"],
+        "properties": {
+          "heroValue": { "type": "string", "minLength": 1, "maxLength": 24 },
+          "heroSubtitle": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "stats": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["value", "label"],
+              "properties": {
+                "value": { "type": "string", "minLength": 1, "maxLength": 24 },
+                "label": { "type": "string", "minLength": 1, "maxLength": 24 }
+              }
+            }
+          },
+          "segments": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["startPct", "widthPct", "tone"],
+              "properties": {
+                "startPct": { "type": "number", "minimum": 0, "maximum": 100 },
+                "widthPct": { "type": "number", "minimum": 0, "maximum": 100 },
+                "tone": { "type": "string", "enum": ["work", "accent", "warning", "negative", "muted"] },
+                "label": { "type": "string", "maxLength": 80 }
+              }
+            }
+          },
+          "axisLabels": {
+            "type": "array",
+            "maxItems": 6,
+            "items": { "type": "string", "minLength": 1, "maxLength": 20 }
+          }
+        }
+      },
+      "tracks": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 30,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["num", "title", "artist", "duration"],
+          "properties": {
+            "num": { "type": "string", "minLength": 1, "maxLength": 8 },
+            "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+            "artist": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "duration": { "type": "string", "minLength": 1, "maxLength": 16 }
+          }
+        }
+      },
+      "linerNotes": { "type": "string", "minLength": 1, "maxLength": 400 },
+      "ui": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["linerNotesOpen"],
+        "properties": {
+          "linerNotesOpen": { "type": "boolean" }
+        }
+      },
+      "listenUrl": { "type": "string", "format": "uri", "maxLength": 512 }
+    }
+  },
+  "sampleData": {
+    "eyebrow": "Evening Rotation · 5 Tracks",
+    "meta": "Warm analog keys and unhurried tempo for late coding sessions",
+    "title": "Late Desk & Rain",
+    "lead": "Instrumental jazz-electronica and quiet guitar cuts sequenced from mellow warm-up to steady focus.",
+    "banner": {
+      "heroValue": "22 min",
+      "heroSubtitle": "Instrumental · 88–104 BPM",
+      "stats": [
+        { "value": "5", "label": "Tracks" },
+        { "value": "22m", "label": "Runtime" },
+        { "value": "Chill", "label": "Mood" }
+      ],
+      "segments": [
+        { "startPct": 0, "widthPct": 22, "tone": "muted", "label": "Warm-up" },
+        { "startPct": 24, "widthPct": 46, "tone": "accent", "label": "Steady groove" },
+        { "startPct": 72, "widthPct": 28, "tone": "work", "label": "Wind-down" }
+      ],
+      "axisLabels": ["01", "03", "05"]
+    },
+    "tracks": [
+      { "num": "01", "title": "First Light on Cedar", "artist": "Maren Sol", "duration": "4:12" },
+      { "num": "02", "title": "Paper Lantern Loop", "artist": "Koji & The Quartet", "duration": "3:58" },
+      { "num": "03", "title": "Northbound Local", "artist": "Trio Verbena", "duration": "4:45" },
+      { "num": "04", "title": "Tape Hiss & Coffee", "artist": "June Harbors", "duration": "4:18" },
+      { "num": "05", "title": "Still Water Closing", "artist": "Maren Sol", "duration": "5:04" }
+    ],
+    "linerNotes": "Sequenced to play straight through without shuffle; track 3 carries the highest groove before easing down for the close.",
+    "ui": {
+      "linerNotesOpen": false
+    },
+    "listenUrl": "https://music.apple.com/"
+  },
+  "components": [
+    {
+      "id": "root",
+      "component": "Column",
+      "children": [
+        "top-meta",
+        "title-group",
+        "mood-banner",
+        "track-list",
+        "liner-fold",
+        "listen-btn"
+      ]
+    },
+    {
+      "id": "top-meta",
+      "component": "Column",
+      "children": ["eyebrow", "meta"]
+    },
+    {
+      "id": "eyebrow",
+      "component": "Text",
+      "variant": "eyebrow",
+      "text": { "@path": "/eyebrow" }
+    },
+    {
+      "id": "meta",
+      "component": "Text",
+      "variant": "meta",
+      "text": { "@path": "/meta" }
+    },
+    {
+      "id": "title-group",
+      "component": "Column",
+      "children": ["album-title", "album-lead"]
+    },
+    {
+      "id": "album-title",
+      "component": "Text",
+      "variant": "h2",
+      "text": { "@path": "/title" }
+    },
+    {
+      "id": "album-lead",
+      "component": "Text",
+      "variant": "body",
+      "text": { "@path": "/lead" }
+    },
+    {
+      "id": "mood-banner",
+      "component": "Banner",
+      "tone": "dusk",
+      "heroValue": { "@path": "/banner/heroValue" },
+      "heroSubtitle": { "@path": "/banner/heroSubtitle" },
+      "stats": { "@path": "/banner/stats" },
+      "segments": { "@path": "/banner/segments" },
+      "axisLabels": { "@path": "/banner/axisLabels" }
+    },
+    {
+      "id": "track-list",
+      "component": "List",
+      "children": { "componentId": "track-row", "path": "/tracks" }
+    },
+    {
+      "id": "track-row",
+      "component": "Row",
+      "justify": "spaceBetween",
+      "align": "center",
+      "children": ["track-num", "track-info", "track-duration"]
+    },
+    {
+      "id": "track-num",
+      "component": "Text",
+      "variant": "tabular",
+      "text": { "@path": "num" }
+    },
+    {
+      "id": "track-info",
+      "component": "Column",
+      "weight": 1,
+      "children": ["track-title", "track-artist"]
+    },
+    {
+      "id": "track-title",
+      "component": "Text",
+      "variant": "body",
+      "text": { "@path": "title" }
+    },
+    {
+      "id": "track-artist",
+      "component": "Text",
+      "variant": "meta",
+      "text": { "@path": "artist" }
+    },
+    {
+      "id": "track-duration",
+      "component": "Text",
+      "variant": "tabular",
+      "text": { "@path": "duration" }
+    },
+    {
+      "id": "liner-fold",
+      "component": "Collapsible",
+      "variant": "subtle",
+      "label": "Liner notes",
+      "expandedLabel": "Hide liner notes",
+      "openPath": "/ui/linerNotesOpen",
+      "child": "liner-body"
+    },
+    {
+      "id": "liner-body",
+      "component": "Text",
+      "variant": "meta",
+      "text": { "@path": "/linerNotes" }
+    },
+    {
+      "id": "listen-btn",
+      "component": "Button",
+      "variant": "default",
+      "child": "listen-btn-label",
+      "action": {
+        "functionCall": {
+          "@call": "openUrl",
+          "args": {
+            "url": { "@path": "/listenUrl" }
+          }
+        }
+      }
+    },
+    {
+      "id": "listen-btn-label",
+      "component": "Text",
+      "variant": "body",
+      "text": "Open in Apple Music"
+    }
+  ]
+}

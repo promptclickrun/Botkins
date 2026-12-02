@@ -2,10 +2,11 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://botkins.app/a2ui/catalog/v1.json",
   "protocolVersion": "1.0",
+  "catalogVersion": 2,
   "title": "Botkins A2UI Catalog v1",
-  "description": "Botkins native UI components and functions extending the A2UI v1.0 Basic Catalog for avatars, status badges, KPI metrics, progress bars, data charts, tables, task cards, approval cards, tactile CardDeck containers, HeroArtifact mini-widgets, inline/sheet OptionList pickers, and living-card primitives (ScheduleStrip, Checklist, ActionRow, PipelineStepper, TriageList, ControlGrid, CompareCards, SlotGrid).",
+  "description": "Botkins native UI components and functions extending the A2UI v1.0 Basic Catalog for avatars, status badges, KPI metrics, progress bars, data charts, tables, task cards, approval cards, tactile CardDeck containers, HeroArtifact mini-widgets, inline/sheet OptionList pickers, editorial Collapsible disclosure and atmospheric Banner headers, and living-card primitives (ScheduleStrip, Checklist, ActionRow, PipelineStepper, TriageList, ControlGrid, CompareCards, SlotGrid).",
   "catalogId": "https://botkins.app/a2ui/catalog/v1.json",
-  "instructions": "Use the Botkins Catalog alongside the A2UI Basic Catalog by setting catalogId on createSurface or @catalogId on individual components. Prefer Botkins living-card primitives (CardDeck, HeroArtifact, OptionList, ScheduleStrip, Checklist, ActionRow, PipelineStepper, TriageList, ControlGrid, CompareCards, SlotGrid, BotAvatar, Badge, StatusBadge, Metric, Progress, Chart, Table, TaskCard, ApprovalCard, NutritionFacts) for focus decks, rich card headers, bottom-sheet or inline option pickers, interactive briefs, approvals, pipelines, triage lists, smart-home/habit controls, comparison pickers, slot selectors, and food nutrition labels. When responding to an action or updating progress, mutate the existing surface in place by reusing its surfaceId with updateDataModel or updateComponents instead of creating a duplicate card.",
+  "instructions": "Use the Botkins Catalog alongside the A2UI Basic Catalog by setting catalogId on createSurface or @catalogId on individual components. Prefer Botkins living-card primitives (CardDeck, HeroArtifact, OptionList, Collapsible, Banner, ScheduleStrip, Checklist, ActionRow, PipelineStepper, TriageList, ControlGrid, CompareCards, SlotGrid, BotAvatar, Badge, StatusBadge, Metric, Progress, Chart, Table, TaskCard, ApprovalCard, NutritionFacts) and editorial Text variants (eyebrow, meta, tabular) for focus decks, rich card headers, bottom-sheet or inline option pickers, editorial briefs, approvals, pipelines, triage lists, smart-home/habit controls, comparison pickers, slot selectors, and food nutrition labels. When responding to an action or updating progress, mutate the existing surface in place by reusing its surfaceId with updateDataModel or updateComponents instead of creating a duplicate card.",
   "$defs": {
     "anyComponent": {
       "oneOf": [
@@ -29,7 +30,9 @@
         { "$ref": "#/components/SlotGrid" },
         { "$ref": "#/components/CardDeck" },
         { "$ref": "#/components/HeroArtifact" },
-        { "$ref": "#/components/OptionList" }
+        { "$ref": "#/components/OptionList" },
+        { "$ref": "#/components/Collapsible" },
+        { "$ref": "#/components/Banner" }
       ]
     },
     "anyFunction": {
@@ -49,6 +52,16 @@
       "type": "string",
       "enum": ["lavender", "sage", "peach", "blue", "neutral"],
       "default": "neutral"
+    },
+    "BannerTone": {
+      "type": "string",
+      "enum": ["dawn", "day", "dusk", "night", "clear", "cloudy", "rain", "lavender", "sage", "peach", "slate"],
+      "default": "day"
+    },
+    "BannerSegmentTone": {
+      "type": "string",
+      "enum": ["work", "accent", "warning", "negative", "muted"],
+      "default": "accent"
     },
     "ActionConfirm": {
       "type": "object",
@@ -466,6 +479,96 @@
         "action": { "$ref": "common_types.json#/$defs/Action" }
       },
       "required": ["component", "options"]
+    },
+    "Collapsible": {
+      "type": "object",
+      "description": "Zero-LLM inline disclosure container that expands or collapses child content smoothly on tap or click, with optional persistence through chat.a2uiPatchData.",
+      "properties": {
+        "component": { "const": "Collapsible" },
+        "label": {
+          "description": "Header label shown when collapsed (and when expanded unless expandedLabel is set).",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "expandedLabel": {
+          "description": "Optional label shown while expanded.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "defaultOpen": {
+          "description": "Initial open state when openPath is unset or undefined.",
+          "$ref": "common_types.json#/$defs/DynamicBoolean"
+        },
+        "openPath": {
+          "type": "string",
+          "description": "Optional JSON Pointer starting with '/' into dataModel persisted via chat.a2uiPatchData without an LLM turn."
+        },
+        "variant": {
+          "type": "string",
+          "enum": ["subtle", "row", "card"],
+          "default": "subtle"
+        },
+        "child": {
+          "description": "Single child component ID rendered inside the expanded disclosure region.",
+          "$ref": "common_types.json#/$defs/Child"
+        },
+        "children": {
+          "description": "Child component list rendered inside the expanded disclosure region.",
+          "$ref": "common_types.json#/$defs/ChildList"
+        }
+      },
+      "required": ["component", "label"]
+    },
+    "Banner": {
+      "type": "object",
+      "description": "Self-contained atmospheric visual header block with zero external image requests, optional hero metric, up to 3 single-line stats, and an optional segmented density or progress bar with axis labels.",
+      "properties": {
+        "component": { "const": "Banner" },
+        "tone": { "$ref": "#/$defs/BannerTone" },
+        "heroValue": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "heroSubtitle": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "stats": {
+          "description": "Up to 3 compact stats: array of { value, label } or DynamicValue pointer.",
+          "oneOf": [
+            { "$ref": "common_types.json#/$defs/DynamicValue" },
+            {
+              "type": "array",
+              "maxItems": 3,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "value": { "$ref": "common_types.json#/$defs/DynamicString" },
+                  "label": { "$ref": "common_types.json#/$defs/DynamicString" }
+                },
+                "required": ["value", "label"]
+              }
+            }
+          ]
+        },
+        "segments": {
+          "description": "Optional visual density or progress strip segments: array of { startPct, widthPct, tone, label? } or DynamicValue pointer.",
+          "oneOf": [
+            { "$ref": "common_types.json#/$defs/DynamicValue" },
+            {
+              "type": "array",
+              "maxItems": 32,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "startPct": { "type": "number", "minimum": 0, "maximum": 100 },
+                  "widthPct": { "type": "number", "minimum": 0, "maximum": 100 },
+                  "tone": { "$ref": "#/$defs/BannerSegmentTone" },
+                  "label": { "$ref": "common_types.json#/$defs/DynamicString" }
+                },
+                "required": ["startPct", "widthPct", "tone"]
+              }
+            }
+          ]
+        },
+        "axisLabels": {
+          "description": "Optional axis tick labels aligned beneath the segments bar (string[] or DynamicStringList).",
+          "$ref": "common_types.json#/$defs/DynamicStringList"
+        }
+      },
+      "required": ["component"]
     }
   },
   "functions": {

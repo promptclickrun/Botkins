@@ -1,0 +1,223 @@
+{
+  "format": "botkins.a2ui-recipe",
+  "schemaVersion": 1,
+  "protocolVersion": "1.0",
+  "id": "botkins/contact-card",
+  "version": "1.0.0",
+  "author": {
+    "id": "botkins",
+    "name": "Botkins Editorial"
+  },
+  "title": "Contact Card",
+  "description": "Clean editorial contact and directory card with availability banner, tabular contact details, collapsible context notes, and website link.",
+  "tags": ["contacts", "directory", "people", "editorial"],
+  "minCatalogVersion": 2,
+  "dataSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "eyebrow",
+      "meta",
+      "fullName",
+      "roleLine",
+      "banner",
+      "channels",
+      "contextNotes",
+      "ui",
+      "websiteUrl"
+    ],
+    "properties": {
+      "eyebrow": { "type": "string", "minLength": 1, "maxLength": 80 },
+      "meta": { "type": "string", "minLength": 1, "maxLength": 140 },
+      "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+      "roleLine": { "type": "string", "minLength": 1, "maxLength": 160 },
+      "banner": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["heroValue", "heroSubtitle", "stats"],
+        "properties": {
+          "heroValue": { "type": "string", "minLength": 1, "maxLength": 24 },
+          "heroSubtitle": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "stats": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["value", "label"],
+              "properties": {
+                "value": { "type": "string", "minLength": 1, "maxLength": 24 },
+                "label": { "type": "string", "minLength": 1, "maxLength": 24 }
+              }
+            }
+          }
+        }
+      },
+      "channels": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 10,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "value"],
+          "properties": {
+            "kind": { "type": "string", "minLength": 1, "maxLength": 32 },
+            "value": { "type": "string", "minLength": 1, "maxLength": 160 }
+          }
+        }
+      },
+      "contextNotes": { "type": "string", "minLength": 1, "maxLength": 400 },
+      "ui": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["notesOpen"],
+        "properties": {
+          "notesOpen": { "type": "boolean" }
+        }
+      },
+      "websiteUrl": { "type": "string", "format": "uri", "maxLength": 512 }
+    }
+  },
+  "sampleData": {
+    "eyebrow": "Household · Veterinarian",
+    "meta": "Austin, TX · Central Time (CDT)",
+    "fullName": "Dr. Hannah Morales",
+    "roleLine": "Lead Veterinarian · Cedar Creek Animal Clinic",
+    "banner": {
+      "heroValue": "HM",
+      "heroSubtitle": "Mon–Fri 8:00 AM–5:30 PM",
+      "stats": [
+        { "value": "Phone", "label": "Preferred" },
+        { "value": "12 min", "label": "Drive" },
+        { "value": "Active", "label": "Status" }
+      ]
+    },
+    "channels": [
+      { "kind": "Office", "value": "(512) 555-0194" },
+      { "kind": "Email", "value": "care@cedarcreekvet.example" },
+      { "kind": "Address", "value": "2410 Burnet Rd, Suite 102, Austin, TX" }
+    ],
+    "contextNotes": "Primary vet for annual vaccines and dental checks. Prefers morning appointments before 10:00 AM for quieter lobby.",
+    "ui": {
+      "notesOpen": false
+    },
+    "websiteUrl": "https://example.org/cedar-creek-clinic"
+  },
+  "components": [
+    {
+      "id": "root",
+      "component": "Column",
+      "children": [
+        "top-meta",
+        "name-group",
+        "contact-banner",
+        "channels-list",
+        "notes-fold",
+        "site-btn"
+      ]
+    },
+    {
+      "id": "top-meta",
+      "component": "Column",
+      "children": ["eyebrow", "meta"]
+    },
+    {
+      "id": "eyebrow",
+      "component": "Text",
+      "variant": "eyebrow",
+      "text": { "@path": "/eyebrow" }
+    },
+    {
+      "id": "meta",
+      "component": "Text",
+      "variant": "meta",
+      "text": { "@path": "/meta" }
+    },
+    {
+      "id": "name-group",
+      "component": "Column",
+      "children": ["full-name", "role-line"]
+    },
+    {
+      "id": "full-name",
+      "component": "Text",
+      "variant": "h2",
+      "text": { "@path": "/fullName" }
+    },
+    {
+      "id": "role-line",
+      "component": "Text",
+      "variant": "body",
+      "text": { "@path": "/roleLine" }
+    },
+    {
+      "id": "contact-banner",
+      "component": "Banner",
+      "tone": "slate",
+      "heroValue": { "@path": "/banner/heroValue" },
+      "heroSubtitle": { "@path": "/banner/heroSubtitle" },
+      "stats": { "@path": "/banner/stats" }
+    },
+    {
+      "id": "channels-list",
+      "component": "List",
+      "children": { "componentId": "channel-row", "path": "/channels" }
+    },
+    {
+      "id": "channel-row",
+      "component": "Row",
+      "justify": "spaceBetween",
+      "align": "center",
+      "children": ["channel-kind", "channel-value"]
+    },
+    {
+      "id": "channel-kind",
+      "component": "Text",
+      "variant": "eyebrow",
+      "text": { "@path": "kind" }
+    },
+    {
+      "id": "channel-value",
+      "component": "Text",
+      "variant": "tabular",
+      "text": { "@path": "value" }
+    },
+    {
+      "id": "notes-fold",
+      "component": "Collapsible",
+      "variant": "row",
+      "label": "Notes & preferences",
+      "expandedLabel": "Hide notes & preferences",
+      "openPath": "/ui/notesOpen",
+      "child": "notes-text"
+    },
+    {
+      "id": "notes-text",
+      "component": "Text",
+      "variant": "meta",
+      "text": { "@path": "/contextNotes" }
+    },
+    {
+      "id": "site-btn",
+      "component": "Button",
+      "variant": "default",
+      "child": "site-btn-label",
+      "action": {
+        "functionCall": {
+          "@call": "openUrl",
+          "args": {
+            "url": { "@path": "/websiteUrl" }
+          }
+        }
+      }
+    },
+    {
+      "id": "site-btn-label",
+      "component": "Text",
+      "variant": "body",
+      "text": "Open website"
+    }
+  ]
+}

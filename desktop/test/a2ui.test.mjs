@@ -74,7 +74,7 @@ import { authorize } from "../desktop/link/team.mjs";
 // ── Parity between desktop/link and mobile/link-host ───────────────────────
 
 test("mirror drift: desktop/desktop/link and mobile/link-host A2UI & catalog files are byte-identical", () => {
-  for (const file of ["a2ui.mjs", "a2ui.d.mts", "a2ui-botkins-catalog.json", "avatar-activity.mjs", "avatar-activity.d.mts", "methods.mjs", "team.mjs", "server.mjs"]) {
+  for (const file of ["a2ui.mjs", "a2ui.d.mts", "a2ui-recipe.mjs", "a2ui-recipe.d.mts", "a2ui-botkins-catalog.json", "avatar-activity.mjs", "avatar-activity.d.mts", "methods.mjs", "team.mjs", "server.mjs"]) {
     const d = readFileSync(new URL("../desktop/link/" + file, import.meta.url));
     const m = readFileSync(new URL("../../mobile/link-host/" + file, import.meta.url));
     assert.equal(Buffer.compare(d, m), 0, `${file} drifted between desktop/desktop/link and mobile/link-host`);
@@ -364,9 +364,10 @@ test("render_ui creates, attaches to message, updates live by same bot, and bloc
   ws.active.set(chat.id, task);
 
   const tools = a2uiTools(ws, bot, chat, run, task);
-  assert.equal(tools.length, 2);
+  assert.equal(tools.length, 3);
   assert.equal(tools[0].name, "render_ui");
   assert.equal(tools[1].name, "a2ui_respond");
+  assert.equal(tools[2].name, "recipe_library");
 
   const resRaw = await tools[0].handler({
     messages: [
