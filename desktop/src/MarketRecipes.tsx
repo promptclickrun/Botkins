@@ -11,7 +11,7 @@ import "./marketrecipes.css";
 const api = window.botkins;
 
 export const RECIPE_MARKET_CAPABILITY = "a2ui-recipes-market-v1";
-export const DESKTOP_A2UI_CATALOG_VERSION = 1;
+export const DESKTOP_A2UI_CATALOG_VERSION = 2;
 
 export function supportsRecipeMarket(remote: State["remote"]): boolean {
   if (typeof api["market.recipeList"] !== "function") return false;
