@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Workspace } from "./starter.mjs";
 import { CUA_DRIVER_ASSETS, CUA_DRIVER_TAG, CUA_DRIVER_VERSION, resolveBundledCuaDriver } from "../desktop/cua-driver-bundle.mjs";
-import { CuaDriverClient } from "../desktop/computer-use.mjs";
+import { CuaDriverClient, filterComputerApps } from "../desktop/computer-use.mjs";
 import { Screen } from "../desktop/link/screen.mjs";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/fake-cua-driver.mjs", import.meta.url));
@@ -655,7 +655,7 @@ test("strict cua-driver v0.63.2 schema compliance for computer_desktop, computer
     await tools.get("computer_act").handler({
       action: "scroll",
       pid: 4242,
-      window_id: "win-1",
+      window_id: "1001",
       delta_y: -5,
       allow_fallback: true,
     }),
@@ -666,7 +666,7 @@ test("strict cua-driver v0.63.2 schema compliance for computer_desktop, computer
     await tools.get("computer_act").handler({
       action: "drag",
       pid: 4242,
-      window_id: "win-1",
+      window_id: "1001",
       x: 10,
       y: 20,
       to_x: 100,
@@ -814,12 +814,60 @@ test("computer_apps filters windowless daemons host-side, supports query and det
   const listCalls = readLog().filter((c) => c.name === "list_apps");
   assert.deepEqual(listCalls[0].args, {});
 
-  // Query matches app name or window title (case-insensitive) within visible apps.
+  // Query matches app name, bundle_id, or window title/app_name (case-insensitive) within visible apps.
   const titleQuery = JSON.parse(await tools.get("computer_apps").handler({ query: "SIGN IN" }));
   assert.equal(titleQuery.apps.length, 1);
   assert.equal(titleQuery.apps[0].name, "Safari");
   assert.equal(titleQuery.totalCount, 1);
   assert.equal(titleQuery.omittedBackground, 5);
+
+  const bundleQuery = JSON.parse(await tools.get("computer_apps").handler({ query: "com.apple.safari" }));
+  assert.equal(bundleQuery.apps.length, 1);
+  assert.equal(bundleQuery.apps[0].name, "Safari");
+
+  const linuxFiltered = filterComputerApps(
+    {
+      apps: [
+        {
+          pid: 7001,
+          name: "Panel",
+          bundle_id: "xfce4",
+          windows: [{ window_id: 2001, title: "Top Bar", app_name: "Xfce4-panel", visible: true }],
+        },
+        {
+          pid: 7002,
+          name: "Browser",
+          bundle_id: "chromium",
+          windows: [{ window_id: 2002, title: "New Tab", app_name: "Chromium-browser", visible: true }],
+        },
+      ],
+    },
+    { query: "xfce4-panel" },
+  );
+  assert.equal(linuxFiltered.apps.length, 1);
+  assert.equal(linuxFiltered.apps[0].pid, 7001);
+
+  const linuxBundle = filterComputerApps(
+    {
+      apps: [
+        {
+          pid: 7001,
+          name: "Panel",
+          bundle_id: "xfce4",
+          windows: [{ window_id: 2001, title: "Top Bar", app_name: "Xfce4-panel", visible: true }],
+        },
+        {
+          pid: 7002,
+          name: "Browser",
+          bundle_id: "chromium",
+          windows: [{ window_id: 2002, title: "New Tab", app_name: "Chromium-browser", visible: true }],
+        },
+      ],
+    },
+    { query: "CHROMIUM" },
+  );
+  assert.equal(linuxBundle.apps.length, 1);
+  assert.equal(linuxBundle.apps[0].pid, 7002);
 
   const nameQuery = JSON.parse(await tools.get("computer_apps").handler({ query: "extraapp-01", limit: 3 }));
   assert.equal(nameQuery.apps.length, 3);

@@ -44,6 +44,7 @@ function hasVisibleWindow(app) {
 function matchesAppQuery(app, q) {
   if (!app || typeof app !== "object") return false;
   if (typeof app.name === "string" && app.name.toLowerCase().includes(q)) return true;
+  if (typeof app.bundle_id === "string" && app.bundle_id.toLowerCase().includes(q)) return true;
   if (typeof app.window_title === "string" && app.window_title.toLowerCase().includes(q)) return true;
   if (typeof app.title === "string" && app.title.toLowerCase().includes(q)) return true;
   if (Array.isArray(app.windows)) {
@@ -52,6 +53,7 @@ function matchesAppQuery(app, q) {
       if (win && typeof win === "object") {
         if (typeof win.title === "string" && win.title.toLowerCase().includes(q)) return true;
         if (typeof win.name === "string" && win.name.toLowerCase().includes(q)) return true;
+        if (typeof win.app_name === "string" && win.app_name.toLowerCase().includes(q)) return true;
       }
     }
   }
