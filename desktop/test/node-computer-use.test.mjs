@@ -106,10 +106,46 @@ test("node host advertises computer.* only when computerUse is enabled and relay
   const appsJob = await runRelayedJob(ws, peer, { operation: "computer.apps", params: {} });
   assert.equal(appsJob.status, "completed");
   assert.equal(appsJob.result.apps.length, 2);
+  assert.equal(appsJob.result.totalCount, 2);
+  assert.equal(appsJob.result.omittedBackground, 5);
+  assert.equal(appsJob.result.processes, undefined);
+
+  const queryAppsJob = await runRelayedJob(ws, peer, {
+    operation: "computer.apps",
+    params: { query: "sign in", limit: 5 },
+  });
+  assert.equal(queryAppsJob.status, "completed");
+  assert.equal(queryAppsJob.result.apps.length, 1);
+  assert.equal(queryAppsJob.result.apps[0].name, "Safari");
+  assert.equal(queryAppsJob.result.totalCount, 1);
+  assert.equal(queryAppsJob.result.omittedBackground, 5);
+
+  const bgAppsJob = await runRelayedJob(ws, peer, {
+    operation: "computer.apps",
+    params: { include_background: true, query: "helper" },
+  });
+  assert.equal(bgAppsJob.status, "completed");
+  assert.equal(bgAppsJob.result.apps.length, 1);
+  assert.equal(bgAppsJob.result.apps[0].name, "HelperDaemon");
+  assert.equal(bgAppsJob.result.omittedBackground, 0);
+
+  await assert.rejects(
+    () =>
+      ws.nodeHost.receive(peer, "job.submit", {
+        id: randomUUID(),
+        sourceBotId: "pip",
+        sourceBotName: "Pip",
+        operation: "computer.apps",
+        params: { limit: 0 },
+        createdAt: Date.now(),
+        relayApproval: true,
+      }),
+    /limit must be an integer/i,
+  );
 
   const obsJob = await runRelayedJob(ws, peer, { operation: "computer.observe", params: { pid: 4242 } });
   assert.equal(obsJob.status, "completed");
-  assert.equal(obsJob.result.window_id, "win-1");
+  assert.equal(obsJob.result.window_id, 1001);
 
   const actJob = await runRelayedJob(ws, peer, {
     operation: "computer.act",
@@ -208,4 +244,10 @@ test("teamwork exposes node_computer_apps, node_computer_observe, and node_compu
   for (const name of ["node_computer_apps", "node_computer_observe", "node_computer_act"]) {
     assert.ok(tools.has(name), `missing teamwork tool ${name}`);
   }
+  const appsProps = tools.get("node_computer_apps").parameters.properties;
+  assert.equal(appsProps.query.type, "string");
+  assert.equal(appsProps.limit.type, "integer");
+  assert.equal(appsProps.include_background.type, "boolean");
+  assert.match(tools.get("node_computer_apps").description, /omittedBackground/);
+  assert.match(tools.get("node_computer_act").description, /escalation\.suggested/);
 });

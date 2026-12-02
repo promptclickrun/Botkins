@@ -28,15 +28,15 @@ const object = (properties, required = []) => ({ type: "object", properties, req
 
 const targetBrowser = {
   ...string,
-  description: "Optional browser extension name or device id when more than one browser profile is connected. Defaults to the most recently active browser.",
+  description: "Optional browser id or name from browser_list (such as a paired Chrome/Edge extension id or \"native\" for the built-in Chromium browser). Defaults to the preferred active browser.",
 };
 const targetTab = {
   ...number,
-  description: "Optional Chromium tab id. Defaults to the active eligible tab.",
+  description: "Optional browser tab id. Defaults to the active eligible tab in the target browser.",
 };
 
 /**
- * Browser tools offered to bots while a Botkins Chromium extension is connected and enabled.
+ * Browser tools offered to bots for paired Chrome/Edge extensions and the unified built-in Chromium browser.
  * Read-only tools only inspect browser/page state; write tools interact with tabs/pages.
  */
 export const BROWSER_TOOLS = [
@@ -44,19 +44,19 @@ export const BROWSER_TOOLS = [
     name: "browser_list",
     readOnly: true,
     hostOnly: true,
-    description: "Lists available browsers on this host: connected Botkins Chromium extensions (kind: extension) and the built-in isolated Chromium browser (kind: native, id: native) when enabled. Use this to pick a `browser` when more than one is available.",
+    description: "Lists available browsers on this host: connected Botkins Chrome/Edge extensions (kind: extension) and the unified built-in Chromium browser (kind: native, id: native) when enabled. Use this to pick a `browser` when more than one is available.",
     parameters: object({}),
   },
   {
     name: "browser_tabs",
     readOnly: true,
-    description: "Lists eligible open tabs in the person's Chromium browser profile (id, windowId, title, url, active, pinned, inGroup).",
+    description: "Lists eligible open tabs in a paired Chrome/Edge extension or the built-in Chromium browser (id, windowId, title, url, active, pinned, inGroup).",
     parameters: object({ browser: targetBrowser }),
   },
   {
     name: "browser_open",
     readOnly: false,
-    description: "Opens a new tab in the person's Chromium browser at `url` (and adds it to the Botkins tab group when in Selected tabs mode). Returns the tab id, title, and url, plus an optional snapshot when `snapshot: true`.",
+    description: "Opens a new tab at `url` in a paired Chrome/Edge extension (adding it to the Botkins tab group when in Selected tabs mode) or the built-in Chromium browser. Returns the tab id, title, and url, plus an optional snapshot when `snapshot: true`.",
     parameters: object(
       {
         url: string,
@@ -71,7 +71,7 @@ export const BROWSER_TOOLS = [
   {
     name: "browser_navigate",
     readOnly: false,
-    description: "Navigates a tab to `url`, or goes `back`, `forward`, or `reload`. Waits briefly for the page load to settle, and optionally returns a snapshot when `snapshot: true`.",
+    description: "Navigates a tab to `url`, or goes `back`, `forward`, or `reload`, in a paired Chrome/Edge extension or the built-in Chromium browser. Waits briefly for the page load to settle, and optionally returns a snapshot when `snapshot: true`.",
     parameters: object({
       tabId: targetTab,
       url: { ...string, description: "Full http(s) URL to navigate to." },
@@ -84,13 +84,13 @@ export const BROWSER_TOOLS = [
   {
     name: "browser_close_tab",
     readOnly: false,
-    description: "Closes a tab by `tabId` in the person's Chromium browser.",
+    description: "Closes a tab by `tabId` in the target paired Chrome/Edge extension or built-in Chromium browser.",
     parameters: object({ tabId: number, browser: targetBrowser }, ["tabId"]),
   },
   {
     name: "browser_snapshot",
     readOnly: true,
-    description: "Reads the current page's title, URL, visible text, and interactive elements (buttons, links, inputs, selects) with stable CSS selectors and ref ids for clicking or typing.",
+    description: "Reads the current page's title, URL, visible text, and interactive elements (buttons, links, inputs, selects) with stable CSS selectors and ref ids for clicking or typing. Works across paired Chrome/Edge extensions and the built-in Chromium browser.",
     parameters: object({
       tabId: targetTab,
       maxChars: { ...number, description: "Maximum visible text characters to return (default 12000, max 50000)." },
@@ -100,7 +100,7 @@ export const BROWSER_TOOLS = [
   {
     name: "browser_screenshot",
     readOnly: true,
-    description: "Captures a JPEG screenshot of the tab via chrome.debugger. Saved to an upload file on this host so you can inspect it with the read tool or share it; returns its local path, url, title, and dimensions.",
+    description: "Captures a JPEG screenshot of a tab in a paired Chrome/Edge extension or the built-in Chromium browser. Saved to an upload file on this host so you can inspect it with the read tool or share it; returns its local path, url, title, and dimensions.",
     parameters: object({
       tabId: targetTab,
       fullPage: { ...boolean, description: "Capture the full scrollable page instead of the viewport (default false)." },
@@ -112,7 +112,7 @@ export const BROWSER_TOOLS = [
   {
     name: "browser_click",
     readOnly: false,
-    description: "Clicks an element by `selector`, `ref` (from browser_snapshot), `text` match, or viewport coordinates (`x`, `y`).",
+    description: "Clicks an element in a paired Chrome/Edge extension or built-in Chromium tab by `selector`, `ref` (from browser_snapshot), `text` match, or viewport coordinates (`x`, `y`).",
     parameters: object({
       tabId: targetTab,
       selector: { ...string, description: "CSS selector of the element to click." },
@@ -127,7 +127,7 @@ export const BROWSER_TOOLS = [
   {
     name: "browser_type",
     readOnly: false,
-    description: "Types text into an input, textarea, or contenteditable element identified by `selector` or `ref` (or the currently focused element). Optionally clears first or presses Enter.",
+    description: "Types text into an input, textarea, or contenteditable element in a paired extension or built-in Chromium tab identified by `selector` or `ref` (or the currently focused element), optionally clearing first or pressing Enter. Never use this for passwords or secrets: use `use_credential` or `request_secure_input` with `operation: \"page_fill\"` instead.",
     parameters: object({
       tabId: targetTab,
       selector: string,
@@ -141,7 +141,7 @@ export const BROWSER_TOOLS = [
   {
     name: "browser_select",
     readOnly: false,
-    description: "Selects an option in a `<select>` dropdown identified by `ref` or `selector`, matching by option `value`, visible `label`, or zero-based `index`.",
+    description: "Selects an option in a `<select>` dropdown in a paired extension or built-in Chromium tab identified by `ref` or `selector`, matching by option `value`, visible `label`, or zero-based `index`.",
     parameters: object({
       tabId: targetTab,
       selector: string,
@@ -155,7 +155,7 @@ export const BROWSER_TOOLS = [
   {
     name: "browser_press",
     readOnly: false,
-    description: "Dispatches a keyboard key press (e.g. Enter, Escape, Tab, ArrowDown, Backspace, or shortcut like Control+a / Meta+a) to the page.",
+    description: "Dispatches a keyboard key press (e.g. Enter, Escape, Tab, ArrowDown, Backspace, or shortcut like Control+a / Meta+a) to a paired extension or built-in Chromium tab.",
     parameters: object({
       tabId: targetTab,
       key: string,
@@ -165,7 +165,7 @@ export const BROWSER_TOOLS = [
   {
     name: "browser_scroll",
     readOnly: false,
-    description: "Scrolls the page or a matching element by pixels or direction (`up`, `down`, `top`, `bottom`).",
+    description: "Scrolls a paired extension or built-in Chromium tab (or a matching element) by pixels or direction (`up`, `down`, `top`, `bottom`).",
     parameters: object({
       tabId: targetTab,
       direction: { type: "string", enum: ["up", "down", "top", "bottom"] },
@@ -177,7 +177,7 @@ export const BROWSER_TOOLS = [
   {
     name: "browser_wait",
     readOnly: true,
-    description: "Waits for a CSS `selector`, visible `text`, URL substring, or fixed milliseconds (`ms`, max 15000) in a tab.",
+    description: "Waits for a CSS `selector`, visible `text`, URL substring, or fixed milliseconds (`ms`, max 15000) in a paired extension or built-in Chromium tab.",
     parameters: object({
       tabId: targetTab,
       selector: string,
@@ -191,7 +191,7 @@ export const BROWSER_TOOLS = [
   {
     name: "browser_batch",
     readOnly: false,
-    description: "Runs up to 15 typed browser actions (`click`, `type`, `select`, `press`, `scroll`, `wait`, `navigate`) in one round-trip with stop-on-error (default true) and optional final `snapshot: true`.",
+    description: "Runs up to 15 typed browser actions (`click`, `type`, `select`, `press`, `scroll`, `wait`, `navigate`) in one round-trip in a paired extension or built-in Chromium tab, with stop-on-error (default true) and optional final `snapshot: true`.",
     parameters: object({
       tabId: targetTab,
       steps: {
@@ -233,7 +233,7 @@ export const BROWSER_TOOLS = [
   {
     name: "browser_eval",
     readOnly: false,
-    description: "Evaluates a JavaScript expression in the tab via chrome.debugger and returns the JSON-serializable result. Use when structured click/type/snapshot actions are not enough.",
+    description: "Evaluates a JavaScript expression in a paired extension or built-in Chromium tab and returns the JSON-serializable result. Use when structured click, type, or snapshot actions are not enough.",
     parameters: object({
       tabId: targetTab,
       expression: string,
@@ -244,7 +244,7 @@ export const BROWSER_TOOLS = [
   {
     name: "browser_cdp",
     readOnly: false,
-    description: "Sends a raw Chrome DevTools Protocol command (e.g. `Page.navigate`, `DOM.getDocument`, `Input.dispatchMouseEvent`, `Emulation.setDeviceMetricsOverride`) to a tab via chrome.debugger.",
+    description: "Sends a raw Chrome DevTools Protocol command (e.g. `Page.navigate`, `DOM.getDocument`, `Input.dispatchMouseEvent`, `Emulation.setDeviceMetricsOverride`) to a tab in a paired Chrome/Edge extension or the built-in Chromium browser.",
     parameters: object({
       tabId: targetTab,
       method: string,

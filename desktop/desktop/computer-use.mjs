@@ -18,12 +18,104 @@ import { CUA_DRIVER_LICENSE, CUA_DRIVER_VERSION, resolveBundledCuaDriver } from 
 const PROTOCOL_VERSION = "2024-11-05";
 const CALL_TIMEOUT_MS = 30_000;
 const MAX_TRACKED_TOKENS = 1000;
+const DEFAULT_APPS_LIMIT = 50;
+const MAX_APPS_LIMIT = 500;
 const ACTIONS = ["click", "double_click", "right_click", "type_text", "press_key", "hotkey", "scroll", "drag", "set_value"];
 const DELIVERY_MODES = ["background", "foreground"];
 const NON_REMEMBERED_ACTIONS = new Set(["type_text", "set_value", "hotkey"]);
 const SECURE_ROLE_RE = /secure|password|secret/i;
 const FOCUSED_SECURE_TTL_MS = 5 * 60_000;
 const TURN_WATCH_MS = 200;
+
+function hasVisibleWindow(app) {
+  if (!app || typeof app !== "object") return false;
+  if (Array.isArray(app.windows)) {
+    return app.windows.some(
+      (w) => w && typeof w === "object" && w.visible !== false && w.is_visible !== false && w.hidden !== true,
+    );
+  }
+  if (typeof app.window_count === "number") return app.window_count > 0;
+  if (typeof app.windowCount === "number") return app.windowCount > 0;
+  if (app.running === false) return false;
+  if (app.background === true) return false;
+  return true;
+}
+
+function matchesAppQuery(app, q) {
+  if (!app || typeof app !== "object") return false;
+  if (typeof app.name === "string" && app.name.toLowerCase().includes(q)) return true;
+  if (typeof app.bundle_id === "string" && app.bundle_id.toLowerCase().includes(q)) return true;
+  if (typeof app.window_title === "string" && app.window_title.toLowerCase().includes(q)) return true;
+  if (typeof app.title === "string" && app.title.toLowerCase().includes(q)) return true;
+  if (Array.isArray(app.windows)) {
+    for (const win of app.windows) {
+      if (typeof win === "string" && win.toLowerCase().includes(q)) return true;
+      if (win && typeof win === "object") {
+        if (typeof win.title === "string" && win.title.toLowerCase().includes(q)) return true;
+        if (typeof win.name === "string" && win.name.toLowerCase().includes(q)) return true;
+        if (typeof win.app_name === "string" && win.app_name.toLowerCase().includes(q)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function normalizeAppsArgs(args = {}) {
+  if (!args || typeof args !== "object" || Array.isArray(args)) {
+    throw new Error("computer_apps arguments must be an object.");
+  }
+  if (args.include_background !== undefined && typeof args.include_background !== "boolean") {
+    throw new Error("include_background must be a boolean.");
+  }
+  const include_background = args.include_background === true;
+  let query;
+  if (args.query !== undefined && args.query !== null) {
+    if (typeof args.query !== "string") throw new Error("query must be a string.");
+    const trimmed = args.query.trim();
+    if (trimmed) query = trimmed;
+  }
+  let limit = DEFAULT_APPS_LIMIT;
+  if (args.limit !== undefined && args.limit !== null) {
+    if (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > MAX_APPS_LIMIT) {
+      throw new Error(`limit must be an integer between 1 and ${MAX_APPS_LIMIT}.`);
+    }
+    limit = args.limit;
+  }
+  return {
+    include_background,
+    ...(query !== undefined && { query }),
+    limit,
+  };
+}
+
+export function filterComputerApps(data, rawArgs = {}) {
+  const { include_background, query, limit } = normalizeAppsArgs(rawArgs);
+  const rawApps = Array.isArray(data?.apps) ? data.apps : Array.isArray(data) ? data : [];
+  const visibleApps = rawApps.filter(hasVisibleWindow);
+  const omittedBackground = include_background ? 0 : rawApps.length - visibleApps.length;
+  let candidates = include_background ? rawApps : visibleApps;
+  if (query) {
+    const q = query.toLowerCase();
+    candidates = candidates.filter((app) => matchesAppQuery(app, q));
+  }
+  const sorted = [...candidates].sort((a, b) => {
+    const activeDiff = Number(Boolean(b?.active)) - Number(Boolean(a?.active));
+    if (activeDiff !== 0) return activeDiff;
+    const winDiff = Number(hasVisibleWindow(b)) - Number(hasVisibleWindow(a));
+    if (winDiff !== 0) return winDiff;
+    const nameA = String(a?.name ?? "").toLowerCase();
+    const nameB = String(b?.name ?? "").toLowerCase();
+    if (nameA !== nameB) return nameA < nameB ? -1 : 1;
+    return (Number(a?.pid) || 0) - (Number(b?.pid) || 0);
+  });
+  const apps = sorted.slice(0, limit);
+  return {
+    apps,
+    totalCount: sorted.length,
+    omittedBackground,
+    ...(data && typeof data === "object" && data.driver_pid !== undefined && { driver_pid: data.driver_pid }),
+  };
+}
 
 export function formatVisibleText(text, max = 200) {
   if (typeof text !== "string") return "";
@@ -534,22 +626,89 @@ function validateActArgs(args) {
   if (args.action === "hotkey" && (!Array.isArray(args.keys) || !args.keys.length || args.keys.some((k) => typeof k !== "string" || !k.trim()))) {
     throw new Error("hotkey requires a non-empty keys array.");
   }
+  if (
+    args.action === "drag" &&
+    (!Number.isFinite(args.x) || !Number.isFinite(args.y) || !Number.isFinite(args.to_x) || !Number.isFinite(args.to_y))
+  ) {
+    throw new Error("drag requires finite x, y, to_x, and to_y coordinates.");
+  }
   return { ...args, delivery_mode: deliveryMode };
 }
 
-function buildDriverActArgs(args, { wid, effectiveToken }) {
+function buildDriverActArgs(args, { effectiveToken, wid }) {
   const base = {
     pid: args.pid,
     delivery_mode: args.delivery_mode,
     ...(wid !== undefined && { window_id: wid }),
   };
   switch (args.action) {
-    case "set_value":
+    case "click":
+    case "double_click":
+    case "right_click":
       return {
         ...base,
         ...(effectiveToken !== undefined && { element_token: effectiveToken }),
-        value: args.text,
+        ...(args.x !== undefined && { x: args.x }),
+        ...(args.y !== undefined && { y: args.y }),
       };
+    case "type_text":
+      return {
+        ...base,
+        text: args.text,
+        ...(effectiveToken !== undefined && { element_token: effectiveToken }),
+        ...(args.x !== undefined && { x: args.x }),
+        ...(args.y !== undefined && { y: args.y }),
+      };
+    case "set_value":
+      return {
+        ...base,
+        value: args.text,
+        ...(effectiveToken !== undefined && { element_token: effectiveToken }),
+      };
+    case "press_key":
+      return {
+        ...base,
+        key: args.key,
+        ...(effectiveToken !== undefined && { element_token: effectiveToken }),
+        ...(args.x !== undefined && { x: args.x }),
+        ...(args.y !== undefined && { y: args.y }),
+      };
+    case "hotkey":
+      return {
+        ...base,
+        keys: args.keys,
+        ...(effectiveToken !== undefined && { element_token: effectiveToken }),
+        ...(args.x !== undefined && { x: args.x }),
+        ...(args.y !== undefined && { y: args.y }),
+      };
+    case "scroll": {
+      const validDirections = new Set(["up", "down", "left", "right"]);
+      const dx = Number.isFinite(args.delta_x) ? args.delta_x : 0;
+      const dy = Number.isFinite(args.delta_y) ? args.delta_y : 0;
+      let direction = typeof args.direction === "string" && validDirections.has(args.direction) ? args.direction : null;
+      let primaryDelta = 0;
+      if (!direction) {
+        if (Math.abs(dx) > Math.abs(dy)) {
+          direction = dx < 0 ? "left" : "right";
+          primaryDelta = Math.abs(dx);
+        } else {
+          direction = dy < 0 ? "up" : "down";
+          primaryDelta = Math.abs(dy);
+        }
+      } else {
+        primaryDelta = direction === "up" || direction === "down" ? Math.abs(dy) : Math.abs(dx);
+      }
+      const rawMag = Number.isFinite(args.amount) ? args.amount : primaryDelta;
+      const amount = rawMag > 0 ? Math.max(1, Math.min(50, Math.round(rawMag))) : 3;
+      return {
+        ...base,
+        direction,
+        amount,
+        ...(effectiveToken !== undefined && { element_token: effectiveToken }),
+        ...(args.x !== undefined && { x: args.x }),
+        ...(args.y !== undefined && { y: args.y }),
+      };
+    }
     case "drag": {
       const fromX = args.from_x ?? args.x;
       const fromY = args.from_y ?? args.y;
@@ -561,65 +720,8 @@ function buildDriverActArgs(args, { wid, effectiveToken }) {
         ...(args.to_y !== undefined && { to_y: args.to_y }),
       };
     }
-    case "scroll": {
-      const validDirections = new Set(["up", "down", "left", "right"]);
-      const dx = Number.isFinite(args.delta_x) ? args.delta_x : 0;
-      const dy = Number.isFinite(args.delta_y) ? args.delta_y : 0;
-      let direction = typeof args.direction === "string" && validDirections.has(args.direction) ? args.direction : null;
-      let primaryDelta = 0;
-      if (!direction) {
-        if (Math.abs(dy) >= Math.abs(dx)) {
-          direction = dy < 0 ? "up" : "down";
-          primaryDelta = Math.abs(dy);
-        } else {
-          direction = dx < 0 ? "left" : "right";
-          primaryDelta = Math.abs(dx);
-        }
-      } else {
-        primaryDelta = direction === "up" || direction === "down" ? Math.abs(dy) : Math.abs(dx);
-      }
-      const rawAmount = Number.isFinite(args.amount) ? args.amount : primaryDelta > 0 ? Math.round(primaryDelta) : undefined;
-      const amount = rawAmount !== undefined ? Math.max(1, Math.min(50, Math.round(rawAmount))) : undefined;
-      return {
-        ...base,
-        ...(effectiveToken !== undefined && { element_token: effectiveToken }),
-        ...(args.x !== undefined && { x: args.x }),
-        ...(args.y !== undefined && { y: args.y }),
-        direction,
-        ...(amount !== undefined && { amount }),
-      };
-    }
-    case "type_text":
-      return {
-        ...base,
-        ...(effectiveToken !== undefined && { element_token: effectiveToken }),
-        ...(args.x !== undefined && { x: args.x }),
-        ...(args.y !== undefined && { y: args.y }),
-        text: args.text,
-      };
-    case "press_key":
-      return {
-        ...base,
-        ...(effectiveToken !== undefined && { element_token: effectiveToken }),
-        ...(args.x !== undefined && { x: args.x }),
-        ...(args.y !== undefined && { y: args.y }),
-        key: args.key,
-      };
-    case "hotkey":
-      return {
-        ...base,
-        ...(effectiveToken !== undefined && { element_token: effectiveToken }),
-        ...(args.x !== undefined && { x: args.x }),
-        ...(args.y !== undefined && { y: args.y }),
-        keys: args.keys,
-      };
     default:
-      return {
-        ...base,
-        ...(effectiveToken !== undefined && { element_token: effectiveToken }),
-        ...(args.x !== undefined && { x: args.x }),
-        ...(args.y !== undefined && { y: args.y }),
-      };
+      return base;
   }
 }
 
@@ -932,12 +1034,10 @@ export class ComputerUse {
     }
   }
 
-  async apps({ include_background = false } = {}, { signal } = {}) {
+  async apps(rawArgs = {}, { signal } = {}) {
+    const normalized = normalizeAppsArgs(rawArgs ?? {});
     const { data } = await this.client.callTool("list_apps", {}, { signal });
-    if (!include_background && data && Array.isArray(data.apps)) {
-      return { ...data, apps: data.apps.filter((app) => app?.background !== true) };
-    }
-    return data;
+    return filterComputerApps(data, normalized);
   }
 
   async observe(args = {}, { botId, botName, signal } = {}) {
@@ -979,11 +1079,7 @@ export class ComputerUse {
 
   async desktop(args = {}, { botId, botName, signal } = {}) {
     const includeScreenshot = args?.include_screenshot === true;
-    const { data, image } = await this.client.callTool(
-      "get_desktop_state",
-      {},
-      { signal },
-    );
+    const { data, image } = await this.client.callTool("get_desktop_state", {}, { signal });
     this.#emitActivity(
       {
         botId,
@@ -1012,7 +1108,7 @@ export class ComputerUse {
       ? (this.#tokens.get(`${args.pid}:${effectiveToken}`) ?? (args.element_token ? this.#tokens.get(`${args.pid}:${args.element_token}`) : null))
       : null;
     const wid = driverWindowId(args.window_id);
-    const toolArgs = buildDriverActArgs(args, { wid, effectiveToken });
+    const toolArgs = buildDriverActArgs(args, { effectiveToken, wid });
     const driverTool = args.action;
     const { data, image } = await this.client.callTool(driverTool, toolArgs, { signal });
     // Clicking a secure field marks it focused-secure immediately so a subsequent token-less type_text is refused.
@@ -1133,7 +1229,6 @@ export class ComputerUse {
             element_token: node.token,
             value,
             delivery_mode: "foreground",
-            allow_fallback: true,
           },
           { signal },
         ));
@@ -1203,12 +1298,14 @@ export class ComputerUse {
       defineTool("computer_apps", {
         family: "computerUse",
         description:
-          "List running desktop applications and their PIDs/windows on this computer. Read-only. Call this first to find an app's pid before computer_observe.",
+          "List running desktop applications and their PIDs/windows on this computer. Read-only. By default returns only apps with at least one visible window, sorted with the active app first, as { apps, totalCount, omittedBackground }. Pass query to filter by app name or window title (case-insensitive), limit to cap results (default 50), or include_background: true to include windowless daemons. Call this first to find an app's pid before computer_observe.",
         parameters: {
           type: "object",
           additionalProperties: false,
           properties: {
-            include_background: { type: "boolean", description: "Include background/agent processes (default false)." },
+            include_background: { type: "boolean", description: "Include background or windowless processes (default false)." },
+            query: { type: "string", description: "Optional case-insensitive substring filter matching app name or window title." },
+            limit: { type: "integer", minimum: 1, maximum: 500, description: "Maximum number of apps to return (default 50)." },
           },
         },
         skipPermission: true,
@@ -1221,7 +1318,7 @@ export class ComputerUse {
       defineTool("computer_observe", {
         family: "computerUse",
         description:
-          "Inspect one native desktop app window via accessibility tree (get_window_state) and return element_token handles for computer_act. Omits screenshot pixels by default to save context; pass include_screenshot: true only when you need to visually verify layout.",
+          "Inspect one native desktop app window via its accessibility tree (get_window_state) and return element_token handles for computer_act. Snapshot-scoped tokens rotate on re-observation, so pass the latest element_token and re-observe if the UI changes. Pass window_id when an app has multiple windows. Omits screenshot pixels by default to save context; set include_screenshot: true only when you need to visually verify layout.",
         parameters: {
           type: "object",
           additionalProperties: false,
@@ -1244,7 +1341,7 @@ export class ComputerUse {
       defineTool("computer_act", {
         family: "computerUse",
         description:
-          "Perform one native desktop UI action on an app window (click, double_click, right_click, type_text, press_key, hotkey, scroll, drag, set_value). Prefer element_token from computer_observe over raw x/y pixels. Defaults to delivery_mode: \"background\" so the person's mouse and focus stay untouched. Never use type_text on password/secure fields — use request_secure_input with operation: \"native_fill\" instead. Returns cua-driver effect and escalation fields verbatim.",
+          "Perform one native desktop UI action on an app window (click, double_click, right_click, type_text, press_key, hotkey, scroll, drag, set_value). Prefer an element_token from computer_observe over raw x/y pixels; tokens are tied to the observed window and pid, so re-observe if stale. Defaults to delivery_mode: \"background\" so the person's mouse and focus stay untouched; retry with delivery_mode: \"foreground\" only when escalation.suggested is true or the platform rejects background delivery. Never use type_text or set_value on password/secure fields: use use_credential with operation: \"native_fill\" for saved vault entries or request_secure_input with operation: \"native_fill\" for one-time secrets. Returns cua-driver effect and escalation fields verbatim.",
         parameters: {
           type: "object",
           additionalProperties: false,
@@ -1303,7 +1400,7 @@ export class ComputerUse {
       defineTool("computer_desktop", {
         family: "computerUse",
         description:
-          "Read the current desktop overview (visible windows, active app, displays) via get_desktop_state. Read-only. Omits screenshot pixels by default unless include_screenshot: true.",
+          "Read the current desktop overview (visible windows, active app, displays) via get_desktop_state. Read-only. Omits screenshot pixels by default to save context; set include_screenshot: true only when you need a full desktop image.",
         parameters: {
           type: "object",
           additionalProperties: false,

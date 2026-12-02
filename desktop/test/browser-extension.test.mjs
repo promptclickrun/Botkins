@@ -506,3 +506,25 @@ test("the browser link has exactly one secureFill method, and its desktop and li
   assert.equal(desktop.match(/^\s*(?:async\s+)?secureFill\s*\(/gm)?.length, 1);
   assert.equal(desktop, linkHost, "mobile/link-host/browser.mjs must match desktop/desktop/link/browser.mjs byte for byte");
 });
+
+test("all 16 BROWSER_TOOLS cover paired extensions and built-in Chromium and expose snapshot on open/navigate", () => {
+  assert.equal(BROWSER_TOOLS.length, 16);
+  const byName = new Map(BROWSER_TOOLS.map((tool) => [tool.name, tool]));
+  for (const tool of BROWSER_TOOLS) {
+    assert.doesNotMatch(
+      tool.description,
+      /person's Chromium browser|via chrome\.debugger/i,
+      `${tool.name} description must cover both paired extensions and built-in Chromium`,
+    );
+    assert.match(
+      tool.description,
+      /built-in Chromium/i,
+      `${tool.name} description should mention the built-in Chromium browser`,
+    );
+  }
+  assert.equal(byName.get("browser_open").parameters.properties.snapshot.type, "boolean");
+  assert.equal(byName.get("browser_open").parameters.properties.maxChars.type, "number");
+  assert.equal(byName.get("browser_navigate").parameters.properties.snapshot.type, "boolean");
+  assert.equal(byName.get("browser_navigate").parameters.properties.maxChars.type, "number");
+  assert.match(byName.get("browser_type").description, /page_fill/);
+});

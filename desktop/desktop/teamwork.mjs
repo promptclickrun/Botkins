@@ -266,12 +266,15 @@ export class Teamwork {
         handler: (args, invocation) => this.runNodeOperation(chat, bot, run, task, "system.which", args ?? {}, invocation, "node_which"),
       }),
       defineTool("node_computer_apps", {
-        description: "List running desktop applications and PIDs on a node host using its native CUA driver.",
+        description:
+          "List running desktop applications and PIDs on a node host using its native CUA driver. Returns only apps with visible windows by default as { apps, totalCount, omittedBackground }; pass query to filter by app name or window title (case-insensitive), limit to cap results (default 50), or include_background: true for windowless processes.",
         parameters: {
           type: "object",
           properties: {
             host: { type: "string", description: "Node host ID from list_node_hosts." },
-            include_background: { type: "boolean", description: "Include background processes (default false)." },
+            include_background: { type: "boolean", description: "Include background or windowless processes (default false)." },
+            query: { type: "string", description: "Optional case-insensitive substring filter matching app name or window title." },
+            limit: { type: "integer", minimum: 1, maximum: 500, description: "Maximum number of apps to return (default 50)." },
           },
           required: ["host"],
           additionalProperties: false,
@@ -279,7 +282,8 @@ export class Teamwork {
         handler: (args, invocation) => this.runNodeOperation(chat, bot, run, task, "computer.apps", args ?? {}, invocation, "node_computer_apps"),
       }),
       defineTool("node_computer_observe", {
-        description: "Inspect a native app window's accessibility tree (get_window_state) on a node host and return element_token handles. Omits screenshot by default unless include_screenshot: true.",
+        description:
+          "Inspect a native app window's accessibility tree (get_window_state) on a node host and return element_token handles for node_computer_act. Tokens are snapshot-scoped, so re-observe after UI changes or if a token goes stale. Omits screenshot pixels by default unless include_screenshot: true.",
         parameters: {
           type: "object",
           properties: {
@@ -296,7 +300,8 @@ export class Teamwork {
         handler: (args, invocation) => this.runNodeOperation(chat, bot, run, task, "computer.observe", args ?? {}, invocation, "node_computer_observe"),
       }),
       defineTool("node_computer_act", {
-        description: "Perform a native desktop UI action on a node host by element_token (preferred) or x/y fallback, using background delivery by default. Refuses type_text on secure/password fields.",
+        description:
+          "Perform a native desktop UI action on a node host by element_token from node_computer_observe (preferred) or x/y fallback. Defaults to delivery_mode: \"background\" so the node's pointer stays untouched; use delivery_mode: \"foreground\" only when escalation.suggested is true or background delivery is unsupported. Refuses type_text and set_value on secure/password fields.",
         parameters: {
           type: "object",
           properties: {

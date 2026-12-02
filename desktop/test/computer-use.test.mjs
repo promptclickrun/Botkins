@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Workspace } from "./starter.mjs";
 import { CUA_DRIVER_ASSETS, CUA_DRIVER_TAG, CUA_DRIVER_VERSION, resolveBundledCuaDriver } from "../desktop/cua-driver-bundle.mjs";
-import { CuaDriverClient } from "../desktop/computer-use.mjs";
+import { CuaDriverClient, filterComputerApps } from "../desktop/computer-use.mjs";
 import { Screen } from "../desktop/link/screen.mjs";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/fake-cua-driver.mjs", import.meta.url));
@@ -114,14 +114,17 @@ test("curated tools observe without screenshots by default, default actions to b
   const { ws, chat, bot, run, task, readLog } = makeWorkspace(t, { computerUse: true, approval: "ask", screenHost });
   const tools = new Map(ws.sessionTools(bot, chat, run, task).map((tool) => [tool.name, tool]));
 
-  // 1. computer_apps lists apps via fake stdio driver.
+  // 1. computer_apps lists visible windowed apps via fake stdio driver, omitting background daemons.
   const appsRes = JSON.parse(await tools.get("computer_apps").handler({}));
   assert.equal(appsRes.apps.length, 2);
+  assert.equal(appsRes.totalCount, 2);
+  assert.equal(appsRes.omittedBackground, 5);
+  assert.equal(appsRes.processes, undefined);
   assert.equal(appsRes.apps[0].pid, 4242);
 
   // 2. computer_observe omits screenshot by default; returns element tokens.
   const obs = JSON.parse(await tools.get("computer_observe").handler({ pid: 4242 }));
-  assert.equal(obs.window_id, "win-1");
+  assert.equal(obs.window_id, 1001);
   assert.equal(obs.screenshot, undefined);
   assert.ok(obs.elements.some((el) => el.element_token === "tok-submit"));
 
@@ -183,7 +186,7 @@ test("computer_act refuses type_text into secure/password fields before approval
     title: "Sign in to Safari",
     reason: "Fill the native password field via CUA vault path",
     operation: "native_fill",
-    target: { pid: 4242, window_id: "win-1", element_token: "tok-password", app: "Safari" },
+    target: { pid: 4242, window_id: "1001", element_token: "tok-password", app: "Safari" },
     fields: [{ key: "password", label: "Password", kind: "password" }],
   });
   await new Promise((resolve) => setImmediate(resolve));
@@ -277,7 +280,7 @@ test("native_fill refuses non-secure or unobserved tokens, ignores model-supplie
   const pending = ws.interactions.snapshot().find((r) => r.kind === "secure");
   assert.ok(pending);
   assert.match(pending.detail, /Safari/);
-  assert.match(pending.detail, /Safari — Sign In/);
+  assert.match(pending.detail, /Safari - Sign In/);
   assert.ok(!pending.detail.includes("SpoofedBank"), "approval detail must ignore model-supplied app");
   assert.ok(!pending.detail.includes("SpoofedTitle"), "approval detail must ignore model-supplied window_title");
   const secretValue = "ultra-secret-vault-value-42";
@@ -367,12 +370,12 @@ test("query-filtered observe preserves #focusedSecure even when driver does not 
   });
   const tools = new Map(ws.sessionTools(bot, chat, run, task).map((tool) => [tool.name, tool]));
 
-  await tools.get("computer_observe").handler({ pid: 4242, window_id: "win-1" });
-  // Click secure field with window_id: "win-1".
-  await tools.get("computer_act").handler({ action: "click", pid: 4242, window_id: "win-1", element_token: "tok-password" });
+  await tools.get("computer_observe").handler({ pid: 4242, window_id: "1001" });
+  // Click secure field with window_id: "1001".
+  await tools.get("computer_act").handler({ action: "click", pid: 4242, window_id: "1001", element_token: "tok-password" });
   // Query-filtered observe (no window_id) must NOT clear the focused-secure flag!
   await tools.get("computer_observe").handler({ pid: 4242, query: "Search" });
-  // type_text with omitted window_id (previously mismatched pid:win-1 vs pid:) MUST still be refused!
+  // type_text with omitted window_id (previously mismatched pid:1001 vs pid:) MUST still be refused!
   await assert.rejects(
     () => tools.get("computer_act").handler({ action: "type_text", pid: 4242, text: "leak" }),
     /Refused type_text because the focused field \(tok-password\) is a secure\/password field/i,
@@ -642,17 +645,17 @@ test("strict cua-driver v0.63.2 schema compliance for computer_desktop, computer
   // 3. computer_apps filters background apps client-side without sending include_background to cua-driver.
   const fgApps = JSON.parse(await tools.get("computer_apps").handler({}));
   assert.equal(fgApps.apps.length, 2);
-  assert.ok(fgApps.apps.every((app) => app.background !== true));
+  assert.ok(fgApps.apps.every((app) => Array.isArray(app.windows) && app.windows.some((w) => w.visible !== false)));
   const allApps = JSON.parse(await tools.get("computer_apps").handler({ include_background: true }));
-  assert.equal(allApps.apps.length, 3);
-  assert.ok(allApps.apps.some((app) => app.name === "HelperDaemon" && app.background === true));
+  assert.equal(allApps.apps.length, 7);
+  assert.ok(allApps.apps.some((app) => app.name === "HelperDaemon"));
 
   // 4. computer_act maps scroll deltas to direction/amount, maps drag x/y to from_x/from_y, and strips allow_fallback.
   const scrollRes = JSON.parse(
     await tools.get("computer_act").handler({
       action: "scroll",
       pid: 4242,
-      window_id: "win-1",
+      window_id: "1001",
       delta_y: -5,
       allow_fallback: true,
     }),
@@ -663,7 +666,7 @@ test("strict cua-driver v0.63.2 schema compliance for computer_desktop, computer
     await tools.get("computer_act").handler({
       action: "drag",
       pid: 4242,
-      window_id: "win-1",
+      window_id: "1001",
       x: 10,
       y: 20,
       to_x: 100,
@@ -747,7 +750,7 @@ test("secureSetValue falls back to foreground delivery on AT-SPI background reje
   assert.equal(setCalls.length, 2, "must try background first, then foreground fallback");
   assert.equal(setCalls[0].args.delivery_mode, "background");
   assert.equal(setCalls[1].args.delivery_mode, "foreground");
-  assert.equal(setCalls[1].args.allow_fallback, true);
+  assert.equal(setCalls[1].args.allow_fallback, undefined, "must not forward unsupported allow_fallback arg to cua-driver v0.63.2");
   assert.equal(setCalls[1].args.value, secretValue);
   assert.notEqual(setCalls[0].args.element_token, setCalls[1].args.element_token, "re-verifies and rotates snapshot_id before foreground retry");
   assert.ok(frames.every((f) => f.frame == null), "secureSetValue must never emit screenshot frames");
@@ -787,4 +790,163 @@ test("secureSetValue falls back to foreground delivery on AT-SPI background reje
       return true;
     },
   );
+});
+
+test("computer_apps filters windowless daemons host-side, supports query and deterministic limit, and returns compact metadata", async (t) => {
+  const { ws, chat, bot, run, task, readLog } = makeWorkspace(t, {
+    computerUse: true,
+    approval: "all",
+    env: { FAKE_CUA_EXTRA_APPS: "60" },
+  });
+  const tools = new Map(ws.sessionTools(bot, chat, run, task).map((tool) => [tool.name, tool]));
+
+  // Default: visible windowed apps only, capped at limit 50, active app first, processes stripped.
+  const defRes = JSON.parse(await tools.get("computer_apps").handler({}));
+  assert.equal(defRes.apps.length, 50);
+  assert.equal(defRes.totalCount, 62);
+  assert.equal(defRes.omittedBackground, 5);
+  assert.equal(defRes.processes, undefined);
+  assert.equal(defRes.apps[0].name, "Safari");
+  assert.equal(defRes.apps[1].name, "ExtraApp-001");
+  assert.ok(!defRes.apps.some((a) => ["systemd", "kthreadd", "HiddenAgent", "HelperDaemon", "About Xfce"].includes(a.name)));
+
+  // Driver list_apps must be called with {} (no unsupported include_background param).
+  const listCalls = readLog().filter((c) => c.name === "list_apps");
+  assert.deepEqual(listCalls[0].args, {});
+
+  // Query matches app name, bundle_id, or window title/app_name (case-insensitive) within visible apps.
+  const titleQuery = JSON.parse(await tools.get("computer_apps").handler({ query: "SIGN IN" }));
+  assert.equal(titleQuery.apps.length, 1);
+  assert.equal(titleQuery.apps[0].name, "Safari");
+  assert.equal(titleQuery.totalCount, 1);
+  assert.equal(titleQuery.omittedBackground, 5);
+
+  const bundleQuery = JSON.parse(await tools.get("computer_apps").handler({ query: "com.apple.safari" }));
+  assert.equal(bundleQuery.apps.length, 1);
+  assert.equal(bundleQuery.apps[0].name, "Safari");
+
+  const linuxFiltered = filterComputerApps(
+    {
+      apps: [
+        {
+          pid: 7001,
+          name: "Panel",
+          bundle_id: "xfce4",
+          windows: [{ window_id: 2001, title: "Top Bar", app_name: "Xfce4-panel", visible: true }],
+        },
+        {
+          pid: 7002,
+          name: "Browser",
+          bundle_id: "chromium",
+          windows: [{ window_id: 2002, title: "New Tab", app_name: "Chromium-browser", visible: true }],
+        },
+      ],
+    },
+    { query: "xfce4-panel" },
+  );
+  assert.equal(linuxFiltered.apps.length, 1);
+  assert.equal(linuxFiltered.apps[0].pid, 7001);
+
+  const linuxBundle = filterComputerApps(
+    {
+      apps: [
+        {
+          pid: 7001,
+          name: "Panel",
+          bundle_id: "xfce4",
+          windows: [{ window_id: 2001, title: "Top Bar", app_name: "Xfce4-panel", visible: true }],
+        },
+        {
+          pid: 7002,
+          name: "Browser",
+          bundle_id: "chromium",
+          windows: [{ window_id: 2002, title: "New Tab", app_name: "Chromium-browser", visible: true }],
+        },
+      ],
+    },
+    { query: "CHROMIUM" },
+  );
+  assert.equal(linuxBundle.apps.length, 1);
+  assert.equal(linuxBundle.apps[0].pid, 7002);
+
+  const nameQuery = JSON.parse(await tools.get("computer_apps").handler({ query: "extraapp-01", limit: 3 }));
+  assert.equal(nameQuery.apps.length, 3);
+  assert.equal(nameQuery.totalCount, 10);
+  assert.deepEqual(nameQuery.apps.map((a) => a.name), ["ExtraApp-010", "ExtraApp-011", "ExtraApp-012"]);
+
+  // include_background: true surfaces daemons and sets omittedBackground to 0 while still calling list_apps with {}.
+  const bgQuery = JSON.parse(await tools.get("computer_apps").handler({ include_background: true, query: "systemd" }));
+  assert.equal(bgQuery.apps.length, 1);
+  assert.equal(bgQuery.apps[0].name, "systemd");
+  assert.equal(bgQuery.totalCount, 1);
+  assert.equal(bgQuery.omittedBackground, 0);
+  assert.deepEqual(readLog().filter((c) => c.name === "list_apps").at(-1).args, {});
+
+  // Invalid limit rejected cleanly.
+  await assert.rejects(() => tools.get("computer_apps").handler({ limit: 0 }), /limit must be an integer/i);
+  await assert.rejects(() => tools.get("computer_apps").handler({ limit: 501 }), /limit must be an integer/i);
+});
+
+test("fake-cua-driver enforces strict cua-driver v0.63.2 schemas and ComputerUse conforms on desktop, scroll, and drag", async (t) => {
+  const { ws, chat, bot, run, task, readLog } = makeWorkspace(t, { computerUse: true, approval: "all" });
+  const tools = new Map(ws.sessionTools(bot, chat, run, task).map((tool) => [tool.name, tool]));
+
+  // computer_desktop calls get_desktop_state with {} (no include_screenshot) and omits pixels by default.
+  const deskDefault = JSON.parse(await tools.get("computer_desktop").handler({}));
+  assert.equal(deskDefault.screenshot, undefined);
+  assert.equal(deskDefault.displays.length, 1);
+  assert.deepEqual(readLog().find((c) => c.name === "get_desktop_state").args, {});
+
+  const deskShot = JSON.parse(await tools.get("computer_desktop").handler({ include_screenshot: true }));
+  assert.equal(deskShot.screenshot.mimeType, "image/jpeg");
+  assert.ok(deskShot.screenshot.data.length > 10);
+
+  // scroll translates delta_x/delta_y -> direction + amount; drag translates x/y -> from_x/from_y; allow_fallback is omitted.
+  const scrollRes = JSON.parse(
+    await tools.get("computer_act").handler({ action: "scroll", pid: 4242, delta_y: -5, allow_fallback: true }),
+  );
+  assert.equal(scrollRes.ok, true);
+  const scrollLog = readLog().find((c) => c.name === "scroll");
+  assert.equal(scrollLog.args.direction, "up");
+  assert.equal(scrollLog.args.amount, 5);
+  assert.equal(scrollLog.args.delta_y, undefined);
+  assert.equal(scrollLog.args.allow_fallback, undefined);
+
+  const dragRes = JSON.parse(
+    await tools.get("computer_act").handler({ action: "drag", pid: 4242, x: 10, y: 20, to_x: 100, to_y: 200 }),
+  );
+  assert.equal(dragRes.ok, true);
+  const dragLog = readLog().find((c) => c.name === "drag");
+  assert.equal(dragLog.args.from_x, 10);
+  assert.equal(dragLog.args.from_y, 20);
+  assert.equal(dragLog.args.to_x, 100);
+  assert.equal(dragLog.args.to_y, 200);
+  assert.equal(dragLog.args.x, undefined);
+
+  // Strict schema guardrails reject invalid v0.63.2 driver params immediately.
+  await assert.rejects(
+    () => ws.computerUse.client.callTool("get_desktop_state", { include_screenshot: true }),
+    /unknown argument include_screenshot/i,
+  );
+  await assert.rejects(
+    () => ws.computerUse.client.callTool("list_apps", { include_background: true }),
+    /unknown argument include_background/i,
+  );
+  await assert.rejects(
+    () => ws.computerUse.client.callTool("set_value", { pid: 4242, value: "x", allow_fallback: true }),
+    /unknown argument allow_fallback/i,
+  );
+  await assert.rejects(
+    () => ws.computerUse.client.callTool("get_window_state", { pid: 4242, window_id: "win-1" }),
+    /expected u64/i,
+  );
+
+  // Polished tool descriptions cover token rules, delivery modes, and native_fill guidance.
+  assert.match(tools.get("computer_apps").description, /omittedBackground/);
+  assert.equal(tools.get("computer_apps").parameters.properties.query.type, "string");
+  assert.equal(tools.get("computer_apps").parameters.properties.limit.type, "integer");
+  assert.match(tools.get("computer_observe").description, /element_token/);
+  assert.match(tools.get("computer_act").description, /use_credential.*native_fill/);
+  assert.match(tools.get("computer_act").description, /escalation\.suggested/);
+  assert.match(tools.get("computer_desktop").description, /get_desktop_state/);
 });
