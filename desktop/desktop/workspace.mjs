@@ -3124,6 +3124,17 @@ export class Workspace {
    * the harness route (this.harness.via); a recovered turn passes the one it ran on.
    */
   async runnerFor(choice, via) {
+    // Normalize bare string choices (e.g. legacy "model" or "provider/model") to a selection object
+    // so harnesses never receive `selection.model === undefined`.
+    if (typeof choice === "string") {
+      const trimmed = choice.trim();
+      const slash = trimmed.indexOf("/");
+      if (slash > 0 && slash < trimmed.length - 1 && this.providers?.byId?.has?.(trimmed.slice(0, slash))) {
+        choice = { provider: trimmed.slice(0, slash), model: trimmed.slice(slash + 1) };
+      } else {
+        choice = { model: trimmed };
+      }
+    }
     // Whether the default harness's program is here decides which harness runs, while nobody chose one.
     await this.harness.checkPrograms();
     via ??= this.harness.via(choice);

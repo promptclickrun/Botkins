@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
+import { resolveWorkflowModelSelection } from "../desktop/workflows.mjs";
 import {
   TRIGGER_FIELDS,
   analyzeWorkflowFields,
@@ -2722,3 +2723,121 @@ test("GitHub push then poll never double-fires when more than 50 events are reco
   await ws2.workflows.pollGithubTrigger(wf2, wf2.nodes[0], `${wf2.id}:t1`);
   assert.equal(ws2.state.workflowGithubSeen[`${wf.id}:t1`].length, 200);
 });
+
+test("resolveWorkflowModelSelection normalizes bare string, provider/model, and selection objects", async () => {
+  const catalog = [
+    { id: "mai-code-1.1-flash", name: "MAI Code 1.1 Flash", provider: "copilot", available: true },
+    { id: "claude-sonnet-4.5", name: "Claude Sonnet 4.5", provider: "claude", available: true },
+    { id: "gpt-5.2", name: "GPT-5.2", provider: "copilot", available: true },
+    { id: "gpt-5.2", name: "GPT-5.2", provider: "codex", available: true },
+    { id: "google/gemini-2.5-flash", name: "Gemini 2.5 Flash", provider: "openrouter", available: true },
+  ];
+  const fakeWs = {
+    state: {
+      settings: { model: { model: "gpt-5.2", provider: "copilot" } },
+      bots: [{ id: "b1", primary: true, model: { model: "claude-sonnet-4.5", provider: "claude" } }],
+    },
+    providers: {
+      default: "copilot",
+      byId: new Map([["copilot", {}], ["claude", {}], ["codex", {}], ["openrouter", {}]]),
+    },
+    models: async () => catalog,
+  };
+
+  assert.deepEqual(await resolveWorkflowModelSelection(fakeWs, "mai-code-1.1-flash"), {
+    model: "mai-code-1.1-flash",
+    provider: "copilot",
+  });
+  assert.deepEqual(await resolveWorkflowModelSelection(fakeWs, "claude-sonnet-4.5"), {
+    model: "claude-sonnet-4.5",
+    provider: "claude",
+  });
+  assert.deepEqual(await resolveWorkflowModelSelection(fakeWs, "codex/gpt-5.2"), {
+    model: "gpt-5.2",
+    provider: "codex",
+  });
+  // Ambiguous bare ID prefers default provider
+  assert.deepEqual(await resolveWorkflowModelSelection(fakeWs, "gpt-5.2"), {
+    model: "gpt-5.2",
+    provider: "copilot",
+  });
+  // Nested model ID under keyed provider
+  assert.deepEqual(await resolveWorkflowModelSelection(fakeWs, "openrouter/google/gemini-2.5-flash"), {
+    model: "google/gemini-2.5-flash",
+    provider: "openrouter",
+  });
+  // Structured selection object missing provider gets enriched from catalog
+  assert.deepEqual(await resolveWorkflowModelSelection(fakeWs, { model: "claude-sonnet-4.5", reasoningEffort: "high" }), {
+    model: "claude-sonnet-4.5",
+    provider: "claude",
+    reasoningEffort: "high",
+  });
+  // Empty string falls back to primary bot/workspace default
+  assert.deepEqual(await resolveWorkflowModelSelection(fakeWs, ""), {
+    model: "claude-sonnet-4.5",
+    provider: "claude",
+  });
+});
+
+test("Workflow Model step passes a normalized model selection object and sourcesOnly: true into runnerFor/openSession", async (t) => {
+  const { ws } = setup(t);
+  const seenRunnerChoices = [];
+  const seenSessionSpecs = [];
+
+  ws.models = async () => [
+    { id: "mai-code-1.1-flash", name: "MAI Code 1.1 Flash", provider: "copilot", available: true },
+  ];
+  ws.runnerFor = async (choice) => {
+    seenRunnerChoices.push(choice);
+    return {
+      provider: {
+        openSession: async (spec) => {
+          seenSessionSpecs.push(spec);
+          return {
+            send: async () => ({ text: JSON.stringify({ label: "bug" }) }),
+            close: async () => {},
+          };
+        },
+      },
+      hosted: {
+        model: { model: choice.model, source: "botkins-copilot" },
+        inference: { providers: [] },
+      },
+      via: "pi",
+    };
+  };
+
+  const wf = ws.workflows.create({
+    name: "Pi model step regression",
+    nodes: [
+      { id: "t1", kind: "trigger", triggerKind: "manual", label: "Manual", config: {} },
+      {
+        id: "m1",
+        kind: "model",
+        label: "Label Issue",
+        config: {
+          model: "mai-code-1.1-flash",
+          prompt: "Classify this issue",
+          outputFields: [{ name: "label", type: "string" }],
+        },
+      },
+    ],
+    edges: [{ id: "e1", from: "t1", to: "m1" }],
+  });
+
+  const run = ws.workflows.runManual(wf.id, {});
+  await ws.workflows.waitForRun(run.id);
+  const done = ws.workflows.getRun(run.id);
+  assert.equal(done.status, "completed");
+  assert.equal(done.context.label, "bug");
+
+  assert.equal(seenRunnerChoices.length, 1);
+  assert.deepEqual(seenRunnerChoices[0], { model: "mai-code-1.1-flash", provider: "copilot" });
+
+  assert.equal(seenSessionSpecs.length, 1);
+  assert.equal(seenSessionSpecs[0].sourcesOnly, true);
+  assert.deepEqual(seenSessionSpecs[0].tools, []);
+  assert.deepEqual(seenSessionSpecs[0].model, { model: "mai-code-1.1-flash", source: "botkins-copilot" });
+  assert.deepEqual(seenSessionSpecs[0].handlers.permission(), { allow: false });
+});
+

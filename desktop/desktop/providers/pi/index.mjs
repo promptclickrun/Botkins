@@ -277,6 +277,35 @@ export function errorText(text) {
   }
 }
 /**
+ * Extracts a concise, actionable failure summary from Pi/OMP stderr output.
+ * Node.js uncaught-exception traces end with stack frames and a bare `Node.js vX.Y.Z` footer,
+ * so naively taking the last 2 lines hides the actual error line.
+ */
+export function summarizePiStderr(stderr, maxChars = 400) {
+  const lines = String(stderr ?? "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (!lines.length) return "";
+  const useful = lines.filter(
+    (line) =>
+      !/^Node\.js v\d+/i.test(line) &&
+      !/^\^+$/.test(line) &&
+      line.length <= 500,
+  );
+  const errorLines = useful.filter((line) =>
+    /^(?:[A-Za-z0-9_]*Error|ERR_[A-Z0-9_]+|UnhandledPromiseRejection)\b/i.test(line),
+  );
+  if (errorLines.length) {
+    return errorLines.slice(-2).join(" ").slice(0, maxChars);
+  }
+  const nonStack = useful.filter(
+    (line) => !/^at\s+/.test(line) && !/^file:\/\/\/.+:\d+$/.test(line),
+  );
+  const picked = nonStack.length ? nonStack : useful.length ? useful : lines;
+  return picked.slice(-2).join(" ").slice(0, maxChars);
+}
+/**
  * Claude can bill a request as extra usage because of what its system prompt says, although the
  * plan has room (Pi's own prompt did, until the extension left a section out: extension.mjs). So
  * when one is refused for extra usage, the person is told where else their plan answers.
@@ -323,7 +352,7 @@ export class PiRpc {
       const done = (error) => {
         if (this.closed) return;
         this.closed = true;
-        const reason = error ?? new Error(this.stderr.trim().split("\n").slice(-3).join("\n") || this.name + " stopped.");
+        const reason = error ?? new Error(summarizePiStderr(this.stderr) || this.name + " stopped.");
         // Like any provider's process that stopped: a turn it was running is retried once (desktop/workspace.mjs).
         if (!error) reason.code = "BOTKINS_PROVIDER_EXIT";
         for (const { reject, timer } of this.pending.values()) {
@@ -483,9 +512,11 @@ class PiSession extends ProviderSession {
   }
   /** The plan connection and model this session's model is on, in the harness's terms. */
   target(model = this.model) {
-    const connection = this.spec.inference?.providers?.find((each) => each.name === model.source) ?? this.spec.inference?.providers?.[0];
+    const connection = this.spec.inference?.providers?.find((each) => each.name === model?.source) ?? this.spec.inference?.providers?.[0];
     if (!connection) throw new Error(this.provider.name + " can't run this model: its provider has no connection here. Choose another model for this chat.");
-    return { provider: connection.name, modelId: model.model };
+    const modelId = typeof model?.model === "string" ? model.model.trim() : "";
+    if (!modelId) throw new Error(this.provider.name + " can't start: no model ID was provided.");
+    return { provider: connection.name, modelId };
   }
   /** What the extension reads (extension.mjs): the connections, the MCP servers and the instructions. */
   async describe() {
@@ -1954,7 +1985,8 @@ export class PiProvider extends ModelProvider {
     } catch (error) {
       this.live.delete(spec.sessionId);
       await live.rpc.close().catch(() => {});
-      throw new Error(this.name + " couldn't start. " + String(live.rpc.stderr.trim().split("\n").slice(-2).join(" ") || error.message).slice(0, 400));
+      const detail = summarizePiStderr(live.rpc.stderr) || String(error.message ?? "").slice(0, 400);
+      throw new Error(this.name + " couldn't start." + (detail ? " " + detail : ""));
     }
     return live;
   }

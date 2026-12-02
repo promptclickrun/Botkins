@@ -1948,17 +1948,41 @@ export function WorkflowInspector({
               )}
 
               {/* MODEL STEP */}
-              {node.kind === "model" && (
+              {node.kind === "model" && (() => {
+                const rawModel =
+                  typeof node.config.model === "string"
+                    ? node.config.model
+                    : node.config.model && typeof node.config.model === "object" && typeof (node.config.model as { model?: unknown }).model === "string"
+                      ? ((node.config.model as { provider?: string; model: string }).provider
+                          ? `${(node.config.model as { provider?: string; model: string }).provider}/${(node.config.model as { model: string }).model}`
+                          : (node.config.model as { model: string }).model)
+                      : "";
+                const availableModels = models.filter((m) => (m as { available?: boolean }).available !== false);
+                const idCounts = new Map<string, number>();
+                for (const m of availableModels) idCounts.set(m.id, (idCounts.get(m.id) ?? 0) + 1);
+                const optionValue = (m: ModelInfo) => (m.provider ? `${m.provider}/${m.id}` : m.id);
+                const matchedOption = rawModel
+                  ? availableModels.find((m) => optionValue(m) === rawModel) ??
+                    availableModels.find((m) => m.id === rawModel)
+                  : undefined;
+                const selectValue = matchedOption ? optionValue(matchedOption) : rawModel;
+                const hasCustomValue = Boolean(selectValue && !matchedOption);
+                return (
                 <>
                   <div className="wf-field-group">
                     <label className="wf-label">Model (one-shot, no tools)</label>
-                    <select value={node.config.model || ""} onChange={(e) => setConfig({ model: e.target.value || undefined })}>
+                    <select value={selectValue} onChange={(e) => setConfig({ model: e.target.value || undefined })}>
                       <option value="">Default workspace model</option>
-                      {models.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name || m.id}
-                        </option>
-                      ))}
+                      {hasCustomValue && <option value={selectValue}>{selectValue}</option>}
+                      {availableModels.map((m) => {
+                        const value = optionValue(m);
+                        const suffix = (idCounts.get(m.id) ?? 0) > 1 && (m.providerName || m.provider) ? ` (${m.providerName || m.provider})` : "";
+                        return (
+                          <option key={value} value={value}>
+                            {(m.name || m.id) + suffix}
+                          </option>
+                        );
+                      })}
                     </select>
                   </div>
                   <WorkflowFieldInput
@@ -1973,7 +1997,8 @@ export function WorkflowInspector({
                     onChange={(outputFields) => setConfig({ outputFields })}
                   />
                 </>
-              )}
+                );
+              })()}
 
               {/* CONDITION STEP (NO MODEL) */}
               {node.kind === "condition" && (

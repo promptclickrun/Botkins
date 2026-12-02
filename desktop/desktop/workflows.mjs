@@ -586,6 +586,113 @@ function resolveOutputA2ui(a2uiCfg, context, wf, run, bot, targetChat, ws) {
   return { surfaces, updatedIds: applied.updatedIds, deletedIds: applied.deletedIds, fallbackText };
 }
 
+/**
+ * Resolves a workflow step model choice (bare model ID string, `provider/id` string,
+ * or `{ model, provider?, source?, reasoningEffort? }` selection object) into the
+ * `{ model, provider?, source?, reasoningEffort? }` selection object expected by
+ * `ws.runnerFor` and `provider.openSession`.
+ */
+export async function resolveWorkflowModelSelection(ws, requestedModel) {
+  const settings = ws?.state?.settings ?? {};
+  const fallbackBot = ws?.state?.bots?.find((b) => b.primary) ?? ws?.state?.bots?.[0];
+  const raw = requestedModel || settings.routineModel || fallbackBot?.model || settings.model;
+  if (!raw) return null;
+
+  const catalog = typeof ws?.models === "function" ? await ws.models().catch(() => []) : [];
+  const entries = Array.isArray(catalog) ? catalog : [];
+  const available = entries.filter((m) => m && m.available !== false);
+  const pools = available.length ? [available, entries] : [entries];
+  const defaultProvider =
+    ws?.providers?.default ??
+    settings.routineModel?.provider ??
+    fallbackBot?.model?.provider ??
+    settings.model?.provider;
+
+  const pickById = (pool, id) => {
+    const matches = pool.filter((m) => typeof m.id === "string" && m.id.toLowerCase() === id);
+    if (!matches.length) return null;
+    if (defaultProvider) {
+      const preferred = matches.find((m) => m.provider === defaultProvider);
+      if (preferred) return preferred;
+    }
+    return matches[0];
+  };
+
+  const toSelection = (match, extra = {}) => ({
+    model: match.id,
+    ...(match.provider && { provider: match.provider }),
+    ...(match.source && { source: match.source }),
+    ...(extra.reasoningEffort && { reasoningEffort: extra.reasoningEffort }),
+    ...(extra.fastMode && { fastMode: extra.fastMode }),
+  });
+
+  if (typeof raw === "object") {
+    const modelId = typeof raw.model === "string" ? raw.model.trim() : "";
+    if (!modelId) {
+      const fallback = settings.routineModel || fallbackBot?.model || settings.model;
+      return fallback && fallback !== raw ? resolveWorkflowModelSelection(ws, fallback) : null;
+    }
+    const providerId = typeof raw.provider === "string" ? raw.provider.trim() : "";
+    const extra = {
+      ...(raw.reasoningEffort && { reasoningEffort: raw.reasoningEffort }),
+      ...(raw.fastMode && { fastMode: raw.fastMode }),
+    };
+    if (providerId) {
+      for (const pool of pools) {
+        const hit = pool.find(
+          (m) =>
+            m.provider === providerId &&
+            typeof m.id === "string" &&
+            m.id.toLowerCase() === modelId.toLowerCase() &&
+            (!raw.source || m.source === raw.source),
+        );
+        if (hit) return toSelection(hit, extra);
+      }
+      return {
+        model: modelId,
+        provider: providerId,
+        ...(raw.source && { source: raw.source }),
+        ...extra,
+      };
+    }
+    const lower = modelId.toLowerCase();
+    for (const pool of pools) {
+      const hit = pickById(pool, lower);
+      if (hit) return toSelection(hit, extra);
+    }
+    return {
+      model: modelId,
+      ...(raw.source && { source: raw.source }),
+      ...extra,
+    };
+  }
+
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    const fallback = settings.routineModel || fallbackBot?.model || settings.model;
+    return fallback && fallback !== raw ? resolveWorkflowModelSelection(ws, fallback) : null;
+  }
+  const lower = trimmed.toLowerCase();
+  for (const pool of pools) {
+    const hit =
+      pool.find((m) => m.provider && `${m.provider}/${m.id}`.toLowerCase() === lower) ??
+      pool.find((m) => m.source && `${m.source}/${m.id}`.toLowerCase() === lower) ??
+      pickById(pool, lower) ??
+      pool.find((m) => typeof m.name === "string" && m.name.toLowerCase() === lower);
+    if (hit) return toSelection(hit);
+  }
+  const slash = trimmed.indexOf("/");
+  if (slash > 0 && slash < trimmed.length - 1) {
+    const prefix = trimmed.slice(0, slash);
+    const rest = trimmed.slice(slash + 1);
+    if (ws?.providers?.byId?.has?.(prefix)) {
+      return { provider: prefix, model: rest };
+    }
+  }
+  return { model: trimmed };
+}
+
 /** Strips vault references when sending workflows over sync / RPC to remote devices. */
 export function sanitizeWorkflow(wf) {
   if (!wf || typeof wf !== "object") return wf;
@@ -2935,13 +3042,16 @@ export class Workflows {
     return { summary: JSON.stringify(check.fields).slice(0, 240), outputs };
   }
 
+  /** Resolves a workflow step model override (string ID, `provider/id`, or selection object) into a provider selection object. */
+  async resolveModelSelection(requestedModel) {
+    return resolveWorkflowModelSelection(this.ws, requestedModel);
+  }
+
   /** One-shot disposable model session (same pattern as desktop/summaries.mjs), zero tools. */
   async runOneShotModel(prompt, requestedModel) {
     const ws = this.ws;
-    const settings = ws.state.settings ?? {};
-    const fallbackBot = ws.state.bots.find((b) => b.primary) ?? ws.state.bots[0];
-    const choice = requestedModel || settings.routineModel || fallbackBot?.model || settings.model;
-    if (!choice) throw new Error("No model configured for this Model step.");
+    const choice = await resolveWorkflowModelSelection(ws, requestedModel);
+    if (!choice?.model) throw new Error("No model configured for this Model step.");
     const { provider, hosted } = await ws.runnerFor(choice);
     if (!provider?.openSession) throw new Error("Model provider is unavailable.");
     const folder = join(ws.dir, "files", "workflows");
@@ -2951,6 +3061,7 @@ export class Workflows {
       established: false,
       hasReplies: false,
       temporary: true,
+      sourcesOnly: true,
       folder,
       coding: false,
       model: hosted?.model ?? choice,
@@ -2964,7 +3075,15 @@ export class Workflows {
       mcpServers: {},
       plugins: [],
       history: () => [],
-      handlers: null,
+      handlers: {
+        permission: () => ({ allow: false }),
+        question: () => {
+          throw new Error("Nobody is watching this workflow step.");
+        },
+        planExit: () => ({ approved: false }),
+        autoSwitch: () => "no",
+        form: () => ({ action: "cancel" }),
+      },
     });
     try {
       const { text } = await session.send({ prompt }, 120000);
