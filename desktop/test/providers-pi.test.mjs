@@ -165,13 +165,6 @@ test("Botkins' own tools never ask, and MCP tools ask as MCP tools", { skip }, a
   assert.deepEqual([asked[0].kind, asked[0].label, asked[0].remember], ["mcp", "files / get", ["MCP tool files/get", "files", "get"]]);
   assert.equal(await session.permission({ toolCallId: "c4", toolName: "read", native: true, input: { path: "/x" } }), true);
   assert.deepEqual([asked[1].kind, asked[1].readOnly], ["read", true]);
-  // Pi's verified native builtin:tool-search is read-only and never prompts; a spoofed non-native one still asks.
-  const askedBefore = asked.length;
-  assert.equal(await session.permission({ toolCallId: "c5", toolName: "tool_search", native: true, input: { query: "lights" } }), true);
-  assert.equal(asked.length, askedBefore, "verified native tool_search does not prompt");
-  assert.equal(await session.permission({ toolCallId: "c6", toolName: "tool_search", native: false, input: { query: "lights" } }), true);
-  assert.equal(asked.length, askedBefore + 1, "non-native tool_search still requires approval");
-  assert.equal(asked.at(-1).kind, "custom-tool");
   // With no turn, or no one to ask, nothing runs.
   session.turn = null;
   assert.equal(await session.permission({ toolName: "bash", input: { command: "ls" } }), false);
@@ -709,8 +702,6 @@ test("Pi sourcesOnly restricts launch flags, omits external servers/skills, rest
   assert.ok(emptyStart.args.includes("--no-mcp"));
   assert.ok(emptyStart.args.includes("--no-context-files"));
   assert.ok(!emptyStart.args.includes("builtin:mcp"));
-  assert.ok(!emptyStart.args.includes("builtin:tool-search"));
-  assert.ok(!emptyStart.args.includes("builtin:codemode"));
   assert.deepEqual(Object.keys(emptyStart.described.servers), []);
   assert.equal(emptyStart.described.sourcesOnly, true);
   assert.deepEqual(emptyStart.described.allowedTools, []);
@@ -724,8 +715,6 @@ test("Pi sourcesOnly restricts launch flags, omits external servers/skills, rest
   assert.ok(twoStart.args.includes("--no-context-files"));
   assert.ok(!twoStart.args.includes("--no-tools"));
   assert.ok(twoStart.args.includes("builtin:mcp"));
-  assert.ok(!twoStart.args.includes("builtin:tool-search"), "sourcesOnly never loads Pi tool-search extension");
-  assert.ok(!twoStart.args.includes("builtin:codemode"), "sourcesOnly never loads Pi codemode extension");
   assert.deepEqual(Object.keys(twoStart.described.servers), ["botkins"]);
   assert.deepEqual(twoStart.described.allowedTools, ["source_read", "calendar-list"]);
 
@@ -750,16 +739,6 @@ test("Pi sourcesOnly restricts launch flags, omits external servers/skills, rest
   assert.equal(seen().filter((e) => e.started).length, 3, "changing sourcesOnly allowlist restarts Pi");
   assert.deepEqual(seen().filter((e) => e.started).at(-1).started.described.allowedTools, ["source_read"]);
   await one.close();
-
-  // Normal (non-sourcesOnly) turns load builtin:tool-search and builtin:codemode alongside builtin:mcp
-  // so deferred and codemode MCP servers can be discovered/invoked under --no-extensions.
-  const normal = await provider.openSession(spec({ sessionId: "normal-ext", temporary: true, tools: [sourceRead] }));
-  await normal.start();
-  const normalStart = seen().filter((e) => e.started).at(-1).started;
-  assert.ok(normalStart.args.includes("builtin:mcp"));
-  assert.ok(normalStart.args.includes("builtin:tool-search"), "normal Pi turns load builtin:tool-search");
-  assert.ok(normalStart.args.includes("builtin:codemode"), "normal Pi turns load builtin:codemode");
-  await normal.close();
 });
 
 test("summarizePiStderr extracts the real exception instead of trailing Node.js version line", () => {

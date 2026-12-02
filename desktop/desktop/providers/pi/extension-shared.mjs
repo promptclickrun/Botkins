@@ -208,15 +208,11 @@ export function makeBotkinsExtension(file, { mcp = true } = {}) {
         ? info.mcpReadOnlyHint === true
         : info.annotations?.readOnlyHint === true &&
           (info.annotations.destructiveHint === undefined || info.annotations.destructiveHint === false));
-      const nativeBuiltin = source?.source === "builtin" && (
-        source.path === (mcp ? `builtin:${name}` : `<builtin:${name}>`) ||
-        (mcp && name === "tool_search" && source.path === "builtin:tool-search")
-      );
       const call = {
         toolCallId: event.toolCallId,
         toolName: event.toolName,
         input: event.input,
-        ...(nativeBuiltin && { native: true }),
+        ...(source?.source === "builtin" && source.path === (mcp ? `builtin:${name}` : `<builtin:${name}>`) && { native: true }),
         ...(mcpServerName && { mcpServerName }),
         ...(mcpToolName && { mcpToolName }),
         ...(registryServer && { registryServer }),

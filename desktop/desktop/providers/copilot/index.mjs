@@ -118,21 +118,9 @@ const sdkAttachments = (list) =>
  */
 const planned = (model, inference) => !!model.source && !!inference?.providers?.some((connection) => connection.name === model.source);
 const runtimeModel = (model, inference) => (planned(model, inference) ? model.source + "/" + model.model : model.model);
-const hasDeferredMcpServers = (spec) => Object.values(spec.mcpServers ?? {}).some((server) => server?.exposure === "deferred");
-const hasDeferredTools = (spec) => (Array.isArray(spec.tools) && spec.tools.some((tool) => tool?.defer === "auto")) || hasDeferredMcpServers(spec);
-const copilotMcpServers = (servers) =>
-  Object.fromEntries(
-    Object.entries(servers ?? {}).map(([name, server]) => {
-      if (!server || typeof server !== "object" || !("exposure" in server)) return [name, server];
-      const { exposure: _exposure, ...rest } = server;
-      return [name, rest];
-    }),
-  );
 
 export function sessionOptions(spec, turn) {
   const live = (name, idle) => (request) => (turn.handlers?.[name] ? turn.handlers[name](request) : idle);
-  const deferredMcp = hasDeferredMcpServers(spec);
-  const deferred = hasDeferredTools(spec);
   return {
     model: runtimeModel(spec.model, spec.inference),
     // Another provider's plan answers this session's model requests, through Botkins' gateway.
@@ -162,9 +150,9 @@ export function sessionOptions(spec, turn) {
     },
     tools: {
       definitions: sdkTools(spec.tools),
-      // Copilot SDK keeps native tool deferral off unless `tools.search.enabled` is explicitly
-      // true; per-tool `defer: "auto"` alone is ignored when search is not enabled.
-      search: { enabled: deferred, ...(deferredMcp && { deferThreshold: 1 }) },
+      // Disable Copilot's generic client tool search: activating tools mid-session mutates the
+      // tool list and busts Anthropic prompt caching on every search. Load all tools up front.
+      search: { enabled: false },
       manageScheduleEnabled: false,
       // Botkins has its own routines and tasks, so the runtime's workflow tools only cost tokens
       // (about 1,800 a turn). Code search is for project folders.
@@ -185,7 +173,7 @@ export function sessionOptions(spec, turn) {
     // Only the servers from Botkins' settings. The runtime's own GitHub MCP server is left
     // out; a person who wants it adds it in Settings like any other server.
     mcp: {
-      servers: copilotMcpServers(spec.mcpServers),
+      servers: spec.mcpServers ?? {},
       disabledServers: ["github-mcp-server"],
       // Botkins signs in to OAuth servers itself and keeps the tokens in its vault; the runtime
       // asks for one when a server wants it, and again when the token ends or is turned down.
@@ -235,8 +223,6 @@ const signatureOf = (spec) =>
         spec.plugins ?? null,
         spec.pluginRevision ?? null,
         spec.inference ?? null,
-        hasDeferredTools(spec),
-        hasDeferredMcpServers(spec),
       ]),
     )
     .digest("hex");

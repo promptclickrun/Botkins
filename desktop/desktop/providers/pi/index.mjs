@@ -1073,9 +1073,8 @@ class PiSession extends ProviderSession {
     if (hooked.deny) return { deny: true, reason: hooked.reason };
     const input = hooked.input ?? given;
     const changed = hooked.input ? { input } : true;
-    // Botkins' own tools never ask; Pi's native read-only `tool_search` (for deferred MCP servers)
-    // matches `mcp__botkins__tool_search` and never asks either. A hook's "ask" is the person's to answer.
-    if ((server === BRIDGE || (call.native === true && !server && name === "tool_search" && !call.managed && !call.sandboxEscape)) && !hooked.ask) return changed;
+    // Botkins' own tools never ask; a hook's "ask" is the person's to answer, as on Copilot.
+    if (server === BRIDGE && !hooked.ask) return changed;
     if (hooked.ask) {
       const command = typeof input.command === "string" ? input.command : null;
       const request = describeRequest({ kind: "hook", toolName: name, toolArgs: command === null ? input : { ...input, command }, hookMessage: hooked.reason, managedApprovalRequired: !!call.managed });
@@ -1844,10 +1843,6 @@ export class PiProvider extends ModelProvider {
         ? (hasSourceTools ? ["--no-builtin-tools", "--no-context-files"] : ["--no-tools", "--no-mcp", "--no-context-files"])
         : []),
       ...(hasSourceTools ? ["-e", "builtin:mcp"] : []),
-      // Pi's `--no-extensions` skips built-in extensions unless loaded explicitly. `builtin:tool-search`
-      // and `builtin:codemode` stay dormant (`defaultActive: false`) unless an MCP server uses
-      // `exposure: "deferred"` or `"codemode"`, at which point Pi requires them to discover/invoke tools.
-      ...(!spec.sourcesOnly ? ["-e", "builtin:tool-search", "-e", "builtin:codemode"] : []),
       "-e", this.program.extension,
       ...loadPackages,
     ];

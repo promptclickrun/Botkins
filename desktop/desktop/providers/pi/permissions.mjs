@@ -45,7 +45,5 @@ export function describeToolCall(call, { name, server, configured }) {
     return permissionRequest({ ...common, kind: "write", ...fileWritePermission(path, writePreview(name, input)) });
   if (call.native === true && READS.has(name))
     return permissionRequest({ ...common, kind: "read", ...fileReadPermission(path, { exact: name === "read" }) });
-  if (call.native === true && name === "tool_search")
-    return permissionRequest({ ...common, kind: "read", label: "Search tools", title: "Search available tools?", preview: String(input.query ?? displayValue(input, Infinity)), readOnly: true });
   return permissionRequest({ ...common, kind: "custom-tool", label: name, title: "Use " + name + "?", preview: displayValue(input, Infinity) });
 }

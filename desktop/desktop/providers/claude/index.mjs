@@ -61,10 +61,8 @@ export function permissionSettings(approval, mode) {
 
 /** A Botkins MCP server record as the SDK's. */
 function sdkServer(server) {
-  const alwaysLoad = server.exposure === "direct" ? true : server.exposure === "deferred" ? false : undefined;
-  const load = alwaysLoad === undefined ? {} : { alwaysLoad };
-  if (server.type === "stdio") return { type: "stdio", command: server.command, args: server.args ?? [], ...(server.env && { env: server.env }), ...load };
-  return { type: server.type === "sse" ? "sse" : "http", url: server.url, ...(server.headers && { headers: server.headers }), ...load };
+  if (server.type === "stdio") return { type: "stdio", command: server.command, args: server.args ?? [], ...(server.env && { env: server.env }) };
+  return { type: server.type === "sse" ? "sse" : "http", url: server.url, ...(server.headers && { headers: server.headers }) };
 }
 
 /** A tool request in Botkins' neutral terms (desktop/providers/provider.mjs). */
@@ -169,15 +167,9 @@ class ClaudeSession extends ProviderSession {
   /** The SDK options every query of this session shares. */
   async options(extra = {}) {
     const { provider, spec } = this;
-    const rawServers = await serversWithTokens(spec);
-    const servers = Object.fromEntries(Object.entries(rawServers).filter(([name]) => name !== BRIDGE).map(([name, server]) => [name, sdkServer(server)]));
-    const hasDeferred =
-      (Array.isArray(spec.tools) && spec.tools.some((tool) => tool?.defer === "auto")) ||
-      Object.values(rawServers).some((server) => server?.exposure === "deferred");
-    // Always keep `alwaysLoad: true` on the Botkins bridge: Claude Code connects eagerly so
-    // tools marked `_meta["anthropic/alwaysLoad"]: true` load immediately while tools marked
-    // `_meta["anthropic/alwaysLoad"]: false` defer behind ToolSearch when ENABLE_TOOL_SEARCH=true.
-    // Setting `alwaysLoad: false` on the server would override per-tool alwaysLoad and hide core tools.
+    const servers = Object.fromEntries(Object.entries(await serversWithTokens(spec)).filter(([name]) => name !== BRIDGE).map(([name, server]) => [name, sdkServer(server)]));
+    // Keep the Botkins bridge eagerly loaded and tool search off so the tool list stays fixed
+    // across the whole session (avoiding prompt-cache invalidation on mid-session tool activations).
     if (this.bridge) servers[BRIDGE] = { type: "http", url: this.bridge.url, headers: this.bridge.headers, alwaysLoad: true };
     const effort = this.model.reasoningEffort;
     const binary = await provider.locate();
@@ -186,9 +178,7 @@ class ClaudeSession extends ProviderSession {
     const baseEnv = await provider.env();
     return {
       cwd: spec.folder,
-      // Use explicit "true" / "false" rather than "auto": on 1M-context models, Claude Code's
-      // 10% "auto" threshold (~100k tokens) leaves all deferred tools loaded eagerly on turn 1.
-      env: { ...baseEnv, ENABLE_TOOL_SEARCH: hasDeferred ? "true" : "false" },
+      env: { ...baseEnv, ENABLE_TOOL_SEARCH: "false" },
       ...(binary && { pathToClaudeCodeExecutable: binary }),
       model: this.model.model,
       ...(info?.supportsFastMode && this.model.fastMode === "fast" && { settings: { fastMode: true } }),

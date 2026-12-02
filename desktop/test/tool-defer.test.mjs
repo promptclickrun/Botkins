@@ -451,16 +451,26 @@ test("native deferral (Copilot & Claude) vs bridge (Codex/Pi/OMP/keyed/ACP) with
   const chat = ws.chat(ws.createChat(bot.id));
   const run = { id: "r-modes", chatId: chat.id, botId: bot.id, status: "Working", steps: [] };
 
-  // Mode resolution
-  assert.equal(resolveDeferralMode({ providerId: "copilot", model: "gpt-5.4", hasDeferred: true }), "native-copilot");
-  assert.equal(resolveDeferralMode({ providerId: "claude", model: "claude-sonnet-4-6", hasDeferred: true }), "native-claude");
+  // Mode resolution: Copilot and Claude default to "all" to keep the tool list cache-stable;
+  // explicit modelToolLoading: "defer" opts back into native deferral.
+  assert.equal(resolveDeferralMode({ providerId: "copilot", model: "gpt-5.4", hasDeferred: true }), "all");
+  assert.equal(resolveDeferralMode({ providerId: "claude", model: "claude-sonnet-4-6", hasDeferred: true }), "all");
+  const deferOptIn = { modelToolLoading: { "gpt-5.4": "defer", "claude-sonnet-4-6": "defer" } };
+  assert.equal(resolveDeferralMode({ providerId: "copilot", model: "gpt-5.4", settings: deferOptIn, hasDeferred: true }), "native-copilot");
+  assert.equal(resolveDeferralMode({ providerId: "claude", model: "claude-sonnet-4-6", settings: deferOptIn, hasDeferred: true }), "native-claude");
   assert.equal(resolveDeferralMode({ providerId: "codex", model: "gpt-5.4", hasDeferred: true }), "bridge");
   assert.equal(resolveDeferralMode({ providerId: "pi", model: "anthropic/claude-sonnet-4-6", hasDeferred: true }), "bridge");
   assert.equal(resolveDeferralMode({ providerId: "omp", model: "anthropic/claude-sonnet-4-6", hasDeferred: true }), "bridge");
   assert.equal(resolveDeferralMode({ providerId: "openai", model: "gpt-5.4", hasDeferred: true }), "bridge");
   assert.equal(resolveDeferralMode({ providerId: "acp", model: "default", hasDeferred: true }), "bridge");
 
-  // Workspace prepareTurnTools: Copilot native deferral sets defer: "never" vs "auto" and emits NO bridge tools
+  // Workspace prepareTurnTools: Copilot defaults to "all" (eager, cache-stable)
+  const copilotDefault = ws.prepareTurnTools(bot, chat, run, null, { provider: { id: "copilot" }, model: "gpt-5.4" });
+  assert.equal(copilotDefault.mode, "all");
+  assert.ok(!copilotDefault.exposed.some((x) => x.defer === "auto"), "Copilot default loads all tools eagerly");
+
+  // Workspace prepareTurnTools: Copilot opt-in native deferral sets defer: "never" vs "auto" and emits NO bridge tools
+  ws.state.settings = { ...ws.state.settings, ...deferOptIn };
   const copilotPrep = ws.prepareTurnTools(bot, chat, run, null, { provider: { id: "copilot" }, model: "gpt-5.4" });
   assert.equal(copilotPrep.mode, "native-copilot");
   assert.equal(copilotPrep.deferredPromptLine, "");
@@ -470,11 +480,12 @@ test("native deferral (Copilot & Claude) vs bridge (Codex/Pi/OMP/keyed/ACP) with
   assert.equal(alwaysTool?.defer, "never");
   assert.equal(deferredTool?.defer, "auto");
 
-  // Workspace prepareTurnTools: Claude native deferral emits NO bridge tools, sets defer flags for MCP _meta
+  // Workspace prepareTurnTools: Claude opt-in native deferral emits NO bridge tools, sets defer flags for MCP _meta
   const claudePrep = ws.prepareTurnTools(bot, chat, run, null, { provider: { id: "claude" }, model: "claude-sonnet-4-6" });
   assert.equal(claudePrep.mode, "native-claude");
   assert.equal(claudePrep.deferredPromptLine, "");
   assert.ok(!claudePrep.exposed.some((x) => BRIDGE_TOOL_NAMES.has(x.name)), "no bridge tools in native Claude mode");
+  ws.state.settings = { ...defaultSettings };
 
   // Live ToolBridge MCP tools/list exposes _meta["anthropic/alwaysLoad"] (true for always, false for deferred)
   const tb = new ToolBridge();

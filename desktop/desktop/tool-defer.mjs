@@ -350,8 +350,11 @@ export function resolveDeferralMode({ providerId = "", model = null, settings = 
   if (override === "all") return "all";
   if (override !== "defer" && isSmallOrLocalModel(model, providerId)) return "all";
 
-  if (providerId === "copilot") return "native-copilot";
-  if (providerId === "claude") return "native-claude";
+  // Copilot and Claude Code native tool search mutate the active tool list mid-session,
+  // invalidating Anthropic prompt caches on every search. Load all tools up front by default;
+  // callers can still opt into native deferral explicitly via `modelToolLoading: { <model>: "defer" }`.
+  if (providerId === "copilot") return override === "defer" ? "native-copilot" : "all";
+  if (providerId === "claude") return override === "defer" ? "native-claude" : "all";
   // Codex app-server does not support per-tool deferral over MCP servers; Pi, OMP, keyed models,
   // OpenCode, and ACP all use the bridge.
   return "bridge";
