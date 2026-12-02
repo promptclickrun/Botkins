@@ -3041,7 +3041,11 @@ export class BrowserController {
       const out = { filled, missing };
       if (args?.submit) {
         out.submitted = res.submitted === true;
-        if (res.submitRefused === "cross_site_action" || res.submitRefused === "origin_changed") {
+        if (
+          res.submitRefused === "cross_site_action" ||
+          res.submitRefused === "origin_changed" ||
+          res.submitRefused === "formless"
+        ) {
           out.submitRefused = res.submitRefused;
         }
       }

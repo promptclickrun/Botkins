@@ -378,13 +378,17 @@ async function runExtensionSecureFillE2E(t, { viaRelay }) {
           });
         } else if (ask.tool === "secure.fill") {
           receivedSecureFills.push(JSON.parse(JSON.stringify(ask.args)));
+          const isFormlessProbe = ask.args.fields.some((f) => f.key === "formless_password");
           // Return only { filled, missing } (never echoing values), just like BrowserController.runSecureFill.
           void client.call("link.browser.answer", ask.id, {
             ok: true,
             result: {
               filled: ask.args.fields.map((f) => f.key),
               missing: [],
-              ...(ask.args.submit && { submitted: true }),
+              ...(ask.args.submit &&
+                (isFormlessProbe
+                  ? { submitted: false, submitRefused: "formless" }
+                  : { submitted: true })),
               leakedFieldIgnoredByHost: "should-be-stripped",
             },
           });
@@ -462,6 +466,20 @@ async function runExtensionSecureFillE2E(t, { viaRelay }) {
     { key: "LoginModel.Email", kind: "text", value: sentinelEmail },
     { key: "LoginModel.Password", kind: "password", value: sentinelPass },
   ]);
+
+  // Verify the host forwards submitRefused: "formless" across the Link boundary.
+  const formlessLinkRes = await host.secureFillBrowser(pairing.deviceId, {
+    tabId: 70,
+    origin: "https://portal.example.test",
+    fields: [{ key: "formless_password", kind: "password", value: "dummy-formless-pass" }],
+    submit: true,
+  });
+  assert.deepEqual(formlessLinkRes, {
+    filled: ["formless_password"],
+    missing: [],
+    submitted: false,
+    submitRefused: "formless",
+  });
 
   // Verify the host cleared pending asks and cached asks view for the extension immediately after completion.
   assert.deepEqual(host.browser.asksFor(pairing.deviceId), []);

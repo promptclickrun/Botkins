@@ -573,6 +573,19 @@ test("use_credential: approval flow, Always allow, Always deny, origin pinning, 
   assert.equal(resRefused.submitted, false);
   assert.equal(resRefused.submitRefused, "cross_site_action");
   assert.match(resRefused.message, /different site/);
+  nextSubmitOutcome = { submitted: false, submitRefused: "formless" };
+  const resFormless = JSON.parse(await tools.get("use_credential")({
+    credentialId: credId,
+    operation: "extension_fill",
+    destination: "https://scissorsscotch.com/login",
+    fields: [{ name: "password" }],
+    submit: true,
+  }));
+  assert.equal(resFormless.applied, true);
+  assert.deepEqual(resFormless.filled, ["password"]);
+  assert.equal(resFormless.submitted, false);
+  assert.equal(resFormless.submitRefused, "formless");
+  assert.match(resFormless.message, /outside a <form>/);
   cards.length = 1;
 
   // 3) Owner chooses "remember" (Always allow for this site) -> next call runs with NO card!

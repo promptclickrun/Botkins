@@ -1200,7 +1200,7 @@ test(
 );
 
 test(
-  "snapshot and secureFill match LinkedIn-style nameless, formless inputs by autocomplete, id, and semantic aliases while preserving password type checks",
+  "snapshot and secureFill match LinkedIn-style nameless, formless inputs and refuse auto-submit with submitRefused: formless",
   { skip: !chromeBin ? "No Chromium/Chrome binary available on this host" : false },
   async () => {
     const driverCode = readFileSync(driverBundlePath, "utf8");
@@ -1212,12 +1212,25 @@ test(
       </div>
       <script>
         window.__clicks = 0;
+        window.__enters = 0;
         document.getElementById("signin-btn").addEventListener("click", () => { window.__clicks++; });
+        document.getElementById("_R_p4ssw0rd998877_").addEventListener("keydown", (e) => { if (e.key === "Enter") window.__enters++; });
       </script>
     </body></html>`;
-    const server = http.createServer((_req, res) => {
+    const mixedHtml = `<!doctype html><html><body>
+      <form id="partial-form" action="/login">
+        <input id="u" name="username" type="text" />
+        <button id="partial-submit" type="submit">Sign in</button>
+      </form>
+      <input id="p" name="password" type="password" />
+      <script>
+        window.__submits = 0;
+        document.getElementById("partial-form").addEventListener("submit", (e) => { e.preventDefault(); window.__submits++; });
+      </script>
+    </body></html>`;
+    const server = http.createServer((req, res) => {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(html);
+      res.end((req.url || "").startsWith("/mixed") ? mixedHtml : html);
     });
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     const origin = `http://127.0.0.1:${server.address().port}`;
@@ -1242,7 +1255,7 @@ test(
       assert.equal(passEl.autocomplete, "current-password");
       assert.equal(passEl.fieldKey, "current-password");
 
-      // 2) Fill via LinkedIn-style alias keys (session_key / session_password) and submit via formless button
+      // 2) Fill via LinkedIn-style alias keys with submit: true fills inputs but refuses formless auto-submit
       const resAlias = await browser.cdp.evalInContext(
         `window.__botkinsDomDriver.dispatch("secureFill", ${JSON.stringify({
           origin,
@@ -1257,29 +1270,83 @@ test(
       );
       assert.equal(resAlias.ok, true);
       assert.deepEqual(resAlias.filled, ["session_key", "session_password"]);
-      assert.equal(resAlias.submitted, true);
+      assert.equal(resAlias.submitted, false, "formless inputs must not be auto-submitted");
+      assert.equal(resAlias.submitRefused, "formless");
       assert.equal(resAlias.secretActive, true);
       assert.equal(JSON.stringify(resAlias).includes(SECRET), false);
 
       const vals1 = await browser.cdp.evalInContext(
-        `({ u: document.getElementById("_R_e3ppriejj35656j6_").value, p: document.getElementById("_R_p4ssw0rd998877_").value, clicks: window.__clicks })`,
+        `({ u: document.getElementById("_R_e3ppriejj35656j6_").value, p: document.getElementById("_R_p4ssw0rd998877_").value, clicks: window.__clicks, enters: window.__enters })`,
       );
-      assert.deepEqual(vals1, { u: "member@example.com", p: SECRET, clicks: 1 });
+      assert.deepEqual(vals1, { u: "member@example.com", p: SECRET, clicks: 0, enters: 0 });
 
-      // 3) Fill via autocomplete tokens directly
-      const resAuto = await browser.cdp.evalInContext(
-        `window.__botkinsDomDriver.dispatch("secureFill", ${JSON.stringify({
-          origin,
-          allowLocalHttp: true,
-          fields: [
-            { key: "username", kind: "text", value: "auto@example.com" },
-            { key: "current-password", kind: "password", value: SECRET },
-          ],
-        })})`,
-        { contextId },
-      );
-      assert.equal(resAuto.ok, true);
-      assert.deepEqual(resAuto.filled, ["username", "current-password"]);
+      // 3) BrowserController.runSecureFill forwards submitRefused: "formless" when submit: true and omits it when submit: false
+      const tab = {
+        id: 299,
+        windowId: 1,
+        title: "Formless Login",
+        url: `${origin}/login`,
+        active: true,
+        pinned: false,
+        groupId: -1,
+        incognito: false,
+        status: "complete",
+      };
+      globalThis.chrome = {
+        tabs: { query: async () => [tab], get: async () => tab, update: async (_id, patch) => Object.assign(tab, patch) },
+        windows: { update: async () => ({}) },
+        tabGroups: { query: async () => [] },
+        scripting: {
+          executeScript: async (injection) => {
+            if (injection.files) {
+              await browser.cdp.evalInContext(driverCode, { contextId });
+              return [{ frameId: 0, result: undefined }];
+            }
+            const fnSrc = injection.func.toString();
+            const argsJson = JSON.stringify(injection.args || []);
+            const result = await browser.cdp.evalInContext(`(${fnSrc})(...${argsJson})`, { contextId });
+            return [{ frameId: 0, result }];
+          },
+        },
+        debugger: { onDetach: { addListener: () => {} } },
+      };
+      const ctrl = new BrowserController({
+        getSettings: async () => ({ enabled: true, mode: "all", groupName: "Botkins", groupColor: "orange", pausedTabIds: [] }),
+      });
+      const ctrlRefused = await ctrl.runSecureFill({
+        tabId: 299,
+        origin,
+        allowLocalHttp: true,
+        fields: [
+          { key: "username", kind: "text", value: "ctrl@example.com" },
+          { key: "current-password", kind: "password", value: SECRET },
+        ],
+        submit: true,
+      });
+      assert.deepEqual(ctrlRefused, {
+        filled: ["username", "current-password"],
+        missing: [],
+        submitted: false,
+        submitRefused: "formless",
+      });
+      assert.equal(await browser.cdp.evalInContext(`window.__clicks`), 0);
+      assert.equal(await browser.cdp.evalInContext(`window.__enters`), 0);
+
+      const ctrlFillOnly = await ctrl.runSecureFill({
+        tabId: 299,
+        origin,
+        allowLocalHttp: true,
+        fields: [
+          { key: "username", kind: "text", value: "auto@example.com" },
+          { key: "current-password", kind: "password", value: SECRET },
+        ],
+        submit: false,
+      });
+      assert.deepEqual(ctrlFillOnly, {
+        filled: ["username", "current-password"],
+        missing: [],
+      });
+      assert.equal(ctrlFillOnly.submitRefused, undefined);
 
       // 4) Attempting to fill a password into the username field by ID must fail with password_type_mismatch
       const resMismatch = await browser.cdp.evalInContext(
@@ -1292,6 +1359,32 @@ test(
       );
       assert.equal(resMismatch.ok, false);
       assert.equal(resMismatch.code, "password_type_mismatch");
+
+      // 5) Mixed page (one input inside <form>, one outside <form>) also refuses submit with "formless"
+      await browser.navigate(`${origin}/mixed`);
+      const mixedTree = await browser.cdp.send("Page.getFrameTree");
+      const mixedIso = await browser.cdp.send("Page.createIsolatedWorld", {
+        frameId: mixedTree.frameTree.frame.id,
+        worldName: "botkins-mixed-formless",
+      });
+      await browser.cdp.evalInContext(driverCode, { contextId: mixedIso.executionContextId });
+      const resMixed = await browser.cdp.evalInContext(
+        `window.__botkinsDomDriver.dispatch("secureFill", ${JSON.stringify({
+          origin,
+          allowLocalHttp: true,
+          fields: [
+            { key: "username", kind: "text", value: "member@example.com" },
+            { key: "password", kind: "password", value: SECRET },
+          ],
+          submit: true,
+        })})`,
+        { contextId: mixedIso.executionContextId },
+      );
+      assert.equal(resMixed.ok, true);
+      assert.deepEqual(resMixed.filled, ["username", "password"]);
+      assert.equal(resMixed.submitted, false);
+      assert.equal(resMixed.submitRefused, "formless");
+      assert.equal(await browser.cdp.evalInContext(`window.__submits`), 0);
     } finally {
       await browser.close();
       server.close();

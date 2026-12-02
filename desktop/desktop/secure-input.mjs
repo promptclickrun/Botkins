@@ -40,6 +40,7 @@ export const FIELD_KEY_RE = /^[A-Za-z_](?:[A-Za-z0-9_-]|\.(?=[A-Za-z0-9_-])){0,1
 const SUBMIT_REFUSED_MESSAGES = {
   cross_site_action: "The form was filled but not submitted: its action posts to a different site than the approved page. Submit it yourself only if you trust that destination.",
   origin_changed: "The form was filled but not submitted: the tab left the approved page before submit.",
+  formless: "The fields were filled but not submitted: they are outside a <form>, so the extension cannot verify where submitting would send them. Submit the page yourself if you trust it.",
 };
 
 const SAFE_CHILD_ENV_KEYS = [

@@ -678,6 +678,28 @@ test(
       assert.equal(await browser.cdp.eval(`document.querySelector('#password').value`), secretPassword);
     }
 
+    // 4b. Formless login inputs are filled through the extension but never auto-submitted.
+    await navigateAndBind(`${trustedServer.origin}/page-linkedin-nameless`);
+    const formlessRes = JSON.parse(await badPathTools.get("use_credential")({
+      credentialId: credId,
+      operation: "extension_fill",
+      destination: `${trustedServer.origin}/page-linkedin-nameless`,
+      fields: [
+        { name: "username", source: "username" },
+        { name: "current-password", source: "value" },
+      ],
+      submit: true,
+    }));
+    assert.equal(formlessRes.applied, true);
+    assert.deepEqual(formlessRes.filled, ["username", "current-password"]);
+    assert.equal(formlessRes.submitted, false, "formless extension fill must not auto-submit");
+    assert.equal(formlessRes.submitRefused, "formless");
+    assert.match(formlessRes.message, /outside a <form>/);
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(await browser.cdp.eval(`window.__submissions.length`), 0);
+    assert.equal(await browser.cdp.eval(`document.getElementById('_R_e3ppriejj35656j6_').value`), "colt@scissorsscotch.com");
+    assert.equal(await browser.cdp.eval(`document.getElementById('_R_p4ssw0rd998877_').value`), secretPassword);
+
     // 5. A tab redirected to another origin is not a tab on the approved origin: nothing is filled.
     await navigateAndBind(`${trustedServer.origin}/redirect`);
     assert.ok((await browser.getUrl()).startsWith(evilServer.origin), "Expected 302 redirect to evil origin");

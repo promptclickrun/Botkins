@@ -268,7 +268,7 @@ const SAFE_PAYMENT_ERROR_MESSAGES = new Map([
   ["not_supported", "This checkout page does not support the requested payment method."],
 ]);
 const SECRET_ASK_TOOLS = new Set(["payment.cardFill", "payment.lptFill", "secure.fill"]);
-const SAFE_SUBMIT_REFUSALS = new Set(["cross_site_action", "origin_changed", "amount_mismatch", "total_unreadable", "no_submit_button"]);
+const SAFE_SUBMIT_REFUSALS = new Set(["cross_site_action", "origin_changed", "formless", "amount_mismatch", "total_unreadable", "no_submit_button"]);
 const SAFE_CARD_FILL_FIELDS = new Set([
   "number",
   "expiry",

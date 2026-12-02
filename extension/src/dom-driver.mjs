@@ -1671,7 +1671,8 @@ export function createDomDriver(win = globalThis) {
 
   // Where submitting the filled field would send it must be on the approved page's site
   // (same scheme and registrable domain): the form's action and every submitter's formaction.
-  // No form or no action submits to the page itself, which passes.
+  // Formless inputs are checked separately and refused from auto-submitting because the
+  // extension cannot pin requests triggered by page JavaScript.
   function secureSubmitDestinationOk(el, expectedOrigin) {
     const elDoc = el.ownerDocument;
     const elWin = getWin(el, win);
@@ -1686,41 +1687,22 @@ export function createDomDriver(win = globalThis) {
     return true;
   }
 
-  const FORMLESS_SUBMIT_RE = /^(sign\s*in|log\s*in|login|submit|continue|next)$/i;
-
-  function findFormlessSubmitButton(elDoc, elWin, expectedOrigin) {
-    if (!elDoc?.querySelectorAll) return null;
-    const controls = elDoc.querySelectorAll('button, input[type="submit"], input[type="button"], [role="button"]');
-    const matches = [];
-    for (const ctrl of controls) {
-      if (ctrl.disabled || !isElementVisible(ctrl, elWin)) continue;
-      const tag = secureTagOf(ctrl);
-      if (tag === "a" || tag === "area") continue;
-      const label = String(ctrl.innerText || ctrl.value || secureGetAttr(ctrl, "aria-label") || "").replace(/\s+/g, " ").trim();
-      if (!FORMLESS_SUBMIT_RE.test(label)) continue;
-      if (secureHasAttr(ctrl, "formaction") && !isSameSiteSubmitDestination(secureGetAttr(ctrl, "formaction"), elDoc, expectedOrigin)) continue;
-      if (secureFormOf(ctrl, elDoc, elWin) && !secureSubmitDestinationOk(ctrl, expectedOrigin)) continue;
-      matches.push(ctrl);
-    }
-    return matches.length === 1 ? matches[0] : null;
-  }
-
-  function secureSubmit(lastEl, expectedOrigin) {
+  function secureSubmit(lastEl) {
     const elDoc = lastEl.ownerDocument;
     const elWin = getWin(lastEl, win);
     const form = secureFormOf(lastEl, elDoc, elWin);
-    const submitBtn = form
-      ? secureSubmittersOf(form, elDoc, elWin).find((c) => !c.disabled && isElementVisible(c, elWin))
-      : findFormlessSubmitButton(elDoc, elWin, expectedOrigin);
+    if (!form) return false;
+    const submitBtn = secureSubmittersOf(form, elDoc, elWin).find((c) => !c.disabled && isElementVisible(c, elWin));
     if (submitBtn) {
       dispatchPointerClickSequence(submitBtn, elWin, null, false);
-      return;
+      return true;
     }
     const enterInit = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true, composed: true };
     const notPrevented = lastEl.dispatchEvent(makeKeyboardEvent(elWin, "keydown", enterInit));
     lastEl.dispatchEvent(makeKeyboardEvent(elWin, "keypress", { ...enterInit, charCode: 13 }));
     if (notPrevented && secureTagOf(lastEl) !== "textarea") dispatchSubmitOnForm(lastEl);
     lastEl.dispatchEvent(makeKeyboardEvent(elWin, "keyup", enterInit));
+    return true;
   }
 
   const PASSWORD_KEYS = new Set(["password", "current-password", "new-password", "pass", "passwd", "session_password"]);
@@ -1912,9 +1894,10 @@ export function createDomDriver(win = globalThis) {
           submitRefused = "origin_changed";
         } else if (!resolved.every((item) => secureSubmitDestinationOk(item.el, expectedOrigin))) {
           submitRefused = "cross_site_action";
+        } else if (!resolved.every((item) => Boolean(secureFormOf(item.el, item.el.ownerDocument, getWin(item.el, win))))) {
+          submitRefused = "formless";
         } else {
-          secureSubmit(lastEl, expectedOrigin);
-          submitted = true;
+          submitted = secureSubmit(lastEl);
         }
       }
 
