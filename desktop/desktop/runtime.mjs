@@ -343,6 +343,8 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
   const credentialGrants = new CredentialGrants({ dir: dataDir, onChange: () => notify() });
   const nativeBrowser = new NativeBrowserEngine({
     dataDir,
+    displayMode: () => workspace?.state?.settings?.nativeBrowserDisplay ?? "auto",
+    persist: () => workspace?.state?.settings?.nativeBrowserPersist !== false,
     saveScreenshot: (bytes, { chatId } = {}) => {
       const folder = chatId && /^[\w-]{1,80}$/.test(chatId) ? join(dataDir, "files", chatId) : join(dataDir, "browser-shots");
       mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -614,8 +616,17 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     setPreferences: (patch) => {
       const before = workspace.state.settings.background;
       const hadNativeBrowser = workspace.state.settings.nativeBrowser === true;
+      const prevNativeDisplay = workspace.state.settings.nativeBrowserDisplay ?? "auto";
+      const prevNativePersist = workspace.state.settings.nativeBrowserPersist !== false;
       workspace.setPreferences(patch);
-      if (hadNativeBrowser && workspace.state.settings.nativeBrowser !== true) {
+      const nextNativeDisplay = workspace.state.settings.nativeBrowserDisplay ?? "auto";
+      const nextNativePersist = workspace.state.settings.nativeBrowserPersist !== false;
+      if (
+        hadNativeBrowser &&
+        (workspace.state.settings.nativeBrowser !== true ||
+          nextNativeDisplay !== prevNativeDisplay ||
+          nextNativePersist !== prevNativePersist)
+      ) {
         void nativeBrowser.close().catch(() => {});
       }
       if (hadNativeBrowser !== (workspace.state.settings.nativeBrowser === true)) {
@@ -1457,6 +1468,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     computerUseStatus: () => workspace.computerUse.status(),
     requestComputerUsePermission: (permission) => workspace.computerUse.requestPermission(permission),
     nativeBrowserStatus: () => nativeBrowser.status({ enabled: workspace?.state?.settings?.nativeBrowser === true }),
+    clearNativeBrowserProfile: () => nativeBrowser.clearProfile(),
     // Live iOS Simulator / Android Emulator control (desktop/simulators.mjs). Local + paired Node Hosts.
     "simulators.status": (options) => workspace.simulators.status(options ?? {}),
     "simulators.install": () => workspace.simulators.installToolchain(),

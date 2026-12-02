@@ -8,10 +8,27 @@ import type { ComputerUseStatus, NativeBrowserStatus, State } from "./types";
 import "./records.css";
 import "./access.css";
 
-export function NativeBrowserSection({ enabled }: { enabled: boolean }) {
+const NATIVE_DISPLAY_OPTIONS: { value: "auto" | "visible" | "headless"; label: string }[] = [
+  { value: "auto", label: "Auto" },
+  { value: "visible", label: "Visible" },
+  { value: "headless", label: "Headless" },
+];
+
+export function NativeBrowserSection({
+  enabled,
+  displayMode = "auto",
+  persist = true,
+}: {
+  enabled: boolean;
+  displayMode?: "auto" | "visible" | "headless";
+  persist?: boolean;
+}) {
   const id = useId();
+  const persistId = useId();
   const [status, setStatus] = useState<NativeBrowserStatus | null>(null);
   const [busy, setBusy] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [clearNote, setClearNote] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     if (!window.botkins?.nativeBrowserStatus) return;
@@ -30,7 +47,35 @@ export function NativeBrowserSection({ enabled }: { enabled: boolean }) {
     const onFocus = () => void refresh();
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [enabled, refresh]);
+  }, [enabled, displayMode, persist, refresh]);
+
+  const setDisplay = async (next: "auto" | "visible" | "headless") => {
+    if (next === displayMode) return;
+    setClearNote(null);
+    await window.botkins.setPreferences({ nativeBrowserDisplay: next }).catch(() => {});
+    void refresh();
+  };
+
+  const clearData = async () => {
+    if (!window.botkins?.clearNativeBrowserProfile || clearing) return;
+    if (typeof window.confirm === "function" && !window.confirm("Clear built-in browser cookies, logins, and site data?")) {
+      return;
+    }
+    setClearing(true);
+    setClearNote(null);
+    try {
+      await window.botkins.clearNativeBrowserProfile();
+      setClearNote("Built-in browser data cleared.");
+      await refresh();
+    } catch {
+      setClearNote("Could not clear built-in browser data.");
+    } finally {
+      setClearing(false);
+    }
+  };
+
+  const activeVisible = status ? status.visible : displayMode === "visible";
+  const activePersistent = status ? status.persistent : persist;
 
   return (
     <section className="access-cua" aria-label="Built-in browser">
@@ -69,16 +114,70 @@ export function NativeBrowserSection({ enabled }: { enabled: boolean }) {
               or set BOTKINS_CHROMIUM_PATH.
             </p>
           ) : (
-            <div className="access-cua-notes">
-              <p className="access-cua-note">
-                {status.running
-                  ? `Running (${status.tabs} open ${status.tabs === 1 ? "tab" : "tabs"}) over private CDP pipe.`
-                  : "Ready (launches on demand over a private CDP pipe with a fresh temporary profile)."}
-              </p>
-              <p className="access-cua-note">
-                Public http(s) pages only. Private networks, downloads, and vault password fills stay blocked.
-              </p>
-            </div>
+            <>
+              <div className="access-cua-notes">
+                <p className="access-cua-note">
+                  {status.running
+                    ? `Running (${status.tabs} open ${status.tabs === 1 ? "tab" : "tabs"}, ${activeVisible ? "visible" : "headless"}, ${activePersistent ? "persistent profile" : "temporary profile"}) over private CDP pipe.`
+                    : `Ready (launches on demand ${activeVisible ? "visible on Screen" : "headless"} with ${activePersistent ? "a persistent Botkins profile" : "a temporary profile"}).`}
+                </p>
+                <p className="access-cua-note">
+                  Public http(s) pages only. Private networks, downloads, and Chromium password-save prompts stay blocked.
+                </p>
+              </div>
+
+              <div className="access-cua-perms">
+                <div className="access-cua-perm-row">
+                  <span>
+                    <strong>Display mode</strong>
+                    <small>Auto shows Chromium on Linux X11 Screen and runs headless on desktop.</small>
+                  </span>
+                  <div className="segmented set-choices" role="group" aria-label="Built-in browser display mode">
+                    {NATIVE_DISPLAY_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        aria-pressed={displayMode === opt.value}
+                        onClick={() => void setDisplay(opt.value)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="access-cua-perm-row">
+                  <label htmlFor={persistId} className="access-cua-label">
+                    <strong>Keep cookies and logins</strong>
+                    <small>Saved inside Botkins only; your personal browser profile is never touched.</small>
+                  </label>
+                  <Switch
+                    id={persistId}
+                    aria-label="Keep cookies and logins"
+                    checked={persist}
+                    onCheckedChange={(on) => {
+                      setClearNote(null);
+                      void window.botkins.setPreferences({ nativeBrowserPersist: on }).catch(() => {});
+                    }}
+                  />
+                </div>
+
+                <div className="access-cua-perm-row">
+                  <span>
+                    <strong>Built-in browser data</strong>
+                    <small>{clearNote ?? "Sign out of sites and clear cookies stored by Botkins."}</small>
+                  </span>
+                  <button
+                    type="button"
+                    className="ghost-btn"
+                    onClick={() => void clearData()}
+                    disabled={clearing}
+                  >
+                    {clearing ? "Clearing…" : "Clear built-in browser data"}
+                  </button>
+                </div>
+              </div>
+            </>
           )}
         </div>
       )}
@@ -207,7 +306,11 @@ export default function AccessSettings({ state }: { state: State }) {
   return (
     <div className="access-settings">
       <ComputerUseSection enabled={state.settings.computerUse === true} />
-      <NativeBrowserSection enabled={state.settings.nativeBrowser === true} />
+      <NativeBrowserSection
+        enabled={state.settings.nativeBrowser === true}
+        displayMode={state.settings.nativeBrowserDisplay ?? "auto"}
+        persist={state.settings.nativeBrowserPersist !== false}
+      />
       <DeviceSimulatorsSection
         enabled={state.settings.deviceSimulators === true}
         agentControl={state.settings.deviceSimulatorAgentControl === true}

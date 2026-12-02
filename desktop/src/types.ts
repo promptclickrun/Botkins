@@ -2473,6 +2473,8 @@ declare global {
       requestComputerUsePermission(kind: "accessibility" | "screenRecording"): Promise<ComputerUseStatus>;
       /** Built-in isolated Chromium browser availability and running status on this computer. */
       nativeBrowserStatus(): Promise<NativeBrowserStatus>;
+      /** Stop the built-in Chromium browser if running and delete its persistent profile data. */
+      clearNativeBrowserProfile(): Promise<{ cleared: boolean; reason?: string }>;
       /** Live iOS Simulator and Android Emulator host/node management ("simulators-v1"). */
       "simulators.status"(options?: { chatId?: string; force?: boolean }): Promise<SimulatorStatus>;
       "simulators.install"(options?: { chatId?: string }): Promise<SimulatorStatus>;
@@ -3508,6 +3510,9 @@ export type NativeBrowserStatus = {
   running: boolean;
   tabs: number;
   headless: boolean;
+  visible: boolean;
+  persistent: boolean;
+  displayMode: "auto" | "visible" | "headless";
   transport: string;
 };
 
@@ -3568,6 +3573,10 @@ export type Preferences = {
   computerUse?: boolean;
   /** Off by default: allows interactive owner-chat bots to browse public web pages with the built-in isolated Chromium engine. */
   nativeBrowser?: boolean;
+  /** Display mode for the built-in Chromium browser: "auto" (visible on Linux X11 Screen, headless elsewhere), "visible", or "headless". */
+  nativeBrowserDisplay?: "auto" | "visible" | "headless";
+  /** Keep cookies, logins, and site data in Botkins' built-in Chromium profile across restarts (default true). */
+  nativeBrowserPersist?: boolean;
   /** Off by default: live iOS Simulator & Android Emulator viewer and Node Host forwarding. */
   deviceSimulators?: boolean;
   /** Off by default: opt-in bot tools (simulator_list/open/screenshot/input/close) in attended owner chats only. */

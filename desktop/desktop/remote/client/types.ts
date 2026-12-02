@@ -1161,6 +1161,12 @@ export type Preferences = {
   /** The Default routines model ("routine-models-v1"): routines without their own use it before their bot's. */
   routineModel?: ModelChoice;
   appearance: Appearance;
+  /** Off by default: allows interactive owner-chat bots to browse public web pages with the built-in isolated Chromium engine. */
+  nativeBrowser?: boolean;
+  /** Display mode for the built-in Chromium browser: "auto" (visible on Linux X11 Screen, headless elsewhere), "visible", or "headless". */
+  nativeBrowserDisplay?: "auto" | "visible" | "headless";
+  /** Keep cookies, logins, and site data in Botkins' built-in Chromium profile across restarts (default true). */
+  nativeBrowserPersist?: boolean;
   foldTools: boolean;
   showThinking: boolean;
   foldThinking?: boolean;
@@ -2089,6 +2095,8 @@ export type Calls = {
   "artifacts.resolve"(query: { chatId: string; paths: string[] }): { items: (Artifact | null)[] };
   /** Clears the workspace cache. Chats, bots, panels and routines stay. Needs "maintenance-v1". */
   clearCache(): void;
+  /** Stops the built-in Chromium browser if running and deletes its persistent profile data. */
+  clearNativeBrowserProfile(): { cleared: boolean; reason?: string };
   /** Shows a test notification on the computer. Needs "maintenance-v1". */
   testNotification(): void;
   /** What the computer's vault holds, never a value. The phone reads only `redirectUrl`: the address a tool's own OAuth app registers. */

@@ -278,6 +278,7 @@ const POLICY = {
   exportUsageText: "owner",
   cacheInfo: "owner",
   clearCache: "owner",
+  clearNativeBrowserProfile: "owner",
   workspaceStats: "owner",
   workspacePrune: "owner",
   providerUsage: "owner",

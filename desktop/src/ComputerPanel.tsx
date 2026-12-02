@@ -50,7 +50,11 @@ export default function ComputerPanel({
       </div>
       <h3 className="group-label">What bots may do</h3>
       <ComputerUseSection enabled={state.settings.computerUse === true} />
-      <NativeBrowserSection enabled={state.settings.nativeBrowser === true} />
+      <NativeBrowserSection
+        enabled={state.settings.nativeBrowser === true}
+        displayMode={state.settings.nativeBrowserDisplay ?? "auto"}
+        persist={state.settings.nativeBrowserPersist !== false}
+      />
       <DeviceSimulatorsSection
         enabled={state.settings.deviceSimulators === true}
         agentControl={state.settings.deviceSimulatorAgentControl === true}

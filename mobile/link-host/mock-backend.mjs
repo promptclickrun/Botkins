@@ -5040,6 +5040,9 @@ export class MockBackend {
     clearCache() {
       this.cache = { bytes: 0, catalogs: 0 };
     },
+    clearNativeBrowserProfile() {
+      return { cleared: true };
+    },
     workspaceStats() {
       const runs = Array.isArray(this.state.runs) ? this.state.runs : [];
       const chats = Array.isArray(this.state.chats) ? this.state.chats : [];

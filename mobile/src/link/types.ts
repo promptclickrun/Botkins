@@ -1645,6 +1645,10 @@ export type Preferences = {
   computerUse?: boolean;
   /** Off by default: lets bots in interactive owner chats browse public web pages with the built-in isolated Chromium engine. */
   nativeBrowser?: boolean;
+  /** Display mode for the built-in Chromium browser: "auto" (visible on Linux X11 Screen, headless elsewhere), "visible", or "headless". */
+  nativeBrowserDisplay?: "auto" | "visible" | "headless";
+  /** Keep cookies, logins, and site data in Botkins' built-in Chromium profile across restarts (default true). */
+  nativeBrowserPersist?: boolean;
   /** Off by default: live iOS Simulator & Android Emulator viewer and Node Host forwarding. */
   deviceSimulators?: boolean;
   /** Off by default: opt-in bot tools (simulator_list/open/screenshot/input/close) in attended owner chats only. */
@@ -3138,6 +3142,8 @@ export type Calls = {
   "artifacts.resolve"(query: { chatId: string; paths: string[] }): { items: (Artifact | null)[] };
   /** Clears the workspace cache. Chats, bots, panels and routines stay. Needs "maintenance-v1". */
   clearCache(): void;
+  /** Stops the built-in Chromium browser if running and deletes its persistent profile data. */
+  clearNativeBrowserProfile(): { cleared: boolean; reason?: string };
   /** Shows a test notification on the computer. Needs "maintenance-v1". */
   testNotification(): void;
   /** What the computer's vault holds, never a value. The phone reads only `redirectUrl`: the address a tool's own OAuth app registers. */

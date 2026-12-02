@@ -56,17 +56,28 @@ export const BROWSER_TOOLS = [
   {
     name: "browser_open",
     readOnly: false,
-    description: "Opens a new tab in the person's Chromium browser at `url` (and adds it to the Botkins tab group when in Selected tabs mode). Returns the tab id, title, and url.",
-    parameters: object({ url: string, active: { ...boolean, description: "Focus the new tab (default true)." }, browser: targetBrowser }, ["url"]),
+    description: "Opens a new tab in the person's Chromium browser at `url` (and adds it to the Botkins tab group when in Selected tabs mode). Returns the tab id, title, and url, plus an optional snapshot when `snapshot: true`.",
+    parameters: object(
+      {
+        url: string,
+        active: { ...boolean, description: "Focus the new tab (default true)." },
+        snapshot: { ...boolean, description: "Include a browser_snapshot of the opened page in the same response (default false)." },
+        maxChars: { ...number, description: "Maximum visible text characters when `snapshot: true`." },
+        browser: targetBrowser,
+      },
+      ["url"],
+    ),
   },
   {
     name: "browser_navigate",
     readOnly: false,
-    description: "Navigates a tab to `url`, or goes `back`, `forward`, or `reload`. Waits briefly for the page load to settle.",
+    description: "Navigates a tab to `url`, or goes `back`, `forward`, or `reload`. Waits briefly for the page load to settle, and optionally returns a snapshot when `snapshot: true`.",
     parameters: object({
       tabId: targetTab,
       url: { ...string, description: "Full http(s) URL to navigate to." },
       action: { type: "string", enum: ["goto", "back", "forward", "reload"], description: "Navigation action (default goto when url is given)." },
+      snapshot: { ...boolean, description: "Include a browser_snapshot after navigation settles (default false)." },
+      maxChars: { ...number, description: "Maximum visible text characters when `snapshot: true`." },
       browser: targetBrowser,
     }),
   },

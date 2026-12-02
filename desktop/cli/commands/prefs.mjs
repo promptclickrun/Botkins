@@ -47,6 +47,8 @@ const KEYS = [
   ["teamwork", "on | off", "Bots may ask each other for help from a chat"],
   ["selfImprovement", "on | off", "Bots learn from your corrections and their own failures (each bot's own switch is `botkins bots learning`)"],
   ["nativeBrowser", "on | off", "Allow interactive owner chats to use the built-in isolated Chromium browser"],
+  ["nativeBrowserDisplay", "auto | visible | headless", "How the built-in Chromium browser displays (auto shows on Linux X11 Screen, headless elsewhere)"],
+  ["nativeBrowserPersist", "on | off", "Keep cookies, logins, and site data in the built-in Chromium profile across restarts"],
   ["deviceSimulators", "on | off", "Run and interact with local or Node Host iOS/Android simulators in the chat side pane"],
   ["deviceSimulatorAgentControl", "on | off", "Allow interactive owner-chat bots to inspect and interact with device simulators"],
   ["selfImprovementMaxChanges", "1 to 10 | default", "Changes one self-improvement review may make, for bots without their own number (default 3)"],
@@ -473,10 +475,28 @@ const workspaceGroup = {
   },
 };
 
+const browserGroup = {
+  summary: "Manage the built-in Chromium browser profile",
+  commands: {
+    "clear-profile": {
+      summary: "Clear saved cookies, logins, and site data from the built-in Chromium profile",
+      usage: "botkins browser clear-profile [--yes]",
+      options: YES,
+      details: "Stops the built-in Chromium browser if it is running and deletes its persistent profile folder. Your personal Chrome or Edge profile is never touched.",
+      async run(context) {
+        if (context.args.length) throw usage("This command takes no arguments.");
+        if (!(await confirm(context, "Clear built-in browser data (cookies, logins, and site storage)?"))) return EXIT.failed;
+        context.print(await context.client.call("browser.clearProfile"), () => "Built-in browser data cleared.");
+      },
+    },
+  },
+};
+
 export const prefsCommands = {
   preferences,
   usage: usageGroup,
   cache: cacheGroup,
+  browser: browserGroup,
   workspace: workspaceGroup,
   "mac-tools": macGroup,
 };

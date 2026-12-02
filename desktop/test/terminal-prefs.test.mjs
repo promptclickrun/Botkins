@@ -483,7 +483,7 @@ test("the commands are in `botkins help --json`, and the lists of the command li
   const { botkins } = await service(t);
   const help = (await botkins(["help", "--json"])).json();
   const area = (name) => help.areas.find((entry) => entry.name === name);
-  for (const [name, verbs] of Object.entries({ preferences: ["show", "set", "harnesses"], usage: ["show", "export"], cache: ["show", "clear"], workspace: ["migrate", "status", "export", "stats", "prune"], "mac-tools": ["status", "set"] })) {
+  for (const [name, verbs] of Object.entries({ preferences: ["show", "set", "harnesses"], usage: ["show", "export"], cache: ["show", "clear"], browser: ["clear-profile"], workspace: ["migrate", "status", "export", "stats", "prune"], "mac-tools": ["status", "set"] })) {
     assert.deepEqual(area(name).commands.map((command) => command.path[1]), verbs, name);
     for (const command of area(name).commands) assert.match(command.usage, /^botkins /);
   }
@@ -492,8 +492,8 @@ test("the commands are in `botkins help --json`, and the lists of the command li
   assert.deepEqual(set.options.map((option) => option.name), ["--file", "--yes"]);
   assert.equal(set.asks, "--yes");
   // The commands that ask a person first, by the flag that answers (what the fixed list of test/terminal-coverage.test.mjs needs).
-  const asking = help.areas.flatMap((entry) => (["preferences", "usage", "cache", "workspace", "mac-tools"].includes(entry.name) ? entry.commands : [])).filter((command) => command.asks).map((command) => command.command + " " + command.asks);
-  assert.deepEqual(asking.sort(), ["cache clear --yes", "mac-tools set --yes", "preferences set --yes", "usage export --yes", "workspace prune --yes"]);
+  const asking = help.areas.flatMap((entry) => (["preferences", "usage", "cache", "browser", "workspace", "mac-tools"].includes(entry.name) ? entry.commands : [])).filter((command) => command.asks).map((command) => command.command + " " + command.asks);
+  assert.deepEqual(asking.sort(), ["browser clear-profile --yes", "cache clear --yes", "mac-tools set --yes", "preferences set --yes", "usage export --yes", "workspace prune --yes"]);
   // `--help` lists every key, with what it takes.
   const text = (await botkins(["preferences", "set", "--help"])).out;
   for (const name of Object.keys(PREFERENCES)) assert.ok(text.includes("  " + name.padEnd(Math.max(...Object.keys(PREFERENCES).map((key) => key.length))) + "  "), name);
@@ -501,7 +501,25 @@ test("the commands are in `botkins help --json`, and the lists of the command li
   assert.deepEqual(PREFERENCE_KEYS, Object.keys(PREFERENCES));
   // The Mac tools are the service's.
   assert.deepEqual(Object.keys(MAC_TOOL_NAMES), ["imessage", "mail"]);
-  assert.deepEqual(Object.keys(prefsCommands), ["preferences", "usage", "cache", "workspace", "mac-tools"]);
+  assert.deepEqual(Object.keys(prefsCommands), ["preferences", "usage", "cache", "browser", "workspace", "mac-tools"]);
+});
+
+test("preferences and CLI: nativeBrowserDisplay, nativeBrowserPersist, and browser clear-profile", { skip }, async (t) => {
+  const { botkins, workspace } = await service(t);
+  assert.equal((await botkins(["preferences", "show", "nativeBrowserDisplay"])).out, "auto\n");
+  assert.equal((await botkins(["preferences", "show", "nativeBrowserPersist"])).out, "on\n");
+  assert.equal((await botkins(["preferences", "set", "nativeBrowserDisplay", "visible"])).exit, 0);
+  assert.equal(workspace.state.settings.nativeBrowserDisplay, "visible");
+  assert.equal((await botkins(["preferences", "set", "nativeBrowserPersist", "off"])).exit, 0);
+  assert.equal(workspace.state.settings.nativeBrowserPersist, false);
+  const bad = await botkins(["preferences", "set", "nativeBrowserDisplay", "floating"]);
+  assert.notEqual(bad.exit, 0);
+  // browser clear-profile asks first when not given --yes
+  const needsYes = await botkins(["browser", "clear-profile"]);
+  assert.equal(needsYes.exit, 2);
+  const cleared = await botkins(["browser", "clear-profile", "--yes", "--json"]);
+  assert.equal(cleared.exit, 0);
+  assert.equal(cleared.json().cleared, true);
 });
 
 test("preferences: autoSummarize takes off or 5 to 30 turns", { skip }, async (t) => {

@@ -529,6 +529,7 @@ for (const name of [
   "computerUseStatus",
   "requestComputerUsePermission",
   "nativeBrowserStatus",
+  "clearNativeBrowserProfile",
   "simulators.status",
   "simulators.install",
   "simulators.hosts",
