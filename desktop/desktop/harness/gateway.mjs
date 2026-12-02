@@ -23,7 +23,8 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { assemble, ClaudePool, claudeTurn, PlanError } from "./claude.mjs";
+import { assemble, ClaudePool, claudeTurn, PlanError, sessionIdFor } from "./claude.mjs";
+import { ClaudeDeferralRegistry } from "./claude-defer.mjs";
 import { ClaudeRelay } from "./claude-relay.mjs";
 import { chatgptTurn, completeOutput } from "./chatgpt.mjs";
 import { COPILOT_ENDPOINTS, copilotBody, copilotHeaders, copilotUrl } from "./copilot.mjs";
@@ -45,15 +46,32 @@ export class Gateway {
    * @param options.settleMs How long such a run must have waited before it takes a request (tests pass 0).
    * @param options.fetch, options.launch  For tests.
    */
-  constructor({ chatgpt = null, claude = null, keyed = () => null, copilot = () => null, opencode = () => null, speedTier = async () => undefined, version = "", fetch: fetcher = globalThis.fetch, launch, waiting = 2, settleMs, log = () => {} } = {}) {
+  constructor({ chatgpt = null, claude = null, keyed = () => null, copilot = () => null, opencode = () => null, speedTier = async () => undefined, version = "", fetch: fetcher = globalThis.fetch, launch, waiting = 2, settleMs, claudeDeferral = {}, log = () => {} } = {}) {
     Object.assign(this, { chatgpt, claude, keyed, copilot, opencode, speedTier, version, fetch: fetcher, launch, log });
     // Loopback relay stabilizing Claude Code's outbound POST /v1/messages request bodies for prompt caching.
     this.relay = claude ? new ClaudeRelay({ log }) : null;
+    // Per-session cache-safe tool deferral registry for the Claude gateway path.
+    this.claudeDeferral = new ClaudeDeferralRegistry(claudeDeferral);
     // Runs of Claude Code that have finished starting, so a reply begins at once and doesn't stop in its middle.
     this.pool = claude && waiting > 0 ? new ClaudePool({ size: waiting, relay: this.relay, log, ...(settleMs !== undefined && { settleMs }), ...(launch && { launch }) }) : null;
     this.secret = randomBytes(24).toString("base64url");
     this.server = null;
     this.listening = null;
+  }
+
+  /** Updates per-session Claude tool deferral policy (always/deferred/disabled tools, enabled flag, usage). */
+  setClaudeSessionPolicy(sessionKey, policy) {
+    this.claudeDeferral.setPolicy(sessionKey, policy);
+  }
+
+  /** Clears per-session Claude tool deferral state when a chat restarts or is deleted. */
+  clearClaudeSession(sessionKey) {
+    this.claudeDeferral.clearSession(sessionKey);
+  }
+
+  /** Searches currently live deferred tools for a Claude gateway session (for client-side `tool_search`). */
+  searchClaudeTools(sessionKey, options = {}) {
+    return this.claudeDeferral.search(sessionKey, options);
   }
   /** Starts listening on first use. Resolves with the address ("http://127.0.0.1:<port>"). */
   start() {
@@ -157,12 +175,20 @@ export class Gateway {
         return await this.copilotRequest(copilotRoute[1], body, raw, request, response, gone.signal);
       }
       if (path === "/opencode/chat/completions") return await this.opencodeRequest(body, response, gone.signal);
-      const route = path.match(/^\/(chatgpt|claude)(?:\/(fast|ultrafast))?(\/.*)$/);
+      const route = path.match(/^\/(chatgpt|claude)(?:\/s\/([^/]+))?(?:\/(fast|ultrafast))?(\/.*)$/);
       if (route) {
-        const [, plan, speed, endpoint] = route;
+        const [, plan, rawSession, speed, endpoint] = route;
+        let sessionKey = null;
+        if (rawSession) {
+          try {
+            sessionKey = decodeURIComponent(rawSession);
+          } catch {
+            throw new PlanError(400, "invalid_request_error", "Invalid session identifier.");
+          }
+        }
         const tier = speed ? await this.speedTier(plan === "chatgpt" ? "codex" : "claude", body.model, speed).catch(() => undefined) : undefined;
-        if (plan === "chatgpt" && endpoint === "/responses") return await this.chatgptRequest(body, response, gone.signal, tier);
-        if (plan === "claude" && endpoint === "/v1/messages") return await this.claudeRequest(body, response, gone.signal, tier === "fast");
+        if (plan === "chatgpt" && !sessionKey && endpoint === "/responses") return await this.chatgptRequest(body, response, gone.signal, tier);
+        if (plan === "claude" && endpoint === "/v1/messages") return await this.claudeRequest(body, response, gone.signal, tier === "fast", sessionKey);
       }
       throw new PlanError(404, "not_found_error", "Not found");
     } catch (error) {
@@ -317,10 +343,15 @@ export class Gateway {
     });
   }
 
-  async claudeRequest(body, response, signal, fastMode) {
+  async claudeRequest(body, response, signal, fastMode, sessionKey = null) {
     if (!this.claude) throw new PlanError(503, "api_error", "Claude isn't set up on this computer.");
     const run = await this.claude();
-    const streaming = body.stream !== false;
+    const systemText = (Array.isArray(body?.system) ? body.system.map((block) => block?.text ?? "") : [typeof body?.system === "string" ? body.system : ""]).filter(Boolean).join("\n\n");
+    const firstMsg = Array.isArray(body?.messages) ? body.messages[0] ?? null : null;
+    const effectiveSession = sessionKey || sessionIdFor(systemText, firstMsg);
+    const prepared = this.claudeDeferral.prepareRequest(effectiveSession, body);
+    const outgoing = prepared.body;
+    const streaming = outgoing.stream !== false;
     const whole = assemble();
     let began = false;
     const emit = (event) => {
@@ -342,7 +373,7 @@ export class Gateway {
     };
     try {
       await this.relay?.start();
-      await claudeTurn(body, { ...run, fastMode, emit, signal, ended: finish, ...(this.relay && { relay: this.relay }), ...(this.pool && { pool: this.pool }), ...(this.launch && { launch: this.launch }) });
+      await claudeTurn(outgoing, { ...run, fastMode, emit, signal, ended: finish, ...(this.relay && { relay: this.relay }), ...(this.pool && { pool: this.pool }), ...(this.launch && { launch: this.launch }) });
     } catch (error) {
       if (finished) return;
       // Before the reply began the failure is the answer; after, it ends the stream as Anthropic's own would.

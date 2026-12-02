@@ -288,7 +288,7 @@ export class Harness {
    * connections to the gateway and the models each plan offers, so a chat can change model
    * without a new session.
    */
-  async session(selection, route = HOST) {
+  async session(selection, route = HOST, { sessionId = null } = {}) {
     if (!selection || typeof selection !== "object" || typeof selection.model !== "string" || !selection.model.trim()) {
       throw new Error("No model selected for this session.");
     }
@@ -304,6 +304,7 @@ export class Harness {
     // have different speeds, and a speed change invalidates a warm harness connection.
     const speed = selection.fastMode;
     const speedPath = speed === "fast" || speed === "ultrafast" ? "/" + speed : "";
+    const claudeSessionPath = typeof sessionId === "string" && sessionId.trim() ? "/s/" + encodeURIComponent(sessionId.trim()) : "";
     const listed = (id) => {
       const list = catalog.filter((model) => model.provider === id && model.available !== false);
       // The chosen model is offered even when its provider's list couldn't be read just now.
@@ -333,9 +334,9 @@ export class Harness {
         ...Object.entries(PI_PLANS)
           .map(([id, each]) => ({ id, each, models: listed(id) }))
           .filter(({ models }) => models.length)
-          .map(({ each, models }) => ({
+          .map(({ id, each, models }) => ({
             name: each.name,
-            config: { name: each.title, baseUrl: base + each.path + (each.speed ? speedPath : ""), api: each.api, apiKey: this.gateway.secret, ...(each.api !== "anthropic-messages" && { authHeader: true }), models: models.map((model) => piModel(model, each.compat)) },
+            config: { name: each.title, baseUrl: base + each.path + (id === "claude" ? claudeSessionPath : "") + (each.speed ? speedPath : ""), api: each.api, apiKey: this.gateway.secret, ...(each.api !== "anthropic-messages" && { authHeader: true }), models: models.map((model) => piModel(model, each.compat)) },
           })),
         // Copilot's connections: Pi's own header carries this run's secret; the gateway signs the request.
         ...Object.entries(COPILOT_CONNECTIONS)
@@ -367,9 +368,9 @@ export class Harness {
       model: { model: selection.model, source: keyedOwner ? keySource() : plan.name, ...(selection.reasoningEffort && { reasoningEffort: selection.reasoningEffort }) },
       inference: {
         providers: [
-          ...Object.values(PLANS)
-            .filter((each) => named.has(each.name))
-            .map((each) => ({ name: each.name, type: each.type, ...(each.wireApi && { wireApi: each.wireApi }), baseUrl: base + each.path + (each.speed ? speedPath : ""), bearerToken: this.gateway.secret })),
+          ...Object.entries(PLANS)
+            .filter(([, each]) => named.has(each.name))
+            .map(([id, each]) => ({ name: each.name, type: each.type, ...(each.wireApi && { wireApi: each.wireApi }), baseUrl: base + each.path + (id === "claude" ? claudeSessionPath : "") + (each.speed ? speedPath : ""), bearerToken: this.gateway.secret })),
           ...groups.map((group) => ({ name: group.connection, type: "openai", wireApi: group.api, baseUrl: base + "/key/" + group.id, bearerToken: this.gateway.secret })),
         ],
         models,

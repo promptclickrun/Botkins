@@ -46,6 +46,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } fr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ClaudeRelay } from "./claude-relay.mjs";
+import { extractToolReferences, isSearchToolName, isServerTool } from "./claude-defer.mjs";
 import { createInterface } from "node:readline";
 
 /** The name Claude Code knows the runtime's tools under: "mcp__botkins__<tool>". */
@@ -143,15 +144,70 @@ export function toolSchema(schema) {
 /**
  * The conversation as the frames Claude Code reads on its input: every turn in order, with tool
  * names as Claude Code lists them. Turns of the same speaker in a row become one, as the API wants.
+ * Also rewrites native `tool_reference` blocks inside `tool_result.content` to native tool names
+ * and materializes `tool_reference` blocks from client-side `tool_search` results (strictly
+ * validated against `availableTools` so Anthropic never rejects a missing tool reference).
  */
-export function frames(messages, names = toolNames([])) {
+export function frames(messages, names = toolNames([]), { availableTools = null } = {}) {
+  const list = Array.isArray(messages) ? messages : [];
+  const searchToolUseIds = new Set();
+  for (const message of list) {
+    if (message?.role !== "assistant") continue;
+    for (const block of blocks(message?.content)) {
+      if (block?.type === "tool_use" && typeof block.id === "string" && isSearchToolName(block.name)) {
+        searchToolUseIds.add(block.id);
+      }
+    }
+  }
+
+  const normalizeToolResult = (block) => {
+    const content = block.content;
+    if (Array.isArray(content) && content.some((sub) => sub && typeof sub === "object" && sub.type === "tool_reference")) {
+      // Anthropic rejects `tool_result.content` that mixes `tool_reference` with `text` or other blocks
+      // (`400 Tool definitions/code execution functions cannot be mixed with other content`).
+      const validRefs = [];
+      const unavailable = [];
+      for (const sub of content) {
+        if (!sub || typeof sub !== "object") continue;
+        const { cache_control: _c, ...clean } = sub;
+        if (clean.type !== "tool_reference" || typeof clean.tool_name !== "string") continue;
+        const rawName = clean.tool_name.startsWith(PREFIX) ? names.original(clean.tool_name) : clean.tool_name;
+        if (availableTools && !availableTools.has(rawName)) {
+          unavailable.push(rawName);
+          continue;
+        }
+        validRefs.push({ ...clean, tool_name: names.native(rawName) });
+      }
+      if (validRefs.length) return { ...block, content: validRefs };
+      return {
+        ...block,
+        content: unavailable.length
+          ? unavailable.map((rawName) => ({ type: "text", text: `[Tool unavailable: ${rawName}]` }))
+          : [{ type: "text", text: "[No matching tools available]" }],
+      };
+    }
+    if (typeof block.tool_use_id === "string" && searchToolUseIds.has(block.tool_use_id) && block.is_error !== true) {
+      const refs = extractToolReferences(content).filter((name) => !availableTools || availableTools.has(name));
+      if (refs.length) {
+        // Pure `tool_reference` array only: Anthropic forbids mixing text and `tool_reference` in one `tool_result`.
+        return {
+          ...block,
+          content: refs.map((ref) => ({ type: "tool_reference", tool_name: names.native(ref) })),
+        };
+      }
+    }
+    return block;
+  };
+
   const out = [];
-  for (const message of Array.isArray(messages) ? messages : []) {
+  for (const message of list) {
     const role = message?.role === "assistant" ? "assistant" : "user";
     const content = blocks(message?.content).map((block) => {
       // Where the cache breaks is Claude Code's to decide for its own request.
       const { cache_control: _cache, ...rest } = block ?? {};
-      return rest.type === "tool_use" && typeof rest.name === "string" ? { ...rest, name: names.native(rest.name) } : rest;
+      if (rest.type === "tool_use" && typeof rest.name === "string") return { ...rest, name: names.native(rest.name) };
+      if (rest.type === "tool_result") return normalizeToolResult(rest);
+      return rest;
     });
     if (!content.length) continue;
     if (out.at(-1)?.type === role) out.at(-1).message.content.push(...content);
@@ -160,6 +216,30 @@ export function frames(messages, names = toolNames([])) {
   if (out.at(-1)?.type !== "user") throw new PlanError(400, "invalid_request_error", "A request to a Claude plan has to end with the person's turn or a tool's result.");
   return out;
 }
+
+/** Collects `tool_use_id -> content` for every `tool_result` containing `tool_reference` blocks across all turns. */
+export function collectToolReferenceResults(turns) {
+  const out = new Map();
+  for (const frame of Array.isArray(turns) ? turns : []) {
+    if (frame?.type !== "user") continue;
+    const content = frame.message?.content;
+    if (!Array.isArray(content)) continue;
+    for (const block of content) {
+      if (
+        block?.type === "tool_result" &&
+        typeof block.tool_use_id === "string" &&
+        Array.isArray(block.content) &&
+        block.content.some((sub) => sub && typeof sub === "object" && sub.type === "tool_reference")
+      ) {
+        out.set(block.tool_use_id, block.content);
+      }
+    }
+  }
+  return out;
+}
+
+/** Anthropic server tools (e.g. `tool_search_tool_bm25_20251119`) passed through verbatim. */
+export const serverToolsOf = (tools) => (Array.isArray(tools) ? tools : []).filter(isServerTool);
 
 /** The runtime's tools as the tool server lists them. A tool without a name or a schema isn't one Claude Code can be told about. */
 export const listedTools = (tools, names = toolNames(tools)) =>
@@ -188,7 +268,7 @@ export const listedTools = (tools, names = toolNames(tools)) =>
  *                  server; the runtime's own tools have long ones that say how to use them.
  * Sampling controls (temperature, top_p) are left out: a plan's models refuse them.
  */
-export function extraBody(body, listed) {
+export function extraBody(body, listed, serverTools = []) {
   const out = {};
   const thinking = body?.thinking;
   if (thinking && typeof thinking === "object" && typeof thinking.type === "string") {
@@ -205,14 +285,17 @@ export function extraBody(body, listed) {
   }
   if (Number.isInteger(body?.max_tokens) && body.max_tokens > 0) out.max_tokens = body.max_tokens;
   if (Array.isArray(body?.stop_sequences) && body.stop_sequences.length && body.stop_sequences.every((stop) => typeof stop === "string" && stop)) out.stop_sequences = body.stop_sequences;
-  if (listed.length)
-    out.tools = listed.map((tool) => ({
-      name: PREFIX + tool.name,
-      description: tool.description,
-      input_schema: tool.parameters,
-      ...(tool.defer_loading === true && { defer_loading: true }),
-      ...(Array.isArray(tool.input_examples) && tool.input_examples.length && { input_examples: tool.input_examples }),
-    }));
+  if (listed.length || serverTools.length)
+    out.tools = [
+      ...listed.map((tool) => ({
+        name: PREFIX + tool.name,
+        description: tool.description,
+        input_schema: tool.parameters,
+        ...(tool.defer_loading === true && { defer_loading: true }),
+        ...(Array.isArray(tool.input_examples) && tool.input_examples.length && { input_examples: tool.input_examples }),
+      })),
+      ...serverTools,
+    ];
   return out;
 }
 
@@ -790,12 +873,16 @@ export async function claudeTurn(body, { file, fastMode, env, cwd, bridge, emit,
   if (!file) throw new PlanError(503, "api_error", "Claude Code isn't installed. Install it from https://code.claude.com/docs/en/setup, then sign in under Settings › Model providers.");
   if (typeof body?.model !== "string" || !body.model) throw new PlanError(400, "invalid_request_error", "No model was named.");
   const names = toolNames(body.tools);
-  const turns = frames(body.messages, names);
-  const queried = turns.at(-1).message.content;
-  const system = (Array.isArray(body.system) ? body.system.map((block) => block?.text ?? "") : [typeof body.system === "string" ? body.system : ""]).filter(Boolean).join("\n\n");
   const tools = listedTools(body.tools, names);
+  const serverTools = serverToolsOf(body.tools);
+  const availableTools = new Set(tools.map((tool) => names.original(PREFIX + tool.name)));
+  const turns = frames(body.messages, names, { availableTools });
+  const queried = turns.at(-1).message.content;
+  const toolReferences = collectToolReferenceResults(turns);
+  const relayOpts = toolReferences.size ? { toolReferences } : undefined;
+  const system = (Array.isArray(body.system) ? body.system.map((block) => block?.text ?? "") : [typeof body.system === "string" ? body.system : ""]).filter(Boolean).join("\n\n");
   mkdirSync(cwd, { recursive: true });
-  const extra = extraBody(body, tools);
+  const extra = extraBody(body, tools, serverTools);
   const maxTokens = Number.isInteger(body.max_tokens) && body.max_tokens > 0 ? body.max_tokens : 0;
   const effort = body.output_config?.effort;
   const where = { file, env, cwd };
@@ -855,7 +942,7 @@ export async function claudeTurn(body, { file, fastMode, env, cwd, bridge, emit,
           pool.ensure({ ...where, model: body.model });
           await handOver(waiting, { system, endpoint: await listing(), extra, fastMode, effort, maxTokens, model: body.model, within: handoverMs });
         }
-        if (runId) activeRelay?.setQueried(runId, queried);
+        if (runId) activeRelay?.setQueried(runId, queried, relayOpts);
         read = waiting.read;
         stderr = () => waiting.stderr;
       } catch (error) {
@@ -885,7 +972,7 @@ export async function claudeTurn(body, { file, fastMode, env, cwd, bridge, emit,
       if (activeRelay?.baseUrl) {
         const opened = activeRelay.openRun(env?.ANTHROPIC_BASE_URL, env);
         runId = opened.runId;
-        activeRelay.setQueried(runId, queried);
+        activeRelay.setQueried(runId, queried, relayOpts);
         environment.ANTHROPIC_BASE_URL = opened.url;
       }
       Object.assign(environment, thinkingLevel(effort));
