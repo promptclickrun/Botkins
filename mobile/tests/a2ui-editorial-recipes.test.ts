@@ -106,10 +106,10 @@ function loadMobileSurface(opts: { width?: number; onPatch?: (...args: unknown[]
   }) as { A2uiSurface: (props: { surface: A2uiSurfaceData; chatId: string; rich?: boolean }) => unknown };
 }
 
-test("mobile link-host advertises catalogVersion 2 and renders editorial Text variants, Collapsible (zero-LLM + openPath), and Banner on 375pt viewport", async () => {
-  assert.equal(A2UI_BOTKINS_CATALOG_VERSION, 2);
+test("mobile link-host advertises catalogVersion >= 2 and renders editorial Text variants, Collapsible (zero-LLM + openPath), and Banner on 375pt viewport", async () => {
+  assert.ok(A2UI_BOTKINS_CATALOG_VERSION >= 2);
   const caps = getA2uiRendererCapabilities();
-  assert.equal(caps["1.0"].catalogVersion, 2);
+  assert.ok(caps["1.0"].catalogVersion >= 2);
   assert.ok(caps["1.0"].supportedCatalogIds.includes(A2UI_BOTKINS_CATALOG_ID));
 
   const actions: unknown[][] = [];

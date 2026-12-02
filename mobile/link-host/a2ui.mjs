@@ -12,7 +12,7 @@
 import { AVATAR_EXPRESSIONS, normalizeAvatarState } from "./avatar-activity.mjs";
 
 export const A2UI_VERSION = "1.0";
-export const A2UI_BOTKINS_CATALOG_VERSION = 2;
+export const A2UI_BOTKINS_CATALOG_VERSION = 3;
 export const A2UI_BASIC_CATALOG_ID = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 export const A2UI_BOTKINS_CATALOG_ID = "https://botkins.app/a2ui/catalog/v1.json";
 
@@ -82,6 +82,7 @@ export const A2UI_BOTKINS_COMPONENTS = new Set([
   "OptionList",
   "Collapsible",
   "Banner",
+  "QuestionCard",
 ]);
 
 export const A2UI_TEXT_VARIANTS = new Set([
@@ -865,6 +866,24 @@ const BOTKINS_COMPONENT_ALLOWED_PROPS = {
     "segments",
     "axisLabels",
   ]),
+  QuestionCard: new Set([
+    ...COMMON_PROPS,
+    "questions",
+    "activeIndex",
+    "answersPath",
+    "status",
+    "allowSkip",
+    "allowDismiss",
+    "backLabel",
+    "skipLabel",
+    "continueLabel",
+    "submitLabel",
+    "submittedTitle",
+    "submittedSubtitle",
+    "submitAction",
+    "dismissAction",
+    "confirm",
+  ]),
 };
 
 const NUTRITION_ROW_KEYS = new Set(["name", "amount", "dailyValue", "indent", "bold"]);
@@ -1323,6 +1342,74 @@ function validateBotkinsComponent(comp, where) {
         }
       }
       if (comp.axisLabels !== undefined) validateDynamic(comp.axisLabels, "stringList", `${where}.axisLabels`);
+      break;
+    case "QuestionCard":
+      if (comp.questions === undefined) throw new Error(`${where} (QuestionCard) requires "questions".`);
+      if (isPlainObject(comp.questions) && ("@path" in comp.questions || "@call" in comp.questions)) {
+        validateDynamic(comp.questions, "any", `${where}.questions`);
+      } else if (Array.isArray(comp.questions)) {
+        if (comp.questions.length < 1 || comp.questions.length > 12) {
+          throw new Error(`${where} (QuestionCard) questions must contain 1 to 12 items.`);
+        }
+        const seenQIds = new Set();
+        comp.questions.forEach((q, qIdx) => {
+          const qw = `${where}.questions[${qIdx}]`;
+          if (!isPlainObject(q)) throw new Error(`${qw} must be an object.`);
+          for (const k of Object.keys(q)) {
+            if (!["id", "prompt", "description", "options", "allowCustom", "customPlaceholder", "skippable"].includes(k)) {
+              throw new Error(`${qw} has unknown property "${k}".`);
+            }
+          }
+          if (typeof q.id !== "string" || !q.id.trim()) throw new Error(`${qw}.id must be a non-empty string.`);
+          if (seenQIds.has(q.id)) throw new Error(`${qw}.id "${q.id}" is duplicated.`);
+          seenQIds.add(q.id);
+          if (q.prompt === undefined) throw new Error(`${qw} requires "prompt".`);
+          validateDynamic(q.prompt, "string", `${qw}.prompt`);
+          if (q.description !== undefined) validateDynamic(q.description, "string", `${qw}.description`);
+          if (q.allowCustom !== undefined && typeof q.allowCustom !== "boolean") {
+            throw new Error(`${qw}.allowCustom must be a boolean.`);
+          }
+          if (q.customPlaceholder !== undefined) validateDynamic(q.customPlaceholder, "string", `${qw}.customPlaceholder`);
+          if (q.skippable !== undefined && typeof q.skippable !== "boolean") {
+            throw new Error(`${qw}.skippable must be a boolean.`);
+          }
+          if (!Array.isArray(q.options) || q.options.length < 1 || q.options.length > 9) {
+            throw new Error(`${qw}.options must be an array of 1 to 9 options.`);
+          }
+          const seenOptIds = new Set();
+          q.options.forEach((opt, oIdx) => {
+            const ow = `${qw}.options[${oIdx}]`;
+            if (!isPlainObject(opt)) throw new Error(`${ow} must be an object.`);
+            for (const k of Object.keys(opt)) {
+              if (!["id", "label", "description", "badge"].includes(k)) {
+                throw new Error(`${ow} has unknown property "${k}".`);
+              }
+            }
+            if (typeof opt.id !== "string" || !opt.id.trim()) throw new Error(`${ow}.id must be a non-empty string.`);
+            if (seenOptIds.has(opt.id)) throw new Error(`${ow}.id "${opt.id}" is duplicated.`);
+            seenOptIds.add(opt.id);
+            if (opt.label === undefined) throw new Error(`${ow} requires "label".`);
+            validateDynamic(opt.label, "string", `${ow}.label`);
+            if (opt.description !== undefined) validateDynamic(opt.description, "string", `${ow}.description`);
+            if (opt.badge !== undefined) validateDynamic(opt.badge, "string", `${ow}.badge`);
+          });
+        });
+      } else {
+        throw new Error(`${where} (QuestionCard) questions must be an array (1-12 items) or dynamic binding.`);
+      }
+      if (comp.activeIndex !== undefined) validateDynamic(comp.activeIndex, "number", `${where}.activeIndex`);
+      if (comp.answersPath !== undefined && (typeof comp.answersPath !== "string" || !comp.answersPath.startsWith("/"))) {
+        throw new Error(`${where} (QuestionCard) answersPath must be a JSON Pointer starting with "/".`);
+      }
+      if (comp.status !== undefined) validateDynamic(comp.status, "string", `${where}.status`);
+      if (comp.allowSkip !== undefined) validateDynamic(comp.allowSkip, "boolean", `${where}.allowSkip`);
+      if (comp.allowDismiss !== undefined) validateDynamic(comp.allowDismiss, "boolean", `${where}.allowDismiss`);
+      for (const lblKey of ["backLabel", "skipLabel", "continueLabel", "submitLabel", "submittedTitle", "submittedSubtitle"]) {
+        if (comp[lblKey] !== undefined) validateDynamic(comp[lblKey], "string", `${where}.${lblKey}`);
+      }
+      if (comp.submitAction !== undefined) validateAction(comp.submitAction, `${where}.submitAction`);
+      if (comp.dismissAction !== undefined) validateAction(comp.dismissAction, `${where}.dismissAction`);
+      if (comp.confirm !== undefined) validateActionConfirm(comp.confirm, where);
       break;
   }
 }
@@ -3453,6 +3540,41 @@ export function summarizeA2uiSurface(surface) {
             .filter(Boolean)
             .slice(0, 6);
           if (segLabels.length) lines.push(segLabels.join(" · "));
+        }
+        break;
+      }
+      case "QuestionCard": {
+        const rawQuestions = resolveDynamicValue(c.questions, data, ctx);
+        const questions = Array.isArray(rawQuestions) ? rawQuestions.filter(isPlainObject).slice(0, 12) : [];
+        const status = c.status !== undefined ? resolveDynamicString(c.status, data, ctx).trim().toLowerCase() : "pending";
+        if (status === "submitted") {
+          const title = c.submittedTitle !== undefined ? resolveDynamicString(c.submittedTitle, data, ctx).trim() : "Answers sent";
+          if (title) lines.push(title);
+        } else if (questions.length > 0) {
+          questions.forEach((q, idx) => {
+            const prompt = q.prompt !== undefined ? resolveDynamicString(q.prompt, data, ctx).trim() : "";
+            const optLabels = Array.isArray(q.options)
+              ? q.options
+                  .filter(isPlainObject)
+                  .slice(0, 9)
+                  .map((o) => resolveDynamicString(o.label, data, ctx).trim())
+                  .filter(Boolean)
+              : [];
+            if (prompt) {
+              const prefix = questions.length > 1 ? `${idx + 1}/${questions.length} ` : "";
+              lines.push(optLabels.length ? `${prefix}${prompt} (${optLabels.join(", ")})` : `${prefix}${prompt}`);
+            }
+          });
+        }
+        if (c.submitAction && status !== "submitted") {
+          actions.push({
+            componentId: `${c.id}:submit`,
+            label: c.submitLabel !== undefined ? resolveDynamicString(c.submitLabel, data, ctx).trim() : "Send",
+            variant: "primary",
+            action: c.submitAction,
+            scopePath: ctx.scopePath || "",
+            itemIndex: ctx.itemIndex,
+          });
         }
         break;
       }

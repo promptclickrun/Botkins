@@ -656,6 +656,11 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
   const [stagedSheetValue, setStagedSheetValue] = useState<Record<string, string>>({});
   const [localDeckIndex, setLocalDeckIndex] = useState<Record<string, number>>({});
   const [localDeckStatus, setLocalDeckStatus] = useState<Record<string, string>>({});
+  const [localQuestionStep, setLocalQuestionStep] = useState<Record<string, number>>({});
+  const [localQuestionAnswers, setLocalQuestionAnswers] = useState<
+    Record<string, Record<string, { optionId?: string; customText?: string }>>
+  >({});
+  const [localQuestionStatus, setLocalQuestionStatus] = useState<Record<string, string>>({});
   const [localCollapsibleOpen, setLocalCollapsibleOpen] = useState<Record<string, boolean>>({});
   const [deckReviewMode, setDeckReviewMode] = useState<Record<string, boolean>>({});
   const [deckWidths, setDeckWidths] = useState<Record<string, number>>({});
@@ -747,6 +752,9 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
       setStagedSheetValue({});
       setLocalDeckIndex({});
       setLocalDeckStatus({});
+      setLocalQuestionStep({});
+      setLocalQuestionAnswers({});
+      setLocalQuestionStatus({});
       setDeckReviewMode({});
       setChoiceFilter({});
       setActiveSchedule({});
@@ -5663,6 +5671,574 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                 )}
               </View>
             )}
+          </View>
+        );
+      }
+      case "QuestionCard": {
+        const compKey = scopedId(comp.id, ctx.scopePath);
+        const rawQuestionsVal = resolveDynamicValue(comp.questions, dataModel, ctx);
+        const rawQuestions = Array.isArray(rawQuestionsVal) ? rawQuestionsVal : [];
+        const questions: Array<{
+          id: string;
+          prompt: string;
+          description?: string;
+          options: Array<{ id: string; label: string; description?: string; badge?: string }>;
+          allowCustom: boolean;
+          customPlaceholder?: string;
+          skippable: boolean;
+        }> = [];
+        for (let qi = 0; qi < Math.min(rawQuestions.length, 12); qi += 1) {
+          const item = rawQuestions[qi];
+          if (!item || typeof item !== "object") continue;
+          const qObj = item as Record<string, unknown>;
+          const qId = typeof qObj.id === "string" && qObj.id.trim() ? qObj.id.trim() : `q${qi + 1}`;
+          const prompt = resolveDynamicString(qObj.prompt, dataModel, ctx).trim();
+          if (!prompt) continue;
+          const description = qObj.description !== undefined ? resolveDynamicString(qObj.description, dataModel, ctx).trim() : "";
+          const rawOpts = Array.isArray(qObj.options) ? qObj.options : [];
+          const options: Array<{ id: string; label: string; description?: string; badge?: string }> = [];
+          for (let oi = 0; oi < Math.min(rawOpts.length, 9); oi += 1) {
+            const o = rawOpts[oi];
+            if (!o || typeof o !== "object") continue;
+            const oObj = o as Record<string, unknown>;
+            const oId = typeof oObj.id === "string" && oObj.id.trim() ? oObj.id.trim() : `opt${oi + 1}`;
+            const label = resolveDynamicString(oObj.label, dataModel, ctx).trim();
+            if (!label) continue;
+            const oDesc = oObj.description !== undefined ? resolveDynamicString(oObj.description, dataModel, ctx).trim() : "";
+            const badge = oObj.badge !== undefined ? resolveDynamicString(oObj.badge, dataModel, ctx).trim() : "";
+            options.push({
+              id: oId,
+              label,
+              ...(oDesc ? { description: oDesc } : {}),
+              ...(badge ? { badge } : {}),
+            });
+          }
+          if (options.length === 0) continue;
+          questions.push({
+            id: qId,
+            prompt,
+            ...(description ? { description } : {}),
+            options,
+            allowCustom: qObj.allowCustom === true,
+            ...(typeof qObj.customPlaceholder === "string" && qObj.customPlaceholder.trim()
+              ? { customPlaceholder: qObj.customPlaceholder.trim() }
+              : {}),
+            skippable: qObj.skippable !== false,
+          });
+        }
+        if (questions.length === 0) return null;
+
+        const activeIndexPtr = boundPathOf(comp.activeIndex, ctx.scopePath);
+        const answersPtr =
+          typeof comp.answersPath === "string" && comp.answersPath.startsWith("/")
+            ? comp.answersPath
+            : boundPathOf(comp.answersPath, ctx.scopePath);
+        const statusPtr = boundPathOf(comp.status, ctx.scopePath);
+
+        const rawActiveIndex = activeIndexPtr
+          ? Math.trunc(resolveDynamicNumber(comp.activeIndex, dataModel, ctx))
+          : compKey in localQuestionStep
+            ? localQuestionStep[compKey]
+            : comp.activeIndex !== undefined
+              ? Math.trunc(resolveDynamicNumber(comp.activeIndex, dataModel, ctx))
+              : 0;
+        const activeIndex = Number.isFinite(rawActiveIndex)
+          ? Math.max(0, Math.min(questions.length - 1, rawActiveIndex))
+          : 0;
+
+        const rawAnswersObj = answersPtr
+          ? getDataAtPointer(dataModel, answersPtr, ctx.scopePath)
+          : localQuestionAnswers[compKey];
+        const answers: Record<string, { optionId?: string; customText?: string }> = {};
+        if (rawAnswersObj && typeof rawAnswersObj === "object" && !Array.isArray(rawAnswersObj)) {
+          for (const [k, v] of Object.entries(rawAnswersObj as Record<string, unknown>)) {
+            if (!v || typeof v !== "object" || Array.isArray(v)) continue;
+            const rec = v as Record<string, unknown>;
+            const entry: { optionId?: string; customText?: string } = {};
+            if (typeof rec.optionId === "string" && rec.optionId.trim()) entry.optionId = rec.optionId.trim();
+            if (typeof rec.customText === "string" && rec.customText.length > 0) entry.customText = rec.customText;
+            if (entry.optionId || entry.customText !== undefined) answers[k] = entry;
+          }
+        }
+
+        const isAnswered = (ans: { optionId?: string; customText?: string } | undefined) =>
+          Boolean(
+            (typeof ans?.optionId === "string" && ans.optionId.trim().length > 0) ||
+              (typeof ans?.customText === "string" && ans.customText.trim().length > 0),
+          );
+
+        const resolvedStatus = (
+          compKey in localQuestionStatus
+            ? localQuestionStatus[compKey]
+            : comp.status !== undefined
+              ? resolveDynamicString(comp.status, dataModel, ctx)
+              : "pending"
+        )
+          .trim()
+          .toLowerCase();
+
+        const allowSkip = comp.allowSkip !== undefined ? resolveDynamicBoolean(comp.allowSkip, dataModel, ctx) : true;
+        const allowDismiss = comp.allowDismiss !== undefined ? resolveDynamicBoolean(comp.allowDismiss, dataModel, ctx) : false;
+        const backLabel = (comp.backLabel !== undefined ? resolveDynamicString(comp.backLabel, dataModel, ctx) : "Back") || "Back";
+        const skipLabel = (comp.skipLabel !== undefined ? resolveDynamicString(comp.skipLabel, dataModel, ctx) : "Skip") || "Skip";
+        const continueLabel =
+          (comp.continueLabel !== undefined ? resolveDynamicString(comp.continueLabel, dataModel, ctx) : "Continue") || "Continue";
+        const submitLabel = (comp.submitLabel !== undefined ? resolveDynamicString(comp.submitLabel, dataModel, ctx) : "Send") || "Send";
+        const submittedTitle =
+          (comp.submittedTitle !== undefined ? resolveDynamicString(comp.submittedTitle, dataModel, ctx) : "Answers sent") ||
+          "Answers sent";
+        const submittedSubtitle =
+          comp.submittedSubtitle !== undefined ? resolveDynamicString(comp.submittedSubtitle, dataModel, ctx) : "";
+
+        const setStep = (nextIdx: number) => {
+          const bounded = Math.max(0, Math.min(questions.length - 1, nextIdx));
+          if (activeIndexPtr) {
+            if (preview) updatePointer(activeIndexPtr, bounded);
+            else void persistPointerPatch(activeIndexPtr, bounded);
+          } else {
+            setLocalQuestionStep((prev) => ({ ...prev, [compKey]: bounded }));
+          }
+        };
+
+        const setAnswers = (nextAnswers: Record<string, { optionId?: string; customText?: string }>) => {
+          if (answersPtr) {
+            if (preview) updatePointer(answersPtr, nextAnswers);
+            else void persistPointerPatch(answersPtr, nextAnswers);
+          } else {
+            setLocalQuestionAnswers((prev) => ({ ...prev, [compKey]: nextAnswers }));
+          }
+        };
+
+        const submitAnswers = (finalAnswers: Record<string, { optionId?: string; customText?: string }>) => {
+          setLocalQuestionStatus((prev) => ({ ...prev, [compKey]: "submitted" }));
+          if (preview) {
+            if (answersPtr) updatePointer(answersPtr, finalAnswers);
+            if (statusPtr) updatePointer(statusPtr, "submitted");
+            setPreviewNotice("Preview mode: answers submitted locally without messaging a bot.");
+            return;
+          }
+          let nextModel = structuredClone(dataModelRef.current);
+          const patches: Array<{ path: string; value: unknown }> = [];
+          if (answersPtr) {
+            nextModel = setDataAtPointer(nextModel, answersPtr, finalAnswers);
+            patches.push({ path: answersPtr, value: finalAnswers });
+          }
+          if (statusPtr) {
+            nextModel = setDataAtPointer(nextModel, statusPtr, "submitted");
+            patches.push({ path: statusPtr, value: "submitted" });
+          }
+          if (patches.length > 0) void persistPointerPatches(patches);
+          const summaryParts = questions.map((q) => {
+            const ans = finalAnswers[q.id];
+            const optLabel = ans?.optionId ? q.options.find((o) => o.id === ans.optionId)?.label : undefined;
+            const valueText = optLabel || (ans?.customText?.trim() ? ans.customText.trim() : "Skipped");
+            return `${q.prompt}: ${valueText}`;
+          });
+          const rawAction =
+            comp.submitAction && typeof comp.submitAction === "object"
+              ? JSON.parse(JSON.stringify(comp.submitAction))
+              : { event: { name: "question_card.submit", context: {} } };
+          if (rawAction.event && typeof rawAction.event === "object") {
+            const existingCtx = rawAction.event.context && typeof rawAction.event.context === "object" ? rawAction.event.context : {};
+            rawAction.event.context = {
+              ...existingCtx,
+              answers: finalAnswers,
+              summary: summaryParts.join(" | "),
+            };
+            if (!rawAction.event.userMessage) {
+              rawAction.event.userMessage = summaryParts.join("; ");
+            }
+          }
+          void triggerAction(comp, rawAction, ctx, nextModel);
+        };
+
+        const resetPreview = () => {
+          setLocalQuestionStatus((prev) => {
+            const next = { ...prev };
+            delete next[compKey];
+            return next;
+          });
+          setAnswers({});
+          setStep(0);
+          if (statusPtr) updatePointer(statusPtr, "pending");
+          setPreviewNotice("");
+        };
+
+        if (resolvedStatus === "dismissed") {
+          return (
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <T variant="footnote" color="muted">
+                Dismissed
+              </T>
+              {preview && (
+                <Tap
+                  onPress={resetPreview}
+                  accessibilityRole="button"
+                  accessibilityLabel="Start over"
+                  style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, paddingVertical: 5, borderRadius: 8 }}
+                >
+                  <RefreshCw size={12} color={colors.muted} />
+                  <T variant="caption" color="muted" weight="500">
+                    Start over
+                  </T>
+                </Tap>
+              )}
+            </View>
+          );
+        }
+
+        if (resolvedStatus === "submitted") {
+          return (
+            <View style={{ gap: 10 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                  <CheckCircle2 size={15} color="#10b981" />
+                  <T variant="footnote" weight="600" style={{ color: "#10b981" }}>
+                    {submittedTitle}
+                  </T>
+                </View>
+                {preview && (
+                  <Tap
+                    onPress={resetPreview}
+                    accessibilityRole="button"
+                    accessibilityLabel="Start over"
+                    style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, paddingVertical: 5, borderRadius: 8 }}
+                  >
+                    <RefreshCw size={12} color={colors.muted} />
+                    <T variant="caption" color="muted" weight="500">
+                      Start over
+                    </T>
+                  </Tap>
+                )}
+              </View>
+              {submittedSubtitle ? (
+                <T variant="caption" color="muted">
+                  {submittedSubtitle}
+                </T>
+              ) : null}
+              <View style={{ gap: 6, paddingTop: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line }}>
+                {questions.map((q) => {
+                  const ans = answers[q.id];
+                  const optLabel = ans?.optionId ? q.options.find((o) => o.id === ans.optionId)?.label : undefined;
+                  const valText = optLabel || (ans?.customText?.trim() ? ans.customText.trim() : "Skipped");
+                  const isSkipped = valText === "Skipped";
+                  return (
+                    <View key={q.id} style={{ gap: 1 }}>
+                      <T variant="caption" color="muted">
+                        {q.prompt}
+                      </T>
+                      <T variant="footnote" weight={isSkipped ? "400" : "500"} color={isSkipped ? "muted" : "ink"}>
+                        {valText}
+                      </T>
+                    </View>
+                  );
+                })}
+              </View>
+            </View>
+          );
+        }
+
+        const current = questions[activeIndex];
+        const currentAns = answers[current.id];
+        const currentAnswered = isAnswered(currentAns);
+        const isFirst = activeIndex === 0;
+        const isLast = activeIndex === questions.length - 1;
+        const canSkip = allowSkip && current.skippable;
+        const skippedIndices: number[] = [];
+        for (let i = 0; i < questions.length - 1; i += 1) {
+          if (!isAnswered(answers[questions[i].id])) skippedIndices.push(i);
+        }
+        const disabled = busyId === comp.id;
+
+        return (
+          <View style={{ gap: 11 }}>
+            <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 8 }}>
+              <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                <T variant="subhead" weight="600">
+                  {current.prompt}
+                </T>
+                {current.description ? (
+                  <T variant="caption" color="muted">
+                    {current.description}
+                  </T>
+                ) : null}
+              </View>
+              {allowDismiss && (
+                <Tap
+                  disabled={disabled}
+                  onPress={() => {
+                    haptic.tap();
+                    setLocalQuestionStatus((prev) => ({ ...prev, [compKey]: "dismissed" }));
+                    if (preview) {
+                      if (statusPtr) updatePointer(statusPtr, "dismissed");
+                      setPreviewNotice("Preview mode: dismissed locally without messaging a bot.");
+                      return;
+                    }
+                    if (statusPtr) void persistPointerPatch(statusPtr, "dismissed");
+                    if (comp.dismissAction) void triggerAction(comp, comp.dismissAction, ctx);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Dismiss"
+                  style={{ width: 26, height: 26, borderRadius: 7, alignItems: "center", justifyContent: "center" }}
+                >
+                  <X size={14} color={colors.muted} />
+                </Tap>
+              )}
+            </View>
+
+            <View style={{ gap: 7 }} accessibilityRole="radiogroup">
+              {current.options.map((opt, idx) => {
+                const selected = currentAns?.optionId === opt.id;
+                return (
+                  <Tap
+                    key={opt.id}
+                    disabled={disabled}
+                    onPress={() => {
+                      haptic.select();
+                      setAnswers({ ...answers, [current.id]: { optionId: opt.id } });
+                    }}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected, checked: selected, disabled }}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "flex-start",
+                      gap: 10,
+                      paddingHorizontal: 11,
+                      paddingVertical: 10,
+                      borderRadius: radius.sm,
+                      borderWidth: 1,
+                      borderColor: selected ? colors.accent : colors.line,
+                      backgroundColor: selected ? colors.accentSoft : colors.sunken,
+                    }}
+                  >
+                    <View
+                      style={{
+                        width: 19,
+                        height: 19,
+                        marginTop: 1,
+                        borderRadius: 999,
+                        borderWidth: 1,
+                        borderColor: selected ? colors.accent : colors.line,
+                        backgroundColor: selected ? colors.accent : colors.surface,
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      {selected ? (
+                        <Check size={11} color="#fff" strokeWidth={2.75} />
+                      ) : (
+                        <T variant="caption" color="muted" weight="600" style={{ fontSize: 10.5, fontVariant: ["tabular-nums"] }}>
+                          {idx + 1}
+                        </T>
+                      )}
+                    </View>
+                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                        <T variant="footnote" weight="500" style={{ flex: 1 }}>
+                          {opt.label}
+                        </T>
+                        {opt.badge ? (
+                          <View
+                            style={{
+                              paddingHorizontal: 6,
+                              paddingVertical: 1,
+                              borderRadius: 999,
+                              backgroundColor: dark ? "rgba(255,255,255,0.08)" : "rgba(15,23,42,0.06)",
+                            }}
+                          >
+                            <T variant="caption" color="muted" style={{ fontSize: 10.5 }}>
+                              {opt.badge}
+                            </T>
+                          </View>
+                        ) : null}
+                      </View>
+                      {opt.description ? (
+                        <T variant="caption" color="muted">
+                          {opt.description}
+                        </T>
+                      ) : null}
+                    </View>
+                  </Tap>
+                );
+              })}
+
+              {current.allowCustom && (
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 10,
+                    paddingHorizontal: 11,
+                    paddingVertical: 8,
+                    borderRadius: radius.sm,
+                    borderWidth: 1,
+                    borderStyle: currentAns?.customText && !currentAns?.optionId ? "solid" : "dashed",
+                    borderColor: currentAns?.customText && !currentAns?.optionId ? colors.accent : colors.line,
+                    backgroundColor: currentAns?.customText && !currentAns?.optionId ? colors.accentSoft : colors.sunken,
+                  }}
+                >
+                  <View
+                    style={{
+                      width: 19,
+                      height: 19,
+                      borderRadius: 999,
+                      borderWidth: 1,
+                      borderColor: currentAns?.customText && !currentAns?.optionId ? colors.accent : colors.line,
+                      backgroundColor: currentAns?.customText && !currentAns?.optionId ? colors.accent : colors.surface,
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    {currentAns?.customText && !currentAns?.optionId ? (
+                      <Check size={11} color="#fff" strokeWidth={2.75} />
+                    ) : (
+                      <T variant="caption" color="muted" weight="600" style={{ fontSize: 11 }}>
+                        +
+                      </T>
+                    )}
+                  </View>
+                  <TextInput
+                    editable={!disabled}
+                    value={currentAns?.customText ?? ""}
+                    placeholder={current.customPlaceholder || "Something else…"}
+                    placeholderTextColor={colors.muted}
+                    onChangeText={(text) => {
+                      const next = { ...answers };
+                      if (text.length > 0) next[current.id] = { customText: text };
+                      else if (next[current.id]?.customText !== undefined && !next[current.id]?.optionId) delete next[current.id];
+                      setAnswers(next);
+                    }}
+                    style={{ flex: 1, color: colors.ink, fontSize: 13.5, paddingVertical: 2 }}
+                  />
+                </View>
+              )}
+            </View>
+
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: 8,
+                paddingTop: 9,
+                borderTopWidth: StyleSheet.hairlineWidth,
+                borderTopColor: colors.line,
+              }}
+            >
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                {questions.length > 1 && (
+                  <>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }} accessibilityRole="tablist">
+                      {questions.map((q, idx) => {
+                        const isCur = idx === activeIndex;
+                        const answered = isAnswered(answers[q.id]);
+                        return (
+                          <Tap
+                            key={q.id}
+                            disabled={disabled}
+                            onPress={() => {
+                              haptic.select();
+                              setStep(idx);
+                            }}
+                            accessibilityRole="tab"
+                            accessibilityState={{ selected: isCur }}
+                            accessibilityLabel={`Question ${idx + 1} of ${questions.length}${answered ? ", answered" : ""}`}
+                            style={{
+                              width: isCur ? 18 : 7,
+                              height: 7,
+                              borderRadius: 999,
+                              backgroundColor: isCur ? colors.accent : answered ? colors.accent : colors.line,
+                              opacity: isCur ? 1 : answered ? 0.55 : 0.85,
+                            }}
+                          />
+                        );
+                      })}
+                    </View>
+                    <T variant="caption" color="muted" weight="500" style={{ fontVariant: ["tabular-nums"] }}>
+                      {activeIndex + 1}/{questions.length}
+                    </T>
+                  </>
+                )}
+                {isLast && skippedIndices.length > 0 && (
+                  <Tap
+                    disabled={disabled}
+                    onPress={() => {
+                      haptic.tap();
+                      setStep(skippedIndices[0]);
+                    }}
+                    accessibilityRole="button"
+                    style={{
+                      paddingHorizontal: 7,
+                      paddingVertical: 2,
+                      borderRadius: 999,
+                      backgroundColor: dark ? "rgba(245,158,11,0.18)" : "rgba(217,119,6,0.12)",
+                    }}
+                  >
+                    <T variant="caption" weight="500" style={{ color: colors.warning, fontSize: 11 }}>
+                      {skippedIndices.length} skipped
+                    </T>
+                  </Tap>
+                )}
+              </View>
+
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginLeft: "auto" }}>
+                {!isFirst && (
+                  <Tap
+                    disabled={disabled}
+                    onPress={() => {
+                      haptic.tap();
+                      setStep(activeIndex - 1);
+                    }}
+                    accessibilityRole="button"
+                    style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 }}
+                  >
+                    <T variant="footnote" color="muted" weight="500">
+                      {backLabel}
+                    </T>
+                  </Tap>
+                )}
+                {canSkip && (
+                  <Tap
+                    disabled={disabled}
+                    onPress={() => {
+                      haptic.tap();
+                      const next = { ...answers };
+                      delete next[current.id];
+                      setAnswers(next);
+                      if (!isLast) setStep(activeIndex + 1);
+                      else submitAnswers(next);
+                    }}
+                    accessibilityRole="button"
+                    style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 }}
+                  >
+                    <T variant="footnote" color="muted" weight="500">
+                      {skipLabel}
+                    </T>
+                  </Tap>
+                )}
+                <Tap
+                  disabled={disabled || !currentAnswered}
+                  onPress={() => {
+                    haptic.tap();
+                    if (!isLast) setStep(activeIndex + 1);
+                    else submitAnswers(answers);
+                  }}
+                  accessibilityRole="button"
+                  style={{
+                    paddingHorizontal: 13,
+                    paddingVertical: 7,
+                    borderRadius: 8,
+                    backgroundColor: colors.accent,
+                    opacity: disabled || !currentAnswered ? 0.42 : 1,
+                  }}
+                >
+                  <T variant="footnote" weight="600" style={{ color: "#fff" }}>
+                    {busyId === comp.id ? "Sending…" : isLast ? submitLabel : continueLabel}
+                  </T>
+                </Tap>
+              </View>
+            </View>
           </View>
         );
       }

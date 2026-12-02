@@ -100,6 +100,11 @@ import {
   summarizeA2uiSurface,
 } from "../desktop/link/a2ui.mjs";
 import { resolveA2uiAvatarState } from "../desktop/link/avatar-activity.mjs";
+import A2uiQuestionCard, {
+  type A2uiQuestionAnswersMap,
+  type A2uiQuestionItem,
+  type A2uiQuestionOption,
+} from "./A2uiQuestionCard";
 import { BotAvatar, type AvatarState } from "./Avatar";
 import { errorText } from "./SettingsRows";
 import type {
@@ -434,6 +439,9 @@ export default function A2uiSurface({
   const [stagedSheetValue, setStagedSheetValue] = useState<Record<string, string>>({});
   const [localDeckIndex, setLocalDeckIndex] = useState<Record<string, number>>({});
   const [localDeckStatus, setLocalDeckStatus] = useState<Record<string, string>>({});
+  const [localQuestionStep, setLocalQuestionStep] = useState<Record<string, number>>({});
+  const [localQuestionAnswers, setLocalQuestionAnswers] = useState<Record<string, A2uiQuestionAnswersMap>>({});
+  const [localQuestionStatus, setLocalQuestionStatus] = useState<Record<string, string>>({});
   const [localCollapsibleOpen, setLocalCollapsibleOpen] = useState<Record<string, boolean>>({});
   const [deckReviewMode, setDeckReviewMode] = useState<Record<string, boolean>>({});
   const [choiceFilter, setChoiceFilter] = useState<Record<string, string>>({});
@@ -512,6 +520,9 @@ export default function A2uiSurface({
       setStagedSheetValue({});
       setLocalDeckIndex({});
       setLocalDeckStatus({});
+      setLocalQuestionStep({});
+      setLocalQuestionAnswers({});
+      setLocalQuestionStatus({});
       setDeckReviewMode({});
       setChoiceFilter({});
       setLocalSelections({});
@@ -3885,6 +3896,215 @@ export default function A2uiSurface({
               </div>
             )}
           </div>
+        );
+      }
+      case "QuestionCard": {
+        const compKey = scopedId(comp.id, ctx.scopePath);
+        const rawQuestionsVal = resolveDynamicValue(comp.questions, dataModel, ctx);
+        const rawQuestions = Array.isArray(rawQuestionsVal) ? rawQuestionsVal : [];
+        const questions: A2uiQuestionItem[] = [];
+        for (let qi = 0; qi < Math.min(rawQuestions.length, 12); qi += 1) {
+          const item = rawQuestions[qi];
+          if (!item || typeof item !== "object") continue;
+          const qObj = item as Record<string, unknown>;
+          const qId = typeof qObj.id === "string" && qObj.id.trim() ? qObj.id.trim() : `q${qi + 1}`;
+          const prompt = resolveDynamicString(qObj.prompt, dataModel, ctx).trim();
+          if (!prompt) continue;
+          const description = qObj.description !== undefined ? resolveDynamicString(qObj.description, dataModel, ctx).trim() : "";
+          const rawOpts = Array.isArray(qObj.options) ? qObj.options : [];
+          const options: A2uiQuestionOption[] = [];
+          for (let oi = 0; oi < Math.min(rawOpts.length, 9); oi += 1) {
+            const o = rawOpts[oi];
+            if (!o || typeof o !== "object") continue;
+            const oObj = o as Record<string, unknown>;
+            const oId = typeof oObj.id === "string" && oObj.id.trim() ? oObj.id.trim() : `opt${oi + 1}`;
+            const label = resolveDynamicString(oObj.label, dataModel, ctx).trim();
+            if (!label) continue;
+            const oDesc = oObj.description !== undefined ? resolveDynamicString(oObj.description, dataModel, ctx).trim() : "";
+            const badge = oObj.badge !== undefined ? resolveDynamicString(oObj.badge, dataModel, ctx).trim() : "";
+            options.push({
+              id: oId,
+              label,
+              ...(oDesc ? { description: oDesc } : {}),
+              ...(badge ? { badge } : {}),
+            });
+          }
+          if (options.length === 0) continue;
+          questions.push({
+            id: qId,
+            prompt,
+            ...(description ? { description } : {}),
+            options,
+            allowCustom: qObj.allowCustom === true,
+            ...(typeof qObj.customPlaceholder === "string" && qObj.customPlaceholder.trim()
+              ? { customPlaceholder: qObj.customPlaceholder.trim() }
+              : {}),
+            skippable: qObj.skippable !== false,
+          });
+        }
+        if (questions.length === 0) return null;
+
+        const activeIndexPointer = boundPathOf(comp.activeIndex, ctx.scopePath);
+        const answersPointer =
+          typeof comp.answersPath === "string" && comp.answersPath.startsWith("/")
+            ? comp.answersPath
+            : boundPathOf(comp.answersPath, ctx.scopePath);
+        const statusPointer = boundPathOf(comp.status, ctx.scopePath);
+
+        const rawActiveIndex = activeIndexPointer
+          ? Math.trunc(resolveDynamicNumber(comp.activeIndex, dataModel, ctx))
+          : compKey in localQuestionStep
+            ? localQuestionStep[compKey]
+            : comp.activeIndex !== undefined
+              ? Math.trunc(resolveDynamicNumber(comp.activeIndex, dataModel, ctx))
+              : 0;
+        const activeIndex = Number.isFinite(rawActiveIndex)
+          ? Math.max(0, Math.min(questions.length - 1, rawActiveIndex))
+          : 0;
+
+        const rawAnswersObj = answersPointer
+          ? getDataAtPointer(dataModel, answersPointer, ctx.scopePath)
+          : localQuestionAnswers[compKey];
+        const answers: A2uiQuestionAnswersMap = {};
+        if (rawAnswersObj && typeof rawAnswersObj === "object" && !Array.isArray(rawAnswersObj)) {
+          for (const [k, v] of Object.entries(rawAnswersObj as Record<string, unknown>)) {
+            if (!v || typeof v !== "object" || Array.isArray(v)) continue;
+            const rec = v as Record<string, unknown>;
+            const entry: { optionId?: string; customText?: string } = {};
+            if (typeof rec.optionId === "string" && rec.optionId.trim()) entry.optionId = rec.optionId.trim();
+            if (typeof rec.customText === "string" && rec.customText.length > 0) entry.customText = rec.customText;
+            if (entry.optionId || entry.customText !== undefined) answers[k] = entry;
+          }
+        }
+
+        const resolvedStatus =
+          compKey in localQuestionStatus
+            ? localQuestionStatus[compKey]
+            : comp.status !== undefined
+              ? resolveDynamicString(comp.status, dataModel, ctx)
+              : "pending";
+
+        const allowSkip = comp.allowSkip !== undefined ? resolveDynamicBoolean(comp.allowSkip, dataModel, ctx) : true;
+        const allowDismiss = comp.allowDismiss !== undefined ? resolveDynamicBoolean(comp.allowDismiss, dataModel, ctx) : false;
+        const backLabel = comp.backLabel !== undefined ? resolveDynamicString(comp.backLabel, dataModel, ctx) : "Back";
+        const skipLabel = comp.skipLabel !== undefined ? resolveDynamicString(comp.skipLabel, dataModel, ctx) : "Skip";
+        const continueLabel = comp.continueLabel !== undefined ? resolveDynamicString(comp.continueLabel, dataModel, ctx) : "Continue";
+        const submitLabel = comp.submitLabel !== undefined ? resolveDynamicString(comp.submitLabel, dataModel, ctx) : "Send";
+        const submittedTitle = comp.submittedTitle !== undefined ? resolveDynamicString(comp.submittedTitle, dataModel, ctx) : "Answers sent";
+        const submittedSubtitle = comp.submittedSubtitle !== undefined ? resolveDynamicString(comp.submittedSubtitle, dataModel, ctx) : undefined;
+
+        const handleStepChange = (nextIndex: number) => {
+          if (activeIndexPointer) {
+            if (preview) updatePointer(activeIndexPointer, nextIndex);
+            else void persistPointerPatch(activeIndexPointer, nextIndex);
+          } else {
+            setLocalQuestionStep((prev) => ({ ...prev, [compKey]: nextIndex }));
+          }
+        };
+
+        const handleAnswersChange = (nextAnswers: A2uiQuestionAnswersMap) => {
+          if (answersPointer) {
+            if (preview) updatePointer(answersPointer, nextAnswers);
+            else void persistPointerPatch(answersPointer, nextAnswers);
+          } else {
+            setLocalQuestionAnswers((prev) => ({ ...prev, [compKey]: nextAnswers }));
+          }
+        };
+
+        const handleSubmit = (finalAnswers: A2uiQuestionAnswersMap) => {
+          setLocalQuestionStatus((prev) => ({ ...prev, [compKey]: "submitted" }));
+          if (preview) {
+            if (answersPointer) updatePointer(answersPointer, finalAnswers);
+            if (statusPointer) updatePointer(statusPointer, "submitted");
+            setPreviewNotice("Preview mode: answers submitted locally without messaging a bot.");
+            return;
+          }
+          let nextModel = structuredClone(dataModelRef.current);
+          const patches: Array<{ path: string; value: unknown }> = [];
+          if (answersPointer) {
+            nextModel = setDataAtPointer(nextModel, answersPointer, finalAnswers);
+            patches.push({ path: answersPointer, value: finalAnswers });
+          }
+          if (statusPointer) {
+            nextModel = setDataAtPointer(nextModel, statusPointer, "submitted");
+            patches.push({ path: statusPointer, value: "submitted" });
+          }
+          if (patches.length > 0) void persistPointerPatches(patches);
+          const summaryParts = questions.map((q) => {
+            const ans = finalAnswers[q.id];
+            const optLabel = ans?.optionId ? q.options.find((o) => o.id === ans.optionId)?.label : undefined;
+            const valueText = optLabel || (ans?.customText?.trim() ? ans.customText.trim() : "Skipped");
+            return `${q.prompt}: ${valueText}`;
+          });
+          const rawAction: Record<string, any> =
+            comp.submitAction && typeof comp.submitAction === "object"
+              ? structuredClone(comp.submitAction)
+              : { event: { name: "question_card.submit", context: {} } };
+          if (rawAction.event && typeof rawAction.event === "object") {
+            const existingCtx = rawAction.event.context && typeof rawAction.event.context === "object" ? rawAction.event.context : {};
+            rawAction.event.context = {
+              ...existingCtx,
+              answers: finalAnswers,
+              summary: summaryParts.join(" | "),
+            };
+            if (!rawAction.event.userMessage) {
+              rawAction.event.userMessage = summaryParts.join("; ");
+            }
+          }
+          void triggerAction(comp, rawAction, ctx, nextModel);
+        };
+
+        const handleDismiss = () => {
+          setLocalQuestionStatus((prev) => ({ ...prev, [compKey]: "dismissed" }));
+          if (preview) {
+            if (statusPointer) updatePointer(statusPointer, "dismissed");
+            setPreviewNotice("Preview mode: dismissed locally without messaging a bot.");
+            return;
+          }
+          if (statusPointer) void persistPointerPatch(statusPointer, "dismissed");
+          if (comp.dismissAction) void triggerAction(comp, comp.dismissAction, ctx);
+        };
+
+        const handleResetPreview = () => {
+          setLocalQuestionStatus((prev) => {
+            const next = { ...prev };
+            delete next[compKey];
+            return next;
+          });
+          if (statusPointer) updatePointer(statusPointer, "pending");
+          if (answersPointer) updatePointer(answersPointer, {});
+          if (activeIndexPointer) updatePointer(activeIndexPointer, 0);
+          setPreviewNotice("");
+        };
+
+        return (
+          <A2uiQuestionCard
+            key={compKey}
+            id={compKey}
+            questions={questions}
+            activeIndex={activeIndex}
+            answers={answers}
+            status={resolvedStatus}
+            allowSkip={allowSkip}
+            allowDismiss={allowDismiss}
+            backLabel={backLabel || "Back"}
+            skipLabel={skipLabel || "Skip"}
+            continueLabel={continueLabel || "Continue"}
+            submitLabel={submitLabel || "Send"}
+            submittedTitle={submittedTitle || "Answers sent"}
+            submittedSubtitle={submittedSubtitle}
+            disabled={readOnly && !preview}
+            busy={busyId === comp.id}
+            preview={preview}
+            previewResetKey={previewResetKey}
+            ariaLabel={a11yLabel}
+            style={weightStyle}
+            onStepChange={handleStepChange}
+            onAnswersChange={handleAnswersChange}
+            onSubmit={handleSubmit}
+            onDismiss={handleDismiss}
+            onResetPreview={handleResetPreview}
+          />
         );
       }
       default:
