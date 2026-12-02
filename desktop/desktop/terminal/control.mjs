@@ -224,7 +224,7 @@ export function controlApi(service) {
   const remote = () => service.remote;
   const isUnified = () => remote()?.isUnified() === true;
   const localHostName = () => link.status().name || "This computer";
-  const remoteEntries = () => (isUnified() ? remote().unifiedEntries(null) : []);
+  const remoteEntries = () => (isUnified() ? remote().unifiedEntries(state().settings ?? {}) : []);
   const findRemoteBot = (ref) => {
     const wanted = String(ref ?? "").trim();
     const parsed = parseScopedId(wanted);

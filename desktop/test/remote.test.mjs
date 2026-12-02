@@ -90,6 +90,8 @@ test("the host's parts become the state the window reads", () => {
   ]);
   const empty = snapshotOf({});
   assert.deepEqual([empty.bots, empty.chats, empty.runs, empty.requests, empty.streams, empty.settings], [[], [], [], [], {}, {}], "a host that hasn't answered yet is an empty workspace, not a crash");
+  const withNullOwn = snapshotOf(parts, null);
+  assert.equal(withNullOwn.settings.model.model, "auto", "null own settings do not crash snapshotOf");
 });
 
 /** Computer A: a workspace behind a real link host on a port of its own. */

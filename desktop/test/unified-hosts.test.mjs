@@ -226,6 +226,15 @@ test("RemoteHosts persists unified mode & per-host inclusion and exposes hostsAp
     assert.equal(on.unifiedEnabled, true);
     assert.equal(rh.includedHosts().length, 2);
 
+    // Calling unifiedEntries with null or omitted own settings (e.g. from CLI control socket) must not throw.
+    const slotA = rh.pool.get("srv-a");
+    if (slotA) slotA.parts = { meta: { name: "Studio Mac" }, bots: [{ id: "b1", name: "Alfie" }], settings: { model: { model: "remote" } } };
+    const entriesNull = rh.unifiedEntries(null);
+    const entriesDefault = rh.unifiedEntries();
+    assert.equal(entriesNull.length, 2);
+    assert.equal(entriesNull[0].snapshot.bots[0].name, "Alfie");
+    assert.equal(entriesDefault[0].snapshot.settings.model.model, "remote");
+
     // Exclude one host by name.
     const excl = api["hosts.include"](["Home Linux", false]);
     assert.equal(excl.hosts.find((h) => h.id === "srv-b").included, false);
