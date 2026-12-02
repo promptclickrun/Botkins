@@ -1,7 +1,7 @@
 // Codex's live voice is WebRTC-only. This transport keeps the protocol, tools and transcript in
 // JavaScript while the iPhone native peer uses the Watch as its custom RTCAudioDevice.
 import type { LiveProvider } from "@/link/types";
-import { MicGate, MIN_TURN_MS, RELEASE_TAIL_MS } from "./input";
+import { MicGate, MIN_TURN_MS, RELEASE_TAIL_MS, WATCH_ECHO_TAIL_MS } from "./input";
 import { OpenAIRealtime, transcription, turnsByHand } from "./openai";
 import type { Negotiate } from "./webrtc";
 import { LiveBase, type ToolRunner, type WatchRtcLike } from "./types";
@@ -26,6 +26,9 @@ export class WatchRTCTransport extends LiveBase {
     private readonly provider: LiveProvider = "openai",
   ) {
     super(runTool);
+    // Watch built-in speaker has no hardware AEC and adds WatchConnectivity Bluetooth latency,
+    // so keep the longer echo tail and rely on explicit tap/PTT instead of amplitude barge-in.
+    this.gate = new MicGate("conversation", Date.now, "drop", { echoTailMs: WATCH_ECHO_TAIL_MS, allowBargeIn: false });
     this.protocol = new OpenAIRealtime({
       send: (event) => {
         if (!this.codex) this.send(event);
@@ -87,6 +90,8 @@ export class WatchRTCTransport extends LiveBase {
       this.rtc.onLevel(({ mic, output }) => {
         this.hears({ mic: this.muted ? 0 : mic, out: output });
         this.gate.level(output);
+        // If audible output arrives while the gate thinks playback stopped, re-close and reschedule reopen.
+        if (output > 0.02 && !this.sounding) this.apply();
       }),
       this.rtc.onInterrupted((failed, problem) => {
         if (this.ended) return;

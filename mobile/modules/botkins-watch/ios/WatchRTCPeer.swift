@@ -77,6 +77,10 @@ final class WatchRTCPeer: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDel
     audio.setInput(enabled)
   }
 
+  func flush() {
+    audio.flushPlayout()
+  }
+
   func close() {
     channel?.close()
     channel = nil

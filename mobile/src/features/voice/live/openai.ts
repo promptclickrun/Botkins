@@ -1,6 +1,6 @@
 // OpenAI Realtime: the events both ways, shared by WebRTC (the `oai-events` data channel) and the
 // WebSocket. Names are from the Realtime guides and the event reference, read 2026-11-19.
-import { type InputMode, MicGate, MIN_TURN_MS, pcmMs, RELEASE_TAIL_MS } from "./input";
+import { type InputMode, MicGate, micGateOptionsFor, MIN_TURN_MS, pcmMs, RELEASE_TAIL_MS } from "./input";
 import { argsOf, type Connect, type DuplexLike, LiveBase, type LiveStatus, type Line, obj, OPEN, OutputLevel, parseJson, type SocketLike, str, type ToolRunner } from "./types";
 
 type Hooks = {
@@ -181,7 +181,7 @@ export class OpenAISocketTransport extends LiveBase {
     private readonly now: () => number = Date.now,
   ) {
     super(runTool);
-    this.gate = new MicGate("conversation", now);
+    this.gate = new MicGate("conversation", now, "drop", micGateOptionsFor(audio));
     this.clock = now;
     this.protocol = new OpenAIRealtime({
       send: (event) => this.send(event),

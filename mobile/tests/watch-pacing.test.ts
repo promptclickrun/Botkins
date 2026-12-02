@@ -138,3 +138,72 @@ test("Watch startVoice and refresh commands bypass stale revision filtering and 
   assert.equal(releases, 1, "refresh releases its background hold once done");
   assert.ok(updates.length > beforeUpdates, "refresh forces a fresh snapshot publish even with identical content");
 });
+
+test("Watch coordinator never wipes or overwrites cached Watch data during unbooted, locked, or unhydrated wakes", async (t) => {
+  const updates: any[] = [];
+  let clears = 0;
+  let syncs = 0;
+  let locked = true;
+  let onCommand: (event: any) => void = () => {};
+  let onReach: (event: any) => void = () => {};
+  standIn("../modules/botkins-watch", { WatchCompanion: {
+    start: async () => {},
+    update: async (json: string) => { updates.push(JSON.parse(json)); },
+    updateProgress: async (json: string) => { updates.push(JSON.parse(json)); },
+    clear: async () => { clears += 1; },
+    addListener(event: string, callback: any) {
+      if (event === "command") onCommand = callback;
+      if (event === "reachability") onReach = callback;
+      return { remove() {} };
+    },
+  } });
+  standIn("../src/state/prefs", { usePrefs: { getState: () => ({ watchPrimary: {} }), subscribe: () => () => {} } });
+  standIn("../src/features/open/opening", {});
+  standIn("../src/features/watch/voice", {
+    watchVoiceState: () => ({ status: "idle", muted: false, push: false, level: 0 }),
+    subscribeWatchVoice: () => () => {},
+    watchPrimaryOf: () => (load("../src/state/store").useApp.getState().parts.bots ?? []).find((bot: any) => !bot.hidden),
+    endWatchVoice() {},
+  });
+  standIn("../src/state/link", {
+    api: { "link.messages": async () => null },
+    holdBackgroundLink: () => () => {},
+    isSavedStorageLocked: () => locked,
+    syncForPush: async () => { syncs += 1; return true; },
+  });
+  delete load.cache[load.resolve("../src/state/watch")];
+  const { useApp } = load("../src/state/store");
+  const bot = { id: "b", name: "Alfie", role: "", look: { head: "sprig", palette: "original" } };
+  const chat = { id: "c", botId: "b", title: "Chat", count: 0, time: 1 };
+
+  // 1. Before boot finishes or while Keychain is locked, pairing=null must NOT clear Watch.
+  useApp.setState({ booted: false, pairing: null, parts: {}, link: "connecting", chats: {} });
+  const watch = load("../src/state/watch");
+  await watch.startWatchCompanion();
+  t.after(() => watch.stopWatchCompanion());
+  onReach({ paired: true, installed: true, reachable: true });
+  assert.equal(clears, 0, "must not clear Watch before boot finishes");
+
+  useApp.setState({ booted: true, pairing: null });
+  assert.equal(clears, 0, "must not clear Watch while Keychain storage is locked");
+
+  // 2. Cold wake with pairing restored but parts.bots not hydrated yet must NOT push bot: null.
+  locked = false;
+  useApp.setState({ pairing: { serverId: "host", name: "Desktop" }, parts: {}, link: "online" });
+  assert.equal(updates.length, 0, "must not overwrite Watch with empty bot: null before bots hydrate");
+
+  // Refresh while bots are still missing triggers syncForPush even when link reports online.
+  onCommand({ command: { command: "refresh" }, revision: 1 });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(syncs, 1, "refresh syncs when bots are not yet hydrated");
+
+  // 3. Once bots hydrate, snapshot publishes cleanly.
+  useApp.setState({ parts: { bots: [bot], chats: [chat] } });
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].bot?.name, "Alfie");
+
+  // 4. Genuine unpair while booted and unlocked DOES clear the Watch.
+  useApp.setState({ pairing: null, parts: {} });
+  assert.ok(clears >= 1, "genuine unpair clears Watch");
+});
+

@@ -11,6 +11,23 @@ export type InputMode = "conversation" | "push";
 
 /** After the bot's sound stops, the microphone stays closed this long: the room's echo and the speaker's last buffer. */
 export const ECHO_TAIL_MS = 400;
+/**
+ * Longer echo tail for Apple Watch, whose built-in speaker has no hardware AEC and adds
+ * WatchConnectivity Bluetooth transit and buffer latency on top of room echo.
+ */
+export const WATCH_ECHO_TAIL_MS = 850;
+
+export type MicGateOptions = {
+  /** Override how long the microphone stays closed after bot playback stops (ms). */
+  echoTailMs?: number;
+  /** Allow amplitude-based voice barge-in while the bot is playing (default true). */
+  allowBargeIn?: boolean;
+};
+
+/** Gate options for an audio endpoint: Watch has no hardware AEC so amplitude barge-in causes false cutoffs. */
+export function micGateOptionsFor(audio?: { noEchoCancel?: boolean }): MicGateOptions | undefined {
+  return audio?.noEchoCancel ? { echoTailMs: WATCH_ECHO_TAIL_MS, allowBargeIn: false } : undefined;
+}
 /** After a cut, what the sound module still reports playing is its last buffer, not new sound. */
 export const CUT_SETTLE_MS = 250;
 /** After the talk button is let go, the microphone keeps sending this long, so the last word isn't cut. */
@@ -73,11 +90,20 @@ export class MicGate {
     readonly mode: InputMode,
     private readonly now: () => number = Date.now,
     private readonly quiet: "drop" | "silence" = "drop",
+    private readonly options: MicGateOptions = {},
   ) {}
+
+  private get echoTailMs(): number {
+    return this.options.echoTailMs ?? ECHO_TAIL_MS;
+  }
+
+  private get allowBargeIn(): boolean {
+    return this.options.allowBargeIn ?? true;
+  }
 
   /** The same gate for another mode (before a call starts). */
   withMode(mode: InputMode): MicGate {
-    return new MicGate(mode, this.now, this.quiet);
+    return new MicGate(mode, this.now, this.quiet, this.options);
   }
 
   /** `ms` more of the bot's sound was queued to play, after what is queued already. */
@@ -110,7 +136,7 @@ export class MicGate {
 
   /** The bot's sound is playing, or its echo may still be in the room. */
   botSounding(): boolean {
-    return this.sounding || this.now() < this.until + ECHO_TAIL_MS;
+    return this.sounding || this.now() < this.until + this.echoTailMs;
   }
 
   get holding() {
@@ -143,7 +169,7 @@ export class MicGate {
     const now = this.now();
     if (this.mode === "push") return !this.held && now < this.releasedAt + RELEASE_TAIL_MS ? this.releasedAt + RELEASE_TAIL_MS - now : null;
     if (this.sounding) return null;
-    return now < this.until + ECHO_TAIL_MS ? this.until + ECHO_TAIL_MS - now : null;
+    return now < this.until + this.echoTailMs ? this.until + this.echoTailMs - now : null;
   }
 
   /** One piece of the microphone and its level: what to send now. */
@@ -153,7 +179,10 @@ export class MicGate {
       this.loud = [];
       return { send: send.filter((piece) => piece !== ""), barge: false };
     }
-    if (this.mode === "push") return { send: this.quietOf(data), barge: false };
+    if (this.mode === "push" || !this.allowBargeIn) {
+      this.loud = [];
+      return { send: this.quietOf(data), barge: false };
+    }
     // The bot is playing. Only talk clearly louder than its echo, for long enough, interrupts it.
     if (level >= Math.max(BARGE_IN.min, this.echo * BARGE_IN.ratio)) {
       this.loud.push(data);

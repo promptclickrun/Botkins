@@ -17,6 +17,7 @@ struct BotkinsWatchApp: App {
 /// a call is open, the call with its transcript one page below.
 struct WatchHome: View {
   @EnvironmentObject private var session: WatchSession
+  @Environment(\.scenePhase) private var scenePhase
   @State private var showingProblem = false
 
   private var problem: String? { session.issue ?? session.voice.problem }
@@ -39,7 +40,10 @@ struct WatchHome: View {
         SetupPage()
       }
     }
-    .task { session.refresh() }
+    .task { session.handleSceneActive() }
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .active { session.handleSceneActive() }
+    }
     .onChange(of: problem, initial: true) { _, value in
       showingProblem = value != nil
     }
@@ -54,18 +58,33 @@ struct WatchHome: View {
 private struct SetupPage: View {
   @EnvironmentObject private var session: WatchSession
 
+  private var syncing: Bool {
+    session.connecting || session.snapshot.computer != nil
+  }
+
   var body: some View {
     ScrollView {
       VStack(spacing: 10) {
-        Image(systemName: "iphone.gen2")
-          .font(.system(size: 30))
-          .foregroundStyle(.orange)
-        Text("Open Botkins")
-          .font(.headline)
-        Text(session.snapshot.computer == nil ? "Pair with a computer on your iPhone." : "Your Botkins are loading.")
-          .font(.footnote)
-          .foregroundStyle(.secondary)
-          .multilineTextAlignment(.center)
+        if syncing {
+          ProgressView()
+            .tint(.orange)
+          Text(session.snapshot.computer == nil ? "Connecting..." : "Syncing Botkins...")
+            .font(.headline)
+          Text(session.snapshot.computer?.name ?? "Waking your iPhone...")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+        } else {
+          Image(systemName: "iphone.gen2")
+            .font(.system(size: 30))
+            .foregroundStyle(.orange)
+          Text("Open Botkins")
+            .font(.headline)
+          Text("Pair with a computer on your iPhone.")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+        }
         Button("Refresh") { session.refresh() }
           .buttonStyle(.bordered)
       }
@@ -80,6 +99,16 @@ private struct HomePage: View {
   let bot: WatchBot
 
   private var online: Bool { session.reachable && session.snapshot.computer?.online == true }
+  private var canStart: Bool { session.reachable || session.connecting }
+  private var statusText: String {
+    if session.reachable {
+      return session.snapshot.computer?.name ?? "Connected"
+    }
+    if session.connecting {
+      return session.snapshot.computer?.name ?? "Connecting..."
+    }
+    return "Phone unavailable"
+  }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -97,7 +126,7 @@ private struct HomePage: View {
         Circle()
           .fill(online ? Color.green : Color.secondary)
           .frame(width: 6, height: 6)
-        Text(session.snapshot.computer?.name ?? "Phone unavailable")
+        Text(statusText)
           .lineLimit(1)
       }
       .font(.caption2)
@@ -113,7 +142,7 @@ private struct HomePage: View {
       .buttonStyle(.borderedProminent)
       .tint(.orange)
       .foregroundStyle(.black)
-      .disabled(!session.reachable)
+      .disabled(!canStart)
       .accessibilityHint("Starts voice in a new chat with \(bot.name)")
     }
     .padding(.horizontal, 4)
@@ -140,7 +169,7 @@ private struct SessionsPage: View {
             } label: {
               SessionRow(row: row, bot: session.snapshot.botFor(row.botId))
             }
-            .disabled(!session.reachable)
+            .disabled(!(session.reachable || session.connecting))
             .accessibilityHint("Starts voice in this chat")
           }
         }

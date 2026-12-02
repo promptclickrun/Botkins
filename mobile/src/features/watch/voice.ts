@@ -6,7 +6,7 @@ import { LiveSessionController, type LiveSessionState, companionLiveKit, selecte
 import { useLiveCall } from "@/features/voice/liveCall";
 import { watchPrimaryBot, watchTalkable, type WatchVoice } from "./model";
 import { usePrefs } from "@/state/prefs";
-import { api, attempt as tryLink, holdBackgroundLink, syncForPush } from "@/state/link";
+import { api, attempt as tryLink, holdBackgroundLink, isSavedStorageLocked, syncForPush } from "@/state/link";
 import { useApp } from "@/state/store";
 
 type Listener = (voice: WatchVoice) => void;
@@ -75,7 +75,12 @@ async function connect(attempt: number, target: WatchVoiceTarget) {
   if (generation !== attempt) return;
   const state = useApp.getState();
   const computer = state.pairing?.serverId;
-  if (!computer) throw new Error("Pair Botkins with a computer first.");
+  if (!computer) {
+    if (typeof isSavedStorageLocked === "function" && isSavedStorageLocked()) {
+      throw new Error("Unlock your iPhone once to reconnect.");
+    }
+    throw new Error("Pair Botkins with a computer first.");
+  }
   if (!synced) throw new Error("Your computer can't be reached right now.");
   const picked = target.chatId ? state.parts.chats?.find((item) => item.id === target.chatId) : undefined;
   if (target.chatId && (!picked || !watchTalkable(picked))) throw new Error("That chat can't take a Watch call. Pick another.");

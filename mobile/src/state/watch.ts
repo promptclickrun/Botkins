@@ -19,7 +19,7 @@ import {
   watchPrimaryOf,
   watchVoiceState,
 } from "@/features/watch/voice";
-import { api, holdBackgroundLink, syncForPush } from "./link";
+import { api, holdBackgroundLink, isSavedStorageLocked, syncForPush } from "./link";
 import { mergeChat, type ChatView, type PhoneParts, useApp } from "./store";
 
 let begun = false;
@@ -76,12 +76,27 @@ function hasWatchPage(local: ChatView | undefined, count: number) {
   return !!local && local.total === count && local.from <= Math.max(0, count - WATCH_MESSAGE_LIMIT) && local.from + local.messages.length === count;
 }
 
+function storageLocked(): boolean {
+  return typeof isSavedStorageLocked === "function" ? isSavedStorageLocked() : false;
+}
+
 function publish(durable = true) {
   if (publishing) clearTimeout(publishing);
   publishing = null;
   if (!WatchCompanion || !installed) return;
   const state = useApp.getState();
   const voice = watchVoiceState();
+  if (!state.pairing) {
+    // Never wipe the Watch's cached snapshot before boot finishes or while iOS Keychain is locked
+    // during a background wake, which would wrongly flip the Watch to "Open Botkins".
+    if (!state.booted || storageLocked()) return;
+    if (!cleared) {
+      cleared = true;
+      sentSignature = "";
+      void WatchCompanion.clear().catch(() => {});
+    }
+    return;
+  }
   const pending = watchSnapshotOf({
     state: {
       pairing: state.pairing,
@@ -95,12 +110,9 @@ function publish(durable = true) {
     chatId: voice.chatId ?? selectedChat()?.id,
     primaryId: primaryId(),
   });
-  if (!state.pairing) {
-    if (!cleared) {
-      cleared = true;
-      sentSignature = "";
-      void WatchCompanion.clear().catch(() => {});
-    }
+  // During a cold background wake the pairing is restored before the computer's bot list arrives.
+  // Don't overwrite the Watch's cached Botkin with an empty snapshot unless voice state needs updating.
+  if (pending.bot === null && state.parts.bots === undefined && voice.status === "idle" && !voice.problem) {
     return;
   }
   cleared = false;
@@ -160,7 +172,8 @@ async function refreshPage(force = false, immediate = false) {
 }
 
 function hostChanged() {
-  const next = useApp.getState().pairing?.serverId ?? "";
+  const state = useApp.getState();
+  const next = state.pairing?.serverId ?? "";
   if (next === selectedHost) return;
   const hadHost = !!selectedHost;
   selectedHost = next;
@@ -169,8 +182,11 @@ function hostChanged() {
   pages = {};
   sentSignature = "";
   if (hadHost) endWatchVoice("The paired computer changed.");
-  if (!next) void WatchCompanion?.clear().catch(() => {});
-  else void refreshPage(true, true);
+  if (!next) {
+    if (state.booted && !storageLocked()) void WatchCompanion?.clear().catch(() => {});
+  } else {
+    void refreshPage(true, true);
+  }
   publishSoon(true);
 }
 
@@ -219,7 +235,8 @@ function onCommand(value: unknown, commandRevision?: number, sessionId?: string)
 async function refreshFromWatch() {
   const releaseHold = holdBackgroundLink("watch");
   try {
-    if (useApp.getState().link !== "online") {
+    const state = useApp.getState();
+    if (!state.booted || state.link !== "online" || !state.parts.bots || storageLocked()) {
       await syncForPush(8_000);
     }
     await refreshPage(true, true);
@@ -294,7 +311,7 @@ export async function startWatchCompanion() {
       const oldActivity = id && state.parts.live !== before.parts.live ? chatActivity(before.parts.live, id) : undefined;
       const activity = oldActivity !== undefined && id ? chatActivity(state.parts.live, id) : undefined;
       const activityChanged = oldActivity !== activity;
-      const milestone = selectionChanged || state.link !== before.link || (activityChanged &&
+      const milestone = selectionChanged || state.link !== before.link || state.booted !== before.booted || (activityChanged &&
         (activity === "waiting" || oldActivity === "waiting" || activity === "needs-input" || oldActivity === "needs-input" || activity === "idle" || oldActivity === "idle"));
       if (selectionChanged || selected?.count !== beforeSelected?.count || state.link !== before.link) void refreshPage(false, milestone);
       if (milestone || activityChanged || selected !== beforeSelected || state.parts.bots !== before.parts.bots || state.parts.chats !== before.parts.chats ||
@@ -317,6 +334,12 @@ export function stopWatchCompanion() {
   endWatchVoice();
   installed = false;
   reachable = false;
+  selectedHost = "";
+  pageChat = "";
+  pageCount = -1;
+  pages = {};
+  sentSignature = "";
+  cleared = false;
   selection = undefined;
   begun = false;
 }
