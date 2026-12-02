@@ -970,6 +970,188 @@ test("fillPageFields: fails closed on auto-submit when CDP browser-boundary enfo
 });
 
 // ---------------------------------------------------------------------------
+// 11. PR 2: Unified page_fill, standing grant separation, ambiguity, native ref/id/selector, subdomain redirect
+// ---------------------------------------------------------------------------
+
+test("PR 2: standing grant separation (page_fill vs page_fill_submit), unified multi-tab ambiguity, native ref/selector support, and subdomain redirect error", async (t) => {
+  const dir = tmp(t);
+  const creds = new Credentials({ dir, ...plainVault() });
+  const grants = new CredentialGrants({ file: join(dir, "grants.json"), rateLimitPerMinute: 20 });
+  const secretValue = "PR2_VaultSecret!9911";
+  const credId = await creds.save({
+    name: "LinkedIn",
+    kind: "login",
+    username: "user@example.com",
+    website: "https://www.linkedin.com/login",
+    aliases: ["linkedin.com"],
+    value: secretValue,
+  });
+
+  // 1) Unit check on CredentialGrants: page_fill & legacy extension_fill never authorize page_fill_submit
+  grants.setGrant({
+    credentialId: credId,
+    botId: "glory",
+    operation: "extension_fill",
+    destination: "https://www.linkedin.com",
+    level: "always",
+  });
+  assert.equal(
+    grants.check({ credentialId: credId, botId: "glory", operation: "page_fill", destination: "https://www.linkedin.com" }).level,
+    "always",
+    "legacy extension_fill grant must authorize canonical page_fill",
+  );
+  assert.equal(
+    grants.check({ credentialId: credId, botId: "glory", operation: "page_fill_submit", destination: "https://www.linkedin.com" }).level,
+    "ask",
+    "fill-only standing grant must NEVER authorize page_fill_submit",
+  );
+  // Explicit deny on page_fill blocks page_fill_submit too
+  grants.setGrant({
+    credentialId: credId,
+    botId: "denied-bot",
+    operation: "page_fill",
+    destination: "https://www.linkedin.com",
+    level: "deny",
+  });
+  assert.equal(
+    grants.check({ credentialId: credId, botId: "denied-bot", operation: "page_fill_submit", destination: "https://www.linkedin.com" }).level,
+    "deny",
+    "explicit deny on page_fill must also deny page_fill_submit",
+  );
+
+  // 2) Full use_credential orchestration against unified extension + native browser router
+  const cards = [];
+  let nextCardAction = "remember";
+  const task = { id: "t-pr2", stopped: false, ended: false };
+  const chat = { id: "c-pr2" };
+  const bot = { id: "bot-pr2", name: "Glory" };
+  const run = { id: "r-pr2" };
+  const fakeWs = {
+    closing: false,
+    active: new Map([[chat.id, task]]),
+    accessForTurn: () => ({ member: false }),
+    peopleOf: () => ({ invited: [] }),
+    interactions: {
+      request: async (_chat, _task, card) => {
+        cards.push(card);
+        assert.ok(!JSON.stringify(card).includes(secretValue));
+        return { action: nextCardAction };
+      },
+    },
+  };
+
+  let extTabs = [];
+  let nativeTabs = [{ id: 1, title: "LinkedIn Login", url: "https://www.linkedin.com/login/" }];
+  const fillCalls = [];
+  const browserTools = {
+    devices: () => [
+      { id: "ext-1", kind: "extension", name: "Chrome", connected: true, enabled: true, supportsCredentialFill: true },
+      { id: "native", kind: "native", name: "Built-in Chromium", connected: true, enabled: true, supportsCredentialFill: true },
+    ],
+    call: async (name, args) => {
+      assert.equal(name, "browser_tabs");
+      if (args?.browser === "native") return { tabs: nativeTabs };
+      return { tabs: extTabs };
+    },
+    bindTab: async (deviceId, tabId) => {
+      const list = deviceId === "native" ? nativeTabs : extTabs;
+      const tab = list.find((item) => item.id === tabId);
+      const u = new URL(tab.url);
+      return { deviceId, tabId, origin: u.origin, url: tab.url, docToken: `doc-${deviceId}-${tabId}` };
+    },
+    secureFill: async (deviceId, payload) => {
+      fillCalls.push({ deviceId, payload: JSON.parse(JSON.stringify(payload)) });
+      return { filled: payload.fields.map((f) => f.key || f.name || f.ref), missing: [], submitted: Boolean(payload.submit) };
+    },
+  };
+
+  const secureInputs = new SecureInputs(fakeWs, performSecureUse, {
+    credentials: () => creds,
+    credentialGrants: grants,
+    browserTools,
+    savedLogins: (_chatId, origin, opts) => creds.findForSite({ url: opts?.url ?? origin, query: opts?.query }),
+  });
+  const useTool = secureInputs.tools(bot, chat, run, task).find((x) => x.name === "use_credential");
+  // Canonical schema exposes page_fill (not legacy extension_fill / page_fill_submit)
+  assert.ok(useTool.parameters.properties.operation.enum.includes("page_fill"));
+  assert.ok(!useTool.parameters.properties.operation.enum.includes("extension_fill"));
+  assert.ok(!useTool.parameters.properties.operation.enum.includes("page_fill_submit"));
+
+  // 2a) Built-in Chromium supports ref + selector + id, fills with standing grant remembered for page_fill
+  nextCardAction = "remember";
+  const rFill = JSON.parse(await useTool.handler({
+    credentialId: credId,
+    operation: "page_fill",
+    destination: "https://www.linkedin.com/login",
+    fields: [
+      { ref: "e1", source: "username" },
+      { selector: "#password", source: "value" },
+    ],
+  }));
+  assert.equal(cards.length, 1);
+  assert.equal(rFill.applied, true);
+  assert.equal(fillCalls.length, 1);
+  assert.equal(fillCalls[0].deviceId, "native");
+  assert.equal(fillCalls[0].payload.fields[0].ref, "e1");
+  assert.equal(fillCalls[0].payload.fields[1].selector, "#password");
+  assert.equal(fillCalls[0].payload.docToken, "doc-native-1");
+
+  // 2b) Second fill without submit reuses page_fill standing grant (zero new cards)
+  const rFill2 = JSON.parse(await useTool.handler({
+    credentialId: credId,
+    operation: "page_fill",
+    destination: "https://www.linkedin.com/login",
+    fields: [{ id: "password", source: "value" }],
+  }));
+  assert.equal(cards.length, 1, "page_fill standing grant reuses without new card");
+  assert.equal(rFill2.applied, true);
+
+  // 2c) Same credential + origin WITH submit: true MUST raise a new approval card (page_fill_submit grant is separate!)
+  nextCardAction = "approve";
+  const rSubmit = JSON.parse(await useTool.handler({
+    credentialId: credId,
+    operation: "page_fill",
+    destination: "https://www.linkedin.com/login",
+    fields: [{ ref: "e2", source: "value" }],
+    submit: true,
+  }));
+  assert.equal(cards.length, 2, "fill-only standing grant must NOT authorize fill+submit");
+  assert.equal(rSubmit.applied, true);
+  assert.equal(rSubmit.submitted, true);
+
+  // 2d) Multiple matching tabs across extension + built-in Chromium returns structured candidates when target is omitted
+  extTabs = [{ id: 22, title: "LinkedIn Extension Tab", url: "https://www.linkedin.com/login" }];
+  const rAmbig = JSON.parse(await useTool.handler({
+    credentialId: credId,
+    operation: "page_fill",
+    destination: "https://www.linkedin.com/login",
+    fields: [{ name: "password", source: "value" }],
+  }));
+  assert.equal(rAmbig.applied, false);
+  assert.equal(rAmbig.ambiguous, true);
+  assert.equal(rAmbig.candidates.length, 2);
+  assert.ok(rAmbig.candidates.some((c) => c.browser === "native" && c.tabId === 1));
+  assert.ok(rAmbig.candidates.some((c) => c.browser === "Chrome" && c.tabId === 22));
+  extTabs = [];
+
+  // 2e) Subdomain redirect (destination https://linkedin.com, live tab https://www.linkedin.com/login/) returns actionable error naming live origin
+  await assert.rejects(
+    () => useTool.handler({
+      credentialId: credId,
+      operation: "page_fill",
+      destination: "https://linkedin.com/login",
+      target: { browser: "native", tabId: 1 },
+      fields: [{ ref: "e2", source: "value" }],
+    }),
+    (err) => {
+      assert.match(err.message, /redirected to https:\/\/www\.linkedin\.com/i);
+      assert.match(err.message, /destination: "https:\/\/www\.linkedin\.com"/);
+      return true;
+    },
+  );
+});
+
+// ---------------------------------------------------------------------------
 // 11. Payment card & ID card: discovery, use_credential multi-field fill, and request_secure_input presets
 // ---------------------------------------------------------------------------
 
@@ -1457,10 +1639,10 @@ test("attachOriginBoundaryGuard allows benign HTTPS static assets, blocks exfil/
 });
 
 // ---------------------------------------------------------------------------
-// 14. use_credential(extension_fill) with browser: "native" gives a clear actionable error
+// 14. use_credential(extension_fill) with browser: "native" reports clearly when built-in Chromium is unavailable
 // ---------------------------------------------------------------------------
 
-test("use_credential(extension_fill) with browser: 'native' reports that built-in browser fills require extension or browser_form", async (t) => {
+test("use_credential(extension_fill) with browser: 'native' reports clearly when built-in Chromium is unavailable", async (t) => {
   const dir = tmp(t);
   const creds = new Credentials({ dir, ...plainVault() });
   const grants = new CredentialGrants({ file: join(dir, "grants.json") });
@@ -1483,7 +1665,10 @@ test("use_credential(extension_fill) with browser: 'native' reports that built-i
     interactions: { request: async () => ({ action: "approve" }) },
   };
 
-  for (const connectedDevices of [[{ id: "ext-1", name: "Chrome", connected: true, enabled: true }], []]) {
+  for (const [connectedDevices, expectedPattern] of [
+    [[{ id: "ext-1", name: "Chrome", connected: true, enabled: true }], /Could not match browser "native"/i],
+    [[], /No connected browser or built-in Chromium is enabled/i],
+  ]) {
     const fakeBrowserTools = {
       devices: () => connectedDevices,
       call: async () => ({ tabs: [] }),
@@ -1504,7 +1689,7 @@ test("use_credential(extension_fill) with browser: 'native' reports that built-i
           fields: [{ name: "password", source: "value" }],
           browser: "native",
         }),
-      /paired browser extensions.*built-in "native" browser.*browser_form/i,
+      expectedPattern,
     );
   }
 });

@@ -56,23 +56,65 @@ export class BrowserRouter {
   }
 
   /**
-   * Paired extension devices ONLY — used by `secure-input.mjs` for `page_fill` / `extension_fill`
-   * so saved vault credentials never target the isolated native browser.
+   * Lists connected browsers available for `page_fill` / `secureFill`: paired extensions first,
+   * followed by built-in Chromium (`native`) in interactive owner turns when enabled.
    */
-  devices() {
+  devices({ unattended = false, member = false } = {}) {
     const ext = this._extensionBridge();
-    if (!ext || typeof ext.devices !== "function") return [];
-    return (ext.devices() || []).filter((d) => d && d.kind !== "native");
+    const list = ext && typeof ext.devices === "function"
+      ? (ext.devices() || []).filter((d) => d && d.kind !== "native")
+      : [];
+    if (!unattended && !member && this._isNativeOn()) {
+      const st = this.nativeEngine.status({ enabled: true });
+      list.push({
+        id: "native",
+        name: st.name || "Built-in Chromium",
+        kind: "native",
+        connected: Boolean(st.available),
+        enabled: true,
+        running: Boolean(st.running),
+        tabs: st.tabs ?? 0,
+        visible: Boolean(st.visible),
+        persistent: Boolean(st.persistent),
+        displayMode: st.displayMode,
+        supportsCredentialFill: true,
+      });
+    }
+    return list;
   }
 
-  /** Dedicated vault fill path — extension devices only. */
-  secureFill(deviceId, payload, options) {
+  /** Binds `(tabId, liveOrigin, docToken)` on the built-in browser before credential fill. */
+  bindTab(deviceId, tabId, expectedOrigin, options = {}) {
+    if (!isNativeSelector(deviceId)) return Promise.resolve(null);
+    if (options?.member) {
+      return Promise.reject(new Error("Browser tools are restricted to the host owner."));
+    }
+    if (options?.unattended) {
+      return Promise.reject(new Error("The built-in browser is only available in interactive owner chats."));
+    }
+    if (!this._isNativeOn() || typeof this.nativeEngine?.bindTab !== "function") {
+      return Promise.reject(new Error('The built-in browser is turned off. Enable "Built-in browser on this computer" in Settings first.'));
+    }
+    return this.nativeEngine.bindTab(tabId, expectedOrigin, options);
+  }
+
+  /** Dedicated vault fill path — supports paired extensions and built-in Chromium (`native`). */
+  secureFill(deviceId, payload, options = {}) {
+    if (isNativeSelector(deviceId)) {
+      if (options?.member) {
+        return Promise.reject(new Error("Browser tools are restricted to the host owner."));
+      }
+      if (options?.unattended) {
+        return Promise.reject(new Error("The built-in browser is only available in interactive owner chats."));
+      }
+      if (!this._isNativeOn() || typeof this.nativeEngine?.secureFill !== "function") {
+        return Promise.reject(new Error('The built-in browser is turned off. Enable "Built-in browser on this computer" in Settings first.'));
+      }
+      return this.nativeEngine.secureFill(payload, options);
+    }
     const ext = this._extensionBridge();
     if (!ext || typeof ext.secureFill !== "function") {
       return Promise.reject(new Error("No connected Botkins Chromium extension is available for credential fill."));
-    }
-    if (isNativeSelector(deviceId)) {
-      return Promise.reject(new Error("Vault credential fills are only supported on paired browser extensions, not the built-in browser."));
     }
     return ext.secureFill(deviceId, payload, options);
   }
@@ -182,7 +224,7 @@ export class BrowserRouter {
         persistent: st.persistent,
         displayMode: st.displayMode,
         default: !hasExt && !defaultAssigned,
-        supportsCredentialFill: false,
+        supportsCredentialFill: true,
         transport: st.transport,
       });
     }
@@ -198,8 +240,9 @@ export class BrowserRouter {
       // Exact or partial match against a paired extension first (e.g. a Chrome profile named "Local").
       if (hasExt) {
         const q = String(browserSelector).trim().toLowerCase();
-        const extMatch = this.devices().some(
+        const extMatch = this.devices({ unattended }).some(
           (d) =>
+            d.kind !== "native" &&
             d.enabled !== false &&
             (d.id?.toLowerCase() === q ||
               d.name?.toLowerCase() === q ||

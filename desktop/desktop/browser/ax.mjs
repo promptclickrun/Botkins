@@ -96,13 +96,19 @@ function lookupDomMeta(domMeta, backendNodeId) {
  * Reads DOM metadata (tag, inputType, inputName, id, autocomplete, and boolean password hasValue)
  * for candidate form-control backendNodeIds via CDP without ever returning raw password values.
  */
-export async function readFormControlMetadata(cdp, sessionId, axNodes, { signal } = {}) {
+export async function readFormControlMetadata(
+  cdp,
+  sessionId,
+  axNodes,
+  { signal, secretWorldContextId = null, secretLocked = false } = {},
+) {
   const nodes = Array.isArray(axNodes) ? axNodes : [];
   const candidateIds = [];
   const seen = new Set();
   for (const node of nodes) {
     if (candidateIds.length >= MAX_ELEMENTS) break;
     if (!node || node.ignored) continue;
+    if (axProp(node, "hidden") === true) continue;
     const role = String(node.role?.value || "").toLowerCase();
     if (!FORM_CONTROL_ROLES.has(role) && role !== "password") continue;
     const backendNodeId = node.backendDOMNodeId;
@@ -119,7 +125,10 @@ export async function readFormControlMetadata(cdp, sessionId, axNodes, { signal 
       try {
         const res = await cdp.send("DOM.describeNode", { backendNodeId }, { sessionId, signal, timeoutMs: 2500 });
         const domNode = res?.node;
-        if (!domNode) return;
+        if (!domNode) {
+          if (secretLocked) domMeta.set(backendNodeId, { isSecret: true, secretConfirmed: false });
+          return;
+        }
         const tag = String(domNode.localName || domNode.nodeName || "").toLowerCase();
         const attrs = parseDomAttributes(domNode.attributes);
         const inputType = tag === "input" ? (attrs.type || "text").trim().toLowerCase() : "";
@@ -130,33 +139,62 @@ export async function readFormControlMetadata(cdp, sessionId, axNodes, { signal 
           ...(attrs.id && { id: attrs.id.trim() }),
           ...(attrs.autocomplete && { autocomplete: attrs.autocomplete.trim() }),
         };
-        if (inputType === "password") {
-          let objectId = null;
-          try {
-            const resolved = await cdp.send("DOM.resolveNode", { backendNodeId }, { sessionId, signal, timeoutMs: 1500 });
-            objectId = resolved?.object?.objectId ?? null;
-            if (objectId) {
-              const check = await cdp.send(
-                "Runtime.callFunctionOn",
-                {
-                  objectId,
-                  functionDeclaration: "function() { return Boolean(this && typeof this.value === 'string' && this.value.length > 0); }",
-                  returnByValue: true,
-                },
-                { sessionId, signal, timeoutMs: 1500 },
-              );
-              if (check?.result?.value === true) entry.hasValue = true;
+        if (inputType === "password" || secretLocked || secretWorldContextId != null) {
+          if (secretLocked && secretWorldContextId == null) {
+            entry.isSecret = true;
+            entry.secretConfirmed = false;
+          } else {
+            let objectId = null;
+            let secretConfirmed = false;
+            try {
+              const resolveParams = secretWorldContextId != null
+                ? { backendNodeId, executionContextId: secretWorldContextId }
+                : { backendNodeId };
+              const resolved = await cdp.send("DOM.resolveNode", resolveParams, { sessionId, signal, timeoutMs: 1500 });
+              objectId = resolved?.object?.objectId ?? null;
+              if (objectId) {
+                const check = await cdp.send(
+                  "Runtime.callFunctionOn",
+                  {
+                    objectId,
+                    functionDeclaration: `function() {
+                      const store = globalThis.__botkinsSecretElements;
+                      const isSecret = Boolean(store && store.has(this));
+                      const hasValue = Boolean(this && typeof this.value === "string" && this.value.length > 0);
+                      return { isSecret, hasValue };
+                    }`,
+                    returnByValue: true,
+                  },
+                  { sessionId, signal, timeoutMs: 1500 },
+                );
+                const val = check?.result?.value;
+                if (val === true) {
+                  if (inputType === "password") entry.hasValue = true;
+                } else if (val && typeof val === "object" && typeof val.isSecret === "boolean") {
+                  secretConfirmed = true;
+                  if (val.isSecret === true) entry.isSecret = true;
+                  if ((inputType === "password" || val.isSecret === true) && val.hasValue === true) {
+                    entry.hasValue = true;
+                  }
+                }
+              }
+            } catch {
+              // Fail closed below when secretLocked is active; never fail snapshot on one node.
+            } finally {
+              if (objectId) {
+                await cdp.send("Runtime.releaseObject", { objectId }, { sessionId, timeoutMs: 1000 }).catch(() => {});
+              }
             }
-          } catch {
-            // Best-effort password fill check; never fail snapshot on one node.
-          } finally {
-            if (objectId) {
-              await cdp.send("Runtime.releaseObject", { objectId }, { sessionId, timeoutMs: 1000 }).catch(() => {});
+            if (secretLocked) {
+              entry.secretConfirmed = secretConfirmed;
+              if (!secretConfirmed) entry.isSecret = true;
             }
           }
         }
         domMeta.set(backendNodeId, entry);
-      } catch {}
+      } catch {
+        if (secretLocked) domMeta.set(backendNodeId, { isSecret: true, secretConfirmed: false });
+      }
     }),
   );
 
@@ -168,7 +206,10 @@ export async function readFormControlMetadata(cdp, sessionId, axNodes, { signal 
  * with stable `e1`, `e2`, ... refs, `*` new-element markers, form metadata, password redaction,
  * and `backendNodeId` lookup map.
  */
-export function buildCompactAxState(axNodes, { prevRefKeys = null, maxElements = MAX_ELEMENTS, domMeta = null } = {}) {
+export function buildCompactAxState(
+  axNodes,
+  { prevRefKeys = null, maxElements = MAX_ELEMENTS, domMeta = null, secretLocked = false } = {},
+) {
   const nodes = Array.isArray(axNodes) ? axNodes : [];
   const elements = [];
   const refMap = new Map();
@@ -209,13 +250,15 @@ export function buildCompactAxState(axNodes, { prevRefKeys = null, maxElements =
       ? (rawName || cleanId || acToken || rawId || (tag === "input" && inputType ? inputType : tag || inputType)).slice(0, MAX_META_LEN)
       : "";
 
+    const unconfirmedSecret = secretLocked && isFormControl && meta?.secretConfirmed !== true;
+    const isSecret = isPassword || meta?.isSecret === true || unconfirmedSecret;
     const name = cleanText(node.name?.value ?? "", MAX_NAME_LEN);
     const rawValStr =
       typeof node.value?.value === "string" || typeof node.value?.value === "number"
         ? String(node.value.value)
         : "";
-    const value = isPassword ? "" : cleanText(rawValStr, MAX_VALUE_LEN);
-    const hasValue = isPassword && (rawValStr.length > 0 || meta?.hasValue === true);
+    const value = isSecret ? "" : cleanText(rawValStr, MAX_VALUE_LEN);
+    const hasValue = isSecret && (rawValStr.length > 0 || meta?.hasValue === true);
 
     const disabled = axProp(node, "disabled") === true;
     const focused = axProp(node, "focused") === true;

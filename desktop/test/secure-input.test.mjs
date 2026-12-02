@@ -446,3 +446,99 @@ test("secure input field keys accept leading-underscore IDs while still rejectin
     );
   }
 });
+
+test("unified page_fill routes to built-in Chromium (native), binds by origin+docToken across trailing slashes, and preserves legacy operation aliases", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "botkins-sec-native-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { client } = fakeClient(async () => ({ data: { content: "ok" } }));
+
+  const nativeFillCalls = [];
+  const ws = new Workspace(dir, client, () => {}, {
+    browserTools: () => ({
+      tools: () => [],
+      devices: () => [{ id: "native", kind: "native", name: "Built-in Chromium", connected: true, enabled: true, supportsCredentialFill: true }],
+      call: async (name) => {
+        if (name === "browser_tabs") {
+          return { tabs: [{ id: 7, url: "https://www.linkedin.com/login/", title: "LinkedIn Login", active: true }] };
+        }
+        return {};
+      },
+      bindTab: async (deviceId, tabId) => ({
+        deviceId,
+        tabId,
+        origin: "https://www.linkedin.com",
+        url: "https://www.linkedin.com/login/",
+        docToken: "doc-native-7",
+      }),
+      secureFill: async (deviceId, payload, opts) => {
+        nativeFillCalls.push({
+          deviceId,
+          payload: JSON.parse(JSON.stringify(payload)),
+          opts: { unattended: opts?.unattended, member: opts?.member },
+        });
+        return { filled: payload.fields.map((f) => f.key), missing: [], submitted: Boolean(payload.submit) };
+      },
+    }),
+  });
+
+  const chat = ws.chat(ws.createChat("pip"));
+  const run = { id: "run-native-1", chatId: chat.id, botId: "pip" };
+  const task = {};
+  ws.active.set(chat.id, task);
+  const tools = ws.secureInputs.tools(ws.bot("pip"), chat, run, task);
+  const ask = tools.find((x) => x.name === "request_secure_input");
+  const use = tools.find((x) => x.name === "use_secure_input");
+
+  // Schema surfaces canonical page_fill (not extension_fill or page_fill_submit)
+  const opEnum = ask.parameters.properties.operation.enum;
+  assert.ok(opEnum.includes("page_fill"));
+  assert.ok(!opEnum.includes("extension_fill"));
+  assert.ok(!opEnum.includes("page_fill_submit"));
+
+  // URL without trailing slash matches live tab with trailing slash via (tabId, origin, docToken)
+  const askPromise = ask.handler({
+    title: "LinkedIn Login",
+    operation: "page_fill",
+    url: "https://www.linkedin.com/login",
+    target: { browser: "native", tabId: 7 },
+    fields: [
+      { key: "email", label: "Email", kind: "text", ref: "e1" },
+      { key: "password", label: "Password", kind: "password", ref: "e2" },
+    ],
+  });
+  await new Promise((r) => setImmediate(r));
+  const [req] = ws.interactions.snapshot();
+  assert.match(req.detail, /Built-in Chromium/);
+  ws.interactions.respond(req.id, {
+    action: "accept",
+    content: { email: "colt@example.com", password: "DUMMY_NATIVE_SECRET_1!" },
+  });
+  const handles = JSON.parse(await askPromise);
+  const res = JSON.parse(await use.handler({ handles: handles.handles, submit: true }));
+  assert.equal(res.applied, true);
+  assert.equal(res.submitted, true);
+  assert.equal(nativeFillCalls.length, 1);
+  assert.equal(nativeFillCalls[0].deviceId, "native");
+  assert.equal(nativeFillCalls[0].payload.tabId, 7);
+  assert.equal(nativeFillCalls[0].payload.docToken, "doc-native-7");
+  assert.equal(nativeFillCalls[0].payload.origin, "https://www.linkedin.com");
+  assert.equal(nativeFillCalls[0].payload.fields[0].ref, "e1");
+  assert.equal(nativeFillCalls[0].payload.fields[1].ref, "e2");
+  assert.deepEqual(nativeFillCalls[0].opts, { unattended: false, member: false });
+
+  // Backwards-compatible alias page_fill_submit still works
+  const askAlias = ask.handler({
+    title: "LinkedIn Alias",
+    operation: "page_fill_submit",
+    url: "https://www.linkedin.com/login",
+    fields: [{ key: "password", label: "Password", kind: "password" }],
+  });
+  await new Promise((r) => setImmediate(r));
+  const [req2] = ws.interactions.snapshot();
+  ws.interactions.respond(req2.id, { action: "accept", content: { password: "DUMMY_ALIAS_SECRET_2!" } });
+  const handles2 = JSON.parse(await askAlias);
+  const res2 = JSON.parse(await use.handler(handles2));
+  assert.equal(res2.applied, true);
+  assert.ok(nativeFillCalls[1].payload.submit);
+});
+
