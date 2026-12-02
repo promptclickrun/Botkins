@@ -212,10 +212,10 @@ test.after(() => {
 
 // ── Part A: Generic Editorial Atoms & catalogVersion 2 ──────────────────────
 
-test("Part A: capabilities advertise catalogVersion 2 and editorial atoms validate + summarize cleanly", () => {
+test("Part A: capabilities advertise catalogVersion >= 2 and editorial atoms validate + summarize cleanly", () => {
   const caps = getA2uiRendererCapabilities();
-  assert.equal(caps["1.0"].catalogVersion, 2);
-  assert.equal(A2UI_BOTKINS_CATALOG_VERSION, 2);
+  assert.ok(caps["1.0"].catalogVersion >= 2);
+  assert.ok(A2UI_BOTKINS_CATALOG_VERSION >= 2);
   assert.ok(caps["1.0"].supportedCatalogIds.includes(A2UI_BOTKINS_CATALOG_ID));
 
   for (const v of ["eyebrow", "meta", "tabular"]) {

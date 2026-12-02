@@ -1563,7 +1563,7 @@ export class MockBackend {
     // "agent-templates-v1" (docs/agent-templates.md): made-up templates. Left out with BOTKINS_DEV_AGENTS=off.
     if (process.env.BOTKINS_DEV_AGENTS !== "off") this.capabilities.push("agent-templates-v1", "agent-template-bundles-v1");
     // "plugins-v1" (docs/plugins.md): made-up catalogs and installs. One plugin starts installed.
-    this.capabilities.push("pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", "script-commands-v1", "mcp-catalog-v1", "a2ui-catalog-v2", "a2ui-recipes-market-v1");
+    this.capabilities.push("pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", "script-commands-v1", "mcp-catalog-v1", "a2ui-catalog-v3", "a2ui-recipes-market-v1");
     this.demoRecipesInstalled = new Map();
     this.demoRecipeTokens = new Map();
     // Each person's own picture ("people-avatars-v1"): `setMyAvatar`, kept on the team's people.

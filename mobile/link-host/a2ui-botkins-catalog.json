@@ -2,11 +2,11 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://botkins.app/a2ui/catalog/v1.json",
   "protocolVersion": "1.0",
-  "catalogVersion": 2,
+  "catalogVersion": 3,
   "title": "Botkins A2UI Catalog v1",
-  "description": "Botkins native UI components and functions extending the A2UI v1.0 Basic Catalog for avatars, status badges, KPI metrics, progress bars, data charts, tables, task cards, approval cards, tactile CardDeck containers, HeroArtifact mini-widgets, inline/sheet OptionList pickers, editorial Collapsible disclosure and atmospheric Banner headers, and living-card primitives (ScheduleStrip, Checklist, ActionRow, PipelineStepper, TriageList, ControlGrid, CompareCards, SlotGrid).",
+  "description": "Botkins native UI components and functions extending the A2UI v1.0 Basic Catalog for avatars, status badges, KPI metrics, progress bars, data charts, tables, task cards, approval cards, one-question-at-a-time question cards, tactile CardDeck containers, HeroArtifact mini-widgets, inline/sheet OptionList pickers, editorial Collapsible disclosure and atmospheric Banner headers, and living-card primitives (ScheduleStrip, Checklist, ActionRow, PipelineStepper, TriageList, ControlGrid, CompareCards, SlotGrid).",
   "catalogId": "https://botkins.app/a2ui/catalog/v1.json",
-  "instructions": "Use the Botkins Catalog alongside the A2UI Basic Catalog by setting catalogId on createSurface or @catalogId on individual components. Prefer Botkins living-card primitives (CardDeck, HeroArtifact, OptionList, Collapsible, Banner, ScheduleStrip, Checklist, ActionRow, PipelineStepper, TriageList, ControlGrid, CompareCards, SlotGrid, BotAvatar, Badge, StatusBadge, Metric, Progress, Chart, Table, TaskCard, ApprovalCard, NutritionFacts) and editorial Text variants (eyebrow, meta, tabular) for focus decks, rich card headers, bottom-sheet or inline option pickers, editorial briefs, approvals, pipelines, triage lists, smart-home/habit controls, comparison pickers, slot selectors, and food nutrition labels. When responding to an action or updating progress, mutate the existing surface in place by reusing its surfaceId with updateDataModel or updateComponents instead of creating a duplicate card.",
+  "instructions": "Use the Botkins Catalog alongside the A2UI Basic Catalog by setting catalogId on createSurface or @catalogId on individual components. Prefer Botkins living-card primitives (QuestionCard, CardDeck, HeroArtifact, OptionList, Collapsible, Banner, ScheduleStrip, Checklist, ActionRow, PipelineStepper, TriageList, ControlGrid, CompareCards, SlotGrid, BotAvatar, Badge, StatusBadge, Metric, Progress, Chart, Table, TaskCard, ApprovalCard, NutritionFacts) and editorial Text variants (eyebrow, meta, tabular) for guided multi-question prompts, focus decks, rich card headers, bottom-sheet or inline option pickers, editorial briefs, approvals, pipelines, triage lists, smart-home/habit controls, comparison pickers, slot selectors, and food nutrition labels. When responding to an action or updating progress, mutate the existing surface in place by reusing its surfaceId with updateDataModel or updateComponents instead of creating a duplicate card.",
   "$defs": {
     "anyComponent": {
       "oneOf": [
@@ -32,7 +32,8 @@
         { "$ref": "#/components/HeroArtifact" },
         { "$ref": "#/components/OptionList" },
         { "$ref": "#/components/Collapsible" },
-        { "$ref": "#/components/Banner" }
+        { "$ref": "#/components/Banner" },
+        { "$ref": "#/components/QuestionCard" }
       ]
     },
     "anyFunction": {
@@ -73,6 +74,34 @@
         "tone": { "$ref": "#/$defs/Tone" }
       },
       "required": ["prompt"]
+    },
+    "QuestionOption": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "label": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "description": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "badge": { "$ref": "common_types.json#/$defs/DynamicString" }
+      },
+      "required": ["id", "label"]
+    },
+    "QuestionItem": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "prompt": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "description": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "allowCustom": { "type": "boolean", "default": false },
+        "customPlaceholder": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "skippable": { "type": "boolean", "default": true },
+        "options": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 9,
+          "items": { "$ref": "#/$defs/QuestionOption" }
+        }
+      },
+      "required": ["id", "prompt", "options"]
     }
   },
   "components": {
@@ -569,6 +598,49 @@
         }
       },
       "required": ["component"]
+    },
+    "QuestionCard": {
+      "type": "object",
+      "description": "One-question-at-a-time stepped prompt card with interactive step dots, tabular step count (e.g. 1/2), last-step skipped counter, radio options with optional inline custom answer, keyboard navigation (1-9, Enter, Cmd/Ctrl+Enter, arrow keys), answer-preserving Back, Skip, and final Send submission.",
+      "properties": {
+        "component": { "const": "QuestionCard" },
+        "questions": {
+          "description": "Ordered list of 1 to 12 questions (or DynamicValue pointer resolving to the list).",
+          "oneOf": [
+            { "$ref": "common_types.json#/$defs/DynamicValue" },
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 12,
+              "items": { "$ref": "#/$defs/QuestionItem" }
+            }
+          ]
+        },
+        "activeIndex": {
+          "description": "Active zero-based step index (bind via {\"@path\": \"/stepIndex\"} for zero-LLM persistence).",
+          "$ref": "common_types.json#/$defs/DynamicNumber"
+        },
+        "answersPath": {
+          "description": "Optional JSON Pointer starting with '/' where per-question answers persist over chat.a2uiPatchData.",
+          "type": "string"
+        },
+        "status": {
+          "description": "Current card state: pending, submitted, or dismissed.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "allowSkip": { "$ref": "common_types.json#/$defs/DynamicBoolean" },
+        "allowDismiss": { "$ref": "common_types.json#/$defs/DynamicBoolean" },
+        "backLabel": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "skipLabel": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "continueLabel": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "submitLabel": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "submittedTitle": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "submittedSubtitle": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "submitAction": { "$ref": "common_types.json#/$defs/Action" },
+        "dismissAction": { "$ref": "common_types.json#/$defs/Action" },
+        "confirm": { "$ref": "#/$defs/ActionConfirm" }
+      },
+      "required": ["component", "questions"]
     }
   },
   "functions": {

@@ -1,0 +1,366 @@
+// Tests for A2UI Catalog v3 QuestionCard primitive and the botkins/question-card Marketplace recipe:
+// - catalogVersion === 3 capability advertisement and validation (positive + negative cases)
+// - summarizeA2uiSurface plain-text fallback
+// - recipes/botkins/question-card/1.0.0.recipe.json strict parse, validation, expansion, and Desktop SSR preview
+// - recipes/scripts/build.mjs signed Marketplace bundle verification including botkins/question-card
+import test from "node:test";
+import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { build } from "esbuild";
+
+import {
+  A2UI_BOTKINS_CATALOG_ID,
+  A2UI_BOTKINS_CATALOG_VERSION,
+  applyA2uiMessages,
+  getA2uiRendererCapabilities,
+  hasUnsupportedA2uiComponent,
+  summarizeA2uiSurface,
+} from "../desktop/link/a2ui.mjs";
+import {
+  expandRecipeToA2uiMessages,
+  parseRecipeJsonStrict,
+  validateRecipe,
+} from "../desktop/link/a2ui-recipe.mjs";
+import {
+  checkRecipeCompatibility,
+  fetchSignedRecipeCatalog,
+  fetchVerifiedRecipeAsset,
+} from "../desktop/link/recipe-market.mjs";
+import { sha256Hex, verifyEd25519Signature } from "../desktop/recipe-market-host.mjs";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const repoRoot = resolve(__dirname, "../..");
+const recipePath = join(repoRoot, "recipes/botkins/question-card/1.0.0.recipe.json");
+
+let cachedDesktopSurface = null;
+async function loadDesktopA2uiSurface() {
+  if (cachedDesktopSurface) return cachedDesktopSurface;
+  globalThis.window ??= { botkins: {} };
+  const outfile = join(__dirname, `.a2ui-question-card-ssr-${process.pid}.mjs`);
+  await build({
+    stdin: {
+      contents: `export { default as A2uiSurface } from "./A2uiSurface";`,
+      resolveDir: join(repoRoot, "desktop/src"),
+      loader: "ts",
+    },
+    outfile,
+    bundle: true,
+    format: "esm",
+    platform: "node",
+    jsx: "automatic",
+    external: ["react", "react-dom", "react-dom/server", "react/jsx-runtime"],
+    plugins: [
+      {
+        name: "stub-css-and-avatar",
+        setup(b) {
+          b.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }));
+          b.onResolve({ filter: /^\.\/Avatar$/ }, () => ({ path: "avatar-stub", namespace: "avatar" }));
+          b.onLoad({ filter: /.*/, namespace: "avatar" }, () => ({
+            contents: `import React from "react"; export function BotAvatar() { return React.createElement("span", { className: "avatar-stub" }); } export default BotAvatar;`,
+            loader: "js",
+          }));
+        },
+      },
+    ],
+  });
+  const mod = await import(pathToFileURL(outfile).href);
+  cachedDesktopSurface = {
+    A2uiSurface: mod.A2uiSurface,
+    cleanup() {
+      rmSync(outfile, { force: true });
+    },
+  };
+  return cachedDesktopSurface;
+}
+
+test.after(() => {
+  cachedDesktopSurface?.cleanup?.();
+});
+
+test("Botkins catalog v3 advertises QuestionCard, validates bounds, and produces clean plain-text fallback", () => {
+  assert.equal(A2UI_BOTKINS_CATALOG_VERSION, 3);
+  const caps = getA2uiRendererCapabilities();
+  assert.equal(caps["1.0"].catalogVersion, 3);
+  assert.ok(caps["1.0"].supportedCatalogIds.includes(A2UI_BOTKINS_CATALOG_ID));
+
+  const validMessages = [
+    {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "qc-valid",
+        catalogId: A2UI_BOTKINS_CATALOG_ID,
+        sendDataModel: true,
+      },
+    },
+    {
+      version: "1.0",
+      updateComponents: {
+        surfaceId: "qc-valid",
+        components: [
+          {
+            id: "root",
+            component: "QuestionCard",
+            "@catalogId": A2UI_BOTKINS_CATALOG_ID,
+            questions: [
+              {
+                id: "q1",
+                prompt: "Pick a branch strategy",
+                options: [
+                  { id: "squash", label: "Squash merge", badge: "Default" },
+                  { id: "rebase", label: "Rebase and merge" },
+                ],
+                allowCustom: true,
+              },
+              {
+                id: "q2",
+                prompt: "Notify after merge?",
+                options: [
+                  { id: "yes", label: "Yes, post summary" },
+                  { id: "no", label: "Stay quiet" },
+                ],
+              },
+            ],
+            activeIndex: { "@path": "/stepIndex" },
+            answersPath: "/answers",
+            status: { "@path": "/status" },
+            submitAction: { event: { name: "question_card.submit" } },
+          },
+        ],
+      },
+    },
+    {
+      version: "1.0",
+      updateDataModel: {
+        surfaceId: "qc-valid",
+        value: { stepIndex: 0, status: "pending", answers: {} },
+      },
+    },
+  ];
+
+  const applied = applyA2uiMessages([], validMessages, { now: 1_700_000_000_000 });
+  const surface = applied.surfaces.get("qc-valid");
+  assert.ok(surface, "valid QuestionCard surface should be created");
+  assert.equal(hasUnsupportedA2uiComponent(surface), false);
+
+  const summary = summarizeA2uiSurface(surface);
+  assert.match(summary.text, /1\/2/);
+  assert.match(summary.text, /Pick a branch strategy/);
+  assert.match(summary.text, /Squash merge/);
+
+  // Invalid cases: empty questions, duplicate question IDs, >9 options, bad answersPath, bad status
+  assert.throws(
+    () =>
+      applyA2uiMessages([], [
+        { version: "1.0", createSurface: { surfaceId: "bad-empty", catalogId: A2UI_BOTKINS_CATALOG_ID } },
+        {
+          version: "1.0",
+          updateComponents: {
+            surfaceId: "bad-empty",
+            components: [{ id: "root", component: "QuestionCard", questions: [] }],
+          },
+        },
+      ]),
+    /questions/,
+  );
+
+  assert.throws(
+    () =>
+      applyA2uiMessages([], [
+        { version: "1.0", createSurface: { surfaceId: "bad-dup", catalogId: A2UI_BOTKINS_CATALOG_ID } },
+        {
+          version: "1.0",
+          updateComponents: {
+            surfaceId: "bad-dup",
+            components: [
+              {
+                id: "root",
+                component: "QuestionCard",
+                questions: [
+                  { id: "dup", prompt: "First?", options: [{ id: "a", label: "A" }] },
+                  { id: "dup", prompt: "Second?", options: [{ id: "b", label: "B" }] },
+                ],
+              },
+            ],
+          },
+        },
+      ]),
+    /duplicated/i,
+  );
+
+  assert.throws(
+    () =>
+      applyA2uiMessages([], [
+        { version: "1.0", createSurface: { surfaceId: "bad-opts", catalogId: A2UI_BOTKINS_CATALOG_ID } },
+        {
+          version: "1.0",
+          updateComponents: {
+            surfaceId: "bad-opts",
+            components: [
+              {
+                id: "root",
+                component: "QuestionCard",
+                questions: [
+                  {
+                    id: "q1",
+                    prompt: "Too many options?",
+                    options: Array.from({ length: 10 }, (_, i) => ({ id: `o${i}`, label: `Opt ${i}` })),
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ]),
+    /1 to 9 options/i,
+  );
+
+  assert.throws(
+    () =>
+      applyA2uiMessages([], [
+        { version: "1.0", createSurface: { surfaceId: "bad-ptr", catalogId: A2UI_BOTKINS_CATALOG_ID } },
+        {
+          version: "1.0",
+          updateComponents: {
+            surfaceId: "bad-ptr",
+            components: [
+              {
+                id: "root",
+                component: "QuestionCard",
+                questions: [{ id: "q1", prompt: "Valid?", options: [{ id: "a", label: "A" }] }],
+                answersPath: "answers-without-slash",
+              },
+            ],
+          },
+        },
+      ]),
+    /answersPath/,
+  );
+});
+
+test("Marketplace recipe botkins/question-card validates, expands, gates catalog v3, and renders cleanly on Desktop SSR", async () => {
+  const raw = readFileSync(recipePath, "utf8");
+  const parsed = parseRecipeJsonStrict(raw);
+  assert.equal(parsed.ok, true, `strict JSON parse failed: ${JSON.stringify(parsed.errors)}`);
+
+  const validated = validateRecipe(parsed.value, { allowBuiltinPublisher: true });
+  assert.equal(validated.valid, true, `validateRecipe failed: ${JSON.stringify(validated.errors)}`);
+  assert.equal(validated.recipe.id, "botkins/question-card");
+  assert.equal(validated.recipe.minCatalogVersion, 3);
+
+  // Compatibility gating: v2 clients show Update required, v3 clients are compatible.
+  assert.equal(checkRecipeCompatibility(3, { hostCatalogVersion: 3, clientCatalogVersion: 2 }).compatible, false);
+  assert.equal(checkRecipeCompatibility(3, { hostCatalogVersion: 3, clientCatalogVersion: 3 }).compatible, true);
+
+  const expanded = expandRecipeToA2uiMessages(validated.recipe, validated.recipe.sampleData, {
+    surfaceId: "market-question-card",
+    allowBuiltinPublisher: true,
+    sendDataModel: true,
+  });
+  const applied = applyA2uiMessages([], expanded.messages, { now: 1_700_000_000_000 });
+  const surface = applied.surfaces.get("market-question-card");
+  assert.ok(surface);
+  assert.equal(hasUnsupportedA2uiComponent(surface), false);
+
+  const { A2uiSurface } = await loadDesktopA2uiSurface();
+  const html = renderToStaticMarkup(
+    React.createElement(A2uiSurface, {
+      chatId: "preview",
+      surface,
+      preview: true,
+    }),
+  );
+
+  assert.match(html, /a2ui-question-card/);
+  assert.match(html, /Which channel should receive this update first\?/);
+  assert.match(html, /1\/2/);
+  assert.match(html, /role="tablist"/);
+  assert.match(html, /role="radiogroup"/);
+  assert.match(html, /Canary testers/);
+  assert.match(html, /Continue/);
+  assert.doesNotMatch(html, /data-slot="back"/, "Back button should not render on step 1");
+
+  // Submitted state renders clean summary + preview Start over button.
+  const submittedSurface = {
+    ...surface,
+    dataModel: {
+      ...(surface.dataModel || {}),
+      status: "submitted",
+      answers: {
+        "release-channel": { optionId: "canary" },
+        "notify-mode": { customText: "Ping team channel" },
+      },
+    },
+  };
+  const submittedHtml = renderToStaticMarkup(
+    React.createElement(A2uiSurface, {
+      chatId: "preview",
+      surface: submittedSurface,
+      preview: true,
+    }),
+  );
+  assert.match(submittedHtml, /Answers recorded/);
+  assert.match(submittedHtml, /Canary testers/);
+  assert.match(submittedHtml, /Ping team channel/);
+  assert.match(submittedHtml, /Start over/);
+});
+
+test("Marketplace build script signs catalog containing botkins/question-card with verified digest", async (t) => {
+  const tmpDir = mkdtempSync(join(tmpdir(), "botkins-qc-market-build-"));
+  t.after(() => rmSync(tmpDir, { recursive: true, force: true }));
+
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  const privPemPath = join(tmpDir, "signing.pem");
+  writeFileSync(privPemPath, privateKey.export({ type: "pkcs8", format: "pem" }), { mode: 0o600 });
+  const pubSpkiB64 = Buffer.from(publicKey.export({ type: "spki", format: "der" })).toString("base64");
+
+  const outDir = join(tmpDir, "dist");
+  execFileSync(
+    process.execPath,
+    [join(repoRoot, "recipes/scripts/build.mjs"), "--out", outDir, "--signing-key", privPemPath],
+    { cwd: repoRoot, stdio: "pipe" },
+  );
+
+  const origin = "https://recipes.botkins.app";
+  const mockFetch = async (url) => {
+    const parsedUrl = new URL(url);
+    const localPath = join(outDir, parsedUrl.pathname.replace(/^\/+/, ""));
+    const buf = readFileSync(localPath);
+    return {
+      ok: true,
+      status: 200,
+      url,
+      redirected: false,
+      headers: new Headers({ "content-type": "application/json" }),
+      text: async () => buf.toString("utf8"),
+      arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+    };
+  };
+
+  const catalog = await fetchSignedRecipeCatalog({
+    origin,
+    publicKey: pubSpkiB64,
+    verifySignature: verifyEd25519Signature,
+    fetchImpl: mockFetch,
+  });
+
+  const qcEntry = catalog.recipes.find((r) => r.id === "botkins/question-card");
+  assert.ok(qcEntry, "catalog should include botkins/question-card");
+  assert.equal(qcEntry.version, "1.0.0");
+  assert.equal(qcEntry.minCatalogVersion, 3);
+  assert.equal(qcEntry.asset.sha256.length, 64);
+
+  const asset = await fetchVerifiedRecipeAsset(qcEntry, {
+    origin,
+    sha256: sha256Hex,
+    fetchImpl: mockFetch,
+  });
+  assert.equal(asset.recipe.id, "botkins/question-card");
+  assert.equal(asset.recipe.minCatalogVersion, 3);
+});

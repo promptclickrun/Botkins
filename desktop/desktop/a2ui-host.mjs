@@ -1293,9 +1293,10 @@ const RENDER_UI_FULL_DESCRIPTION =
   "IN-PLACE MUTATION LOOP: When a user clicks an action or work progresses, mutate the existing card in place by reusing its surfaceId with updateDataModel (for bound state/status/progress) or updateComponents (for structural updates) instead of calling createSurface to emit a duplicate card. " +
   "Choose render_ui over render_card for interactive inputs (TextField, CheckBox, ChoicePicker, Slider, DateTimeInput), living operational cards, curated editorial recipes (daily-brief, flight-status, trip-day, recipe-card, track-list, contact-card), multi-step focus decks, Tabs, Modals, live data-bound updates, two-way function calls, or Action buttons whose clicks return structured action events + dataModel back to you. " +
   "Use render_card for quick static summary cards. " +
-  `Supported catalogs (advertised in renderer capabilities, catalogVersion: 2): ` +
+  `Supported catalogs (advertised in renderer capabilities, catalogVersion: 3): ` +
   `1) Basic Catalog (${A2UI_BASIC_CATALOG_ID}): Text (supports editorial variants eyebrow, meta, tabular in addition to h1-h5, body, caption), Image, Icon, Video, AudioPlayer, Row, Column, List, Card, Tabs, Modal, Divider, Button (supports live labelTemplate e.g. "Confirm {{selectedLabel}}" and inline two-step confirm: {prompt, confirmLabel?, cancelLabel?, tone?}), TextField, CheckBox, ChoicePicker, Slider, DateTimeInput; ` +
-  `2) Botkins Catalog (${A2UI_BOTKINS_CATALOG_ID}, catalogVersion 2): ` +
+  `2) Botkins Catalog (${A2UI_BOTKINS_CATALOG_ID}, catalogVersion 3): ` +
+  `QuestionCard (one-question-at-a-time stepped prompt card with interactive step dots, tabular step count like 1/2, last-step skipped counter, radio options + optional custom input, keyboard shortcuts 1-9/Enter/Cmd+Enter/arrow keys, answer-preserving Back, Skip, and final Send submitAction; bind questions, activeIndex, and answersPath for zero-LLM step persistence), ` +
   `Collapsible (zero-LLM inline disclosure: label, expandedLabel?, defaultOpen?, openPath?, variant: subtle|row|card, child/children), ` +
   `Banner (self-contained atmospheric header block: tone dawn|day|dusk|night|clear|cloudy|rain|lavender|sage|peach|slate, heroValue?, heroSubtitle?, stats[<=3], segments?, axisLabels?), ` +
   `BotAvatar (expression/state: wave, happy, like, love, laugh, sad, completed, thinking, working, coding, browsing, planning, listening, waiting, needs-input, retrying, pending, talking, sleeping, error, idle; animated; optional action), ` +

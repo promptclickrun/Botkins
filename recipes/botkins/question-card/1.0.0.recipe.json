@@ -1,0 +1,154 @@
+{
+  "format": "botkins.a2ui-recipe",
+  "schemaVersion": 1,
+  "protocolVersion": "1.0",
+  "id": "botkins/question-card",
+  "version": "1.0.0",
+  "title": "Question Card",
+  "description": "Compact one-question-at-a-time prompt card with step dots, tabular step count, keyboard focus handoff, answer-preserving Back, skip tracking, and custom replies.",
+  "author": {
+    "id": "botkins",
+    "name": "Botkins"
+  },
+  "tags": ["questions", "decision", "workflow", "interactive"],
+  "minCatalogVersion": 3,
+  "dataSchema": {
+    "type": "object",
+    "properties": {
+      "eyebrow": { "type": "string" },
+      "stepIndex": { "type": "integer", "minimum": 0 },
+      "status": { "type": "string" },
+      "answers": { "type": "object" },
+      "questions": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 12,
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string" },
+            "prompt": { "type": "string" },
+            "description": { "type": "string" },
+            "allowCustom": { "type": "boolean" },
+            "customPlaceholder": { "type": "string" },
+            "skippable": { "type": "boolean" },
+            "options": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 9,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": { "type": "string" },
+                  "label": { "type": "string" },
+                  "description": { "type": "string" },
+                  "badge": { "type": "string" }
+                },
+                "required": ["id", "label"]
+              }
+            }
+          },
+          "required": ["id", "prompt", "options"]
+        }
+      }
+    },
+    "required": ["questions"]
+  },
+  "components": [
+    {
+      "id": "root",
+      "component": "Column",
+      "children": ["eyebrow", "question-card"]
+    },
+    {
+      "id": "eyebrow",
+      "component": "Text",
+      "variant": "eyebrow",
+      "text": { "@path": "/eyebrow" }
+    },
+    {
+      "id": "question-card",
+      "component": "QuestionCard",
+      "@catalogId": "https://botkins.app/a2ui/catalog/v1.json",
+      "questions": { "@path": "/questions" },
+      "activeIndex": { "@path": "/stepIndex" },
+      "answersPath": "/answers",
+      "status": { "@path": "/status" },
+      "allowSkip": true,
+      "allowDismiss": false,
+      "backLabel": "Back",
+      "skipLabel": "Skip",
+      "continueLabel": "Continue",
+      "submitLabel": "Send",
+      "submittedTitle": "Answers recorded",
+      "submitAction": {
+        "event": {
+          "name": "question_card.submit",
+          "context": {
+            "answers": { "@path": "/answers" }
+          }
+        }
+      }
+    }
+  ],
+  "sampleData": {
+    "eyebrow": "Quick check-in",
+    "stepIndex": 0,
+    "status": "pending",
+    "answers": {},
+    "questions": [
+      {
+        "id": "release-channel",
+        "prompt": "Which channel should receive this update first?",
+        "description": "Pick a target rollout ring before building artifacts.",
+        "allowCustom": true,
+        "customPlaceholder": "Or type a custom target…",
+        "skippable": true,
+        "options": [
+          {
+            "id": "canary",
+            "label": "Canary testers",
+            "description": "Smallest blast radius, automatic telemetry watch.",
+            "badge": "Recommended"
+          },
+          {
+            "id": "beta",
+            "label": "Beta track",
+            "description": "Broader opt-in group across desktop and mobile."
+          },
+          {
+            "id": "stable",
+            "label": "Production stable",
+            "description": "Ship straight to everyone once CI is green."
+          }
+        ]
+      },
+      {
+        "id": "notify-mode",
+        "prompt": "How should I report back once the run finishes?",
+        "description": "You can still go back to change your channel choice.",
+        "allowCustom": true,
+        "customPlaceholder": "Or specify another follow-up…",
+        "skippable": true,
+        "options": [
+          {
+            "id": "summary-card",
+            "label": "Short summary card",
+            "description": "Post key checks, links, and anything needing review.",
+            "badge": "Default"
+          },
+          {
+            "id": "only-on-failure",
+            "label": "Only if something fails",
+            "description": "Stay quiet on a clean pass and ping on errors."
+          },
+          {
+            "id": "full-log",
+            "label": "Full verification breakdown",
+            "description": "Include every test suite, artifact hash, and timing."
+          }
+        ]
+      }
+    ]
+  }
+}

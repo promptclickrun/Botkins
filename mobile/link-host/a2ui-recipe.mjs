@@ -872,7 +872,7 @@ function validateComponentSafety(comp, compPath, errors) {
   }
 
   // Reject dynamic/data-supplied action descriptors on components.
-  for (const actionKey of ["action", "approveAction", "rejectAction", "completeAction"]) {
+  for (const actionKey of ["action", "approveAction", "rejectAction", "completeAction", "submitAction", "dismissAction"]) {
     if (comp[actionKey] !== undefined) {
       validateRecipeAction(comp[actionKey], joinPointer(compPath, actionKey), errors);
     }
@@ -957,7 +957,7 @@ function validateComponentSafety(comp, compPath, errors) {
   }
 
   for (const [k, v] of Object.entries(comp)) {
-    if (k === "action" || k === "approveAction" || k === "rejectAction" || k === "completeAction") {
+    if (k === "action" || k === "approveAction" || k === "rejectAction" || k === "completeAction" || k === "submitAction" || k === "dismissAction") {
       // Action objects already validated by validateRecipeAction; scan their inner values safely.
       if (isPlainObject(v) && isPlainObject(v.functionCall)) {
         scanExpressions(v.functionCall, joinPointer(joinPointer(compPath, k), "functionCall"), true);
@@ -1120,6 +1120,8 @@ export function validateRecipePostResolution(components, dataModel, opts = {}) {
 
     // Check resolved openUrl actions.
     if (comp.action) checkActionResolved(comp.action, compPath, ctx);
+    if (comp.submitAction) checkActionResolved(comp.submitAction, joinPointer(compPath, "submitAction"), ctx);
+    if (comp.dismissAction) checkActionResolved(comp.dismissAction, joinPointer(compPath, "dismissAction"), ctx);
     if (Array.isArray(comp.actions)) {
       comp.actions.forEach((entry, idx) => {
         if (isPlainObject(entry) && entry.action) {
@@ -1186,8 +1188,54 @@ export function validateRecipePostResolution(components, dataModel, opts = {}) {
       }
     }
 
-    // Validate resolved nested collection items (ScheduleStrip, Checklist, OptionList, CompareCards, SlotGrid, TriageList).
-    for (const listProp of ["items", "options", "days", "steps", "tiles", "rows"]) {
+    // Validate resolved QuestionCard questions & options.
+    if (comp.component === "QuestionCard" && comp.questions !== undefined) {
+      const qPtr = isPlainObject(comp.questions) && typeof comp.questions["@path"] === "string"
+        ? resolvePointerWithScope(comp.questions["@path"], ctx.scopePath)
+        : "";
+      const qPath = qPtr ? `${baseDataPath}${qPtr}` : joinPointer(compPath, "questions");
+      const resolvedQuestions = resolveDynamicValue(comp.questions, dataModel, ctx);
+      if (!Array.isArray(resolvedQuestions) || resolvedQuestions.length < 1) {
+        errors.push({ path: qPath, message: "Resolved QuestionCard.questions must be a non-empty array." });
+      } else {
+        if (resolvedQuestions.length > 12) {
+          errors.push({ path: qPath, message: `Resolved QuestionCard.questions exceeds maximum of 12 items (${resolvedQuestions.length}).` });
+        }
+        resolvedQuestions.forEach((q, qIdx) => {
+          const qp = joinPointer(qPath, qIdx);
+          if (!isPlainObject(q)) {
+            errors.push({ path: qp, message: "QuestionCard question must be an object." });
+            return;
+          }
+          if (typeof q.id !== "string" || !q.id.trim()) {
+            errors.push({ path: joinPointer(qp, "id"), message: "QuestionCard question requires a non-empty id." });
+          }
+          checkResolvedString(q.prompt, joinPointer(qp, "prompt"), ctx);
+          if (q.description !== undefined) checkResolvedString(q.description, joinPointer(qp, "description"), ctx);
+          if (q.customPlaceholder !== undefined) checkResolvedString(q.customPlaceholder, joinPointer(qp, "customPlaceholder"), ctx);
+          if (!Array.isArray(q.options) || q.options.length < 1 || q.options.length > 9) {
+            errors.push({ path: joinPointer(qp, "options"), message: "QuestionCard question options must contain 1 to 9 items." });
+          } else {
+            q.options.forEach((opt, oIdx) => {
+              const op = joinPointer(joinPointer(qp, "options"), oIdx);
+              if (!isPlainObject(opt)) {
+                errors.push({ path: op, message: "QuestionCard option must be an object." });
+                return;
+              }
+              if (typeof opt.id !== "string" || !opt.id.trim()) {
+                errors.push({ path: joinPointer(op, "id"), message: "QuestionCard option requires a non-empty id." });
+              }
+              checkResolvedString(opt.label, joinPointer(op, "label"), ctx);
+              if (opt.description !== undefined) checkResolvedString(opt.description, joinPointer(op, "description"), ctx);
+              if (opt.badge !== undefined) checkResolvedString(opt.badge, joinPointer(op, "badge"), ctx);
+            });
+          }
+        });
+      }
+    }
+
+    // Validate resolved nested collection items (ScheduleStrip, Checklist, OptionList, CompareCards, SlotGrid, TriageList, QuestionCard).
+    for (const listProp of ["items", "options", "days", "steps", "tiles", "rows", "questions"]) {
       if (comp[listProp] === undefined) continue;
       if (!isPlainObject(comp[listProp]) || !("@path" in comp[listProp] || "@call" in comp[listProp])) continue;
       const listPtr = typeof comp[listProp]["@path"] === "string"

@@ -1,0 +1,276 @@
+// Mobile tests for A2UI Catalog v3 QuestionCard primitive & botkins/question-card Marketplace recipe:
+// - interactive step navigation (Q1 -> Q2 -> Back preserving Q1 answer -> Skip -> 1 skipped -> Send)
+// - zero-LLM chatA2uiPatchData persistence for stepIndex & answersPath in live mode
+// - strict preview mode isolation (zero host actions or patches, local submitted summary, Start over reset)
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { act, createElement as el } from "react";
+import {
+  A2UI_BOTKINS_CATALOG_VERSION,
+  applyA2uiMessages,
+  hasUnsupportedA2uiComponent,
+} from "../link-host/a2ui.mjs";
+import {
+  expandRecipeToA2uiMessages,
+  parseRecipeJsonStrict,
+  validateRecipe,
+} from "../link-host/a2ui-recipe.mjs";
+import type { A2uiSurface as A2uiSurfaceData } from "../src/link/types";
+import { mount, phoneModule } from "./render-phone";
+
+const recipePath = new URL("../../recipes/botkins/question-card/1.0.0.recipe.json", import.meta.url).pathname;
+
+function loadMobileSurface(opts: {
+  width?: number;
+  onAction?: (...args: unknown[]) => void;
+  onPatch?: (...args: unknown[]) => void;
+} = {}) {
+  const iconStubs = new Proxy({}, { get: (_t, prop) => String(prop) });
+  const width = opts.width ?? 375;
+  return phoneModule("../src/features/chat/A2uiSurface", {
+    "lucide-react-native": iconStubs,
+    "expo-blur": { BlurView: "BlurView" },
+    "expo-clipboard": { setStringAsync: async () => true },
+    "@/state/store": { showToast: () => {} },
+    "react-native-svg": {
+      default: "Svg",
+      Svg: "Svg",
+      Circle: "Circle",
+      Line: "Line",
+      Polyline: "Polyline",
+    },
+    "react-native-webview": { WebView: "WebView" },
+    "@/features/voice/native": {
+      audioModule: () => ({
+        createAudioPlayer: () => ({ play: () => {}, pause: () => {}, remove: () => {} }),
+      }),
+    },
+    "react-native": {
+      Image: "Image",
+      Modal: "Modal",
+      ScrollView: "ScrollView",
+      StyleSheet: { hairlineWidth: 1, absoluteFill: { position: "absolute", inset: 0 } },
+      Switch: "Switch",
+      TextInput: "TextInput",
+      View: "View",
+      useWindowDimensions: () => ({ width, height: 812 }),
+    },
+    "@/state/hooks": {
+      useBots: () => [
+        { id: "bot-glory", name: "Glory", role: "Coding" },
+        { id: "bot-gordie", name: "Gordie", role: "Household" },
+      ],
+      usePart: () => [],
+    },
+    "@/state/link": {
+      chatA2uiAction: (...args: unknown[]) => {
+        opts.onAction?.(...args);
+        return Promise.resolve({ ok: true, idempotent: false, actionId: "a1", route: "bot", surface: {} });
+      },
+      chatA2uiFunction: () => Promise.resolve({ ok: true, idempotent: false, kind: "callAgentFunction", functionCallId: "f1" }),
+      chatA2uiPatchData: (...args: unknown[]) => {
+        opts.onPatch?.(...args);
+        return Promise.resolve({ ok: true, surface: {} });
+      },
+    },
+    "@/ui/LinkHold": { openLink: () => {} },
+    "@/ui": {
+      Badge: "Badge",
+      BotAvatar: "BotAvatar",
+      Button: "Button",
+      T: "T",
+      Tap: "Tap",
+      haptic: { tap: () => {}, select: () => {}, success: () => {}, warn: () => {} },
+      radius: { xs: 6, sm: 10, md: 14, lg: 18, pill: 999 },
+      space: { xs: 4, sm: 8, md: 12, lg: 16 },
+      useTheme: () => ({
+        dark: false,
+        colors: {
+          surface: "#ffffff",
+          sunken: "#f4f5f7",
+          raised: "#ffffff",
+          ink: "#111111",
+          ink2: "#333333",
+          muted: "#666666",
+          line: "#e5e7eb",
+          accent: "#2563eb",
+          accentSoft: "#dbeafe",
+          warning: "#d97706",
+          danger: "#ef4444",
+        },
+      }),
+    },
+    "./navigate": { openChat: () => {}, openSpace: () => {} },
+  }) as {
+    A2uiSurface: (props: {
+      surface: A2uiSurfaceData;
+      chatId: string;
+      rich?: boolean;
+      preview?: boolean;
+      previewResetKey?: number;
+    }) => unknown;
+  };
+}
+
+function buildQuestionCardSurface(): A2uiSurfaceData {
+  const raw = readFileSync(recipePath, "utf8");
+  const parsed = parseRecipeJsonStrict(raw);
+  assert.equal(parsed.ok, true);
+  const validated = validateRecipe(parsed.value, { allowBuiltinPublisher: true });
+  assert.equal(validated.valid, true);
+  const expanded = expandRecipeToA2uiMessages(validated.recipe, validated.recipe.sampleData, {
+    surfaceId: "m-question-card",
+    allowBuiltinPublisher: true,
+    sendDataModel: true,
+  });
+  const applied = applyA2uiMessages([], expanded.messages, { now: 1_700_000_000_000 });
+  const surface = applied.surfaces.get("m-question-card") as A2uiSurfaceData;
+  assert.ok(surface);
+  assert.equal(hasUnsupportedA2uiComponent(surface), false);
+  return surface;
+}
+
+function collectText(node: any): string {
+  if (node == null || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(collectText).join("");
+  if (typeof node === "object") {
+    if (Array.isArray(node.children)) return node.children.map(collectText).join("");
+    if (node.props && "children" in node.props) return collectText(node.props.children);
+  }
+  return "";
+}
+
+function findTapByText(root: any, label: string) {
+  return root.root.findAllByType("Tap" as never).find((node: any) => {
+    return collectText(node).includes(label);
+  });
+}
+
+test("mobile QuestionCard navigates steps, preserves Q1 answer on Back, tracks skipped, and submits live action", async () => {
+  assert.equal(A2UI_BOTKINS_CATALOG_VERSION, 3);
+  const actions: unknown[][] = [];
+  const patches: unknown[][] = [];
+  const { A2uiSurface } = loadMobileSurface({
+    width: 375,
+    onAction: (...args) => actions.push(args),
+    onPatch: (...args) => patches.push(args),
+  });
+
+  const surface = buildQuestionCardSurface();
+  const mounted = await mount(el(A2uiSurface as never, { surface, chatId: "c-qc-live", rich: true }));
+
+  // Step 1 renders Q1 and 1/2 count, no Back button yet.
+  let text = collectText(mounted.root.toJSON());
+  assert.ok(text.includes("Which channel should receive this update first?"));
+  assert.ok(text.includes("1/2"), `expected 1/2 in: ${text}`);
+  assert.ok(!findTapByText(mounted.root, "Back"), "Back should be hidden on step 1");
+
+  // Select "Canary testers" on Q1 -> patches /answers, zero LLM action.
+  const canaryOpt = findTapByText(mounted.root, "Canary testers");
+  assert.ok(canaryOpt, "expected Canary testers option");
+  await act(async () => {
+    canaryOpt.props.onPress();
+  });
+  assert.equal(actions.length, 0);
+  assert.ok(patches.some((p) => (p[1] as { path?: string })?.path === "/answers"));
+
+  // Tap Continue -> advances to Q2 (2/2).
+  const continueBtn = findTapByText(mounted.root, "Continue");
+  assert.ok(continueBtn, "expected Continue button");
+  await act(async () => {
+    continueBtn.props.onPress();
+  });
+  text = collectText(mounted.root.toJSON());
+  assert.ok(text.includes("How should I report back once the run finishes?"));
+  assert.ok(text.includes("2/2"), `expected 2/2 in: ${text}`);
+  assert.ok(findTapByText(mounted.root, "Send"), "last step should show Send");
+
+  // Tap Back -> returns to Q1 with Canary testers still selected.
+  const backBtn = findTapByText(mounted.root, "Back");
+  assert.ok(backBtn, "expected Back button on Q2");
+  await act(async () => {
+    backBtn.props.onPress();
+  });
+  const canaryAfterBack = findTapByText(mounted.root, "Canary testers");
+  assert.ok(canaryAfterBack);
+  assert.equal(canaryAfterBack.props.accessibilityState?.selected, true, "Back must preserve Q1 answer");
+
+  // Skip Q1 -> advances to Q2 and shows "1 skipped" badge on last step.
+  const skipBtn = findTapByText(mounted.root, "Skip");
+  assert.ok(skipBtn);
+  await act(async () => {
+    skipBtn.props.onPress();
+  });
+  text = collectText(mounted.root.toJSON());
+  assert.ok(text.includes("1 skipped"), `last step should show skipped count badge in: ${text}`);
+
+  // Select an option on Q2 and tap Send -> triggers submitAction once.
+  const summaryOpt = findTapByText(mounted.root, "Short summary card");
+  assert.ok(summaryOpt);
+  await act(async () => {
+    summaryOpt.props.onPress();
+  });
+  const sendBtn = findTapByText(mounted.root, "Send");
+  assert.ok(sendBtn);
+  await act(async () => {
+    sendBtn.props.onPress();
+  });
+
+  assert.equal(actions.length, 1, "Send should emit one chatA2uiAction");
+  text = collectText(mounted.root.toJSON());
+  assert.ok(text.includes("Answers recorded"));
+  assert.ok(text.includes("Short summary card"));
+
+  await mounted.unmount();
+});
+
+test("mobile QuestionCard preview mode stays completely local with zero host RPCs and resets cleanly", async () => {
+  const actions: unknown[][] = [];
+  const patches: unknown[][] = [];
+  const { A2uiSurface } = loadMobileSurface({
+    width: 375,
+    onAction: (...args) => actions.push(args),
+    onPatch: (...args) => patches.push(args),
+  });
+
+  const surface = buildQuestionCardSurface();
+  const mounted = await mount(
+    el(A2uiSurface as never, { surface, chatId: "preview", rich: true, preview: true, previewResetKey: 1 }),
+  );
+
+  // Answer Q1 -> Continue -> Answer Q2 -> Send in preview mode.
+  await act(async () => {
+    findTapByText(mounted.root, "Beta track")!.props.onPress();
+  });
+  await act(async () => {
+    findTapByText(mounted.root, "Continue")!.props.onPress();
+  });
+  await act(async () => {
+    findTapByText(mounted.root, "Only if something fails")!.props.onPress();
+  });
+  await act(async () => {
+    findTapByText(mounted.root, "Send")!.props.onPress();
+  });
+
+  assert.equal(actions.length, 0, "preview mode must never call chatA2uiAction");
+  assert.equal(patches.length, 0, "preview mode must never call chatA2uiPatchData");
+
+  let text = collectText(mounted.root.toJSON());
+  assert.ok(text.includes("Answers recorded"));
+  assert.ok(text.includes("Beta track"));
+  assert.ok(text.includes("Only if something fails"));
+
+  // Start over resets back to step 1 locally.
+  const resetBtn = findTapByText(mounted.root, "Start over");
+  assert.ok(resetBtn, "preview submitted summary should offer Start over");
+  await act(async () => {
+    resetBtn.props.onPress();
+  });
+  text = collectText(mounted.root.toJSON());
+  assert.ok(text.includes("1/2"), `expected 1/2 after Start over in: ${text}`);
+  assert.ok(text.includes("Which channel should receive this update first?"));
+
+  await mounted.unmount();
+});

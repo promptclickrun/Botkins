@@ -11,7 +11,7 @@ import { AGENTS_CAPABILITY } from "./agents/logic";
 import { CATALOG_CAPABILITY, FEATURED_CAPABILITY } from "./catalog";
 
 export const RECIPE_MARKET_CAPABILITY = "a2ui-recipes-market-v1";
-export const MOBILE_A2UI_CATALOG_VERSION = 2;
+export const MOBILE_A2UI_CATALOG_VERSION = 3;
 
 const CLIENT_TTL = 5 * 60_000;
 
