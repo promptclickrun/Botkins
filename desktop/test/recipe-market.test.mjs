@@ -169,6 +169,19 @@ test("Signed catalog verification rejects bad signatures, missing signatures, re
     /missing a release signature/i,
   );
 
+  // Network failure becomes a readable error instead of undici's "fetch failed"
+  await assert.rejects(
+    () =>
+      fetchSignedRecipeCatalog({
+        fetchImpl: async () => {
+          throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ENOTFOUND" } });
+        },
+        verifySignature: verifyEd25519Signature,
+        publicKey: PUBLIC_KEY_SPKI_B64,
+      }),
+    /Couldn't reach the recipe marketplace/,
+  );
+
   // Redirect rejected
   const redirected = makeFixtureServer([recipe], { redirectOn: "/v1/recipes/catalog.json" });
   await assert.rejects(

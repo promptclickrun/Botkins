@@ -7,7 +7,7 @@ export const RECIPE_MARKET_CAP = "a2ui-recipes-market-v1";
 export const RECIPE_MARKET_CATALOG_PATH = "/v1/recipes/catalog.json";
 export const RECIPE_MARKET_KEY_ID = "botkins-recipes-ed25519-v1";
 // Pinned SPKI DER (base64) Ed25519 release signing public key for /v1/recipes/catalog.json.
-export const RECIPE_MARKET_PUBLIC_KEY = "MCowBQYDK2VwAyEAumclnnUY6tD2jPIwoCchD+F1+Sq7Fb2obFWGkjYCiRI=";
+export const RECIPE_MARKET_PUBLIC_KEY = "MCowBQYDK2VwAyEAKCc26OZQAl2XSkLKngh8b1S0VjjezeGGd/1fpU4Aj/w=";
 export const RECIPE_MARKET_METHODS = Object.freeze([
   "market.recipeList",
   "market.recipePreview",
@@ -743,7 +743,12 @@ export function validateCatalogRecipeEntry(raw) {
 
 async function fetchFixedOriginBytes(origin, path, limit, fetchImpl = fetch) {
   const expectedUrl = origin + path;
-  const response = await fetchImpl(expectedUrl, { redirect: "error" });
+  let response;
+  try {
+    response = await fetchImpl(expectedUrl, { redirect: "error" });
+  } catch {
+    throw new Error("Couldn't reach the recipe marketplace. Check your connection and try again.");
+  }
   if (!response.ok) throw new Error(`The recipe marketplace is unavailable (${response.status}).`);
   checkMarket(!response.url || response.url === expectedUrl, "Unexpected redirect from recipe marketplace.");
   const contentLength = Number(response.headers?.get?.("content-length") || 0);
