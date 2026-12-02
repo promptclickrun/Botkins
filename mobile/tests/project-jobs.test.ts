@@ -11,7 +11,7 @@ import { MockBackend } from "../link-host/mock-backend.mjs";
 import { baseParts } from "../link-host/parts.mjs";
 import { TEAM_METHODS } from "../link-host/team.mjs";
 import { jobCounts, jobStage, launchable, launchLabel, projectJobs, toggleBot } from "../src/features/projects/jobLogic";
-import { firstStage, pipeline, stageOf } from "../src/features/work/overview";
+import { firstStage, partitionEpics, pipeline, stageOf } from "../src/features/work/overview";
 import { type FetchLike, LinkClient, pair } from "../src/link/client";
 import type { BotTask, ChatSummary, JobSetup, JobStatus } from "../src/link/types";
 
@@ -182,4 +182,17 @@ test("the Tasks page is a pipeline: Needs you apart, then Later › Ready › Wo
   assert.equal(firstStage(stages), "working");
   assert.equal(firstStage({ later: [], ready: [], working: [], reviewing: [], done: [] }), "done");
   assert.equal(firstStage({ later: [1], ready: [], working: [], reviewing: [], done: [1] }), "later");
+
+  const epics = [
+    { id: "e-open", kind: "epic" as const, status: "later" as const },
+    { id: "e-done", kind: "epic" as const, status: "done" as const },
+    { id: "e-arch", kind: "epic" as const, status: "archived" as BotTask["status"] },
+    { id: "t-done", kind: "task" as const, status: "done" as const },
+  ];
+  const hidden = partitionEpics(epics, false);
+  assert.deepEqual(hidden.open.map((e) => e.id), ["e-open"]);
+  assert.deepEqual(hidden.done.map((e) => e.id), ["e-done"]);
+  assert.deepEqual(hidden.shown.map((e) => e.id), ["e-open"]);
+  const shown = partitionEpics(epics, true);
+  assert.deepEqual(shown.shown.map((e) => e.id), ["e-open", "e-done"]);
 });

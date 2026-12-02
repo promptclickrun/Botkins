@@ -849,6 +849,18 @@ test("epics organize child tasks, inherit project and orchestrator, share one or
   assert.equal(updated.orchestrator, "Pip");
   assert.equal(tasks.get(standalone).projectId, projectId);
   assert.equal(tasks.get(standalone).parentId, epicId);
+
+  // An Epic can be marked done directly and reopened back to later without triggering worker dispatch or a worker reopen note.
+  tasks.move(epicId, "done");
+  assert.equal(tasks.get(epicId).status, "done");
+  assert.equal(tasks.get(epicId).history.at(-1).to, "done");
+  assert.equal(tasks.get(standalone).parentId, epicId, "child link stays intact when epic is completed");
+
+  tasks.move(epicId, "later");
+  assert.equal(tasks.get(epicId).status, "later");
+  assert.equal(tasks.get(epicId).pendingNote ?? null, null);
+  assert.equal(tasks.get(epicId).history.at(-1).from, "done");
+  assert.equal(tasks.get(epicId).history.at(-1).to, "later");
 });
 
 test("mentions expose active epics and tasks for the owner and resolve full task context while hiding them from members", async (t) => {

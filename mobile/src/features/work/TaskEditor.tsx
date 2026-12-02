@@ -77,6 +77,10 @@ function Editor({
     () => allTasks.filter((t) => t.kind === "epic" && t.status !== "archived" && t.id !== task?.id),
     [allTasks, task?.id],
   );
+  const selectableEpics = useMemo(
+    () => epics.filter((ep) => ep.status !== "done" || ep.id === task?.parentId),
+    [epics, task?.parentId],
+  );
   const parentEpicInit = initialParentId ? allTasks.find((t) => t.id === initialParentId) : undefined;
   const shownBots = useMemo(
     () => bots.filter((bot) => !bot.hidden || bot.id === task?.botId || bot.id === task?.orchestratorBotId),
@@ -150,12 +154,22 @@ function Editor({
           <Badge
             label={
               task.kind === "epic"
-                ? "Epic"
+                ? task.status === "done"
+                  ? "Epic · Done"
+                  : "Epic"
                 : task.status === "review" && task.reviewerBotId
                   ? "Reviewing: " + (bots.find((b) => b.id === task.reviewerBotId)?.name ?? "Bot")
                   : STATUS_LABEL[task.status]
             }
-            tone={task.kind === "epic" ? "accent" : task.status === "review" && task.reviewerBotId ? "accent" : STATUS_TONE[task.status]}
+            tone={
+              task.kind === "epic"
+                ? task.status === "done"
+                  ? "success"
+                  : "accent"
+                : task.status === "review" && task.reviewerBotId
+                  ? "accent"
+                  : STATUS_TONE[task.status]
+            }
           />
           {working && <ActivityIndicator size="small" color={colors.accent} />}
           <T variant="footnote" color="muted" style={{ flex: 1 }} numberOfLines={1}>
@@ -184,7 +198,7 @@ function Editor({
         </View>
       )}
 
-      {task && task.kind !== "epic" && <StatusActions task={task} />}
+      {task && <StatusActions task={task} />}
 
       <View style={{ opacity: working ? 0.5 : 1 }} pointerEvents={working ? "none" : "auto"}>
         <Label>Type</Label>
@@ -221,7 +235,7 @@ function Editor({
         </View>
       )}
 
-      {!isEpic && epics.length > 0 && (
+      {!isEpic && selectableEpics.length > 0 && (
         <View style={{ opacity: working ? 0.5 : 1 }} pointerEvents={working ? "none" : "auto"}>
           <Label>Epic</Label>
           <ScrollView
@@ -232,10 +246,10 @@ function Editor({
             contentContainerStyle={{ paddingHorizontal: space.xl, gap: space.sm }}
           >
             <Chip label="Standalone" selected={parentId === null} onPress={() => setParentId(null)} />
-            {epics.map((ep) => (
+            {selectableEpics.map((ep) => (
               <Chip
                 key={ep.id}
-                label={ep.title}
+                label={ep.title + (ep.status === "done" ? " (Done)" : "")}
                 icon={Layers}
                 selected={parentId === ep.id}
                 onPress={() => {
@@ -361,6 +375,11 @@ function StatusActions({ task }: { task: BotTask }) {
   const [note, setNote] = useState("");
   const move = (status: "done" | "ready" | "later", done: string, options?: { note?: string }) =>
     void attempt(api.moveTask(task.id, status, options), done);
+  if (task.kind === "epic") {
+    if (task.status === "done") return <Button title="Reopen epic" variant="secondary" wide onPress={() => move("later", "Epic reopened")} />;
+    if (task.status !== "archived") return <Button title="Mark epic done" wide onPress={() => move("done", "Epic completed")} />;
+    return null;
+  }
   if (task.status === "review")
     return (
       <View style={{ gap: space.sm }}>

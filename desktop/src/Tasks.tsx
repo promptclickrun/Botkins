@@ -54,6 +54,7 @@ export default function TasksPage({
   const [dragged, setDragged] = useState("");
   const [projectFilter, setProjectFilter] = useState<string>(""); // "" = all, "__none" = unassigned, else projectId
   const [epicFilter, setEpicFilter] = useState<string>("");
+  const [showDoneEpics, setShowDoneEpics] = useState(false);
   const [formKind, setFormKind] = useState<TaskKind>("task");
   const [formProjectId, setFormProjectId] = useState<string>("");
   const [formParentId, setFormParentId] = useState<string>("");
@@ -70,6 +71,19 @@ export default function TasksPage({
   );
   const projectMap = useMemo(() => new Map<string, Project>(projects.map((p) => [p.id, p])), [projects]);
   const epicMap = useMemo(() => new Map<string, BotTask>(epics.map((e) => [e.id, e])), [epics]);
+
+  const visibleEpics = useMemo(
+    () =>
+      epics.filter((t) => {
+        if (!projectFilter) return true;
+        if (projectFilter === "__none") return !t.projectId;
+        return t.projectId === projectFilter;
+      }),
+    [epics, projectFilter],
+  );
+  const openEpics = useMemo(() => visibleEpics.filter((e) => e.status !== "done"), [visibleEpics]);
+  const doneEpics = useMemo(() => visibleEpics.filter((e) => e.status === "done"), [visibleEpics]);
+  const shownEpics = useMemo(() => (showDoneEpics ? [...openEpics, ...doneEpics] : openEpics), [showDoneEpics, openEpics, doneEpics]);
 
   // Deep-link handling from #mentions or Project pages.
   useEffect(() => {
@@ -89,10 +103,10 @@ export default function TasksPage({
     else dialog.current?.close();
   }, [!!editing]);
 
-  // Clear epicFilter if that epic was deleted or filtered out by project.
+  // Clear epicFilter if that epic was deleted, filtered out by project, or hidden as completed.
   useEffect(() => {
-    if (epicFilter && !epics.some((e) => e.id === epicFilter)) setEpicFilter("");
-  }, [epicFilter, epics]);
+    if (epicFilter && !shownEpics.some((e) => e.id === epicFilter)) setEpicFilter("");
+  }, [epicFilter, shownEpics]);
 
   const current = editing && "id" in editing ? state.tasks?.find((t) => t.id === editing.id) : undefined;
   const botName = (id?: string | null) => state.bots.find((b) => b.id === id)?.name ?? null;
@@ -151,7 +165,6 @@ export default function TasksPage({
     return t.projectId === projectFilter;
   };
 
-  const visibleEpics = epics.filter(matchesProject);
   const activeEpic = epicFilter ? epicMap.get(epicFilter) : undefined;
   const visibleTasks = workerTasks.filter((t) => matchesProject(t) && (!epicFilter || t.parentId === epicFilter));
 
@@ -281,20 +294,42 @@ export default function TasksPage({
         </button>
       </div>
 
-      {/* Option A: Epics strip above the Kanban board */}
+      {/* Epics strip above the Kanban board */}
       {visibleEpics.length > 0 && (
         <section className="epic-strip-section" aria-label="Epics">
           <header className="epic-strip-head">
-            <span className="epic-strip-label">
-              <Layers size={14} aria-hidden="true" />
-              <strong>Epics</strong>
-              <small>{visibleEpics.length}</small>
-            </span>
+            <div className="epic-strip-lead">
+              <span className="epic-strip-label">
+                <Layers size={14} aria-hidden="true" />
+                <strong>Epics</strong>
+                <small>{openEpics.length}</small>
+              </span>
+              {doneEpics.length > 0 && (
+                <button
+                  type="button"
+                  className={"task-filter-pill epic-done-toggle" + (showDoneEpics ? " active" : "")}
+                  aria-pressed={showDoneEpics}
+                  onClick={() => setShowDoneEpics((v) => !v)}
+                >
+                  <Check size={12} aria-hidden="true" />
+                  {showDoneEpics ? "Hide completed" : "Completed (" + doneEpics.length + ")"}
+                </button>
+              )}
+            </div>
             {activeEpic && (
               <div className="epic-active-filter">
                 <span>
                   Filtering by <strong>{activeEpic.title}</strong>
                 </span>
+                {activeEpic.status === "done" ? (
+                  <button type="button" className="btn soft small" onClick={() => void act(() => api.moveTask(activeEpic.id, "later"))}>
+                    <RotateCcw size={13} aria-hidden="true" /> Reopen
+                  </button>
+                ) : (
+                  <button type="button" className="btn soft small epic-done-btn" onClick={() => void act(() => api.moveTask(activeEpic.id, "done"))}>
+                    <Check size={13} aria-hidden="true" /> Mark done
+                  </button>
+                )}
                 <button type="button" className="btn soft small" onClick={() => openTask(activeEpic)}>
                   Edit epic
                 </button>
@@ -307,89 +342,124 @@ export default function TasksPage({
               </div>
             )}
           </header>
-          <div className="epic-strip" role="list">
-            {visibleEpics.map((epic) => {
-              const kids = epicChildren(allActive, epic.id);
-              const done = kids.filter((k) => k.status === "done").length;
-              const inReview = kids.filter((k) => k.status === "review").length;
-              const working = kids.filter((k) => k.status === "working").length;
-              const pct = kids.length ? Math.round((done / kids.length) * 100) : 0;
-              const orch = state.bots.find((b) => b.id === epic.orchestratorBotId);
-              const project = epic.projectId ? projectMap.get(epic.projectId) : undefined;
-              const selected = epicFilter === epic.id;
-              return (
-                <article
-                  key={epic.id}
-                  role="listitem"
-                  className={"epic-card" + (selected ? " selected" : "")}
-                >
-                  <button
-                    type="button"
-                    className="epic-card-main"
-                    aria-pressed={selected}
-                    onClick={() => setEpicFilter((cur) => (cur === epic.id ? "" : epic.id))}
+          {shownEpics.length > 0 && (
+            <div className="epic-strip" role="list">
+              {shownEpics.map((epic) => {
+                const kids = epicChildren(allActive, epic.id);
+                const done = kids.filter((k) => k.status === "done").length;
+                const inReview = kids.filter((k) => k.status === "review").length;
+                const working = kids.filter((k) => k.status === "working").length;
+                const pct = kids.length ? Math.round((done / kids.length) * 100) : 0;
+                const orch = state.bots.find((b) => b.id === epic.orchestratorBotId);
+                const project = epic.projectId ? projectMap.get(epic.projectId) : undefined;
+                const selected = epicFilter === epic.id;
+                const isDone = epic.status === "done";
+                const allKidsDone = kids.length > 0 && done === kids.length;
+                return (
+                  <article
+                    key={epic.id}
+                    role="listitem"
+                    className={"epic-card" + (selected ? " selected" : "") + (isDone ? " done" : "")}
                   >
-                    <div className="epic-card-top">
-                      <span className="epic-chip">
-                        <Layers size={11} aria-hidden="true" /> Epic
-                      </span>
-                      {project && (
-                        <span className={"task-project-pill project-color " + (project.color ?? "")}>
-                          <span className="task-project-dot" aria-hidden="true" />
-                          {project.name}
+                    <button
+                      type="button"
+                      className="epic-card-main"
+                      aria-pressed={selected}
+                      onClick={() => setEpicFilter((cur) => (cur === epic.id ? "" : epic.id))}
+                    >
+                      <div className="epic-card-top">
+                        <span className={"epic-chip" + (isDone ? " done" : "")}>
+                          {isDone ? <Check size={11} aria-hidden="true" /> : <Layers size={11} aria-hidden="true" />}
+                          {isDone ? "Done" : "Epic"}
                         </span>
-                      )}
-                    </div>
-                    <strong className="epic-card-title">{epic.title}</strong>
-                    <div className="epic-progress">
-                      <div className="epic-progress-bar" aria-hidden="true">
-                        <span style={{ width: pct + "%" }} />
+                        {project && (
+                          <span className={"task-project-pill project-color " + (project.color ?? "")}>
+                            <span className="task-project-dot" aria-hidden="true" />
+                            {project.name}
+                          </span>
+                        )}
                       </div>
-                      <small>
-                        {done}/{kids.length} done
-                        {inReview > 0 ? " · " + inReview + " in review" : ""}
-                        {working > 0 ? " · " + working + " working" : ""}
-                      </small>
-                    </div>
-                  </button>
-                  <div className="epic-card-foot">
-                    <span className="epic-orch">
-                      {orch ? (
-                        <>
-                          <BotAvatar bot={orch} size={18} badge={false} />
-                          <small>Orch: {orch.name}</small>
-                        </>
-                      ) : (
-                        <small>No orchestrator</small>
-                      )}
-                    </span>
-                    <div className="epic-card-actions">
-                      {epic.orchestrationChatId && (
+                      <strong className="epic-card-title">{epic.title}</strong>
+                      <div className="epic-progress">
+                        <div className={"epic-progress-bar" + (isDone || allKidsDone ? " complete" : "")} aria-hidden="true">
+                          <span style={{ width: (isDone && !kids.length ? 100 : pct) + "%" }} />
+                        </div>
+                        <small>
+                          {done}/{kids.length} done
+                          {!isDone && inReview > 0 ? " · " + inReview + " in review" : ""}
+                          {!isDone && working > 0 ? " · " + working + " working" : ""}
+                        </small>
+                      </div>
+                    </button>
+                    <div className="epic-card-foot">
+                      <span className="epic-orch">
+                        {orch ? (
+                          <>
+                            <BotAvatar bot={orch} size={18} badge={false} />
+                            <small>Orch: {orch.name}</small>
+                          </>
+                        ) : (
+                          <small>No orchestrator</small>
+                        )}
+                      </span>
+                      <div className="epic-card-actions">
+                        {isDone ? (
+                          <button
+                            type="button"
+                            className="btn quiet small"
+                            title="Reopen epic"
+                            aria-label={"Reopen epic " + epic.title}
+                            onClick={() => void act(() => api.moveTask(epic.id, "later"))}
+                          >
+                            <RotateCcw size={13} />
+                          </button>
+                        ) : allKidsDone ? (
+                          <button
+                            type="button"
+                            className="btn soft small epic-done-btn"
+                            title="Mark epic done"
+                            onClick={() => void act(() => api.moveTask(epic.id, "done"))}
+                          >
+                            <Check size={13} aria-hidden="true" /> Mark done
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn quiet small"
+                            title="Mark epic done"
+                            aria-label={"Mark epic done: " + epic.title}
+                            onClick={() => void act(() => api.moveTask(epic.id, "done"))}
+                          >
+                            <Check size={13} />
+                          </button>
+                        )}
+                        {epic.orchestrationChatId && (
+                          <button
+                            type="button"
+                            className="btn quiet small"
+                            title="Open Epic orchestration chat"
+                            aria-label={"Open orchestration chat for " + epic.title}
+                            onClick={() => openChat(epic.orchestrationChatId!)}
+                          >
+                            <MessageCircle size={13} />
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="btn quiet small"
-                          title="Open Epic orchestration chat"
-                          aria-label={"Open orchestration chat for " + epic.title}
-                          onClick={() => openChat(epic.orchestrationChatId!)}
+                          title="Edit epic"
+                          aria-label={"Edit epic " + epic.title}
+                          onClick={() => openTask(epic)}
                         >
-                          <MessageCircle size={13} />
+                          <SlidersHorizontal size={13} />
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        className="btn quiet small"
-                        title="Edit epic"
-                        aria-label={"Edit epic " + epic.title}
-                        onClick={() => openTask(epic)}
-                      >
-                        <SlidersHorizontal size={13} />
-                      </button>
+                      </div>
                     </div>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
         </section>
       )}
 
@@ -478,6 +548,12 @@ export default function TasksPage({
                 <X size={18} />
               </button>
             </div>
+            {current?.kind === "epic" && current.status === "done" && (
+              <p className="epic-done-banner">
+                <Check size={14} aria-hidden="true" />
+                <span>This epic is completed. Reopen it anytime to bring it back to active epics.</span>
+              </p>
+            )}
             {current?.status === "review" && current.reviewerBotId && (
               <p className="task-review-banner">
                 Reviewing: <strong>{botName(current.reviewerBotId) ?? "Reviewer bot"}</strong> · Reviews run in a dedicated chat so main chats stay unblocked. You can still approve or send it back.
@@ -596,10 +672,10 @@ export default function TasksPage({
                   >
                     <option value="">Standalone task</option>
                     {epics
-                      .filter((ep) => ep.id !== current?.id)
+                      .filter((ep) => ep.id !== current?.id && (ep.status !== "done" || ep.id === formParentId))
                       .map((ep) => (
                         <option key={ep.id} value={ep.id}>
-                          {ep.title}
+                          {ep.title + (ep.status === "done" ? " (Done)" : "")}
                         </option>
                       ))}
                   </select>
@@ -724,6 +800,16 @@ export default function TasksPage({
                 <button type="button" onClick={() => openChat(current.reviewChatId!)}>
                   <MessageCircle size={15} /> Review chat
                 </button>
+              )}
+              {current && current.kind === "epic" && current.status !== "done" && (
+                <Button variant="glass" className="lg-compact" icon={<Check size={15} />} onClick={() => void act(() => api.moveTask(current.id, "done"), true)}>
+                  Mark done
+                </Button>
+              )}
+              {current && current.kind === "epic" && current.status === "done" && (
+                <Button variant="glass" className="lg-compact" icon={<RotateCcw size={15} />} onClick={() => void act(() => api.moveTask(current.id, "later"), true)}>
+                  Reopen
+                </Button>
               )}
               {current && current.kind !== "epic" && ["later", "ready", "blocked"].includes(current.status) && current.botId && (
                 <button type="button" onClick={() => void act(() => api.startTask(current.id), true)}>

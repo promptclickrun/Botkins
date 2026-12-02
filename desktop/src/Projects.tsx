@@ -1155,6 +1155,7 @@ function ProjectTasks({
                     <span className="row-main">
                       <span className="row-title">{ep.title}</span>
                       <span className="row-sub">
+                        {ep.status === "done" ? "Done · " : ""}
                         {done}/{kids.length} done{orch ? " · Orch: " + orch : ""}
                       </span>
                     </span>
