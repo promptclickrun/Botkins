@@ -1,0 +1,317 @@
+{
+  "format": "botkins.a2ui-recipe",
+  "schemaVersion": 1,
+  "protocolVersion": "1.0",
+  "id": "botkins/purchase-confirmation",
+  "version": "1.0.0",
+  "title": "Purchase Confirmation",
+  "description": "Review an itemized purchase with totals, payment method, and shipping details, then approve, request changes, or deny before checkout.",
+  "author": {
+    "id": "botkins",
+    "name": "Botkins"
+  },
+  "tags": ["shopping", "purchase", "approval", "checkout"],
+  "minCatalogVersion": 1,
+  "dataSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "merchant": { "type": "string", "minLength": 1, "maxLength": 80 },
+      "paymentMethod": { "type": "string", "minLength": 1, "maxLength": 64 },
+      "statusLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+      "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+      "deliveryEstimate": { "type": "string", "minLength": 1, "maxLength": 120 },
+      "total": { "type": "string", "minLength": 1, "maxLength": 32 },
+      "priceLines": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 4,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "label": { "type": "string", "minLength": 1, "maxLength": 48 },
+            "value": { "type": "string", "minLength": 1, "maxLength": 48 }
+          },
+          "required": ["label", "value"]
+        }
+      },
+      "lineItems": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 25,
+        "items": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": { "type": "string", "minLength": 1, "maxLength": 120 }
+        }
+      },
+      "shippingAddress": { "type": "string", "minLength": 1, "maxLength": 160 },
+      "returnPolicy": { "type": "string", "minLength": 1, "maxLength": 120 },
+      "changeNote": { "type": "string", "maxLength": 1000 },
+      "footerNote": { "type": "string", "minLength": 1, "maxLength": 160 },
+      "approveConfirmPrompt": { "type": "string", "minLength": 1, "maxLength": 200 },
+      "denyConfirmPrompt": { "type": "string", "minLength": 1, "maxLength": 200 }
+    },
+    "required": [
+      "merchant",
+      "paymentMethod",
+      "statusLabel",
+      "title",
+      "deliveryEstimate",
+      "total",
+      "priceLines",
+      "lineItems",
+      "shippingAddress",
+      "returnPolicy",
+      "changeNote",
+      "footerNote",
+      "approveConfirmPrompt",
+      "denyConfirmPrompt"
+    ]
+  },
+  "components": [
+    {
+      "id": "root",
+      "component": "Column",
+      "children": ["hero", "details_tabs", "action_divider", "footer_note", "actions_row"]
+    },
+    {
+      "id": "hero",
+      "component": "HeroArtifact",
+      "variant": "receipt",
+      "tone": "peach",
+      "eyebrow": { "@path": "/merchant" },
+      "meta": { "@path": "/paymentMethod" },
+      "badge": { "@path": "/statusLabel" },
+      "badgeTone": "warning",
+      "title": { "@path": "/title" },
+      "subtitle": { "@path": "/deliveryEstimate" },
+      "value": { "@path": "/total" },
+      "items": { "@path": "/priceLines" }
+    },
+    {
+      "id": "details_tabs",
+      "component": "Tabs",
+      "tabs": [
+        {
+          "title": "Order details",
+          "child": "order_details_col"
+        },
+        {
+          "title": "Request changes",
+          "child": "changes_col"
+        }
+      ]
+    },
+    {
+      "id": "order_details_col",
+      "component": "Column",
+      "children": ["items_table", "ship_row", "pay_row", "return_row"]
+    },
+    {
+      "id": "items_table",
+      "component": "Table",
+      "title": "Items",
+      "columns": ["Item", "Qty", "Price"],
+      "rows": { "@path": "/lineItems" },
+      "emptyText": "No items in cart."
+    },
+    {
+      "id": "ship_row",
+      "component": "Row",
+      "justify": "spaceBetween",
+      "align": "center",
+      "children": ["ship_label", "ship_value"]
+    },
+    {
+      "id": "ship_label",
+      "component": "Text",
+      "variant": "caption",
+      "text": "Ship to"
+    },
+    {
+      "id": "ship_value",
+      "component": "Text",
+      "variant": "body",
+      "text": { "@path": "/shippingAddress" }
+    },
+    {
+      "id": "pay_row",
+      "component": "Row",
+      "justify": "spaceBetween",
+      "align": "center",
+      "children": ["pay_label", "pay_value"]
+    },
+    {
+      "id": "pay_label",
+      "component": "Text",
+      "variant": "caption",
+      "text": "Payment"
+    },
+    {
+      "id": "pay_value",
+      "component": "Text",
+      "variant": "body",
+      "text": { "@path": "/paymentMethod" }
+    },
+    {
+      "id": "return_row",
+      "component": "Row",
+      "justify": "spaceBetween",
+      "align": "center",
+      "children": ["return_label", "return_value"]
+    },
+    {
+      "id": "return_label",
+      "component": "Text",
+      "variant": "caption",
+      "text": "Returns"
+    },
+    {
+      "id": "return_value",
+      "component": "Text",
+      "variant": "body",
+      "text": { "@path": "/returnPolicy" }
+    },
+    {
+      "id": "changes_col",
+      "component": "Column",
+      "children": ["change_note_field", "changes_hint"]
+    },
+    {
+      "id": "change_note_field",
+      "component": "TextField",
+      "variant": "longText",
+      "label": "Requested changes",
+      "placeholder": "Change quantity, shipping speed, address, or payment method",
+      "value": { "@path": "/changeNote" }
+    },
+    {
+      "id": "changes_hint",
+      "component": "Text",
+      "variant": "caption",
+      "text": "Add a note here, then select Make changes below to update the cart before checkout."
+    },
+    {
+      "id": "action_divider",
+      "component": "Divider",
+      "axis": "horizontal"
+    },
+    {
+      "id": "footer_note",
+      "component": "Text",
+      "variant": "caption",
+      "text": { "@path": "/footerNote" }
+    },
+    {
+      "id": "actions_row",
+      "component": "Row",
+      "justify": "start",
+      "align": "center",
+      "children": ["approve_btn", "changes_btn", "deny_btn"]
+    },
+    {
+      "id": "approve_btn",
+      "component": "Button",
+      "variant": "primary",
+      "labelTemplate": "Approve · {{total}}",
+      "confirm": {
+        "prompt": { "@path": "/approveConfirmPrompt" },
+        "confirmLabel": "Place order",
+        "cancelLabel": "Keep reviewing",
+        "tone": "positive"
+      },
+      "action": {
+        "event": {
+          "name": "approve_purchase",
+          "userMessage": "Approve and place this purchase.",
+          "context": {
+            "merchant": { "@path": "/merchant" },
+            "total": { "@path": "/total" },
+            "paymentMethod": { "@path": "/paymentMethod" },
+            "shippingAddress": { "@path": "/shippingAddress" },
+            "deliveryEstimate": { "@path": "/deliveryEstimate" },
+            "lineItems": { "@path": "/lineItems" }
+          }
+        }
+      }
+    },
+    {
+      "id": "changes_btn",
+      "component": "Button",
+      "variant": "default",
+      "child": "changes_btn_label",
+      "action": {
+        "event": {
+          "name": "make_purchase_changes",
+          "userMessage": "Make changes to this purchase before ordering.",
+          "context": {
+            "merchant": { "@path": "/merchant" },
+            "total": { "@path": "/total" },
+            "changeNote": { "@path": "/changeNote" }
+          }
+        }
+      }
+    },
+    {
+      "id": "changes_btn_label",
+      "component": "Text",
+      "variant": "body",
+      "text": "Make changes"
+    },
+    {
+      "id": "deny_btn",
+      "component": "Button",
+      "variant": "borderless",
+      "child": "deny_btn_label",
+      "confirm": {
+        "prompt": { "@path": "/denyConfirmPrompt" },
+        "confirmLabel": "Deny purchase",
+        "cancelLabel": "Keep reviewing",
+        "tone": "negative"
+      },
+      "action": {
+        "event": {
+          "name": "deny_purchase",
+          "userMessage": "Deny and cancel this purchase.",
+          "context": {
+            "merchant": { "@path": "/merchant" },
+            "total": { "@path": "/total" }
+          }
+        }
+      }
+    },
+    {
+      "id": "deny_btn_label",
+      "component": "Text",
+      "variant": "body",
+      "text": "Deny"
+    }
+  ],
+  "sampleData": {
+    "merchant": "Fieldcraft Supply",
+    "paymentMethod": "Visa •••• 4242",
+    "statusLabel": "Needs approval",
+    "title": "Confirm order before checkout",
+    "deliveryEstimate": "UPS Ground · Est. Fri, Dec 5 to Mon, Dec 8",
+    "total": "$148.50",
+    "priceLines": [
+      { "label": "Subtotal", "value": "$134.00" },
+      { "label": "Shipping (UPS Ground)", "value": "$4.95" },
+      { "label": "Estimated tax", "value": "$9.55" },
+      { "label": "Total due", "value": "$148.50" }
+    ],
+    "lineItems": [
+      ["Insulated Pour-Over Kettle (0.9L, Matte Black)", "1", "$98.00"],
+      ["Unbleached Cone Paper Filters (100 pack)", "2", "$36.00"]
+    ],
+    "shippingAddress": "742 Maple Ave, Portland, OR 97205",
+    "returnPolicy": "Free returns within 30 days",
+    "changeNote": "",
+    "footerNote": "Nothing is charged until you approve.",
+    "approveConfirmPrompt": "Charge $148.50 to Visa •••• 4242 at Fieldcraft Supply and place this order?",
+    "denyConfirmPrompt": "Deny this $148.50 order at Fieldcraft Supply and leave the cart unchecked out?"
+  }
+}
