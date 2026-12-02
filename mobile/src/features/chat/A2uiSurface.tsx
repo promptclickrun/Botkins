@@ -176,8 +176,11 @@ type RenderCtx = {
   modalOpener?: () => void;
   suppressTriggerAction?: boolean;
   inDeck?: boolean;
+  isRoot?: boolean;
   onDeckStepComplete?: (outcome?: "done" | "skipped" | "confirmed" | "dismissed") => void;
 };
+
+const SELF_CONTAINED_ROOT_COMPONENTS = new Set(["CardDeck", "HeroArtifact", "NutritionFacts", "DailyBrief"]);
 
 function normalizeHeroCheckStatus(raw: string): "pass" | "fail" | "running" | "neutral" {
   const s = raw.trim().toLowerCase();
@@ -247,25 +250,30 @@ function metricTonePalette(
 ) {
   if (tone === "warning") {
     return dark
-      ? { bg: "rgba(245, 158, 11, 0.15)", border: "rgba(245, 158, 11, 0.34)", figure: "#FBBF24", label: "#EAB364" }
-      : { bg: "#FEF6E7", border: "#F4D399", figure: "#B76A09", label: "#8F5610" };
+      ? { bg: "rgba(245, 158, 11, 0.12)", border: "rgba(245, 158, 11, 0.22)", figure: "#FBBF24", label: "#EAB364" }
+      : { bg: "rgba(245, 158, 11, 0.08)", border: "rgba(217, 119, 6, 0.18)", figure: "#B76A09", label: "#8F5610" };
   }
   if (tone === "positive") {
     return dark
-      ? { bg: "rgba(16, 185, 129, 0.15)", border: "rgba(16, 185, 129, 0.32)", figure: "#4ADE80", label: "#86EFAC" }
-      : { bg: "#EAF8F0", border: "#A7DFC1", figure: "#15803D", label: "#1C6B3A" };
+      ? { bg: "rgba(16, 185, 129, 0.12)", border: "rgba(16, 185, 129, 0.22)", figure: "#4ADE80", label: "#86EFAC" }
+      : { bg: "rgba(16, 185, 129, 0.08)", border: "rgba(16, 185, 129, 0.18)", figure: "#15803D", label: "#1C6B3A" };
   }
   if (tone === "negative") {
     return dark
-      ? { bg: "rgba(239, 68, 68, 0.15)", border: "rgba(239, 68, 68, 0.34)", figure: "#F87171", label: "#FCA5A5" }
-      : { bg: "#FDECEC", border: "#F4B4B4", figure: colors.danger, label: colors.danger };
+      ? { bg: "rgba(239, 68, 68, 0.12)", border: "rgba(239, 68, 68, 0.22)", figure: "#F87171", label: "#FCA5A5" }
+      : { bg: "rgba(239, 68, 68, 0.07)", border: "rgba(220, 38, 38, 0.18)", figure: colors.danger, label: colors.danger };
   }
   if (tone === "accent") {
     return dark
-      ? { bg: "rgba(96, 165, 250, 0.16)", border: "rgba(96, 165, 250, 0.32)", figure: colors.accent, label: colors.muted }
-      : { bg: "rgba(37, 99, 235, 0.08)", border: "rgba(37, 99, 235, 0.24)", figure: colors.accent, label: colors.muted };
+      ? { bg: "rgba(129, 140, 248, 0.13)", border: "rgba(129, 140, 248, 0.22)", figure: colors.accent, label: colors.muted }
+      : { bg: "rgba(79, 93, 140, 0.06)", border: "rgba(79, 93, 140, 0.16)", figure: colors.accent, label: colors.muted };
   }
-  return { bg: colors.sunken, border: colors.line, figure: colors.ink, label: colors.muted };
+  return {
+    bg: dark ? "rgba(255, 255, 255, 0.04)" : "rgba(24, 24, 38, 0.03)",
+    border: dark ? "rgba(255, 255, 255, 0.09)" : "rgba(24, 24, 38, 0.08)",
+    figure: colors.ink,
+    label: colors.muted,
+  };
 }
 
 function heroTonePalette(
@@ -275,29 +283,29 @@ function heroTonePalette(
 ) {
   if (tone === "lavender") {
     return dark
-      ? { bg: "rgba(139, 92, 246, 0.20)", border: "rgba(167, 139, 250, 0.34)", accent: "#C4B5FD", chipBg: "rgba(255, 255, 255, 0.08)" }
-      : { bg: "#F3E8FF", border: "#DDD6FE", accent: "#7C3AED", chipBg: "rgba(255, 255, 255, 0.78)" };
+      ? { bg: "rgba(139, 92, 246, 0.17)", border: "rgba(167, 139, 250, 0.24)", accent: "#C4B5FD", chipBg: "rgba(255, 255, 255, 0.06)" }
+      : { bg: "#F6F1FE", border: "rgba(124, 58, 237, 0.14)", accent: "#6D28D9", chipBg: "rgba(255, 255, 255, 0.72)" };
   }
   if (tone === "sage") {
     return dark
-      ? { bg: "rgba(16, 185, 129, 0.18)", border: "rgba(52, 211, 153, 0.32)", accent: "#6EE7B7", chipBg: "rgba(255, 255, 255, 0.08)" }
-      : { bg: "#ECFDF5", border: "#BBF7D0", accent: "#059669", chipBg: "rgba(255, 255, 255, 0.78)" };
+      ? { bg: "rgba(16, 185, 129, 0.15)", border: "rgba(52, 211, 153, 0.22)", accent: "#6EE7B7", chipBg: "rgba(255, 255, 255, 0.06)" }
+      : { bg: "#EFFAF4", border: "rgba(5, 150, 105, 0.14)", accent: "#047857", chipBg: "rgba(255, 255, 255, 0.72)" };
   }
   if (tone === "peach") {
     return dark
-      ? { bg: "rgba(249, 115, 22, 0.18)", border: "rgba(251, 146, 60, 0.32)", accent: "#FDBA74", chipBg: "rgba(255, 255, 255, 0.08)" }
-      : { bg: "#FFF7ED", border: "#FED7AA", accent: "#EA580C", chipBg: "rgba(255, 255, 255, 0.78)" };
+      ? { bg: "rgba(249, 115, 22, 0.15)", border: "rgba(251, 146, 60, 0.22)", accent: "#FDBA74", chipBg: "rgba(255, 255, 255, 0.06)" }
+      : { bg: "#FFF7EE", border: "rgba(234, 88, 12, 0.14)", accent: "#C2410C", chipBg: "rgba(255, 255, 255, 0.72)" };
   }
   if (tone === "blue") {
     return dark
-      ? { bg: "rgba(59, 130, 246, 0.20)", border: "rgba(96, 165, 250, 0.34)", accent: "#93C5FD", chipBg: "rgba(255, 255, 255, 0.08)" }
-      : { bg: "#EFF6FF", border: "#BAE6FD", accent: "#2563EB", chipBg: "rgba(255, 255, 255, 0.78)" };
+      ? { bg: "rgba(59, 130, 246, 0.16)", border: "rgba(96, 165, 250, 0.24)", accent: "#93C5FD", chipBg: "rgba(255, 255, 255, 0.06)" }
+      : { bg: "#F0F6FE", border: "rgba(37, 99, 235, 0.14)", accent: "#1D4ED8", chipBg: "rgba(255, 255, 255, 0.72)" };
   }
   return {
-    bg: colors.sunken,
-    border: colors.line,
+    bg: colors.surface,
+    border: dark ? "rgba(255, 255, 255, 0.09)" : "rgba(24, 24, 38, 0.08)",
     accent: colors.accent,
-    chipBg: dark ? "rgba(255, 255, 255, 0.07)" : colors.surface,
+    chipBg: dark ? "rgba(255, 255, 255, 0.05)" : "rgba(24, 24, 38, 0.03)",
   };
 }
 
@@ -555,7 +563,25 @@ function MobileInlineVideoPlayer({ url, posterUrl, description }: { url: string;
 }
 
 export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData }: Props) {
-  const { colors, dark } = useTheme();
+  const theme = useTheme() as ReturnType<typeof useTheme> & { mono?: boolean };
+  const { colors, dark } = theme;
+  const isMono = Boolean(theme?.mono);
+  const hairline = dark ? "rgba(255, 255, 255, 0.09)" : "rgba(24, 24, 38, 0.08)";
+  const accentPrimaryBg = isMono ? (dark ? "#818CF8" : "#4F5D8C") : colors.accent;
+  const accentPrimaryFg = isMono ? (dark ? "#0F1222" : "#FFFFFF") : colors.onAccent;
+  const accentSoftBg = isMono
+    ? (dark ? "rgba(129, 140, 248, 0.16)" : "rgba(79, 93, 140, 0.10)")
+    : (dark ? "rgba(96, 165, 250, 0.14)" : "rgba(37, 99, 235, 0.08)");
+  const accentRing = isMono ? (dark ? "rgba(129, 140, 248, 0.38)" : "rgba(79, 93, 140, 0.28)") : colors.accent;
+  const editorialItalic = { fontFamily: "Lora", fontStyle: "italic" as const };
+  const eyebrowStyle = { fontSize: 12, lineHeight: 16, fontWeight: "500" as const, letterSpacing: 0.1 };
+  const cardShadow = {
+    shadowColor: "#000",
+    shadowOpacity: dark ? 0.24 : 0.06,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 2,
+  };
   const bots = useBots();
   const storeSpaces = usePart?.("spaces") ?? [];
   const accessibleSpaces = spacesProp ?? storeSpaces;
@@ -654,6 +680,21 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
     for (const c of surface.components ?? []) m.set(c.id, c);
     return m;
   }, [surface.components]);
+
+  const unwrapCardId = (startId: string): string => {
+    let curId = startId;
+    const seen = new Set<string>();
+    while (curId && !seen.has(curId)) {
+      seen.add(curId);
+      const c = byId.get(curId);
+      if (c?.component === "Card" && typeof c.child === "string" && byId.has(c.child)) {
+        curId = c.child;
+        continue;
+      }
+      break;
+    }
+    return curId;
+  };
 
   const sendFunctionRpc = async (payload: A2uiFunctionRpcPayload) => {
     if (onFunctionRpc) return onFunctionRpc(chatId, payload);
@@ -1217,9 +1258,10 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
   }
 
   const renderChildren = (children: unknown, ctx: RenderCtx, depth: number, itemStyle?: any): ReactNode => {
+    const childCtx = ctx.isRoot ? { ...ctx, isRoot: false } : ctx;
     if (Array.isArray(children)) {
       return children.map((cid, idx) => (
-        <View key={`${String(cid)}-${idx}`} style={itemStyle}>{renderNode(String(cid), ctx, depth + 1)}</View>
+        <View key={`${String(cid)}-${idx}`} style={itemStyle}>{renderNode(String(cid), childCtx, depth + 1)}</View>
       ));
     }
     if (children && typeof children === "object" && typeof (children as any).componentId === "string" && typeof (children as any).path === "string") {
@@ -1230,7 +1272,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         ? tpl.path.replace(/\/$/, "")
         : `${ctx.scopePath.replace(/\/$/, "")}/${tpl.path}`;
       return arr.slice(0, 50).map((_, idx) => (
-        <View key={`${tpl.componentId}-${idx}`} style={itemStyle}>{renderNode(tpl.componentId, { ...ctx, scopePath: `${base}/${idx}`, itemIndex: idx }, depth + 1)}</View>
+        <View key={`${tpl.componentId}-${idx}`} style={itemStyle}>{renderNode(tpl.componentId, { ...childCtx, scopePath: `${base}/${idx}`, itemIndex: idx }, depth + 1)}</View>
       ));
     }
     return null;
@@ -1325,9 +1367,9 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
             style={[
               {
                 paddingHorizontal: 14,
-                paddingVertical: 12,
+                paddingVertical: 13,
                 borderRadius: 14,
-                borderWidth: 1,
+                borderWidth: StyleSheet.hairlineWidth,
                 borderColor: palette.border,
                 backgroundColor: palette.bg,
                 gap: 4,
@@ -1336,7 +1378,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
               flexStyle,
             ]}
           >
-            <T variant="caption" style={{ color: palette.label }}>
+            <T variant="caption" style={[{ color: palette.label }, editorialItalic, { fontWeight: "400" }]}>
               {label}
             </T>
             <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6, flexWrap: "wrap" }}>
@@ -1356,7 +1398,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
               {!!delta && <Badge label={delta} tone={badgeTone(comp.tone)} />}
             </View>
             {!!note && (
-              <T variant="caption" style={{ color: palette.label }}>
+              <T variant="caption" style={[{ color: palette.label }, editorialItalic, { fontWeight: "400" }]}>
                 {note}
               </T>
             )}
@@ -1541,9 +1583,9 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         const stacked = portrait ? stackA2uiTable(columns, rows) : null;
         if (stacked && rows.length > 0) {
           return (
-            <View accessibilityLabel={a11yLabel || title || "Table"} style={[{ gap: space.sm }, flexStyle]}>
+            <View accessibilityLabel={a11yLabel || title || "Table"} style={[{ gap: 2 }, flexStyle]}>
               {!!title && (
-                <T variant="footnote" weight="600">
+                <T variant="caption" color="muted" style={[eyebrowStyle, { marginBottom: 4 }]}>
                   {title}
                 </T>
               )}
@@ -1551,11 +1593,10 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                 <View
                   key={gi}
                   style={{
-                    borderRadius: radius.sm,
-                    borderWidth: StyleSheet.hairlineWidth,
-                    borderColor: colors.line,
-                    padding: space.sm,
-                    gap: space.xs,
+                    borderTopWidth: gi > 0 ? StyleSheet.hairlineWidth : 0,
+                    borderTopColor: hairline,
+                    paddingVertical: 12,
+                    gap: 6,
                   }}
                 >
                   <T variant="footnote" weight="600">
@@ -1563,7 +1604,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                   </T>
                   {group.items.map((item, ii) => (
                     <View key={ii} style={{ flexDirection: "row", gap: space.sm, alignItems: "flex-start" }}>
-                      <T variant="caption" color="muted" style={{ width: "38%", minWidth: 84 }}>
+                      <T variant="caption" color="muted" style={[{ width: "38%", minWidth: 84, fontWeight: "400" }, editorialItalic]}>
                         {item.label}
                       </T>
                       <T variant="footnote" style={{ flex: 1, minWidth: 0 }}>
@@ -1601,15 +1642,14 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                   flexDirection: "row",
                   alignItems: "flex-start",
                   gap: space.sm,
-                  backgroundColor: colors.sunken,
-                  paddingVertical: space.sm,
-                  paddingHorizontal: space.sm,
+                  paddingVertical: 10,
+                  paddingHorizontal: 2,
                   borderBottomWidth: StyleSheet.hairlineWidth,
-                  borderBottomColor: colors.line,
+                  borderBottomColor: hairline,
                 }}
               >
                 {columns.map((c, idx) => (
-                  <T key={`${c}-${idx}`} variant="caption" weight="600" color="muted" style={cellStyleFor(idx)}>
+                  <T key={`${c}-${idx}`} variant="caption" color="muted" style={{ ...eyebrowStyle, ...cellStyleFor(idx) }}>
                     {c}
                   </T>
                 ))}
@@ -1622,22 +1662,26 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                   flexDirection: "row",
                   alignItems: "flex-start",
                   gap: space.sm,
-                  paddingVertical: space.sm,
-                  paddingHorizontal: space.sm,
+                  paddingVertical: 12,
+                  paddingHorizontal: 2,
                   borderBottomWidth: ri < rows.length - 1 ? StyleSheet.hairlineWidth : 0,
-                  borderBottomColor: colors.line,
+                  borderBottomColor: hairline,
                 }}
               >
-                {row.map((cell, ci) => (
-                  <T
-                    key={ci}
-                    variant="footnote"
-                    weight={compactFirst && ci === 0 ? "500" : undefined}
-                    style={cellStyleFor(ci)}
-                  >
-                    {cell}
-                  </T>
-                ))}
+                {row.map((cell, ci) => {
+                  const isMutedCol = ci > 0 && ci === row.length - 1 && colCount >= 3;
+                  return (
+                    <T
+                      key={ci}
+                      variant="footnote"
+                      weight={compactFirst && ci === 0 ? "500" : undefined}
+                      color={isMutedCol ? "muted" : undefined}
+                      style={isMutedCol ? { ...cellStyleFor(ci), ...editorialItalic } : cellStyleFor(ci)}
+                    >
+                      {cell}
+                    </T>
+                  );
+                })}
               </View>
             ))}
           </View>
@@ -1645,34 +1689,16 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         return (
           <View
             accessibilityLabel={a11yLabel || title || "Table"}
-            style={[
-              {
-                borderRadius: radius.sm,
-                borderWidth: StyleSheet.hairlineWidth,
-                borderColor: colors.line,
-                overflow: "hidden",
-              },
-              flexStyle,
-            ]}
+            style={[{ gap: 4 }, flexStyle]}
           >
             {!!title && (
-              <View
-                style={{
-                  paddingVertical: space.sm,
-                  paddingHorizontal: space.sm,
-                  backgroundColor: colors.sunken,
-                  borderBottomWidth: StyleSheet.hairlineWidth,
-                  borderBottomColor: colors.line,
-                }}
-              >
-                <T variant="footnote" weight="600">
-                  {title}
-                </T>
-              </View>
+              <T variant="caption" color="muted" style={[eyebrowStyle, { paddingVertical: 2 }]}>
+                {title}
+              </T>
             )}
             {rows.length === 0 ? (
-              <View style={{ padding: space.sm }}>
-                <T variant="caption" color="muted">
+              <View style={{ paddingVertical: 10 }}>
+                <T variant="caption" color="muted" style={[editorialItalic, { fontWeight: "400" }]}>
                   {emptyText}
                 </T>
               </View>
@@ -1786,11 +1812,12 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                 backgroundColor: "#ffffff",
                 borderWidth: 1.5,
                 borderColor: ink,
-                borderRadius: 6,
-                paddingHorizontal: 12,
-                paddingTop: 8,
-                paddingBottom: 10,
+                borderRadius: ctx.isRoot ? 14 : 6,
+                paddingHorizontal: 14,
+                paddingTop: 10,
+                paddingBottom: 12,
               },
+              ctx.isRoot ? cardShadow : undefined,
               flexStyle,
             ]}
           >
@@ -1975,7 +2002,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         return (
           <View accessibilityLabel={a11yLabel || title || "Schedule"} style={[{ gap: 8 }, flexStyle]}>
             {!!title && (
-              <T variant="caption" weight="600" color="muted">
+              <T variant="caption" color="muted" style={eyebrowStyle}>
                 {title}
               </T>
             )}
@@ -1994,6 +2021,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                 const duration = tile.duration !== undefined ? resolveDynamicString(tile.duration, dataModel, ctx) : "";
                 const tag = tile.tag !== undefined ? resolveDynamicString(tile.tag, dataModel, ctx) : "";
                 const active = resolvedActive === tileId;
+                const isClash = tile.tone === "warning" || tile.tone === "peach" || tile.tone === "negative";
                 const pal = scheduleTonePalette(tile.tone);
                 const compactTile = Boolean(ctx.inDeck) || screen.width < 390;
                 return (
@@ -2007,20 +2035,20 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                       minWidth: compactTile ? 132 : 152,
                       maxWidth: compactTile ? 176 : 204,
                       paddingHorizontal: 13,
-                      paddingVertical: 11,
+                      paddingVertical: 12,
                       borderRadius: 14,
-                      borderWidth: active ? 1.5 : 1,
-                      borderColor: active ? colors.accent : pal.border,
-                      backgroundColor: pal.bg,
+                      borderWidth: active ? 1 : StyleSheet.hairlineWidth,
+                      borderColor: active ? accentRing : isClash ? pal.border : hairline,
+                      backgroundColor: active ? accentSoftBg : isClash ? pal.bg : "transparent",
                       gap: 4,
                     }}
                   >
                     <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
-                      <T variant="caption" weight="700" style={{ color: colors.accent, fontVariant: ["tabular-nums"] }}>
+                      <T variant="caption" style={[{ color: active ? accentPrimaryBg : colors.muted, fontVariant: ["tabular-nums"], fontWeight: "400" }, editorialItalic]}>
                         {time}
                       </T>
                       {!!duration && (
-                        <T variant="caption" color="muted" style={{ fontVariant: ["tabular-nums"] }}>
+                        <T variant="caption" color="muted" style={[{ fontVariant: ["tabular-nums"], fontWeight: "400" }, editorialItalic]}>
                           {duration}
                         </T>
                       )}
@@ -2029,7 +2057,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                       {tileTitle}
                     </T>
                     {!!tag && (
-                      <T variant="caption" color="muted" numberOfLines={1}>
+                      <T variant="caption" color="muted" numberOfLines={1} style={[editorialItalic, { fontWeight: "400" }]}>
                         {tag}
                       </T>
                     )}
@@ -2069,17 +2097,17 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
           else setLocalCheckDone((prev) => ({ ...prev, [`${compKey}:${itemId}`]: nextChecked }));
         };
         return (
-          <View accessibilityLabel={a11yLabel || title || "Checklist"} style={[{ gap: 8 }, flexStyle]}>
+          <View accessibilityLabel={a11yLabel || title || "Checklist"} style={[{ gap: 6 }, flexStyle]}>
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
               {!!title && (
-                <T variant="caption" weight="600" color="muted">
+                <T variant="caption" color="muted" style={eyebrowStyle}>
                   {title}
                 </T>
               )}
               <Badge label={`${checkedCount}/${items.length}`} tone={checkedCount === items.length && items.length > 0 ? "success" : "accent"} />
             </View>
-            <View style={{ gap: 6 }}>
-              {items.map(({ item, srcIdx }) => {
+            <View>
+              {items.map(({ item, srcIdx }, listIdx) => {
                 const itemId = String(item.id ?? srcIdx);
                 const label = resolveDynamicString(item.label ?? item.title, dataModel, ctx);
                 const note = item.note !== undefined ? resolveDynamicString(item.note, dataModel, ctx) : "";
@@ -2108,13 +2136,11 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                       alignItems: "center",
                       justifyContent: "space-between",
                       gap: 10,
-                      paddingHorizontal: 10,
-                      paddingVertical: 8,
-                      borderRadius: 12,
-                      borderWidth: StyleSheet.hairlineWidth,
-                      borderColor: colors.line,
-                      backgroundColor: colors.sunken,
-                      opacity: checked ? 0.72 : 1,
+                      paddingHorizontal: 2,
+                      paddingVertical: 12,
+                      borderTopWidth: listIdx > 0 ? StyleSheet.hairlineWidth : 0,
+                      borderTopColor: hairline,
+                      opacity: checked ? 0.65 : 1,
                     }}
                   >
                     <Tap
@@ -2122,7 +2148,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                       accessibilityState={{ checked }}
                       accessibilityLabel={label}
                       onPress={() => toggleItem(item, srcIdx)}
-                      style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 0 }}
+                      style={{ flexDirection: "row", alignItems: "center", gap: 11, flex: 1, minWidth: 0 }}
                     >
                       <View
                         style={{
@@ -2130,8 +2156,8 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                           height: 21,
                           borderRadius: 6,
                           borderWidth: 1.5,
-                          borderColor: checked ? colors.accent : colors.line,
-                          backgroundColor: checked ? colors.accent : colors.surface,
+                          borderColor: checked ? accentPrimaryBg : hairline,
+                          backgroundColor: checked ? accentPrimaryBg : "transparent",
                           alignItems: "center",
                           justifyContent: "center",
                         }}
@@ -2141,7 +2167,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                             <Polyline
                               points="2.2,6.2 4.8,8.8 9.8,3.4"
                               fill="none"
-                              stroke={colors.onAccent}
+                              stroke={accentPrimaryFg}
                               strokeWidth={2.2}
                               strokeLinecap="round"
                               strokeLinejoin="round"
@@ -2149,7 +2175,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                           </Svg>
                         )}
                       </View>
-                      <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                         <T
                           variant="footnote"
                           weight="500"
@@ -2161,7 +2187,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                           {label}
                         </T>
                         {!!note && (
-                          <T variant="caption" color="muted">
+                          <T variant="caption" color="muted" style={[editorialItalic, { fontWeight: "400" }]}>
                             {note}
                           </T>
                         )}
@@ -2296,13 +2322,14 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
             accessibilityLabel={a11yLabel || title}
             style={[
               {
-                padding: 12,
-                borderRadius: 14,
-                borderWidth: 1,
-                borderColor: rowPalette.border,
-                backgroundColor: rowPalette.bg,
+                paddingHorizontal: status === "confirmed" ? 12 : 2,
+                paddingVertical: 12,
+                borderRadius: status === "confirmed" ? 14 : 0,
+                borderBottomWidth: status === "confirmed" ? 0 : StyleSheet.hairlineWidth,
+                borderBottomColor: hairline,
+                backgroundColor: status === "confirmed" ? rowPalette.bg : "transparent",
                 gap: 8,
-                opacity: status === "dismissed" ? 0.68 : 1,
+                opacity: status === "dismissed" ? 0.65 : 1,
               },
               flexStyle,
             ]}
@@ -2314,12 +2341,12 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                     width: 30,
                     height: 30,
                     borderRadius: 9,
-                    backgroundColor: colors.surface,
+                    backgroundColor: accentSoftBg,
                     alignItems: "center",
                     justifyContent: "center",
                   }}
                 >
-                  <IconComp size={15} color={colors.accent} />
+                  <IconComp size={15} color={accentPrimaryBg} />
                 </View>
               )}
               <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
@@ -2330,7 +2357,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                   {!!badge && <Badge label={badge} tone={badgeTone(comp.badgeTone)} />}
                 </View>
                 {!!subtitle && (
-                  <T variant="caption" color="muted">
+                  <T variant="caption" color="muted" style={[editorialItalic, { fontWeight: "400" }]}>
                     {subtitle}
                   </T>
                 )}
@@ -2632,19 +2659,19 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         };
 
         return (
-          <View accessibilityLabel={a11yLabel || title || "Triage list"} style={[{ gap: 8 }, flexStyle]}>
+          <View accessibilityLabel={a11yLabel || title || "Triage list"} style={[{ gap: 4 }, flexStyle]}>
             {!!title && (
-              <T variant="caption" weight="600" color="muted">
+              <T variant="caption" color="muted" style={[eyebrowStyle, { marginBottom: 4 }]}>
                 {title}
               </T>
             )}
             {items.length === 0 ? (
-              <T variant="footnote" color="muted">
+              <T variant="footnote" color="muted" style={editorialItalic}>
                 {emptyText}
               </T>
             ) : (
-              <View style={{ gap: 8 }}>
-                {items.map(({ item, srcIdx }) => {
+              <View>
+                {items.map(({ item, srcIdx }, listIdx) => {
                   const itemId = String(item.id ?? srcIdx);
                   const rowKey = `${compKey}:${itemId}`;
                   const itemTitle = resolveDynamicString(item.title, dataModel, ctx);
@@ -2704,13 +2731,12 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                     <View
                       key={itemId}
                       style={{
-                        padding: 12,
-                        borderRadius: 14,
-                        borderWidth: StyleSheet.hairlineWidth,
-                        borderColor: colors.line,
-                        backgroundColor: colors.sunken,
+                        paddingHorizontal: 2,
+                        paddingVertical: 13,
+                        borderTopWidth: listIdx > 0 ? StyleSheet.hairlineWidth : 0,
+                        borderTopColor: hairline,
                         gap: 8,
-                        opacity: isResolved ? 0.72 : 1,
+                        opacity: isResolved ? 0.68 : 1,
                       }}
                     >
                       <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
@@ -2720,8 +2746,6 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                             height: 32,
                             borderRadius: 999,
                             backgroundColor: avatarPal.bg,
-                            borderWidth: StyleSheet.hairlineWidth,
-                            borderColor: avatarPal.border,
                             alignItems: "center",
                             justifyContent: "center",
                           }}
@@ -2737,13 +2761,13 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                             </T>
                             {!!badge && <Badge label={badge} tone={badgeTone(item.badgeTone)} />}
                             {!!meta && (
-                              <T variant="caption" color="muted" style={{ fontVariant: ["tabular-nums"], flexShrink: 0 }}>
+                              <T variant="caption" color="muted" style={[{ fontVariant: ["tabular-nums"], flexShrink: 0, fontWeight: "400" }, editorialItalic]}>
                                 {meta}
                               </T>
                             )}
                           </View>
                           {!!subtitle && (
-                            <T variant="caption" color="muted" numberOfLines={1}>
+                            <T variant="caption" color="muted" numberOfLines={1} style={[editorialItalic, { fontWeight: "400" }]}>
                               {subtitle}
                             </T>
                           )}
@@ -3574,8 +3598,8 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                 const slots = Array.isArray(day.slots) ? day.slots : [];
                 return (
                   <View key={`${dayLabel}-${dIdx}`} style={{ gap: 6 }}>
-                    <T variant="caption" weight="700" color="muted">
-                      {dayLabel.toUpperCase()}
+                    <T variant="caption" color="muted" style={eyebrowStyle}>
+                      {dayLabel}
                     </T>
                     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 7 }}>
                       {slots.map((rawSlot, sIdx) => {
@@ -3585,9 +3609,6 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                         const slotValue = slot.value !== undefined ? resolveDynamicString(slot.value, dataModel, ctx) : slotId;
                         const disabled = Boolean(slot.disabled);
                         const isSelected = selectedVal === slotValue || selectedVal === slotId;
-                        const activeBg = dark ? "#a3e635" : "#d9f99d";
-                        const activeBorder = dark ? "#bef264" : "#84cc16";
-                        const activeText = dark ? "#1a2e05" : "#365314";
                         return (
                           <Tap
                             key={slotId}
@@ -3597,21 +3618,21 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                             accessibilityLabel={`${dayLabel} ${slotLabel}`}
                             onPress={() => selectSlot(dayLabel, slot, sIdx)}
                             style={{
-                              paddingHorizontal: 13,
+                              paddingHorizontal: 14,
                               paddingVertical: 7,
                               borderRadius: 999,
                               maxWidth: "100%",
-                              borderWidth: 1,
-                              borderColor: isSelected ? activeBorder : colors.line,
-                              backgroundColor: isSelected ? activeBg : colors.sunken,
+                              borderWidth: StyleSheet.hairlineWidth,
+                              borderColor: isSelected ? "transparent" : hairline,
+                              backgroundColor: isSelected ? accentPrimaryBg : "transparent",
                               opacity: disabled ? 0.42 : 1,
                             }}
                           >
                             <T
                               variant="footnote"
-                              weight="600"
+                              weight={isSelected ? "600" : "500"}
                               style={{
-                                color: isSelected ? activeText : colors.ink,
+                                color: isSelected ? accentPrimaryFg : colors.ink,
                                 fontVariant: ["tabular-nums"],
                               }}
                             >
@@ -3752,17 +3773,17 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
               <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
                 <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                   {!!title && (
-                    <T variant="footnote" weight="700" numberOfLines={1}>
+                    <T variant="headline" weight="700" numberOfLines={1} style={{ letterSpacing: -0.4 }}>
                       {title}
                     </T>
                   )}
                   {!!subtitle && (
-                    <T variant="caption" color="muted" numberOfLines={1}>
+                    <T variant="caption" color="muted" numberOfLines={1} style={[editorialItalic, { fontWeight: "400" }]}>
                       {subtitle}
                     </T>
                   )}
                 </View>
-                <T variant="caption" weight="600" color="muted" style={{ fontVariant: ["tabular-nums"] }}>
+                <T variant="caption" color="muted" style={[{ fontVariant: ["tabular-nums"], fontWeight: "400" }, editorialItalic]}>
                   {allDone ? `${steps.length}/${steps.length} done` : `${clampedIdx + 1} / ${steps.length}`}
                 </T>
               </View>
@@ -3783,17 +3804,17 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                 const isDone = resolvedFlags[idx];
                 const isActive = !allDone && idx === clampedIdx;
                 const pillBg = isActive
-                  ? (dark ? "#F4F4F5" : "#18181B")
+                  ? accentPrimaryBg
                   : isDone
                     ? (dark ? "rgba(16, 185, 129, 0.14)" : "rgba(16, 185, 129, 0.10)")
-                    : colors.sunken;
+                    : colors.surface;
                 const pillBorder = isActive
                   ? "transparent"
                   : isDone
-                    ? (dark ? "rgba(52, 211, 153, 0.36)" : "rgba(16, 185, 129, 0.34)")
-                    : colors.line;
+                    ? "transparent"
+                    : hairline;
                 const pillInk = isActive
-                  ? (dark ? "#18181B" : "#FFFFFF")
+                  ? accentPrimaryFg
                   : isDone
                     ? (dark ? "#6EE7B7" : "#047857")
                     : colors.muted;
@@ -3809,28 +3830,18 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                       flexDirection: "row",
                       alignItems: "center",
                       gap: 5,
-                      paddingHorizontal: 11,
+                      paddingHorizontal: 12,
                       paddingVertical: 6,
                       borderRadius: 999,
-                      borderWidth: 1,
+                      borderWidth: StyleSheet.hairlineWidth,
                       borderColor: pillBorder,
                       backgroundColor: pillBg,
                     }}
                   >
                     {IconComp && <IconComp size={12} color={pillInk} />}
-                    <T variant="caption" weight={isActive ? "700" : "600"} style={{ color: pillInk }}>
+                    <T variant="caption" weight={isActive ? "600" : "500"} style={{ color: pillInk }}>
                       {label}
                     </T>
-                    {isActive && !isDone && (
-                      <View
-                        style={{
-                          width: 6,
-                          height: 6,
-                          borderRadius: 999,
-                          backgroundColor: "#A3E635",
-                        }}
-                      />
-                    )}
                     {isDone && (
                       <View
                         style={{
@@ -3858,11 +3869,11 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
             {allDone ? (
               <View
                 style={{
-                  padding: 18,
-                  borderRadius: 20,
-                  borderWidth: 1,
-                  borderColor: dark ? "rgba(52, 211, 153, 0.36)" : "rgba(16, 185, 129, 0.34)",
-                  backgroundColor: dark ? "rgba(16, 185, 129, 0.14)" : "rgba(16, 185, 129, 0.08)",
+                  padding: 20,
+                  borderRadius: 23,
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: dark ? "rgba(52, 211, 153, 0.24)" : "rgba(16, 185, 129, 0.20)",
+                  backgroundColor: dark ? "rgba(16, 185, 129, 0.12)" : "rgba(16, 185, 129, 0.07)",
                   alignItems: "center",
                   gap: 10,
                 }}
@@ -3879,10 +3890,10 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                 >
                   <Check size={22} color="#FFFFFF" />
                 </View>
-                <T variant="headline" weight="700" style={{ textAlign: "center" }}>
+                <T variant="headline" weight="700" style={{ textAlign: "center", letterSpacing: -0.45 }}>
                   {completeTitle}
                 </T>
-                <T variant="caption" color="muted" style={{ textAlign: "center" }}>
+                <T variant="caption" color="muted" style={[{ textAlign: "center", fontWeight: "400" }, editorialItalic]}>
                   {completeSubtitle || `${steps.length} of ${steps.length} steps resolved.`}
                 </T>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 6 }}>
@@ -4063,17 +4074,20 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                   return (
                     <View
                       key={stepId}
-                      style={{
-                        width: slideWidth,
-                        padding: 13,
-                        borderRadius: 20,
-                        borderWidth: 1,
-                        borderColor: isActive ? colors.line : colors.line,
-                        backgroundColor: colors.surface,
-                        gap: 10,
-                        opacity: isActive ? 1 : 0.65,
-                        transform: [{ scale: isActive ? 1 : 0.96 }],
-                      }}
+                      style={[
+                        {
+                          width: slideWidth,
+                          padding: 18,
+                          borderRadius: 22,
+                          borderWidth: 1,
+                          borderColor: hairline,
+                          backgroundColor: colors.surface,
+                          gap: 12,
+                          opacity: isActive ? 1 : 0.65,
+                          transform: [{ scale: isActive ? 1 : 0.96 }],
+                        },
+                        cardShadow,
+                      ]}
                     >
                       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
                         <Tap
@@ -4082,13 +4096,13 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                           onPress={() => {
                             if (!isActive) goToStep(idx, true);
                           }}
-                          style={{ flex: 1, minWidth: 0, gap: 1 }}
+                          style={{ flex: 1, minWidth: 0, gap: 2 }}
                         >
-                          <T variant="caption" weight="700" color="muted" numberOfLines={1}>
-                            {stepLabel.toUpperCase()}
+                          <T variant="caption" color="muted" numberOfLines={1} style={eyebrowStyle}>
+                            {stepLabel}
                           </T>
                           {!!stepSub && (
-                            <T variant="caption" color="muted" numberOfLines={1}>
+                            <T variant="caption" color="muted" numberOfLines={1} style={[editorialItalic, { fontWeight: "400" }]}>
                               {stepSub}
                             </T>
                           )}
@@ -4100,8 +4114,8 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                           />
                         )}
                       </View>
-                      <View style={{ gap: 8, minWidth: 0 }}>
-                        {childId ? renderNode(childId, stepCtx, depth + 1) : null}
+                      <View style={{ gap: 10, minWidth: 0 }}>
+                        {childId ? renderNode(unwrapCardId(childId), { ...stepCtx, isRoot: false }, depth + 1) : null}
                       </View>
                       {(canSkip || isDone || steps.length > 1) && (
                         <View
@@ -4214,12 +4228,13 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
             accessibilityLabel={a11yLabel || title || eyebrow || variant}
             style={[
               {
-                padding: 13,
-                borderRadius: 16,
+                padding: ctx.isRoot ? 20 : 16,
+                borderRadius: ctx.isRoot ? 22 : 18,
                 borderWidth: 1,
                 borderColor: pal.border,
                 backgroundColor: pal.bg,
-                gap: 9,
+                gap: 11,
+                ...(ctx.isRoot ? cardShadow : {}),
               },
               flexStyle,
             ]}
@@ -4242,15 +4257,15 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                     </View>
                   )}
                   {!!eyebrow && (
-                    <T variant="caption" weight="700" style={{ color: pal.accent, letterSpacing: 0.4 }}>
-                      {eyebrow.toUpperCase()}
+                    <T variant="caption" style={[eyebrowStyle, { color: pal.accent }]}>
+                      {eyebrow}
                     </T>
                   )}
                 </View>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 }}>
                   {!!badge && <Badge label={badge} tone={badgeTone(comp.badgeTone)} />}
                   {!!meta && (
-                    <T variant="caption" color="muted" style={{ fontVariant: ["tabular-nums"] }}>
+                    <T variant="caption" color="muted" style={[{ fontVariant: ["tabular-nums"], fontWeight: "400" }, editorialItalic]}>
                       {meta}
                     </T>
                   )}
@@ -4260,14 +4275,14 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
 
             {(!!title || !!value || !!subtitle) && (
               <View style={{ flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
                   {!!title && (
-                    <T variant="body" weight="700" style={{ color: colors.ink }}>
+                    <T variant="headline" weight="700" style={{ color: colors.ink, fontSize: 18, lineHeight: 23, letterSpacing: -0.45 }}>
                       {title}
                     </T>
                   )}
                   {!!subtitle && (
-                    <T variant="caption" color="muted">
+                    <T variant="caption" color="muted" style={[editorialItalic, { fontWeight: "400" }]}>
                       {subtitle}
                     </T>
                   )}
@@ -4275,12 +4290,12 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                 {(!!value || !!delta) && (
                   <View style={{ alignItems: "flex-end", flexShrink: 0 }}>
                     {!!value && (
-                      <T variant="title3" weight="700" style={{ color: colors.ink, fontVariant: ["tabular-nums"] }}>
+                      <T variant="title3" weight="700" style={{ color: colors.ink, fontVariant: ["tabular-nums"], letterSpacing: -0.5 }}>
                         {value}
                       </T>
                     )}
                     {!!delta && (
-                      <T variant="caption" weight="600" style={{ color: pal.accent, fontVariant: ["tabular-nums"] }}>
+                      <T variant="caption" style={[{ color: pal.accent, fontVariant: ["tabular-nums"], fontWeight: "400" }, editorialItalic]}>
                         {delta}
                       </T>
                     )}
@@ -4290,7 +4305,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
             )}
 
             {variant === "calendar" && items.length > 0 && (
-              <View style={{ gap: 6 }}>
+              <View>
                 {items.map((it, idx) => {
                   const label = resolveDynamicString(it.label ?? it.title, dataModel, ctx);
                   const time = it.time !== undefined ? resolveDynamicString(it.time, dataModel, ctx) : "";
@@ -4304,33 +4319,38 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                       style={{
                         flexDirection: "row",
                         alignItems: "center",
-                        gap: 8,
-                        paddingHorizontal: 10,
-                        paddingVertical: 7,
-                        borderRadius: 11,
-                        borderWidth: StyleSheet.hairlineWidth,
+                        gap: 10,
+                        paddingHorizontal: isConflict || isOpen ? 10 : 2,
+                        paddingVertical: 10,
+                        borderRadius: isConflict || isOpen ? 12 : 0,
+                        borderTopWidth: idx > 0 && !isConflict && !isOpen ? StyleSheet.hairlineWidth : 0,
+                        borderTopColor: pal.border,
+                        borderWidth: isConflict || isOpen ? StyleSheet.hairlineWidth : 0,
                         borderColor: isConflict
-                          ? (dark ? "rgba(248, 113, 113, 0.45)" : "rgba(220, 38, 38, 0.35)")
+                          ? (dark ? "rgba(248, 113, 113, 0.34)" : "rgba(220, 38, 38, 0.22)")
                           : isOpen
-                            ? (dark ? "rgba(52, 211, 153, 0.42)" : "rgba(16, 185, 129, 0.35)")
-                            : pal.border,
+                            ? (dark ? "rgba(52, 211, 153, 0.30)" : "rgba(16, 185, 129, 0.24)")
+                            : "transparent",
                         borderStyle: isOpen ? "dashed" : "solid",
                         backgroundColor: isConflict
-                          ? (dark ? "rgba(239, 68, 68, 0.16)" : "rgba(254, 226, 226, 0.72)")
-                          : pal.chipBg,
+                          ? (dark ? "rgba(239, 68, 68, 0.14)" : "rgba(254, 226, 226, 0.56)")
+                          : isOpen
+                            ? (dark ? "rgba(16, 185, 129, 0.10)" : "rgba(16, 185, 129, 0.06)")
+                            : "transparent",
+                        marginTop: (isConflict || isOpen) && idx > 0 ? 6 : 0,
                       }}
                     >
                       {!!time && (
-                        <T variant="caption" weight="700" style={{ color: pal.accent, fontVariant: ["tabular-nums"] }}>
+                        <T variant="caption" style={[{ color: pal.accent, fontVariant: ["tabular-nums"], fontWeight: "400" }, editorialItalic]}>
                           {time}
                         </T>
                       )}
-                      <View style={{ flex: 1, minWidth: 0 }}>
-                        <T variant="caption" weight="600" numberOfLines={1}>
+                      <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                        <T variant="footnote" weight="600" numberOfLines={1}>
                           {label}
                         </T>
                         {!!sub && (
-                          <T variant="caption" color="muted" numberOfLines={1}>
+                          <T variant="caption" color="muted" numberOfLines={1} style={[editorialItalic, { fontWeight: "400" }]}>
                             {sub}
                           </T>
                         )}
@@ -4787,12 +4807,8 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
               )
             : null;
 
-        const activeBg = dark ? "#A3E635" : "#D9F99D";
-        const activeBorder = dark ? "#BEF264" : "#84CC16";
-        const activeText = dark ? "#1A2E05" : "#365314";
-
         const renderOptionRows = (activeValue: string, onPick: (opt: Record<string, unknown>, idx: number) => void) => (
-          <View style={{ gap: 7 }}>
+          <View>
             {options.map((opt, idx) => {
               const optVal = getOptVal(opt, idx);
               const optTitle = getOptTitle(opt, idx);
@@ -4813,14 +4829,14 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                     alignItems: "center",
                     justifyContent: "space-between",
                     gap: 10,
-                    paddingHorizontal: 12,
-                    paddingVertical: 10,
-                    borderRadius: 14,
-                    borderWidth: 1,
-                    borderColor: isSelected ? activeBorder : colors.line,
-                    backgroundColor: isSelected
-                      ? (dark ? "rgba(163, 230, 53, 0.14)" : "rgba(217, 249, 157, 0.42)")
-                      : colors.sunken,
+                    paddingHorizontal: isSelected ? 12 : 4,
+                    paddingVertical: 13,
+                    borderRadius: isSelected ? 14 : 0,
+                    borderTopWidth: idx > 0 && !isSelected ? StyleSheet.hairlineWidth : 0,
+                    borderTopColor: hairline,
+                    borderWidth: isSelected ? StyleSheet.hairlineWidth : 0,
+                    borderColor: isSelected ? accentRing : "transparent",
+                    backgroundColor: isSelected ? accentSoftBg : "transparent",
                     opacity: disabled ? 0.45 : 1,
                   }}
                 >
@@ -4829,24 +4845,22 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                       {optTitle}
                     </T>
                     {!!optSub && (
-                      <T variant="caption" color="muted">
+                      <T variant="caption" color="muted" style={[editorialItalic, { fontWeight: "400" }]}>
                         {optSub}
                       </T>
                     )}
                   </View>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }}>
                     {!!optBadge && (
                       <View
                         style={{
                           paddingHorizontal: 9,
                           paddingVertical: 4,
                           borderRadius: 999,
-                          backgroundColor: isSelected ? activeBg : colors.surface,
-                          borderWidth: StyleSheet.hairlineWidth,
-                          borderColor: isSelected ? activeBorder : colors.line,
+                          backgroundColor: isSelected ? accentPrimaryBg : colors.sunken,
                         }}
                       >
-                        <T variant="caption" weight="700" style={{ color: isSelected ? activeText : colors.muted }}>
+                        <T variant="caption" weight="600" style={{ color: isSelected ? accentPrimaryFg : colors.muted }}>
                           {optBadge}
                         </T>
                       </View>
@@ -4857,13 +4871,13 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
                         height: 20,
                         borderRadius: 999,
                         borderWidth: 1.5,
-                        borderColor: isSelected ? activeBorder : colors.line,
-                        backgroundColor: isSelected ? activeBg : "transparent",
+                        borderColor: isSelected ? accentPrimaryBg : hairline,
+                        backgroundColor: isSelected ? accentPrimaryBg : "transparent",
                         alignItems: "center",
                         justifyContent: "center",
                       }}
                     >
-                      {isSelected && <Check size={12} color={activeText} />}
+                      {isSelected && <Check size={12} color={accentPrimaryFg} />}
                     </View>
                   </View>
                 </Tap>
@@ -4879,16 +4893,16 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
             : -1;
           const armedInlineOpt = armedInlineIdx >= 0 ? options[armedInlineIdx] : null;
           return (
-            <View accessibilityLabel={a11yLabel || title || "Options"} style={[{ gap: 8 }, flexStyle]}>
+            <View accessibilityLabel={a11yLabel || title || "Options"} style={[{ gap: 6 }, flexStyle]}>
               {(!!title || !!subtitle) && (
                 <View style={{ gap: 2 }}>
                   {!!title && (
-                    <T variant="caption" weight="600" color="muted">
+                    <T variant="caption" color="muted" style={eyebrowStyle}>
                       {title}
                     </T>
                   )}
                   {!!subtitle && (
-                    <T variant="caption" color="muted">
+                    <T variant="caption" color="muted" style={[editorialItalic, { fontWeight: "400" }]}>
                       {subtitle}
                     </T>
                   )}
@@ -5315,14 +5329,27 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
       case "Text": {
         const text = resolveDynamicString(comp.text, dataModel, ctx);
         const variant = typeof comp.variant === "string" ? comp.variant : "body";
-        const tVariant = variant === "caption" ? "caption" : variant === "h1" || variant === "h2" ? "headline" : "body";
+        const isEyebrow = variant === "h4" || variant === "h5";
+        const tVariant = variant === "caption" || isEyebrow ? "caption" : variant === "h1" || variant === "h2" || variant === "h3" ? "headline" : "body";
+        const editorialTextStyle =
+          variant === "h1"
+            ? { fontSize: 22, lineHeight: 27, letterSpacing: -0.55 }
+            : variant === "h2"
+              ? { fontSize: 18, lineHeight: 23, letterSpacing: -0.45 }
+              : variant === "h3"
+                ? { fontSize: 15.5, lineHeight: 20, letterSpacing: -0.3 }
+                : isEyebrow
+                  ? eyebrowStyle
+                  : variant === "caption"
+                    ? [editorialItalic, { fontWeight: "400" as const }]
+                    : undefined;
         return (
           <T
             variant={tVariant}
-            weight={variant.startsWith("h") ? "700" : undefined}
-            color={variant === "caption" ? "muted" : undefined}
+            weight={variant === "h1" || variant === "h2" || variant === "h3" ? "700" : undefined}
+            color={variant === "caption" || isEyebrow ? "muted" : undefined}
             accessibilityLabel={a11yLabel}
-            style={flexStyle}
+            style={[editorialTextStyle, flexStyle]}
           >
             {text}
           </T>
@@ -5435,15 +5462,15 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
             style={[
               {
                 backgroundColor: colors.sunken,
-                borderRadius: 14,
+                borderRadius: 16,
                 borderWidth: StyleSheet.hairlineWidth,
-                borderColor: colors.line,
-                padding: 14,
+                borderColor: hairline,
+                padding: 16,
               },
               flexStyle,
             ]}
           >
-            {typeof comp.child === "string" ? renderNode(comp.child, ctx, depth + 1) : null}
+            {typeof comp.child === "string" ? renderNode(comp.child, { ...ctx, isRoot: false }, depth + 1) : null}
           </View>
         );
       case "Divider": {
@@ -5969,12 +5996,13 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
     }
   };
 
+  const effectiveRootId = unwrapCardId("root");
+  const effectiveRootComp = byId.get(effectiveRootId);
+  const isFramelessRoot = Boolean(effectiveRootComp && SELF_CONTAINED_ROOT_COMPONENTS.has(effectiveRootComp.component));
+
   const renderRootContent = () => {
-    const rootComp = byId.get("root");
-    if (rootComp?.component === "Card" && typeof rootComp.child === "string") {
-      return renderNode(rootComp.child, { scopePath: "" }, 1);
-    }
-    return renderNode("root", { scopePath: "" }, 0);
+    const startDepth = effectiveRootId === "root" ? 0 : 1;
+    return renderNode(effectiveRootId, { scopePath: "", isRoot: true }, startDepth);
   };
 
   if (surface.state === "dismissed") {
@@ -5983,9 +6011,9 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
       <View
         style={{
           backgroundColor: colors.sunken,
-          borderRadius: 22,
+          borderRadius: 23,
           borderWidth: StyleSheet.hairlineWidth,
-          borderColor: colors.line,
+          borderColor: hairline,
           padding: 16,
           gap: space.sm,
           opacity: 0.72,
@@ -5993,7 +6021,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
       >
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
           <Badge label="Dismissed" tone="neutral" />
-          <T variant="footnote" color="muted" numberOfLines={1} style={{ flex: 1 }}>
+          <T variant="footnote" color="muted" numberOfLines={1} style={[{ flex: 1 }, editorialItalic]}>
             {summary.lines[0] || surface.surfaceId}
           </T>
           <Tap onPress={() => setExpandedDismissed((v) => !v)} accessibilityLabel={expandedDismissed ? "Hide surface" : "Show surface"}>
@@ -6010,21 +6038,43 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
   return (
     <View
       accessibilityLabel={`Interactive UI ${surface.surfaceId}`}
-      style={{
-        backgroundColor: colors.surface,
-        borderRadius: 22,
-        borderWidth: 1,
-        borderColor: colors.line,
-        padding: 18,
-        gap: 12,
-      }}
+      testID={isFramelessRoot ? `a2ui-surface-frameless-${surface.surfaceId}` : `a2ui-surface-${surface.surfaceId}`}
+      style={
+        isFramelessRoot
+          ? { gap: 10 }
+          : {
+              backgroundColor: colors.surface,
+              borderRadius: 22,
+              borderWidth: 1,
+              borderColor: hairline,
+              padding: 20,
+              gap: 14,
+              ...cardShadow,
+            }
+      }
     >
       {renderRootContent()}
       {surface.state === "dispatched" && (
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm, paddingTop: space.xs, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line }}>
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: space.sm,
+            paddingTop: isFramelessRoot ? 10 : space.sm,
+            paddingHorizontal: isFramelessRoot ? 14 : 0,
+            paddingBottom: isFramelessRoot ? 10 : 0,
+            borderTopWidth: isFramelessRoot ? 0 : StyleSheet.hairlineWidth,
+            borderTopColor: hairline,
+            borderWidth: isFramelessRoot ? StyleSheet.hairlineWidth : 0,
+            borderColor: isFramelessRoot ? hairline : "transparent",
+            borderRadius: isFramelessRoot ? 16 : 0,
+            backgroundColor: isFramelessRoot ? colors.surface : "transparent",
+          }}
+        >
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <CheckCircle2 size={14} color={colors.accent} />
-            <T variant="footnote" color="muted">
+            <CheckCircle2 size={14} color={accentPrimaryBg} />
+            <T variant="footnote" color="muted" style={editorialItalic}>
               {`Dispatched to ${surface.dispatchedBotName || "bot"}`}
             </T>
           </View>
@@ -6034,6 +6084,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
               icon={ArrowUpRight}
               variant="secondary"
               size="sm"
+              style={{ borderRadius: 999 }}
               accessibilityLabel={`Open chat with ${surface.dispatchedBotName || "bot"}`}
               onPress={() => {
                 if (onOpenChat) onOpenChat(surface.dispatchedChatId!);

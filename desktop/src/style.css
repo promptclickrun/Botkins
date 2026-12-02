@@ -1200,6 +1200,25 @@ article.user a {
 .chat-card h3 {
   margin: 0 0 12px;
 }
+.chat-card.chat-card-html-only {
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+.chat-card.chat-card-html-only .panel-blocks {
+  gap: 0;
+}
+.chat-card.chat-card-html-only .html-frame {
+  border-radius: 22px;
+  overflow: hidden;
+}
+.chat-card.chat-card-html-only .html-frame iframe {
+  border-radius: 22px;
+}
+.chat-card.chat-card-html-only .actionrow {
+  margin-top: 10px;
+}
 .request-banner {
   background: var(--active);
   margin: 6px 15px;

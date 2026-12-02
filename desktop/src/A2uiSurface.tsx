@@ -979,9 +979,27 @@ export default function A2uiSurface({
     );
   }
 
+  const unwrapCardId = (startId: string): string => {
+    let cur = startId;
+    const seen = new Set<string>();
+    while (cur && !seen.has(cur)) {
+      seen.add(cur);
+      const node = byId.get(cur);
+      if (node?.component === "Card" && typeof node.child === "string" && node.child) {
+        cur = node.child;
+        continue;
+      }
+      break;
+    }
+    return cur;
+  };
+
+  const SELF_CONTAINED_ROOT_COMPONENTS = new Set(["CardDeck", "HeroArtifact", "NutritionFacts", "DailyBrief"]);
   const rootComp = byId.get("root");
-  const unwrapRootCard = rootComp?.component === "Card" && typeof rootComp.child === "string";
-  const rootRenderId = unwrapRootCard ? (rootComp.child as string) : "root";
+  const rootRenderId = unwrapCardId("root");
+  const unwrapRootCard = rootRenderId !== "root";
+  const rootRenderComp = byId.get(rootRenderId);
+  const isFramelessRoot = Boolean(rootRenderComp && SELF_CONTAINED_ROOT_COMPONENTS.has(rootRenderComp.component));
   const rootA11yLabel =
     unwrapRootCard && rootComp?.["@accessibility"]?.label !== undefined
       ? resolveDynamicString(rootComp["@accessibility"].label, dataModel, { scopePath: "" })
@@ -2885,7 +2903,7 @@ export default function A2uiSurface({
                         }}
                       >
                         <div className="a2ui-deck-slide-body" {...(!isActive ? { inert: true as any } : {})}>
-                          {renderNode(childId, stepCtx, depth + 1)}
+                          {renderNode(unwrapCardId(childId), stepCtx, depth + 1)}
                         </div>
                         {(canSkip || isResolved) && (
                           <div className="a2ui-deck-slide-foot" {...(!isActive ? { inert: true as any } : {})}>
@@ -3008,7 +3026,6 @@ export default function A2uiSurface({
                   })}
                 </div>
               )}
-              {title && eyebrow && <span className="a2ui-hero-caption">{title}</span>}
             </>
           );
         } else if (variant === "weather" || variant === "alert") {
@@ -4199,9 +4216,10 @@ export default function A2uiSurface({
 
   return (
     <section
-      className="a2ui-surface"
+      className={`a2ui-surface${isFramelessRoot ? " is-frameless" : ""}`}
       data-card-capture="true"
       data-card-title={surface.surfaceId}
+      data-frameless={isFramelessRoot ? "true" : undefined}
       aria-label={rootA11yLabel || `Interactive UI ${surface.surfaceId}`}
     >
       {renderNode(rootRenderId, { scopePath: "" }, 0)}

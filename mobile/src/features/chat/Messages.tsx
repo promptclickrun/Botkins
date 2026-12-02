@@ -330,17 +330,26 @@ function Cards({
       {connects}
       {views}
       {a2uiViews}
-      {run.cards?.map((card) => (
-        <View key={card.id} style={{ gap: space.md }}>
-          <CardHold message={message} index={index} actions={actions} activity={activity} copyContent={message.text || card.title || ""} title={card.title || title}>
-            <View style={{ backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, padding: space.lg, gap: space.md }}>
-              {!!card.title && <T variant="headline">{card.title}</T>}
-              <Blocks blocks={card.blocks} title={card.title} onAnswer={onDraft} />
-            </View>
-          </CardHold>
-          {latest && card.replies.length > 0 && <Replies replies={card.replies} onSend={onSend} />}
-        </View>
-      ))}
+      {run.cards?.map((card) => {
+        const singleHtml = card.blocks.length === 1 && card.blocks[0]?.type === "html";
+        return (
+          <View key={card.id} style={{ gap: space.md }}>
+            <CardHold message={message} index={index} actions={actions} activity={activity} copyContent={message.text || card.title || ""} title={card.title || title}>
+              {singleHtml ? (
+                <View style={{ borderRadius: 22, overflow: "hidden" }}>
+                  <Blocks blocks={card.blocks} title={card.title} onAnswer={onDraft} />
+                </View>
+              ) : (
+                <View style={{ backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, padding: space.lg, gap: space.md }}>
+                  {!!card.title && <T variant="headline">{card.title}</T>}
+                  <Blocks blocks={card.blocks} title={card.title} onAnswer={onDraft} />
+                </View>
+              )}
+            </CardHold>
+            {latest && card.replies.length > 0 && <Replies replies={card.replies} onSend={onSend} />}
+          </View>
+        );
+      })}
       {latest && !!run.options?.length && <Replies replies={run.options.map((option) => option.label)} onSend={(label) => onSend(run.options!.find((option) => option.label === label)?.prompt ?? label)} />}
     </>
   );
