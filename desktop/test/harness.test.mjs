@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ToolBridge } from "../desktop/providers/toolbridge.mjs";
-import { CALLER, ClaudePool, PlanError, assemble, claudeTurn, cliArgs, extraBody, frames, listedTools, sessionIdFor, startedUp, thinkingLevel, toolNames, toolSchema } from "../desktop/harness/claude.mjs";
+import { CALLER, ClaudePool, PlanError, QUIET, assemble, claudeTurn, cliArgs, extraBody, frames, listedTools, runEnvironment, sessionIdFor, startedUp, thinkingLevel, toolNames, toolSchema } from "../desktop/harness/claude.mjs";
 import { CHATGPT_URL, chatgptSignIn, chatgptTurn, completeOutput, planRequest } from "../desktop/harness/chatgpt.mjs";
 import { Gateway } from "../desktop/harness/gateway.mjs";
 import { HARNESSES, Harness, PI_PLANS, harnessField, piModel, planModel } from "../desktop/harness/index.mjs";
@@ -203,6 +203,12 @@ test("a run is named for what it is", () => {
   assert.deepEqual(CALLER, { CLAUDE_CODE_ENTRYPOINT: "botkins", CLAUDE_CODE_DISABLE_ARTIFACT: "1" });
 });
 
+test("QUIET and runEnvironment disable server threading even when inherited env enables it", () => {
+  assert.equal(QUIET.CLAUDE_CODE_TETHER_LIVE, "0");
+  assert.equal(runEnvironment({ PATH: "/bin" }).CLAUDE_CODE_TETHER_LIVE, "0");
+  assert.equal(runEnvironment({ PATH: "/bin", CLAUDE_CODE_TETHER_LIVE: "1" }).CLAUDE_CODE_TETHER_LIVE, "0");
+});
+
 // ---- Claude: one run of the program ----
 
 const BODY = {
@@ -221,7 +227,7 @@ function session(t, mode, extra = {}) {
   const events = [];
   const options = {
     file: "claude",
-    env: { PATH: process.env.PATH, FAKE_CLAUDE: mode, FAKE_CLAUDE_LOG: logFile, CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_EXTRA_BODY: '{"x":1}', CLAUDE_CODE_EFFORT_LEVEL: "max" },
+    env: { PATH: process.env.PATH, FAKE_CLAUDE: mode, FAKE_CLAUDE_LOG: logFile, CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_TETHER_LIVE: "1", CLAUDE_CODE_EXTRA_BODY: '{"x":1}', CLAUDE_CODE_EFFORT_LEVEL: "max" },
     cwd: join(dir, "cwd"),
     bridge,
     emit: (event) => events.push(event),
@@ -324,6 +330,7 @@ test("the program is named for Botkins whatever name the surrounding environment
   assert.equal(env.CLAUDE_CODE_ENTRYPOINT, "botkins");
   assert.equal(env.CLAUDE_CODE_DISABLE_ARTIFACT, "1");
   assert.equal(env.CLAUDE_CODE_MAX_RETRIES, "0", "the runtime owns retries");
+  assert.equal(env.CLAUDE_CODE_TETHER_LIVE, "0", "one-shot stateless runs disable server threading");
   assert.equal(env.CLAUDE_CODE_EXTRA_BODY, null, "an extra request body left in the environment is dropped");
   assert.equal(env.CLAUDE_CODE_EFFORT_LEVEL, null, "and so is a thinking level nobody asked this run for");
   assert.equal(env.CLAUDE_CODE_MAX_OUTPUT_TOKENS, null);
@@ -371,7 +378,7 @@ function waitingRuns(t, options = {}) {
 
 test("a waiting run is started with no request in it: no files, only the model and the switches", (t) => {
   const { pool, started } = waitingRuns(t);
-  const where = { file: "claude", env: { PATH: process.env.PATH, CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_EXTRA_BODY: "{}" }, cwd: join(mkdtempSync(join(root, "pool-")), "cwd") };
+  const where = { file: "claude", env: { PATH: process.env.PATH, CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_TETHER_LIVE: "1", CLAUDE_CODE_EXTRA_BODY: "{}" }, cwd: join(mkdtempSync(join(root, "pool-")), "cwd") };
   pool.ensure({ ...where, model: "claude-test" });
   assert.equal(started.length, 2, "two wait, so one has finished starting when a second request follows at once");
   const { args, env, cwd } = started[0];
@@ -387,6 +394,7 @@ test("a waiting run is started with no request in it: no files, only the model a
   assert.ok(existsSync(where.cwd), "its folder is made");
   assert.equal(env.CLAUDE_CODE_ENTRYPOINT, "botkins");
   assert.equal(env.CLAUDE_CODE_MAX_RETRIES, "0");
+  assert.equal(env.CLAUDE_CODE_TETHER_LIVE, "0");
   assert.ok(!("CLAUDE_CODE_EXTRA_BODY" in env), "nothing left over from whatever started Botkins");
   pool.ensure({ ...where, model: "claude-test" });
   assert.equal(started.length, 2, "asking again starts no more than wait already");
