@@ -1639,10 +1639,10 @@ test("attachOriginBoundaryGuard allows benign HTTPS static assets, blocks exfil/
 });
 
 // ---------------------------------------------------------------------------
-// 14. use_credential(extension_fill) with browser: "native" gives a clear actionable error
+// 14. use_credential(extension_fill) with browser: "native" reports clearly when built-in Chromium is unavailable
 // ---------------------------------------------------------------------------
 
-test("use_credential(extension_fill) with browser: 'native' reports that built-in browser fills require extension or browser_form", async (t) => {
+test("use_credential(extension_fill) with browser: 'native' reports clearly when built-in Chromium is unavailable", async (t) => {
   const dir = tmp(t);
   const creds = new Credentials({ dir, ...plainVault() });
   const grants = new CredentialGrants({ file: join(dir, "grants.json") });
@@ -1665,7 +1665,10 @@ test("use_credential(extension_fill) with browser: 'native' reports that built-i
     interactions: { request: async () => ({ action: "approve" }) },
   };
 
-  for (const connectedDevices of [[{ id: "ext-1", name: "Chrome", connected: true, enabled: true }], []]) {
+  for (const [connectedDevices, expectedPattern] of [
+    [[{ id: "ext-1", name: "Chrome", connected: true, enabled: true }], /Could not match browser "native"/i],
+    [[], /No connected browser or built-in Chromium is enabled/i],
+  ]) {
     const fakeBrowserTools = {
       devices: () => connectedDevices,
       call: async () => ({ tabs: [] }),
@@ -1686,7 +1689,7 @@ test("use_credential(extension_fill) with browser: 'native' reports that built-i
           fields: [{ name: "password", source: "value" }],
           browser: "native",
         }),
-      /paired browser extensions.*built-in "native" browser.*browser_form/i,
+      expectedPattern,
     );
   }
 });

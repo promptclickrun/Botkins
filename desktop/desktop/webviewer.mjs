@@ -146,14 +146,22 @@ export async function callInPage(send, fn, args, signal) {
 export async function inspectForm(send) {
   const res = await callInPage(send, secureFillIsolatedFn, [{ action: "inspect", requireVisible: true }]);
   if (!res || res.ok === false) return false;
-  return res;
+  return {
+    url: res.url,
+    fields: res.fields,
+    ...(Array.isArray(res.buttons) && res.buttons.length ? { buttons: res.buttons } : {}),
+  };
 }
 
 export async function bindForm(send, url) {
   let expectedOrigin = "";
+  let expectedPath = "/";
   try {
     const parsed = new URL(String(url));
-    if (parsed.protocol === "https:" && !parsed.username && !parsed.password) expectedOrigin = parsed.origin;
+    if (parsed.protocol === "https:" && !parsed.username && !parsed.password) {
+      expectedOrigin = parsed.origin;
+      expectedPath = parsed.pathname || "/";
+    }
   } catch {}
   if (!expectedOrigin) return false;
   const res = await callInPage(send, secureFillIsolatedFn, [{
@@ -161,7 +169,29 @@ export async function bindForm(send, url) {
     expectedOrigin,
     requireVisible: true,
   }]);
-  if (!res || res.ok === false) return false;
+  if (!res) return false;
+  if (res.ok === false) {
+    if (res.reason === "origin_mismatch") {
+      let currentUrl = res.liveOrigin || "";
+      try {
+        const live = new URL(String(res.liveUrl || ""));
+        currentUrl = live.origin + live.pathname;
+      } catch {}
+      return { ok: false, reason: "url_mismatch", currentUrl };
+    }
+    return false;
+  }
+  if (expectedPath !== "/") {
+    let livePath = "/";
+    try {
+      livePath = new URL(String(res.url)).pathname || "/";
+    } catch {
+      return false;
+    }
+    if (livePath.replace(/\/+$/, "") !== expectedPath.replace(/\/+$/, "")) {
+      return { ok: false, reason: "url_mismatch", currentUrl: `${res.origin}${livePath}` };
+    }
+  }
   return { url: res.url, origin: res.origin, token: res.token };
 }
 
