@@ -34,7 +34,6 @@ import { chunk, fileDetails, openChatPath, publicFile, thumbnail } from "./artif
 import { REMOTE_HOSTS } from "./remotehosts.mjs";
 import { FILES, usageFile, wikiExportName, wikiFile } from "./phonefiles.mjs";
 import { FOLDERS, Folders } from "./folders.mjs";
-import { ScreenBrowser } from "./host/form-browser.mjs";
 import { deviceCall } from "./device-call.mjs";
 import { PLUGINS, PLUGIN_STARTS, pluginHandlers } from "./plugins.mjs";
 import { templateForReader } from "./link/template-bundle.mjs";
@@ -195,7 +194,12 @@ export const isSplitHost = (platform = process.platform, env = process.env) => p
 export async function createRuntime({ host, dataDir, trial = false, pushed = () => {}, link: linkOptions = {}, copilot: copilotOptions = {} }) {
   // The two-container host: this process is the workspace, and the public link is another container.
   const splitHost = isSplitHost();
-  const formBrowser = host.formBrowser ?? (splitHost ? new ScreenBrowser() : null);
+  const display = host.displayStatus?.();
+  const hasLinuxX11Screen = Boolean(
+    host.headless &&
+      ((display?.available === true && display?.kind === "x11") ||
+        (splitHost && process.platform === "linux" && /^[\w.-]*:\d+(\.\d+)?$/.test(process.env.DISPLAY ?? ""))),
+  );
   let workspace,
     // Signing a provider in without a browser here, and installing its tool: from a phone, or the
     // terminal host's command line (desktop/terminal/signin.mjs). A token pasted there is kept in the vault.
@@ -409,17 +413,17 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
           };
         }
       : () => link?.notifyTargetsContext?.(),
-    formBrowser,
+    nativeBrowserDefault: hasLinuxX11Screen,
     savedLogins: (chatId, origin, options) => loginLookups ? loginLookups.find(chatId, origin) : link.loginNames(chatId, origin, options),
     credentials: () => link?.credentials ?? null,
     credentialGrants,
     settings: () => workspace?.state?.settings ?? {},
-    ...(host.headless && !formBrowser && { pageUnavailable: "Browser form filling needs a connected Botkins browser extension tab, the desktop viewer, or a Linux host with Chromium and an X11 display. See A screen without Docker in the terminal guide." }),
+    ...(host.headless && { pageUnavailable: "Browser form filling needs a connected Botkins browser extension tab, the desktop viewer, or the built-in Chromium browser (`botkins preferences set nativeBrowser on`)." }),
     secureUse: (plan, values, { signal, fillExtension, fillNative, appFill, settings } = {}) => performSecureUse(plan, values, {
       signal,
       fillExtension,
       fillNative,
-      fillPage: () => formBrowser ? formBrowser.fill(plan, values, signal) : host.window.fillSecurePage(plan, values, signal),
+      fillPage: () => host.window.fillSecurePage(plan, values, signal),
       appFill,
       settings: settings ?? workspace?.state?.settings ?? {},
     }),
@@ -1952,7 +1956,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       for (const timer of checking) clearTimeout(timer);
       voiceDesk.close();
       workspace.flushSave();
-      return Promise.allSettled([formBrowser?.stop(), nativeBrowser.close(), signIns.close(), providers.stop(), workspace.harness.stop(), bridge.stop(), link.stop(), codexVoice?.close()]).then((results) => {
+      return Promise.allSettled([nativeBrowser.close(), signIns.close(), providers.stop(), workspace.harness.stop(), bridge.stop(), link.stop(), codexVoice?.close()]).then((results) => {
         // Turns that ended while everything stopped wrote with `save`; anything still waiting goes now.
         workspace.close();
         return results;

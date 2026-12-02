@@ -1050,53 +1050,99 @@ export class ComputerUse {
    * Vault-backed fill for SecureInputs (`operation: "native_fill"`).
    * Re-verifies the target via get_window_state (no screenshot) immediately before set_value,
    * fails closed unless the token still resolves to a secure node in the same pid/window,
-   * and never emits the value or a screenshot frame to the Screen stream.
+   * falls back to foreground delivery when background set_value is unsupported (e.g. Linux X11 AT-SPI),
+   * scrubs the secret from any error message, and never emits the value or a screenshot frame to the Screen stream.
    */
-  async secureSetValue({ pid, window_id, element_token, value }, { botId, botName, signal } = {}) {
+  async secureSetValue({ pid, window_id, element_token, value, allowForegroundFallback = true }, { botId, botName, signal } = {}) {
     if (!this.enabled()) throw new Error("Computer use is off on this computer. Turn it on in Settings › Access.");
     if (!Number.isInteger(pid) || pid < 1 || typeof element_token !== "string" || !element_token.trim()) {
       throw new Error("Invalid native secure field target.");
     }
     if (typeof value !== "string" || !value.length) throw new Error("Missing secure value.");
 
+    const scrubValue = (text) => {
+      const s = String(text ?? "");
+      return value ? s.split(value).join("[REDACTED]") : s;
+    };
+    const isBackgroundUnsupported = (err) =>
+      /background\s+delivery.*not\s+supported|background.*not\s+supported|requires?\s+foreground|delivery_mode.*foreground/i.test(
+        String(err?.message ?? ""),
+      );
     const failNativeTarget = (message) => {
-      const err = new Error(message);
+      const err = new Error(scrubValue(message));
       err.secureCode = "native_target_mismatch";
       throw err;
     };
-    let fresh;
-    try {
-      fresh = await this.#inspectWindowNoScreenshot(pid, window_id, { signal });
-    } catch (err) {
-      failNativeTarget(
-        `Refused native_fill: could not verify target window state (${err?.message || "window check failed"}). Nothing was filled.`,
-      );
-    }
-    if (fresh.dataPid !== pid) {
-      failNativeTarget(`Refused native_fill: window PID (${fresh.dataPid}) did not match approved PID (${pid}). Nothing was filled.`);
-    }
-    if (window_id !== undefined && fresh.dataWindowId !== undefined && String(window_id) !== fresh.dataWindowId) {
-      failNativeTarget(`Refused native_fill: window changed after approval. Nothing was filled.`);
-    }
-    const node = this.#resolveFreshNode(pid, element_token, fresh);
-    if (!node || node.secure !== true) {
-      failNativeTarget(
-        `Refused native_fill: element "${element_token}" no longer resolves to a secure/password field in the approved window. Nothing was filled.`,
-      );
-    }
+    const verifyFreshTarget = async () => {
+      let fresh;
+      try {
+        fresh = await this.#inspectWindowNoScreenshot(pid, window_id, { signal });
+      } catch (err) {
+        failNativeTarget(
+          `Refused native_fill: could not verify target window state (${err?.message || "window check failed"}). Nothing was filled.`,
+        );
+      }
+      if (fresh.dataPid !== pid) {
+        failNativeTarget(`Refused native_fill: window PID (${fresh.dataPid}) did not match approved PID (${pid}). Nothing was filled.`);
+      }
+      if (window_id !== undefined && fresh.dataWindowId !== undefined && String(window_id) !== fresh.dataWindowId) {
+        failNativeTarget(`Refused native_fill: window changed after approval. Nothing was filled.`);
+      }
+      const node = this.#resolveFreshNode(pid, element_token, fresh);
+      if (!node || node.secure !== true) {
+        failNativeTarget(
+          `Refused native_fill: element "${element_token}" no longer resolves to a secure/password field in the approved window. Nothing was filled.`,
+        );
+      }
+      return { fresh, node };
+    };
 
+    let { fresh, node } = await verifyFreshTarget();
+    let deliveryMode = "background";
+    let data;
     const effectiveWindowId = driverWindowId(window_id !== undefined ? window_id : fresh.windowId);
-    const { data } = await this.client.callTool(
-      "set_value",
-      {
-        pid,
-        ...(effectiveWindowId !== undefined && { window_id: effectiveWindowId }),
-        element_token: node.token,
-        value,
-        delivery_mode: "background",
-      },
-      { signal },
-    );
+    try {
+      ({ data } = await this.client.callTool(
+        "set_value",
+        {
+          pid,
+          ...(effectiveWindowId !== undefined && { window_id: effectiveWindowId }),
+          element_token: node.token,
+          value,
+          delivery_mode: "background",
+        },
+        { signal },
+      ));
+    } catch (err) {
+      if (!allowForegroundFallback || !isBackgroundUnsupported(err)) {
+        const safe = new Error(scrubValue(err?.message || "native_fill failed."));
+        if (err?.secureCode) safe.secureCode = err.secureCode;
+        throw safe;
+      }
+      // Background set_value is unsupported on this platform/toolkit (e.g. Linux X11 AT-SPI).
+      // Re-verify the secure node before retrying in foreground delivery mode.
+      ({ fresh, node } = await verifyFreshTarget());
+      const retryWindowId = driverWindowId(window_id !== undefined ? window_id : fresh.windowId);
+      deliveryMode = "foreground";
+      try {
+        ({ data } = await this.client.callTool(
+          "set_value",
+          {
+            pid,
+            ...(retryWindowId !== undefined && { window_id: retryWindowId }),
+            element_token: node.token,
+            value,
+            delivery_mode: "foreground",
+            allow_fallback: true,
+          },
+          { signal },
+        ));
+      } catch (retryErr) {
+        const safe = new Error(scrubValue(retryErr?.message || "native_fill failed."));
+        if (retryErr?.secureCode) safe.secureCode = retryErr.secureCode;
+        throw safe;
+      }
+    }
     // Never emit a screenshot frame or the filled value in the Screen stream for secure_fill.
     this.#emitActivity(
       {
@@ -1106,13 +1152,14 @@ export class ComputerUse {
         summary: `Filled a secure field in ${fresh.app ?? `PID ${pid}`} from the vault`,
         app: fresh.app,
         windowTitle: fresh.windowTitle,
-        deliveryMode: "background",
-        pointerUntouched: true,
+        deliveryMode,
+        pointerUntouched: deliveryMode === "background",
       },
       null,
     );
     return {
       applied: true,
+      deliveryMode,
       ...(data?.effect !== undefined && { effect: data.effect }),
       ...(data?.escalation !== undefined && { escalation: data.escalation }),
     };

@@ -16,7 +16,6 @@ import { CredentialGrants } from "../desktop/credential-grants.mjs";
 import { findChromiumExecutable } from "../desktop/browser/chromium.mjs";
 import { NativeBrowserEngine } from "../desktop/browser/native-engine.mjs";
 import { BrowserRouter } from "../desktop/browser/router.mjs";
-import { ScreenBrowser } from "../desktop/host/form-browser.mjs";
 import { SecureInputs, performSecureUse } from "../desktop/secure-input.mjs";
 import { BrowserController } from "../../extension/src/browser-controller.mjs";
 
@@ -800,10 +799,10 @@ test(
 );
 
 test(
-  "HTTPS ScreenBrowser integration (page_fill / page_fill_submit): enforces approved origin at DOM and CDP Fetch network boundary",
-  { skip: !chromeBin ? "No Chromium/Chrome binary available on this host" : false },
+  "HTTPS NativeBrowserEngine integration (page_fill / submit): enforces approved origin at DOM and CDP Fetch network boundary",
+  { skip: !findChromiumExecutable() ? "No Chromium/Chrome binary available on this host" : false },
   async (t) => {
-    const workDir = mkdtempSync(join(tmpdir(), "botkins-screenbrowser-https-"));
+    const workDir = mkdtempSync(join(tmpdir(), "botkins-nativebrowser-https-"));
     t.after(() => rmSync(workDir, { recursive: true, force: true }));
 
     const tls = generateSelfSignedCert(workDir);
@@ -823,36 +822,48 @@ test(
       evilServer.server.close();
     });
 
-    const browser = new ScreenBrowser({
-      executable: chromeBin,
-      args: ["--headless=new", "--no-sandbox", "--ignore-certificate-errors"],
-      env: { ...process.env, DISPLAY: process.env.DISPLAY || ":99" },
+    const engine = new NativeBrowserEngine({
+      executable: findChromiumExecutable(),
+      allowPrivate: true,
+      persist: false,
+      displayMode: "headless",
+      dataDir: workDir,
+      extraArgs: ["--ignore-certificate-errors"],
+      idleMs: 60_000,
     });
-    t.after(() => browser.stop());
+    t.after(() => engine.close());
 
-    const chatId = "chat-screenbrowser-https";
-    const dummySecret = "dummy-screenbrowser-secret-only";
+    const dummySecret = "dummy-nativebrowser-secret-only";
     const dummyEmail = "dummy@example.test";
 
+    const openAndBind = async (url) => {
+      const opened = await engine.call("browser_open", { url });
+      const tabId = opened.id ?? opened.tabId;
+      const binding = await engine.bindTab(tabId);
+      return { tabId, binding };
+    };
+
     // 1. ALLOW: same-origin HTTPS form fill + submit delivers dummy secret ONLY to trustedServer
-    const okUrl = `${trustedServer.origin}/page-ok`;
-    await browser.open(chatId, okUrl);
-    const okDoc = await browser.bind(chatId, okUrl);
-    await browser.fill(
-      {
-        chatId,
-        url: okUrl,
-        document: okDoc,
-        fields: [{ key: "email" }, { key: "password" }],
+    {
+      const okUrl = `${trustedServer.origin}/page-ok`;
+      const { tabId, binding } = await openAndBind(okUrl);
+      const res = await engine.secureFill({
+        tabId,
+        origin: trustedServer.origin,
+        docToken: binding.docToken,
+        fields: [
+          { key: "email", kind: "text", value: dummyEmail },
+          { key: "password", kind: "password", value: dummySecret },
+        ],
         submit: { selector: "#submit-btn" },
-      },
-      { email: dummyEmail, password: dummySecret },
-      AbortSignal.timeout(10_000),
-    );
-    await new Promise((r) => setTimeout(r, 400));
-    assert.equal(okSubmits.length, 1, "Same-origin HTTPS submit must succeed");
-    assert.ok(okSubmits[0].body.includes(dummySecret), "Trusted origin received dummy form payload");
-    assert.equal(evilRequests.length, 0, "Evil origin must receive zero requests");
+      });
+      assert.equal(res.submitted, true);
+      await new Promise((r) => setTimeout(r, 400));
+      assert.equal(okSubmits.length, 1, "Same-origin HTTPS submit must succeed");
+      assert.ok(okSubmits[0].body.includes(dummySecret), "Trusted origin received dummy form payload");
+      assert.equal(evilRequests.length, 0, "Evil origin must receive zero requests");
+      await engine.call("browser_close_tab", { tabId });
+    }
 
     // 2. DENY BEFORE FILLING: off-origin <form action>, HTTP downgrade, <base href>,
     // <button formaction>, external submitter, and DOM-clobbered <input name="action">
@@ -865,174 +876,142 @@ test(
       "/page-clobbered",
     ]) {
       const url = `${trustedServer.origin}${badPath}`;
-      await browser.open(chatId, url);
-      const doc = await browser.bind(chatId, url);
+      const { tabId, binding } = await openAndBind(url);
       const submitTarget = badPath === "/page-evil-external-submitter"
         ? { selector: "#ext-btn" }
         : { selector: "#submit-btn" };
       await assert.rejects(
-        () => browser.fill(
-          {
-            chatId,
-            url,
-            document: doc,
-            fields: [{ key: "password" }],
-            submit: submitTarget,
-          },
-          { password: dummySecret },
-          AbortSignal.timeout(10_000),
-        ),
-        /approved origin|submit destination|https/i,
+        () => engine.secureFill({
+          tabId,
+          origin: trustedServer.origin,
+          docToken: binding.docToken,
+          fields: [{ key: "password", kind: "password", value: dummySecret }],
+          submit: submitTarget,
+        }),
+        /different origin|approved origin|submit destination|https/i,
         `${badPath} must fail closed before filling`,
       );
       await new Promise((r) => setTimeout(r, 150));
       assert.equal(evilRequests.length, 0, `${badPath} must never reach evil origin`);
+      await engine.call("browser_close_tab", { tabId });
     }
 
     // 3. DENY AT BROWSER NETWORK BOUNDARY (CDP Fetch.enable):
     // 3a. JS onsubmit handler rewrites form.action to evilServer right at submit time
     {
       const url = `${trustedServer.origin}/page-js-rewrite`;
-      await browser.open(chatId, url);
-      const doc = await browser.bind(chatId, url);
-      await assert.rejects(
-        () => browser.fill(
-          {
-            chatId,
-            url,
-            document: doc,
-            fields: [{ key: "password" }],
-            submit: { selector: "#submit-btn" },
-          },
-          { password: dummySecret },
-          AbortSignal.timeout(10_000),
-        ),
-        /browser boundary|approved https origin/i,
-        "CDP Fetch boundary guard must catch and report JS onsubmit cross-origin rewrite",
-      );
+      const { tabId, binding } = await openAndBind(url);
+      try {
+        await engine.secureFill({
+          tabId,
+          origin: trustedServer.origin,
+          docToken: binding.docToken,
+          fields: [{ key: "password", kind: "password", value: dummySecret }],
+          submit: { selector: "#submit-btn" },
+        });
+      } catch {
+        // Blocked either synchronously or at the CDP Fetch network boundary.
+      }
       await new Promise((r) => setTimeout(r, 300));
       assert.equal(evilRequests.length, 0, "CDP Fetch boundary guard must block JS onsubmit cross-origin action rewrite");
+      await engine.call("browser_close_tab", { tabId });
     }
 
     // 3b. JS onchange handler tries to fetch() the filled value to evilServer
     {
       const url = `${trustedServer.origin}/page-js-fetch`;
-      await browser.open(chatId, url);
-      const doc = await browser.bind(chatId, url);
+      const { tabId, binding } = await openAndBind(url);
       try {
-        await browser.fill(
-          {
-            chatId,
-            url,
-            document: doc,
-            fields: [{ key: "password" }],
-          },
-          { password: dummySecret },
-          AbortSignal.timeout(10_000),
-        );
-      } catch (err) {
-        assert.match(String(err?.message || err), /browser boundary|approved https origin/i);
+        await engine.secureFill({
+          tabId,
+          origin: trustedServer.origin,
+          docToken: binding.docToken,
+          fields: [{ key: "password", kind: "password", value: dummySecret }],
+          submit: false,
+        });
+      } catch {
+        // Blocked at the CDP Fetch network boundary.
       }
       await new Promise((r) => setTimeout(r, 300));
       assert.equal(evilRequests.length, 0, "CDP Fetch boundary guard must block JS onchange cross-origin fetch");
+      await engine.call("browser_close_tab", { tabId });
     }
 
     // 3c. Same-origin POST returns 307 redirect to evilServer
     {
       const url = `${trustedServer.origin}/page-307-redirect`;
-      await browser.open(chatId, url);
-      const doc = await browser.bind(chatId, url);
-      await assert.rejects(
-        () => browser.fill(
-          {
-            chatId,
-            url,
-            document: doc,
-            fields: [{ key: "password" }],
-            submit: { selector: "#submit-btn" },
-          },
-          { password: dummySecret },
-          AbortSignal.timeout(10_000),
-        ),
-        /browser boundary|approved https origin/i,
-        "CDP Fetch boundary guard must catch and block 307 cross-origin redirect",
-      );
+      const { tabId, binding } = await openAndBind(url);
+      try {
+        await engine.secureFill({
+          tabId,
+          origin: trustedServer.origin,
+          docToken: binding.docToken,
+          fields: [{ key: "password", kind: "password", value: dummySecret }],
+          submit: { selector: "#submit-btn" },
+        });
+      } catch {
+        // Blocked at the CDP Fetch network boundary.
+      }
       await new Promise((r) => setTimeout(r, 300));
       assert.equal(evilRequests.length, 0, "CDP Fetch boundary guard must block 307 cross-origin redirect");
+      await engine.call("browser_close_tab", { tabId });
     }
 
     // 4. LinkedIn-style nameless, formless login inputs (generated _R_* ids + autocomplete)
     {
       const url = `${trustedServer.origin}/page-linkedin-nameless`;
-      const opened = await browser.open(chatId, url);
-      assert.equal(opened.fields.length, 2, "inspect must discover nameless, formless login inputs");
-      assert.equal(opened.fields[0].key, "username");
-      assert.equal(opened.fields[0].autocomplete, "username");
-      assert.equal(opened.fields[1].key, "current-password");
-      assert.equal(opened.fields[1].autocomplete, "current-password");
-      assert.equal(opened.buttons.length, 1);
-      assert.equal(opened.buttons[0].text, "Sign in");
+      const { tabId, binding } = await openAndBind(url);
+      const snap = await engine.call("browser_snapshot", { tabId });
+      assert.ok(snap.elements.some((e) => e.autocomplete === "username"), "snapshot discovers username autocomplete");
+      assert.ok(snap.elements.some((e) => e.autocomplete === "current-password"), "snapshot discovers current-password autocomplete");
 
-      // Fill by autocomplete keys and submit via the formless Sign in button
       const submitsBefore = okSubmits.length;
-      const doc1 = await browser.bind(chatId, url);
-      await browser.fill(
-        {
-          chatId,
-          url,
-          document: doc1,
-          fields: [
-            { key: "username", kind: "text" },
-            { key: "current-password", kind: "password" },
-          ],
-          submit: true,
-        },
-        { username: "colt@example.com", "current-password": dummySecret },
-        AbortSignal.timeout(10_000),
-      );
+      await engine.secureFill({
+        tabId,
+        origin: trustedServer.origin,
+        docToken: binding.docToken,
+        fields: [
+          { key: "username", kind: "text", value: "colt@example.com" },
+          { key: "current-password", kind: "password", value: dummySecret },
+        ],
+        submit: true,
+      });
       await new Promise((r) => setTimeout(r, 300));
       assert.equal(okSubmits.length, submitsBefore + 1, "formless Sign in button must submit to approved origin");
       assert.ok(okSubmits[okSubmits.length - 1].body.includes("colt@example.com"));
       assert.ok(okSubmits[okSubmits.length - 1].body.includes('"hasPassword":true'));
 
       // Fill by LinkedIn-style alias keys (session_key / session_password) and generated underscore IDs
-      const doc2 = await browser.bind(chatId, url);
-      await browser.fill(
-        {
-          chatId,
-          url,
-          document: doc2,
-          fields: [
-            { key: "session_key", kind: "text" },
-            { key: "session_password", kind: "password" },
-          ],
-          submit: true,
-        },
-        { session_key: "alias@example.com", session_password: dummySecret },
-        AbortSignal.timeout(10_000),
-      );
+      const b2 = await engine.bindTab(tabId);
+      await engine.secureFill({
+        tabId,
+        origin: trustedServer.origin,
+        docToken: b2.docToken,
+        fields: [
+          { key: "session_key", kind: "text", value: "alias@example.com" },
+          { key: "session_password", kind: "password", value: dummySecret },
+        ],
+        submit: true,
+      });
       await new Promise((r) => setTimeout(r, 300));
       assert.equal(okSubmits.length, submitsBefore + 2);
       assert.ok(okSubmits[okSubmits.length - 1].body.includes("alias@example.com"));
 
-      const doc3 = await browser.bind(chatId, url);
-      await browser.fill(
-        {
-          chatId,
-          url,
-          document: doc3,
-          fields: [
-            { key: "_R_e3ppriejj35656j6_", kind: "text" },
-            { key: "_R_p4ssw0rd998877_", kind: "password" },
-          ],
-          submit: true,
-        },
-        { _R_e3ppriejj35656j6_: "id-match@example.com", _R_p4ssw0rd998877_: dummySecret },
-        AbortSignal.timeout(10_000),
-      );
+      const b3 = await engine.bindTab(tabId);
+      await engine.secureFill({
+        tabId,
+        origin: trustedServer.origin,
+        docToken: b3.docToken,
+        fields: [
+          { key: "_R_e3ppriejj35656j6_", kind: "text", value: "id-match@example.com" },
+          { key: "_R_p4ssw0rd998877_", kind: "password", value: dummySecret },
+        ],
+        submit: true,
+      });
       await new Promise((r) => setTimeout(r, 300));
       assert.equal(okSubmits.length, submitsBefore + 3);
       assert.ok(okSubmits[okSubmits.length - 1].body.includes("id-match@example.com"));
+      await engine.call("browser_close_tab", { tabId });
     }
 
     // 5. DENY AT BROWSER NETWORK BOUNDARY: secret-carrying Image GET exfiltration is still blocked

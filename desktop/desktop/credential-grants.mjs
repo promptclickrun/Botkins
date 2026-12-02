@@ -20,10 +20,12 @@ import { dirname, isAbsolute, join } from "node:path";
 import { pinOrigin } from "./link/domain-match.mjs";
 
 export const GRANT_LEVELS = new Set(["ask", "today", "always", "deny"]);
+export const ASK_ONLY_OPERATIONS = new Set(["native_fill"]);
 export const CREDENTIAL_OPERATIONS = new Set([
   "page_fill",
   "page_fill_submit",
   "extension_fill",
+  "native_fill",
   "https_form",
   "bearer_get",
   "https_header",
@@ -32,9 +34,10 @@ export const CREDENTIAL_OPERATIONS = new Set([
 ]);
 
 export const OPERATION_LABELS = {
-  page_fill: "Fill sign-in browser",
-  page_fill_submit: "Fill and submit sign-in browser",
+  page_fill: "Fill browser form",
+  page_fill_submit: "Fill and submit browser form",
   extension_fill: "Fill in Chrome/Edge extension",
+  native_fill: "Fill native desktop password field",
   https_form: "Submit HTTPS form",
   bearer_get: "HTTPS GET with Bearer token",
   https_header: "HTTPS request with secret header",
@@ -99,6 +102,18 @@ export function normalizeDestination(operation, destination, { allowLocalHttp = 
     return {
       key: `exec:${resolvedPath}@sha256:${exeSha256.slice(0, 16)}:${digest}`,
       label: safeText(`${resolvedPath}${displayArgs}${envPart} (sha256:${exeSha256.slice(0, 12)})`, 160),
+    };
+  }
+  if (operation === "native_fill") {
+    const app =
+      typeof destination === "string"
+        ? destination.trim()
+        : String(destination?.app ?? (destination?.pid ? `PID ${destination.pid}` : "")).trim();
+    if (!app) throw new Error("native_fill requires a verified native application target.");
+    const clean = safeText(app, 120);
+    return {
+      key: `native:${clean.toLowerCase()}`,
+      label: clean,
     };
   }
   if (operation === "app_fill") {
@@ -171,6 +186,8 @@ export class CredentialGrants {
             if (!g || typeof g.id !== "string" || typeof g.botId !== "string" || typeof g.credentialId !== "string" || typeof g.destination !== "string" || !CREDENTIAL_OPERATIONS.has(g.operation) || !["today", "always", "deny"].includes(g.level)) return false;
             // Drop legacy unverified env_exec grants that were not bound to a SHA-256 executable identity.
             if (g.operation === "env_exec" && !/^exec:.+@sha256:[a-f0-9]{16}:[a-f0-9]{16}$/.test(g.destination)) return false;
+            // Ask-only operations (native_fill) never honor persisted standing allow grants.
+            if (ASK_ONLY_OPERATIONS.has(g.operation) && g.level !== "deny") return false;
             return true;
           })
           .slice(0, MAX_GRANTS);
@@ -242,8 +259,8 @@ export class CredentialGrants {
     if (exact?.level === "deny") return { allowed: false, level: "deny", grant: exact };
 
     const accept = (grant) => {
-      // Group chats and non-owner members NEVER receive standing allow grants.
-      if (!isOwnerPrivateChat) return { allowed: false, level: "ask", grant: null };
+      // Group chats, non-owner members, and ask-only operations NEVER receive standing allow grants.
+      if (!isOwnerPrivateChat || ASK_ONLY_OPERATIONS.has(operation)) return { allowed: false, level: "ask", grant: null };
       return { allowed: true, level: grant.level, grant };
     };
 
@@ -305,6 +322,9 @@ export class CredentialGrants {
     destination = destKey;
     if (!GRANT_LEVELS.has(level)) {
       throw new Error("Invalid grant level: " + String(level));
+    }
+    if (ASK_ONLY_OPERATIONS.has(operation) && (level === "today" || level === "always")) {
+      throw new Error(`Standing grants ("${level}") are not permitted for ${operation}; every ${operation} requires owner approval.`);
     }
     this.pruneExpired();
     const key = grantTupleKey({ botId, credentialId, destination, operation });

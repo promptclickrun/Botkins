@@ -365,13 +365,17 @@ export function changeSettings(settings, patch) {
       case "teamwork":
       case "selfImprovement":
       case "computerUse":
-      case "nativeBrowser":
       case "nativeBrowserPersist":
       case "deviceSimulators":
       case "deviceSimulatorAgentControl":
       case "longPromptCache":
         if (typeof value !== "boolean") throw new Error("Choose on or off");
         next[key] = value;
+        break;
+      case "nativeBrowser":
+        if (typeof value !== "boolean") throw new Error("Choose on or off");
+        next.nativeBrowser = value;
+        next.nativeBrowserPicked = true;
         break;
       case "nativeBrowserDisplay":
         if (!["auto", "visible", "headless"].includes(value))

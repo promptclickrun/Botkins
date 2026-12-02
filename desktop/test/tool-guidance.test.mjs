@@ -259,7 +259,11 @@ test("every interactive bot gets the same browser and computer-use routing, DOM 
   const pixels = at(/5\. Clicking raw screen coordinates is the last resort/);
   assert.ok(api < dom && dom < cua && cua < node && node < pixels, "all 5 tiers are in order");
   assert.match(instructions, /never type one with browser_type or computer_act/);
-  assert.match(instructions, /page_fill for a browser tab.*native_fill for an app's password field.*pass its handles unchanged to use_secure_input/);
+  assert.match(instructions, /Websites: browser_\* \+ use_credential\(page_fill\)/);
+  assert.match(instructions, /Native desktop apps: computer_\* \+ use_credential\(native_fill\)/);
+  assert.match(instructions, /APIs, CLI and Git: https_form, bearer_get, https_header, env_exec or git_read/);
+  assert.match(instructions, /pass its handles unchanged to use_secure_input/);
+  assert.doesNotMatch(instructions, /\bbrowser_form\b/);
 });
 
 test("every bot is told to use SDK context notes silently, including helpers", (t) => {

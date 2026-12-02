@@ -207,6 +207,18 @@ function handleToolCall(name, args = {}) {
   }
 
   const deliveryMode = args.delivery_mode || "background";
+  if (name === "set_value" && process.env.FAKE_CUA_REJECT_BG_SET_VALUE === "1" && deliveryMode === "background") {
+    return {
+      isError: true,
+      content: [{ type: "text", text: "background delivery not supported for set_value on AT-SPI" }],
+    };
+  }
+  if (name === "set_value" && process.env.FAKE_CUA_FAIL_FG_WITH_SECRET === "1" && deliveryMode === "foreground") {
+    return {
+      isError: true,
+      content: [{ type: "text", text: `foreground set_value failed while writing "${args.value}"` }],
+    };
+  }
   const payload = {
     ok: true,
     action: name,
