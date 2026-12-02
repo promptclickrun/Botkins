@@ -978,6 +978,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     workflowRespondApproval: (runId, nodeId, decision, note) => workspace.workflows.respondApproval(runId, nodeId ?? null, decision, note ?? ""),
     workflowCancelRun: (runId) => workspace.workflows.cancelRun(runId),
     workflowRotateWebhookSecret: (workflowId, nodeId) => workspace.workflows.rotateWebhookSecret(workflowId, nodeId),
+    workflowSetWebhookSecret: (workflowId, nodeId, secret) => workspace.workflows.setWebhookSecret(workflowId, nodeId, secret),
     workflowGithubStatus: (options) => workspace.workflows.githubStatus(options ?? {}),
     workflowGithubSignInStart: () => workspace.workflows.githubSignInStart(),
     workflowGithubSignInCancel: () => workspace.workflows.githubSignInCancel(),

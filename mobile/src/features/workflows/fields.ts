@@ -76,6 +76,8 @@ export const TRIGGER_FIELDS: Record<WorkflowTriggerKind, Array<{ name: string; t
     { name: "payload", type: "string", description: "Formatted JSON payload" },
     { name: "method", type: "string", description: "HTTP method" },
     { name: "received_at", type: "string", description: "ISO timestamp received" },
+    { name: "webhook_id", type: "string", description: "Webhook message ID (from webhook-id header or payload id)" },
+    { name: "event_type", type: "string", description: "Event type (from metadata.trigger_slug, event_type, or type)" },
   ],
   github: [
     {
@@ -169,10 +171,13 @@ export function nodeOutputFields(node: WorkflowNode) {
 
   if (node.kind === "trigger") {
     const base = node.triggerKind ? TRIGGER_FIELDS[node.triggerKind] ?? [] : [];
-    const extra: Array<{ name: string; type?: string; choices?: string[]; description?: string }> = [
+    const rawExtras = [
       ...(Array.isArray(node.config?.fields) ? node.config.fields : []),
       ...(Array.isArray(node.config?.inputs) ? node.config.inputs : []),
-    ].filter((f) => f && FIELD_NAME_RE.test(String(f.name || "")));
+    ];
+    const extra: Array<{ name: string; type?: string; choices?: string[]; description?: string }> = rawExtras
+      .map((f) => (typeof f === "string" ? { name: f.trim(), type: "string" } : f))
+      .filter((f) => f && FIELD_NAME_RE.test(String(f.name || "")));
     const seen = new Set<string>();
     const merged: typeof extra = [];
     for (const f of [...base, ...extra]) {

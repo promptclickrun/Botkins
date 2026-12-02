@@ -103,6 +103,7 @@ function StepBody({ workflowId, triggerNodes, runs, isOwner = true, autoOpenCred
           <TriggerEditor
             workflowId={workflowId}
             node={node}
+            isOwner={isOwner}
             setConfig={setConfig}
             onReplayed={onReplayed}
             setKind={(triggerKind) =>
@@ -159,12 +160,14 @@ function StepBody({ workflowId, triggerNodes, runs, isOwner = true, autoOpenCred
 function TriggerEditor({
   workflowId,
   node,
+  isOwner = true,
   setConfig,
   setKind,
   onReplayed,
 }: {
   workflowId: string;
   node: WorkflowNode;
+  isOwner?: boolean;
   setConfig: (patch: Record<string, unknown>) => void;
   setKind: (kind: WorkflowTriggerKind) => void;
   onReplayed?: () => void;
@@ -214,11 +217,203 @@ function TriggerEditor({
         </>
       )}
       {kind === "webhook" && (
-        <T variant="footnote" color="muted">
-          {cfg.routeId ? "The computer made this workflow's webhook URL and secret. Copy them from Workflows on the computer." : "The computer makes a webhook URL and secret when you save."} Fields in the posted JSON body become {"{{body.name}}"}.
-        </T>
+        <WebhookTriggerEditor workflowId={workflowId} nodeId={node.id} cfg={cfg} isOwner={isOwner} setConfig={setConfig} />
       )}
       {kind === "github" && <GithubTriggerEditor workflowId={workflowId} nodeId={node.id} cfg={cfg} setConfig={setConfig} onReplayed={onReplayed} />}
+    </View>
+  );
+}
+
+function WebhookTriggerEditor({
+  workflowId,
+  nodeId,
+  cfg,
+  isOwner,
+  setConfig,
+}: {
+  workflowId: string;
+  nodeId: string;
+  cfg: Record<string, any>;
+  isOwner: boolean;
+  setConfig: (patch: Record<string, unknown>) => void;
+}) {
+  const { colors } = useTheme();
+  const [freshSecret, setFreshSecret] = useState<string | null>(null);
+  const [settingSecret, setSettingSecret] = useState(false);
+  const [secretDraft, setSecretDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const authMode = (cfg.authMode as string) || "standard";
+  const routeId = typeof cfg.routeId === "string" ? cfg.routeId : "";
+  const webhookPath = `/botkins/v1/webhooks/${routeId || "pending"}`;
+
+  const copyPath = async () => {
+    if (!routeId) return;
+    await Clipboard.setStringAsync(webhookPath);
+    showToast("Webhook path copied");
+  };
+
+  const handleRotate = async () => {
+    if (!workflowId || !routeId) return;
+    setBusy(true);
+    try {
+      const res = await attempt(api.workflowRotateWebhookSecret(workflowId, nodeId), "Webhook secret rotated");
+      if (res) {
+        setFreshSecret(res.secret);
+        setSettingSecret(false);
+        setSecretDraft("");
+        setConfig({ routeId: res.routeId, hasSecret: true });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSetSecret = async () => {
+    const trimmed = secretDraft.trim();
+    if (!workflowId || !routeId || !trimmed) {
+      showToast("Paste a webhook secret first", "error");
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await attempt(api.workflowSetWebhookSecret(workflowId, nodeId, trimmed), "Webhook secret saved");
+      if (res) {
+        setSecretDraft("");
+        setSettingSecret(false);
+        setFreshSecret(null);
+        setConfig({ routeId: res.routeId, hasSecret: true });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <View style={{ gap: space.md }}>
+      <View style={{ gap: space.xs }}>
+        <Label>Webhook path</Label>
+        <Group>
+          <View style={{ padding: space.md, gap: space.sm }}>
+            <T variant="mono">{webhookPath}</T>
+            {routeId ? (
+              <Button title="Copy path" variant="secondary" icon={Copy} onPress={() => void copyPath()} />
+            ) : (
+              <T variant="footnote" color="muted">The computer generates the webhook route when you save.</T>
+            )}
+          </View>
+        </Group>
+        <T variant="footnote" color="muted">
+          Public webhook delivery needs a tunnel pointing to this path on your host. Max body 64 KB.
+        </T>
+      </View>
+
+      <Choice
+        label="Authentication"
+        options={[
+          { value: "standard", label: "Standard Webhooks (recommended)" },
+          { value: "none", label: "None (URL only)" },
+          { value: "legacy", label: "Legacy (Bearer / X-Botkins-Secret / SHA-256)" },
+        ]}
+        value={authMode}
+        onChange={(next: string) => {
+          setFreshSecret(null);
+          setSettingSecret(false);
+          setConfig({ authMode: next });
+        }}
+      />
+
+      {authMode === "none" ? (
+        <View
+          style={{
+            padding: space.md,
+            borderRadius: radius.md,
+            backgroundColor: colors.dangerSoft,
+            borderWidth: 1,
+            borderColor: colors.danger,
+            gap: space.xs,
+          }}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
+            <TriangleAlert size={15} color={colors.danger} />
+            <T variant="subhead" color="danger">No authentication enabled</T>
+          </View>
+          <T variant="footnote" color="muted">
+            Anyone with this webhook URL can start this workflow. Keep the URL private and delete or replace this trigger if it leaks.
+          </T>
+        </View>
+      ) : (
+        <View style={{ gap: space.sm }}>
+          <Label>{`Secret (${cfg.hasSecret ? "stored in vault" : "not set"})`}</Label>
+          {isOwner && routeId ? (
+            <View style={{ gap: space.sm }}>
+              <View style={{ flexDirection: "row", gap: space.sm }}>
+                <View style={{ flex: 1 }}>
+                  <Button
+                    title={settingSecret ? "Cancel" : "Set secret"}
+                    variant="secondary"
+                    disabled={busy}
+                    onPress={() => {
+                      setSettingSecret((v) => !v);
+                      setSecretDraft("");
+                    }}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Button
+                    title={cfg.hasSecret ? "Rotate" : "Generate"}
+                    variant="secondary"
+                    icon={KeyRound}
+                    disabled={busy}
+                    onPress={() => void handleRotate()}
+                  />
+                </View>
+              </View>
+              {settingSecret && (
+                <View style={{ gap: space.sm }}>
+                  <Field
+                    label="Provider secret"
+                    value={secretDraft}
+                    onChangeText={setSecretDraft}
+                    placeholder="whsec_... or provider secret"
+                    secureTextEntry
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    mono
+                  />
+                  <Button title="Save secret" disabled={busy} onPress={() => void handleSetSecret()} />
+                </View>
+              )}
+              {freshSecret && (
+                <Group>
+                  <View style={{ padding: space.md, gap: space.sm }}>
+                    <T variant="mono">{freshSecret}</T>
+                    <T variant="footnote" color="muted">Shown once. Copy this secret now because it cannot be viewed again.</T>
+                    <View style={{ flexDirection: "row", gap: space.sm }}>
+                      <View style={{ flex: 1 }}>
+                        <Button
+                          title="Copy secret"
+                          icon={Copy}
+                          onPress={() => {
+                            void Clipboard.setStringAsync(freshSecret);
+                            showToast("Webhook secret copied");
+                          }}
+                        />
+                      </View>
+                      <Button title="Hide" variant="secondary" onPress={() => setFreshSecret(null)} />
+                    </View>
+                  </View>
+                </Group>
+              )}
+            </View>
+          ) : null}
+          <T variant="footnote" color="muted">
+            {authMode === "standard"
+              ? "Verifies Standard Webhooks headers (webhook-id, webhook-timestamp, webhook-signature) with a 5-minute window and 24-hour duplicate protection."
+              : "Accepts Authorization: Bearer, X-Botkins-Secret, or HMAC X-Hub-Signature-256 / X-Botkins-Signature."}
+          </T>
+        </View>
+      )}
     </View>
   );
 }

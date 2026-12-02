@@ -432,6 +432,56 @@ export function routinesApi({ workspace, handlers, bot, selection }) {
     async "workflows.replay"([id, nodeId]) {
       return await handlers.workflowGithubReplayLast(id, nodeId);
     },
+    async "workflows.webhook"([id, options]) {
+      const opts = options && typeof options === "object" && !Array.isArray(options) ? options : {};
+      const wf = workspace?.workflows ? workspace.workflows.get(id) : (state().workflows ?? []).find((w) => w.id === id);
+      if (!wf) throw new ControlError("Workflow not found.", "NOT_FOUND");
+      const triggers = (wf.nodes ?? []).filter((n) => n.kind === "trigger" && n.triggerKind === "webhook");
+      if (!triggers.length) throw new ControlError("This workflow has no webhook trigger.", "NOT_FOUND");
+      const node = opts.nodeId
+        ? triggers.find((n) => n.id === opts.nodeId)
+        : triggers.length === 1
+          ? triggers[0]
+          : null;
+      if (!node) {
+        throw new ControlError(
+          opts.nodeId
+            ? `Webhook trigger "${opts.nodeId}" not found.`
+            : "This workflow has more than one webhook trigger. Pass --node <nodeId>.",
+          "BAD_ARGUMENT",
+        );
+      }
+      if (opts.authMode === undefined && opts.secret === undefined) {
+        throw new ControlError("Pass --auth <standard|none|legacy> or --set-secret.", "BAD_ARGUMENT");
+      }
+      if (opts.authMode !== undefined) {
+        if (!["standard", "none", "legacy"].includes(opts.authMode)) {
+          throw new ControlError("authMode must be standard, none, or legacy.", "BAD_ARGUMENT");
+        }
+        if (workspace?.workflows) {
+          workspace.workflows.setWebhookAuthMode(wf.id, node.id, opts.authMode);
+        } else {
+          const nextNodes = wf.nodes.map((n) =>
+            n.id === node.id ? { ...n, config: { ...n.config, authMode: opts.authMode } } : n,
+          );
+          await handlers.workflowUpdate(wf.id, { nodes: nextNodes });
+        }
+      }
+      if (opts.secret !== undefined) {
+        await handlers.workflowSetWebhookSecret(wf.id, node.id, opts.secret);
+      }
+      const updated = workspace?.workflows ? workspace.workflows.get(wf.id) : wf;
+      const updatedNode = (updated.nodes ?? []).find((n) => n.id === node.id) ?? node;
+      return {
+        workflowId: updated.id,
+        name: updated.name,
+        nodeId: updatedNode.id,
+        routeId: updatedNode.config?.routeId ?? null,
+        path: updatedNode.config?.routeId ? `/botkins/v1/webhooks/${updatedNode.config.routeId}` : null,
+        authMode: updatedNode.config?.authMode ?? "legacy",
+        hasSecret: Boolean(updatedNode.config?.secretRef || updatedNode.config?.hasSecret),
+      };
+    },
     "github.status": () => handlers.githubAgentStatus(),
     "github.installUrl": () => handlers.githubAgentInstallUrl(),
     async "github.refresh"() {

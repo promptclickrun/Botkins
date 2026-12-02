@@ -689,6 +689,7 @@ export type Run = {
 };
 export type WorkflowNodeKind = "trigger" | "agent" | "model" | "condition" | "approval" | "output";
 export type WorkflowTriggerKind = "task" | "schedule" | "manual" | "routine" | "chat" | "webhook" | "github" | "channel";
+export type WorkflowWebhookAuthMode = "standard" | "none" | "legacy";
 
 export interface WorkflowGithubSignIn {
   status: "idle" | "starting" | "waiting" | "done" | "failed";
@@ -2111,6 +2112,7 @@ declare global {
       workflowRespondApproval(runId: string, nodeId: string | null, decision: "approved" | "rejected", note?: string): Promise<WorkflowRun>;
       workflowCancelRun(runId: string): Promise<WorkflowRun>;
       workflowRotateWebhookSecret(workflowId: string, nodeId: string): Promise<{ routeId: string; secret: string }>;
+      workflowSetWebhookSecret(workflowId: string, nodeId: string, secret: string): Promise<{ ok: boolean; routeId: string; hasSecret: boolean }>;
       workflowGithubStatus(options?: { includeRepos?: boolean }): Promise<WorkflowGithubStatus>;
       workflowGithubSignInStart(): Promise<WorkflowGithubSignIn>;
       workflowGithubSignInCancel(): Promise<WorkflowGithubStatus>;

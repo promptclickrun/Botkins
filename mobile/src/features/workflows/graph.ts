@@ -81,7 +81,7 @@ export function newTrigger(triggerKind: WorkflowTriggerKind, id: string): Workfl
     : triggerKind === "chat" ? { mentionOnly: false }
     : triggerKind === "routine" ? { onlyOnStatus: "any" }
     : triggerKind === "github" ? { repos: [], events: ["issue.opened"], notBot: true, pollMinutes: 5 }
-    : triggerKind === "webhook" ? { fields: [] }
+    : triggerKind === "webhook" ? { authMode: "standard", fields: [] }
     : { inputs: [] };
   return { id, kind: "trigger", triggerKind, label: TRIGGER_LABEL[triggerKind], position: { x: 0, y: 0 }, config };
 }

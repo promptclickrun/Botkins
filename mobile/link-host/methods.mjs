@@ -102,7 +102,7 @@ export const WORKFLOW_METHODS = [
   "workflowsList", "workflowCreate", "workflowUpdate", "workflowDelete", "workflowPause", "workflowResume",
   "workflowCredentialChoices",
   "workflowRun", "workflowRetryRun", "workflowRespondApproval", "workflowCancelRun",
-  "workflowRotateWebhookSecret", "workflowExportText", "workflowImportText",
+  "workflowRotateWebhookSecret", "workflowSetWebhookSecret", "workflowExportText", "workflowImportText",
   "workflowGithubStatus", "workflowGithubSignInStart", "workflowGithubSignInCancel",
   "workflowGithubCatalog", "workflowGithubDeliveries", "workflowGithubReplayLast",
   "githubAgentStatus", "githubAgentInstallUrl", "githubAgentRefresh", "githubAgentSetRepo", "githubAgentSetSettings", "githubAgentUnbind",

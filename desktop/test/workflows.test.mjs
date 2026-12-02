@@ -39,6 +39,7 @@ import {
   stripExternalEventFrames,
 } from "../desktop/workflow-github-output.mjs";
 import { authorize } from "../desktop/link/team.mjs";
+import { routinesApi } from "../desktop/terminal/control-routines.mjs";
 import { exportWorkflow, parseImportedWorkflow, WORKFLOW_SCHEMA_VERSION } from "../desktop/workflow-port.mjs";
 import { EventEmitter } from "node:events";
 import {
@@ -88,6 +89,8 @@ function setup(t, opts = {}) {
 
   return {
     ws,
+    dir,
+    client,
     prompts,
     notifications,
     setReplyFn: (fn) => {
@@ -592,7 +595,15 @@ test("END-TO-END: task status → review → condition → agent step → chat o
   assert.match(posted.text, /Reviewed! Summary based on: Task Ship Workflows PR/);
 });
 
-test("webhook trigger enforces secret auth (Bearer & HMAC), 64KB body cap, and case-sensitive JSON fields", async (t) => {
+function signStandardWebhook(secret, webhookId, timestamp, rawBody) {
+  const key = secret.startsWith("whsec_")
+    ? Buffer.from(secret.slice("whsec_".length), "base64")
+    : Buffer.from(secret, "utf8");
+  const payload = Buffer.concat([Buffer.from(`${webhookId}.${timestamp}.`, "utf8"), Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(rawBody, "utf8")]);
+  return `v1,${createHmac("sha256", key).update(payload).digest("base64")}`;
+}
+
+test("webhook trigger legacy mode enforces Bearer & HMAC auth, 64KB body cap, and case-sensitive JSON fields", async (t) => {
   const { ws } = setup(t);
   const wf = ws.workflows.create({
     name: "Webhook deploy",
@@ -602,7 +613,7 @@ test("webhook trigger enforces secret auth (Bearer & HMAC), 64KB body cap, and c
         kind: "trigger",
         triggerKind: "webhook",
         label: "Deploy hook",
-        config: { fields: [{ name: "Service", type: "string" }, { name: "service", type: "string" }] },
+        config: { authMode: "legacy", fields: [{ name: "Service", type: "string" }, { name: "service", type: "string" }] },
       },
       { id: "o1", kind: "output", label: "Feed", config: { destination: "feed", title: "{{Service}} / {{service}}", template: "{{payload}}" } },
     ],
@@ -614,6 +625,7 @@ test("webhook trigger enforces secret auth (Bearer & HMAC), 64KB body cap, and c
   // Missing/wrong secret -> 401
   const bad = await ws.workflows.handleWebhook(routeId, { headers: {}, rawBody: Buffer.from("{}") });
   assert.equal(bad.status, 401);
+  assert.ok(!JSON.stringify(bad).includes(secret));
 
   // Oversized body (> 64KB) -> 413
   const huge = await ws.workflows.handleWebhook(routeId, {
@@ -621,6 +633,14 @@ test("webhook trigger enforces secret auth (Bearer & HMAC), 64KB body cap, and c
     rawBody: Buffer.alloc(70 * 1024, "a"),
   });
   assert.equal(huge.status, 413);
+
+  // Valid Bearer header works
+  const bearerOk = await ws.workflows.handleWebhook(routeId, {
+    headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+    rawBody: Buffer.from(JSON.stringify({ Service: "B1", service: "b2" })),
+  });
+  assert.equal(bearerOk.status, 202);
+  await waitFor(() => ws.workflows.getRun(bearerOk.body.runId)?.status === "completed");
 
   // Valid HMAC-SHA256 signature with case-sensitive JSON keys
   const bodyBuf = Buffer.from(JSON.stringify({ Service: "API", service: "web" }));
@@ -632,6 +652,315 @@ test("webhook trigger enforces secret auth (Bearer & HMAC), 64KB body cap, and c
   assert.equal(ok.status, 202);
   await waitFor(() => ws.workflows.getRun(ok.body.runId)?.status === "completed");
   assert.ok(ws.state.board.some((b) => b.title === "API / web"));
+});
+
+test("webhook trigger Standard Webhooks verification, multi-sig, expiry, idempotency, Composio V3 fields, and provided whsec_ secret", async (t) => {
+  const { ws } = setup(t);
+  const wf = ws.workflows.create({
+    name: "Composio Gmail hook",
+    nodes: [
+      {
+        id: "wh",
+        kind: "trigger",
+        triggerKind: "webhook",
+        label: "Gmail new message",
+        config: {
+          fields: [
+            { name: "subject", path: "data.subject", type: "string" },
+            { name: "sender", path: "data.sender", type: "string" },
+            "data.thread_id",
+          ],
+        },
+      },
+      {
+        id: "o1",
+        kind: "output",
+        label: "Feed",
+        config: {
+          destination: "feed",
+          title: "{{event_type}}: {{subject}}",
+          template: "id={{webhook_id}} from={{sender}} thread={{data.thread_id}}",
+        },
+      },
+    ],
+    edges: [{ id: "e1", from: "wh", to: "o1" }],
+  });
+
+  // New webhook triggers default to standard authMode and generate a >=96-bit routeId
+  const trig = wf.nodes.find((n) => n.id === "wh");
+  assert.equal(trig.config.authMode, "standard");
+  assert.ok(trig.config.routeId.length >= 24);
+  assert.equal(trig.config.hasSecret, true);
+
+  // Set a provider-issued whsec_<base64> secret
+  const providedSecret = "whsec_" + Buffer.from("composio-test-signing-key-32byte").toString("base64");
+  const setRes = ws.workflows.setWebhookSecret(wf.id, "wh", providedSecret);
+  assert.equal(setRes.ok, true);
+  assert.equal(setRes.hasSecret, true);
+  const routeId = setRes.routeId;
+
+  // Unknown route -> 404
+  const missing = await ws.workflows.handleWebhook("nonexistent_route_id", { headers: {}, rawBody: Buffer.from("{}") });
+  assert.equal(missing.status, 404);
+
+  // Realistic Composio V3 Gmail new-message payload
+  const composioPayload = {
+    id: "msg_composio_v3_001",
+    type: "composio.trigger.message",
+    timestamp: "2026-04-17T12:00:00Z",
+    metadata: {
+      trigger_slug: "GMAIL_NEW_GMAIL_MESSAGE",
+      connected_account_id: "ca_123",
+    },
+    data: {
+      subject: "Invoice #4821",
+      sender: "billing@example.com",
+      thread_id: "thr_99",
+    },
+  };
+  const bodyBuf = Buffer.from(JSON.stringify(composioPayload), "utf8");
+  const nowSec = String(Math.floor(Date.now() / 1000));
+  const msgId = "msg_std_001";
+  const validSig = signStandardWebhook(providedSecret, msgId, nowSec, bodyBuf);
+
+  // Bad signature -> 401 (and does not leak secret or poison idempotency cache)
+  const badSig = await ws.workflows.handleWebhook(routeId, {
+    headers: {
+      "webhook-id": msgId,
+      "webhook-timestamp": nowSec,
+      "webhook-signature": "v1,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "content-type": "application/json",
+    },
+    rawBody: bodyBuf,
+  });
+  assert.equal(badSig.status, 401);
+  assert.ok(!JSON.stringify(badSig).includes(providedSecret));
+
+  // Expired timestamp (>5 min old) -> 401
+  const oldTs = String(Math.floor(Date.now() / 1000) - 360);
+  const oldSig = signStandardWebhook(providedSecret, "msg_old", oldTs, bodyBuf);
+  const expired = await ws.workflows.handleWebhook(routeId, {
+    headers: { "webhook-id": "msg_old", "webhook-timestamp": oldTs, "webhook-signature": oldSig },
+    rawBody: bodyBuf,
+  });
+  assert.equal(expired.status, 401);
+
+  // Future timestamp (>5 min ahead) -> 401
+  const futureTs = String(Math.floor(Date.now() / 1000) + 360);
+  const futureSig = signStandardWebhook(providedSecret, "msg_future", futureTs, bodyBuf);
+  const tooFarFuture = await ws.workflows.handleWebhook(routeId, {
+    headers: { "webhook-id": "msg_future", "webhook-timestamp": futureTs, "webhook-signature": futureSig },
+    rawBody: bodyBuf,
+  });
+  assert.equal(tooFarFuture.status, 401);
+
+  // Valid Standard Webhooks signature -> 202 with runId, extracts Composio fields + nested paths
+  const accepted = await ws.workflows.handleWebhook(routeId, {
+    headers: {
+      "webhook-id": msgId,
+      "webhook-timestamp": nowSec,
+      "webhook-signature": validSig,
+      "content-type": "application/json",
+    },
+    rawBody: bodyBuf,
+  });
+  assert.equal(accepted.status, 202);
+  assert.ok(accepted.body.runId);
+  await waitFor(() => ws.workflows.getRun(accepted.body.runId)?.status === "completed");
+  const entry = ws.state.board.find((b) => b.title === "GMAIL_NEW_GMAIL_MESSAGE: Invoice #4821");
+  assert.ok(entry, "Expected Feed post with Composio event_type and nested data.subject");
+  assert.match(entry.body, /id=msg_std_001/);
+  assert.match(entry.body, /from=billing@example\.com/);
+  assert.match(entry.body, /thread=thr_99/);
+
+  // Duplicate webhook-id within 24h -> 200 duplicate without launching a second run
+  const runCountBeforeDup = ws.workflows.listRuns(wf.id).length;
+  const dup = await ws.workflows.handleWebhook(routeId, {
+    headers: {
+      "webhook-id": msgId,
+      "webhook-timestamp": nowSec,
+      "webhook-signature": validSig,
+      "content-type": "application/json",
+    },
+    rawBody: bodyBuf,
+  });
+  assert.equal(dup.status, 200);
+  assert.equal(dup.body.duplicate, true);
+  assert.equal(ws.workflows.listRuns(wf.id).length, runCountBeforeDup);
+
+  // Multi-signature header (invalid first + valid second) -> 202
+  const msgId2 = "msg_std_002";
+  const validSig2 = signStandardWebhook(providedSecret, msgId2, nowSec, bodyBuf);
+  const multiSig = await ws.workflows.handleWebhook(routeId, {
+    headers: {
+      "webhook-id": msgId2,
+      "webhook-timestamp": nowSec,
+      "webhook-signature": `v1,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb= ${validSig2}`,
+      "content-type": "application/json",
+    },
+    rawBody: bodyBuf,
+  });
+  assert.equal(multiSig.status, 202);
+  await waitFor(() => ws.workflows.getRun(multiSig.body.runId)?.status === "completed");
+
+  // Paused workflow -> 409
+  ws.workflows.pause(wf.id);
+  const msgId3 = "msg_std_003";
+  const validSig3 = signStandardWebhook(providedSecret, msgId3, nowSec, bodyBuf);
+  const paused = await ws.workflows.handleWebhook(routeId, {
+    headers: { "webhook-id": msgId3, "webhook-timestamp": nowSec, "webhook-signature": validSig3 },
+    rawBody: bodyBuf,
+  });
+  assert.equal(paused.status, 409);
+
+  // Also verify raw provider secret (without whsec_ prefix) works via workflow_update tool
+  ws.workflows.resume(wf.id);
+  const rawSecret = "composio_raw_secret_key_987654321";
+  const toolResult = await ws.workflows.tools().find((tool) => tool.name === "workflow_update").handler({
+    id: wf.id,
+    nodes: [
+      {
+        id: "wh",
+        kind: "trigger",
+        triggerKind: "webhook",
+        label: "Gmail new message",
+        config: {
+          routeId,
+          authMode: "standard",
+          secret: rawSecret,
+          fields: [
+            { name: "subject", path: "data.subject", type: "string" },
+            { name: "sender", path: "data.sender", type: "string" },
+            "data.thread_id",
+          ],
+        },
+      },
+      wf.nodes.find((n) => n.id === "o1"),
+    ],
+  });
+  assert.equal(toolResult.id, wf.id);
+  const updatedTrig = ws.workflows.get(wf.id).nodes.find((n) => n.id === "wh");
+  assert.equal("secret" in updatedTrig.config, false, "Secret must never persist in workflow config");
+  assert.equal(updatedTrig.config.hasSecret, true);
+  const msgId4 = "msg_std_004";
+  const rawSig = signStandardWebhook(rawSecret, msgId4, nowSec, bodyBuf);
+  const rawOk = await ws.workflows.handleWebhook(routeId, {
+    headers: { "webhook-id": msgId4, "webhook-timestamp": nowSec, "webhook-signature": rawSig },
+    rawBody: bodyBuf,
+  });
+  assert.equal(rawOk.status, 202);
+  await waitFor(() => ws.workflows.getRun(rawOk.body.runId)?.status === "completed");
+});
+
+test("webhook trigger none mode accepts unsigned requests, keeps routeId and body cap, and legacy triggers migrate on load", async (t) => {
+  const { ws, dir, client } = setup(t);
+
+  // Create a none-mode trigger via workflow_create tool
+  const createTool = ws.workflows.tools().find((tool) => tool.name === "workflow_create");
+  const created = await createTool.handler({
+    name: "Open hook",
+    nodes: [
+      { id: "wh", kind: "trigger", triggerKind: "webhook", label: "Open webhook", config: { authMode: "none", fields: [{ name: "topic", path: "data.topic" }] } },
+      { id: "o1", kind: "output", label: "Feed", config: { destination: "feed", title: "Open: {{topic}}", template: "id={{webhook_id}}" } },
+    ],
+    edges: [{ from: "wh", to: "o1" }],
+  });
+  assert.ok(created.id);
+  const wf = ws.workflows.get(created.id);
+  const trig = wf.nodes.find((n) => n.id === "wh");
+  assert.equal(trig.config.authMode, "none");
+  assert.ok(trig.config.routeId.length >= 24);
+
+  // Unsigned request succeeds with 202
+  const bodyBuf = Buffer.from(JSON.stringify({ id: "evt_open_1", data: { topic: "alerts" } }));
+  const ok = await ws.workflows.handleWebhook(trig.config.routeId, {
+    headers: { "content-type": "application/json", "webhook-id": "msg_persist_reload_1" },
+    rawBody: bodyBuf,
+  });
+  assert.equal(ok.status, 202);
+  await waitFor(() => ws.workflows.getRun(ok.body.runId)?.status === "completed");
+  assert.ok(ws.state.board.some((b) => b.title === "Open: alerts" && b.body.includes("id=msg_persist_reload_1")));
+
+  // Body size cap still applies in none mode
+  const tooBig = await ws.workflows.handleWebhook(trig.config.routeId, {
+    headers: {},
+    rawBody: Buffer.alloc(65 * 1024, "x"),
+  });
+  assert.equal(tooBig.status, 413);
+
+  // Simulate a pre-existing workflow saved before authMode existed and verify migration to legacy
+  ws.state.workflows.push({
+    id: "wf_preexisting_legacy",
+    name: "Old hook",
+    description: "",
+    enabled: true,
+    createdAt: Date.now() - 10000,
+    updatedAt: Date.now() - 10000,
+    nodes: [
+      { id: "wh", kind: "trigger", triggerKind: "webhook", label: "Old hook", config: { routeId: "legacyroute1234567890abcdef" }, position: { x: 80, y: 120 } },
+      { id: "o1", kind: "output", label: "Feed", config: { destination: "feed", title: "Old", template: "{{body}}" }, position: { x: 320, y: 120 } },
+    ],
+    edges: [{ id: "e1", from: "wh", to: "o1", branch: "default" }],
+  });
+  ws.save();
+
+  // Reload workspace from disk to verify startup migration sets authMode: "legacy"
+  // and that persisted webhook idempotency survives restart
+  const wsReloaded = new Workspace(dir, client, () => {});
+  t.after(() => wsReloaded.close?.());
+  const migrated = wsReloaded.workflows.get("wf_preexisting_legacy");
+  assert.equal(migrated.nodes.find((n) => n.id === "wh").config.authMode, "legacy");
+
+  const dupAfterReload = await wsReloaded.workflows.handleWebhook(trig.config.routeId, {
+    headers: { "content-type": "application/json", "webhook-id": "msg_persist_reload_1" },
+    rawBody: bodyBuf,
+  });
+  assert.equal(dupAfterReload.status, 200);
+  assert.equal(dupAfterReload.body.duplicate, true);
+});
+
+test("terminal control socket workflows.webhook updates authMode and secret, and link/team keeps workflowSetWebhookSecret owner-only", async (t) => {
+  const { ws } = setup(t);
+  const wf = ws.workflows.create({
+    name: "CLI webhook",
+    nodes: [
+      { id: "wh", kind: "trigger", triggerKind: "webhook", label: "Hook", config: { authMode: "none" } },
+      { id: "o1", kind: "output", label: "Feed", config: { destination: "feed", title: "CLI", template: "{{body}}" } },
+    ],
+    edges: [{ id: "e1", from: "wh", to: "o1" }],
+  });
+  const api = routinesApi({
+    workspace: ws,
+    handlers: {
+      workflowSetWebhookSecret: (id, nodeId, secret) => ws.workflows.setWebhookSecret(id, nodeId, secret),
+    },
+  });
+  const provided = "whsec_" + Buffer.from("cli-socket-signing-secret-bytes!").toString("base64");
+  const res = await api["workflows.webhook"]([wf.id, { nodeId: "wh", authMode: "standard", secret: provided }]);
+  assert.equal(res.authMode, "standard");
+  assert.equal(res.hasSecret, true);
+  assert.equal(res.path, `/botkins/v1/webhooks/${res.routeId}`);
+  assert.ok(!JSON.stringify(res).includes(provided));
+
+  const nowSec = String(Math.floor(Date.now() / 1000));
+  const bodyBuf = Buffer.from(JSON.stringify({ ok: true }));
+  const sig = signStandardWebhook(provided, "msg_cli_1", nowSec, bodyBuf);
+  const ok = await ws.workflows.handleWebhook(res.routeId, {
+    headers: { "webhook-id": "msg_cli_1", "webhook-timestamp": nowSec, "webhook-signature": sig },
+    rawBody: bodyBuf,
+  });
+  assert.equal(ok.status, 202);
+  await waitFor(() => ws.workflows.getRun(ok.body.runId)?.status === "completed");
+
+  const member = { kind: "member", memberId: "m1", name: "Sam", groupId: "g1" };
+  const owner = { kind: "owner" };
+  const team = {
+    roles: [{ id: "r1", name: "Member", perms: { agents: ["view", "chat", "manage"], today: ["view", "use", "create", "manage"], skills: ["read"], mcp: [], plugins: [], settings: [] }, bots: [] }],
+    groups: [{ id: "g1", name: "Members", roleId: "r1" }],
+    members: [{ id: "m1", name: "Sam", groupId: "g1" }],
+  };
+  assert.equal(authorize(owner, team, "workflowSetWebhookSecret", [wf.id, "wh", provided], {}), "");
+  assert.ok(authorize(member, team, "workflowSetWebhookSecret", [wf.id, "wh", provided], "").length > 0);
 });
 
 test("routine finished, chat mention, and GitHub polling triggers fire with expected fields", async (t) => {

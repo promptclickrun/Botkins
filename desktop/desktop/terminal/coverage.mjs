@@ -144,6 +144,7 @@ export const WORKSPACE = {
   workflowExport: no("window"), // native save file dialog; `workflows export <id>` prints JSON
   workflowImport: no("window"), // native open file dialog; `workflows import <file>` reads a path
   workflowRotateWebhookSecret: no("person"), // returns a newly generated webhook secret; stays in the window or owner phone
+  workflowSetWebhookSecret: cmd("workflows webhook"),
   workflowGithubStatus: no("person"), // checks local gh CLI sign-in state for the Workflow trigger UI; terminal users run `gh auth status`
   workflowGithubSignInStart: no("person"), // interactive browser device-code flow for `gh auth login --web`; terminal users run `gh auth login`
   workflowGithubSignInCancel: no("person"), // cancels an in-progress `gh auth login --web` started from the window or owner phone
@@ -675,6 +676,7 @@ export const CHANGES = {
   "workflows.approve": (args, value) => value?.id ?? args?.[0],
   "workflows.cancel": (args, value) => value?.id ?? args?.[0],
   "workflows.import": (args, value) => value?.workflow?.name ?? "imported",
+  "workflows.webhook": (args, value) => value?.name ?? args?.[0],
   // ── Projects, to-dos, tasks and artifacts (control-projects.mjs) ──
   // The project's name (the answer has it, whether the caller gave its name or its id). Never a folder, a message, a to-do's words or a diff.
   "projects.add": (args, value) => value?.name ?? args?.[0]?.name,
