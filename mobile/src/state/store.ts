@@ -105,10 +105,31 @@ export function mergeChat(held: ChatView | undefined, next: ChatDetail): ChatVie
   // Earlier messages stay when the new page continues the same chat without a gap.
   if (!held || next.activeFork !== held.activeFork || next.from < held.from || next.from > held.from + held.messages.length || next.total < held.total) return fresh;
   const before = next.from - held.from;
+  const nextSurfaceIds = new Set<string>();
+  for (const message of next.messages) {
+    if (!message.a2uiSurfaces?.length) continue;
+    for (const surface of message.a2uiSurfaces) {
+      if (surface?.surfaceId && !surface.deleted) nextSurfaceIds.add(surface.surfaceId);
+    }
+  }
+  const earlier = held.messages.slice(0, before).map((message) => {
+    if (!nextSurfaceIds.size || !message.a2uiSurfaces?.some((surface) => surface?.surfaceId && nextSurfaceIds.has(surface.surfaceId))) {
+      return message;
+    }
+    const remaining = message.a2uiSurfaces.filter((surface) => !surface?.surfaceId || !nextSurfaceIds.has(surface.surfaceId));
+    const updated: Message = { ...message };
+    if (remaining.length) updated.a2uiSurfaces = remaining;
+    else delete updated.a2uiSurfaces;
+    if (updated.textFromCards && !remaining.length && !updated.actionCard && !updated.attachments?.length && !updated.mentions?.length) {
+      updated.text = "[SILENT]";
+      delete updated.textFromCards;
+    }
+    return updated;
+  });
   const merged: ChatView = {
     ...fresh,
     from: held.from,
-    messages: [...held.messages.slice(0, before), ...next.messages.map((message, index) => kept(held.messages[before + index], message))],
+    messages: [...earlier, ...next.messages.map((message, index) => kept(held.messages[before + index], message))],
     runs: { ...held.runs, ...runs },
   };
   const same =

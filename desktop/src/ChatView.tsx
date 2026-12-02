@@ -1634,9 +1634,19 @@ function ChatViewBody({
             </p>
           )}
           {historic && (() => {
+            const liveSurfaceIds = collectReplyMediaAndSurfaces(chat.messages).surfaceIds;
             const seenHistoric = collectReplyMediaAndSurfaces(historic.messages);
-            return historic.messages.map((rawMessage, i) => {
-              if (historic.from + i >= loadedFrom || isSilentMessage(rawMessage)) return null;
+            for (const id of liveSurfaceIds) seenHistoric.surfaceIds.add(id);
+            return historic.messages.map((rawHistoric, i) => {
+              if (historic.from + i >= loadedFrom || isSilentMessage(rawHistoric)) return null;
+              let rawMessage = rawHistoric;
+              if (liveSurfaceIds.size && rawMessage.a2uiSurfaces?.some((s) => s?.surfaceId && liveSurfaceIds.has(s.surfaceId))) {
+                const remaining = rawMessage.a2uiSurfaces.filter((s) => !s?.surfaceId || !liveSurfaceIds.has(s.surfaceId));
+                if (rawMessage.textFromCards && !remaining.length && !rawMessage.actionCard && !rawMessage.attachments?.length && !rawMessage.mentions?.length) {
+                  return null;
+                }
+                rawMessage = { ...rawMessage, a2uiSurfaces: remaining.length ? remaining : undefined };
+              }
               const showRawInterim =
                 !rawMessage.interim ||
                 (thinkingMode === "open" &&

@@ -60,9 +60,12 @@ import {
   handleChatA2uiAction,
   handleChatA2uiFunction,
   handleChatA2uiPatchData,
+  hasPendingRunA2uiSurfaces,
   settleAgentFunctionResponse,
   waitForRendererFunctionResponse,
 } from "../desktop/a2ui-host.mjs";
+import { finishReply } from "../desktop/transcript.mjs";
+import { SILENT } from "../desktop/link/silent-reply.mjs";
 import { Workflows } from "../desktop/workflows.mjs";
 import { validateWorkflow } from "../desktop/workflow-fields.mjs";
 import { remoteArgs } from "../desktop/link/methods.mjs";
@@ -1024,6 +1027,183 @@ test("handleChatA2uiPatchData persists dataModel mutations without triggering an
   );
   assert.equal("tags" in removeRes.surface.dataModel, false);
   assert.equal(submitted.length, 0);
+});
+
+test("updating an existing A2UI surface promotes it onto the new non-interim reply and never traps it in an interim", () => {
+  const { ws } = makeFakeWorkspace();
+  const chat = ws.chat("chat-main");
+  const bot = ws.state.bots[0];
+
+  // Turn 1: bot creates a card-only surface (textFromCards: true)
+  const run1 = { id: "run-1", chatId: chat.id, status: "Working" };
+  applyBotA2uiMessages(ws, bot, chat, run1, [
+    {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "disk-status",
+        components: [
+          { id: "root", component: "Column", children: ["txt"] },
+          { id: "txt", component: "Text", text: { "@path": "/status" } },
+        ],
+        dataModel: { status: "100% full" },
+      },
+    },
+  ]);
+  attachRunA2uiSurfaces(chat, run1, bot.id);
+  assert.equal(chat.messages.length, 1);
+  assert.equal(chat.messages[0].textFromCards, true);
+  assert.equal(chat.messages[0].a2uiSurfaces.length, 1);
+
+  // User clicks a button -> Turn 2 emits an interim progress message, updates the card, then commits a final reply
+  chat.messages.push({ role: "user", text: "Clean disk", runId: "run-2", time: Date.now() });
+  chat.messages.push({ role: "assistant", botId: bot.id, text: "Pruning disk now...", interim: true, runId: "run-2", time: Date.now() });
+  const run2 = { id: "run-2", chatId: chat.id, status: "Working" };
+  applyBotA2uiMessages(ws, bot, chat, run2, [
+    { version: "1.0", updateDataModel: { surfaceId: "disk-status", path: "/status", value: "38% used" } },
+  ]);
+  assert.equal(hasPendingRunA2uiSurfaces(run2), true);
+  assert.deepEqual(run2.a2uiUpdatedIds, ["disk-status"]);
+
+  const task2 = { speaker: bot.id, stream: "", replyFrom: 1 };
+  finishReply(chat, run2, task2, "Reclaimed 95.7 GiB.");
+  attachRunA2uiSurfaces(chat, run2, bot.id, task2.replyFrom);
+
+  // Message indices stay stable: msg[0] was card-only so it becomes [SILENT] with no surfaces; msg[2] stays interim with no surfaces; msg[3] is the non-interim final reply with the updated card
+  assert.equal(chat.messages.length, 4);
+  assert.equal(chat.messages[0].text, SILENT);
+  assert.equal(chat.messages[0].textFromCards, undefined);
+  assert.equal(chat.messages[0].a2uiSurfaces, undefined);
+  assert.equal(chat.messages[2].interim, true);
+  assert.equal(chat.messages[2].a2uiSurfaces, undefined);
+  assert.equal(chat.messages[3].interim, undefined);
+  assert.equal(chat.messages[3].text, "Reclaimed 95.7 GiB.");
+  assert.equal(chat.messages[3].a2uiSurfaces?.length, 1);
+  assert.equal(chat.messages[3].a2uiSurfaces[0].surfaceId, "disk-status");
+  assert.equal(chat.messages[3].a2uiSurfaces[0].dataModel.status, "38% used");
+  assert.equal(run2.a2uiUpdatedIds, undefined);
+
+  // Turn 3: bot updates the card again from msg[3] (which has real prose, NOT textFromCards),
+  // has only an interim progress update and stops/errors before emitting a final reply:
+  // attachRunA2uiSurfaces must create a fresh non-interim card-only message instead of attaching onto the interim,
+  // and msg[3] keeps its prose while losing only the promoted surface.
+  chat.messages.push({ role: "user", text: "Recheck", runId: "run-3", time: Date.now() });
+  chat.messages.push({ role: "assistant", botId: bot.id, text: "Checking...", interim: true, runId: "run-3", time: Date.now() });
+  const run3 = { id: "run-3", chatId: chat.id, status: "Needs you" };
+  applyBotA2uiMessages(ws, bot, chat, run3, [
+    { version: "1.0", updateDataModel: { surfaceId: "disk-status", path: "/status", value: "37% used" } },
+  ]);
+  attachRunA2uiSurfaces(chat, run3, bot.id, 4);
+
+  assert.equal(chat.messages.length, 7);
+  assert.equal(chat.messages[3].text, "Reclaimed 95.7 GiB.", "prior message with real prose keeps its prose");
+  assert.equal(chat.messages[3].a2uiSurfaces, undefined);
+  assert.equal(chat.messages[5].interim, true);
+  assert.equal(chat.messages[5].a2uiSurfaces, undefined, "promoted card must never attach to an interim message");
+  assert.equal(chat.messages[6].interim, undefined);
+  assert.equal(chat.messages[6].textFromCards, true);
+  assert.equal(chat.messages[6].a2uiSurfaces?.length, 1);
+  assert.equal(chat.messages[6].a2uiSurfaces[0].dataModel.status, "37% used");
+
+  // Turn 4: continuation turn (fromIndex skips earlier non-interim message of the same run) lands at the bottom
+  chat.messages.push({ role: "assistant", botId: bot.id, text: "Follow-up summary", runId: "run-3", time: Date.now() });
+  applyBotA2uiMessages(ws, bot, chat, run3, [
+    { version: "1.0", updateDataModel: { surfaceId: "disk-status", path: "/status", value: "36% used" } },
+  ]);
+  attachRunA2uiSurfaces(chat, run3, bot.id, 7);
+  assert.equal(chat.messages[6].text, SILENT);
+  assert.equal(chat.messages[6].a2uiSurfaces, undefined);
+  assert.equal(chat.messages[7].text, "Follow-up summary");
+  assert.equal(chat.messages[7].a2uiSurfaces?.[0]?.dataModel?.status, "36% used");
+
+  // Turn 5: explicit [SILENT] turn (attachRunA2uiSurfaces not called) keeps surface in place with no new message
+  const lenBeforeSilent = chat.messages.length;
+  const run5 = { id: "run-5", chatId: chat.id, status: "Completed", noOutput: true, silent: true };
+  applyBotA2uiMessages(ws, bot, chat, run5, [
+    { version: "1.0", updateDataModel: { surfaceId: "disk-status", path: "/status", value: "35% used" } },
+  ]);
+  assert.equal(chat.messages.length, lenBeforeSilent);
+  assert.equal(chat.messages[7].a2uiSurfaces?.[0]?.dataModel?.status, "35% used");
+});
+
+test("workflow chat output promotes updated A2UI surfaces onto the new workflow message and hides vacated card-only shells", async () => {
+  const { ws } = makeFakeWorkspace();
+  const chat = ws.chat("chat-main");
+
+  const createWf = ws.workflows.create({
+    name: "Post Status Card",
+    enabled: true,
+    nodes: [
+      { id: "t1", kind: "trigger", triggerKind: "manual", config: {} },
+      {
+        id: "o1",
+        kind: "output",
+        config: {
+          destination: "chat",
+          botName: "Alfie",
+          template: "",
+          a2ui: [
+            {
+              version: "1.0",
+              createSurface: {
+                surfaceId: "wf-deploy",
+                components: [
+                  { id: "root", component: "Column", children: ["txt"] },
+                  { id: "txt", component: "Text", text: { "@path": "/stage" } },
+                ],
+                dataModel: { stage: "Building" },
+              },
+            },
+          ],
+        },
+      },
+    ],
+    edges: [{ from: "t1", to: "o1", branch: "default" }],
+  });
+
+  const updateWf = ws.workflows.create({
+    name: "Update Status Card",
+    enabled: true,
+    nodes: [
+      { id: "t1", kind: "trigger", triggerKind: "manual", config: {} },
+      {
+        id: "o1",
+        kind: "output",
+        config: {
+          destination: "chat",
+          botName: "Alfie",
+          template: "Deploy finished.",
+          a2ui: [
+            {
+              version: "1.0",
+              updateDataModel: { surfaceId: "wf-deploy", path: "/stage", value: "Live" },
+            },
+          ],
+        },
+      },
+    ],
+    edges: [{ from: "t1", to: "o1", branch: "default" }],
+  });
+
+  const r1 = ws.workflows.runManual(createWf.id, { triggeredBy: "owner" });
+  await ws.workflows.waitForRun(r1.id);
+  assert.equal(chat.messages.length, 1);
+  assert.equal(chat.messages[0].textFromCards, true);
+  assert.equal(chat.messages[0].a2uiSurfaces?.[0]?.dataModel?.stage, "Building");
+
+  // User sends a chat message between workflow posts
+  chat.messages.push({ role: "user", text: "Any update?", time: Date.now() });
+
+  const r2 = ws.workflows.runManual(updateWf.id, { triggeredBy: "owner" });
+  await ws.workflows.waitForRun(r2.id);
+
+  assert.equal(chat.messages.length, 3);
+  assert.equal(chat.messages[0].text, SILENT);
+  assert.equal(chat.messages[0].textFromCards, undefined);
+  assert.equal(chat.messages[0].a2uiSurfaces, undefined);
+  assert.equal(chat.messages[2].text, "Deploy finished.");
+  assert.equal(chat.messages[2].a2uiSurfaces?.length, 1);
+  assert.equal(chat.messages[2].a2uiSurfaces[0].surfaceId, "wf-deploy");
+  assert.equal(chat.messages[2].a2uiSurfaces[0].dataModel.stage, "Live");
 });
 
 // ── Desktop React renderer SSR test ────────────────────────────────────────

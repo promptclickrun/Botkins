@@ -10,7 +10,7 @@ import { defineTool } from "./providers/provider.mjs";
 import { nextTime } from "./panels.mjs";
 import { compileCadence, describeCadence, localZone } from "./routines.mjs";
 import { applyA2uiMessages, summarizeA2uiSurface } from "./link/a2ui.mjs";
-import { collectChatSurfaces } from "./a2ui-host.mjs";
+import { collectChatSurfaces, detachPromotedA2uiSurface } from "./a2ui-host.mjs";
 import {
   NODE_KINDS,
   TRIGGER_KINDS,
@@ -540,8 +540,12 @@ function resolveOutputA2ui(a2uiCfg, context, wf, run, bot, targetChat, ws) {
     now: Date.now(),
   });
 
-  // Apply in-place updates/deletes to previously posted surfaces in the target chat.
-  for (const id of applied.updatedIds.concat(applied.deletedIds)) {
+  const deletedSet = new Set(applied.deletedIds);
+  const promotedSurfaces = [];
+  const seenPromoted = new Set();
+
+  // Apply deletes in place so deleted surfaces stay hidden without re-entering the chat.
+  for (const id of applied.deletedIds) {
     const prev = existingEntries.get(id);
     const next = applied.surfaces.get(id);
     if (prev && next) {
@@ -551,15 +555,35 @@ function resolveOutputA2ui(a2uiCfg, context, wf, run, bot, targetChat, ws) {
     }
   }
 
+  // Promote live updated surfaces onto the new workflow message so the refreshed card
+  // lands at the bottom of the chat canvas instead of staying stranded above.
+  for (const id of applied.updatedIds) {
+    if (deletedSet.has(id) || seenPromoted.has(id)) continue;
+    const prev = existingEntries.get(id);
+    const next = applied.surfaces.get(id);
+    if (!next || next.deleted) continue;
+    if (prev) {
+      if (prev.kind === "message") {
+        detachPromotedA2uiSurface(prev.container, id);
+      } else if (Array.isArray(prev.container?.a2uiSurfaces)) {
+        const idx = prev.container.a2uiSurfaces.findIndex((s) => s?.surfaceId === id);
+        if (idx >= 0) prev.container.a2uiSurfaces.splice(idx, 1);
+      }
+    }
+    promotedSurfaces.push(next);
+    seenPromoted.add(id);
+  }
+
   const createdSurfaces = applied.createdIds
     .map((id) => applied.surfaces.get(id))
-    .filter((s) => s && !s.deleted);
-  const fallbackText = createdSurfaces
+    .filter((s) => s && !s.deleted && !seenPromoted.has(s.surfaceId));
+  const surfaces = [...promotedSurfaces, ...createdSurfaces];
+  const fallbackText = surfaces
     .map((s) => summarizeA2uiSurface(s).text)
     .filter(Boolean)
     .join("\n\n");
 
-  return { surfaces: createdSurfaces, updatedIds: applied.updatedIds, deletedIds: applied.deletedIds, fallbackText };
+  return { surfaces, updatedIds: applied.updatedIds, deletedIds: applied.deletedIds, fallbackText };
 }
 
 /** Strips vault references when sending workflows over sync / RPC to remote devices. */

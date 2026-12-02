@@ -3,6 +3,7 @@
 // bot-turn trigger ACL (owner-default, opt-in `allowMembers` with rate limiting), and action routing.
 import { defineTool } from "./providers/provider.mjs";
 import { memberCanSpaces } from "./team-turn.mjs";
+import { SILENT, isSilentMessage } from "./link/silent-reply.mjs";
 import {
   A2UI_BASIC_CATALOG_ID,
   A2UI_BOTKINS_CATALOG_ID,
@@ -220,8 +221,11 @@ function enforceBotTurnTriggerAcl(ws, surface, actor) {
  * Applies validated A2UI v1.0 messages during an active bot turn.
  * - New surfaces created in this turn are attached to `run.a2uiSurfaces` (and moved onto the
  *   committed assistant message when the turn finishes).
- * - Updates/deletes to existing surfaces posted earlier in the same chat by the same bot mutate
- *   the stored surface in place so live cards update across desktop and mobile.
+ * - Updates to existing live surfaces mutate the stored surface immediately AND record the
+ *   surface ID in `run.a2uiUpdatedIds` so `attachRunA2uiSurfaces` promotes the card onto the
+ *   turn's new non-interim assistant message at the bottom of the chat (while `[SILENT]` turns
+ *   and zero-LLM `chat.a2uiPatchData` taps stay in place).
+ * - Deletes mark the stored surface deleted in place and are never promoted.
  * - `callRendererFunction` records a pending call on the surface (and returns correlation info).
  * - `agentFunctionResponse` validates against the pending call's declared returnType and resolves it.
  */
@@ -253,6 +257,15 @@ export function applyBotA2uiMessages(ws, bot, chat, run, rawMessages, extra = {}
       const list = prev.container.a2uiSurfaces;
       const idx = list.findIndex((s) => s.surfaceId === id);
       if (idx >= 0) list[idx] = next;
+      if (!next.deleted) {
+        if (prev.kind === "message" || prev.container !== run) {
+          const updated = (run.a2uiUpdatedIds ??= []);
+          if (!updated.includes(id)) updated.push(id);
+        }
+      } else if (Array.isArray(run.a2uiUpdatedIds)) {
+        run.a2uiUpdatedIds = run.a2uiUpdatedIds.filter((x) => x !== id);
+        if (!run.a2uiUpdatedIds.length) delete run.a2uiUpdatedIds;
+      }
     } else if (result.createdIds.includes(id)) {
       (run.a2uiSurfaces ??= []).push(next);
     }
@@ -761,13 +774,105 @@ export function handleChatA2uiFunction(ws, chatId, rawPayload, actor = "owner") 
 }
 
 /**
- * Moves newly created `run.a2uiSurfaces` onto the turn's committed assistant message so surfaces
- * are stored directly on the chat message (matching `message.actionCard` from PR #340).
+ * Detaches a promoted surface from its previous message container without splicing `chat.messages`
+ * (keeping integer message indices stable for pins, forks, session cursors, and Link pagination).
+ * If the old message was a card-only (`textFromCards`) shell with no other visible content, it is
+ * marked `[SILENT]` so Desktop and Mobile hide the empty shell instead of showing raw fallback prose.
  */
-export function attachRunA2uiSurfaces(chat, run, botId) {
-  const surfaces = (run?.a2uiSurfaces ?? []).filter((s) => s && !s.deleted);
-  if (!surfaces.length) return;
-  let target = chat.messages.findLast((m) => m.runId === run.id && m.role === "assistant" && !m.interim);
+export function detachPromotedA2uiSurface(message, surfaceId) {
+  if (!message || !Array.isArray(message.a2uiSurfaces)) return false;
+  const beforeLen = message.a2uiSurfaces.length;
+  const remaining = message.a2uiSurfaces.filter((s) => s?.surfaceId !== surfaceId);
+  if (remaining.length === beforeLen) return false;
+  if (remaining.length) message.a2uiSurfaces = remaining;
+  else delete message.a2uiSurfaces;
+  const hasRemainingContent = Boolean(
+    message.a2uiSurfaces?.some((s) => s && !s.deleted) ||
+      message.actionCard ||
+      message.attachments?.length ||
+      message.mentions?.length,
+  );
+  if (message.textFromCards && !hasRemainingContent) {
+    message.text = SILENT;
+    delete message.textFromCards;
+  }
+  return true;
+}
+
+/** Whether a run has newly created or promoted-on-update A2UI surfaces waiting to attach. */
+export function hasPendingRunA2uiSurfaces(run) {
+  return Boolean(
+    run?.a2uiSurfaces?.some((s) => s && !s.deleted) ||
+      (Array.isArray(run?.a2uiUpdatedIds) && run.a2uiUpdatedIds.length > 0),
+  );
+}
+
+/**
+ * Moves newly created `run.a2uiSurfaces` and promotes updated surfaces from `run.a2uiUpdatedIds`
+ * onto the turn's committed non-interim assistant message so updated cards re-enter the chat
+ * canvas at the bottom instead of staying stranded on an older message or folded into an interim.
+ */
+export function attachRunA2uiSurfaces(chat, run, botId, fromIndex = 0) {
+  const created = (run?.a2uiSurfaces ?? []).filter((s) => s && !s.deleted);
+  const updatedIds = Array.isArray(run?.a2uiUpdatedIds) ? [...new Set(run.a2uiUpdatedIds)] : [];
+  if (!created.length && !updatedIds.length) {
+    if (run?.a2uiUpdatedIds) delete run.a2uiUpdatedIds;
+    return;
+  }
+
+  // Always target a committed non-interim assistant message from this turn (never an interim row).
+  const startAt = Number.isInteger(fromIndex) && fromIndex > 0 ? fromIndex : 0;
+  let target = null;
+  for (let i = chat.messages.length - 1; i >= startAt; i--) {
+    const m = chat.messages[i];
+    if (
+      m.runId === run.id &&
+      m.role === "assistant" &&
+      !m.interim &&
+      !isSilentMessage(m) &&
+      (!botId || !m.botId || m.botId === botId)
+    ) {
+      target = m;
+      break;
+    }
+  }
+
+  const createdIds = new Set(created.map((s) => s.surfaceId));
+  const promoted = [];
+  const promotedSources = [];
+  const remainingUpdatedIds = [];
+  for (const id of updatedIds) {
+    if (createdIds.has(id)) continue;
+    let sourceMsg = null;
+    let sourceSurface = null;
+    for (let i = chat.messages.length - 1; i >= 0; i--) {
+      const m = chat.messages[i];
+      if (!Array.isArray(m.a2uiSurfaces)) continue;
+      const found = m.a2uiSurfaces.find((s) => s && s.surfaceId === id && !s.deleted);
+      if (found) {
+        sourceMsg = m;
+        sourceSurface = found;
+        break;
+      }
+    }
+    if (!sourceMsg || !sourceSurface) continue;
+    if (botId && sourceSurface.botId && sourceSurface.botId !== botId) {
+      remainingUpdatedIds.push(id);
+      continue;
+    }
+    if (sourceMsg === target) continue;
+    promoted.push(sourceSurface);
+    promotedSources.push({ msg: sourceMsg, surfaceId: id });
+  }
+
+  const surfaces = [...promoted, ...created];
+  if (!surfaces.length) {
+    if (created.length === 0 && !run.a2uiSurfaces?.some((s) => s && !s.deleted)) delete run.a2uiSurfaces;
+    if (remainingUpdatedIds.length) run.a2uiUpdatedIds = remainingUpdatedIds;
+    else delete run.a2uiUpdatedIds;
+    return;
+  }
+
   if (!target) {
     const fallback = surfaces
       .map((s) => summarizeA2uiSurface(s).text)
@@ -784,11 +889,18 @@ export function attachRunA2uiSurfaces(chat, run, botId) {
     };
     chat.messages.push(target);
   }
+
+  for (const { msg, surfaceId } of promotedSources) {
+    detachPromotedA2uiSurface(msg, surfaceId);
+  }
+
   const existing = target.a2uiSurfaces ?? [];
   const byId = new Map(existing.map((s) => [s.surfaceId, s]));
   for (const s of surfaces) byId.set(s.surfaceId, s);
   target.a2uiSurfaces = [...byId.values()];
   delete run.a2uiSurfaces;
+  if (remainingUpdatedIds.length) run.a2uiUpdatedIds = remainingUpdatedIds;
+  else delete run.a2uiUpdatedIds;
 }
 
 /**
