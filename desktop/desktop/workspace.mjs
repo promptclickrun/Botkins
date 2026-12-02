@@ -93,6 +93,7 @@ import {
 import { carouselOrderField, chatDisplayField } from "./link/settings-sync.mjs";
 import { backgroundField } from "./startup.mjs";
 import { DEFAULT_HARNESS, HARNESSES, Harness, harnessField } from "./harness/index.mjs";
+import { adjustContextToolTokens } from "./harness/claude-defer.mjs";
 import { friendlyModel } from "./modelnames.mjs";
 import { meterLimit } from "./modeldetails.mjs";
 import { ToolBridge } from "./providers/toolbridge.mjs";
@@ -3002,18 +3003,37 @@ export class Workspace {
     const tools = this.stableTools(prompt, current, allowMcp);
     this.toolsFor(prompt, listed, current);
     if (hosted && (hosted.model?.source === "claude" || hosted.model?.source === "botkins-claude")) {
+      if (task) task.claudeSessionKey = claudeSessionKey;
       const liveNames = new Set(current.map((t) => t.name));
       const disabledTools = tools.filter((t) => !liveNames.has(t.name)).map((t) => t.name);
+      const alwaysNames = [
+        ...prepared.alwaysTools.map((t) => t.name),
+        ...(prepared.mode === "claude-gateway" ? ["tool_search"] : []),
+      ];
+      const alwaysSet = new Set(alwaysNames);
+      let initialToolBytes = null;
+      if (prepared.mode === "claude-gateway" && tools.length) {
+        const schemaSize = (tool) =>
+          Buffer.byteLength(JSON.stringify({ name: tool.name, description: tool.description ?? "", parameters: tool.parameters ?? {} }), "utf8");
+        let sentBytes = 0;
+        let totalBytes = 0;
+        for (const tool of tools) {
+          const bytes = schemaSize(tool);
+          totalBytes += bytes;
+          if (alwaysSet.has(tool.name)) sentBytes += bytes;
+        }
+        if (totalBytes > 0) initialToolBytes = { sentBytes, totalBytes };
+      }
       this.harness.gateway.setClaudeSessionPolicy?.(claudeSessionKey, {
         enabled: prepared.mode === "claude-gateway",
-        alwaysTools: [
-          ...prepared.alwaysTools.map((t) => t.name),
-          ...(prepared.mode === "claude-gateway" ? ["tool_search"] : []),
-        ],
+        alwaysTools: alwaysNames,
         deferredTools: prepared.deferredTools.map((t) => t.name),
         disabledTools,
         usageCounts: this.getToolUsage?.(bot.id) ?? null,
+        initialToolBytes,
       });
+    } else if (task) {
+      task.claudeSessionKey = null;
     }
     const session = await provider.openSession({
       sessionId: providerSessionId,
@@ -3668,10 +3688,14 @@ export class Workspace {
    * model up reports whatever it assumes. The harness's number is kept only for a model whose
    * provider states none.
    */
-  metered(event, selection) {
+  metered(event, selection, claudeSessionKey = null) {
     if (event?.type !== "session.usage_info" || event.agentId || !event.data) return event;
+    let data = event.data;
+    const toolUsage = claudeSessionKey ? this.harness?.gateway?.getClaudeToolUsage?.(claudeSessionKey) : null;
+    if (toolUsage?.active) data = adjustContextToolTokens(data, toolUsage);
     const limit = meterLimit(this.providers.known(selection));
-    return limit ? { ...event, data: { ...event.data, tokenLimit: limit } } : event;
+    if (limit) data = { ...data, tokenLimit: limit };
+    return data === event.data ? event : { ...event, data };
   }
   async applyChatMode(session, chat) {
     if (chat.projectId && chat.mode === "plan") {
@@ -4161,7 +4185,7 @@ export class Workspace {
         // Proposals and tool results stay out of the conversation. Only the host's
         // selection below becomes a message. A restarted read-only check can run afresh.
         unsubscribe = session.on((event) => {
-          if (event.type === "assistant.usage" || event.type === "session.usage_info") recordCanvas(run, chat, task, this.metered(event, run.model ?? chosen));
+          if (event.type === "assistant.usage" || event.type === "session.usage_info") recordCanvas(run, chat, task, this.metered(event, run.model ?? chosen, task.claudeSessionKey));
         });
         if (!task.stopped && !this.closing && this.proactive.current(chat, check.person)) {
           check.live = [];
@@ -4206,16 +4230,28 @@ export class Workspace {
           this.save();
         } else if (event.type === "session.todos_changed") {
           this.readSessionTodos(session, chat, run, task);
-        } else if (recordCanvas(run, chat, task, this.metered(event, run.model ?? chosen))) this.notify();
-        else recordActivity(run, event, () => {
-          if (event.type === "tool.execution_start" || event.type === "tool.execution_complete") this.saveSoon(run);
-          else this.notify({ kind: "tool-step", runId: run.id, stepId: event.data.toolCallId });
-        }, { scrubText: (text) => this.scrubOutput(text) });
+        } else {
+          if (event.type === "session.usage_info" && !event.agentId && event.data) {
+            task.lastUsageInfo = { event, selection: run.model ?? chosen };
+          }
+          if (recordCanvas(run, chat, task, this.metered(event, run.model ?? chosen, task.claudeSessionKey))) this.notify();
+          else recordActivity(run, event, () => {
+            if (event.type === "tool.execution_start" || event.type === "tool.execution_complete") this.saveSoon(run);
+            else this.notify({ kind: "tool-step", runId: run.id, stepId: event.data.toolCallId });
+          }, { scrubText: (text) => this.scrubOutput(text) });
+        }
       };
       task.emitInnerToolEvent = handleTurnEvent;
       const unsubTurnRaw = this.listen(session, run, handleTurnEvent);
+      const unsubToolUsage = task.claudeSessionKey
+        ? this.harness?.gateway?.onClaudeToolUsage?.((sessionKey) => {
+            if (sessionKey !== task.claudeSessionKey || !task.lastUsageInfo) return;
+            if (recordCanvas(run, chat, task, this.metered(task.lastUsageInfo.event, task.lastUsageInfo.selection, task.claudeSessionKey))) this.notify();
+          })
+        : null;
       unsubscribe = () => {
         if (task.emitInnerToolEvent === handleTurnEvent) delete task.emitInnerToolEvent;
+        unsubToolUsage?.();
         unsubTurnRaw();
       };
       if (task.stopped) return;

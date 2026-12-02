@@ -127,6 +127,91 @@ function cmpCodeUnits(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+function toolSchemaBytes(tool) {
+  return Buffer.byteLength(JSON.stringify(tool), "utf8");
+}
+
+function messageBlocks(content) {
+  if (Array.isArray(content)) return content;
+  return [];
+}
+
+/**
+ * Collects deferred tool names that have already been loaded into `messages` via either native
+ * `tool_reference` blocks or client-side `tool_search` results (matching `claude.mjs:frames`).
+ */
+export function collectLoadedDeferredTools(messages, deferredNames) {
+  const loaded = new Set();
+  if (!Array.isArray(messages) || !messages.length || !deferredNames?.size) return loaded;
+
+  const resolveDeferred = (rawName) => {
+    if (typeof rawName !== "string" || !rawName) return null;
+    if (deferredNames.has(rawName)) return rawName;
+    const unwrapped = unwrapBotkinsToolName(rawName);
+    if (unwrapped !== rawName && deferredNames.has(unwrapped)) return unwrapped;
+    return null;
+  };
+
+  const searchToolUseIds = new Set();
+  for (const message of messages) {
+    if (message?.role !== "assistant") continue;
+    for (const block of messageBlocks(message.content)) {
+      if (block?.type === "tool_use" && typeof block.id === "string" && isSearchToolName(block.name)) {
+        searchToolUseIds.add(block.id);
+      } else if (block?.type === "tool_search_tool_result" && Array.isArray(block.content?.tool_references)) {
+        for (const ref of block.content.tool_references) {
+          const match = resolveDeferred(ref?.tool_name);
+          if (match) loaded.add(match);
+        }
+      }
+    }
+  }
+
+  for (const message of messages) {
+    if (message?.role !== "user") continue;
+    for (const block of messageBlocks(message.content)) {
+      if (block?.type !== "tool_result") continue;
+      if (Array.isArray(block.content)) {
+        for (const sub of block.content) {
+          if (sub?.type !== "tool_reference") continue;
+          const match = resolveDeferred(sub.tool_name);
+          if (match) loaded.add(match);
+        }
+      }
+      if (typeof block.tool_use_id === "string" && searchToolUseIds.has(block.tool_use_id) && block.is_error !== true) {
+        for (const ref of extractToolReferences(block.content)) {
+          const match = resolveDeferred(ref);
+          if (match) loaded.add(match);
+        }
+      }
+    }
+  }
+
+  return loaded;
+}
+
+/**
+ * Adjusts a harness's `session.usage_info` payload so `toolDefinitionsTokens` (and `currentTokens`)
+ * count only the tool schemas actually sent to the model rather than the full deferred catalog.
+ */
+export function adjustContextToolTokens(data, toolUsage) {
+  if (!data || !toolUsage?.active) return data;
+  const reportedTools = data.toolDefinitionsTokens;
+  if (typeof reportedTools !== "number" || !Number.isFinite(reportedTools) || reportedTools <= 0) return data;
+  const ratio = typeof toolUsage.ratio === "number" && Number.isFinite(toolUsage.ratio)
+    ? Math.max(0, Math.min(1, toolUsage.ratio))
+    : 1;
+  if (ratio >= 1) return data;
+  const sentTools = Math.round(reportedTools * ratio);
+  const omitted = reportedTools - sentTools;
+  if (omitted <= 0) return data;
+  const next = { ...data, toolDefinitionsTokens: sentTools };
+  if (typeof data.currentTokens === "number" && Number.isFinite(data.currentTokens)) {
+    next.currentTokens = Math.max(0, data.currentTokens - omitted);
+  }
+  return next;
+}
+
 /**
  * Extracts validated `tool_references` names from a `tool_search` `tool_result` content payload.
  * Accepts either a JSON string or an array of content blocks containing JSON text.
@@ -216,6 +301,33 @@ export class ClaudeDeferralRegistry {
     this.defaultDeferred = toNameSet(deferredTools);
     this.maxSessions = Math.max(1, Number(maxSessions) || MAX_SESSIONS);
     this.sessions = new Map();
+    this.toolUsageListeners = new Set();
+  }
+
+  /** Subscribes to per-session sent-tool usage updates emitted whenever `prepareRequest` runs. */
+  onToolUsage(listener) {
+    if (typeof listener !== "function") return () => {};
+    this.toolUsageListeners.add(listener);
+    return () => this.toolUsageListeners.delete(listener);
+  }
+
+  notifyToolUsage(sessionKey, usage) {
+    for (const listener of this.toolUsageListeners) {
+      try {
+        listener(sessionKey, usage);
+      } catch {
+        // Never allow a UI/context listener to disrupt a model request.
+      }
+    }
+  }
+
+  /** Returns the latest sent-tool metrics for `sessionKey`, falling back to pre-request policy bytes. */
+  getToolUsage(sessionKey) {
+    const entry = this.getSession(sessionKey);
+    if (!entry) return null;
+    if (entry.toolUsage) return entry.toolUsage;
+    if (entry.policy?.enabled && entry.initialToolUsage) return entry.initialToolUsage;
+    return null;
   }
 
   ensureSession(sessionKey) {
@@ -235,6 +347,8 @@ export class ClaudeDeferralRegistry {
       live: new Set(),
       liveDeferred: new Map(),
       active: false,
+      toolUsage: null,
+      initialToolUsage: null,
       lastUsed: Date.now(),
     };
     this.sessions.set(key, entry);
@@ -255,6 +369,7 @@ export class ClaudeDeferralRegistry {
     const entry = this.ensureSession(sessionKey);
     if (!policy) {
       entry.policy = null;
+      entry.initialToolUsage = null;
       return;
     }
     entry.policy = {
@@ -264,6 +379,28 @@ export class ClaudeDeferralRegistry {
       disabledTools: toNameSet(policy.disabledTools),
       usageCounts: policy.usageCounts ?? null,
     };
+    if (!entry.policy.enabled) {
+      entry.toolUsage = null;
+      entry.initialToolUsage = null;
+    } else if (
+      policy.initialToolBytes &&
+      Number.isFinite(policy.initialToolBytes.totalBytes) &&
+      policy.initialToolBytes.totalBytes > 0 &&
+      Number.isFinite(policy.initialToolBytes.sentBytes) &&
+      policy.initialToolBytes.sentBytes >= 0
+    ) {
+      const incomingBytes = policy.initialToolBytes.totalBytes;
+      const sentBytes = Math.min(incomingBytes, policy.initialToolBytes.sentBytes);
+      entry.initialToolUsage = {
+        active: true,
+        estimated: true,
+        incomingBytes,
+        sentBytes,
+        ratio: Math.min(1, sentBytes / incomingBytes),
+      };
+    } else {
+      entry.initialToolUsage = null;
+    }
     // Immediately prune newly disabled tools from the live searchable deferred catalog so a
     // mid-turn or pre-request search can never return a disabled tool.
     if (entry.policy.disabledTools.size) {
@@ -327,12 +464,20 @@ export class ClaudeDeferralRegistry {
     const policy = entry?.policy ?? null;
     const enabled = policy ? policy.enabled : this.defaultEnabled;
     if (!enabled) {
+      if (entry && (entry.toolUsage || entry.initialToolUsage)) {
+        entry.toolUsage = null;
+        entry.initialToolUsage = null;
+        this.notifyToolUsage(entry.key, null);
+      }
       return {
         body,
         active: false,
         eagerCount: customIncoming.length,
         deferredCount: 0,
         disabledCount: 0,
+        loadedDeferredCount: 0,
+        sentCount: customIncoming.length + serverTools.length,
+        toolUsage: null,
         availableTools: new Set(customIncoming.map((t) => t.name)),
       };
     }
@@ -342,12 +487,20 @@ export class ClaudeDeferralRegistry {
     const shouldActivate = hasSearch || hasExplicitDefer || Boolean(entry?.active);
 
     if (!shouldActivate) {
+      if (entry && (entry.toolUsage || entry.initialToolUsage)) {
+        entry.toolUsage = null;
+        entry.initialToolUsage = null;
+        this.notifyToolUsage(entry.key, null);
+      }
       return {
         body,
         active: false,
         eagerCount: customIncoming.length,
         deferredCount: 0,
         disabledCount: 0,
+        loadedDeferredCount: 0,
+        sentCount: customIncoming.length + serverTools.length,
+        toolUsage: null,
         availableTools: new Set(customIncoming.map((t) => t.name)),
       };
     }
@@ -374,6 +527,7 @@ export class ClaudeDeferralRegistry {
     const sortedNames = [...session.superset.keys()].sort(cmpCodeUnits);
     const outCustom = [];
     const liveDeferred = new Map();
+    const deferredNames = new Set();
     let eagerCount = 0;
     let deferredCount = 0;
     let disabledCount = 0;
@@ -389,6 +543,7 @@ export class ClaudeDeferralRegistry {
       });
       if (defer) {
         deferredCount++;
+        deferredNames.add(name);
         if (isLive) liveDeferred.set(name, def);
       } else {
         eagerCount++;
@@ -400,12 +555,46 @@ export class ClaudeDeferralRegistry {
 
     const sortedServer = serverTools.slice().sort((a, b) => cmpCodeUnits(String(a.name ?? a.type), String(b.name ?? b.type)));
     const outTools = [...outCustom, ...sortedServer];
+
+    const loadedDeferred = collectLoadedDeferredTools(body?.messages, deferredNames);
+    let incomingBytes = 0;
+    for (const tool of customIncoming) incomingBytes += toolSchemaBytes(cleanCustomTool(tool));
+    for (const tool of serverTools) incomingBytes += toolSchemaBytes(tool);
+
+    let sentBytes = 0;
+    for (const name of sortedNames) {
+      if (!deferredNames.has(name) || loadedDeferred.has(name)) {
+        sentBytes += toolSchemaBytes(session.superset.get(name));
+      }
+    }
+    for (const tool of sortedServer) sentBytes += toolSchemaBytes(tool);
+
+    const loadedDeferredCount = loadedDeferred.size;
+    const sentCount = eagerCount + loadedDeferredCount + sortedServer.length;
+    const toolUsage = {
+      active: true,
+      estimated: false,
+      totalCount: customIncoming.length + serverTools.length,
+      eagerCount,
+      loadedDeferredCount,
+      sentCount,
+      deferredCount: deferredCount - loadedDeferredCount,
+      incomingBytes,
+      sentBytes,
+      ratio: incomingBytes > 0 ? Math.min(1, sentBytes / incomingBytes) : 1,
+    };
+    session.toolUsage = toolUsage;
+    this.notifyToolUsage(session.key, toolUsage);
+
     return {
       body: { ...body, tools: outTools },
       active: true,
       eagerCount,
       deferredCount,
       disabledCount,
+      loadedDeferredCount,
+      sentCount,
+      toolUsage,
       availableTools: new Set(sortedNames),
     };
   }
