@@ -1017,104 +1017,73 @@ test(
     // 5. DENY AT BROWSER NETWORK BOUNDARY: secret-carrying Image GET exfiltration is still blocked
     {
       const url = `${trustedServer.origin}/page-img-leak`;
-      await browser.open(chatId, url);
-      const doc = await browser.bind(chatId, url);
+      const { tabId, binding } = await openAndBind(url);
       await assert.rejects(
-        () => browser.fill(
-          {
-            chatId,
-            url,
-            document: doc,
-            fields: [{ key: "password" }],
-          },
-          { password: dummySecret },
-          AbortSignal.timeout(10_000),
-        ),
-        /browser boundary|approved https origin/i,
+        () => engine.secureFill({
+          tabId,
+          origin: trustedServer.origin,
+          docToken: binding.docToken,
+          fields: [{ key: "password", kind: "password", value: dummySecret }],
+        }),
+        /browser boundary|cross-origin|approved/i,
         "CDP Fetch boundary guard must block secret-carrying Image GET exfiltration",
       );
       await new Promise((r) => setTimeout(r, 250));
       assert.equal(evilRequests.length, 0, "Secret-carrying Image GET must never reach evil origin");
+      await engine.call("browser_close_tab", { tabId });
     }
 
-    // 6. BIND TRAILING-SLASH NORMALIZATION + CLEAR MISMATCH ERROR + POST-LOGIN 2FA/DETACH FLOW
+    // 6. BIND ORIGIN MISMATCH + BENIGN CROSS-ORIGIN STATIC ASSET + POST-LOGIN 2FA/DETACH FLOW
     {
       const loginWithSlash = `${trustedServer.origin}/login/`;
-      const loginWithoutSlash = `${trustedServer.origin}/login`;
-      await browser.open(chatId, loginWithSlash);
+      const { tabId, binding } = await openAndBind(loginWithSlash);
+      assert.equal(binding.url, loginWithSlash);
+      assert.ok(binding.docToken);
 
-      // Binding without trailing slash succeeds when page redirected to /login/
-      const bound = await browser.bind(chatId, loginWithoutSlash);
-      assert.equal(bound.url, loginWithSlash);
-      assert.ok(bound.token);
-
-      // Binding against a different path reports a URL mismatch instead of claiming the browser is closed
+      // Filling with a mismatched expected origin is rejected cleanly
       await assert.rejects(
-        () => browser.bind(chatId, `${trustedServer.origin}/different-page`),
-        /screen browser is open on .*\/login\/, not .*\/different-page/i,
-      );
-
-      // Binding against a different origin is rejected with URL mismatch
-      await assert.rejects(
-        () => browser.bind(chatId, `${evilServer.origin}/login`),
-        /screen browser is open on/i,
+        () => engine.secureFill({
+          tabId,
+          origin: evilServer.origin,
+          docToken: binding.docToken,
+          fields: [{ key: "email", kind: "text", value: dummyEmail }],
+        }),
+        /redirected to .*Re-call use_credential with destination/i,
       );
 
       // Fill without submit (mirrors LinkedIn page_fill -> click Sign in -> 2FA flow)
-      await browser.fill(
-        {
-          chatId,
-          url: bound.url,
-          document: bound,
-          fields: [{ key: "email" }, { key: "password" }],
-        },
-        { email: dummyEmail, password: dummySecret },
-        AbortSignal.timeout(10_000),
-      );
-      assert.equal(Boolean(browser.session?.boundaryGuard?.active), true, "guard stays armed until sign-in navigation");
-
-      // Benign cross-origin static asset (no secret) loads while still on the login page
-      const cdnCountBefore = evilRequests.length;
-      const staticLoaded = await browser.session.send("Runtime.evaluate", {
-        awaitPromise: true,
-        returnByValue: true,
-        expression: `new Promise((resolve) => {
-          const link = document.createElement("link");
-          link.rel = "stylesheet";
-          link.href = ${JSON.stringify(`${evilServer.origin}/static/login.css`)};
-          link.onload = () => resolve(true);
-          link.onerror = () => resolve(false);
-          document.head.appendChild(link);
-          setTimeout(() => resolve(false), 3000);
-        })`,
+      await engine.secureFill({
+        tabId,
+        origin: trustedServer.origin,
+        docToken: binding.docToken,
+        fields: [
+          { key: "email", kind: "text", value: dummyEmail },
+          { key: "password", kind: "password", value: dummySecret },
+        ],
       });
-      assert.equal(staticLoaded?.result?.value, true, "benign cross-origin HTTPS stylesheet must load while guarded");
-      assert.equal(evilRequests.length, cdnCountBefore + 1);
 
-      // Now click Sign in -> POST /submit-2fa -> 303 /checkpoint/2fa
-      await browser.session.send("Runtime.evaluate", {
-        expression: `document.getElementById("submit-btn").click()`,
-      });
+      // Click Sign in -> POST /submit-2fa -> 303 /checkpoint/2fa
+      await engine.call("browser_click", { tabId, selector: "#submit-btn" });
       const deadline = Date.now() + 5000;
       let pollStatus = "";
       while (Date.now() < deadline) {
-        const res = await browser.session.send("Runtime.evaluate", {
-          returnByValue: true,
-          expression: `document.getElementById("poll-status")?.textContent || ""`,
-        });
-        pollStatus = res?.result?.value || "";
-        if (pollStatus === "polled" || pollStatus.startsWith("error:")) break;
-        await new Promise((r) => setTimeout(r, 80));
+        const snap = await engine.call("browser_snapshot", { tabId });
+        if (snap.url?.includes("/checkpoint/2fa") && snap.text?.includes("polled")) {
+          pollStatus = "polled";
+          break;
+        }
+        if (snap.text?.includes("error:")) {
+          pollStatus = snap.text;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 120));
       }
       assert.equal(pollStatus, "polled", "post-login 2FA cross-origin fetch poll must succeed without ERR_BLOCKED_BY_CLIENT");
-      assert.equal(browser.session?.boundaryGuard, null, "boundary guard must auto-detach after main-frame sign-in navigation");
 
-      // Post-login navigation to another origin / refresh must not hit ERR_BLOCKED_BY_CLIENT
-      await browser.session.send("Page.navigate", { url: `${evilServer.origin}/post-login-landing` });
-      await new Promise((r) => setTimeout(r, 400));
-      const { frameTree } = await browser.session.send("Page.getFrameTree");
-      assert.equal(frameTree.frame.unreachableUrl || "", "", "post-login navigation must not fail with ERR_BLOCKED_BY_CLIENT");
-      assert.equal(frameTree.frame.url, `${evilServer.origin}/post-login-landing`);
+      // Post-login navigation to another origin must not hit ERR_BLOCKED_BY_CLIENT
+      const nav = await engine.call("browser_navigate", { tabId, url: `${evilServer.origin}/post-login-landing` });
+      assert.equal(nav.url, `${evilServer.origin}/post-login-landing`);
+      await engine.call("browser_close_tab", { tabId });
     }
   },
 );

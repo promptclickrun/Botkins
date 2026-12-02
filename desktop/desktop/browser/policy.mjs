@@ -212,6 +212,36 @@ export function isCredentialBearingRequest(request, resourceType, { mainFrameId 
   return false;
 }
 
+export function extractSecretNeedles(fields) {
+  if (!Array.isArray(fields) || !fields.length) return [];
+  const needles = new Set();
+  for (const field of fields) {
+    const raw = field?.value;
+    if (typeof raw !== "string") continue;
+    const key = String(field?.key || field?.name || field?.kind || "");
+    const minLen = /pass|secret|token|pin|cvv|code|otp/i.test(key) ? 4 : 6;
+    if (raw.length < minLen) continue;
+    needles.add(raw);
+    const encoded = encodeURIComponent(raw);
+    if (encoded.length >= minLen) needles.add(encoded);
+    const b64 = Buffer.from(raw, "utf8").toString("base64");
+    if (b64.length >= 6) {
+      needles.add(b64);
+      const b64Unpadded = b64.replace(/=+$/, "");
+      if (b64Unpadded.length >= 6) needles.add(b64Unpadded);
+    }
+  }
+  return [...needles];
+}
+
+function carriesSecret(text, needles) {
+  if (!text || !Array.isArray(needles) || !needles.length) return false;
+  for (const needle of needles) {
+    if (text.includes(needle)) return true;
+  }
+  return false;
+}
+
 /**
  * Installs a CDP Fetch.enable guard on a page session that inspects requests (including redirects
  * and iframes) and fails any non-http(s) or private/loopback/metadata target with BlockedByClient.
@@ -237,6 +267,7 @@ export async function installNavigationGuard(cdp, sessionId, { lookup = dnsLooku
       guard.timer = null;
     }
     guard.active = false;
+    guard.secrets = [];
     if (activeSubmitGuard === guard) {
       activeSubmitGuard = null;
     }
@@ -252,8 +283,13 @@ export async function installNavigationGuard(cdp, sessionId, { lookup = dnsLooku
           const isDoc = resourceType === "Document";
           const guard = activeSubmitGuard;
 
-          // Layer 2 (transient): Submit-Origin guard while armed during secureFill(..., { submit: true }).
-          if (guard && guard.active && isCredentialBearingRequest(request, resourceType, { mainFrameId: guard.mainFrameId, frameId })) {
+          // Layer 2 (transient): Submit-Origin guard while armed during secureFill.
+          if (
+            guard &&
+            guard.active &&
+            (isCredentialBearingRequest(request, resourceType, { mainFrameId: guard.mainFrameId, frameId }) ||
+              carriesSecret(url, guard.secrets))
+          ) {
             if (!isApprovedSubmitOrigin(url, guard.expectedOrigin, { allowLocalHttp: guard.allowLocalHttp })) {
               const reason = "Blocked cross-origin credential submission at browser boundary.";
               const info = {
@@ -309,6 +345,7 @@ export async function installNavigationGuard(cdp, sessionId, { lookup = dnsLooku
     allowLocalHttp = false,
     settleMs = 2500,
     mainFrameId = null,
+    secrets = [],
     onSubmitBlocked = null,
   } = {}) => {
     if (!expectedOrigin) throw new Error("armSubmitGuard requires expectedOrigin.");
@@ -318,6 +355,7 @@ export async function installNavigationGuard(cdp, sessionId, { lookup = dnsLooku
       id,
       expectedOrigin,
       allowLocalHttp: Boolean(allowLocalHttp),
+      secrets: Array.isArray(secrets) ? [...secrets] : [],
       mainFrameId: mainFrameId || null,
       onSubmitBlocked: typeof onSubmitBlocked === "function" ? onSubmitBlocked : null,
       active: true,

@@ -27,7 +27,7 @@ import {
   resolveDisplayMode,
   seedProfilePreferences,
 } from "./chromium.mjs";
-import { assertSafeNavigationUrl, installNavigationGuard } from "./policy.mjs";
+import { assertSafeNavigationUrl, extractSecretNeedles, installNavigationGuard } from "./policy.mjs";
 import {
   SECURE_WORLD_NAME,
   isSecretElementIsolatedFn,
@@ -964,6 +964,7 @@ export class NativeBrowserEngine {
             Math.min(5000, Number(payload?.guardSettleMs) || (wantsSubmit ? 2500 : 800)),
           ),
           mainFrameId: frameId,
+          secrets: extractSecretNeedles(rawFields),
         });
         allowFormlessSubmit = Boolean(wantsSubmit && tab.navGuard.isSubmitGuardArmed?.());
       }
