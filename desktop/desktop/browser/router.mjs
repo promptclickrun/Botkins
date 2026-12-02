@@ -134,18 +134,39 @@ export class BrowserRouter {
   async _listBrowsers({ unattended = false } = {}) {
     const browsers = [];
     const ext = this._extensionBridge();
-    if (ext && typeof ext.call === "function" && this._hasEnabledExtension()) {
+    const hasExt = this._hasEnabledExtension();
+    let defaultAssigned = false;
+
+    const pushExtension = (item) => {
+      const eligible = item.enabled !== false && item.connected !== false;
+      const isDefault = !defaultAssigned && eligible;
+      if (isDefault) defaultAssigned = true;
+      browsers.push({
+        ...item,
+        kind: "extension",
+        visible: true,
+        persistent: true,
+        default: isDefault,
+        supportsCredentialFill: true,
+      });
+    };
+
+    if (ext && typeof ext.call === "function" && hasExt) {
+      let listed = false;
       try {
         const res = await ext.call("browser_list", {});
-        for (const item of res?.browsers || []) {
-          browsers.push({ ...item, kind: "extension" });
+        if (Array.isArray(res?.browsers)) {
+          for (const item of res.browsers) pushExtension(item);
+          listed = true;
         }
       } catch {}
-    } else if (ext && typeof ext.devices === "function") {
-      for (const d of ext.devices() || []) {
-        browsers.push({ ...d, kind: "extension" });
+      if (!listed && typeof ext.devices === "function") {
+        for (const d of ext.devices() || []) pushExtension(d);
       }
+    } else if (ext && typeof ext.devices === "function") {
+      for (const d of ext.devices() || []) pushExtension(d);
     }
+
     if (!unattended && this._isNativeOn()) {
       const st = this.nativeEngine.status({ enabled: true });
       browsers.push({
@@ -157,6 +178,11 @@ export class BrowserRouter {
         running: st.running,
         tabs: st.tabs,
         headless: st.headless,
+        visible: st.visible,
+        persistent: st.persistent,
+        displayMode: st.displayMode,
+        default: !hasExt && !defaultAssigned,
+        supportsCredentialFill: false,
         transport: st.transport,
       });
     }
@@ -288,6 +314,21 @@ export class BrowserRouter {
     }
     if (name === "browser_batch") {
       return await this._batchOverExtension(ext, args, context);
+    }
+    if ((name === "browser_open" || name === "browser_navigate") && args?.snapshot === true) {
+      const { snapshot: _snapshot, maxChars, ...forwardArgs } = args;
+      const res = await ext.call(name, forwardArgs, context);
+      const tabId = res?.id ?? res?.tabId ?? forwardArgs.tabId;
+      const snap = await ext.call(
+        "browser_snapshot",
+        {
+          ...(tabId != null && { tabId }),
+          ...(maxChars != null && { maxChars }),
+          ...(forwardArgs.browser && { browser: forwardArgs.browser }),
+        },
+        context,
+      );
+      return { ...res, snapshot: snap };
     }
     return await ext.call(name, args, context);
   }

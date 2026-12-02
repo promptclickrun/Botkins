@@ -219,6 +219,10 @@ export const defaultSettings = {
   // Off by default: built-in isolated Chromium browser engine over --remote-debugging-pipe
   // (desktop/browser/native-engine.mjs). Interactive owner chats only; paired extensions still take precedence.
   nativeBrowser: false,
+  // Display mode for the built-in Chromium browser: "auto" (visible on Linux X11 Screen, headless elsewhere), "visible", or "headless".
+  nativeBrowserDisplay: "auto",
+  // Keep cookies, logins, and site data in Botkins' isolated persistent Chromium profile across restarts.
+  nativeBrowserPersist: true,
   // Off by default: live iOS Simulator & Android Emulator host/node viewer (desktop/simulators.mjs).
   deviceSimulators: false,
   // Off by default: opt-in bot tools (simulator_list/open/screenshot/input/close) in attended owner chats only.
@@ -362,10 +366,16 @@ export function changeSettings(settings, patch) {
       case "selfImprovement":
       case "computerUse":
       case "nativeBrowser":
+      case "nativeBrowserPersist":
       case "deviceSimulators":
       case "deviceSimulatorAgentControl":
       case "longPromptCache":
         if (typeof value !== "boolean") throw new Error("Choose on or off");
+        next[key] = value;
+        break;
+      case "nativeBrowserDisplay":
+        if (!["auto", "visible", "headless"].includes(value))
+          throw new Error("Choose auto, visible, or headless");
         next[key] = value;
         break;
       case "approval":

@@ -4,7 +4,8 @@
 // Security invariants:
 // - Pipe transport only (`--remote-debugging-pipe`, FDs 3/4). Never opens a localhost TCP port.
 // - Never attaches to a user's live Chrome profile / DevToolsActivePort.
-// - Fresh private `0700` temp profile per session, removed on exit.
+// - Uses an isolated `0700` persistent Botkins profile (`<dataDir>/browser-profile/default`) when
+//   persistence is enabled, or a fresh private `0700` temp profile cleaned up on exit otherwise.
 // - Blocks non-http(s) schemes and private/loopback/link-local/metadata IPs on direct navigations,
 //   iframes, popups, and HTTP redirects via pre-flight DNS checks + CDP Fetch.enable.
 // - Denies downloads by default and pauses on unexpected JavaScript dialogs instead of auto-accepting.
@@ -15,11 +16,28 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { attachPipeClient } from "./cdp-pipe.mjs";
-import { buildChromiumArgs, createPrivateProfileDir, findChromiumExecutable, removePrivateProfileDir } from "./chromium.mjs";
+import {
+  buildChromiumArgs,
+  buildChromiumEnv,
+  cleanupStaleSingletonLocks,
+  createPrivateProfileDir,
+  findChromiumExecutable,
+  getPersistentProfileDir,
+  removePrivateProfileDir,
+  resolveDisplayMode,
+  seedProfilePreferences,
+} from "./chromium.mjs";
 import { assertSafeNavigationUrl, installNavigationGuard } from "./policy.mjs";
-import { buildCompactAxState, readPageSummary, resolveBackendNode, settlePage, showActionHighlight } from "./ax.mjs";
+import {
+  buildCompactAxState,
+  readFormControlMetadata,
+  readPageSummary,
+  resolveBackendNode,
+  settlePage,
+  showActionHighlight,
+} from "./ax.mjs";
 
-const IDLE_REAP_MS = 10 * 60_000;
+const IDLE_REAP_MS = 30 * 60_000;
 const MAX_BATCH_STEPS = 15;
 const MAX_BATCH_MS = 45_000;
 const MAX_WAIT_MS = 15_000;
@@ -129,11 +147,15 @@ export function validateBatchSteps(steps) {
 
 export class NativeBrowserEngine {
   /**
-   * @param options.dataDir         Directory for saving screenshots if saveScreenshot is not supplied.
+   * @param options.dataDir         Directory for persistent browser profile and saving screenshots.
    * @param options.saveScreenshot  (bytes, { chatId }) => string (absolute file path)
    * @param options.executable      Optional override path to Chromium binary.
-   * @param options.headless        Whether to run headless (default true).
-   * @param options.idleMs          Idle shutdown timeout (default 10 min).
+   * @param options.displayMode     "auto" | "visible" | "headless" or getter function (default "auto").
+   * @param options.persist         Boolean or getter function for persistent profile (default true).
+   * @param options.headless        Legacy boolean override when displayMode is not given.
+   * @param options.idleMs          Idle shutdown timeout (default 30 min).
+   * @param options.platform        Optional platform override for tests.
+   * @param options.env             Optional env override for tests.
    * @param options.lookup          Optional DNS lookup override for tests.
    * @param options.allowPrivate    Allow loopback/private IPs (ONLY for local unit/integration tests).
    * @param options.spawnProcess    Optional spawn override for tests.
@@ -143,7 +165,11 @@ export class NativeBrowserEngine {
     this.dataDir = options.dataDir ?? null;
     this.saveScreenshot = options.saveScreenshot ?? null;
     this.executableOverride = options.executable ?? null;
-    this.headless = options.headless !== false;
+    this.displayModeOption = options.displayMode;
+    this.headlessOverride = typeof options.headless === "boolean" ? options.headless : undefined;
+    this.persistOption = options.persist !== undefined ? options.persist : true;
+    this.platform = options.platform ?? process.platform;
+    this.env = options.env ?? process.env;
     this.idleMs = Number.isFinite(options.idleMs) ? options.idleMs : IDLE_REAP_MS;
     this.lookup = options.lookup;
     this.allowPrivate = options.allowPrivate === true;
@@ -152,9 +178,13 @@ export class NativeBrowserEngine {
     this.extraArgs = Array.isArray(options.extraArgs) ? options.extraArgs : [];
 
     this.child = null;
+    this.childExitPromise = null;
     this.cdp = null;
     this.profileDir = null;
+    this.profilePersistent = false;
+    this.activeLaunch = null;
     this.starting = null;
+    this.closing = null;
     this.tabsById = new Map(); // numericTabId -> TabState
     this.tabIdByTarget = new Map(); // targetId -> numericTabId
     this.nextTabId = 1;
@@ -164,12 +194,33 @@ export class NativeBrowserEngine {
     this.idleTimer = null;
   }
 
+  _configuredDisplayMode() {
+    if (typeof this.displayModeOption === "function") return this.displayModeOption();
+    return this.displayModeOption;
+  }
+
+  _resolveDisplay() {
+    return resolveDisplayMode({
+      displayMode: this._configuredDisplayMode(),
+      headless: this.headlessOverride,
+      platform: this.platform,
+      env: this.env,
+    });
+  }
+
+  _isPersistent() {
+    const enabled = typeof this.persistOption === "function" ? this.persistOption() !== false : this.persistOption !== false;
+    return Boolean(enabled && this.dataDir);
+  }
+
   executable() {
-    return this.executableOverride ?? findChromiumExecutable();
+    return this.executableOverride ?? findChromiumExecutable({ platform: this.platform, env: this.env });
   }
 
   status({ enabled = false } = {}) {
     const executable = this.executable();
+    const running = Boolean(this.cdp && !this.cdp.closed);
+    const launch = running && this.activeLaunch ? this.activeLaunch : { ...this._resolveDisplay(), persistent: this._isPersistent() };
     return {
       id: "native",
       name: "Built-in Chromium",
@@ -177,9 +228,12 @@ export class NativeBrowserEngine {
       enabled: Boolean(enabled),
       available: Boolean(executable),
       executable: executable || null,
-      running: Boolean(this.cdp && !this.cdp.closed),
+      running,
       tabs: this.tabsById.size,
-      headless: this.headless,
+      headless: launch.headless,
+      visible: launch.visible,
+      persistent: launch.persistent,
+      displayMode: launch.mode,
       transport: "pipe",
     };
   }
@@ -210,6 +264,12 @@ export class NativeBrowserEngine {
   }
 
   async ensureStarted(signal) {
+    while (this.closing) {
+      await this.closing;
+    }
+    if (signal?.aborted) {
+      throw new Error("Built-in browser launch was stopped.");
+    }
     if (this.cdp && !this.cdp.closed) return;
     if (this.starting) {
       await this.starting;
@@ -231,19 +291,40 @@ export class NativeBrowserEngine {
       );
     }
 
-    const profileDir = createPrivateProfileDir();
+    const persistent = this._isPersistent();
+    const display = this._resolveDisplay();
+    let profileDir;
+    if (persistent) {
+      profileDir = getPersistentProfileDir(this.dataDir);
+      cleanupStaleSingletonLocks(profileDir);
+      seedProfilePreferences(profileDir);
+    } else {
+      profileDir = createPrivateProfileDir();
+    }
+
     const args = buildChromiumArgs({
       profileDir,
-      headless: this.headless,
+      displayMode: display.mode,
+      headless: display.headless,
+      platform: this.platform,
+      env: this.env,
       extraArgs: this.extraArgs,
     });
+    const spawnEnv = buildChromiumEnv({ env: this.env, platform: this.platform });
 
     const child = this.spawnProcess(executable, args, {
+      env: spawnEnv,
       stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"],
-      windowsHide: true,
+      windowsHide: !display.visible,
     });
     this.child = child;
+    this.childExitPromise = new Promise((resolve) => {
+      if (typeof child?.once === "function") child.once("close", resolve);
+      else resolve();
+    });
     this.profileDir = profileDir;
+    this.profilePersistent = persistent;
+    this.activeLaunch = { ...display, persistent };
 
     let cdp;
     try {
@@ -251,8 +332,11 @@ export class NativeBrowserEngine {
     } catch (err) {
       try { child.kill("SIGKILL"); } catch {}
       this.child = null;
+      this.childExitPromise = null;
       this.profileDir = null;
-      removePrivateProfileDir(profileDir);
+      this.profilePersistent = false;
+      this.activeLaunch = null;
+      if (!persistent) removePrivateProfileDir(profileDir);
       throw err;
     }
     this.cdp = cdp;
@@ -264,6 +348,10 @@ export class NativeBrowserEngine {
       if (this.cdp === cdp) {
         this.cdp = null;
         this.child = null;
+        this.childExitPromise = null;
+        this.profileDir = null;
+        this.profilePersistent = false;
+        this.activeLaunch = null;
         this.tabsById.clear();
         this.tabIdByTarget.clear();
         this.activeTabId = null;
@@ -272,7 +360,7 @@ export class NativeBrowserEngine {
         clearTimeout(this.idleTimer);
         this.idleTimer = null;
       }
-      removePrivateProfileDir(profileDir);
+      if (!persistent) removePrivateProfileDir(profileDir);
     });
 
     try {
@@ -571,10 +659,14 @@ export class NativeBrowserEngine {
     }
     await settlePage(this.cdp, tab.sessionId, { signal });
     const meta = await this._refreshTabMeta(tab, signal);
-    return {
+    const out = {
       ...meta,
       ...(tab.pendingDialog && { dialog: tab.pendingDialog }),
     };
+    if (args?.snapshot === true) {
+      out.snapshot = await this._snapshot({ tabId: tab.id, maxChars: args?.maxChars }, signal);
+    }
+    return out;
   }
 
   async _navigate(args, signal) {
@@ -607,10 +699,14 @@ export class NativeBrowserEngine {
     tab.refMap.clear();
     await settlePage(this.cdp, tab.sessionId, { signal });
     const meta = await this._refreshTabMeta(tab, signal);
-    return {
+    const out = {
       ...meta,
       ...(tab.pendingDialog && { dialog: tab.pendingDialog }),
     };
+    if (args?.snapshot === true) {
+      out.snapshot = await this._snapshot({ tabId: tab.id, maxChars: args?.maxChars }, signal);
+    }
+    return out;
   }
 
   async _closeTab(args, signal) {
@@ -632,7 +728,12 @@ export class NativeBrowserEngine {
       axNodes = axRes?.nodes || [];
     } catch {}
 
-    const ax = buildCompactAxState(axNodes, { prevRefKeys: tab.prevRefKeys });
+    let domMeta = null;
+    try {
+      domMeta = await readFormControlMetadata(this.cdp, tab.sessionId, axNodes, { signal });
+    } catch {}
+
+    const ax = buildCompactAxState(axNodes, { prevRefKeys: tab.prevRefKeys, domMeta });
     tab.refMap = ax.refMap;
     tab.prevRefKeys = ax.refKeys;
 
@@ -1063,25 +1164,72 @@ export class NativeBrowserEngine {
     return { tabId: tab.id, method, result };
   }
 
+  async clearProfile() {
+    await this.close();
+    if (!this.dataDir) return { cleared: false, reason: "no_data_dir" };
+    const persistentDir = join(this.dataDir, "browser-profile", "default");
+    removePrivateProfileDir(persistentDir);
+    return { cleared: true };
+  }
+
   async close() {
+    if (this.closing) return this.closing;
+    const run = this._closeImpl();
+    this.closing = run;
+    try {
+      await run;
+    } finally {
+      if (this.closing === run) this.closing = null;
+    }
+  }
+
+  async _closeImpl() {
     if (this.idleTimer) {
       clearTimeout(this.idleTimer);
       this.idleTimer = null;
     }
     const cdp = this.cdp;
     const child = this.child;
+    const childExitPromise = this.childExitPromise;
     const profileDir = this.profileDir;
+    const persistent = this.profilePersistent;
     this.cdp = null;
     this.child = null;
+    this.childExitPromise = null;
     this.profileDir = null;
+    this.profilePersistent = false;
+    this.activeLaunch = null;
     for (const tabId of [...this.tabsById.keys()]) this._dropTab(tabId);
+
+    const waitExit = async (ms) => {
+      if (!child || child.exitCode !== null || child.signalCode !== null || !childExitPromise) return true;
+      let timer;
+      const done = await Promise.race([
+        childExitPromise.then(() => true),
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve(false), ms);
+          timer.unref?.();
+        }),
+      ]);
+      if (timer) clearTimeout(timer);
+      return done;
+    };
+
     if (cdp && !cdp.closed) {
-      try { await cdp.send("Browser.close", {}, { timeoutMs: 2000 }); } catch {}
+      try { await cdp.send("Browser.close", {}, { timeoutMs: 2500 }); } catch {}
       cdp.close("Built-in browser closed.");
     }
     if (child && !child.killed) {
-      try { child.kill("SIGTERM"); } catch {}
+      const exitedGracefully = await waitExit(2500);
+      if (!exitedGracefully) {
+        try { child.kill("SIGTERM"); } catch {}
+        const exitedAfterTerm = await waitExit(1500);
+        if (!exitedAfterTerm) {
+          try { child.kill("SIGKILL"); } catch {}
+          await waitExit(500);
+        }
+      }
     }
-    if (profileDir) removePrivateProfileDir(profileDir);
+    if (profileDir && !persistent) removePrivateProfileDir(profileDir);
   }
 }

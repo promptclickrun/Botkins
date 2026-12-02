@@ -2,11 +2,53 @@
 //
 // Security properties:
 // - Always launches with `--remote-debugging-pipe` (inherited FDs 3/4, never a localhost TCP port).
-// - Always uses a fresh private temp profile (`0700`) cleaned up on exit.
+// - Uses either an isolated persistent Botkins profile (`<dataDir>/browser-profile/default`, `0700`)
+//   or a fresh private temp profile (`0700`), never touching the user's personal Chrome profile.
+// - Disables Chromium password manager and autofill via seeded Preferences and `--password-store=basic` on Linux.
 // - Preserves Chromium's OS sandbox by default; never silently disables sandbox on desktop.
-import { accessSync, chmodSync, constants, existsSync, mkdtempSync, rmSync, statfsSync } from "node:fs";
+import {
+  accessSync,
+  chmodSync,
+  constants,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  statfsSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+
+export const NATIVE_BROWSER_DISPLAY_MODES = Object.freeze(["auto", "visible", "headless"]);
+
+const X11_DISPLAY_RE = /^[\w.-]*:\d+(\.\d+)?$/;
+const FORWARDED_ENV_VARS = [
+  "DISPLAY",
+  "XAUTHORITY",
+  "XDG_RUNTIME_DIR",
+  "DBUS_SESSION_BUS_ADDRESS",
+  "LANG",
+  "LC_ALL",
+  "TZ",
+  "TMPDIR",
+  "USER",
+  "LOGNAME",
+];
+const WINDOWS_ENV_VARS = [
+  "SystemRoot",
+  "USERPROFILE",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "TEMP",
+  "TMP",
+  "PROGRAMFILES",
+  "PROGRAMFILES(X86)",
+];
+const SINGLETON_FILES = ["SingletonLock", "SingletonCookie", "SingletonSocket"];
 
 function isExecutable(filePath) {
   if (!filePath || typeof filePath !== "string") return false;
@@ -99,16 +141,165 @@ function shouldDisableDevShm(platform = process.platform) {
   }
 }
 
+/** Normalizes a native browser display preference to "auto", "visible", or "headless". */
+export function normalizeNativeBrowserDisplay(value) {
+  if (typeof value === "string") {
+    const normalized = value.trim().toLowerCase();
+    if (NATIVE_BROWSER_DISPLAY_MODES.includes(normalized)) return normalized;
+  }
+  return "auto";
+}
+
+/** Returns true when env.DISPLAY names a valid X11 display (such as ":103" or ":0.0"). */
+export function hasValidX11Display(env = process.env) {
+  const display = typeof env?.DISPLAY === "string" ? env.DISPLAY.trim() : "";
+  return X11_DISPLAY_RE.test(display);
+}
+
+/**
+ * Resolves display mode into concrete `{ mode, headless, visible }` launch flags.
+ * On Linux with a valid X11 DISPLAY, "auto" launches headed (visible); otherwise "auto" launches headless.
+ */
+export function resolveDisplayMode({ displayMode, headless, platform = process.platform, env = process.env } = {}) {
+  if (displayMode === undefined && typeof headless === "boolean") {
+    return {
+      mode: headless ? "headless" : "visible",
+      headless,
+      visible: !headless,
+    };
+  }
+  const mode = normalizeNativeBrowserDisplay(displayMode);
+  if (mode === "visible") return { mode, headless: false, visible: true };
+  if (mode === "headless") return { mode, headless: true, visible: false };
+  const visible = platform === "linux" && hasValidX11Display(env);
+  return { mode, headless: !visible, visible };
+}
+
+/**
+ * Seeds `<profileDir>/Default/Preferences` on first creation so Chromium never prompts
+ * to save passwords or autofill payment/profile details outside Botkins' vault.
+ */
+export function seedProfilePreferences(profileDir) {
+  if (!profileDir) return false;
+  const defaultDir = join(profileDir, "Default");
+  const prefsPath = join(defaultDir, "Preferences");
+  if (existsSync(prefsPath)) return false;
+  mkdirSync(defaultDir, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") {
+    try { chmodSync(defaultDir, 0o700); } catch {}
+  }
+  const initialPrefs = {
+    credentials_enable_service: false,
+    profile: {
+      password_manager_enabled: false,
+    },
+    autofill: {
+      profile_enabled: false,
+      credit_card_enabled: false,
+    },
+  };
+  writeFileSync(prefsPath, `${JSON.stringify(initialPrefs, null, 2)}\n`, { mode: 0o600 });
+  if (process.platform !== "win32") {
+    try { chmodSync(prefsPath, 0o600); } catch {}
+  }
+  return true;
+}
+
+/**
+ * Returns the persistent Botkins built-in Chromium profile path (`<dataDir>/browser-profile/default`),
+ * creating it with mode 0700 and seeding Default/Preferences on first creation.
+ */
+export function getPersistentProfileDir(dataDir) {
+  if (!dataDir || typeof dataDir !== "string") {
+    throw new Error("getPersistentProfileDir requires a non-empty dataDir.");
+  }
+  const rootDir = join(dataDir, "browser-profile");
+  const dir = join(rootDir, "default");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") {
+    try { chmodSync(rootDir, 0o700); } catch {}
+    try { chmodSync(dir, 0o700); } catch {}
+  }
+  seedProfilePreferences(dir);
+  return dir;
+}
+
+function defaultIsPidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    if (err?.code === "ESRCH") return false;
+    return true;
+  }
+}
+
+function readSingletonLockPid(lockPath) {
+  let stat;
+  try {
+    stat = lstatSync(lockPath);
+  } catch (err) {
+    if (err?.code === "ENOENT") return { status: "missing", pid: null };
+    return { status: "error", pid: null };
+  }
+  let raw = "";
+  try {
+    if (stat.isSymbolicLink()) {
+      raw = readlinkSync(lockPath);
+    } else if (stat.isFile()) {
+      raw = readFileSync(lockPath, "utf8").trim();
+    } else {
+      return { status: "unparseable", pid: null };
+    }
+  } catch {
+    return { status: "error", pid: null };
+  }
+  const match = /-(\d+)$/.exec(raw) || /^(\d+)$/.exec(raw);
+  const pid = match ? Number(match[1]) : NaN;
+  if (!Number.isInteger(pid) || pid <= 0) return { status: "unparseable", pid: null };
+  return { status: "ok", pid };
+}
+
+/**
+ * Removes stale Chromium SingletonLock/SingletonCookie/SingletonSocket files ONLY after
+ * verifying that the PID recorded in SingletonLock is dead.
+ */
+export function cleanupStaleSingletonLocks(profileDir, { isPidAlive = defaultIsPidAlive } = {}) {
+  if (!profileDir) return { cleaned: false, reason: "missing_dir", removed: [] };
+  const lockPath = join(profileDir, "SingletonLock");
+  const parsed = readSingletonLockPid(lockPath);
+  if (parsed.status === "missing") return { cleaned: false, reason: "no_lock", removed: [] };
+  if (parsed.status !== "ok") return { cleaned: false, reason: "unparseable_pid", removed: [] };
+  if (isPidAlive(parsed.pid)) {
+    return { cleaned: false, reason: "pid_alive", pid: parsed.pid, removed: [] };
+  }
+  const removed = [];
+  for (const name of SINGLETON_FILES) {
+    const target = join(profileDir, name);
+    try {
+      lstatSync(target);
+    } catch {
+      continue;
+    }
+    try {
+      rmSync(target, { force: true });
+      removed.push(name);
+    } catch {}
+  }
+  return { cleaned: removed.length > 0, reason: "stale_removed", pid: parsed.pid, removed };
+}
+
 /** Creates an isolated 0700 profile directory for one Chromium session. */
 export function createPrivateProfileDir(prefix = "botkins-native-browser-") {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   if (process.platform !== "win32") {
     try { chmodSync(dir, 0o700); } catch {}
   }
+  seedProfilePreferences(dir);
   return dir;
 }
 
-/** Best-effort removal of a temporary profile directory. */
+/** Best-effort removal of a temporary or cleared profile directory. */
 export function removePrivateProfileDir(dir) {
   if (!dir) return;
   try {
@@ -116,12 +307,37 @@ export function removePrivateProfileDir(dir) {
   } catch {}
 }
 
+/**
+ * Builds the minimal, secret-free spawn environment for Chromium, forwarding
+ * display, X11, D-Bus, and locale variables when present.
+ */
+export function buildChromiumEnv({ env = process.env, platform = process.platform } = {}) {
+  const source = env && typeof env === "object" ? env : {};
+  const out = {};
+  if (source.PATH) out.PATH = source.PATH;
+  else out.PATH = platform === "win32" ? `${source.SystemRoot || "C:\\Windows"}\\System32` : "/usr/local/bin:/usr/bin:/bin";
+  out.HOME = source.HOME || homedir();
+  const names = platform === "win32" ? [...FORWARDED_ENV_VARS, ...WINDOWS_ENV_VARS] : FORWARDED_ENV_VARS;
+  for (const name of names) {
+    if (source[name]) out[name] = source[name];
+  }
+  return out;
+}
+
 /** Builds hardened Chromium CLI flags for `--remote-debugging-pipe`. */
-export function buildChromiumArgs({ profileDir, headless = true, platform = process.platform, env = process.env, extraArgs = [] }) {
+export function buildChromiumArgs({
+  profileDir,
+  headless,
+  displayMode,
+  platform = process.platform,
+  env = process.env,
+  extraArgs = [],
+}) {
+  const resolved = resolveDisplayMode({ displayMode, headless, platform, env });
   const args = [
     "--remote-debugging-pipe",
     `--user-data-dir=${profileDir}`,
-    ...(headless ? ["--headless=new"] : []),
+    ...(resolved.headless ? ["--headless=new"] : []),
     "--no-first-run",
     "--no-default-browser-check",
     "--disable-sync",
@@ -134,14 +350,17 @@ export function buildChromiumArgs({ profileDir, headless = true, platform = proc
     "--disable-features=Translate,MediaRouter,DialMediaRouteProvider,OptimizationHints",
     "--metrics-recording-only",
     "--mute-audio",
-    "--hide-scrollbars",
+    ...(resolved.headless ? ["--hide-scrollbars"] : ["--window-position=0,0"]),
     "--window-size=1280,900",
     "--force-color-profile=srgb",
   ];
+  if (platform === "linux") {
+    args.push("--password-store=basic");
+  }
   if (shouldDisableDevShm(platform)) {
     args.push("--disable-dev-shm-usage");
   }
-  if (platform === "linux" && env.BOTKINS_CHROMIUM_NO_SANDBOX === "1") {
+  if (platform === "linux" && env?.BOTKINS_CHROMIUM_NO_SANDBOX === "1") {
     args.push("--no-sandbox");
   }
   if (Array.isArray(extraArgs) && extraArgs.length) {

@@ -174,7 +174,7 @@ export const REMOTE_METHODS = new Set([
   "wikiTree", "wikiPage", "saveWikiPage", "createWikiPage", "createWikiPageFor", "createWikiFolder", "moveWiki",
   "deleteWiki", "searchWiki", "wikiHistory", "wikiVersion", "restoreWikiVersion", "wikiExportPlan", "exportWikiFile",
   // Usage and storage. "testNotification" shows a notification on the computer, which is what its button is for.
-  "usage", "exportUsageText", "cacheInfo", "clearCache", "workspaceStats", "workspacePrune", "providerUsage", "testNotification",
+  "usage", "exportUsageText", "cacheInfo", "clearCache", "clearNativeBrowserProfile", "workspaceStats", "workspacePrune", "providerUsage", "testNotification",
   // The computer's folders, by name only, and the two calls that take one a person chose there
   "listFolders", "addProjectFolder", "addSkillFolderAt",
   // What a bot made or was given ("artifacts-v1"): the app keeps an index, and these read only what is in it

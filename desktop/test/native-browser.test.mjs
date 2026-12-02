@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { existsSync, lstatSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -12,14 +13,21 @@ import {
   assertSafeNavigationUrl,
   installNavigationGuard,
 } from "../desktop/browser/policy.mjs";
-import { buildCompactAxState } from "../desktop/browser/ax.mjs";
+import { buildCompactAxState, readFormControlMetadata } from "../desktop/browser/ax.mjs";
 import {
   isBlockedCdpMethod,
   validateBatchSteps,
   NativeBrowserEngine,
 } from "../desktop/browser/native-engine.mjs";
 import { BrowserRouter } from "../desktop/browser/router.mjs";
-import { findChromiumExecutable } from "../desktop/browser/chromium.mjs";
+import {
+  buildChromiumArgs,
+  buildChromiumEnv,
+  cleanupStaleSingletonLocks,
+  findChromiumExecutable,
+  getPersistentProfileDir,
+  resolveDisplayMode,
+} from "../desktop/browser/chromium.mjs";
 import { isDeniedByTurn } from "../desktop/tool-policy.mjs";
 
 describe("CdpPipeClient (NUL-delimited pipe transport)", () => {
@@ -208,6 +216,164 @@ describe("Compact AX snapshot & diffing", () => {
     assert.match(text2, /\*\[e3\] button "Confirm order"/);
     assert.doesNotMatch(text2, /\*\[e1\]/);
   });
+
+  it("emits form field metadata and strictly redacts password input values", () => {
+    const nodes = [
+      { nodeId: "1", role: { value: "RootWebArea" }, name: { value: "Sign In" }, backendDOMNodeId: 10 },
+      { nodeId: "2", role: { value: "textbox" }, name: { value: "Email" }, value: { value: "colt@example.com" }, backendDOMNodeId: 11 },
+      { nodeId: "3", role: { value: "textbox" }, name: { value: "Password" }, value: { value: "SuperSecret123!" }, backendDOMNodeId: 12 },
+      { nodeId: "4", role: { value: "textbox" }, name: { value: "Empty Pass" }, value: { value: "" }, backendDOMNodeId: 13 },
+    ];
+    const domMeta = new Map([
+      [11, { id: "login-email", inputName: "email", inputType: "email", autocomplete: "username", fieldKey: "username" }],
+      [12, { id: "login-pass", inputName: "password", inputType: "password", autocomplete: "current-password", fieldKey: "password", isPassword: true, hasValue: true }],
+      [13, { id: "confirm-pass", inputName: "confirm_password", inputType: "password", autocomplete: "new-password", fieldKey: "password", isPassword: true, hasValue: false }],
+    ]);
+
+    const snap = buildCompactAxState(nodes, { domMeta });
+    const emailEl = snap.elements.find((e) => e.name === "Email");
+    assert.equal(emailEl.id, "login-email");
+    assert.equal(emailEl.inputName, "email");
+    assert.equal(emailEl.inputType, "email");
+    assert.equal(emailEl.autocomplete, "username");
+    assert.equal(emailEl.fieldKey, "email");
+    assert.equal(emailEl.value, "colt@example.com");
+
+    const passEl = snap.elements.find((e) => e.name === "Password");
+    assert.equal(passEl.id, "login-pass");
+    assert.equal(passEl.inputName, "password");
+    assert.equal(passEl.inputType, "password");
+    assert.equal(passEl.autocomplete, "current-password");
+    assert.equal(passEl.fieldKey, "password");
+    assert.equal(passEl.hasValue, true);
+    assert.equal("value" in passEl, false);
+
+    const emptyPassEl = snap.elements.find((e) => e.name === "Empty Pass");
+    assert.equal(emptyPassEl.hasValue, undefined);
+    assert.equal("value" in emptyPassEl, false);
+
+    const joined = snap.compactLines.join("\n");
+    assert.equal(joined.includes("SuperSecret123!"), false);
+    assert.match(joined, /\[e2\] textbox "Password" \(type=password, field=password, hasValue=true\)/);
+  });
+});
+
+describe("Chromium persistent profile, stale lock cleanup, and display-aware args", () => {
+  it("creates persistent profile dir with 0700 mode and seeds Preferences without overwriting existing ones", async () => {
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), "botkins-prof-"));
+    try {
+      const profileDir = getPersistentProfileDir(dataDir);
+      assert.equal(profileDir, path.join(dataDir, "browser-profile", "default"));
+      if (process.platform !== "win32") {
+        const st = await stat(profileDir);
+        assert.equal(st.mode & 0o777, 0o700);
+      }
+      const prefsPath = path.join(profileDir, "Default", "Preferences");
+      const seeded = JSON.parse(await readFile(prefsPath, "utf8"));
+      assert.equal(seeded.credentials_enable_service, false);
+      assert.equal(seeded.profile.password_manager_enabled, false);
+      assert.equal(seeded.autofill.profile_enabled, false);
+      assert.equal(seeded.autofill.credit_card_enabled, false);
+
+      // Existing Preferences file must not be overwritten on subsequent launches.
+      seeded.custom_marker = "keep-me";
+      await writeFile(prefsPath, JSON.stringify(seeded));
+      getPersistentProfileDir(dataDir);
+      const after = JSON.parse(await readFile(prefsPath, "utf8"));
+      assert.equal(after.custom_marker, "keep-me");
+    } finally {
+      await rm(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it("cleans stale SingletonLock/Cookie/Socket when recorded PID is dead, and preserves locks for a live PID", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "botkins-lock-"));
+    try {
+      const lockPath = path.join(dir, "SingletonLock");
+      const cookiePath = path.join(dir, "SingletonCookie");
+      const socketPath = path.join(dir, "SingletonSocket");
+
+      // Dead PID (999999999 is far above typical max PIDs).
+      await symlink("testhost-999999999", lockPath);
+      await writeFile(cookiePath, "12345");
+      await writeFile(socketPath, "");
+      const deadRes = cleanupStaleSingletonLocks(dir, { isPidAlive: () => false });
+      assert.equal(deadRes.cleaned, true);
+      assert.equal(deadRes.pid, 999999999);
+      assert.equal(existsSync(lockPath), false);
+      assert.equal(existsSync(cookiePath), false);
+      assert.equal(existsSync(socketPath), false);
+
+      // Live PID (current process) must never be removed.
+      await symlink(`testhost-${process.pid}`, lockPath);
+      await writeFile(cookiePath, "67890");
+      const liveRes = cleanupStaleSingletonLocks(dir, { isPidAlive: () => true });
+      assert.equal(liveRes.cleaned, false);
+      assert.equal(liveRes.pid, process.pid);
+      assert.ok(lstatSync(lockPath).isSymbolicLink());
+      assert.equal(existsSync(cookiePath), true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("resolves visible vs headless display modes and builds appropriate launch args and env", () => {
+    // Linux + valid X11 DISPLAY + auto -> visible
+    const linuxX11 = resolveDisplayMode({ displayMode: "auto", platform: "linux", env: { DISPLAY: ":103" } });
+    assert.deepEqual(linuxX11, { mode: "auto", visible: true, headless: false });
+
+    const visibleArgs = buildChromiumArgs({
+      profileDir: "/tmp/p",
+      displayMode: "auto",
+      platform: "linux",
+      env: { DISPLAY: ":103" },
+    });
+    assert.equal(visibleArgs.includes("--headless=new"), false);
+    assert.equal(visibleArgs.includes("--incognito"), false);
+    assert.equal(visibleArgs.includes("--password-store=basic"), true);
+    assert.equal(visibleArgs.includes("--window-size=1280,900"), true);
+    assert.equal(visibleArgs.includes("--window-position=0,0"), true);
+
+    // Linux without DISPLAY + auto -> headless
+    const linuxNoX11 = resolveDisplayMode({ displayMode: "auto", platform: "linux", env: {} });
+    assert.deepEqual(linuxNoX11, { mode: "auto", visible: false, headless: true });
+
+    const headlessArgs = buildChromiumArgs({
+      profileDir: "/tmp/p",
+      displayMode: "auto",
+      platform: "linux",
+      env: {},
+    });
+    assert.equal(headlessArgs.includes("--headless=new"), true);
+    assert.equal(headlessArgs.includes("--password-store=basic"), true);
+    assert.equal(headlessArgs.includes("--window-position=0,0"), false);
+
+    // macOS/Windows auto -> headless; explicit visible -> visible
+    assert.equal(resolveDisplayMode({ displayMode: "auto", platform: "darwin", env: { DISPLAY: ":0" } }).visible, false);
+    assert.equal(resolveDisplayMode({ displayMode: "visible", platform: "darwin", env: {} }).visible, true);
+    assert.equal(resolveDisplayMode({ displayMode: "headless", platform: "linux", env: { DISPLAY: ":103" } }).visible, false);
+
+    // Env forwarding keeps X11 variables and drops unrelated secrets
+    const childEnv = buildChromiumEnv({
+      platform: "linux",
+      env: {
+        PATH: "/usr/bin",
+        HOME: "/home/test",
+        DISPLAY: ":103",
+        XAUTHORITY: "/tmp/.Xauth",
+        XDG_RUNTIME_DIR: "/run/user/1000",
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus",
+        LANG: "en_US.UTF-8",
+        OPENAI_API_KEY: "sk-secret-do-not-leak",
+      },
+    });
+    assert.equal(childEnv.DISPLAY, ":103");
+    assert.equal(childEnv.XAUTHORITY, "/tmp/.Xauth");
+    assert.equal(childEnv.XDG_RUNTIME_DIR, "/run/user/1000");
+    assert.equal(childEnv.DBUS_SESSION_BUS_ADDRESS, "unix:path=/run/user/1000/bus");
+    assert.equal(childEnv.LANG, "en_US.UTF-8");
+    assert.equal(childEnv.OPENAI_API_KEY, undefined);
+  });
 });
 
 describe("Batch step validation & CDP method blocklist", () => {
@@ -282,10 +448,59 @@ describe("BrowserRouter (extension-first, native fallback, trust & vault isolati
         calls.push({ name, input, ctx });
         return { ok: true, via: "native", name, input };
       },
-      status: () => ({ id: "native", name: "Built-in Chromium", kind: "native", available: true, running: false, tabs: 0 }),
+      status: () => ({
+        id: "native",
+        name: "Built-in Chromium",
+        kind: "native",
+        available: true,
+        running: false,
+        tabs: 0,
+        visible: true,
+        persistent: true,
+        displayMode: "auto",
+      }),
     };
     return { native, calls };
   }
+
+  it("returns visible, persistent, default, and supportsCredentialFill metadata in browser_list", async () => {
+    const { ext: extOn } = makeStubExtension(true);
+    const { native } = makeStubNative();
+    const routerBoth = new BrowserRouter({ extension: extOn, nativeEngine: native, nativeEnabled: () => true });
+    const listBoth = await routerBoth.call("browser_list", {});
+    assert.equal(listBoth.browsers.length, 2);
+    const extEntry = listBoth.browsers.find((b) => b.kind === "extension");
+    const natEntry = listBoth.browsers.find((b) => b.kind === "native");
+    assert.equal(extEntry.default, true);
+    assert.equal(extEntry.visible, true);
+    assert.equal(extEntry.persistent, true);
+    assert.equal(extEntry.supportsCredentialFill, true);
+    assert.equal(natEntry.default, false);
+    assert.equal(natEntry.visible, true);
+    assert.equal(natEntry.persistent, true);
+    assert.equal(natEntry.supportsCredentialFill, false);
+
+    const { ext: extOff } = makeStubExtension(false);
+    const routerNativeOnly = new BrowserRouter({ extension: extOff, nativeEngine: native, nativeEnabled: () => true });
+    const listNativeOnly = await routerNativeOnly.call("browser_list", {});
+    assert.equal(listNativeOnly.browsers.length, 1);
+    assert.equal(listNativeOnly.browsers[0].kind, "native");
+    assert.equal(listNativeOnly.browsers[0].default, true);
+  });
+
+  it("supports snapshot: true pass-through on browser_open and browser_navigate for extension", async () => {
+    const { ext, calls } = makeStubExtension(true);
+    const { native } = makeStubNative();
+    const router = new BrowserRouter({ extension: ext, nativeEngine: native, nativeEnabled: () => false });
+
+    const opened = await router.call("browser_open", { url: "https://example.com", snapshot: true, maxChars: 2000 });
+    assert.equal(opened.via, "extension");
+    assert.equal(opened.snapshot.name, "browser_snapshot");
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].input.snapshot, undefined);
+    assert.equal(calls[1].name, "browser_snapshot");
+    assert.equal(calls[1].input.maxChars, 2000);
+  });
 
   it("defaults to paired extension even when nativeBrowser is enabled, and routes explicit browser:'native' to native", async () => {
     const { ext, calls: extCalls } = makeStubExtension(true);
@@ -490,5 +705,214 @@ describe("NativeBrowserEngine live Chromium pipe smoke test", () => {
       await new Promise((r) => server.close(r));
       await rm(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it("persists cookies across close/reopen, returns snapshot: true with form metadata + password redaction, and clears via clearProfile()", { skip: !exe }, async () => {
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), "botkins-persist-test-"));
+    const html = (cookieHeader) => `<!doctype html>
+      <html><head><title>Login Persist</title></head><body>
+        <p id="cookie-status">COOKIE:${cookieHeader || "none"}</p>
+        <form>
+          <label for="user-email">Email</label>
+          <input id="user-email" name="email" type="email" autocomplete="username" />
+          <label for="user-pass">Password</label>
+          <input id="user-pass" name="password" type="password" autocomplete="current-password" value="SecretPass99" />
+        </form>
+      </body></html>`;
+
+    const server = http.createServer((req, res) => {
+      if (req.url === "/set") {
+        res.writeHead(200, {
+          "content-type": "text/html; charset=utf-8",
+          "set-cookie": "botkins_session=persisted42; Path=/; Max-Age=3600; SameSite=Lax",
+        });
+        res.end(html(req.headers.cookie || "setting"));
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(html(req.headers.cookie || ""));
+    });
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    const { port } = server.address();
+
+    const makeEngine = () =>
+      new NativeBrowserEngine({
+        executable: exe,
+        dataDir,
+        displayMode: "headless",
+        persist: true,
+        allowPrivate: true,
+        idleMs: 60_000,
+      });
+
+    let engine = makeEngine();
+    try {
+      assert.equal(engine.status().persistent, true);
+      assert.equal(engine.status().visible, false);
+
+      // Open with snapshot: true and set persistent cookie
+      const opened = await engine.call("browser_open", {
+        url: `http://127.0.0.1:${port}/set`,
+        snapshot: true,
+      });
+      assert.equal(opened.title, "Login Persist");
+      assert.ok(opened.snapshot, "browser_open(snapshot: true) should include snapshot");
+      const emailEl = opened.snapshot.elements.find((e) => e.id === "user-email");
+      assert.ok(emailEl);
+      assert.equal(emailEl.inputName, "email");
+      assert.equal(emailEl.inputType, "email");
+      assert.equal(emailEl.autocomplete, "username");
+      assert.equal(emailEl.fieldKey, "email");
+
+      const passEl = opened.snapshot.elements.find((e) => e.id === "user-pass");
+      assert.ok(passEl);
+      assert.equal(passEl.inputName, "password");
+      assert.equal(passEl.inputType, "password");
+      assert.equal(passEl.autocomplete, "current-password");
+      assert.equal(passEl.fieldKey, "password");
+      assert.equal(passEl.hasValue, true);
+      assert.equal("value" in passEl, false);
+      assert.equal(opened.snapshot.interactiveTree.includes("SecretPass99"), false);
+
+      // Close Chromium completely and relaunch against the same persistent dataDir
+      await engine.close();
+      assert.equal(existsSync(path.join(dataDir, "browser-profile", "default")), true);
+
+      engine = makeEngine();
+      const reopened = await engine.call("browser_open", {
+        url: `http://127.0.0.1:${port}/check`,
+        snapshot: true,
+      });
+      assert.match(reopened.snapshot.text, /COOKIE:.*botkins_session=persisted42/);
+
+      // navigate with snapshot: true
+      const nav = await engine.call("browser_navigate", {
+        tabId: reopened.tabId,
+        url: `http://127.0.0.1:${port}/check?again=1`,
+        snapshot: true,
+      });
+      assert.ok(nav.snapshot);
+      assert.match(nav.snapshot.text, /COOKIE:.*botkins_session=persisted42/);
+
+      // clearProfile() stops Chromium and wipes the persistent profile folder
+      const cleared = await engine.clearProfile();
+      assert.equal(cleared.cleared, true);
+      assert.equal(engine.status().running, false);
+      assert.equal(existsSync(path.join(dataDir, "browser-profile", "default")), false);
+
+      // Reopen after clearProfile -> cookie is gone
+      const fresh = await engine.call("browser_open", {
+        url: `http://127.0.0.1:${port}/check`,
+        snapshot: true,
+      });
+      assert.match(fresh.snapshot.text, /COOKIE:none/);
+    } finally {
+      await engine.close();
+      await new Promise((r) => server.close(r));
+      await rm(dataDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("NativeBrowserEngine lifecycle and CDP cleanup", () => {
+  it("waits for an in-flight close() before ensureStarted() launches a new Chromium process", async () => {
+    const events = [];
+    let releaseFirstExit;
+    const firstExitPromise = new Promise((resolve) => {
+      releaseFirstExit = resolve;
+    });
+
+    const engine = new NativeBrowserEngine({
+      executable: "/fake/chromium",
+      persist: true,
+      dataDir: await mkdtemp(path.join(os.tmpdir(), "botkins-race-test-")),
+      idleMs: 60_000,
+    });
+
+    const fakeCdp = {
+      closed: false,
+      async send(method) {
+        events.push(`cdp:${method}`);
+        return {};
+      },
+      close() {
+        this.closed = true;
+        events.push("cdp:close");
+      },
+    };
+    const fakeChild = {
+      exitCode: null,
+      signalCode: null,
+      killed: false,
+      kill() {},
+    };
+    engine.cdp = fakeCdp;
+    engine.child = fakeChild;
+    engine.childExitPromise = firstExitPromise;
+    engine.profilePersistent = true;
+
+    let launchCount = 0;
+    engine._launch = async () => {
+      launchCount += 1;
+      events.push(`launch:${launchCount}`);
+      engine.cdp = { closed: false };
+    };
+
+    try {
+      const close1 = engine.close();
+      const close2 = engine.close();
+      assert.equal(engine.closing !== null, true);
+
+      const startPromise = engine.ensureStarted();
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(launchCount, 0, "ensureStarted must not spawn while close() is still awaiting child exit");
+
+      fakeChild.exitCode = 0;
+      events.push("child:exited");
+      releaseFirstExit();
+
+      await Promise.all([close1, close2, startPromise]);
+      assert.equal(launchCount, 1);
+      assert.equal(engine.closing, null);
+      assert.ok(events.indexOf("child:exited") < events.indexOf("launch:1"));
+    } finally {
+      await rm(engine.dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it("releases remote objectId in readFormControlMetadata even when callFunctionOn fails", async () => {
+    const released = [];
+    const cdp = {
+      async send(method, params) {
+        if (method === "DOM.describeNode") {
+          return {
+            node: {
+              localName: "input",
+              attributes: ["type", "password", "name", "pass", "id", "pw"],
+            },
+          };
+        }
+        if (method === "DOM.resolveNode") {
+          return { object: { objectId: `obj-${params.backendNodeId}` } };
+        }
+        if (method === "Runtime.callFunctionOn") {
+          if (params.objectId === "obj-2") throw new Error("detached node");
+          return { result: { value: true } };
+        }
+        if (method === "Runtime.releaseObject") {
+          released.push(params.objectId);
+          return {};
+        }
+        return {};
+      },
+    };
+
+    const meta = await readFormControlMetadata(cdp, "sess-1", [
+      { role: { value: "textbox" }, backendDOMNodeId: 1 },
+      { role: { value: "textbox" }, backendDOMNodeId: 2 },
+    ]);
+    assert.equal(meta.get(1)?.hasValue, true);
+    assert.equal(meta.get(2)?.hasValue, undefined);
+    assert.deepEqual(released.sort(), ["obj-1", "obj-2"]);
   });
 });

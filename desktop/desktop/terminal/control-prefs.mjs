@@ -60,6 +60,8 @@ export const PREFERENCES = {
   teamwork: switches("Bots may ask each other for help from a chat"),
   selfImprovement: switches("Bots learn from your corrections and their own failures (each bot's own switch is `botkins bots learning`)"),
   nativeBrowser: switches("Allow interactive owner chats to use the built-in isolated Chromium browser"),
+  nativeBrowserDisplay: choice(["auto", "visible", "headless"], "How the built-in Chromium browser displays: auto (visible on Linux X11 Screen, headless elsewhere), visible, or headless"),
+  nativeBrowserPersist: switches("Keep cookies, logins, and site data in Botkins' built-in Chromium profile across restarts"),
   deviceSimulators: switches("Allow running, viewing, and controlling local and paired Node Host iOS Simulators and Android Emulators"),
   deviceSimulatorAgentControl: switches("Allow attended owner-chat bots to inspect, screenshot, and send input to running device simulators"),
   selfImprovementMaxChanges: { type: "count", min: 1, max: 10, about: "Changes one self-improvement review may make, for bots without their own number (`botkins bots learning <bot> --max-changes`): 1 to 10, or default (3)" },
@@ -378,6 +380,10 @@ export function prefsApi({ workspace, handlers }) {
       await handlers.clearCache();
       return { cleared: true, ...(await handlers.cacheInfo()) };
     },
+
+    // ── Built-in browser profile ──
+    /** Stops the built-in Chromium browser if running and deletes its persistent profile data. */
+    "browser.clearProfile": () => handlers.clearNativeBrowserProfile(),
 
     // ── Workspace storage & pruning ──
     "workspace.stats": () => handlers.workspaceStats(),

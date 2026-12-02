@@ -6,12 +6,18 @@ import { isRelayHost } from "@/link/relay";
 import { useCapability, useOnline, usePart, useSettings } from "@/state/hooks";
 import { api, attempt, unpair, wake } from "@/state/link";
 import { useApp } from "@/state/store";
-import { Badge, brand, Button, Group, IconTile, Label, Mascot, Page, radius, Row, space, T, tint, useTheme } from "@/ui";
+import { Badge, brand, Button, Group, IconTile, Label, Mascot, Page, radius, Row, Segmented, space, T, tint, useTheme } from "@/ui";
 import { ScreenAccess } from "@/features/remote/ScreenAccess";
 import { AppUpdates } from "./AppUpdates";
 import { megabytes } from "./computer";
 import { Devices } from "./Devices";
 import { capitalize, InfoRow, LINK_STATUS, linkLabel, useHeld } from "./shared";
+
+const NATIVE_BROWSER_DISPLAY_OPTIONS: { value: "auto" | "visible" | "headless"; label: string }[] = [
+  { value: "auto", label: "Auto" },
+  { value: "visible", label: "Visible" },
+  { value: "headless", label: "Headless" },
+];
 
 /**
  * Settings › General › Background on the computer: keep running with the window closed, and start
@@ -28,6 +34,11 @@ function Background({ name }: { name: string }) {
   const hasNativeBrowser = useCapability("native-browser-v1");
   const [nativeBrowser, setNativeBrowserBusy] = useState<boolean | null>(null);
   const nativeBrowserOn = nativeBrowser ?? settings?.nativeBrowser === true;
+  const [nativeDisplay, setNativeDisplayBusy] = useState<"auto" | "visible" | "headless" | null>(null);
+  const nativeDisplayMode = nativeDisplay ?? settings?.nativeBrowserDisplay ?? "auto";
+  const [nativePersist, setNativePersistBusy] = useState<boolean | null>(null);
+  const nativePersistOn = nativePersist ?? settings?.nativeBrowserPersist !== false;
+  const [clearingBrowser, setClearingBrowser] = useState(false);
   // An older computer has no such setting.
   if (!background) return null;
   // The computer puts a choice back when the system refuses it, and says why; the switch then shows what it kept.
@@ -52,6 +63,40 @@ function Background({ name }: { name: string }) {
       setNativeBrowserBusy(null);
     }
   };
+  const selectNativeDisplay = async (next: "auto" | "visible" | "headless") => {
+    if (next === nativeDisplayMode) return;
+    setNativeDisplayBusy(next);
+    try {
+      await api.setPreferences({ nativeBrowserDisplay: next });
+    } catch {
+      // Revert optimistic state on failure
+    } finally {
+      setNativeDisplayBusy(null);
+    }
+  };
+  const toggleNativePersist = async (next: boolean) => {
+    setNativePersistBusy(next);
+    try {
+      await api.setPreferences({ nativeBrowserPersist: next });
+    } catch {
+      // Revert optimistic state on failure
+    } finally {
+      setNativePersistBusy(null);
+    }
+  };
+  const confirmClearBrowserData = () => {
+    Alert.alert("Clear built-in browser data?", "This signs out of sites and deletes cookies stored in Botkins' built-in browser.", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Clear data",
+        style: "destructive",
+        onPress: () => {
+          setClearingBrowser(true);
+          void attempt(api.clearNativeBrowserProfile(), "Built-in browser data cleared.").finally(() => setClearingBrowser(false));
+        },
+      },
+    ]);
+  };
   return (
     <View>
       <Label>{"Botkins on " + name}</Label>
@@ -62,7 +107,45 @@ function Background({ name }: { name: string }) {
         {hasNativeBrowser && (
           <Row leading={<IconTile icon={Globe} color={colors.ink2} />} title="Built-in browser on this computer" titleLines={2} subtitle="Let interactive owner-chat bots browse public web pages in an isolated Chromium instance" subtitleLines={3} toggled={nativeBrowserOn} disabled={!online || nativeBrowser !== null} onToggle={(next) => void toggleNativeBrowser(next)} />
         )}
+        {hasNativeBrowser && nativeBrowserOn && (
+          <Row
+            leading={<IconTile icon={HardDrive} color={colors.ink2} />}
+            title="Keep cookies and logins"
+            titleLines={2}
+            subtitle="Saved inside Botkins only; your personal browser profile is never touched"
+            subtitleLines={2}
+            toggled={nativePersistOn}
+            disabled={!online || nativePersist !== null}
+            onToggle={(next) => void toggleNativePersist(next)}
+          />
+        )}
+        {hasNativeBrowser && nativeBrowserOn && (
+          <Row
+            leading={<IconTile icon={Eraser} color={colors.ink2} />}
+            title="Clear built-in browser data"
+            subtitle="Sign out of sites and delete Botkins' built-in Chromium profile"
+            subtitleLines={2}
+            disabled={!online || clearingBrowser}
+            onPress={confirmClearBrowserData}
+          />
+        )}
       </Group>
+      {hasNativeBrowser && nativeBrowserOn && (
+        <View style={{ gap: space.sm, paddingTop: space.md }}>
+          <Label>Built-in browser display</Label>
+          <Segmented
+            options={NATIVE_BROWSER_DISPLAY_OPTIONS}
+            value={nativeDisplayMode}
+            onChange={(next) => {
+              if (!online || nativeDisplay !== null) return;
+              void selectNativeDisplay(next);
+            }}
+          />
+          <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
+            Auto shows Chromium on Linux X11 Screen and runs headless on desktop.
+          </T>
+        </View>
+      )}
       <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs, paddingTop: space.sm }}>
         These change the app on your computer, not on this phone.
       </T>

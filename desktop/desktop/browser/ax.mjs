@@ -21,9 +21,35 @@ export const INTERACTIVE_ROLES = new Set([
   "treeitem",
 ]);
 
+export const FORM_CONTROL_ROLES = new Set([
+  "textbox",
+  "searchbox",
+  "combobox",
+  "listbox",
+  "checkbox",
+  "radio",
+  "switch",
+  "spinbutton",
+  "slider",
+]);
+
+const AUTOCOMPLETE_MODIFIERS = new Set([
+  "on",
+  "off",
+  "webauthn",
+  "shipping",
+  "billing",
+  "home",
+  "work",
+  "mobile",
+  "fax",
+  "pager",
+]);
+
 const MAX_ELEMENTS = 180;
 const MAX_NAME_LEN = 120;
 const MAX_VALUE_LEN = 120;
+const MAX_META_LEN = 128;
 
 function cleanText(value, max = MAX_NAME_LEN) {
   if (typeof value !== "string") return "";
@@ -37,11 +63,112 @@ function axProp(node, name) {
   return hit?.value?.value;
 }
 
+/** Extracts the semantic token from an HTML autocomplete attribute (e.g. "section-login username" -> "username"). */
+export function parseAutocompleteToken(raw) {
+  if (!raw) return "";
+  const tokens = String(raw).trim().toLowerCase().split(/\s+/).filter(Boolean);
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    const tok = tokens[i];
+    if (tok.startsWith("section-") || AUTOCOMPLETE_MODIFIERS.has(tok)) continue;
+    return /^[a-z_][a-z0-9_.-]{0,127}$/.test(tok) ? tok : "";
+  }
+  return "";
+}
+
+function parseDomAttributes(attrs) {
+  const map = {};
+  if (!Array.isArray(attrs)) return map;
+  for (let i = 0; i + 1 < attrs.length; i += 2) {
+    const key = String(attrs[i] || "").toLowerCase();
+    if (key) map[key] = String(attrs[i + 1] ?? "");
+  }
+  return map;
+}
+
+function lookupDomMeta(domMeta, backendNodeId) {
+  if (!domMeta) return null;
+  if (domMeta instanceof Map) return domMeta.get(backendNodeId) ?? null;
+  if (typeof domMeta === "object") return domMeta[backendNodeId] ?? domMeta[String(backendNodeId)] ?? null;
+  return null;
+}
+
+/**
+ * Reads DOM metadata (tag, inputType, inputName, id, autocomplete, and boolean password hasValue)
+ * for candidate form-control backendNodeIds via CDP without ever returning raw password values.
+ */
+export async function readFormControlMetadata(cdp, sessionId, axNodes, { signal } = {}) {
+  const nodes = Array.isArray(axNodes) ? axNodes : [];
+  const candidateIds = [];
+  const seen = new Set();
+  for (const node of nodes) {
+    if (candidateIds.length >= MAX_ELEMENTS) break;
+    if (!node || node.ignored) continue;
+    const role = String(node.role?.value || "").toLowerCase();
+    if (!FORM_CONTROL_ROLES.has(role) && role !== "password") continue;
+    const backendNodeId = node.backendDOMNodeId;
+    if (!Number.isInteger(backendNodeId) || backendNodeId <= 0 || seen.has(backendNodeId)) continue;
+    seen.add(backendNodeId);
+    candidateIds.push(backendNodeId);
+  }
+
+  const domMeta = new Map();
+  if (!candidateIds.length) return domMeta;
+
+  await Promise.all(
+    candidateIds.map(async (backendNodeId) => {
+      try {
+        const res = await cdp.send("DOM.describeNode", { backendNodeId }, { sessionId, signal, timeoutMs: 2500 });
+        const domNode = res?.node;
+        if (!domNode) return;
+        const tag = String(domNode.localName || domNode.nodeName || "").toLowerCase();
+        const attrs = parseDomAttributes(domNode.attributes);
+        const inputType = tag === "input" ? (attrs.type || "text").trim().toLowerCase() : "";
+        const entry = {
+          tag,
+          ...(inputType && { inputType }),
+          ...(attrs.name && { inputName: attrs.name.trim() }),
+          ...(attrs.id && { id: attrs.id.trim() }),
+          ...(attrs.autocomplete && { autocomplete: attrs.autocomplete.trim() }),
+        };
+        if (inputType === "password") {
+          let objectId = null;
+          try {
+            const resolved = await cdp.send("DOM.resolveNode", { backendNodeId }, { sessionId, signal, timeoutMs: 1500 });
+            objectId = resolved?.object?.objectId ?? null;
+            if (objectId) {
+              const check = await cdp.send(
+                "Runtime.callFunctionOn",
+                {
+                  objectId,
+                  functionDeclaration: "function() { return Boolean(this && typeof this.value === 'string' && this.value.length > 0); }",
+                  returnByValue: true,
+                },
+                { sessionId, signal, timeoutMs: 1500 },
+              );
+              if (check?.result?.value === true) entry.hasValue = true;
+            }
+          } catch {
+            // Best-effort password fill check; never fail snapshot on one node.
+          } finally {
+            if (objectId) {
+              await cdp.send("Runtime.releaseObject", { objectId }, { sessionId, timeoutMs: 1000 }).catch(() => {});
+            }
+          }
+        }
+        domMeta.set(backendNodeId, entry);
+      } catch {}
+    }),
+  );
+
+  return domMeta;
+}
+
 /**
  * Formats a CDP `Accessibility.getFullAXTree` response into compact interactive elements
- * with stable `e1`, `e2`, ... refs, `*` new-element markers, and `backendNodeId` lookup map.
+ * with stable `e1`, `e2`, ... refs, `*` new-element markers, form metadata, password redaction,
+ * and `backendNodeId` lookup map.
  */
-export function buildCompactAxState(axNodes, { prevRefKeys = null, maxElements = MAX_ELEMENTS } = {}) {
+export function buildCompactAxState(axNodes, { prevRefKeys = null, maxElements = MAX_ELEMENTS, domMeta = null } = {}) {
   const nodes = Array.isArray(axNodes) ? axNodes : [];
   const elements = [];
   const refMap = new Map();
@@ -52,18 +179,44 @@ export function buildCompactAxState(axNodes, { prevRefKeys = null, maxElements =
     if (elements.length >= maxElements) break;
     if (!node || node.ignored) continue;
     const role = String(node.role?.value || "").toLowerCase();
-    if (!INTERACTIVE_ROLES.has(role)) continue;
+    if (!INTERACTIVE_ROLES.has(role) && role !== "password") continue;
     const backendNodeId = node.backendDOMNodeId;
     if (!Number.isInteger(backendNodeId) || backendNodeId <= 0) continue;
     if (axProp(node, "hidden") === true) continue;
 
+    const meta = lookupDomMeta(domMeta, backendNodeId) || node.domMeta || null;
+    const tag = String(meta?.tag || "").trim().toLowerCase();
+    const rawInputType = String(meta?.inputType ?? meta?.type ?? axProp(node, "inputType") ?? "").trim().toLowerCase();
+    const rawName = String(meta?.inputName ?? meta?.name ?? axProp(node, "name") ?? "").trim().slice(0, MAX_META_LEN);
+    const rawId = String(meta?.id ?? axProp(node, "id") ?? "").trim().slice(0, MAX_META_LEN);
+    const rawAc = String(meta?.autocomplete ?? axProp(node, "autocomplete") ?? "").trim();
+    const acToken = parseAutocompleteToken(rawAc).slice(0, MAX_META_LEN);
+
+    const isPassword =
+      rawInputType === "password" ||
+      axProp(node, "protected") === true ||
+      role === "password";
+    const inputType = (rawInputType || (isPassword ? "password" : tag === "input" ? "text" : "")).slice(0, MAX_META_LEN);
+    const isFormControl =
+      tag === "input" ||
+      tag === "textarea" ||
+      tag === "select" ||
+      FORM_CONTROL_ROLES.has(role) ||
+      isPassword;
+
+    const cleanId = rawId && !rawId.startsWith("_") ? rawId : "";
+    const fieldKey = isFormControl
+      ? (rawName || cleanId || acToken || rawId || (tag === "input" && inputType ? inputType : tag || inputType)).slice(0, MAX_META_LEN)
+      : "";
+
     const name = cleanText(node.name?.value ?? "", MAX_NAME_LEN);
-    const value = cleanText(
+    const rawValStr =
       typeof node.value?.value === "string" || typeof node.value?.value === "number"
         ? String(node.value.value)
-        : "",
-      MAX_VALUE_LEN,
-    );
+        : "";
+    const value = isPassword ? "" : cleanText(rawValStr, MAX_VALUE_LEN);
+    const hasValue = isPassword && (rawValStr.length > 0 || meta?.hasValue === true);
+
     const disabled = axProp(node, "disabled") === true;
     const focused = axProp(node, "focused") === true;
     const checked = axProp(node, "checked");
@@ -73,7 +226,7 @@ export function buildCompactAxState(axNodes, { prevRefKeys = null, maxElements =
     const description = cleanText(node.description?.value ?? "", 80);
 
     // Skip unnamed, valueless decorative option/link noise.
-    if (!name && !value && (role === "link" || role === "option" || role === "menuitem")) continue;
+    if (!name && !value && !hasValue && (role === "link" || role === "option" || role === "menuitem")) continue;
 
     const baseKey = `${role}|${name}`;
     const nth = (keyCounts.get(baseKey) || 0) + 1;
@@ -89,6 +242,12 @@ export function buildCompactAxState(axNodes, { prevRefKeys = null, maxElements =
       role,
       ...(name && { name }),
       ...(value && { value }),
+      ...(hasValue && { hasValue: true }),
+      ...(isFormControl && fieldKey && { fieldKey }),
+      ...(isFormControl && rawName && { inputName: rawName }),
+      ...(isFormControl && rawId && { id: rawId }),
+      ...(isFormControl && acToken && { autocomplete: acToken }),
+      ...(isFormControl && inputType && { inputType }),
       ...(description && { description }),
       ...(disabled && { disabled: true }),
       ...(focused && { focused: true }),
@@ -114,7 +273,10 @@ export function buildCompactAxState(axNodes, { prevRefKeys = null, maxElements =
     const parts = [`${prefix}[${el.ref}] ${el.role}`];
     if (el.name) parts.push(JSON.stringify(el.name));
     const flags = [];
+    if (el.inputType) flags.push(`type=${el.inputType}`);
+    if (el.fieldKey) flags.push(`field=${el.fieldKey}`);
     if (el.value) flags.push(`value=${JSON.stringify(el.value)}`);
+    if (el.hasValue) flags.push("hasValue=true");
     if (el.checked !== undefined) flags.push(`checked=${el.checked}`);
     if (el.expanded !== undefined) flags.push(`expanded=${el.expanded}`);
     if (el.selected) flags.push("selected");

@@ -338,6 +338,7 @@ export const WORKSPACE = {
   exportUsageText: cmd("usage export"),
   cacheInfo: cmd("cache show"),
   clearCache: cmd("cache clear"),
+  clearNativeBrowserProfile: cmd("browser clear-profile"),
   workspaceStats: cmd("workspace stats"),
   workspacePrune: cmd("workspace prune"),
   voiceSettings: cmd("voice show"),
@@ -721,6 +722,7 @@ export const CHANGES = {
   // its new value is one of a few fixed words, so its line has it ("approval to all", "teamwork to on"). A failure has the key only.
   "preferences.set": (args, value) => fixedWord(value?.key, value?.value) ?? value?.key ?? (typeof args?.[0] === "string" && /^[A-Za-z][A-Za-z.]{0,39}$/.test(args[0]) ? args[0] : null),
   "cache.clear": null,
+  "browser.clearProfile": null,
   "workspace.prune": (args, value) => (value ? (value.dryRun ? "dry-run" : `${value.mode} (${value.affectedCount} runs)`) : args?.[0]?.dryRun ? "dry-run" : args?.[0]?.mode ?? null),
   // The tool, and the level that it has now (off, read or interact: a Mac tool's level says what bots may do on this computer). A failure has the tool only.
   "macTools.set": (args, value) => (["imessage", "mail"].includes(value?.tool) && ["off", "read", "interact"].includes(value.levels?.[value.tool]) ? value.tool + " to " + value.levels[value.tool] : value?.tool ?? (["imessage", "mail"].includes(args?.[0]) ? args[0] : null)),

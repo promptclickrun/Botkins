@@ -157,9 +157,39 @@
   justify-content: space-between;
   gap: 12px;
 }
-.access-cua-perm-row > span {
+.access-cua-perm-row > span,
+.access-cua-label {
   display: grid;
   gap: 2px;
+}
+.access-cua-label {
+  cursor: pointer;
+}
+.access-cua-card .segmented {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  padding: 3px;
+  gap: 2px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  flex-shrink: 0;
+}
+.access-cua-card .segmented button {
+  border-radius: 6px;
+  padding: 3px 10px;
+  min-height: 28px;
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 400;
+  color: var(--muted);
+  white-space: nowrap;
+  box-shadow: none;
+}
+.access-cua-card .segmented button[aria-pressed="true"] {
+  background: var(--raised);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 12%, transparent);
 }
 .access-cua-perm-row strong {
   font-size: calc(13px * var(--text-scale));
