@@ -678,7 +678,8 @@ export function secureFillIsolatedFn(payload, ...resolvedNodes) {
               USERNAME_NAME_RE.test(c.name || c.rawName || "") ||
               USERNAME_NAME_RE.test(c.id || c.rawId || ""),
           ),
-          pool,
+          // Allow an unnamed text fallback only when it is the sole text input inside matchedPw's own <form>.
+          ...(formPool.length === 1 ? [formPool] : []),
         ];
         for (const matches of tiers) {
           if (matches.length === 0) continue;

@@ -398,6 +398,8 @@ export async function fillPageFields(send, plan, values, signal, options = {}) {
       ...(f.id && { id: f.id }),
       ...(f.selector && { selector: f.selector }),
       ...(f.kind && { kind: f.kind }),
+      ...(f.source && { source: f.source }),
+      ...(f.autoMap === true && { autoMap: true }),
       value: values?.[f.key],
     }));
     const filled = await callInPage(send, secureFillIsolatedFn, [{
@@ -405,16 +407,54 @@ export async function fillPageFields(send, plan, values, signal, options = {}) {
       expectedOrigin,
       docToken: plan.document?.token ?? null,
       fields: fillFields,
+      ...(plan.autoMap === true && { autoMap: true }),
       submit: plan.submit ?? null,
       requireVisible: true,
-      strictAllFields: true,
+      strictAllFields: plan.autoMap !== true,
       allowFormlessSubmit: Boolean(guard),
     }], signal);
     if (!filled || filled.ok !== true) {
-      if (filled && typeof filled === "object" && filled.reason === "destination-denied") {
-        throw new Error("Refused to deliver credentials: effective submit destination is outside the approved HTTPS origin.");
+      const code = filled && typeof filled === "object" ? (filled.secureCode || filled.reason || "fill_failed") : "fill_failed";
+      const fieldKeys = Array.isArray(filled?.availableFieldKeys) ? filled.availableFieldKeys : [];
+      if (code === "destination-denied") {
+        const err = new Error("Refused to deliver credentials: effective submit destination is outside the approved HTTPS origin.");
+        err.secureCode = "cross_site_action";
+        throw err;
       }
-      throw new Error(plan.submit ? "The requested fields or submit button are unavailable." : "The requested fields are unavailable.");
+      if (code === "ambiguous_field") {
+        const role = filled.ambiguousRole || "login";
+        const err = new Error(
+          fieldKeys.length
+            ? `Refused auto-mapped credential fill: multiple ${role} inputs match. Specify explicit fields using one of: ${fieldKeys.join(", ")}.`
+            : `Refused auto-mapped credential fill: multiple ${role} inputs match. Specify explicit fields.`,
+        );
+        err.secureCode = "ambiguous_field";
+        err.fieldKeys = fieldKeys;
+        throw err;
+      }
+      if (code === "no_matching_field") {
+        const err = new Error(
+          fieldKeys.length
+            ? `Refused auto-mapped credential fill: no matching login input found. Available field keys: ${fieldKeys.join(", ")}.`
+            : "Refused auto-mapped credential fill: no matching login input found.",
+        );
+        err.secureCode = "no_matching_field";
+        err.fieldKeys = fieldKeys;
+        throw err;
+      }
+      if (code === "password_type_mismatch") {
+        const err = new Error("Refused secure fill: a password value can only be filled into a password input.");
+        err.secureCode = "password_type_mismatch";
+        throw err;
+      }
+      if (code === "type_mismatch") {
+        const err = new Error("Refused secure fill: target element type does not match the requested field kind.");
+        err.secureCode = "type_mismatch";
+        throw err;
+      }
+      const err = new Error(plan.submit ? "The requested fields or submit button are unavailable." : "The requested fields are unavailable.");
+      if (code && code !== "fill_failed") err.secureCode = code;
+      throw err;
     }
     if (guard) {
       const blocked = await guard.waitForBlock(settleMs, signal);
@@ -428,6 +468,15 @@ export async function fillPageFields(send, plan, values, signal, options = {}) {
         keepActive = true;
       }
     }
+    return {
+      filled: Array.isArray(filled.filled) ? filled.filled : [],
+      missing: Array.isArray(filled.missing) ? filled.missing : [],
+      ...(typeof filled.stepHint === "string" && filled.stepHint && { stepHint: filled.stepHint }),
+      ...(plan.submit && {
+        submitted: Boolean(filled.submitted),
+        ...(filled.submitRefused && { submitRefused: filled.submitRefused }),
+      }),
+    };
   } finally {
     if (guard && !keepActive) await guard.detach();
   }
@@ -454,7 +503,7 @@ export async function fillSecurePage(guest, plan, values, signal) {
       }
     : undefined;
   try {
-    await fillPageFields(debuggerApi.sendCommand.bind(debuggerApi), plan, values, signal, { subscribe });
+    return await fillPageFields(debuggerApi.sendCommand.bind(debuggerApi), plan, values, signal, { subscribe });
   } finally {
     if (!guest.isDestroyed() && debuggerApi.isAttached()) debuggerApi.detach();
   }

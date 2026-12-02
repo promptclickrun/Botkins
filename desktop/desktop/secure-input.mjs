@@ -2045,7 +2045,7 @@ export class SecureInputs {
                   chatId: chat.id,
                   botId: bot.id,
                 };
-                if (extensionTarget) {
+                if (isPageOp) {
                   plan.fields = fieldPlan.map((f) => ({
                     key: f.key,
                     ...(f.name && { name: f.name }),
@@ -2075,7 +2075,7 @@ export class SecureInputs {
                   trustedExecDirs: this.trustedExecDirs,
                   settings: typeof this.settings === "function" ? this.settings() : this.settings,
                 });
-                if (extensionTarget) {
+                if (extensionTarget || (isPageOp && result && typeof result === "object")) {
                   const allowedKeys = plan.fields.flatMap((f) => [f.key, f.name, f.id, f.ref, f.selector].filter(Boolean));
                   const { applied: _applied, ...outcome } = extensionOutcome(result, allowedKeys, Boolean(submitSpec));
                   result = outcome;

@@ -1299,3 +1299,209 @@ test(
   },
 );
 
+test(
+  "secureFill fail-closed autoMap parity: single-screen, 2-step stepHint, step-2 header search isolation, non-login no_matching_field, ambiguous_field, masquerading password, and TOTP",
+  { skip: !chromeBin ? "Chromium/Chrome not installed" : false },
+  async () => {
+    const driverCode = readFileSync(driverBundlePath, "utf8");
+    const server = http.createServer((req, res) => {
+      const path = (req.url || "/").split("?")[0];
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      if (path === "/single") {
+        res.end(`<!doctype html><html><body>
+          <form id="f">
+            <input id="acct_id" name="session_key" type="text">
+            <input id="pw" name="secret_pass" type="password">
+          </form>
+        </body></html>`);
+        return;
+      }
+      if (path === "/step1") {
+        res.end(`<!doctype html><html><body>
+          <input id="ident" name="identifier" type="email" autocomplete="username">
+        </body></html>`);
+        return;
+      }
+      if (path === "/step2-search") {
+        res.end(`<!doctype html><html><body>
+          <header><input id="q" name="q" type="text" placeholder="Search"></header>
+          <form id="pw-form">
+            <input id="pw" name="passwd" type="password">
+          </form>
+        </body></html>`);
+        return;
+      }
+      if (path === "/non-login") {
+        res.end(`<!doctype html><html><body>
+          <input id="q" name="q" type="text" placeholder="Search">
+        </body></html>`);
+        return;
+      }
+      if (path === "/ambiguous") {
+        res.end(`<!doctype html><html><body>
+          <input id="e1" name="primary_email" type="email" autocomplete="username">
+          <input id="e2" name="backup_email" type="email" autocomplete="username">
+          <input id="pw" name="password" type="password">
+        </body></html>`);
+        return;
+      }
+      if (path === "/masquerade") {
+        res.end(`<!doctype html><html><body>
+          <input id="e1" name="email" type="email">
+          <input id="fake" name="password" type="text" autocomplete="current-password">
+        </body></html>`);
+        return;
+      }
+      if (path === "/totp") {
+        res.end(`<!doctype html><html><body>
+          <input id="otp" name="mfa_code" type="text" autocomplete="one-time-code">
+        </body></html>`);
+        return;
+      }
+      if (path === "/totp-ambiguous") {
+        res.end(`<!doctype html><html><body>
+          <input id="otp1" name="code_a" type="text" autocomplete="one-time-code">
+          <input id="otp2" name="code_b" type="text" autocomplete="one-time-code">
+        </body></html>`);
+        return;
+      }
+      res.end("<!doctype html><html><body>ok</body></html>");
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address();
+    const origin = `http://127.0.0.1:${port}`;
+    const browser = await launchChromium(chromeBin);
+    const SECRET = "ExtAutoMapSecret!8821";
+    const runPage = async (pagePath, payload) => {
+      await browser.navigate(`${origin}${pagePath}`);
+      const { frameTree } = await browser.cdp.send("Page.getFrameTree");
+      const { executionContextId: contextId } = await browser.cdp.send("Page.createIsolatedWorld", {
+        frameId: frameTree.frame.id,
+        worldName: `botkins-automap-${pagePath}`,
+      });
+      await browser.cdp.evalInContext(driverCode, { contextId });
+      const res = await browser.cdp.evalInContext(
+        `window.__botkinsDomDriver.dispatch("secureFill", ${JSON.stringify({
+          origin,
+          allowLocalHttp: true,
+          autoMap: true,
+          ...payload,
+        })})`,
+        { contextId },
+      );
+      return { res, contextId };
+    };
+
+    try {
+      // 1. Single-screen login matched via USERNAME_NAME_RE (session_key) + type="password".
+      {
+        const { res } = await runPage("/single", {
+          fields: [
+            { key: "username", kind: "text", source: "username", autoMap: true, value: "colt@ext.test" },
+            { key: "password", kind: "password", source: "value", autoMap: true, value: SECRET },
+          ],
+        });
+        assert.equal(res.ok, true);
+        assert.deepEqual(res.filled, ["username", "password"]);
+        assert.equal(await browser.cdp.evalInContext("document.getElementById('acct_id').value"), "colt@ext.test");
+        assert.equal(await browser.cdp.evalInContext("document.getElementById('pw').value"), SECRET);
+      }
+
+      // 2. Step-1 email-only returns stepHint without failing.
+      {
+        const { res } = await runPage("/step1", {
+          fields: [
+            { key: "username", kind: "text", source: "username", autoMap: true, value: "colt@ext.test" },
+            { key: "password", kind: "password", source: "value", autoMap: true, value: SECRET },
+          ],
+        });
+        assert.equal(res.ok, true);
+        assert.deepEqual(res.filled, ["username"]);
+        assert.deepEqual(res.missing, []);
+        assert.equal(res.stepHint, "No password input visible; submit/continue then fill password.");
+      }
+
+      // 3. Step-2 password screen with header search box fills ONLY password and leaves search box empty.
+      {
+        const { res } = await runPage("/step2-search", {
+          fields: [
+            { key: "username", kind: "text", source: "username", autoMap: true, value: "colt@ext.test" },
+            { key: "password", kind: "password", source: "value", autoMap: true, value: SECRET },
+          ],
+        });
+        assert.equal(res.ok, true);
+        assert.deepEqual(res.filled, ["password"]);
+        assert.equal(await browser.cdp.evalInContext("document.getElementById('q').value"), "");
+        assert.equal(await browser.cdp.evalInContext("document.getElementById('pw').value"), SECRET);
+      }
+
+      // 4. Non-login page with single text box fails closed with no_matching_field + availableFieldKeys.
+      {
+        const { res } = await runPage("/non-login", {
+          fields: [
+            { key: "username", kind: "text", source: "username", autoMap: true, value: "colt@ext.test" },
+            { key: "password", kind: "password", source: "value", autoMap: true, value: SECRET },
+          ],
+        });
+        assert.equal(res.ok, false);
+        assert.equal(res.code, "no_matching_field");
+        assert.deepEqual(res.availableFieldKeys, ["q"]);
+        assert.equal(await browser.cdp.evalInContext("document.getElementById('q').value"), "");
+      }
+
+      // 5. Ambiguous username inputs fail closed with ambiguous_field + availableFieldKeys.
+      {
+        const { res } = await runPage("/ambiguous", {
+          fields: [
+            { key: "username", kind: "text", source: "username", autoMap: true, value: "colt@ext.test" },
+            { key: "password", kind: "password", source: "value", autoMap: true, value: SECRET },
+          ],
+        });
+        assert.equal(res.ok, false);
+        assert.equal(res.code, "ambiguous_field");
+        assert.equal(res.ambiguousRole, "username");
+        assert.ok(res.availableFieldKeys.includes("primary_email"));
+        assert.ok(res.availableFieldKeys.includes("backup_email"));
+        assert.equal(await browser.cdp.evalInContext("document.getElementById('e1').value"), "");
+        assert.equal(await browser.cdp.evalInContext("document.getElementById('pw').value"), "");
+      }
+
+      // 6. Masquerading password input (type="text" name="password") fails closed with password_type_mismatch.
+      {
+        const { res } = await runPage("/masquerade", {
+          fields: [
+            { key: "username", kind: "text", source: "username", autoMap: true, value: "colt@ext.test" },
+            { key: "password", kind: "password", source: "value", autoMap: true, value: SECRET },
+          ],
+        });
+        assert.equal(res.ok, false);
+        assert.equal(res.code, "password_type_mismatch");
+        assert.equal(await browser.cdp.evalInContext("document.getElementById('fake').value"), "");
+      }
+
+      // 7. TOTP auto-mapping fills autocomplete="one-time-code" and refuses >1 ambiguous code inputs.
+      {
+        const { res } = await runPage("/totp", {
+          fields: [{ key: "totp", kind: "code", source: "totp", autoMap: true, value: "482910" }],
+        });
+        assert.equal(res.ok, true);
+        assert.deepEqual(res.filled, ["totp"]);
+        assert.equal(await browser.cdp.evalInContext("document.getElementById('otp').value"), "482910");
+      }
+      {
+        const { res } = await runPage("/totp-ambiguous", {
+          fields: [{ key: "totp", kind: "code", source: "totp", autoMap: true, value: "482910" }],
+        });
+        assert.equal(res.ok, false);
+        assert.equal(res.code, "ambiguous_field");
+        assert.equal(res.ambiguousRole, "totp");
+        assert.deepEqual(res.availableFieldKeys, ["code_a", "code_b"]);
+      }
+    } finally {
+      await browser.close();
+      server.close();
+    }
+  },
+);
+
+

@@ -1770,6 +1770,7 @@ export function createDomDriver(win = globalThis) {
         candidates.push({
           el,
           ownerDoc,
+          tag,
           name: el.getAttribute("name") || "",
           id: el.id || "",
           autocomplete: parseAutocompleteToken(el.getAttribute("autocomplete")),
@@ -1778,70 +1779,247 @@ export function createDomDriver(win = globalThis) {
         return true;
       });
 
+      const STEP_1_HINT = "No password input visible; submit/continue then fill password.";
+      const USERNAME_NAME_RE = /(?:^|[._-])(user(?:name)?|login|email|e-mail|account|acct|identifier|session_key|userid|member)(?:$|[._-])/i;
+      const PASSWORD_NAME_RE = /(?:^|[._-])(pass(?:word|wd|code)?|pwd|pin|secret)(?:$|[._-])/i;
+      const SAFE_FIELD_KEY_RE = /^[A-Za-z_](?:[A-Za-z0-9_-]|\.(?=[A-Za-z0-9_-])){0,127}$/;
+      const getForm = (el) => el?.form || (typeof el?.closest === "function" ? el.closest("form") : null);
+      const getAvailableFieldKeys = () => {
+        const seen = new Set();
+        const out = [];
+        for (const c of candidates) {
+          const k = c.name || c.id || c.autocomplete || c.type;
+          if (k && SAFE_FIELD_KEY_RE.test(k) && !seen.has(k)) {
+            seen.add(k);
+            out.push(k);
+          }
+        }
+        return out;
+      };
+      const isMasqueradingPassword = (c) => {
+        if (c.type === "password" || c.tag !== "input") return false;
+        return (
+          PASSWORD_NAME_RE.test(c.name) ||
+          PASSWORD_NAME_RE.test(c.id) ||
+          c.autocomplete === "current-password" ||
+          c.autocomplete === "new-password"
+        );
+      };
+
       const missing = [];
       const usedEls = new Set();
-      for (const field of fields) {
-        const key = String(field?.key || "");
-        const lower = key.toLowerCase();
-        const kind = String(field?.kind || "text");
-        const value = typeof field?.value === "string" ? field.value : "";
-        if (!key) continue;
+      let stepHint = "";
 
-        const avail = candidates.filter((c) => !usedEls.has(c.el));
-        let matched = avail.filter((c) => c.name === key);
-        if (matched.length === 0) matched = avail.filter((c) => c.id === key);
-        if (matched.length === 0) matched = avail.filter((c) => c.autocomplete === lower);
-        if (matched.length === 0 && PASSWORD_KEYS.has(lower)) {
-          const acMatch = avail.filter((c) => c.type === "password" && (c.autocomplete === "current-password" || c.autocomplete === "new-password"));
-          if (acMatch.length === 1) matched = acMatch;
-          else {
+      if (opts.autoMap === true) {
+        const validFields = fields.filter((f) => typeof f?.value === "string" && f.value.length > 0);
+        const totpField = validFields.find((f) => f.source === "totp" || f.kind === "code");
+        const usernameField = validFields.find((f) => f.source === "username");
+        const passwordField = validFields.find((f) => f.source === "value" || f.kind === "password");
+
+        if (totpField) {
+          const otpMatches = candidates.filter((c) => c.tag !== "select" && c.autocomplete === "one-time-code");
+          if (otpMatches.length > 1) {
+            return {
+              ok: false,
+              code: "ambiguous_field",
+              ambiguousRole: "totp",
+              availableFieldKeys: getAvailableFieldKeys(),
+              error: "Multiple one-time-code inputs match.",
+            };
+          }
+          if (otpMatches.length === 0) {
+            return {
+              ok: false,
+              code: "no_matching_field",
+              availableFieldKeys: getAvailableFieldKeys(),
+              error: "No matching one-time-code input found.",
+            };
+          }
+          usedEls.add(otpMatches[0].el);
+          resolved.push({
+            key: String(totpField.key || "totp"),
+            kind: String(totpField.kind || "code"),
+            value: totpField.value,
+            el: otpMatches[0].el,
+            ownerDoc: otpMatches[0].ownerDoc,
+          });
+        } else {
+          const pwMatches = passwordField ? candidates.filter((c) => c.type === "password") : [];
+          if (pwMatches.length > 1) {
+            return {
+              ok: false,
+              code: "ambiguous_field",
+              ambiguousRole: "password",
+              availableFieldKeys: getAvailableFieldKeys(),
+              error: "Multiple password inputs match.",
+            };
+          }
+          if (passwordField && pwMatches.length === 0) {
+            const masqueradePw = candidates.filter(isMasqueradingPassword);
+            if (masqueradePw.length > 0) {
+              return {
+                ok: false,
+                code: "password_type_mismatch",
+                availableFieldKeys: getAvailableFieldKeys(),
+                error: "Refused to fill password into a non-password input.",
+              };
+            }
+          }
+
+          const matchedPw = pwMatches.length === 1 ? pwMatches[0] : null;
+          let matchedUser = null;
+
+          if (usernameField) {
+            const allUserPool = candidates.filter(
+              (c) =>
+                c.type !== "password" &&
+                c.tag !== "select" &&
+                c.tag !== "textarea" &&
+                c.autocomplete !== "one-time-code" &&
+                !isMasqueradingPassword(c) &&
+                (c.type === "email" || c.type === "text" || c.type === "tel"),
+            );
+            const pwForm = matchedPw ? getForm(matchedPw.el) : null;
+            const formPool = pwForm ? allUserPool.filter((c) => getForm(c.el) === pwForm) : [];
+            const pool = formPool.length > 0 ? formPool : allUserPool;
+
+            const tiers = [
+              pool.filter((c) => c.autocomplete === "username" || c.autocomplete === "email"),
+              pool.filter((c) => c.type === "email"),
+              pool.filter((c) => USERNAME_NAME_RE.test(c.name) || USERNAME_NAME_RE.test(c.id)),
+              // Allow an unnamed text fallback only when it is the sole text input inside matchedPw's own <form>.
+              ...(formPool.length === 1 ? [formPool] : []),
+            ];
+            for (const matches of tiers) {
+              if (matches.length === 0) continue;
+              if (matches.length > 1) {
+                return {
+                  ok: false,
+                  code: "ambiguous_field",
+                  ambiguousRole: "username",
+                  availableFieldKeys: getAvailableFieldKeys(),
+                  error: "Multiple username inputs match.",
+                };
+              }
+              matchedUser = matches[0];
+              break;
+            }
+          }
+
+          if (matchedUser) {
+            usedEls.add(matchedUser.el);
+            resolved.push({
+              key: String(usernameField.key || "username"),
+              kind: String(usernameField.kind || "text"),
+              value: usernameField.value,
+              el: matchedUser.el,
+              ownerDoc: matchedUser.ownerDoc,
+            });
+          }
+          if (matchedPw && passwordField) {
+            usedEls.add(matchedPw.el);
+            resolved.push({
+              key: String(passwordField.key || "password"),
+              kind: "password",
+              value: passwordField.value,
+              el: matchedPw.el,
+              ownerDoc: matchedPw.ownerDoc,
+            });
+          } else if (matchedUser && !matchedPw && passwordField) {
+            stepHint = STEP_1_HINT;
+          } else if (!matchedUser && !matchedPw) {
+            return {
+              ok: false,
+              code: "no_matching_field",
+              availableFieldKeys: getAvailableFieldKeys(),
+              error: "No matching login input found.",
+            };
+          }
+        }
+      } else {
+        for (const field of fields) {
+          const key = String(field?.key || "");
+          const lower = key.toLowerCase();
+          const kind = String(field?.kind || "text");
+          const value = typeof field?.value === "string" ? field.value : "";
+          if (!key) continue;
+
+          const avail = candidates.filter((c) => !usedEls.has(c.el));
+          if (field?.autoMap === true && (field?.source === "totp" || kind === "code")) {
+            const otpMatches = avail.filter((c) => c.tag !== "select" && c.autocomplete === "one-time-code");
+            if (otpMatches.length > 1) {
+              return {
+                ok: false,
+                code: "ambiguous_field",
+                ambiguousRole: "totp",
+                availableFieldKeys: getAvailableFieldKeys(),
+                error: "Multiple one-time-code inputs match.",
+              };
+            }
+            if (otpMatches.length === 0) {
+              missing.push(key);
+              continue;
+            }
+            usedEls.add(otpMatches[0].el);
+            resolved.push({ key, kind, value, el: otpMatches[0].el, ownerDoc: otpMatches[0].ownerDoc });
+            continue;
+          }
+
+          let matched = avail.filter((c) => c.name === key);
+          if (matched.length === 0) matched = avail.filter((c) => c.id === key);
+          if (matched.length === 0) matched = avail.filter((c) => c.autocomplete === lower);
+          if (matched.length === 0 && PASSWORD_KEYS.has(lower)) {
+            const acMatch = avail.filter((c) => c.type === "password" && (c.autocomplete === "current-password" || c.autocomplete === "new-password"));
+            if (acMatch.length === 1) matched = acMatch;
+            else {
+              const pwOnly = avail.filter((c) => c.type === "password");
+              if (pwOnly.length === 1) matched = pwOnly;
+            }
+          }
+          if (matched.length === 0 && USERNAME_KEYS.has(lower)) {
+            const acMatch = avail.filter((c) => c.type !== "password" && (c.autocomplete === "username" || c.autocomplete === "email"));
+            if (acMatch.length === 1) matched = acMatch;
+            else {
+              const emailOnly = avail.filter((c) => c.type === "email");
+              if (emailOnly.length === 1) matched = emailOnly;
+            }
+          }
+          if (matched.length === 0 && OTP_KEYS.has(lower)) {
+            const acMatch = avail.filter((c) => c.autocomplete === "one-time-code");
+            if (acMatch.length === 1) matched = acMatch;
+          }
+          if (matched.length === 0) {
+            const byType = avail.filter((c) => c.type === lower);
+            if (byType.length === 1) matched = byType;
+          }
+          if (matched.length === 0 && kind === "password") {
             const pwOnly = avail.filter((c) => c.type === "password");
             if (pwOnly.length === 1) matched = pwOnly;
           }
-        }
-        if (matched.length === 0 && USERNAME_KEYS.has(lower)) {
-          const acMatch = avail.filter((c) => c.type !== "password" && (c.autocomplete === "username" || c.autocomplete === "email"));
-          if (acMatch.length === 1) matched = acMatch;
-          else {
-            const emailOnly = avail.filter((c) => c.type === "email");
-            if (emailOnly.length === 1) matched = emailOnly;
+          if (matched.length === 0) {
+            missing.push(key);
+            continue;
           }
-        }
-        if (matched.length === 0 && OTP_KEYS.has(lower)) {
-          const acMatch = avail.filter((c) => c.autocomplete === "one-time-code");
-          if (acMatch.length === 1) matched = acMatch;
-        }
-        if (matched.length === 0) {
-          const byType = avail.filter((c) => c.type === lower);
-          if (byType.length === 1) matched = byType;
-        }
-        if (matched.length === 0 && kind === "password") {
-          const pwOnly = avail.filter((c) => c.type === "password");
-          if (pwOnly.length === 1) matched = pwOnly;
-        }
-        if (matched.length === 0) {
-          missing.push(key);
-          continue;
-        }
 
-        const compatible = matched.find((c) => isSecureFieldTypeCompatible(c.el, kind));
-        if (!compatible) {
-          if (kind === "password") {
+          const compatible = matched.find((c) => isSecureFieldTypeCompatible(c.el, kind));
+          if (!compatible) {
+            if (kind === "password") {
+              return {
+                ok: false,
+                code: "password_type_mismatch",
+                error: `Refused to fill password field "${key}" into a non-password input.`,
+              };
+            }
             return {
               ok: false,
-              code: "password_type_mismatch",
-              error: `Refused to fill password field "${key}" into a non-password input.`,
+              code: "type_mismatch",
+              error: `Refused to fill field "${key}" into an incompatible input type.`,
             };
           }
-          return {
-            ok: false,
-            code: "type_mismatch",
-            error: `Refused to fill field "${key}" into an incompatible input type.`,
-          };
-        }
 
-        usedEls.add(compatible.el);
-        resolved.push({ key, kind, value, el: compatible.el, ownerDoc: compatible.ownerDoc });
+          usedEls.add(compatible.el);
+          resolved.push({ key, kind, value, el: compatible.el, ownerDoc: compatible.ownerDoc });
+        }
       }
 
       // Re-verify this frame's and the top frame's origin immediately before writing values.
@@ -1919,7 +2097,16 @@ export function createDomDriver(win = globalThis) {
       }
 
       const secretActive = filled.length > 0 ? hasActiveSecretFields() : false;
-      return { ok: true, filled, missing, docToken, secretActive, submitted, ...(submitRefused && { submitRefused }) };
+      return {
+        ok: true,
+        filled,
+        missing,
+        docToken,
+        secretActive,
+        submitted,
+        ...(submitRefused && { submitRefused }),
+        ...(stepHint && { stepHint }),
+      };
     } finally {
       for (const item of resolved) {
         item.value = "";

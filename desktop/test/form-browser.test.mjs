@@ -13,6 +13,7 @@ import { BrowserRouter } from "../desktop/browser/router.mjs";
 import { Credentials } from "../desktop/link/credentials.mjs";
 import { CredentialGrants } from "../desktop/credential-grants.mjs";
 import { SecureInputs, performSecureUse } from "../desktop/secure-input.mjs";
+import { fillPageFields } from "../desktop/webviewer.mjs";
 import { headlessHost } from "../desktop/host/headless.mjs";
 import { createRuntime } from "../desktop/runtime.mjs";
 import { seedBots } from "./starter.mjs";
@@ -181,6 +182,60 @@ test(
           <input id="email1" name="primary_email" type="email" autocomplete="username">
           <input id="email2" name="recovery_email" type="email" autocomplete="username">
           <input id="pw1" name="password" type="password">
+        </body></html>`);
+        return;
+      }
+      if (path === "/step2-with-search") {
+        res.end(`<!doctype html><html><body>
+          <header><input id="q" name="q" type="text" placeholder="Search site"></header>
+          <form id="pw-form">
+            <input id="pw" name="passwd" type="password" autocomplete="current-password">
+            <button id="go" type="submit">Sign in</button>
+          </form>
+          <script>
+            document.getElementById('pw-form').addEventListener('submit', (e) => {
+              e.preventDefault();
+              fetch('/receipt', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                  page: 'step2-with-search',
+                  q: document.getElementById('q').value,
+                  p: document.getElementById('pw').value,
+                }),
+              });
+            });
+          </script>
+        </body></html>`);
+        return;
+      }
+      if (path === "/non-login-search") {
+        res.end(`<!doctype html><html><body>
+          <main><input id="q" name="q" type="text" placeholder="Search docs"></main>
+        </body></html>`);
+        return;
+      }
+      if (path === "/unnamed-in-form") {
+        res.end(`<!doctype html><html><body>
+          <form id="f">
+            <input id="u" type="text">
+            <input id="p" type="password">
+            <button id="go" type="submit">Sign in</button>
+          </form>
+          <script>
+            document.getElementById('f').addEventListener('submit', (e) => {
+              e.preventDefault();
+              fetch('/receipt', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                  page: 'unnamed-in-form',
+                  u: document.getElementById('u').value,
+                  p: document.getElementById('p').value,
+                }),
+              });
+            });
+          </script>
         </body></html>`);
         return;
       }
@@ -365,5 +420,261 @@ test(
       assert.ok(!JSON.stringify(res).includes(secretPw));
       await router.call("browser_close_tab", { browser: "native", tabId });
     }
+
+    // 6. 2-step password screen with an unrelated header search box: fills ONLY password, never touches search input.
+    {
+      const opened = await router.call("browser_open", { browser: "native", url: `${origin}/step2-with-search` });
+      const tabId = opened.id ?? opened.tabId;
+      const res = JSON.parse(await useCred({
+        credentialId: credId,
+        operation: "page_fill",
+        destination: `${origin}/step2-with-search`,
+        target: { browser: "native", tabId },
+        submit: true,
+      }));
+      assert.equal(res.applied, true);
+      assert.deepEqual(res.filled, ["password"]);
+      assert.ok(!JSON.stringify(res).includes(secretPw));
+      await new Promise((r) => setTimeout(r, 250));
+      assert.deepEqual(receipts[receipts.length - 1], { page: "step2-with-search", q: "", p: secretPw });
+      await router.call("browser_close_tab", { browser: "native", tabId });
+    }
+
+    // 7. Non-login page with a single unrelated text input fails closed with no_matching_field + available fieldKeys.
+    {
+      const opened = await router.call("browser_open", { browser: "native", url: `${origin}/non-login-search` });
+      const tabId = opened.id ?? opened.tabId;
+      const res = JSON.parse(await useCred({
+        credentialId: credId,
+        operation: "page_fill",
+        destination: `${origin}/non-login-search`,
+        target: { browser: "native", tabId },
+      }));
+      assert.equal(res.applied, false);
+      assert.equal(res.noMatch, true);
+      assert.deepEqual(res.fieldKeys, ["q"]);
+      const snap = await router.call("browser_snapshot", { browser: "native", tabId });
+      assert.ok(!JSON.stringify(snap).includes("colt@unified.test"), "unrelated text input must remain empty");
+      await router.call("browser_close_tab", { browser: "native", tabId });
+    }
+
+    // 8. Sole unnamed text input inside matchedPw's own <form> still maps cleanly to username.
+    {
+      const opened = await router.call("browser_open", { browser: "native", url: `${origin}/unnamed-in-form` });
+      const tabId = opened.id ?? opened.tabId;
+      const res = JSON.parse(await useCred({
+        credentialId: credId,
+        operation: "page_fill",
+        destination: `${origin}/unnamed-in-form`,
+        target: { browser: "native", tabId },
+        submit: true,
+      }));
+      assert.equal(res.applied, true);
+      assert.deepEqual(res.filled, ["username", "password"]);
+      await new Promise((r) => setTimeout(r, 250));
+      assert.deepEqual(receipts[receipts.length - 1], {
+        page: "unnamed-in-form",
+        u: "colt@unified.test",
+        p: secretPw,
+      });
+      await router.call("browser_close_tab", { browser: "native", tabId });
+    }
   },
 );
+
+test("side_pane_web (webviewer.fillPageFields + SecureInputs): preserves kind, autoMap, stepHint, and structured fail-closed errors", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "botkins-sidepane-automap-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  // Helper that intercepts callInPage's CDP Runtime.callFunctionOn arguments and returns scripted page responses.
+  const makeMockSend = (handler) => {
+    const captured = [];
+    const send = async (method, params) => {
+      if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "F1" } } };
+      if (method === "Page.createIsolatedWorld") return { executionContextId: 42 };
+      if (method === "Runtime.evaluate") return { result: { objectId: "OBJ1" } };
+      if (method === "Runtime.callFunctionOn") {
+        const arg = params?.arguments?.[0]?.value;
+        captured.push(arg);
+        return { result: { value: handler(arg) } };
+      }
+      return {};
+    };
+    return { send, captured };
+  };
+
+  // 1. fillPageFields forwards autoMap, source, kind, strictAllFields=false, and returns { filled, missing, stepHint }.
+  {
+    const { send, captured } = makeMockSend(() => ({
+      ok: true,
+      filled: ["username"],
+      missing: [],
+      stepHint: "No password input visible; submit/continue then fill password.",
+    }));
+    const res = await fillPageFields(
+      send,
+      {
+        url: "https://sso.example.test/login",
+        autoMap: true,
+        fields: [
+          { key: "username", source: "username", kind: "text", autoMap: true },
+          { key: "password", source: "value", kind: "password", autoMap: true },
+        ],
+      },
+      { username: "colt@example.test", password: "SecretPassword!9" },
+    );
+    assert.deepEqual(res, {
+      filled: ["username"],
+      missing: [],
+      stepHint: "No password input visible; submit/continue then fill password.",
+    });
+    assert.equal(captured.length, 1);
+    assert.equal(captured[0].autoMap, true);
+    assert.equal(captured[0].strictAllFields, false);
+    assert.equal(captured[0].fields[0].kind, "text");
+    assert.equal(captured[0].fields[0].source, "username");
+    assert.equal(captured[0].fields[0].autoMap, true);
+    assert.equal(captured[0].fields[1].kind, "password");
+    assert.equal(captured[0].fields[1].source, "value");
+    assert.equal(captured[0].fields[1].autoMap, true);
+  }
+
+  // 2. fillPageFields preserves secureCode="password_type_mismatch" and "ambiguous_field" + fieldKeys.
+  {
+    const { send } = makeMockSend(() => ({
+      ok: false,
+      reason: "password_type_mismatch",
+      secureCode: "password_type_mismatch",
+      availableFieldKeys: ["email", "password"],
+    }));
+    await assert.rejects(
+      () =>
+        fillPageFields(
+          send,
+          {
+            url: "https://sso.example.test/login",
+            autoMap: true,
+            fields: [{ key: "password", source: "value", kind: "password", autoMap: true }],
+          },
+          { password: "SecretPassword!9" },
+        ),
+      (err) => err.secureCode === "password_type_mismatch",
+    );
+  }
+  {
+    const { send } = makeMockSend(() => ({
+      ok: false,
+      reason: "ambiguous_field",
+      secureCode: "ambiguous_field",
+      ambiguousRole: "username",
+      availableFieldKeys: ["primary_email", "recovery_email"],
+    }));
+    await assert.rejects(
+      () =>
+        fillPageFields(
+          send,
+          {
+            url: "https://sso.example.test/login",
+            autoMap: true,
+            fields: [{ key: "username", source: "username", kind: "text", autoMap: true }],
+          },
+          { username: "colt@example.test" },
+        ),
+      (err) =>
+        err.secureCode === "ambiguous_field" &&
+        Array.isArray(err.fieldKeys) &&
+        err.fieldKeys.includes("primary_email") &&
+        err.fieldKeys.includes("recovery_email"),
+    );
+  }
+
+  // 3. End-to-end SecureInputs use_credential(page_fill) targeting side_pane_web (no browser extension) attaches kind/source/autoMap and propagates stepHint + ambiguous_field.
+  const creds = new Credentials({
+    dir: join(dir, "vault"),
+    protect: (s) => Buffer.from(String(s), "utf8").toString("base64"),
+    reveal: (s) => Buffer.from(String(s), "base64").toString("utf8"),
+  });
+  const grants = new CredentialGrants({ file: join(dir, "grants.json") });
+  const credId = await creds.save({
+    name: "SidePane Login",
+    kind: "login",
+    username: "colt@sidepane.test",
+    website: "https://sso.example.test",
+    value: "SidePaneSecret!42",
+  });
+
+  const seenPlans = [];
+  let mode = "step1";
+  const secureUse = async (plan, values, adapters) =>
+    performSecureUse(plan, values, {
+      ...adapters,
+      fillPage: async (pagePlan, pageValues) => {
+        seenPlans.push(pagePlan);
+        const { send } = makeMockSend(() =>
+          mode === "step1"
+            ? {
+                ok: true,
+                filled: ["username"],
+                missing: [],
+                stepHint: "No password input visible; submit/continue then fill password.",
+              }
+            : {
+                ok: false,
+                reason: "ambiguous_field",
+                secureCode: "ambiguous_field",
+                ambiguousRole: "username",
+                availableFieldKeys: ["user_a", "user_b"],
+              },
+        );
+        return fillPageFields(send, pagePlan, pageValues);
+      },
+    });
+
+  const chat = { id: "chat-sidepane" };
+  const bot = { id: "glory", name: "Glory" };
+  const task = { id: "task-sidepane", stopped: false, ended: false };
+  const fakeWs = {
+    closing: false,
+    active: new Map([[chat.id, task]]),
+    accessForTurn: () => ({ member: false }),
+    peopleOf: () => ({ invited: [] }),
+    interactions: {
+      request: async () => ({ action: "approve" }),
+    },
+  };
+  const secureInputs = new SecureInputs(fakeWs, secureUse, {
+    credentials: () => creds,
+    credentialGrants: grants,
+    savedLogins: (_chatId, o, opts) => creds.findForSite({ url: opts?.url ?? o, query: opts?.query }),
+  });
+  const useCred = new Map(secureInputs.tools(bot, chat, { id: "r1" }, task).map((x) => [x.name, x.handler])).get("use_credential");
+
+  const step1 = JSON.parse(await useCred({
+    credentialId: credId,
+    operation: "page_fill",
+    destination: "https://sso.example.test/login",
+  }));
+  assert.equal(step1.applied, true);
+  assert.deepEqual(step1.filled, ["username"]);
+  assert.deepEqual(step1.missing, []);
+  assert.equal(step1.stepHint, "No password input visible; submit/continue then fill password.");
+  assert.equal(seenPlans[0].autoMap, true);
+  assert.deepEqual(
+    seenPlans[0].fields.map((f) => ({ key: f.key, source: f.source, kind: f.kind, autoMap: f.autoMap })),
+    [
+      { key: "username", source: "username", kind: "text", autoMap: true },
+      { key: "password", source: "value", kind: "password", autoMap: true },
+    ],
+  );
+
+  mode = "ambiguous";
+  const ambig = JSON.parse(await useCred({
+    credentialId: credId,
+    operation: "page_fill",
+    destination: "https://sso.example.test/login",
+  }));
+  assert.equal(ambig.applied, false);
+  assert.equal(ambig.ambiguous, true);
+  assert.deepEqual(ambig.fieldKeys, ["user_a", "user_b"]);
+});
+

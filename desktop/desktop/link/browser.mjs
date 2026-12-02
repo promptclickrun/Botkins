@@ -259,10 +259,17 @@ const SAFE_SECURE_CODES = new Set([
   "origin_mismatch",
   "password_type_mismatch",
   "type_mismatch",
+  "ambiguous_field",
+  "no_matching_field",
   "disallowed_payment_iframe",
   "frame_changed",
   "payment_lock_failed",
 ]);
+const ALLOWED_STEP_HINTS = new Set([
+  "No password input visible; submit/continue then fill password.",
+]);
+const SAFE_FIELD_KEY_RE = /^[A-Za-z_](?:[A-Za-z0-9_-]|\.(?=[A-Za-z0-9_-])){0,127}$/;
+const ALLOWED_SECURE_SOURCES = new Set(["username", "value", "totp"]);
 const SAFE_PAYMENT_ERROR_MESSAGES = new Map([
   ["origin_mismatch", "Refused payment action: tab origin does not match the approved merchant origin."],
   ["disallowed_payment_iframe", "Refused virtual card fill: checkout contains a payment iframe from a host outside the allow-list."],
@@ -517,13 +524,20 @@ export class BrowserTools {
     for (const item of rawFields) {
       const key = String(item?.key || "").trim();
       const kind = ALLOWED_SECURE_KINDS.has(item?.kind) ? item.kind : "text";
+      const source = ALLOWED_SECURE_SOURCES.has(item?.source) ? item.source : undefined;
       const value = typeof item?.value === "string" ? item.value : "";
       if (!key || !value) {
         zeroSecureFields(fields);
         return Promise.reject(new Error("Invalid secure fill field."));
       }
       allowedKeys.add(key);
-      fields.push({ key, kind, value });
+      fields.push({
+        key,
+        kind,
+        ...(source && { source }),
+        ...(item?.autoMap === true && { autoMap: true }),
+        value,
+      });
     }
 
     const id = randomBytes(9).toString("base64url");
@@ -535,6 +549,7 @@ export class BrowserTools {
         tabId,
         origin,
         fields,
+        ...(payload?.autoMap === true && { autoMap: true }),
         submit: Boolean(payload?.submit),
         ...(payload?.allowLocalHttp === true && { allowLocalHttp: true }),
       },
@@ -880,6 +895,11 @@ export class BrowserTools {
       const error = new Error(typeof answer?.error === "string" && answer.error ? answer.error.slice(0, 600) : "The browser extension couldn't complete that action.");
       if (entry.tool.secure && typeof answer?.code === "string" && SAFE_SECURE_CODES.has(answer.code)) {
         error.secureCode = answer.code;
+        if ((answer.code === "ambiguous_field" || answer.code === "no_matching_field") && Array.isArray(answer?.fieldKeys)) {
+          error.fieldKeys = answer.fieldKeys
+            .filter((k) => typeof k === "string" && SAFE_FIELD_KEY_RE.test(k))
+            .slice(0, 64);
+        }
       }
       return entry.reject(error);
     }
@@ -927,6 +947,9 @@ export class BrowserTools {
       const filled = Array.isArray(result?.filled) ? result.filled.filter((k) => typeof k === "string" && allowed.has(k)) : [];
       const missing = Array.isArray(result?.missing) ? result.missing.filter((k) => typeof k === "string" && allowed.has(k)) : [];
       const out = { filled, missing };
+      if (typeof result?.stepHint === "string" && ALLOWED_STEP_HINTS.has(result.stepHint)) {
+        out.stepHint = result.stepHint;
+      }
       if (entry.ask.args?.submit) {
         out.submitted = result?.submitted === true;
         if (SAFE_SUBMIT_REFUSALS.has(result?.submitRefused)) out.submitRefused = result.submitRefused;

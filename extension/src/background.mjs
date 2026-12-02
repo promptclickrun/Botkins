@@ -148,6 +148,9 @@ async function executeAsk(serverId, client, controller, ask) {
     if (err && typeof err === "object" && typeof err.secureCode === "string") {
       payload.code = err.secureCode;
     }
+    if (err && typeof err === "object" && Array.isArray(err.fieldKeys)) {
+      payload.fieldKeys = err.fieldKeys.filter((k) => typeof k === "string").slice(0, 64);
+    }
     if (err && typeof err === "object" && err.secretTabProtected === true) {
       payload.secretTabProtected = true;
     }

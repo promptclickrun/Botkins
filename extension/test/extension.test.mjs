@@ -757,6 +757,112 @@ test("BrowserController.runSecureFill enforces origin/pendingUrl, refuses bot ru
   assert.equal(debuggerCalls, 0);
 });
 
+test("BrowserController.runSecureFill forwards autoMap/source, returns stepHint, and propagates ambiguous_field/no_matching_field fieldKeys", async () => {
+  const tab = {
+    id: 56,
+    windowId: 1,
+    title: "SSO Login",
+    url: "https://sso.example.test/login",
+    active: true,
+    pinned: false,
+    groupId: -1,
+    incognito: false,
+    status: "complete",
+  };
+  let driverReply = null;
+  const driverPayloads = [];
+  globalThis.chrome = {
+    tabs: { query: async () => [tab], get: async () => tab },
+    windows: { update: async () => ({}) },
+    tabGroups: { query: async () => [] },
+    scripting: {
+      executeScript: async (injection) => {
+        const args = injection.args || [];
+        if (args[0] === "secureFill") {
+          driverPayloads.push(JSON.parse(JSON.stringify(args[1])));
+          return [{ frameId: 0, result: driverReply }];
+        }
+        return [{ frameId: 0, result: undefined }];
+      },
+    },
+    storage: { session: { get: async () => ({}), set: async () => {}, remove: async () => {} } },
+  };
+
+  const ctrl = new BrowserController({
+    getSettings: async () => ({ enabled: true, mode: "all", groupName: "Botkins", groupColor: "orange", pausedTabIds: [] }),
+  });
+
+  // 1. Step-1 email-only returns stepHint and forwards autoMap + source.
+  driverReply = {
+    ok: true,
+    filled: ["username"],
+    missing: [],
+    stepHint: "No password input visible; submit/continue then fill password.",
+    secretActive: false,
+  };
+  const step1 = await ctrl.runSecureFill({
+    tabId: 56,
+    origin: "https://sso.example.test",
+    autoMap: true,
+    fields: [
+      { key: "username", kind: "text", source: "username", autoMap: true, value: "colt@sso.test" },
+      { key: "password", kind: "password", source: "value", autoMap: true, value: "Secret!123" },
+    ],
+  });
+  assert.deepEqual(step1, {
+    filled: ["username"],
+    missing: [],
+    stepHint: "No password input visible; submit/continue then fill password.",
+  });
+  assert.equal(driverPayloads[0].autoMap, true);
+  assert.equal(driverPayloads[0].fields[0].source, "username");
+  assert.equal(driverPayloads[0].fields[0].autoMap, true);
+  assert.equal(driverPayloads[0].fields[1].source, "value");
+
+  // 2. Ambiguous inputs propagate secureCode="ambiguous_field" and fieldKeys.
+  driverReply = {
+    ok: false,
+    code: "ambiguous_field",
+    ambiguousRole: "username",
+    availableFieldKeys: ["primary_email", "recovery_email"],
+  };
+  await assert.rejects(
+    () =>
+      ctrl.runSecureFill({
+        tabId: 56,
+        origin: "https://sso.example.test",
+        autoMap: true,
+        fields: [{ key: "username", kind: "text", source: "username", autoMap: true, value: "colt@sso.test" }],
+      }),
+    (err) =>
+      err.secureCode === "ambiguous_field" &&
+      Array.isArray(err.fieldKeys) &&
+      err.fieldKeys.includes("primary_email") &&
+      err.fieldKeys.includes("recovery_email"),
+  );
+
+  // 3. No matching inputs propagate secureCode="no_matching_field" and fieldKeys.
+  driverReply = {
+    ok: false,
+    code: "no_matching_field",
+    availableFieldKeys: ["q"],
+  };
+  await assert.rejects(
+    () =>
+      ctrl.runSecureFill({
+        tabId: 56,
+        origin: "https://sso.example.test",
+        autoMap: true,
+        fields: [{ key: "username", kind: "text", source: "username", autoMap: true, value: "colt@sso.test" }],
+      }),
+    (err) =>
+      err.secureCode === "no_matching_field" &&
+      Array.isArray(err.fieldKeys) &&
+      err.fieldKeys.length === 1 &&
+      err.fieldKeys[0] === "q",
+  );
+});
+
 test("browser_snapshot on a background strict-CSP tab falls back to top frame and recovers from transient debugger detach", async () => {
   const tab = {
     id: 77,

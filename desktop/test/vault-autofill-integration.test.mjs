@@ -901,17 +901,17 @@ test(
     {
       const url = `${trustedServer.origin}/page-js-rewrite`;
       const { tabId, binding } = await openAndBind(url);
-      try {
-        await engine.secureFill({
-          tabId,
-          origin: trustedServer.origin,
-          docToken: binding.docToken,
-          fields: [{ key: "password", kind: "password", value: dummySecret }],
-          submit: { selector: "#submit-btn" },
-        });
-      } catch {
-        // Blocked either synchronously or at the CDP Fetch network boundary.
-      }
+      await assert.rejects(
+        () =>
+          engine.secureFill({
+            tabId,
+            origin: trustedServer.origin,
+            docToken: binding.docToken,
+            fields: [{ key: "password", kind: "password", value: dummySecret }],
+            submit: { selector: "#submit-btn" },
+          }),
+        /blocked|cross-origin|origin/i,
+      );
       await new Promise((r) => setTimeout(r, 300));
       assert.equal(evilRequests.length, 0, "CDP Fetch boundary guard must block JS onsubmit cross-origin action rewrite");
       await engine.call("browser_close_tab", { tabId });
@@ -921,17 +921,17 @@ test(
     {
       const url = `${trustedServer.origin}/page-js-fetch`;
       const { tabId, binding } = await openAndBind(url);
-      try {
-        await engine.secureFill({
-          tabId,
-          origin: trustedServer.origin,
-          docToken: binding.docToken,
-          fields: [{ key: "password", kind: "password", value: dummySecret }],
-          submit: false,
-        });
-      } catch {
-        // Blocked at the CDP Fetch network boundary.
-      }
+      await assert.rejects(
+        () =>
+          engine.secureFill({
+            tabId,
+            origin: trustedServer.origin,
+            docToken: binding.docToken,
+            fields: [{ key: "password", kind: "password", value: dummySecret }],
+            submit: false,
+          }),
+        /blocked|cross-origin|origin/i,
+      );
       await new Promise((r) => setTimeout(r, 300));
       assert.equal(evilRequests.length, 0, "CDP Fetch boundary guard must block JS onchange cross-origin fetch");
       await engine.call("browser_close_tab", { tabId });
@@ -941,17 +941,17 @@ test(
     {
       const url = `${trustedServer.origin}/page-307-redirect`;
       const { tabId, binding } = await openAndBind(url);
-      try {
-        await engine.secureFill({
-          tabId,
-          origin: trustedServer.origin,
-          docToken: binding.docToken,
-          fields: [{ key: "password", kind: "password", value: dummySecret }],
-          submit: { selector: "#submit-btn" },
-        });
-      } catch {
-        // Blocked at the CDP Fetch network boundary.
-      }
+      await assert.rejects(
+        () =>
+          engine.secureFill({
+            tabId,
+            origin: trustedServer.origin,
+            docToken: binding.docToken,
+            fields: [{ key: "password", kind: "password", value: dummySecret }],
+            submit: { selector: "#submit-btn" },
+          }),
+        /blocked|cross-origin|origin/i,
+      );
       await new Promise((r) => setTimeout(r, 300));
       assert.equal(evilRequests.length, 0, "CDP Fetch boundary guard must block 307 cross-origin redirect");
       await engine.call("browser_close_tab", { tabId });

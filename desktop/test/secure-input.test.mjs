@@ -7,6 +7,7 @@ import { Workspace, readPersistedWorkspaceText } from "./starter.mjs";
 import { fakeClient } from "./fake-copilot.mjs";
 import { baseParts } from "../desktop/link/parts.mjs";
 import { Credentials } from "../desktop/link/credentials.mjs";
+import { BrowserTools } from "../desktop/link/browser.mjs";
 import { CredentialGrants } from "../desktop/credential-grants.mjs";
 import { performSecureUse } from "../desktop/secure-input.mjs";
 
@@ -930,4 +931,104 @@ test("PR 3: nativeBrowserDefault enables built-in Chromium on Linux X11 terminal
   const linuxWsReloaded = new Workspace(dirLinux, client, () => {}, { nativeBrowserDefault: true });
   assert.equal(linuxWsReloaded.state.settings.nativeBrowser, false);
 });
+
+test("PR 3: Link BrowserTools.secureFill forwards autoMap/source and propagates stepHint + sanitized fieldKeys for ambiguous_field/no_matching_field", async () => {
+  const device = { id: "ext-1", kind: "browser", name: "Chrome", browser: { enabled: true } };
+  const bt = new BrowserTools({
+    store: { data: { devices: [device] } },
+    isLive: (id) => id === device.id,
+    changed: () => {},
+  });
+
+  // 1. Step-1 email-only: forwards autoMap + source, returns allow-listed stepHint.
+  const p1 = bt.secureFill(device.id, {
+    tabId: 11,
+    origin: "https://sso.example.test",
+    autoMap: true,
+    fields: [
+      { key: "username", kind: "text", source: "username", autoMap: true, value: "colt@sso.test" },
+      { key: "password", kind: "password", source: "value", autoMap: true, value: "TopSecret!99" },
+    ],
+  });
+  const [ask1] = bt.asksFor(device.id);
+  assert.equal(ask1.args.autoMap, true);
+  assert.equal(ask1.args.fields[0].source, "username");
+  assert.equal(ask1.args.fields[0].autoMap, true);
+  assert.equal(ask1.args.fields[1].source, "value");
+  bt.answer(device.id, ask1.id, {
+    ok: true,
+    result: {
+      filled: ["username"],
+      missing: [],
+      stepHint: "No password input visible; submit/continue then fill password.",
+    },
+  });
+  assert.deepEqual(await p1, {
+    filled: ["username"],
+    missing: [],
+    stepHint: "No password input visible; submit/continue then fill password.",
+  });
+
+  // 2. Unknown stepHint is stripped (fail-closed allow-list).
+  const p2 = bt.secureFill(device.id, {
+    tabId: 11,
+    origin: "https://sso.example.test",
+    autoMap: true,
+    fields: [{ key: "username", kind: "text", source: "username", autoMap: true, value: "colt@sso.test" }],
+  });
+  const [ask2] = bt.asksFor(device.id);
+  bt.answer(device.id, ask2.id, {
+    ok: true,
+    result: { filled: ["username"], missing: [], stepHint: "arbitrary-untrusted-string" },
+  });
+  assert.deepEqual(await p2, { filled: ["username"], missing: [] });
+
+  // 3. ambiguous_field propagates error.secureCode + sanitized fieldKeys (rejecting unsafe strings).
+  const p3 = bt.secureFill(device.id, {
+    tabId: 11,
+    origin: "https://sso.example.test",
+    autoMap: true,
+    fields: [{ key: "username", kind: "text", source: "username", autoMap: true, value: "colt@sso.test" }],
+  });
+  const [ask3] = bt.asksFor(device.id);
+  bt.answer(device.id, ask3.id, {
+    ok: false,
+    code: "ambiguous_field",
+    error: "Multiple username inputs match.",
+    fieldKeys: ["primary_email", "recovery_email", "bad key with spaces!"],
+  });
+  await assert.rejects(
+    () => p3,
+    (err) =>
+      err.secureCode === "ambiguous_field" &&
+      Array.isArray(err.fieldKeys) &&
+      err.fieldKeys.length === 2 &&
+      err.fieldKeys[0] === "primary_email" &&
+      err.fieldKeys[1] === "recovery_email",
+  );
+
+  // 4. no_matching_field propagates error.secureCode + fieldKeys.
+  const p4 = bt.secureFill(device.id, {
+    tabId: 11,
+    origin: "https://sso.example.test",
+    autoMap: true,
+    fields: [{ key: "username", kind: "text", source: "username", autoMap: true, value: "colt@sso.test" }],
+  });
+  const [ask4] = bt.asksFor(device.id);
+  bt.answer(device.id, ask4.id, {
+    ok: false,
+    code: "no_matching_field",
+    error: "No matching login input found.",
+    fieldKeys: ["q"],
+  });
+  await assert.rejects(
+    () => p4,
+    (err) =>
+      err.secureCode === "no_matching_field" &&
+      Array.isArray(err.fieldKeys) &&
+      err.fieldKeys.length === 1 &&
+      err.fieldKeys[0] === "q",
+  );
+});
+
 
