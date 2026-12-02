@@ -5,6 +5,7 @@ import {
   cleanTimelineText,
   computeRailLayout,
   computeTickMetrics,
+  createTimelineVisibilityController,
   DESKTOP_WAVE_CONFIG,
   extractTimelineAnchors,
   formatAnchorLabel,
@@ -12,6 +13,7 @@ import {
   pointerYToTickPosition,
   resolveActiveAnchorIndex,
   sampleTimelineTicks,
+  TIMELINE_IDLE_HIDE_MS,
 } from "../src/scrollTimelineModel.ts";
 
 test("extractTimelineAnchors keeps one anchor per user turn and skips normal assistant replies", () => {
@@ -171,4 +173,111 @@ test("formatTimelineTimestamp formats today, yesterday, and earlier dates cleanl
   assert.equal(formatTimelineTimestamp(yesterday, now, "en-US"), "Yesterday, 6:10 PM");
   assert.equal(formatTimelineTimestamp(earlier, now, "en-US"), "Nov 25, 6:10 PM");
   assert.equal(formatTimelineTimestamp(undefined, now, "en-US"), "");
+});
+
+function createFakeTimers() {
+  let now = 0;
+  let nextId = 1;
+  const tasks = new Map();
+  return {
+    timers: {
+      setTimeout(fn, ms) {
+        const id = nextId++;
+        tasks.set(id, { at: now + ms, fn });
+        return id;
+      },
+      clearTimeout(id) {
+        tasks.delete(id);
+      },
+    },
+    advance(ms) {
+      const target = now + ms;
+      while (true) {
+        let nextKey = null;
+        let nextTask = null;
+        for (const [id, task] of tasks) {
+          if (task.at <= target && (!nextTask || task.at < nextTask.at)) {
+            nextKey = id;
+            nextTask = task;
+          }
+        }
+        if (!nextTask) break;
+        tasks.delete(nextKey);
+        now = nextTask.at;
+        nextTask.fn();
+      }
+      now = target;
+    },
+    pending: () => tasks.size,
+  };
+}
+
+test("createTimelineVisibilityController stays hidden until scrolled, then hides after idle timeout", () => {
+  const clock = createFakeTimers();
+  const events = [];
+  const ctrl = createTimelineVisibilityController({
+    onChange: (v) => events.push(v),
+    timers: clock.timers,
+  });
+
+  assert.equal(TIMELINE_IDLE_HIDE_MS >= 2500 && TIMELINE_IDLE_HIDE_MS <= 3000, true);
+  assert.equal(ctrl.isVisible(), false);
+  assert.deepEqual(events, []);
+
+  // Releasing an unheld reason while hidden must not wake the rail.
+  ctrl.release("hover");
+  assert.equal(ctrl.isVisible(), false);
+  assert.equal(clock.pending(), 0);
+
+  // Scroll intent reveals the rail and schedules auto-hide.
+  ctrl.poke();
+  assert.equal(ctrl.isVisible(), true);
+  assert.deepEqual(events, [true]);
+
+  // Another scroll resets the idle deadline.
+  clock.advance(TIMELINE_IDLE_HIDE_MS - 200);
+  assert.equal(ctrl.isVisible(), true);
+  ctrl.poke();
+  clock.advance(TIMELINE_IDLE_HIDE_MS - 200);
+  assert.equal(ctrl.isVisible(), true);
+
+  clock.advance(200);
+  assert.equal(ctrl.isVisible(), false);
+  assert.deepEqual(events, [true, false]);
+});
+
+test("createTimelineVisibilityController respects holds, hide, and StrictMode-safe dispose", () => {
+  const clock = createFakeTimers();
+  const ctrl = createTimelineVisibilityController({ timers: clock.timers });
+
+  ctrl.hold("hover");
+  ctrl.hold("drag");
+  clock.advance(TIMELINE_IDLE_HIDE_MS * 3);
+  assert.equal(ctrl.isVisible(), true);
+
+  // Still held by hover after drag releases.
+  ctrl.release("drag");
+  clock.advance(TIMELINE_IDLE_HIDE_MS * 2);
+  assert.equal(ctrl.isVisible(), true);
+
+  // Last hold released: hides after idle timeout.
+  ctrl.release("hover");
+  clock.advance(TIMELINE_IDLE_HIDE_MS - 1);
+  assert.equal(ctrl.isVisible(), true);
+  clock.advance(1);
+  assert.equal(ctrl.isVisible(), false);
+
+  // hide() immediately hides and clears holds/timers.
+  ctrl.hold("focus");
+  ctrl.hide();
+  assert.equal(ctrl.isVisible(), false);
+  assert.equal(clock.pending(), 0);
+
+  // dispose() cancels timers without breaking later use after remount.
+  ctrl.poke();
+  ctrl.dispose();
+  assert.equal(clock.pending(), 0);
+  ctrl.poke();
+  clock.advance(TIMELINE_IDLE_HIDE_MS);
+  assert.equal(ctrl.isVisible(), false);
 });

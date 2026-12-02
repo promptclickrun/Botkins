@@ -1,17 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createChatViewport } from "../src/features/chat/scroll";
 import {
   anchorIndexToTickIndex,
   cleanTimelineText,
   computeRailLayout,
   computeTickMetrics,
+  createTimelineVisibilityController,
   extractMobileTimelineAnchors,
   formatAnchorLabel,
   MOBILE_WAVE_CONFIG,
   pointerYToTickPosition,
   resolveMobileActiveAnchorIndex,
   sampleTimelineTicks,
+  TIMELINE_IDLE_HIDE_MS,
   type MobileTimelineAnchor,
+  type TimelineVisibilityTimers,
 } from "../src/features/chat/scrollTimelineModel";
 import { chatTimeline, type Item } from "../src/features/chat/turn";
 import type { Message } from "../src/link/types";
@@ -154,4 +158,127 @@ test("computeTickMetrics produces a symmetric Gaussian wave and respects reduced
 
   const reducedNear = computeTickMetrics(6, 0, 5, MOBILE_WAVE_CONFIG, true);
   assert.equal(reducedNear.width, MOBILE_WAVE_CONFIG.baseWidth);
+});
+
+function createFakeTimers() {
+  let now = 0;
+  let nextId = 1;
+  const tasks = new Map<number, { at: number; fn: () => void }>();
+  const timers: TimelineVisibilityTimers = {
+    setTimeout(fn, ms) {
+      const id = nextId++;
+      tasks.set(id, { at: now + ms, fn });
+      return id as unknown as ReturnType<typeof setTimeout>;
+    },
+    clearTimeout(id) {
+      tasks.delete(id as unknown as number);
+    },
+  };
+  return {
+    timers,
+    advance(ms: number) {
+      const target = now + ms;
+      while (true) {
+        let nextKey: number | null = null;
+        let nextTask: { at: number; fn: () => void } | null = null;
+        for (const [id, task] of tasks) {
+          if (task.at <= target && (!nextTask || task.at < nextTask.at)) {
+            nextKey = id;
+            nextTask = task;
+          }
+        }
+        if (!nextTask || nextKey === null) break;
+        tasks.delete(nextKey);
+        now = nextTask.at;
+        nextTask.fn();
+      }
+      now = target;
+    },
+    pending: () => tasks.size,
+  };
+}
+
+test("createTimelineVisibilityController stays hidden until poked and honors holds", () => {
+  const clock = createFakeTimers();
+  const ctrl = createTimelineVisibilityController({ timers: clock.timers });
+
+  assert.equal(TIMELINE_IDLE_HIDE_MS >= 2500 && TIMELINE_IDLE_HIDE_MS <= 3000, true);
+  assert.equal(ctrl.isVisible(), false);
+
+  ctrl.poke();
+  assert.equal(ctrl.isVisible(), true);
+  clock.advance(TIMELINE_IDLE_HIDE_MS);
+  assert.equal(ctrl.isVisible(), false);
+
+  ctrl.hold("scrub");
+  clock.advance(TIMELINE_IDLE_HIDE_MS * 2);
+  assert.equal(ctrl.isVisible(), true);
+  ctrl.release("scrub");
+  clock.advance(TIMELINE_IDLE_HIDE_MS - 1);
+  assert.equal(ctrl.isVisible(), true);
+  clock.advance(1);
+  assert.equal(ctrl.isVisible(), false);
+});
+
+test("createChatViewport timeline auto-hides after user drag and momentum, ignoring programmatic scroll", () => {
+  const clock = createFakeTimers();
+  const viewport = createChatViewport({ timers: clock.timers });
+
+  // Programmatic scroll events never reveal the rail.
+  viewport.scrolled(120);
+  viewport.scrolled(480);
+  assert.equal(viewport.timeline.visible.getState(), false);
+
+  // Active drag holds the rail visible indefinitely until released.
+  viewport.timeline.beginDrag();
+  assert.equal(viewport.timeline.visible.getState(), true);
+  clock.advance(TIMELINE_IDLE_HIDE_MS * 2);
+  assert.equal(viewport.timeline.visible.getState(), true);
+
+  // Release with momentum keeps rail visible during coasting and hides after idle even if endMomentum never fires.
+  viewport.timeline.endDrag(true);
+  viewport.timeline.beginMomentum();
+  clock.advance(1500);
+  viewport.scrolled(700);
+  clock.advance(TIMELINE_IDLE_HIDE_MS - 1);
+  assert.equal(viewport.timeline.visible.getState(), true);
+  clock.advance(1);
+  assert.equal(viewport.timeline.visible.getState(), false);
+
+  // Clean drag + endMomentum + hide on chat switch.
+  viewport.timeline.beginDrag();
+  viewport.timeline.endDrag(false);
+  assert.equal(viewport.timeline.visible.getState(), true);
+  viewport.timeline.hide();
+  assert.equal(viewport.timeline.visible.getState(), false);
+  assert.equal(clock.pending(), 0);
+});
+
+test("createChatViewport flashHighlight updates reactively, replaces prior targets, and always clears", () => {
+  const clock = createFakeTimers();
+  const viewport = createChatViewport({ timers: clock.timers, highlightMs: 1800 });
+
+  assert.equal(viewport.highlight.getState(), null);
+
+  viewport.flashHighlight("m:5");
+  assert.deepEqual(viewport.highlight.getState(), { key: "m:5", seq: 1 });
+
+  // Jumping to another message immediately replaces the highlighted target and resets the timer.
+  clock.advance(1200);
+  viewport.flashHighlight("m:1");
+  assert.deepEqual(viewport.highlight.getState(), { key: "m:1", seq: 2 });
+
+  clock.advance(1200);
+  assert.deepEqual(viewport.highlight.getState(), { key: "m:1", seq: 2 });
+
+  clock.advance(600);
+  assert.equal(viewport.highlight.getState(), null);
+
+  // Jumping to the same message again produces a new seq so animations replay cleanly.
+  viewport.flashHighlight("m:1");
+  assert.deepEqual(viewport.highlight.getState(), { key: "m:1", seq: 3 });
+
+  viewport.clearHighlight();
+  assert.equal(viewport.highlight.getState(), null);
+  assert.equal(clock.pending(), 0);
 });

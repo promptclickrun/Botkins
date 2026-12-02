@@ -11,6 +11,23 @@
   justify-content: flex-end;
   pointer-events: none;
   z-index: 5;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 260ms ease-out,
+    visibility 0s linear 260ms;
+}
+
+.scroll-timeline.visible {
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity 140ms ease-out,
+    visibility 0s linear 0s;
+}
+
+.scroll-timeline:not(.visible) .scroll-timeline-rail {
+  pointer-events: none;
 }
 
 .scroll-timeline-rail {
@@ -99,6 +116,11 @@
   animation: timeline-jump-flash 1.6s ease-out;
 }
 
+article.user.timeline-jump-highlight {
+  border-radius: var(--radius-lg);
+  animation: timeline-jump-user-flash 1.6s ease-out;
+}
+
 @keyframes scroll-timeline-pop {
   from {
     opacity: 0;
@@ -125,6 +147,22 @@
   }
 }
 
+@keyframes timeline-jump-user-flash {
+  0% {
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent),
+      0 0 0 6px color-mix(in srgb, var(--accent) 16%, transparent);
+  }
+  45% {
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent),
+      0 0 0 6px color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
 @media (max-width: 820px) {
   .scroll-timeline {
     right: 4px;
@@ -138,6 +176,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .scroll-timeline,
+  .scroll-timeline.visible {
+    transition: none;
+  }
   .scroll-timeline-tick {
     transition: none;
   }
@@ -147,5 +189,10 @@
   .timeline-jump-highlight {
     animation: none;
     background: color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+  article.user.timeline-jump-highlight {
+    animation: none;
+    background: var(--bubble-color, var(--bubble));
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent);
   }
 }

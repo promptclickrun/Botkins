@@ -47,6 +47,94 @@ export const MOBILE_WAVE_CONFIG: TickWaveConfig = {
 export const MOBILE_MIN_PITCH = 6;
 export const MOBILE_MAX_PITCH = 12;
 export const MOBILE_MAX_RAIL_HEIGHT = 440;
+export const TIMELINE_IDLE_HIDE_MS = 2800;
+
+export type TimelineVisibilityTimers = {
+  setTimeout: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
+  clearTimeout: (id: ReturnType<typeof setTimeout>) => void;
+};
+
+export type TimelineVisibilityController = {
+  isVisible: () => boolean;
+  /** Shows the rail and resets the idle auto-hide timer when no hold is active. */
+  poke: () => void;
+  /** Keeps the rail visible until `release(reason)` is called. */
+  hold: (reason: string) => void;
+  /** Ends a hold; starts the idle auto-hide timer once no holds remain. */
+  release: (reason: string) => void;
+  /** Hides immediately and clears all holds and timers (e.g. on chat switch). */
+  hide: () => void;
+  /** Cancels any pending hide timer without poisoning the controller across remounts. */
+  dispose: () => void;
+};
+
+/**
+ * Pure auto-show/hide state machine for the mobile chat scroll timeline rail.
+ * Hidden by default, revealed by user scroll gestures, kept open while dragging
+ * or scrubbing, and hidden again after `idleMs` of idle time.
+ */
+export function createTimelineVisibilityController(options: {
+  idleMs?: number;
+  onChange?: (visible: boolean) => void;
+  timers?: TimelineVisibilityTimers;
+} = {}): TimelineVisibilityController {
+  const idleMs = Math.max(0, options.idleMs ?? TIMELINE_IDLE_HIDE_MS);
+  const timers: TimelineVisibilityTimers = options.timers ?? {
+    setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
+    clearTimeout: (id) => globalThis.clearTimeout(id),
+  };
+  const holds = new Set<string>();
+  let visible = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const clearTimer = () => {
+    if (timer !== undefined) {
+      timers.clearTimeout(timer);
+      timer = undefined;
+    }
+  };
+
+  const setVisible = (next: boolean) => {
+    if (visible === next) return;
+    visible = next;
+    options.onChange?.(next);
+  };
+
+  const scheduleHide = () => {
+    clearTimer();
+    const id = timers.setTimeout(() => {
+      timer = undefined;
+      if (holds.size === 0) setVisible(false);
+    }, idleMs);
+    (id as { unref?: () => void } | null)?.unref?.();
+    timer = id;
+  };
+
+  return {
+    isVisible: () => visible,
+    poke() {
+      setVisible(true);
+      if (holds.size === 0) scheduleHide();
+    },
+    hold(reason: string) {
+      holds.add(reason);
+      clearTimer();
+      setVisible(true);
+    },
+    release(reason: string) {
+      if (!holds.delete(reason)) return;
+      if (visible && holds.size === 0) scheduleHide();
+    },
+    hide() {
+      holds.clear();
+      clearTimer();
+      setVisible(false);
+    },
+    dispose() {
+      clearTimer();
+    },
+  };
+}
 
 const MAX_LABEL_CHARS = 86;
 

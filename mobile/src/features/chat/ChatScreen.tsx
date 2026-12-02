@@ -55,6 +55,7 @@ import { closed, sessionTodos, todoLabel, TRANSFER_TODOS } from "../../../link-h
 import { TodoList } from "./TodoList";
 import { latestTurn } from "./helpers";
 import { AgentMessageRail } from "./AgentMessageRail";
+import { isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import { CrewCard } from "./CrewCard";
 import { LiveTurn, TurnText, WorkPart } from "./LiveTurn";
 import { CAPSULE, StatusCapsule } from "./StatusCapsule";
@@ -382,6 +383,41 @@ type RowProps = {
   openPanel: (id: string) => void;
   openChat: (id: string) => void;
 };
+/** Brief soft backdrop behind a jumped-to non-bubble row that fades out cleanly and unmounts when cleared. */
+function RowHighlightBackdrop({ seq }: { seq: number }) {
+  const { colors } = useTheme();
+  const still = !!useReducedMotion();
+  const opacity = useSharedValue(still ? 0.75 : 0.9);
+
+  useEffect(() => {
+    if (still) {
+      opacity.value = 0.75;
+      return;
+    }
+    opacity.value = 0.9;
+    opacity.value = withDelay(240, withTiming(0, { duration: 1200 }));
+  }, [seq, still, opacity]);
+
+  const animStyle = useAnimatedStyle(() => ({ opacity: opacity.value }));
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        {
+          position: "absolute",
+          top: -6,
+          bottom: -6,
+          left: -8,
+          right: -8,
+          borderRadius: radius.lg,
+          backgroundColor: colors.accentSoft,
+        },
+        animStyle,
+      ]}
+    />
+  );
+}
+
 const TimelineRow = memo(function TimelineRow({ item, chatId, group, bot, bots, sendText, draftText, messageActions, openPanel, openChat, holdFold, viewport, active, replyRef, continues }: RowProps & {
   item: Item;
   continues?: boolean;
@@ -391,8 +427,15 @@ const TimelineRow = memo(function TimelineRow({ item, chatId, group, bot, bots, 
   replyRef?: RefObject<ComponentRef<typeof View> | null>;
 }) {
   const inView = useStore(viewport.rows, (rows) => active && rows.has(item.key));
+  const highlightSeq = useStore(viewport.highlight, (h) => (h?.key === item.key ? h.seq : 0));
+  const isUserBubble =
+    item.kind === "message" &&
+    item.message.role === "user" &&
+    !isAgentMessage(item.message) &&
+    !item.receipt &&
+    !isAnswerReceipt(item.message);
   const row = item.kind === "message" ? (
-    <MessageRow replyRef={replyRef} item={item} chatId={chatId} group={group} bots={bots} onSend={sendText} onDraft={draftText} onOpenChat={openChat} actions={messageActions} holdFold={holdFold} continues={continues} />
+    <MessageRow replyRef={replyRef} item={item} chatId={chatId} group={group} bots={bots} onSend={sendText} onDraft={draftText} onOpenChat={openChat} actions={messageActions} holdFold={holdFold} continues={continues} highlightSeq={isUserBubble ? highlightSeq : 0} />
   ) : item.kind === "work" ? (
     <WorkPart chatId={chatId} bot={bot} item={item} />
   ) : item.kind === "text" ? (
@@ -422,7 +465,12 @@ const TimelineRow = memo(function TimelineRow({ item, chatId, group, bot, bots, 
   ) : (
     <LiveTurn chatId={chatId} bot={bot} group={group} bots={bots} item={item} />
   );
-  return row;
+  return (
+    <>
+      {!isUserBubble && highlightSeq > 0 && <RowHighlightBackdrop seq={highlightSeq} />}
+      {row}
+    </>
+  );
 });
 
 /** Keep text and legacy turn marks at the list that orders them with messages and steps. */
@@ -535,18 +583,12 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
   const pageAttempt = useRef({ from: -1, tries: 0 });
   useEffect(() => () => clearTimeout(retry.current), []);
   useEffect(() => {
+    viewport.clearHighlight();
     if (target !== undefined) {
       clearTimeout(retry.current);
       pageAttempt.current = { from: -1, tries: 0 };
     }
-  }, [chatId, target, pin?.fork]);
-  const [highlight, setHighlight] = useState<string>();
-  const highlightVisible = useStore(viewport.rows, rows => !!highlight && rows.has(highlight));
-  useEffect(() => {
-    if (!highlightVisible) return;
-    const timer = setTimeout(() => setHighlight(undefined), 1800);
-    return () => clearTimeout(timer);
-  }, [highlight, highlightVisible]);
+  }, [chatId, target, pin?.fork, viewport]);
   const from = view.from;
   const loadingEarlier = !!view.loadingEarlier;
   const targetRow = target === undefined ? -1 : data.findIndex(item => item.kind === "message" && item.index === target
@@ -576,12 +618,12 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
       setPosition("history");
       viewPosition.current = 0.5;
       viewOffset.current = 0;
-      if (pin) setHighlight(targetKey);
+      if (pin && targetKey) viewport.flashHighlight(targetKey);
       list.current?.scrollToIndex({ index: targetRow, viewPosition: 0.5, animated: !still });
       finishJump();
     }, 300);
     return () => clearTimeout(timer);
-  }, [target, pin, from, loadingEarlier, targetRow, targetKey, view.activeFork, chatId, list, latest, setPosition, still, finishJump]);
+  }, [target, pin, from, loadingEarlier, targetRow, targetKey, view.activeFork, chatId, list, latest, viewport, setPosition, still, finishJump]);
 
   // "Show beginning of completed response": once a reply this phone saw under way has finished and
   // is drawn, the list scrolls once so the reply's top is at the top of the view (completion.ts has
@@ -666,9 +708,9 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
     setPosition("history");
     viewPosition.current = 0.6;
     viewOffset.current = 0;
-    setHighlight(anchor.itemKey);
+    viewport.flashHighlight(anchor.itemKey);
     list.current?.scrollToIndex({ index: idx, viewPosition: 0.6, animated: !still });
-  }, [data, latest, setPosition, still, list]);
+  }, [data, latest, viewport, setPosition, still, list]);
   // This zero-height sibling reports the row's lower edge. Moving the marker
   // to a new message leaves the previous message and its open folds mounted.
   const rowEnd = (key: string) => <View onLayout={event => latest.measure(key, event.nativeEvent.layout.y)} />;
@@ -691,25 +733,32 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
           scrollEventThrottle={64}
           onScrollBeginDrag={({ nativeEvent }) => {
             latest.beginDrag(nativeEvent.contentOffset.y);
+            viewport.timeline.beginDrag();
             clearTimeout(retry.current);
             setPosition("history");
           }}
           onScrollEndDrag={({ nativeEvent }) => {
             const y = nativeEvent.contentOffset.y;
             const target = nativeEvent.targetContentOffset;
-            latest.endDrag(y, target ? Math.abs(target.y - y) > 0.5 : !!nativeEvent.velocity?.y);
+            const coasts = target ? Math.abs(target.y - y) > 0.5 : !!nativeEvent.velocity?.y;
+            latest.endDrag(y, coasts);
+            viewport.timeline.endDrag(coasts);
             if (nativeEvent.targetContentOffset) finishDrag(nativeEvent.targetContentOffset.y);
             else if (!nativeEvent.velocity?.y) finishDrag(nativeEvent.contentOffset.y);
+          }}
+          onMomentumScrollBegin={() => {
+            viewport.timeline.beginMomentum();
           }}
           onMomentumScrollEnd={({ nativeEvent }) => {
             latest.scrolled(nativeEvent.contentOffset.y);
             latest.endMomentum();
+            viewport.timeline.endMomentum();
             finishDrag(nativeEvent.contentOffset.y);
           }}
           data={data}
           keyExtractor={(item) => item.key}
           renderItem={({ item, index }) => (
-            <View style={highlight === item.key ? { backgroundColor: colors.accentSoft, borderRadius: radius.md } : undefined}>
+            <View>
               <TimelineRow item={item} chatId={chatId} group={group} bot={bot} bots={bots} sendText={sendText}
                 draftText={draftText} messageActions={messageActions} openPanel={openPanel} openChat={openChat} holdFold={holdFold} viewport={viewport} continues={continuing.has(item.key)}
                 replyRef={item.kind === "message" && item.latest && item.message.role === "assistant" ? latestReply : undefined}
@@ -753,6 +802,7 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
         />
       </EdgeFree>
       <ScrollTimeline
+        chatId={chatId}
         data={data}
         viewport={viewport}
         top={room.top}
@@ -826,6 +876,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const working = streaming || !!turnRun;
   // With the island (Steps or Thinking Open) the capsule shows only while the island is scrolled out of view.
   const [viewport] = useState(createChatViewport);
+  useEffect(() => () => viewport.dispose(), [viewport]);
   const island = useChatPrefs(islandOn);
   // Worked out against the message box while the island is the newest row; else by the list's viewability.
   const islandAbove = useStore(viewport.island);

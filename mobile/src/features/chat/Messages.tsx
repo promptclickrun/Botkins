@@ -3,9 +3,10 @@
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import { BookOpen, Check, CheckSquare, ChevronDown, ChevronRight, CircleAlert, CirclePause, CornerDownRight, ExternalLink, FileText, FolderKanban, Layers, LayoutGrid, Sparkles, Square, TimerOff, Volume2 } from "lucide-react-native";
-import { memo, useContext, useLayoutEffect, useRef, type ComponentRef, type ReactNode, type RefObject } from "react";
-import { findNodeHandle, Platform, ScrollView, Share, StyleSheet, Text, View } from "react-native";
+import { memo, useContext, useEffect, useLayoutEffect, useRef, type ComponentRef, type ReactNode, type RefObject } from "react";
+import { findNodeHandle, Platform, ScrollView, Share, StyleSheet, Text, View, type ViewStyle } from "react-native";
 import { GestureDetector, useTapGesture } from "react-native-gesture-handler";
+import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withTiming } from "react-native-reanimated";
 import { captureViewToFile, exportMessagePdf, hasNativeExport } from "../../../modules/botkins-export";
 import type { Artifact, Bot, Message, Run, Step } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
@@ -360,12 +361,41 @@ function Stamp({ time, align }: { time?: number; align: "flex-start" | "flex-end
   );
 }
 
+/** Brief accent outline over a jumped-to user bubble that fades away cleanly without changing bubble shape. */
+function BubbleHighlightRing({ seq, style }: { seq: number; style: ViewStyle }) {
+  const { colors } = useTheme();
+  const still = !!useReducedMotion();
+  const opacity = useSharedValue(still ? 0.85 : 0.95);
+
+  useEffect(() => {
+    if (still) {
+      opacity.value = 0.85;
+      return;
+    }
+    opacity.value = 0.95;
+    opacity.value = withDelay(240, withTiming(0, { duration: 1200 }));
+  }, [seq, still, opacity]);
+
+  const animStyle = useAnimatedStyle(() => ({ opacity: opacity.value }));
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        StyleSheet.absoluteFill,
+        { borderWidth: 2, borderColor: colors.accent },
+        style,
+        animStyle,
+      ]}
+    />
+  );
+}
+
 /**
  * A person's message. This phone's own person's is on the right; anyone else's is on the left
  * (chatSides.ts), with their name in their accent color over it and their round badge at its top
  * left, on the first of their messages in a row.
  */
-export function UserBubble({ message, index, timestamps, id, actions, paths, media, side = "right", speaker, person, first = true }: { message: Message; index: number; timestamps: boolean; id: string; actions?: MessageActions; paths?: PathLinks; media: Artifact[]; /** "left" for someone else's message. */ side?: "left" | "right"; /** Who wrote it, when it is someone else's. */ speaker?: string; /** Their badge's look. */ person?: PersonLook; /** The first of their messages in a row: it shows their name and badge. */ first?: boolean }) {
+export function UserBubble({ message, index, timestamps, id, actions, paths, media, side = "right", speaker, person, first = true, highlightSeq = 0 }: { message: Message; index: number; timestamps: boolean; id: string; actions?: MessageActions; paths?: PathLinks; media: Artifact[]; /** "left" for someone else's message. */ side?: "left" | "right"; /** Who wrote it, when it is someone else's. */ speaker?: string; /** Their badge's look. */ person?: PersonLook; /** The first of their messages in a row: it shows their name and badge. */ first?: boolean; /** Monotonic trigger when jumped to from a pin or the scroll timeline. */ highlightSeq?: number }) {
   const { colors, dark } = useTheme();
   const left = side === "left";
   const end = left ? "flex-start" : "flex-end";
@@ -421,6 +451,7 @@ export function UserBubble({ message, index, timestamps, id, actions, paths, med
               {card.body}
             </T>
           )}
+          {!rest && highlightSeq > 0 && <BubbleHighlightRing seq={highlightSeq} style={{ borderRadius: radius.lg }} />}
         </View>
       )}
       {chips.length > 0 && (
@@ -467,12 +498,14 @@ export function UserBubble({ message, index, timestamps, id, actions, paths, med
         (selecting ? (
           <View {...selectionTouch} style={{ backgroundColor: colors.bubble, borderRadius: 20, ...corner, paddingHorizontal: 15, paddingVertical: 10 }}>
             <SelectableText text={rest} markdown={false} color={colors.onBubble} onDone={() => useSelecting.getState().id === id && select(null)} />
+            {highlightSeq > 0 && <BubbleHighlightRing seq={highlightSeq} style={{ borderRadius: 20, ...corner }} />}
           </View>
         ) : (
           <MessageHold onHold={(link) => holdMenu(message, index, actions, { copy: copyText(rest), copyFormat: copyInFormat(rest, speaker ? "Message from " + speaker : "Message"), select: () => select(id), link: link ? linkChoices(link, open) : undefined })}>
             <DoubleTap id={id}>
               <View style={{ backgroundColor: colors.bubble, borderRadius: 20, ...corner, paddingHorizontal: 15, paddingVertical: 10 }}>
                 <Markdown text={rest} inline color={colors.onBubble} paths={paths} />
+                {highlightSeq > 0 && <BubbleHighlightRing seq={highlightSeq} style={{ borderRadius: 20, ...corner }} />}
               </View>
             </DoubleTap>
           </MessageHold>
@@ -718,7 +751,7 @@ function ReplyFooter({
   );
 }
 
-export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, onSend, onDraft, onOpenChat, actions, holdFold, replyRef, continues = false }: { replyRef?: RefObject<ComponentRef<typeof View> | null>; item: Extract<Item, { kind: "message" }>; chatId: string; group: boolean; bots: Map<string, Bot>; /** It follows a message by the same person: no name or badge again. */ continues?: boolean; onSend: (text: string) => void; /** Text a custom view hands over, for the message box. */ onDraft?: (text: string) => void; onOpenChat?: (chatId: string) => void; actions?: MessageActions; holdFold?: FoldHold }) {
+export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, onSend, onDraft, onOpenChat, actions, holdFold, replyRef, continues = false, highlightSeq = 0 }: { replyRef?: RefObject<ComponentRef<typeof View> | null>; item: Extract<Item, { kind: "message" }>; chatId: string; group: boolean; bots: Map<string, Bot>; /** It follows a message by the same person: no name or badge again. */ continues?: boolean; onSend: (text: string) => void; /** Text a custom view hands over, for the message box. */ onDraft?: (text: string) => void; onOpenChat?: (chatId: string) => void; actions?: MessageActions; holdFold?: FoldHold; highlightSeq?: number }) {
   const rich = useChatPrefs((prefs) => prefs.richCards);
   const markdown = useChatPrefs((prefs) => prefs.markdown);
   const timestamps = useChatPrefs((prefs) => prefs.timestamps);
@@ -751,7 +784,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
     const side = sideOf(message, me);
     const author = authorOf(message);
     const person = side === "left" ? (people.get(author) ?? { id: author, name: personTag(message, undefined, me, people) }) : undefined;
-    return <UserBubble message={message} index={item.index} timestamps={timestamps} id={chatId + ":" + item.key} actions={actions} paths={links.paths} media={links.media} side={side} speaker={personTag(message, run, me, people)} person={person} first={!continues} />;
+    return <UserBubble message={message} index={item.index} timestamps={timestamps} id={chatId + ":" + item.key} actions={actions} paths={links.paths} media={links.media} side={side} speaker={personTag(message, run, me, people)} person={person} first={!continues} highlightSeq={highlightSeq} />;
   }
   if (message.role === "command") {
     const hasSurfaces = !!message.a2uiSurfaces?.length;
