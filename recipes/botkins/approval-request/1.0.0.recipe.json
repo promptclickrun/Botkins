@@ -1,0 +1,206 @@
+{
+  "format": "botkins.a2ui-recipe",
+  "schemaVersion": 1,
+  "protocolVersion": "1.0",
+  "id": "botkins/approval-request",
+  "version": "1.0.0",
+  "title": "Approval Request",
+  "description": "Review an outgoing draft message, edit its text, toggle future trust rules, and approve or deny sending.",
+  "author": {
+    "id": "botkins",
+    "name": "Botkins"
+  },
+  "tags": ["approval", "email", "review", "safety"],
+  "minCatalogVersion": 1,
+  "dataSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "eyebrow": { "type": "string", "minLength": 1, "maxLength": 60 },
+      "channelLabel": { "type": "string", "minLength": 1, "maxLength": 32 },
+      "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+      "ruleReason": { "type": "string", "minLength": 1, "maxLength": 160 },
+      "recipient": { "type": "string", "minLength": 1, "maxLength": 120 },
+      "subject": { "type": "string", "minLength": 1, "maxLength": 160 },
+      "messageBody": { "type": "string", "minLength": 1, "maxLength": 4000 },
+      "trustRuleLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+      "trustSender": { "type": "boolean" },
+      "approveLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+      "rejectLabel": { "type": "string", "minLength": 1, "maxLength": 40 }
+    },
+    "required": [
+      "eyebrow",
+      "channelLabel",
+      "title",
+      "ruleReason",
+      "recipient",
+      "subject",
+      "messageBody",
+      "trustRuleLabel",
+      "trustSender",
+      "approveLabel",
+      "rejectLabel"
+    ]
+  },
+  "components": [
+    {
+      "id": "root",
+      "component": "Column",
+      "children": ["header-row", "approval-card"]
+    },
+    {
+      "id": "header-row",
+      "component": "Row",
+      "justify": "spaceBetween",
+      "align": "center",
+      "children": ["eyebrow-text", "channel-badge"]
+    },
+    {
+      "id": "eyebrow-text",
+      "component": "Text",
+      "variant": "caption",
+      "text": { "@path": "/eyebrow" }
+    },
+    {
+      "id": "channel-badge",
+      "component": "Badge",
+      "label": { "@path": "/channelLabel" },
+      "tone": "neutral"
+    },
+    {
+      "id": "approval-card",
+      "component": "ApprovalCard",
+      "title": { "@path": "/title" },
+      "summary": { "@path": "/ruleReason" },
+      "status": "pending",
+      "risk": "medium",
+      "approveLabel": { "@path": "/approveLabel" },
+      "rejectLabel": { "@path": "/rejectLabel" },
+      "child": "draft-details",
+      "approveAction": {
+        "event": {
+          "name": "approve_request",
+          "userMessage": "Approve and send this reply.",
+          "context": {
+            "recipient": { "@path": "/recipient" },
+            "subject": { "@path": "/subject" },
+            "messageBody": { "@path": "/messageBody" },
+            "trustSender": { "@path": "/trustSender" }
+          }
+        }
+      },
+      "rejectAction": {
+        "event": {
+          "name": "deny_request",
+          "userMessage": "Deny and discard this draft.",
+          "context": {
+            "recipient": { "@path": "/recipient" },
+            "subject": { "@path": "/subject" }
+          }
+        }
+      }
+    },
+    {
+      "id": "draft-details",
+      "component": "Column",
+      "children": ["meta-rows", "meta-divider", "message-tabs", "trust-checkbox"]
+    },
+    {
+      "id": "meta-rows",
+      "component": "Column",
+      "children": ["row-to", "row-subject"]
+    },
+    {
+      "id": "row-to",
+      "component": "Row",
+      "justify": "start",
+      "align": "center",
+      "children": ["label-to", "value-to"]
+    },
+    {
+      "id": "label-to",
+      "component": "Text",
+      "variant": "caption",
+      "text": "To"
+    },
+    {
+      "id": "value-to",
+      "component": "Text",
+      "variant": "body",
+      "weight": 1,
+      "text": { "@path": "/recipient" }
+    },
+    {
+      "id": "row-subject",
+      "component": "Row",
+      "justify": "start",
+      "align": "center",
+      "children": ["label-subject", "value-subject"]
+    },
+    {
+      "id": "label-subject",
+      "component": "Text",
+      "variant": "caption",
+      "text": "Subject"
+    },
+    {
+      "id": "value-subject",
+      "component": "Text",
+      "variant": "body",
+      "weight": 1,
+      "text": { "@path": "/subject" }
+    },
+    {
+      "id": "meta-divider",
+      "component": "Divider",
+      "axis": "horizontal"
+    },
+    {
+      "id": "message-tabs",
+      "component": "Tabs",
+      "tabs": [
+        {
+          "title": "Preview",
+          "child": "message-preview"
+        },
+        {
+          "title": "Edit",
+          "child": "message-editor"
+        }
+      ]
+    },
+    {
+      "id": "message-preview",
+      "component": "Text",
+      "variant": "body",
+      "text": { "@path": "/messageBody" }
+    },
+    {
+      "id": "message-editor",
+      "component": "TextField",
+      "variant": "longText",
+      "label": "Edit message",
+      "placeholder": "Write your reply",
+      "value": { "@path": "/messageBody" }
+    },
+    {
+      "id": "trust-checkbox",
+      "component": "CheckBox",
+      "label": { "@path": "/trustRuleLabel" },
+      "value": { "@path": "/trustSender" }
+    }
+  ],
+  "sampleData": {
+    "eyebrow": "Approval Request",
+    "channelLabel": "Email draft",
+    "title": "Send this reply to Dana?",
+    "ruleReason": "Matches your rule: answer scheduling emails",
+    "recipient": "dana@harborproperty.example",
+    "subject": "Re: Furnace inspection",
+    "messageBody": "Hi Dana,\n\nThursday between 10 and 2 works for the inspection. The side gate will be unlocked so the technician can let themselves in.\n\nThanks!",
+    "trustRuleLabel": "Don't ask again for Dana",
+    "trustSender": false,
+    "approveLabel": "Approve & send",
+    "rejectLabel": "Deny"
+  }
+}

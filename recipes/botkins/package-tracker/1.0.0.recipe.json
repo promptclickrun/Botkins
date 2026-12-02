@@ -1,0 +1,222 @@
+{
+  "format": "botkins.a2ui-recipe",
+  "schemaVersion": 1,
+  "protocolVersion": "1.0",
+  "id": "botkins/package-tracker",
+  "version": "1.0.0",
+  "title": "Package Tracker",
+  "description": "Live shipment card with delivery progress stages, drop-off location picker, arrival alert toggle, and carrier map link.",
+  "author": {
+    "id": "botkins",
+    "name": "Botkins"
+  },
+  "tags": ["delivery", "shipping", "tracking"],
+  "minCatalogVersion": 1,
+  "dataSchema": {
+    "type": "object",
+    "properties": {
+      "carrier": { "type": "string", "minLength": 1, "maxLength": 64 },
+      "trackingNumber": { "type": "string", "minLength": 1, "maxLength": 64 },
+      "itemName": { "type": "string", "minLength": 1, "maxLength": 120 },
+      "deliveryWindow": { "type": "string", "minLength": 1, "maxLength": 48 },
+      "statusLabel": { "type": "string", "minLength": 1, "maxLength": 48 },
+      "stopsAway": { "type": "string", "minLength": 1, "maxLength": 96 },
+      "stages": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 6,
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string", "minLength": 1, "maxLength": 32 },
+            "label": { "type": "string", "minLength": 1, "maxLength": 40 },
+            "sublabel": { "type": "string", "maxLength": 64 },
+            "status": { "type": "string", "enum": ["idle", "running", "done", "failed"] },
+            "progress": { "type": "number", "minimum": 0, "maximum": 100 }
+          },
+          "required": ["id", "label", "status"]
+        }
+      },
+      "deliverySpot": { "type": "string", "minLength": 1, "maxLength": 32 },
+      "deliverySpotLabel": { "type": "string", "minLength": 1, "maxLength": 64 },
+      "dropoffOptions": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 6,
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string", "minLength": 1, "maxLength": 32 },
+            "value": { "type": "string", "minLength": 1, "maxLength": 32 },
+            "title": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "subtitle": { "type": "string", "maxLength": 140 }
+          },
+          "required": ["id", "value", "title"]
+        }
+      },
+      "notifyOneStop": { "type": "boolean" },
+      "trackingUrl": { "type": "string", "format": "uri", "maxLength": 512 }
+    },
+    "required": [
+      "carrier",
+      "trackingNumber",
+      "itemName",
+      "deliveryWindow",
+      "statusLabel",
+      "stopsAway",
+      "stages",
+      "deliverySpot",
+      "deliverySpotLabel",
+      "dropoffOptions",
+      "notifyOneStop",
+      "trackingUrl"
+    ]
+  },
+  "components": [
+    {
+      "id": "root",
+      "component": "Column",
+      "children": ["hero", "stages", "divider", "dropoff", "alert-toggle", "actions"]
+    },
+    {
+      "id": "hero",
+      "component": "HeroArtifact",
+      "variant": "metric-hero",
+      "tone": "lavender",
+      "eyebrow": { "@path": "/carrier" },
+      "meta": { "@path": "/trackingNumber" },
+      "badge": { "@path": "/statusLabel" },
+      "badgeTone": "accent",
+      "value": { "@path": "/deliveryWindow" },
+      "title": { "@path": "/itemName" },
+      "subtitle": { "@path": "/stopsAway" }
+    },
+    {
+      "id": "stages",
+      "component": "PipelineStepper",
+      "title": "Shipment progress",
+      "orientation": "horizontal",
+      "steps": { "@path": "/stages" }
+    },
+    {
+      "id": "divider",
+      "component": "Divider"
+    },
+    {
+      "id": "dropoff",
+      "component": "OptionList",
+      "presentation": "inline",
+      "title": "Where should the driver leave it?",
+      "selected": { "@path": "/deliverySpot" },
+      "labelPath": "/deliverySpotLabel",
+      "options": { "@path": "/dropoffOptions" }
+    },
+    {
+      "id": "alert-toggle",
+      "component": "CheckBox",
+      "label": "Ping me when it is 1 stop away",
+      "value": { "@path": "/notifyOneStop" }
+    },
+    {
+      "id": "actions",
+      "component": "Row",
+      "justify": "start",
+      "align": "center",
+      "children": ["save-dropoff-btn", "refresh-btn", "map-btn"]
+    },
+    {
+      "id": "save-dropoff-btn",
+      "component": "Button",
+      "variant": "primary",
+      "labelTemplate": "Leave at {{deliverySpotLabel}}",
+      "action": {
+        "event": {
+          "name": "update_dropoff",
+          "context": {
+            "trackingNumber": { "@path": "/trackingNumber" },
+            "spot": { "@path": "/deliverySpot" },
+            "notifyOneStop": { "@path": "/notifyOneStop" }
+          }
+        }
+      }
+    },
+    {
+      "id": "refresh-btn",
+      "component": "Button",
+      "variant": "default",
+      "child": "refresh-label",
+      "action": {
+        "event": {
+          "name": "refresh_delivery",
+          "context": {
+            "trackingNumber": { "@path": "/trackingNumber" }
+          }
+        }
+      }
+    },
+    {
+      "id": "refresh-label",
+      "component": "Text",
+      "variant": "body",
+      "text": "Refresh stop"
+    },
+    {
+      "id": "map-btn",
+      "component": "Button",
+      "variant": "borderless",
+      "child": "map-label",
+      "action": {
+        "functionCall": {
+          "@call": "openUrl",
+          "args": {
+            "url": { "@path": "/trackingUrl" }
+          }
+        }
+      }
+    },
+    {
+      "id": "map-label",
+      "component": "Text",
+      "variant": "body",
+      "text": "Open live map"
+    }
+  ],
+  "sampleData": {
+    "carrier": "Parcel Express",
+    "trackingNumber": "TRK-482910",
+    "itemName": "Ceramic pour-over set",
+    "deliveryWindow": "2:10 to 2:40 PM",
+    "statusLabel": "Out for delivery",
+    "stopsAway": "Out for delivery · 6 stops away",
+    "stages": [
+      { "id": "ordered", "label": "Ordered", "sublabel": "Mon", "status": "done", "progress": 100 },
+      { "id": "shipped", "label": "Shipped", "sublabel": "Tue", "status": "done", "progress": 100 },
+      { "id": "out", "label": "Out today", "sublabel": "6 stops away", "status": "running", "progress": 66 },
+      { "id": "delivered", "label": "Delivered", "sublabel": "Est. 2:40 PM", "status": "idle", "progress": 0 }
+    ],
+    "deliverySpot": "porch",
+    "deliverySpotLabel": "Front porch",
+    "dropoffOptions": [
+      {
+        "id": "porch",
+        "value": "porch",
+        "title": "Front porch",
+        "subtitle": "Behind the planter by the front entry. Driver notified."
+      },
+      {
+        "id": "back",
+        "value": "back",
+        "title": "Back door",
+        "subtitle": "By the side gate near the patio. Driver notified."
+      },
+      {
+        "id": "locker",
+        "value": "locker",
+        "title": "Locker",
+        "subtitle": "Reroute to the Oak St. locker. Pickup code arrives by text."
+      }
+    ],
+    "notifyOneStop": true,
+    "trackingUrl": "https://example.org/track/TRK-482910"
+  }
+}

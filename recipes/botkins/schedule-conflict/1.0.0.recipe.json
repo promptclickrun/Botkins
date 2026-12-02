@@ -1,0 +1,174 @@
+{
+  "format": "botkins.a2ui-recipe",
+  "schemaVersion": 1,
+  "protocolVersion": "1.0",
+  "id": "botkins/schedule-conflict",
+  "version": "1.0.0",
+  "title": "Schedule Conflict",
+  "description": "Highlights overlapping calendar events so you can pick a fix and confirm it in one tap.",
+  "author": {
+    "id": "botkins",
+    "name": "Botkins"
+  },
+  "tags": ["calendar", "schedule", "conflict"],
+  "minCatalogVersion": 1,
+  "dataSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "dateLabel": { "type": "string", "minLength": 1, "maxLength": 64 },
+      "headline": { "type": "string", "minLength": 1, "maxLength": 120 },
+      "summary": { "type": "string", "maxLength": 240 },
+      "statusBadge": { "type": "string", "maxLength": 32 },
+      "events": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 6,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "time": { "type": "string", "minLength": 1, "maxLength": 48 },
+            "conflict": { "type": "boolean" }
+          },
+          "required": ["id", "title", "time"]
+        }
+      },
+      "optionsTitle": { "type": "string", "minLength": 1, "maxLength": 64 },
+      "options": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 6,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "value": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "subtitle": { "type": "string", "maxLength": 140 },
+            "badge": { "type": "string", "maxLength": 32 }
+          },
+          "required": ["id", "value", "title"]
+        }
+      },
+      "selectedOption": { "type": "string", "minLength": 1, "maxLength": 64 },
+      "selectedOptionLabel": { "type": "string", "minLength": 1, "maxLength": 100 },
+      "footnote": { "type": "string", "maxLength": 140 }
+    },
+    "required": [
+      "dateLabel",
+      "headline",
+      "events",
+      "options",
+      "selectedOption",
+      "selectedOptionLabel"
+    ]
+  },
+  "components": [
+    {
+      "id": "root",
+      "component": "Column",
+      "children": ["hero", "options", "footnote", "actions"]
+    },
+    {
+      "id": "hero",
+      "component": "HeroArtifact",
+      "variant": "calendar",
+      "tone": "peach",
+      "eyebrow": "Schedule conflict",
+      "meta": { "@path": "/dateLabel" },
+      "title": { "@path": "/headline" },
+      "subtitle": { "@path": "/summary" },
+      "badge": { "@path": "/statusBadge" },
+      "badgeTone": "warning",
+      "items": { "@path": "/events" }
+    },
+    {
+      "id": "options",
+      "component": "OptionList",
+      "presentation": "inline",
+      "title": { "@path": "/optionsTitle" },
+      "options": { "@path": "/options" },
+      "selected": { "@path": "/selectedOption" },
+      "labelPath": "/selectedOptionLabel"
+    },
+    {
+      "id": "footnote",
+      "component": "Text",
+      "variant": "caption",
+      "text": { "@path": "/footnote" }
+    },
+    {
+      "id": "actions",
+      "component": "Row",
+      "justify": "end",
+      "align": "center",
+      "children": ["btn_apply"]
+    },
+    {
+      "id": "btn_apply",
+      "component": "Button",
+      "variant": "primary",
+      "labelTemplate": "Apply: {{selectedOptionLabel}}",
+      "action": {
+        "event": {
+          "name": "resolve_schedule_conflict",
+          "context": {
+            "option": { "@path": "/selectedOption" },
+            "label": { "@path": "/selectedOptionLabel" }
+          }
+        }
+      }
+    }
+  ],
+  "sampleData": {
+    "dateLabel": "Thursday, Dec 3",
+    "headline": "Two things overlap at 4:00",
+    "summary": "School conference runs until 4:15 PM and overlaps with your 4:00 PM haircut.",
+    "statusBadge": "1 overlap",
+    "events": [
+      {
+        "id": "ev-school",
+        "title": "School conference",
+        "time": "3:30 to 4:15 PM",
+        "conflict": true
+      },
+      {
+        "id": "ev-haircut",
+        "title": "Haircut",
+        "time": "4:00 to 4:45 PM",
+        "conflict": true
+      }
+    ],
+    "optionsTitle": "I can fix it",
+    "options": [
+      {
+        "id": "later",
+        "value": "later",
+        "title": "Move haircut to 5:00",
+        "subtitle": "Salon has the slot open · books by text",
+        "badge": "Open"
+      },
+      {
+        "id": "sat",
+        "value": "sat",
+        "title": "Move haircut to Sat, 10:00",
+        "subtitle": "Same stylist · frees your afternoon",
+        "badge": "Sat"
+      },
+      {
+        "id": "keep",
+        "value": "keep",
+        "title": "Keep both, leave conf. early",
+        "subtitle": "You would miss the last 15 min",
+        "badge": "15m short"
+      }
+    ],
+    "selectedOption": "later",
+    "selectedOptionLabel": "Move haircut to 5:00",
+    "footnote": "Nothing sends until you tap"
+  }
+}

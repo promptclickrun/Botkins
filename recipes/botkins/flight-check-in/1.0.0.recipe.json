@@ -1,0 +1,246 @@
+{
+  "format": "botkins.a2ui-recipe",
+  "schemaVersion": 1,
+  "protocolVersion": "1.0",
+  "id": "botkins/flight-check-in",
+  "version": "1.0.0",
+  "title": "Flight Check-in",
+  "description": "Choose a seat by row for an upcoming flight and review your boarding pass details.",
+  "author": {
+    "id": "botkins",
+    "name": "Botkins"
+  },
+  "tags": ["travel", "flight", "check-in"],
+  "minCatalogVersion": 1,
+  "dataSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "flightNumber": { "type": "string", "minLength": 1, "maxLength": 32 },
+      "flightDate": { "type": "string", "minLength": 1, "maxLength": 40 },
+      "statusBadge": { "type": "string", "minLength": 1, "maxLength": 40 },
+      "route": { "type": "string", "minLength": 1, "maxLength": 40 },
+      "scheduleTimes": { "type": "string", "minLength": 1, "maxLength": 64 },
+      "routeCities": { "type": "string", "minLength": 1, "maxLength": 80 },
+      "selectedSeat": { "type": "string", "minLength": 1, "maxLength": 12 },
+      "selectedSeatLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+      "boardingGroup": { "type": "string", "minLength": 1, "maxLength": 16 },
+      "gate": { "type": "string", "minLength": 1, "maxLength": 16 },
+      "seatSectionTitle": { "type": "string", "minLength": 1, "maxLength": 64 },
+      "seatHint": { "type": "string", "minLength": 1, "maxLength": 120 },
+      "boardingTime": { "type": "string", "minLength": 1, "maxLength": 40 },
+      "securityStatus": { "type": "string", "minLength": 1, "maxLength": 40 },
+      "seatRows": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 12,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "label": { "type": "string", "minLength": 1, "maxLength": 24 },
+            "slots": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 10,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": { "type": "string", "minLength": 1, "maxLength": 16 },
+                  "value": { "type": "string", "minLength": 1, "maxLength": 16 },
+                  "label": { "type": "string", "minLength": 1, "maxLength": 24 },
+                  "disabled": { "type": "boolean" }
+                },
+                "required": ["id", "value", "label"]
+              }
+            }
+          },
+          "required": ["label", "slots"]
+        }
+      }
+    },
+    "required": [
+      "flightNumber",
+      "flightDate",
+      "statusBadge",
+      "route",
+      "scheduleTimes",
+      "routeCities",
+      "selectedSeat",
+      "selectedSeatLabel",
+      "boardingGroup",
+      "gate",
+      "seatSectionTitle",
+      "seatHint",
+      "boardingTime",
+      "securityStatus",
+      "seatRows"
+    ]
+  },
+  "components": [
+    {
+      "id": "root",
+      "component": "Column",
+      "children": [
+        "hero",
+        "boarding_metrics",
+        "seat_hint",
+        "seat_picker",
+        "pass_badges",
+        "checkin_btn"
+      ]
+    },
+    {
+      "id": "hero",
+      "component": "HeroArtifact",
+      "variant": "metric-hero",
+      "tone": "lavender",
+      "eyebrow": { "@path": "/flightNumber" },
+      "meta": { "@path": "/flightDate" },
+      "badge": { "@path": "/statusBadge" },
+      "badgeTone": "accent",
+      "value": { "@path": "/route" },
+      "title": { "@path": "/scheduleTimes" },
+      "subtitle": { "@path": "/routeCities" }
+    },
+    {
+      "id": "boarding_metrics",
+      "component": "Row",
+      "justify": "spaceBetween",
+      "align": "stretch",
+      "children": ["metric_seat", "metric_group", "metric_gate"]
+    },
+    {
+      "id": "metric_seat",
+      "component": "Metric",
+      "label": "Seat",
+      "value": { "@path": "/selectedSeat" },
+      "tone": "accent"
+    },
+    {
+      "id": "metric_group",
+      "component": "Metric",
+      "label": "Group",
+      "value": { "@path": "/boardingGroup" },
+      "tone": "neutral"
+    },
+    {
+      "id": "metric_gate",
+      "component": "Metric",
+      "label": "Gate",
+      "value": { "@path": "/gate" },
+      "tone": "neutral"
+    },
+    {
+      "id": "seat_hint",
+      "component": "Text",
+      "variant": "caption",
+      "text": { "@path": "/seatHint" }
+    },
+    {
+      "id": "seat_picker",
+      "component": "SlotGrid",
+      "title": { "@path": "/seatSectionTitle" },
+      "selected": { "@path": "/selectedSeat" },
+      "labelPath": "/selectedSeatLabel",
+      "days": { "@path": "/seatRows" }
+    },
+    {
+      "id": "pass_badges",
+      "component": "Row",
+      "align": "center",
+      "children": ["boarding_badge", "security_badge"]
+    },
+    {
+      "id": "boarding_badge",
+      "component": "Badge",
+      "label": { "@path": "/boardingTime" },
+      "tone": "neutral"
+    },
+    {
+      "id": "security_badge",
+      "component": "Badge",
+      "label": { "@path": "/securityStatus" },
+      "tone": "positive"
+    },
+    {
+      "id": "checkin_btn",
+      "component": "Button",
+      "variant": "primary",
+      "labelTemplate": "Check in · {{selectedSeatLabel}}",
+      "action": {
+        "event": {
+          "name": "flight_check_in",
+          "context": {
+            "flight": { "@path": "/flightNumber" },
+            "seat": { "@path": "/selectedSeat" },
+            "seatLabel": { "@path": "/selectedSeatLabel" }
+          }
+        }
+      }
+    }
+  ],
+  "sampleData": {
+    "flightNumber": "LM 482",
+    "flightDate": "Fri, Dec 4",
+    "statusBadge": "Check-in open",
+    "route": "ORD → DEN",
+    "scheduleTimes": "7:05 AM to 8:40 AM",
+    "routeCities": "Chicago O'Hare to Denver",
+    "selectedSeat": "14A",
+    "selectedSeatLabel": "Row 14 A",
+    "boardingGroup": "3",
+    "gate": "B12",
+    "seatSectionTitle": "Pick a seat · rows 12 to 15",
+    "seatHint": "You prefer window seats (A and F). Taken seats are unavailable.",
+    "boardingTime": "Boarding 6:25 AM",
+    "securityStatus": "TSA PreCheck",
+    "seatRows": [
+      {
+        "label": "Row 12",
+        "slots": [
+          { "id": "12A", "value": "12A", "label": "A", "disabled": true },
+          { "id": "12B", "value": "12B", "label": "B", "disabled": true },
+          { "id": "12C", "value": "12C", "label": "C" },
+          { "id": "12D", "value": "12D", "label": "D" },
+          { "id": "12E", "value": "12E", "label": "E", "disabled": true },
+          { "id": "12F", "value": "12F", "label": "F", "disabled": true }
+        ]
+      },
+      {
+        "label": "Row 13",
+        "slots": [
+          { "id": "13A", "value": "13A", "label": "A" },
+          { "id": "13B", "value": "13B", "label": "B" },
+          { "id": "13C", "value": "13C", "label": "C", "disabled": true },
+          { "id": "13D", "value": "13D", "label": "D", "disabled": true },
+          { "id": "13E", "value": "13E", "label": "E" },
+          { "id": "13F", "value": "13F", "label": "F", "disabled": true }
+        ]
+      },
+      {
+        "label": "Row 14",
+        "slots": [
+          { "id": "14A", "value": "14A", "label": "A" },
+          { "id": "14B", "value": "14B", "label": "B", "disabled": true },
+          { "id": "14C", "value": "14C", "label": "C", "disabled": true },
+          { "id": "14D", "value": "14D", "label": "D" },
+          { "id": "14E", "value": "14E", "label": "E" },
+          { "id": "14F", "value": "14F", "label": "F" }
+        ]
+      },
+      {
+        "label": "Row 15",
+        "slots": [
+          { "id": "15A", "value": "15A", "label": "A", "disabled": true },
+          { "id": "15B", "value": "15B", "label": "B" },
+          { "id": "15C", "value": "15C", "label": "C" },
+          { "id": "15D", "value": "15D", "label": "D" },
+          { "id": "15E", "value": "15E", "label": "E", "disabled": true },
+          { "id": "15F", "value": "15F", "label": "F", "disabled": true }
+        ]
+      }
+    ]
+  }
+}

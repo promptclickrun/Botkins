@@ -1,0 +1,256 @@
+{
+  "format": "botkins.a2ui-recipe",
+  "schemaVersion": 1,
+  "protocolVersion": "1.0",
+  "id": "botkins/split-the-bill",
+  "version": "1.0.0",
+  "title": "Split the Bill",
+  "description": "Break down a restaurant receipt with interactive tip and diner controls before sending split requests.",
+  "author": {
+    "id": "botkins",
+    "name": "Botkins"
+  },
+  "tags": ["finance", "receipt", "dining"],
+  "minCatalogVersion": 1,
+  "dataSchema": {
+    "type": "object",
+    "properties": {
+      "sourceNote": { "type": "string" },
+      "tipBadge": { "type": "string" },
+      "venue": { "type": "string" },
+      "paidSummary": { "type": "string" },
+      "eachPays": { "type": "string" },
+      "receiptLines": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "label": { "type": "string" },
+            "value": { "type": "string" }
+          },
+          "required": ["label", "value"]
+        }
+      },
+      "adjustTiles": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string" },
+            "kind": {
+              "type": "string",
+              "enum": ["stepper", "counter", "slider", "toggle"]
+            },
+            "label": { "type": "string" },
+            "subtitle": { "type": "string" },
+            "value": { "type": "number" },
+            "min": { "type": "number" },
+            "max": { "type": "number" },
+            "step": { "type": "number" },
+            "unit": { "type": "string" },
+            "tone": {
+              "type": "string",
+              "enum": ["neutral", "positive", "warning", "negative", "accent"]
+            }
+          },
+          "required": ["id", "kind", "label", "value"]
+        }
+      },
+      "diners": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string" },
+            "label": { "type": "string" },
+            "done": { "type": "boolean" },
+            "note": { "type": "string" },
+            "pill": { "type": "string" },
+            "pillTone": {
+              "type": "string",
+              "enum": ["neutral", "positive", "warning", "negative", "accent"]
+            }
+          },
+          "required": ["id", "label", "done"]
+        }
+      },
+      "selectedSplit": { "type": "string" },
+      "selectedSplitLabel": { "type": "string" },
+      "splitOptions": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string" },
+            "value": { "type": "string" },
+            "title": { "type": "string" },
+            "subtitle": { "type": "string" },
+            "badge": { "type": "string" }
+          },
+          "required": ["id", "value", "title"]
+        }
+      },
+      "footerNote": { "type": "string" }
+    },
+    "required": [
+      "sourceNote",
+      "tipBadge",
+      "venue",
+      "paidSummary",
+      "eachPays",
+      "receiptLines",
+      "adjustTiles",
+      "diners",
+      "selectedSplit",
+      "selectedSplitLabel",
+      "splitOptions",
+      "footerNote"
+    ]
+  },
+  "components": [
+    {
+      "id": "root",
+      "component": "Column",
+      "children": ["hero", "controls", "diners", "split_choice", "footer"]
+    },
+    {
+      "id": "hero",
+      "component": "HeroArtifact",
+      "variant": "receipt",
+      "tone": "lavender",
+      "eyebrow": "Split the bill",
+      "meta": { "@path": "/sourceNote" },
+      "badge": { "@path": "/tipBadge" },
+      "badgeTone": "accent",
+      "title": { "@path": "/venue" },
+      "subtitle": { "@path": "/paidSummary" },
+      "value": { "@path": "/eachPays" },
+      "items": { "@path": "/receiptLines" }
+    },
+    {
+      "id": "controls",
+      "component": "ControlGrid",
+      "title": "Tip and split",
+      "columns": 2,
+      "tiles": { "@path": "/adjustTiles" }
+    },
+    {
+      "id": "diners",
+      "component": "Checklist",
+      "title": "Who is in",
+      "showCount": true,
+      "items": { "@path": "/diners" }
+    },
+    {
+      "id": "split_choice",
+      "component": "OptionList",
+      "presentation": "inline",
+      "title": "Split choice",
+      "selected": { "@path": "/selectedSplit" },
+      "labelPath": "/selectedSplitLabel",
+      "options": { "@path": "/splitOptions" }
+    },
+    {
+      "id": "footer",
+      "component": "Row",
+      "justify": "spaceBetween",
+      "align": "center",
+      "children": ["footer_note", "request_btn"]
+    },
+    {
+      "id": "footer_note",
+      "component": "Text",
+      "variant": "caption",
+      "text": { "@path": "/footerNote" }
+    },
+    {
+      "id": "request_btn",
+      "component": "Button",
+      "variant": "primary",
+      "labelTemplate": "Request · {{selectedSplitLabel}}",
+      "action": {
+        "event": {
+          "name": "send_split_requests",
+          "context": {
+            "venue": { "@path": "/venue" },
+            "splitChoice": { "@path": "/selectedSplit" },
+            "tipPercent": { "@path": "/adjustTiles/0/value" },
+            "peopleCount": { "@path": "/adjustTiles/1/value" }
+          }
+        }
+      }
+    }
+  ],
+  "sampleData": {
+    "sourceNote": "From your receipt photo",
+    "tipBadge": "20% tip",
+    "venue": "Osteria Lume · Friday",
+    "paidSummary": "Each pays from $239.99 total",
+    "eachPays": "$60.00",
+    "receiptLines": [
+      { "label": "Subtotal", "value": "$186.40" },
+      { "label": "Tax", "value": "$16.31" },
+      { "label": "Tip (20%)", "value": "$37.28" },
+      { "label": "Total paid", "value": "$239.99" }
+    ],
+    "adjustTiles": [
+      {
+        "id": "tip_pct",
+        "kind": "stepper",
+        "label": "Tip",
+        "subtitle": "Percent of subtotal",
+        "value": 20,
+        "min": 10,
+        "max": 30,
+        "step": 1,
+        "unit": "%",
+        "tone": "accent"
+      },
+      {
+        "id": "people_count",
+        "kind": "stepper",
+        "label": "People",
+        "subtitle": "Including you",
+        "value": 4,
+        "min": 1,
+        "max": 8,
+        "step": 1,
+        "unit": "",
+        "tone": "positive"
+      }
+    ],
+    "diners": [
+      { "id": "you", "label": "You", "done": true, "pill": "Paid", "pillTone": "accent" },
+      { "id": "maya", "label": "Maya", "done": true, "pill": "$60.00", "pillTone": "neutral" },
+      { "id": "jordan", "label": "Jordan", "done": true, "pill": "$60.00", "pillTone": "neutral" },
+      { "id": "priya", "label": "Priya", "done": true, "pill": "$60.00", "pillTone": "neutral" },
+      { "id": "sam", "label": "Sam", "done": false, "note": "Not included yet" }
+    ],
+    "selectedSplit": "even-4",
+    "selectedSplitLabel": "$60.00 from 3",
+    "splitOptions": [
+      {
+        "id": "even-4",
+        "value": "even-4",
+        "title": "$60.00 from 3",
+        "subtitle": "Even 4-way split with 20% tip",
+        "badge": "4 in"
+      },
+      {
+        "id": "even-5",
+        "value": "even-5",
+        "title": "$48.00 from 4",
+        "subtitle": "Even 5-way split including Sam",
+        "badge": "5 in"
+      },
+      {
+        "id": "itemized",
+        "value": "itemized",
+        "title": "Itemized shares",
+        "subtitle": "Charge each person for their own items",
+        "badge": "By item"
+      }
+    ],
+    "footerNote": "You paid $239.99"
+  }
+}
