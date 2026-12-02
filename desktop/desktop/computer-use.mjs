@@ -537,6 +537,92 @@ function validateActArgs(args) {
   return { ...args, delivery_mode: deliveryMode };
 }
 
+function buildDriverActArgs(args, { wid, effectiveToken }) {
+  const base = {
+    pid: args.pid,
+    delivery_mode: args.delivery_mode,
+    ...(wid !== undefined && { window_id: wid }),
+  };
+  switch (args.action) {
+    case "set_value":
+      return {
+        ...base,
+        ...(effectiveToken !== undefined && { element_token: effectiveToken }),
+        value: args.text,
+      };
+    case "drag": {
+      const fromX = args.from_x ?? args.x;
+      const fromY = args.from_y ?? args.y;
+      return {
+        ...base,
+        ...(fromX !== undefined && { from_x: fromX }),
+        ...(fromY !== undefined && { from_y: fromY }),
+        ...(args.to_x !== undefined && { to_x: args.to_x }),
+        ...(args.to_y !== undefined && { to_y: args.to_y }),
+      };
+    }
+    case "scroll": {
+      const validDirections = new Set(["up", "down", "left", "right"]);
+      const dx = Number.isFinite(args.delta_x) ? args.delta_x : 0;
+      const dy = Number.isFinite(args.delta_y) ? args.delta_y : 0;
+      let direction = typeof args.direction === "string" && validDirections.has(args.direction) ? args.direction : null;
+      let primaryDelta = 0;
+      if (!direction) {
+        if (Math.abs(dy) >= Math.abs(dx)) {
+          direction = dy < 0 ? "up" : "down";
+          primaryDelta = Math.abs(dy);
+        } else {
+          direction = dx < 0 ? "left" : "right";
+          primaryDelta = Math.abs(dx);
+        }
+      } else {
+        primaryDelta = direction === "up" || direction === "down" ? Math.abs(dy) : Math.abs(dx);
+      }
+      const rawAmount = Number.isFinite(args.amount) ? args.amount : primaryDelta > 0 ? Math.round(primaryDelta) : undefined;
+      const amount = rawAmount !== undefined ? Math.max(1, Math.min(50, Math.round(rawAmount))) : undefined;
+      return {
+        ...base,
+        ...(effectiveToken !== undefined && { element_token: effectiveToken }),
+        ...(args.x !== undefined && { x: args.x }),
+        ...(args.y !== undefined && { y: args.y }),
+        direction,
+        ...(amount !== undefined && { amount }),
+      };
+    }
+    case "type_text":
+      return {
+        ...base,
+        ...(effectiveToken !== undefined && { element_token: effectiveToken }),
+        ...(args.x !== undefined && { x: args.x }),
+        ...(args.y !== undefined && { y: args.y }),
+        text: args.text,
+      };
+    case "press_key":
+      return {
+        ...base,
+        ...(effectiveToken !== undefined && { element_token: effectiveToken }),
+        ...(args.x !== undefined && { x: args.x }),
+        ...(args.y !== undefined && { y: args.y }),
+        key: args.key,
+      };
+    case "hotkey":
+      return {
+        ...base,
+        ...(effectiveToken !== undefined && { element_token: effectiveToken }),
+        ...(args.x !== undefined && { x: args.x }),
+        ...(args.y !== undefined && { y: args.y }),
+        keys: args.keys,
+      };
+    default:
+      return {
+        ...base,
+        ...(effectiveToken !== undefined && { element_token: effectiveToken }),
+        ...(args.x !== undefined && { x: args.x }),
+        ...(args.y !== undefined && { y: args.y }),
+      };
+  }
+}
+
 export class ComputerUse {
   #tokens = new Map(); // `${pid}:${token}` -> { secure, role, title, index, snapshotId, uiTreeRevision, app, windowTitle, windowId, at }
   #latestSnapshot = new Map(); // pid -> { snapshotId, windowId, uiTreeRevision }
@@ -847,11 +933,10 @@ export class ComputerUse {
   }
 
   async apps({ include_background = false } = {}, { signal } = {}) {
-    const { data } = await this.client.callTool(
-      "list_apps",
-      include_background ? { include_background: true } : {},
-      { signal },
-    );
+    const { data } = await this.client.callTool("list_apps", {}, { signal });
+    if (!include_background && data && Array.isArray(data.apps)) {
+      return { ...data, apps: data.apps.filter((app) => app?.background !== true) };
+    }
     return data;
   }
 
@@ -896,7 +981,7 @@ export class ComputerUse {
     const includeScreenshot = args?.include_screenshot === true;
     const { data, image } = await this.client.callTool(
       "get_desktop_state",
-      { include_screenshot: true },
+      {},
       { signal },
     );
     this.#emitActivity(
@@ -927,22 +1012,7 @@ export class ComputerUse {
       ? (this.#tokens.get(`${args.pid}:${effectiveToken}`) ?? (args.element_token ? this.#tokens.get(`${args.pid}:${args.element_token}`) : null))
       : null;
     const wid = driverWindowId(args.window_id);
-    const toolArgs = {
-      pid: args.pid,
-      delivery_mode: args.delivery_mode,
-      ...(wid !== undefined && { window_id: wid }),
-      ...(effectiveToken !== undefined && { element_token: effectiveToken }),
-      ...(args.x !== undefined && { x: args.x }),
-      ...(args.y !== undefined && { y: args.y }),
-      ...(args.to_x !== undefined && { to_x: args.to_x }),
-      ...(args.to_y !== undefined && { to_y: args.to_y }),
-      ...(args.text !== undefined && (args.action === "set_value" ? { value: args.text } : { text: args.text })),
-      ...(args.key !== undefined && { key: args.key }),
-      ...(args.keys !== undefined && { keys: args.keys }),
-      ...(args.delta_x !== undefined && { delta_x: args.delta_x }),
-      ...(args.delta_y !== undefined && { delta_y: args.delta_y }),
-      ...(args.allow_fallback !== undefined && { allow_fallback: Boolean(args.allow_fallback) }),
-    };
+    const toolArgs = buildDriverActArgs(args, { wid, effectiveToken });
     const driverTool = args.action;
     const { data, image } = await this.client.callTool(driverTool, toolArgs, { signal });
     // Clicking a secure field marks it focused-secure immediately so a subsequent token-less type_text is refused.

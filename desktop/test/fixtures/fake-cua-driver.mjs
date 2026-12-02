@@ -30,13 +30,21 @@ function handleToolCall(name, args = {}) {
   logCall({ name, args, driver_pid: process.pid });
 
   if (name === "list_apps") {
+    if (process.env.FAKE_CUA_STRICT_SCHEMA === "1") {
+      const allowed = new Set(["session"]);
+      const extra = Object.keys(args).filter((k) => !allowed.has(k));
+      if (extra.length) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: `unknown field \`${extra[0]}\`, expected \`session\`` }],
+        };
+      }
+    }
     const apps = [
       { pid: 4242, name: "Safari", bundle_id: "com.apple.Safari", active: true, background: false },
       { pid: 5151, name: "Notes", bundle_id: "com.apple.Notes", active: false, background: false },
+      { pid: 9999, name: "HelperDaemon", bundle_id: "com.example.Helper", active: false, background: true },
     ];
-    if (args.include_background) {
-      apps.push({ pid: 9999, name: "HelperDaemon", bundle_id: "com.example.Helper", active: false, background: true });
-    }
     return {
       content: [{ type: "text", text: JSON.stringify({ apps, driver_pid: process.pid }) }],
       structuredContent: { apps, driver_pid: process.pid },
@@ -115,15 +123,57 @@ function handleToolCall(name, args = {}) {
   }
 
   if (name === "get_desktop_state") {
+    if (process.env.FAKE_CUA_STRICT_SCHEMA === "1") {
+      const allowed = new Set(["max_image_dimension", "screenshot_out_file", "session"]);
+      const extra = Object.keys(args).filter((k) => !allowed.has(k));
+      if (extra.length) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: `unknown field \`${extra[0]}\`, expected one of \`max_image_dimension\`, \`screenshot_out_file\`, \`session\`` }],
+        };
+      }
+    }
     const payload = {
       displays: [{ id: "main", width: 1440, height: 900, primary: true }],
-      windows: [{ pid: 4242, app: "Safari", window_id: "win-1", title: "Safari — Sign In" }],
+      windows: [{ pid: 4242, app: "Safari", window_id: "win-1", title: "Safari - Sign In" }],
     };
-    const content = [{ type: "text", text: JSON.stringify(payload) }];
-    if (args.include_screenshot) {
-      content.push({ type: "image", mimeType: "image/jpeg", data: TINY_JPEG_B64 });
-    }
+    const content = [
+      { type: "text", text: JSON.stringify(payload) },
+      { type: "image", mimeType: "image/jpeg", data: TINY_JPEG_B64 },
+    ];
     return { content, structuredContent: payload };
+  }
+
+  if (process.env.FAKE_CUA_STRICT_SCHEMA === "1") {
+    const strictSchemas = {
+      click: { allowed: new Set(["button", "capture_id", "coordinate_frame", "count", "cursor_id", "delivery_mode", "element_token", "from_zoom", "modifier", "pid", "scope", "session", "target", "ui_tree_revision", "window_id", "x", "y"]), required: [] },
+      double_click: { allowed: new Set(["coordinate_frame", "cursor_id", "delivery_mode", "element_token", "from_zoom", "pid", "session", "ui_tree_revision", "window_id", "x", "y"]), required: [] },
+      right_click: { allowed: new Set(["coordinate_frame", "cursor_id", "delivery_mode", "element_token", "from_zoom", "modifier", "pid", "session", "ui_tree_revision", "window_id", "x", "y"]), required: [] },
+      type_text: { allowed: new Set(["coordinate_frame", "delay_ms", "delivery_mode", "element_token", "pid", "scope", "session", "target", "text", "ui_tree_revision", "window_id", "x", "y"]), required: ["text"] },
+      press_key: { allowed: new Set(["coordinate_frame", "delivery_mode", "element_token", "key", "modifiers", "pid", "scope", "session", "target", "ui_tree_revision", "window_id", "x", "y"]), required: ["key"] },
+      hotkey: { allowed: new Set(["delivery_mode", "element_token", "keys", "pid", "scope", "session", "target", "ui_tree_revision", "window_id", "x", "y"]), required: ["keys"] },
+      scroll: { allowed: new Set(["amount", "by", "coordinate_frame", "cursor_id", "delivery_mode", "direction", "element_token", "pid", "scope", "session", "target", "ui_tree_revision", "window_id", "x", "y"]), required: ["direction"] },
+      drag: { allowed: new Set(["button", "coordinate_frame", "cursor_id", "delivery_mode", "duration_ms", "from_x", "from_y", "from_zoom", "modifier", "pid", "scope", "session", "steps", "target", "to_x", "to_y", "ui_tree_revision", "window_id"]), required: ["from_x", "from_y", "to_x", "to_y"] },
+      set_value: { allowed: new Set(["delivery_mode", "element_token", "pid", "session", "ui_tree_revision", "value", "window_id"]), required: ["value"] },
+    };
+    const spec = strictSchemas[name];
+    if (spec) {
+      const extra = Object.keys(args).filter((k) => !spec.allowed.has(k));
+      if (extra.length) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: `unknown field \`${extra[0]}\` for tool \`${name}\`` }],
+        };
+      }
+      for (const reqKey of spec.required) {
+        if (args[reqKey] === undefined) {
+          return {
+            isError: true,
+            content: [{ type: "text", text: `missing field \`${reqKey}\` for tool \`${name}\`` }],
+          };
+        }
+      }
+    }
   }
 
   if (process.env.FAKE_CUA_TREE_MARKDOWN === "1") {

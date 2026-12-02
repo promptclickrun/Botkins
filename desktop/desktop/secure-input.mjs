@@ -10,6 +10,7 @@ import { generateTotp } from "./link/totp.mjs";
 import { normalizeDestination, OPERATION_LABELS } from "./credential-grants.mjs";
 import { runAppFill, isAppFillEnabled } from "./secure-app-fill.mjs";
 import { BLOCKED_SHELLS, resolveTrustedExecutable } from "./trusted-executable.mjs";
+import { isNativeSelector } from "./browser/router.mjs";
 
 export { BLOCKED_SHELLS, resolveTrustedExecutable };
 
@@ -780,7 +781,14 @@ export class SecureInputs {
   async #resolveExtensionTarget(plan, target, { botId, chatId }) {
     const bridge = this.#browserBridge();
     const live = await this.#liveBrowsers(bridge);
+    const nativeBrowserError = (selector) =>
+      new Error(
+        `Vault credential fills via extension_fill are only supported on paired browser extensions, not the built-in "${selector}" browser. Use a paired browser extension tab, or open the sign-in page with browser_form and use page_fill or page_fill_submit.`,
+      );
     if (!live.length) {
+      if (target?.browser && isNativeSelector(target.browser)) {
+        throw nativeBrowserError(target.browser);
+      }
       if (target) {
         throw new Error("No connected Botkins Chromium extension is enabled on this host. Connect the extension and try again.");
       }
@@ -790,6 +798,9 @@ export class SecureInputs {
     if (target?.browser) {
       const picked = pickBrowser(live, target.browser);
       if (!picked) {
+        if (isNativeSelector(target.browser)) {
+          throw nativeBrowserError(target.browser);
+        }
         const available = live.map((d) => `${browserLabel(d)} (${d.id})`).join(", ");
         throw new Error(`Could not match browser "${target.browser}". Connected browsers: ${available}.`);
       }

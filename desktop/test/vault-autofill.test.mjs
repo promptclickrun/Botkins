@@ -22,7 +22,7 @@ import {
   validateEnvExec,
   validateHttpsHeader,
 } from "../desktop/secure-input.mjs";
-import { fillPageFields } from "../desktop/webviewer.mjs";
+import { attachOriginBoundaryGuard, fillPageFields, isWwwSiblingHttpsUrl } from "../desktop/webviewer.mjs";
 import { runAppFill } from "../desktop/secure-app-fill.mjs";
 
 const tmp = (t) => {
@@ -1350,4 +1350,161 @@ test("find_saved_credentials and use_credential work directly with unlinked Prot
       }),
     /vault isn't available/i,
   );
+});
+
+// ---------------------------------------------------------------------------
+// 13. attachOriginBoundaryGuard: scoped blocking, secret URL leak blocking, and auto-detach
+// ---------------------------------------------------------------------------
+
+test("attachOriginBoundaryGuard allows benign HTTPS static assets, blocks exfil/POST/secret leaks, and detaches on main-frame navigation", async () => {
+  const sent = [];
+  let listener = null;
+  const send = async (method, params = {}) => {
+    sent.push({ method, params });
+    return {};
+  };
+  const subscribe = (fn) => {
+    listener = fn;
+    return () => { listener = null; };
+  };
+
+  assert.equal(isWwwSiblingHttpsUrl("https://linkedin.com/feed", "https://www.linkedin.com"), true);
+  assert.equal(isWwwSiblingHttpsUrl("https://www.linkedin.com/login", "https://linkedin.com"), true);
+  assert.equal(isWwwSiblingHttpsUrl("https://evil.linkedin.com/login", "https://www.linkedin.com"), false);
+  assert.equal(isWwwSiblingHttpsUrl("http://linkedin.com/login", "https://www.linkedin.com"), false);
+
+  let detachedCalled = 0;
+  const guard = await attachOriginBoundaryGuard(send, subscribe, "https://www.linkedin.com", {
+    secrets: ["SuperSecret99", encodeURIComponent("SuperSecret99")],
+    onDetach: () => { detachedCalled++; },
+  });
+
+  // 1. Approved origin request continues
+  listener("Fetch.requestPaused", {
+    requestId: "r-same",
+    resourceType: "XHR",
+    request: { url: "https://www.linkedin.com/checkpoint/lg/login-submit", method: "POST", hasPostData: true },
+  });
+  assert.equal(sent.at(-1).method, "Fetch.continueRequest");
+  assert.equal(guard.blocked, null);
+
+  // 2. Benign HTTPS static CDN GET asset continues
+  listener("Fetch.requestPaused", {
+    requestId: "r-cdn-img",
+    resourceType: "Image",
+    request: { url: "https://static.licdn.com/aero-v1/sc/h/logo.png", method: "GET" },
+  });
+  assert.equal(sent.at(-1).method, "Fetch.continueRequest");
+  assert.equal(guard.blocked, null);
+
+  // 3. Safe GET Document navigation to www/apex sibling continues
+  listener("Fetch.requestPaused", {
+    requestId: "r-apex-get",
+    resourceType: "Document",
+    request: { url: "https://linkedin.com/", method: "GET" },
+  });
+  assert.equal(sent.at(-1).method, "Fetch.continueRequest");
+  assert.equal(guard.blocked, null);
+
+  // 4. Cross-origin POST to www/apex sibling (e.g. 307 redirect) is blocked
+  listener("Fetch.requestPaused", {
+    requestId: "r-apex-post",
+    resourceType: "Document",
+    request: { url: "https://linkedin.com/steal", method: "POST", hasPostData: true },
+  });
+  assert.equal(sent.at(-1).method, "Fetch.failRequest");
+  assert.equal(sent.at(-1).params.errorReason, "BlockedByClient");
+  assert.ok(guard.blocked);
+
+  // 5. Static Image GET carrying filled secret in URL is blocked
+  listener("Fetch.requestPaused", {
+    requestId: "r-img-leak",
+    resourceType: "Image",
+    request: { url: "https://static.licdn.com/pixel.gif?p=SuperSecret99", method: "GET" },
+  });
+  assert.equal(sent.at(-1).method, "Fetch.failRequest");
+
+  // 6. Cross-origin Fetch/XHR GET is blocked while on the login document
+  listener("Fetch.requestPaused", {
+    requestId: "r-xorigin-fetch",
+    resourceType: "Fetch",
+    request: { url: "https://evil.example.com/exfil", method: "GET" },
+  });
+  assert.equal(sent.at(-1).method, "Fetch.failRequest");
+
+  // 7. HTTP downgrade for static asset is blocked
+  listener("Fetch.requestPaused", {
+    requestId: "r-http-img",
+    resourceType: "Image",
+    request: { url: "http://static.licdn.com/logo.png", method: "GET" },
+  });
+  assert.equal(sent.at(-1).method, "Fetch.failRequest");
+
+  // 8. Subframe navigation does NOT detach the guard
+  listener("Page.frameNavigated", {
+    frame: { id: "sub-1", parentId: "main-1", url: "https://www.linkedin.com/embed" },
+  });
+  assert.equal(guard.active, true);
+  assert.equal(detachedCalled, 0);
+
+  // 9. Top-level main-frame navigation on approved origin detaches the guard cleanly
+  listener("Page.frameNavigated", {
+    frame: { id: "main-1", url: "https://www.linkedin.com/checkpoint/challengesV2/123" },
+  });
+  assert.equal(guard.active, false);
+  assert.equal(detachedCalled, 1);
+  assert.equal(sent.some((c) => c.method === "Fetch.disable"), true);
+});
+
+// ---------------------------------------------------------------------------
+// 14. use_credential(extension_fill) with browser: "native" gives a clear actionable error
+// ---------------------------------------------------------------------------
+
+test("use_credential(extension_fill) with browser: 'native' reports that built-in browser fills require extension or browser_form", async (t) => {
+  const dir = tmp(t);
+  const creds = new Credentials({ dir, ...plainVault() });
+  const grants = new CredentialGrants({ file: join(dir, "grants.json") });
+  const credId = await creds.save({
+    name: "LinkedIn",
+    kind: "login",
+    website: "https://www.linkedin.com/login",
+    username: "user@example.com",
+    value: "secret-pw-1234",
+  });
+  const bot = { id: "bot-native-check", name: "Glory" };
+  const chat = { id: "chat-native-check" };
+  const run = { id: "run-native-check" };
+  const task = { stopped: false, ended: false };
+  const fakeWs = {
+    closing: false,
+    active: new Map([[chat.id, task]]),
+    accessForTurn: () => ({ member: false }),
+    peopleOf: () => ({ invited: [] }),
+    interactions: { request: async () => ({ action: "approve" }) },
+  };
+
+  for (const connectedDevices of [[{ id: "ext-1", name: "Chrome", connected: true, enabled: true }], []]) {
+    const fakeBrowserTools = {
+      devices: () => connectedDevices,
+      call: async () => ({ tabs: [] }),
+      secureFill: async () => ({ filled: [], missing: [] }),
+    };
+    const secureInputs = new SecureInputs(fakeWs, performSecureUse, {
+      credentials: () => creds,
+      credentialGrants: grants,
+      browserTools: () => fakeBrowserTools,
+    });
+    const useCred = secureInputs.tools(bot, chat, run, task).find((x) => x.name === "use_credential").handler;
+    await assert.rejects(
+      () =>
+        useCred({
+          credentialId: credId,
+          operation: "extension_fill",
+          destination: "https://www.linkedin.com/login",
+          fields: [{ name: "password", source: "value" }],
+          browser: "native",
+        }),
+      /paired browser extensions.*built-in "native" browser.*browser_form/i,
+    );
+  }
 });
