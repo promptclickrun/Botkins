@@ -73,6 +73,16 @@ export class Gateway {
   searchClaudeTools(sessionKey, options = {}) {
     return this.claudeDeferral.search(sessionKey, options);
   }
+
+  /** Returns the latest sent-tool metrics for a Claude gateway session, if deferral is active. */
+  getClaudeToolUsage(sessionKey) {
+    return this.claudeDeferral.getToolUsage(sessionKey);
+  }
+
+  /** Subscribes to per-session sent-tool metric updates when Claude gateway requests are prepared. */
+  onClaudeToolUsage(listener) {
+    return this.claudeDeferral.onToolUsage(listener);
+  }
   /** Starts listening on first use. Resolves with the address ("http://127.0.0.1:<port>"). */
   start() {
     this.listening ??= new Promise((resolve, reject) => {

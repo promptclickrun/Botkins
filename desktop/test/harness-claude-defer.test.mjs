@@ -9,6 +9,8 @@ import { ToolBridge } from "../desktop/providers/toolbridge.mjs";
 
 import {
   ClaudeDeferralRegistry,
+  adjustContextToolTokens,
+  collectLoadedDeferredTools,
   extractToolReferences,
   inferToolFamily,
   isSearchToolName,
@@ -643,4 +645,216 @@ test("Workspace.prepareTurnTools exposes claude-gateway tools with defer:never a
   const stub = stabilized.find((tool) => tool.name === target.name);
   assert.ok(stub, "disabled tool remains as a stable stub to prevent cache busts and HTTP 400");
   await assert.rejects(() => stub.handler({}), /isn't available in this turn/i);
+});
+
+test("ClaudeDeferralRegistry tracks sent-tool usage across eager calls and tool_search loads", () => {
+  const registry = new ClaudeDeferralRegistry();
+  const eagerBash = makeTool("bash", "Run shell command");
+  const eagerSearch = makeTool("tool_search", "Search deferred tools");
+  const heavyDeferredA = makeTool("Home_Assistant-turn_on", "Turn on a smart home device. " + "x".repeat(800));
+  const heavyDeferredB = makeTool("routine_list", "List all scheduled routines. " + "y".repeat(800));
+  const tools = [eagerBash, eagerSearch, heavyDeferredA, heavyDeferredB];
+
+  registry.setPolicy("s-usage", {
+    enabled: true,
+    alwaysTools: ["bash", "tool_search"],
+    deferredTools: ["Home_Assistant-turn_on", "routine_list"],
+    disabledTools: [],
+  });
+
+  const notifications = [];
+  const unsub = registry.onToolUsage((sessionKey, usage) => notifications.push({ sessionKey, usage }));
+
+  // Call 1: only eager tools are sent; both heavy deferred tools are unloaded.
+  const call1 = registry.prepareRequest("s-usage", {
+    tools,
+    messages: [{ role: "user", content: "Turn on the kitchen light" }],
+  });
+  assert.equal(call1.toolUsage.active, true);
+  assert.equal(call1.toolUsage.eagerCount, 2);
+  assert.equal(call1.toolUsage.loadedDeferredCount, 0);
+  assert.equal(call1.toolUsage.sentCount, 2);
+  assert.equal(call1.toolUsage.deferredCount, 2);
+  assert.ok(call1.toolUsage.sentBytes < call1.toolUsage.incomingBytes * 0.4, "eager-only ratio should exclude heavy deferred schemas");
+  assert.equal(notifications.length, 1);
+
+  // Call 2: tool_search loads Home_Assistant-turn_on, plus a failed search and unknown name that must be ignored.
+  const call2 = registry.prepareRequest("s-usage", {
+    tools,
+    messages: [
+      { role: "user", content: "Turn on the kitchen light" },
+      {
+        role: "assistant",
+        content: [
+          { type: "tool_use", id: "tu_ok", name: "tool_search", input: { query: "light" } },
+          { type: "tool_use", id: "tu_err", name: "tool_search", input: { query: "routine" } },
+        ],
+      },
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "tu_ok",
+            content: JSON.stringify({ tool_references: ["Home_Assistant-turn_on", "unknown_tool"] }),
+          },
+          {
+            type: "tool_result",
+            tool_use_id: "tu_err",
+            is_error: true,
+            content: JSON.stringify({ tool_references: ["routine_list"] }),
+          },
+        ],
+      },
+    ],
+  });
+  assert.equal(call2.toolUsage.loadedDeferredCount, 1);
+  assert.equal(call2.toolUsage.sentCount, 3);
+  assert.equal(call2.toolUsage.deferredCount, 1);
+  assert.ok(call2.toolUsage.sentBytes > call1.toolUsage.sentBytes, "sentBytes should grow after loading Home_Assistant-turn_on");
+  assert.ok(call2.toolUsage.sentBytes < call2.toolUsage.incomingBytes, "still excludes unloaded routine_list");
+  assert.equal(notifications.length, 2);
+
+  // Explicit tool_reference (including mcp__botkins__ prefix) and server tool_search_tool_result also count.
+  const loadedFromBlocks = collectLoadedDeferredTools(
+    [
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "tool_search_tool_result",
+            content: {
+              tool_references: [{ type: "tool_reference", tool_name: "mcp__botkins__routine_list" }],
+            },
+          },
+        ],
+      },
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "tu_ref",
+            content: [{ type: "tool_reference", tool_name: "Home_Assistant-turn_on" }],
+          },
+        ],
+      },
+    ],
+    new Set(["Home_Assistant-turn_on", "routine_list"]),
+  );
+  assert.deepEqual([...loadedFromBlocks].sort(), ["Home_Assistant-turn_on", "routine_list"]);
+
+  unsub();
+});
+
+test("adjustContextToolTokens scales toolDefinitionsTokens and keeps currentTokens consistent", () => {
+  const raw = {
+    currentTokens: 70_000,
+    tokenLimit: 1_000_000,
+    systemTokens: 16_200,
+    toolDefinitionsTokens: 53_500,
+    conversationTokens: 300,
+  };
+  const adjusted = adjustContextToolTokens(raw, { active: true, ratio: 0.34 });
+  assert.equal(adjusted.toolDefinitionsTokens, Math.round(53_500 * 0.34));
+  assert.equal(
+    adjusted.currentTokens,
+    raw.systemTokens + adjusted.toolDefinitionsTokens + raw.conversationTokens,
+  );
+  assert.equal(adjusted.systemTokens, raw.systemTokens);
+  assert.equal(adjusted.conversationTokens, raw.conversationTokens);
+
+  // Inactive deferral or full ratio leaves payload untouched.
+  assert.equal(adjustContextToolTokens(raw, null), raw);
+  assert.equal(adjustContextToolTokens(raw, { active: false, ratio: 0.2 }), raw);
+  assert.equal(adjustContextToolTokens(raw, { active: true, ratio: 1 }), raw);
+});
+
+test("Workspace reconciles session.usage_info with gateway sent-tool usage through executeTurn", async (t) => {
+  const ws = makeWorkspace(t);
+  const bot = ws.state.bots[0];
+  const chat = ws.chat(ws.createChat(bot.id));
+
+  const eagerTool = makeTool("tool_search", "Search tools");
+  const deferredTool = makeTool("Home_Assistant-turn_on", "Turn on light " + "z".repeat(1200));
+  const deferredTool2 = makeTool("routine_list", "List routines " + "w".repeat(1200));
+  const allTools = [eagerTool, deferredTool, deferredTool2];
+
+  const snapshots = [];
+  const sessionKey = chat.sessionId ?? chat.id;
+  const fakeProvider = {
+    id: "copilot",
+    openSession: async () => ({
+      currentModel: async () => ({ model: "claude-opus-4-7", provider: "claude" }),
+      resolvePrompt: async (prompt) => ({ kind: "agent-prompt", prompt }),
+      setMode: async () => {},
+      readTodos: async () => [],
+      on(fn) {
+        this._listener = fn;
+        return () => { this._listener = null; };
+      },
+      async send() {
+        // 1. Copilot SDK emits session.usage_info BEFORE the HTTP request reaches the gateway.
+        this._listener?.({
+          type: "session.usage_info",
+          data: {
+            currentTokens: 70_000,
+            tokenLimit: 1_000_000,
+            systemTokens: 16_200,
+            toolDefinitionsTokens: 53_500,
+            conversationTokens: 300,
+          },
+        });
+        snapshots.push({ stage: "pre-gateway", context: { ...chat.context } });
+
+        // 2. Gateway prepares Call 1 (eager only) -> executeTurn's onClaudeToolUsage listener reconciles chat.context.
+        const call1 = ws.harness.gateway.claudeDeferral.prepareRequest(sessionKey, {
+          tools: allTools,
+          messages: [{ role: "user", content: "hi" }],
+        });
+        snapshots.push({ stage: "call1", ratio: call1.toolUsage.ratio, context: { ...chat.context } });
+
+        // 3. Call 2 after tool_search loads Home_Assistant-turn_on -> updates chat.context.tools upward.
+        const call2 = ws.harness.gateway.claudeDeferral.prepareRequest(sessionKey, {
+          tools: allTools,
+          messages: [
+            { role: "user", content: "hi" },
+            { role: "assistant", content: [{ type: "tool_use", id: "tu_1", name: "tool_search", input: { query: "light" } }] },
+            { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_1", content: JSON.stringify({ tool_references: ["Home_Assistant-turn_on"] }) }] },
+          ],
+        });
+        snapshots.push({ stage: "call2", ratio: call2.toolUsage.ratio, context: { ...chat.context } });
+        return { text: "Done." };
+      },
+      abort: async () => {},
+      close: async () => {},
+      disconnect: async () => {},
+    }),
+  };
+
+  ws.runnerFor = async () => ({
+    provider: fakeProvider,
+    hosted: { model: { model: "claude-opus-4-7", source: "claude" }, inference: {} },
+    via: "copilot",
+  });
+
+  await ws.send(chat.id, "hi");
+
+  const pre = snapshots.find((s) => s.stage === "pre-gateway");
+  const c1 = snapshots.find((s) => s.stage === "call1");
+  const c2 = snapshots.find((s) => s.stage === "call2");
+  assert.ok(pre.context.tools < 53_500, "initialToolBytes should avoid flashing full deferred catalog before first gateway request");
+  assert.equal(c1.context.tools, Math.round(53_500 * c1.ratio));
+  assert.equal(c1.context.current, c1.context.system + c1.context.tools + c1.context.conversation);
+  assert.equal(c2.context.tools, Math.round(53_500 * c2.ratio));
+  assert.ok(c2.context.tools > c1.context.tools, "loading a deferred tool via tool_search should grow reported tool tokens");
+  assert.equal(chat.context.tools, c2.context.tools);
+
+  // Non-Claude session (no claudeSessionKey) is never adjusted.
+  const nonClaude = ws.metered(
+    { type: "session.usage_info", data: { currentTokens: 70_000, tokenLimit: 1_000_000, systemTokens: 16_200, toolDefinitionsTokens: 53_500, conversationTokens: 300 } },
+    { provider: "copilot", model: "gpt-5.4" },
+    null,
+  );
+  assert.equal(nonClaude.data.toolDefinitionsTokens, 53_500);
 });
