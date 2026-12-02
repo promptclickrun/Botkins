@@ -160,10 +160,11 @@ export function snapshotOf(parts, own = {}) {
   const listed = Array.isArray(parts.runs) ? parts.runs : [];
   const seen = new Set(listed.map((run) => run.id));
   const runs = [...listed.map((run) => detailed.get(run.id) ?? run), ...[...detailed.values()].filter((run) => !seen.has(run.id))];
+  const local = own && typeof own === "object" ? own : {};
   const settings = { ...(parts.settings ?? {}) };
-  for (const key of OWN_SETTINGS) if (own[key] !== undefined) settings[key] = own[key];
+  for (const key of OWN_SETTINGS) if (local[key] !== undefined) settings[key] = local[key];
   // Synced settings come from the host when present; fall back to local only if the host predates a field.
-  for (const key of SYNCED_SETTINGS) if (settings[key] === undefined && own[key] !== undefined) settings[key] = own[key];
+  for (const key of SYNCED_SETTINGS) if (settings[key] === undefined && local[key] !== undefined) settings[key] = local[key];
   return {
     settings,
     ...(parts.team && { team: parts.team }),
@@ -458,7 +459,7 @@ export class RemoteHosts {
     this.wake();
   }
   /** Per-host snapshots and metadata for unified composition. */
-  unifiedEntries(own) {
+  unifiedEntries(own = {}) {
     const entries = [];
     for (const host of this.includedHosts()) {
       const slot = this.pool.get(host.id);
