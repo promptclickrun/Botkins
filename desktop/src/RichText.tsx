@@ -9,7 +9,7 @@ import rehypeHighlight from "rehype-highlight";
 import { Check, Copy, Image as ImageIcon, Info, Lightbulb, MessageSquareWarning, OctagonAlert, TriangleAlert } from "lucide-react";
 import "./markdown.css";
 import { ChatFileContext, FileLink, pathMarkup, useChatFiles, type ChatFiles } from "./ChatFileLink";
-import { ChatMedia } from "./ChatMedia";
+import { ChatMedia, ChatMediaGallery } from "./ChatMedia";
 import { mentionMarkup } from "./mentionTags";
 import { MentionContext, MentionTag, type MentionDirectory } from "./PersonBadge";
 
@@ -155,6 +155,14 @@ const components: Components = {
   a: Anchor,
   img: ({ src, alt }) => <Picture src={src} alt={alt} />,
   pre: ({ node, children }) => <CodeBlock node={node as Node | undefined}>{children}</CodeBlock>,
+  div: ({ node, children, ...props }) => {
+    const gallery = node?.properties?.["data-chat-gallery"] ?? node?.properties?.dataChatGallery;
+    if (gallery != null) {
+      const indices = String(gallery).split(",").map(Number).filter((n) => Number.isFinite(n));
+      return <ChatMediaGallery indices={indices} />;
+    }
+    return <div {...props}>{children}</div>;
+  },
   span: ({ node, children, ...props }) => {
     const marker = node?.properties?.["data-chat-file"] ?? node?.properties?.dataChatFile;
     if (marker != null) return <FileLink index={Number(marker)}>{children}</FileLink>;

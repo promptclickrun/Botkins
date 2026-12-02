@@ -148,6 +148,7 @@ for (const name of [
   "artifactMedia",
   "closeArtifactMedia",
   "artifactCopy",
+  "artifactShare",
   "models",
   "setModel",
   "setPreferences",

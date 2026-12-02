@@ -71,6 +71,8 @@ export const isTextPreview = (kind: PreviewKind) => kind === "text" || kind === 
 export const TEXT_LIMIT = 512 * 1024;
 /** Only pictures and video can go to the photo library. */
 export const canSaveToPhotos = (kind: PreviewKind) => kind === "image" || kind === "video";
+/** Visual media (photos and videos) shown in inline previews, carousels, and the fullscreen gallery. */
+export const isVisualMedia = (artifact: Pick<Artifact, "kind" | "mime" | "name">) => canSaveToPhotos(previewKind(artifact));
 /** A download bigger than this waits for the person to ask for it. */
 export const BIG_DOWNLOAD = 25 * 1024 * 1024;
 export const isBig = (artifact: Pick<Artifact, "size">) => (artifact.size ?? 0) > BIG_DOWNLOAD;
@@ -141,6 +143,42 @@ export function mediaOf(spans: readonly PathSpan[], known: Known | undefined): A
 
 /** A message in order: its text, and each MEDIA: attachment the computer knows, where it was written. */
 export type MessagePart = { kind: "text"; text: string } | { kind: "media"; artifact: Artifact };
+
+/** Message parts grouped for display: 2+ consecutive photos/videos become a swipeable carousel gallery. */
+export type DisplayPart = MessagePart | { kind: "gallery"; items: Artifact[] };
+
+/** Merges runs of 2+ consecutive visual media parts (photos/videos) into a carousel gallery part. */
+export function groupGalleryParts(parts: readonly MessagePart[]): DisplayPart[] {
+  const out: DisplayPart[] = [];
+  let run: Artifact[] = [];
+  const flushRun = () => {
+    if (run.length >= 2) out.push({ kind: "gallery", items: run });
+    else if (run.length === 1) out.push({ kind: "media", artifact: run[0] });
+    run = [];
+  };
+  for (const part of parts) {
+    if (part.kind === "media" && isVisualMedia(part.artifact)) {
+      run.push(part.artifact);
+    } else {
+      flushRun();
+      out.push(part);
+    }
+  }
+  flushRun();
+  return out;
+}
+
+/** Collects all unique visual media artifacts across a message's parts in order, for gallery swiping. */
+export function visualMediaFromParts(parts: readonly MessagePart[]): Artifact[] {
+  const seen = new Set<string>();
+  const out: Artifact[] = [];
+  for (const part of parts) {
+    if (part.kind !== "media" || !isVisualMedia(part.artifact) || seen.has(part.artifact.id)) continue;
+    seen.add(part.artifact.id);
+    out.push(part.artifact);
+  }
+  return out;
+}
 
 /** The largest picture the phone reads whole to draw it in a message; a larger one shows its small picture, or a tile to open. */
 export const INLINE_PICTURE_MAX = 8 * 1024 * 1024;

@@ -7,7 +7,7 @@ import { MAX_ARTIFACT_CHUNK, MAX_RESOLVE_PATHS, REMOTE_METHODS, remoteArgs } fro
 import { detectPaths, isLinkablePath } from "../src/features/chat/paths";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import type { Artifact, ArtifactChunk, ArtifactPage } from "../src/link/types";
-import { batches, canSaveToPhotos, extOf, FILTERS, inFilter, isBig, isMedia, isTextPreview, kindOf, type Known, linkedSpans, linkKey, mediaOf, messageParts, PathResolver, type PreviewKind, previewKind, rowLine, sizeWords, sourceWord, TEXT_LIMIT, uniquePaths } from "../src/features/artifacts/logic";
+import { batches, canSaveToPhotos, extOf, FILTERS, groupGalleryParts, inFilter, isBig, isMedia, isTextPreview, isVisualMedia, kindOf, type Known, linkedSpans, linkKey, mediaOf, messageParts, PathResolver, type PreviewKind, previewKind, rowLine, sizeWords, sourceWord, TEXT_LIMIT, uniquePaths, visualMediaFromParts } from "../src/features/artifacts/logic";
 
 const said = (fn: () => unknown) => {
   try {
@@ -386,4 +386,44 @@ test("the demo computer lists, pages, filters, opens folders and reads in pieces
   const resolved = await call("artifacts.resolve", [{ chatId: pictured.chatId, paths: [pictured.path, "/Users/demo/nothing.txt"] }]);
   assert.equal(resolved.items[0]?.id, pictured.id);
   assert.equal(resolved.items[1], null);
+});
+
+test("groupGalleryParts groups 2+ consecutive visual items into a gallery while keeping text and files separate", () => {
+  const img1 = art({ id: "i1", path: "/Users/sam/1.png", name: "1.png", kind: "image", mime: "image/png" });
+  const vid1 = art({ id: "v1", path: "/Users/sam/2.mp4", name: "2.mp4", kind: "video", mime: "video/mp4" });
+  const img2 = art({ id: "i2", path: "/Users/sam/3.jpg", name: "3.jpg", kind: "image", mime: "image/jpeg" });
+  const pdf = art({ id: "p1", path: "/Users/sam/doc.pdf", name: "doc.pdf", kind: "file", mime: "application/pdf" });
+
+  assert.equal(isVisualMedia(img1), true);
+  assert.equal(isVisualMedia(vid1), true);
+  assert.equal(isVisualMedia(pdf), false);
+
+  const grouped = groupGalleryParts([
+    { kind: "text", text: "Check these out:" },
+    { kind: "media", artifact: img1 },
+    { kind: "media", artifact: vid1 },
+    { kind: "media", artifact: img2 },
+    { kind: "media", artifact: pdf },
+    { kind: "text", text: "And one more:" },
+    { kind: "media", artifact: img1 },
+  ]);
+
+  assert.equal(grouped.length, 5);
+  assert.equal(grouped[0]?.kind, "text");
+  assert.equal(grouped[1]?.kind, "gallery");
+  if (grouped[1]?.kind === "gallery") assert.deepEqual(grouped[1].items.map((x) => x.id), ["i1", "v1", "i2"]);
+  assert.equal(grouped[2]?.kind, "media");
+  if (grouped[2]?.kind === "media") assert.equal(grouped[2].artifact.id, "p1");
+  assert.equal(grouped[3]?.kind, "text");
+  assert.equal(grouped[4]?.kind, "media");
+
+  // visualMediaFromParts returns unique visual items in order across the entire message.
+  const allVisual = visualMediaFromParts([
+    { kind: "media", artifact: img1 },
+    { kind: "text", text: "middle" },
+    { kind: "media", artifact: pdf },
+    { kind: "media", artifact: vid1 },
+    { kind: "media", artifact: img1 },
+  ]);
+  assert.deepEqual(allVisual.map((x) => x.id), ["i1", "v1"]);
 });

@@ -7,8 +7,18 @@ import { mediaPlaces } from "./mediaParts";
 export { pathMarkup } from "./mediaParts";
 
 export type FilePreview = { item: Artifact; local: boolean };
+export type MediaGalleryItem = { item: Artifact; local?: boolean };
+export type MediaGalleryOpen = { items: MediaGalleryItem[]; index: number };
 /** `revision`: the computer's artifact index revision; a change asks about the paths again (a reply's attachments are recorded just after it is written). */
-export type ChatFiles = { chatId: string; botId: string; hostId?: string; remote: boolean; revision?: number; preview: (file: FilePreview) => void };
+export type ChatFiles = {
+  chatId: string;
+  botId: string;
+  hostId?: string;
+  remote: boolean;
+  revision?: number;
+  preview: (file: FilePreview) => void;
+  openGallery?: (gallery: MediaGalleryOpen) => void;
+};
 /** A path in a reply that the computer answered for. `media`: a `MEDIA:` attachment the computer knows, drawn in place of its text (`again`: an earlier place draws it). */
 export type Found = { path: string; start: number; end: number; item: Artifact; media?: Artifact; again?: boolean };
 export const ChatFileContext = createContext<{ files?: ChatFiles; found: Found[] }>({ found: [] });

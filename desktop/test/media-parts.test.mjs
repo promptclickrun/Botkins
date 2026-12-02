@@ -6,7 +6,7 @@ import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import { findPathSpans } from "../desktop/path-detector.mjs";
-import { INLINE_PICTURE_MAX, isPicture, mediaPlaces, pathMarkup, readsWhole } from "../src/mediaParts.ts";
+import { INLINE_PICTURE_MAX, isPicture, isVisualMedia, mediaPlaces, pathMarkup, readsWhole, visualMediaFromFound } from "../src/mediaParts.ts";
 
 const artifact = (path, more = {}) => ({ id: "a:" + path, botId: "pip", path, name: path.split("/").at(-1), kind: "image", mime: "image/png", size: 1000, time: 1, source: "media", ...more });
 
@@ -120,4 +120,61 @@ test("a picture is shown itself up to 8 MB; other kinds are chips", () => {
   assert.equal(readsWhole({ size: INLINE_PICTURE_MAX + 1 }), false);
   assert.equal(readsWhole({ size: null }), false);
   assert.equal(INLINE_PICTURE_MAX, 8 * 1024 * 1024);
+});
+
+test("consecutive visual MEDIA: items group into a chatGallery block, keeping non-visual and text separate", () => {
+  const mk = (path, kind = "image") => artifact(path, { kind, mime: kind === "video" ? "video/mp4" : kind === "image" ? "image/png" : "application/pdf" });
+  const parse = (text, map) => {
+    const spans = findPathSpans(text);
+    const places = mediaPlaces(spans, map);
+    const found = spans.flatMap((span, index) => {
+      const { media: _sent, ...place } = span;
+      return places[index] ? [{ ...place, item: map.get(span.path), ...places[index] }] : [];
+    });
+    const processor = unified().use(remarkParse).use(remarkGfm).use(pathMarkup(text, found));
+    const tree = processor.runSync(processor.parse(text));
+    return { tree, found };
+  };
+
+  // Same paragraph (newline-separated) with image + video + image => one chatGallery of 3.
+  const map1 = new Map([
+    ["/tmp/1.png", mk("/tmp/1.png", "image")],
+    ["/tmp/2.mp4", mk("/tmp/2.mp4", "video")],
+    ["/tmp/3.png", mk("/tmp/3.png", "image")],
+    ["/tmp/doc.pdf", mk("/tmp/doc.pdf", "file")],
+  ]);
+  const r1 = parse("Here you go:\nMEDIA:/tmp/1.png\nMEDIA:/tmp/2.mp4\nMEDIA:/tmp/3.png\nMEDIA:/tmp/doc.pdf\nAll done.", map1);
+  const galleries1 = [];
+  const collect = (node) => {
+    if (node.type === "chatGallery") galleries1.push(node.data.hProperties["data-chat-gallery"].split(",").map((i) => r1.found[Number(i)].media.path));
+    for (const child of node.children ?? []) collect(child);
+  };
+  collect(r1.tree);
+  assert.deepEqual(galleries1, [["/tmp/1.png", "/tmp/2.mp4", "/tmp/3.png"]]);
+
+  // Adjacent visual-media-only paragraphs (blank lines between MEDIA: lines) merge into one gallery.
+  const r2 = parse("MEDIA:/tmp/1.png\n\nMEDIA:/tmp/2.mp4\n\nMEDIA:/tmp/3.png", map1);
+  const galleries2 = [];
+  const collect2 = (node) => {
+    if (node.type === "chatGallery") galleries2.push(node.data.hProperties["data-chat-gallery"].split(",").map((i) => r2.found[Number(i)].media.path));
+    for (const child of node.children ?? []) collect2(child);
+  };
+  collect2(r2.tree);
+  assert.deepEqual(galleries2, [["/tmp/1.png", "/tmp/2.mp4", "/tmp/3.png"]]);
+
+  // Single image or images separated by text do NOT create a gallery, but visualMediaFromFound collects all of them.
+  const r3 = parse("First:\nMEDIA:/tmp/1.png\n\nSecond:\nMEDIA:/tmp/3.png", map1);
+  const galleries3 = [];
+  const collect3 = (node) => {
+    if (node.type === "chatGallery") galleries3.push(node);
+    for (const child of node.children ?? []) collect3(child);
+  };
+  collect3(r3.tree);
+  assert.equal(galleries3.length, 0);
+  assert.deepEqual(visualMediaFromFound(r3.found).items.map((x) => x.path), ["/tmp/1.png", "/tmp/3.png"]);
+  assert.equal(isVisualMedia({ kind: "image" }), true);
+  assert.equal(isVisualMedia({ kind: "video" }), true);
+  assert.equal(isVisualMedia({ kind: "audio" }), false);
+  assert.equal(isVisualMedia({ kind: "file" }), false);
+  assert.equal(isVisualMedia({ kind: "folder" }), false);
 });

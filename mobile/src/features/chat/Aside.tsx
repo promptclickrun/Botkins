@@ -5,8 +5,9 @@
 // beside the word instead of flowing under it, so the word is one line the band can cross.
 import { useEffect, useState } from "react";
 import { View } from "react-native";
-import { InlineMedia } from "@/features/artifacts/ArtifactBits";
+import { InlineMedia, MediaCarousel } from "@/features/artifacts/ArtifactBits";
 import { useMessageLinks } from "@/features/artifacts/data";
+import { groupGalleryParts, visualMediaFromParts } from "@/features/artifacts/logic";
 import type { Bot } from "@/link/types";
 import type { AvatarState } from "@/state/hooks";
 import { useChatPrefs } from "@/state/chatPrefs";
@@ -26,11 +27,19 @@ export function UpdateBody({ text, chatId, size = "body" }: { text: string; chat
   const links = useMessageLinks(chatId ?? "", text, !!chatId);
   const format = { size, plain: !markdown, color: colors.ink2, paths: links.paths, foldCode: false };
   if (!links.parts) return <Markdown text={text} {...format} />;
+  const display = groupGalleryParts(links.parts);
+  const allVisual = visualMediaFromParts(links.parts);
   return (
     <View style={{ gap: space.md }}>
-      {links.parts.map((part, at) => part.kind === "text"
-        ? <Markdown key={at} text={part.text} {...format} />
-        : <InlineMedia key={part.artifact.id} artifact={part.artifact} />)}
+      {display.map((part, at) =>
+        part.kind === "text" ? (
+          <Markdown key={at} text={part.text} {...format} />
+        ) : part.kind === "gallery" ? (
+          <MediaCarousel key={`g:${at}:${part.items[0]?.id ?? at}`} items={part.items} allItems={allVisual} />
+        ) : (
+          <InlineMedia key={part.artifact.id} artifact={part.artifact} gallery={allVisual} />
+        ),
+      )}
     </View>
   );
 }
