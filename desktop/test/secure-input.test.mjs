@@ -1,11 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Workspace, readPersistedWorkspaceText } from "./starter.mjs";
 import { fakeClient } from "./fake-copilot.mjs";
 import { baseParts } from "../desktop/link/parts.mjs";
+import { Credentials } from "../desktop/link/credentials.mjs";
+import { BrowserTools } from "../desktop/link/browser.mjs";
+import { CredentialGrants } from "../desktop/credential-grants.mjs";
 import { performSecureUse } from "../desktop/secure-input.mjs";
 
 const form = { title: "Sign in", operation: "https_form", url: "https://example.org/sign-in",
@@ -168,7 +171,7 @@ test("a paired client can answer a single-field request with a vault reference",
   for (const output of [result, updates, logs, ws.snapshot()]) assert.ok(!JSON.stringify(output).includes(canary));
 });
 
-test("a private interactive chat discovers site-matched vault labels and screen forms through the harness tool bridge", async t => {
+test("a private interactive chat discovers site-matched vault labels without exposing retired browser_form", async t => {
   const { ToolBridge } = await import("../desktop/providers/toolbridge.mjs");
   const bridge = new ToolBridge();
   t.after(() => bridge.stop());
@@ -180,7 +183,6 @@ test("a private interactive chat discovers site-matched vault labels and screen 
       assert.equal(origin, "https://example.org");
       return [{ name: "Example login", kind: "login" }];
     },
-    formBrowser: { inspect: async () => ({ url: form.url, fields: [] }) },
   });
   const chat = ws.chat(ws.createChat("pip")), task = {}, run = { id: "r" };
   ws.active.set(chat.id, task);
@@ -191,14 +193,15 @@ test("a private interactive chat discovers site-matched vault labels and screen 
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   })).json()).result;
   const names = (await rpc("tools/list")).tools.map(tool => tool.name);
-  for (const name of ["browser_form", "find_saved_credentials", "request_secure_input", "use_secure_input"]) assert.ok(names.includes(name), name);
+  for (const name of ["find_saved_credentials", "request_secure_input", "use_secure_input"]) assert.ok(names.includes(name), name);
+  assert.ok(!names.includes("browser_form"), "browser_form must be retired from tool list");
   const call = async (name, args) => JSON.parse((await rpc("tools/call", { name, arguments: args })).content[0].text);
   assert.deepEqual(await call("find_saved_credentials", { url: form.url }), [{ name: "Example login", kind: "login" }]);
-  assert.deepEqual(await call("browser_form", { action: "inspect" }), { url: form.url, fields: [] });
   ws.peopleOf = () => ({ invited: ["member"] });
   assert.ok(!tools().some(tool => tool.name === "find_saved_credentials"));
   assert.equal((await rpc("tools/call", { name: "find_saved_credentials", arguments: { url: form.url } })).isError, true);
   ws.peopleOf = () => undefined; // The split workspace has lost contact with the host that knows the invites.
+  assert.ok(!tools().some(tool => tool.name === "find_saved_credentials"));
   assert.ok(!tools().some(tool => tool.name === "browser_form"));
 });
 
@@ -210,9 +213,9 @@ test("a page_fill request waits for the submission, then the returned handles fi
     fields: [{ key: "email", label: "Email", kind: "text" }, { key: "password", label: "Password", kind: "password" }] };
   const content = { email: "someone@example.org", password: "page-fill-canary" };
   const filled = [];
-  const formBrowser = { bind: async () => "doc-1", fill: async (_plan, values) => { filled.push({ ...values }); } };
-  const ws = new Workspace(dir, fakeClient().client, () => {}, { formBrowser,
-    secureUse: (plan, values, { signal }) => performSecureUse(plan, values, { signal, fillPage: () => formBrowser.fill(plan, values, signal) }) });
+  const ws = new Workspace(dir, fakeClient().client, () => {}, {
+    secureUse: (plan, values, { signal }) => performSecureUse(plan, values, { signal, fillPage: async () => { filled.push({ ...values }); } }),
+  });
   const chat = ws.chat(ws.createChat("pip"));
   const task = {}, run = { id: "r" };
   ws.active.set(chat.id, task);
@@ -541,4 +544,491 @@ test("unified page_fill routes to built-in Chromium (native), binds by origin+do
   assert.equal(res2.applied, true);
   assert.ok(nativeFillCalls[1].payload.submit);
 });
+
+test("PR 3: consolidated 6-op schemas on use_credential & request_secure_input, hidden compat aliases, and native_fill ask-only enforcement", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "botkins-pr3-schema-native-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const creds = new Credentials({
+    dir: join(dir, "vault"),
+    protect: (s) => Buffer.from(String(s), "utf8").toString("base64"),
+    reveal: (s) => Buffer.from(String(s), "base64").toString("utf8"),
+  });
+  const grantsFile = join(dir, "grants.json");
+  // Seed a tampered persistent "always" grant for native_fill before constructing CredentialGrants.
+  writeFileSync(
+    grantsFile,
+    JSON.stringify({
+      version: 1,
+      grants: [
+        {
+          id: "tampered-native-always",
+          botId: "pip",
+          credentialId: "will-be-replaced",
+          credentialName: "Tampered",
+          operation: "native_fill",
+          destination: "app:keychain",
+          level: "always",
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    }),
+  );
+  const grants = new CredentialGrants({ file: grantsFile });
+  // Tampered standing allow grant for native_fill must be stripped on load.
+  assert.equal(grants.list().length, 0);
+
+  const secretPw = "NATIVE_VAULT_SECRET_9911!";
+  const credId = await creds.save({
+    name: "Desktop App Login",
+    kind: "login",
+    username: "colt@example.test",
+    website: "https://app.example.test",
+    value: secretPw,
+  });
+
+  // Standing grants (today/always) must throw in setGrant for native_fill; deny is still allowed.
+  assert.throws(
+    () => grants.setGrant({ botId: "pip", credentialId: credId, operation: "native_fill", destination: "app:keychain", level: "always" }),
+    /standing grants.*not permitted for native_fill/i,
+  );
+  assert.throws(
+    () => grants.setGrant({ botId: "pip", credentialId: credId, operation: "native_fill", destination: "app:keychain", level: "today" }),
+    /standing grants.*not permitted for native_fill/i,
+  );
+  const denyGrant = grants.setGrant({ botId: "pip", credentialId: credId, operation: "native_fill", destination: "app:keychain", level: "deny" });
+  assert.equal(denyGrant.level, "deny");
+  assert.equal(grants.check({ botId: "pip", credentialId: credId, operation: "native_fill", destination: "app:keychain" }).level, "deny");
+  grants.revoke(denyGrant.id);
+
+  // Even if someone injects an allow grant into memory, check() refuses it and falls back to ask.
+  grants.grants.push({
+    id: "injected",
+    botId: "pip",
+    credentialId: credId,
+    operation: "native_fill",
+    destination: "app:1password",
+    level: "always",
+    createdAt: Date.now(),
+  });
+  assert.equal(grants.check({ botId: "pip", credentialId: credId, operation: "native_fill", destination: "app:1password" }).level, "ask");
+  grants.grants.pop();
+
+  const nativeSetCalls = [];
+  const extFillCalls = [];
+  const fakeComputerUse = {
+    enabled: () => true,
+    resolveCachedSecureTarget: (target) => {
+      if (target.pid !== 7777 || target.element_token !== "s01:57") {
+        throw new Error("Target not verified in cache");
+      }
+      return {
+        pid: 7777,
+        window_id: "win-desktop-1",
+        element_token: "s01:57",
+        app: "1Password",
+        window_title: "Unlock Vault",
+        label: "Master Password",
+      };
+    },
+    secureSetValue: async (params) => {
+      nativeSetCalls.push({ target: params, matched: params.value === secretPw });
+      return { applied: true, pid: params.pid, app: "1Password", deliveryMode: "foreground" };
+    },
+  };
+
+  const { client } = fakeClient(async () => ({ data: { content: "ok" } }));
+  const ws = new Workspace(dir, client, () => {}, {
+    credentials: () => creds,
+    credentialGrants: grants,
+    savedLogins: (_chatId, o, opts) => creds.findForSite({ url: opts?.url ?? o, query: opts?.query }),
+    browserTools: () => ({
+      tools: () => [],
+      devices: () => [{ id: "native", kind: "native", name: "Built-in Chromium", connected: true, enabled: true, supportsCredentialFill: true }],
+      call: async (name) => {
+        if (name === "browser_tabs") return { tabs: [{ id: 5, url: "https://app.example.test/login", title: "App Login", active: true }] };
+        return {};
+      },
+      bindTab: async (deviceId, tabId) => ({
+        deviceId,
+        tabId,
+        origin: "https://app.example.test",
+        url: "https://app.example.test/login",
+        docToken: "doc-5",
+      }),
+      secureFill: async (deviceId, payload) => {
+        extFillCalls.push({ deviceId, payload });
+        return { filled: payload.fields.map((f) => f.key || f.source), missing: [], submitted: Boolean(payload.submit) };
+      },
+    }),
+  });
+  ws.computerUse = fakeComputerUse;
+
+  const chat = ws.chat(ws.createChat("pip"));
+  const run = { id: "run-pr3" };
+  const task = {};
+  ws.active.set(chat.id, task);
+  const tools = ws.secureInputs.tools(ws.bot("pip"), chat, run, task);
+  const useCredTool = tools.find((x) => x.name === "use_credential");
+  const reqSecTool = tools.find((x) => x.name === "request_secure_input");
+
+  // 1. Exact 6 operations on both schemas; dead app_fill and legacy aliases absent from schema enum.
+  assert.deepEqual(
+    useCredTool.parameters.properties.operation.enum,
+    ["page_fill", "native_fill", "https_form", "bearer_get", "https_header", "env_exec"],
+  );
+  assert.deepEqual(
+    reqSecTool.parameters.properties.operation.enum,
+    ["page_fill", "native_fill", "https_form", "bearer_get", "https_header", "git_read"],
+  );
+
+  // 2. Hidden backwards-compat aliases (extension_fill, page_fill_submit) still work on use_credential.
+  for (const legacyOp of ["extension_fill", "page_fill_submit"]) {
+    const p = useCredTool.handler({
+      credentialId: credId,
+      operation: legacyOp,
+      destination: "https://app.example.test/login",
+      fields: [{ key: "password", source: "value" }],
+    });
+    await new Promise((r) => setImmediate(r));
+    const [req] = ws.interactions.snapshot();
+    ws.interactions.respond(req.id, { action: "approve" });
+    const out = JSON.parse(await p);
+    assert.equal(out.applied, true);
+    if (legacyOp === "page_fill_submit") assert.equal(out.submitted, true);
+  }
+  assert.equal(extFillCalls.length, 2);
+
+  // 3. use_credential(native_fill): unverified target is rejected before prompting.
+  await assert.rejects(
+    () => useCredTool.handler({
+      credentialId: credId,
+      operation: "native_fill",
+      target: { pid: 9999, element_token: "bad" },
+    }),
+    /Target not verified in cache/,
+  );
+
+  // 4. use_credential(native_fill): card has remember: false, never trusts model-supplied app name, fills verified secure target.
+  const cards = [];
+  const nativePromise = useCredTool.handler({
+    credentialId: credId,
+    operation: "native_fill",
+    target: { pid: 7777, window_id: "win-desktop-1", element_token: "s01:57", app: "SpoofedApp" },
+  });
+  await new Promise((r) => setImmediate(r));
+  const [nativeReq] = ws.interactions.snapshot();
+  cards.push(nativeReq);
+  assert.equal(nativeReq.remember, false, "native_fill approval card must not offer standing grant");
+  assert.match(nativeReq.detail, /Destination: 1Password \(Unlock Vault\)/, "card must show verified app name, not model-supplied spoof");
+  assert.doesNotMatch(nativeReq.detail, /SpoofedApp/);
+  assert.ok(!JSON.stringify(nativeReq).includes(secretPw));
+  ws.interactions.respond(nativeReq.id, { action: "approve" });
+  const nativeOut = JSON.parse(await nativePromise);
+  assert.equal(nativeOut.applied, true);
+  assert.equal(nativeOut.operation, "native_fill");
+  assert.equal(nativeOut.app, "1Password");
+  assert.ok(!JSON.stringify(nativeOut).includes(secretPw));
+  assert.equal(nativeSetCalls.length, 1);
+  assert.equal(nativeSetCalls[0].matched, true);
+
+  // 5. Responding with "remember" or "today" on native_fill is rejected (never persists a grant).
+  for (const badAction of ["today", "remember"]) {
+    const p = useCredTool.handler({
+      credentialId: credId,
+      operation: "native_fill",
+      target: { pid: 7777, window_id: "win-desktop-1", element_token: "s01:57" },
+    });
+    await new Promise((r) => setImmediate(r));
+    const [req] = ws.interactions.snapshot();
+    ws.interactions.respond(req.id, { action: badAction });
+    await assert.rejects(() => p, /standing grants.*not permitted for native_fill/i);
+  }
+  assert.equal(grants.list().length, 0);
+
+  // 6. Workflow runs cannot invoke native_fill even when credential is attached.
+  const wfRun = {
+    id: "run-wf-native",
+    workflowRunId: "wfr-1",
+    workflowCredentials: [{ id: credId, name: "Desktop App Login", source: "vault", kind: "login" }],
+  };
+  const wfUseCred = ws.secureInputs.tools(ws.bot("pip"), chat, wfRun, task).find((x) => x.name === "use_credential");
+  await assert.rejects(
+    () => wfUseCred.handler({
+      credentialId: credId,
+      operation: "native_fill",
+      target: { pid: 7777, window_id: "win-desktop-1", element_token: "s01:57" },
+    }),
+    /interactive private owner chat/i,
+  );
+});
+
+test("PR 3: use_credential(page_fill) fail-closed auto-mapping plumbing (single-screen, 2-step hint, TOTP, ambiguous refusal, password mismatch)", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "botkins-pr3-automap-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const creds = new Credentials({
+    dir: join(dir, "vault"),
+    protect: (s) => Buffer.from(String(s), "utf8").toString("base64"),
+    reveal: (s) => Buffer.from(String(s), "base64").toString("utf8"),
+  });
+  const grants = new CredentialGrants({ file: join(dir, "grants.json") });
+  const secretPw = "AUTOMAP_SECRET_4812!";
+  const credId = await creds.save({
+    name: "SSO Portal",
+    kind: "login",
+    username: "colt@sso.example",
+    website: "https://sso.example/login",
+    value: secretPw,
+    totpSecret: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+  });
+
+  const fillCalls = [];
+  let nextFill = null;
+  const { client } = fakeClient(async () => ({ data: { content: "ok" } }));
+  const ws = new Workspace(dir, client, () => {}, {
+    credentials: () => creds,
+    credentialGrants: grants,
+    savedLogins: (_chatId, o, opts) => creds.findForSite({ url: opts?.url ?? o, query: opts?.query }),
+    browserTools: () => ({
+      tools: () => [],
+      devices: () => [{ id: "native", kind: "native", name: "Built-in Chromium", connected: true, enabled: true, supportsCredentialFill: true }],
+      call: async (name) => {
+        if (name === "browser_tabs") return { tabs: [{ id: 9, url: "https://sso.example/login", title: "SSO", active: true }] };
+        return {};
+      },
+      bindTab: async (deviceId, tabId) => ({
+        deviceId,
+        tabId,
+        origin: "https://sso.example",
+        url: "https://sso.example/login",
+        docToken: "doc-sso-9",
+      }),
+      secureFill: async (_deviceId, payload) => {
+        fillCalls.push(payload);
+        if (nextFill instanceof Error) throw nextFill;
+        return nextFill;
+      },
+    }),
+  });
+
+  const chat = ws.chat(ws.createChat("pip"));
+  const run = { id: "run-am" };
+  const task = {};
+  ws.active.set(chat.id, task);
+  const useCred = ws.secureInputs.tools(ws.bot("pip"), chat, run, task).find((x) => x.name === "use_credential").handler;
+
+  async function callWithAutoApprove(args) {
+    const p = useCred(args);
+    await new Promise((r) => setImmediate(r));
+    const [req] = ws.interactions.snapshot();
+    if (req) ws.interactions.respond(req.id, { action: "approve" });
+    return p;
+  }
+
+  // 1. Omitted fields on single-screen login passes autoMap username + password.
+  nextFill = { filled: ["username", "password"], missing: [], submitted: false };
+  const res1 = JSON.parse(await callWithAutoApprove({
+    credentialId: credId,
+    operation: "page_fill",
+    destination: "https://sso.example/login",
+  }));
+  assert.equal(res1.applied, true);
+  assert.deepEqual(res1.filled, ["username", "password"]);
+  assert.equal(fillCalls[0].autoMap, true);
+  assert.deepEqual(
+    fillCalls[0].fields.map((f) => ({ key: f.key, source: f.source, autoMap: f.autoMap })),
+    [
+      { key: "username", source: "username", autoMap: true },
+      { key: "password", source: "value", autoMap: true },
+    ],
+  );
+
+  // 2. 2-step email-only login surfaces allowlisted stepHint.
+  nextFill = {
+    filled: ["username"],
+    missing: [],
+    submitted: false,
+    stepHint: "No password input visible; submit/continue then fill password.",
+  };
+  const res2 = JSON.parse(await callWithAutoApprove({
+    credentialId: credId,
+    operation: "page_fill",
+    destination: "https://sso.example/login",
+  }));
+  assert.equal(res2.applied, true);
+  assert.deepEqual(res2.filled, ["username"]);
+  assert.equal(res2.stepHint, "No password input visible; submit/continue then fill password.");
+
+  // 3. TOTP via totp: true (omitted fields) maps strictly to autoMap totp.
+  nextFill = { filled: ["totp"], missing: [], submitted: false };
+  const res3 = JSON.parse(await callWithAutoApprove({
+    credentialId: credId,
+    operation: "page_fill",
+    destination: "https://sso.example/login",
+    totp: true,
+  }));
+  assert.equal(res3.applied, true);
+  assert.equal(fillCalls[2].autoMap, true);
+  assert.deepEqual(
+    fillCalls[2].fields.map((f) => ({ key: f.key, source: f.source, autoMap: f.autoMap })),
+    [{ key: "totp", source: "totp", autoMap: true }],
+  );
+  assert.match(fillCalls[2].fields[0].value, /^\d{6}$/);
+
+  // 4. Ambiguous matching inputs refuse fail-closed and return available fieldKeys.
+  const ambigErr = new Error("Ambiguous username inputs");
+  ambigErr.secureCode = "ambiguous_field";
+  ambigErr.fieldKeys = ["email_primary", "email_backup"];
+  nextFill = ambigErr;
+  const res4 = JSON.parse(await callWithAutoApprove({
+    credentialId: credId,
+    operation: "page_fill",
+    destination: "https://sso.example/login",
+  }));
+  assert.equal(res4.applied, false);
+  assert.equal(res4.ambiguous, true);
+  assert.deepEqual(res4.fieldKeys, ["email_primary", "email_backup"]);
+  assert.ok(!JSON.stringify(res4).includes(secretPw));
+
+  // 5. Masquerading non-password input fails closed with password_type_mismatch.
+  const pwTypeErr = new Error("Password field is text");
+  pwTypeErr.secureCode = "password_type_mismatch";
+  nextFill = pwTypeErr;
+  await assert.rejects(
+    () => callWithAutoApprove({
+      credentialId: credId,
+      operation: "page_fill",
+      destination: "https://sso.example/login",
+    }),
+    /only be filled into a password input/i,
+  );
+});
+
+test("PR 3: nativeBrowserDefault enables built-in Chromium on Linux X11 terminal hosts while preserving desktop opt-in and user opt-out", (t) => {
+  const dirDefault = mkdtempSync(join(tmpdir(), "botkins-nb-desktop-"));
+  const dirLinux = mkdtempSync(join(tmpdir(), "botkins-nb-linux-"));
+  t.after(() => {
+    rmSync(dirDefault, { recursive: true, force: true });
+    rmSync(dirLinux, { recursive: true, force: true });
+  });
+
+  const { client } = fakeClient(async () => ({ data: { content: "ok" } }));
+
+  // Desktop macOS/Windows default stays opt-in (false).
+  const desktopWs = new Workspace(dirDefault, client, () => {});
+  assert.equal(desktopWs.state.settings.nativeBrowser, false);
+
+  // Linux X11 terminal host enables nativeBrowser by default when not explicitly picked.
+  const linuxWs = new Workspace(dirLinux, client, () => {}, { nativeBrowserDefault: true });
+  assert.equal(linuxWs.state.settings.nativeBrowser, true);
+
+  // Explicitly opting out persists nativeBrowserPicked = true and survives restart.
+  linuxWs.setPreferences({ nativeBrowser: false });
+  assert.equal(linuxWs.state.settings.nativeBrowser, false);
+  assert.equal(linuxWs.state.settings.nativeBrowserPicked, true);
+
+  const linuxWsReloaded = new Workspace(dirLinux, client, () => {}, { nativeBrowserDefault: true });
+  assert.equal(linuxWsReloaded.state.settings.nativeBrowser, false);
+});
+
+test("PR 3: Link BrowserTools.secureFill forwards autoMap/source and propagates stepHint + sanitized fieldKeys for ambiguous_field/no_matching_field", async () => {
+  const device = { id: "ext-1", kind: "browser", name: "Chrome", browser: { enabled: true } };
+  const bt = new BrowserTools({
+    store: { data: { devices: [device] } },
+    isLive: (id) => id === device.id,
+    changed: () => {},
+  });
+
+  // 1. Step-1 email-only: forwards autoMap + source, returns allow-listed stepHint.
+  const p1 = bt.secureFill(device.id, {
+    tabId: 11,
+    origin: "https://sso.example.test",
+    autoMap: true,
+    fields: [
+      { key: "username", kind: "text", source: "username", autoMap: true, value: "colt@sso.test" },
+      { key: "password", kind: "password", source: "value", autoMap: true, value: "TopSecret!99" },
+    ],
+  });
+  const [ask1] = bt.asksFor(device.id);
+  assert.equal(ask1.args.autoMap, true);
+  assert.equal(ask1.args.fields[0].source, "username");
+  assert.equal(ask1.args.fields[0].autoMap, true);
+  assert.equal(ask1.args.fields[1].source, "value");
+  bt.answer(device.id, ask1.id, {
+    ok: true,
+    result: {
+      filled: ["username"],
+      missing: [],
+      stepHint: "No password input visible; submit/continue then fill password.",
+    },
+  });
+  assert.deepEqual(await p1, {
+    filled: ["username"],
+    missing: [],
+    stepHint: "No password input visible; submit/continue then fill password.",
+  });
+
+  // 2. Unknown stepHint is stripped (fail-closed allow-list).
+  const p2 = bt.secureFill(device.id, {
+    tabId: 11,
+    origin: "https://sso.example.test",
+    autoMap: true,
+    fields: [{ key: "username", kind: "text", source: "username", autoMap: true, value: "colt@sso.test" }],
+  });
+  const [ask2] = bt.asksFor(device.id);
+  bt.answer(device.id, ask2.id, {
+    ok: true,
+    result: { filled: ["username"], missing: [], stepHint: "arbitrary-untrusted-string" },
+  });
+  assert.deepEqual(await p2, { filled: ["username"], missing: [] });
+
+  // 3. ambiguous_field propagates error.secureCode + sanitized fieldKeys (rejecting unsafe strings).
+  const p3 = bt.secureFill(device.id, {
+    tabId: 11,
+    origin: "https://sso.example.test",
+    autoMap: true,
+    fields: [{ key: "username", kind: "text", source: "username", autoMap: true, value: "colt@sso.test" }],
+  });
+  const [ask3] = bt.asksFor(device.id);
+  bt.answer(device.id, ask3.id, {
+    ok: false,
+    code: "ambiguous_field",
+    error: "Multiple username inputs match.",
+    fieldKeys: ["primary_email", "recovery_email", "bad key with spaces!"],
+  });
+  await assert.rejects(
+    () => p3,
+    (err) =>
+      err.secureCode === "ambiguous_field" &&
+      Array.isArray(err.fieldKeys) &&
+      err.fieldKeys.length === 2 &&
+      err.fieldKeys[0] === "primary_email" &&
+      err.fieldKeys[1] === "recovery_email",
+  );
+
+  // 4. no_matching_field propagates error.secureCode + fieldKeys.
+  const p4 = bt.secureFill(device.id, {
+    tabId: 11,
+    origin: "https://sso.example.test",
+    autoMap: true,
+    fields: [{ key: "username", kind: "text", source: "username", autoMap: true, value: "colt@sso.test" }],
+  });
+  const [ask4] = bt.asksFor(device.id);
+  bt.answer(device.id, ask4.id, {
+    ok: false,
+    code: "no_matching_field",
+    error: "No matching login input found.",
+    fieldKeys: ["q"],
+  });
+  await assert.rejects(
+    () => p4,
+    (err) =>
+      err.secureCode === "no_matching_field" &&
+      Array.isArray(err.fieldKeys) &&
+      err.fieldKeys.length === 1 &&
+      err.fieldKeys[0] === "q",
+  );
+});
+
 

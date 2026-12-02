@@ -2,7 +2,7 @@
 // filling, secret-element marking, and submission.
 //
 // Used by both `NativeBrowserEngine` (built-in Chromium via CDP) and `webviewer.mjs`
-// (Electron side_pane_web / ScreenBrowser). Every function exported for execution inside
+// (Electron side_pane_web). Every function exported for execution inside
 // `Page.createIsolatedWorld` + `Runtime.callFunctionOn` is strictly self-contained with
 // zero module-scope closures so `.toString()` serializes cleanly without ever interpolating
 // secret values into JavaScript source strings.
@@ -263,13 +263,15 @@ export function secureFillIsolatedFn(payload, ...resolvedNodes) {
   const SUPPORTED_TYPES = new Set(["text", "email", "password", "tel", "search", "number", "date", "month"]);
   const PASSWORD_KEYS = new Set(["password", "current-password", "new-password", "pass", "passwd", "session_password"]);
   const USERNAME_KEYS = new Set(["username", "email", "login", "session_key"]);
+  const USERNAME_NAME_RE = /^(?:user(?:name|_?id)?|e?-?mail|login(?:_?(?:id|field|name))?|identifier|session_key|account(?:_?name)?|handle)$/i;
   const OTP_KEYS = new Set(["otp", "totp", "code", "one-time-code"]);
+  const STEP_1_HINT = "No password input visible; submit/continue then fill password.";
   const SENSITIVE_KINDS = new Set(["password", "secret", "code", "card-number", "card-expiry", "card-cvv", "id-number"]);
   const isSensitiveKind = (kind) => {
     const k = String(kind || "").toLowerCase();
     return SENSITIVE_KINDS.has(k) || k.startsWith("card-") || k.startsWith("id-");
   };
-  const FORMLESS_SUBMIT_RE = /^(sign\s*in|log\s*in|login|continue|next|submit)$/i;
+  const FORMLESS_SUBMIT_RE = /^(sign\s*in|log\s*in|login|continue|next|submit|verify)$/i;
 
   const describeControl = (input) => {
     if (!input || input.nodeType !== 1) return null;
@@ -555,35 +557,218 @@ export function secureFillIsolatedFn(payload, ...resolvedNodes) {
     return { candidate: null };
   };
 
+  const getAvailableFieldKeys = () => {
+    const keys = [];
+    const seen = new Set();
+    for (const c of candidates) {
+      const primary = c.name || c.cleanId || c.autocomplete || c.id || (byType.get(c.inputType) === c ? c.inputType : "");
+      if (primary && !seen.has(primary)) {
+        seen.add(primary);
+        keys.push(primary);
+      }
+    }
+    return keys.slice(0, 64);
+  };
+
+  const isMasqueradingPassword = (c) => {
+    if (!c || c.inputType === "password") return false;
+    const n = (c.name || c.rawName || "").toLowerCase();
+    const idLower = (c.id || c.rawId || "").toLowerCase();
+    return (
+      PASSWORD_KEYS.has(n) ||
+      PASSWORD_KEYS.has(idLower) ||
+      c.autocomplete === "current-password" ||
+      c.autocomplete === "new-password"
+    );
+  };
+
   const fields = Array.isArray(opts.fields) ? opts.fields : [];
   const strictAllFields = opts.strictAllFields === true;
+  const autoMap = opts.autoMap === true;
   const selected = [];
   const missing = [];
   const usedInputs = new Set();
+  let stepHint;
 
-  for (const field of fields) {
-    if (typeof field?.value !== "string") continue;
-    const fieldId = String(field.key || field.name || field.id || field.ref || field.selector || "");
-    const res = resolveFieldCandidate(field, usedInputs);
-    if (res.error) {
-      return {
-        ok: false,
-        reason: res.error.secureCode,
-        secureCode: res.error.secureCode,
-        filled: [],
-        missing: fields.map((f) => String(f.key || f.name || "")),
-        docToken,
-      };
-    }
-    if (!res.candidate) {
-      if (strictAllFields) {
-        return { ok: false, reason: "unavailable", filled: [], missing: [fieldId], docToken };
+  if (autoMap) {
+    const validFields = fields.filter((f) => typeof f?.value === "string");
+    const totpField = validFields.find((f) => f.source === "totp" || f.kind === "code");
+    const usernameField = validFields.find((f) => f.source === "username");
+    const passwordField = validFields.find((f) => f.source === "value");
+
+    if (totpField) {
+      const otpMatches = candidates.filter((c) => c.tag !== "select" && c.autocomplete === "one-time-code");
+      if (otpMatches.length > 1) {
+        return {
+          ok: false,
+          reason: "ambiguous_field",
+          secureCode: "ambiguous_field",
+          ambiguousRole: "totp",
+          availableFieldKeys: getAvailableFieldKeys(),
+          filled: [],
+          missing: [String(totpField.key || "totp")],
+          docToken,
+        };
       }
-      missing.push(fieldId);
-      continue;
+      if (otpMatches.length === 0) {
+        return {
+          ok: false,
+          reason: "no_matching_field",
+          secureCode: "no_matching_field",
+          availableFieldKeys: getAvailableFieldKeys(),
+          filled: [],
+          missing: [String(totpField.key || "totp")],
+          docToken,
+        };
+      }
+      usedInputs.add(otpMatches[0].input);
+      selected.push({ field: totpField, fieldId: String(totpField.key || "totp"), candidate: otpMatches[0] });
+    } else {
+      const pwMatches = candidates.filter((c) => c.inputType === "password");
+      const masqueradePw = candidates.filter((c) => isMasqueradingPassword(c));
+
+      if (passwordField) {
+        if (pwMatches.length > 1) {
+          return {
+            ok: false,
+            reason: "ambiguous_field",
+            secureCode: "ambiguous_field",
+            ambiguousRole: "password",
+            availableFieldKeys: getAvailableFieldKeys(),
+            filled: [],
+            missing: [String(passwordField.key || "password")],
+            docToken,
+          };
+        }
+        if (pwMatches.length === 0 && masqueradePw.length > 0) {
+          return {
+            ok: false,
+            reason: "password_type_mismatch",
+            secureCode: "password_type_mismatch",
+            availableFieldKeys: getAvailableFieldKeys(),
+            filled: [],
+            missing: [String(passwordField.key || "password")],
+            docToken,
+          };
+        }
+      }
+
+      const matchedPw = pwMatches.length === 1 ? pwMatches[0] : null;
+      let matchedUser = null;
+
+      if (usernameField) {
+        const allUserPool = candidates.filter(
+          (c) =>
+            c.inputType !== "password" &&
+            c.tag !== "select" &&
+            c.tag !== "textarea" &&
+            c.autocomplete !== "one-time-code" &&
+            !isMasqueradingPassword(c) &&
+            (c.inputType === "email" || c.inputType === "text" || c.inputType === "tel"),
+        );
+        const pwForm = matchedPw ? getForm(matchedPw.input) : null;
+        const formPool = pwForm ? allUserPool.filter((c) => getForm(c.input) === pwForm) : [];
+        const pool = formPool.length > 0 ? formPool : allUserPool;
+
+        const tiers = [
+          pool.filter((c) => c.autocomplete === "username" || c.autocomplete === "email"),
+          pool.filter((c) => c.inputType === "email"),
+          pool.filter(
+            (c) =>
+              USERNAME_NAME_RE.test(c.name || c.rawName || "") ||
+              USERNAME_NAME_RE.test(c.id || c.rawId || ""),
+          ),
+          // Allow an unnamed text fallback only when it is the sole text input inside matchedPw's own <form>.
+          ...(formPool.length === 1 ? [formPool] : []),
+        ];
+        for (const matches of tiers) {
+          if (matches.length === 0) continue;
+          if (matches.length > 1) {
+            return {
+              ok: false,
+              reason: "ambiguous_field",
+              secureCode: "ambiguous_field",
+              ambiguousRole: "username",
+              availableFieldKeys: getAvailableFieldKeys(),
+              filled: [],
+              missing: [String(usernameField.key || "username")],
+              docToken,
+            };
+          }
+          matchedUser = matches[0];
+          break;
+        }
+      }
+
+      if (matchedUser) {
+        usedInputs.add(matchedUser.input);
+        selected.push({ field: usernameField, fieldId: String(usernameField.key || "username"), candidate: matchedUser });
+      }
+      if (matchedPw && passwordField) {
+        usedInputs.add(matchedPw.input);
+        selected.push({ field: passwordField, fieldId: String(passwordField.key || "password"), candidate: matchedPw });
+      } else if (matchedUser && !matchedPw && passwordField) {
+        stepHint = STEP_1_HINT;
+      } else if (!matchedUser && !matchedPw) {
+        return {
+          ok: false,
+          reason: "no_matching_field",
+          secureCode: "no_matching_field",
+          availableFieldKeys: getAvailableFieldKeys(),
+          filled: [],
+          missing: validFields.map((f) => String(f.key || f.source || "")),
+          docToken,
+        };
+      }
     }
-    usedInputs.add(res.candidate.input);
-    selected.push({ field, fieldId, candidate: res.candidate });
+  } else {
+    for (const field of fields) {
+      if (typeof field?.value !== "string") continue;
+      const fieldId = String(field.key || field.name || field.id || field.ref || field.selector || "");
+      if (field.autoMap === true && (field.source === "totp" || field.kind === "code")) {
+        const otpMatches = candidates.filter((c) => !usedInputs.has(c.input) && c.tag !== "select" && c.autocomplete === "one-time-code");
+        if (otpMatches.length > 1) {
+          return {
+            ok: false,
+            reason: "ambiguous_field",
+            secureCode: "ambiguous_field",
+            ambiguousRole: "totp",
+            availableFieldKeys: getAvailableFieldKeys(),
+            filled: [],
+            missing: [fieldId || "totp"],
+            docToken,
+          };
+        }
+        if (otpMatches.length === 0) {
+          if (strictAllFields) return { ok: false, reason: "unavailable", filled: [], missing: [fieldId || "totp"], docToken };
+          missing.push(fieldId || "totp");
+          continue;
+        }
+        usedInputs.add(otpMatches[0].input);
+        selected.push({ field, fieldId: fieldId || "totp", candidate: otpMatches[0] });
+        continue;
+      }
+      const res = resolveFieldCandidate(field, usedInputs);
+      if (res.error) {
+        return {
+          ok: false,
+          reason: res.error.secureCode,
+          secureCode: res.error.secureCode,
+          filled: [],
+          missing: fields.map((f) => String(f.key || f.name || "")),
+          docToken,
+        };
+      }
+      if (!res.candidate) {
+        if (strictAllFields) {
+          return { ok: false, reason: "unavailable", filled: [], missing: [fieldId], docToken };
+        }
+        missing.push(fieldId);
+        continue;
+      }
+      usedInputs.add(res.candidate.input);
+      selected.push({ field, fieldId, candidate: res.candidate });
+    }
   }
 
   // PRE-FILL DOM CHECKS: refuse BEFORE writing any secret if any resolved input's <form action>
@@ -811,6 +996,7 @@ export function secureFillIsolatedFn(payload, ...resolvedNodes) {
     missing,
     submitted,
     ...(submitRefused && { submitRefused }),
+    ...(stepHint && { stepHint }),
     hasSecret,
     hasVisibleSecret,
     docToken,

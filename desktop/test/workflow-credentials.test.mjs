@@ -153,13 +153,13 @@ test("exportWorkflow and parseImportedWorkflow strip config.credentials and allo
 // 2. Tool Policy & SecureInputs Turn Gating
 // ---------------------------------------------------------------------------
 
-test("tool policy denies secureInputs on workflows without credentials and allows only the narrow 3-tool set when attached", () => {
+test("tool policy denies secureInputs on workflows without credentials and allows only the narrow 2-tool set when attached", () => {
   const ctx = {};
   const bot = { id: "pip" };
   const chat = { id: "c-wf" };
   const task = {};
   const noCredRun = { workflowRunId: "wfr-1" };
-  for (const name of ["find_saved_credentials", "use_credential", "browser_form", "request_secure_input", "use_secure_input"]) {
+  for (const name of ["find_saved_credentials", "use_credential", "request_secure_input", "use_secure_input"]) {
     assert.equal(isDeniedByTurn(ctx, bot, chat, noCredRun, task, name), true, `${name} must be denied without workflowCredentials`);
   }
 
@@ -167,7 +167,7 @@ test("tool policy denies secureInputs on workflows without credentials and allow
     workflowRunId: "wfr-2",
     workflowCredentials: [{ id: "cred-1", name: "Portal", source: "vault", kind: "login" }],
   };
-  for (const allowed of ["find_saved_credentials", "use_credential", "browser_form"]) {
+  for (const allowed of ["find_saved_credentials", "use_credential"]) {
     assert.equal(isDeniedByTurn(ctx, bot, chat, credRun, task, allowed), false, `${allowed} must be allowed with workflowCredentials`);
   }
   for (const denied of ["request_secure_input", "use_secure_input", "payment_request", "payment_fill"]) {
@@ -182,7 +182,6 @@ test("tool policy denies secureInputs on workflows without credentials and allow
   assert.equal(policyFor(ctx, bot, chat, noCredRun, task, "use_credential"), "denied");
   assert.notEqual(policyFor(ctx, bot, chat, credRun, task, "use_credential"), "denied");
   assert.notEqual(policyFor(ctx, bot, chat, credRun, task, "find_saved_credentials"), "denied");
-  assert.notEqual(policyFor(ctx, bot, chat, credRun, task, "browser_form"), "denied");
   assert.equal(policyFor(ctx, bot, chat, credRun, task, "request_secure_input"), "denied");
   assert.equal(policyFor(ctx, bot, chat, credRun, task, "use_secure_input"), "denied");
 });
@@ -247,7 +246,6 @@ test("SecureInputs.tools exposes 0 tools for unattached workflows, and fills any
     credentials: () => creds,
     credentialGrants: grants,
     browserTools,
-    formBrowser: { open: async () => ({}), inspect: async () => ({}), close: async () => {} },
     savedLogins: (_chatId, origin, opts) => creds.findForSite({ url: opts?.url ?? origin, query: opts?.query }),
   });
 
@@ -255,7 +253,7 @@ test("SecureInputs.tools exposes 0 tools for unattached workflows, and fills any
   const emptyTools = secureInputs.tools(bot, chat, { id: "r0", workflowRunId: "wfr-0" }, task);
   assert.equal(emptyTools.length, 0);
 
-  // 2) Workflow with attached credential gets ONLY find_saved_credentials, use_credential, browser_form
+  // 2) Workflow with attached credential gets ONLY find_saved_credentials and use_credential
   const wfRun = {
     id: "r1",
     workflowRunId: "wfr-1",
@@ -266,7 +264,7 @@ test("SecureInputs.tools exposes 0 tools for unattached workflows, and fills any
   const wfToolsList = secureInputs.tools(bot, chat, wfRun, task);
   assert.deepEqual(
     wfToolsList.map((x) => x.name).sort(),
-    ["browser_form", "find_saved_credentials", "use_credential"],
+    ["find_saved_credentials", "use_credential"],
   );
   const tools = new Map(wfToolsList.map((x) => [x.name, x.handler]));
 

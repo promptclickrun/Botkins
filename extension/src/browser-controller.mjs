@@ -2973,15 +2973,23 @@ export class BrowserController {
         "id-number",
         "date",
       ]);
+      const ALLOWED_SECURE_SOURCES = new Set(["username", "value", "totp"]);
       for (const item of rawFields) {
         const key = String(item?.key || "").trim();
         const kind = ALLOWED_SECURE_KINDS.has(item?.kind) ? item.kind : "text";
+        const source = ALLOWED_SECURE_SOURCES.has(item?.source) ? item.source : undefined;
         const value = typeof item?.value === "string" ? item.value : "";
         if (!key || !value) {
           throw new Error("Each secure fill field requires a key and value.");
         }
         allowedKeys.add(key);
-        fields.push({ key, kind, value });
+        fields.push({
+          key,
+          kind,
+          ...(source && { source }),
+          ...(item?.autoMap === true && { autoMap: true }),
+          value,
+        });
       }
 
       const tab = await this.resolveTab(tabId);
@@ -3005,6 +3013,7 @@ export class BrowserController {
         {
           origin: approvedOrigin,
           fields,
+          ...(args?.autoMap === true && { autoMap: true }),
           submit: Boolean(args?.submit),
           allowLocalHttp: args?.allowLocalHttp === true,
         },
@@ -3016,6 +3025,14 @@ export class BrowserController {
         throw new Error("Secure fill could not run on the target tab.");
       }
       if (res.ok !== true) {
+        const SAFE_KEY_RE = /^[A-Za-z_](?:[A-Za-z0-9_-]|\.(?=[A-Za-z0-9_-])){0,127}$/;
+        const fieldKeys = Array.isArray(res.availableFieldKeys)
+          ? res.availableFieldKeys.filter((k) => typeof k === "string" && SAFE_KEY_RE.test(k)).slice(0, 64)
+          : [];
+        const role =
+          res.ambiguousRole === "username" || res.ambiguousRole === "password" || res.ambiguousRole === "totp"
+            ? res.ambiguousRole
+            : "login";
         const err = new Error(
           res.code === "origin_mismatch"
             ? "Refused secure fill: tab origin does not match the approved origin."
@@ -3023,9 +3040,20 @@ export class BrowserController {
               ? "Refused secure fill: a password value can only be filled into a password input."
               : res.code === "type_mismatch"
                 ? "Refused secure fill: target element type does not match the requested field kind."
-                : "Secure fill failed on the target tab.",
+                : res.code === "ambiguous_field"
+                  ? fieldKeys.length
+                    ? `Refused auto-mapped credential fill: multiple ${role} inputs match. Specify explicit fields using one of: ${fieldKeys.join(", ")}.`
+                    : `Refused auto-mapped credential fill: multiple ${role} inputs match. Specify explicit fields.`
+                  : res.code === "no_matching_field"
+                    ? fieldKeys.length
+                      ? `Refused auto-mapped credential fill: no matching login input found. Available field keys: ${fieldKeys.join(", ")}.`
+                      : "Refused auto-mapped credential fill: no matching login input found."
+                    : "Secure fill failed on the target tab.",
         );
         if (res.code) err.secureCode = res.code;
+        if (res.code === "ambiguous_field" || res.code === "no_matching_field") {
+          err.fieldKeys = fieldKeys;
+        }
         throw err;
       }
 
@@ -3039,6 +3067,9 @@ export class BrowserController {
         });
       }
       const out = { filled, missing };
+      if (res.stepHint === "No password input visible; submit/continue then fill password.") {
+        out.stepHint = res.stepHint;
+      }
       if (args?.submit) {
         out.submitted = res.submitted === true;
         if (res.submitRefused === "cross_site_action" || res.submitRefused === "origin_changed") {

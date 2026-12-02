@@ -27,7 +27,7 @@ import {
   resolveDisplayMode,
   seedProfilePreferences,
 } from "./chromium.mjs";
-import { assertSafeNavigationUrl, installNavigationGuard } from "./policy.mjs";
+import { assertSafeNavigationUrl, extractSecretNeedles, installNavigationGuard } from "./policy.mjs";
 import {
   SECURE_WORLD_NAME,
   isSecretElementIsolatedFn,
@@ -908,6 +908,7 @@ export class NativeBrowserEngine {
           ...(f.ref && { ref: f.ref }),
           ...(f.kind && { kind: f.kind }),
           ...(f.source && { source: f.source }),
+          ...(f.autoMap === true && { autoMap: true }),
           value: f.value,
         };
         if (f.ref) {
@@ -950,16 +951,22 @@ export class NativeBrowserEngine {
         }
       }
 
-      // Arm transient CDP Submit-Origin guard ONLY during secureFill(..., { submit: true }).
+      // Arm transient CDP Submit-Origin guard during secureFill (both fill-only and submit)
+      // so malicious onchange/oninput handlers or onsubmit rewrites cannot exfiltrate filled
+      // secrets cross-origin at the network boundary.
       let allowFormlessSubmit = false;
-      if (wantsSubmit && typeof tab.navGuard?.armSubmitGuard === "function") {
+      if (typeof tab.navGuard?.armSubmitGuard === "function") {
         submitGuard = tab.navGuard.armSubmitGuard({
           expectedOrigin,
           allowLocalHttp,
-          settleMs: Math.max(500, Math.min(5000, Number(payload?.guardSettleMs) || 2500)),
+          settleMs: Math.max(
+            500,
+            Math.min(5000, Number(payload?.guardSettleMs) || (wantsSubmit ? 2500 : 800)),
+          ),
           mainFrameId: frameId,
+          secrets: extractSecretNeedles(rawFields),
         });
-        allowFormlessSubmit = Boolean(tab.navGuard.isSubmitGuardArmed?.());
+        allowFormlessSubmit = Boolean(wantsSubmit && tab.navGuard.isSubmitGuardArmed?.());
       }
 
       const isolatedPayload = {
@@ -967,6 +974,7 @@ export class NativeBrowserEngine {
         expectedOrigin,
         allowLocalHttp,
         ...(payload?.docToken && { docToken: payload.docToken }),
+        ...(payload?.autoMap === true && { autoMap: true }),
         fields: preparedFields,
         ...(wantsSubmit && { submit: preparedSubmit }),
         allowFormlessSubmit,
@@ -994,6 +1002,9 @@ export class NativeBrowserEngine {
       const out = res?.result?.value;
       if (!out || out.ok !== true) {
         const code = out?.secureCode || out?.reason || "unavailable";
+        const fieldKeys = Array.isArray(out?.availableFieldKeys)
+          ? out.availableFieldKeys.filter((k) => typeof k === "string" && k.length > 0).slice(0, 64)
+          : [];
         const msg = code === "origin_mismatch"
           ? `Tab ${tab.id} redirected to ${out?.liveUrl || out?.liveOrigin || "another origin"}. Re-call use_credential with destination: "${out?.liveOrigin || ""}".`
           : code === "cross_site_action" || code === "destination-denied"
@@ -1002,12 +1013,20 @@ export class NativeBrowserEngine {
               ? "Refused secure fill: the page is not served over HTTPS."
               : code === "password_type_mismatch"
                 ? "Refused secure fill: the target field for a password is not a masked password input."
-                : "Secure fill could not complete on the target page.";
+                : code === "ambiguous_field"
+                  ? `Refused auto-mapping: multiple matching ${out?.ambiguousRole || "form"} inputs found. Re-call use_credential with explicit fields${fieldKeys.length ? ` using available fieldKeys: ${fieldKeys.join(", ")}` : ""}.`
+                  : code === "no_matching_field"
+                    ? `Refused auto-mapping: no matching input found on the page.${fieldKeys.length ? ` Available fieldKeys: ${fieldKeys.join(", ")}.` : ""}`
+                    : "Secure fill could not complete on the target page.";
         const err = new Error(msg);
         err.secureCode = code === "destination-denied" ? "cross_site_action" : code;
         if (out?.liveOrigin) err.liveOrigin = out.liveOrigin;
         if (out?.liveUrl) err.liveUrl = out.liveUrl;
         if (out?.submitRefused) err.submitRefused = out.submitRefused;
+        if (out?.ambiguousRole) err.ambiguousRole = out.ambiguousRole;
+        if (fieldKeys.length || code === "ambiguous_field" || code === "no_matching_field") {
+          err.fieldKeys = fieldKeys;
+        }
         err.tabId = tab.id;
         throw err;
       }
@@ -1022,8 +1041,9 @@ export class NativeBrowserEngine {
         };
       }
 
-      if (wantsSubmit && out.submitted && submitGuard) {
-        const settleWaitMs = Math.max(50, Math.min(2000, Number(payload?.submitSettleMs) || 250));
+      if (submitGuard && ((wantsSubmit && out.submitted) || out.hasSecret)) {
+        const defaultWait = wantsSubmit && out.submitted ? 250 : 120;
+        const settleWaitMs = Math.max(50, Math.min(2000, Number(payload?.submitSettleMs) || defaultWait));
         const blocked = await submitGuard.waitForBlock(settleWaitMs, signal);
         if (blocked) {
           const err = new Error("Blocked cross-origin credential submission at the browser boundary.");
@@ -1032,7 +1052,7 @@ export class NativeBrowserEngine {
           err.tabId = tab.id;
           throw err;
         }
-        // Keep the transient guard armed until navigation completes or its bounded (~2.5s) timer expires.
+        // Keep the transient guard armed until navigation completes or its bounded timer expires.
         keepGuardArmed = true;
       }
 
@@ -1046,6 +1066,7 @@ export class NativeBrowserEngine {
         missing: Array.isArray(out.missing) ? out.missing : [],
         submitted: Boolean(out.submitted),
         ...(out.submitRefused && { submitRefused: out.submitRefused }),
+        ...(out.stepHint && { stepHint: out.stepHint }),
         docToken: out.docToken,
         tabId: tab.id,
         origin: out.origin || expectedOrigin,

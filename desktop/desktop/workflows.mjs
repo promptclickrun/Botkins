@@ -2758,7 +2758,7 @@ export class Workflows {
     }
 
     const credentialsNote = workflowCredentials.length
-      ? `\n\n[Authorized credentials for this step]\nThe owner attached these saved credentials for this step. Call \`use_credential\` (or \`find_saved_credentials\` / \`browser_form\`) using whichever HTTPS destination, browser tab, or app the instructions above specify:\n` +
+      ? `\n\n[Authorized credentials for this step]\nThe owner attached these saved credentials for this step. Call \`use_credential\` (or \`find_saved_credentials\`) using whichever HTTPS destination, browser tab, or app the instructions above specify:\n` +
         workflowCredentials
           .map((c) => `- id: ${c.id} | name: ${c.name}${c.kind ? ` | kind: ${c.kind}` : ""} | source: ${c.source}`)
           .join("\n")

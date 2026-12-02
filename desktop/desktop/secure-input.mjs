@@ -7,7 +7,7 @@ import { defineTool } from "./providers/provider.mjs";
 import { scrub } from "./link/credentials.mjs";
 import { pinOrigin, parseWebUrl } from "./link/domain-match.mjs";
 import { generateTotp } from "./link/totp.mjs";
-import { normalizeDestination, OPERATION_LABELS } from "./credential-grants.mjs";
+import { ASK_ONLY_OPERATIONS, normalizeDestination, OPERATION_LABELS } from "./credential-grants.mjs";
 import { runAppFill, isAppFillEnabled } from "./secure-app-fill.mjs";
 import { BLOCKED_SHELLS, resolveTrustedExecutable } from "./trusted-executable.mjs";
 
@@ -27,32 +27,37 @@ const operations = {
 
 const REQUEST_SECURE_SCHEMA_OPS = [
   "page_fill",
+  "native_fill",
   "https_form",
   "bearer_get",
   "https_header",
-  "native_fill",
   "git_read",
 ];
 
 const USE_CREDENTIAL_SCHEMA_OPS = [
   "page_fill",
+  "native_fill",
   "https_form",
   "bearer_get",
   "https_header",
   "env_exec",
-  "app_fill",
 ];
 
 const CREDENTIAL_OPS = [
   "page_fill",
   "page_fill_submit",
   "extension_fill",
+  "native_fill",
   "https_form",
   "bearer_get",
   "https_header",
   "env_exec",
   "app_fill",
 ];
+
+const ALLOWED_STEP_HINTS = new Set([
+  "No password input visible; submit/continue then fill password.",
+]);
 
 export const FIELD_KEY_RE = /^[A-Za-z_](?:[A-Za-z0-9_-]|\.(?=[A-Za-z0-9_-])){0,127}$/;
 
@@ -725,6 +730,9 @@ function extensionOutcome(outcome, keys, submitRequested) {
   const filled = Array.isArray(outcome?.filled) ? outcome.filled.filter((k) => typeof k === "string" && allowed.has(k)) : [];
   const missing = Array.isArray(outcome?.missing) ? outcome.missing.filter((k) => typeof k === "string" && allowed.has(k)) : [];
   const out = { applied: true, filled, missing };
+  if (typeof outcome?.stepHint === "string" && ALLOWED_STEP_HINTS.has(outcome.stepHint)) {
+    out.stepHint = outcome.stepHint;
+  }
   if (submitRequested) {
     out.submitted = outcome?.submitted === true;
     const reason = Object.hasOwn(SUBMIT_REFUSED_MESSAGES, outcome?.submitRefused) ? outcome.submitRefused : null;
@@ -791,7 +799,6 @@ export class SecureInputs {
     ws,
     use,
     {
-      formBrowser,
       savedLogins,
       pageUnavailable,
       credentials,
@@ -804,7 +811,6 @@ export class SecureInputs {
     } = {},
   ) {
     Object.assign(this, {
-      formBrowser,
       savedLogins,
       pageUnavailable,
       credentials,
@@ -1008,9 +1014,16 @@ export class SecureInputs {
                 ...(f.ref && { ref: f.ref }),
                 kind: f.kind,
                 ...(f.source && { source: f.source }),
+                ...(f.autoMap === true && { autoMap: true }),
                 value: vals[f.key],
               }
-            : { key: f.name || f.id || f.key, kind: f.kind, value: vals[f.key] },
+            : {
+                key: f.name || f.id || f.key,
+                kind: f.kind,
+                ...(f.source && { source: f.source }),
+                ...(f.autoMap === true && { autoMap: true }),
+                value: vals[f.key],
+              },
         );
       return bridge.secureFill(
         p.extension.deviceId,
@@ -1018,6 +1031,7 @@ export class SecureInputs {
           tabId: p.extension.tabId,
           origin: p.extension.origin,
           ...(isNative && p.extension.docToken && { docToken: p.extension.docToken }),
+          ...(p.autoMap === true && { autoMap: true }),
           fields,
           submit: isNative ? (p.submit ?? false) : Boolean(p.submit),
           ...(p.allowLocalHttp === true && { allowLocalHttp: true }),
@@ -1127,7 +1141,7 @@ export class SecureInputs {
     const request = defineTool("request_secure_input", {
       family: "secureInputs",
       description:
-        "Ask the person to pick a saved credential (login, API key, payment card, or ID card) from the Botkins vault or enter private values for this HTTPS destination or native desktop field; returns one-time handles for use_secure_input. For credentials already in the Botkins vault or a ready password manager, prefer find_saved_credentials + use_credential. Set optional `preset: \"payment-card\"` or `\"id-card\"` and field `credentialField` (e.g. `number`, `cvv`, `expiry`, `cardholderName`, `billingZip`, `holderName`, `expiryDate`, `dateOfBirth`) so the person can auto-fill every field on the card with one tap from a saved payment method or ID card. For page_fill, targets an open tab in a connected Botkins browser extension, the built-in Chromium browser (`target: { browser: \"native\", tabId? }`), a screen browser opened with browser_form, or the desktop chat's side_pane_web viewer (omit target when one matching tab is open). Pass optional `submit` to submit after filling. For native_fill, pass target: { pid, element_token, window_id?, app?, window_title? } from computer_observe (url optional). Never request secrets, card numbers, CVVs, or ID numbers in chat.",
+        "Ask the person to pick a saved credential (login, API key, payment card, or ID card) from the Botkins vault or enter private values for this HTTPS destination or native desktop field; returns one-time handles for use_secure_input. For credentials already in the Botkins vault or a ready password manager, prefer find_saved_credentials + use_credential. Set optional `preset: \"payment-card\"` or `\"id-card\"` and field `credentialField` (e.g. `number`, `cvv`, `expiry`, `cardholderName`, `billingZip`, `holderName`, `expiryDate`, `dateOfBirth`) so the person can auto-fill every field on the card with one tap from a saved payment method or ID card. For page_fill, targets an open tab in a connected Botkins browser extension, the built-in Chromium browser (`target: { browser: \"native\", tabId? }`), or the desktop chat's side_pane_web viewer (omit target when one matching tab is open). Pass optional `submit` to submit after filling. For native_fill, pass target: { pid, element_token, window_id?, app?, window_title? } from computer_observe (url optional). Never request secrets, card numbers, CVVs, or ID numbers in chat.",
       parameters: {
         type: "object",
         additionalProperties: false,
@@ -1170,28 +1184,14 @@ export class SecureInputs {
             if (!extTarget) throw new Error(`No connected browser tab is open on ${plan.origin}.`);
             plan.extension = extTarget;
           } else {
-            const screenOpen = Boolean(
-              this.formBrowser &&
-                (typeof this.formBrowser.hasOpenPage === "function" ? this.formBrowser.hasOpenPage(chat.id) : true),
-            );
-            if (screenOpen) {
+            const extTarget = privateChat()
+              ? await this.#resolveBrowserTarget(plan, null, { botId: bot.id, chatId: chat.id, unattended: false, member: false })
+              : null;
+            if (extTarget) {
               checkPrivate();
-              plan.document = await this.formBrowser.bind(chat.id, plan.url);
-              checkPrivate();
-            } else {
-              const extTarget = privateChat()
-                ? await this.#resolveBrowserTarget(plan, null, { botId: bot.id, chatId: chat.id, unattended: false, member: false })
-                : null;
-              if (extTarget) {
-                checkPrivate();
-                plan.extension = extTarget;
-              } else if (this.formBrowser) {
-                checkPrivate();
-                plan.document = await this.formBrowser.bind(chat.id, plan.url);
-                checkPrivate();
-              } else if (this.pageUnavailable) {
-                throw new Error(this.pageUnavailable);
-              }
+              plan.extension = extTarget;
+            } else if (this.pageUnavailable) {
+              throw new Error(this.pageUnavailable);
             }
           }
         }
@@ -1329,35 +1329,7 @@ export class SecureInputs {
 
     const tools = isWorkflowCredTurn ? [] : [request, use];
     const hasCredentialStore = Boolean(this.getCredentials());
-    if (catalog || ((this.formBrowser || this.savedLogins || hasCredentialStore) && privateChat())) {
-      if (catalog || this.formBrowser) {
-        tools.push(
-          defineTool("browser_form", {
-            family: "secureInputs",
-            description:
-              "Open an HTTPS sign-in page in this chat’s host screen browser, inspect visible input keys (by name, id, autocomplete, or type) and submit buttons, or close it. Never returns field values; fill credentials with use_credential (page_fill / page_fill_submit) or request_secure_input.",
-            parameters: {
-              type: "object",
-              required: ["action"],
-              additionalProperties: false,
-              properties: { action: { type: "string", enum: ["open", "inspect", "close"] }, url: text },
-            },
-            skipPermission: false,
-            handler: async ({ action, url }) => {
-              checkPrivate();
-              if (action === "open" || action === "inspect") {
-                const page = action === "open" ? await this.formBrowser.open(chat.id, url) : await this.formBrowser.inspect(chat.id);
-                checkPrivate();
-                return JSON.stringify(page);
-              }
-              if (action !== "close") throw new Error("Choose open, inspect or close.");
-              await this.formBrowser.close(chat.id);
-              return JSON.stringify({ closed: true });
-            },
-          }),
-        );
-      }
-
+    if (catalog || ((this.savedLogins || hasCredentialStore) && privateChat())) {
       if (catalog || this.savedLogins || hasCredentialStore) {
         tools.push(
           defineTool("find_saved_credentials", {
@@ -1448,16 +1420,16 @@ export class SecureInputs {
         );
       }
 
-      if (hasCredentialStore) {
+      if (catalog || hasCredentialStore) {
         tools.push(
           defineTool("use_credential", {
             family: "secureInputs",
             description:
-              "Use a saved credential (login, API key, payment card, or ID card) by ID from find_saved_credentials (from the Botkins vault or directly from a ready password manager like Proton Pass, 1Password, or Bitwarden without manual linking) for an origin-pinned browser fill (`page_fill` across connected browser extensions, built-in Chromium `target: { browser: \"native\", tabId? }`, or the desktop chat's `side_pane_web` viewer; pass optional `submit: true` or `{ ref, selector, buttonText, pressEnter }` to submit with origin enforcement; standing grants for fill and fill+submit are tracked separately), HTTPS request (`https_form`, `bearer_get`, `https_header`), verified trusted-executable CLI `env_exec` (absolute path, output suppressed), or TOTP code without exposing values. On built-in Chromium, fields can target inputs by `ref` (from `browser_snapshot`), `key`, `name`, `id`, or `selector`. On browser extensions, match by `name`, `id`, or `key`. For payment-card and id-card entries, map form inputs with `fields[].source`. Runs immediately under an owner standing grant; otherwise raises an owner approval card first.",
+              "Use a saved credential (login, API key, payment card, or ID card) by ID from find_saved_credentials (from the Botkins vault or directly from a ready password manager like Proton Pass, 1Password, or Bitwarden without manual linking) for: (1) origin-pinned browser fill (`page_fill` across connected browser extensions, built-in Chromium `target: { browser: \"native\", tabId? }`, or the desktop chat's `side_pane_web` viewer; omit `fields` for fail-closed auto-mapping on standard login or TOTP pages; pass optional `submit: true` or `{ ref, selector, buttonText, pressEnter }` to submit with origin enforcement; standing grants for fill and fill+submit are tracked separately), (2) native desktop password field fill (`native_fill` with `target: { pid, element_token, window_id? }` from `computer_observe`, strictly ask-only with no standing grants), (3) HTTPS requests (`https_form`, `bearer_get`, `https_header`), or (4) verified trusted-executable CLI `env_exec` (absolute path, output suppressed). Never exposes values. Runs immediately under an owner standing grant (except `native_fill`, which always asks); otherwise raises an owner approval card first.",
             parameters: {
               type: "object",
               additionalProperties: false,
-              required: ["credentialId", "operation", "destination"],
+              required: ["credentialId", "operation"],
               properties: {
                 credentialId: text,
                 operation: { type: "string", enum: USE_CREDENTIAL_SCHEMA_OPS },
@@ -1507,7 +1479,7 @@ export class SecureInputs {
               const destination = String(rawArgs.destination ?? "").trim();
               if (!credentialId) throw new Error("Provide a credentialId from find_saved_credentials.");
               if (!CREDENTIAL_OPS.includes(operation)) throw new Error("Choose a supported credential operation.");
-              if (!destination) throw new Error("Provide the pinned destination.");
+              if (operation !== "native_fill" && !destination) throw new Error("Provide the pinned destination.");
 
               const botName = bot.name || bot.id;
 
@@ -1604,14 +1576,15 @@ export class SecureInputs {
               // 4. Validate and pin destination + operation-specific parameters before prompting.
               const webOps = ["page_fill", "page_fill_submit", "extension_fill", "https_form", "bearer_get", "https_header"];
               const isPageOp = operation === "page_fill" || operation === "page_fill_submit" || operation === "extension_fill";
+              const isNativeOp = operation === "native_fill";
               let pinnedDest = "";
               let pinnedDestLabel = "";
               let targetUrl = "";
               let execSpec = null;
               let httpSpec = null;
-              let boundDoc = null;
               let submitSpec = null;
               let extensionTarget = null;
+              let nativeTarget = null;
 
               if (webOps.includes(operation)) {
                 const parsed = parseWebUrl(destination, { allowLocalHttp: this.allowLocalHttp });
@@ -1668,21 +1641,15 @@ export class SecureInputs {
                     if (!resolved) throw new Error(`No connected browser extension tab is open on ${pinnedDest}.`);
                     extensionTarget = resolved;
                   } else {
-                    // Unified page_fill resolution: paired extensions -> built-in Chromium (`native`) -> Electron side_pane_web / formBrowser.
-                    const screenOpen = Boolean(
-                      this.formBrowser &&
-                        (typeof this.formBrowser.hasOpenPage === "function" ? this.formBrowser.hasOpenPage(chat.id) : true),
-                    );
-                    const browserResolved = screenOpen
-                      ? null
-                      : await this.#resolveBrowserTarget({ origin: pinnedDest }, null, {
-                          botId: bot.id,
-                          chatId: chat.id,
-                          unattended: isWorkflowCredTurn,
-                          member: !isOwnerPrivateChat,
-                          allowAmbiguousReturn: true,
-                          forUseCredential: true,
-                        });
+                    // Unified page_fill resolution: paired extensions -> built-in Chromium (`native`) -> Electron side_pane_web fallback.
+                    const browserResolved = await this.#resolveBrowserTarget({ origin: pinnedDest }, null, {
+                      botId: bot.id,
+                      chatId: chat.id,
+                      unattended: isWorkflowCredTurn,
+                      member: !isOwnerPrivateChat,
+                      allowAmbiguousReturn: true,
+                      forUseCredential: true,
+                    });
                     checkPrivate();
                     if (browserResolved?.ambiguous) {
                       return JSON.stringify({
@@ -1694,31 +1661,6 @@ export class SecureInputs {
                     }
                     if (browserResolved) {
                       extensionTarget = browserResolved;
-                    } else if (this.formBrowser) {
-                      // Bind by origin (never strict pathname equality, avoiding trailing-slash bugs).
-                      boundDoc = await this.formBrowser.bind(chat.id, parsed.origin);
-                      const boundOrigin = pinOrigin(boundDoc?.url ?? "", { allowLocalHttp: this.allowLocalHttp });
-                      if (boundOrigin !== pinnedDest) {
-                        grants?.recordRateFailure(bot.id);
-                        grants?.recordAudit({
-                          botId: bot.id,
-                          botName,
-                          credentialId: entry.id,
-                          credentialName: entry.name,
-                          source: entry.source,
-                          destination: pinnedDest,
-                          operation: submitSpec ? "page_fill_submit" : "page_fill",
-                          outcome: "origin_mismatch",
-                          ...(isWorkflowCredTurn && { grantLevel: "workflow" }),
-                          reason: `Open page origin ${boundOrigin || "unknown"} does not match ${pinnedDest}.`,
-                          ...wfAuditMeta,
-                        });
-                        throw new Error(
-                          boundOrigin
-                            ? `Origin mismatch: the open browser page redirected to ${boundDoc?.url || boundOrigin}. Re-call use_credential with destination: "${boundOrigin}".`
-                            : "Origin mismatch: the open browser page is on a different origin.",
-                        );
-                      }
                     } else if (this.pageUnavailable) {
                       throw new Error(this.pageUnavailable);
                     }
@@ -1732,6 +1674,25 @@ export class SecureInputs {
                     extraHeaders: rawArgs.extraHeaders,
                   });
                 }
+              } else if (isNativeOp) {
+                if (!isOwnerPrivateChat || isWorkflowCredTurn) {
+                  throw new Error("native_fill is only allowed in an interactive private owner chat.");
+                }
+                const parsedNative = parseTarget(rawArgs.target, "native_fill");
+                if (typeof this.ws.computerUse?.resolveCachedSecureTarget !== "function") {
+                  throw new Error("Native secure fill is unavailable on this computer.");
+                }
+                if (typeof this.ws.computerUse?.enabled === "function" && !this.ws.computerUse.enabled()) {
+                  throw new Error("Computer use is off on this computer. Turn it on in Settings › Access.");
+                }
+                nativeTarget = this.ws.computerUse.resolveCachedSecureTarget(parsedNative);
+                const destNorm = normalizeDestination("native_fill", { app: nativeTarget.app, pid: nativeTarget.pid });
+                pinnedDest = destNorm.key;
+                pinnedDestLabel = nativeTarget.app
+                  ? nativeTarget.window_title
+                    ? `${nativeTarget.app} (${nativeTarget.window_title})`
+                    : nativeTarget.app
+                  : `PID ${nativeTarget.pid}`;
               } else if (operation === "env_exec") {
                 execSpec = validateEnvExec(
                   {
@@ -1760,26 +1721,58 @@ export class SecureInputs {
 
               // Effective standing-grant operation: keep `page_fill` and `page_fill_submit` grants strictly separate.
               const grantOp = isPageOp ? (submitSpec ? "page_fill_submit" : "page_fill") : operation;
+              const isAskOnlyOp = ASK_ONLY_OPERATIONS.has(grantOp);
 
               // Normalize field mappings & determine which credential parts are needed.
               const rawFields = Array.isArray(rawArgs.fields) && rawArgs.fields.length ? rawArgs.fields : null;
               const defaultSource = rawArgs.totp || entry.kind === "totp" ? "totp" : "value";
-              const fieldPlan = rawFields
-                ? rawFields.map((f, idx) => {
-                    const key = f.key || f.name || f.id || f.selector || f.ref || `field_${idx}`;
-                    const src = f.source || (rawArgs.totp ? "totp" : "value");
-                    return {
-                      key,
-                      ...(f.name && { name: f.name }),
-                      ...(f.id && { id: f.id }),
-                      ...(f.selector && { selector: f.selector }),
-                      ...(f.ref && { ref: f.ref }),
-                      source: src,
-                    };
-                  })
-                : [{ key: operation === "env_exec" ? execSpec.envVar : "value", source: defaultSource }];
+              const isAutoMap =
+                isPageOp &&
+                !rawFields &&
+                entry.kind !== "payment-card" &&
+                entry.kind !== "id-card";
 
-              if (extensionTarget && extensionTarget.kind !== "native" && fieldPlan.some((f) => !f.name && !f.id && (f.selector || f.ref))) {
+              let fieldPlan;
+              if (isNativeOp) {
+                if (rawFields && rawFields.length > 1) {
+                  throw new Error("native_fill fills a single secure element_token at a time.");
+                }
+                const src = rawFields?.[0]?.source || defaultSource;
+                fieldPlan = [{ key: "value", source: src }];
+              } else if (isAutoMap) {
+                if (rawArgs.totp || entry.kind === "totp") {
+                  fieldPlan = [{ key: "totp", source: "totp", autoMap: true }];
+                } else if (entry.username || entry.hasUsername) {
+                  fieldPlan = [
+                    { key: "username", source: "username", autoMap: true },
+                    { key: "password", source: "value", autoMap: true },
+                  ];
+                } else {
+                  fieldPlan = [{ key: "password", source: "value", autoMap: true }];
+                }
+              } else if (rawFields) {
+                fieldPlan = rawFields.map((f, idx) => {
+                  const src = f.source || (rawArgs.totp ? "totp" : "value");
+                  const hasExplicitTarget = Boolean(f.key || f.name || f.id || f.selector || f.ref);
+                  const autoMapTotp = isPageOp && src === "totp" && !hasExplicitTarget;
+                  const key = autoMapTotp
+                    ? "totp"
+                    : f.key || f.name || f.id || f.selector || f.ref || `field_${idx}`;
+                  return {
+                    key,
+                    ...(f.name && { name: f.name }),
+                    ...(f.id && { id: f.id }),
+                    ...(f.selector && { selector: f.selector }),
+                    ...(f.ref && { ref: f.ref }),
+                    ...(autoMapTotp && { autoMap: true }),
+                    source: src,
+                  };
+                });
+              } else {
+                fieldPlan = [{ key: operation === "env_exec" ? execSpec.envVar : "value", source: defaultSource }];
+              }
+
+              if (extensionTarget && extensionTarget.kind !== "native" && !isAutoMap && fieldPlan.some((f) => !f.autoMap && !f.name && !f.id && (f.selector || f.ref))) {
                 throw new Error("Browser extension tabs match fields by input name or id; pass fields[].name instead of a selector or ref.");
               }
 
@@ -1859,6 +1852,11 @@ export class SecureInputs {
                 if (extensionTarget) {
                   detailLines.push(`Browser: ${extensionTarget.browserLabel}${extensionTarget.tabTitle ? ` (${extensionTarget.tabTitle})` : ""}`);
                 }
+                if (nativeTarget) {
+                  if (nativeTarget.window_title) detailLines.push(`Window: ${cleanLine(nativeTarget.window_title, 160)}`);
+                  detailLines.push(`PID: ${nativeTarget.pid} · Element: ${nativeTarget.element_token}`);
+                  detailLines.push("Approval: ask every time (standing grants are disabled for native_fill)");
+                }
                 if (entry.kind === "payment-card" || entry.kind === "id-card") {
                   detailLines.push(`Fields: ${fieldPlan.map((f) => `${f.source} → ${f.name || f.id || f.ref || f.key}`).join(", ")}`);
                 }
@@ -1883,7 +1881,7 @@ export class SecureInputs {
                 const answer = await this.ws.interactions.request(chat, task, {
                   kind: "permission",
                   dispatch: true,
-                  remember: isOwnerPrivateChat,
+                  remember: isOwnerPrivateChat && !isAskOnlyOp,
                   ...(operation === "env_exec" && { review: true }),
                   botId: bot.id,
                   sourceBotName: botName,
@@ -1900,6 +1898,9 @@ export class SecureInputs {
                 if (answer.action === "approve") {
                   grantLevel = "once";
                 } else if (answer.action === "today") {
+                  if (isAskOnlyOp) {
+                    throw new Error(`Standing grants ("today") are not permitted for ${grantOp}; approve once instead.`);
+                  }
                   activeGrant = grants?.set({
                     botId: bot.id,
                     botName,
@@ -1914,6 +1915,9 @@ export class SecureInputs {
                   });
                   grantLevel = "today";
                 } else if (answer.action === "remember") {
+                  if (isAskOnlyOp) {
+                    throw new Error(`Standing grants ("always") are not permitted for ${grantOp}; approve once instead.`);
+                  }
                   activeGrant = grants?.set({
                     botId: bot.id,
                     botName,
@@ -2019,7 +2023,7 @@ export class SecureInputs {
                   else if (f.source === "value") values[f.key] = mainSecret;
                   else values[f.key] = fieldCache.get(f.source);
                 }
-                if (isWorkflowCredTurn || isPageOp) {
+                if (isWorkflowCredTurn || isPageOp || isNativeOp) {
                   this.rememberSecrets(secrets);
                 }
 
@@ -2031,7 +2035,8 @@ export class SecureInputs {
                   destination: pinnedDest,
                   app: operation === "app_fill" ? destination : undefined,
                   fields: fieldPlan,
-                  document: boundDoc ?? undefined,
+                  autoMap: isAutoMap,
+                  native: nativeTarget ?? undefined,
                   submit: submitSpec ?? undefined,
                   http: httpSpec ?? undefined,
                   exec: execSpec ?? undefined,
@@ -2040,13 +2045,14 @@ export class SecureInputs {
                   chatId: chat.id,
                   botId: bot.id,
                 };
-                if (extensionTarget) {
+                if (isPageOp) {
                   plan.fields = fieldPlan.map((f) => ({
                     key: f.key,
                     ...(f.name && { name: f.name }),
                     ...(f.id && { id: f.id }),
                     ...(f.selector && { selector: f.selector }),
                     ...(f.ref && { ref: f.ref }),
+                    ...(f.autoMap === true && { autoMap: true }),
                     source: f.source,
                     kind: extensionFieldKindFor(entry.kind, f.source),
                   }));
@@ -2058,18 +2064,28 @@ export class SecureInputs {
                     })
                   : undefined;
                 if (extensionTarget && !fillExtension) throw new Error("The browser bridge is not ready.");
+                const fillNative = isNativeOp ? this.#nativeFiller(bot) : undefined;
+                if (isNativeOp && !fillNative) throw new Error("Native computer use is not enabled on this computer.");
 
                 let result = await this.use(plan, values, {
                   signal: AbortSignal.any([controller.signal, AbortSignal.timeout(execSpec?.timeoutMs ?? 30_000)]),
                   ...(fillExtension && { fillExtension }),
+                  ...(fillNative && { fillNative }),
                   appFill: this.appFill,
                   trustedExecDirs: this.trustedExecDirs,
                   settings: typeof this.settings === "function" ? this.settings() : this.settings,
                 });
-                if (extensionTarget) {
+                if (extensionTarget || (isPageOp && result && typeof result === "object")) {
                   const allowedKeys = plan.fields.flatMap((f) => [f.key, f.name, f.id, f.ref, f.selector].filter(Boolean));
                   const { applied: _applied, ...outcome } = extensionOutcome(result, allowedKeys, Boolean(submitSpec));
                   result = outcome;
+                } else if (isNativeOp) {
+                  result = {
+                    ...(nativeTarget?.app && { app: nativeTarget.app }),
+                    ...(result?.deliveryMode && { deliveryMode: result.deliveryMode }),
+                    ...(result?.effect !== undefined && { effect: result.effect }),
+                    ...(result?.escalation !== undefined && { escalation: result.escalation }),
+                  };
                 }
 
                 if (activeGrant) grants?.recordUse(activeGrant.id);
@@ -2095,6 +2111,31 @@ export class SecureInputs {
                 };
                 return scrub(JSON.stringify(responsePayload), secrets);
               } catch (error) {
+                if (error?.secureCode === "ambiguous_field" || error?.secureCode === "no_matching_field") {
+                  const fieldKeys = Array.isArray(error.fieldKeys)
+                    ? error.fieldKeys.filter((k) => typeof k === "string" && FIELD_KEY_RE.test(k)).slice(0, 64)
+                    : [];
+                  const safeMsg = scrub(error.message || "Refused auto-mapping.", secrets);
+                  grants?.recordAudit({
+                    botId: bot.id,
+                    botName,
+                    credentialId: entry.id,
+                    credentialName: entry.name,
+                    source: entry.source,
+                    destination: pinnedDest,
+                    operation: grantOp,
+                    outcome: error.secureCode === "ambiguous_field" ? "ambiguous" : "error",
+                    grantLevel,
+                    reason: safeMsg.slice(0, 200),
+                    ...wfAuditMeta,
+                  });
+                  return JSON.stringify({
+                    applied: false,
+                    ...(error.secureCode === "ambiguous_field" ? { ambiguous: true } : { noMatch: true }),
+                    fieldKeys,
+                    message: safeMsg,
+                  });
+                }
                 grants?.recordRateFailure(bot.id);
                 const refusal = secureRefusal(error);
                 const safeErr = scrub(refusal || error?.message || "Botkins could not use the credential.", secrets);

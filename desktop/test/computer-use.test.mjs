@@ -713,3 +713,78 @@ test("strict cua-driver v0.63.2 schema compliance for computer_desktop, computer
   const clickCall = log.find((entry) => entry.name === "click");
   assert.equal(clickCall.args.allow_fallback, undefined);
 });
+
+test("secureSetValue falls back to foreground delivery on AT-SPI background rejection, re-verifies target, and scrubs secrets", async (t) => {
+  const mutateFile = join(tmpdir(), `botkins-cua-fg-mutate-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  t.after(() => rmSync(mutateFile, { force: true }));
+
+  const { ws, chat, bot, run, task, readLog } = makeWorkspace(t, {
+    computerUse: true,
+    approval: "all",
+    env: {
+      FAKE_CUA_TREE_MARKDOWN: "1",
+      FAKE_CUA_REJECT_BG_SET_VALUE: "1",
+      FAKE_CUA_MUTATE_SECURE_FILE: mutateFile,
+    },
+  });
+  const tools = new Map(ws.sessionTools(bot, chat, run, task).map((tool) => [tool.name, tool]));
+  const frames = [];
+  ws.events.on("computer_use_activity", (ev) => frames.push(ev));
+
+  await tools.get("computer_observe").handler({ pid: 4242, window_id: "23068674" });
+  const secretValue = "AtSpiFallbackSecret!88";
+
+  // 1. Background set_value fails with "background delivery not supported" -> re-verifies + falls back to foreground.
+  const res = await ws.computerUse.secureSetValue(
+    { pid: 4242, window_id: "23068674", element_token: "s00000001:57", value: secretValue },
+    { botId: bot.id, botName: bot.name },
+  );
+  assert.equal(res.applied, true);
+  assert.equal(res.deliveryMode, "foreground");
+  assert.ok(!JSON.stringify(res).includes(secretValue));
+
+  const setCalls = readLog().filter((e) => e.name === "set_value");
+  assert.equal(setCalls.length, 2, "must try background first, then foreground fallback");
+  assert.equal(setCalls[0].args.delivery_mode, "background");
+  assert.equal(setCalls[1].args.delivery_mode, "foreground");
+  assert.equal(setCalls[1].args.allow_fallback, true);
+  assert.equal(setCalls[1].args.value, secretValue);
+  assert.notEqual(setCalls[0].args.element_token, setCalls[1].args.element_token, "re-verifies and rotates snapshot_id before foreground retry");
+  assert.ok(frames.every((f) => f.frame == null), "secureSetValue must never emit screenshot frames");
+  assert.ok(!JSON.stringify(frames).includes(secretValue));
+
+  // 2. allowForegroundFallback: false refuses foreground fallback.
+  await assert.rejects(
+    () => ws.computerUse.secureSetValue(
+      { pid: 4242, window_id: "23068674", element_token: "s00000001:57", value: secretValue, allowForegroundFallback: false },
+      { botId: bot.id, botName: bot.name },
+    ),
+    /background delivery not supported/i,
+  );
+
+  // 3. If foreground fallback fails and driver echoes the secret, the error message scrubs the secret.
+  const { ws: wsErr, chat: chatErr, bot: botErr, run: runErr, task: taskErr } = makeWorkspace(t, {
+    computerUse: true,
+    approval: "all",
+    env: {
+      FAKE_CUA_TREE_MARKDOWN: "1",
+      FAKE_CUA_REJECT_BG_SET_VALUE: "1",
+      FAKE_CUA_FAIL_FG_WITH_SECRET: "1",
+    },
+  });
+  const errTools = new Map(wsErr.sessionTools(botErr, chatErr, runErr, taskErr).map((tool) => [tool.name, tool]));
+  await errTools.get("computer_observe").handler({ pid: 4242, window_id: "23068674" });
+  const leakCanary = "NEVER_LEAK_THIS_PW_9182";
+  await assert.rejects(
+    () => wsErr.computerUse.secureSetValue(
+      { pid: 4242, window_id: "23068674", element_token: "s00000001:57", value: leakCanary },
+      { botId: botErr.id, botName: botErr.name },
+    ),
+    (err) => {
+      const msg = String(err?.message || err);
+      assert.ok(!msg.includes(leakCanary), "thrown error must scrub secret value");
+      assert.match(msg, /\[REDACTED\]/);
+      return true;
+    },
+  );
+});

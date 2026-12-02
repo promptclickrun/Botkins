@@ -227,7 +227,6 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   // secureInputs
   ["request_secure_input", "secureInputs"],
   ["use_secure_input", "secureInputs"],
-  ["browser_form", "secureInputs"],
   ["find_saved_credentials", "secureInputs"],
   ["use_credential", "secureInputs"],
   // payments
@@ -571,7 +570,7 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
   // Unattended turns (helper, panel refresh, routine, task, workflow)
   if (unattended) {
     // Narrow exception: an owner-configured workflow step with attached credentials may use
-    // ONLY use_credential, find_saved_credentials, and browser_form (never request_secure_input,
+    // ONLY use_credential and find_saved_credentials (never request_secure_input,
     // use_secure_input, or payments). Routines, tasks, panels, helpers, and workflow steps without
     // attached credentials stay denied.
     const allowWorkflowCredentialTool =
@@ -582,7 +581,7 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
       !isTask &&
       Array.isArray(run?.workflowCredentials) &&
       run.workflowCredentials.length > 0 &&
-      (toolName === "use_credential" || toolName === "find_saved_credentials" || toolName === "browser_form");
+      (toolName === "use_credential" || toolName === "find_saved_credentials");
     if (!allowWorkflowCredentialTool) {
       if (UNATTENDED_DENIED_TOOLS.has(toolName)) return true;
       if (UNATTENDED_DENIED_FAMILIES.has(family)) return true;

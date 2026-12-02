@@ -403,12 +403,19 @@ export class Workspace {
     this.frames = new Frames(this);
     // What this workspace's file said, before the defaults fill in (the harness's migration below).
     const savedHarness = this.state.settings?.harness;
+    const savedNativeBrowser = this.state.settings?.nativeBrowser;
+    const savedNativeBrowserPicked = this.state.settings?.nativeBrowserPicked;
     this.state.settings = {
       ...structuredClone(defaultSettings),
       ...this.state.settings,
       // An appearance saved before themes keeps its look (desktop/preferences.mjs).
       appearance: appearanceField(this.state.settings?.appearance),
     };
+    // On a Linux X11 terminal host, enable the built-in Chromium browser by default unless the
+    // person explicitly turned it off; desktop macOS/Windows stay opt-in.
+    if (options?.nativeBrowserDefault === true && savedNativeBrowserPicked !== true && savedNativeBrowser !== true) {
+      this.state.settings.nativeBrowser = true;
+    }
     // A new workspace has no default model yet: it becomes the recommended model of the provider
     // the person connects first (firstDefaultModel). A workspace that already exists keeps its own.
     if (isNew) this.state.settings.modelUnset = true;
@@ -4853,7 +4860,10 @@ export const COMPUTER_USE_GUIDANCE =
   "\n4. The person's other computers (node_*): node_exec, the node file tools, node_computer_* by token; node_screen_input only for an app with no other way in." +
   "\n5. Clicking raw screen coordinates is the last resort, after a capture shows exactly where.";
 const SECRETS_GUIDANCE =
-  "\n\n## Secrets\nNever ask for a secret in chat, read a password field back, or pass a credential through a shell command or the clipboard, and never type one with browser_type or computer_act. Use the vault: find_saved_credentials lists names saved for a site; request_secure_input lets the person pick or enter the value (page_fill for a browser tab, browser_form or the desktop side_pane_web viewer; native_fill for an app's password field from computer_observe; https_form, bearer_get or git_read for a request); pass its handles unchanged to use_secure_input. When offered, use_credential uses a saved credential by its ID from find_saved_credentials, after the person's approval or standing grant.";
+  "\n\n## Secrets\nNever ask for a secret in chat, read a password field back, or pass a credential through a shell command or the clipboard, and never type one with browser_type or computer_act. Use find_saved_credentials + use_credential for saved credentials, or request_secure_input and pass its handles unchanged to use_secure_input for unsaved values:" +
+  "\n- Websites: browser_* + use_credential(page_fill) (or request_secure_input(page_fill) for a browser tab or the desktop side_pane_web viewer)." +
+  "\n- Native desktop apps: computer_* + use_credential(native_fill) (or request_secure_input(native_fill) for an app's password field from computer_observe)." +
+  "\n- APIs, CLI and Git: https_form, bearer_get, https_header, env_exec or git_read.";
 const REACTION_GUIDANCE =
   "\n\n## Replies\nAnswer in chat by default. When a thanks or an FYI needs no words, react with one emoji (react). You can also animate your avatar directly with emote (for example wave, happy, like, love, laugh, sad, completed, thinking, sleeping) when greeting, celebrating, or reacting. To send nothing, reply with exactly [SILENT]. When the person reacts to your message with an emoji, Botkins gives you a turn that says so; it is not a message from them. Answer only if words add something: each reply is a model turn on their plan. In a chat with more than one person, @Name notifies that person.";
 
