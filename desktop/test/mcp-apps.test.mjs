@@ -548,3 +548,60 @@ test("concurrent prepare() calls share one cold tools() pass, and fast failure o
   assert.equal(b.has("composio"), true);
   assert.equal(toolCalls, 2, "one failed attempt plus one shared cold pass for both concurrent prepares");
 });
+
+test("bridge-mode harnesses without native MCP deferral route exposure:deferred servers through Botkins' deferral bridge", async (t) => {
+  const { ws, bot } = setup(t);
+  const directServer = { id: "direct-srv", name: "DirectSrv", type: "http", url: "https://direct.example/mcp", enabled: true, exposure: "direct" };
+  const deferredServer = { id: "def-srv", name: "DeferredSrv", type: "http", url: "https://deferred.example/mcp", enabled: true, exposure: "deferred" };
+  const botDeferredServer = { id: "bot-def-srv", name: "BotDeferredSrv", type: "http", url: "https://bot-def.example/mcp", enabled: true };
+  bot.mcpExposure = { [botDeferredServer.id]: "deferred" };
+  ws.state.mcpServers.splice(0, ws.state.mcpServers.length, directServer, deferredServer, botDeferredServer);
+  ws.mcpApps.close();
+  ws.mcpApps = new McpApps(ws, { readyMs: 5_000, retryMs: 60_000 });
+
+  ws.mcpApps.connect = (server) => ({
+    key: serverKey(server),
+    used: Date.now(),
+    list: null,
+    async tools() {
+      this.list = [{ name: "action", description: `Action for ${server.name}`, inputSchema: { type: "object", properties: {} } }];
+      return this.list;
+    },
+    call: async () => ({ content: [{ type: "text", text: "ok" }] }),
+    read: async () => ({ contents: [] }),
+    close: async () => {},
+  });
+
+  // Harnesses with native MCP deferral (Pi, Copilot, Claude) do NOT route deferred exposure through mcpApps.
+  assert.equal(ws.shouldDeferMcpThroughBridge({ id: "pi" }, "anthropic/claude-sonnet-4-6"), false);
+  assert.equal(ws.shouldDeferMcpThroughBridge({ id: "copilot" }, "gpt-5.4"), false);
+  assert.equal(ws.shouldDeferMcpThroughBridge({ id: "claude" }, "claude-opus-4-6"), false);
+  // Harnesses without native MCP deferral (OMP, Codex, OpenCode, ACP) DO route them through mcpApps.
+  for (const id of ["omp", "codex", "opencode", "acp"]) {
+    assert.equal(ws.shouldDeferMcpThroughBridge({ id }, "gpt-5.4"), true, `${id} should route exposure:deferred through bridge`);
+  }
+
+  // Without deferExposure, non-view servers are not routed.
+  const plainRouted = await ws.mcpApps.prepare(bot, { deferExposure: false });
+  assert.equal(plainRouted.size, 0);
+
+  // With deferExposure, both server-default and bot-override deferred servers are routed (direct stays direct).
+  const routed = await ws.mcpApps.prepare(bot, { deferExposure: true });
+  assert.deepEqual([...routed.keys()].sort(), ["BotDeferredSrv", "DeferredSrv"]);
+
+  // Their tools enter prepareTurnTools as deferred behind tool_search/tool_get/tool_call (never eagerly exposed on turn 1),
+  // even if the bot sets the `mcp` family to `always`.
+  ws.setBotToolPolicy(bot.id, "mcp", "always", { scope: "family" });
+  const chat = ws.chat(ws.createChat(bot.id));
+  const run = { id: "r-def", chatId: chat.id, botId: bot.id, status: "Working", steps: [] };
+  const mcpTools = ws.mcpApps.tools(bot, chat, run, null, routed);
+  const prepared = ws.prepareTurnTools(bot, chat, run, null, { provider: { id: "omp" }, model: "anthropic/claude-sonnet-4-6", mcpTools });
+  assert.equal(prepared.mode, "bridge");
+  const exposedNames = new Set(prepared.exposed.map((tool) => tool.name));
+  assert.ok(exposedNames.has("tool_search") && exposedNames.has("tool_get") && exposedNames.has("tool_call"));
+  assert.ok(!exposedNames.has("DeferredSrv__action"), "exposure:deferred tool stays out of turn-1 eager tools");
+  assert.ok(!exposedNames.has("BotDeferredSrv__action"), "per-bot exposure:deferred tool stays out of turn-1 eager tools");
+  const deferredNames = new Set(prepared.deferredTools.map((tool) => tool.name));
+  assert.ok(deferredNames.has("DeferredSrv__action"));
+  assert.ok(deferredNames.has("BotDeferredSrv__action"));
+});
