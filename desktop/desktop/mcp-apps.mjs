@@ -378,6 +378,11 @@ export class McpApps {
     this.upstreams.clear();
   }
 
+  /** Whether this server is configured with `exposure: "deferred"` (server default or bot override). */
+  isDeferredExposure(bot, server) {
+    return (bot?.mcpExposure?.[server.id] ?? server.exposure) === "deferred";
+  }
+
   /** Whether Botkins should own a server's calls: the Composio tool, or a server found to have views. */
   wanted(server) {
     if (server === composioServer(this.ws.integrations?.servers)) return true;
@@ -394,7 +399,7 @@ export class McpApps {
         const tools = await upstream.tools();
         const views = tools.some((tool) => viewOf(tool));
         this.remember(server, views);
-        if (!views && !upstream.usedForReads) {
+        if (!views && !upstream.usedForReads && !upstream.usedForDeferred) {
           if (this.upstreams.get(server.id) === upstream) this.upstreams.delete(server.id);
           await upstream.close();
         }
@@ -414,8 +419,11 @@ export class McpApps {
    * The servers Botkins runs for this bot's turn instead of the harness: { name → { server, upstream, tools } }.
    * Cold servers are waited on up to `readyMs`; any still pending then enters backoff so subsequent
    * turns don't stall repeatedly while a broken server is unreachable.
+   * When `deferExposure` is true (bridge-mode harnesses without native MCP deferral, e.g. OMP,
+   * Codex, OpenCode, ACP), servers with effective `exposure: "deferred"` are also routed through
+   * Botkins so their tools stay behind `tool_search` / `tool_get` / `tool_call`.
    */
-  async prepare(bot, { readOnly = false } = {}) {
+  async prepare(bot, { readOnly = false, deferExposure = false } = {}) {
     const off = new Set(bot?.mcpOff ?? []);
     const servers = (this.ws.integrations?.servers ?? []).filter((server) => server.enabled && !off.has(server.id));
     const routed = new Map();
@@ -423,7 +431,7 @@ export class McpApps {
     const pending = new Map();
     let done = false;
     for (const server of servers) {
-      const ready = this.ready(server, readOnly);
+      const ready = this.ready(server, readOnly, { deferExposure, bot });
       if (!ready) continue;
       const { upstream, tools } = ready;
       const add = (list) => {
@@ -478,8 +486,9 @@ export class McpApps {
    * tools, or to null when it couldn't be reached. Null for a server Botkins doesn't run (it is
    * looked at in the background instead) or one in backoff after a recent failure or timeout.
    */
-  ready(server, readOnly = false) {
-    if (!readOnly && !this.wanted(server)) {
+  ready(server, readOnly = false, { deferExposure = false, bot = null } = {}) {
+    const deferred = deferExposure && this.isDeferredExposure(bot, server);
+    if (!readOnly && !deferred && !this.wanted(server)) {
       this.discover(server);
       return null;
     }
@@ -494,6 +503,7 @@ export class McpApps {
     }
     const upstream = this.upstream(server);
     if (readOnly) upstream.usedForReads = true; // A concurrent view-discovery pass must leave this connection open.
+    if (deferred) upstream.usedForDeferred = true; // Keep open for bridge-routed deferred MCP exposure.
     if (upstream.list) {
       upstream.used = this.now();
       return { upstream, tools: Promise.resolve(upstream.list) };
@@ -538,20 +548,21 @@ export class McpApps {
         if (names.has(name)) continue;
         names.add(name);
         const isComposio = server.id === "composio" || String(server.name || "").toLowerCase() === "composio" || name.startsWith("composio__");
-        out.push(
-          defineTool(name, {
-            family: isComposio ? "composio" : "mcp",
-            description: clip(str(tool.description) || str(tool.title) || tool.name, 2000) + " (" + server.name + ")",
-            parameters: tool.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : { type: "object", properties: {} },
-            // Botkins asks itself (in `invoke`), the same way on every harness: some never ask for a Botkins tool.
-            skipPermission: true,
-            handler: async (args = {}) => {
-              if (task?.stopped || this.ws.closing || (chat && task && this.ws.active.get(chat.id) !== task)) throw new Error("This turn is no longer active");
-              if (run?.proactive && (!server.enabled || bot.mcpOff?.includes(server.id) || !this.ws.integrations.servers.includes(server))) throw new Error("This proactive source is no longer enabled.");
-              return this.invoke({ bot, chat, run, task }, server, upstream, tool, args);
-            },
-          }),
-        );
+        const deferredExposure = this.isDeferredExposure(bot, server);
+        const defined = defineTool(name, {
+          family: isComposio ? "composio" : "mcp",
+          description: clip(str(tool.description) || str(tool.title) || tool.name, 2000) + " (" + server.name + ")",
+          parameters: tool.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : { type: "object", properties: {} },
+          // Botkins asks itself (in `invoke`), the same way on every harness: some never ask for a Botkins tool.
+          skipPermission: true,
+          handler: async (args = {}) => {
+            if (task?.stopped || this.ws.closing || (chat && task && this.ws.active.get(chat.id) !== task)) throw new Error("This turn is no longer active");
+            if (run?.proactive && (!server.enabled || bot.mcpOff?.includes(server.id) || !this.ws.integrations.servers.includes(server))) throw new Error("This proactive source is no longer enabled.");
+            return this.invoke({ bot, chat, run, task }, server, upstream, tool, args);
+          },
+        });
+        if (deferredExposure) defined.deferredExposure = true;
+        out.push(defined);
       }
     }
     return out;

@@ -92,6 +92,7 @@ test("a session spec becomes grouped SDK 2.0 options, with the turn's handlers b
   assert.equal(options.events.streaming, true);
   assert.equal(options.permissions.mode, "manual");
   assert.deepEqual(options.tools.definitions.map((x) => [x.name, x.skipPermission, x.defer]), [["hello", true, "never"]]);
+  assert.deepEqual(options.tools.search, { enabled: false }, "no deferred tools leaves search off");
   assert.equal(options.tools.manageScheduleEnabled, false);
   assert.ok(options.tools.excludedTools.includes("builtin:run_dynamic_workflow"));
   assert.ok(options.tools.excludedTools.includes("builtin:semantic_code_search"), "code search is for project folders");
@@ -120,6 +121,55 @@ test("a session spec becomes grouped SDK 2.0 options, with the turn's handlers b
   assert.deepEqual(coding.skills.disabledSkills, [], "a coding chat keeps the runtime's pull-request skills");
   assert.equal(coding.permissions.mode, "allow-all");
   assert.equal(sessionOptions({ model: { model: "m" }, approval: "assisted", instructions: "", tools: [] }, {}).permissions.mode, "assisted");
+
+  // Native deferral enables tools.search, triggers deferThreshold=1 for deferred MCP servers, and strips internal exposure.
+  const deferredTools = sessionOptions({
+    model: { model: "m" }, approval: "ask", instructions: "",
+    tools: [
+      { name: "always_t", description: "Always", parameters: { type: "object", properties: {} }, handler: () => "ok", defer: "never" },
+      { name: "lazy_t", description: "Lazy", parameters: { type: "object", properties: {} }, handler: () => "ok", defer: "auto" },
+    ],
+    mcpServers: { ha: { type: "http", url: "https://ha.example/mcp", exposure: "direct" } },
+  }, {});
+  assert.deepEqual(deferredTools.tools.search, { enabled: true });
+  assert.equal("exposure" in deferredTools.mcp.servers.ha, false, "internal exposure field is stripped from Copilot SDK server config");
+
+  const deferredMcp = sessionOptions({
+    model: { model: "m" }, approval: "ask", instructions: "",
+    tools: [{ name: "always_t", description: "Always", parameters: { type: "object", properties: {} }, handler: () => "ok", defer: "never" }],
+    mcpServers: { ha: { type: "http", url: "https://ha.example/mcp", exposure: "deferred" } },
+  }, {});
+  assert.deepEqual(deferredMcp.tools.search, { enabled: true, deferThreshold: 1 });
+  assert.equal("exposure" in deferredMcp.mcp.servers.ha, false);
+});
+
+test("toggling tool deferral invalidates a warm Copilot session so tools.search updates", async (t) => {
+  const dir = tempDir(t);
+  const fake = fakeClient();
+  const provider = new CopilotProvider({ connect: fake.client, keepWarmMs: 60_000 });
+  t.after(() => provider.stop());
+  const base = { sessionId: "defer-warm", folder: dir, model: { model: "m" }, approval: "ask", instructions: "Hi", handlers: {} };
+  const s1 = await provider.openSession({
+    ...base,
+    tools: [{ name: "always_t", description: "Always", parameters: { type: "object", properties: {} }, handler: () => "ok", defer: "never" }],
+  });
+  await s1.close();
+  assert.deepEqual(fake.log.created, ["defer-warm"]);
+  assert.deepEqual(fake.log.configs.get("defer-warm").tools.search, { enabled: false });
+
+  // Same sessionId, now with a deferred tool: warm session must reopen with tools.search.enabled = true.
+  const s2 = await provider.openSession({
+    ...base,
+    established: true,
+    tools: [
+      { name: "always_t", description: "Always", parameters: { type: "object", properties: {} }, handler: () => "ok", defer: "never" },
+      { name: "lazy_t", description: "Lazy", parameters: { type: "object", properties: {} }, handler: () => "ok", defer: "auto" },
+    ],
+  });
+  await s2.close();
+  assert.deepEqual(fake.log.disconnected, ["defer-warm"], "switching deferral on discards the warm Copilot session");
+  assert.deepEqual(fake.log.resumed, ["defer-warm"]);
+  assert.deepEqual(fake.log.configs.get("defer-warm").tools.search, { enabled: true });
 });
 
 test("a plugin revision invalidates a warm Copilot session and callbacks reach SDK options", async (t) => {
