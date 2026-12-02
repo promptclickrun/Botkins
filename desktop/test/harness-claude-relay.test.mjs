@@ -18,7 +18,7 @@ import {
   stableRequestContext,
   transformMessagesBody,
 } from "../desktop/harness/claude-relay.mjs";
-import { ClaudePool, claudeTurn } from "../desktop/harness/claude.mjs";
+import { ClaudePool, claudeTurn, frames, toolNames } from "../desktop/harness/claude.mjs";
 import { Gateway } from "../desktop/harness/gateway.mjs";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-claude.mjs", import.meta.url));
@@ -330,6 +330,233 @@ test("pinMessageBreakpoint respects MAX_BREAKPOINTS=4, never touches system/tool
   assert.deepEqual(msgMarks(dropped), []);
   assert.deepEqual(dropped.system, outAtCap.system);
   assert.deepEqual(dropped.tools, outAtCap.tools);
+});
+
+test("Copilot-shaped request (multi-block user, harness cache_control, string and nested tool_result, trailing date, email reminder)", () => {
+  const copilotSystem = [
+    { type: "text", text: "Copilot base instructions", cache_control: { type: "ephemeral" } },
+    { type: "text", text: "Botkins instructions", cache_control: { type: "ephemeral" } },
+  ];
+  const copilotTools = [
+    { name: "fetch_chunk", description: "Fetch chunk", input_schema: { type: "object", properties: { id: { type: "string" } } }, cache_control: { type: "ephemeral" } },
+  ];
+  const names = toolNames(copilotTools);
+  const sandboxBlock = { type: "text", text: "<system_reminder>\nSandbox guidance\n</system_reminder>" };
+  const promptBlock = { type: "text", text: "Call fetch_chunk with id 1", cache_control: { type: "ephemeral" } };
+  const promptPlain = { type: "text", text: "Call fetch_chunk with id 1" };
+
+  // Call 1: Copilot sends multi-block user turn with harness-supplied cache_control on system, tools, and last user block.
+  const queried1 = frames([{ role: "user", content: [sandboxBlock, promptBlock] }], names).at(-1).message.content;
+  const native1 = {
+    model: "claude-opus-5-5",
+    system: structuredClone(copilotSystem),
+    tools: [{ name: names.native("fetch_chunk"), description: "Fetch chunk", input_schema: { type: "object", properties: { id: { type: "string" } } }, cache_control: MARK }],
+    messages: [
+      { role: "user", content: [EMAIL_REMINDER, sandboxBlock, promptPlain] },
+      { role: "system", content: [{ type: "text", text: ENV + "\n\n" + DATE_BARE, cache_control: MARK }] },
+    ],
+  };
+  const sent1 = JSON.parse(transformMessagesBody(wire(native1), queried1).toString("utf8"));
+  assert.deepEqual(sent1.messages[0].content, [sandboxBlock, { ...promptPlain, cache_control: MARK }]);
+  assert.deepEqual(msgMarks(sent1), [[0, 1]]);
+  assert.equal(breakpoints(sent1), 4);
+  assert.deepEqual(sent1.system, copilotSystem);
+
+  // Call 2: Copilot sends string tool_result with harness cache_control; Claude Code attaches email reminder to tool_result and trailing date system message.
+  const assistantUse = { role: "assistant", content: [{ type: "tool_use", id: "toolu_c1", name: "fetch_chunk", input: { id: "1" } }] };
+  const assistantNative = { role: "assistant", content: [{ type: "tool_use", id: "toolu_c1", name: names.native("fetch_chunk"), input: { id: "1" }, cache_control: MARK }] };
+  const toolResult1 = { type: "tool_result", tool_use_id: "toolu_c1", content: "Chunk 1 inline payload", cache_control: { type: "ephemeral" } };
+  const queried2 = frames(
+    [
+      { role: "user", content: [sandboxBlock, promptPlain] },
+      assistantUse,
+      { role: "user", content: [toolResult1] },
+    ],
+    names,
+  ).at(-1).message.content;
+  const native2 = {
+    model: "claude-opus-5-5",
+    system: [{ type: "text", text: "Copilot base instructions", cache_control: MARK }],
+    tools: [{ name: names.native("fetch_chunk"), description: "Fetch chunk", input_schema: { type: "object", properties: { id: { type: "string" } } }, cache_control: MARK }],
+    messages: [
+      { role: "user", content: [sandboxBlock, promptPlain] },
+      { role: "system", content: ENV },
+      assistantNative,
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_c1", content: "Chunk 1 inline payload\n\n" + EMAIL_REMINDER.text }] },
+      { role: "system", content: [{ type: "text", text: DATE_BARE, cache_control: MARK }] },
+    ],
+  };
+  const sent2 = JSON.parse(transformMessagesBody(wire(native2), queried2).toString("utf8"));
+  assert.equal(sent2.messages.length, 4);
+  assert.equal(sent2.messages[1].content, ENV + "\n\n" + DATE_BARE);
+  assert.deepEqual(sent2.messages[3].content, [{ type: "tool_result", tool_use_id: "toolu_c1", content: "Chunk 1 inline payload", cache_control: MARK }]);
+  assert.equal(breakpoints(sent2), 4);
+
+  // Call 3: Nested array tool_result (image + text) with email reminder appended inside tool_result.content and trailing date system message.
+  const nestedContent = [
+    { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" } },
+    { type: "text", text: "Screenshot caption" },
+  ];
+  const nestedResult = { type: "tool_result", tool_use_id: "toolu_c2", content: nestedContent, cache_control: { type: "ephemeral" } };
+  const queried3 = frames(
+    [
+      { role: "user", content: [sandboxBlock, promptPlain] },
+      assistantUse,
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_c1", content: "Chunk 1 inline payload" }] },
+      { role: "assistant", content: [{ type: "tool_use", id: "toolu_c2", name: "fetch_chunk", input: { id: "2" } }] },
+      { role: "user", content: [nestedResult] },
+    ],
+    names,
+  ).at(-1).message.content;
+  const native3 = {
+    model: "claude-opus-5-5",
+    system: [{ type: "text", text: "Copilot base instructions", cache_control: MARK }],
+    tools: [{ name: names.native("fetch_chunk"), description: "Fetch chunk", input_schema: { type: "object", properties: { id: { type: "string" } } }, cache_control: MARK }],
+    messages: [
+      { role: "user", content: [sandboxBlock, promptPlain] },
+      { role: "system", content: ENV },
+      { role: "assistant", content: [{ type: "tool_use", id: "toolu_c1", name: names.native("fetch_chunk"), input: { id: "1" } }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_c1", content: "Chunk 1 inline payload" }] },
+      { role: "assistant", content: [{ type: "tool_use", id: "toolu_c2", name: names.native("fetch_chunk"), input: { id: "2" }, cache_control: MARK }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_c2", content: [...nestedContent, EMAIL_REMINDER] }] },
+      { role: "system", content: [{ type: "text", text: DATE_BARE, cache_control: MARK }] },
+    ],
+  };
+  const sent3 = JSON.parse(transformMessagesBody(wire(native3), queried3).toString("utf8"));
+  assert.equal(sent3.messages.length, 6);
+  assert.equal(sent3.messages[1].content, ENV + "\n\n" + DATE_BARE);
+  assert.deepEqual(sent3.messages[5].content, [{ type: "tool_result", tool_use_id: "toolu_c2", content: nestedContent, cache_control: MARK }]);
+  assert.equal(prefixThrough(sent3, [3, 0]), prefixThrough(sent2, [3, 0]));
+  assert.equal(breakpoints(sent3), 4);
+});
+
+test("Pi/OMP-shaped request (string vs block content, harness cache_control, is_error and nested tool_result, trailing date, email reminder)", () => {
+  const piSystem = [{ type: "text", text: "Pi system prompt", cache_control: { type: "ephemeral" } }];
+  const piTools = [
+    { name: "fetch_chunk", description: "Fetch chunk", input_schema: { type: "object", properties: { id: { type: "string" } } }, cache_control: { type: "ephemeral" } },
+  ];
+  const names = toolNames(piTools);
+
+  // Call 1: String user message content normalized by frames() to a single text block.
+  const queried1 = frames([{ role: "user", content: "Call fetch_chunk with id 1" }], names).at(-1).message.content;
+  const native1 = {
+    model: "claude-opus-5-5",
+    system: structuredClone(piSystem),
+    tools: [{ name: names.native("fetch_chunk"), description: "Fetch chunk", input_schema: { type: "object", properties: { id: { type: "string" } } }, cache_control: MARK }],
+    messages: [
+      { role: "user", content: [EMAIL_REMINDER, { type: "text", text: "Call fetch_chunk with id 1" }] },
+      { role: "system", content: [{ type: "text", text: ENV + "\n\n" + DATE_BARE, cache_control: MARK }] },
+    ],
+  };
+  const sent1 = JSON.parse(transformMessagesBody(wire(native1), queried1).toString("utf8"));
+  assert.deepEqual(sent1.messages[0].content, [{ type: "text", text: "Call fetch_chunk with id 1", cache_control: MARK }]);
+  assert.equal(breakpoints(sent1), 3);
+
+  // Call 2: Pi tool_result with is_error: false, string content, harness cache_control; Claude Code omits is_error,
+  // expands tool_result.content to a text array with the email reminder, and appends a trailing date system message.
+  const queried2 = frames(
+    [
+      { role: "user", content: "Call fetch_chunk with id 1" },
+      { role: "assistant", content: [{ type: "tool_use", id: "toolu_p1", name: "fetch_chunk", input: { id: "1" } }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_p1", content: "Pi chunk 1 payload", is_error: false, cache_control: { type: "ephemeral" } }] },
+    ],
+    names,
+  ).at(-1).message.content;
+  const native2 = {
+    model: "claude-opus-5-5",
+    system: structuredClone(piSystem),
+    tools: [{ name: names.native("fetch_chunk"), description: "Fetch chunk", input_schema: { type: "object", properties: { id: { type: "string" } } }, cache_control: MARK }],
+    messages: [
+      { role: "user", content: [{ type: "text", text: "Call fetch_chunk with id 1" }] },
+      { role: "system", content: ENV },
+      { role: "assistant", content: [{ type: "tool_use", id: "toolu_p1", name: names.native("fetch_chunk"), input: { id: "1" }, cache_control: MARK }] },
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "toolu_p1",
+            content: [{ type: "text", text: "Pi chunk 1 payload" }, EMAIL_REMINDER],
+          },
+        ],
+      },
+      { role: "system", content: [{ type: "text", text: DATE_BARE, cache_control: MARK }] },
+    ],
+  };
+  const sent2 = JSON.parse(transformMessagesBody(wire(native2), queried2).toString("utf8"));
+  assert.equal(sent2.messages.length, 4);
+  assert.equal(sent2.messages[1].content, ENV + "\n\n" + DATE_BARE);
+  assert.deepEqual(sent2.messages[3].content, [
+    { type: "tool_result", tool_use_id: "toolu_p1", content: "Pi chunk 1 payload", is_error: false, cache_control: MARK },
+  ]);
+  assert.equal(prefixThrough(sent2, [0, 0]), prefixThrough(sent1, [0, 0]));
+  assert.equal(breakpoints(sent2), 4);
+
+  // Call 3: OMP/Pi nested array tool_result with is_error: true, email reminder appended inside nested text blocks, and wrapped trailing date.
+  const ompNested = [
+    { type: "text", text: "Error line 1" },
+    { type: "text", text: "Error line 2" },
+  ];
+  const queried3 = frames(
+    [
+      { role: "user", content: "Call fetch_chunk with id 1" },
+      { role: "assistant", content: [{ type: "tool_use", id: "toolu_p1", name: "fetch_chunk", input: { id: "1" } }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_p1", content: "Pi chunk 1 payload", is_error: false }] },
+      { role: "assistant", content: [{ type: "text", text: "done1" }] },
+      { role: "user", content: "Try id 2" },
+      { role: "assistant", content: [{ type: "tool_use", id: "toolu_p2", name: "fetch_chunk", input: { id: "2" } }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_p2", content: ompNested, is_error: true, cache_control: { type: "ephemeral" } }] },
+    ],
+    names,
+  ).at(-1).message.content;
+  const native3 = {
+    model: "claude-opus-5-5",
+    system: structuredClone(piSystem),
+    tools: [{ name: names.native("fetch_chunk"), description: "Fetch chunk", input_schema: { type: "object", properties: { id: { type: "string" } } }, cache_control: MARK }],
+    messages: [
+      { role: "user", content: [{ type: "text", text: "Call fetch_chunk with id 1" }] },
+      { role: "system", content: ENV },
+      { role: "assistant", content: [{ type: "tool_use", id: "toolu_p1", name: names.native("fetch_chunk"), input: { id: "1" } }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_p1", content: "Pi chunk 1 payload", is_error: false }] },
+      { role: "assistant", content: [{ type: "text", text: "done1" }] },
+      { role: "user", content: [{ type: "text", text: "Try id 2" }] },
+      { role: "assistant", content: [{ type: "tool_use", id: "toolu_p2", name: names.native("fetch_chunk"), input: { id: "2" }, cache_control: MARK }] },
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "toolu_p2",
+            is_error: true,
+            content: [
+              { type: "text", text: "Error line 1" },
+              { type: "text", text: "Error line 2\n" + EMAIL_REMINDER.text },
+            ],
+          },
+        ],
+      },
+      { role: "system", content: [{ type: "text", text: DATE_BARE, cache_control: MARK }] },
+    ],
+  };
+  const sent3 = JSON.parse(transformMessagesBody(wire(native3), queried3).toString("utf8"));
+  assert.equal(sent3.messages.length, 8);
+  assert.equal(sent3.messages[1].content, ENV + "\n\n" + DATE_BARE);
+  assert.deepEqual(sent3.messages[7].content, [
+    { type: "tool_result", tool_use_id: "toolu_p2", content: ompNested, is_error: true, cache_control: MARK },
+  ]);
+  assert.equal(prefixThrough(sent3, [3, 0]), prefixThrough(sent2, [3, 0]));
+  assert.equal(breakpoints(sent3), 4);
+
+  // Wrapped <system-reminder> trailing date variant also folds cleanly on the same OMP/Pi shape.
+  const wrappedNative3 = structuredClone(native3);
+  wrappedNative3.messages.at(-1).content[0].text = DATE_WRAPPED;
+  const sent3Wrapped = JSON.parse(transformMessagesBody(wire(wrappedNative3), queried3).toString("utf8"));
+  assert.equal(sent3Wrapped.messages.length, 8);
+  assert.equal(sent3Wrapped.messages[1].content, ENV + "\n\n" + DATE_WRAPPED);
+  assert.deepEqual(sent3Wrapped.messages[7].content, [
+    { type: "tool_result", tool_use_id: "toolu_p2", content: ompNested, is_error: true, cache_control: MARK },
+  ]);
+  assert.equal(breakpoints(sent3Wrapped), 4);
 });
 
 test("unparseable or unexpectedly shaped bodies pass through byte-for-byte unchanged", () => {
