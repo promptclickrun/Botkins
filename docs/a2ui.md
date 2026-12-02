@@ -7,11 +7,15 @@ Botkins supports **A2UI 1.0** (`https://a2ui.org/specification/v1.0-a2ui/`) as a
 Both catalogs are advertised in `render_ui` and in Link `Meta.a2uiRendererCapabilities` (`renderer_capabilities.json` v1.0):
 
 1. **A2UI Basic Catalog** (`https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json`):
-   - **Display:** `Text`, `Image`, `Icon`, `Video`, `AudioPlayer`, `Divider`
+   - **Display:** `Text` (including editorial variants `eyebrow`, `meta`, and `tabular`), `Image`, `Icon`, `Video`, `AudioPlayer`, `Divider`
    - **Layout:** `Row`, `Column`, `List` (static child IDs or `{ componentId, path }` data templates), `Card`, `Tabs`, `Modal`
    - **Inputs & Actions:** `Button` (supports `labelTemplate` live interpolation from `dataModel` and inline two-step `confirm`), `TextField`, `CheckBox`, `ChoicePicker`, `Slider`, `DateTimeInput`
-2. **Botkins Catalog v1** (`https://botkins.app/a2ui/catalog/v1.json`, mirrored in `desktop/desktop/link/a2ui-botkins-catalog.json` and `mobile/link-host/a2ui-botkins-catalog.json`):
+2. **Botkins Catalog (`catalogVersion: 2`)** (`https://botkins.app/a2ui/catalog/v1.json`, mirrored in `desktop/desktop/link/a2ui-botkins-catalog.json` and `mobile/link-host/a2ui-botkins-catalog.json`, backward-compatible with revision 1):
    - **Core:** `BotAvatar`, `Badge`, `StatusBadge`, `Metric`, `Progress` (`tone` and right-aligned `valueLabel`), `Chart` (`bar` and `line`), `Table`, `TaskCard`, `ApprovalCard`, `NutritionFacts`
+   - **Editorial Atoms (`minCatalogVersion: 2`):**
+     - **Editorial `Text` variants:** `eyebrow` (quiet 12px muted category label), `meta` (italic serif metadata using `Lora` italic on Desktop and platform serif italic on Mobile), and `tabular` (`tabular-nums` figures and timestamps).
+     - `Collapsible`: Zero-LLM inline disclosure container (`label`, `expandedLabel?`, `defaultOpen?`, `openPath?`, `variant?: "subtle" | "row" | "card"`, `child` / `children`). Toggles locally with smooth disclosure on Desktop and Mobile, persists `openPath` via `chat.a2uiPatchData`, and falls back to plain-text lines in `summarizeA2uiSurface`.
+     - `Banner`: Self-contained atmospheric visual header with zero external image requests (`tone`, `heroValue?`, `heroSubtitle?`, up to 3 single-line `stats` sized for 375pt mobile screens, rounded density/progress `segments`, and `axisLabels`).
    - **`NutritionFacts`:** Draws an FDA-style label: `title` (default "Nutrition Facts"), `subtitle`, `servings`, `servingSize`, `calories`, `nutrients` rows `{ name, amount?, dailyValue?, indent?: 0-2, bold? }` (bold defaults on at indent 0; a numeric `dailyValue` gets a `%`), optional `vitamins` rows below a thick rule, and an optional `footnote`. Rows can be literal or `{"@path"}` bound. It always renders as a white printed label, in every theme.
    - **Living-Card Primitives:** `ScheduleStrip`, `Checklist`, `ActionRow`, `PipelineStepper`, `TriageList`, `ControlGrid`, `CompareCards`, `SlotGrid`
    - **Focus Deck & Tactile Primitives:**
@@ -73,13 +77,37 @@ Ten validated golden recipes covering all 9 living archetypes live in `desktop/t
 | Bot Team Orchestrator | `09-bot-team-orchestrator.json` | `HeroArtifact` (`bot-team`), `BotAvatar`, `PipelineStepper` (`vertical`), `TaskCard`, `ApprovalCard` |
 | Daily Habit & Care Log | `10-daily-habit-care-log.json` | `HeroArtifact` (`habit-rings`), `ControlGrid` (`counter`), `Checklist`, `Progress` (`tone` + `valueLabel`) |
 
-## Bot Tools (`render_ui` and `a2ui_respond`)
+## Bot Tools (`render_ui`, `recipe_library`, and `a2ui_respond`)
 
-- **`render_ui`**: Sends an array of A2UI v1.0 envelope messages (`version: "1.0"` with `createSurface`, `updateComponents`, `updateDataModel`, `deleteSurface`, `callRendererFunction`, or `agentFunctionResponse`).
+- **`render_ui`**: Sends either an array of A2UI v1.0 envelope messages (`messages`) OR a Recipe Library invocation (`{ recipe, dataModel, surfaceId? }`), never both.
+  - Bare recipe slugs such as `"daily-brief"` resolve to `"botkins/daily-brief"`.
+  - Recipe expansion validates `dataModel` against the recipe's `dataSchema` without substituting `sampleData`, verifies post-resolution values and URLs, and records provenance (`recipeId`, `version`, `sha256`) on the stored surface.
+  - When `surfaceId` names an existing recipe surface owned by the same bot in the same chat, `render_ui` verifies the pinned recipe matches and emits an in-place `updateDataModel`, preserving automatic canvas promotion.
   - Surfaces attach to chat messages (`message.a2uiSurfaces`), stay scoped to that chat, and are deleted when the chat is deleted.
   - A bot can update or delete surfaces it previously posted in the same chat; other bots cannot mutate them.
   - No `theme` property on `createSurface` (v1.0): Botkins applies its own light/dark theme tokens.
+- **`recipe_library`**: Manages the host's local A2UI Recipe Library (`<ws.dir>/a2ui-recipes/`):
+  - `list` (`query?`): Lists visible built-in and local recipes (`id`, `version`, `title`, `description`, `tags`, `source`, `sha256`).
+  - `get` (`id`): Returns the recipe metadata, `dataSchema`, `sampleData`, and editable envelope.
+  - `save` (`envelope`, `ifMatch?`): Validates and stores a private `local/<slug>` recipe draft as an immutable SHA-256 content-addressed file with an atomically replaced `index.json`. Updates to an existing local recipe require `ifMatch` matching the current digest. Built-in `botkins/` recipes are read-only, and routine turns cannot write shared library entries.
 - **`a2ui_respond`**: Replies to a `callAgentFunction` request using the exact `functionCallId` and either `value` (validated against the catalog's declared `returnType`) or `error`.
+
+## A2UI Recipe Library & Starter Editorial Recipes
+
+Botkins defines a canonical `.recipe.json` format (`format: "botkins.a2ui-recipe"`, `schemaVersion: 1`, `protocolVersion: "1.0"`) validated and expanded deterministically by `a2ui-recipe.mjs` (mirrored byte-identically in `desktop/desktop/link/a2ui-recipe.mjs` and `mobile/link-host/a2ui-recipe.mjs`).
+
+- **Strict validation gates:**
+  - Rejects unknown or duplicate JSON keys, enforces Basic + Botkins catalogs only, requires a reachable `root` with unique IDs and no cycles or orphans, and checks `minCatalogVersion`.
+  - Bounds: recipe file and expanded surface `<= 96 KiB`, `dataModel <= 48 KiB`, `components <= 150`, data depth `<= 12`.
+  - Validates `sampleData`, live `dataModel`, and post-resolution values (including nested list items and URLs) against a safe JSON Schema subset (no `$ref`, no arbitrary regex), returning JSON Pointer errors.
+  - Safety: allows pure declarative display, disclosure, tabs, selection, and local `chat.a2uiPatchData` state edits. Rejects HTML/JS/CSS, inline catalogs, RPC, workflow or dispatch actions, permission flags, data-supplied action descriptors, URL credentials, private/local URLs, and automatic third-party image, poster, or audio fetches. Only explicit user-activated public `https://` links are permitted in v1.
+- **6 Curated Starter Editorial Recipes** (read-only built-ins in `desktop/desktop/a2ui-recipes/`):
+  - `botkins/daily-brief`: Quiet eyebrow, italic location/weather line, bold headline and lead, `Banner` with weather/stats/day density bar, hairline timeline with overlap grouping and Attend selection, `Collapsible` details and quiet-blocks fold, checkable footer notes, and bottom action pills.
+  - `botkins/flight-status`: Flight progress banner, route/gate/terminal stats, boarding timeline, and collapsible baggage/seat details.
+  - `botkins/trip-day`: Day-plan itinerary banner, scheduled stops with reservation confirmations, and collapsible logistics notes.
+  - `botkins/recipe-card`: Editorial dish header, prep/cook/servings stats banner, checkable ingredient list, and collapsible step-by-step instructions.
+  - `botkins/track-list`: Editorial collection header, track duration/BPM tabular stats, selectable tracks, and collapsible liner notes.
+  - `botkins/contact-card`: Person/org editorial header, quick-reference stats, collapsible details, and explicit HTTPS link / local actions.
 
 ## Two-Way Function Calls
 

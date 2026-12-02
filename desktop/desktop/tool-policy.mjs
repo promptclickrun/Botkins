@@ -170,6 +170,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   // a2ui
   ["render_ui", "a2ui"],
   ["a2ui_respond", "a2ui"],
+  ["recipe_library", "a2ui"],
   // panels
   ["today_list", "panels"],
   ["space_list", "panels"],

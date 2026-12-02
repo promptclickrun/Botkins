@@ -12,6 +12,7 @@
 import { AVATAR_EXPRESSIONS, normalizeAvatarState } from "./avatar-activity.mjs";
 
 export const A2UI_VERSION = "1.0";
+export const A2UI_BOTKINS_CATALOG_VERSION = 2;
 export const A2UI_BASIC_CATALOG_ID = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 export const A2UI_BOTKINS_CATALOG_ID = "https://botkins.app/a2ui/catalog/v1.json";
 
@@ -79,6 +80,49 @@ export const A2UI_BOTKINS_COMPONENTS = new Set([
   "CardDeck",
   "HeroArtifact",
   "OptionList",
+  "Collapsible",
+  "Banner",
+]);
+
+export const A2UI_TEXT_VARIANTS = new Set([
+  "caption",
+  "body",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "eyebrow",
+  "meta",
+  "tabular",
+]);
+
+export const A2UI_BANNER_TONES = new Set([
+  "dawn",
+  "day",
+  "dusk",
+  "night",
+  "clear",
+  "cloudy",
+  "rain",
+  "lavender",
+  "sage",
+  "peach",
+  "slate",
+]);
+
+export const A2UI_BANNER_SEGMENT_TONES = new Set([
+  "work",
+  "accent",
+  "warning",
+  "negative",
+  "muted",
+]);
+
+export const A2UI_COLLAPSIBLE_VARIANTS = new Set([
+  "subtle",
+  "row",
+  "card",
 ]);
 
 export const A2UI_HERO_VARIANTS = new Set([
@@ -179,6 +223,7 @@ export function getA2uiRendererCapabilities(extraCatalogIds = [], inlineCatalogs
   return {
     "1.0": {
       supportedCatalogIds,
+      catalogVersion: A2UI_BOTKINS_CATALOG_VERSION,
       ...(Array.isArray(inlineCatalogs) && inlineCatalogs.length ? { inlineCatalogs } : {}),
     },
   };
@@ -498,6 +543,7 @@ const CATALOG_TOP_KEYS = new Set([
   "$schema",
   "$id",
   "protocolVersion",
+  "catalogVersion",
   "$defs",
   "title",
   "description",
@@ -541,6 +587,9 @@ export function validateCatalogDefinition(raw) {
   }
   if (cat.protocolVersion !== undefined && !/^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?/.test(String(cat.protocolVersion))) {
     throw new Error(`Catalog protocolVersion "${cat.protocolVersion}" is not valid semver.`);
+  }
+  if (cat.catalogVersion !== undefined && (!Number.isInteger(cat.catalogVersion) || cat.catalogVersion < 1)) {
+    throw new Error(`Catalog catalogVersion "${cat.catalogVersion}" must be a positive integer.`);
   }
   if (cat.metadata !== undefined) {
     if (!isPlainObject(cat.metadata)) throw new Error("Catalog metadata must be an object.");
@@ -797,6 +846,25 @@ const BOTKINS_COMPONENT_ALLOWED_PROPS = {
     "confirm",
     "action",
   ]),
+  Collapsible: new Set([
+    ...COMMON_PROPS,
+    "label",
+    "expandedLabel",
+    "defaultOpen",
+    "openPath",
+    "variant",
+    "child",
+    "children",
+  ]),
+  Banner: new Set([
+    ...COMMON_PROPS,
+    "tone",
+    "heroValue",
+    "heroSubtitle",
+    "stats",
+    "segments",
+    "axisLabels",
+  ]),
 };
 
 const NUTRITION_ROW_KEYS = new Set(["name", "amount", "dailyValue", "indent", "bold"]);
@@ -852,7 +920,7 @@ function validateBotkinsComponent(comp, where) {
   for (const key of Object.keys(comp)) {
     if (!allowed.has(key)) throw new Error(`${where} (${type}) has unknown property "${key}".`);
   }
-  if (type !== "HeroArtifact" && comp.tone !== undefined && !TONE_VALUES.has(comp.tone)) {
+  if (type !== "HeroArtifact" && type !== "Banner" && comp.tone !== undefined && !TONE_VALUES.has(comp.tone)) {
     throw new Error(`${where} (${type}) invalid tone "${comp.tone}".`);
   }
   switch (type) {
@@ -1181,6 +1249,81 @@ function validateBotkinsComponent(comp, where) {
       if (comp.confirm !== undefined) validateActionConfirm(comp.confirm, where);
       if (comp.action !== undefined) validateAction(comp.action, `${where}.action`);
       break;
+    case "Collapsible":
+      if (comp.label === undefined) throw new Error(`${where} (Collapsible) requires "label".`);
+      validateDynamic(comp.label, "string", `${where}.label`);
+      if (comp.expandedLabel !== undefined) validateDynamic(comp.expandedLabel, "string", `${where}.expandedLabel`);
+      if (comp.defaultOpen !== undefined) validateDynamic(comp.defaultOpen, "boolean", `${where}.defaultOpen`);
+      if (comp.openPath !== undefined && (typeof comp.openPath !== "string" || !comp.openPath.startsWith("/"))) {
+        throw new Error(`${where} (Collapsible) openPath must be a JSON Pointer starting with "/".`);
+      }
+      if (comp.variant !== undefined && !A2UI_COLLAPSIBLE_VARIANTS.has(comp.variant)) {
+        throw new Error(`${where} (Collapsible) invalid variant "${comp.variant}". Expected one of: ${[...A2UI_COLLAPSIBLE_VARIANTS].join(", ")}.`);
+      }
+      if (comp.child === undefined && comp.children === undefined) {
+        throw new Error(`${where} (Collapsible) requires "child" or "children".`);
+      }
+      if (comp.child !== undefined && (typeof comp.child !== "string" || !comp.child.trim())) {
+        throw new Error(`${where} (Collapsible) child must be a non-empty component ID.`);
+      }
+      if (comp.children !== undefined) validateChildList(comp.children, `${where}.children`);
+      break;
+    case "Banner":
+      if (comp.tone !== undefined && !A2UI_BANNER_TONES.has(comp.tone)) {
+        throw new Error(`${where} (Banner) invalid tone "${comp.tone}". Expected one of: ${[...A2UI_BANNER_TONES].join(", ")}.`);
+      }
+      if (comp.heroValue !== undefined) validateDynamic(comp.heroValue, "string", `${where}.heroValue`);
+      if (comp.heroSubtitle !== undefined) validateDynamic(comp.heroSubtitle, "string", `${where}.heroSubtitle`);
+      if (comp.stats !== undefined) {
+        if (isPlainObject(comp.stats) && ("@path" in comp.stats || "@call" in comp.stats)) {
+          validateDynamic(comp.stats, "any", `${where}.stats`);
+        } else if (Array.isArray(comp.stats)) {
+          if (comp.stats.length > 3) throw new Error(`${where} (Banner) stats allows at most 3 items.`);
+          comp.stats.forEach((st, idx) => {
+            const sw = `${where}.stats[${idx}]`;
+            if (!isPlainObject(st)) throw new Error(`${sw} must be an object.`);
+            for (const k of Object.keys(st)) {
+              if (k !== "value" && k !== "label") throw new Error(`${sw} has unknown property "${k}".`);
+            }
+            if (st.value === undefined) throw new Error(`${sw} requires "value".`);
+            if (st.label === undefined) throw new Error(`${sw} requires "label".`);
+            validateDynamic(st.value, "string", `${sw}.value`);
+            validateDynamic(st.label, "string", `${sw}.label`);
+          });
+        } else {
+          throw new Error(`${where} (Banner) stats must be an array (max 3) or dynamic binding.`);
+        }
+      }
+      if (comp.segments !== undefined) {
+        if (isPlainObject(comp.segments) && ("@path" in comp.segments || "@call" in comp.segments)) {
+          validateDynamic(comp.segments, "any", `${where}.segments`);
+        } else if (Array.isArray(comp.segments)) {
+          if (comp.segments.length > 32) throw new Error(`${where} (Banner) segments allows at most 32 items.`);
+          comp.segments.forEach((seg, idx) => {
+            const sw = `${where}.segments[${idx}]`;
+            if (!isPlainObject(seg)) throw new Error(`${sw} must be an object.`);
+            for (const k of Object.keys(seg)) {
+              if (k !== "startPct" && k !== "widthPct" && k !== "tone" && k !== "label") {
+                throw new Error(`${sw} has unknown property "${k}".`);
+              }
+            }
+            if (typeof seg.startPct !== "number" || !Number.isFinite(seg.startPct) || seg.startPct < 0 || seg.startPct > 100) {
+              throw new Error(`${sw}.startPct must be a finite number between 0 and 100.`);
+            }
+            if (typeof seg.widthPct !== "number" || !Number.isFinite(seg.widthPct) || seg.widthPct < 0 || seg.widthPct > 100) {
+              throw new Error(`${sw}.widthPct must be a finite number between 0 and 100.`);
+            }
+            if (typeof seg.tone !== "string" || !A2UI_BANNER_SEGMENT_TONES.has(seg.tone)) {
+              throw new Error(`${sw}.tone invalid "${seg.tone}". Expected one of: ${[...A2UI_BANNER_SEGMENT_TONES].join(", ")}.`);
+            }
+            if (seg.label !== undefined) validateDynamic(seg.label, "string", `${sw}.label`);
+          });
+        } else {
+          throw new Error(`${where} (Banner) segments must be an array or dynamic binding.`);
+        }
+      }
+      if (comp.axisLabels !== undefined) validateDynamic(comp.axisLabels, "stringList", `${where}.axisLabels`);
+      break;
   }
 }
 
@@ -1264,7 +1407,7 @@ export function validateA2uiComponent(raw, index, options = {}) {
       case "Text":
         if (comp.text === undefined) throw new Error(`${where} (Text) requires "text".`);
         validateDynamic(comp.text, "string", `${where}.text`);
-        if (comp.variant !== undefined && !["caption", "body", "h1", "h2", "h3", "h4", "h5"].includes(comp.variant)) {
+        if (comp.variant !== undefined && !A2UI_TEXT_VARIANTS.has(comp.variant)) {
           throw new Error(`${where} (Text) invalid variant "${comp.variant}".`);
         }
         break;
@@ -3267,6 +3410,49 @@ export function summarizeA2uiSurface(surface) {
             scopePath: ctx.scopePath || "",
             itemIndex: ctx.itemIndex,
           });
+        }
+        break;
+      }
+      case "Collapsible": {
+        const lbl = resolveDynamicString(c.label, data, ctx).trim();
+        if (lbl) lines.push(lbl);
+        if (typeof c.child === "string") visit(c.child, ctx, depth + 1);
+        if (Array.isArray(c.children)) {
+          for (const cid of c.children) visit(cid, ctx, depth + 1);
+        } else if (isPlainObject(c.children) && typeof c.children.path === "string") {
+          const arr = getDataAtPointer(data, c.children.path, ctx.scopePath || "");
+          if (Array.isArray(arr)) {
+            const base = c.children.path.startsWith("/")
+              ? c.children.path.replace(/\/$/, "")
+              : `${(ctx.scopePath || "").replace(/\/$/, "")}/${c.children.path}`;
+            arr.slice(0, 50).forEach((_, idx) => {
+              visit(c.children.componentId, { scopePath: `${base}/${idx}`, itemIndex: idx }, depth + 1);
+            });
+          }
+        }
+        break;
+      }
+      case "Banner": {
+        const hv = c.heroValue !== undefined ? resolveDynamicString(c.heroValue, data, ctx).trim() : "";
+        const hs = c.heroSubtitle !== undefined ? resolveDynamicString(c.heroSubtitle, data, ctx).trim() : "";
+        if (hv || hs) lines.push([hv, hs].filter(Boolean).join(" · "));
+        const rawStats = resolveDynamicValue(c.stats, data, ctx);
+        if (Array.isArray(rawStats) && rawStats.length) {
+          const statParts = rawStats.slice(0, 3).map((st) => {
+            if (!isPlainObject(st)) return "";
+            const v = resolveDynamicString(st.value, data, ctx).trim();
+            const l = resolveDynamicString(st.label, data, ctx).trim();
+            return [v, l].filter(Boolean).join(" ");
+          }).filter(Boolean);
+          if (statParts.length) lines.push(statParts.join(" · "));
+        }
+        const rawSegs = resolveDynamicValue(c.segments, data, ctx);
+        if (Array.isArray(rawSegs) && rawSegs.length) {
+          const segLabels = rawSegs
+            .map((s) => (isPlainObject(s) && s.label !== undefined ? resolveDynamicString(s.label, data, ctx).trim() : ""))
+            .filter(Boolean)
+            .slice(0, 6);
+          if (segLabels.length) lines.push(segLabels.join(" · "));
         }
         break;
       }

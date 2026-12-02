@@ -1,0 +1,274 @@
+{
+  "format": "botkins.a2ui-recipe",
+  "schemaVersion": 1,
+  "protocolVersion": "1.0",
+  "id": "botkins/flight-status",
+  "version": "1.0.0",
+  "author": {
+    "id": "botkins",
+    "name": "Botkins Editorial"
+  },
+  "title": "Flight Status",
+  "description": "Live editorial boarding pass and flight tracker card with atmospheric sky banner, departure metrics, milestone stepper, collapsible aircraft details, and airline tracker link.",
+  "tags": ["travel", "flight", "status", "editorial"],
+  "minCatalogVersion": 2,
+  "dataSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "eyebrow",
+      "meta",
+      "routeHeadline",
+      "statusLabel",
+      "banner",
+      "milestones",
+      "details",
+      "ui",
+      "trackerUrl"
+    ],
+    "properties": {
+      "eyebrow": { "type": "string", "minLength": 1, "maxLength": 80 },
+      "meta": { "type": "string", "minLength": 1, "maxLength": 140 },
+      "routeHeadline": { "type": "string", "minLength": 1, "maxLength": 80 },
+      "statusLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+      "banner": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["heroValue", "heroSubtitle", "stats", "segments", "axisLabels"],
+        "properties": {
+          "heroValue": { "type": "string", "minLength": 1, "maxLength": 32 },
+          "heroSubtitle": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "stats": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["value", "label"],
+              "properties": {
+                "value": { "type": "string", "minLength": 1, "maxLength": 24 },
+                "label": { "type": "string", "minLength": 1, "maxLength": 24 }
+              }
+            }
+          },
+          "segments": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["startPct", "widthPct", "tone"],
+              "properties": {
+                "startPct": { "type": "number", "minimum": 0, "maximum": 100 },
+                "widthPct": { "type": "number", "minimum": 0, "maximum": 100 },
+                "tone": { "type": "string", "enum": ["work", "accent", "warning", "negative", "muted"] },
+                "label": { "type": "string", "maxLength": 80 }
+              }
+            }
+          },
+          "axisLabels": {
+            "type": "array",
+            "maxItems": 6,
+            "items": { "type": "string", "minLength": 1, "maxLength": 24 }
+          }
+        }
+      },
+      "milestones": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 8,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["label", "status"],
+          "properties": {
+            "label": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "detail": { "type": "string", "maxLength": 80 },
+            "status": { "type": "string", "enum": ["done", "active", "pending", "warning", "error"] }
+          }
+        }
+      },
+      "details": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["confirmation", "aircraft", "baggage", "arrivalNote"],
+        "properties": {
+          "confirmation": { "type": "string", "minLength": 1, "maxLength": 32 },
+          "aircraft": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "baggage": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "arrivalNote": { "type": "string", "minLength": 1, "maxLength": 200 }
+        }
+      },
+      "ui": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["detailsOpen"],
+        "properties": {
+          "detailsOpen": { "type": "boolean" }
+        }
+      },
+      "trackerUrl": { "type": "string", "format": "uri", "maxLength": 512 }
+    }
+  },
+  "sampleData": {
+    "eyebrow": "United · UA 1482",
+    "meta": "Friday, May 16 · Nonstop · 3h 55m",
+    "routeHeadline": "AUS -> SFO",
+    "statusLabel": "On Time",
+    "banner": {
+      "heroValue": "B18",
+      "heroSubtitle": "Boarding 10:15 AM · Departs 10:50 AM",
+      "stats": [
+        { "value": "10:50 AM", "label": "Depart" },
+        { "value": "12:45 PM", "label": "Arrive" },
+        { "value": "14A", "label": "Seat" }
+      ],
+      "segments": [
+        { "startPct": 0, "widthPct": 35, "tone": "accent", "label": "Pre-departure" },
+        { "startPct": 38, "widthPct": 62, "tone": "muted", "label": "Remaining flight" }
+      ],
+      "axisLabels": ["AUS 10:50", "En route", "SFO 12:45"]
+    },
+    "milestones": [
+      { "label": "Checked in", "detail": "Group 2", "status": "done" },
+      { "label": "Security", "detail": "PreCheck 6m", "status": "active" },
+      { "label": "Boarding", "detail": "10:15 AM · B18", "status": "pending" },
+      { "label": "Landing", "detail": "SFO T3 · 12:45 PM", "status": "pending" }
+    ],
+    "details": {
+      "confirmation": "Record locator: K7M4QX",
+      "aircraft": "Boeing 737 MAX 9 · Wi-Fi equipped",
+      "baggage": "Carry-on included · Baggage claim T3 Carousel 4",
+      "arrivalNote": "SFO Terminal 3, Concourse F. BART train leaves every 15 minutes."
+    },
+    "ui": {
+      "detailsOpen": false
+    },
+    "trackerUrl": "https://www.united.com/en/us/flightstatus"
+  },
+  "components": [
+    {
+      "id": "root",
+      "component": "Column",
+      "children": [
+        "top-meta",
+        "headline-row",
+        "flight-banner",
+        "flight-steps",
+        "details-fold",
+        "tracker-btn"
+      ]
+    },
+    {
+      "id": "top-meta",
+      "component": "Column",
+      "children": ["eyebrow", "meta"]
+    },
+    {
+      "id": "eyebrow",
+      "component": "Text",
+      "variant": "eyebrow",
+      "text": { "@path": "/eyebrow" }
+    },
+    {
+      "id": "meta",
+      "component": "Text",
+      "variant": "meta",
+      "text": { "@path": "/meta" }
+    },
+    {
+      "id": "headline-row",
+      "component": "Row",
+      "justify": "spaceBetween",
+      "align": "center",
+      "children": ["route-title", "status-pill"]
+    },
+    {
+      "id": "route-title",
+      "component": "Text",
+      "variant": "h2",
+      "text": { "@path": "/routeHeadline" }
+    },
+    {
+      "id": "status-pill",
+      "component": "StatusBadge",
+      "label": { "@path": "/statusLabel" },
+      "tone": "positive"
+    },
+    {
+      "id": "flight-banner",
+      "component": "Banner",
+      "tone": "clear",
+      "heroValue": { "@path": "/banner/heroValue" },
+      "heroSubtitle": { "@path": "/banner/heroSubtitle" },
+      "stats": { "@path": "/banner/stats" },
+      "segments": { "@path": "/banner/segments" },
+      "axisLabels": { "@path": "/banner/axisLabels" }
+    },
+    {
+      "id": "flight-steps",
+      "component": "PipelineStepper",
+      "title": "Journey",
+      "steps": { "@path": "/milestones" }
+    },
+    {
+      "id": "details-fold",
+      "component": "Collapsible",
+      "variant": "row",
+      "label": "Aircraft, record locator & baggage",
+      "expandedLabel": "Hide flight details",
+      "openPath": "/ui/detailsOpen",
+      "child": "details-col"
+    },
+    {
+      "id": "details-col",
+      "component": "Column",
+      "children": ["conf-text", "aircraft-text", "baggage-text", "arrival-note"]
+    },
+    {
+      "id": "conf-text",
+      "component": "Text",
+      "variant": "tabular",
+      "text": { "@path": "/details/confirmation" }
+    },
+    {
+      "id": "aircraft-text",
+      "component": "Text",
+      "variant": "body",
+      "text": { "@path": "/details/aircraft" }
+    },
+    {
+      "id": "baggage-text",
+      "component": "Text",
+      "variant": "body",
+      "text": { "@path": "/details/baggage" }
+    },
+    {
+      "id": "arrival-note",
+      "component": "Text",
+      "variant": "meta",
+      "text": { "@path": "/details/arrivalNote" }
+    },
+    {
+      "id": "tracker-btn",
+      "component": "Button",
+      "variant": "default",
+      "child": "tracker-btn-label",
+      "action": {
+        "functionCall": {
+          "@call": "openUrl",
+          "args": {
+            "url": { "@path": "/trackerUrl" }
+          }
+        }
+      }
+    },
+    {
+      "id": "tracker-btn-label",
+      "component": "Text",
+      "variant": "body",
+      "text": "Open live flight status"
+    }
+  ]
+}

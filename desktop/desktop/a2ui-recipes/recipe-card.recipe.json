@@ -1,0 +1,263 @@
+{
+  "format": "botkins.a2ui-recipe",
+  "schemaVersion": 1,
+  "protocolVersion": "1.0",
+  "id": "botkins/recipe-card",
+  "version": "1.0.0",
+  "author": {
+    "id": "botkins",
+    "name": "Botkins Editorial"
+  },
+  "title": "Recipe Card",
+  "description": "Kitchen-ready editorial cooking card with timing banner, tabbed checkable ingredients and step-by-step method, collapsible chef notes, and source link.",
+  "tags": ["cooking", "food", "recipe", "editorial"],
+  "minCatalogVersion": 2,
+  "dataSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "eyebrow",
+      "meta",
+      "title",
+      "lead",
+      "banner",
+      "ingredients",
+      "steps",
+      "chefNotes",
+      "ui",
+      "sourceUrl"
+    ],
+    "properties": {
+      "eyebrow": { "type": "string", "minLength": 1, "maxLength": 80 },
+      "meta": { "type": "string", "minLength": 1, "maxLength": 140 },
+      "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+      "lead": { "type": "string", "minLength": 1, "maxLength": 360 },
+      "banner": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["heroValue", "heroSubtitle", "stats"],
+        "properties": {
+          "heroValue": { "type": "string", "minLength": 1, "maxLength": 24 },
+          "heroSubtitle": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "stats": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["value", "label"],
+              "properties": {
+                "value": { "type": "string", "minLength": 1, "maxLength": 24 },
+                "label": { "type": "string", "minLength": 1, "maxLength": 24 }
+              }
+            }
+          }
+        }
+      },
+      "ingredients": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 30,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "label", "checked"],
+          "properties": {
+            "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "label": { "type": "string", "minLength": 1, "maxLength": 140 },
+            "note": { "type": "string", "maxLength": 80 },
+            "checked": { "type": "boolean" }
+          }
+        }
+      },
+      "steps": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 20,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["stepNumber", "instruction"],
+          "properties": {
+            "stepNumber": { "type": "string", "minLength": 1, "maxLength": 16 },
+            "instruction": { "type": "string", "minLength": 1, "maxLength": 360 }
+          }
+        }
+      },
+      "chefNotes": { "type": "string", "minLength": 1, "maxLength": 400 },
+      "ui": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["notesOpen"],
+        "properties": {
+          "notesOpen": { "type": "boolean" }
+        }
+      },
+      "sourceUrl": { "type": "string", "format": "uri", "maxLength": 512 }
+    }
+  },
+  "sampleData": {
+    "eyebrow": "Weeknight Dinner · One Pan",
+    "meta": "Bright, garlicky, and ready in half an hour",
+    "title": "Crispy Lemon-Garlic Salmon & Asparagus",
+    "lead": "Crisp-skinned fillets roasted alongside tender asparagus spears, finished with brown butter, capers, and fresh lemon zest.",
+    "banner": {
+      "heroValue": "30 min",
+      "heroSubtitle": "Serves 4 · Easy",
+      "stats": [
+        { "value": "10m", "label": "Prep" },
+        { "value": "20m", "label": "Cook" },
+        { "value": "4", "label": "Servings" }
+      ]
+    },
+    "ingredients": [
+      { "id": "ing-1", "label": "4 skin-on salmon fillets (6 oz each)", "note": "Patted dry", "checked": false },
+      { "id": "ing-2", "label": "1 bunch asparagus, woody ends trimmed", "checked": false },
+      { "id": "ing-3", "label": "3 tbsp unsalted butter & 1 tbsp olive oil", "checked": false },
+      { "id": "ing-4", "label": "4 cloves garlic, thinly sliced", "checked": false },
+      { "id": "ing-5", "label": "1 lemon (zested and juiced) + 2 tbsp capers", "checked": false }
+    ],
+    "steps": [
+      { "stepNumber": "01", "instruction": "Heat oven to 425°F. Toss asparagus with olive oil, salt, and pepper on a sheet pan." },
+      { "stepNumber": "02", "instruction": "Sear salmon skin-side down in an oven-safe skillet over medium-high heat for 4 minutes until crisp." },
+      { "stepNumber": "03", "instruction": "Transfer skillet and asparagus to the oven for 8–10 minutes until salmon flakes cleanly." },
+      { "stepNumber": "04", "instruction": "Brown butter with sliced garlic and capers for 90 seconds, stir in lemon juice and zest, and spoon over fillets." }
+    ],
+    "chefNotes": "Swap asparagus for broccolini or snap peas when out of season. Leftover salmon flakes well over warm rice the next day.",
+    "ui": {
+      "notesOpen": false
+    },
+    "sourceUrl": "https://cooking.nytimes.com/"
+  },
+  "components": [
+    {
+      "id": "root",
+      "component": "Column",
+      "children": [
+        "header",
+        "title-group",
+        "timing-banner",
+        "recipe-tabs",
+        "notes-fold",
+        "source-btn"
+      ]
+    },
+    {
+      "id": "header",
+      "component": "Column",
+      "children": ["eyebrow", "meta"]
+    },
+    {
+      "id": "eyebrow",
+      "component": "Text",
+      "variant": "eyebrow",
+      "text": { "@path": "/eyebrow" }
+    },
+    {
+      "id": "meta",
+      "component": "Text",
+      "variant": "meta",
+      "text": { "@path": "/meta" }
+    },
+    {
+      "id": "title-group",
+      "component": "Column",
+      "children": ["dish-title", "dish-lead"]
+    },
+    {
+      "id": "dish-title",
+      "component": "Text",
+      "variant": "h2",
+      "text": { "@path": "/title" }
+    },
+    {
+      "id": "dish-lead",
+      "component": "Text",
+      "variant": "body",
+      "text": { "@path": "/lead" }
+    },
+    {
+      "id": "timing-banner",
+      "component": "Banner",
+      "tone": "peach",
+      "heroValue": { "@path": "/banner/heroValue" },
+      "heroSubtitle": { "@path": "/banner/heroSubtitle" },
+      "stats": { "@path": "/banner/stats" }
+    },
+    {
+      "id": "recipe-tabs",
+      "component": "Tabs",
+      "tabs": [
+        { "title": "Ingredients", "child": "ingredients-list" },
+        { "title": "Method", "child": "steps-list" }
+      ]
+    },
+    {
+      "id": "ingredients-list",
+      "component": "Checklist",
+      "items": { "@path": "/ingredients" },
+      "showCount": true
+    },
+    {
+      "id": "steps-list",
+      "component": "List",
+      "children": { "componentId": "step-row", "path": "/steps" }
+    },
+    {
+      "id": "step-row",
+      "component": "Row",
+      "justify": "start",
+      "align": "start",
+      "children": ["step-num", "step-text"]
+    },
+    {
+      "id": "step-num",
+      "component": "Text",
+      "variant": "tabular",
+      "text": { "@path": "stepNumber" }
+    },
+    {
+      "id": "step-text",
+      "component": "Text",
+      "variant": "body",
+      "weight": 1,
+      "text": { "@path": "instruction" }
+    },
+    {
+      "id": "notes-fold",
+      "component": "Collapsible",
+      "variant": "subtle",
+      "label": "Chef notes & substitutions",
+      "expandedLabel": "Hide chef notes",
+      "openPath": "/ui/notesOpen",
+      "child": "notes-body"
+    },
+    {
+      "id": "notes-body",
+      "component": "Text",
+      "variant": "meta",
+      "text": { "@path": "/chefNotes" }
+    },
+    {
+      "id": "source-btn",
+      "component": "Button",
+      "variant": "default",
+      "child": "source-btn-label",
+      "action": {
+        "functionCall": {
+          "@call": "openUrl",
+          "args": {
+            "url": { "@path": "/sourceUrl" }
+          }
+        }
+      }
+    },
+    {
+      "id": "source-btn-label",
+      "component": "Text",
+      "variant": "body",
+      "text": "View original recipe"
+    }
+  ]
+}
