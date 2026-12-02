@@ -85,6 +85,16 @@ export function firstStage(stages: Record<TaskStage, unknown[]>): TaskStage {
   return (["working", "ready", "reviewing", "later"] as const).find((id) => stages[id].length) ?? "done";
 }
 
+/** Split visible Epics into open and completed buckets, and return the ordered list to display. */
+export function partitionEpics<T extends Pick<BotTask, "kind" | "status">>(
+  epics: T[],
+  showDone: boolean,
+): { open: T[]; done: T[]; shown: T[] } {
+  const open = epics.filter((epic) => epic.kind === "epic" && epic.status !== "done" && epic.status !== "archived");
+  const done = epics.filter((epic) => epic.kind === "epic" && epic.status === "done");
+  return { open, done, shown: showDone ? [...open, ...done] : open };
+}
+
 /** The routines that run next: on, with a next run, soonest first; at most `count`. */
 export function upNext<R extends { entry: { enabled?: boolean; nextAt: number | null } }>(routines: R[], count: number): R[] {
   return routines

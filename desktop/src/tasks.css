@@ -421,6 +421,10 @@
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent-text);
 }
+.epic-chip.done {
+  background: var(--success-soft);
+  color: var(--success);
+}
 .task-orch-badge {
   display: inline-flex;
   align-items: center;
@@ -443,6 +447,38 @@
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
+}
+.epic-strip-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.epic-done-toggle {
+  padding: 2px 9px;
+  font-size: calc(11.5px * var(--text-scale));
+}
+.epic-done-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--success-soft);
+  color: var(--success);
+}
+.epic-done-btn:hover {
+  background: color-mix(in srgb, var(--success) 22%, transparent);
+  color: var(--success);
+}
+.epic-done-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--success-soft);
+  color: var(--success);
+  font-size: calc(13px * var(--text-scale));
 }
 .epic-strip-label {
   display: inline-flex;
@@ -485,6 +521,12 @@
   background: color-mix(in srgb, var(--accent) 10%, var(--surface));
   box-shadow: inset 0 0 0 1.5px var(--accent);
 }
+.epic-card.done {
+  background: color-mix(in srgb, var(--success) 5%, var(--card));
+}
+.epic-card.done .epic-card-title {
+  color: var(--ink-2);
+}
 .epic-card-main {
   display: grid;
   gap: 7px;
@@ -524,6 +566,9 @@
   border-radius: 999px;
   background: var(--accent);
   transition: width 0.2s ease;
+}
+.epic-progress-bar.complete span {
+  background: var(--success);
 }
 .epic-progress small {
   font-size: calc(11.5px * var(--text-scale));

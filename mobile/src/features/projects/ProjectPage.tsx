@@ -467,12 +467,13 @@ export function ProjectIndex({ project }: { project: Project }) {
                     const kids = (allTasks ?? []).filter((t) => t.kind !== "epic" && t.status !== "archived" && t.parentId === ep.id);
                     const done = kids.filter((k) => k.status === "done").length;
                     const orch = bots.find((b) => b.id === ep.orchestratorBotId)?.name;
+                    const isDone = ep.status === "done";
                     return (
                       <Row
                         key={ep.id}
-                        leading={<IconTile icon={Layers} color={colors.accent} size={36} />}
+                        leading={<IconTile icon={isDone ? Check : Layers} color={isDone ? colors.success : colors.accent} size={36} />}
                         title={ep.title}
-                        subtitle={"Epic · " + done + "/" + kids.length + " done" + (orch ? " · Orch: " + orch : "")}
+                        subtitle={(isDone ? "Epic · Done · " : "Epic · ") + done + "/" + kids.length + " done" + (orch ? " · Orch: " + orch : "")}
                         chevron
                         onPress={() => router.push({ pathname: "/task/[id]", params: { id: ep.id } })}
                       />

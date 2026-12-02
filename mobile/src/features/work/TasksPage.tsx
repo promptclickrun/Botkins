@@ -3,8 +3,8 @@
 // when blocked) with the answer right under it. Then a strip of the stages (Later › Ready › Working › Review ›
 // Done), each with its count; the chosen stage's tasks are under it. The stages and their order are `overview.ts`.
 import { router } from "expo-router";
-import { ChevronRight, CircleDashed, Layers, MessageCircle, Plus, SlidersHorizontal } from "lucide-react-native";
-import { Fragment, useDeferredValue, useMemo, useRef, useState } from "react";
+import { Check, ChevronRight, CircleDashed, Layers, MessageCircle, Plus, RotateCcw, SlidersHorizontal } from "lucide-react-native";
+import { Fragment, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
 import type { Bot, BotTask } from "@/link/types";
@@ -13,7 +13,7 @@ import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { BotAvatar, Button, Chip, EmptyState, Group, IconButton, IconTile, Label, Loading, Mascot, Page, radius, space, T, Tap, tint, useTheme } from "@/ui";
-import { firstStage, pipeline, STAGES, type TaskStage } from "./overview";
+import { firstStage, partitionEpics, pipeline, STAGES, type TaskStage } from "./overview";
 import { openTask, TaskRow } from "./Work";
 
 // The stage the person last chose, kept while the app runs; null opens where something moves.
@@ -100,6 +100,7 @@ export default function TasksPage() {
 
   const [projectFilter, setProjectFilter] = useState<string>("");
   const [epicFilter, setEpicFilter] = useState<string>("");
+  const [showDoneEpics, setShowDoneEpics] = useState(false);
 
   const matchesProject = (task: BotTask) => {
     if (!projectFilter) return true;
@@ -108,6 +109,13 @@ export default function TasksPage() {
   };
 
   const visibleEpics = useMemo(() => epics.filter(matchesProject), [epics, projectFilter]);
+  const { open: openEpics, done: doneEpics, shown: shownEpics } = useMemo(
+    () => partitionEpics(visibleEpics, showDoneEpics),
+    [visibleEpics, showDoneEpics],
+  );
+  useEffect(() => {
+    if (epicFilter && !shownEpics.some((e) => e.id === epicFilter)) setEpicFilter("");
+  }, [epicFilter, shownEpics]);
   const activeEpic = epicFilter ? epicMap.get(epicFilter) : undefined;
   const filteredTasks = useMemo(
     () => activeAll.filter((task) => task.kind !== "epic" && matchesProject(task) && (!epicFilter || task.parentId === epicFilter)),
@@ -198,8 +206,18 @@ export default function TasksPage() {
 
           {visibleEpics.length > 0 && (
             <View style={{ gap: space.sm }}>
-              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-                <Label style={{ marginBottom: 0 }}>{"Epics · " + visibleEpics.length}</Label>
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm, flexWrap: "wrap" }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+                  <Label style={{ marginBottom: 0 }}>{"Epics · " + openEpics.length}</Label>
+                  {doneEpics.length > 0 && (
+                    <Chip
+                      label={showDoneEpics ? "Hide completed" : "Completed (" + doneEpics.length + ")"}
+                      icon={Check}
+                      selected={showDoneEpics}
+                      onPress={() => setShowDoneEpics((v) => !v)}
+                    />
+                  )}
+                </View>
                 {activeEpic && (
                   <Tap onPress={() => setEpicFilter("")} feel="select">
                     <T variant="footnote" weight="600" color="accentText">
@@ -208,64 +226,104 @@ export default function TasksPage() {
                   </Tap>
                 )}
               </View>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={{ marginHorizontal: -space.xl }}
-                contentContainerStyle={{ paddingHorizontal: space.xl, gap: space.sm }}
-              >
-                {visibleEpics.map((epic) => {
-                  const kids = activeAll.filter((t) => t.kind !== "epic" && t.parentId === epic.id);
-                  const done = kids.filter((k) => k.status === "done").length;
-                  const pct = kids.length ? Math.round((done / kids.length) * 100) : 0;
-                  const orch = epic.orchestratorBotId ? bots.get(epic.orchestratorBotId) : undefined;
-                  const proj = epic.projectId ? projectMap.get(epic.projectId) : undefined;
-                  const selected = epicFilter === epic.id;
-                  return (
-                    <View
-                      key={epic.id}
-                      style={{
-                        width: 230,
-                        padding: space.md,
-                        gap: space.sm,
-                        borderRadius: radius.lg,
-                        backgroundColor: selected ? tint(colors.accent, 0.14) : colors.surface,
-                        borderWidth: selected ? 1.5 : StyleSheet.hairlineWidth,
-                        borderColor: selected ? colors.accent : colors.line,
-                      }}
-                    >
-                      <Tap
-                        onPress={() => setEpicFilter((cur) => (cur === epic.id ? "" : epic.id))}
-                        feel="select"
-                        accessibilityLabel={epic.title + ", " + done + " of " + kids.length + " done"}
-                        style={{ gap: 6 }}
+              {shownEpics.length > 0 && (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={{ marginHorizontal: -space.xl }}
+                  contentContainerStyle={{ paddingHorizontal: space.xl, gap: space.sm }}
+                >
+                  {shownEpics.map((epic) => {
+                    const kids = activeAll.filter((t) => t.kind !== "epic" && t.parentId === epic.id);
+                    const done = kids.filter((k) => k.status === "done").length;
+                    const pct = kids.length ? Math.round((done / kids.length) * 100) : 0;
+                    const orch = epic.orchestratorBotId ? bots.get(epic.orchestratorBotId) : undefined;
+                    const proj = epic.projectId ? projectMap.get(epic.projectId) : undefined;
+                    const selected = epicFilter === epic.id;
+                    const isDone = epic.status === "done";
+                    const allKidsDone = kids.length > 0 && done === kids.length;
+                    return (
+                      <View
+                        key={epic.id}
+                        style={{
+                          width: 240,
+                          padding: space.md,
+                          gap: space.sm,
+                          borderRadius: radius.lg,
+                          backgroundColor: selected ? tint(colors.accent, 0.14) : isDone ? tint(colors.success, 0.06) : colors.surface,
+                          borderWidth: selected ? 1.5 : StyleSheet.hairlineWidth,
+                          borderColor: selected ? colors.accent : colors.line,
+                        }}
                       >
-                        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                          <Layers size={13} color={colors.accentText} strokeWidth={2.2} />
-                          <T variant="caption" weight="600" color="accentText" numberOfLines={1} style={{ flex: 1 }}>
-                            {proj ? proj.name : "Epic"}
+                        <Tap
+                          onPress={() => setEpicFilter((cur) => (cur === epic.id ? "" : epic.id))}
+                          feel="select"
+                          accessibilityLabel={epic.title + ", " + (isDone ? "done, " : "") + done + " of " + kids.length + " done"}
+                          style={{ gap: 6 }}
+                        >
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                            {isDone ? (
+                              <Check size={13} color={colors.success} strokeWidth={2.4} />
+                            ) : (
+                              <Layers size={13} color={colors.accentText} strokeWidth={2.2} />
+                            )}
+                            <T variant="caption" weight="600" color={isDone ? "success" : "accentText"} numberOfLines={1} style={{ flex: 1 }}>
+                              {isDone ? (proj ? "Done · " + proj.name : "Done") : proj ? proj.name : "Epic"}
+                            </T>
+                          </View>
+                          <T variant="callout" weight="600" color={isDone ? "ink2" : "ink"} numberOfLines={2}>
+                            {epic.title}
                           </T>
+                          <View style={{ height: 5, borderRadius: 999, backgroundColor: colors.sunken, overflow: "hidden" }}>
+                            <View
+                              style={{
+                                width: `${isDone && !kids.length ? 100 : pct}%`,
+                                height: 5,
+                                borderRadius: 999,
+                                backgroundColor: isDone || allKidsDone ? colors.success : colors.accent,
+                              }}
+                            />
+                          </View>
+                          <T variant="caption" color="muted">
+                            {done}/{kids.length} done{orch ? " · Orch: " + orch.name : ""}
+                          </T>
+                        </Tap>
+                        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: space.xs }}>
+                          {isDone ? (
+                            <IconButton
+                              icon={RotateCcw}
+                              label={"Reopen " + epic.title}
+                              size={32}
+                              variant="soft"
+                              onPress={() => void attempt(api.moveTask(epic.id, "later"), "Epic reopened")}
+                            />
+                          ) : allKidsDone ? (
+                            <Button
+                              title="Mark done"
+                              icon={Check}
+                              size="sm"
+                              variant="secondary"
+                              onPress={() => void attempt(api.moveTask(epic.id, "done"), "Epic completed")}
+                            />
+                          ) : (
+                            <IconButton
+                              icon={Check}
+                              label={"Mark " + epic.title + " done"}
+                              size={32}
+                              variant="soft"
+                              onPress={() => void attempt(api.moveTask(epic.id, "done"), "Epic completed")}
+                            />
+                          )}
+                          {!!epic.orchestrationChatId && (
+                            <IconButton icon={MessageCircle} label="Open orchestration chat" size={32} variant="soft" onPress={() => openChat(epic.orchestrationChatId!)} />
+                          )}
+                          <IconButton icon={SlidersHorizontal} label={"Edit " + epic.title} size={32} variant="soft" onPress={() => openTask(epic.id)} />
                         </View>
-                        <T variant="callout" weight="600" numberOfLines={2}>
-                          {epic.title}
-                        </T>
-                        <View style={{ height: 5, borderRadius: 999, backgroundColor: colors.sunken, overflow: "hidden" }}>
-                          <View style={{ width: `${pct}%`, height: 5, borderRadius: 999, backgroundColor: colors.accent }} />
-                        </View>
-                        <T variant="caption" color="muted">
-                          {done}/{kids.length} done{orch ? " · Orch: " + orch.name : ""}
-                        </T>
-                      </Tap>
-                      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space.xs }}>
-                        {!!epic.orchestrationChatId && (
-                          <IconButton icon={MessageCircle} label="Open orchestration chat" size={32} variant="soft" onPress={() => openChat(epic.orchestrationChatId!)} />
-                        )}
-                        <IconButton icon={SlidersHorizontal} label={"Edit " + epic.title} size={32} variant="soft" onPress={() => openTask(epic.id)} />
                       </View>
-                    </View>
-                  );
-                })}
-              </ScrollView>
+                    );
+                  })}
+                </ScrollView>
+              )}
             </View>
           )}
 
