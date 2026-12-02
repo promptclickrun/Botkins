@@ -20,6 +20,7 @@ const MAX_BODY = 64 * 1024 * 1024;
 const UNCACHEABLE = new Set(["thinking", "redacted_thinking"]);
 const PLAIN_TEXT_KEYS = new Set(["type", "text", "cache_control"]);
 const DATE_LINE = /^(?:<system-reminder>\n)?Today's date is \d{4}-\d{2}-\d{2}\.(?:\n<\/system-reminder>)?$/;
+const TOOL_REF_REMOVED_RE = /^\[Tool references removed\b/i;
 const HOP_BY_HOP = new Set(["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade"]);
 
 export class QueriedTurnMismatch extends Error {
@@ -472,10 +473,83 @@ export function dropMessageBreakpoints(payload) {
   }
 }
 
+function isToolRefPlaceholder(block) {
+  return isPlainTextBlock(block) && TOOL_REF_REMOVED_RE.test(block.text.trim());
+}
+
+/**
+ * Restores `{ type: "tool_reference", tool_name }` content blocks across all `tool_result` blocks
+ * in `body.messages`. Claude Code replaces `tool_reference` blocks with plain placeholder text
+ * (`[Tool references removed - tool search not enabled]`) when `ENABLE_TOOL_SEARCH=false`;
+ * restoring them here keeps Anthropic's on-demand tool schema expansion working across every turn
+ * without enabling Claude Code's built-in ToolSearch or changing earlier turns' cache prefix.
+ */
+export function restoreToolReferences(payload, toolReferences) {
+  if (!toolReferences) return payload;
+  const lookup = toolReferences instanceof Map ? toolReferences : isPlainObject(toolReferences) ? new Map(Object.entries(toolReferences)) : null;
+  if (!lookup || !lookup.size) return payload;
+  try {
+    const body = decodePayload(payload);
+    if (!isPlainObject(body) || !Array.isArray(body.messages)) return payload;
+    let changed = false;
+    for (const message of body.messages) {
+      if (!isPlainObject(message) || message.role !== "user" || !Array.isArray(message.content)) continue;
+      for (const block of message.content) {
+        if (!isPlainObject(block) || block.type !== "tool_result" || typeof block.tool_use_id !== "string") continue;
+        const expected = lookup.get(block.tool_use_id);
+        if (!Array.isArray(expected) || !expected.length) continue;
+        const expectedRefs = expected.filter((item) => isPlainObject(item) && item.type === "tool_reference");
+        if (!expectedRefs.length) continue;
+
+        const current = Array.isArray(block.content)
+          ? block.content
+          : typeof block.content === "string"
+            ? [{ type: "text", text: block.content }]
+            : null;
+        if (!current) continue;
+
+        // Already has pure expected tool_reference blocks in place: nothing to restore.
+        if (
+          current.length === expectedRefs.length &&
+          current.every((item) => isPlainObject(item) && item.type === "tool_reference") &&
+          isDeepStrictEqual(current.map(plain), expectedRefs.map(plain))
+        ) {
+          continue;
+        }
+
+        // Only replace when any non-reference items are text (Claude Code's placeholder or appended
+        // text reminders). Anthropic forbids mixing `tool_reference` with text inside `tool_result`.
+        let preservedMark = null;
+        let canReplace = true;
+        for (const item of current) {
+          if (isPlainObject(item) && Object.hasOwn(item, "cache_control") && preservedMark == null) {
+            preservedMark = item.cache_control;
+          }
+          if (isToolRefPlaceholder(item) || (isPlainObject(item) && item.type === "tool_reference") || isPlainTextBlock(item)) {
+            continue;
+          }
+          canReplace = false;
+          break;
+        }
+        if (!canReplace) continue;
+
+        const restored = structuredClone(expectedRefs);
+        if (preservedMark != null) setDefaultMark(restored[restored.length - 1], preservedMark);
+        block.content = restored;
+        changed = true;
+      }
+    }
+    return changed ? encodePayload(body, payload) : payload;
+  } catch {
+    return payload;
+  }
+}
+
 /** Runs the full admission transform sequence on a POST /v1/messages body, failing open on errors. */
-export function transformMessagesBody(payload, queried, { oneShot = false } = {}) {
+export function transformMessagesBody(payload, queried, { oneShot = false, toolReferences = null } = {}) {
   let out = payload;
   if (oneShot) out = dropMessageBreakpoints(out);
+  if (toolReferences) out = restoreToolReferences(out, toolReferences);
   try {
     out = restoreQueriedTurn(out, queried);
   } catch (error) {
@@ -612,16 +686,17 @@ export class ClaudeRelay {
   openRun(upstreamUrl, runEnv = this.env) {
     if (!this.baseUrl) throw new Error("ClaudeRelay must be started before opening a run.");
     const runId = randomBytes(18).toString("base64url");
-    this.runs.set(runId, { upstream: resolveUpstream(upstreamUrl), env: runEnv ?? this.env, queried: null, oneShot: false });
+    this.runs.set(runId, { upstream: resolveUpstream(upstreamUrl), env: runEnv ?? this.env, queried: null, oneShot: false, toolReferences: null });
     return { runId, url: `${this.baseUrl}/r/${runId}` };
   }
 
-  /** Sets the queried user frame for a registered run before its request is sent. */
-  setQueried(runId, queried, { oneShot = false } = {}) {
+  /** Sets the queried user frame (and optional tool_reference restoration map) for a registered run before its request is sent. */
+  setQueried(runId, queried, { oneShot = false, toolReferences = null } = {}) {
     const entry = this.runs.get(runId);
     if (!entry) return;
     entry.queried = queried ?? null;
     entry.oneShot = Boolean(oneShot);
+    entry.toolReferences = toolReferences ?? null;
   }
 
   /** Unregisters a run route when its process ends. */
@@ -664,7 +739,7 @@ export class ClaudeRelay {
             decompressed = null;
           }
           if (decompressed) {
-            const transformed = transformMessagesBody(decompressed, entry.queried, { oneShot: entry.oneShot });
+            const transformed = transformMessagesBody(decompressed, entry.queried, { oneShot: entry.oneShot, toolReferences: entry.toolReferences });
             if (transformed !== decompressed) {
               body = transformed;
               delete headers[encodingHeader];
@@ -675,7 +750,7 @@ export class ClaudeRelay {
             body = raw;
           }
         } else {
-          body = transformMessagesBody(raw, entry.queried, { oneShot: entry.oneShot });
+          body = transformMessagesBody(raw, entry.queried, { oneShot: entry.oneShot, toolReferences: entry.toolReferences });
         }
         for (const key of Object.keys(headers)) if (key.toLowerCase() === "content-length") delete headers[key];
         headers["content-length"] = String(body.length);

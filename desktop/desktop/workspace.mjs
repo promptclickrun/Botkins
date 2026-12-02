@@ -63,6 +63,7 @@ import {
 } from "./tool-policy.mjs";
 import {
   BRIDGE_TOOL_NAMES,
+  createClaudeGatewaySearchTool,
   createDeferralBridge,
   formatDeferredPromptLine,
   recentToolsForRun,
@@ -2498,11 +2499,12 @@ export class Workspace {
    * Partition this turn's allowed tools into `always` vs `deferred` and choose how deferred tools
    * are exposed to `provider`:
    *   - `"all"`: small/local models or explicit `modelToolLoading: "all"` — send all directly
+   *   - `"claude-gateway"`: cache-safe Anthropic `defer_loading: true` on the Claude gateway + `tool_search`
    *   - `"native-copilot"` / `"native-claude"`: native deferral (`defer: "never"` vs `"auto"`), no bridge
    *   - `"bridge"`: send `"always"` tools directly + `tool_search` / `tool_get` / `tool_call`
    * Never offers both native deferral and the bridge for the same tools.
    */
-  prepareTurnTools(bot, chat, run, task, { provider = null, model = null, mcpTools = [] } = {}) {
+  prepareTurnTools(bot, chat, run, task, { provider = null, model = null, mcpTools = [], claudeSessionKey = null, hasMcpServers = false } = {}) {
     const allTurnTools = [...this.sessionTools(bot, chat, run, task), ...mcpTools];
     const pinnedTools = recentToolsForRun(this.state, { chat, run, task });
     const alwaysTools = [];
@@ -2518,11 +2520,18 @@ export class Workspace {
       }
     }
 
+    const modelSource = typeof model === "object" && model ? String(model.source ?? "") : "";
+    const isClaudeGateway =
+      (provider?.id === "copilot" || provider?.id === "pi" || provider?.id === "omp") &&
+      (modelSource === "claude" || modelSource === "botkins-claude");
+    const hasActiveGatewayDeferral =
+      isClaudeGateway && !!claudeSessionKey && !!this.harness?.gateway?.claudeDeferral?.sessions?.has?.(claudeSessionKey);
+
     const mode = resolveDeferralMode({
       providerId: provider?.id ?? "",
       model,
       settings: this.state.settings,
-      hasDeferred: deferredTools.length > 0,
+      hasDeferred: deferredTools.length > 0 || (isClaudeGateway && (hasMcpServers || hasActiveGatewayDeferral)),
     });
 
     if (mode === "all") {
@@ -2534,6 +2543,30 @@ export class Workspace {
         allTurnTools,
         deferredPromptLine: "",
         exposed: [...alwaysTools, ...deferredTools].map((t) => ({ ...t, defer: "never" })),
+      };
+    }
+
+    if (mode === "claude-gateway") {
+      const searchTool = createClaudeGatewaySearchTool({
+        ws: this,
+        bot,
+        sessionKey: claudeSessionKey,
+        gateway: this.harness?.gateway ?? null,
+        deferredTools,
+      });
+      const families = this.deferredFamiliesForBot(bot, chat, deferredTools, run, task);
+      return {
+        mode,
+        alwaysTools,
+        deferredTools,
+        pinnedTools,
+        allTurnTools,
+        deferredPromptLine: formatDeferredPromptLine(families, { mode: "claude-gateway" }),
+        exposed: [
+          ...alwaysTools.map((t) => ({ ...t, defer: "never" })),
+          ...deferredTools.map((t) => ({ ...t, defer: "never" })),
+          searchTool,
+        ],
       };
     }
 
@@ -2753,8 +2786,13 @@ export class Workspace {
     routing?.catch(() => {});
     const previous = task?.recovering && run?.recovery?.botId === bot.id ? run.recovery.route : null;
     const choice = previous?.choice ?? this.effectiveModel(chat);
+    const claudeSessionKey = chat.temporary ? ("tmp-" + (chat.id ?? randomUUID())) : (chat.sessionId ?? chat.id);
     // A recovered turn goes on where it ran; one saved before program harnesses says only whether Copilot hosted it.
-    const { provider, hosted, via } = await this.runnerFor(choice, previous ? (previous.via ?? (previous.hosted ? "copilot" : null)) : undefined);
+    const { provider, hosted, via } = await this.runnerFor(
+      choice,
+      previous ? (previous.via ?? (previous.hosted ? "copilot" : null)) : undefined,
+      { sessionId: claudeSessionKey },
+    );
     if (task && !chat.helper) {
       task.gateway = hosted ? this.harness.gateway.server : null;
       task.route = { choice, hosted: !!hosted, via: hosted ? via : null };
@@ -2782,6 +2820,7 @@ export class Workspace {
     let entry = !chat.temporary ? chat.sessions?.[provider.id] : undefined;
     // A restart (project move, /compact, etc.) invalidates every harness's native session on this chat.
     if (chat.restartSession) {
+      this.harness.gateway.clearClaudeSession?.(claudeSessionKey);
       if (chat.sessions) {
         for (const [oldPid, oldEntry] of Object.entries(chat.sessions)) {
           await this.providers.get(oldPid).deleteSession(oldEntry?.ref || defaultSessionId).catch(() => {});
@@ -2804,6 +2843,7 @@ export class Workspace {
       else delete chat.restartSession;
     } else if (entry && entry.folder !== undefined && entry.folder !== folder) {
       // Only this harness's folder moved: delete and restart only this harness's session.
+      this.harness.gateway.clearClaudeSession?.(claudeSessionKey);
       await provider.deleteSession(entry.ref || defaultSessionId).catch(() => {});
       delete chat.sessions[provider.id];
       entry = undefined;
@@ -2931,10 +2971,15 @@ export class Workspace {
           }),
         )
       : [];
+    const hasMcpServers =
+      Object.keys(ownServers).length > 0 ||
+      (allowMcp && fullPlugins && Object.keys(pluginSpec.mcpServers ?? {}).length > 0);
     const prepared = this.prepareTurnTools(bot, chat, run, task, {
       provider,
       model: hosted?.model ?? choice,
       mcpTools,
+      claudeSessionKey,
+      hasMcpServers,
     });
     // What the session was told when it began, or what it begins with now (desktop/session-prompts.mjs).
     const prompt = this.sessionPrompt(chat, bot, provider, hosted?.model ?? choice, providerSessionId, providerEstablished, {
@@ -2956,6 +3001,20 @@ export class Workspace {
     const listed = prompt.record.tools.map((tool) => tool.name);
     const tools = this.stableTools(prompt, current, allowMcp);
     this.toolsFor(prompt, listed, current);
+    if (hosted && (hosted.model?.source === "claude" || hosted.model?.source === "botkins-claude")) {
+      const liveNames = new Set(current.map((t) => t.name));
+      const disabledTools = tools.filter((t) => !liveNames.has(t.name)).map((t) => t.name);
+      this.harness.gateway.setClaudeSessionPolicy?.(claudeSessionKey, {
+        enabled: prepared.mode === "claude-gateway",
+        alwaysTools: [
+          ...prepared.alwaysTools.map((t) => t.name),
+          ...(prepared.mode === "claude-gateway" ? ["tool_search"] : []),
+        ],
+        deferredTools: prepared.deferredTools.map((t) => t.name),
+        disabledTools,
+        usageCounts: this.getToolUsage?.(bot.id) ?? null,
+      });
+    }
     const session = await provider.openSession({
       sessionId: providerSessionId,
       established: providerEstablished,
@@ -3122,7 +3181,7 @@ export class Workspace {
    * harness (Copilot SDK, Pi or OMP) runs the turn and the model's own plan answers it. `via` is
    * the harness route (this.harness.via); a recovered turn passes the one it ran on.
    */
-  async runnerFor(choice, via) {
+  async runnerFor(choice, via, { sessionId = null } = {}) {
     // Normalize bare string choices (e.g. legacy "model" or "provider/model") to a selection object
     // so harnesses never receive `selection.model === undefined`.
     if (typeof choice === "string") {
@@ -3142,7 +3201,7 @@ export class Workspace {
     if (!this.providers.isEnabled(owner))
       throw new Error(owner.name + " is switched off. Choose another model for this chat, or switch " + owner.name + " on in Settings › Model providers.");
     const runner = via ? this.harness.runner(choice, via) : null;
-    const hosted = runner ? await this.harness.session(choice, via) : null;
+    const hosted = runner ? await this.harness.session(choice, via, { sessionId }) : null;
     return { provider: runner ?? owner, hosted, via };
   }
   /**

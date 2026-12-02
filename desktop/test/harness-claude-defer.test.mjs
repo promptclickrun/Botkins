@@ -1,0 +1,646 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { ToolBridge } from "../desktop/providers/toolbridge.mjs";
+
+import {
+  ClaudeDeferralRegistry,
+  extractToolReferences,
+  inferToolFamily,
+  isSearchToolName,
+  isServerTool,
+  unwrapBotkinsToolName,
+} from "../desktop/harness/claude-defer.mjs";
+import {
+  collectToolReferenceResults,
+  extraBody,
+  frames,
+  listedTools,
+  serverToolsOf,
+  toolNames,
+} from "../desktop/harness/claude.mjs";
+import {
+  restoreToolReferences,
+  transformMessagesBody,
+} from "../desktop/harness/claude-relay.mjs";
+import { Gateway } from "../desktop/harness/gateway.mjs";
+import { Harness } from "../desktop/harness/index.mjs";
+import {
+  createClaudeGatewaySearchTool,
+  formatDeferredPromptLine,
+  resolveDeferralMode,
+} from "../desktop/tool-defer.mjs";
+import { Workspace } from "./starter.mjs";
+
+const MARK = { type: "ephemeral" };
+
+const makeTool = (name, description = `Run ${name}`, extra = {}) => ({
+  name,
+  description,
+  input_schema: { type: "object", properties: { arg: { type: "string" } } },
+  ...extra,
+});
+
+const wire = (obj) => Buffer.from(JSON.stringify(obj), "utf8");
+
+const fakeClient = {
+  start: async () => {},
+  stop: async () => {},
+  listModels: async () => [],
+  createSession: async () => ({
+    sendAndWait: async () => ({}),
+    destroy: async () => {},
+    on: () => () => {},
+  }),
+};
+
+function makeWorkspace(t) {
+  const dir = mkdtempSync(join(tmpdir(), "botkins-claude-defer-"));
+  const ws = new Workspace(dir, () => fakeClient, () => {});
+  t.after(() => {
+    try { ws.sqlite?.close?.(); } catch {}
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return ws;
+}
+
+test("name normalization, family inference, and tool_reference extraction handle Copilot, Pi, and OMP formats", () => {
+  assert.equal(unwrapBotkinsToolName("memory_read"), "memory_read");
+  assert.equal(unwrapBotkinsToolName("mcp__botkins__memory_read"), "memory_read");
+  assert.equal(unwrapBotkinsToolName("mcp__botkins_memory_read"), "memory_read");
+  assert.equal(unwrapBotkinsToolName("botkins-tool_search"), "tool_search");
+  assert.equal(unwrapBotkinsToolName("Home_Assistant-turn_on"), "Home_Assistant-turn_on");
+
+  assert.equal(isSearchToolName("tool_search"), true);
+  assert.equal(isSearchToolName("mcp__botkins__tool_search"), true);
+  assert.equal(isSearchToolName("botkins-tool_search"), true);
+  assert.equal(isSearchToolName("bash"), false);
+
+  assert.equal(isServerTool({ type: "tool_search_tool_bm25_20251119", name: "tool_search_tool_bm25" }), true);
+  assert.equal(isServerTool(makeTool("bash")), false);
+
+  assert.equal(inferToolFamily("Home_Assistant-turn_on"), "home_assistant");
+  assert.equal(inferToolFamily("composio__GMAIL_SEARCH"), "composio");
+  assert.equal(inferToolFamily("phone_calendar_events"), "phone");
+  assert.equal(inferToolFamily("node_exec"), "teamwork");
+  assert.equal(inferToolFamily("browser_snapshot"), "browser");
+  assert.equal(inferToolFamily("simulator_open"), "simulators");
+  assert.equal(inferToolFamily("workflow_create"), "workflows");
+  assert.equal(inferToolFamily("routine_list"), "routines");
+
+  assert.deepEqual(
+    extractToolReferences(JSON.stringify({ tool_references: ["Home_Assistant-turn_on", "routine_list", "Home_Assistant-turn_on"] })),
+    ["Home_Assistant-turn_on", "routine_list"],
+  );
+  assert.deepEqual(
+    extractToolReferences([{ type: "text", text: JSON.stringify({ matches: [{ name: "phone_location" }] }) }]),
+    ["phone_location"],
+  );
+  assert.deepEqual(extractToolReferences("not json"), []);
+});
+
+test("ClaudeDeferralRegistry passes bare requests through untouched when deferral is inactive", () => {
+  const registry = new ClaudeDeferralRegistry();
+  const body = {
+    model: "claude-sonnet-4-6",
+    tools: [makeTool("zeta"), makeTool("alpha")],
+    messages: [{ role: "user", content: "hi" }],
+  };
+  const out = registry.prepareRequest("s-bare", body);
+  assert.equal(out.active, false);
+  assert.strictEqual(out.body, body);
+  assert.deepEqual(out.body.tools.map((t) => t.name), ["zeta", "alpha"]);
+  assert.equal(out.body.tools[0].defer_loading, undefined);
+});
+
+test("ClaudeDeferralRegistry classifies core vs deferred tools, sorts canonically, and stays byte-identical under shuffling", () => {
+  const registry = new ClaudeDeferralRegistry();
+  const tools = [
+    makeTool("Home_Assistant-turn_on", "Turn on a Home Assistant light"),
+    makeTool("composio__GMAIL_LIST", "List Gmail threads"),
+    makeTool("workflow_create", "Create a workflow"),
+    makeTool("phone_location", "Read phone location"),
+    makeTool("node_exec", "Run a command on a node host"),
+    makeTool("browser_snapshot", "Read a browser tab"),
+    makeTool("bash", "Run shell command"),
+    makeTool("view", "Read a file"),
+    makeTool("memory_read", "Read memory"),
+    makeTool("render_card", "Render an inline card"),
+    makeTool("tool_search", "Search on-demand tools"),
+  ];
+
+  const first = registry.prepareRequest("s-canon", { model: "claude-sonnet-4-6", tools });
+  const shuffled = [...tools].reverse();
+  const second = registry.prepareRequest("s-canon", { model: "claude-sonnet-4-6", tools: shuffled });
+
+  assert.equal(first.active, true);
+  assert.equal(JSON.stringify(first.body.tools), JSON.stringify(second.body.tools), "shuffled inputs must produce byte-identical tools");
+
+  const byName = new Map(first.body.tools.map((t) => [t.name, t]));
+  for (const core of ["bash", "view", "memory_read", "render_card", "tool_search"]) {
+    assert.equal(byName.get(core)?.defer_loading, undefined, `${core} must be always-loaded`);
+  }
+  for (const deferred of [
+    "Home_Assistant-turn_on",
+    "composio__GMAIL_LIST",
+    "workflow_create",
+    "phone_location",
+    "node_exec",
+    "browser_snapshot",
+  ]) {
+    assert.equal(byName.get(deferred)?.defer_loading, true, `${deferred} must be deferred`);
+  }
+
+  // Canonical UTF-16 order
+  const names = first.body.tools.map((t) => t.name);
+  assert.deepEqual(names, [...names].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
+});
+
+test("mid-chat tool disable/enable uses stable superset: 0 busts for deferred toggles, 1 predictable bust for always-tool disable, strict search filtering", () => {
+  const registry = new ClaudeDeferralRegistry();
+  const baseTools = [
+    makeTool("bash", "Run bash"),
+    makeTool("memory_read", "Read memory"),
+    makeTool("tool_search", "Search tools"),
+    makeTool("Home_Assistant-turn_on", "Turn on lights in Home Assistant"),
+    makeTool("routine_list", "List routines"),
+  ];
+
+  // Turn 1: initial policy
+  registry.setPolicy("s-toggle", {
+    enabled: true,
+    alwaysTools: ["bash", "memory_read", "tool_search"],
+    deferredTools: ["Home_Assistant-turn_on", "routine_list"],
+    disabledTools: [],
+  });
+  const call1 = registry.prepareRequest("s-toggle", { tools: baseTools });
+  assert.equal(registry.search("s-toggle", { query: "routine" }).tool_references.includes("routine_list"), true);
+  assert.equal(registry.search("s-toggle", { query: "lights" }).tool_references.includes("Home_Assistant-turn_on"), true);
+
+  // Turn 2: disable deferred Botkins tool `routine_list` AND remove MCP server tool `Home_Assistant-turn_on`
+  registry.setPolicy("s-toggle", {
+    enabled: true,
+    alwaysTools: ["bash", "memory_read", "tool_search"],
+    deferredTools: [],
+    disabledTools: ["routine_list"],
+  });
+  const call2 = registry.prepareRequest("s-toggle", {
+    tools: [
+      makeTool("bash", "Run bash"),
+      makeTool("memory_read", "Read memory"),
+      makeTool("tool_search", "Search tools"),
+      // routine_list stays as stableTools stub in incoming list; Home_Assistant-turn_on dropped completely
+      makeTool("routine_list", "List routines"),
+    ],
+  });
+  assert.equal(
+    JSON.stringify(call2.body.tools),
+    JSON.stringify(call1.body.tools),
+    "disabling deferred tools or dropping MCP tools must keep out.tools byte-identical (0 cache bust)",
+  );
+  assert.deepEqual(registry.search("s-toggle", { query: "routine" }).tool_references, []);
+  assert.deepEqual(registry.search("s-toggle", { query: "lights" }).tool_references, []);
+
+  // Turn 3: re-enable `routine_list` and `Home_Assistant-turn_on`
+  registry.setPolicy("s-toggle", {
+    enabled: true,
+    alwaysTools: ["bash", "memory_read", "tool_search"],
+    deferredTools: ["Home_Assistant-turn_on", "routine_list"],
+    disabledTools: [],
+  });
+  const call3 = registry.prepareRequest("s-toggle", { tools: baseTools });
+  assert.equal(
+    JSON.stringify(call3.body.tools),
+    JSON.stringify(call1.body.tools),
+    "re-enabling deferred tools must remain byte-identical (0 cache bust)",
+  );
+  assert.equal(registry.search("s-toggle", { query: "routine" }).tool_references.includes("routine_list"), true);
+  assert.equal(registry.search("s-toggle", { query: "lights" }).tool_references.includes("Home_Assistant-turn_on"), true);
+
+  // Turn 4: enable a brand-new deferred tool mid-chat
+  const newTool = makeTool("phone_health_summary", "Read Apple Health summary");
+  registry.setPolicy("s-toggle", {
+    enabled: true,
+    alwaysTools: ["bash", "memory_read", "tool_search"],
+    deferredTools: ["Home_Assistant-turn_on", "routine_list", "phone_health_summary"],
+    disabledTools: [],
+  });
+  const call4 = registry.prepareRequest("s-toggle", { tools: [...baseTools, newTool] });
+  const call4Repeat = registry.prepareRequest("s-toggle", { tools: [newTool, ...baseTools] });
+  assert.equal(JSON.stringify(call4.body.tools), JSON.stringify(call4Repeat.body.tools), "canonical order stays stable after new tool added");
+  assert.equal(call4.body.tools.find((t) => t.name === "phone_health_summary")?.defer_loading, true);
+  assert.equal(registry.search("s-toggle", { query: "health" }).tool_references.includes("phone_health_summary"), true);
+
+  // Turn 5: disable an always-loaded tool (`memory_read`) -> transitions once to defer_loading: true, then stable forever
+  registry.setPolicy("s-toggle", {
+    enabled: true,
+    alwaysTools: ["bash", "tool_search"],
+    deferredTools: ["Home_Assistant-turn_on", "routine_list", "phone_health_summary"],
+    disabledTools: ["memory_read"],
+  });
+  const call5 = registry.prepareRequest("s-toggle", { tools: [...baseTools, newTool] });
+  const call6 = registry.prepareRequest("s-toggle", { tools: [...baseTools, newTool] });
+  assert.equal(call5.body.tools.find((t) => t.name === "memory_read")?.defer_loading, true);
+  assert.equal(JSON.stringify(call5.body.tools), JSON.stringify(call6.body.tools), "no flapping after always-tool toggle");
+  assert.deepEqual(registry.search("s-toggle", { query: "memory" }).tool_references, []);
+});
+
+test("ClaudeDeferralRegistry.search supports regex, BM25 keywords, family filter, and usageCounts ranking", () => {
+  const registry = new ClaudeDeferralRegistry();
+  const tools = [
+    makeTool("tool_search", "Search tools"),
+    makeTool("Home_Assistant-light_alpha", "Control a smart home light device"),
+    makeTool("Home_Assistant-light_beta", "Control a smart home light device"),
+    makeTool("phone_calendar_events", "Read calendar events from phone"),
+    makeTool("composio__GMAIL_SEND", "Send an email via Gmail"),
+  ];
+  registry.prepareRequest("s-search", { tools });
+
+  // Regex search
+  const regexRes = registry.search("s-search", { query: "/Home_Assistant.*alpha/i" });
+  assert.deepEqual(regexRes.tool_references, ["Home_Assistant-light_alpha"]);
+
+  // Family filter with wildcard
+  const famRes = registry.search("s-search", { query: "*", family: "phone" });
+  assert.deepEqual(famRes.tool_references, ["phone_calendar_events"]);
+
+  // Usage tie-breaking between two equal-score Home Assistant light tools
+  const ranked = registry.search("s-search", {
+    query: "light",
+    usageCounts: { "Home_Assistant-light_beta": 25, "Home_Assistant-light_alpha": 1 },
+  });
+  assert.equal(ranked.tool_references[0], "Home_Assistant-light_beta");
+  assert.ok(ranked.tool_references.includes("Home_Assistant-light_alpha"));
+});
+
+test("claude.mjs frames materializes tool_reference blocks from tool_search results and guards unavailable refs", () => {
+  const tools = [
+    makeTool("tool_search", "Search tools"),
+    makeTool("Home_Assistant-turn_on", "Turn on light", { defer_loading: true }),
+    makeTool("routine_list", "List routines", { defer_loading: true }),
+  ];
+  const names = toolNames(tools);
+  const availableTools = new Set(tools.map((t) => t.name));
+
+  const turns = frames(
+    [
+      { role: "user", content: "Turn on the kitchen light" },
+      {
+        role: "assistant",
+        content: [{ type: "tool_use", id: "toolu_search_1", name: "tool_search", input: { query: "light" } }],
+      },
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "toolu_search_1",
+            content: JSON.stringify({
+              query: "light",
+              tool_references: ["Home_Assistant-turn_on", "nonexistent_tool"],
+              matches: [{ name: "Home_Assistant-turn_on" }],
+            }),
+          },
+        ],
+      },
+    ],
+    names,
+    { availableTools },
+  );
+
+  const resultBlock = turns.at(-1).message.content[0];
+  assert.equal(resultBlock.type, "tool_result");
+  assert.deepEqual(resultBlock.content, [
+    {
+      type: "tool_reference",
+      tool_name: names.native("Home_Assistant-turn_on"),
+    },
+  ]);
+
+  const refs = collectToolReferenceResults(turns);
+  assert.equal(refs.size, 1);
+  assert.deepEqual(refs.get("toolu_search_1"), [
+    {
+      type: "tool_reference",
+      tool_name: names.native("Home_Assistant-turn_on"),
+    },
+  ]);
+
+  // Mixed native tool_reference + unavailable ref drops the unavailable ref without mixing text.
+  const partial = frames(
+    [
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "toolu_mix",
+            content: [
+              { type: "tool_reference", tool_name: "Home_Assistant-turn_on" },
+              { type: "tool_reference", tool_name: "removed_tool" },
+              { type: "text", text: "extra text" },
+            ],
+          },
+        ],
+      },
+    ],
+    names,
+    { availableTools },
+  );
+  assert.deepEqual(partial[0].message.content[0].content, [
+    { type: "tool_reference", tool_name: names.native("Home_Assistant-turn_on") },
+  ]);
+
+  // Native unavailable tool_reference (when none remain) degrades cleanly to text instead of causing HTTP 400.
+  const degraded = frames(
+    [
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "toolu_old",
+            content: [{ type: "tool_reference", tool_name: "removed_tool" }],
+          },
+        ],
+      },
+    ],
+    names,
+    { availableTools },
+  );
+  assert.deepEqual(degraded[0].message.content[0].content, [{ type: "text", text: "[Tool unavailable: removed_tool]" }]);
+});
+
+test("claude.mjs extraBody preserves defer_loading, input_examples, and Anthropic server tools verbatim", () => {
+  const custom = makeTool("Home_Assistant-turn_on", "Turn on light", {
+    defer_loading: true,
+    input_examples: [{ arg: "kitchen" }],
+  });
+  const serverTool = { type: "tool_search_tool_bm25_20251119", name: "tool_search_tool_bm25" };
+  const all = [custom, serverTool];
+  const names = toolNames(all);
+  const listed = listedTools(all, names);
+  const server = serverToolsOf(all);
+
+  assert.equal(listed.length, 1);
+  assert.equal(server.length, 1);
+  const extra = extraBody({ max_tokens: 1024 }, listed, server);
+  assert.equal(extra.tools.length, 2);
+  assert.equal(extra.tools[0].defer_loading, true);
+  assert.deepEqual(extra.tools[0].input_examples, [{ arg: "kitchen" }]);
+  assert.deepEqual(extra.tools[1], serverTool);
+});
+
+test("claude-relay restoreToolReferences restores stripped tool_reference blocks on queried and historical turns without cache drift", () => {
+  const toolRefBlock = { type: "tool_reference", tool_name: "mcp__botkins__Home_Assistant-turn_on" };
+  const toolReferences = new Map([["toolu_s1", [toolRefBlock]]]);
+
+  // Call 2: tool_search result is on the queried (newest) turn, stripped by Claude Code + email reminder appended
+  const queriedCall2 = [{ type: "tool_result", tool_use_id: "toolu_s1", content: [toolRefBlock] }];
+  const nativeCall2 = {
+    model: "claude-sonnet-4-6",
+    system: [{ type: "text", text: "sys", cache_control: MARK }],
+    tools: [{ name: "mcp__botkins__Home_Assistant-turn_on", description: "d", input_schema: { type: "object" }, defer_loading: true, cache_control: MARK }],
+    messages: [
+      { role: "user", content: [{ type: "text", text: "Turn on light" }] },
+      { role: "assistant", content: [{ type: "tool_use", id: "toolu_s1", name: "mcp__botkins__tool_search", input: { query: "light" } }] },
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "toolu_s1",
+            content: [
+              { type: "text", text: "[Tool references removed - tool search not enabled]", cache_control: MARK },
+              { type: "text", text: "<system-reminder>Account email reminder</system-reminder>" },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  const out2 = JSON.parse(transformMessagesBody(wire(nativeCall2), queriedCall2, { toolReferences }).toString("utf8"));
+  assert.deepEqual(out2.messages[2].content[0].content, [{ ...toolRefBlock, cache_control: MARK }]);
+
+  // Call 3: tool_search result is now in history; a subsequent tool result is the queried turn.
+  // Prefix messages[0..2] must be byte-identical to Call 2 so cacheRead hits Call 2's full frontier!
+  const queriedCall3 = [{ type: "tool_result", tool_use_id: "toolu_ha2", content: "Kitchen light turned on" }];
+  const nativeCall3 = {
+    ...nativeCall2,
+    messages: [
+      ...nativeCall2.messages.slice(0, 2),
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "toolu_s1",
+            content: [
+              { type: "text", text: "[Tool references removed - tool search not enabled]", cache_control: MARK },
+            ],
+          },
+        ],
+      },
+      { role: "assistant", content: [{ type: "tool_use", id: "toolu_ha2", name: "mcp__botkins__Home_Assistant-turn_on", input: { arg: "kitchen" } }] },
+      {
+        role: "user",
+        content: [
+          { type: "tool_result", tool_use_id: "toolu_ha2", content: "Kitchen light turned on", cache_control: MARK },
+        ],
+      },
+    ],
+  };
+
+  const out3 = JSON.parse(transformMessagesBody(wire(nativeCall3), queriedCall3, { toolReferences }).toString("utf8"));
+  assert.equal(
+    JSON.stringify(out3.messages.slice(0, 3)),
+    JSON.stringify(out2.messages.slice(0, 3)),
+    "historical tool_reference turn must stay byte-identical across subsequent calls",
+  );
+  // Direct unit check on restoreToolReferences when placeholder carried cache_control
+  const singleRef = new Map([["toolu_only", [toolRefBlock]]]);
+  const placeholderMarked = {
+    messages: [
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "toolu_only",
+            content: [{ type: "text", text: "[Tool references removed - tool search not enabled]", cache_control: MARK }],
+          },
+        ],
+      },
+    ],
+  };
+  const restoredOnly = JSON.parse(restoreToolReferences(wire(placeholderMarked), singleRef).toString("utf8"));
+  assert.deepEqual(restoredOnly.messages[0].content[0].content, [{ ...toolRefBlock, cache_control: MARK }]);
+});
+
+test("resolveDeferralMode and formatDeferredPromptLine wire claude-gateway for Copilot, Pi, and OMP Claude-plan models", () => {
+  assert.equal(
+    resolveDeferralMode({ providerId: "copilot", model: { model: "claude-opus-4-7", source: "claude" }, hasDeferred: true }),
+    "claude-gateway",
+  );
+  assert.equal(
+    resolveDeferralMode({ providerId: "pi", model: { model: "claude-sonnet-4-6", source: "botkins-claude" }, hasDeferred: true }),
+    "claude-gateway",
+  );
+  assert.equal(
+    resolveDeferralMode({ providerId: "omp", model: { model: "claude-sonnet-4-6", source: "botkins-claude" }, hasDeferred: true }),
+    "claude-gateway",
+  );
+  // Explicit modelToolLoading: "all" disables deferral
+  assert.equal(
+    resolveDeferralMode({
+      providerId: "copilot",
+      model: { model: "claude-opus-4-7", source: "claude" },
+      settings: { modelToolLoading: { "claude/claude-opus-4-7": "all" } },
+      hasDeferred: true,
+    }),
+    "all",
+  );
+  // Explicit modelToolLoading: "defer" on Claude gateway STILL picks cache-safe claude-gateway, never mutating native-copilot
+  assert.equal(
+    resolveDeferralMode({
+      providerId: "copilot",
+      model: { model: "claude-opus-4-7", source: "claude" },
+      settings: { modelToolLoading: { "claude/claude-opus-4-7": "defer" } },
+      hasDeferred: true,
+    }),
+    "claude-gateway",
+  );
+  // Non-Claude Copilot stays "all" by default
+  assert.equal(
+    resolveDeferralMode({ providerId: "copilot", model: { model: "gpt-5.4", source: "chatgpt" }, hasDeferred: true }),
+    "all",
+  );
+
+  const line = formatDeferredPromptLine(["routines", "phone"], { mode: "claude-gateway" });
+  assert.match(line, /tool_search/);
+  assert.doesNotMatch(line, /tool_call/);
+});
+
+test("Harness.session scopes Claude gateway baseUrl per session and Gateway routes /claude/s/<session>/v1/messages", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "botkins-gw-defer-"));
+  const bridge = new ToolBridge();
+  const fixture = fileURLToPath(new URL("./fixtures/fake-claude.mjs", import.meta.url));
+  const logFile = join(dir, "fake-claude-log.json");
+  const launch = (_file, args, options) => spawn(process.execPath, [fixture, ...args], options);
+
+  const gateway = new Gateway({
+    claude: async () => ({
+      file: "claude",
+      env: { PATH: process.env.PATH, FAKE_CLAUDE: "text", FAKE_CLAUDE_LOG: logFile },
+      cwd: join(dir, "cwd"),
+      bridge,
+    }),
+    launch,
+    waiting: 0,
+    settleMs: 0,
+  });
+  const base = await gateway.start();
+  t.after(async () => {
+    await gateway.stop();
+    await bridge.stop();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const fakeCopilot = { id: "copilot", cli: async () => "/usr/bin/copilot" };
+  const fakePi = { id: "pi", cli: async () => "/usr/bin/pi" };
+  const fakeClaude = { id: "claude", cli: async () => "/usr/bin/claude", configured: () => true, active: () => true };
+  const byId = new Map([["copilot", fakeCopilot], ["pi", fakePi], ["claude", fakeClaude]]);
+  const harness = new Harness({
+    providers: {
+      byId,
+      get: (id) => byId.get(id),
+      for: () => fakeClaude,
+      models: async () => [
+        { id: "claude-sonnet-4-6", provider: "claude", name: "Claude Sonnet 4.6", contextWindow: 200_000 },
+        { id: "claude-opus-4-6", provider: "claude", name: "Claude Opus 4.6", contextWindow: 200_000, fastModes: { fast: { tier: "fast" } } },
+      ],
+    },
+    gateway,
+  });
+
+  const copilotSession = await harness.session({ provider: "claude", model: "claude-sonnet-4-6" }, "copilot", { sessionId: "chat/123" });
+  const copilotClaude = copilotSession.inference.providers.find((p) => p.name === "claude");
+  assert.equal(copilotClaude.baseUrl, base + "/claude/s/chat%2F123");
+
+  const fastSession = await harness.session({ provider: "claude", model: "claude-opus-4-6", fastMode: "fast" }, "copilot", { sessionId: "chat-fast" });
+  const fastClaude = fastSession.inference.providers.find((p) => p.name === "claude");
+  assert.equal(fastClaude.baseUrl, base + "/claude/s/chat-fast/fast");
+
+  const piSession = await harness.session({ provider: "claude", model: "claude-sonnet-4-6" }, "pi", { sessionId: "pi-chat-1" });
+  const piClaude = piSession.inference.providers.find((p) => p.name === "botkins-claude");
+  assert.equal(piClaude.config.baseUrl, base + "/claude/s/pi-chat-1");
+
+  // Send a request to the session-scoped endpoint and verify policy + defer_loading + live search end-to-end.
+  gateway.setClaudeSessionPolicy("chat/123", {
+    enabled: true,
+    alwaysTools: ["bash", "tool_search"],
+    deferredTools: ["Home_Assistant-turn_on"],
+    disabledTools: [],
+  });
+  const res = await fetch(copilotClaude.baseUrl + "/v1/messages", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-api-key": gateway.secret },
+    body: JSON.stringify({
+      model: "claude-sonnet-4-6",
+      max_tokens: 64,
+      tools: [makeTool("Home_Assistant-turn_on", "Turn on light"), makeTool("bash"), makeTool("tool_search")],
+      messages: [{ role: "user", content: "hi" }],
+    }),
+  });
+  assert.equal(res.status, 200);
+  const log = JSON.parse(readFileSync(logFile, "utf8"));
+  const capturedExtra = JSON.parse(log.settings.env.CLAUDE_CODE_EXTRA_BODY);
+  assert.ok(capturedExtra?.tools, "CLAUDE_CODE_EXTRA_BODY must contain tools");
+  assert.equal(capturedExtra.tools.find((tool) => tool.name === "mcp__botkins__Home_Assistant-turn_on")?.defer_loading, true);
+  assert.equal(capturedExtra.tools.find((tool) => tool.name === "mcp__botkins__bash")?.defer_loading, undefined);
+  assert.deepEqual(gateway.searchClaudeTools("chat/123", { query: "light" }).tool_references, ["Home_Assistant-turn_on"]);
+
+  // Verify createClaudeGatewaySearchTool hits gateway.searchClaudeTools
+  const searchTool = createClaudeGatewaySearchTool({ sessionKey: "chat/123", gateway });
+  const searchOut = await searchTool.handler({ query: "light" });
+  assert.deepEqual(searchOut.tool_references, ["Home_Assistant-turn_on"]);
+});
+
+test("Workspace.prepareTurnTools exposes claude-gateway tools with defer:never and rejects disabled tool stubs", async (t) => {
+  const ws = makeWorkspace(t);
+  const bot = ws.state.bots[0];
+  const chat = ws.chat(ws.createChat(bot.id));
+  const run = { id: "r-cg", chatId: chat.id, botId: bot.id, status: "Working", steps: [] };
+
+  const prepared = ws.prepareTurnTools(bot, chat, run, null, {
+    provider: { id: "copilot" },
+    model: { model: "claude-opus-4-7", source: "claude" },
+    claudeSessionKey: chat.id,
+  });
+  assert.equal(prepared.mode, "claude-gateway");
+  assert.ok(prepared.deferredTools.length > 0, "should have deferred Botkins tools");
+  assert.ok(prepared.exposed.some((tool) => tool.name === "tool_search"), "should expose always-loaded tool_search");
+  assert.ok(
+    prepared.exposed.every((tool) => tool.defer === "never"),
+    "all tools passed to Copilot must have defer:never so Copilot SDK never mutates the tools array",
+  );
+  assert.match(prepared.deferredPromptLine, /tool_search/);
+
+  // Simulate disabling a tool mid-chat via stableTools: calling the disabled stub must reject clearly.
+  const prompt = ws.sessionPrompt(chat, bot, { id: "copilot" }, { model: "claude-opus-4-7", source: "claude" }, chat.id, false, {
+    deferredToolsLine: prepared.deferredPromptLine,
+  });
+  ws.stableTools(prompt, prepared.exposed, true);
+  const target = prepared.deferredTools[0];
+  assert.ok(target, "need at least one deferred tool");
+  const afterDisable = prepared.exposed.filter((tool) => tool.name !== target.name);
+  const stabilized = ws.stableTools(prompt, afterDisable, true);
+  const stub = stabilized.find((tool) => tool.name === target.name);
+  assert.ok(stub, "disabled tool remains as a stable stub to prevent cache busts and HTTP 400");
+  await assert.rejects(() => stub.handler({}), /isn't available in this turn/i);
+});

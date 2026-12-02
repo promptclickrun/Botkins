@@ -154,7 +154,7 @@ export function stableTools(known, current, missing) {
       ...(parameters !== null && { parameters }),
       // The tool's own checks ran for the turns that had it. One that isn't here does nothing.
       skipPermission: true,
-      defer: "never",
+      defer: tool.defer ?? "never",
       handler: async () => {
         throw new Error(missing(tool.name));
       },

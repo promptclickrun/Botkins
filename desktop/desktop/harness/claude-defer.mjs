@@ -1,0 +1,496 @@
+// Cache-safe on-demand tool loading (`defer_loading`) for the Botkins Claude gateway.
+//
+// Anthropic evaluates prompt caches strictly in order: tools -> system -> messages.
+// Any mutation to eager tools or tool ordering invalidates everything cached after `tools`.
+// Empirically against Anthropic's Messages API:
+//   - Tools marked `defer_loading: true` do not enter the cached tool prefix until expanded
+//     via a `{ type: "tool_reference", tool_name }` content block in a `tool_result`.
+//   - Adding or removing an unreferenced `defer_loading: true` tool costs zero cache bust.
+//   - Removing a tool that has a prior `tool_reference` in message history fails with HTTP 400.
+//
+// Mid-chat toggle strategy (Stable Superset with Canonical Ordering):
+//   - Custom tools are canonically sorted by name with normalized key order for byte-identical
+//     serialization across turns.
+//   - Previously-seen tools that are disabled or removed mid-chat remain in the outgoing `tools`
+//     array as dormant `defer_loading: true` stubs (preventing HTTP 400 on stale `tool_reference`
+//     blocks and avoiding unnecessary history rewrites), are excluded from live `tool_search`
+//     results, and are rejected with a clear error at execution time.
+//   - Disabling or enabling a deferred tool costs 0 cache busts; toggling an always-loaded tool
+//     costs at most 1 predictable cache bust at the toggle, then returns to delta-only writes.
+import { DEFAULT_ALWAYS_TOOLS, familyForTool } from "../tool-policy.mjs";
+import { bm25Search, MAX_SEARCH_RESULTS, shortToolDescription } from "../tool-defer.mjs";
+
+const MAX_SESSIONS = 200;
+const MAX_REGEX_CHARS = 200;
+const MAX_SEARCH_CAP = 12;
+
+/** Core harness built-in tools (Copilot, Pi, OMP) plus `tool_search` that stay always-loaded. */
+export const DEFAULT_CLAUDE_CORE_TOOLS = new Set([
+  "tool_search",
+  "bash",
+  "read_bash",
+  "stop_bash",
+  "list_bash",
+  "view",
+  "read",
+  "edit",
+  "create",
+  "write",
+  "grep",
+  "glob",
+  "find",
+  "ls",
+  "skill",
+  "ask_user",
+  "report_intent",
+]);
+
+/** Combined default always-loaded tool names on the Claude gateway path. */
+export const DEFAULT_CLAUDE_ALWAYS_TOOLS = new Set([
+  ...DEFAULT_CLAUDE_CORE_TOOLS,
+  ...DEFAULT_ALWAYS_TOOLS,
+]);
+
+/** Unwraps Pi (`mcp__botkins__<name>`), OMP (`mcp__botkins_<name>`), and MCP (`botkins-<name>`) prefixes for Botkins tools. */
+export function unwrapBotkinsToolName(name) {
+  if (typeof name !== "string" || !name) return "";
+  if (name.startsWith("mcp__botkins__")) return name.slice("mcp__botkins__".length);
+  if (name.startsWith("mcp__botkins_")) return name.slice("mcp__botkins_".length);
+  if (name.startsWith("botkins-")) return name.slice("botkins-".length);
+  return name;
+}
+
+/** Whether a tool name refers to Botkins's client-side `tool_search` tool (on Copilot, Pi, or OMP). */
+export function isSearchToolName(name) {
+  return unwrapBotkinsToolName(name) === "tool_search";
+}
+
+/** Whether a tool definition is an Anthropic server tool (has `type` and no `input_schema`). */
+export function isServerTool(tool) {
+  return Boolean(tool && typeof tool === "object" && typeof tool.type === "string" && tool.type && !tool.input_schema);
+}
+
+/** Whether a tool definition is Anthropic's built-in server-side tool search tool. */
+export function isAnthropicToolSearch(tool) {
+  return isServerTool(tool) && tool.type.startsWith("tool_search_tool_");
+}
+
+/** Infers a concise searchable family identifier for Botkins and MCP/plugin tools. */
+export function inferToolFamily(name) {
+  if (typeof name !== "string" || !name) return "other";
+  const unwrapped = unwrapBotkinsToolName(name);
+  if (unwrapped !== name) return familyForTool(unwrapped);
+  const mcpDouble = /^mcp__(.+?)__(.+)$/.exec(name);
+  if (mcpDouble) return mcpDouble[1].toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  if (name.startsWith("composio__")) return "composio";
+  const dashed = /^([A-Za-z][A-Za-z0-9_]{1,40})-(.+)$/.exec(name);
+  if (dashed) return dashed[1].toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  return familyForTool(name);
+}
+
+function toNameSet(iterable) {
+  const out = new Set();
+  if (!iterable) return out;
+  for (const item of iterable) {
+    if (typeof item === "string" && item.trim()) out.add(item.trim());
+  }
+  return out;
+}
+
+function setMatchesName(set, name) {
+  if (!set || !set.size) return false;
+  if (set.has(name)) return true;
+  const unwrapped = unwrapBotkinsToolName(name);
+  return unwrapped !== name && set.has(unwrapped);
+}
+
+function cleanCustomTool(tool) {
+  return {
+    name: tool.name,
+    description: typeof tool.description === "string" ? tool.description : "",
+    input_schema: tool.input_schema,
+    ...(Array.isArray(tool.input_examples) && tool.input_examples.length ? { input_examples: tool.input_examples } : {}),
+  };
+}
+
+function formatCustomTool(def, defer) {
+  return {
+    name: def.name,
+    description: def.description,
+    input_schema: def.input_schema,
+    ...(defer ? { defer_loading: true } : {}),
+    ...(Array.isArray(def.input_examples) && def.input_examples.length ? { input_examples: def.input_examples } : {}),
+  };
+}
+
+function cmpCodeUnits(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * Extracts validated `tool_references` names from a `tool_search` `tool_result` content payload.
+ * Accepts either a JSON string or an array of content blocks containing JSON text.
+ */
+export function extractToolReferences(content) {
+  const rawTexts = [];
+  if (typeof content === "string") {
+    rawTexts.push(content);
+  } else if (Array.isArray(content)) {
+    for (const block of content) {
+      if (block?.type === "text" && typeof block.text === "string") rawTexts.push(block.text);
+    }
+  }
+  const refs = [];
+  const seen = new Set();
+  for (const text of rawTexts) {
+    const trimmed = text.trim();
+    if (!trimmed.startsWith("{")) continue;
+    let parsed;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      continue;
+    }
+    const list = Array.isArray(parsed?.tool_references)
+      ? parsed.tool_references
+      : Array.isArray(parsed?.matches)
+        ? parsed.matches.map((m) => (typeof m === "string" ? m : m?.name))
+        : null;
+    if (!list) continue;
+    for (const item of list) {
+      if (typeof item !== "string") continue;
+      const name = item.trim();
+      if (!name || seen.has(name)) continue;
+      seen.add(name);
+      refs.push(name);
+    }
+  }
+  return refs;
+}
+
+function parseRegexQuery(query) {
+  const trimmed = String(query ?? "").trim();
+  if (!trimmed || trimmed.length > MAX_REGEX_CHARS) return null;
+  // Reject obvious nested quantifiers to avoid pathological backtracking.
+  if (/\([^)]*[+*][^)]*\)[+*{]/.test(trimmed)) return null;
+  let pattern = null;
+  let flags = "i";
+  const slash = /^\/(.+)\/([gimsuy]*)$/.exec(trimmed);
+  if (slash) {
+    pattern = slash[1];
+    flags = slash[2].replace(/g/g, "") || "i";
+  } else if (trimmed.startsWith("regex:")) {
+    pattern = trimmed.slice("regex:".length).trim();
+  } else if (/[|^$.*+?[\]{}()]/.test(trimmed)) {
+    pattern = trimmed;
+  }
+  if (!pattern) return null;
+  try {
+    return new RegExp(pattern, flags);
+  } catch {
+    return null;
+  }
+}
+
+function usageOf(usageCounts, name) {
+  if (!usageCounts) return 0;
+  const unwrapped = unwrapBotkinsToolName(name);
+  const read = (key) => {
+    if (usageCounts instanceof Map) return Number(usageCounts.get(key)?.count ?? usageCounts.get(key) ?? 0) || 0;
+    const v = usageCounts[key];
+    return Number(typeof v === "object" ? v?.count : v) || 0;
+  };
+  return Math.max(read(name), unwrapped !== name ? read(unwrapped) : 0);
+}
+
+/**
+ * Per-session registry managing cache-safe tool deferral on the Claude gateway:
+ *   - maintains each session's stable tool superset across turns
+ *   - tracks which tools are currently live vs disabled/removed
+ *   - serves live deferred tool discovery for client-side `tool_search`
+ */
+export class ClaudeDeferralRegistry {
+  constructor({ alwaysTools = DEFAULT_CLAUDE_ALWAYS_TOOLS, deferredTools = null, enabled = true, maxSessions = MAX_SESSIONS } = {}) {
+    this.defaultEnabled = Boolean(enabled);
+    this.defaultAlways = toNameSet(alwaysTools);
+    this.defaultDeferred = toNameSet(deferredTools);
+    this.maxSessions = Math.max(1, Number(maxSessions) || MAX_SESSIONS);
+    this.sessions = new Map();
+  }
+
+  ensureSession(sessionKey) {
+    const key = String(sessionKey || "default");
+    let entry = this.sessions.get(key);
+    if (entry) {
+      entry.lastUsed = Date.now();
+      // Refresh insertion order for LRU eviction.
+      this.sessions.delete(key);
+      this.sessions.set(key, entry);
+      return entry;
+    }
+    entry = {
+      key,
+      policy: null,
+      superset: new Map(),
+      live: new Set(),
+      liveDeferred: new Map(),
+      active: false,
+      lastUsed: Date.now(),
+    };
+    this.sessions.set(key, entry);
+    while (this.sessions.size > this.maxSessions) {
+      const oldest = this.sessions.keys().next().value;
+      if (oldest === key) break;
+      this.sessions.delete(oldest);
+    }
+    return entry;
+  }
+
+  getSession(sessionKey) {
+    return this.sessions.get(String(sessionKey || "default")) ?? null;
+  }
+
+  /** Updates per-session tool deferral policy (always/deferred/disabled tools, enabled flag, usage counts). */
+  setPolicy(sessionKey, policy) {
+    const entry = this.ensureSession(sessionKey);
+    if (!policy) {
+      entry.policy = null;
+      return;
+    }
+    entry.policy = {
+      enabled: policy.enabled !== false,
+      alwaysTools: toNameSet(policy.alwaysTools),
+      deferredTools: toNameSet(policy.deferredTools),
+      disabledTools: toNameSet(policy.disabledTools),
+      usageCounts: policy.usageCounts ?? null,
+    };
+    // Immediately prune newly disabled tools from the live searchable deferred catalog so a
+    // mid-turn or pre-request search can never return a disabled tool.
+    if (entry.policy.disabledTools.size) {
+      for (const name of [...entry.liveDeferred.keys()]) {
+        if (setMatchesName(entry.policy.disabledTools, name)) {
+          entry.liveDeferred.delete(name);
+          entry.live.delete(name);
+        }
+      }
+    }
+  }
+
+  /** Clears a session's superset and policy (e.g. when a chat restarts or is deleted). */
+  clearSession(sessionKey) {
+    if (!sessionKey) return;
+    this.sessions.delete(String(sessionKey));
+  }
+
+  /**
+   * Classifies a single custom tool as deferred (`true`) or eager (`false`).
+   * Priority:
+   *   1. `tool_search` is always eager.
+   *   2. Disabled or removed tools are forced `defer_loading: true`.
+   *   3. Session policy `alwaysTools` / `deferredTools`.
+   *   4. Explicit `defer_loading` boolean on the incoming tool (when not overridden by session policy).
+   *   5. Gateway defaults (`defaultAlways` / `defaultDeferred`), with unknown tools defaulting to deferred.
+   */
+  shouldDefer(name, { isLive, explicitDefer, policy } = {}) {
+    if (isSearchToolName(name)) return false;
+    if (!isLive) return true;
+    if (policy) {
+      if (setMatchesName(policy.alwaysTools, name)) return false;
+      if (setMatchesName(policy.deferredTools, name)) return true;
+    }
+    if (typeof explicitDefer === "boolean") return explicitDefer;
+    if (setMatchesName(this.defaultDeferred, name)) return true;
+    if (setMatchesName(this.defaultAlways, name)) return false;
+    return true;
+  }
+
+  /**
+   * Applies cache-safe deferral and canonical ordering to an incoming `/claude/.../v1/messages` body.
+   * Activates only when enabled AND either:
+   *   - the request includes a search tool (`tool_search` or Anthropic `tool_search_tool_*`), OR
+   *   - any incoming tool explicitly carries `defer_loading: true`, OR
+   *   - this session already has an active deferral superset.
+   * Requests without a search mechanism pass through untouched.
+   */
+  prepareRequest(sessionKey, body) {
+    const incoming = Array.isArray(body?.tools) ? body.tools : [];
+    const customIncoming = [];
+    const serverTools = [];
+    for (const tool of incoming) {
+      if (isServerTool(tool)) serverTools.push(tool);
+      else if (typeof tool?.name === "string" && tool.name && tool.input_schema && typeof tool.input_schema === "object") {
+        customIncoming.push(tool);
+      }
+    }
+
+    const entry = this.sessions.get(String(sessionKey || "default")) ?? null;
+    const policy = entry?.policy ?? null;
+    const enabled = policy ? policy.enabled : this.defaultEnabled;
+    if (!enabled) {
+      return {
+        body,
+        active: false,
+        eagerCount: customIncoming.length,
+        deferredCount: 0,
+        disabledCount: 0,
+        availableTools: new Set(customIncoming.map((t) => t.name)),
+      };
+    }
+
+    const hasSearch = customIncoming.some((t) => isSearchToolName(t.name)) || serverTools.some(isAnthropicToolSearch);
+    const hasExplicitDefer = customIncoming.some((t) => t.defer_loading === true);
+    const shouldActivate = hasSearch || hasExplicitDefer || Boolean(entry?.active);
+
+    if (!shouldActivate) {
+      return {
+        body,
+        active: false,
+        eagerCount: customIncoming.length,
+        deferredCount: 0,
+        disabledCount: 0,
+        availableTools: new Set(customIncoming.map((t) => t.name)),
+      };
+    }
+
+    const session = this.ensureSession(sessionKey);
+    session.active = true;
+
+    const disabledSet = policy?.disabledTools ?? null;
+    const explicitDeferByName = new Map();
+    const live = new Set();
+
+    for (const tool of customIncoming) {
+      const isDisabled = setMatchesName(disabledSet, tool.name);
+      if (typeof tool.defer_loading === "boolean") explicitDeferByName.set(tool.name, tool.defer_loading);
+      if (!isDisabled) {
+        live.add(tool.name);
+        session.superset.set(tool.name, cleanCustomTool(tool));
+      } else if (!session.superset.has(tool.name)) {
+        session.superset.set(tool.name, cleanCustomTool(tool));
+      }
+    }
+    session.live = live;
+
+    const sortedNames = [...session.superset.keys()].sort(cmpCodeUnits);
+    const outCustom = [];
+    const liveDeferred = new Map();
+    let eagerCount = 0;
+    let deferredCount = 0;
+    let disabledCount = 0;
+
+    for (const name of sortedNames) {
+      const def = session.superset.get(name);
+      const isLive = live.has(name);
+      if (!isLive) disabledCount++;
+      const defer = this.shouldDefer(name, {
+        isLive,
+        explicitDefer: explicitDeferByName.get(name),
+        policy,
+      });
+      if (defer) {
+        deferredCount++;
+        if (isLive) liveDeferred.set(name, def);
+      } else {
+        eagerCount++;
+      }
+      outCustom.push(formatCustomTool(def, defer));
+    }
+
+    session.liveDeferred = liveDeferred;
+
+    const sortedServer = serverTools.slice().sort((a, b) => cmpCodeUnits(String(a.name ?? a.type), String(b.name ?? b.type)));
+    const outTools = [...outCustom, ...sortedServer];
+    return {
+      body: { ...body, tools: outTools },
+      active: true,
+      eagerCount,
+      deferredCount,
+      disabledCount,
+      availableTools: new Set(sortedNames),
+    };
+  }
+
+  /**
+   * Searches live deferred tools for `sessionKey` using regex (when applicable) and BM25 ranking,
+   * breaking ties by `usageCounts` and canonical name. Disabled tools are strictly excluded.
+   */
+  search(sessionKey, { query = "", family = null, limit = MAX_SEARCH_RESULTS, extraTools = [], usageCounts = null } = {}) {
+    const cap = Math.max(1, Math.min(MAX_SEARCH_CAP, Math.floor(Number(limit)) || MAX_SEARCH_RESULTS));
+    const session = this.getSession(sessionKey);
+    const disabledSet = session?.policy?.disabledTools ?? null;
+    const mergedUsage = usageCounts ?? session?.policy?.usageCounts ?? null;
+
+    // Build candidate list strictly from live deferred tools.
+    const byName = new Map();
+    if (session && session.liveDeferred.size > 0) {
+      for (const [name, def] of session.liveDeferred) {
+        if (setMatchesName(disabledSet, name)) continue;
+        byName.set(name, {
+          name,
+          family: inferToolFamily(name),
+          description: def.description,
+          parameters: def.input_schema,
+        });
+      }
+    } else if (Array.isArray(extraTools) && extraTools.length > 0) {
+      // Fallback when search is invoked before the gateway has observed a request (e.g. unit tests).
+      for (const tool of extraTools) {
+        if (!tool?.name || isSearchToolName(tool.name)) continue;
+        if (setMatchesName(disabledSet, tool.name)) continue;
+        byName.set(tool.name, {
+          name: tool.name,
+          family: tool.family ?? inferToolFamily(tool.name),
+          description: tool.shortDescription ?? tool.fullDescription ?? tool.description ?? "",
+          parameters: tool.fullParameters ?? tool.parameters ?? tool.input_schema,
+        });
+      }
+    }
+
+    const fam = typeof family === "string" && family.trim() ? family.trim().toLowerCase() : null;
+    const candidates = [...byName.values()].filter((t) => !fam || String(t.family ?? "").toLowerCase() === fam);
+    const trimmed = String(query ?? "").trim();
+
+    let hits = [];
+    const regex = parseRegexQuery(trimmed);
+    if (regex) {
+      const matched = [];
+      for (const tool of candidates) {
+        const nameHit = regex.test(tool.name);
+        const famHit = !nameHit && regex.test(String(tool.family ?? ""));
+        const descHit = !nameHit && !famHit && regex.test(String(tool.description ?? ""));
+        if (nameHit || famHit || descHit) {
+          matched.push({
+            tool,
+            rank: nameHit ? 3 : famHit ? 2 : 1,
+            usage: usageOf(mergedUsage, tool.name),
+          });
+        }
+      }
+      matched.sort((a, b) => b.rank - a.rank || b.usage - a.usage || cmpCodeUnits(a.tool.name, b.tool.name));
+      hits = matched.slice(0, cap).map(({ tool }) => ({
+        name: tool.name,
+        family: tool.family,
+        description: shortToolDescription(tool),
+      }));
+    }
+
+    if (!hits.length) {
+      hits = bm25Search(candidates, trimmed, {
+        family: null, // Already filtered above.
+        usageCounts: mergedUsage,
+        limit: cap,
+      }).map(({ name, family: f, description }) => ({
+        name,
+        family: f,
+        description,
+      }));
+    }
+
+    return {
+      query: trimmed,
+      total_deferred: candidates.length,
+      matches: hits,
+      tool_references: hits.map((h) => h.name),
+    };
+  }
+}
