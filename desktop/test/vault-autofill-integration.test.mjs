@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 
 import { Credentials } from "../desktop/link/credentials.mjs";
 import { CredentialGrants } from "../desktop/credential-grants.mjs";
+import { findChromiumExecutable } from "../desktop/browser/chromium.mjs";
 import { NativeBrowserEngine } from "../desktop/browser/native-engine.mjs";
 import { BrowserRouter } from "../desktop/browser/router.mjs";
 import { ScreenBrowser } from "../desktop/host/form-browser.mjs";
@@ -1139,9 +1140,11 @@ test(
   },
 );
 
+const nativeChromeBin = findChromiumExecutable();
+
 test(
   "HTTPS Built-in Chromium (NativeBrowserEngine + BrowserRouter + SecureInputs) end-to-end vault login: multi-step, TOTP, trailing slash, secret lock, grant separation",
-  { skip: !chromeBin ? "No Chromium/Chrome binary available on this host" : false },
+  { skip: !nativeChromeBin ? "No Chromium/Chrome binary available on this host" : false },
   async (t) => {
     const workDir = mkdtempSync(join(tmpdir(), "botkins-native-vault-e2e-"));
     t.after(() => rmSync(workDir, { recursive: true, force: true }));
@@ -1238,7 +1241,7 @@ test(
     });
 
     const engine = new NativeBrowserEngine({
-      executable: chromeBin,
+      executable: nativeChromeBin,
       allowPrivate: true,
       persist: false,
       displayMode: "headless",

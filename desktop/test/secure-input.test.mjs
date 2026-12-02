@@ -470,8 +470,12 @@ test("unified page_fill routes to built-in Chromium (native), binds by origin+do
         url: "https://www.linkedin.com/login/",
         docToken: "doc-native-7",
       }),
-      secureFill: async (deviceId, payload) => {
-        nativeFillCalls.push({ deviceId, payload: JSON.parse(JSON.stringify(payload)) });
+      secureFill: async (deviceId, payload, opts) => {
+        nativeFillCalls.push({
+          deviceId,
+          payload: JSON.parse(JSON.stringify(payload)),
+          opts: { unattended: opts?.unattended, member: opts?.member },
+        });
         return { filled: payload.fields.map((f) => f.key), missing: [], submitted: Boolean(payload.submit) };
       },
     }),
@@ -520,6 +524,7 @@ test("unified page_fill routes to built-in Chromium (native), binds by origin+do
   assert.equal(nativeFillCalls[0].payload.origin, "https://www.linkedin.com");
   assert.equal(nativeFillCalls[0].payload.fields[0].ref, "e1");
   assert.equal(nativeFillCalls[0].payload.fields[1].ref, "e2");
+  assert.deepEqual(nativeFillCalls[0].opts, { unattended: false, member: false });
 
   // Backwards-compatible alias page_fill_submit still works
   const askAlias = ask.handler({

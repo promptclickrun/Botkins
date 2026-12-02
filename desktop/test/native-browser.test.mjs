@@ -951,6 +951,86 @@ describe("NativeBrowserEngine lifecycle and CDP cleanup", () => {
     assert.equal(meta.get(2)?.hasValue, undefined);
     assert.deepEqual(released.sort(), ["obj-1", "obj-2"]);
   });
+
+  it("skips hidden AX nodes in readFormControlMetadata and fails closed on secret redaction when secretLocked is active", async () => {
+    const described = [];
+    const cdp = {
+      async send(method, params) {
+        if (method === "DOM.describeNode") {
+          described.push(params.backendNodeId);
+          return {
+            node: {
+              localName: "input",
+              attributes: ["type", "text", "name", `field_${params.backendNodeId}`],
+            },
+          };
+        }
+        if (method === "DOM.resolveNode") {
+          if (params.backendNodeId === 901) throw new Error("isolated world node resolve failed");
+          return { object: { objectId: `obj-${params.backendNodeId}` } };
+        }
+        if (method === "Runtime.callFunctionOn") {
+          if (params.objectId === "obj-902") {
+            return { result: { value: { isSecret: false, hasValue: true } } };
+          }
+          if (params.objectId === "obj-903") {
+            return { result: { value: { isSecret: true, hasValue: true } } };
+          }
+          throw new Error("callFunctionOn failed");
+        }
+        if (method === "Runtime.releaseObject") return {};
+        return {};
+      },
+    };
+
+    // Put 200 hidden form controls before 3 visible inputs (901=resolve error, 902=confirmed non-secret, 903=confirmed secret).
+    const axNodes = [];
+    for (let i = 1; i <= 200; i++) {
+      axNodes.push({
+        role: { value: "textbox" },
+        backendDOMNodeId: i,
+        properties: [{ name: "hidden", value: { value: true } }],
+        value: { value: `hidden-${i}` },
+      });
+    }
+    axNodes.push(
+      { role: { value: "textbox" }, backendDOMNodeId: 901, name: { value: "TOTP" }, value: { value: "445566" } },
+      { role: { value: "textbox" }, backendDOMNodeId: 902, name: { value: "Email" }, value: { value: "colt@example.com" } },
+      { role: { value: "textbox" }, backendDOMNodeId: 903, name: { value: "CVV" }, value: { value: "987" } },
+    );
+
+    const domMeta = await readFormControlMetadata(cdp, "sess-1", axNodes, {
+      secretWorldContextId: 42,
+      secretLocked: true,
+    });
+    assert.deepEqual(described.sort((a, b) => a - b), [901, 902, 903], "hidden nodes must not consume the 180-element metadata budget");
+
+    const ax = buildCompactAxState(axNodes, { domMeta, secretLocked: true });
+    assert.equal(ax.elements.length, 3);
+    const totp = ax.elements.find((e) => e.inputName === "field_901");
+    const email = ax.elements.find((e) => e.inputName === "field_902");
+    const cvv = ax.elements.find((e) => e.inputName === "field_903");
+    assert.equal(totp.value, undefined, "unconfirmed form control must fail closed and redact plaintext value");
+    assert.equal(totp.hasValue, true);
+    assert.equal(email.value, "colt@example.com", "confirmed non-secret input still shows value");
+    assert.equal(cvv.value, undefined, "confirmed secret input must redact plaintext value");
+    assert.equal(cvv.hasValue, true);
+
+    // When secretWorldContextId is null (e.g. _getIsolatedWorld threw) or domMeta is null while secretLocked is true, fail closed for ALL form controls.
+    const noWorldMeta = await readFormControlMetadata(cdp, "sess-1", axNodes, {
+      secretWorldContextId: null,
+      secretLocked: true,
+    });
+    const axNoWorld = buildCompactAxState(axNodes, { domMeta: noWorldMeta, secretLocked: true });
+    assert.ok(!JSON.stringify(axNoWorld.elements).includes("445566"));
+    assert.ok(!JSON.stringify(axNoWorld.elements).includes("987"));
+    assert.ok(!JSON.stringify(axNoWorld.elements).includes("colt@example.com"));
+
+    const axNoMeta = buildCompactAxState(axNodes, { domMeta: null, secretLocked: true });
+    assert.ok(!JSON.stringify(axNoMeta.elements).includes("445566"));
+    assert.ok(!JSON.stringify(axNoMeta.elements).includes("987"));
+    assert.ok(!JSON.stringify(axNoMeta.elements).includes("colt@example.com"));
+  });
 });
 
 describe("Policy cooperative transient Submit-Origin guard", () => {
@@ -1083,11 +1163,16 @@ describe("NativeBrowserEngine secureFill, secret lock, and submit-origin guard (
               <input id="otp" name="totp" type="text" placeholder="2FA Code">
               <button id="go" type="button">Sign in</button>
               <button id="spa-nav" type="button">SPA Nav</button>
+              <button id="spa-unmount" type="button">SPA Unmount</button>
               <div id="status">idle</div>
             </div>
             <script>
               document.getElementById('spa-nav').addEventListener('click', () => {
                 history.pushState({}, '', '/dashboard');
+              });
+              document.getElementById('spa-unmount').addEventListener('click', () => {
+                document.getElementById('p')?.remove();
+                document.getElementById('otp')?.remove();
               });
               document.getElementById('go').addEventListener('click', () => {
                 fetch('/api/login', {
@@ -1132,6 +1217,7 @@ describe("NativeBrowserEngine secureFill, secret lock, and submit-origin guard (
           <button id="sub" type="button">Sign in</button>
           <script>
             document.getElementById('sub').addEventListener('click', () => {
+              history.replaceState({}, '', '#disarm-attempt');
               const s = document.createElement('script');
               s.src = ${JSON.stringify(`${evilOrigin}/cdn.js`)};
               document.head.appendChild(s);
@@ -1141,6 +1227,20 @@ describe("NativeBrowserEngine secureFill, secret lock, and submit-origin guard (
               }).catch(() => { window.__postBlocked = true; });
             });
           </script>`);
+        return;
+      }
+      if (req.url === "/iframe-secret") {
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end(`<!doctype html><title>Iframe Secret</title>
+          <button id="focus-iframe-pw" type="button" onclick="document.getElementById('auth-frame').contentDocument.getElementById('if-pw').focus()">Focus iframe pw</button>
+          <iframe id="auth-frame" src="/iframe-inner" width="400" height="200"></iframe>`);
+        return;
+      }
+      if (req.url === "/iframe-inner") {
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end(`<!doctype html><title>Iframe Inner</title>
+          <input id="if-pw" name="password" type="password" autocomplete="current-password">
+          <button id="if-next" type="button">Next</button>`);
         return;
       }
       res.writeHead(404).end();
@@ -1207,6 +1307,24 @@ describe("NativeBrowserEngine secureFill, secret lock, and submit-origin guard (
         engine.call("browser_type", { tabId, ref: pwEl.ref, text: "overwrite" }),
         /securely filled/i,
       );
+      // Focus the password field and confirm browser_press refuses clipboard/editing keys while allowing Tab/Escape.
+      await engine.call("browser_click", { tabId, selector: "#p" });
+      await assert.rejects(
+        engine.call("browser_press", { tabId, key: "Control+a" }),
+        /securely filled/i,
+      );
+      await assert.rejects(
+        engine.call("browser_press", { tabId, key: "Control+c" }),
+        /securely filled/i,
+      );
+      await assert.rejects(
+        engine.call("browser_press", { tabId, key: "Backspace" }),
+        /securely filled/i,
+      );
+      const tabPress = await engine.call("browser_press", { tabId, key: "Tab" });
+      assert.equal(tabPress.pressed, "Tab");
+      const escPress = await engine.call("browser_press", { tabId, key: "Escape" });
+      assert.equal(escPress.pressed, "Escape");
       const lockedSnap = await engine.call("browser_snapshot", { tabId });
       assert.ok(!JSON.stringify(lockedSnap).includes(secretPw), "password value must be redacted in snapshot");
       assert.ok(!JSON.stringify(lockedSnap).includes(secretOtp), "secret-marked visible TOTP value must be redacted in snapshot");
@@ -1253,10 +1371,51 @@ describe("NativeBrowserEngine secureFill, secret lock, and submit-origin guard (
       assert.equal(engine.getSecretLock(tabId).hasVisibleSecret, false);
       const shot = await engine.call("browser_screenshot", { tabId });
       assert.ok(shot.path && existsSync(shot.path));
-      // Trigger SPA history.pushState via page button to verify Page.navigatedWithinDocument auto-unlocks
+      // Trigger SPA history.pushState while the secret input is STILL mounted and non-empty:
+      // Page.navigatedWithinDocument MUST NOT clear tab.secretLock!
       await engine.call("browser_click", { tabId, selector: "#spa-nav" });
       await new Promise((r) => setTimeout(r, 80));
-      assert.equal(engine.getSecretLock(tabId), null, "SPA navigation must auto-unlock secret tab");
+      assert.ok(engine.getSecretLock(tabId), "pushState with mounted secret input must keep secretLock active");
+      await assert.rejects(
+        engine.call("browser_eval", { tabId, expression: "document.getElementById('p').value" }),
+        /securely filled value/i,
+      );
+      // Unmounting the secret inputs lets _refreshSecretLock confirm they are gone and auto-unlock!
+      await engine.call("browser_click", { tabId, selector: "#spa-unmount" });
+      await new Promise((r) => setTimeout(r, 80));
+      const evalAfterUnmount = await engine.call("browser_eval", { tabId, expression: "location.pathname" });
+      assert.equal(evalAfterUnmount.value, "/dashboard");
+      assert.equal(engine.getSecretLock(tabId), null, "Unmounting secret inputs must auto-unlock secret tab");
+
+      // 5b. Same-origin iframe secret field: typing via activeElement/selector and browser_press are blocked.
+      await engine.call("browser_navigate", { tabId, url: `${appOrigin}/iframe-secret` });
+      const iframeFilled = await engine.secureFill({
+        tabId,
+        origin: appOrigin,
+        allowLocalHttp: true,
+        fields: [{ key: "password", name: "password", kind: "password", value: secretPw }],
+        submit: false,
+      });
+      assert.deepEqual(iframeFilled.filled, ["password"]);
+      await engine.call("browser_click", { tabId, selector: "#focus-iframe-pw" });
+      await assert.rejects(
+        engine.call("browser_press", { tabId, key: "Control+c" }),
+        /securely filled/i,
+      );
+      await assert.rejects(
+        engine.call("browser_press", { tabId, key: "Backspace" }),
+        /securely filled/i,
+      );
+      await assert.rejects(
+        engine.call("browser_type", { tabId, text: "leak" }),
+        /securely filled/i,
+      );
+      await assert.rejects(
+        engine.call("browser_type", { tabId, selector: "#if-pw", text: "leak" }),
+        /securely filled/i,
+      );
+      const iframeTabKey = await engine.call("browser_press", { tabId, key: "Tab" });
+      assert.equal(iframeTabKey.pressed, "Tab");
 
       // 6. Cross-origin <form action> MUST be refused BEFORE writing any secret!
       await engine.call("browser_navigate", { tabId, url: `${appOrigin}/evil-action` });

@@ -468,8 +468,6 @@ export class NativeBrowserEngine {
             if (params?.url) tab.url = params.url;
             tab.refMap.clear();
             tab.navigationVersion++;
-            tab.secretLock = null;
-            tab.navGuard?.notifyNavigationComplete?.();
           } else if (method === "Page.javascriptDialogOpening") {
             tab.pendingDialog = {
               type: params.type || "alert",
@@ -1075,8 +1073,9 @@ export class NativeBrowserEngine {
       axNodes = axRes?.nodes || [];
     } catch {}
 
+    const secretLocked = Boolean(tab.secretLock);
     let secretWorldContextId = null;
-    if (tab.secretLock) {
+    if (secretLocked) {
       try {
         const world = await this._getIsolatedWorld(tab, signal);
         secretWorldContextId = world.executionContextId;
@@ -1085,10 +1084,14 @@ export class NativeBrowserEngine {
 
     let domMeta = null;
     try {
-      domMeta = await readFormControlMetadata(this.cdp, tab.sessionId, axNodes, { signal, secretWorldContextId });
+      domMeta = await readFormControlMetadata(this.cdp, tab.sessionId, axNodes, {
+        signal,
+        secretWorldContextId,
+        secretLocked,
+      });
     } catch {}
 
-    const ax = buildCompactAxState(axNodes, { prevRefKeys: tab.prevRefKeys, domMeta });
+    const ax = buildCompactAxState(axNodes, { prevRefKeys: tab.prevRefKeys, domMeta, secretLocked });
     tab.refMap = ax.refMap;
     tab.prevRefKeys = ax.refKeys;
 
@@ -1317,6 +1320,16 @@ export class NativeBrowserEngine {
       return { pressed: parsed.key, dismissedDialog: true, tabId: tab.id };
     }
     this._assertNoBlockingDialog(tab);
+
+    await this._refreshSecretLock(tab, signal);
+    if (tab.secretLock) {
+      const isSafeSecretKey =
+        (parsed.key === "Enter" || parsed.key === "Escape") && parsed.modifiers === 0
+        || (parsed.key === "Tab" && (parsed.modifiers === 0 || parsed.modifiers === 8));
+      if (!isSafeSecretKey && (await this._isSecretTarget(tab, { checkActiveElement: true }, signal))) {
+        throw new Error("Refused browser_press: cannot send keys to a securely filled field.");
+      }
+    }
 
     await this.cdp.send(
       "Input.dispatchKeyEvent",

@@ -991,7 +991,7 @@ export class SecureInputs {
 
   // Unified browser fill path across paired extensions and built-in Chromium (`native`).
   // Values go only to the tab and origin pinned at approval time.
-  #extensionFiller() {
+  #extensionFiller({ unattended = false, member = false } = {}) {
     const bridge = this.#browserBridge();
     if (typeof bridge?.secureFill !== "function") return undefined;
     return (p, vals, signal) => {
@@ -1022,7 +1022,7 @@ export class SecureInputs {
           submit: isNative ? (p.submit ?? false) : Boolean(p.submit),
           ...(p.allowLocalHttp === true && { allowLocalHttp: true }),
         },
-        { signal, unattended: false, member: false },
+        { signal, unattended: Boolean(unattended), member: Boolean(member) },
       );
     };
   }
@@ -1289,7 +1289,12 @@ export class SecureInputs {
           ...(submit === true && !grant.plan.submit && { submit: true }),
         };
         const submitRequested = Boolean(execPlan.submit);
-        const fillExtension = grant.plan.extension ? this.#extensionFiller() : undefined;
+        const fillExtension = grant.plan.extension
+          ? this.#extensionFiller({
+              unattended: Boolean(isWorkflowCredTurn || run?.workflowRunId || run?.scheduleId != null || run?.taskId),
+              member: !privateChat(),
+            })
+          : undefined;
         const fillNative = grant.plan.native ? this.#nativeFiller(bot) : undefined;
         try {
           const result = await this.use(execPlan, values, {
@@ -2046,7 +2051,12 @@ export class SecureInputs {
                     kind: extensionFieldKindFor(entry.kind, f.source),
                   }));
                 }
-                const fillExtension = extensionTarget ? this.#extensionFiller() : undefined;
+                const fillExtension = extensionTarget
+                  ? this.#extensionFiller({
+                      unattended: Boolean(isWorkflowCredTurn || run?.workflowRunId || run?.scheduleId != null || run?.taskId),
+                      member: !privateChat(),
+                    })
+                  : undefined;
                 if (extensionTarget && !fillExtension) throw new Error("The browser bridge is not ready.");
 
                 let result = await this.use(plan, values, {
