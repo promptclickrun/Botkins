@@ -7,7 +7,7 @@
 // steady stream: the microphone when it is open, and silence of the same length while the agent's
 // sound plays (and for its echo after) or, in push to talk, while the button is up. Its own turn
 // taking then hears the person stop and answers.
-import { MicGate, pcmMs } from "./input";
+import { MicGate, micGateOptionsFor, pcmMs } from "./input";
 import { type Connect, type DuplexLike, LiveBase, obj, OPEN, OutputLevel, parseJson, type SocketLike, str, type ToolRunner } from "./types";
 
 export type ElevenLabsSession = { url: string; init: Record<string, unknown>; input: { sampleRate: number }; output: { sampleRate: number } };
@@ -45,7 +45,7 @@ export class ElevenLabsTransport extends LiveBase {
   ) {
     super(runTool);
     this.rates = { input: session.input.sampleRate, output: session.output.sampleRate };
-    this.gate = new MicGate("conversation", now, "silence");
+    this.gate = new MicGate("conversation", now, "silence", micGateOptionsFor(audio));
     this.clock = now;
   }
 

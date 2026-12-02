@@ -335,10 +335,19 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
     guard self.voiceSession == sessionId,
           let pcm = Data(base64Encoded: base64), !pcm.isEmpty,
           let session = self.session, session.isReachable else { return }
-    self.outputSequence &+= 1
-    let packet = WatchAudioPacket(kind: .output, sessionId: sessionId, sampleRate: self.outputRate, sequence: self.outputSequence, pcm: pcm)
-    guard let data = packet.data() else { return }
-    sendOutputPacket(data, over: session, sessionId: sessionId)
+    // Keep each WatchConnectivity binary packet well below the ~65 KB payload ceiling.
+    let maxChunkBytes = 12_288
+    var offset = 0
+    while offset < pcm.count {
+      let end = min(offset + maxChunkBytes, pcm.count)
+      let slice = offset == 0 && end == pcm.count ? pcm : Data(pcm[offset..<end])
+      self.outputSequence &+= 1
+      let packet = WatchAudioPacket(kind: .output, sessionId: sessionId, sampleRate: self.outputRate, sequence: self.outputSequence, pcm: slice)
+      if let data = packet.data() {
+        sendOutputPacket(data, over: session, sessionId: sessionId)
+      }
+      offset = end
+    }
   }
 
   func flush(_ sessionId: String) {
@@ -412,6 +421,7 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
 
   func rtcFlush(_ sessionId: String) {
     guard self.rtc?.sessionId == sessionId else { return }
+    self.rtc?.flush()
     self.flushAudio(sessionId: sessionId)
   }
 

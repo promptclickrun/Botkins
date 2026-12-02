@@ -4,13 +4,21 @@ import WatchConnectivity
 
 @MainActor
 final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
+  private static let snapshotCacheKey = "botkins.watch.snapshot.v1"
+  private static let connectGraceSeconds: Double = 5.0
+
   @Published private(set) var snapshot = WatchSnapshot.empty
   @Published private(set) var reachable = false
   @Published private(set) var paired = false
+  @Published private(set) var connecting = true
   @Published private(set) var issue: String?
   @Published private(set) var localVoice: WatchVoice?
 
   @Published private(set) var audioPaused = false
+  private var activated = false
+  private var pendingRefresh = false
+  private var connectGrace: Task<Void, Never>?
+  private var pendingVoiceStart: (chatId: String?, task: Task<Void, Never>)?
   private var resuming: Task<Void, Never>?
   private var engine: WatchVoiceEngine?
   private var interruptibleAttempt: UUID?
@@ -19,6 +27,7 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
   private var activeSessionId: String?
   private var activeRates: (input: Int, output: Int)?
   private var lastLevelAt = Date.distantPast
+  private var lastSentOutputActive = false
   private var disconnect: Task<Void, Never>?
   private var mediaServicesLost = false
   private var mediaServicesResetCount: UInt64 = 0
@@ -29,6 +38,9 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
 
   override init() {
     super.init()
+    if let cached = Self.loadCachedSnapshot() {
+      snapshot = cached
+    }
     let center = NotificationCenter.default
     mediaObservers = [
       center.addObserver(forName: AVAudioSession.mediaServicesWereLostNotification, object: nil, queue: nil) { [weak self] _ in
@@ -39,9 +51,11 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
       },
     ]
     if WCSession.isSupported() {
+      beginConnectGrace()
       WCSession.default.delegate = self
       WCSession.default.activate()
     } else {
+      connecting = false
       issue = "Watch communication is unavailable."
     }
   }
@@ -52,8 +66,57 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
     }
   }
 
-  func refresh() {
-    send(["command": "refresh"])
+  private static func loadCachedSnapshot() -> WatchSnapshot? {
+    guard let data = UserDefaults.standard.data(forKey: snapshotCacheKey),
+          let decoded = try? JSONDecoder().decode(WatchSnapshot.self, from: data),
+          decoded.version == watchProtocolVersion,
+          decoded.bot != nil else { return nil }
+    // Use revision 0 on the cold-restored disk copy so the first live snapshot from the iPhone
+    // always updates it while preserving the cached Botkin if the iPhone is still hydrating.
+    return decoded.withIdleVoice(revision: 0)
+  }
+
+  private static func saveCachedSnapshot(_ snapshot: WatchSnapshot) {
+    guard snapshot.bot != nil,
+          let data = try? JSONEncoder().encode(snapshot.withIdleVoice()) else { return }
+    UserDefaults.standard.set(data, forKey: snapshotCacheKey)
+  }
+
+  private static func clearCachedSnapshot() {
+    UserDefaults.standard.removeObject(forKey: snapshotCacheKey)
+  }
+
+  private func beginConnectGrace() {
+    guard !reachable else {
+      connecting = false
+      return
+    }
+    connecting = true
+    connectGrace?.cancel()
+    connectGrace = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(Self.connectGraceSeconds))
+      guard !Task.isCancelled, let self else { return }
+      self.connectGrace = nil
+      if !self.reachable { self.connecting = false }
+    }
+  }
+
+  func handleSceneActive() {
+    guard WCSession.isSupported() else { return }
+    if !reachable { beginConnectGrace() }
+    refresh(silent: true)
+  }
+
+  func refresh(silent: Bool = false) {
+    guard activated && reachable else {
+      pendingRefresh = true
+      if !silent && !connecting {
+        // Let the inline status indicator show "Phone unavailable" without popping a voice alert.
+      }
+      return
+    }
+    pendingRefresh = false
+    send(["command": "refresh"], silent: silent)
   }
 
   func openOnPhone() {
@@ -64,6 +127,7 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
   /// `chatId`: talk in a session picked on the Watch. Neither: a new chat with the primary Botkin.
   func startVoice(chatId: String? = nil) {
     issue = nil
+    cancelPendingVoiceStart()
     Task { [weak self] in
       guard await AVAudioApplication.requestRecordPermission() else {
         self?.issue = "Allow microphone access to talk on your Watch."
@@ -79,14 +143,47 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
         problem: nil,
         level: 0
       )
-      var command: [String: Any] = ["command": "startVoice"]
-      if let chatId { command["chatId"] = chatId } else { command["fresh"] = true }
-      self.send(command, onFailure: { [weak self] in
-        if self?.activeSessionId == nil, self?.localVoice?.status == "connecting" {
-          self?.localVoice = nil
+      if self.activated && self.reachable {
+        self.sendStartVoiceCommand(chatId: chatId)
+      } else if self.connecting || !self.activated {
+        // WatchConnectivity is still activating/waking the iPhone; hold the start command briefly
+        // and send it as soon as reachability comes up.
+        let waitTask = Task { @MainActor [weak self] in
+          try? await Task.sleep(for: .seconds(Self.connectGraceSeconds))
+          guard !Task.isCancelled, let self, self.pendingVoiceStart != nil else { return }
+          self.pendingVoiceStart = nil
+          if self.activated && self.reachable {
+            self.sendStartVoiceCommand(chatId: chatId)
+          } else {
+            if self.activeSessionId == nil, self.localVoice?.status == "connecting" {
+              self.localVoice = nil
+            }
+            self.issue = "Phone unavailable"
+          }
         }
-      })
+        self.pendingVoiceStart = (chatId, waitTask)
+      } else {
+        if self.activeSessionId == nil, self.localVoice?.status == "connecting" {
+          self.localVoice = nil
+        }
+        self.issue = "Phone unavailable"
+      }
     }
+  }
+
+  private func cancelPendingVoiceStart() {
+    pendingVoiceStart?.task.cancel()
+    pendingVoiceStart = nil
+  }
+
+  private func sendStartVoiceCommand(chatId: String?) {
+    var command: [String: Any] = ["command": "startVoice"]
+    if let chatId { command["chatId"] = chatId } else { command["fresh"] = true }
+    send(command, onFailure: { [weak self] in
+      if self?.activeSessionId == nil, self?.localVoice?.status == "connecting" {
+        self?.localVoice = nil
+      }
+    })
   }
 
   func mute(_ value: Bool) {
@@ -108,13 +205,14 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
   }
 
   func endVoice() {
-    send(["command": "endVoice"])
+    cancelPendingVoiceStart()
+    send(["command": "endVoice"], silent: true)
     stopAudio(nil)
   }
 
-  private func send(_ message: [String: Any], onFailure: (() -> Void)? = nil) {
-    guard reachable else {
-      issue = "Phone unavailable"
+  private func send(_ message: [String: Any], silent: Bool = false, onFailure: (() -> Void)? = nil) {
+    guard activated && reachable else {
+      if !silent { issue = "Phone unavailable" }
       onFailure?()
       return
     }
@@ -125,7 +223,7 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
     // reliably and hold the delivery until the iPhone's WCSessionDelegate processes the message.
     WCSession.default.sendMessage(envelope, replyHandler: { _ in }) { [weak self] _ in
       Task { @MainActor in
-        self?.issue = "Phone unavailable"
+        if !silent { self?.issue = "Phone unavailable" }
         onFailure?()
       }
     }
@@ -133,13 +231,17 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
 
   private func acceptSnapshot(_ value: Any?) {
     guard let text = value as? String, let data = text.data(using: .utf8) else { return }
-    guard let next = try? JSONDecoder().decode(WatchSnapshot.self, from: data) else { return }
-    if next.version != watchProtocolVersion {
+    guard let decoded = try? JSONDecoder().decode(WatchSnapshot.self, from: data) else { return }
+    if decoded.version != watchProtocolVersion {
       issue = "Update Botkins on your phone or Watch"
       return
     }
-    guard next.revision >= snapshot.revision else { return }
+    guard decoded.revision >= snapshot.revision else { return }
+    let next = decoded.mergingHydrated(from: snapshot)
     snapshot = next
+    if next.bot != nil {
+      Self.saveCachedSnapshot(next)
+    }
     issue = nil
     if !next.voice.active, activeSessionId != nil {
       stopAudio(next.voice.problem)
@@ -158,9 +260,11 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
     if let text = message["snapshot"] { acceptSnapshot(text) }
     switch message["kind"] as? String {
     case "clear":
+      cancelPendingVoiceStart()
       stopAudio(nil)
       activeSessionId = nil
       localVoice = nil
+      Self.clearCachedSnapshot()
       snapshot = .empty
     case "voiceStarted":
       // Older iPhones send a one-way request.
@@ -356,6 +460,7 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
     activeRates = nil
     inputSequence = 0
     outputSequence = 0
+    lastSentOutputActive = false
   }
 
   private func sendAudio(_ pcm: Data, rate: UInt32, sessionId: String) {
@@ -375,8 +480,17 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
   }
 
   private func sendOutputLevel(_ level: Double, sessionId: String) {
-    guard reachable, Date().timeIntervalSince(lastLevelAt) >= 0.12 else { return }
-    lastLevelAt = Date()
+    guard reachable, activeSessionId == sessionId else { return }
+    let clamped = max(0, min(level, 1))
+    let active = clamped > 0.02
+    // Avoid spamming 0.0 level messages over WatchConnectivity while the speaker is idle; send one
+    // trailing 0.0 immediately when playback drops to silence so the iPhone updates its status.
+    if !active && !lastSentOutputActive { return }
+    let now = Date()
+    if active && lastSentOutputActive && now.timeIntervalSince(lastLevelAt) < 0.12 { return }
+    lastLevelAt = now
+    lastSentOutputActive = active
+    let reported = active ? clamped : 0
     if let voice = localVoice ?? (snapshot.voice.sessionId == sessionId ? snapshot.voice : nil) {
       localVoice = WatchVoice(
         status: voice.status,
@@ -385,11 +499,11 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
         muted: voice.muted,
         push: voice.push,
         problem: voice.problem,
-        level: max(0, min(level, 1))
+        level: reported
       )
     }
     WCSession.default.sendMessage(
-      ["kind": "outputLevel", "sessionId": sessionId, "level": max(0, min(level, 1))],
+      ["kind": "outputLevel", "sessionId": sessionId, "level": reported],
       replyHandler: nil,
       errorHandler: nil
     )
@@ -440,9 +554,13 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
   // WatchConnectivity delivers delegate callbacks on its own serial queue.
   nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
     Task { @MainActor in
-      updateReachability(session)
+      activated = activationState == .activated
       accept(session.receivedApplicationContext)
-      if let error { issue = error.localizedDescription }
+      updateReachability(session)
+      if let error {
+        connecting = false
+        issue = error.localizedDescription
+      }
     }
   }
 
@@ -456,8 +574,18 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
     disconnect?.cancel()
     disconnect = nil
     if reachable {
+      connectGrace?.cancel()
+      connectGrace = nil
+      connecting = false
       issue = nil
-      refresh()
+      if let waiting = pendingVoiceStart {
+        pendingVoiceStart = nil
+        waiting.task.cancel()
+        sendStartVoiceCommand(chatId: waiting.chatId)
+      }
+      if pendingRefresh || activeSessionId == nil {
+        refresh(silent: true)
+      }
       return
     }
     guard activeSessionId != nil else { return }

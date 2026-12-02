@@ -12,6 +12,7 @@ type WatchEvents = {
 type Listener = { [Key in EventName]: Set<(event: WatchEvents[Key]) => void> };
 
 export class WatchAudioEndpoint implements DuplexLike {
+  readonly noEchoCancel = true;
   private listeners: Listener = { frame: new Set(), output: new Set(), interrupted: new Set() };
   private native: { remove(): void }[] = [];
   private running = false;

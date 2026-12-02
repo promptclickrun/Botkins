@@ -30,6 +30,8 @@ export type Connect = (url: string, protocols?: string[], headers?: Record<strin
 /** The part of `DuplexAudio` (modules/botkins-audio) a transport uses. */
 export type AudioFrame = { data: string; level: number };
 export type DuplexLike = {
+  /** True when the hardware endpoint lacks acoustic echo cancellation (Apple Watch built-in speaker). */
+  readonly noEchoCancel?: boolean;
   start(options: { inputRate: number; outputRate: number; speaker?: boolean }): Promise<void>;
   play(base64: string): void;
   flush(): void;

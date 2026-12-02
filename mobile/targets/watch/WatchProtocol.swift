@@ -26,6 +26,42 @@ struct WatchSnapshot: Codable {
     if bot?.id == id { return bot }
     return bots?.first { $0.id == id }
   }
+
+  func withIdleVoice(revision: Int64? = nil) -> WatchSnapshot {
+    WatchSnapshot(
+      version: version,
+      revision: revision ?? self.revision,
+      at: at,
+      computer: computer,
+      bot: bot,
+      bots: bots,
+      sessions: sessions,
+      chat: chat,
+      voice: WatchVoice(status: "idle", sessionId: nil, chatId: nil, muted: false, push: voice.push, problem: nil, level: 0)
+    )
+  }
+
+  /// Preserves cached Botkin/session state when an incoming snapshot from a cold background iPhone
+  /// wake carries the same paired computer before the computer's bots have finished syncing.
+  func mergingHydrated(from previous: WatchSnapshot) -> WatchSnapshot {
+    guard bot == nil,
+          let currentComputer = computer,
+          let previousBot = previous.bot,
+          previous.computer?.id == currentComputer.id else {
+      return self
+    }
+    return WatchSnapshot(
+      version: version,
+      revision: revision,
+      at: at,
+      computer: currentComputer,
+      bot: previousBot,
+      bots: bots ?? previous.bots,
+      sessions: sessions ?? previous.sessions,
+      chat: chat ?? previous.chat,
+      voice: voice
+    )
+  }
 }
 
 struct WatchSessionRow: Codable, Identifiable {

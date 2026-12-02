@@ -6,6 +6,14 @@ import WebRTC
 
 final class WatchRTCAudioDevice: NSObject, RTCAudioDevice {
   private static let rate: Double = 24_000
+  /// Batch 3 x 20 ms playout frames (60 ms, 2,880 bytes) per WatchConnectivity packet to cut
+  /// Bluetooth message overhead by 3x while keeping latency low.
+  private static let playoutBatchFrames = 3
+  /// Keep transmitting up to 6 trailing 20 ms quiet frames (120 ms) after playout goes silent so
+  /// word endings never clip, then stay silent until audio resumes.
+  private static let playoutSilentTailFrames = 6
+  private static let playoutSilenceFloor = 0.002
+
   private let queue = DispatchQueue(label: "app.botkins.watch.webrtc-audio")
   private let onPlayout: (Data) -> Void
   private let onLevel: (Double, Double) -> Void
@@ -17,9 +25,11 @@ final class WatchRTCAudioDevice: NSObject, RTCAudioDevice {
   private var initialized = false
   private var inputOpen = true
   private var inputBuffer = Data()
+  private var playoutBatch = Data()
+  private var playoutActive = false
+  private var silentPlayoutFrames = 0
   private var inputLevel = 0.0
   private var outputLevel = 0.0
-  private var loudFrames = 0
 
   init(
     onPlayout: @escaping (Data) -> Void,
@@ -39,6 +49,15 @@ final class WatchRTCAudioDevice: NSObject, RTCAudioDevice {
     }
   }
 
+  func flushPlayout() {
+    queue.async {
+      self.playoutBatch.removeAll(keepingCapacity: true)
+      self.playoutActive = false
+      self.silentPlayoutFrames = 0
+      self.outputLevel = 0
+    }
+  }
+
   func recorded(_ pcm: Data) {
     queue.async {
       guard self.initialized, self.recording, !pcm.isEmpty else { return }
@@ -52,15 +71,9 @@ final class WatchRTCAudioDevice: NSObject, RTCAudioDevice {
       let mic = Self.level(pcm)
       self.inputLevel = mic
       self.onLevel(mic, self.outputLevel)
-      if self.outputLevel > 0.02 && mic >= max(0.2, self.outputLevel * 3) {
-        self.loudFrames += 1
-        if self.loudFrames >= 3 {
-          self.loudFrames = 0
-          self.onInterrupt()
-        }
-      } else {
-        self.loudFrames = 0
-      }
+      // Do not trigger amplitude-based auto-interrupt here: Apple Watch built-in speaker has no
+      // hardware AEC, and iPhone playout level is out of phase with Watch mic bleed over Bluetooth,
+      // causing false self-interrupts mid-sentence. Explicit tap-to-interrupt on Watch handles it.
     }
   }
 
@@ -121,7 +134,36 @@ final class WatchRTCAudioDevice: NSObject, RTCAudioDevice {
     let output = Self.level(data)
     outputLevel = output
     onLevel(inputLevel, output)
-    onPlayout(data)
+    let batchTarget = bytes * Self.playoutBatchFrames
+    if output > Self.playoutSilenceFloor {
+      playoutActive = true
+      silentPlayoutFrames = 0
+      playoutBatch.append(data)
+      if playoutBatch.count >= batchTarget {
+        let packet = playoutBatch
+        playoutBatch = Data()
+        playoutBatch.reserveCapacity(batchTarget)
+        onPlayout(packet)
+      }
+    } else if playoutActive {
+      silentPlayoutFrames += 1
+      if silentPlayoutFrames <= Self.playoutSilentTailFrames {
+        playoutBatch.append(data)
+        if playoutBatch.count >= batchTarget {
+          let packet = playoutBatch
+          playoutBatch = Data()
+          playoutBatch.reserveCapacity(batchTarget)
+          onPlayout(packet)
+        }
+      } else {
+        if !playoutBatch.isEmpty {
+          let packet = playoutBatch
+          playoutBatch = Data()
+          onPlayout(packet)
+        }
+        playoutActive = false
+      }
+    }
   }
 
   private static func level(_ data: Data) -> Double {
@@ -165,6 +207,9 @@ final class WatchRTCAudioDevice: NSObject, RTCAudioDevice {
       timer?.cancel()
       timer = nil
       inputBuffer.removeAll()
+      playoutBatch.removeAll()
+      playoutActive = false
+      silentPlayoutFrames = 0
       delegate = nil
       initialized = false
       return true
@@ -186,6 +231,9 @@ final class WatchRTCAudioDevice: NSObject, RTCAudioDevice {
   func stopPlayout() -> Bool {
     queue.sync {
       playing = false
+      playoutBatch.removeAll()
+      playoutActive = false
+      silentPlayoutFrames = 0
       stopTimerWhenIdle()
       return true
     }

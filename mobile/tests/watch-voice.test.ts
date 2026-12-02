@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { ECHO_TAIL_MS, MicGate, micGateOptionsFor, WATCH_ECHO_TAIL_MS } from "../src/features/voice/live/input";
 import { WatchRTCTransport } from "../src/features/voice/live/watch-rtc";
 import type { WatchRtcLike } from "../src/features/voice/live/types";
 import { planFor } from "../src/features/voice/live";
@@ -256,3 +257,62 @@ test("startWatchVoice acquires the hold and refreshes the link even with a cache
   assert.match(watchVoiceState().problem ?? "", /can't be reached/);
   assert.deepEqual(events, ["hold:watch", "syncForPush", "release:watch"]);
 });
+
+test("MicGate for no-AEC Watch disables amplitude barge-in, uses WATCH_ECHO_TAIL_MS, and preserves options across withMode", () => {
+  let now = 1_000;
+  const options = micGateOptionsFor({ noEchoCancel: true });
+  assert.deepEqual(options, { echoTailMs: WATCH_ECHO_TAIL_MS, allowBargeIn: false });
+  assert.equal(micGateOptionsFor({ noEchoCancel: false }), undefined);
+
+  const gate = new MicGate("conversation", () => now, "drop", options);
+  gate.playing(true);
+  // Repeated loud speaker bleed frames must never trigger amplitude barge-in on Watch.
+  for (let i = 0; i < 12; i++) {
+    now += 40;
+    const decision = gate.frame(`loud-${i}`, 0.9);
+    assert.deepEqual(decision, { send: [], barge: false });
+  }
+  gate.playing(false);
+  // Still closed past the normal iPhone ECHO_TAIL_MS (400ms), open after WATCH_ECHO_TAIL_MS (850ms).
+  now += ECHO_TAIL_MS + 50;
+  assert.equal(gate.open(), false);
+  assert.ok((gate.wait() ?? 0) > 0);
+  now += WATCH_ECHO_TAIL_MS - ECHO_TAIL_MS;
+  assert.equal(gate.open(), true);
+
+  // withMode preserves no-AEC options, and explicit cut() still opens immediately.
+  const preserved = gate.withMode("push").withMode("conversation");
+  preserved.playing(true);
+  assert.deepEqual(preserved.frame("bleed", 0.95), { send: [], barge: false });
+  preserved.cut();
+  assert.equal(preserved.open(), true);
+});
+
+test("WatchRTCTransport holds the Watch mic closed for the extended echo tail and re-arms on late output levels", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const rtc = new FakeWatchRTC();
+  const transport = new WatchRTCTransport(
+    rtc,
+    async () => ({ id: "codex-tail", kind: "webrtc", sdp: "v=0 answer" }),
+    async () => "",
+  );
+  await transport.start();
+  t.mock.timers.tick(5);
+  assert.equal(rtc.inputs.at(-1), true);
+
+  rtc.message({ type: "output_audio_buffer.started" });
+  assert.equal(rtc.inputs.at(-1), false);
+  rtc.message({ type: "output_audio_buffer.stopped" });
+  // Still closed at the normal phone tail (400ms + 50ms).
+  t.mock.timers.tick(ECHO_TAIL_MS + 50);
+  assert.equal(rtc.inputs.at(-1), false);
+  // Late output audio level extends the echo tail rather than reopening mid-echo.
+  rtc.level(0.05, 0.35);
+  t.mock.timers.tick(WATCH_ECHO_TAIL_MS - 100);
+  assert.equal(rtc.inputs.at(-1), false);
+  // Opens cleanly once the extended tail expires.
+  t.mock.timers.tick(150);
+  assert.equal(rtc.inputs.at(-1), true);
+  transport.end();
+});
+

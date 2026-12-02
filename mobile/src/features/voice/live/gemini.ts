@@ -4,7 +4,7 @@
 // While the bot's sound plays (and for its echo after) the microphone is not sent (input.ts). Push
 // to talk turns Gemini's own activity detection off and marks the person's turn with `activityStart`
 // and `activityEnd` (the Live API capabilities page, "Disabling automatic VAD").
-import { type InputMode, MicGate, pcmMs, RELEASE_TAIL_MS } from "./input";
+import { type InputMode, MicGate, micGateOptionsFor, pcmMs, RELEASE_TAIL_MS } from "./input";
 import { type Connect, type DuplexLike, LiveBase, obj, OPEN, OutputLevel, parseJson, type SocketLike, str, type ToolRunner } from "./types";
 
 export type GeminiSession = { url: string; setup: Record<string, unknown>; input: { sampleRate: number }; output: { sampleRate: number } };
@@ -58,7 +58,7 @@ export class GeminiTransport extends LiveBase {
     now: () => number = Date.now,
   ) {
     super(runTool);
-    this.gate = new MicGate("conversation", now);
+    this.gate = new MicGate("conversation", now, "drop", micGateOptionsFor(audio));
     this.clock = now;
   }
 

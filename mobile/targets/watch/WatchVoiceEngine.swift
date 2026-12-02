@@ -27,6 +27,10 @@ extension NSError {
 }
 
 final class WatchVoiceEngine {
+  private static let maxQueuedPlaybackSeconds: Double = 20.0
+  private static let targetScheduledSeconds: Double = 0.40
+  private static let builtInSpeakerEchoTail: TimeInterval = 0.65
+
   private let queue = DispatchQueue(label: "app.botkins.watch.voice")
   private let sendFrame: (Data, UInt32) -> Void
   private let reportLevel: (Double) -> Void
@@ -37,7 +41,11 @@ final class WatchVoiceEngine {
   private var inputFormat: AVAudioFormat?
   private var outputFormat: AVAudioFormat?
   private var pending = Data()
-  private var queuedFrames = 0
+  private var playbackQueue: [Data] = []
+  private var playbackQueueBytes = 0
+  private var scheduledFrames = 0
+  private var playbackGeneration: UInt64 = 0
+  private var echoTailUntil = Date.distantPast
   private var observer: NSObjectProtocol?
   private(set) var running = false
 
@@ -83,6 +91,11 @@ final class WatchVoiceEngine {
       self.inputFormat = wire
       self.outputFormat = output
       self.pending.removeAll()
+      self.playbackQueue.removeAll()
+      self.playbackQueueBytes = 0
+      self.scheduledFrames = 0
+      self.playbackGeneration &+= 1
+      self.echoTailUntil = .distantPast
       engine.connect(player, to: engine.mainMixerNode, format: output)
       engine.inputNode.installTap(onBus: 0, bufferSize: AVAudioFrameCount(source.sampleRate * 0.04), format: source) { [weak self] buffer, _ in
         self?.heard(buffer, source: source, wire: wire, converter: converter)
@@ -114,7 +127,11 @@ final class WatchVoiceEngine {
       player?.stop()
       engine?.pause()
       pending.removeAll()
-      queuedFrames = 0
+      playbackQueue.removeAll()
+      playbackQueueBytes = 0
+      scheduledFrames = 0
+      playbackGeneration &+= 1
+      echoTailUntil = .distantPast
     }
   }
 
@@ -124,41 +141,46 @@ final class WatchVoiceEngine {
       try engine.start()
       player?.play()
       running = true
+      drainPlaybackQueueLocked()
     }
   }
 
   func play(_ data: Data) {
     queue.async { [self] in
       guard self.running,
-            let player = self.player,
             let format = self.outputFormat,
-            !data.isEmpty else { return }
-      let count = data.count / 2
-      guard count > 0,
-            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
-            let channel = buffer.floatChannelData?[0] else { return }
-      let maximum = Int(format.sampleRate * 0.7)
-      guard self.queuedFrames + count <= maximum else { return }
-      data.withUnsafeBytes { raw in
-        let values = raw.bindMemory(to: Int16.self)
-        for index in 0..<count { channel[index] = Float(Int16(littleEndian: values[index])) / 32768.0 }
+            data.count >= 2 else { return }
+      // Even-align PCM16 byte length.
+      let aligned = data.count & ~1
+      guard aligned > 0 else { return }
+      let chunk = aligned == data.count ? data : data.prefix(aligned)
+      let maxBytes = Int(format.sampleRate * Self.maxQueuedPlaybackSeconds) * 2
+      if self.playbackQueueBytes + chunk.count > maxBytes {
+        // Drop oldest unscheduled audio only if the queue somehow exceeds 20s.
+        while !self.playbackQueue.isEmpty && self.playbackQueueBytes + chunk.count > maxBytes {
+          let dropped = self.playbackQueue.removeFirst()
+          self.playbackQueueBytes = max(0, self.playbackQueueBytes - dropped.count)
+        }
       }
-      buffer.frameLength = AVAudioFrameCount(count)
-      self.queuedFrames += count
-      player.scheduleBuffer(buffer) { [weak self] in
-        guard let self else { return }
-        self.queue.async { self.queuedFrames = max(0, self.queuedFrames - count) }
-      }
-      if !player.isPlaying { player.play() }
+      self.playbackQueue.append(chunk)
+      self.playbackQueueBytes += chunk.count
+      self.echoTailUntil = Date().addingTimeInterval(Self.builtInSpeakerEchoTail)
+      self.drainPlaybackQueueLocked()
     }
   }
 
   func flush() {
     queue.async {
       guard self.running else { return }
+      self.playbackGeneration &+= 1
       self.player?.stop()
       self.player?.play()
-      self.queuedFrames = 0
+      self.playbackQueue.removeAll()
+      self.playbackQueueBytes = 0
+      self.scheduledFrames = 0
+      self.pending.removeAll()
+      // User explicitly interrupted or pressed push-to-talk: open the mic immediately.
+      self.echoTailUntil = .distantPast
     }
   }
 
@@ -187,7 +209,55 @@ final class WatchVoiceEngine {
     self.outputFormat = nil
     self.inputFormat = nil
     pending.removeAll()
-    queuedFrames = 0
+    playbackQueue.removeAll()
+    playbackQueueBytes = 0
+    scheduledFrames = 0
+    playbackGeneration &+= 1
+    echoTailUntil = .distantPast
+  }
+
+  private func drainPlaybackQueueLocked() {
+    guard running, let player, let format = outputFormat else { return }
+    let targetFrames = max(Int(format.sampleRate * Self.targetScheduledSeconds), 2048)
+    let gen = playbackGeneration
+    while !playbackQueue.isEmpty && scheduledFrames < targetFrames {
+      let data = playbackQueue.removeFirst()
+      playbackQueueBytes = max(0, playbackQueueBytes - data.count)
+      let count = data.count / 2
+      guard count > 0,
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
+            let channel = buffer.floatChannelData?[0] else { continue }
+      data.withUnsafeBytes { raw in
+        let values = raw.bindMemory(to: Int16.self)
+        for index in 0..<count { channel[index] = Float(Int16(littleEndian: values[index])) / 32768.0 }
+      }
+      buffer.frameLength = AVAudioFrameCount(count)
+      scheduledFrames += count
+      player.scheduleBuffer(buffer) { [weak self] in
+        guard let self else { return }
+        self.queue.async {
+          guard self.playbackGeneration == gen else { return }
+          self.scheduledFrames = max(0, self.scheduledFrames - count)
+          self.drainPlaybackQueueLocked()
+          if self.scheduledFrames == 0 && self.playbackQueue.isEmpty {
+            self.echoTailUntil = Date().addingTimeInterval(Self.builtInSpeakerEchoTail)
+          }
+        }
+      }
+    }
+    if scheduledFrames > 0 && !player.isPlaying { player.play() }
+  }
+
+  private static func isUsingBuiltInSpeaker() -> Bool {
+    let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+    if outputs.isEmpty { return true }
+    return outputs.allSatisfy { $0.portType == .builtInSpeaker || $0.portType == .builtInReceiver }
+  }
+
+  private func shouldSuppressMicForSpeakerBleedLocked() -> Bool {
+    guard Self.isUsingBuiltInSpeaker() else { return false }
+    if scheduledFrames > 0 || !playbackQueue.isEmpty { return true }
+    return Date() < echoTailUntil
   }
 
   private func heard(_ buffer: AVAudioPCMBuffer, source: AVAudioFormat, wire: AVAudioFormat, converter: AVAudioConverter) {
@@ -211,6 +281,14 @@ final class WatchVoiceEngine {
     let data = Data(bytes: samples, count: bytes)
     queue.async {
       guard self.running else { return }
+      // Watch's built-in speaker has no hardware AEC (VoiceProcessingIO crashes mediaserverd on
+      // watchOS). Suppress uplink mic packets while the Watch speaker is playing and during its
+      // short acoustic echo tail so speaker bleed cannot trigger false self-interruptions or
+      // compete with downlink playback over WatchConnectivity Bluetooth.
+      if self.shouldSuppressMicForSpeakerBleedLocked() {
+        self.pending.removeAll(keepingCapacity: true)
+        return
+      }
       self.pending.append(data)
       let piece = Int(wire.sampleRate * 0.04) * 2
       while self.pending.count >= piece {
