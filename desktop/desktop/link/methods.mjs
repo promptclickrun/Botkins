@@ -51,6 +51,13 @@ export const MARKET_V2_METHODS = [
   "market.catalog", "market.skillImage", "market.skillPreview", "market.skillInstall",
   "market.packPreview", "market.packInstall", "market.templatePreview", "market.templateInstall",
 ];
+/** Signed Marketplace A2UI recipes ("a2ui-recipes-market-v1", desktop/recipe-market-host.mjs). */
+export const RECIPE_MARKET_METHODS = [
+  "market.recipeList",
+  "market.recipePreview",
+  "market.recipeInstall",
+  "market.recipeUninstall",
+];
 /** Agent templates in a marketplace ("agent-templates-v1", docs/agent-templates.md): reads only. */
 export const AGENT_METHODS = ["agents.browse", "agents.template"];
 
@@ -188,6 +195,8 @@ export const REMOTE_METHODS = new Set([
   "skills.upload", "skills.saveScript", "skills.readScript", "skillsCatalog.search", "skillsCatalog.preview", "skillsCatalog.install", "skillsCatalog.featured",
   // Marketplace format version 2 ("marketplace-v2-v1"): catalog skills, packs and version 3 templates
   ...MARKET_V2_METHODS,
+  // Signed Marketplace A2UI recipes ("a2ui-recipes-market-v1")
+  ...RECIPE_MARKET_METHODS,
   ...MCP_CATALOG_METHODS,
   ...PI_PACKAGE_METHODS,
   ...COMPOSIO_METHODS,
@@ -797,7 +806,7 @@ export function remoteArgs(method, args, { deviceId, uploads } = {}) {
       return next;
     }
   }
-  return fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? spaceArgs(method, args) ?? args;
+  return fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? spaceArgs(method, args) ?? args;
 }
 
 /** The calls of "marketplace-v2-v1", cut to their shape: a listing id, or a review's token and the choices made in it. */
@@ -816,6 +825,65 @@ function marketV2Args(method, args) {
   if (given.commit !== undefined) out.commit = typeof given.commit === "string" && /^[a-f0-9]{40}$/.test(given.commit) ? given.commit : refuse("Review it again.");
   if (given.name !== undefined) out.name = pluginText(given.name, 48) ? given.name : refuse("Give the bot a name of up to 48 characters.");
   return [first, out];
+}
+
+const RECIPE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}\/[a-z0-9][a-z0-9-]{0,47}$/;
+const RECIPE_SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,32})?$/;
+
+/** Signed Marketplace A2UI recipe calls ("a2ui-recipes-market-v1"), validated to their exact shapes. */
+function recipeMarketArgs(method, args) {
+  if (!RECIPE_MARKET_METHODS.includes(method)) return null;
+  if (method === "market.recipeList") {
+    const opts = plain(args[0]) ? args[0] : {};
+    const out = {};
+    if (opts.refresh !== undefined) out.refresh = opts.refresh === true;
+    if (opts.clientCatalogVersion !== undefined) {
+      if (!whole(opts.clientCatalogVersion, 1, 1000)) refuse("Invalid catalog version.");
+      out.clientCatalogVersion = opts.clientCatalogVersion;
+    }
+    return [out];
+  }
+  if (method === "market.recipePreview") {
+    const [id, versionOrOpts] = args;
+    if (typeof id !== "string" || !RECIPE_ID_PATTERN.test(id)) refuse("Choose a recipe from the marketplace.");
+    if (versionOrOpts === undefined || versionOrOpts === null) return [id, {}];
+    if (typeof versionOrOpts === "string") {
+      if (!RECIPE_SEMVER_PATTERN.test(versionOrOpts)) refuse("Choose a valid recipe version.");
+      return [id, { version: versionOrOpts }];
+    }
+    if (!plain(versionOrOpts)) refuse("Check the recipe preview request.");
+    const out = {};
+    if (versionOrOpts.version !== undefined) {
+      if (typeof versionOrOpts.version !== "string" || !RECIPE_SEMVER_PATTERN.test(versionOrOpts.version)) {
+        refuse("Choose a valid recipe version.");
+      }
+      out.version = versionOrOpts.version;
+    }
+    if (versionOrOpts.clientCatalogVersion !== undefined) {
+      if (!whole(versionOrOpts.clientCatalogVersion, 1, 1000)) refuse("Invalid catalog version.");
+      out.clientCatalogVersion = versionOrOpts.clientCatalogVersion;
+    }
+    return [id, out];
+  }
+  if (method === "market.recipeInstall") {
+    const [token, options] = args;
+    if (typeof token !== "string" || !/^rvw_[A-Za-z0-9_-]{8,120}$/.test(token)) {
+      refuse("Preview the recipe again before installing.");
+    }
+    const given = plain(options) ? options : {};
+    const out = {};
+    if (given.expectedHostId !== undefined) {
+      if (!pluginText(given.expectedHostId, 128)) refuse("Invalid target host.");
+      out.expectedHostId = given.expectedHostId;
+    }
+    return [token, out];
+  }
+  if (method === "market.recipeUninstall") {
+    const [id] = args;
+    if (typeof id !== "string" || !RECIPE_ID_PATTERN.test(id)) refuse("Choose an installed recipe to remove.");
+    return [id];
+  }
+  return null;
 }
 
 /** Claude artifact calls ("claude-artifacts-v1"), validated to their exact shapes. */

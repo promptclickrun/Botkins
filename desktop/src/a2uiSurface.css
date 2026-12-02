@@ -33,6 +33,21 @@
   --a2ui-accent-ring: rgba(79, 88, 138, 0.28);
 }
 
+.a2ui-surface.a2ui-surface-preview {
+  margin: 0;
+  max-width: none;
+}
+
+.a2ui-preview-notice {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-muted, var(--muted));
+  background: var(--sunken);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 6px 10px;
+}
+
 :root[data-mode="dark"] .a2ui-surface {
   --a2ui-hairline: color-mix(in srgb, rgba(255, 255, 255, 0.09) 72%, var(--line) 28%);
   --a2ui-row-hover: color-mix(in srgb, var(--ink) 5%, transparent);

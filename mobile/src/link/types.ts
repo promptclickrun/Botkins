@@ -2847,6 +2847,96 @@ export type BotToolsSummary = {
   };
 };
 
+export type MarketRecipeCompatibility = {
+  compatible: boolean;
+  hostSupported: boolean;
+  clientSupported: boolean;
+  minCatalogVersion: number;
+  hostCatalogVersion: number;
+  clientCatalogVersion: number;
+  reason: string;
+};
+
+export type MarketRecipeSummary = {
+  id: string;
+  publisher: string;
+  slug: string;
+  version: string;
+  versions: string[];
+  title: string;
+  description: string;
+  author: { id: string; name: string };
+  license: string;
+  tags: string[];
+  minCatalogVersion: number;
+  publishedAt: string;
+  sha256: string;
+  bytes: number;
+  installed: boolean;
+  installedVersion: string | null;
+  installedSha256: string | null;
+  identicalInstalled: boolean;
+  updateAvailable: boolean;
+  delisted: boolean;
+  compatible: boolean;
+  updateRequired: boolean;
+  compatibility: MarketRecipeCompatibility;
+};
+
+export type MarketRecipeListResult = {
+  origin: string;
+  revision: string;
+  publishedAt: string;
+  hostCatalogVersion: number;
+  clientCatalogVersion: number;
+  error?: string;
+  recipes: MarketRecipeSummary[];
+};
+
+export type MarketRecipePreview = {
+  reviewToken: string | null;
+  expiresAt: number | null;
+  hostId: string;
+  actor: string;
+  id: string;
+  version: string;
+  title: string;
+  description: string;
+  author: { id: string; name: string };
+  license: string;
+  tags: string[];
+  minCatalogVersion: number;
+  sha256: string;
+  bytes: number;
+  recipe: Record<string, unknown>;
+  sampleData: Record<string, unknown>;
+  surface: A2uiSurface | null;
+  updateRequired: boolean;
+  compatibility: MarketRecipeCompatibility;
+  fallbackText: string;
+  installed: boolean;
+  installedVersion: string | null;
+  installedSha256: string | null;
+  identicalInstalled: boolean;
+  updateAvailable: boolean;
+  delisted: boolean;
+};
+
+export type MarketRecipeInstallResult = {
+  status: "installed" | "updated" | "unchanged";
+  unchanged: boolean;
+  id: string;
+  version: string;
+  sha256: string;
+  bytes: number;
+  path: string;
+};
+
+export type MarketRecipeUninstallResult = {
+  id: string;
+  removed: boolean;
+};
+
 /** The desktop's calls a phone may make (link-host/methods.mjs), with their arguments and answers. */
 export type Calls = {
   setPreferences(patch: Partial<Omit<Preferences, "model" | "appearance" | "sidebar" | "providers" | "proactive" | "workspacePrune">> & { appearance?: Partial<Appearance>; sidebar?: Partial<NonNullable<Preferences["sidebar"]>>; proactive?: Partial<ProactiveSettings>; workspacePrune?: Partial<WorkspacePruneSettings> }): void;
@@ -3185,6 +3275,11 @@ export type Calls = {
   "skillsCatalog.install"(token: string, replace?: string[]): SkillImportResult;
   /** The featured shelf ("skills-featured-v1"): upstream skills pinned to a commit. Preview and install them by id. */
   "skillsCatalog.featured"(): FeaturedSkill[];
+  /** Signed Marketplace A2UI recipes ("a2ui-recipes-market-v1"). */
+  "market.recipeList"(options?: { refresh?: boolean; clientCatalogVersion?: number }): MarketRecipeListResult;
+  "market.recipePreview"(id: string, versionOrOpts?: string | { version?: string; clientCatalogVersion?: number }): MarketRecipePreview;
+  "market.recipeInstall"(token: string, options?: { expectedHostId?: string }): MarketRecipeInstallResult;
+  "market.recipeUninstall"(id: string): MarketRecipeUninstallResult;
   /** The direct apps catalog ("mcp-catalog-v1"). */
   "mcpCatalog.list"(): McpCatalog;
   /** Adds an app as a tool server, or sets its keys again. A stdio app needs `confirm`: its exact `command`. Owner only. */

@@ -279,6 +279,8 @@ type Props = {
   spaces?: AccessibleSpace[];
   rich?: boolean;
   readOnly?: boolean;
+  preview?: boolean;
+  previewResetKey?: number | string;
   openChat?: (chatId: string) => void;
   openSpace?: (spaceId: string, panelKey?: string) => void;
   onAction?: (chatId: string, payload: A2uiActionPayload) => Promise<unknown>;
@@ -413,6 +415,8 @@ export default function A2uiSurface({
   spaces,
   rich = true,
   readOnly = false,
+  preview = false,
+  previewResetKey,
   openChat,
   openSpace,
   onAction,
@@ -438,6 +442,7 @@ export default function A2uiSurface({
   const [optimisticApprovals, setOptimisticApprovals] = useState<Record<string, { decision: "approved" | "rejected"; syncing: boolean }>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [previewNotice, setPreviewNotice] = useState("");
   const [expandedDismissed, setExpandedDismissed] = useState(false);
   const [localSelections, setLocalSelections] = useState<Record<string, string>>({});
   const [localCheckDone, setLocalCheckDone] = useState<Record<string, boolean>>({});
@@ -466,6 +471,10 @@ export default function A2uiSurface({
   }, []);
 
   const copyTextValue = async (text: string, buttonId?: string): Promise<boolean> => {
+    if (preview) {
+      setPreviewNotice("Preview mode: clipboard writes are disabled.");
+      return false;
+    }
     let copied = false;
     if (typeof window !== "undefined" && window.botkins?.copyText) {
       await window.botkins.copyText(text);
@@ -495,7 +504,27 @@ export default function A2uiSurface({
       }
       return Object.keys(next).length === Object.keys(prev).length ? prev : next;
     });
-  }, [surface.updatedAt, surface.surfaceId]);
+    if (preview) {
+      prevDeckStatusesRef.current = {};
+      setTabSelection({});
+      setOpenModalId(null);
+      setOpenOptionSheetId(null);
+      setStagedSheetValue({});
+      setLocalDeckIndex({});
+      setLocalDeckStatus({});
+      setDeckReviewMode({});
+      setChoiceFilter({});
+      setLocalSelections({});
+      setLocalCheckDone({});
+      setLocalRowStatus({});
+      setArmedConfirm({});
+      setOpenReplyRows({});
+      setLocalDrafts({});
+      setLocalTileValues({});
+      setError("");
+      setPreviewNotice("");
+    }
+  }, [surface.updatedAt, surface.surfaceId, preview, previewResetKey]);
 
   useEffect(() => {
     if ((!openModalId && !openOptionSheetId) || typeof window === "undefined") return;
@@ -516,6 +545,7 @@ export default function A2uiSurface({
   }, [surface.components]);
 
   const sendFunctionRpc = async (payload: A2uiFunctionRpcPayload) => {
+    if (preview) return null;
     if (onFunctionRpc) return onFunctionRpc(chatId, payload);
     if (typeof window !== "undefined" && window.botkins?.["chat.a2uiFunction"]) {
       return window.botkins["chat.a2uiFunction"](chatId, payload);
@@ -525,6 +555,7 @@ export default function A2uiSurface({
 
   // Automatically process pending non-side-effecting callRendererFunction requests pushed by the host.
   useEffect(() => {
+    if (preview) return;
     const pending = surface.pendingRendererCalls ?? [];
     if (!pending.length) return;
     for (const call of pending) {
@@ -557,11 +588,15 @@ export default function A2uiSurface({
         }
       })();
     }
-  }, [surface.pendingRendererCalls, surface.surfaceId]);
+  }, [surface.pendingRendererCalls, surface.surfaceId, preview]);
 
   if (surface.deleted) return null;
 
   const handleOpenSpace = (spaceRef: unknown, panelRaw?: unknown) => {
+    if (preview) {
+      setPreviewNotice("Preview mode: space navigation is disabled.");
+      return;
+    }
     const ref = typeof spaceRef === "string" ? spaceRef.trim() : "";
     if (!ref) {
       setError("Missing space target.");
@@ -578,6 +613,10 @@ export default function A2uiSurface({
   };
 
   const openExternal = (url: string) => {
+    if (preview) {
+      setPreviewNotice("Preview mode: external links are disabled.");
+      return;
+    }
     const spaceLink = parseSpaceDeepLink(url);
     if (spaceLink) {
       handleOpenSpace(spaceLink.space, spaceLink.panel);
@@ -647,7 +686,7 @@ export default function A2uiSurface({
     }
     dataModelRef.current = nextModel;
     setDataModel(nextModel);
-    if (readOnly) return true;
+    if (preview || readOnly) return true;
     const payload: A2uiPatchDataPayload = valid.length === 1
       ? { version: "1.0", surfaceId: surface.surfaceId, path: valid[0].path, value: valid[0].value }
       : { version: "1.0", surfaceId: surface.surfaceId, patches: valid };
@@ -767,6 +806,18 @@ export default function A2uiSurface({
     modelOverride?: Record<string, unknown>,
   ): Promise<boolean> => {
     if (!actionObj || typeof actionObj !== "object") return false;
+    if (preview) {
+      if (actionObj.functionCall) {
+        const fnName = String(actionObj.functionCall["@call"] ?? "");
+        if (fnName === "openUrl") setPreviewNotice("Preview mode: external links are disabled.");
+        else if (fnName === "openSpace") setPreviewNotice("Preview mode: space navigation is disabled.");
+        else if (fnName === "copyToClipboard") setPreviewNotice("Preview mode: clipboard writes are disabled.");
+        else setPreviewNotice("Preview mode: host actions are disabled.");
+      } else if (actionObj.event) {
+        setPreviewNotice("Preview mode: actions run locally without messaging a bot.");
+      }
+      return false;
+    }
     const activeModel = modelOverride ?? dataModelRef.current;
     if (actionObj.functionCall) {
       const fn = actionObj.functionCall as { "@call": string; catalogId?: string; args?: Record<string, unknown> };
@@ -3883,6 +3934,9 @@ export default function A2uiSurface({
       case "Image": {
         const url = resolveDynamicString(comp.url, dataModel, ctx);
         const desc = comp.description !== undefined ? resolveDynamicString(comp.description, dataModel, ctx) : "";
+        if (preview) {
+          return <div className="a2ui-placeholder">{desc || "Media preview disabled"}</div>;
+        }
         if (!isSafeA2uiUrl(url, { allowDataImage: true })) {
           return <div className="a2ui-placeholder">{desc || "Image unavailable"}</div>;
         }
@@ -3903,6 +3957,9 @@ export default function A2uiSurface({
         const url = resolveDynamicString(comp.url, dataModel, ctx);
         const posterUrl = comp.posterUrl !== undefined ? resolveDynamicString(comp.posterUrl, dataModel, ctx) : undefined;
         const desc = comp.description !== undefined ? resolveDynamicString(comp.description, dataModel, ctx) : undefined;
+        if (preview) {
+          return <div className="a2ui-placeholder">{desc || `${comp.component} disabled in preview`}</div>;
+        }
         return (
           <InlineMediaPlayer
             kind={comp.component}
@@ -4347,14 +4404,15 @@ export default function A2uiSurface({
 
   return (
     <section
-      className={`a2ui-surface${isFramelessRoot ? " is-frameless" : ""}`}
+      className={`a2ui-surface${isFramelessRoot ? " is-frameless" : ""}${preview ? " a2ui-surface-preview" : ""}`}
       data-card-capture="true"
       data-card-title={surface.surfaceId}
       data-frameless={isFramelessRoot ? "true" : undefined}
+      data-a2ui-preview={preview ? "true" : undefined}
       aria-label={rootA11yLabel || `Interactive UI ${surface.surfaceId}`}
     >
       {renderNode(rootRenderId, { scopePath: "" }, 0)}
-      {surface.state === "dispatched" && (
+      {!preview && surface.state === "dispatched" && (
         <div className="a2ui-status-row">
           <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
             <CheckCircle2 size={14} aria-hidden="true" />
@@ -4366,6 +4424,11 @@ export default function A2uiSurface({
             </button>
           )}
         </div>
+      )}
+      {preview && previewNotice && (
+        <p className="a2ui-preview-notice" role="status">
+          {previewNotice}
+        </p>
       )}
       {error && (
         <p className="a2ui-error" role="alert">

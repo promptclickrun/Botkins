@@ -165,15 +165,63 @@ function matchesQuery(entry, query) {
   return false;
 }
 
+function scanInstalledDiskRecipes(storeDir) {
+  const found = new Map();
+  if (!storeDir || !existsSync(storeDir)) return found;
+  const readOne = (filePath, metaPath) => {
+    try {
+      const rawText = readFileSync(filePath, "utf8");
+      const check = validateRecipe(rawText);
+      if (!check.valid || !check.recipe) return;
+      let meta = null;
+      if (metaPath && existsSync(metaPath)) {
+        try {
+          meta = JSON.parse(readFileSync(metaPath, "utf8"));
+        } catch {
+          meta = null;
+        }
+      }
+      const sha256 = computeRecipeDigest(check.recipe);
+      found.set(check.recipe.id, {
+        id: check.recipe.id,
+        version: check.recipe.version,
+        sha256,
+        source: String(meta?.source || "marketplace"),
+        visibility: "installed",
+        readOnly: true,
+        envelope: check.recipe,
+      });
+    } catch {
+      // ignore unreadable/invalid files
+    }
+  };
+  for (const entry of readdirSync(storeDir, { withFileTypes: true })) {
+    if (entry.name.startsWith(".") || entry.name === "blobs") continue;
+    const full = join(storeDir, entry.name);
+    if (entry.isFile() && entry.name.endsWith(".recipe.json")) {
+      readOne(full, null);
+    } else if (entry.isDirectory()) {
+      for (const child of readdirSync(full, { withFileTypes: true })) {
+        if (!child.isFile() || !child.name.endsWith(".recipe.json")) continue;
+        const slug = child.name.slice(0, -".recipe.json".length);
+        readOne(join(full, child.name), join(full, `${slug}.meta.json`));
+      }
+    }
+  }
+  return found;
+}
+
 /**
- * Lists visible built-in and local recipes with summary metadata.
+ * Lists visible built-in, local, and Marketplace-installed recipes with summary metadata.
  */
 export function listRecipes(ws, opts = {}) {
   const query = typeof opts.query === "string" ? opts.query : "";
   const results = [];
+  const seen = new Set();
 
   const builtins = loadBuiltinRecipes();
   for (const item of builtins.values()) {
+    seen.add(item.id);
     const summary = {
       id: item.id,
       version: item.version,
@@ -193,10 +241,11 @@ export function listRecipes(ws, opts = {}) {
   if (storeDir) {
     const index = readLocalIndex(storeDir);
     for (const [id, rec] of Object.entries(index.recipes)) {
-      if (!rec || typeof rec !== "object" || builtins.has(id)) continue;
+      if (!rec || typeof rec !== "object" || seen.has(id)) continue;
       const activeVersion = rec.activeVersion;
       const meta = rec.versions?.[activeVersion];
       if (!meta || !meta.digest) continue;
+      seen.add(id);
       const summary = {
         id,
         version: String(meta.version || activeVersion),
@@ -211,6 +260,24 @@ export function listRecipes(ws, opts = {}) {
       };
       if (matchesQuery(summary, query)) results.push(summary);
     }
+
+    for (const item of scanInstalledDiskRecipes(storeDir).values()) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      const summary = {
+        id: item.id,
+        version: item.version,
+        sha256: item.sha256,
+        title: item.envelope.title,
+        description: item.envelope.description,
+        tags: [...item.envelope.tags],
+        minCatalogVersion: item.envelope.minCatalogVersion,
+        source: item.source,
+        visibility: item.visibility,
+        readOnly: true,
+      };
+      if (matchesQuery(summary, query)) results.push(summary);
+    }
   }
 
   results.sort((a, b) => a.id.localeCompare(b.id));
@@ -218,7 +285,7 @@ export function listRecipes(ws, opts = {}) {
 }
 
 /**
- * Resolves and reads one recipe (built-in or local), verifying content-addressed integrity.
+ * Resolves and reads one recipe (built-in, local, or Marketplace-installed), verifying content-addressed integrity.
  */
 export function getRecipe(ws, rawId, opts = {}) {
   const resolvedId = resolveRecipeId(rawId);
@@ -245,22 +312,40 @@ export function getRecipe(ws, rawId, opts = {}) {
   if (!storeDir) return null;
   const index = readLocalIndex(storeDir);
   const rec = index.recipes[resolvedId];
-  if (!rec || typeof rec !== "object") return null;
+  if (rec && typeof rec === "object") {
+    const targetVersion = typeof opts.version === "string" && opts.version.trim()
+      ? opts.version.trim()
+      : rec.activeVersion;
+    const verEntry = rec.versions?.[targetVersion];
+    if (verEntry && verEntry.digest) {
+      const envelope = readBlobChecked(storeDir, verEntry.digest);
+      return {
+        id: resolvedId,
+        version: envelope.version,
+        sha256: verEntry.digest,
+        source: String(rec.source || "local"),
+        visibility: String(rec.visibility || "private"),
+        readOnly: rec.source !== "local",
+        dataSchema: envelope.dataSchema,
+        sampleData: envelope.sampleData,
+        envelope,
+      };
+    }
+  }
 
-  const targetVersion = typeof opts.version === "string" && opts.version.trim()
-    ? opts.version.trim()
-    : rec.activeVersion;
-  const verEntry = rec.versions?.[targetVersion];
-  if (!verEntry || !verEntry.digest) return null;
-
-  const envelope = readBlobChecked(storeDir, verEntry.digest);
+  const installedDisk = scanInstalledDiskRecipes(storeDir).get(resolvedId);
+  if (!installedDisk) return null;
+  if (typeof opts.version === "string" && opts.version.trim() && installedDisk.version !== opts.version.trim()) {
+    return null;
+  }
+  const envelope = JSON.parse(JSON.stringify(installedDisk.envelope));
   return {
-    id: resolvedId,
-    version: envelope.version,
-    sha256: verEntry.digest,
-    source: String(rec.source || "local"),
-    visibility: String(rec.visibility || "private"),
-    readOnly: rec.source !== "local",
+    id: installedDisk.id,
+    version: installedDisk.version,
+    sha256: installedDisk.sha256,
+    source: installedDisk.source,
+    visibility: installedDisk.visibility,
+    readOnly: true,
     dataSchema: envelope.dataSchema,
     sampleData: envelope.sampleData,
     envelope,

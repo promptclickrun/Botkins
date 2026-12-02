@@ -237,6 +237,8 @@ type Props = {
   chatId: string;
   surface: A2uiSurfaceData;
   rich: boolean;
+  preview?: boolean;
+  previewResetKey?: number | string;
   spaces?: AccessibleSpace[];
   onOpenChat?: (chatId: string) => void;
   onOpenSpace?: (spaceId: string, panelKey?: string) => void;
@@ -620,7 +622,7 @@ function MobileInlineVideoPlayer({ url, posterUrl, description }: { url: string;
   );
 }
 
-export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData }: Props) {
+export function A2uiSurface({ chatId, surface, rich, preview = false, previewResetKey, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData }: Props) {
   const theme = useTheme() as ReturnType<typeof useTheme> & { mono?: boolean };
   const { colors, dark } = theme;
   const isMono = Boolean(theme?.mono);
@@ -676,6 +678,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
   const [localTriageStatus, setLocalTriageStatus] = useState<Record<string, { status: string; label?: string }>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [previewNotice, setPreviewNotice] = useState("");
   const [expandedDismissed, setExpandedDismissed] = useState(false);
   const handledCallsRef = useRef<Set<string>>(new Set());
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -698,6 +701,10 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
   }, []);
 
   const copyTextValue = async (text: string, buttonId?: string): Promise<boolean> => {
+    if (preview) {
+      setPreviewNotice("Preview mode: clipboard writes are disabled.");
+      return false;
+    }
     await Clipboard.setStringAsync(text);
     haptic?.success?.();
     showToast?.("Copied", "success");
@@ -732,7 +739,25 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
     setLocalActionRowStatus({});
     setLocalTriageStatus({});
     setLocalControlValues({});
-  }, [surface.updatedAt, surface.surfaceId]);
+    if (preview) {
+      prevDeckStatusesRef.current = {};
+      setTabSelection({});
+      setOpenModalId(null);
+      setOpenOptionSheetId(null);
+      setStagedSheetValue({});
+      setLocalDeckIndex({});
+      setLocalDeckStatus({});
+      setDeckReviewMode({});
+      setChoiceFilter({});
+      setActiveSchedule({});
+      setLocalSelections({});
+      setLocalCheckDone({});
+      setExpandedReply({});
+      setLocalDrafts({});
+      setError("");
+      setPreviewNotice("");
+    }
+  }, [surface.updatedAt, surface.surfaceId, preview, previewResetKey]);
 
   const byId = useMemo(() => {
     const m = new Map<string, A2uiComponent>();
@@ -756,11 +781,13 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
   };
 
   const sendFunctionRpc = async (payload: A2uiFunctionRpcPayload) => {
+    if (preview) return null;
     if (onFunctionRpc) return onFunctionRpc(chatId, payload);
     return chatA2uiFunction(chatId, payload);
   };
 
   useEffect(() => {
+    if (preview) return;
     const pending = surface.pendingRendererCalls ?? [];
     if (!pending.length) return;
     for (const call of pending) {
@@ -800,7 +827,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         }
       })();
     }
-  }, [surface.pendingRendererCalls, surface.surfaceId]);
+  }, [surface.pendingRendererCalls, surface.surfaceId, preview]);
 
   if (surface.deleted) return null;
 
@@ -871,6 +898,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
     setDataModel(nextSnapshot);
     setError("");
     haptic?.tap?.();
+    if (preview) return true;
     const payload: A2uiPatchDataPayload =
       valid.length === 1
         ? { surfaceId: surface.surfaceId, path: valid[0].path, value: valid[0].value }
@@ -1035,6 +1063,10 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
   };
 
   const handleOpenSpace = (spaceRef: unknown, panelRaw?: unknown) => {
+    if (preview) {
+      setPreviewNotice("Preview mode: space navigation is disabled.");
+      return;
+    }
     const ref = typeof spaceRef === "string" ? spaceRef.trim() : "";
     if (!ref) {
       setError("Missing space target.");
@@ -1057,6 +1089,18 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
     modelOverride?: Record<string, unknown>,
   ): Promise<boolean> => {
     if (!actionObj || typeof actionObj !== "object") return false;
+    if (preview) {
+      if (actionObj.functionCall) {
+        const fnName = String(actionObj.functionCall["@call"] ?? "");
+        if (fnName === "openUrl") setPreviewNotice("Preview mode: external links are disabled.");
+        else if (fnName === "openSpace") setPreviewNotice("Preview mode: space navigation is disabled.");
+        else if (fnName === "copyToClipboard") setPreviewNotice("Preview mode: clipboard writes are disabled.");
+        else setPreviewNotice("Preview mode: host actions are disabled.");
+      } else if (actionObj.event) {
+        setPreviewNotice("Preview mode: actions run locally without messaging a bot.");
+      }
+      return false;
+    }
     const activeModel = modelOverride ?? dataModelRef.current;
     if (actionObj.functionCall) {
       const fn = actionObj.functionCall as { "@call": string; catalogId?: string; args?: Record<string, unknown> };
@@ -5717,6 +5761,13 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
       case "Image": {
         const url = resolveDynamicString(comp.url, dataModel, ctx);
         const desc = comp.description !== undefined ? resolveDynamicString(comp.description, dataModel, ctx) : "";
+        if (preview) {
+          return (
+            <T variant="caption" color="muted">
+              {desc || "Media preview disabled"}
+            </T>
+          );
+        }
         if (!isSafeA2uiUrl(url, { allowDataImage: true })) {
           return (
             <T variant="caption" color="muted">
@@ -5747,11 +5798,25 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         const url = resolveDynamicString(comp.url, dataModel, ctx);
         const posterUrl = comp.posterUrl !== undefined ? resolveDynamicString(comp.posterUrl, dataModel, ctx) : undefined;
         const desc = comp.description !== undefined ? resolveDynamicString(comp.description, dataModel, ctx) : undefined;
+        if (preview) {
+          return (
+            <T variant="caption" color="muted">
+              {desc || "Video disabled in preview"}
+            </T>
+          );
+        }
         return <MobileInlineVideoPlayer url={url} posterUrl={posterUrl} description={desc} />;
       }
       case "AudioPlayer": {
         const url = resolveDynamicString(comp.url, dataModel, ctx);
         const desc = comp.description !== undefined ? resolveDynamicString(comp.description, dataModel, ctx) : undefined;
+        if (preview) {
+          return (
+            <T variant="caption" color="muted">
+              {desc || "AudioPlayer disabled in preview"}
+            </T>
+          );
+        }
         return <MobileInlineAudioPlayer url={url} description={desc} />;
       }
       case "Row": {
@@ -6408,7 +6473,7 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
       }
     >
       {renderRootContent()}
-      {surface.state === "dispatched" && (
+      {!preview && surface.state === "dispatched" && (
         <View
           style={{
             flexDirection: "row",
@@ -6446,6 +6511,22 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
               }}
             />
           )}
+        </View>
+      )}
+      {preview && !!previewNotice && (
+        <View
+          style={{
+            backgroundColor: colors.sunken,
+            borderRadius: radius.sm,
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: colors.line,
+            paddingHorizontal: space.sm,
+            paddingVertical: 6,
+          }}
+        >
+          <T variant="caption" color="muted">
+            {previewNotice}
+          </T>
         </View>
       )}
       {!!error && (

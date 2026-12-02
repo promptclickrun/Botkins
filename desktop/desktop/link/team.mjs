@@ -215,6 +215,10 @@ const POLICY = {
   "market.skillInstall": "owner",
   "market.packInstall": "owner",
   "market.templateInstall": "owner",
+  "market.recipeList": ["skills", "read"],
+  "market.recipePreview": ["skills", "read"],
+  "market.recipeInstall": "owner",
+  "market.recipeUninstall": "owner",
   // The direct apps catalog: anyone who sees tools may read it. Adding one can start a program on
   // the computer and stores keys in its vault, so it is the owner's, as a sign-in is.
   "mcpCatalog.list": ["mcp", "view"],

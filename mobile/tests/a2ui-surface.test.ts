@@ -1994,5 +1994,72 @@ test("Mobile A2uiSurface editorial polish: single-shell framing, HeroArtifact ca
   );
 });
 
+test("Mobile A2uiSurface preview mode isolates all host fallbacks while keeping in-memory state and reset working", async (t) => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+
+  const surface: A2uiSurfaceData = {
+    surfaceId: "mobile-preview-isolated",
+    version: "1.0",
+    catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+    components: [
+      { id: "root", component: "Column", children: ["chk", "btnAction", "btnCopy", "btnSpace", "btnUrl", "img", "aud"] },
+      { id: "chk", component: "CheckBox", label: "Local preview item", value: { "@path": "/done" } },
+      { id: "btnAction", component: "Button", child: "lbl1", action: { event: { name: "message_bot" } } },
+      { id: "lbl1", component: "Text", text: "Message bot" },
+      { id: "btnCopy", component: "Button", child: "lbl2", action: { functionCall: { call: "copyToClipboard", args: { text: "secret" } } } },
+      { id: "lbl2", component: "Text", text: "Copy text" },
+      { id: "btnSpace", component: "Button", child: "lbl3", action: { functionCall: { call: "openSpace", args: { space: "Today" } } } },
+      { id: "lbl3", component: "Text", text: "Open space" },
+      { id: "btnUrl", component: "Button", child: "lbl4", action: { functionCall: { call: "openUrl", args: { url: "https://example.com" } } } },
+      { id: "lbl4", component: "Text", text: "Open link" },
+      { id: "img", component: "Image", url: "https://remote.example/pixel.png", alt: "Remote pixel" },
+      { id: "aud", component: "AudioPlayer", url: "https://remote.example/sound.mp3", description: "Remote clip" },
+    ],
+    dataModel: { done: false },
+  };
+
+  // Intentionally omit chatId and all callbacks so host fallbacks would fire if preview isolation were broken
+  const screen = await mount(el(A2uiSurface, { surface, rich: true, preview: true, previewResetKey: 1 }));
+  t.after(screen.unmount);
+
+  const tree = screen.root.root;
+
+  // Remote image must not mount in preview mode
+  assert.equal(tree.findAllByType("Image" as never).length, 0, "Preview mode must not load remote Image URLs");
+
+  // Local checkbox updates in memory with zero host patch/action RPCs
+  const chkTap = tree.findAllByType("Tap" as never).find((n) => n.props.accessibilityRole === "checkbox");
+  assert.ok(chkTap);
+  assert.equal(chkTap!.findAllByType("Polyline" as never).length, 0);
+  await act(async () => {
+    await chkTap!.props.onPress();
+  });
+  assert.equal(tree.findAllByType("Tap" as never).find((n) => n.props.accessibilityRole === "checkbox")!.findAllByType("Polyline" as never).length, 1);
+
+  // Triggering action, copyToClipboard, openSpace, and openUrl must NOT hit any host fallback
+  for (const label of ["Message bot", "Copy text", "Open space", "Open link"]) {
+    const btn = tree.findAllByType("Button" as never).find((b) => b.props.title === label);
+    assert.ok(btn, `Expected button ${label}`);
+    await act(async () => {
+      await btn!.props.onPress();
+    });
+  }
+
+  assert.equal(calls.actions.length, 0, "Preview mode must block chatA2uiAction fallback");
+  assert.equal(calls.functions.length, 0, "Preview mode must block chatA2uiFunction fallback");
+  assert.equal(calls.patches.length, 0, "Preview mode must block chatA2uiPatchData fallback");
+  assert.equal(calls.copied.length, 0, "Preview mode must block clipboard writes");
+  assert.equal(calls.openedSpaces.length, 0, "Preview mode must block openSpace navigation");
+  assert.equal(calls.openedLinks.length, 0, "Preview mode must block external link navigation");
+  assert.equal(calls.audioPlays.length, 0, "Preview mode must block remote audio playback");
+
+  // Bumping previewResetKey restores initial sampleData cleanly
+  await act(async () => {
+    screen.root.update(el(A2uiSurface, { surface, rich: true, preview: true, previewResetKey: 2 }));
+  });
+  assert.equal(tree.findAllByType("Tap" as never).find((n) => n.props.accessibilityRole === "checkbox")!.findAllByType("Polyline" as never).length, 0);
+});
+
 
 

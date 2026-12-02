@@ -35,6 +35,7 @@ import {
   listRecipes,
   saveLocalRecipe,
 } from "./a2ui-recipes.mjs";
+import { RecipeMarketHost } from "./recipe-market-host.mjs";
 
 const BUILTIN_ACTIONS = new Set(["dispatch", "dismiss"]);
 const MEMBER_RATE_WINDOW_MS = 60_000;
@@ -1518,15 +1519,16 @@ export function a2uiTools(ws, bot, chat, run, task) {
     }),
     defineTool("recipe_library", {
       family: "a2ui",
-      shortDescription: "List, inspect, or save reusable Botkins A2UI editorial recipes (`list`, `get`, `save`).",
-      description: RECIPE_LIBRARY_DESCRIPTION,
+      shortDescription: "List, inspect, save, or prepare a Marketplace publish review bundle for Botkins A2UI recipes (`list`, `get`, `save`, `publish`).",
+      description:
+        `${RECIPE_LIBRARY_DESCRIPTION} Use op "publish" with a local recipe id to prepare a public review bundle (author, license, destination, component text, sampleData) and request explicit owner confirmation in trusted UI before staging a Marketplace submission.`,
       parameters: {
         type: "object",
         properties: {
           op: {
             type: "string",
-            enum: ["list", "get", "save"],
-            description: 'Operation: "list" available recipes, "get" one recipe schema/sample/envelope, or "save" a private local/<slug> draft.',
+            enum: ["list", "get", "save", "publish"],
+            description: 'Operation: "list" available recipes, "get" one recipe schema/sample/envelope, "save" a private local/<slug> draft, or "publish" a local recipe after explicit owner confirmation.',
           },
           query: {
             type: "string",
@@ -1534,7 +1536,7 @@ export function a2uiTools(ws, bot, chat, run, task) {
           },
           id: {
             type: "string",
-            description: 'Recipe ID for op: "get" (bare slugs like "daily-brief" resolve to "botkins/daily-brief").',
+            description: 'Recipe ID for op: "get" (bare slugs like "daily-brief" resolve to "botkins/daily-brief") or op: "publish" (publisher/slug).',
           },
           envelope: {
             type: "object",
@@ -1549,20 +1551,30 @@ export function a2uiTools(ws, bot, chat, run, task) {
             enum: ["private", "shared"],
             description: 'Optional visibility for op: "save". Only "private" local drafts are supported; shared writes are rejected.',
           },
+          license: {
+            type: "string",
+            description: 'SPDX license identifier for op: "publish" (defaults to "MIT").',
+          },
+          destination: {
+            type: "string",
+            description: 'Target Marketplace destination for op: "publish" (defaults to "botkins-marketplace").',
+          },
         },
         required: ["op"],
         additionalProperties: false,
       },
       skipPermission: true,
       defer: "never",
-      handler: (args) => {
+      handler: async (args) => {
         if (task.stopped || ws.closing || !run || ws.active.get(chat.id) !== task) {
           throw new Error("This turn is no longer active");
         }
         const op = typeof args?.op === "string" ? args.op.trim() : "";
         if (op === "list") {
+          const recipes = listRecipes(ws, { query: args?.query });
           return JSON.stringify({
-            recipes: listRecipes(ws, { query: args?.query }),
+            count: recipes.length,
+            recipes,
           });
         }
         if (op === "get") {
@@ -1587,7 +1599,65 @@ export function a2uiTools(ws, bot, chat, run, task) {
           });
           return JSON.stringify({ ok: true, saved });
         }
-        throw new Error(`Unknown recipe_library op "${op}". Expected "list", "get", or "save".`);
+        if (op === "publish") {
+          const id = typeof args?.id === "string" ? args.id.trim() : "";
+          if (!id) {
+            throw new Error("Provide the local recipe id (publisher/slug) to publish.");
+          }
+          if (task?.author) {
+            throw new Error("Only the host owner can publish recipes to the Marketplace.");
+          }
+          if (run?.routineId || run?.workflowId || run?.taskId || run?.panelId) {
+            throw new Error("Publishing a recipe requires interactive owner confirmation in a live chat.");
+          }
+          const marketHost = ws.recipeMarket ?? new RecipeMarketHost({ dir: ws.dir });
+          const prepared = await marketHost.preparePublish(id, {
+            license: typeof args?.license === "string" && args.license.trim() ? args.license.trim() : "MIT",
+            destination: typeof args?.destination === "string" && args.destination.trim() ? args.destination.trim() : "botkins-marketplace",
+          });
+          const bundle = prepared.reviewBundle;
+          const authorDisplay = typeof bundle.author === "string"
+            ? bundle.author
+            : `${bundle.author?.name ?? ""} (${bundle.author?.id ?? ""})`.trim();
+          const detailLines = [
+            `Recipe: ${bundle.id}@${bundle.version}`,
+            `Author: ${authorDisplay}`,
+            `License: ${bundle.license}`,
+            `Destination: ${bundle.destination} (${bundle.targetPath})`,
+            `SHA-256: ${bundle.sha256}`,
+            `Size: ${bundle.bytes} bytes`,
+            `Component text (${bundle.componentText.length} strings): ${bundle.componentText.slice(0, 6).join(" | ") || "(none)"}`,
+            `Sample data keys: ${Object.keys(bundle.sampleData ?? {}).join(", ") || "(none)"}`,
+            "",
+            "Exact public bytes:",
+            bundle.publicJson,
+          ];
+          const answer = await ws.interactions.request(chat, task, {
+            kind: "approval",
+            title: `Publish recipe ${bundle.id}@${bundle.version}?`,
+            tool: "recipe_library",
+            summary: `Review exact public bytes (${bundle.bytes} B, ${bundle.license}) before submitting to ${bundle.destination}.`,
+            detail: detailLines.join("\n"),
+            command: `${bundle.targetPath} (${bundle.sha256.slice(0, 12)})`,
+          });
+          if (answer?.action !== "approve") {
+            return JSON.stringify({
+              status: "cancelled",
+              published: false,
+              id: bundle.id,
+              version: bundle.version,
+              sha256: bundle.sha256,
+              reviewBundle: bundle,
+              message: "Publish cancelled before submission.",
+            });
+          }
+          const submitted = await marketHost.submitConfirmedPublish(bundle, {
+            ownerConfirmed: true,
+            confirmedSha256: bundle.sha256,
+          });
+          return JSON.stringify(submitted);
+        }
+        throw new Error(`Unknown recipe_library op "${op}". Expected "list", "get", "save", or "publish".`);
       },
     }),
   ];
