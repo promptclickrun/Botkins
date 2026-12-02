@@ -32,6 +32,7 @@ import {
   executeRendererFunctionCall,
   findNextPendingCardDeckIndex,
   getA2uiRendererCapabilities,
+  getDailyBriefNowMinutes,
   hasUnsupportedA2uiComponent,
   interpolateA2uiTemplate,
   isCardDeckStepResolved,
@@ -43,6 +44,7 @@ import {
   parseSpaceDeepLink,
   resolveAccessibleSpace,
   resolveActionConfirmConfig,
+  resolveDailyBrief,
   stackA2uiTable,
   resolveDynamicString,
   summarizeA2uiSurface,
@@ -2913,5 +2915,188 @@ test("Phase 3 review fixes: fallback completeAction gating, confirm metadata pre
   assert.equal(completeAct.title, "Release deck");
   assert.deepEqual(completeAct.confirm, { prompt: "Delete release branch?", confirmLabel: "Yes, delete", tone: "negative" });
 });
+
+test("DailyBrief: catalog validation, overlap clustering, clash resolution, live-now dimming, and chronological fallback", () => {
+  // 1) Validation accepts full payload and rejects invalid tones/kinds/pointers/missing required fields
+  const validBrief = {
+    id: "root",
+    component: "DailyBrief",
+    eyebrow: "Daily Brief",
+    locationWeather: "Overland Park · 46° Clear",
+    title: "Wednesday, Dec 2",
+    lead: "Two overlapping calls at noon; one in-person stop at 3.",
+    date: "2026-12-02",
+    timezone: "America/Chicago",
+    weather: { temp: "46°", condition: "Clear", detail: "Calm · 84%", tone: "dawn" },
+    allDay: [{ id: "ad-1", title: "Release freeze", tone: "warning" }],
+    events: [
+      {
+        id: "ev-focus",
+        start: "2026-12-02T07:30:00",
+        end: "2026-12-02T08:30:00",
+        title: "Morning deep work",
+        kind: "focus",
+      },
+      {
+        id: "ev-1",
+        start: "2026-12-02T09:00:00",
+        end: "2026-12-02T09:45:00",
+        title: "Design critique",
+        meta: "Figma · 4 people",
+        kind: "event",
+        url: "https://example.com/critique",
+      },
+      {
+        id: "ev-clash-a",
+        start: "2026-12-02T12:00:00",
+        end: "2026-12-02T13:00:00",
+        title: "Architecture sync",
+        meta: "Zoom · Core",
+        kind: "event",
+        conflictGroup: "noon",
+        url: "javascript:alert(1)",
+      },
+      {
+        id: "ev-clash-b",
+        start: "2026-12-02T12:15:00",
+        end: "2026-12-02T13:00:00",
+        title: "Partner lunch check-in",
+        meta: "Meet · External",
+        kind: "event",
+        conflictGroup: "noon",
+        phone: "+1 555-0199",
+        notes: "Confirm Q1 rollout dates.",
+      },
+      {
+        id: "ev-auto-a",
+        start: "2026-12-02T14:00:00",
+        end: "2026-12-02T15:00:00",
+        title: "Auto overlap A",
+        kind: "event",
+      },
+      {
+        id: "ev-auto-b",
+        start: "2026-12-02T14:30:00",
+        end: "2026-12-02T15:15:00",
+        title: "Auto overlap B",
+        kind: "in_person",
+        location: "400 Main St",
+      },
+      {
+        id: "ev-break",
+        start: "2026-12-02T15:30:00",
+        end: "2026-12-02T16:00:00",
+        title: "Walk outside",
+        kind: "break",
+      },
+    ],
+    hideQuietByDefault: true,
+    selectedConflictsPath: "/attending",
+    notes: [
+      { id: "n-1", label: "Send notes to Alex", meta: "Before 5 PM" },
+      { id: "n-2", label: "Confirm flights", done: true },
+    ],
+    notesStatePath: "/notesDone",
+    actions: [
+      { id: "act-resched", label: "Reschedule skipped", variant: "primary", action: { event: { name: "reschedule_skipped" } } },
+    ],
+  };
+
+  const created = applyA2uiMessages([], [
+    { version: A2UI_VERSION, createSurface: { surfaceId: "daily-brief-1", catalogId: A2UI_BOTKINS_CATALOG_ID } },
+    { version: A2UI_VERSION, updateDataModel: { surfaceId: "daily-brief-1", value: { attending: {}, notesDone: {} } } },
+    { version: A2UI_VERSION, updateComponents: { surfaceId: "daily-brief-1", components: [validBrief] } },
+  ]);
+  assert.equal(created.createdIds.length, 1);
+  const surface = created.surfaces.get("daily-brief-1");
+  assert.equal(hasUnsupportedA2uiComponent(surface), false);
+
+  // Reject bad DailyBrief shapes
+  assert.throws(() =>
+    applyA2uiMessages([], [
+      { version: A2UI_VERSION, createSurface: { surfaceId: "db-bad-1", catalogId: A2UI_BOTKINS_CATALOG_ID } },
+      { version: A2UI_VERSION, updateComponents: { surfaceId: "db-bad-1", components: [{ id: "root", component: "DailyBrief", events: [] }] } },
+    ]),
+  );
+  assert.throws(() =>
+    applyA2uiMessages([], [
+      { version: A2UI_VERSION, createSurface: { surfaceId: "db-bad-2", catalogId: A2UI_BOTKINS_CATALOG_ID } },
+      {
+        version: A2UI_VERSION,
+        updateComponents: {
+          surfaceId: "db-bad-2",
+          components: [{ id: "root", component: "DailyBrief", title: "Wed", weather: { temp: "46°", condition: "Clear", tone: "tornado" }, events: [] }],
+        },
+      },
+    ]),
+  );
+  assert.throws(() =>
+    applyA2uiMessages([], [
+      { version: A2UI_VERSION, createSurface: { surfaceId: "db-bad-3", catalogId: A2UI_BOTKINS_CATALOG_ID } },
+      {
+        version: A2UI_VERSION,
+        updateComponents: {
+          surfaceId: "db-bad-3",
+          components: [{ id: "root", component: "DailyBrief", title: "Wed", events: [{ id: "e1", start: "09:00", title: "Bad", kind: "nap" }] }],
+        },
+      },
+    ]),
+  );
+
+  // 2) Resolution: overlap clustering (explicit + automatic), auto stats, horizon bar, quiet folding, unsafe URL stripping, live-now/past dimming
+  const resolved = resolveDailyBrief(validBrief, surface.dataModel, {}, { nowMinutes: 10 * 60 + 30 });
+  assert.equal(resolved.eyebrow, "Daily Brief");
+  assert.equal(resolved.openClashes, 2, "must count both explicit conflictGroup and automatic overlapping non-quiet events");
+  assert.equal(resolved.totalClashes, 2);
+  assert.equal(resolved.quietCount, 2, "focus + break events should be counted as quiet blocks");
+  assert.equal(resolved.stats.length, 2, "auto-computed stats should include Scheduled and Clashes");
+  assert.equal(resolved.stats[0].value, "5");
+  assert.equal(resolved.stats[1].value, "2");
+  assert.equal(resolved.stats[1].label, "Clashes");
+  assert.ok(resolved.horizon, "horizon banner data should be present");
+  assert.equal(resolved.horizon.showBar, true);
+  assert.ok(resolved.horizon.segments.some((s) => s.kind === "clash"), "horizon bar must mark open clashes");
+  assert.ok(resolved.horizon.ticks.length >= 2, "horizon bar must compute axis ticks");
+  assert.ok(resolved.horizon.nowPct !== null && resolved.horizon.nowPct > 0 && resolved.horizon.nowPct < 100);
+
+  const designGroup = resolved.groups.find((g) => g.events.some((e) => e.id === "ev-1"));
+  assert.equal(designGroup.events[0].isPast, true, "09:00-09:45 event should be past at 10:30");
+  const noonGroup = resolved.groups.find((g) => g.conflictGroup === "noon");
+  assert.ok(noonGroup && noonGroup.isClash && !noonGroup.settled);
+  assert.equal(noonGroup.events[0].safeUrl, "", "javascript: URL must be stripped");
+  assert.equal(noonGroup.events[1].phone, "+1 555-0199");
+
+  // Automatic overlap cluster has deterministic conflictGroup and 2 non-quiet events
+  const autoGroup = resolved.groups.find((g) => g.events.some((e) => e.id === "ev-auto-a"));
+  assert.ok(autoGroup && autoGroup.isClash && autoGroup.events.length === 2);
+
+  // Resolving one clash via selectedConflictsPath updates openClashes and settled state
+  const settledModel = { attending: { noon: "ev-clash-b" }, notesDone: { "n-1": true } };
+  const resolvedSettled = resolveDailyBrief(validBrief, settledModel, {}, { nowMinutes: 10 * 60 + 30 });
+  assert.equal(resolvedSettled.openClashes, 1);
+  const settledNoon = resolvedSettled.groups.find((g) => g.conflictGroup === "noon");
+  assert.equal(settledNoon.settled, true);
+  assert.equal(settledNoon.selectedEventId, "ev-clash-b");
+  assert.equal(resolvedSettled.notes[0].done, true);
+
+  // getDailyBriefNowMinutes returns null for non-matching date and minutes for matching date
+  const fixedNow = new Date("2026-12-02T16:30:00Z"); // 10:30 in America/Chicago (UTC-6)
+  assert.equal(getDailyBriefNowMinutes("2026-12-02", "America/Chicago", fixedNow), 10 * 60 + 30);
+  assert.equal(getDailyBriefNowMinutes("2026-12-03", "America/Chicago", fixedNow), null);
+
+  // 3) Chronological plain-text fallback
+  const summary = summarizeA2uiSurface({ ...surface, dataModel: settledModel });
+  assert.match(summary.text, /Wednesday, Dec 2/);
+  assert.match(summary.text, /46° Clear/);
+  assert.match(summary.text, /All day: Release freeze/);
+  assert.match(summary.text, /\[Settled\]/);
+  assert.match(summary.text, /\[Attending\] Partner lunch check-in/);
+  assert.match(summary.text, /\[Skipped\] Architecture sync/);
+  assert.match(summary.text, /\[Conflict\]/);
+  assert.match(summary.text, /\[x\] Send notes to Alex/);
+  assert.equal(summary.actions.length, 1);
+  assert.equal(summary.actions[0].label, "Reschedule skipped");
+});
+
 
 

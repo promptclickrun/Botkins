@@ -1,0 +1,152 @@
+{
+  "id": "daily-brief-editorial",
+  "archetype": "Daily Brief (Editorial)",
+  "description": "Single-shell editorial DailyBrief primitive with atmospheric Day Horizon banner, density bar, automatic overlap clustering, zero-LLM clash resolution, inline expandable details, quiet block folding, checkable footer notes, and bottom action pills.",
+  "messages": [
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "recipe-daily-brief-editorial",
+        "catalogId": "https://botkins.app/a2ui/catalog/v1.json",
+        "sendDataModel": true,
+        "components": [
+          {
+            "id": "root",
+            "component": "DailyBrief",
+            "eyebrow": "Daily Brief",
+            "locationWeather": "Overland Park · 46° Clear",
+            "title": "Wednesday, Dec 2",
+            "lead": "Two midday overlaps need a pick; afternoon opens cleanly after 3:30 PM.",
+            "date": "2026-12-02",
+            "timezone": "America/Chicago",
+            "weather": {
+              "temp": "46°",
+              "condition": "Clear",
+              "detail": "Light wind",
+              "tone": "clear"
+            },
+            "showHorizonBar": true,
+            "allDay": [
+              { "id": "ad-1", "title": "Q4 Design Freeze", "tone": "accent" }
+            ],
+            "events": [
+              {
+                "id": "ev-standup",
+                "start": "2026-12-02T08:30:00-06:00",
+                "end": "2026-12-02T09:00:00-06:00",
+                "title": "Morning Standup",
+                "meta": "Engineering",
+                "calendar": "Work",
+                "kind": "event",
+                "url": "https://meet.example.com/standup",
+                "notes": "Share release checklist status."
+              },
+              {
+                "id": "ev-focus-am",
+                "start": "2026-12-02T09:15:00-06:00",
+                "end": "2026-12-02T10:30:00-06:00",
+                "title": "Deep Work: Renderer Pass",
+                "meta": "Protected focus",
+                "kind": "focus"
+              },
+              {
+                "id": "ev-design",
+                "start": "2026-12-02T11:00:00-06:00",
+                "end": "2026-12-02T11:45:00-06:00",
+                "title": "Design Critique",
+                "meta": "Product & Mobile",
+                "calendar": "Work",
+                "kind": "event",
+                "conflictGroup": "midday",
+                "url": "https://meet.example.com/design"
+              },
+              {
+                "id": "ev-vendor",
+                "start": "2026-12-02T11:15:00-06:00",
+                "end": "2026-12-02T12:00:00-06:00",
+                "title": "Vendor Architecture Sync",
+                "meta": "Alex & Jordan",
+                "calendar": "Work",
+                "kind": "event",
+                "conflictGroup": "midday",
+                "phone": "+1-913-555-0142"
+              },
+              {
+                "id": "ev-lunch",
+                "start": "2026-12-02T12:15:00-06:00",
+                "end": "2026-12-02T13:00:00-06:00",
+                "title": "Lunch Break",
+                "kind": "break"
+              },
+              {
+                "id": "ev-clinic",
+                "start": "2026-12-02T14:30:00-06:00",
+                "end": "2026-12-02T15:30:00-06:00",
+                "title": "Pediatrician Checkup",
+                "meta": "In person · Allow 15m drive",
+                "calendar": "Family",
+                "kind": "in_person",
+                "location": "7400 W 110th St, Overland Park",
+                "phone": "+1-913-555-0199"
+              }
+            ],
+            "hideQuietByDefault": true,
+            "selectedConflictsPath": "/attending",
+            "notes": [
+              { "id": "n-1", "label": "Sign field trip permission slip", "meta": "Due 5 PM", "done": false },
+              { "id": "n-2", "label": "Confirm release branch freeze", "meta": "Done", "done": true }
+            ],
+            "notesStatePath": "/notesDone",
+            "actions": [
+              {
+                "id": "decline-skipped",
+                "label": "Decline skipped invites",
+                "variant": "primary",
+                "action": {
+                  "event": {
+                    "name": "decline_skipped_invites",
+                    "context": { "date": "2026-12-02" }
+                  }
+                }
+              },
+              {
+                "id": "refresh",
+                "label": "Refresh calendar",
+                "variant": "secondary",
+                "action": {
+                  "event": {
+                    "name": "refresh_daily_brief"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "dataModel": {
+          "attending": {},
+          "notesDone": {
+            "n-2": true
+          }
+        }
+      }
+    }
+  ],
+  "mutations": [
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "recipe-daily-brief-editorial",
+        "path": "/attending/midday",
+        "value": "ev-design"
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "recipe-daily-brief-editorial",
+        "path": "/notesDone/n-1",
+        "value": true
+      }
+    }
+  ]
+}

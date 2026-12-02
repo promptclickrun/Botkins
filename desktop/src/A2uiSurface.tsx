@@ -100,6 +100,7 @@ import {
 } from "../desktop/link/a2ui.mjs";
 import { resolveA2uiAvatarState } from "../desktop/link/avatar-activity.mjs";
 import { BotAvatar, type AvatarState } from "./Avatar";
+import { DailyBriefView } from "./DailyBriefView";
 import { errorText } from "./SettingsRows";
 import type {
   A2uiActionPayload,
@@ -3688,6 +3689,21 @@ export default function A2uiSurface({
           </div>
         );
       }
+      case "DailyBrief":
+        return (
+          <DailyBriefView
+            comp={comp}
+            dataModel={dataModel}
+            ctx={ctx}
+            weightStyle={weightStyle}
+            a11yLabel={a11yLabel}
+            readOnly={readOnly}
+            busyId={busyId}
+            onPatchPointer={(pointer, value) => persistPointerPatch(pointer, value)}
+            onTriggerAction={(targetComp, action, actionCtx) => triggerAction(targetComp as A2uiComponent, action, actionCtx as RenderCtx)}
+            onOpenLink={openExternal}
+          />
+        );
       default:
         return null;
     }
@@ -4197,9 +4213,11 @@ export default function A2uiSurface({
     }
   }
 
+  const isDailyBriefRoot = byId.get(rootRenderId)?.component === "DailyBrief";
+
   return (
     <section
-      className="a2ui-surface"
+      className={`a2ui-surface${isDailyBriefRoot ? " is-daily-brief" : ""}`}
       data-card-capture="true"
       data-card-title={surface.surfaceId}
       aria-label={rootA11yLabel || `Interactive UI ${surface.surfaceId}`}

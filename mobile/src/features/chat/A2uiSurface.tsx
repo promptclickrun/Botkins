@@ -17,6 +17,8 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   CircleHelp,
   CreditCard,
   Download,
@@ -58,8 +60,9 @@ import {
 } from "lucide-react-native";
 import { BlurView } from "expo-blur";
 import * as Clipboard from "expo-clipboard";
+import { LinearGradient } from "expo-linear-gradient";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Image, Modal as RNModal, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
+import { Image, Linking, Modal as RNModal, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import { Svg, Circle, Line, Polyline } from "react-native-svg";
 import type { A2uiActionPayload, A2uiComponent, A2uiFunctionRpcPayload, A2uiPatchDataPayload, A2uiSurface as A2uiSurfaceData } from "@/link/types";
 import { type AvatarState, useBots, usePart } from "@/state/hooks";
@@ -87,6 +90,7 @@ import {
   parseSpaceDeepLink,
   resolveAccessibleSpace,
   resolveActionConfirmConfig,
+  resolveDailyBrief,
   stackA2uiTable,
   resolveActionEvent,
   resolveDynamicBoolean,
@@ -97,6 +101,10 @@ import {
   resolveNutritionFacts,
   setDataAtPointer,
   summarizeA2uiSurface,
+  type A2uiDailyBriefAction,
+  type A2uiDailyBriefEvent,
+  type A2uiDailyBriefGroup,
+  type A2uiDailyBriefWeatherTone,
 } from "../../../link-host/a2ui.mjs";
 import { openChat, openSpace } from "./navigate";
 
@@ -5291,6 +5299,25 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
           </View>
         );
       }
+      case "DailyBrief":
+        return (
+          <DailyBriefMobileView
+            comp={comp}
+            dataModel={dataModel}
+            ctx={ctx}
+            flexStyle={flexStyle}
+            a11yLabel={a11yLabel}
+            busyId={busyId}
+            colors={colors}
+            dark={dark}
+            compact={screen.width < 385}
+            onPatchPointer={(pointer, value) => persistPointerPatch(pointer, value)}
+            onTriggerAction={(targetComp, action, actionCtx) =>
+              triggerAction(targetComp as A2uiComponent, action, actionCtx as RenderCtx)
+            }
+            onOpenLink={openLink}
+          />
+        );
       default:
         return null;
     }
@@ -6047,6 +6074,853 @@ export function A2uiSurface({ chatId, surface, rich, spaces: spacesProp, onOpenC
         <T variant="footnote" color="danger">
           {error}
         </T>
+      )}
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// DailyBrief editorial primitive (isolated helper to keep diffs low-conflict)
+// ---------------------------------------------------------------------------
+
+function escapeBriefPointerSeg(seg: string): string {
+  return String(seg).replace(/~/g, "~0").replace(/\//g, "~1");
+}
+
+function dailyBriefHorizonColors(tone: A2uiDailyBriefWeatherTone, dark: boolean): [string, string] {
+  if (dark) {
+    switch (tone) {
+      case "dawn":
+        return ["rgba(112, 66, 52, 0.48)", "rgba(52, 56, 86, 0.56)"];
+      case "dusk":
+        return ["rgba(96, 56, 68, 0.48)", "rgba(44, 46, 78, 0.58)"];
+      case "night":
+        return ["rgba(30, 42, 74, 0.62)", "rgba(24, 28, 44, 0.68)"];
+      case "cloudy":
+        return ["rgba(58, 64, 74, 0.54)", "rgba(38, 42, 48, 0.64)"];
+      case "rain":
+        return ["rgba(42, 62, 78, 0.56)", "rgba(32, 40, 50, 0.66)"];
+      case "clear":
+      case "day":
+      default:
+        return ["rgba(46, 72, 102, 0.46)", "rgba(34, 38, 48, 0.62)"];
+    }
+  }
+  switch (tone) {
+    case "dawn":
+      return ["rgba(254, 232, 214, 0.84)", "rgba(229, 234, 250, 0.78)"];
+    case "dusk":
+      return ["rgba(248, 224, 212, 0.80)", "rgba(224, 220, 244, 0.80)"];
+    case "night":
+      return ["rgba(214, 222, 240, 0.82)", "rgba(228, 232, 244, 0.78)"];
+    case "cloudy":
+      return ["rgba(228, 232, 238, 0.84)", "rgba(242, 243, 245, 0.86)"];
+    case "rain":
+      return ["rgba(212, 226, 238, 0.86)", "rgba(226, 232, 239, 0.82)"];
+    case "clear":
+    case "day":
+    default:
+      return ["rgba(219, 238, 254, 0.82)", "rgba(246, 245, 239, 0.90)"];
+  }
+}
+
+function DailyBriefMobileView({
+  comp,
+  dataModel,
+  ctx,
+  flexStyle,
+  a11yLabel,
+  readOnly,
+  busyId,
+  colors,
+  dark,
+  compact,
+  onPatchPointer,
+  onTriggerAction,
+  onOpenLink,
+}: {
+  comp: Record<string, any>;
+  dataModel: Record<string, unknown>;
+  ctx: Record<string, any>;
+  flexStyle?: { flex?: number };
+  a11yLabel?: string;
+  readOnly?: boolean;
+  busyId: string | null;
+  colors: ReturnType<typeof useTheme>["colors"];
+  dark: boolean;
+  compact: boolean;
+  onPatchPointer: (pointer: string, value: unknown) => Promise<boolean> | void;
+  onTriggerAction: (comp: Record<string, any>, action: any, ctx: Record<string, any>) => Promise<boolean> | void;
+  onOpenLink: (url: string) => void;
+}) {
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
+  const [showQuiet, setShowQuiet] = useState(false);
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [localConflicts, setLocalConflicts] = useState<Record<string, string | null>>({});
+  const [localNotes, setLocalNotes] = useState<Record<string, boolean>>({});
+  const [armedActionId, setArmedActionId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowTick(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const brief = useMemo(() => {
+    const base = resolveDailyBrief(comp, dataModel, ctx, { now: new Date(nowTick) });
+    const hasLocalConflicts = !base.selectedConflictsPath && Object.keys(localConflicts).length > 0;
+    const hasLocalNotes = !base.notesStatePath && Object.keys(localNotes).length > 0;
+    if (!hasLocalConflicts && !hasLocalNotes) return base;
+    const mergedModel = JSON.parse(JSON.stringify(dataModel || {})) as Record<string, any>;
+    const tempComp = { ...comp };
+    if (hasLocalConflicts) {
+      mergedModel.__dailyBriefLocalConflicts = localConflicts;
+      tempComp.selectedConflictsPath = "/__dailyBriefLocalConflicts";
+    }
+    if (hasLocalNotes) {
+      mergedModel.__dailyBriefLocalNotes = localNotes;
+      tempComp.notesStatePath = "/__dailyBriefLocalNotes";
+    }
+    return resolveDailyBrief(tempComp, mergedModel, ctx, { now: new Date(nowTick) });
+  }, [comp, dataModel, ctx, nowTick, localConflicts, localNotes]);
+
+  const quietFolded = brief.hideQuietByDefault && brief.quietCount > 0 && !showQuiet;
+  const visibleGroups = useMemo(
+    () => (quietFolded ? brief.groups.filter((g) => !g.isQuietOnly) : brief.groups),
+    [brief.groups, quietFolded],
+  );
+
+  const nowBeforeIndex = useMemo(() => {
+    if (brief.nowMinutes === null || visibleGroups.length === 0) return -1;
+    const firstFuture = visibleGroups.findIndex(
+      (g) => g.startMin !== null && g.startMin > (brief.nowMinutes as number),
+    );
+    return firstFuture > 0 ? firstFuture : -1;
+  }, [brief.nowMinutes, visibleGroups]);
+
+  const amberColor = dark ? "#fbbf24" : "#b45309";
+  const amberBar = dark ? "#f59e0b" : "#d97706";
+  const greenColor = dark ? "#4ade80" : "#15803d";
+  const greenSoft = dark ? "rgba(74, 222, 128, 0.16)" : "rgba(21, 128, 61, 0.11)";
+  const inPersonBar = dark ? "#2dd4bf" : "#0f766e";
+  const workBar = dark ? "rgba(244, 244, 245, 0.85)" : "rgba(24, 24, 27, 0.82)";
+  const quietBar = dark ? "rgba(244, 244, 245, 0.28)" : "rgba(24, 24, 27, 0.24)";
+  const nowRed = "#e11d48";
+  const serifItalic = { fontFamily: "Lora", fontStyle: "italic" as const };
+  const tabular = { fontVariant: ["tabular-nums" as const] };
+
+  const toggleExpand = (evId: string) => {
+    haptic.select();
+    setExpandedIds((prev) => ({ ...prev, [evId]: !prev[evId] }));
+  };
+
+  const handleSelectConflict = (group: A2uiDailyBriefGroup, ev: A2uiDailyBriefEvent) => {
+    if (readOnly || !group.conflictGroup) return;
+    haptic.tap();
+    const nextValue = group.selectedEventId === ev.id ? null : ev.id;
+    if (brief.selectedConflictsPath) {
+      const base = brief.selectedConflictsPath.replace(/\/$/, "");
+      void onPatchPointer(`${base}/${escapeBriefPointerSeg(group.conflictGroup)}`, nextValue);
+    } else {
+      setLocalConflicts((prev) => ({ ...prev, [group.conflictGroup!]: nextValue }));
+    }
+  };
+
+  const handleToggleNote = (noteId: string, currentDone: boolean) => {
+    if (readOnly) return;
+    haptic.select();
+    const next = !currentDone;
+    if (brief.notesStatePath) {
+      const base = brief.notesStatePath.replace(/\/$/, "");
+      void onPatchPointer(`${base}/${escapeBriefPointerSeg(noteId)}`, next);
+    } else {
+      setLocalNotes((prev) => ({ ...prev, [noteId]: next }));
+    }
+  };
+
+  const handleActionPress = (act: A2uiDailyBriefAction) => {
+    if (readOnly || busyId !== null) return;
+    const confirmCfg = resolveActionConfirmConfig(
+      {
+        action: act.action,
+        label: act.label,
+        title: brief.title || act.label,
+        id: `${comp.id}:${act.id}`,
+        confirm: act.confirm,
+      },
+      dataModel,
+      ctx,
+    );
+    if (confirmCfg && armedActionId !== act.id) {
+      setArmedActionId(act.id);
+      return;
+    }
+    setArmedActionId(null);
+    haptic.tap();
+    void onTriggerAction({ ...comp, id: `${comp.id}:${act.id}` }, act.action, ctx);
+  };
+
+  const armedAction = armedActionId ? brief.actions.find((a) => a.id === armedActionId) || null : null;
+  const armedConfirmCfg = armedAction
+    ? resolveActionConfirmConfig(
+        {
+          action: armedAction.action,
+          label: armedAction.label,
+          title: brief.title || armedAction.label,
+          id: `${comp.id}:${armedAction.id}`,
+          confirm: armedAction.confirm,
+        },
+        dataModel,
+        ctx,
+      )
+    : null;
+
+  const renderDetails = (ev: A2uiDailyBriefEvent) => (
+    <View
+      style={{
+        marginTop: 6,
+        paddingHorizontal: 10,
+        paddingVertical: 8,
+        borderRadius: 10,
+        backgroundColor: colors.sunken,
+        borderLeftWidth: 2,
+        borderLeftColor: colors.line,
+        gap: 5,
+      }}
+    >
+      {!!ev.location && (
+        <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
+          <MapPin size={12} color={colors.muted} style={{ marginTop: 2 }} />
+          <T variant="caption" color="muted" style={{ flex: 1 }}>
+            {ev.location}
+          </T>
+        </View>
+      )}
+      {!!ev.phone && (
+        <Tap
+          accessibilityRole="link"
+          accessibilityLabel={`Call ${ev.phone}`}
+          onPress={() => {
+            const cleaned = ev.phone.replace(/[^\d+]/g, "");
+            if (cleaned) void Linking.openURL?.(`tel:${cleaned}`)?.catch?.(() => {});
+          }}
+          style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+        >
+          <Phone size={12} color={colors.accent} />
+          <T variant="caption" style={{ color: colors.accent, textDecorationLine: "underline" }}>
+            {ev.phone}
+          </T>
+        </Tap>
+      )}
+      {!!ev.safeUrl && (
+        <Tap
+          accessibilityRole="link"
+          accessibilityLabel={`Open ${ev.safeUrl}`}
+          onPress={() => onOpenLink(ev.safeUrl)}
+          style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+        >
+          <ExternalLink size={12} color={colors.accent} />
+          <T
+            variant="caption"
+            numberOfLines={1}
+            style={{ color: colors.accent, textDecorationLine: "underline", flex: 1 }}
+          >
+            {ev.safeUrl.replace(/^https?:\/\//i, "").replace(/\/$/, "")}
+          </T>
+        </Tap>
+      )}
+      {!!ev.notes && (
+        <T variant="caption" color="muted" style={{ lineHeight: 17 }}>
+          {ev.notes}
+        </T>
+      )}
+    </View>
+  );
+
+  return (
+    <View
+      accessibilityLabel={a11yLabel || brief.title || brief.eyebrow}
+      style={[{ gap: 12 }, flexStyle]}
+    >
+      {/* Quiet top row */}
+      <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 10 }}>
+        <T
+          variant="caption"
+          color="muted"
+          weight="600"
+          numberOfLines={1}
+          style={{ textTransform: "uppercase", letterSpacing: 1.1, fontSize: 10.5 }}
+        >
+          {brief.eyebrow}
+        </T>
+        {!!brief.locationWeather && (
+          <T
+            variant="caption"
+            color="muted"
+            numberOfLines={1}
+            style={[serifItalic, { fontSize: 12, flexShrink: 1, textAlign: "right" }]}
+          >
+            {brief.locationWeather}
+          </T>
+        )}
+      </View>
+
+      {/* Headline + lead */}
+      <View style={{ gap: 4 }}>
+        {!!brief.title && (
+          <T
+            variant="title2"
+            weight="700"
+            style={{ fontSize: 22, lineHeight: 27, letterSpacing: -0.6 }}
+          >
+            {brief.title}
+          </T>
+        )}
+        {!!brief.lead && (
+          <T variant="footnote" color="muted" style={{ lineHeight: 19 }}>
+            {brief.lead}
+          </T>
+        )}
+      </View>
+
+      {/* Atmospheric Day Horizon banner */}
+      {brief.horizon && (
+        <LinearGradient
+          colors={dailyBriefHorizonColors(brief.horizon.tone, dark)}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={{
+            borderRadius: 15,
+            paddingHorizontal: 13,
+            paddingVertical: 11,
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: colors.line,
+            gap: 10,
+          }}
+        >
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: compact ? 8 : 10,
+            }}
+          >
+            {brief.weather ? (
+              <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6, flex: 1, minWidth: 0 }}>
+                {!!brief.weather.temp && (
+                  <T
+                    weight="700"
+                    numberOfLines={1}
+                    style={[tabular, { fontSize: compact ? 20 : 22, lineHeight: 24, letterSpacing: -0.6 }]}
+                  >
+                    {brief.weather.temp}
+                  </T>
+                )}
+                <T
+                  variant="caption"
+                  color="muted"
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                  style={{ fontSize: compact ? 11.5 : 12, flexShrink: 1 }}
+                >
+                  {[brief.weather.condition, brief.weather.detail].filter(Boolean).join(" · ")}
+                </T>
+              </View>
+            ) : (
+              <T variant="caption" color="muted" numberOfLines={1} style={{ flex: 1 }}>
+                Day overview
+              </T>
+            )}
+
+            {brief.stats.length > 0 && (
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "baseline",
+                  gap: compact ? 8 : 11,
+                  flexShrink: 0,
+                }}
+              >
+                {brief.stats.map((st, idx) => (
+                  <View
+                    key={`${st.label}-${idx}`}
+                    style={{ flexDirection: "row", alignItems: "baseline", gap: 3, flexShrink: 0 }}
+                  >
+                    <T
+                      weight="700"
+                      numberOfLines={1}
+                      style={[
+                        tabular,
+                        {
+                          fontSize: compact ? 13 : 14,
+                          color:
+                            st.tone === "warning"
+                              ? amberColor
+                              : st.tone === "positive"
+                                ? greenColor
+                                : colors.ink,
+                        },
+                      ]}
+                    >
+                      {st.value}
+                    </T>
+                    <T
+                      variant="caption"
+                      color="muted"
+                      numberOfLines={1}
+                      style={{ fontSize: compact ? 10.5 : 11 }}
+                    >
+                      {st.label}
+                    </T>
+                  </View>
+                ))}
+              </View>
+            )}
+          </View>
+
+          {brief.horizon.showBar && (
+            <View style={{ gap: 4 }}>
+              <View
+                style={{
+                  height: 7,
+                  borderRadius: 999,
+                  backgroundColor: dark ? "rgba(255,255,255,0.10)" : "rgba(15,23,42,0.09)",
+                  overflow: "hidden",
+                  position: "relative",
+                }}
+              >
+                {brief.horizon.segments.map((seg) => (
+                  <View
+                    key={seg.id}
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      bottom: 0,
+                      left: `${seg.leftPct}%` as any,
+                      width: `${seg.widthPct}%` as any,
+                      borderRadius: 999,
+                      backgroundColor:
+                        seg.kind === "clash"
+                          ? amberBar
+                          : seg.kind === "in_person"
+                            ? inPersonBar
+                            : seg.kind === "quiet"
+                              ? quietBar
+                              : workBar,
+                      zIndex: seg.kind === "clash" ? 2 : 1,
+                    }}
+                  />
+                ))}
+                {brief.horizon.nowPct !== null && (
+                  <View
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      bottom: 0,
+                      left: `${brief.horizon.nowPct}%` as any,
+                      width: 2,
+                      backgroundColor: nowRed,
+                      zIndex: 3,
+                    }}
+                  />
+                )}
+              </View>
+              <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                {brief.horizon.ticks.map((tick, ti) => (
+                  <T
+                    key={`${tick.minutes}-${ti}`}
+                    variant="caption"
+                    color="muted"
+                    numberOfLines={1}
+                    style={[tabular, { fontSize: 10 }]}
+                  >
+                    {tick.label}
+                  </T>
+                ))}
+              </View>
+            </View>
+          )}
+        </LinearGradient>
+      )}
+
+      {/* All-day items */}
+      {brief.allDay.length > 0 && (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <T variant="caption" color="muted" weight="600" style={{ width: 46, fontSize: 11 }}>
+            All day
+          </T>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, flex: 1 }}>
+            {brief.allDay.map((item) => (
+              <Badge
+                key={item.id}
+                label={item.title}
+                tone={
+                  item.tone === "accent" || item.tone === "positive" || item.tone === "warning" || item.tone === "negative"
+                    ? (item.tone as any)
+                    : "neutral"
+                }
+              />
+            ))}
+          </View>
+        </View>
+      )}
+
+      {/* Hairline vertical timeline */}
+      <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line }}>
+        {visibleGroups.map((group, gIdx) => {
+          const showNowRule = nowBeforeIndex === gIdx;
+
+          if (group.isClash) {
+            return (
+              <View key={group.key}>
+                {showNowRule && (
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 4 }}>
+                    <T variant="caption" weight="700" style={[tabular, { width: 46, color: nowRed, fontSize: 10.5 }]}>
+                      {brief.nowLabel}
+                    </T>
+                    <View style={{ flex: 1, height: 1.5, backgroundColor: nowRed, borderRadius: 999 }} />
+                  </View>
+                )}
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "flex-start",
+                    gap: 10,
+                    paddingVertical: 10,
+                    borderBottomWidth: StyleSheet.hairlineWidth,
+                    borderBottomColor: colors.line,
+                  }}
+                >
+                  <View style={{ width: 46, paddingTop: 2 }}>
+                    <T variant="footnote" weight="600" style={[tabular, { fontSize: 12.5 }]}>
+                      {group.anchorTime}
+                    </T>
+                  </View>
+                  <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
+                    <T
+                      variant="caption"
+                      style={[serifItalic, { fontSize: 11.5, color: group.settled ? greenColor : amberColor }]}
+                    >
+                      {group.clashCaption}
+                    </T>
+                    {group.events.map((ev) => {
+                      const expanded = Boolean(expandedIds[ev.id]);
+                      return (
+                        <View
+                          key={ev.id}
+                          style={{
+                            paddingHorizontal: 10,
+                            paddingVertical: 8,
+                            borderRadius: 10,
+                            backgroundColor: ev.isSelected ? greenSoft : colors.sunken,
+                            borderWidth: StyleSheet.hairlineWidth,
+                            borderColor: ev.isSelected ? greenColor : colors.line,
+                            opacity: ev.isSkipped ? 0.5 : ev.isPast ? 0.62 : 1,
+                          }}
+                        >
+                          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                            <Tap
+                              disabled={!ev.hasDetails}
+                              onPress={() => toggleExpand(ev.id)}
+                              accessibilityRole={ev.hasDetails ? "button" : undefined}
+                              accessibilityLabel={ev.title}
+                              style={{ flex: 1, minWidth: 0, gap: 2 }}
+                            >
+                              <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6, flexWrap: "wrap" }}>
+                                <T
+                                  variant="footnote"
+                                  weight="600"
+                                  style={{
+                                    textDecorationLine: ev.isSkipped ? "line-through" : "none",
+                                  }}
+                                >
+                                  {ev.title}
+                                </T>
+                                {!!ev.displayDuration && (
+                                  <T variant="caption" color="muted" style={[serifItalic, { fontSize: 11 }]}>
+                                    {ev.displayDuration}
+                                  </T>
+                                )}
+                              </View>
+                              {!!(ev.meta || ev.calendar) && (
+                                <T variant="caption" color="muted" style={[serifItalic, { fontSize: 11.5 }]}>
+                                  {[ev.meta, ev.calendar].filter(Boolean).join(" · ")}
+                                </T>
+                              )}
+                            </Tap>
+
+                            <Tap
+                              disabled={readOnly}
+                              accessibilityRole="button"
+                              accessibilityState={{ selected: ev.isSelected }}
+                              accessibilityLabel={`${ev.isSelected ? "Attending" : "Attend"} ${ev.title}`}
+                              onPress={() => handleSelectConflict(group, ev)}
+                              style={{
+                                flexDirection: "row",
+                                alignItems: "center",
+                                gap: 4,
+                                paddingHorizontal: 10,
+                                paddingVertical: 5,
+                                borderRadius: 999,
+                                borderWidth: StyleSheet.hairlineWidth,
+                                borderColor: ev.isSelected ? greenColor : colors.line,
+                                backgroundColor: ev.isSelected ? greenColor : colors.surface,
+                                flexShrink: 0,
+                              }}
+                            >
+                              {ev.isSelected && <Check size={11} color="#ffffff" />}
+                              <T
+                                variant="caption"
+                                weight="600"
+                                style={{
+                                  fontSize: 11,
+                                  color: ev.isSelected ? "#ffffff" : colors.ink,
+                                }}
+                              >
+                                {ev.isSelected ? "Attending" : "Attend"}
+                              </T>
+                            </Tap>
+                          </View>
+                          {ev.hasDetails && expanded && renderDetails(ev)}
+                        </View>
+                      );
+                    })}
+                  </View>
+                </View>
+              </View>
+            );
+          }
+
+          const ev = group.events[0];
+          if (!ev) return null;
+          const expanded = Boolean(expandedIds[ev.id]);
+
+          return (
+            <View key={group.key}>
+              {showNowRule && (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 4 }}>
+                  <T variant="caption" weight="700" style={[tabular, { width: 46, color: nowRed, fontSize: 10.5 }]}>
+                    {brief.nowLabel}
+                  </T>
+                  <View style={{ flex: 1, height: 1.5, backgroundColor: nowRed, borderRadius: 999 }} />
+                </View>
+              )}
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "flex-start",
+                  gap: 10,
+                  paddingVertical: 10,
+                  borderBottomWidth: StyleSheet.hairlineWidth,
+                  borderBottomColor: colors.line,
+                  opacity: ev.isPast ? 0.56 : ev.isQuiet ? 0.78 : 1,
+                }}
+              >
+                <View style={{ width: 46, gap: 1, paddingTop: 1 }}>
+                  <T variant="footnote" weight="600" style={[tabular, { fontSize: 12.5 }]}>
+                    {group.anchorTime}
+                  </T>
+                  {!!group.anchorDuration && (
+                    <T variant="caption" color="muted" style={[serifItalic, { fontSize: 11 }]}>
+                      {group.anchorDuration}
+                    </T>
+                  )}
+                </View>
+
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  {ev.hasDetails ? (
+                    <Tap
+                      accessibilityRole="button"
+                      accessibilityState={{ expanded }}
+                      accessibilityLabel={ev.title}
+                      onPress={() => toggleExpand(ev.id)}
+                      style={{ gap: 2 }}
+                    >
+                      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                        <T variant="footnote" weight="600" style={{ flex: 1 }}>
+                          {ev.title}
+                        </T>
+                        {expanded ? (
+                          <ChevronUp size={13} color={colors.muted} />
+                        ) : (
+                          <ChevronDown size={13} color={colors.muted} />
+                        )}
+                      </View>
+                      {!!(ev.meta || ev.calendar) && (
+                        <T variant="caption" color="muted" style={[serifItalic, { fontSize: 11.5 }]}>
+                          {[ev.meta, ev.calendar].filter(Boolean).join(" · ")}
+                        </T>
+                      )}
+                    </Tap>
+                  ) : (
+                    <View style={{ gap: 2 }}>
+                      <T variant="footnote" weight="600">
+                        {ev.title}
+                      </T>
+                      {!!(ev.meta || ev.calendar) && (
+                        <T variant="caption" color="muted" style={[serifItalic, { fontSize: 11.5 }]}>
+                          {[ev.meta, ev.calendar].filter(Boolean).join(" · ")}
+                        </T>
+                      )}
+                    </View>
+                  )}
+                  {ev.hasDetails && expanded && renderDetails(ev)}
+                </View>
+              </View>
+            </View>
+          );
+        })}
+
+        {brief.hideQuietByDefault && brief.quietCount > 0 && (
+          <Tap
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showQuiet }}
+            accessibilityLabel={
+              showQuiet
+                ? `Hide ${brief.quietCount} focus, study & break ${brief.quietCount === 1 ? "block" : "blocks"}`
+                : brief.quietToggleLabel
+            }
+            onPress={() => {
+              haptic.select();
+              setShowQuiet((prev) => !prev);
+            }}
+            style={{ paddingTop: 9, paddingBottom: 4, paddingLeft: 56 }}
+          >
+            <T variant="caption" color="muted" style={[serifItalic, { fontSize: 12 }]}>
+              {showQuiet
+                ? `Hide ${brief.quietCount} focus, study & break ${brief.quietCount === 1 ? "block" : "blocks"}`
+                : brief.quietToggleLabel}
+            </T>
+          </Tap>
+        )}
+      </View>
+
+      {/* Compact checkable footer */}
+      {brief.notes.length > 0 && (
+        <View
+          style={{
+            borderTopWidth: StyleSheet.hairlineWidth,
+            borderTopColor: colors.line,
+            paddingTop: 8,
+            gap: 2,
+          }}
+        >
+          {brief.notes.map((note) => (
+            <Tap
+              key={note.id}
+              disabled={readOnly}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: note.done }}
+              accessibilityLabel={note.label}
+              onPress={() => handleToggleNote(note.id, note.done)}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 9,
+                paddingVertical: 6,
+                opacity: note.done ? 0.56 : 1,
+              }}
+            >
+              <View
+                style={{
+                  width: 16,
+                  height: 16,
+                  borderRadius: 999,
+                  borderWidth: 1.5,
+                  borderColor: note.done ? colors.ink : colors.muted,
+                  backgroundColor: note.done ? colors.ink : "transparent",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                {note.done && <Check size={10} color={colors.surface} />}
+              </View>
+              <T
+                variant="footnote"
+                style={{
+                  flex: 1,
+                  textDecorationLine: note.done ? "line-through" : "none",
+                }}
+              >
+                {note.label}
+              </T>
+              {!!note.meta && (
+                <T variant="caption" color="muted" style={[serifItalic, { fontSize: 11.5 }]}>
+                  {note.meta}
+                </T>
+              )}
+            </Tap>
+          ))}
+        </View>
+      )}
+
+      {/* Bottom action pills */}
+      {brief.actions.length > 0 && (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 2 }}>
+          {armedAction && armedConfirmCfg ? (
+            <View
+              style={{
+                flex: 1,
+                flexDirection: "row",
+                flexWrap: "wrap",
+                alignItems: "center",
+                gap: 8,
+                padding: 10,
+                borderRadius: 12,
+                backgroundColor: colors.sunken,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: colors.line,
+              }}
+            >
+              <T variant="caption" style={{ flex: 1, minWidth: 140 }}>
+                {armedConfirmCfg.prompt}
+              </T>
+              <Button
+                title={armedConfirmCfg.cancelLabel}
+                variant="secondary"
+                size="sm"
+                onPress={() => setArmedActionId(null)}
+              />
+              <Button
+                title={armedConfirmCfg.confirmLabel}
+                variant="primary"
+                size="sm"
+                disabled={readOnly || busyId !== null}
+                onPress={() => handleActionPress(armedAction)}
+              />
+            </View>
+          ) : (
+            brief.actions.map((act) => (
+              <Tap
+                key={act.id}
+                disabled={readOnly || busyId !== null}
+                accessibilityRole="button"
+                accessibilityLabel={act.label}
+                onPress={() => handleActionPress(act)}
+                style={{
+                  paddingHorizontal: 14,
+                  paddingVertical: 8,
+                  borderRadius: 999,
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: act.variant === "primary" ? colors.ink : colors.line,
+                  backgroundColor: act.variant === "primary" ? colors.ink : "transparent",
+                  opacity: readOnly || busyId !== null ? 0.5 : 1,
+                }}
+              >
+                <T
+                  variant="footnote"
+                  weight="600"
+                  style={{
+                    fontSize: 12.5,
+                    color: act.variant === "primary" ? colors.surface : colors.ink,
+                  }}
+                >
+                  {act.label}
+                </T>
+              </Tap>
+            ))
+          )}
+        </View>
       )}
     </View>
   );

@@ -81,6 +81,7 @@ function loadMobileSurface() {
     "lucide-react-native": iconStubs,
     "expo-blur": { BlurView: "BlurView" },
     "expo-clipboard": { setStringAsync: async () => true },
+    "expo-linear-gradient": { LinearGradient: "LinearGradient" },
     "@/state/store": { showToast: () => {} },
     "react-native-svg": {
       default: "Svg",
@@ -97,6 +98,7 @@ function loadMobileSurface() {
     },
     "react-native": {
       Image: "Image",
+      Linking: { openURL: async () => true },
       Modal: "Modal",
       ScrollView: "ScrollView",
       StyleSheet: { hairlineWidth: 1, absoluteFill: { position: "absolute", inset: 0 } },
@@ -123,7 +125,7 @@ function loadMobileSurface() {
       Badge: "Badge",
       BotAvatar: "BotAvatar",
       Button: "Button",
-      haptic: { tap: () => {}, success: () => {} },
+      haptic: { tap: () => {}, select: () => {}, success: () => {} },
       T: "T",
       Tap: "Tap",
       radius: { sm: 8, md: 12, lg: 14 },
@@ -147,9 +149,9 @@ function loadMobileSurface() {
   }) as { A2uiSurface: (props: { surface: A2uiSurfaceData; chatId: string; richCards?: boolean }) => unknown };
 }
 
-test("mobile link-host strictly validates and mounts all 10 golden A2UI recipes (initial + in-place mutation)", async () => {
+test("mobile link-host strictly validates and mounts all 11 golden A2UI recipes (initial + in-place mutation)", async () => {
   const recipes = loadRecipes();
-  assert.equal(recipes.length, 10, "expected 10 golden A2UI recipes covering all 9 archetypes");
+  assert.equal(recipes.length, 11, "expected 11 golden A2UI recipes covering all 9 archetypes");
 
   const { A2uiSurface } = loadMobileSurface();
   const warnings: string[] = [];

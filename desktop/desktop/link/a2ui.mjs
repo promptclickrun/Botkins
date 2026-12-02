@@ -79,6 +79,25 @@ export const A2UI_BOTKINS_COMPONENTS = new Set([
   "CardDeck",
   "HeroArtifact",
   "OptionList",
+  "DailyBrief",
+]);
+
+export const A2UI_DAILY_BRIEF_WEATHER_TONES = new Set([
+  "dawn",
+  "day",
+  "dusk",
+  "night",
+  "clear",
+  "cloudy",
+  "rain",
+]);
+
+export const A2UI_DAILY_BRIEF_EVENT_KINDS = new Set([
+  "event",
+  "in_person",
+  "focus",
+  "break",
+  "free",
 ]);
 
 export const A2UI_HERO_VARIANTS = new Set([
@@ -797,6 +816,25 @@ const BOTKINS_COMPONENT_ALLOWED_PROPS = {
     "confirm",
     "action",
   ]),
+  DailyBrief: new Set([
+    ...COMMON_PROPS,
+    "eyebrow",
+    "locationWeather",
+    "title",
+    "lead",
+    "date",
+    "timezone",
+    "weather",
+    "stats",
+    "showHorizonBar",
+    "allDay",
+    "events",
+    "hideQuietByDefault",
+    "selectedConflictsPath",
+    "notes",
+    "notesStatePath",
+    "actions",
+  ]),
 };
 
 const NUTRITION_ROW_KEYS = new Set(["name", "amount", "dailyValue", "indent", "bold"]);
@@ -1180,6 +1218,127 @@ function validateBotkinsComponent(comp, where) {
       if (comp.completeStep !== undefined) validateDynamic(comp.completeStep, "boolean", `${where}.completeStep`);
       if (comp.confirm !== undefined) validateActionConfirm(comp.confirm, where);
       if (comp.action !== undefined) validateAction(comp.action, `${where}.action`);
+      break;
+    case "DailyBrief":
+      if (comp.eyebrow !== undefined) validateDynamic(comp.eyebrow, "string", `${where}.eyebrow`);
+      if (comp.locationWeather !== undefined) validateDynamic(comp.locationWeather, "string", `${where}.locationWeather`);
+      if (comp.title === undefined) throw new Error(`${where} (DailyBrief) requires "title".`);
+      validateDynamic(comp.title, "string", `${where}.title`);
+      if (comp.lead !== undefined) validateDynamic(comp.lead, "string", `${where}.lead`);
+      if (comp.date !== undefined) validateDynamic(comp.date, "string", `${where}.date`);
+      if (comp.timezone !== undefined) validateDynamic(comp.timezone, "string", `${where}.timezone`);
+      if (comp.weather !== undefined) {
+        if (isPlainObject(comp.weather) && ("@path" in comp.weather || "@call" in comp.weather)) {
+          validateDynamic(comp.weather, "any", `${where}.weather`);
+        } else if (isPlainObject(comp.weather)) {
+          for (const k of Object.keys(comp.weather)) {
+            if (!["temp", "condition", "detail", "tone"].includes(k)) {
+              throw new Error(`${where}.weather has unknown property "${k}".`);
+            }
+          }
+          if (comp.weather.temp === undefined) throw new Error(`${where}.weather requires "temp".`);
+          validateDynamic(comp.weather.temp, "string", `${where}.weather.temp`);
+          if (comp.weather.condition === undefined) throw new Error(`${where}.weather requires "condition".`);
+          validateDynamic(comp.weather.condition, "string", `${where}.weather.condition`);
+          if (comp.weather.detail !== undefined) validateDynamic(comp.weather.detail, "string", `${where}.weather.detail`);
+          if (comp.weather.tone !== undefined && !A2UI_DAILY_BRIEF_WEATHER_TONES.has(comp.weather.tone)) {
+            throw new Error(
+              `${where}.weather invalid tone "${comp.weather.tone}". Expected one of: ${[...A2UI_DAILY_BRIEF_WEATHER_TONES].join(", ")}.`,
+            );
+          }
+        } else {
+          throw new Error(`${where}.weather must be an object or {"@path": "..."}.`);
+        }
+      }
+      if (comp.stats !== undefined) validateDynamic(comp.stats, "array", `${where}.stats`);
+      if (comp.showHorizonBar !== undefined) validateDynamic(comp.showHorizonBar, "boolean", `${where}.showHorizonBar`);
+      if (comp.allDay !== undefined) validateDynamic(comp.allDay, "array", `${where}.allDay`);
+      if (comp.events === undefined) throw new Error(`${where} (DailyBrief) requires "events".`);
+      if (isPlainObject(comp.events) && ("@path" in comp.events || "@call" in comp.events)) {
+        validateDynamic(comp.events, "array", `${where}.events`);
+      } else if (Array.isArray(comp.events)) {
+        if (comp.events.length > 80) throw new Error(`${where}.events allows at most 80 items.`);
+        const eventKeys = new Set([
+          "id",
+          "start",
+          "end",
+          "duration",
+          "title",
+          "meta",
+          "calendar",
+          "kind",
+          "anchorLabel",
+          "conflictGroup",
+          "location",
+          "phone",
+          "url",
+          "notes",
+        ]);
+        comp.events.forEach((ev, ei) => {
+          const ew = `${where}.events[${ei}]`;
+          if (!isPlainObject(ev)) throw new Error(`${ew} must be an object.`);
+          for (const k of Object.keys(ev)) {
+            if (!eventKeys.has(k)) throw new Error(`${ew} has unknown property "${k}".`);
+          }
+          if (typeof ev.id !== "string" || !ev.id.trim()) throw new Error(`${ew}.id must be a non-empty string.`);
+          if (ev.start === undefined) throw new Error(`${ew} requires "start".`);
+          validateDynamic(ev.start, "string", `${ew}.start`);
+          if (ev.title === undefined) throw new Error(`${ew} requires "title".`);
+          validateDynamic(ev.title, "string", `${ew}.title`);
+          for (const k of ["end", "duration", "meta", "calendar", "anchorLabel", "conflictGroup", "location", "phone", "url", "notes"]) {
+            if (ev[k] !== undefined) validateDynamic(ev[k], "string", `${ew}.${k}`);
+          }
+          if (ev.kind !== undefined && !A2UI_DAILY_BRIEF_EVENT_KINDS.has(ev.kind)) {
+            throw new Error(
+              `${ew} invalid kind "${ev.kind}". Expected one of: ${[...A2UI_DAILY_BRIEF_EVENT_KINDS].join(", ")}.`,
+            );
+          }
+        });
+      } else {
+        throw new Error(`${where}.events must be an array or {"@path": "..."}.`);
+      }
+      if (comp.hideQuietByDefault !== undefined) validateDynamic(comp.hideQuietByDefault, "boolean", `${where}.hideQuietByDefault`);
+      if (
+        comp.selectedConflictsPath !== undefined &&
+        (typeof comp.selectedConflictsPath !== "string" || !comp.selectedConflictsPath.startsWith("/"))
+      ) {
+        throw new Error(`${where} (DailyBrief) selectedConflictsPath must be a JSON Pointer starting with "/".`);
+      }
+      if (comp.notes !== undefined) validateDynamic(comp.notes, "array", `${where}.notes`);
+      if (
+        comp.notesStatePath !== undefined &&
+        (typeof comp.notesStatePath !== "string" || !comp.notesStatePath.startsWith("/"))
+      ) {
+        throw new Error(`${where} (DailyBrief) notesStatePath must be a JSON Pointer starting with "/".`);
+      }
+      if (comp.actions !== undefined) {
+        if (!Array.isArray(comp.actions) || comp.actions.length > 8) {
+          throw new Error(`${where} (DailyBrief) actions must be an array of up to 8 items.`);
+        }
+        comp.actions.forEach((act, ai) => {
+          const aw = `${where}.actions[${ai}]`;
+          if (!isPlainObject(act)) throw new Error(`${aw} must be an object.`);
+          for (const k of Object.keys(act)) {
+            if (!["id", "label", "labelTemplate", "variant", "confirm", "action"].includes(k)) {
+              throw new Error(`${aw} has unknown property "${k}".`);
+            }
+          }
+          if (typeof act.id !== "string" || !act.id.trim()) {
+            throw new Error(`${aw}.id must be a non-empty string.`);
+          }
+          if (act.label === undefined && act.labelTemplate === undefined) {
+            throw new Error(`${aw} requires "label" or "labelTemplate".`);
+          }
+          if (act.label !== undefined) validateDynamic(act.label, "string", `${aw}.label`);
+          if (act.labelTemplate !== undefined) validateDynamic(act.labelTemplate, "string", `${aw}.labelTemplate`);
+          if (act.variant !== undefined && act.variant !== "primary" && act.variant !== "secondary") {
+            throw new Error(`${aw} invalid variant "${act.variant}".`);
+          }
+          if (act.confirm !== undefined) validateActionConfirm(act.confirm, aw);
+          if (act.action === undefined) throw new Error(`${aw} requires "action".`);
+          validateAction(act.action, `${aw}.action`);
+        });
+      }
       break;
   }
 }
@@ -1975,6 +2134,613 @@ export function resolveDynamicNumber(value, dataModel, ctx = {}) {
 
 export function resolveDynamicBoolean(value, dataModel, ctx = {}) {
   return coerceBool(resolveDynamicValue(value, dataModel, ctx));
+}
+
+function parseDailyBriefDurationMinutes(raw) {
+  if (typeof raw !== "string") return null;
+  const s = raw.trim().toLowerCase();
+  if (!s) return null;
+  let total = 0;
+  let matched = false;
+  const hrMatch = s.match(/(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hour|hours)\b/);
+  if (hrMatch) {
+    total += Math.round(Number(hrMatch[1]) * 60);
+    matched = true;
+  }
+  const minMatch = s.match(/(\d+)\s*(?:m|min|mins|minute|minutes)\b/);
+  if (minMatch) {
+    total += Number(minMatch[1]);
+    matched = true;
+  }
+  return matched && total > 0 && Number.isFinite(total) ? total : null;
+}
+
+function formatDailyBriefMinutes(mins) {
+  const clamped = ((Math.round(mins) % 1440) + 1440) % 1440;
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+function formatDailyBriefAxisTick(mins) {
+  const clamped = Math.max(0, Math.min(1440, Math.round(mins)));
+  const h24 = Math.floor(clamped / 60) % 24;
+  const suffix = h24 < 12 ? "AM" : "PM";
+  const h12 = h24 % 12 || 12;
+  return `${h12} ${suffix}`;
+}
+
+function formatDailyBriefDuration(mins) {
+  if (!Number.isFinite(mins) || mins <= 0) return "";
+  const rounded = Math.round(mins);
+  if (rounded < 60) return `${rounded}m`;
+  const h = Math.floor(rounded / 60);
+  const m = rounded % 60;
+  return m === 0 ? `${h}h` : `${h}h ${m}m`;
+}
+
+function parseDailyBriefTime(raw, timezone) {
+  if (typeof raw !== "string") return { minutes: null, displayTime: "" };
+  const trimmed = raw.trim();
+  if (!trimmed) return { minutes: null, displayTime: "" };
+
+  const isoMatch = trimmed.match(/^\d{4}-\d{2}-\d{2}T(\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/i);
+  if (isoMatch) {
+    const hasOffset = Boolean(isoMatch[3]);
+    if (hasOffset && timezone) {
+      const parsed = new Date(trimmed);
+      if (!Number.isNaN(parsed.getTime())) {
+        try {
+          const parts = new Intl.DateTimeFormat("en-US", {
+            timeZone: timezone,
+            hour: "2-digit",
+            minute: "2-digit",
+            hourCycle: "h23",
+          }).formatToParts(parsed);
+          const hh = Number(parts.find((p) => p.type === "hour")?.value ?? NaN);
+          const mm = Number(parts.find((p) => p.type === "minute")?.value ?? NaN);
+          if (Number.isInteger(hh) && Number.isInteger(mm)) {
+            const minutes = (hh % 24) * 60 + mm;
+            return { minutes, displayTime: formatDailyBriefMinutes(minutes) };
+          }
+        } catch {
+          // Fall through to wall-clock extraction when timezone is invalid.
+        }
+      }
+    }
+    const hh = Number(isoMatch[1]);
+    const mm = Number(isoMatch[2]);
+    if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+      const minutes = hh * 60 + mm;
+      return { minutes, displayTime: formatDailyBriefMinutes(minutes) };
+    }
+  }
+
+  const m24 = trimmed.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+  if (m24) {
+    const hh = Number(m24[1]);
+    const mm = Number(m24[2]);
+    if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+      const minutes = hh * 60 + mm;
+      return { minutes, displayTime: formatDailyBriefMinutes(minutes) };
+    }
+  }
+
+  const m12 = trimmed.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/i);
+  if (m12) {
+    let hh = Number(m12[1]);
+    const mm = m12[2] !== undefined ? Number(m12[2]) : 0;
+    const ap = m12[3].toLowerCase();
+    if (hh >= 1 && hh <= 12 && mm >= 0 && mm <= 59) {
+      if (ap === "am" && hh === 12) hh = 0;
+      else if (ap === "pm" && hh !== 12) hh += 12;
+      const minutes = hh * 60 + mm;
+      return { minutes, displayTime: formatDailyBriefMinutes(minutes) };
+    }
+  }
+
+  return { minutes: null, displayTime: trimmed };
+}
+
+/**
+ * Returns current minutes since midnight in `timezone` if `dateStr` (`YYYY-MM-DD`) matches today,
+ * otherwise `null`. Safe to call on both Desktop and Mobile clients.
+ */
+export function getDailyBriefNowMinutes(dateStr, timezone, now = new Date()) {
+  if (typeof dateStr !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr.trim())) return null;
+  if (!(now instanceof Date) || Number.isNaN(now.getTime())) return null;
+  const target = dateStr.trim();
+  try {
+    const opts = {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+      ...(typeof timezone === "string" && timezone.trim() ? { timeZone: timezone.trim() } : {}),
+    };
+    const parts = new Intl.DateTimeFormat("en-CA", opts).formatToParts(now);
+    const yyyy = parts.find((p) => p.type === "year")?.value;
+    const mo = parts.find((p) => p.type === "month")?.value;
+    const dd = parts.find((p) => p.type === "day")?.value;
+    const hh = Number(parts.find((p) => p.type === "hour")?.value ?? NaN);
+    const mm = Number(parts.find((p) => p.type === "minute")?.value ?? NaN);
+    if (!yyyy || !mo || !dd || !Number.isInteger(hh) || !Number.isInteger(mm)) return null;
+    if (`${yyyy}-${mo}-${dd}` !== target) return null;
+    return (hh % 24) * 60 + mm;
+  } catch {
+    const y = now.getFullYear();
+    const mo = String(now.getMonth() + 1).padStart(2, "0");
+    const dd = String(now.getDate()).padStart(2, "0");
+    if (`${y}-${mo}-${dd}` !== target) return null;
+    return now.getHours() * 60 + now.getMinutes();
+  }
+}
+
+/**
+ * Pure resolver for the Botkins `DailyBrief` primitive: normalizes fields, clusters overlapping
+ * non-quiet events, computes live clash counts, builds Day Horizon density segments and axis ticks,
+ * folds quiet blocks, and prepares checkable footer notes and actions.
+ */
+export function resolveDailyBrief(comp, dataModel, ctx = {}, options = {}) {
+  const eyebrow =
+    comp.eyebrow !== undefined ? resolveDynamicString(comp.eyebrow, dataModel, ctx).trim() || "Daily Brief" : "Daily Brief";
+  const locationWeather =
+    comp.locationWeather !== undefined ? resolveDynamicString(comp.locationWeather, dataModel, ctx).trim() : "";
+  const title = resolveDynamicString(comp.title, dataModel, ctx).trim();
+  const lead = comp.lead !== undefined ? resolveDynamicString(comp.lead, dataModel, ctx).trim() : "";
+  const date = comp.date !== undefined ? resolveDynamicString(comp.date, dataModel, ctx).trim() : "";
+  const timezone = comp.timezone !== undefined ? resolveDynamicString(comp.timezone, dataModel, ctx).trim() : "";
+  const hideQuietByDefault =
+    comp.hideQuietByDefault !== undefined ? resolveDynamicBoolean(comp.hideQuietByDefault, dataModel, ctx) : true;
+
+  const nowMinutes =
+    options.nowMinutes !== undefined
+      ? options.nowMinutes
+      : getDailyBriefNowMinutes(date, timezone, options.now instanceof Date ? options.now : new Date());
+  const nowLabel = nowMinutes !== null ? formatDailyBriefMinutes(nowMinutes) : "";
+
+  const rawWeather = comp.weather !== undefined ? resolveDynamicValue(comp.weather, dataModel, ctx) : undefined;
+  let weather = null;
+  if (isPlainObject(rawWeather)) {
+    const temp = rawWeather.temp !== undefined ? resolveDynamicString(rawWeather.temp, dataModel, ctx).trim() : "";
+    const condition = rawWeather.condition !== undefined ? resolveDynamicString(rawWeather.condition, dataModel, ctx).trim() : "";
+    const detail = rawWeather.detail !== undefined ? resolveDynamicString(rawWeather.detail, dataModel, ctx).trim() : "";
+    const rawTone = rawWeather.tone !== undefined ? resolveDynamicString(rawWeather.tone, dataModel, ctx).trim() : "";
+    const tone = A2UI_DAILY_BRIEF_WEATHER_TONES.has(rawTone) ? rawTone : "day";
+    if (temp || condition) {
+      weather = { temp, condition, detail, tone };
+    }
+  }
+
+  const rawAllDay = comp.allDay !== undefined ? resolveDynamicValue(comp.allDay, dataModel, ctx) : [];
+  const allDay = Array.isArray(rawAllDay)
+    ? rawAllDay
+        .filter(isPlainObject)
+        .slice(0, 12)
+        .map((item, idx) => ({
+          id: typeof item.id === "string" && item.id.trim() ? item.id.trim() : `allday-${idx}`,
+          title: resolveDynamicString(item.title, dataModel, ctx).trim(),
+          tone:
+            typeof item.tone === "string" && TONE_VALUES.has(item.tone)
+              ? item.tone
+              : "neutral",
+        }))
+        .filter((item) => item.title)
+    : [];
+
+  const selectedConflictsPath =
+    typeof comp.selectedConflictsPath === "string" && comp.selectedConflictsPath.startsWith("/")
+      ? comp.selectedConflictsPath
+      : "";
+  const rawSelectedMap = selectedConflictsPath
+    ? getDataAtPointer(dataModel, selectedConflictsPath, ctx.scopePath || "")
+    : null;
+  const selectedMap = isPlainObject(rawSelectedMap) ? rawSelectedMap : {};
+
+  const rawEvents = resolveDynamicValue(comp.events, dataModel, ctx);
+  const normalizedEvents = Array.isArray(rawEvents)
+    ? rawEvents
+        .filter(isPlainObject)
+        .slice(0, 80)
+        .map((ev, idx) => {
+          const id = typeof ev.id === "string" && ev.id.trim() ? ev.id.trim() : `event-${idx}`;
+          const startRaw = resolveDynamicString(ev.start, dataModel, ctx).trim();
+          const endRaw = ev.end !== undefined ? resolveDynamicString(ev.end, dataModel, ctx).trim() : "";
+          const durationRaw = ev.duration !== undefined ? resolveDynamicString(ev.duration, dataModel, ctx).trim() : "";
+          const startParsed = parseDailyBriefTime(startRaw, timezone);
+          const endParsed = endRaw ? parseDailyBriefTime(endRaw, timezone) : { minutes: null, displayTime: "" };
+          let endMin = endParsed.minutes;
+          if (endMin !== null && startParsed.minutes !== null && endMin <= startParsed.minutes) {
+            endMin = null;
+          }
+          if (endMin === null && startParsed.minutes !== null) {
+            const durMin = parseDailyBriefDurationMinutes(durationRaw);
+            if (durMin !== null) endMin = Math.min(1440, startParsed.minutes + durMin);
+          }
+          const displayDuration =
+            durationRaw ||
+            (startParsed.minutes !== null && endMin !== null && endMin > startParsed.minutes
+              ? formatDailyBriefDuration(endMin - startParsed.minutes)
+              : "");
+          const rawKind = ev.kind !== undefined ? resolveDynamicString(ev.kind, dataModel, ctx).trim() : "";
+          const kind = A2UI_DAILY_BRIEF_EVENT_KINDS.has(rawKind) ? rawKind : "event";
+          const isQuiet = kind === "focus" || kind === "break" || kind === "free";
+          const anchorLabel = ev.anchorLabel !== undefined ? resolveDynamicString(ev.anchorLabel, dataModel, ctx).trim() : "";
+          const explicitGroup = ev.conflictGroup !== undefined ? resolveDynamicString(ev.conflictGroup, dataModel, ctx).trim() : "";
+          const location = ev.location !== undefined ? resolveDynamicString(ev.location, dataModel, ctx).trim() : "";
+          const phone = ev.phone !== undefined ? resolveDynamicString(ev.phone, dataModel, ctx).trim() : "";
+          const url = ev.url !== undefined ? resolveDynamicString(ev.url, dataModel, ctx).trim() : "";
+          const safeUrl = url && isSafeA2uiUrl(url) ? url : "";
+          const notes = ev.notes !== undefined ? resolveDynamicString(ev.notes, dataModel, ctx).trim() : "";
+          const meta = ev.meta !== undefined ? resolveDynamicString(ev.meta, dataModel, ctx).trim() : "";
+          const calendar = ev.calendar !== undefined ? resolveDynamicString(ev.calendar, dataModel, ctx).trim() : "";
+          const evTitle = resolveDynamicString(ev.title, dataModel, ctx).trim();
+          const isPast =
+            nowMinutes !== null
+              ? endMin !== null
+                ? endMin <= nowMinutes
+                : startParsed.minutes !== null
+                  ? startParsed.minutes < nowMinutes
+                  : false
+              : false;
+          const isCurrent =
+            nowMinutes !== null &&
+            startParsed.minutes !== null &&
+            endMin !== null &&
+            startParsed.minutes <= nowMinutes &&
+            nowMinutes < endMin;
+
+          return {
+            id,
+            index: idx,
+            start: startRaw,
+            end: endRaw,
+            startMin: startParsed.minutes,
+            endMin,
+            displayTime: startParsed.displayTime || startRaw,
+            displayDuration,
+            title: evTitle,
+            meta,
+            calendar,
+            kind,
+            isQuiet,
+            anchorLabel,
+            conflictGroup: explicitGroup,
+            location,
+            phone,
+            url,
+            safeUrl,
+            notes,
+            hasDetails: Boolean(location || phone || safeUrl || notes),
+            isPast,
+            isCurrent,
+            isSelected: false,
+            isSkipped: false,
+          };
+        })
+        .filter((ev) => ev.title)
+    : [];
+
+  const sortedEvents = [...normalizedEvents].sort((a, b) => {
+    if (a.startMin !== null && b.startMin !== null && a.startMin !== b.startMin) {
+      return a.startMin - b.startMin;
+    }
+    return a.index - b.index;
+  });
+
+  const autoGroupByEventId = new Map();
+  const ungroupedNonQuiet = sortedEvents.filter((ev) => !ev.isQuiet && !ev.conflictGroup && ev.startMin !== null);
+  let run = [];
+  let runMaxEnd = null;
+  const flushRun = () => {
+    if (run.length >= 2) {
+      const groupId = `clash:${run[0].id}`;
+      for (const item of run) autoGroupByEventId.set(item.id, groupId);
+    }
+    run = [];
+    runMaxEnd = null;
+  };
+  for (const ev of ungroupedNonQuiet) {
+    if (run.length === 0) {
+      run = [ev];
+      runMaxEnd = ev.endMin;
+      continue;
+    }
+    const overlapsRun =
+      (runMaxEnd !== null && ev.startMin < runMaxEnd) ||
+      ev.startMin === run[0].startMin;
+    if (overlapsRun) {
+      run.push(ev);
+      if (ev.endMin !== null) {
+        runMaxEnd = runMaxEnd === null ? ev.endMin : Math.max(runMaxEnd, ev.endMin);
+      }
+    } else {
+      flushRun();
+      run = [ev];
+      runMaxEnd = ev.endMin;
+    }
+  }
+  flushRun();
+
+  const explicitGroupBuckets = new Map();
+  for (const ev of sortedEvents) {
+    const groupKey = ev.conflictGroup || autoGroupByEventId.get(ev.id) || "";
+    if (groupKey && !ev.isQuiet) {
+      ev.conflictGroup = groupKey;
+      if (!explicitGroupBuckets.has(groupKey)) explicitGroupBuckets.set(groupKey, []);
+      explicitGroupBuckets.get(groupKey).push(ev);
+    }
+  }
+
+  const emittedGroups = new Set();
+  const groups = [];
+  let totalClashes = 0;
+  let openClashes = 0;
+  let settledClashes = 0;
+
+  for (const ev of sortedEvents) {
+    if (ev.conflictGroup && !ev.isQuiet) {
+      const bucket = explicitGroupBuckets.get(ev.conflictGroup) || [ev];
+      if (emittedGroups.has(ev.conflictGroup)) continue;
+      emittedGroups.add(ev.conflictGroup);
+      if (bucket.length >= 2) {
+        totalClashes += 1;
+        const chosenRaw = selectedMap[ev.conflictGroup];
+        const chosenId =
+          typeof chosenRaw === "string" && bucket.some((item) => item.id === chosenRaw)
+            ? chosenRaw
+            : null;
+        const settled = Boolean(chosenId);
+        if (settled) settledClashes += 1;
+        else openClashes += 1;
+
+        for (const item of bucket) {
+          item.isSelected = Boolean(chosenId && item.id === chosenId);
+          item.isSkipped = Boolean(chosenId && item.id !== chosenId);
+        }
+
+        const first = bucket[0];
+        const startMins = bucket.map((b) => b.startMin).filter((n) => n !== null);
+        const endMins = bucket.map((b) => b.endMin).filter((n) => n !== null);
+        groups.push({
+          key: ev.conflictGroup,
+          anchorTime: first.anchorLabel || first.displayTime,
+          anchorDuration: "",
+          startMin: startMins.length ? Math.min(...startMins) : null,
+          endMin: endMins.length ? Math.max(...endMins) : null,
+          conflictGroup: ev.conflictGroup,
+          isClash: true,
+          isQuietOnly: false,
+          selectedEventId: chosenId,
+          settled,
+          clashCaption: settled
+            ? "Settled"
+            : `${bucket.length} overlapping events · Choose one`,
+          events: bucket,
+        });
+        continue;
+      }
+    }
+
+    groups.push({
+      key: ev.id,
+      anchorTime: ev.anchorLabel || ev.displayTime,
+      anchorDuration: ev.displayDuration,
+      startMin: ev.startMin,
+      endMin: ev.endMin,
+      conflictGroup: null,
+      isClash: false,
+      isQuietOnly: ev.isQuiet,
+      selectedEventId: null,
+      settled: false,
+      clashCaption: "",
+      events: [ev],
+    });
+  }
+
+  const quietEvents = sortedEvents.filter((ev) => ev.isQuiet);
+  const quietCount = quietEvents.length;
+  const nonQuietCount = sortedEvents.length - quietCount;
+  const quietToggleLabel =
+    quietCount > 0
+      ? `+ ${quietCount} focus, study & break ${quietCount === 1 ? "block" : "blocks"}`
+      : "";
+
+  const rawStats = comp.stats !== undefined ? resolveDynamicValue(comp.stats, dataModel, ctx) : undefined;
+  const hasExplicitStats = Array.isArray(rawStats) && rawStats.length > 0;
+  let stats = [];
+  if (hasExplicitStats) {
+    stats = rawStats
+      .filter(isPlainObject)
+      .slice(0, 3)
+      .map((st) => {
+        const value = resolveDynamicString(st.value, dataModel, ctx).trim();
+        const label = resolveDynamicString(st.label, dataModel, ctx).trim();
+        const isClashStat = /\b(?:clash|clashes|conflict|conflicts)\b/i.test(label);
+        if (isClashStat && totalClashes > 0) {
+          const nextLabel = /^clash(?:es)?$/i.test(label)
+            ? openClashes === 1
+              ? "Clash"
+              : "Clashes"
+            : label;
+          return {
+            value: String(openClashes),
+            label: nextLabel,
+            isClash: true,
+            tone: openClashes > 0 ? "warning" : "positive",
+          };
+        }
+        return { value, label, isClash: isClashStat, tone: "neutral" };
+      })
+      .filter((st) => st.value || st.label);
+  } else if (sortedEvents.length > 0 || totalClashes > 0) {
+    stats.push({
+      value: String(nonQuietCount || sortedEvents.length),
+      label: "Scheduled",
+      isClash: false,
+      tone: "neutral",
+    });
+    if (totalClashes > 0) {
+      stats.push({
+        value: String(openClashes),
+        label: openClashes === 1 ? "Clash" : "Clashes",
+        isClash: true,
+        tone: openClashes > 0 ? "warning" : "positive",
+      });
+    }
+  }
+
+  const showHorizon = Boolean(weather || hasExplicitStats || totalClashes > 0 || comp.showHorizonBar === true);
+  const showHorizonBarFlag =
+    comp.showHorizonBar !== undefined ? resolveDynamicBoolean(comp.showHorizonBar, dataModel, ctx) : sortedEvents.length > 0;
+  const showHorizonBar = showHorizon && showHorizonBarFlag && sortedEvents.length > 0;
+
+  let horizon = null;
+  if (showHorizon) {
+    let spanStart = 420;
+    let spanEnd = 1020;
+    const timedStarts = sortedEvents.map((e) => e.startMin).filter((n) => n !== null);
+    const timedEnds = sortedEvents
+      .map((e) => (e.endMin !== null ? e.endMin : e.startMin !== null ? Math.min(1440, e.startMin + 30) : null))
+      .filter((n) => n !== null);
+    if (timedStarts.length > 0) {
+      const minH = Math.floor(Math.min(...timedStarts) / 60) * 60;
+      if (minH < spanStart) spanStart = Math.max(0, minH);
+    }
+    if (timedEnds.length > 0) {
+      const maxH = Math.ceil(Math.max(...timedEnds) / 60) * 60;
+      if (maxH > spanEnd) spanEnd = Math.min(1440, maxH);
+    }
+    if (spanEnd <= spanStart) spanEnd = Math.min(1440, spanStart + 600);
+    const totalSpan = spanEnd - spanStart;
+
+    const unsettledConflictGroups = new Set(
+      groups.filter((g) => g.isClash && !g.settled).map((g) => g.conflictGroup),
+    );
+    const segments = [];
+    for (const ev of sortedEvents) {
+      if (ev.startMin === null || ev.isSkipped) continue;
+      const rawEnd = ev.endMin !== null && ev.endMin > ev.startMin ? ev.endMin : Math.min(1440, ev.startMin + 30);
+      const s = Math.max(spanStart, Math.min(spanEnd, ev.startMin));
+      const e = Math.max(s, Math.min(spanEnd, rawEnd));
+      if (e <= spanStart || s >= spanEnd) continue;
+      const leftPct = ((s - spanStart) / totalSpan) * 100;
+      const rawWidth = ((e - s) / totalSpan) * 100;
+      const widthPct = Math.min(100 - leftPct, Math.max(1.8, rawWidth));
+      let segKind = "work";
+      if (ev.conflictGroup && unsettledConflictGroups.has(ev.conflictGroup)) segKind = "clash";
+      else if (ev.isQuiet) segKind = "quiet";
+      else if (ev.kind === "in_person") segKind = "in_person";
+      segments.push({
+        id: ev.id,
+        title: ev.title,
+        leftPct: Number(leftPct.toFixed(2)),
+        widthPct: Number(widthPct.toFixed(2)),
+        kind: segKind,
+      });
+    }
+
+    let tickMinutes;
+    if (spanStart === 420 && spanEnd === 1020) {
+      tickMinutes = [420, 600, 720, 840, 1020];
+    } else {
+      tickMinutes = [0, 0.25, 0.5, 0.75, 1].map((f) => {
+        if (f === 0) return spanStart;
+        if (f === 1) return spanEnd;
+        return Math.round((spanStart + totalSpan * f) / 60) * 60;
+      });
+    }
+    const ticks = tickMinutes.map((m) => ({
+      minutes: m,
+      label: formatDailyBriefAxisTick(m),
+      pct: Number((((m - spanStart) / totalSpan) * 100).toFixed(2)),
+    }));
+    const nowPct =
+      nowMinutes !== null && nowMinutes >= spanStart && nowMinutes <= spanEnd
+        ? Number((((nowMinutes - spanStart) / totalSpan) * 100).toFixed(2))
+        : null;
+
+    horizon = {
+      tone: weather?.tone || "day",
+      showBar: showHorizonBar,
+      spanStart,
+      spanEnd,
+      segments,
+      ticks,
+      nowPct,
+    };
+  }
+
+  const notesStatePath =
+    typeof comp.notesStatePath === "string" && comp.notesStatePath.startsWith("/") ? comp.notesStatePath : "";
+  const rawNotesState = notesStatePath ? getDataAtPointer(dataModel, notesStatePath, ctx.scopePath || "") : null;
+  const notesStateMap = isPlainObject(rawNotesState) ? rawNotesState : {};
+  const rawNotes = comp.notes !== undefined ? resolveDynamicValue(comp.notes, dataModel, ctx) : [];
+  const notes = Array.isArray(rawNotes)
+    ? rawNotes
+        .filter(isPlainObject)
+        .slice(0, 20)
+        .map((n, idx) => {
+          const id = typeof n.id === "string" && n.id.trim() ? n.id.trim() : `note-${idx}`;
+          const label = resolveDynamicString(n.label, dataModel, ctx).trim();
+          const meta = n.meta !== undefined ? resolveDynamicString(n.meta, dataModel, ctx).trim() : "";
+          const baseDone = n.done !== undefined ? resolveDynamicBoolean(n.done, dataModel, ctx) : false;
+          const done = id in notesStateMap ? Boolean(notesStateMap[id]) : baseDone;
+          return { id, label, meta, done };
+        })
+        .filter((n) => n.label)
+    : [];
+
+  const actions = Array.isArray(comp.actions)
+    ? comp.actions
+        .filter(isPlainObject)
+        .slice(0, 8)
+        .map((act, idx) => {
+          const id = typeof act.id === "string" && act.id.trim() ? act.id.trim() : `action-${idx}`;
+          const label =
+            act.labelTemplate !== undefined
+              ? interpolateA2uiTemplate(resolveDynamicString(act.labelTemplate, dataModel, ctx), dataModel, ctx).trim()
+              : resolveDynamicString(act.label, dataModel, ctx).trim();
+          const variant = act.variant === "primary" ? "primary" : "secondary";
+          return {
+            id,
+            label: label || act.action?.event?.name || "Action",
+            variant,
+            confirm: act.confirm,
+            action: act.action,
+          };
+        })
+    : [];
+
+  return {
+    eyebrow,
+    locationWeather,
+    title,
+    lead,
+    date,
+    timezone,
+    weather,
+    stats,
+    horizon,
+    allDay,
+    groups,
+    events: sortedEvents,
+    quietCount,
+    nonQuietCount,
+    hideQuietByDefault,
+    quietToggleLabel,
+    selectedConflictsPath,
+    totalClashes,
+    openClashes,
+    settledClashes,
+    nowMinutes,
+    nowLabel,
+    notes,
+    notesStatePath,
+    actions,
+  };
 }
 
 function nutritionText(v, dataModel, ctx) {
@@ -3264,6 +4030,65 @@ export function summarizeA2uiSurface(surface) {
             ...(typeof c.tone === "string" ? { tone: c.tone } : {}),
             ...(c.confirm !== undefined ? { confirm: c.confirm } : {}),
             action: c.action,
+            scopePath: ctx.scopePath || "",
+            itemIndex: ctx.itemIndex,
+          });
+        }
+        break;
+      }
+      case "DailyBrief": {
+        const brief = resolveDailyBrief(c, data, ctx, { nowMinutes: null });
+        const headerParts = [brief.title || brief.eyebrow];
+        if (brief.locationWeather) {
+          headerParts.push(brief.locationWeather);
+        } else if (brief.weather) {
+          headerParts.push(
+            [brief.weather.temp, brief.weather.condition, brief.weather.detail].filter(Boolean).join(" "),
+          );
+        }
+        lines.push(headerParts.filter(Boolean).join(" · "));
+        if (brief.lead) lines.push(brief.lead);
+        if (brief.weather && brief.locationWeather) {
+          const wLine = [brief.weather.temp, brief.weather.condition, brief.weather.detail].filter(Boolean).join(" · ");
+          if (wLine) lines.push(`Weather: ${wLine}`);
+        }
+        if (brief.allDay.length > 0) {
+          lines.push(`All day: ${brief.allDay.map((a) => a.title).join(", ")}`);
+        }
+        for (const group of brief.groups) {
+          if (group.isClash) {
+            const status = group.settled ? "Settled" : "Conflict";
+            lines.push(`${group.anchorTime} [${status}] ${group.clashCaption}:`);
+            for (const ev of group.events) {
+              const marker = ev.isSelected ? "[Attending]" : ev.isSkipped ? "[Skipped]" : "[Option]";
+              const dur = ev.displayDuration ? ` (${ev.displayDuration})` : "";
+              const meta = ev.meta ? ` · ${ev.meta}` : "";
+              lines.push(`  - ${marker} ${ev.title}${dur}${meta}`);
+            }
+          } else {
+            const ev = group.events[0];
+            if (!ev) continue;
+            const tag = ev.isQuiet ? `[${ev.kind}] ` : "";
+            const dur = ev.displayDuration ? ` (${ev.displayDuration})` : "";
+            const meta = ev.meta ? ` · ${ev.meta}` : "";
+            lines.push(`${group.anchorTime} ${tag}${ev.title}${dur}${meta}`.trim());
+          }
+        }
+        if (brief.notes.length > 0) {
+          lines.push("Notes:");
+          for (const note of brief.notes) {
+            const meta = note.meta ? ` (${note.meta})` : "";
+            lines.push(`- [${note.done ? "x" : " "}] ${note.label}${meta}`);
+          }
+        }
+        for (const act of brief.actions) {
+          actions.push({
+            componentId: `${c.id}:${act.id}`,
+            label: act.label,
+            title: brief.title || act.label,
+            variant: act.variant,
+            ...(act.confirm !== undefined ? { confirm: act.confirm } : {}),
+            action: act.action,
             scopePath: ctx.scopePath || "",
             itemIndex: ctx.itemIndex,
           });

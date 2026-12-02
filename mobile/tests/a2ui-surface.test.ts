@@ -58,6 +58,9 @@ function loadSurface(
     "expo-blur": {
       BlurView: "BlurView",
     },
+    "expo-linear-gradient": {
+      LinearGradient: "LinearGradient",
+    },
     "expo-clipboard": {
       setStringAsync: async (text: string) => {
         calls.copied.push(text);
@@ -90,6 +93,7 @@ function loadSurface(
     },
     "react-native": {
       Image: "Image",
+      Linking: { openURL: async (url: string) => { calls.openedLinks.push(url); return true; } },
       Modal: "Modal",
       ScrollView: "ScrollView",
       StyleSheet: { hairlineWidth: 1, absoluteFill: { position: "absolute", inset: 0 } },
@@ -128,6 +132,7 @@ function loadSurface(
       Button: "Button",
       haptic: {
         tap: () => calls.haptics.push("tap"),
+        select: () => calls.haptics.push("select"),
         success: () => calls.haptics.push("success"),
       },
       T: "T",
@@ -1903,5 +1908,161 @@ test("Mobile A2uiSurface Phase 3 review fixes: confirmations, fresh model on com
   assert.equal(calls.actions.length, actionsBeforeComplete + 1);
   assert.equal((calls.actions[calls.actions.length - 1] as any)[1].name, "delete_cache");
 });
+
+test("mobile DailyBrief: narrow-phone single-line Horizon stats, zero-LLM clash resolution, expand details, quiet folding, notes, and fallback", async (t) => {
+  const calls = makeCalls();
+  // Narrow iPhone SE / 13 mini width (375pt)
+  const { A2uiSurface } = loadSurface(calls, { width: 375, height: 812 });
+  const surface: A2uiSurfaceData = {
+    surfaceId: "mob-daily-brief-1",
+    version: "1.0",
+    catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+    dataModel: {
+      attending: {},
+      notesDone: { "n-1": false },
+    },
+    components: [
+      {
+        id: "root",
+        component: "DailyBrief",
+        eyebrow: "Daily Brief",
+        locationWeather: "Overland Park · 46° Clear",
+        title: "Wednesday, Dec 2",
+        lead: "One midday overlap and a quiet block folded below.",
+        date: "2026-12-02",
+        timezone: "America/Chicago",
+        weather: { temp: "46°", condition: "Clear", detail: "84%", tone: "dawn" },
+        allDay: [{ id: "ad-1", title: "Release freeze", tone: "warning" }],
+        events: [
+          { id: "q-1", start: "07:30", end: "08:30", title: "Quiet focus block", kind: "focus" },
+          {
+            id: "ev-a",
+            start: "12:00",
+            end: "12:45",
+            title: "Architecture sync",
+            meta: "Zoom · Core",
+            kind: "event",
+            conflictGroup: "midday",
+            url: "https://example.com/arch",
+            notes: "Review schema.",
+          },
+          {
+            id: "ev-b",
+            start: "12:15",
+            end: "13:00",
+            title: "Vendor lunch",
+            meta: "In person",
+            kind: "in_person",
+            conflictGroup: "midday",
+            phone: "+1 555-0142",
+          },
+        ],
+        hideQuietByDefault: true,
+        selectedConflictsPath: "/attending",
+        notes: [{ id: "n-1", label: "Sign off PR 2", meta: "Before 5 PM" }],
+        notesStatePath: "/notesDone",
+        actions: [
+          { id: "act-resched", label: "Reschedule skipped", variant: "primary", action: { event: { name: "reschedule_skipped" } } },
+        ],
+      },
+    ],
+  };
+
+  const screen = await mount(el(A2uiSurface, { chatId: "chat-db-mob", surface, rich: true }));
+  t.after(screen.unmount);
+
+  const allTextNodes = () => screen.root.root.findAllByType("T" as never);
+  const allTexts = () =>
+    allTextNodes()
+      .map((node) => {
+        const c = node.props.children;
+        return Array.isArray(c) ? c.join("") : String(c ?? "");
+      })
+      .join(" | ");
+  const allTaps = () => screen.root.root.findAllByType("Tap" as never);
+
+  // Narrow-phone single-line Horizon stats and weather subtitle must use numberOfLines={1}
+  const weatherCondNode = allTextNodes().find((n) => String(n.props.children ?? "").includes("Clear · 84%"));
+  assert.ok(weatherCondNode, "Weather condition/detail text should render");
+  assert.equal(weatherCondNode!.props.numberOfLines, 1, "Weather subtitle must stay single-line on narrow phones");
+  const clashesStatLabel = allTextNodes().find((n) => String(n.props.children ?? "") === "Clash");
+  assert.ok(clashesStatLabel, "Auto-computed Clash stat label should render");
+  assert.equal(clashesStatLabel!.props.numberOfLines, 1, "Stat label must stay single-line on narrow phones");
+
+  // Quiet block starts hidden behind toggle
+  assert.ok(!allTexts().includes("Quiet focus block"), "Quiet block must be folded initially");
+  assert.ok(allTexts().includes("+ 1 focus, study & break block"));
+
+  // Tap Attend on Architecture sync -> zero-LLM patch, no chatA2uiAction
+  const attendTap = allTaps().find((tap) => String(tap.props.accessibilityLabel || "").includes("Attend Architecture sync"));
+  assert.ok(attendTap, "Attend pill for Architecture sync should render");
+  await act(async () => {
+    await attendTap!.props.onPress();
+  });
+  assert.equal(calls.actions.length, 0, "Selecting a clash option must NOT fire an LLM action turn");
+  assert.equal(calls.patches.length, 1);
+  assert.deepEqual(calls.patches[0][1], {
+    surfaceId: "mob-daily-brief-1",
+    path: "/attending/midday",
+    value: "ev-a",
+  });
+  assert.ok(allTexts().includes("Settled"), "Settled caption should appear immediately after choosing");
+  assert.ok(allTexts().includes("Attending"), "Chosen event pill should switch to Attending");
+
+  // Tap Architecture sync row to expand inline details and tap safe link
+  const eventTap = allTaps().find((tap) => tap.props.accessibilityLabel === "Architecture sync");
+  assert.ok(eventTap);
+  await act(async () => {
+    eventTap!.props.onPress();
+  });
+  assert.ok(allTexts().includes("Review schema."), "Expanded detail notes should appear");
+  const linkTap = allTaps().find((tap) => String(tap.props.accessibilityLabel || "").includes("Open https://example.com/arch"));
+  assert.ok(linkTap);
+  await act(async () => {
+    linkTap!.props.onPress();
+  });
+  assert.ok(calls.openedLinks.includes("https://example.com/arch"));
+
+  // Tap quiet toggle to unfold hidden focus block
+  const quietTap = allTaps().find((tap) => String(tap.props.accessibilityLabel || "").includes("focus, study"));
+  assert.ok(quietTap);
+  await act(async () => {
+    quietTap!.props.onPress();
+  });
+  assert.ok(allTexts().includes("Quiet focus block"), "Quiet block should unfold in place");
+
+  // Tap checkable footer note -> zero-LLM patch on /notesDone/n-1
+  const noteTap = allTaps().find((tap) => String(tap.props.accessibilityLabel || "").includes("Sign off PR 2"));
+  assert.ok(noteTap);
+  await act(async () => {
+    await noteTap!.props.onPress();
+  });
+  assert.equal(calls.actions.length, 0, "Checking a footer note must NOT fire an LLM action turn");
+  assert.deepEqual(calls.patches[1][1], {
+    surfaceId: "mob-daily-brief-1",
+    path: "/notesDone/n-1",
+    value: true,
+  });
+
+  // Tap bottom action pill -> fires chatA2uiAction
+  const reschedTap = allTaps().find((tap) => String(tap.props.accessibilityLabel || "") === "Reschedule skipped");
+  assert.ok(reschedTap);
+  await act(async () => {
+    await reschedTap!.props.onPress();
+  });
+  assert.equal(calls.actions.length, 1);
+  assert.equal((calls.actions[0][1] as any).name, "reschedule_skipped");
+
+  // Rich-cards-off fallback renders chronological summary + action pill
+  const fallbackScreen = await mount(el(A2uiSurface, { chatId: "chat-db-mob", surface, rich: false }));
+  t.after(fallbackScreen.unmount);
+  const fbText = fallbackScreen.root.root
+    .findAllByType("T" as never)
+    .map((n) => (Array.isArray(n.props.children) ? n.props.children.join("") : String(n.props.children ?? "")))
+    .join(" ");
+  assert.ok(fbText.includes("Wednesday, Dec 2"));
+  assert.ok(fbText.includes("[Conflict]"));
+});
+
 
 

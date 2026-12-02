@@ -142,7 +142,7 @@ const { A2uiSurface } = mod;
 
 test("golden A2UI recipes cover all 9 living archetypes and every v1.1 primitive strictly", () => {
   const recipes = loadRecipes();
-  assert.equal(recipes.length, 10, "expected 10 golden recipes covering all 9 archetypes (2 Daily Brief variants + 8 archetypes)");
+  assert.equal(recipes.length, 11, "expected 11 golden recipes covering all 9 archetypes (3 Daily Brief variants + 8 archetypes)");
 
   const expectedIds = [
     "daily-brief-desktop",
@@ -155,6 +155,7 @@ test("golden A2UI recipes cover all 9 living archetypes and every v1.1 primitive
     "budget-subscriptions",
     "bot-team-orchestrator",
     "daily-habit-care-log",
+    "daily-brief-editorial",
   ];
   assert.deepEqual(
     recipes.map((r) => r.id),
@@ -249,6 +250,7 @@ test("golden A2UI recipes cover all 9 living archetypes and every v1.1 primitive
     "CardDeck",
     "HeroArtifact",
     "OptionList",
+    "DailyBrief",
     "Progress",
     "Button",
     "BotAvatar",
@@ -304,7 +306,7 @@ test("golden A2UI recipes mutate in place through applyBotA2uiMessages without d
   }
 });
 
-test("Desktop A2uiSurface renders all 10 golden recipes (initial and mutated) with zero warnings or errors", () => {
+test("Desktop A2uiSurface renders all 11 golden recipes (initial and mutated) with zero warnings or errors", () => {
   const recipes = loadRecipes();
   const warnings = [];
   const origWarn = console.warn;

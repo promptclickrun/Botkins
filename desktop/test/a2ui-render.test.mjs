@@ -1677,4 +1677,84 @@ test("Desktop A2uiSurface Phase 3 review fixes: confirmations, fresh model on co
   }
 });
 
+test("Desktop DailyBrief renders single-shell editorial card, horizon bar, overlap resolution, quiet folding, and CSS themes", () => {
+  const surface = {
+    surfaceId: "daily-brief-ssr",
+    version: "1.0",
+    catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+    dataModel: { attending: {}, notesDone: { "n-1": false } },
+    components: [
+      {
+        id: "root",
+        component: "DailyBrief",
+        eyebrow: "Daily Brief",
+        locationWeather: "Overland Park · 46° Clear",
+        title: "Wednesday, Dec 2",
+        lead: "One overlap at noon and two quiet blocks tucked away.",
+        date: "2026-12-02",
+        timezone: "America/Chicago",
+        weather: { temp: "46°", condition: "Clear", detail: "Calm · 84%", tone: "dawn" },
+        allDay: [{ id: "ad-1", title: "Sprint freeze", tone: "warning" }],
+        events: [
+          { id: "e-quiet", start: "07:30", end: "08:30", title: "Deep work", kind: "focus" },
+          {
+            id: "e-1",
+            start: "09:00",
+            end: "09:45",
+            title: "Design review",
+            meta: "Figma · 4 people",
+            kind: "event",
+            notes: "Bring mobile screenshots.",
+          },
+          {
+            id: "e-2a",
+            start: "12:00",
+            end: "12:45",
+            title: "Architecture sync",
+            meta: "Zoom",
+            kind: "event",
+            conflictGroup: "noon",
+          },
+          {
+            id: "e-2b",
+            start: "12:15",
+            end: "13:00",
+            title: "Client lunch",
+            meta: "In person",
+            kind: "in_person",
+            conflictGroup: "noon",
+            location: "200 Oak St",
+          },
+        ],
+        hideQuietByDefault: true,
+        selectedConflictsPath: "/attending",
+        notes: [{ id: "n-1", label: "Send follow-up summary", meta: "Today" }],
+        notesStatePath: "/notesDone",
+        actions: [{ id: "a-1", label: "Reschedule skipped", variant: "primary", action: { event: { name: "reschedule" } } }],
+      },
+    ],
+  };
+
+  const html = renderToStaticMarkup(React.createElement(A2uiSurface, { chatId: "chat-db", surface, rich: true }));
+  assert.ok(html.includes("a2ui-surface is-daily-brief"), "DailyBrief must render with single-shell is-daily-brief class");
+  assert.ok(html.includes("Daily Brief"));
+  assert.ok(html.includes("Overland Park · 46° Clear"));
+  assert.ok(html.includes("Wednesday, Dec 2"));
+  assert.ok(html.includes("a2ui-db-horizon"), "Day Horizon banner should render");
+  assert.ok(html.includes("a2ui-db-bar-seg"), "Horizon density segments should render");
+  assert.ok(html.includes("2 overlapping events · Choose one"), "Clash caption should render");
+  assert.ok(html.includes("Attend"), "Clash Attend pill should render");
+  assert.ok(html.includes("+ 1 focus, study &amp; break block"), "Quiet block toggle should fold focus blocks by default");
+  assert.ok(!html.includes(">Deep work<"), "Folded quiet event should stay hidden until toggled");
+  assert.ok(html.includes("Send follow-up summary"));
+  assert.ok(html.includes("Reschedule skipped"));
+
+  // Verify dark and light CSS rules exist in isolated stylesheet
+  const dbCss = readFileSync(new URL("../src/a2uiDailyBrief.css", import.meta.url), "utf8");
+  assert.ok(dbCss.includes(".a2ui-surface.is-daily-brief"), "Single-shell CSS rule must exist");
+  assert.ok(dbCss.includes(':root[data-mode="dark"] .a2ui-db-horizon'), "Dark mode horizon styling must exist");
+  assert.ok(dbCss.includes(':root[data-mode="dark"] .a2ui-daily-brief'), "Dark mode variables must exist");
+});
+
+
 

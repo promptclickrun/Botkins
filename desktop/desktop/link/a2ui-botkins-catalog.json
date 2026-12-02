@@ -3,9 +3,9 @@
   "$id": "https://botkins.app/a2ui/catalog/v1.json",
   "protocolVersion": "1.0",
   "title": "Botkins A2UI Catalog v1",
-  "description": "Botkins native UI components and functions extending the A2UI v1.0 Basic Catalog for avatars, status badges, KPI metrics, progress bars, data charts, tables, task cards, approval cards, tactile CardDeck containers, HeroArtifact mini-widgets, inline/sheet OptionList pickers, and living-card primitives (ScheduleStrip, Checklist, ActionRow, PipelineStepper, TriageList, ControlGrid, CompareCards, SlotGrid).",
+  "description": "Botkins native UI components and functions extending the A2UI v1.0 Basic Catalog for avatars, status badges, KPI metrics, progress bars, data charts, tables, task cards, approval cards, editorial DailyBrief cards, tactile CardDeck containers, HeroArtifact mini-widgets, inline/sheet OptionList pickers, and living-card primitives (ScheduleStrip, Checklist, ActionRow, PipelineStepper, TriageList, ControlGrid, CompareCards, SlotGrid).",
   "catalogId": "https://botkins.app/a2ui/catalog/v1.json",
-  "instructions": "Use the Botkins Catalog alongside the A2UI Basic Catalog by setting catalogId on createSurface or @catalogId on individual components. Prefer Botkins living-card primitives (CardDeck, HeroArtifact, OptionList, ScheduleStrip, Checklist, ActionRow, PipelineStepper, TriageList, ControlGrid, CompareCards, SlotGrid, BotAvatar, Badge, StatusBadge, Metric, Progress, Chart, Table, TaskCard, ApprovalCard, NutritionFacts) for focus decks, rich card headers, bottom-sheet or inline option pickers, interactive briefs, approvals, pipelines, triage lists, smart-home/habit controls, comparison pickers, slot selectors, and food nutrition labels. When responding to an action or updating progress, mutate the existing surface in place by reusing its surfaceId with updateDataModel or updateComponents instead of creating a duplicate card.",
+  "instructions": "Use the Botkins Catalog alongside the A2UI Basic Catalog by setting catalogId on createSurface or @catalogId on individual components. Prefer Botkins living-card primitives (DailyBrief, CardDeck, HeroArtifact, OptionList, ScheduleStrip, Checklist, ActionRow, PipelineStepper, TriageList, ControlGrid, CompareCards, SlotGrid, BotAvatar, Badge, StatusBadge, Metric, Progress, Chart, Table, TaskCard, ApprovalCard, NutritionFacts) for editorial daily briefs, focus decks, rich card headers, bottom-sheet or inline option pickers, interactive briefs, approvals, pipelines, triage lists, smart-home/habit controls, comparison pickers, slot selectors, and food nutrition labels. When responding to an action or updating progress, mutate the existing surface in place by reusing its surfaceId with updateDataModel or updateComponents instead of creating a duplicate card.",
   "$defs": {
     "anyComponent": {
       "oneOf": [
@@ -29,7 +29,8 @@
         { "$ref": "#/components/SlotGrid" },
         { "$ref": "#/components/CardDeck" },
         { "$ref": "#/components/HeroArtifact" },
-        { "$ref": "#/components/OptionList" }
+        { "$ref": "#/components/OptionList" },
+        { "$ref": "#/components/DailyBrief" }
       ]
     },
     "anyFunction": {
@@ -466,6 +467,66 @@
         "action": { "$ref": "common_types.json#/$defs/Action" }
       },
       "required": ["component", "options"]
+    },
+    "DailyBrief": {
+      "type": "object",
+      "description": "Single-shell editorial daily brief with atmospheric Day Horizon weather/density banner, hairline chronological timeline, automatic overlap clustering with zero-LLM clash resolution, inline expandable event details, quiet block folding, checkable footer notes, and bottom action pills.",
+      "properties": {
+        "component": { "const": "DailyBrief" },
+        "eyebrow": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "locationWeather": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "lead": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "date": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "timezone": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "weather": {
+          "description": "Atmospheric weather summary object { temp, condition, detail?, tone?: dawn|day|dusk|night|clear|cloudy|rain } or {\"@path\"} binding.",
+          "$ref": "common_types.json#/$defs/DynamicValue"
+        },
+        "stats": {
+          "description": "Up to 3 compact headline counts [{ value, label }] or {\"@path\"} binding. Auto-computes scheduled and open clash counts when omitted.",
+          "$ref": "common_types.json#/$defs/DynamicValue"
+        },
+        "showHorizonBar": { "$ref": "common_types.json#/$defs/DynamicBoolean" },
+        "allDay": {
+          "description": "Optional all-day items [{ id, title, tone? }] or {\"@path\"} binding.",
+          "$ref": "common_types.json#/$defs/DynamicValue"
+        },
+        "events": {
+          "description": "Chronological day events [{ id, start, end?, duration?, title, meta?, calendar?, kind?: event|in_person|focus|break|free, anchorLabel?, conflictGroup?, location?, phone?, url?, notes? }] or {\"@path\"} binding.",
+          "$ref": "common_types.json#/$defs/DynamicValue"
+        },
+        "hideQuietByDefault": { "$ref": "common_types.json#/$defs/DynamicBoolean" },
+        "selectedConflictsPath": {
+          "type": "string",
+          "description": "JSON Pointer path into surface dataModel (e.g. /attending) mapping conflictGroup to chosen eventId via chat.a2uiPatchData."
+        },
+        "notes": {
+          "description": "Compact checkable footer notes [{ id, label, meta?, done? }] or {\"@path\"} binding.",
+          "$ref": "common_types.json#/$defs/DynamicValue"
+        },
+        "notesStatePath": {
+          "type": "string",
+          "description": "Optional JSON Pointer path into surface dataModel mapping noteId to boolean done state via chat.a2uiPatchData."
+        },
+        "actions": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "label": { "$ref": "common_types.json#/$defs/DynamicString" },
+              "labelTemplate": { "$ref": "common_types.json#/$defs/DynamicString" },
+              "variant": { "type": "string", "enum": ["primary", "secondary"] },
+              "confirm": { "$ref": "#/$defs/ActionConfirm" },
+              "action": { "$ref": "common_types.json#/$defs/Action" }
+            },
+            "required": ["id", "label", "action"]
+          }
+        }
+      },
+      "required": ["component", "title", "events"]
     }
   },
   "functions": {

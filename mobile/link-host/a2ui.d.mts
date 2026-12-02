@@ -26,6 +26,8 @@ export const A2UI_LIMITS: {
 
 export const A2UI_BASIC_COMPONENTS: Set<string>;
 export const A2UI_BOTKINS_COMPONENTS: Set<string>;
+export const A2UI_DAILY_BRIEF_WEATHER_TONES: Set<string>;
+export const A2UI_DAILY_BRIEF_EVENT_KINDS: Set<string>;
 export const A2UI_HERO_VARIANTS: Set<string>;
 export const A2UI_HERO_TONES: Set<string>;
 export function isCardDeckStepResolved(status: unknown): boolean;
@@ -112,6 +114,129 @@ export function resolveDynamicValue(value: unknown, dataModel: unknown, ctx?: Re
 export function resolveDynamicString(value: unknown, dataModel: unknown, ctx?: Record<string, any>): string;
 export function resolveDynamicNumber(value: unknown, dataModel: unknown, ctx?: Record<string, any>): number;
 export function resolveDynamicBoolean(value: unknown, dataModel: unknown, ctx?: Record<string, any>): boolean;
+export type A2uiDailyBriefWeatherTone = "dawn" | "day" | "dusk" | "night" | "clear" | "cloudy" | "rain";
+export type A2uiDailyBriefEventKind = "event" | "in_person" | "focus" | "break" | "free";
+export interface A2uiDailyBriefWeather {
+  temp: string;
+  condition: string;
+  detail: string;
+  tone: A2uiDailyBriefWeatherTone;
+}
+export interface A2uiDailyBriefStat {
+  value: string;
+  label: string;
+  isClash: boolean;
+  tone: "neutral" | "warning" | "positive";
+}
+export interface A2uiDailyBriefHorizonSegment {
+  id: string;
+  title: string;
+  leftPct: number;
+  widthPct: number;
+  kind: "work" | "in_person" | "clash" | "quiet";
+}
+export interface A2uiDailyBriefHorizonTick {
+  minutes: number;
+  label: string;
+  pct: number;
+}
+export interface A2uiDailyBriefHorizon {
+  tone: A2uiDailyBriefWeatherTone;
+  showBar: boolean;
+  spanStart: number;
+  spanEnd: number;
+  segments: A2uiDailyBriefHorizonSegment[];
+  ticks: A2uiDailyBriefHorizonTick[];
+  nowPct: number | null;
+}
+export interface A2uiDailyBriefEvent {
+  id: string;
+  index: number;
+  start: string;
+  end: string;
+  startMin: number | null;
+  endMin: number | null;
+  displayTime: string;
+  displayDuration: string;
+  title: string;
+  meta: string;
+  calendar: string;
+  kind: A2uiDailyBriefEventKind;
+  isQuiet: boolean;
+  anchorLabel: string;
+  conflictGroup: string;
+  location: string;
+  phone: string;
+  url: string;
+  safeUrl: string;
+  notes: string;
+  hasDetails: boolean;
+  isPast: boolean;
+  isCurrent: boolean;
+  isSelected: boolean;
+  isSkipped: boolean;
+}
+export interface A2uiDailyBriefGroup {
+  key: string;
+  anchorTime: string;
+  anchorDuration: string;
+  startMin: number | null;
+  endMin: number | null;
+  conflictGroup: string | null;
+  isClash: boolean;
+  isQuietOnly: boolean;
+  selectedEventId: string | null;
+  settled: boolean;
+  clashCaption: string;
+  events: A2uiDailyBriefEvent[];
+}
+export interface A2uiDailyBriefNote {
+  id: string;
+  label: string;
+  meta: string;
+  done: boolean;
+}
+export interface A2uiDailyBriefAction {
+  id: string;
+  label: string;
+  variant: "primary" | "secondary";
+  confirm?: unknown;
+  action: any;
+}
+export interface A2uiResolvedDailyBrief {
+  eyebrow: string;
+  locationWeather: string;
+  title: string;
+  lead: string;
+  date: string;
+  timezone: string;
+  weather: A2uiDailyBriefWeather | null;
+  stats: A2uiDailyBriefStat[];
+  horizon: A2uiDailyBriefHorizon | null;
+  allDay: Array<{ id: string; title: string; tone: string }>;
+  groups: A2uiDailyBriefGroup[];
+  events: A2uiDailyBriefEvent[];
+  quietCount: number;
+  nonQuietCount: number;
+  hideQuietByDefault: boolean;
+  quietToggleLabel: string;
+  selectedConflictsPath: string;
+  totalClashes: number;
+  openClashes: number;
+  settledClashes: number;
+  nowMinutes: number | null;
+  nowLabel: string;
+  notes: A2uiDailyBriefNote[];
+  notesStatePath: string;
+  actions: A2uiDailyBriefAction[];
+}
+export function getDailyBriefNowMinutes(dateStr: unknown, timezone?: unknown, now?: Date): number | null;
+export function resolveDailyBrief(
+  comp: unknown,
+  dataModel: unknown,
+  ctx?: Record<string, any>,
+  options?: { now?: Date; nowMinutes?: number | null },
+): A2uiResolvedDailyBrief;
 export interface A2uiNutritionRow {
   name: string;
   amount: string;
