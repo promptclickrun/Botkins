@@ -29,6 +29,12 @@ import {
 } from "./chromium.mjs";
 import { assertSafeNavigationUrl, installNavigationGuard } from "./policy.mjs";
 import {
+  SECURE_WORLD_NAME,
+  isSecretElementIsolatedFn,
+  secretStatusIsolatedFn,
+  secureFillIsolatedFn,
+} from "./secure-fill-dom.mjs";
+import {
   buildCompactAxState,
   readFormControlMetadata,
   readPageSummary,
@@ -187,6 +193,7 @@ export class NativeBrowserEngine {
     this.closing = null;
     this.tabsById = new Map(); // numericTabId -> TabState
     this.tabIdByTarget = new Map(); // targetId -> numericTabId
+    this.attachingTargets = new Map(); // targetId -> Promise<TabState>
     this.nextTabId = 1;
     this.activeTabId = null;
     this.inFlight = 0;
@@ -342,6 +349,7 @@ export class NativeBrowserEngine {
     this.cdp = cdp;
     this.tabsById.clear();
     this.tabIdByTarget.clear();
+    this.attachingTargets.clear();
     this.activeTabId = null;
 
     cdp.onClose(() => {
@@ -354,6 +362,7 @@ export class NativeBrowserEngine {
         this.activeLaunch = null;
         this.tabsById.clear();
         this.tabIdByTarget.clear();
+        this.attachingTargets.clear();
         this.activeTabId = null;
       }
       if (this.idleTimer) {
@@ -407,75 +416,105 @@ export class NativeBrowserEngine {
       if (makeActive) this.activeTabId = existingId;
       return this.tabsById.get(existingId);
     }
+    const inflight = this.attachingTargets.get(targetId);
+    if (inflight) {
+      const tab = await inflight;
+      if (makeActive) this.activeTabId = tab.id;
+      return tab;
+    }
 
-    const { sessionId } = await this.cdp.send("Target.attachToTarget", { targetId, flatten: true }, { signal });
-    const tabId = this.nextTabId++;
-    const tab = {
-      id: tabId,
-      targetId,
-      sessionId,
-      url: "about:blank",
-      title: "",
-      refMap: new Map(),
-      prevRefKeys: new Set(),
-      navigationVersion: 0,
-      pendingDialog: null,
-      lastBlocked: null,
-      cleanup: [],
-    };
-    this.tabsById.set(tabId, tab);
-    this.tabIdByTarget.set(targetId, tabId);
-    if (makeActive || this.activeTabId == null) this.activeTabId = tabId;
+    const promise = (async () => {
+      const { sessionId } = await this.cdp.send("Target.attachToTarget", { targetId, flatten: true }, { signal });
+      const tabId = this.nextTabId++;
+      const tab = {
+        id: tabId,
+        targetId,
+        sessionId,
+        url: "about:blank",
+        title: "",
+        refMap: new Map(),
+        prevRefKeys: new Set(),
+        navigationVersion: 0,
+        pendingDialog: null,
+        lastBlocked: null,
+        navGuard: null,
+        secretLock: null,
+        docToken: null,
+        cleanup: [],
+      };
+      this.tabsById.set(tabId, tab);
+      this.tabIdByTarget.set(targetId, tabId);
+      if (makeActive || this.activeTabId == null) this.activeTabId = tabId;
 
-    await Promise.all([
-      this.cdp.send("Page.enable", {}, { sessionId, signal }),
-      this.cdp.send("DOM.enable", {}, { sessionId, signal }),
-      this.cdp.send("Runtime.enable", {}, { sessionId, signal }),
-      this.cdp.send("Network.enable", {}, { sessionId, signal }),
-      this.cdp.send("Accessibility.enable", {}, { sessionId, signal }).catch(() => {}),
-    ]);
+      await Promise.all([
+        this.cdp.send("Page.enable", {}, { sessionId, signal }),
+        this.cdp.send("DOM.enable", {}, { sessionId, signal }),
+        this.cdp.send("Runtime.enable", {}, { sessionId, signal }),
+        this.cdp.send("Network.enable", {}, { sessionId, signal }),
+        this.cdp.send("Accessibility.enable", {}, { sessionId, signal }).catch(() => {}),
+      ]);
 
-    const offEvents = this.cdp.onEvent(
-      (method, params) => {
-        if (method === "Page.frameNavigated" && !params?.frame?.parentId) {
-          tab.url = params.frame.url || tab.url;
-          tab.refMap.clear();
-          tab.navigationVersion++;
-          tab.pendingDialog = null;
-        } else if (method === "Page.navigatedWithinDocument") {
-          if (params?.url) tab.url = params.url;
-          tab.refMap.clear();
-          tab.navigationVersion++;
-        } else if (method === "Page.javascriptDialogOpening") {
-          tab.pendingDialog = {
-            type: params.type || "alert",
-            message: String(params.message || "").slice(0, 500),
-            defaultPrompt: params.defaultPrompt ? String(params.defaultPrompt).slice(0, 200) : undefined,
-            url: params.url || tab.url,
-          };
-        } else if (method === "Page.javascriptDialogClosed") {
-          tab.pendingDialog = null;
-        }
-      },
-      { sessionId },
-    );
-    tab.cleanup.push(offEvents);
+      const offEvents = this.cdp.onEvent(
+        (method, params) => {
+          if (method === "Page.frameNavigated" && !params?.frame?.parentId) {
+            tab.url = params.frame.url || tab.url;
+            tab.refMap.clear();
+            tab.navigationVersion++;
+            tab.pendingDialog = null;
+            tab.docToken = null;
+            tab.secretLock = null;
+            tab.navGuard?.notifyNavigationComplete?.();
+          } else if (method === "Page.navigatedWithinDocument") {
+            if (params?.url) tab.url = params.url;
+            tab.refMap.clear();
+            tab.navigationVersion++;
+            tab.secretLock = null;
+            tab.navGuard?.notifyNavigationComplete?.();
+          } else if (method === "Page.javascriptDialogOpening") {
+            tab.pendingDialog = {
+              type: params.type || "alert",
+              message: String(params.message || "").slice(0, 500),
+              defaultPrompt: params.defaultPrompt ? String(params.defaultPrompt).slice(0, 200) : undefined,
+              url: params.url || tab.url,
+            };
+          } else if (method === "Page.javascriptDialogClosed") {
+            tab.pendingDialog = null;
+          }
+        },
+        { sessionId },
+      );
+      tab.cleanup.push(offEvents);
 
-    const offGuard = await installNavigationGuard(this.cdp, sessionId, {
-      lookup: this.lookup,
-      allowPrivate: this.allowPrivate,
-      onBlocked: (url, reason) => {
-        tab.lastBlocked = { url, reason, at: this.now() };
-      },
-    });
-    tab.cleanup.push(offGuard);
+      const offGuard = await installNavigationGuard(this.cdp, sessionId, {
+        lookup: this.lookup,
+        allowPrivate: this.allowPrivate,
+        onBlocked: (url, reason) => {
+          tab.lastBlocked = { url, reason, at: this.now() };
+        },
+      });
+      tab.navGuard = offGuard;
+      tab.cleanup.push(offGuard);
 
-    return tab;
+      return tab;
+    })();
+    this.attachingTargets.set(targetId, promise);
+    try {
+      const tab = await promise;
+      if (makeActive) this.activeTabId = tab.id;
+      return tab;
+    } finally {
+      if (this.attachingTargets.get(targetId) === promise) {
+        this.attachingTargets.delete(targetId);
+      }
+    }
   }
 
   _dropTab(tabId) {
     const tab = this.tabsById.get(tabId);
     if (!tab) return;
+    tab.secretLock = null;
+    tab.docToken = null;
+    tab.navGuard?.disarmSubmitGuard?.();
     for (const fn of tab.cleanup) {
       try { fn(); } catch {}
     }
@@ -716,8 +755,316 @@ export class NativeBrowserEngine {
     return { closed: true, tabId: tab.id };
   }
 
+  async _getIsolatedWorld(tab, signal) {
+    const { frameTree } = await this.cdp.send("Page.getFrameTree", {}, { sessionId: tab.sessionId, signal });
+    const frameId = frameTree?.frame?.id;
+    if (!frameId) throw new Error("Could not resolve main frame for isolated world.");
+    const { executionContextId } = await this.cdp.send(
+      "Page.createIsolatedWorld",
+      { frameId, worldName: SECURE_WORLD_NAME, grantUniveralAccess: false },
+      { sessionId: tab.sessionId, signal },
+    );
+    return { executionContextId, frameId };
+  }
+
+  async _refreshSecretLock(tab, signal) {
+    if (!tab?.secretLock) return null;
+    try {
+      const liveOrigin = new URL(tab.url || "").origin;
+      if (liveOrigin && liveOrigin !== "null" && liveOrigin !== tab.secretLock.origin) {
+        tab.secretLock = null;
+        return null;
+      }
+    } catch {}
+    try {
+      const { executionContextId } = await this._getIsolatedWorld(tab, signal);
+      const res = await this.cdp.send(
+        "Runtime.callFunctionOn",
+        {
+          executionContextId,
+          functionDeclaration: secretStatusIsolatedFn.toString(),
+          arguments: [{ value: { docToken: tab.secretLock.docToken } }],
+          returnByValue: true,
+        },
+        { sessionId: tab.sessionId, signal, timeoutMs: 2500 },
+      );
+      const status = res?.result?.value;
+      if (status?.ok === true) {
+        if (!status.sameDoc || status.active === false || (status.origin && status.origin !== tab.secretLock.origin)) {
+          tab.secretLock = null;
+          return null;
+        }
+        tab.secretLock = {
+          ...tab.secretLock,
+          hasVisibleSecret: Boolean(status.hasVisibleSecret),
+        };
+      }
+    } catch {
+      // Fail closed if status check cannot complete while tab is still locked.
+    }
+    return tab.secretLock;
+  }
+
+  async _isSecretTarget(tab, { ref, selector, checkActiveElement = false } = {}, signal) {
+    if (!tab?.secretLock) return false;
+    let resolvedObjectId = null;
+    try {
+      const { executionContextId } = await this._getIsolatedWorld(tab, signal);
+      const callArgs = [{ value: { ...(selector && { selector }), checkActiveElement } }];
+      if (ref) {
+        const refEntry = tab.refMap.get(String(ref).trim());
+        if (refEntry?.backendNodeId) {
+          const resolved = await this.cdp.send(
+            "DOM.resolveNode",
+            { backendNodeId: refEntry.backendNodeId, executionContextId },
+            { sessionId: tab.sessionId, signal, timeoutMs: 2000 },
+          );
+          resolvedObjectId = resolved?.object?.objectId ?? null;
+          if (resolvedObjectId) callArgs.push({ objectId: resolvedObjectId });
+        }
+      }
+      const res = await this.cdp.send(
+        "Runtime.callFunctionOn",
+        {
+          executionContextId,
+          functionDeclaration: isSecretElementIsolatedFn.toString(),
+          arguments: callArgs,
+          returnByValue: true,
+        },
+        { sessionId: tab.sessionId, signal, timeoutMs: 2000 },
+      );
+      return res?.result?.value === true;
+    } catch {
+      return true;
+    } finally {
+      if (resolvedObjectId) {
+        await this.cdp.send("Runtime.releaseObject", { objectId: resolvedObjectId }, { sessionId: tab.sessionId, timeoutMs: 1000 }).catch(() => {});
+      }
+    }
+  }
+
+  getSecretLock(tabId) {
+    const tab = tabId != null ? this.tabsById.get(Number(tabId)) : this.tabsById.get(this.activeTabId);
+    return tab?.secretLock ? { ...tab.secretLock } : null;
+  }
+
+  async bindTab(tabId, expectedOrigin, { allowLocalHttp = false, signal } = {}) {
+    const tab = await this._resolveTab(tabId, signal);
+    const { executionContextId } = await this._getIsolatedWorld(tab, signal);
+    const res = await this.cdp.send(
+      "Runtime.callFunctionOn",
+      {
+        executionContextId,
+        functionDeclaration: secureFillIsolatedFn.toString(),
+        arguments: [{ value: { action: "bind", expectedOrigin, allowLocalHttp: Boolean(allowLocalHttp) } }],
+        returnByValue: true,
+      },
+      { sessionId: tab.sessionId, signal, timeoutMs: 5000 },
+    );
+    const val = res?.result?.value;
+    if (!val || val.ok !== true) {
+      const err = new Error(
+        val?.secureCode === "origin_mismatch"
+          ? `Tab ${tab.id} redirected to ${val.liveUrl || val.liveOrigin}. Re-call use_credential with destination: "${val.liveOrigin}".`
+          : "Could not bind secure fill to this browser tab.",
+      );
+      err.secureCode = val?.secureCode || "origin_mismatch";
+      err.liveOrigin = val?.liveOrigin;
+      err.liveUrl = val?.liveUrl;
+      err.tabId = tab.id;
+      throw err;
+    }
+    tab.url = val.url || tab.url;
+    tab.docToken = val.docToken;
+    return {
+      tabId: tab.id,
+      url: val.url,
+      origin: val.origin,
+      title: tab.title,
+      docToken: val.docToken,
+    };
+  }
+
+  async secureFill(payload, { signal } = {}) {
+    const tab = await this._resolveTab(payload?.tabId, signal);
+    this._touch();
+    const expectedOrigin = String(payload?.origin || "").trim();
+    if (!expectedOrigin) throw new Error("secureFill requires an approved origin.");
+    const allowLocalHttp = payload?.allowLocalHttp === true;
+    const rawFields = Array.isArray(payload?.fields) ? payload.fields : [];
+    const wantsSubmit = Boolean(payload?.submit);
+
+    const { executionContextId, frameId } = await this._getIsolatedWorld(tab, signal);
+    const resolvedObjectIds = [];
+    let submitGuard = null;
+    let keepGuardArmed = false;
+
+    try {
+      const preparedFields = [];
+      for (const f of rawFields) {
+        const item = {
+          ...(f.key && { key: f.key }),
+          ...(f.name && { name: f.name }),
+          ...(f.id && { id: f.id }),
+          ...(f.selector && { selector: f.selector }),
+          ...(f.ref && { ref: f.ref }),
+          ...(f.kind && { kind: f.kind }),
+          ...(f.source && { source: f.source }),
+          value: f.value,
+        };
+        if (f.ref) {
+          const refEntry = tab.refMap.get(String(f.ref).trim());
+          if (refEntry?.backendNodeId) {
+            try {
+              const resolved = await this.cdp.send(
+                "DOM.resolveNode",
+                { backendNodeId: refEntry.backendNodeId, executionContextId },
+                { sessionId: tab.sessionId, signal, timeoutMs: 2500 },
+              );
+              const objectId = resolved?.object?.objectId ?? null;
+              if (objectId) {
+                item.nodeIndex = resolvedObjectIds.length;
+                resolvedObjectIds.push(objectId);
+              }
+            } catch {}
+          }
+        }
+        preparedFields.push(item);
+      }
+
+      let preparedSubmit = payload?.submit ?? null;
+      if (preparedSubmit && typeof preparedSubmit === "object" && preparedSubmit.ref) {
+        preparedSubmit = { ...preparedSubmit };
+        const refEntry = tab.refMap.get(String(preparedSubmit.ref).trim());
+        if (refEntry?.backendNodeId) {
+          try {
+            const resolved = await this.cdp.send(
+              "DOM.resolveNode",
+              { backendNodeId: refEntry.backendNodeId, executionContextId },
+              { sessionId: tab.sessionId, signal, timeoutMs: 2500 },
+            );
+            const objectId = resolved?.object?.objectId ?? null;
+            if (objectId) {
+              preparedSubmit.nodeIndex = resolvedObjectIds.length;
+              resolvedObjectIds.push(objectId);
+            }
+          } catch {}
+        }
+      }
+
+      // Arm transient CDP Submit-Origin guard ONLY during secureFill(..., { submit: true }).
+      let allowFormlessSubmit = false;
+      if (wantsSubmit && typeof tab.navGuard?.armSubmitGuard === "function") {
+        submitGuard = tab.navGuard.armSubmitGuard({
+          expectedOrigin,
+          allowLocalHttp,
+          settleMs: Math.max(500, Math.min(5000, Number(payload?.guardSettleMs) || 2500)),
+          mainFrameId: frameId,
+        });
+        allowFormlessSubmit = Boolean(tab.navGuard.isSubmitGuardArmed?.());
+      }
+
+      const isolatedPayload = {
+        action: "secure_fill",
+        expectedOrigin,
+        allowLocalHttp,
+        ...(payload?.docToken && { docToken: payload.docToken }),
+        fields: preparedFields,
+        ...(wantsSubmit && { submit: preparedSubmit }),
+        allowFormlessSubmit,
+      };
+
+      const callArgs = [
+        { value: isolatedPayload },
+        ...resolvedObjectIds.map((objectId) => ({ objectId })),
+      ];
+
+      const res = await this.cdp.send(
+        "Runtime.callFunctionOn",
+        {
+          executionContextId,
+          functionDeclaration: secureFillIsolatedFn.toString(),
+          arguments: callArgs,
+          returnByValue: true,
+        },
+        { sessionId: tab.sessionId, signal, timeoutMs: 10_000 },
+      );
+
+      if (res?.exceptionDetails) {
+        throw new Error("Secure fill failed in isolated browser context.");
+      }
+      const out = res?.result?.value;
+      if (!out || out.ok !== true) {
+        const code = out?.secureCode || out?.reason || "unavailable";
+        const msg = code === "origin_mismatch"
+          ? `Tab ${tab.id} redirected to ${out?.liveUrl || out?.liveOrigin || "another origin"}. Re-call use_credential with destination: "${out?.liveOrigin || ""}".`
+          : code === "cross_site_action" || code === "destination-denied"
+            ? "Refused secure fill: the form submits to a different origin than the approved page. Nothing was filled."
+            : code === "https_required"
+              ? "Refused secure fill: the page is not served over HTTPS."
+              : code === "password_type_mismatch"
+                ? "Refused secure fill: the target field for a password is not a masked password input."
+                : "Secure fill could not complete on the target page.";
+        const err = new Error(msg);
+        err.secureCode = code === "destination-denied" ? "cross_site_action" : code;
+        if (out?.liveOrigin) err.liveOrigin = out.liveOrigin;
+        if (out?.liveUrl) err.liveUrl = out.liveUrl;
+        if (out?.submitRefused) err.submitRefused = out.submitRefused;
+        err.tabId = tab.id;
+        throw err;
+      }
+
+      tab.docToken = out.docToken || tab.docToken;
+      if (out.hasSecret) {
+        tab.secretLock = {
+          origin: expectedOrigin,
+          docToken: out.docToken,
+          hasVisibleSecret: Boolean(out.hasVisibleSecret),
+          filledAt: this.now(),
+        };
+      }
+
+      if (wantsSubmit && out.submitted && submitGuard) {
+        const settleWaitMs = Math.max(50, Math.min(2000, Number(payload?.submitSettleMs) || 250));
+        const blocked = await submitGuard.waitForBlock(settleWaitMs, signal);
+        if (blocked) {
+          const err = new Error("Blocked cross-origin credential submission at the browser boundary.");
+          err.secureCode = "cross_site_submit";
+          err.blocked = blocked;
+          err.tabId = tab.id;
+          throw err;
+        }
+        // Keep the transient guard armed until navigation completes or its bounded (~2.5s) timer expires.
+        keepGuardArmed = true;
+      }
+
+      if (out.submitted && tab.secretLock) {
+        // Refresh lock in case SPA submit handler synchronously cleared or unmounted the form.
+        await this._refreshSecretLock(tab, signal);
+      }
+
+      return {
+        filled: Array.isArray(out.filled) ? out.filled : [],
+        missing: Array.isArray(out.missing) ? out.missing : [],
+        submitted: Boolean(out.submitted),
+        ...(out.submitRefused && { submitRefused: out.submitRefused }),
+        docToken: out.docToken,
+        tabId: tab.id,
+        origin: out.origin || expectedOrigin,
+      };
+    } finally {
+      if (submitGuard && !keepGuardArmed) {
+        submitGuard.disarm();
+      }
+      for (const objectId of resolvedObjectIds) {
+        await this.cdp.send("Runtime.releaseObject", { objectId }, { sessionId: tab.sessionId, timeoutMs: 1000 }).catch(() => {});
+      }
+    }
+  }
+
   async _snapshot(args, signal) {
     const tab = await this._resolveTab(args?.tabId, signal);
+    await this._refreshSecretLock(tab, signal);
     const summary = await readPageSummary(this.cdp, tab.sessionId, { maxChars: args?.maxChars, signal });
     tab.url = summary.url || tab.url;
     tab.title = summary.title || "";
@@ -728,9 +1075,17 @@ export class NativeBrowserEngine {
       axNodes = axRes?.nodes || [];
     } catch {}
 
+    let secretWorldContextId = null;
+    if (tab.secretLock) {
+      try {
+        const world = await this._getIsolatedWorld(tab, signal);
+        secretWorldContextId = world.executionContextId;
+      } catch {}
+    }
+
     let domMeta = null;
     try {
-      domMeta = await readFormControlMetadata(this.cdp, tab.sessionId, axNodes, { signal });
+      domMeta = await readFormControlMetadata(this.cdp, tab.sessionId, axNodes, { signal, secretWorldContextId });
     } catch {}
 
     const ax = buildCompactAxState(axNodes, { prevRefKeys: tab.prevRefKeys, domMeta });
@@ -753,6 +1108,10 @@ export class NativeBrowserEngine {
 
   async _screenshot(args, { chatId, signal } = {}) {
     const tab = await this._resolveTab(args?.tabId, signal);
+    await this._refreshSecretLock(tab, signal);
+    if (tab.secretLock?.hasVisibleSecret) {
+      throw new Error("Refused browser_screenshot: this tab currently displays a securely filled visible secret value. Submit, clear, or navigate away first.");
+    }
     const quality = Math.max(20, Math.min(90, Math.round(Number(args?.quality) || 70)));
     const fullPage = args?.fullPage === true;
     const shot = await this.cdp.send(
@@ -839,6 +1198,17 @@ export class NativeBrowserEngine {
     const tab = await this._resolveTab(args?.tabId, signal);
     this._assertNoBlockingDialog(tab);
     if (typeof args?.text !== "string") throw new Error("browser_type requires a `text` string.");
+    await this._refreshSecretLock(tab, signal);
+    if (tab.secretLock) {
+      const blocked = await this._isSecretTarget(
+        tab,
+        { ref: args?.ref, selector: args?.selector, checkActiveElement: !args?.ref && !args?.selector },
+        signal,
+      );
+      if (blocked) {
+        throw new Error("Refused browser_type: target element holds a securely filled value. Use use_credential or request_secure_input instead.");
+      }
+    }
 
     if (args?.ref || args?.selector) {
       const found = await this._locateElement(tab, args, signal);
@@ -890,6 +1260,13 @@ export class NativeBrowserEngine {
     this._assertNoBlockingDialog(tab);
     if (!args?.ref && !args?.selector) {
       throw new Error("browser_select requires `ref` or `selector`.");
+    }
+    await this._refreshSecretLock(tab, signal);
+    if (tab.secretLock) {
+      const blocked = await this._isSecretTarget(tab, { ref: args?.ref, selector: args?.selector }, signal);
+      if (blocked) {
+        throw new Error("Refused browser_select: target element holds a securely filled value. Use use_credential or request_secure_input instead.");
+      }
     }
     const found = await this._locateElement(tab, args, signal);
     if (!found.objectId) throw new Error("Select element not found.");
@@ -1132,6 +1509,10 @@ export class NativeBrowserEngine {
   async _eval(args, signal) {
     const tab = await this._resolveTab(args?.tabId, signal);
     this._assertNoBlockingDialog(tab);
+    await this._refreshSecretLock(tab, signal);
+    if (tab.secretLock) {
+      throw new Error("Refused browser_eval: this tab holds a securely filled value. Submit, clear, or navigate away first.");
+    }
     const expression = String(args?.expression || "");
     if (!expression.trim()) throw new Error("browser_eval requires a JavaScript `expression`.");
     const res = await this.cdp.send(
@@ -1152,6 +1533,10 @@ export class NativeBrowserEngine {
 
   async _cdp(args, signal) {
     const tab = await this._resolveTab(args?.tabId, signal);
+    await this._refreshSecretLock(tab, signal);
+    if (tab.secretLock) {
+      throw new Error("Refused browser_cdp: this tab holds a securely filled value. Submit, clear, or navigate away first.");
+    }
     const method = String(args?.method || "").trim();
     if (isBlockedCdpMethod(method)) {
       throw new Error(`CDP method "${method}" is blocked on the built-in browser for security.`);

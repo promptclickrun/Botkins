@@ -514,7 +514,7 @@ export class AgentPayments {
       throw new Error("No connected Botkins browser extension is available.");
     }
     const devices = typeof bridge.devices === "function"
-      ? (bridge.devices() || []).filter((d) => d && d.connected && d.enabled !== false)
+      ? (bridge.devices() || []).filter((d) => d && d.kind !== "native" && d.connected && d.enabled !== false)
       : [];
     if (!devices.length) {
       throw new Error("No connected Botkins Chromium extension is enabled on this host. Connect the extension and try again.");

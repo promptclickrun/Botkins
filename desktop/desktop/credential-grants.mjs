@@ -238,14 +238,41 @@ export class CredentialGrants {
 
   /** Evaluate whether a standing grant allows, denies, or requires asking for this request. */
   check({ botId, credentialId, destination, operation, isOwnerPrivateChat = true }) {
-    const grant = this.lookup({ botId, credentialId, destination, operation });
-    if (!grant) return { allowed: false, level: "ask", grant: null };
-    if (grant.level === "deny") return { allowed: false, level: "deny", grant };
-    // Group chats and non-owner members NEVER receive standing allow grants.
-    if (!isOwnerPrivateChat) return { allowed: false, level: "ask", grant: null };
-    if (grant.level === "always" || grant.level === "today") {
+    const exact = this.lookup({ botId, credentialId, destination, operation });
+    if (exact?.level === "deny") return { allowed: false, level: "deny", grant: exact };
+
+    const accept = (grant) => {
+      // Group chats and non-owner members NEVER receive standing allow grants.
+      if (!isOwnerPrivateChat) return { allowed: false, level: "ask", grant: null };
       return { allowed: true, level: grant.level, grant };
+    };
+
+    if (exact && (exact.level === "always" || exact.level === "today")) {
+      return accept(exact);
     }
+
+    // Standing grant separation:
+    // - `page_fill` honors legacy `extension_fill` grants (and `page_fill_submit`, which strictly implies fill).
+    // - `extension_fill` honors `page_fill` (fill-only compatibility).
+    // - `page_fill_submit` is NEVER authorized by fill-only `page_fill` or `extension_fill` grants,
+    //   though an explicit `deny` on `page_fill` or `extension_fill` still denies `page_fill_submit`.
+    if (operation === "page_fill") {
+      const legacy = this.lookup({ botId, credentialId, destination, operation: "extension_fill" });
+      if (legacy?.level === "deny") return { allowed: false, level: "deny", grant: legacy };
+      if (legacy && (legacy.level === "always" || legacy.level === "today")) return accept(legacy);
+      const submitGrant = this.lookup({ botId, credentialId, destination, operation: "page_fill_submit" });
+      if (submitGrant && (submitGrant.level === "always" || submitGrant.level === "today")) return accept(submitGrant);
+    } else if (operation === "extension_fill") {
+      const unified = this.lookup({ botId, credentialId, destination, operation: "page_fill" });
+      if (unified?.level === "deny") return { allowed: false, level: "deny", grant: unified };
+      if (unified && (unified.level === "always" || unified.level === "today")) return accept(unified);
+    } else if (operation === "page_fill_submit") {
+      for (const baseOp of ["page_fill", "extension_fill"]) {
+        const denied = this.lookup({ botId, credentialId, destination, operation: baseOp });
+        if (denied?.level === "deny") return { allowed: false, level: "deny", grant: denied };
+      }
+    }
+
     return { allowed: false, level: "ask", grant: null };
   }
 

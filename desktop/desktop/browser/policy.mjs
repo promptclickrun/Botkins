@@ -189,9 +189,36 @@ export async function assertSafeNavigationUrl(rawUrl, { lookup = dnsLookup, allo
   return parsed.href;
 }
 
+export function isApprovedSubmitOrigin(rawUrl, expectedOrigin, { allowLocalHttp = false } = {}) {
+  if (!rawUrl || !expectedOrigin) return false;
+  try {
+    const parsed = new URL(String(rawUrl));
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname;
+    const isLocal = host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+    const protoOk = parsed.protocol === "https:" || (allowLocalHttp && parsed.protocol === "http:" && isLocal);
+    return protoOk && parsed.origin === expectedOrigin;
+  } catch {
+    return false;
+  }
+}
+
+export function isCredentialBearingRequest(request, resourceType, { mainFrameId = null, frameId = null } = {}) {
+  const method = String(request?.method || "GET").toUpperCase();
+  if (method !== "GET" && method !== "HEAD") return true;
+  if (resourceType === "Document") {
+    if (!mainFrameId || !frameId || frameId === mainFrameId) return true;
+  }
+  return false;
+}
+
 /**
  * Installs a CDP Fetch.enable guard on a page session that inspects requests (including redirects
  * and iframes) and fails any non-http(s) or private/loopback/metadata target with BlockedByClient.
+ *
+ * Remains the sole owner of CDP Fetch.enable / Fetch.disable on each tab and exposes a cooperative
+ * transient Submit-Origin guard hook (`armSubmitGuard` / `disarmSubmitGuard` / `notifyNavigationComplete`
+ * / `isSubmitGuardArmed`) armed only during `secureFill(..., { submit: true })`.
  */
 export async function installNavigationGuard(cdp, sessionId, { lookup = dnsLookup, allowPrivate = false, onBlocked = () => {} } = {}) {
   await cdp.send(
@@ -200,14 +227,56 @@ export async function installNavigationGuard(cdp, sessionId, { lookup = dnsLooku
     { sessionId },
   );
 
+  let activeSubmitGuard = null;
+  let guardSeq = 0;
+
+  const disarmInternal = (guard) => {
+    if (!guard) return;
+    if (guard.timer) {
+      clearTimeout(guard.timer);
+      guard.timer = null;
+    }
+    guard.active = false;
+    if (activeSubmitGuard === guard) {
+      activeSubmitGuard = null;
+    }
+  };
+
   const off = cdp.onEvent(
     (method, params) => {
       if (method !== "Fetch.requestPaused") return;
-      const { requestId, request, resourceType } = params;
+      const { requestId, request, resourceType, frameId } = params;
       const url = request?.url || "";
       void (async () => {
         try {
           const isDoc = resourceType === "Document";
+          const guard = activeSubmitGuard;
+
+          // Layer 2 (transient): Submit-Origin guard while armed during secureFill(..., { submit: true }).
+          if (guard && guard.active && isCredentialBearingRequest(request, resourceType, { mainFrameId: guard.mainFrameId, frameId })) {
+            if (!isApprovedSubmitOrigin(url, guard.expectedOrigin, { allowLocalHttp: guard.allowLocalHttp })) {
+              const reason = "Blocked cross-origin credential submission at browser boundary.";
+              const info = {
+                url,
+                method: String(request?.method || "GET").toUpperCase(),
+                resourceType: String(resourceType || ""),
+                reason,
+              };
+              if (!guard.blocked) {
+                guard.blocked = info;
+                const waiters = guard.waiters.splice(0);
+                for (const resolve of waiters) resolve(info);
+              }
+              try { guard.onSubmitBlocked?.(info); } catch {}
+              try { onBlocked(url, reason); } catch {}
+              try {
+                await cdp.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }, { sessionId });
+              } catch {}
+              return;
+            }
+          }
+
+          // Layer 1 (always-on): SSRF & scheme navigation policy.
           if (!isDoc && (url.startsWith("data:") || url.startsWith("blob:"))) {
             await cdp.send("Fetch.continueRequest", { requestId }, { sessionId });
             return;
@@ -229,8 +298,80 @@ export async function installNavigationGuard(cdp, sessionId, { lookup = dnsLooku
     { sessionId },
   );
 
-  return () => {
+  const cleanup = () => {
+    disarmInternal(activeSubmitGuard);
     off();
     void cdp.send("Fetch.disable", {}, { sessionId }).catch(() => {});
   };
+
+  cleanup.armSubmitGuard = ({
+    expectedOrigin,
+    allowLocalHttp = false,
+    settleMs = 2500,
+    mainFrameId = null,
+    onSubmitBlocked = null,
+  } = {}) => {
+    if (!expectedOrigin) throw new Error("armSubmitGuard requires expectedOrigin.");
+    disarmInternal(activeSubmitGuard);
+    const id = ++guardSeq;
+    const guard = {
+      id,
+      expectedOrigin,
+      allowLocalHttp: Boolean(allowLocalHttp),
+      mainFrameId: mainFrameId || null,
+      onSubmitBlocked: typeof onSubmitBlocked === "function" ? onSubmitBlocked : null,
+      active: true,
+      blocked: null,
+      waiters: [],
+      timer: null,
+    };
+    const boundedMs = Math.max(100, Math.min(10_000, Number(settleMs) || 2500));
+    guard.timer = setTimeout(() => disarmInternal(guard), boundedMs);
+    guard.timer.unref?.();
+    activeSubmitGuard = guard;
+
+    return {
+      id,
+      get active() { return guard.active; },
+      get blocked() { return guard.blocked; },
+      disarm() { disarmInternal(guard); },
+      notifyNavigationComplete() { disarmInternal(guard); },
+      waitForBlock(ms = 250, signal = null) {
+        if (guard.blocked) return Promise.resolve(guard.blocked);
+        return new Promise((resolve) => {
+          let settled = false;
+          const finish = (value) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            signal?.removeEventListener("abort", onAbort);
+            const idx = guard.waiters.indexOf(onBlock);
+            if (idx >= 0) guard.waiters.splice(idx, 1);
+            resolve(value);
+          };
+          const onBlock = (info) => finish(info);
+          const onAbort = () => finish(guard.blocked);
+          const timer = setTimeout(() => finish(guard.blocked), Math.max(10, Number(ms) || 250));
+          timer.unref?.();
+          guard.waiters.push(onBlock);
+          signal?.addEventListener("abort", onAbort, { once: true });
+        });
+      },
+    };
+  };
+
+  cleanup.disarmSubmitGuard = (id = null) => {
+    if (!activeSubmitGuard) return;
+    if (id == null || activeSubmitGuard.id === id) {
+      disarmInternal(activeSubmitGuard);
+    }
+  };
+
+  cleanup.notifyNavigationComplete = () => {
+    disarmInternal(activeSubmitGuard);
+  };
+
+  cleanup.isSubmitGuardArmed = () => Boolean(activeSubmitGuard && activeSubmitGuard.active);
+
+  return cleanup;
 }

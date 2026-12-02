@@ -10,7 +10,6 @@ import { generateTotp } from "./link/totp.mjs";
 import { normalizeDestination, OPERATION_LABELS } from "./credential-grants.mjs";
 import { runAppFill, isAppFillEnabled } from "./secure-app-fill.mjs";
 import { BLOCKED_SHELLS, resolveTrustedExecutable } from "./trusted-executable.mjs";
-import { isNativeSelector } from "./browser/router.mjs";
 
 export { BLOCKED_SHELLS, resolveTrustedExecutable };
 
@@ -21,9 +20,28 @@ const operations = {
   https_header: "Send this value in an HTTPS request header to",
   page_fill: "Fill the named inputs on the open browser page at",
   page_fill_submit: "Fill and submit the named inputs on the open browser page at",
+  extension_fill: "Fill the named inputs on the open browser page at",
   native_fill: "Fill the secure field in the native desktop app",
   git_read: "Check read access to this Git repository using its HTTPS refs endpoint and a bearer token at",
 };
+
+const REQUEST_SECURE_SCHEMA_OPS = [
+  "page_fill",
+  "https_form",
+  "bearer_get",
+  "https_header",
+  "native_fill",
+  "git_read",
+];
+
+const USE_CREDENTIAL_SCHEMA_OPS = [
+  "page_fill",
+  "https_form",
+  "bearer_get",
+  "https_header",
+  "env_exec",
+  "app_fill",
+];
 
 const CREDENTIAL_OPS = [
   "page_fill",
@@ -41,6 +59,7 @@ export const FIELD_KEY_RE = /^[A-Za-z_](?:[A-Za-z0-9_-]|\.(?=[A-Za-z0-9_-])){0,1
 const SUBMIT_REFUSED_MESSAGES = {
   cross_site_action: "The form was filled but not submitted: its action posts to a different site than the approved page. Submit it yourself only if you trust that destination.",
   origin_changed: "The form was filled but not submitted: the tab left the approved page before submit.",
+  formless: "The fields were filled but not submitted: they are outside a <form>, so the browser cannot verify where submitting would send them without network-layer submit protection. Submit the page yourself if you trust it.",
 };
 
 const SAFE_CHILD_ENV_KEYS = [
@@ -124,6 +143,10 @@ const fieldSchema = {
     hint: text,
     optional: { type: "boolean" },
     credentialField: { type: "string", enum: CREDENTIAL_FIELD_SOURCES },
+    name: text,
+    id: text,
+    ref: text,
+    selector: text,
   },
 };
 
@@ -183,6 +206,35 @@ function urlOrigin(url) {
   if (typeof url !== "string" || !url) return "";
   try { return new URL(url).origin; } catch { return ""; }
 }
+const TWO_LABEL_TLDS = new Set([
+  "co.uk", "org.uk", "ac.uk", "gov.uk",
+  "com.au", "net.au", "org.au", "edu.au",
+  "co.jp", "ne.jp", "or.jp",
+  "co.nz", "co.in", "com.br", "com.mx", "com.sg", "com.hk", "com.tw",
+]);
+function registrableDomain(hostname) {
+  const host = String(hostname || "").toLowerCase().replace(/\.$/, "");
+  if (!host || host === "localhost" || /^\d+(?:\.\d+){3}$/.test(host) || host.includes(":")) return "";
+  const parts = host.split(".").filter(Boolean);
+  if (parts.length < 2) return "";
+  const lastTwo = parts.slice(-2).join(".");
+  if (parts.length >= 3 && TWO_LABEL_TLDS.has(lastTwo)) return parts.slice(-3).join(".");
+  return lastTwo;
+}
+function isSameSiteDifferentSubdomain(expectedOrigin, candidateOrigin) {
+  if (!expectedOrigin || !candidateOrigin || expectedOrigin === candidateOrigin) return false;
+  try {
+    const a = new URL(expectedOrigin);
+    const b = new URL(candidateOrigin);
+    if (a.protocol !== b.protocol || a.port !== b.port) return false;
+    if (a.hostname === b.hostname) return false;
+    const regA = registrableDomain(a.hostname);
+    const regB = registrableDomain(b.hostname);
+    return Boolean(regA && regA === regB);
+  } catch {
+    return false;
+  }
+}
 function browserLabel(device) {
   const name = cleanLine(device?.name, 80);
   if (name) return name;
@@ -195,6 +247,10 @@ function pickBrowser(browsers, selector) {
   const byId = browsers.find((d) => d.id === query);
   if (byId) return byId;
   const lower = query.toLowerCase();
+  if (lower === "native" || lower === "built-in" || lower === "built-in chromium" || lower === "builtin") {
+    const native = browsers.find((d) => d.kind === "native" || d.id === "native");
+    if (native) return native;
+  }
   const exact = browsers.filter((d) => (d.name || "").toLowerCase() === lower || (d.profile || "").toLowerCase() === lower);
   if (exact.length === 1) return exact[0];
   const partial = browsers.filter((d) => (d.name || "").toLowerCase().includes(lower) || (d.profile || "").toLowerCase().includes(lower));
@@ -216,9 +272,11 @@ function parseTarget(target, operation) {
     if (target.window_title !== undefined) out.window_title = label(target.window_title, 160);
     return out;
   }
-  if (target === undefined) return null;
-  if (operation !== "page_fill") throw new Error("target is only supported for page_fill and native_fill.");
-  if (!target || typeof target !== "object" || Array.isArray(target)) throw new Error("target must be an object with browser and/or tabId.");
+  if (target === undefined || target === null) return null;
+  if (!["page_fill", "page_fill_submit", "extension_fill"].includes(operation)) {
+    throw new Error("target is only supported for page_fill and native_fill.");
+  }
+  if (typeof target !== "object" || Array.isArray(target)) throw new Error("target must be an object with browser and/or tabId.");
   const out = {};
   if (target.browser !== undefined) {
     const b = label(target.browser, 120);
@@ -393,6 +451,10 @@ function describe({ operation, url, title, fields, preset, submit, header, prefi
       ...(f.hint && { hint: label(f.hint, 200) }),
       ...(f.optional === true && { optional: true }),
       ...(f.credentialField && { credentialField: f.credentialField }),
+      ...(typeof f.name === "string" && f.name.trim() && { name: label(f.name, 128) }),
+      ...(typeof f.id === "string" && f.id.trim() && { id: label(f.id, 128) }),
+      ...(typeof f.ref === "string" && f.ref.trim() && { ref: label(f.ref, 64) }),
+      ...(typeof f.selector === "string" && f.selector.trim() && { selector: label(f.selector, 200) }),
     };
   });
   const plan = {
@@ -405,6 +467,9 @@ function describe({ operation, url, title, fields, preset, submit, header, prefi
   if (address?.protocol === "http:") plan.allowLocalHttp = true;
   if (operation === "page_fill_submit") {
     plan.submit = cleanSubmit(submit ?? true);
+  } else if (operation === "page_fill" || operation === "extension_fill") {
+    const cleaned = cleanSubmit(submit);
+    if (cleaned) plan.submit = cleaned;
   } else if (operation === "https_header") {
     plan.http = validateHttpsHeader({ header, prefix, method, body, extraHeaders });
   }
@@ -674,6 +739,9 @@ function extensionOutcome(outcome, keys, submitRequested) {
 function secureRefusal(err) {
   switch (err?.secureCode) {
     case "origin_mismatch": return "Refused secure fill: the tab navigated to a different origin after approval. Nothing was filled.";
+    case "https_required": return "Refused secure fill: the page is not served over HTTPS. Nothing was filled.";
+    case "cross_site_action": return "Refused secure fill: the form submits to a different origin than the approved page. Nothing was filled.";
+    case "cross_site_submit": return "Blocked cross-origin credential submission at the browser boundary.";
     case "password_type_mismatch": return "Refused secure fill: a password value can only be filled into a password input. Nothing was filled.";
     case "type_mismatch": return "Refused secure fill: the target input type does not match the requested field kind. Nothing was filled.";
     case "native_target_mismatch": return "Refused secure fill: the native target field is no longer a secure/password field in the approved window. Nothing was filled.";
@@ -762,35 +830,39 @@ export class SecureInputs {
   #browserBridge() {
     return typeof this.browserTools === "function" ? this.browserTools() : this.browserTools ?? null;
   }
-  async #liveBrowsers(bridge) {
+  async #liveBrowsers(bridge, { unattended = false, member = false } = {}) {
     if (!bridge) return [];
+    let list = [];
     if (typeof bridge.devices === "function") {
-      const list = bridge.devices() || [];
-      return list.filter((d) => d && d.kind !== "native" && d.connected && d.enabled !== false);
-    }
-    if (typeof bridge.tools === "function" && bridge.tools().length > 0 && typeof bridge.call === "function") {
+      list = bridge.devices({ unattended, member }) || [];
+    } else if (typeof bridge.tools === "function" && bridge.tools().length > 0 && typeof bridge.call === "function") {
       try {
-        const res = await bridge.call("browser_list", {});
-        return (res?.browsers || []).filter((d) => d && d.kind !== "native" && d.connected && d.enabled !== false);
+        const res = await bridge.call("browser_list", {}, { unattended, member });
+        list = res?.browsers || [];
       } catch {
         return [];
       }
     }
-    return [];
+    const eligible = list.filter((d) => {
+      if (!d || d.connected === false || d.enabled === false) return false;
+      if (d.kind === "native" && (unattended || member)) return false;
+      return true;
+    });
+    // Resolution priority: paired extensions first, then built-in Chromium (`native`).
+    const extensions = eligible.filter((d) => d.kind !== "native");
+    const native = eligible.filter((d) => d.kind === "native");
+    return [...extensions, ...native];
   }
-  async #resolveExtensionTarget(plan, target, { botId, chatId }) {
+  async #resolveBrowserTarget(
+    plan,
+    target,
+    { botId, chatId, unattended = false, member = false, allowAmbiguousReturn = false, forUseCredential = false } = {},
+  ) {
     const bridge = this.#browserBridge();
-    const live = await this.#liveBrowsers(bridge);
-    const nativeBrowserError = (selector) =>
-      new Error(
-        `Vault credential fills via extension_fill are only supported on paired browser extensions, not the built-in "${selector}" browser. Use a paired browser extension tab, or open the sign-in page with browser_form and use page_fill or page_fill_submit.`,
-      );
+    const live = await this.#liveBrowsers(bridge, { unattended, member });
     if (!live.length) {
-      if (target?.browser && isNativeSelector(target.browser)) {
-        throw nativeBrowserError(target.browser);
-      }
       if (target) {
-        throw new Error("No connected Botkins Chromium extension is enabled on this host. Connect the extension and try again.");
+        throw new Error("No connected browser or built-in Chromium is enabled on this host. Connect an extension or enable the built-in browser and try again.");
       }
       return null;
     }
@@ -798,27 +870,50 @@ export class SecureInputs {
     if (target?.browser) {
       const picked = pickBrowser(live, target.browser);
       if (!picked) {
-        if (isNativeSelector(target.browser)) {
-          throw nativeBrowserError(target.browser);
-        }
         const available = live.map((d) => `${browserLabel(d)} (${d.id})`).join(", ");
-        throw new Error(`Could not match browser "${target.browser}". Connected browsers: ${available}.`);
+        throw new Error(`Could not match browser "${target.browser}". Available browsers: ${available}.`);
       }
       browsers = [picked];
     }
 
     const tabsByBrowser = [];
     for (const b of browsers) {
+      // Avoid cold-launching built-in Chromium just to probe for open tabs when no explicit target asked for it.
+      if (b.kind === "native" && b.running === false && !target?.browser && target?.tabId == null) {
+        continue;
+      }
       try {
-        const res = await bridge.call("browser_tabs", { browser: b.id }, { botId, chatId });
+        const res = await bridge.call("browser_tabs", { browser: b.id }, { botId, chatId, unattended, member });
         const tabs = Array.isArray(res?.tabs) ? res.tabs : [];
         tabsByBrowser.push({ browser: b, tabs });
       } catch {
         if (target?.browser) {
-          throw new Error(`Could not list tabs in browser "${browserLabel(b)}". Check that the extension is connected.`);
+          throw new Error(`Could not list tabs in browser "${browserLabel(b)}". Check that the browser is ready.`);
         }
       }
     }
+
+    const buildResolved = async (browser, tab) => {
+      const kind = browser.kind === "native" ? "native" : "extension";
+      let docToken = null;
+      if (kind === "native" && typeof bridge.bindTab === "function") {
+        const bound = await bridge.bindTab(browser.id, tab.id, plan.origin, {
+          allowLocalHttp: this.allowLocalHttp,
+          unattended,
+          member,
+        });
+        docToken = bound?.docToken ?? null;
+      }
+      return {
+        deviceId: browser.id,
+        kind,
+        browserLabel: browserLabel(browser),
+        tabId: tab.id,
+        tabTitle: cleanLine(tab.title, 140),
+        origin: plan.origin,
+        ...(docToken && { docToken }),
+      };
+    };
 
     if (target?.tabId != null) {
       const hits = [];
@@ -837,15 +932,12 @@ export class SecureInputs {
       const { browser, tab } = hits[0];
       const tabOrigin = urlOrigin(tab.url);
       if (tabOrigin !== plan.origin) {
+        if (forUseCredential && tabOrigin) {
+          throw new Error(`Tab ${tab.id} redirected to ${tab.url || tabOrigin}. Re-call use_credential with destination: "${tabOrigin}".`);
+        }
         throw new Error(`Tab ${tab.id} is on ${tabOrigin || "another page"}, not ${plan.origin}.`);
       }
-      return {
-        deviceId: browser.id,
-        browserLabel: browserLabel(browser),
-        tabId: tab.id,
-        tabTitle: cleanLine(tab.title, 140),
-        origin: plan.origin,
-      };
+      return buildResolved(browser, tab);
     }
 
     const matches = [];
@@ -855,44 +947,83 @@ export class SecureInputs {
       }
     }
     if (matches.length === 1) {
-      const { browser, tab } = matches[0];
-      return {
-        deviceId: browser.id,
-        browserLabel: browserLabel(browser),
-        tabId: tab.id,
-        tabTitle: cleanLine(tab.title, 140),
-        origin: plan.origin,
-      };
+      return buildResolved(matches[0].browser, matches[0].tab);
     }
     if (matches.length > 1) {
-      const choices = matches
+      const candidates = matches.slice(0, 8).map(({ browser, tab }) => ({
+        browser: browser.kind === "native" ? "native" : browserLabel(browser),
+        tabId: tab.id,
+        title: cleanLine(tab.title, 140),
+      }));
+      if (allowAmbiguousReturn) {
+        return { ambiguous: true, candidates };
+      }
+      const choices = candidates
         .slice(0, 6)
-        .map(({ browser, tab }) => `browser: "${browserLabel(browser)}", tabId: ${tab.id}${tab.title ? ` (${cleanLine(tab.title, 60)})` : ""}`)
+        .map((c) => `browser: "${c.browser}", tabId: ${c.tabId}${c.title ? ` (${cleanLine(c.title, 60)})` : ""}`)
         .join("; ");
       throw new Error(`Multiple open browser tabs match ${plan.origin}. Pass target: { browser, tabId } to choose one: ${choices}.`);
     }
+
+    // Strict origin pinning with actionable error when a tab redirected to another subdomain (e.g. linkedin.com -> www.linkedin.com).
+    const subdomainHits = [];
+    for (const { browser, tabs } of tabsByBrowser) {
+      for (const tab of tabs) {
+        const tabOrigin = urlOrigin(tab.url);
+        if (isSameSiteDifferentSubdomain(plan.origin, tabOrigin)) {
+          subdomainHits.push({ browser, tab, tabOrigin });
+        }
+      }
+    }
+    if (subdomainHits.length === 1) {
+      const { tab, tabOrigin } = subdomainHits[0];
+      if (forUseCredential) {
+        throw new Error(`Tab ${tab.id} redirected to ${tab.url || tabOrigin}. Re-call use_credential with destination: "${tabOrigin}".`);
+      }
+      throw new Error(`Tab ${tab.id} redirected to ${tab.url || tabOrigin}, not ${plan.origin}.`);
+    }
+
     if (target?.browser) {
       throw new Error(`No open tab on ${plan.origin} in ${browserLabel(browsers[0])}.`);
     }
     return null;
   }
 
-  // The one browser-extension fill path: main's sealed `secure.fill` ask to an enabled, live
-  // device. Values go only to the tab and origin pinned at approval time.
+  // Unified browser fill path across paired extensions and built-in Chromium (`native`).
+  // Values go only to the tab and origin pinned at approval time.
   #extensionFiller() {
     const bridge = this.#browserBridge();
     if (typeof bridge?.secureFill !== "function") return undefined;
     return (p, vals, signal) => {
+      const isNative = p.extension?.kind === "native" || p.extension?.deviceId === "native";
       const fields = p.fields
         .filter((f) => Object.hasOwn(vals, f.key))
-        .map((f) => ({ key: f.name || f.key, kind: f.kind, value: vals[f.key] }));
-      return bridge.secureFill(p.extension.deviceId, {
-        tabId: p.extension.tabId,
-        origin: p.extension.origin,
-        fields,
-        submit: Boolean(p.submit),
-        ...(p.allowLocalHttp === true && { allowLocalHttp: true }),
-      }, { signal });
+        .map((f) =>
+          isNative
+            ? {
+                key: f.key,
+                ...(f.name && { name: f.name }),
+                ...(f.id && { id: f.id }),
+                ...(f.selector && { selector: f.selector }),
+                ...(f.ref && { ref: f.ref }),
+                kind: f.kind,
+                ...(f.source && { source: f.source }),
+                value: vals[f.key],
+              }
+            : { key: f.name || f.id || f.key, kind: f.kind, value: vals[f.key] },
+        );
+      return bridge.secureFill(
+        p.extension.deviceId,
+        {
+          tabId: p.extension.tabId,
+          origin: p.extension.origin,
+          ...(isNative && p.extension.docToken && { docToken: p.extension.docToken }),
+          fields,
+          submit: isNative ? (p.submit ?? false) : Boolean(p.submit),
+          ...(p.allowLocalHttp === true && { allowLocalHttp: true }),
+        },
+        { signal, unattended: false, member: false },
+      );
     };
   }
 
@@ -996,14 +1127,14 @@ export class SecureInputs {
     const request = defineTool("request_secure_input", {
       family: "secureInputs",
       description:
-        "Ask the person to pick a saved credential (login, API key, payment card, or ID card) from the Botkins vault or enter private values for this HTTPS destination or native desktop field; returns one-time handles for use_secure_input. For credentials already in the Botkins vault or a ready password manager, prefer find_saved_credentials + use_credential. Set optional `preset: \"payment-card\"` or `\"id-card\"` and field `credentialField` (e.g. `number`, `cvv`, `expiry`, `cardholderName`, `billingZip`, `holderName`, `expiryDate`, `dateOfBirth`) so the person can auto-fill every field on the card with one tap from a saved payment method or ID card. For page_fill, targets an open tab in a connected Botkins browser extension (pass optional target: { browser, tabId }, or omit target when no screen browser is open and exactly one connected extension tab matches the origin), a screen browser opened with browser_form, or the desktop chat’s side_pane_web viewer. For native_fill, pass target: { pid, element_token, window_id?, app?, window_title? } from computer_observe (url optional). Never request secrets, card numbers, CVVs, or ID numbers in chat.",
+        "Ask the person to pick a saved credential (login, API key, payment card, or ID card) from the Botkins vault or enter private values for this HTTPS destination or native desktop field; returns one-time handles for use_secure_input. For credentials already in the Botkins vault or a ready password manager, prefer find_saved_credentials + use_credential. Set optional `preset: \"payment-card\"` or `\"id-card\"` and field `credentialField` (e.g. `number`, `cvv`, `expiry`, `cardholderName`, `billingZip`, `holderName`, `expiryDate`, `dateOfBirth`) so the person can auto-fill every field on the card with one tap from a saved payment method or ID card. For page_fill, targets an open tab in a connected Botkins browser extension, the built-in Chromium browser (`target: { browser: \"native\", tabId? }`), a screen browser opened with browser_form, or the desktop chat's side_pane_web viewer (omit target when one matching tab is open). Pass optional `submit` to submit after filling. For native_fill, pass target: { pid, element_token, window_id?, app?, window_title? } from computer_observe (url optional). Never request secrets, card numbers, CVVs, or ID numbers in chat.",
       parameters: {
         type: "object",
         additionalProperties: false,
         required: ["title", "operation", "fields"],
         properties: {
           title: text,
-          operation: { type: "string", enum: Object.keys(operations) },
+          operation: { type: "string", enum: REQUEST_SECURE_SCHEMA_OPS },
           preset: { type: "string", enum: SECURE_PRESETS },
           url: text,
           fields: { type: "array", minItems: 1, maxItems: MAX_SECURE_FIELDS, items: fieldSchema },
@@ -1019,6 +1150,7 @@ export class SecureInputs {
         active();
         const plan = describe(args, { allowLocalHttp: this.allowLocalHttp });
         const target = parseTarget(args.target, plan.operation);
+        const isPageOp = plan.operation === "page_fill" || plan.operation === "page_fill_submit" || plan.operation === "extension_fill";
         if (plan.operation === "native_fill") {
           checkPrivate();
           if (typeof this.ws.computerUse?.resolveCachedSecureTarget !== "function") {
@@ -1026,11 +1158,17 @@ export class SecureInputs {
           }
           plan.native = this.ws.computerUse.resolveCachedSecureTarget(target);
         }
-        if (plan.operation === "page_fill") {
+        if (isPageOp) {
           if (target) {
             checkPrivate();
-            plan.extension = await this.#resolveExtensionTarget(plan, target, { botId: bot.id, chatId: chat.id });
+            plan.extension = await this.#resolveBrowserTarget(plan, target, { botId: bot.id, chatId: chat.id, unattended: false, member: false });
             checkPrivate();
+          } else if (plan.operation === "extension_fill") {
+            checkPrivate();
+            const extTarget = await this.#resolveBrowserTarget(plan, null, { botId: bot.id, chatId: chat.id, unattended: false, member: false });
+            checkPrivate();
+            if (!extTarget) throw new Error(`No connected browser tab is open on ${plan.origin}.`);
+            plan.extension = extTarget;
           } else {
             const screenOpen = Boolean(
               this.formBrowser &&
@@ -1042,7 +1180,7 @@ export class SecureInputs {
               checkPrivate();
             } else {
               const extTarget = privateChat()
-                ? await this.#resolveExtensionTarget(plan, null, { botId: bot.id, chatId: chat.id })
+                ? await this.#resolveBrowserTarget(plan, null, { botId: bot.id, chatId: chat.id, unattended: false, member: false })
                 : null;
               if (extTarget) {
                 checkPrivate();
@@ -1057,14 +1195,6 @@ export class SecureInputs {
             }
           }
         }
-        if (plan.operation === "page_fill_submit") {
-          if (this.pageUnavailable) throw new Error(this.pageUnavailable);
-          if (this.formBrowser) {
-            checkPrivate();
-            plan.document = await this.formBrowser.bind(chat.id, plan.url);
-            checkPrivate();
-          }
-        }
         const detail = plan.native
           ? [
               `${operations.native_fill}${cleanLine(plan.native.app, 120) ? ` (${cleanLine(plan.native.app, 120)})` : ""}`,
@@ -1074,13 +1204,13 @@ export class SecureInputs {
             ].join("\n")
           : plan.extension
           ? [
-              `${operations.page_fill} ${plan.origin}`,
+              `${plan.submit ? operations.page_fill_submit : operations.page_fill} ${plan.origin}`,
               `Browser: ${plan.extension.browserLabel}`,
               ...(plan.extension.tabTitle ? [`Tab: ${plan.extension.tabTitle}`] : []),
               `URL: ${plan.url}`,
               ...plan.fields.map(f => `${f.label} → ${f.key}`),
             ].join("\n")
-          : operations[plan.operation] + " " + plan.url + "\n" + plan.fields.map((f) => f.label + " → " + f.key).join("\n");
+          : (plan.submit ? operations.page_fill_submit : operations[plan.operation]) + " " + plan.url + "\n" + plan.fields.map((f) => f.label + " → " + f.key).join("\n");
         const answer = await this.ws.interactions.request(
           chat,
           task,
@@ -1152,7 +1282,13 @@ export class SecureInputs {
         this.#forget(grant); // Reserve before awaiting. An ambiguous network failure must never replay a submission.
         const controller = new AbortController();
         this.#inFlight.set(controller, chat.id);
-        const execPlan = { ...grant.plan, chatId: chat.id, botId: bot.id, ...(submit === true && { submit: true }) };
+        const execPlan = {
+          ...grant.plan,
+          chatId: chat.id,
+          botId: bot.id,
+          ...(submit === true && !grant.plan.submit && { submit: true }),
+        };
+        const submitRequested = Boolean(execPlan.submit);
         const fillExtension = grant.plan.extension ? this.#extensionFiller() : undefined;
         const fillNative = grant.plan.native ? this.#nativeFiller(bot) : undefined;
         try {
@@ -1167,7 +1303,8 @@ export class SecureInputs {
             return JSON.stringify({ applied: true, ...(result?.effect !== undefined && { effect: result.effect }) });
           }
           if (grant.plan.extension) {
-            return JSON.stringify(extensionOutcome(result, Object.keys(grant.handles), submit === true));
+            const allowedKeys = grant.plan.fields.flatMap((f) => [f.key, f.name, f.id, f.ref, f.selector].filter(Boolean));
+            return JSON.stringify(extensionOutcome(result, allowedKeys, submitRequested));
           }
           if (result && typeof result === "object") {
             const safe = JSON.parse(scrub(JSON.stringify(result), secrets));
@@ -1311,14 +1448,14 @@ export class SecureInputs {
           defineTool("use_credential", {
             family: "secureInputs",
             description:
-              "Use a saved credential (login, API key, payment card, or ID card) by ID from find_saved_credentials (from the Botkins vault or directly from a ready password manager like Proton Pass, 1Password, or Bitwarden without manual linking) for an origin-pinned browser fill (page_fill, page_fill_submit with browser-boundary origin enforcement, or extension_fill into a connected browser extension tab matched by input name, id, autocomplete, or type; submit: true submits it, but a form whose action posts to a different site is filled and not submitted), HTTPS request (https_form, bearer_get, https_header), verified trusted-executable CLI env_exec (absolute path, output suppressed), or TOTP code without exposing values. For payment-card and id-card entries, map form inputs with fields[].source (e.g. number, cvv, expiry, expiryMonth, expiryYear, cardholderName, billingZip, billingAddress, holderName, documentNumber, issuer, state, country, issueDate, expiryDate, dateOfBirth, address). Runs immediately under an owner standing grant; otherwise raises an owner approval card first.",
+              "Use a saved credential (login, API key, payment card, or ID card) by ID from find_saved_credentials (from the Botkins vault or directly from a ready password manager like Proton Pass, 1Password, or Bitwarden without manual linking) for an origin-pinned browser fill (`page_fill` across connected browser extensions, built-in Chromium `target: { browser: \"native\", tabId? }`, or the desktop chat's `side_pane_web` viewer; pass optional `submit: true` or `{ ref, selector, buttonText, pressEnter }` to submit with origin enforcement; standing grants for fill and fill+submit are tracked separately), HTTPS request (`https_form`, `bearer_get`, `https_header`), verified trusted-executable CLI `env_exec` (absolute path, output suppressed), or TOTP code without exposing values. On built-in Chromium, fields can target inputs by `ref` (from `browser_snapshot`), `key`, `name`, `id`, or `selector`. On browser extensions, match by `name`, `id`, or `key`. For payment-card and id-card entries, map form inputs with `fields[].source`. Runs immediately under an owner standing grant; otherwise raises an owner approval card first.",
             parameters: {
               type: "object",
               additionalProperties: false,
               required: ["credentialId", "operation", "destination"],
               properties: {
                 credentialId: text,
-                operation: { type: "string", enum: CREDENTIAL_OPS },
+                operation: { type: "string", enum: USE_CREDENTIAL_SCHEMA_OPS },
                 destination: text,
                 fields: {
                   type: "array",
@@ -1330,6 +1467,7 @@ export class SecureInputs {
                     properties: {
                       key: text,
                       name: text,
+                      id: text,
                       selector: text,
                       ref: text,
                       source: { type: "string", enum: CREDENTIAL_FIELD_SOURCES },
@@ -1337,6 +1475,7 @@ export class SecureInputs {
                   },
                 },
                 submit: submitSchema,
+                target: targetSchema,
                 browser: text,
                 tabId: { type: "number" },
                 header: text,
@@ -1459,6 +1598,7 @@ export class SecureInputs {
 
               // 4. Validate and pin destination + operation-specific parameters before prompting.
               const webOps = ["page_fill", "page_fill_submit", "extension_fill", "https_form", "bearer_get", "https_header"];
+              const isPageOp = operation === "page_fill" || operation === "page_fill_submit" || operation === "extension_fill";
               let pinnedDest = "";
               let pinnedDestLabel = "";
               let targetUrl = "";
@@ -1474,43 +1614,110 @@ export class SecureInputs {
                 pinnedDest = pinOrigin(parsed.href, { allowLocalHttp: this.allowLocalHttp });
                 pinnedDestLabel = pinnedDest;
                 targetUrl = parsed.href;
-                if (operation === "page_fill" || operation === "page_fill_submit") {
-                  if (this.pageUnavailable) throw new Error(this.pageUnavailable);
-                  if (this.formBrowser) {
-                    const baseUrl = parsed.origin + parsed.pathname;
-                    boundDoc = await this.formBrowser.bind(chat.id, baseUrl);
-                    const boundOrigin = pinOrigin(boundDoc?.url ?? "", { allowLocalHttp: this.allowLocalHttp });
-                    if (boundOrigin !== pinnedDest) {
-                      grants?.recordRateFailure(bot.id);
-                      grants?.recordAudit({
-                        botId: bot.id,
-                        botName,
-                        credentialId: entry.id,
-                        credentialName: entry.name,
-                        source: entry.source,
-                        destination: pinnedDest,
-                        operation,
-                        outcome: "origin_mismatch",
-                        ...(isWorkflowCredTurn && { grantLevel: "workflow" }),
-                        reason: `Open page origin ${boundOrigin || "unknown"} does not match ${pinnedDest}.`,
-                        ...wfAuditMeta,
+                if (isPageOp) {
+                  submitSpec =
+                    operation === "page_fill_submit"
+                      ? cleanSubmit(rawArgs.submit ?? true)
+                      : cleanSubmit(rawArgs.submit);
+
+                  const explicitTargetRaw =
+                    rawArgs.target !== undefined
+                      ? rawArgs.target
+                      : rawArgs.browser !== undefined || rawArgs.tabId !== undefined
+                        ? {
+                            ...(rawArgs.browser !== undefined && { browser: rawArgs.browser }),
+                            ...(rawArgs.tabId !== undefined && { tabId: rawArgs.tabId }),
+                          }
+                        : undefined;
+                  const target = parseTarget(explicitTargetRaw, "page_fill");
+
+                  if (target) {
+                    const resolved = await this.#resolveBrowserTarget({ origin: pinnedDest }, target, {
+                      botId: bot.id,
+                      chatId: chat.id,
+                      unattended: isWorkflowCredTurn,
+                      member: !isOwnerPrivateChat,
+                      forUseCredential: true,
+                    });
+                    checkPrivate();
+                    if (!resolved) throw new Error(`No open browser tab matches ${pinnedDest}.`);
+                    extensionTarget = resolved;
+                  } else if (operation === "extension_fill") {
+                    const resolved = await this.#resolveBrowserTarget({ origin: pinnedDest }, null, {
+                      botId: bot.id,
+                      chatId: chat.id,
+                      unattended: isWorkflowCredTurn,
+                      member: !isOwnerPrivateChat,
+                      allowAmbiguousReturn: true,
+                      forUseCredential: true,
+                    });
+                    checkPrivate();
+                    if (resolved?.ambiguous) {
+                      return JSON.stringify({
+                        applied: false,
+                        ambiguous: true,
+                        candidates: resolved.candidates,
+                        message: `Multiple open browser tabs match ${pinnedDest}. Re-call use_credential with target: { browser, tabId }.`,
                       });
-                      throw new Error("Origin mismatch: the open browser page is on a different origin.");
+                    }
+                    if (!resolved) throw new Error(`No connected browser extension tab is open on ${pinnedDest}.`);
+                    extensionTarget = resolved;
+                  } else {
+                    // Unified page_fill resolution: paired extensions -> built-in Chromium (`native`) -> Electron side_pane_web / formBrowser.
+                    const screenOpen = Boolean(
+                      this.formBrowser &&
+                        (typeof this.formBrowser.hasOpenPage === "function" ? this.formBrowser.hasOpenPage(chat.id) : true),
+                    );
+                    const browserResolved = screenOpen
+                      ? null
+                      : await this.#resolveBrowserTarget({ origin: pinnedDest }, null, {
+                          botId: bot.id,
+                          chatId: chat.id,
+                          unattended: isWorkflowCredTurn,
+                          member: !isOwnerPrivateChat,
+                          allowAmbiguousReturn: true,
+                          forUseCredential: true,
+                        });
+                    checkPrivate();
+                    if (browserResolved?.ambiguous) {
+                      return JSON.stringify({
+                        applied: false,
+                        ambiguous: true,
+                        candidates: browserResolved.candidates,
+                        message: `Multiple open browser tabs match ${pinnedDest}. Re-call use_credential with target: { browser, tabId }.`,
+                      });
+                    }
+                    if (browserResolved) {
+                      extensionTarget = browserResolved;
+                    } else if (this.formBrowser) {
+                      // Bind by origin (never strict pathname equality, avoiding trailing-slash bugs).
+                      boundDoc = await this.formBrowser.bind(chat.id, parsed.origin);
+                      const boundOrigin = pinOrigin(boundDoc?.url ?? "", { allowLocalHttp: this.allowLocalHttp });
+                      if (boundOrigin !== pinnedDest) {
+                        grants?.recordRateFailure(bot.id);
+                        grants?.recordAudit({
+                          botId: bot.id,
+                          botName,
+                          credentialId: entry.id,
+                          credentialName: entry.name,
+                          source: entry.source,
+                          destination: pinnedDest,
+                          operation: submitSpec ? "page_fill_submit" : "page_fill",
+                          outcome: "origin_mismatch",
+                          ...(isWorkflowCredTurn && { grantLevel: "workflow" }),
+                          reason: `Open page origin ${boundOrigin || "unknown"} does not match ${pinnedDest}.`,
+                          ...wfAuditMeta,
+                        });
+                        throw new Error(
+                          boundOrigin
+                            ? `Origin mismatch: the open browser page redirected to ${boundDoc?.url || boundOrigin}. Re-call use_credential with destination: "${boundOrigin}".`
+                            : "Origin mismatch: the open browser page is on a different origin.",
+                        );
+                      }
+                    } else if (this.pageUnavailable) {
+                      throw new Error(this.pageUnavailable);
                     }
                   }
-                  if (operation === "page_fill_submit") submitSpec = cleanSubmit(rawArgs.submit ?? true);
-                } else if (operation === "extension_fill") {
-                  // Same path as request_secure_input page_fill + target: resolve one live tab on the pinned origin.
-                  const target = parseTarget(
-                    rawArgs.browser !== undefined || rawArgs.tabId !== undefined
-                      ? { ...(rawArgs.browser !== undefined && { browser: rawArgs.browser }), ...(rawArgs.tabId !== undefined && { tabId: rawArgs.tabId }) }
-                      : undefined,
-                    "page_fill",
-                  );
-                  extensionTarget = await this.#resolveExtensionTarget({ origin: pinnedDest }, target, { botId: bot.id, chatId: chat.id });
-                  checkPrivate();
-                  if (!extensionTarget) throw new Error(`No connected browser extension tab is open on ${pinnedDest}.`);
-                  submitSpec = cleanSubmit(rawArgs.submit) ? true : null;
                 } else if (operation === "https_header") {
                   httpSpec = validateHttpsHeader({
                     header: rawArgs.header,
@@ -1546,16 +1753,20 @@ export class SecureInputs {
                 pinnedDestLabel = destNorm.label;
               }
 
+              // Effective standing-grant operation: keep `page_fill` and `page_fill_submit` grants strictly separate.
+              const grantOp = isPageOp ? (submitSpec ? "page_fill_submit" : "page_fill") : operation;
+
               // Normalize field mappings & determine which credential parts are needed.
               const rawFields = Array.isArray(rawArgs.fields) && rawArgs.fields.length ? rawArgs.fields : null;
               const defaultSource = rawArgs.totp || entry.kind === "totp" ? "totp" : "value";
               const fieldPlan = rawFields
                 ? rawFields.map((f, idx) => {
-                    const key = f.key || f.name || f.selector || f.ref || `field_${idx}`;
+                    const key = f.key || f.name || f.id || f.selector || f.ref || `field_${idx}`;
                     const src = f.source || (rawArgs.totp ? "totp" : "value");
                     return {
                       key,
                       ...(f.name && { name: f.name }),
+                      ...(f.id && { id: f.id }),
                       ...(f.selector && { selector: f.selector }),
                       ...(f.ref && { ref: f.ref }),
                       source: src,
@@ -1563,7 +1774,7 @@ export class SecureInputs {
                   })
                 : [{ key: operation === "env_exec" ? execSpec.envVar : "value", source: defaultSource }];
 
-              if (operation === "extension_fill" && fieldPlan.some((f) => !f.name && (f.selector || f.ref))) {
+              if (extensionTarget && extensionTarget.kind !== "native" && fieldPlan.some((f) => !f.name && !f.id && (f.selector || f.ref))) {
                 throw new Error("Browser extension tabs match fields by input name or id; pass fields[].name instead of a selector or ref.");
               }
 
@@ -1592,7 +1803,7 @@ export class SecureInputs {
                     botId: bot.id,
                     credentialId: entry.id,
                     destination: pinnedDest,
-                    operation,
+                    operation: grantOp,
                     isOwnerPrivateChat,
                   })
                 : { allowed: false, level: "ask", grant: null };
@@ -1609,14 +1820,14 @@ export class SecureInputs {
                   credentialName: entry.name,
                   source: entry.source,
                   destination: pinnedDest,
-                  operation,
+                  operation: grantOp,
                   outcome: "denied",
                   grantLevel: "deny",
                   reason: "Blocked by owner standing deny rule.",
                   ...wfAuditMeta,
                 });
                 throw new Error(
-                  `Blocked: "${botName}" is denied from using "${entry.name}" for ${pinnedDestLabel || pinnedDest} (${operation}).`,
+                  `Blocked: "${botName}" is denied from using "${entry.name}" for ${pinnedDestLabel || pinnedDest} (${grantOp}).`,
                 );
               }
 
@@ -1625,7 +1836,7 @@ export class SecureInputs {
                 grantLevel = "workflow";
                 activeGrant = null;
               } else if (!decision.allowed) {
-                const opLabel = OPERATION_LABELS[operation] || operation;
+                const opLabel = OPERATION_LABELS[grantOp] || grantOp;
                 const sourceLabel =
                   entry.source === "onepassword"
                     ? "1Password"
@@ -1640,8 +1851,11 @@ export class SecureInputs {
                   `Operation: ${opLabel}${usesTotp ? " + 2FA code" : ""}`,
                   `Destination: ${pinnedDestLabel || pinnedDest}`,
                 ];
+                if (extensionTarget) {
+                  detailLines.push(`Browser: ${extensionTarget.browserLabel}${extensionTarget.tabTitle ? ` (${extensionTarget.tabTitle})` : ""}`);
+                }
                 if (entry.kind === "payment-card" || entry.kind === "id-card") {
-                  detailLines.push(`Fields: ${fieldPlan.map((f) => `${f.source} → ${f.name || f.key}`).join(", ")}`);
+                  detailLines.push(`Fields: ${fieldPlan.map((f) => `${f.source} → ${f.name || f.id || f.ref || f.key}`).join(", ")}`);
                 }
                 if (operation === "env_exec" && execSpec) {
                   detailLines.push(`Executable: ${execSpec.resolvedPath}`);
@@ -1689,7 +1903,7 @@ export class SecureInputs {
                     source: entry.source,
                     destination: pinnedDest,
                     destinationLabel: pinnedDestLabel,
-                    operation,
+                    operation: grantOp,
                     level: "today",
                     isOwnerPrivateChat,
                   });
@@ -1703,7 +1917,7 @@ export class SecureInputs {
                     source: entry.source,
                     destination: pinnedDest,
                     destinationLabel: pinnedDestLabel,
-                    operation,
+                    operation: grantOp,
                     level: "always",
                     isOwnerPrivateChat,
                   });
@@ -1718,7 +1932,7 @@ export class SecureInputs {
                     source: entry.source,
                     destination: pinnedDest,
                     destinationLabel: pinnedDestLabel,
-                    operation,
+                    operation: grantOp,
                     level: "deny",
                     isOwnerPrivateChat,
                   });
@@ -1729,7 +1943,7 @@ export class SecureInputs {
                     credentialName: entry.name,
                     source: entry.source,
                     destination: pinnedDest,
-                    operation,
+                    operation: grantOp,
                     outcome: "denied",
                     grantLevel: "deny",
                     reason: "Owner chose Deny always.",
@@ -1744,7 +1958,7 @@ export class SecureInputs {
                     credentialName: entry.name,
                     source: entry.source,
                     destination: pinnedDest,
-                    operation,
+                    operation: grantOp,
                     outcome: "denied",
                     grantLevel: "ask",
                     reason: "Owner denied request.",
@@ -1759,7 +1973,7 @@ export class SecureInputs {
                     credentialName: entry.name,
                     source: entry.source,
                     destination: pinnedDest,
-                    operation,
+                    operation: grantOp,
                     outcome: "cancelled",
                     grantLevel: "ask",
                   });
@@ -1800,7 +2014,7 @@ export class SecureInputs {
                   else if (f.source === "value") values[f.key] = mainSecret;
                   else values[f.key] = fieldCache.get(f.source);
                 }
-                if (isWorkflowCredTurn || operation === "extension_fill" || operation === "page_fill" || operation === "page_fill_submit") {
+                if (isWorkflowCredTurn || isPageOp) {
                   this.rememberSecrets(secrets);
                 }
 
@@ -1822,15 +2036,18 @@ export class SecureInputs {
                   botId: bot.id,
                 };
                 if (extensionTarget) {
-                  // Main's driver matches inputs by name or id and checks each value's kind.
                   plan.fields = fieldPlan.map((f) => ({
                     key: f.key,
                     ...(f.name && { name: f.name }),
+                    ...(f.id && { id: f.id }),
+                    ...(f.selector && { selector: f.selector }),
+                    ...(f.ref && { ref: f.ref }),
+                    source: f.source,
                     kind: extensionFieldKindFor(entry.kind, f.source),
                   }));
                 }
                 const fillExtension = extensionTarget ? this.#extensionFiller() : undefined;
-                if (extensionTarget && !fillExtension) throw new Error("The browser extension bridge is not ready.");
+                if (extensionTarget && !fillExtension) throw new Error("The browser bridge is not ready.");
 
                 let result = await this.use(plan, values, {
                   signal: AbortSignal.any([controller.signal, AbortSignal.timeout(execSpec?.timeoutMs ?? 30_000)]),
@@ -1840,7 +2057,8 @@ export class SecureInputs {
                   settings: typeof this.settings === "function" ? this.settings() : this.settings,
                 });
                 if (extensionTarget) {
-                  const { applied: _applied, ...outcome } = extensionOutcome(result, plan.fields.map((f) => f.name || f.key), Boolean(submitSpec));
+                  const allowedKeys = plan.fields.flatMap((f) => [f.key, f.name, f.id, f.ref, f.selector].filter(Boolean));
+                  const { applied: _applied, ...outcome } = extensionOutcome(result, allowedKeys, Boolean(submitSpec));
                   result = outcome;
                 }
 
@@ -1852,7 +2070,7 @@ export class SecureInputs {
                   credentialName: entry.name,
                   source: entry.source,
                   destination: pinnedDest,
-                  operation,
+                  operation: grantOp,
                   outcome: "allowed",
                   grantLevel,
                   ...wfAuditMeta,
@@ -1868,8 +2086,9 @@ export class SecureInputs {
                 return scrub(JSON.stringify(responsePayload), secrets);
               } catch (error) {
                 grants?.recordRateFailure(bot.id);
-                const safeErr = scrub(error?.message || "Botkins could not use the credential.", secrets);
-                const isOriginErr = /origin mismatch/i.test(safeErr);
+                const refusal = secureRefusal(error);
+                const safeErr = scrub(refusal || error?.message || "Botkins could not use the credential.", secrets);
+                const isOriginErr = /origin mismatch|redirected to/i.test(safeErr) || error?.secureCode === "origin_mismatch";
                 const isLockedErr = /locked|unlock|sign in/i.test(safeErr);
                 grants?.recordAudit({
                   botId: bot.id,
@@ -1878,7 +2097,7 @@ export class SecureInputs {
                   credentialName: entry.name,
                   source: entry.source,
                   destination: pinnedDest,
-                  operation,
+                  operation: grantOp,
                   outcome: isOriginErr ? "origin_mismatch" : isLockedErr ? "locked" : "error",
                   grantLevel,
                   reason: safeErr.slice(0, 200),
