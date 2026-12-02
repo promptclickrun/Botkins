@@ -24,6 +24,7 @@ import { createServer } from "node:http";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { assemble, ClaudePool, claudeTurn, PlanError } from "./claude.mjs";
+import { ClaudeRelay } from "./claude-relay.mjs";
 import { chatgptTurn, completeOutput } from "./chatgpt.mjs";
 import { COPILOT_ENDPOINTS, copilotBody, copilotHeaders, copilotUrl } from "./copilot.mjs";
 import { completion } from "./opencode.mjs";
@@ -46,8 +47,10 @@ export class Gateway {
    */
   constructor({ chatgpt = null, claude = null, keyed = () => null, copilot = () => null, opencode = () => null, speedTier = async () => undefined, version = "", fetch: fetcher = globalThis.fetch, launch, waiting = 2, settleMs, log = () => {} } = {}) {
     Object.assign(this, { chatgpt, claude, keyed, copilot, opencode, speedTier, version, fetch: fetcher, launch, log });
+    // Loopback relay stabilizing Claude Code's outbound POST /v1/messages request bodies for prompt caching.
+    this.relay = claude ? new ClaudeRelay({ log }) : null;
     // Runs of Claude Code that have finished starting, so a reply begins at once and doesn't stop in its middle.
-    this.pool = claude && waiting > 0 ? new ClaudePool({ size: waiting, log, ...(settleMs !== undefined && { settleMs }), ...(launch && { launch }) }) : null;
+    this.pool = claude && waiting > 0 ? new ClaudePool({ size: waiting, relay: this.relay, log, ...(settleMs !== undefined && { settleMs }), ...(launch && { launch }) }) : null;
     this.secret = randomBytes(24).toString("base64url");
     this.server = null;
     this.listening = null;
@@ -85,6 +88,7 @@ export class Gateway {
     if (!this.pool || !this.claude) return;
     try {
       const run = await this.claude();
+      await this.relay?.start();
       this.pool.ensure({ file: run.file, env: run.env, cwd: run.cwd, model });
     } catch (error) {
       this.log("gateway: " + (error?.message ?? error));
@@ -92,6 +96,7 @@ export class Gateway {
   }
   async stop() {
     this.pool?.stop();
+    await this.relay?.stop();
     const server = this.server;
     this.server = null;
     this.listening = null;
@@ -336,7 +341,8 @@ export class Gateway {
       response.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(text) }).end(text);
     };
     try {
-      await claudeTurn(body, { ...run, fastMode, emit, signal, ended: finish, ...(this.pool && { pool: this.pool }), ...(this.launch && { launch: this.launch }) });
+      await this.relay?.start();
+      await claudeTurn(body, { ...run, fastMode, emit, signal, ended: finish, ...(this.relay && { relay: this.relay }), ...(this.pool && { pool: this.pool }), ...(this.launch && { launch: this.launch }) });
     } catch (error) {
       if (finished) return;
       // Before the reply began the failure is the answer; after, it ends the stream as Anthropic's own would.

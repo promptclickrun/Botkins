@@ -3,8 +3,10 @@
 // The Copilot runtime writes each model request in Anthropic's Messages format. A Claude plan
 // can't be reached with such a request directly: Anthropic lets a subscription sign-in be used
 // only through its own programs. So each request is answered by one run of the official Claude
-// Code program, unmodified and with the sign-in it keeps itself (Botkins never reads it). This is
-// the way NousResearch's claude-subscription-directsdk plugin does it for Hermes:
+// Code program with the sign-in it keeps itself (Botkins never reads it). Its outbound API traffic
+// passes through a local loopback relay (claude-relay.mjs) that forwards headers untouched and
+// stabilizes only POST /v1/messages request bodies so prompt cache prefixes recur across turns.
+// This follows the model of NousResearch's claude-subscription-directsdk plugin for Hermes:
 //
 //   - Claude Code's own tools, skills, slash commands, settings, memory and compaction are off.
 //   - The runtime's system prompt replaces Claude Code's, and the conversation so far is replayed.
@@ -43,6 +45,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ClaudeRelay } from "./claude-relay.mjs";
 import { createInterface } from "node:readline";
 
 /** The name Claude Code knows the runtime's tools under: "mcp__botkins__<tool>". */
@@ -345,9 +348,10 @@ export class ClaudePool {
    * @param options.staleMs  How long a run told ahead for one conversation is left alone when
    *                         another conversation wants one told ahead (tellAhead).
    * @param options.launch   Starts the program (tests pass their own).
+   * @param options.relay    A started ClaudeRelay so each waiting run points ANTHROPIC_BASE_URL at its own route.
    */
-  constructor({ size = 2, idleMs = 10 * 60_000, settleMs = 20_000, graceMs = 1500, staleMs = 15_000, launch = spawn, log = () => {} } = {}) {
-    Object.assign(this, { size, idleMs, settleMs, graceMs, staleMs, launch, log });
+  constructor({ size = 2, idleMs = 10 * 60_000, settleMs = 20_000, graceMs = 1500, staleMs = 15_000, launch = spawn, relay = null, log = () => {} } = {}) {
+    Object.assign(this, { size, idleMs, settleMs, graceMs, staleMs, launch, relay, log });
     this.waiting = [];
     this.key = "";
     this.timer = null;
@@ -487,17 +491,25 @@ export class ClaudePool {
     while (this.waiting.length < this.size) {
       let child;
       let logFile;
+      let runId = null;
       try {
         mkdirSync(cwd, { recursive: true });
         this.logs ??= mkdtempSync(join(tmpdir(), "botkins-claude-logs-"));
         logFile = join(this.logs, ++this.started + ".log");
-        child = this.launch(file, cliArgs({ model, logFile }), { cwd, env: runEnvironment(env), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+        const spawnEnv = runEnvironment(env);
+        if (this.relay?.baseUrl) {
+          const opened = this.relay.openRun(env?.ANTHROPIC_BASE_URL, env);
+          runId = opened.runId;
+          spawnEnv.ANTHROPIC_BASE_URL = opened.url;
+        }
+        child = this.launch(file, cliArgs({ model, logFile }), { cwd, env: spawnEnv, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
       } catch (error) {
+        if (runId) this.relay?.release(runId);
         this.log("harness: a waiting Claude Code run didn't start: " + (error?.message ?? error));
         return;
       }
       // `ahead` is what the run was told of a request before the request came (tellAhead), or null.
-      const run = { child, model, born: Date.now(), read: reader(child), stderr: "", gone: false, logFile, settled: false, ahead: null, due: null };
+      const run = { child, model, born: Date.now(), read: reader(child), stderr: "", gone: false, logFile, settled: false, ahead: null, due: null, runId };
       // Kept, and woken, when the run's startup is over or the run is gone: what a request waits on.
       run.ready = new Promise((resolve) => (run.wake = resolve));
       child.stderr?.on("data", (chunk) => (run.stderr = (run.stderr + chunk).slice(-2000)));
@@ -509,6 +521,7 @@ export class ClaudePool {
         this.waiting = this.waiting.filter((each) => each !== run);
         // The tool server's address a run was told ahead is the run's own: it goes when the run does.
         run.ahead?.endpoint?.close();
+        if (run.runId) this.relay?.release(run.runId);
         // Its log names the account and the folders it looked in: it goes when the run does.
         rmSync(logFile, { force: true });
       };
@@ -659,6 +672,7 @@ export class ClaudePool {
     this.waiting = this.waiting.filter((each) => each !== run);
     run.read.stop();
     run.ahead?.endpoint?.close();
+    if (run.runId) this.relay?.release(run.runId);
     try {
       run.child.kill();
     } catch {
@@ -769,13 +783,15 @@ function failure(code, detail) {
  *                         the run that was told it ahead of time, and has only its new turns to
  *                         send. Without a pool, or when the hand-over fails, a run is started for
  *                         the request.
+ * @param options.relay    A ClaudeRelay (optional; pass false to bypass relay, or omit to use an ephemeral relay on cold runs).
  * Throws PlanError. A failure after the reply began is thrown too; the caller decides how to tell the runtime.
  */
-export async function claudeTurn(body, { file, fastMode, env, cwd, bridge, emit, signal, launch = spawn, ended, report, reportMs = 4000, pool, handoverMs = HANDOVER_MS }) {
+export async function claudeTurn(body, { file, fastMode, env, cwd, bridge, emit, signal, launch = spawn, ended, report, reportMs = 4000, pool, relay, handoverMs = HANDOVER_MS }) {
   if (!file) throw new PlanError(503, "api_error", "Claude Code isn't installed. Install it from https://code.claude.com/docs/en/setup, then sign in under Settings › Model providers.");
   if (typeof body?.model !== "string" || !body.model) throw new PlanError(400, "invalid_request_error", "No model was named.");
   const names = toolNames(body.tools);
   const turns = frames(body.messages, names);
+  const queried = turns.at(-1).message.content;
   const system = (Array.isArray(body.system) ? body.system.map((block) => block?.text ?? "") : [typeof body.system === "string" ? body.system : ""]).filter(Boolean).join("\n\n");
   const tools = listedTools(body.tools, names);
   mkdirSync(cwd, { recursive: true });
@@ -788,6 +804,9 @@ export async function claudeTurn(body, { file, fastMode, env, cwd, bridge, emit,
   // that was told the request ahead of time was given its own.
   let endpoint = null;
   const listing = async () => (endpoint ??= tools.length ? await bridge.open(tools) : null);
+  let activeRelay = relay === false ? null : (relay ?? pool?.relay ?? null);
+  let ownRelay = false;
+  let runId = null;
   let dir = null;
   let child;
   let read;
@@ -798,6 +817,7 @@ export async function claudeTurn(body, { file, fastMode, env, cwd, bridge, emit,
   let tellNext = null;
   try {
     let stderr = () => "";
+    await activeRelay?.start();
     // The request goes to a run that has finished starting, and another is started in its place.
     // When none is ready the request gets a run of its own, as before:
     // its reply begins as soon as it can, and may be stopped in the middle by that run's startup.
@@ -814,6 +834,7 @@ export async function claudeTurn(body, { file, fastMode, env, cwd, bridge, emit,
     const waiting = pool ? await pool.takeReady(where, signal, shape) : null;
     if (waiting) {
       child = waiting.child;
+      runId = waiting.runId ?? null;
       const stop = () => child.kill();
       signal?.addEventListener("abort", stop, { once: true });
       stopOn = stop;
@@ -834,6 +855,7 @@ export async function claudeTurn(body, { file, fastMode, env, cwd, bridge, emit,
           pool.ensure({ ...where, model: body.model });
           await handOver(waiting, { system, endpoint: await listing(), extra, fastMode, effort, maxTokens, model: body.model, within: handoverMs });
         }
+        if (runId) activeRelay?.setQueried(runId, queried);
         read = waiting.read;
         stderr = () => waiting.stderr;
       } catch (error) {
@@ -843,10 +865,16 @@ export async function claudeTurn(body, { file, fastMode, env, cwd, bridge, emit,
         signal?.removeEventListener("abort", stop);
         stopOn = null;
         child = undefined;
+        runId = null;
       }
     }
     if (!read) {
       await listing();
+      if (!activeRelay && relay !== false) {
+        activeRelay = new ClaudeRelay();
+        ownRelay = true;
+        await activeRelay.start();
+      }
       dir = mkdtempSync(join(tmpdir(), "botkins-claude-"));
       writeFileSync(join(dir, "system.md"), system, { mode: 0o600 });
       // The tool server's address and its one-time secret travel in a file, not on the command line.
@@ -854,6 +882,12 @@ export async function claudeTurn(body, { file, fastMode, env, cwd, bridge, emit,
       writeFileSync(join(dir, "settings.json"), JSON.stringify({ ...(fastMode && { fastMode: true }), env: { CLAUDE_CODE_EXTRA_BODY: JSON.stringify(extra) } }), { mode: 0o600 });
       const args = cliArgs({ model: body.model, systemFile: join(dir, "system.md"), mcpFile: join(dir, "mcp.json"), settingsFile: join(dir, "settings.json"), sessionId: sessionIdFor(system, turns[0]) });
       const environment = runEnvironment(env);
+      if (activeRelay?.baseUrl) {
+        const opened = activeRelay.openRun(env?.ANTHROPIC_BASE_URL, env);
+        runId = opened.runId;
+        activeRelay.setQueried(runId, queried);
+        environment.ANTHROPIC_BASE_URL = opened.url;
+      }
       Object.assign(environment, thinkingLevel(effort));
       // The most the model may write, as the runtime set it.
       if (maxTokens) environment.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(maxTokens);
@@ -970,6 +1004,8 @@ export async function claudeTurn(body, { file, fastMode, env, cwd, bridge, emit,
     if (stopOn) signal?.removeEventListener("abort", stopOn);
     child?.kill();
     endpoint?.close();
+    if (runId) activeRelay?.release(runId);
+    if (ownRelay) await activeRelay?.stop();
     if (dir) rmSync(dir, { recursive: true, force: true });
     // However the request was answered, the runs that wait are topped up for the next one.
     pool?.ensure({ file, env, cwd, model: body.model });

@@ -138,7 +138,7 @@ lines.on("close", async () => {
   const systemPrompt = systemFile ? read(systemFile) : (told("initialize")?.systemPrompt?.join("\n\n") ?? null);
   if (process.env.FAKE_CLAUDE_HEARD) heard = createHash("sha256").update(JSON.stringify([systemPrompt, frames.map(({ shouldQuery: _replayed, ...frame }) => frame)])).digest("hex").slice(0, 24);
   if (process.env.FAKE_CLAUDE_LOG) {
-    const names = ["CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_DISABLE_ARTIFACT", "CLAUDE_CODE_MAX_RETRIES", "CLAUDE_CODE_TETHER_LIVE", "CLAUDE_CODE_EXTRA_BODY", "CLAUDE_CODE_EFFORT_LEVEL", "CLAUDE_CODE_MAX_OUTPUT_TOKENS"];
+    const names = ["ANTHROPIC_BASE_URL", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_DISABLE_ARTIFACT", "CLAUDE_CODE_MAX_RETRIES", "CLAUDE_CODE_TETHER_LIVE", "CLAUDE_CODE_EXTRA_BODY", "CLAUDE_CODE_EFFORT_LEVEL", "CLAUDE_CODE_MAX_OUTPUT_TOKENS"];
     const settingsFile = after("--settings");
     const settingsText = settingsFile && read(settingsFile);
     // The harness treats the log appearing as the signal that this process is ready.
