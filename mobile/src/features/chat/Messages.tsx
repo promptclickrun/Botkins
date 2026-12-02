@@ -17,9 +17,9 @@ import { showToast } from "@/state/store";
 import { resolveAgentBubble } from "./agentBubble";
 import { MessageTimestamp } from "./MessageDates";
 import { speakText, stopSpeech, useSpeakingNow } from "@/features/voice/tts";
-import { ArtifactChips, InlineMedia } from "@/features/artifacts/ArtifactBits";
-import { saveToPhotos, useMessageLinks } from "@/features/artifacts/data";
-import type { MessagePart } from "@/features/artifacts/logic";
+import { ArtifactChips, InlineMedia, MediaCarousel } from "@/features/artifacts/ArtifactBits";
+import { openArtifact, saveToPhotos, useMessageAttachments, useMessageLinks } from "@/features/artifacts/data";
+import { groupGalleryParts, isVisualMedia, type MessagePart, visualMediaFromParts } from "@/features/artifacts/logic";
 import { workWidth } from "./bits";
 import { CONTINUE_OPEN_STEPS } from "./keep";
 import { boardKindLabel, splitBoardQuote } from "./compose";
@@ -395,13 +395,21 @@ function BubbleHighlightRing({ seq, style }: { seq: number; style: ViewStyle }) 
  * (chatSides.ts), with their name in their accent color over it and their round badge at its top
  * left, on the first of their messages in a row.
  */
-export function UserBubble({ message, index, timestamps, id, actions, paths, media, side = "right", speaker, person, first = true, highlightSeq = 0 }: { message: Message; index: number; timestamps: boolean; id: string; actions?: MessageActions; paths?: PathLinks; media: Artifact[]; /** "left" for someone else's message. */ side?: "left" | "right"; /** Who wrote it, when it is someone else's. */ speaker?: string; /** Their badge's look. */ person?: PersonLook; /** The first of their messages in a row: it shows their name and badge. */ first?: boolean; /** Monotonic trigger when jumped to from a pin or the scroll timeline. */ highlightSeq?: number }) {
+export function UserBubble({ message, index, timestamps, id, chatId = "", actions, paths, media, side = "right", speaker, person, first = true, highlightSeq = 0 }: { message: Message; index: number; timestamps: boolean; id: string; chatId?: string; actions?: MessageActions; paths?: PathLinks; media: Artifact[]; /** "left" for someone else's message. */ side?: "left" | "right"; /** Who wrote it, when it is someone else's. */ speaker?: string; /** Their badge's look. */ person?: PersonLook; /** The first of their messages in a row: it shows their name and badge. */ first?: boolean; /** Monotonic trigger when jumped to from a pin or the scroll timeline. */ highlightSeq?: number }) {
   const { colors, dark } = useTheme();
   const left = side === "left";
   const end = left ? "flex-start" : "flex-end";
   const corner = left ? { borderTopLeftRadius: first ? 6 : 20 } : { borderBottomRightRadius: 6 };
   const selecting = useSelecting((state) => state.id === id);
   const open = useMessageLink();
+  const resolvedAttachments = useMessageAttachments(chatId, message.attachments, !!chatId);
+  const visualAttachments = (message.attachments ?? [])
+    .map((file) => resolvedAttachments[file.path])
+    .filter((item): item is Artifact => !!item && isVisualMedia(item));
+  const otherAttachments = (message.attachments ?? []).filter((file) => {
+    const item = resolvedAttachments[file.path];
+    return !item || !isVisualMedia(item);
+  });
   // A Today item the person chose to discuss is a card here: it comes as a record the computer kept
   // with the message, or (from a computer that can't keep one) quoted at the top of the text.
   const quoted = splitBoardQuote(message.text ?? "");
@@ -426,16 +434,28 @@ export function UserBubble({ message, index, timestamps, id, actions, paths, med
           </T>
         </View>
       )}
-      {!!message.attachments?.length && (
+      {visualAttachments.length >= 2 && <MediaCarousel items={visualAttachments} maxWidth={300} align={end} />}
+      {visualAttachments.length === 1 && <InlineMedia artifact={visualAttachments[0]} gallery={visualAttachments} maxWidth={280} align={end} />}
+      {otherAttachments.length > 0 && (
         <View style={{ alignItems: end, gap: 4 }}>
-          {message.attachments.map((file) => (
-            <View key={file.path} style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%", height: 32, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: colors.sunken }}>
-              <FileText size={14} color={colors.muted} strokeWidth={2.2} />
-              <T variant="footnote" weight="600" color="ink2" numberOfLines={1} style={{ flexShrink: 1 }}>
-                {file.name}
-              </T>
-            </View>
-          ))}
+          {otherAttachments.map((file) => {
+            const artifact = resolvedAttachments[file.path];
+            const chip = (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%", height: 32, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: colors.sunken }}>
+                <FileText size={14} color={colors.muted} strokeWidth={2.2} />
+                <T variant="footnote" weight="600" color="ink2" numberOfLines={1} style={{ flexShrink: 1 }}>
+                  {file.name}
+                </T>
+              </View>
+            );
+            return artifact ? (
+              <Tap key={file.path} onPress={() => openArtifact(artifact)} feel="select" accessibilityRole="button" accessibilityLabel={"Open " + file.name}>
+                {chip}
+              </Tap>
+            ) : (
+              <View key={file.path}>{chip}</View>
+            );
+          })}
         </View>
       )}
       {card && (
@@ -631,10 +651,24 @@ function Reply({ message, index, id, botId, bot, title, markdown, actions, activ
       <DoubleTap id={id}>
         {wrapBubble(
           parts ? (
-            // Each attachment is drawn where it was written, and its raw MEDIA: line is not shown.
-            <View style={{ gap: space.md }}>
-              {parts.map((part, at) => (part.kind === "text" ? <Markdown key={at} text={part.text} plain={!markdown} color={textColor} paths={paths} /> : <InlineMedia key={part.artifact.id} artifact={part.artifact} />))}
-            </View>
+            // Each attachment is drawn where it was written (2+ consecutive visual items as a swipeable carousel), and its raw MEDIA: line is not shown.
+            (() => {
+              const display = groupGalleryParts(parts);
+              const allVisual = visualMediaFromParts(parts);
+              return (
+                <View style={{ gap: space.md }}>
+                  {display.map((part, at) =>
+                    part.kind === "text" ? (
+                      <Markdown key={at} text={part.text} plain={!markdown} color={textColor} paths={paths} />
+                    ) : part.kind === "gallery" ? (
+                      <MediaCarousel key={`g:${at}:${part.items[0]?.id ?? at}`} items={part.items} allItems={allVisual} />
+                    ) : (
+                      <InlineMedia key={part.artifact.id} artifact={part.artifact} gallery={allVisual} />
+                    ),
+                  )}
+                </View>
+              );
+            })()
           ) : (
             <Markdown text={message.text} plain={!markdown} color={textColor} paths={paths} />
           ),
@@ -784,7 +818,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
     const side = sideOf(message, me);
     const author = authorOf(message);
     const person = side === "left" ? (people.get(author) ?? { id: author, name: personTag(message, undefined, me, people) }) : undefined;
-    return <UserBubble message={message} index={item.index} timestamps={timestamps} id={chatId + ":" + item.key} actions={actions} paths={links.paths} media={links.media} side={side} speaker={personTag(message, run, me, people)} person={person} first={!continues} highlightSeq={highlightSeq} />;
+    return <UserBubble message={message} index={item.index} timestamps={timestamps} id={chatId + ":" + item.key} chatId={chatId} actions={actions} paths={links.paths} media={links.media} side={side} speaker={personTag(message, run, me, people)} person={person} first={!continues} highlightSeq={highlightSeq} />;
   }
   if (message.role === "command") {
     const hasSurfaces = !!message.a2uiSurfaces?.length;

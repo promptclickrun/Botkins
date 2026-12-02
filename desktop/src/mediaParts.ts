@@ -1,9 +1,10 @@
 // MEDIA: attachments in a reply, drawn where they were written (the phone has the same rules:
-// mobile/src/features/artifacts/logic.ts, `messageParts`).
+// mobile/src/features/artifacts/logic.ts, `messageParts` and `groupGalleryParts`).
 //
 // - A `MEDIA:` attachment the computer knows is drawn in the reply where its line was, and the raw
 //   `MEDIA:` text is not shown. Words beside it stay.
-// - A picture is shown itself. A video, a sound or another file is a chip in the same place.
+// - A picture or video is shown itself; two or more consecutive pictures/videos become a carousel.
+// - A sound or another file is a chip in the same place.
 // - An attachment the computer does not know stays as the text it is.
 // - The same file written twice in one message is drawn once, at its first place.
 import type { Artifact } from "./types";
@@ -34,23 +35,175 @@ export function mediaPlaces(spans: readonly MediaSpan[], known: ReadonlyMap<stri
 
 /** A picture is shown itself; everything else is a chip. */
 export const isPicture = (item: Pick<Artifact, "kind">) => item.kind === "image";
+/** Visual media that participates in inline previews, carousels, and the fullscreen gallery lightbox. */
+export const isVisualMedia = (item: Pick<Artifact, "kind">) => item.kind === "image" || item.kind === "video";
 /** Whether a picture's own file is read to draw it. */
 export const readsWhole = (item: Pick<Artifact, "size">) => item.size != null && item.size > 0 && item.size <= INLINE_PICTURE_MAX;
 
 type MdNode = { type: string; value?: string; children?: MdNode[]; position?: { start: { offset?: number }; end: { offset?: number } }; data?: unknown };
 export type FoundSpan = { start: number; end: number; media?: Artifact; again?: boolean };
 
+/** Collects all unique visual media artifacts in a message's found spans, in order, with span-to-gallery index lookup. */
+export function visualMediaFromFound(found: readonly FoundSpan[]): { items: Artifact[]; indexBySpan: Map<number, number> } {
+  const items: Artifact[] = [];
+  const indexBySpan = new Map<number, number>();
+  const seen = new Set<string>();
+  found.forEach((span, spanIndex) => {
+    if (!span.media || span.again || !isVisualMedia(span.media) || seen.has(span.media.id)) return;
+    seen.add(span.media.id);
+    indexBySpan.set(spanIndex, items.length);
+    items.push(span.media);
+  });
+  return { items, indexBySpan };
+}
+
 const KEPT = ["link", "image", "linkReference", "imageReference", "definition", "code"];
 const fileNode = (index: number, label: string): MdNode => ({ type: "chatFile", data: { hName: "span", hProperties: { "data-chat-file": index } }, children: [{ type: "text", value: label }] });
 const mediaNode = (index: number): MdNode => ({ type: "chatMedia", data: { hName: "span", hProperties: { "data-chat-media": index } }, children: [] });
+const galleryNode = (nodes: MdNode[], indices: number[]): MdNode => ({
+  type: "chatGallery",
+  data: { hName: "div", hProperties: { "data-chat-gallery": indices.join(",") } },
+  children: nodes,
+});
+
+const mediaIndexOf = (node: MdNode): number | undefined => {
+  if (node.type !== "chatMedia") return undefined;
+  const props = (node.data as { hProperties?: Record<string, unknown> } | undefined)?.hProperties;
+  const raw = props?.["data-chat-media"];
+  return typeof raw === "number" ? raw : undefined;
+};
+
+const isBlankInline = (node: MdNode) =>
+  node.type === "break" || (node.type === "text" && !(node.value ?? "").trim());
+
+const trimEdgeNewlines = (nodes: MdNode[]): MdNode[] => {
+  const copy = nodes.map((n) => (n.type === "text" ? { ...n } : n));
+  while (copy.length && isBlankInline(copy[0])) copy.shift();
+  while (copy.length && isBlankInline(copy[copy.length - 1])) copy.pop();
+  if (copy[0]?.type === "text" && copy[0].value) copy[0].value = copy[0].value.replace(/^[ \t]*\n+/, "");
+  const last = copy[copy.length - 1];
+  if (last?.type === "text" && last.value) last.value = last.value.replace(/\n+[ \t]*$/, "");
+  return copy.filter((n) => n.type !== "text" || (n.value?.length ?? 0) > 0);
+};
 
 /**
  * A Markdown rule for a reply's file paths. A path the computer answered for becomes a link, at
  * the exact text the detector found. A `MEDIA:` attachment the computer knows becomes the
- * attachment itself in place of its text, once. Markdown's own links keep their destinations
- * and labels.
+ * attachment itself in place of its text, once. Consecutive photos/videos (2+) group into a
+ * `chatGallery` block. Markdown's own links keep their destinations and labels.
  */
 export function pathMarkup(text: string, found: readonly FoundSpan[]) {
+  const isVisualNode = (node: MdNode) => {
+    const idx = mediaIndexOf(node);
+    if (idx === undefined) return false;
+    const item = found[idx]?.media;
+    return !!item && isVisualMedia(item);
+  };
+
+  /** Splits a paragraph around runs of 2+ consecutive visual chatMedia nodes so galleries are block-level. */
+  function splitParagraphGalleries(para: MdNode): MdNode[] {
+    const kids = para.children ?? [];
+    const blocks: MdNode[] = [];
+    let pending: MdNode[] = [];
+    let i = 0;
+
+    const flushPending = () => {
+      const trimmed = trimEdgeNewlines(pending);
+      if (trimmed.length) blocks.push({ ...para, children: trimmed });
+      pending = [];
+    };
+
+    while (i < kids.length) {
+      if (!isVisualNode(kids[i])) {
+        pending.push(kids[i]);
+        i++;
+        continue;
+      }
+      // Collect maximal run of visual chatMedia separated only by whitespace/breaks.
+      const runNodes: MdNode[] = [kids[i]];
+      const runIndices: number[] = [mediaIndexOf(kids[i])!];
+      let j = i + 1;
+      let lastVisualEnd = i + 1;
+      while (j < kids.length) {
+        if (isBlankInline(kids[j])) {
+          j++;
+          continue;
+        }
+        if (isVisualNode(kids[j])) {
+          runNodes.push(kids[j]);
+          runIndices.push(mediaIndexOf(kids[j])!);
+          j++;
+          lastVisualEnd = j;
+          continue;
+        }
+        break;
+      }
+      if (runNodes.length >= 2) {
+        flushPending();
+        blocks.push(galleryNode(runNodes, runIndices));
+        i = lastVisualEnd;
+      } else {
+        pending.push(kids[i]);
+        i++;
+      }
+    }
+    flushPending();
+    return blocks;
+  }
+
+  /** Extracts visual media nodes from a block if it contains ONLY visual media (a 1-item paragraph or a chatGallery). */
+  function visualBlockItems(node: MdNode): { nodes: MdNode[]; indices: number[] } | null {
+    if (node.type === "chatGallery" && node.children?.length) {
+      const indices = node.children.map(mediaIndexOf).filter((x): x is number => x !== undefined);
+      if (indices.length === node.children.length) return { nodes: node.children, indices };
+      return null;
+    }
+    if (node.type === "paragraph" && node.children?.length) {
+      const nonBlank = node.children.filter((c) => !isBlankInline(c));
+      if (nonBlank.length > 0 && nonBlank.every(isVisualNode)) {
+        return { nodes: nonBlank, indices: nonBlank.map((c) => mediaIndexOf(c)!) };
+      }
+    }
+    return null;
+  }
+
+  /** Merges adjacent visual-media-only paragraphs / galleries (e.g. separated by blank lines) into one chatGallery. */
+  function groupBlockGalleries(node: MdNode) {
+    if (!node.children || KEPT.includes(node.type)) return;
+    const expanded: MdNode[] = [];
+    for (const child of node.children) {
+      if (child.type === "paragraph") expanded.push(...splitParagraphGalleries(child));
+      else {
+        groupBlockGalleries(child);
+        expanded.push(child);
+      }
+    }
+    const merged: MdNode[] = [];
+    let i = 0;
+    while (i < expanded.length) {
+      const first = visualBlockItems(expanded[i]);
+      if (!first) {
+        merged.push(expanded[i]);
+        i++;
+        continue;
+      }
+      const nodes = [...first.nodes];
+      const indices = [...first.indices];
+      let j = i + 1;
+      while (j < expanded.length) {
+        const next = visualBlockItems(expanded[j]);
+        if (!next) break;
+        nodes.push(...next.nodes);
+        indices.push(...next.indices);
+        j++;
+      }
+      if (nodes.length >= 2) merged.push(galleryNode(nodes, indices));
+      else merged.push(expanded[i]);
+      i = j;
+    }
+    node.children = merged;
+  }
+
   return () => (tree: MdNode) => {
     // MEDIA:`a path` is two nodes: the word, then the code. Both go, and the attachment stands there.
     function acrossCode(children: MdNode[]): MdNode[] {
@@ -103,5 +256,6 @@ export function pathMarkup(text: string, found: readonly FoundSpan[]) {
       return out;
     }
     replace(tree);
+    groupBlockGalleries(tree);
   };
 }

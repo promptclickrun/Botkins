@@ -1910,7 +1910,9 @@ declare global {
       artifactMedia(id: string, localPath?: string): Promise<string>;
       closeArtifactMedia(url: string): Promise<void>;
       /** Copies an artifact (also one on a paired computer) to this computer and opens it, or saves it where the person picks. */
-      artifactCopy(id: string, action: "open" | "save"): Promise<{ saved: boolean; path?: string }>;
+      artifactCopy(id: string, action: "open" | "save", localPath?: string): Promise<{ saved: boolean; path?: string }>;
+      /** Shares an artifact or local media file via native macOS ShareMenu, or reveals a local copy on other platforms. */
+      artifactShare(id: string, localPath?: string): Promise<{ shared: boolean; method: "share-menu" | "reveal"; path?: string }>;
       previewChatPath(path: string, options?: { offset?: number; length?: number }): Promise<{ artifact: Artifact; data: string; encoding: "base64"; offset: number; nextOffset: number | null }>;
       updateBot(
         id: string,

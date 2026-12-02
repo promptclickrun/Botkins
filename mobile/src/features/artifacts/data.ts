@@ -28,6 +28,23 @@ export function remember(artifact: Artifact) {
 }
 export const remembered = (id: string) => seen.get(id);
 
+type GallerySession = { items: Artifact[]; index: number };
+const galleries = new Map<string, GallerySession>();
+let gallerySeq = 0;
+
+/** Opens the fullscreen swipeable media gallery starting at `initialIndex`. */
+export function openMediaGallery(items: readonly Artifact[], initialIndex = 0) {
+  if (!items.length) return;
+  items.forEach(remember);
+  const key = String(++gallerySeq);
+  const index = Math.max(0, Math.min(initialIndex, items.length - 1));
+  galleries.set(key, { items: [...items], index });
+  if (galleries.size > 12) galleries.delete(galleries.keys().next().value as string);
+  router.push(("/artifacts/gallery?key=" + encodeURIComponent(key)) as unknown as Href);
+}
+
+export const readMediaGallery = (key: string): GallerySession | undefined => galleries.get(key);
+
 /** A folder's own list. (The routes are new: typed routes learn them the next time Metro starts.) */
 export const folderHref = (artifact: Artifact) => ("/artifacts?botId=" + encodeURIComponent(artifact.botId) + "&folder=" + encodeURIComponent(artifact.id) + "&title=" + encodeURIComponent(artifact.name)) as unknown as Href;
 
@@ -196,20 +213,21 @@ export function useInlinePicture(artifact: Artifact): { uri: string | null; sett
 }
 
 /** The thumbnail for an artifact that has one (a picture or a video), once it has loaded. */
-export function useThumbnail(artifact: Pick<Artifact, "id" | "kind">): string | null {
+export function useThumbnail(artifact: Pick<Artifact, "id" | "kind">, size = THUMB): string | null {
   const can = useCapability("artifacts-v1");
   const wanted = can && (artifact.kind === "image" || artifact.kind === "video");
-  const [loaded, setLoaded] = useState<{ id: string; uri: string | null }>();
+  const key = thumbKey(artifact.id, size);
+  const [loaded, setLoaded] = useState<{ key: string; uri: string | null }>();
   useEffect(() => {
     if (!wanted) return;
     let live = true;
-    void loadThumbnail(artifact.id).then((uri) => live && setLoaded({ id: artifact.id, uri }));
+    void loadThumbnail(artifact.id, size).then((uri) => live && setLoaded({ key, uri }));
     return () => {
       live = false;
     };
-  }, [wanted, artifact.id]);
+  }, [wanted, artifact.id, size, key]);
   if (!wanted) return null;
-  return loaded?.id === artifact.id ? loaded.uri : (thumbs.get(thumbKey(artifact.id, THUMB)) ?? null);
+  return loaded?.key === key ? loaded.uri : (thumbs.get(key) ?? null);
 }
 
 // ---- Reading
@@ -234,7 +252,7 @@ type Download = { progress: number; uri?: string; error?: string };
 export const useDownloads = create<Record<string, Download>>(() => ({}));
 const running = new Map<string, { stop: boolean }>();
 // The newest downloads are kept on the phone; older ones are deleted.
-const KEEP_FILES = 6;
+const KEEP_FILES = 16;
 const kept: string[] = [];
 const root = () => new Directory(Paths.cache, "botkins-artifacts");
 const folderOf = (id: string) => new Directory(root(), id.replace(/[^\w.-]/g, "_").slice(0, 80) || "file");
@@ -370,6 +388,7 @@ onComputerChange(() => {
   resolver.reset();
   useArtifactPaths.setState({ byChat: {} });
   seen.clear();
+  galleries.clear();
   thumbs.clear();
   thumbsAsked.clear();
   for (const flag of running.values()) flag.stop = true;
@@ -428,4 +447,57 @@ export function useMessageLinks(chatId: string, text: string, active: boolean): 
     const media = mediaOf(spans, known);
     return { paths, media, ...(media.length > 0 && { parts: messageParts(text, spans, known) }) };
   }, [key, chatId, spans, text]);
+}
+
+const NO_ATTACHMENTS: Record<string, Artifact> = {};
+
+/** Resolves `message.attachments` paths via the chat's artifact resolver so user-sent photos/videos render inline. */
+export function useMessageAttachments(
+  chatId: string,
+  attachments: readonly { path: string; name: string }[] | undefined,
+  active: boolean,
+): Record<string, Artifact> {
+  const can = useCapability("artifacts-v1");
+  const on = can && active && !!chatId && !!attachments?.length;
+  const pathsKey = useMemo(() => {
+    if (!on || !attachments) return "";
+    const unique: string[] = [];
+    const seenPath = new Set<string>();
+    for (const att of attachments) {
+      if (!att.path || seenPath.has(att.path)) continue;
+      seenPath.add(att.path);
+      unique.push(att.path);
+    }
+    return unique.join("\u0000");
+  }, [on, attachments]);
+
+  useEffect(() => {
+    if (pathsKey) resolver.want(chatId, pathsKey.split("\u0000"));
+  }, [chatId, pathsKey]);
+
+  const matchKey = useArtifactPaths((links) => {
+    if (!pathsKey) return "";
+    const known = links.byChat[chatId];
+    if (!known) return "";
+    return pathsKey
+      .split("\u0000")
+      .map((p) => {
+        const hit = known[p];
+        return hit ? p + "\u0000" + hit.id : "";
+      })
+      .filter(Boolean)
+      .join("\u0001");
+  });
+
+  return useMemo(() => {
+    if (!matchKey) return NO_ATTACHMENTS;
+    const known = useArtifactPaths.getState().byChat[chatId];
+    if (!known) return NO_ATTACHMENTS;
+    const out: Record<string, Artifact> = {};
+    for (const p of pathsKey.split("\u0000")) {
+      const hit = known[p];
+      if (hit) out[p] = hit;
+    }
+    return out;
+  }, [matchKey, chatId, pathsKey]);
 }

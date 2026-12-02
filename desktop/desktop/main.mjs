@@ -4,6 +4,7 @@ import {
   BrowserWindow,
   ipcMain,
   Menu,
+  ShareMenu,
   Tray,
   nativeImage,
   nativeTheme,
@@ -854,12 +855,23 @@ else
       closeArtifactMedia: (url) => artifactMedia.close(url),
       // A file a bot made, copied to this computer: "open" opens the copy (kept in a temporary
       // folder), "save" asks where to put it. Works for a file on a paired computer too.
-      artifactCopy: async (id, action) => {
+      artifactCopy: async (id, action, localPath) => {
         if (typeof id !== "string" || !id || id.length > 4096) throw new Error("Choose a file.");
         if (action !== "open" && action !== "save") throw new Error("Unknown file action.");
-        const read = await artifactReader(id);
-        const { artifact } = await read(0, 1);
-        const name = safeFileName(artifact.name);
+        let read;
+        let name;
+        if (typeof localPath === "string" && localPath.length > 0) {
+          if (localPath.length > 4096) throw new Error("Choose a file.");
+          if (remote.inUse()) throw new Error("Choose an artifact on the paired computer.");
+          const info = fileDetails(localPath);
+          if (!info) throw new Error("This file is unavailable.");
+          read = (offset, length) => chunk(info, publicFile(info), { offset, length });
+          name = safeFileName(info.name);
+        } else {
+          read = await artifactReader(id);
+          const { artifact } = await read(0, 1);
+          name = safeFileName(artifact.name);
+        }
         if (action === "save") {
           const target = await host.dialogs.save({ title: "Save a copy", defaultPath: join(app.getPath("downloads"), name) });
           if (!target) return { saved: false };
@@ -872,6 +884,37 @@ else
         await copyArtifact(read, target);
         await openChatPath(host.shell, target, "open");
         return { saved: true, path: target };
+      },
+      // Shares a media file or artifact via the native macOS ShareMenu, or reveals a local copy on other platforms.
+      artifactShare: async (id, localPath) => {
+        if (typeof id !== "string" || !id || id.length > 4096) throw new Error("Choose a file.");
+        let target;
+        if (typeof localPath === "string" && localPath.length > 0) {
+          if (localPath.length > 4096) throw new Error("Choose a file.");
+          if (remote.inUse()) throw new Error("Choose an artifact on the paired computer.");
+          const info = fileDetails(localPath);
+          if (!info) throw new Error("This file is unavailable.");
+          target = info.path;
+        } else {
+          const localEntry = !remote.inUse() && !(remote.isUnified() && parseScopedId(id)) ? workspace.artifacts.entry(id)?.info : null;
+          if (localEntry?.path && fileDetails(localEntry.path)) {
+            target = localEntry.path;
+          } else {
+            const read = await artifactReader(id);
+            const { artifact } = await read(0, 1);
+            const folder = join(app.getPath("temp"), "Botkins artifacts", randomUUID());
+            await mkdir(folder, { recursive: true });
+            target = join(folder, safeFileName(artifact.name));
+            await copyArtifact(read, target);
+          }
+        }
+        if (process.platform === "darwin" && typeof ShareMenu === "function") {
+          const shareMenu = new ShareMenu({ filePaths: [target] });
+          shareMenu.popup({ window: win && !win.isDestroyed() ? win : undefined });
+          return { shared: true, method: "share-menu" };
+        }
+        await openChatPath(host.shell, target, "reveal");
+        return { shared: true, method: "reveal", path: target };
       },
       stepDetail: (chatId, runId, stepId) => {
         if (remote.inUse()) return remote.call("link.step", [String(chatId), String(runId), String(stepId)]);

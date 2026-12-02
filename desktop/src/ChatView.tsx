@@ -20,8 +20,6 @@ import {
   Clock,
   Copy,
   Ellipsis,
-  File,
-  Folder,
   FileDiff,
   FolderGit2,
   GitFork,
@@ -48,7 +46,9 @@ import { StreamingText } from "./StreamingText";
 import { inkOn } from "./themes";
 import { useStableFunctions } from "./stable";
 import type { WindowState } from "./hotState";
-import type { ChatFiles, FilePreview } from "./ChatFileLink";
+import type { ChatFiles, FilePreview, MediaGalleryOpen } from "./ChatFileLink";
+import { ChatAttachments } from "./ChatMedia";
+import { MediaLightbox } from "./MediaGalleryModal";
 import {
   InterimUpdate,
   ReasoningUpdate,
@@ -155,18 +155,8 @@ function starters(bot: Bot) {
 
 const busy0 = (state: State, chatId: string) => state.streams[chatId] !== undefined;
 
-function Attachments({ list }: { list: Message["attachments"] }) {
-  if (!list?.length) return null;
-  return (
-    <ul className="attach-chips sent" aria-label="Attachments">
-      {list.map((a) => (
-        <li key={a.path} title={a.path}>
-          {a.kind === "directory" ? <Folder size={13} /> : <File size={13} />}
-          <span>{a.name}</span>
-        </li>
-      ))}
-    </ul>
-  );
+function Attachments({ list, files }: { list: Message["attachments"]; files?: ChatFiles }) {
+  return <ChatAttachments list={list} files={files} />;
 }
 
 /** A message's reactions and, under a proactive alert, what the person can do with it. */
@@ -445,6 +435,7 @@ function ChatViewBody({
   const [paneDrawer, setPaneDrawer] = useState(false);
   const [pull, setPull] = useState<{ url: string; chatId: string }>();
   const [preview, setPreview] = useState<(FilePreview & { chatId: string })>();
+  const [gallery, setGallery] = useState<(MediaGalleryOpen & { chatId: string })>();
   // A click on a turn's work: the side pane's Activity or Crew tab on that turn (ActivityInspector.tsx).
   const [inspect, setInspect] = useState<Inspect & { chatId: string }>();
   const inspectSeq = useRef(0);
@@ -517,11 +508,21 @@ function ChatViewBody({
   const remoteHost = !!state.remote?.using || chat.id.startsWith("rh~");
   // The index's revision: a reply's attachments are recorded just after it is written, so its paths are checked again then.
   const artifactRevision = state.artifacts?.revision ?? 0;
-  const files = useMemo(() => ({ chatId: chat.id, botId: bot.id, hostId, remote: remoteHost, revision: artifactRevision, preview: (file: FilePreview) => {
-    setPull(undefined);
-    setPreview({ ...file, chatId: chat.id });
-    showPaneNow.current(true);
-  } }), [chat.id, bot.id, hostId, remoteHost, artifactRevision]);
+  const files = useMemo<ChatFiles>(() => ({
+    chatId: chat.id,
+    botId: bot.id,
+    hostId,
+    remote: remoteHost,
+    revision: artifactRevision,
+    preview: (file: FilePreview) => {
+      setPull(undefined);
+      setPreview({ ...file, chatId: chat.id });
+      showPaneNow.current(true);
+    },
+    openGallery: (open: MediaGalleryOpen) => {
+      setGallery({ ...open, chatId: chat.id });
+    },
+  }), [chat.id, bot.id, hostId, remoteHost, artifactRevision]);
   const closePane = () => {
     showPane(false);
     paneAction(chat.id, "closed");
@@ -1093,7 +1094,7 @@ function ChatViewBody({
             openSpace={openSpace}
           />
         ))}
-      <Attachments list={m.attachments} />
+      <Attachments list={m.attachments} files={files} />
       {!!m.mentions?.length && (
         <MentionChips
           sent
@@ -1712,7 +1713,7 @@ function ChatViewBody({
                         openSpace={openSpace}
                       />
                     ))}
-                  <Attachments list={message.attachments} />
+                  <Attachments list={message.attachments} files={files} />
                   <Reactions state={state} message={message} botId={chat.botId} />
                 </article>
               );
@@ -1843,7 +1844,7 @@ function ChatViewBody({
                             openSpace={openSpace}
                           />
                         ))}
-                      <Attachments list={m.attachments} />
+                      <Attachments list={m.attachments} files={files} />
                     {!!m.mentions?.length && (
                       <MentionChips
                         sent
@@ -1917,7 +1918,7 @@ function ChatViewBody({
             <article className="user" key={m.clientMessageId} aria-label="Sending message">
               {m.quote && <blockquote className="msg-quote">{m.quote}</blockquote>}
               <RichText text={m.text} files={files} mentions={mentions} />
-              <Attachments list={m.attachments} />
+              <Attachments list={m.attachments} files={files} />
               {!!m.mentions?.length && <MentionChips sent list={m.mentions} />}
             </article>
           ))}
@@ -2078,6 +2079,16 @@ function ChatViewBody({
       )}
       {computer && !computer.member && computer.state === "online" && onScreen && watching?.hostId === computer.id && watching.chatId === chat.id &&
         <ComputerScreen key={computer.id + "/" + chat.id} host={computer} close={closeComputer} />}
+      {gallery?.chatId === chat.id && (
+        <MediaLightbox
+          key={gallery.items.map((g) => g.item.id).join(",") + ":" + gallery.index}
+          items={gallery.items}
+          initialIndex={gallery.index}
+          host={hostId ?? ""}
+          remote={remoteHost}
+          onClose={() => setGallery(undefined)}
+        />
+      )}
     </div>
   );
 }

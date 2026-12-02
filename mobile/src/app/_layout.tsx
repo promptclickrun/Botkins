@@ -261,6 +261,10 @@ export default function RootLayout() {
               <Stack.Screen name="wiki/export" options={tall} />
               <Stack.Screen name="artifacts/index" />
               <Stack.Screen name="artifacts/view" />
+              <Stack.Screen
+                name="artifacts/gallery"
+                options={{ presentation: "fullScreenModal", headerShown: false, animation: "fade", contentStyle: { backgroundColor: "#000" }, statusBarStyle: "light" }}
+              />
             </Stack.Protected>
             <Stack.Screen name="profile/index" />
             <Stack.Screen name="profile/computers" />
