@@ -1,0 +1,207 @@
+{
+  "format": "botkins.a2ui-recipe",
+  "schemaVersion": 1,
+  "protocolVersion": "1.0",
+  "id": "botkins/table-reservation",
+  "version": "1.0.0",
+  "title": "Table Reservation",
+  "description": "Restaurant booking card where you adjust party size, pick an open time slot, and confirm your table.",
+  "author": {
+    "id": "botkins",
+    "name": "Botkins"
+  },
+  "tags": ["dining", "reservations", "booking"],
+  "minCatalogVersion": 1,
+  "dataSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "restaurantName": { "type": "string", "minLength": 1, "maxLength": 100 },
+      "cuisineMeta": { "type": "string", "minLength": 1, "maxLength": 120 },
+      "ratingBadge": { "type": "string", "maxLength": 32 },
+      "personalNote": { "type": "string", "maxLength": 180 },
+      "highlights": {
+        "type": "array",
+        "maxItems": 4,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "label": { "type": "string", "minLength": 1, "maxLength": 32 },
+            "value": { "type": "string", "minLength": 1, "maxLength": 32 }
+          },
+          "required": ["label", "value"]
+        }
+      },
+      "partySize": { "type": "integer", "minimum": 1, "maximum": 8 },
+      "partyNote": { "type": "string", "maxLength": 80 },
+      "days": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 7,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "label": { "type": "string", "minLength": 1, "maxLength": 48 },
+            "slots": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 12,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+                  "value": { "type": "string", "minLength": 1, "maxLength": 64 },
+                  "label": { "type": "string", "minLength": 1, "maxLength": 32 },
+                  "disabled": { "type": "boolean" }
+                },
+                "required": ["id", "value", "label"]
+              }
+            }
+          },
+          "required": ["label", "slots"]
+        }
+      },
+      "selectedSlot": { "type": "string", "minLength": 1, "maxLength": 64 },
+      "selectedSlotLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+      "policyNote": { "type": "string", "maxLength": 140 }
+    },
+    "required": [
+      "restaurantName",
+      "cuisineMeta",
+      "partySize",
+      "days",
+      "selectedSlot",
+      "selectedSlotLabel"
+    ]
+  },
+  "components": [
+    {
+      "id": "root",
+      "component": "Column",
+      "children": ["hero", "party_control", "slot_grid", "policy_note", "actions"]
+    },
+    {
+      "id": "hero",
+      "component": "HeroArtifact",
+      "variant": "metric-hero",
+      "tone": "peach",
+      "eyebrow": "Table reservation",
+      "meta": { "@path": "/cuisineMeta" },
+      "badge": { "@path": "/ratingBadge" },
+      "badgeTone": "positive",
+      "title": { "@path": "/restaurantName" },
+      "subtitle": { "@path": "/personalNote" },
+      "items": { "@path": "/highlights" }
+    },
+    {
+      "id": "party_control",
+      "component": "ControlGrid",
+      "columns": 1,
+      "tiles": [
+        {
+          "id": "party_size",
+          "kind": "stepper",
+          "label": "Party size",
+          "subtitle": { "@path": "/partyNote" },
+          "value": { "@path": "/partySize" },
+          "min": 1,
+          "max": 8,
+          "step": 1,
+          "tone": "accent"
+        }
+      ]
+    },
+    {
+      "id": "slot_grid",
+      "component": "SlotGrid",
+      "title": "Open tables",
+      "days": { "@path": "/days" },
+      "selected": { "@path": "/selectedSlot" },
+      "labelPath": "/selectedSlotLabel"
+    },
+    {
+      "id": "policy_note",
+      "component": "Text",
+      "variant": "caption",
+      "text": { "@path": "/policyNote" }
+    },
+    {
+      "id": "actions",
+      "component": "Row",
+      "justify": "end",
+      "align": "center",
+      "children": ["btn_book"]
+    },
+    {
+      "id": "btn_book",
+      "component": "Button",
+      "variant": "primary",
+      "labelTemplate": "Book {{selectedSlotLabel}} for {{partySize}}",
+      "action": {
+        "event": {
+          "name": "book_table_reservation",
+          "context": {
+            "restaurant": { "@path": "/restaurantName" },
+            "partySize": { "@path": "/partySize" },
+            "slot": { "@path": "/selectedSlot" },
+            "label": { "@path": "/selectedSlotLabel" }
+          }
+        }
+      }
+    }
+  ],
+  "sampleData": {
+    "restaurantName": "Osteria Lume",
+    "cuisineMeta": "Northern Italian · 0.8 mi",
+    "ratingBadge": "4.7 rated",
+    "personalNote": "You loved the cacio e pepe",
+    "highlights": [
+      { "label": "Cuisine", "value": "Northern Italian" },
+      { "label": "Distance", "value": "0.8 mi" },
+      { "label": "Price", "value": "$$$" }
+    ],
+    "partySize": 2,
+    "partyNote": "Tables for 1 to 8 guests",
+    "days": [
+      {
+        "label": "Fri, Dec 4",
+        "slots": [
+          { "id": "fri-1800", "value": "fri-1800", "label": "6:00 PM" },
+          { "id": "fri-1830", "value": "fri-1830", "label": "6:30 PM", "disabled": true },
+          { "id": "fri-1915", "value": "fri-1915", "label": "7:15 PM" },
+          { "id": "fri-2000", "value": "fri-2000", "label": "8:00 PM", "disabled": true },
+          { "id": "fri-2045", "value": "fri-2045", "label": "8:45 PM" },
+          { "id": "fri-2130", "value": "fri-2130", "label": "9:30 PM" }
+        ]
+      },
+      {
+        "label": "Sat, Dec 5",
+        "slots": [
+          { "id": "sat-1800", "value": "sat-1800", "label": "6:00 PM", "disabled": true },
+          { "id": "sat-1830", "value": "sat-1830", "label": "6:30 PM", "disabled": true },
+          { "id": "sat-1915", "value": "sat-1915", "label": "7:15 PM", "disabled": true },
+          { "id": "sat-2000", "value": "sat-2000", "label": "8:00 PM" },
+          { "id": "sat-2045", "value": "sat-2045", "label": "8:45 PM" },
+          { "id": "sat-2130", "value": "sat-2130", "label": "9:30 PM" }
+        ]
+      },
+      {
+        "label": "Sun, Dec 6",
+        "slots": [
+          { "id": "sun-1800", "value": "sun-1800", "label": "6:00 PM" },
+          { "id": "sun-1830", "value": "sun-1830", "label": "6:30 PM" },
+          { "id": "sun-1915", "value": "sun-1915", "label": "7:15 PM" },
+          { "id": "sun-2000", "value": "sun-2000", "label": "8:00 PM" },
+          { "id": "sun-2045", "value": "sun-2045", "label": "8:45 PM", "disabled": true },
+          { "id": "sun-2130", "value": "sun-2130", "label": "9:30 PM" }
+        ]
+      }
+    ],
+    "selectedSlot": "fri-1915",
+    "selectedSlotLabel": "Fri, Dec 4 7:15 PM",
+    "policyNote": "Free cancellation until 3 pm"
+  }
+}

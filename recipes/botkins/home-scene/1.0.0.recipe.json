@@ -1,0 +1,241 @@
+{
+  "format": "botkins.a2ui-recipe",
+  "schemaVersion": 1,
+  "protocolVersion": "1.0",
+  "id": "botkins/home-scene",
+  "version": "1.0.0",
+  "title": "Home Scene",
+  "description": "Smart home control panel with preset scenes, thermostat stepper, dimmable lights, and a confirmed door lock.",
+  "author": {
+    "id": "botkins",
+    "name": "Botkins"
+  },
+  "tags": ["home", "smart-home", "scenes"],
+  "minCatalogVersion": 1,
+  "dataSchema": {
+    "type": "object",
+    "properties": {
+      "eyebrow": { "type": "string", "minLength": 1, "maxLength": 64 },
+      "indoorReading": { "type": "string", "minLength": 1, "maxLength": 64 },
+      "sceneTitle": { "type": "string", "minLength": 1, "maxLength": 80 },
+      "modeSummary": { "type": "string", "minLength": 1, "maxLength": 120 },
+      "targetTempLabel": { "type": "string", "minLength": 1, "maxLength": 24 },
+      "hvacBadge": { "type": "string", "minLength": 1, "maxLength": 32 },
+      "summaryChips": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 6,
+        "items": {
+          "type": "object",
+          "properties": {
+            "label": { "type": "string", "minLength": 1, "maxLength": 32 },
+            "value": { "type": "string", "minLength": 1, "maxLength": 32 },
+            "active": { "type": "boolean" }
+          },
+          "required": ["label", "value"]
+        }
+      },
+      "activeScene": { "type": "string", "minLength": 1, "maxLength": 32 },
+      "scenes": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 8,
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string", "minLength": 1, "maxLength": 32 },
+            "label": { "type": "string", "minLength": 1, "maxLength": 32 }
+          },
+          "required": ["id", "label"]
+        }
+      },
+      "tiles": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 12,
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string", "minLength": 1, "maxLength": 40 },
+            "kind": { "type": "string", "enum": ["toggle", "confirmToggle", "slider", "stepper", "counter"] },
+            "label": { "type": "string", "minLength": 1, "maxLength": 48 },
+            "subtitle": { "type": "string", "maxLength": 80 },
+            "min": { "type": "number" },
+            "max": { "type": "number" },
+            "step": { "type": "number" },
+            "unit": { "type": "string", "maxLength": 12 },
+            "onLabel": { "type": "string", "maxLength": 24 },
+            "offLabel": { "type": "string", "maxLength": 24 },
+            "tone": { "type": "string", "enum": ["neutral", "positive", "warning", "negative", "accent"] },
+            "confirm": {
+              "type": "object",
+              "properties": {
+                "prompt": { "type": "string", "minLength": 1, "maxLength": 160 },
+                "confirmLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+                "cancelLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+                "tone": { "type": "string", "enum": ["neutral", "positive", "warning", "negative", "accent"] }
+              },
+              "required": ["prompt"]
+            }
+          },
+          "required": ["id", "kind", "label"]
+        }
+      }
+    },
+    "required": [
+      "eyebrow",
+      "indoorReading",
+      "sceneTitle",
+      "modeSummary",
+      "targetTempLabel",
+      "hvacBadge",
+      "summaryChips",
+      "activeScene",
+      "scenes",
+      "tiles"
+    ]
+  },
+  "components": [
+    {
+      "id": "root",
+      "component": "Column",
+      "children": ["hero", "controls", "actions"]
+    },
+    {
+      "id": "hero",
+      "component": "HeroArtifact",
+      "variant": "home-scene",
+      "tone": "sage",
+      "icon": "home",
+      "eyebrow": { "@path": "/eyebrow" },
+      "meta": { "@path": "/indoorReading" },
+      "badge": { "@path": "/hvacBadge" },
+      "badgeTone": "accent",
+      "title": { "@path": "/sceneTitle" },
+      "subtitle": { "@path": "/modeSummary" },
+      "value": { "@path": "/targetTempLabel" },
+      "items": { "@path": "/summaryChips" }
+    },
+    {
+      "id": "controls",
+      "component": "ControlGrid",
+      "title": "Climate, lights & lock",
+      "columns": 2,
+      "activeScene": { "@path": "/activeScene" },
+      "scenes": { "@path": "/scenes" },
+      "tiles": { "@path": "/tiles" }
+    },
+    {
+      "id": "actions",
+      "component": "Row",
+      "justify": "start",
+      "align": "center",
+      "children": ["apply-btn"]
+    },
+    {
+      "id": "apply-btn",
+      "component": "Button",
+      "variant": "primary",
+      "child": "apply-label",
+      "action": {
+        "event": {
+          "name": "apply_home_scene",
+          "context": {
+            "activeScene": { "@path": "/activeScene" },
+            "tiles": { "@path": "/tiles" }
+          }
+        }
+      }
+    },
+    {
+      "id": "apply-label",
+      "component": "Text",
+      "variant": "body",
+      "text": "Apply scene"
+    }
+  ],
+  "sampleData": {
+    "eyebrow": "Home scene",
+    "indoorReading": "Inside 67°F · 38% RH",
+    "sceneTitle": "Evening",
+    "modeSummary": "Heating to 70°F · 2 lights on",
+    "targetTempLabel": "70°F",
+    "hvacBadge": "Heating",
+    "summaryChips": [
+      { "label": "Inside", "value": "67°F", "active": true },
+      { "label": "Humidity", "value": "38% RH", "active": true },
+      { "label": "Front door", "value": "Locked", "active": true }
+    ],
+    "activeScene": "evening",
+    "scenes": [
+      { "id": "morning", "label": "Morning" },
+      { "id": "evening", "label": "Evening" },
+      { "id": "movie", "label": "Movie" },
+      { "id": "away", "label": "Away" }
+    ],
+    "tiles": [
+      {
+        "id": "thermostat",
+        "kind": "stepper",
+        "label": "Thermostat",
+        "subtitle": "Heating to target",
+        "value": 70,
+        "min": 58,
+        "max": 80,
+        "step": 1,
+        "unit": "°F",
+        "tone": "warning"
+      },
+      {
+        "id": "living-room",
+        "kind": "slider",
+        "label": "Living room",
+        "subtitle": "Warm white",
+        "value": 60,
+        "min": 0,
+        "max": 100,
+        "step": 5,
+        "unit": "%",
+        "tone": "accent"
+      },
+      {
+        "id": "kitchen",
+        "kind": "slider",
+        "label": "Kitchen",
+        "subtitle": "Warm white",
+        "value": 100,
+        "min": 0,
+        "max": 100,
+        "step": 5,
+        "unit": "%",
+        "tone": "accent"
+      },
+      {
+        "id": "porch",
+        "kind": "toggle",
+        "label": "Porch",
+        "subtitle": "Front entry light",
+        "value": false,
+        "onLabel": "On",
+        "offLabel": "Off",
+        "tone": "positive"
+      },
+      {
+        "id": "front-door",
+        "kind": "confirmToggle",
+        "label": "Front door",
+        "subtitle": "Smart deadbolt",
+        "value": true,
+        "onLabel": "Locked",
+        "offLabel": "Unlocked",
+        "tone": "warning",
+        "confirm": {
+          "prompt": "Change the front door deadbolt lock?",
+          "confirmLabel": "Change lock",
+          "cancelLabel": "Cancel",
+          "tone": "warning"
+        }
+      }
+    ]
+  }
+}

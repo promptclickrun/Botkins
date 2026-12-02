@@ -1,0 +1,244 @@
+{
+  "format": "botkins.a2ui-recipe",
+  "schemaVersion": 1,
+  "protocolVersion": "1.0",
+  "id": "botkins/subscription-review",
+  "version": "1.0.0",
+  "title": "Subscription Review",
+  "description": "Track upcoming subscription renewals and cancel unused plans with confirmation before billing.",
+  "author": {
+    "id": "botkins",
+    "name": "Botkins"
+  },
+  "tags": ["finance", "subscriptions", "budget"],
+  "minCatalogVersion": 1,
+  "dataSchema": {
+    "type": "object",
+    "properties": {
+      "renewalWindow": { "type": "string" },
+      "flaggedBadge": { "type": "string" },
+      "savingsLabel": { "type": "string" },
+      "guidance": { "type": "string" },
+      "monthlySavings": { "type": "string" },
+      "flaggedCount": { "type": "integer", "minimum": 0 },
+      "summaryLines": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "label": { "type": "string" },
+            "value": { "type": "string" }
+          },
+          "required": ["label", "value"]
+        }
+      },
+      "flaggedSubscriptions": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string" },
+            "title": { "type": "string" },
+            "subtitle": { "type": "string" },
+            "price": { "type": "string" },
+            "status": {
+              "type": "string",
+              "enum": ["pending", "confirmed", "dismissed"]
+            },
+            "confirmPrompt": { "type": "string" }
+          },
+          "required": ["id", "title", "subtitle", "price", "status", "confirmPrompt"]
+        }
+      },
+      "activeRows": {
+        "type": "array",
+        "items": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      },
+      "footerNote": { "type": "string" },
+      "cancelAllLabel": { "type": "string" },
+      "cancelAllConfirmPrompt": { "type": "string" }
+    },
+    "required": [
+      "renewalWindow",
+      "flaggedBadge",
+      "savingsLabel",
+      "guidance",
+      "monthlySavings",
+      "flaggedCount",
+      "summaryLines",
+      "flaggedSubscriptions",
+      "activeRows",
+      "footerNote",
+      "cancelAllLabel",
+      "cancelAllConfirmPrompt"
+    ]
+  },
+  "components": [
+    {
+      "id": "root",
+      "component": "Column",
+      "children": ["hero", "flagged_heading", "flagged_list", "active_table", "footer_row"]
+    },
+    {
+      "id": "hero",
+      "component": "HeroArtifact",
+      "variant": "bill",
+      "tone": "peach",
+      "eyebrow": "Subscription review",
+      "meta": { "@path": "/renewalWindow" },
+      "badge": { "@path": "/flaggedBadge" },
+      "badgeTone": "warning",
+      "title": { "@path": "/savingsLabel" },
+      "subtitle": { "@path": "/guidance" },
+      "value": { "@path": "/monthlySavings" },
+      "items": { "@path": "/summaryLines" }
+    },
+    {
+      "id": "flagged_heading",
+      "component": "Text",
+      "variant": "caption",
+      "text": "Flagged for cancellation"
+    },
+    {
+      "id": "flagged_list",
+      "component": "List",
+      "direction": "vertical",
+      "children": {
+        "componentId": "flagged_row",
+        "path": "/flaggedSubscriptions"
+      }
+    },
+    {
+      "id": "flagged_row",
+      "component": "ActionRow",
+      "icon": "credit-card",
+      "title": { "@path": "title" },
+      "subtitle": { "@path": "subtitle" },
+      "badge": { "@path": "price" },
+      "badgeTone": "warning",
+      "status": { "@path": "status" },
+      "actions": [
+        {
+          "id": "cancel",
+          "label": "Cancel",
+          "variant": "primary",
+          "tone": "negative",
+          "nextStatus": "confirmed",
+          "confirm": {
+            "prompt": { "@path": "confirmPrompt" },
+            "confirmLabel": "Cancel plan",
+            "cancelLabel": "Keep plan",
+            "tone": "negative"
+          },
+          "action": {
+            "event": {
+              "name": "cancel_subscription",
+              "context": {
+                "subscriptionId": { "@path": "id" },
+                "name": { "@path": "title" },
+                "price": { "@path": "price" }
+              }
+            }
+          }
+        },
+        {
+          "id": "keep",
+          "label": "Keep",
+          "variant": "borderless",
+          "nextStatus": "dismissed",
+          "action": {
+            "event": {
+              "name": "keep_subscription",
+              "context": {
+                "subscriptionId": { "@path": "id" },
+                "name": { "@path": "title" }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "active_table",
+      "component": "Table",
+      "title": "Active subscriptions",
+      "columns": ["Service", "Monthly", "Recent activity"],
+      "rows": { "@path": "/activeRows" },
+      "emptyText": "No active renewals in this window."
+    },
+    {
+      "id": "footer_row",
+      "component": "Row",
+      "justify": "spaceBetween",
+      "align": "center",
+      "children": ["footer_note", "cancel_all_btn"]
+    },
+    {
+      "id": "footer_note",
+      "component": "Text",
+      "variant": "caption",
+      "text": { "@path": "/footerNote" }
+    },
+    {
+      "id": "cancel_all_btn",
+      "component": "Button",
+      "variant": "primary",
+      "labelTemplate": "{{cancelAllLabel}}",
+      "confirm": {
+        "prompt": { "@path": "/cancelAllConfirmPrompt" },
+        "confirmLabel": "Cancel flagged",
+        "cancelLabel": "Keep all",
+        "tone": "negative"
+      },
+      "action": {
+        "event": {
+          "name": "cancel_flagged_subscriptions",
+          "context": {
+            "count": { "@path": "/flaggedCount" },
+            "savings": { "@path": "/monthlySavings" }
+          }
+        }
+      }
+    }
+  ],
+  "sampleData": {
+    "renewalWindow": "4 renew before Dec 15",
+    "flaggedBadge": "2 flagged",
+    "savingsLabel": "Monthly savings available",
+    "guidance": "Flagged 2 plans unused for 60+ days.",
+    "monthlySavings": "$20.99/mo",
+    "flaggedCount": 2,
+    "summaryLines": [
+      { "label": "Current monthly total", "value": "$46.97" },
+      { "label": "After cancellations", "value": "$25.98" }
+    ],
+    "flaggedSubscriptions": [
+      {
+        "id": "fit",
+        "title": "FitPath",
+        "subtitle": "Last opened 74 days ago",
+        "price": "$12.99/mo",
+        "status": "pending",
+        "confirmPrompt": "Cancel FitPath ($12.99/mo)? Access continues until your current billing date."
+      },
+      {
+        "id": "news",
+        "title": "Daily Ledger",
+        "subtitle": "Last read 91 days ago",
+        "price": "$8.00/mo",
+        "status": "pending",
+        "confirmPrompt": "Cancel Daily Ledger ($8.00/mo)? Access continues until your current billing date."
+      }
+    ],
+    "activeRows": [
+      ["StreamBox", "$15.99", "Watched 2 days ago · renews Dec 6"],
+      ["Cloudlocker", "$9.99", "Backing up nightly · 1.4 TB used"]
+    ],
+    "footerNote": "Nothing cancels until you confirm.",
+    "cancelAllLabel": "Cancel 2 flagged",
+    "cancelAllConfirmPrompt": "Cancel FitPath and Daily Ledger before renewal to save $20.99 a month?"
+  }
+}

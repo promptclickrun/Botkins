@@ -1,0 +1,209 @@
+{
+  "format": "botkins.a2ui-recipe",
+  "schemaVersion": 1,
+  "protocolVersion": "1.0",
+  "id": "botkins/focus-session",
+  "version": "1.0.0",
+  "title": "Focus Session",
+  "description": "Track an active focus timer while holding incoming messages under Do Not Disturb.",
+  "author": {
+    "id": "botkins",
+    "name": "Botkins"
+  },
+  "tags": ["focus", "timer", "productivity"],
+  "minCatalogVersion": 1,
+  "dataSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "nextEvent": { "type": "string", "minLength": 1, "maxLength": 48 },
+      "dndBadge": { "type": "string", "minLength": 1, "maxLength": 32 },
+      "clockDisplay": { "type": "string", "minLength": 1, "maxLength": 16 },
+      "sessionTitle": { "type": "string", "minLength": 1, "maxLength": 48 },
+      "statusLine": { "type": "string", "minLength": 1, "maxLength": 80 },
+      "progressLabel": { "type": "string", "minLength": 1, "maxLength": 48 },
+      "elapsedMinutes": { "type": "number", "minimum": 0, "maximum": 240 },
+      "totalMinutes": { "type": "number", "minimum": 1, "maximum": 240 },
+      "timerValueLabel": { "type": "string", "minLength": 1, "maxLength": 32 },
+      "timerNote": { "type": "string", "minLength": 1, "maxLength": 64 },
+      "selectedDuration": { "type": "string", "minLength": 1, "maxLength": 16 },
+      "selectedDurationLabel": { "type": "string", "minLength": 1, "maxLength": 24 },
+      "durationOptions": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 6,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": { "type": "string", "minLength": 1, "maxLength": 16 },
+            "value": { "type": "string", "minLength": 1, "maxLength": 16 },
+            "title": { "type": "string", "minLength": 1, "maxLength": 24 },
+            "subtitle": { "type": "string", "minLength": 1, "maxLength": 48 }
+          },
+          "required": ["id", "value", "title"]
+        }
+      },
+      "heldSummary": { "type": "string", "minLength": 1, "maxLength": 64 },
+      "favoritesNote": { "type": "string", "minLength": 1, "maxLength": 80 },
+      "primaryActionLabel": { "type": "string", "minLength": 1, "maxLength": 24 }
+    },
+    "required": [
+      "nextEvent",
+      "dndBadge",
+      "clockDisplay",
+      "sessionTitle",
+      "statusLine",
+      "progressLabel",
+      "elapsedMinutes",
+      "totalMinutes",
+      "timerValueLabel",
+      "timerNote",
+      "selectedDuration",
+      "selectedDurationLabel",
+      "durationOptions",
+      "heldSummary",
+      "favoritesNote",
+      "primaryActionLabel"
+    ]
+  },
+  "components": [
+    {
+      "id": "root",
+      "component": "Column",
+      "children": [
+        "hero",
+        "timer_progress",
+        "duration_picker",
+        "dnd_card",
+        "actions_row"
+      ]
+    },
+    {
+      "id": "hero",
+      "component": "HeroArtifact",
+      "variant": "metric-hero",
+      "tone": "lavender",
+      "eyebrow": "Focus Session",
+      "meta": { "@path": "/nextEvent" },
+      "badge": { "@path": "/dndBadge" },
+      "badgeTone": "accent",
+      "value": { "@path": "/clockDisplay" },
+      "title": { "@path": "/sessionTitle" },
+      "subtitle": { "@path": "/statusLine" }
+    },
+    {
+      "id": "timer_progress",
+      "component": "Progress",
+      "label": { "@path": "/progressLabel" },
+      "value": { "@path": "/elapsedMinutes" },
+      "max": { "@path": "/totalMinutes" },
+      "valueLabel": { "@path": "/timerValueLabel" },
+      "note": { "@path": "/timerNote" },
+      "tone": "accent"
+    },
+    {
+      "id": "duration_picker",
+      "component": "OptionList",
+      "presentation": "inline",
+      "title": "Session length",
+      "selected": { "@path": "/selectedDuration" },
+      "labelPath": "/selectedDurationLabel",
+      "options": { "@path": "/durationOptions" }
+    },
+    {
+      "id": "dnd_card",
+      "component": "Card",
+      "child": "dnd_card_col"
+    },
+    {
+      "id": "dnd_card_col",
+      "component": "Column",
+      "children": ["held_status", "favorites_note"]
+    },
+    {
+      "id": "held_status",
+      "component": "StatusBadge",
+      "label": { "@path": "/heldSummary" },
+      "tone": "accent",
+      "pulse": true
+    },
+    {
+      "id": "favorites_note",
+      "component": "Text",
+      "variant": "caption",
+      "text": { "@path": "/favoritesNote" }
+    },
+    {
+      "id": "actions_row",
+      "component": "Row",
+      "justify": "spaceBetween",
+      "align": "center",
+      "children": ["end_early_btn", "toggle_btn"]
+    },
+    {
+      "id": "end_early_btn",
+      "component": "Button",
+      "variant": "default",
+      "child": "end_early_label",
+      "confirm": {
+        "prompt": "End this focus session early and turn off Do Not Disturb?",
+        "confirmLabel": "End session",
+        "cancelLabel": "Keep going",
+        "tone": "negative"
+      },
+      "action": {
+        "event": {
+          "name": "end_focus_early",
+          "context": {
+            "duration": { "@path": "/selectedDuration" },
+            "elapsedMinutes": { "@path": "/elapsedMinutes" }
+          }
+        }
+      }
+    },
+    {
+      "id": "end_early_label",
+      "component": "Text",
+      "variant": "body",
+      "text": "End early"
+    },
+    {
+      "id": "toggle_btn",
+      "component": "Button",
+      "variant": "primary",
+      "labelTemplate": "{{primaryActionLabel}} · {{selectedDurationLabel}}",
+      "action": {
+        "event": {
+          "name": "toggle_focus_session",
+          "context": {
+            "duration": { "@path": "/selectedDuration" },
+            "durationLabel": { "@path": "/selectedDurationLabel" }
+          }
+        }
+      }
+    }
+  ],
+  "sampleData": {
+    "nextEvent": "Next event 3:30 PM",
+    "dndBadge": "Do Not Disturb",
+    "clockDisplay": "17:00",
+    "sessionTitle": "Deep work",
+    "statusLine": "Do Not Disturb on · 25 min block",
+    "progressLabel": "Focus timer",
+    "elapsedMinutes": 8,
+    "totalMinutes": 25,
+    "timerValueLabel": "17:00 left",
+    "timerNote": "8 of 25 min complete",
+    "selectedDuration": "25",
+    "selectedDurationLabel": "25 min",
+    "durationOptions": [
+      { "id": "25", "value": "25", "title": "25 min", "subtitle": "Short sprint" },
+      { "id": "50", "value": "50", "title": "50 min", "subtitle": "Deep block" },
+      { "id": "90", "value": "90", "title": "90 min", "subtitle": "Extended focus" }
+    ],
+    "heldSummary": "Holding 2 messages",
+    "favoritesNote": "Calls from favorites still ring through.",
+    "primaryActionLabel": "Pause"
+  }
+}
