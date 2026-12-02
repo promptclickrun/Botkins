@@ -55,11 +55,128 @@ function reviewText(kind, review) {
 
 const preview = (kind) => ({ skill: "market.skillPreview", pack: "market.packPreview", template: "market.templatePreview" })[kind];
 
+const authorName = (author) => (typeof author === "string" ? author : author?.name || author?.id || "");
+
+function recipePreviewText(review) {
+  return [
+    `Recipe ${safe(review.title)} (${safe(review.id)} v${safe(review.version)})`,
+    `Author: ${safe(authorName(review.author))}   License: ${safe(review.license)}   Catalog: v${review.minCatalogVersion}+`,
+    ...(review.tags?.length ? [`Tags: ${review.tags.map(safe).join(", ")}`] : []),
+    `Digest: ${review.sha256} (${review.bytes} bytes)`,
+    ...(review.updateRequired
+      ? [`Update required: ${safe(review.compatibility?.reason || "Newer A2UI catalog required.")}`]
+      : []),
+    "",
+    safe(review.fallbackText || review.description || ""),
+  ].join("\n");
+}
+
 export const marketplaceCommands = {
   marketplace: {
-    summary: "Skills, packs and bot templates from the marketplaces (format version 2)",
-    details: "Lists what each marketplace lists under skills, packs and templates, and installs one after showing all of it. Plugins stay under `botkins plugins`, and version 1 and 2 templates under `botkins templates`.",
+    summary: "Skills, packs, bot templates and A2UI recipes from the marketplaces",
+    details: "Lists what each marketplace lists under skills, packs, templates and signed A2UI recipes, and installs one after showing all of it. Plugins stay under `botkins plugins`, and version 1 and 2 templates under `botkins templates`.",
     commands: {
+      recipes: {
+        summary: "Browse, preview, install and remove signed Marketplace A2UI recipes",
+        details: "Fetches the signed Botkins Marketplace recipe catalog, verifies immutable asset digests and A2UI catalog compatibility, and installs reviewed recipes into this host's a2ui-recipes folder.",
+        commands: {
+          list: {
+            summary: "List available and installed Marketplace A2UI recipes",
+            usage: "botkins marketplace recipes list [--refresh]",
+            options: {
+              refresh: { type: "boolean", about: "Bypass the host cache and fetch the signed catalog again" },
+            },
+            async run(context) {
+              const result = await call(context, "market.recipeList", { refresh: Boolean(context.options.refresh) });
+              context.print(result, (all) => {
+                if (!all.recipes?.length) return all.error ? `Could not load recipes: ${safe(all.error)}` : "No Marketplace recipes available.";
+                const rows = all.recipes.map((r) => [
+                  r.id,
+                  r.version,
+                  safe(authorName(r.author)),
+                  r.updateRequired
+                    ? "update required"
+                    : r.delisted
+                      ? "delisted"
+                      : r.installed
+                        ? (r.updateAvailable ? "update available" : "installed")
+                        : "available",
+                  safe(r.title).slice(0, 60),
+                ]);
+                return table(["ID", "VERSION", "AUTHOR", "STATE", "TITLE"], rows);
+              });
+            },
+          },
+          preview: {
+            summary: "Verify and preview a Marketplace A2UI recipe without installing it",
+            usage: "botkins marketplace recipes preview <id> [--version <ver>]",
+            options: {
+              version: { type: "string", value: "ver", about: "Specific recipe version to preview" },
+            },
+            async run(context) {
+              const id = one(context, "Name a recipe by its id (publisher/slug) from `botkins marketplace recipes list`.");
+              const version = context.options.version;
+              const review = await call(context, "market.recipePreview", id, version ? { version } : undefined);
+              context.print(review, (r) => recipePreviewText(r));
+            },
+          },
+          install: {
+            summary: "Install or update a reviewed Marketplace A2UI recipe on this host",
+            usage: "botkins marketplace recipes install <id> [--version <ver>] [--digest <sha256>] [--yes]",
+            options: {
+              version: { type: "string", value: "ver", about: "Specific recipe version to install" },
+              digest: { type: "string", value: "sha256", about: "The verified SHA-256 digest printed by `botkins marketplace recipes preview`" },
+              yes: { type: "boolean", about: "Don't ask first. Needs --digest" },
+            },
+            asks: "--yes --digest",
+            details: "Previews and verifies the recipe digest first, then asks to install. Non-interactive installs require `--yes --digest <sha256>` matching the exact reviewed bytes.",
+            async run(context) {
+              const id = one(context, "Name a recipe by its id (publisher/slug) from `botkins marketplace recipes list`.");
+              const o = context.options;
+              const review = await call(context, "market.recipePreview", id, o.version ? { version: o.version } : undefined);
+              show(context, recipePreviewText(review));
+              if (review.updateRequired || !review.reviewToken) {
+                throw new CliError(review.compatibility?.reason || "Update required before installing this recipe.", EXIT.failed, "UPDATE_REQUIRED");
+              }
+              if (o.yes) {
+                if (!o.digest) {
+                  throw usage("--yes needs --digest: the verified SHA-256 from `botkins marketplace recipes preview -- " + shellWord(id, "<id>") + "`.");
+                }
+              } else if (!context.stdin.isTTY || context.json) {
+                throw usage("Installing a recipe needs confirmation. Run `botkins marketplace recipes preview -- " + shellWord(id, "<id>") + "`, then pass `--yes --digest=<sha256>`.");
+              } else if (!(await confirm(context, review.installed ? "Update this recipe on this host?" : "Install this recipe on this host?"))) {
+                return EXIT.failed;
+              }
+              if (o.digest && String(o.digest).trim().toLowerCase() !== review.sha256) {
+                throw new CliError("The recipe digest changed after you previewed it. Preview it again.", EXIT.failed, "DIGEST_CHANGED");
+              }
+              const result = await call(context, "market.recipeInstall", review.reviewToken);
+              context.print(result, (r) =>
+                r.unchanged
+                  ? `Recipe ${safe(r.id)} v${safe(r.version)} is already installed with identical bytes.`
+                  : `${r.status === "updated" ? "Updated" : "Installed"} recipe ${safe(r.id)} v${safe(r.version)} (${r.sha256.slice(0, 12)}).`,
+              );
+            },
+          },
+          uninstall: {
+            summary: "Remove an installed Marketplace A2UI recipe from this host",
+            usage: "botkins marketplace recipes uninstall <id> [--yes]",
+            options: {
+              yes: { type: "boolean", about: "Don't ask first" },
+            },
+            asks: "--yes",
+            async run(context) {
+              const id = one(context, "Name an installed recipe by its id (publisher/slug).");
+              if (!context.options.yes) {
+                if (!context.stdin.isTTY || context.json) throw usage("Removing a recipe needs `--yes` when not at a terminal.");
+                if (!(await confirm(context, `Remove recipe ${safe(id)} from this host? Existing chat cards keep working.`))) return EXIT.failed;
+              }
+              const result = await call(context, "market.recipeUninstall", id);
+              context.print(result, (r) => (r.removed ? `Removed recipe ${safe(r.id)} from this host.` : `Recipe ${safe(r.id)} was not installed.`));
+            },
+          },
+        },
+      },
       list: {
         summary: "List the skills, packs and templates",
         usage: "botkins marketplace list",

@@ -3,12 +3,15 @@
 // or revisiting Market renders immediately without waiting on another round trip.
 import { useEffect } from "react";
 import { create } from "zustand";
-import type { FeaturedSkill, MarketAgent, McpCatalog } from "@/link/types";
+import type { FeaturedSkill, MarketAgent, MarketRecipeListResult, McpCatalog } from "@/link/types";
 import { useCan, useCapability, useOnline, usePart } from "@/state/hooks";
 import { api } from "@/state/link";
 import { useApp } from "@/state/store";
 import { AGENTS_CAPABILITY } from "./agents/logic";
 import { CATALOG_CAPABILITY, FEATURED_CAPABILITY } from "./catalog";
+
+export const RECIPE_MARKET_CAPABILITY = "a2ui-recipes-market-v1";
+export const MOBILE_A2UI_CATALOG_VERSION = 2;
 
 const CLIENT_TTL = 5 * 60_000;
 
@@ -185,5 +188,63 @@ export function useTemplates() {
     loading: ready && slot.value === undefined && !slot.error,
     retry: () => loadTemplates(true),
     reload: () => loadTemplates(true),
+  };
+}
+
+const useRecipesStore = create<ListSlot<MarketRecipeListResult>>(() => ({}));
+const EMPTY_RECIPES: ListSlot<MarketRecipeListResult> = {};
+let recipesInflight: { host: string; promise: Promise<void> } | undefined;
+
+export function loadRecipes(force = false): Promise<void> {
+  const host = useApp.getState().pairing?.serverId;
+  if (!host) return Promise.resolve();
+  const current = useRecipesStore.getState();
+  if (!force && current.host === host && current.value && current.at && Date.now() - current.at < CLIENT_TTL) {
+    return Promise.resolve();
+  }
+  if (!force && recipesInflight?.host === host) return recipesInflight.promise;
+  useRecipesStore.setState((was) => (was.host === host ? { ...was, loading: true, error: undefined } : { host, loading: true }));
+  const promise = api["market.recipeList"]({
+    refresh: force,
+    clientCatalogVersion: MOBILE_A2UI_CATALOG_VERSION,
+  })
+    .then(
+      (value) => {
+        if (useApp.getState().pairing?.serverId === host) {
+          useRecipesStore.setState({ host, value, error: value.error || undefined, at: Date.now(), loading: false });
+        }
+      },
+      (error: unknown) => {
+        if (useApp.getState().pairing?.serverId !== host) return;
+        const message = error instanceof Error ? error.message : "Could not load Marketplace recipes.";
+        useRecipesStore.setState((was) => (was.host === host ? { ...was, error: message, loading: false } : { host, error: message, loading: false }));
+      },
+    )
+    .finally(() => {
+      if (recipesInflight?.promise === promise) recipesInflight = undefined;
+    });
+  recipesInflight = { host, promise };
+  return promise;
+}
+
+export function useRecipes() {
+  const supported = useCapability(RECIPE_MARKET_CAPABILITY);
+  const allowed = useCan("skills", "read");
+  const online = useOnline();
+  const host = useApp((state) => state.pairing?.serverId);
+  const ready = supported && allowed && online && !!host;
+  useEffect(() => {
+    if (!ready) return;
+    void loadRecipes();
+  }, [ready, host]);
+  const slot = useRecipesStore((state) => (state.host === host ? state : EMPTY_RECIPES));
+  return {
+    supported,
+    allowed,
+    value: slot.value,
+    recipes: slot.value?.recipes ?? [],
+    error: slot.error,
+    loading: ready && slot.value === undefined && !slot.error,
+    reload: () => loadRecipes(true),
   };
 }

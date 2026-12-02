@@ -1,10 +1,11 @@
-import { useMemo, useState } from "react";
-import { ChevronRight, Package, Sparkles, Wrench } from "lucide-react";
-import type { Bot, MarketAgentTemplate, State } from "./types";
+import { useEffect, useMemo, useState } from "react";
+import { ChevronRight, LayoutTemplate, Package, Sparkles, Wrench } from "lucide-react";
+import type { Bot, MarketAgentTemplate, MarketRecipeSummary, State } from "./types";
 import PluginsSettings, { type MarketView } from "./PluginsSettings";
 import { AgentPage, BotArt, BotCard, supportsAgentTemplates, useInstall } from "./MarketAgents";
 import { supportsTemplateBundles } from "./TemplateBundle";
 import { CatalogEntryPage, FeaturedCard, AppCard, useMcpCatalog } from "./McpCatalog";
+import { DESKTOP_A2UI_CATALOG_VERSION, RecipeCard, RecipeDetailView, supportsRecipeMarket } from "./MarketRecipes";
 import { useFeaturedSkills, useMarketAgents } from "./marketCache";
 import { appsBlocks, botSections, jobLine } from "./marketLogic";
 import { teamCan } from "./teamAccess";
@@ -64,13 +65,37 @@ function Discover({
 }) {
   const botsAllowed = supportsAgentTemplates(state.remote) && teamCan(state, "agents", "create");
   const skillsAllowed = teamCan(state, "skills", "read") && typeof api["skillsCatalog.featured"] === "function";
+  const recipesAllowed = teamCan(state, "skills", "read") && supportsRecipeMarket(state.remote);
   const { data: agents, error } = useMarketAgents(state.remote, botsAllowed, refreshed);
   const { data: skills } = useFeaturedSkills(state.remote, skillsAllowed, refreshed, true);
+  const [recipes, setRecipes] = useState<MarketRecipeSummary[]>([]);
   const [agentId, setAgentId] = useState<string>();
   const [appId, setAppId] = useState<string>();
+  const [recipeId, setRecipeId] = useState<string>();
   const bundlesSupported = supportsTemplateBundles(state.remote);
   const install = useInstall(bundlesSupported, createBot);
   const apps = useMcpCatalog(state);
+
+  useEffect(() => {
+    if (!recipesAllowed || typeof api["market.recipeList"] !== "function") {
+      setRecipes([]);
+      return;
+    }
+    let alive = true;
+    void api["market.recipeList"]({
+      refresh: refreshed > 0,
+      clientCatalogVersion: DESKTOP_A2UI_CATALOG_VERSION,
+    })
+      .then((res) => {
+        if (alive) setRecipes(res.recipes ?? []);
+      })
+      .catch(() => {
+        if (alive) setRecipes([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [recipesAllowed, refreshed, state.remote?.using?.id]);
 
   // The starters lead, as on the phone; with none, the first templates of any kind.
   const popular = useMemo(() => {
@@ -85,9 +110,25 @@ function Discover({
 
   if (agentId) return <AgentPage id={agentId} bundlesSupported={bundlesSupported} back={() => setAgentId(undefined)} install={createBot} />;
   if (appId) return <CatalogEntryPage state={state} catalog={apps.catalog} id={appId} back={() => setAppId(undefined)} backLabel="Back to Discover" reload={apps.reload} />;
+  if (recipeId) {
+    return (
+      <RecipeDetailView
+        id={recipeId}
+        isOwner={!state.remote?.using?.member}
+        hostLabel={state.remote?.using?.name || "this host"}
+        back={() => setRecipeId(undefined)}
+        onChanged={() => {
+          if (typeof api["market.recipeList"] === "function") {
+            void api["market.recipeList"]({ clientCatalogVersion: DESKTOP_A2UI_CATALOG_VERSION }).then((res) => setRecipes(res.recipes ?? [])).catch(() => {});
+          }
+        }}
+      />
+    );
+  }
 
   const hero = popular[0];
   const more: { view: MarketView; title: string; sub: string; icon: typeof Wrench; tile: string }[] = [
+    ...(recipesAllowed ? [{ view: "recipes" as MarketView, title: "Recipes", sub: "Interactive A2UI card layouts with live previews.", icon: LayoutTemplate, tile: "tide" }] : []),
     { view: "skills", title: "Skills", sub: "Know-how your bots can learn, from skills.sh and plugins.", icon: Sparkles, tile: "fern" },
     { view: "plugins", title: "Plugins", sub: "Skills, tools, hooks and commands in one install.", icon: Wrench, tile: "clay" },
     { view: "pi", title: "Pi packages", sub: "Extensions for the Pi harness.", icon: Package, tile: "tide" },
@@ -134,6 +175,15 @@ function Discover({
             ))}
             {featuredApps.slice(2).map((entry) => (
               <AppCard key={entry.id} entry={entry} open={setAppId} />
+            ))}
+          </div>
+        </Shelf>
+      )}
+      {recipesAllowed && recipes.length > 0 && (
+        <Shelf title="Recipes" seeAll={() => go("recipes")}>
+          <div className="market-recipes-grid" role="list" aria-label="Featured recipes">
+            {recipes.slice(0, 6).map((recipe) => (
+              <RecipeCard key={recipe.id} recipe={recipe} onOpen={() => setRecipeId(recipe.id)} />
             ))}
           </div>
         </Shelf>

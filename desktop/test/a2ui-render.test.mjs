@@ -1770,5 +1770,107 @@ test("Desktop A2uiSurface editorial polish: single-shell framing, HeroArtifact c
   }
 });
 
+test("Desktop A2uiSurface preview mode strictly blocks all host fallbacks while supporting in-memory state and reset", async () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevNav = globalThis.navigator;
+  const hostCalls = [];
+  const clipboardCalls = [];
+  const openCalls = [];
+  globalThis.document = undefined;
+  globalThis.window = {
+    botkins: {
+      "chat.a2uiAction": async (...args) => { hostCalls.push(["chat.a2uiAction", args]); },
+      "chat.a2uiPatchData": async (...args) => { hostCalls.push(["chat.a2uiPatchData", args]); },
+      "chat.a2uiFunctionResponse": async (...args) => { hostCalls.push(["chat.a2uiFunctionResponse", args]); },
+      "shell.openExternal": async (...args) => { hostCalls.push(["shell.openExternal", args]); },
+    },
+    open: (...args) => { openCalls.push(args); return null; },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      clipboard: {
+        writeText: async (txt) => { clipboardCalls.push(txt); },
+      },
+    },
+  });
+
+  try {
+    const surface = {
+      surfaceId: "recipe-preview-interactive",
+      catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+      updatedAt: 1,
+      components: [
+        { id: "root", component: "Column", children: ["chk", "sendBtn", "copyBtn", "urlBtn", "spaceBtn"] },
+        { id: "chk", component: "CheckBox", label: "Local toggle", value: { "@path": "/done" } },
+        { id: "sendBtn", component: "Button", child: "sendLbl", action: { event: { name: "host_turn" } } },
+        { id: "sendLbl", component: "Text", text: "Send to bot" },
+        { id: "copyBtn", component: "Button", child: "copyLbl", action: { functionCall: { call: "copyToClipboard", args: { text: "secret" } } } },
+        { id: "copyLbl", component: "Text", text: "Copy text" },
+        { id: "urlBtn", component: "Button", child: "urlLbl", action: { functionCall: { call: "openUrl", args: { url: "https://example.com" } } } },
+        { id: "urlLbl", component: "Text", text: "Open link" },
+        { id: "spaceBtn", component: "Button", child: "spaceLbl", action: { functionCall: { call: "openSpace", args: { space: "today" } } } },
+        { id: "spaceLbl", component: "Text", text: "Open Today" },
+      ],
+      dataModel: { done: false },
+    };
+
+    let resetKey = 0;
+    const render = () => {
+      interactiveMod.__beginRender();
+      const t = interactiveMod.A2uiSurface({
+        chatId: "preview",
+        surface,
+        rich: true,
+        preview: true,
+        previewResetKey: resetKey,
+      });
+      interactiveMod.__flushEffects();
+      return t;
+    };
+
+    interactiveMod.__resetHooks();
+    let tree = render();
+
+    // Toggle checkbox in memory -> checked becomes true, zero host patch RPC
+    const input = findElements(tree, (el) => el.type === "input" && el.props?.type === "checkbox")[0];
+    assert.ok(input);
+    assert.equal(input.props.checked, false);
+    input.props.onChange({ target: { checked: true } });
+    tree = render();
+    const inputAfter = findElements(tree, (el) => el.type === "input" && el.props?.type === "checkbox")[0];
+    assert.equal(inputAfter.props.checked, true);
+    assert.equal(hostCalls.length, 0, "Preview checkbox must not call chat.a2uiPatchData");
+
+    // Click every host-touching button -> zero host RPC, zero clipboard, zero window.open
+    for (const label of ["Send to bot", "Copy text", "Open link", "Open Today"]) {
+      const btn = findElements(tree, (el) => el.type === "button" && collectText(el).includes(label))[0];
+      assert.ok(btn, `Expected button "${label}"`);
+      await btn.props.onClick();
+      tree = render();
+    }
+    assert.equal(hostCalls.length, 0, "Preview mode must never fall back to host RPCs");
+    assert.equal(clipboardCalls.length, 0, "Preview mode must never write to clipboard");
+    assert.equal(openCalls.length, 0, "Preview mode must never open external URLs");
+    assert.match(collectText(tree), /preview/i, "Preview mode should show a local notice when host actions are tapped");
+
+    // Incrementing previewResetKey resets in-memory state back to initial sampleData
+    resetKey = 1;
+    render();
+    tree = render();
+    const inputReset = findElements(tree, (el) => el.type === "input" && el.props?.type === "checkbox")[0];
+    assert.equal(inputReset.props.checked, false, "Resetting previewResetKey must restore initial sampleData");
+  } finally {
+    interactiveMod.__resetHooks();
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    if (prevNav === undefined) delete globalThis.navigator;
+    else Object.defineProperty(globalThis, "navigator", { configurable: true, value: prevNav });
+  }
+});
+
 
 

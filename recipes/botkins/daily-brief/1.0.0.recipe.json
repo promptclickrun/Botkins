@@ -1,0 +1,89 @@
+{
+  "format": "botkins.a2ui-recipe",
+  "schemaVersion": 1,
+  "protocolVersion": "1.0",
+  "id": "botkins/daily-brief",
+  "version": "1.0.0",
+  "title": "Daily Brief",
+  "description": "Morning overview with weather summary, calendar schedule strip, and interactive priority checklist.",
+  "author": {
+    "id": "botkins",
+    "name": "Botkins"
+  },
+  "tags": ["briefing", "daily", "productivity"],
+  "minCatalogVersion": 1,
+  "dataSchema": {
+    "type": "object",
+    "properties": {
+      "greeting": { "type": "string" },
+      "weatherSummary": { "type": "string" },
+      "temperature": { "type": "string" },
+      "events": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string" },
+            "time": { "type": "string" },
+            "title": { "type": "string" },
+            "location": { "type": "string" }
+          }
+        }
+      },
+      "priorities": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string" },
+            "label": { "type": "string" },
+            "done": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "required": ["greeting", "events", "priorities"]
+  },
+  "components": [
+    {
+      "id": "root",
+      "component": "Column",
+      "children": ["hero", "schedule", "tasks"]
+    },
+    {
+      "id": "hero",
+      "component": "HeroArtifact",
+      "variant": "weather",
+      "tone": "sage",
+      "title": { "@path": "/greeting" },
+      "subtitle": { "@path": "/weatherSummary" },
+      "value": { "@path": "/temperature" }
+    },
+    {
+      "id": "schedule",
+      "component": "ScheduleStrip",
+      "title": "Today",
+      "items": { "@path": "/events" }
+    },
+    {
+      "id": "tasks",
+      "component": "Checklist",
+      "title": "Top priorities",
+      "items": { "@path": "/priorities" }
+    }
+  ],
+  "sampleData": {
+    "greeting": "Good morning",
+    "weatherSummary": "Clear skies, light breeze",
+    "temperature": "68°F",
+    "events": [
+      { "id": "ev-1", "time": "09:30", "title": "Design review", "location": "Studio" },
+      { "id": "ev-2", "time": "13:00", "title": "Ship release checklist", "location": "Remote" }
+    ],
+    "priorities": [
+      { "id": "p-1", "label": "Review open PRs", "done": true },
+      { "id": "p-2", "label": "Confirm afternoon meeting notes", "done": false },
+      { "id": "p-3", "label": "Prep weekly summary", "done": false }
+    ]
+  }
+}

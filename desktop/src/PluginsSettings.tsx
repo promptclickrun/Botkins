@@ -31,6 +31,7 @@ import { teamCan } from "./teamAccess";
 import MarketSkills from "./MarketSkills";
 import MarketPi from "./MarketPi";
 import MarketAgents from "./MarketAgents";
+import MarketRecipes, { supportsRecipeMarket } from "./MarketRecipes";
 import {
   invalidateMarketCache,
   loadDefaultPluginBrowse,
@@ -51,7 +52,7 @@ import "./plugins.css";
 const api = window.botkins;
 /** Named by the computer's app when it reads its catalogs again on request (`plugins.refresh`). */
 export const MARKET_REFRESH = "market-refresh-v1";
-export type MarketView = "home" | "apps" | "agents" | "plugins" | "pi" | "skills";
+export type MarketView = "home" | "apps" | "agents" | "recipes" | "plugins" | "pi" | "skills";
 type View = MarketView;
 /** Where the window keeps the Marketplace view last looked at, as the phone keeps its own. */
 const VIEW = "botkins.market.view";
@@ -60,7 +61,7 @@ function readView(page: boolean): View {
   const fallback = page ? "home" : "apps";
   try {
     const saved = localStorage.getItem(VIEW);
-    return saved === "agents" || saved === "plugins" || saved === "pi" || saved === "skills" || (page && saved === "home") ? saved : fallback;
+    return saved === "agents" || saved === "recipes" || saved === "plugins" || saved === "pi" || saved === "skills" || (page && saved === "home") ? saved : fallback;
   } catch {
     return fallback;
   }
@@ -184,7 +185,7 @@ export default function PluginsSettings({ state, bots, open, createBot, openSkil
         if (view === "home") {
           setRefreshed((n) => n + 1);
           await refreshApps().catch(() => {});
-        } else if (view === "agents" || view === "skills") setRefreshed((n) => n + 1);
+        } else if (view === "agents" || view === "skills" || view === "recipes") setRefreshed((n) => n + 1);
         else if (mode === "browse" && !selection) {
           const result = await api["plugins.browse"]({ ...(marketplace && { marketplace }), ...(query.trim() && { query: query.trim() }), ...(pageAt && { cursor: pageAt }) });
           if (!marketplace && !query.trim() && !pageAt) setDefaultPluginBrowseCache(state.remote, result);
@@ -339,6 +340,7 @@ export default function PluginsSettings({ state, bots, open, createBot, openSkil
           ...(page && home ? [{ value: "home", label: "Discover" }] : []),
           { value: "apps", label: "Apps" },
           { value: "agents", label: "Bots" },
+          ...(canReadSkills && supportsRecipeMarket(state.remote) ? [{ value: "recipes", label: "Recipes" }] : []),
           { value: "plugins", label: "Plugins" },
           { value: "pi", label: "Pi" },
           ...(canReadSkills ? [{ value: "skills", label: "Skills" }] : []),
@@ -353,7 +355,7 @@ export default function PluginsSettings({ state, bots, open, createBot, openSkil
     {refreshError && <p className="set-status error-text" role="alert">{refreshError}</p>}
     {note && !selection && view === "plugins" && <p className="set-status" role="status">{note}</p>}
     {switchedOff && !selection && view === "plugins" && <div className="plugin-notice" role="status" aria-label={switchedOff.title}><ShieldAlert size={16} aria-hidden="true" /><div><strong>{switchedOff.title}</strong><p>{switchedOff.text}</p></div><button type="button" className="set-button" onClick={() => { toldNow(switchedOff.keys); setMode("installed"); }}>OK</button></div>}
-    {view === "home" && home ? home((next) => { setView(next); setSelection(undefined); }, refreshed) : view === "skills" && canReadSkills ? <MarketSkills key={hostId} state={state} refreshed={refreshed} openSkill={openSkill} /> : view === "pi" ? <MarketPi key={hostId} state={state} refreshed={refreshed} /> : view === "apps" ? <MarketApps state={state} /> : view === "agents" ? <MarketAgents state={state} createBot={createBot} refreshed={refreshed} /> : !supported ? <Group><div className="int-empty plugin-unavailable"><span className="int-empty-icon" aria-hidden="true"><ShieldAlert size={20} /></span><strong>Plugins need an update</strong><p>Update the app on your computer to use Marketplace plugins here.</p></div></Group> : selection ? detail : <><GlassTabBar className="plugin-mode-tabs-glass" aria-label="Plugins" value={mode} items={[{ value: "browse", label: "Browse" }, { value: "installed", label: `Installed (${installed.length})` }]} onValueChange={(next) => setMode(next as PluginMode)} />{mode === "browse" ? <>
+    {view === "home" && home ? home((next) => { setView(next); setSelection(undefined); }, refreshed) : view === "recipes" && canReadSkills ? <MarketRecipes key={hostId} state={state} refreshed={refreshed} /> : view === "skills" && canReadSkills ? <MarketSkills key={hostId} state={state} refreshed={refreshed} openSkill={openSkill} /> : view === "pi" ? <MarketPi key={hostId} state={state} refreshed={refreshed} /> : view === "apps" ? <MarketApps state={state} /> : view === "agents" ? <MarketAgents state={state} createBot={createBot} refreshed={refreshed} /> : !supported ? <Group><div className="int-empty plugin-unavailable"><span className="int-empty-icon" aria-hidden="true"><ShieldAlert size={20} /></span><strong>Plugins need an update</strong><p>Update the app on your computer to use Marketplace plugins here.</p></div></Group> : selection ? detail : <><GlassTabBar className="plugin-mode-tabs-glass" aria-label="Plugins" value={mode} items={[{ value: "browse", label: "Browse" }, { value: "installed", label: `Installed (${installed.length})` }]} onValueChange={(next) => setMode(next as PluginMode)} />{mode === "browse" ? <>
       <div className="set-toolbar int-toolbar plugin-toolbar"><SearchField aria-label="Search plugins" placeholder="Search plugins" value={query} onValueChange={setQuery} /><Button variant="glass" className="lg-compact" icon={<FolderPlus size={14} />} onClick={() => void addFolder()} disabled={busy}>Add from computer</Button><Button variant="glass" className="lg-compact" icon={<Plus size={14} />} onClick={() => setAddMarketplaceOpen(true)}>Add marketplace</Button></div>
       <div className="plugin-market-chips" role="group" aria-label="Plugin marketplaces"><button type="button" className={marketplace ? "" : "selected"} aria-pressed={!marketplace} onClick={() => setMarketplace("")}>All</button>{markets.map((market) => <button type="button" key={market.id} className={marketplace === market.id ? "selected" : ""} aria-pressed={marketplace === market.id} onClick={() => setMarketplace(market.id)}>{market.name}</button>)}</div>
       {marketLoading && <p className="set-status">Loading marketplaces…</p>}{error && <ErrorNotice message={error} retry={() => void loadBrowse()} />}<Group title="Plugins">{loading ? <p className="set-status">Searching plugins…</p> : listings.length ? listings.map((plugin) => <PluginListingRow key={plugin.id} plugin={plugin} marketplace={marketplaceLabel(markets, plugin.marketplace)} onClick={() => setSelection({ kind: "listing", id: plugin.id })} />) : <div className="set-row"><small>No plugins match this search.</small></div>}{cursor && <div className="set-actions"><button type="button" className="set-button" onClick={() => void loadBrowse(cursor)} disabled={loading}>More plugins</button></div>}</Group>

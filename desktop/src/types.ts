@@ -20,6 +20,96 @@ export type MarketSkillListing = {
 };
 export type MarketPackListing = { id: string; kind: "pack"; name: string; version: string; summary: string; skills: string[]; plugins: string[]; marketplace: string; marketplaceName: string; commit: string };
 export type MarketTemplateListing = MarketAgent & { kind: "template"; format: 3; commit: string; requires?: { skills?: string[]; packs?: string[]; plugins?: string[] }; routines?: number };
+export type MarketRecipeCompatibility = {
+  compatible: boolean;
+  hostSupported: boolean;
+  clientSupported: boolean;
+  minCatalogVersion: number;
+  hostCatalogVersion: number;
+  clientCatalogVersion: number;
+  reason: string;
+};
+
+export type MarketRecipeSummary = {
+  id: string;
+  publisher: string;
+  slug: string;
+  version: string;
+  versions: string[];
+  title: string;
+  description: string;
+  author: { id: string; name: string };
+  license: string;
+  tags: string[];
+  minCatalogVersion: number;
+  publishedAt: string;
+  sha256: string;
+  bytes: number;
+  installed: boolean;
+  installedVersion: string | null;
+  installedSha256: string | null;
+  identicalInstalled: boolean;
+  updateAvailable: boolean;
+  delisted: boolean;
+  compatible: boolean;
+  updateRequired: boolean;
+  compatibility: MarketRecipeCompatibility;
+};
+
+export type MarketRecipeListResult = {
+  origin: string;
+  revision: string;
+  publishedAt: string;
+  hostCatalogVersion: number;
+  clientCatalogVersion: number;
+  error?: string;
+  recipes: MarketRecipeSummary[];
+};
+
+export type MarketRecipePreview = {
+  reviewToken: string | null;
+  expiresAt: number | null;
+  hostId: string;
+  actor: string;
+  id: string;
+  version: string;
+  title: string;
+  description: string;
+  author: { id: string; name: string };
+  license: string;
+  tags: string[];
+  minCatalogVersion: number;
+  sha256: string;
+  bytes: number;
+  recipe: Record<string, unknown>;
+  sampleData: Record<string, unknown>;
+  surface: A2uiSurface | null;
+  updateRequired: boolean;
+  compatibility: MarketRecipeCompatibility;
+  fallbackText: string;
+  installed: boolean;
+  installedVersion: string | null;
+  installedSha256: string | null;
+  identicalInstalled: boolean;
+  updateAvailable: boolean;
+  delisted: boolean;
+};
+
+export type MarketRecipeInstallResult = {
+  status: "installed" | "updated" | "unchanged";
+  unchanged: boolean;
+  id: string;
+  version: string;
+  sha256: string;
+  bytes: number;
+  path: string;
+};
+
+export type MarketRecipeUninstallResult = {
+  id: string;
+  removed: boolean;
+};
+
 export type MarketCatalog = { skills: MarketSkillListing[]; packs: MarketPackListing[]; templates: MarketTemplateListing[]; errors?: { marketplace: string; error: string }[] };
 export type MarketSkillReview = CatalogPreview & {
   source: SkillSource & { catalog: string; version: string };
@@ -2260,6 +2350,10 @@ declare global {
       "market.packInstall"(token: string, options?: { bots?: "all" | string[]; replace?: string[]; commit?: string }): Promise<SkillImportResult & { plugins: string[] }>;
       "market.templatePreview"(id: string): Promise<MarketTemplateReview>;
       "market.templateInstall"(token: string, options?: { routines?: string[]; commit?: string; name?: string }): Promise<{ botId: string; skills: string[]; plugins: string[] }>;
+      "market.recipeList"?(options?: { refresh?: boolean; clientCatalogVersion?: number }): Promise<MarketRecipeListResult>;
+      "market.recipePreview"?(id: string, versionOrOpts?: string | { version?: string; clientCatalogVersion?: number }): Promise<MarketRecipePreview>;
+      "market.recipeInstall"?(token: string, options?: { expectedHostId?: string }): Promise<MarketRecipeInstallResult>;
+      "market.recipeUninstall"?(id: string): Promise<MarketRecipeUninstallResult>;
       "mcpCatalog.list"(): Promise<McpCatalog>;
       "mcpCatalog.add"(id: string, options?: { keys?: Record<string, string>; confirm?: string }): Promise<McpCatalogAdded>;
       "piPackages.browse"(query?: { query?: string; page?: number }): Promise<{ packages: PiPackageListing[]; nextPage?: number }>;

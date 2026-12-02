@@ -2,7 +2,7 @@
 // each with "See all"; and quiet rows to Plugins and Pi. Everything browses without a sign-in: the
 // apps are the computer's own catalog, and Composio is one way in on the Apps page.
 import { router } from "expo-router";
-import { BookOpen, Package, Puzzle, Search } from "lucide-react-native";
+import { BookOpen, LayoutGrid, Package, Puzzle, Search } from "lucide-react-native";
 import { useDeferredValue, useMemo, useState } from "react";
 import { View } from "react-native";
 import type { MarketAgent } from "@/link/types";
@@ -12,8 +12,9 @@ import { agentHref } from "./agents/logic";
 import { BotArt } from "./art";
 import { cardLine, landingResults, landingShelves } from "./catalog";
 import { addTemplate, BotCard, CatalogRow, SectionHead, Shelf, SkillCard, SkillRow, skillsHref, TileGrid } from "./catalogParts";
-import { loadMcpCatalog, useFeaturedSkills, useMcpCatalog, useTemplates } from "./data";
+import { loadMcpCatalog, useFeaturedSkills, useMcpCatalog, useRecipes, useTemplates } from "./data";
 import { SearchField, TileSkeleton } from "./parts";
+import { RecipeCard, recipeHref, recipesHref } from "./Recipes";
 
 /** The featured bot's art band and its Botkin. */
 const HERO = { art: 148, avatar: 104 } as const;
@@ -67,6 +68,7 @@ export default function Market() {
   const templates = useTemplates();
   const apps = useMcpCatalog();
   const featured = useFeaturedSkills();
+  const recipesFeed = useRecipes();
   const canPlugins = useCan("plugins", "view");
   const canSkills = useCan("skills", "read");
   const hasSkillsSh = useCapability("skills-catalog-v1");
@@ -75,10 +77,16 @@ export default function Market() {
   const agents = useMemo(() => templates.value ?? [], [templates.value]);
   const entries = useMemo(() => apps.catalog?.entries ?? [], [apps.catalog]);
   const skills = useMemo(() => featured.value ?? [], [featured.value]);
+  const recipes = useMemo(() => recipesFeed.recipes ?? [], [recipesFeed.recipes]);
   const searching = deferredQuery.trim().length > 0;
   const searchPending = deferredQuery !== query;
   const shelves = useMemo(() => landingShelves({ agents, entries, skills }), [agents, entries, skills]);
   const results = useMemo(() => (searching ? landingResults(deferredQuery, { agents, entries, skills }) : undefined), [searching, deferredQuery, agents, entries, skills]);
+  const matchingRecipes = useMemo(() => {
+    if (!searching) return [];
+    const q = deferredQuery.trim().toLowerCase();
+    return recipes.filter((r) => `${r.title} ${r.description} ${r.author.name} ${r.author.id} ${r.tags.join(" ")}`.toLowerCase().includes(q));
+  }, [searching, deferredQuery, recipes]);
 
   const reload = async () => {
     setRefreshing(true);
@@ -86,12 +94,14 @@ export default function Market() {
       templates.supported && templates.allowed ? templates.reload() : Promise.resolve(),
       featured.supported && featured.allowed ? featured.retry() : Promise.resolve(),
       apps.supported && apps.allowed ? loadMcpCatalog() : Promise.resolve(),
+      recipesFeed.supported && recipesFeed.allowed ? recipesFeed.reload() : Promise.resolve(),
     ]);
     setRefreshing(false);
   };
 
   const showBots = templates.supported && templates.allowed;
   const showSkills = featured.supported && featured.allowed;
+  const showRecipes = recipesFeed.supported && recipesFeed.allowed;
 
   return (
     <Page tab title="Market" keyboard onRefresh={reload} refreshing={refreshing}>
@@ -145,7 +155,25 @@ export default function Market() {
               </Group>
             </View>
           )}
-          {!results.bots.length && !results.apps.length && !results.skills.length && !(canSkillsSh && results.skillsSh) && (
+          {matchingRecipes.length > 0 && (
+            <View>
+              <SectionHead title="Recipes" />
+              <Group>
+                {matchingRecipes.map((recipe) => (
+                  <Row
+                    key={`${recipe.id}@${recipe.version}`}
+                    leading={<IconTile icon={LayoutGrid} size={32} />}
+                    title={recipe.title}
+                    subtitle={`${recipe.author.name} · v${recipe.version}`}
+                    value={recipe.updateRequired ? "Update required" : recipe.installed ? "Installed" : undefined}
+                    chevron
+                    onPress={() => router.push(recipeHref(recipe.id, recipe.version))}
+                  />
+                ))}
+              </Group>
+            </View>
+          )}
+          {!results.bots.length && !results.apps.length && !results.skills.length && !matchingRecipes.length && !(canSkillsSh && results.skillsSh) && (
             <T variant="subhead" color="muted" center style={{ paddingVertical: space.huge }}>
               Nothing matches
             </T>
@@ -196,8 +224,20 @@ export default function Market() {
             </View>
           )}
 
-          {(canPlugins || (canSkillsSh && !showSkills)) && (
+          {showRecipes && recipes.length > 0 && (
+            <View>
+              <SectionHead title="Recipes" link="See all" onLink={() => router.push(recipesHref())} />
+              <Shelf>
+                {recipes.slice(0, 6).map((recipe) => (
+                  <RecipeCard key={`${recipe.id}@${recipe.version}`} recipe={recipe} />
+                ))}
+              </Shelf>
+            </View>
+          )}
+
+          {(canPlugins || showRecipes || (canSkillsSh && !showSkills)) && (
             <Group>
+              {showRecipes && <Row leading={<IconTile icon={LayoutGrid} size={32} />} title="Recipes" value={recipes.length > 0 ? String(recipes.length) : undefined} chevron onPress={() => router.push(recipesHref())} />}
               {canSkillsSh && !showSkills && <Row leading={<IconTile icon={BookOpen} size={32} />} title="Skills" chevron onPress={() => router.push(skillsHref())} />}
               {canPlugins && <Row leading={<IconTile icon={Puzzle} size={32} />} title="Plugins" chevron onPress={() => router.push("/market/plugins" as never)} />}
               {canPlugins && <Row leading={<IconTile icon={Package} size={32} />} title="Pi packages" chevron onPress={() => router.push("/market/pi" as never)} />}

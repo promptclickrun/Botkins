@@ -138,6 +138,45 @@ Botkins supports bidirectional A2UI v1.0 function RPC over Link (`chat.a2uiFunct
 
 Chat Output steps in Workflows accept an `a2ui` configuration alongside `card`, supporting `{{field}}` templates and `onAction: "bot" | "resume" | "trigger"`.
 
+## Marketplace Recipes, Live Previews, and Contributor Publishing
+
+Botkins Marketplace includes a **Recipes** shelf on Desktop and Mobile plus `botkins marketplace recipes` CLI commands for discovering, previewing, and installing community A2UI recipes.
+
+### Isolated Preview Mode (`preview`)
+
+Both Desktop (`desktop/src/A2uiSurface.tsx`) and Mobile (`mobile/src/features/chat/A2uiSurface.tsx`) support `preview={true}` and `previewResetKey`:
+- Renders a deep-cloned copy of `sampleData` in memory using the real native A2UI renderer.
+- Interactive controls (tabs, collapsibles, checklists, selection, local state patches) work in memory and reset cleanly via the **Reset** button.
+- All host fallbacks are strictly disabled: zero chat sends, bot turns, clipboard writes, `openSpace` or external navigation, remote media fetches, or host file writes.
+
+### Signed Discovery and Atomic One-Tap Install
+
+- Discovery fetches `/v1/recipes/catalog.json` from the fixed Marketplace origin (`https://marketplace.botkins.app`) with `redirect: "error"`.
+- The release catalog signature is verified against a pinned Ed25519 public key before entries are exposed.
+- Preview downloads immutable `/assets/<sha256>/<slug>.recipe.json` bytes, verifies exact byte length and SHA-256 digest, validates the recipe schema, checks `minCatalogVersion` against both host and viewing client (showing text fallback and **Update required** when unsupported), and mints a short-lived `reviewToken` bound to `(hostId, actor, id, version, sha256)`.
+- Installing via `market.recipeInstall(reviewToken)` re-verifies token binding and catalog revocation/digest state, treats an identical installed digest as a no-op, and writes `<ws.dir>/a2ui-recipes/<publisher>/<slug>.recipe.json` atomically. Delisting or uninstalling removes discovery only and never breaks existing chat cards.
+
+### CLI Commands
+
+```bash
+botkins marketplace recipes list [--refresh]
+botkins marketplace recipes preview <publisher>/<slug> [--version <ver>]
+botkins marketplace recipes install <publisher>/<slug> [--version <ver>] [--digest <sha256>] [--yes]
+botkins marketplace recipes uninstall <publisher>/<slug> [--yes]
+```
+
+### Publishing and Contributor PR Flow
+
+1. **Bot-assisted preparation (`recipe_library`):** Calling `recipe_library({ op: "publish", id })` builds a public review bundle containing the exact bytes (`id`, `version`, `author`, `license`, destination path, component text, and `sampleData`) and opens an owner-only confirmation card in trusted UI before staging a submission bundle. It returns a `submissionId` and `published: false` until the catalog PR is merged and served.
+2. **Authoring in Git:** Place your validated recipe at `recipes/<publisher>/<slug>/<version>.recipe.json` using lowercase alphanumeric/hyphen `publisher` and `slug` segments and a semantic version filename (`1.0.0.recipe.json`).
+3. **Local validation & Pages build:**
+   ```bash
+   node recipes/scripts/build.mjs --validate-only
+   node recipes/scripts/build.mjs --out recipes/dist --signing-key /path/to/ed25519-private.pem
+   ```
+   The build script validates every recipe against the shared schema and preview expander, writes immutable `/assets/<sha256>/<slug>.recipe.json` files, and emits the signed `/v1/recipes/catalog.json`.
+4. **Open a PR:** Submit the `recipes/<publisher>/<slug>/<version>.recipe.json` file in a pull request. CI runs `--validate-only`, maintainers review the recipe bytes and license, and release automation signs and deploys the Pages bundle.
+
 ## Screenshots
 
 Light and dark Desktop and Phone mock screenshots are stored in `docs/a2ui/`:

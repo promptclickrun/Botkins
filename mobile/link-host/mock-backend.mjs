@@ -1563,7 +1563,9 @@ export class MockBackend {
     // "agent-templates-v1" (docs/agent-templates.md): made-up templates. Left out with BOTKINS_DEV_AGENTS=off.
     if (process.env.BOTKINS_DEV_AGENTS !== "off") this.capabilities.push("agent-templates-v1", "agent-template-bundles-v1");
     // "plugins-v1" (docs/plugins.md): made-up catalogs and installs. One plugin starts installed.
-    this.capabilities.push("pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", "script-commands-v1", "mcp-catalog-v1");
+    this.capabilities.push("pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", "script-commands-v1", "mcp-catalog-v1", "a2ui-catalog-v2", "a2ui-recipes-market-v1");
+    this.demoRecipesInstalled = new Map();
+    this.demoRecipeTokens = new Map();
     // Each person's own picture ("people-avatars-v1"): `setMyAvatar`, kept on the team's people.
     this.capabilities.push("people-avatars-v1", "channels-v1", "workspace-prune-v1", "tool-policy-v1", "native-browser-v1", "payments-v1");
     this.toolPolicies = new Map();
@@ -4525,6 +4527,145 @@ export class MockBackend {
       const result = await this.handlers["skills.upload"].call(this, {filename: (item?.name ?? "design-review") + ".md", data, replace});
       if (result.added.length) this.demoInstalled = true;
       return result;
+    },
+    "market.recipeList"(options) {
+      const clientCatalogVersion = Number.isInteger(options?.clientCatalogVersion) ? options.clientCatalogVersion : 1;
+      const demoRecipes = [
+        {
+          id: "botkins/daily-brief",
+          publisher: "botkins",
+          slug: "daily-brief",
+          version: "1.0.0",
+          versions: ["1.0.0"],
+          title: "Daily Brief",
+          description: "Morning overview of calendar, inbox priorities, and active tasks.",
+          author: { id: "botkins", name: "Botkins" },
+          license: "MIT",
+          tags: ["briefing", "daily", "productivity"],
+          minCatalogVersion: 1,
+          publishedAt: "2026-04-01T12:00:00Z",
+          sha256: "a".repeat(64),
+          bytes: 512,
+        },
+        {
+          id: "botkins/next-gen-preview",
+          publisher: "botkins",
+          slug: "next-gen-preview",
+          version: "2.0.0",
+          versions: ["2.0.0"],
+          title: "Next-Gen Canvas",
+          description: "Requires a newer A2UI catalog version.",
+          author: { id: "botkins", name: "Botkins" },
+          license: "MIT",
+          tags: ["future"],
+          minCatalogVersion: 99,
+          publishedAt: "2026-04-01T12:00:00Z",
+          sha256: "b".repeat(64),
+          bytes: 256,
+        },
+      ];
+      return {
+        origin: "https://marketplace.botkins.app",
+        revision: "mock-1",
+        publishedAt: "2026-04-01T12:00:00Z",
+        hostCatalogVersion: 1,
+        clientCatalogVersion,
+        recipes: demoRecipes.map((r) => {
+          const inst = this.demoRecipesInstalled.get(r.id);
+          const hostSupported = r.minCatalogVersion <= 1;
+          const clientSupported = r.minCatalogVersion <= clientCatalogVersion;
+          const compatible = hostSupported && clientSupported;
+          return {
+            ...r,
+            installed: Boolean(inst),
+            installedVersion: inst?.version || null,
+            installedSha256: inst?.sha256 || null,
+            identicalInstalled: Boolean(inst && inst.sha256 === r.sha256),
+            updateAvailable: Boolean(inst && inst.sha256 !== r.sha256),
+            delisted: false,
+            compatible,
+            updateRequired: !compatible,
+            compatibility: {
+              compatible,
+              hostSupported,
+              clientSupported,
+              minCatalogVersion: r.minCatalogVersion,
+              hostCatalogVersion: 1,
+              clientCatalogVersion,
+              reason: compatible ? "" : `Update required: recipe requires A2UI catalog v${r.minCatalogVersion}.`,
+            },
+          };
+        }),
+      };
+    },
+    "market.recipePreview"(id, versionOrOpts) {
+      const opts = typeof versionOrOpts === "string" ? { version: versionOrOpts } : (versionOrOpts || {});
+      const list = this.handlers["market.recipeList"].call(this, { clientCatalogVersion: opts.clientCatalogVersion });
+      const entry = list.recipes.find((r) => r.id === id);
+      if (!entry) throw new Error("Recipe not found.");
+      const token = entry.compatible ? randomUUID() : null;
+      if (token) this.demoRecipeTokens.set(token, { id: entry.id, version: entry.version, sha256: entry.sha256, bytes: entry.bytes });
+      const surface = entry.compatible ? {
+        surfaceId: `preview:${entry.id}@${entry.version}`,
+        catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+        theme: {},
+        components: [
+          { id: "root", component: "Column", children: ["title", "desc", "toggle"] },
+          { id: "title", component: "Text", text: entry.title, variant: "h3" },
+          { id: "desc", component: "Text", text: entry.description, variant: "body" },
+          { id: "toggle", component: "CheckBox", label: "Preview checkbox works in memory", value: { "@path": "/checked" } },
+        ],
+        dataModel: { checked: false },
+      } : null;
+      return {
+        reviewToken: token,
+        expiresAt: token ? Date.now() + 600_000 : null,
+        hostId: this.serverId || "mock-host",
+        actor: "owner",
+        id: entry.id,
+        version: entry.version,
+        title: entry.title,
+        description: entry.description,
+        author: entry.author,
+        license: entry.license,
+        tags: entry.tags,
+        minCatalogVersion: entry.minCatalogVersion,
+        sha256: entry.sha256,
+        bytes: entry.bytes,
+        recipe: { id: entry.id, version: entry.version, title: entry.title, description: entry.description, minCatalogVersion: entry.minCatalogVersion, components: surface?.components || [], sampleData: { checked: false } },
+        sampleData: { checked: false },
+        surface,
+        updateRequired: !entry.compatible,
+        compatibility: entry.compatibility,
+        fallbackText: `${entry.title} (v${entry.version})\n${entry.description}`,
+        installed: entry.installed,
+        installedVersion: entry.installedVersion,
+        installedSha256: entry.installedSha256,
+        identicalInstalled: entry.identicalInstalled,
+        updateAvailable: entry.updateAvailable,
+        delisted: false,
+      };
+    },
+    "market.recipeInstall"(token) {
+      const pending = this.demoRecipeTokens.get(token);
+      if (!pending) throw new Error("Review token expired. Open the preview again.");
+      const existing = this.demoRecipesInstalled.get(pending.id);
+      const unchanged = Boolean(existing && existing.sha256 === pending.sha256);
+      this.demoRecipesInstalled.set(pending.id, pending);
+      this.demoRecipeTokens.delete(token);
+      return {
+        status: unchanged ? "unchanged" : (existing ? "updated" : "installed"),
+        unchanged,
+        id: pending.id,
+        version: pending.version,
+        sha256: pending.sha256,
+        bytes: pending.bytes,
+        path: `/mock/a2ui-recipes/${pending.id}.recipe.json`,
+      };
+    },
+    "market.recipeUninstall"(id) {
+      const removed = this.demoRecipesInstalled.delete(id);
+      return { id, removed };
     },
     // A Pi catalog and isolated package state for this demo host.
     "piPackages.browse"({ query = "", page = 1 } = {}) {
