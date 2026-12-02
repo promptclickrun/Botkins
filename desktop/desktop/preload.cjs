@@ -331,6 +331,7 @@ for (const name of [
   "workflowRespondApproval",
   "workflowCancelRun",
   "workflowRotateWebhookSecret",
+  "workflowSetWebhookSecret",
   "workflowGithubStatus",
   "workflowGithubSignInStart",
   "workflowGithubSignInCancel",

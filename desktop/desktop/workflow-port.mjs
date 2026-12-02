@@ -17,7 +17,7 @@ const SECRET_PATTERNS = [
   { label: "AWS access key", re: /\bAKIA[0-9A-Z]{16}\b/ },
   { label: "Private key", re: /-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----/ },
   { label: "Bearer token", re: /\bBearer\s+[A-Za-z0-9._~+/=-]{20,}\b/i },
-  { label: "Webhook secret", re: /\bwhsec_[A-Za-z0-9]{16,}\b/ },
+  { label: "Webhook secret", re: /\bwhsec_[A-Za-z0-9+/=_-]{16,}\b/ },
   { label: "Embedded password/secret", re: /\b(?:api_key|apiKey|secret|password|access_token)\s*[:=]\s*["']?[A-Za-z0-9._~+/=-]{16,}["']?/i },
 ];
 

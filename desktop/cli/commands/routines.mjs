@@ -11,7 +11,7 @@
 // unless the call carries { fastSchedule: true }; the command sends that only after the yes.
 import { readFileSync } from "node:fs";
 import { ago, CliError, EXIT, table, usage } from "../output.mjs";
-import { confirm, readAll } from "./input.mjs";
+import { confirm, readAll, secret } from "./input.mjs";
 import { safe, shellWord } from "./tools.mjs";
 
 const YES = { yes: { type: "boolean", about: "Don't ask first" } };
@@ -626,6 +626,75 @@ export const routinesCommands = {
             res,
             (run) =>
               `Replayed ${run.context?.event || "github"} (${run.context?.repository || "-"}${run.context?.number ? `#${run.context.number}` : ""}) -> run ${run.id} (${run.status}).`,
+          );
+        },
+      },
+      webhook: {
+        summary: "Inspect or configure a workflow's webhook trigger (auth mode and provided secret)",
+        usage: "botkins workflows webhook <id> [--node <nodeId>] [--auth <standard|none|legacy>] [--set-secret]",
+        options: {
+          node: { type: "string", value: "nodeId", about: "Target a specific webhook trigger node id" },
+          auth: { type: "string", value: "standard|none|legacy", about: "Set webhook auth mode (standard, none, or legacy)" },
+          "set-secret": { type: "boolean", about: "Read a provided webhook secret from stdin or a hidden prompt (never as a flag)" },
+        },
+        details: "Secrets are read from standard input or a hidden prompt and stored in the vault. Without --auth or --set-secret, prints the webhook trigger's path and auth mode.",
+        async run(context) {
+          const id = one(context, "Give the workflow id.");
+          const nodeId = context.options.node || undefined;
+          const authMode = context.options.auth;
+          if (authMode !== undefined && !["standard", "none", "legacy"].includes(authMode)) {
+            throw usage("--auth must be standard, none, or legacy.");
+          }
+          const wantsSecret = context.options["set-secret"] === true;
+          if (authMode === undefined && !wantsSecret) {
+            const listed = await context.client.call("workflows.list");
+            const workflows = Array.isArray(listed) ? listed : Array.isArray(listed?.workflows) ? listed.workflows : [];
+            const wf = workflows.find((w) => w.id === id);
+            if (!wf) throw new CliError("Workflow not found.", EXIT.failed);
+            const triggers = (wf.nodes ?? []).filter((n) => n.kind === "trigger" && n.triggerKind === "webhook");
+            if (!triggers.length) throw new CliError("This workflow has no webhook trigger.", EXIT.failed);
+            const node = nodeId ? triggers.find((n) => n.id === nodeId) : triggers.length === 1 ? triggers[0] : null;
+            if (!node) {
+              throw new CliError(
+                nodeId ? `Webhook trigger "${nodeId}" not found.` : "This workflow has more than one webhook trigger. Pass --node <nodeId>.",
+                EXIT.failed,
+              );
+            }
+            const info = {
+              workflowId: wf.id,
+              name: wf.name,
+              nodeId: node.id,
+              routeId: node.config?.routeId ?? null,
+              path: node.config?.routeId ? `/botkins/v1/webhooks/${node.config.routeId}` : null,
+              authMode: node.config?.authMode ?? "legacy",
+              hasSecret: Boolean(node.config?.hasSecret),
+            };
+            context.print(info, (w) =>
+              [
+                `${safe(w.name)} (${w.nodeId})`,
+                `Path: ${w.path ?? "(pending)"}`,
+                `Auth: ${w.authMode}`,
+                `Secret: ${w.authMode === "none" ? "not used (no authentication)" : w.hasSecret ? "configured in vault" : "not set"}`,
+              ].join("\n"),
+            );
+            return;
+          }
+          let providedSecret;
+          if (wantsSecret) {
+            providedSecret = await secret(context, "Webhook secret (not shown): ");
+          }
+          const res = await context.client.call("workflows.webhook", id, {
+            ...(nodeId ? { nodeId } : {}),
+            ...(authMode !== undefined ? { authMode } : {}),
+            ...(providedSecret !== undefined ? { secret: providedSecret } : {}),
+          });
+          context.print(res, (w) =>
+            [
+              `Updated webhook trigger on ${safe(w.name)} (${w.nodeId}).`,
+              `Path: ${w.path ?? "(pending)"}`,
+              `Auth: ${w.authMode}`,
+              `Secret: ${w.authMode === "none" ? "not used (anyone with the URL can start this workflow)" : w.hasSecret ? "configured in vault" : "not set"}`,
+            ].join("\n"),
           );
         },
       },

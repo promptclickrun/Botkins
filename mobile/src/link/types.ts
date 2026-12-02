@@ -3108,6 +3108,8 @@ export type Calls = {
   workflowRespondApproval(runId: string, nodeId: string | null, decision: "approved" | "rejected", note?: string): WorkflowRun;
   workflowCancelRun(runId: string): WorkflowRun;
   workflowDelete(id: string): boolean;
+  workflowRotateWebhookSecret(workflowId: string, nodeId: string): { routeId: string; secret: string };
+  workflowSetWebhookSecret(workflowId: string, nodeId: string, secret: string): { ok: boolean; routeId: string; hasSecret: boolean };
   workflowGithubStatus(options?: { includeRepos?: boolean }): WorkflowGithubStatus;
   workflowGithubSignInStart(): WorkflowGithubSignIn;
   workflowGithubSignInCancel(): WorkflowGithubStatus;

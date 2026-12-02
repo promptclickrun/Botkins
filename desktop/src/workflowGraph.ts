@@ -212,7 +212,7 @@ export function defaultWorkflowNode(
       manual: { inputs: [] },
       routine: { status: "completed" },
       chat: { mentionOnly: false },
-      webhook: { routeId: makeWorkflowId("wh") },
+      webhook: { authMode: "standard", fields: [] },
       github: { repos: [], events: ["issue.opened"], notBot: true, pollMinutes: 5 },
       channel: { channel: "telegram" },
     };

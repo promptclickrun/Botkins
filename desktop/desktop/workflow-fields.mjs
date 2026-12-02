@@ -1,6 +1,8 @@
 // Workflow fields, template parsing/resolution, condition evaluation, and graph validation.
 // Kept pure (no I/O) so the backend runner, bot tools, tests, and UI analysis stay in lockstep.
 
+export const WEBHOOK_AUTH_MODES = ["standard", "none", "legacy"];
+
 export const NODE_KINDS = ["trigger", "agent", "model", "condition", "approval", "output"];
 export const TRIGGER_KINDS = ["task", "schedule", "manual", "routine", "chat", "webhook", "github", "channel"];
 export const WORKFLOW_EXTERNAL_TRIGGER_KINDS = ["github", "webhook", "channel"];
@@ -80,6 +82,8 @@ export const TRIGGER_FIELDS = {
     { name: "payload", type: "string", description: "Formatted JSON payload" },
     { name: "method", type: "string", description: "HTTP method" },
     { name: "received_at", type: "string", description: "ISO timestamp received" },
+    { name: "webhook_id", type: "string", description: "Webhook message ID (from webhook-id header or payload id)" },
+    { name: "event_type", type: "string", description: "Event type (from metadata.trigger_slug, event_type, or type)" },
   ],
   github: [
     {
@@ -165,6 +169,7 @@ export function nodeOutputFields(node) {
     const base = TRIGGER_FIELDS[node.triggerKind] ?? [];
     const custom = Array.isArray(node.config?.fields)
       ? node.config.fields
+          .map((f) => (typeof f === "string" ? { name: f.trim(), type: "string" } : f))
           .filter((f) => f && isValidFieldName(f.name))
           .map((f) => ({ name: f.name, type: f.type || "string", choices: f.choices, description: f.description }))
       : [];
@@ -785,6 +790,9 @@ export function validateWorkflow(workflow, { strictFields = false } = {}) {
     if (node.kind === "trigger") {
       triggerCount++;
       if (!TRIGGER_KINDS.includes(node.triggerKind)) errors.push(`Unknown trigger kind on ${node.id}: ${node.triggerKind}.`);
+      if (node.triggerKind === "webhook" && node.config?.authMode !== undefined && !WEBHOOK_AUTH_MODES.includes(node.config.authMode)) {
+        errors.push(`Webhook trigger "${node.label || node.id}" authMode must be one of: ${WEBHOOK_AUTH_MODES.join(", ")}.`);
+      }
       if (WORKFLOW_EXTERNAL_TRIGGER_KINDS.includes(node.triggerKind) && !externalTriggerKinds.includes(node.triggerKind)) {
         externalTriggerKinds.push(node.triggerKind);
       }

@@ -1358,10 +1358,12 @@ function OutputFieldsEditor({
   fields,
   onChange,
   heading = "Structured output fields",
+  showPath = false,
 }: {
   fields: WorkflowFieldDef[];
   onChange: (next: WorkflowFieldDef[]) => void;
   heading?: string;
+  showPath?: boolean;
 }) {
   return (
     <div className="wf-subbox">
@@ -1376,7 +1378,11 @@ function OutputFieldsEditor({
         </button>
       </div>
       {fields.length === 0 ? (
-        <p className="wf-hint">Optional — define named fields so downstream steps can reference them as {"{{field}}"}.</p>
+        <p className="wf-hint">
+          {showPath
+            ? "Optional. Define named fields (supports nested JSON paths like data.subject) so downstream steps can use {{field}}."
+            : "Optional. Define named fields so downstream steps can reference them as {{field}}."}
+        </p>
       ) : (
         <div className="wf-field-rows">
           {fields.map((f, idx) => (
@@ -1403,20 +1409,34 @@ function OutputFieldsEditor({
                 <option value="number">number</option>
                 <option value="boolean">boolean</option>
               </select>
-              <input
-                type="text"
-                value={(f.choices ?? []).join(", ")}
-                placeholder="choices (optional)"
-                onChange={(e) => {
-                  const next = [...fields];
-                  const list = e.target.value
-                    .split(",")
-                    .map((s) => s.trim())
-                    .filter(Boolean);
-                  next[idx] = { ...f, choices: list.length ? list : undefined };
-                  onChange(next);
-                }}
-              />
+              {showPath ? (
+                <input
+                  type="text"
+                  value={f.path ?? ""}
+                  placeholder="JSON path (e.g. data.subject)"
+                  onChange={(e) => {
+                    const next = [...fields];
+                    const pathVal = e.target.value.trim();
+                    next[idx] = { ...f, path: pathVal || undefined };
+                    onChange(next);
+                  }}
+                />
+              ) : (
+                <input
+                  type="text"
+                  value={(f.choices ?? []).join(", ")}
+                  placeholder="choices (optional)"
+                  onChange={(e) => {
+                    const next = [...fields];
+                    const list = e.target.value
+                      .split(",")
+                      .map((s) => s.trim())
+                      .filter(Boolean);
+                    next[idx] = { ...f, choices: list.length ? list : undefined };
+                    onChange(next);
+                  }}
+                />
+              )}
               <button
                 type="button"
                 className="wf-icon-btn"
@@ -1457,6 +1477,9 @@ export function WorkflowInspector({
 }: Props) {
   const dialogs = useAsk();
   const [freshSecret, setFreshSecret] = useState<{ nodeId: string; secret: string } | null>(null);
+  const [settingSecretNodeId, setSettingSecretNodeId] = useState<string | null>(null);
+  const [customSecretDraft, setCustomSecretDraft] = useState("");
+  const [secretNotice, setSecretNotice] = useState<{ nodeId: string; text: string; isError?: boolean } | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const [approvalNote, setApprovalNote] = useState("");
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -1511,9 +1534,46 @@ export function WorkflowInspector({
   const handleRotateSecret = async () => {
     if (!node) return;
     setBusyAction("secret");
+    setSecretNotice(null);
     try {
       const res = await api.workflowRotateWebhookSecret(workflow.id, node.id);
       setFreshSecret({ nodeId: node.id, secret: res.secret });
+      setSettingSecretNodeId(null);
+      setCustomSecretDraft("");
+      setConfig({ routeId: res.routeId, hasSecret: true });
+    } catch (err) {
+      setSecretNotice({
+        nodeId: node.id,
+        text: err instanceof Error && err.message ? err.message : "Could not rotate webhook secret.",
+        isError: true,
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSaveCustomSecret = async () => {
+    if (!node) return;
+    const trimmed = customSecretDraft.trim();
+    if (!trimmed) {
+      setSecretNotice({ nodeId: node.id, text: "Paste a webhook secret before saving.", isError: true });
+      return;
+    }
+    setBusyAction("secret-set");
+    setSecretNotice(null);
+    try {
+      const res = await api.workflowSetWebhookSecret(workflow.id, node.id, trimmed);
+      setCustomSecretDraft("");
+      setSettingSecretNodeId(null);
+      setFreshSecret(null);
+      setConfig({ routeId: res.routeId, hasSecret: true });
+      setSecretNotice({ nodeId: node.id, text: "Secret saved in vault." });
+    } catch (err) {
+      setSecretNotice({
+        nodeId: node.id,
+        text: err instanceof Error && err.message ? err.message : "Could not save webhook secret.",
+        isError: true,
+      });
     } finally {
       setBusyAction(null);
     }
@@ -1592,7 +1652,7 @@ export function WorkflowInspector({
                       <option value="manual">Manual run</option>
                       <option value="routine">Routine finished</option>
                       <option value="chat">Chat message / @mention</option>
-                      <option value="webhook">Local webhook (secret protected)</option>
+                      <option value="webhook">Webhook</option>
                       <option value="github">GitHub issues, PRs, reviews &amp; @mentions</option>
                       <option value="channel">External channel (Slack, Telegram, Discord, iMessage)</option>
                     </select>
@@ -1768,56 +1828,164 @@ export function WorkflowInspector({
                     </>
                   )}
 
-                  {node.triggerKind === "webhook" && (
-                    <div className="wf-subbox">
-                      <div className="wf-field-group">
-                        <label className="wf-label">Local webhook endpoint</label>
-                        <div className="wf-copy-row">
-                          <code className="wf-code-line">
-                            {`http://127.0.0.1:${webhookPort || "<port>"}/botkins/v1/webhooks/${node.config.routeId || "pending"}`}
-                          </code>
-                          <button
-                            type="button"
-                            className="wf-mini-btn"
-                            onClick={() =>
-                              copy(
-                                "url",
-                                `http://127.0.0.1:${webhookPort || "<port>"}/botkins/v1/webhooks/${node.config.routeId || ""}`,
-                              )
-                            }
-                          >
-                            {copied === "url" ? <Check size={12} /> : <Copy size={12} />}
-                          </button>
-                        </div>
-                      </div>
-                      <div className="wf-field-group">
-                        <div className="wf-subbox-head">
-                          <span className="wf-label">Secret (stored in vault)</span>
-                          <button type="button" className="wf-mini-btn" disabled={busyAction === "secret"} onClick={handleRotateSecret}>
-                            <KeyRound size={12} /> {node.config.hasSecret ? "Rotate secret" : "Generate secret"}
-                          </button>
-                        </div>
-                        {freshSecret && freshSecret.nodeId === node.id ? (
+                  {node.triggerKind === "webhook" && (() => {
+                    const authMode = node.config.authMode || "standard";
+                    const routeId = node.config.routeId || "";
+                    const webhookPath = `/botkins/v1/webhooks/${routeId || "pending"}`;
+                    const localUrl = `http://127.0.0.1:${webhookPort || "<port>"}${webhookPath}`;
+                    const showSetForm = settingSecretNodeId === node.id;
+                    const notice = secretNotice && secretNotice.nodeId === node.id ? secretNotice : null;
+                    return (
+                      <div className="wf-subbox">
+                        <div className="wf-field-group">
+                          <label className="wf-label">Webhook path</label>
                           <div className="wf-copy-row">
-                            <code className="wf-code-line">{freshSecret.secret}</code>
-                            <button type="button" className="wf-mini-btn" onClick={() => copy("secret", freshSecret.secret)}>
-                              {copied === "secret" ? <Check size={12} /> : <Copy size={12} />}
+                            <code className="wf-code-line">{webhookPath}</code>
+                            <button
+                              type="button"
+                              className="wf-mini-btn"
+                              disabled={!routeId}
+                              onClick={() => copy("path", webhookPath)}
+                              title="Copy webhook path"
+                            >
+                              {copied === "path" ? <Check size={12} /> : <Copy size={12} />}
                             </button>
                           </div>
-                        ) : (
+                          <div className="wf-copy-row">
+                            <code className="wf-code-line">{localUrl}</code>
+                            <button
+                              type="button"
+                              className="wf-mini-btn"
+                              disabled={!routeId}
+                              onClick={() => copy("url", localUrl)}
+                              title="Copy local URL"
+                            >
+                              {copied === "url" ? <Check size={12} /> : <Copy size={12} />}
+                            </button>
+                          </div>
                           <p className="wf-hint">
-                            Send via <code>Authorization: Bearer &lt;secret&gt;</code>, <code>X-Botkins-Secret</code>, or HMAC{" "}
-                            <code>X-Hub-Signature-256</code>. Max body 64 KB.
+                            Local and tailnet requests hit this host directly. Public webhook delivery needs a tunnel pointing to this path. Max body 64 KB.
                           </p>
+                        </div>
+
+                        <div className="wf-field-group">
+                          <label className="wf-label">Authentication</label>
+                          <select
+                            value={authMode}
+                            onChange={(e) => {
+                              const nextMode = e.target.value as "standard" | "none" | "legacy";
+                              setFreshSecret(null);
+                              setSettingSecretNodeId(null);
+                              setSecretNotice(null);
+                              setConfig({ authMode: nextMode });
+                            }}
+                          >
+                            <option value="standard">Standard Webhooks (recommended)</option>
+                            <option value="none">None (URL only)</option>
+                            <option value="legacy">Legacy (Bearer / X-Botkins-Secret / SHA-256)</option>
+                          </select>
+                        </div>
+
+                        {authMode === "none" ? (
+                          <div className="wf-gh-alert wf-gh-alert-missing" role="alert">
+                            <AlertTriangle size={14} className="wf-gh-alert-icon" aria-hidden="true" />
+                            <div className="wf-gh-alert-body">
+                              <strong>No authentication enabled</strong>
+                              <span>
+                                Anyone with this webhook URL can start this workflow. Keep the URL private and delete or replace this trigger if it leaks.
+                              </span>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="wf-field-group">
+                            <div className="wf-subbox-head">
+                              <span className="wf-label">
+                                Secret ({node.config.hasSecret ? "stored in vault" : "not set"})
+                              </span>
+                              {isOwner && (
+                                <div className="wf-copy-row">
+                                  <button
+                                    type="button"
+                                    className="wf-mini-btn"
+                                    disabled={!routeId || busyAction === "secret" || busyAction === "secret-set"}
+                                    onClick={() => {
+                                      setSettingSecretNodeId(showSetForm ? null : node.id);
+                                      setCustomSecretDraft("");
+                                      setSecretNotice(null);
+                                    }}
+                                  >
+                                    {showSetForm ? "Cancel" : "Set secret"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="wf-mini-btn"
+                                    disabled={!routeId || busyAction === "secret" || busyAction === "secret-set"}
+                                    onClick={handleRotateSecret}
+                                  >
+                                    <KeyRound size={12} /> {node.config.hasSecret ? "Rotate" : "Generate"}
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+
+                            {showSetForm && (
+                              <div className="wf-copy-row">
+                                <input
+                                  type="password"
+                                  value={customSecretDraft}
+                                  placeholder="Paste whsec_... or provider secret"
+                                  autoComplete="off"
+                                  onChange={(e) => setCustomSecretDraft(e.target.value)}
+                                />
+                                <button
+                                  type="button"
+                                  className="wf-mini-btn wf-mini-btn-primary"
+                                  disabled={busyAction === "secret-set"}
+                                  onClick={handleSaveCustomSecret}
+                                >
+                                  Save
+                                </button>
+                              </div>
+                            )}
+
+                            {freshSecret && freshSecret.nodeId === node.id && (
+                              <div className="wf-field-group">
+                                <div className="wf-copy-row">
+                                  <code className="wf-code-line">{freshSecret.secret}</code>
+                                  <button type="button" className="wf-mini-btn" onClick={() => copy("secret", freshSecret.secret)}>
+                                    {copied === "secret" ? <Check size={12} /> : <Copy size={12} />}
+                                  </button>
+                                  <button type="button" className="wf-mini-btn" onClick={() => setFreshSecret(null)}>
+                                    Hide
+                                  </button>
+                                </div>
+                                <p className="wf-hint">Shown once. Copy this secret now because it cannot be viewed again.</p>
+                              </div>
+                            )}
+
+                            {notice && (
+                              <p className="wf-hint" style={notice.isError ? { color: "var(--danger)" } : undefined}>
+                                {notice.text}
+                              </p>
+                            )}
+
+                            <p className="wf-hint">
+                              {authMode === "standard"
+                                ? "Verifies Standard Webhooks headers (webhook-id, webhook-timestamp, webhook-signature) with a 5-minute window and 24-hour duplicate protection. Paste a provider secret (such as from Composio) or generate a whsec_ secret."
+                                : "Accepts Authorization: Bearer <secret>, X-Botkins-Secret, or HMAC X-Hub-Signature-256 / X-Botkins-Signature (sha256=hex)."}
+                            </p>
+                          </div>
                         )}
+
+                        <OutputFieldsEditor
+                          heading="Extract JSON fields (exact case)"
+                          fields={Array.isArray(node.config.fields) ? node.config.fields : []}
+                          onChange={(fields) => setConfig({ fields })}
+                          showPath
+                        />
                       </div>
-                      <OutputFieldsEditor
-                        heading="Extract JSON fields (exact case)"
-                        fields={Array.isArray(node.config.fields) ? node.config.fields : []}
-                        onChange={(fields) => setConfig({ fields })}
-                      />
-                    </div>
-                  )}
+                    );
+                  })()}
 
                   {node.triggerKind === "github" && (
                     <GithubTriggerSettings

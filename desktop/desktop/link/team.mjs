@@ -142,6 +142,7 @@ const POLICY = {
   workflowRespondApproval: ["today", "use"],
   workflowCancelRun: ["today", "manage"],
   workflowRotateWebhookSecret: "owner",
+  workflowSetWebhookSecret: "owner",
   workflowCredentialChoices: "owner",
   workflowExportText: ["today", "view"],
   workflowImportText: "owner",

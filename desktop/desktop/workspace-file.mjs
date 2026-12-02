@@ -9,7 +9,7 @@ const workspaceFields = new Set([
   "apps", "board", "bots", "channels", "chats", "claudeArtifacts", "frames", "mcpServers", "mediaPass", "panels",
   "hostDispatch", "nodeHost", "outgoingDispatches", "detachedQuestions", "pendingMessages", "proactive", "projects", "runs", "sections", "settings", "skills", "spaces", "tasks", "templates",
   "toolPolicies", "toolUsage",
-  "workflows", "workflowRuns", "workflowGithubActions", "workflowGithubCursors", "workflowGithubDeliveries", "workflowGithubRuns", "workflowGithubSeen",
+  "workflows", "workflowRuns", "workflowWebhookSeen", "workflowGithubActions", "workflowGithubCursors", "workflowGithubDeliveries", "workflowGithubRuns", "workflowGithubSeen",
   "githubAgent",
 ]);
 const projectFields = new Set([

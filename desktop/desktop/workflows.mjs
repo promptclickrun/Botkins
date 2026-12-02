@@ -14,6 +14,7 @@ import { collectChatSurfaces, detachPromotedA2uiSurface } from "./a2ui-host.mjs"
 import {
   NODE_KINDS,
   TRIGGER_KINDS,
+  WEBHOOK_AUTH_MODES,
   WORKFLOW_EXTERNAL_TRIGGER_KINDS,
   MAX_WORKFLOW_CREDENTIALS,
   OUTPUT_DESTINATIONS,
@@ -70,6 +71,11 @@ import { exportWorkflow, parseImportedWorkflow } from "./workflow-port.mjs";
 
 const MAX_RUNS = 200;
 const MAX_WEBHOOK_BYTES = 64 * 1024;
+const WEBHOOK_TIMESTAMP_TOLERANCE_SEC = 300;
+const WEBHOOK_IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_WEBHOOK_SEEN = 1000;
+const MAX_WEBHOOK_SECRET_LEN = 512;
+const MAX_WEBHOOK_SIGNATURES = 16;
 const ACTIVE_STATUSES = new Set(["running", "waiting_approval"]);
 const FINAL_STEP_STATUSES = new Set(["completed", "failed", "skipped", "rejected"]);
 const GOAL_CATEGORIES = ["health", "relationships", "finance", "career", "interests", "productivity", "other"];
@@ -123,6 +129,121 @@ function safeEqual(a, b) {
   const bb = Buffer.from(b);
   if (ba.length !== bb.length) return false;
   return timingSafeEqual(ba, bb);
+}
+
+function generateWebhookSecret(authMode = "standard") {
+  // Standard Webhooks uses whsec_<base64>; 24 random bytes encode cleanly to 32 base64 chars with no padding.
+  return "whsec_" + randomBytes(24).toString(authMode === "legacy" ? "hex" : "base64");
+}
+
+function validateWebhookSecretInput(secret) {
+  if (typeof secret !== "string") throw new Error("Webhook secret must be a non-empty string.");
+  const trimmed = secret.trim();
+  if (!trimmed) throw new Error("Webhook secret cannot be empty.");
+  if (trimmed.length > MAX_WEBHOOK_SECRET_LEN) {
+    throw new Error(`Webhook secret is too long (max ${MAX_WEBHOOK_SECRET_LEN} characters).`);
+  }
+  if (/[\r\n\0]/.test(trimmed)) {
+    throw new Error("Webhook secret must not contain line breaks or control characters.");
+  }
+  return trimmed;
+}
+
+function decodeStandardWebhookSecret(secret) {
+  const trimmed = String(secret || "").trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("whsec_")) {
+    const rest = trimmed.slice("whsec_".length);
+    if (!rest) return null;
+    const normalized = rest.replace(/-/g, "+").replace(/_/g, "/");
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(normalized)) return null;
+    const buf = Buffer.from(normalized, "base64");
+    return buf.length > 0 ? buf : null;
+  }
+  // Provider-issued secrets without a whsec_ prefix are used as UTF-8 key bytes.
+  return Buffer.from(trimmed, "utf8");
+}
+
+function verifyStandardWebhook({ hdr, bodyBuf, secret, nowMs }) {
+  const webhookId = (hdr["webhook-id"] || "").trim();
+  const tsRaw = (hdr["webhook-timestamp"] || "").trim();
+  const sigHeader = (hdr["webhook-signature"] || "").trim();
+  if (!webhookId || !tsRaw || !sigHeader) {
+    return { ok: false, error: "Missing Standard Webhooks signature headers." };
+  }
+  if (!/^\d+$/.test(tsRaw)) {
+    return { ok: false, error: "Invalid webhook timestamp." };
+  }
+  const tsSec = Number(tsRaw);
+  if (!Number.isSafeInteger(tsSec)) {
+    return { ok: false, error: "Invalid webhook timestamp." };
+  }
+  const nowSec = Math.floor(nowMs / 1000);
+  if (Math.abs(nowSec - tsSec) > WEBHOOK_TIMESTAMP_TOLERANCE_SEC) {
+    return { ok: false, error: "Webhook timestamp outside tolerance." };
+  }
+  const keyBytes = decodeStandardWebhookSecret(secret);
+  if (!keyBytes) {
+    return { ok: false, error: "Webhook secret is not valid." };
+  }
+  const prefix = Buffer.from(`${webhookId}.${tsRaw}.`, "utf8");
+  const expected = createHmac("sha256", keyBytes).update(prefix).update(bodyBuf).digest("base64");
+  const parts = sigHeader.split(/\s+/).slice(0, MAX_WEBHOOK_SIGNATURES);
+  for (const part of parts) {
+    const comma = part.indexOf(",");
+    if (comma <= 0) continue;
+    const version = part.slice(0, comma);
+    const sig = part.slice(comma + 1);
+    if (version !== "v1" || !sig) continue;
+    if (safeEqual(sig, expected)) {
+      return { ok: true, webhookId };
+    }
+  }
+  return { ok: false, error: "Invalid webhook signature." };
+}
+
+function extractWebhookEventType(parsedJson) {
+  if (!parsedJson || typeof parsedJson !== "object" || Array.isArray(parsedJson)) return null;
+  const candidates = [
+    parsedJson.metadata && typeof parsedJson.metadata === "object" ? parsedJson.metadata.trigger_slug : null,
+    parsedJson.event_type,
+    parsedJson.type,
+    parsedJson.event,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
+  }
+  return null;
+}
+
+function normalizeWebhookFields(rawFields) {
+  if (!Array.isArray(rawFields)) return [];
+  const out = [];
+  for (const raw of rawFields) {
+    if (typeof raw === "string") {
+      const trimmed = raw.trim();
+      if (!trimmed) continue;
+      out.push({ name: trimmed, path: trimmed, type: "string" });
+      continue;
+    }
+    if (!raw || typeof raw !== "object") continue;
+    const name = clampStr(raw.name, 64);
+    if (!name) continue;
+    const path = clampStr(raw.path, 160);
+    const type = ["string", "number", "boolean"].includes(raw.type) ? raw.type : "string";
+    const description = clampStr(raw.description, 200);
+    const choices = Array.isArray(raw.choices)
+      ? raw.choices.map((c) => clampStr(String(c ?? ""), 80)).filter(Boolean)
+      : undefined;
+    out.push({
+      name,
+      type,
+      ...(path && path !== name ? { path } : {}),
+      ...(description ? { description } : {}),
+      ...(choices?.length ? { choices } : {}),
+    });
+  }
+  return out;
 }
 
 /** Auto-places nodes cleanly in columns from left (triggers) to right (outputs) when positions are missing. */
@@ -793,8 +914,25 @@ export class Workflows {
 
     this.ensureState();
     this.migrateDeprecatedGithubMentionHandles();
+    this.migrateLegacyWebhookTriggers();
     this.loadGithubCursorsFromState();
     this.bindEvents();
+  }
+
+  /** Migrates saved webhook triggers without an explicit authMode to `legacy` so existing integrations keep working. */
+  migrateLegacyWebhookTriggers() {
+    let changed = false;
+    for (const wf of this.ws.state.workflows ?? []) {
+      for (const node of wf?.nodes ?? []) {
+        if (node?.kind !== "trigger" || node.triggerKind !== "webhook") continue;
+        node.config ??= {};
+        if (!node.config.authMode) {
+          node.config.authMode = "legacy";
+          changed = true;
+        }
+      }
+    }
+    if (changed) this.ws.save();
   }
 
   /** Wires a dynamic GitHub App installation token provider (from the relay WebSocket) into output steps. */
@@ -1045,6 +1183,9 @@ export class Workflows {
   ensureState() {
     this.ws.state.workflows ??= [];
     this.ws.state.workflowRuns ??= [];
+    if (!this.ws.state.workflowWebhookSeen || typeof this.ws.state.workflowWebhookSeen !== "object" || Array.isArray(this.ws.state.workflowWebhookSeen)) {
+      this.ws.state.workflowWebhookSeen = {};
+    }
     ensureGithubWorkflowStores(this.ws.state);
   }
 
@@ -1103,6 +1244,7 @@ export class Workflows {
   normalizeGraph(rawNodes, rawEdges, existingNodes = [], { by = "owner" } = {}) {
     const prevById = new Map(existingNodes.map((n) => [n.id, n]));
     const bots = this.ws.state.bots ?? [];
+    const pendingWebhookSecrets = new Map();
 
     const nodes = (Array.isArray(rawNodes) ? rawNodes : []).map((raw) => {
       const id = clampStr(raw?.id, 80) || "n_" + randomUUID().slice(0, 8);
@@ -1154,13 +1296,26 @@ export class Workflows {
       }
 
       if (node.kind === "trigger" && node.triggerKind === "webhook") {
-        // Preserve existing routeId and vault secretRef unless explicitly replaced via rotateWebhookSecret.
-        const routeId = clampStr(cfg.routeId, 64) || prev?.config?.routeId || randomBytes(12).toString("hex");
-        const secretRef = prev?.config?.secretRef || (typeof cfg.secretRef === "string" && cfg.secretRef.startsWith("vault:") ? cfg.secretRef : null);
-        delete node.config.secret;
-        node.config.routeId = routeId;
-        if (secretRef) node.config.secretRef = secretRef;
-        node.config.hasSecret = !!secretRef;
+        // Preserve existing routeId or generate a >=96-bit unguessable routeId (128 bits).
+        const prevWebhook = prev?.kind === "trigger" && prev?.triggerKind === "webhook" ? prev : null;
+        const routeId = prevWebhook?.config?.routeId || randomBytes(16).toString("hex");
+        const secretRef =
+          prevWebhook?.config?.secretRef ||
+          (typeof cfg.secretRef === "string" && cfg.secretRef.startsWith("vault:") ? cfg.secretRef : null);
+        const rawProvidedSecret = typeof cfg.secret === "string" ? cfg.secret.trim() : "";
+        if (rawProvidedSecret) {
+          pendingWebhookSecrets.set(node.id, validateWebhookSecretInput(rawProvidedSecret));
+        }
+        const rawAuthMode = typeof cfg.authMode === "string" ? cfg.authMode.trim() : "";
+        const authMode = rawAuthMode || prevWebhook?.config?.authMode || (prevWebhook ? "legacy" : "standard");
+        const fields = normalizeWebhookFields(cfg.fields);
+        node.config = {
+          routeId,
+          authMode,
+          ...(fields.length ? { fields } : {}),
+          ...(secretRef ? { secretRef } : {}),
+          hasSecret: !!(secretRef || rawProvidedSecret),
+        };
       }
 
       if (node.kind === "trigger" && node.triggerKind === "github") {
@@ -1241,7 +1396,7 @@ export class Workflows {
       }));
 
     autoLayoutNodes(nodes, edges);
-    return { nodes, edges };
+    return { nodes, edges, pendingWebhookSecrets };
   }
 
   /** Creates a new workflow. `strictFields: true` rejects missing/ambiguous/partial fields (used by bot tools). */
@@ -1249,7 +1404,7 @@ export class Workflows {
     const name = clampStr(data?.name, 80);
     if (!name) throw new Error("Workflow name is required.");
     const now = Date.now();
-    const { nodes, edges } = this.normalizeGraph(data?.nodes ?? [], data?.edges ?? [], [], { by });
+    const { nodes, edges, pendingWebhookSecrets } = this.normalizeGraph(data?.nodes ?? [], data?.edges ?? [], [], { by });
     const wf = {
       id: randomUUID(),
       name,
@@ -1265,7 +1420,8 @@ export class Workflows {
     const check = validateWorkflow(wf, { strictFields });
     if (!check.valid) throw new Error(check.errors.join(" "));
 
-    // Ensure every webhook trigger has a vault-backed secret ready on creation if vault is available.
+    this.applyPendingWebhookSecrets(wf, pendingWebhookSecrets);
+    // Ensure every authenticated webhook trigger has a vault-backed secret ready on creation if vault is available.
     this.ensureWebhookSecrets(wf);
 
     this.all.unshift(wf);
@@ -1283,7 +1439,7 @@ export class Workflows {
     const graph =
       patch?.nodes !== undefined || patch?.edges !== undefined
         ? this.normalizeGraph(patch.nodes ?? wf.nodes, patch.edges ?? wf.edges, wf.nodes, { by })
-        : { nodes: wf.nodes, edges: wf.edges };
+        : { nodes: wf.nodes, edges: wf.edges, pendingWebhookSecrets: new Map() };
 
     const candidate = {
       ...wf,
@@ -1296,6 +1452,8 @@ export class Workflows {
 
     const check = validateWorkflow(candidate, { strictFields });
     if (!check.valid) throw new Error(check.errors.join(" "));
+
+    this.applyPendingWebhookSecrets(candidate, graph.pendingWebhookSecrets);
 
     wf.name = candidate.name;
     wf.description = candidate.description;
@@ -1317,11 +1475,31 @@ export class Workflows {
     return sanitizeWorkflow(wf);
   }
 
+  applyPendingWebhookSecrets(wf, pendingWebhookSecrets) {
+    if (!pendingWebhookSecrets || pendingWebhookSecrets.size === 0) return;
+    if (!this.ws.vault || this.ws.vault.locked) throw new Error("Credential vault is unavailable.");
+    for (const [nodeId, secretValue] of pendingWebhookSecrets.entries()) {
+      const node = wf.nodes.find((n) => n.id === nodeId && n.kind === "trigger" && n.triggerKind === "webhook");
+      if (!node) continue;
+      if (node.config.secretRef) {
+        try {
+          this.ws.vault.remove(node.config.secretRef);
+        } catch {}
+      }
+      node.config.secretRef = this.ws.vault.put(secretValue, {
+        label: `Webhook · ${wf.name}`,
+        kind: "workflow-webhook",
+        owner: "workflow:" + wf.id,
+      });
+      node.config.hasSecret = true;
+    }
+  }
+
   ensureWebhookSecrets(wf) {
     if (!this.ws.vault || this.ws.vault.locked) return;
     for (const node of wf.nodes) {
-      if (node.kind === "trigger" && node.triggerKind === "webhook" && !node.config.secretRef) {
-        const secret = "whsec_" + randomBytes(24).toString("hex");
+      if (node.kind === "trigger" && node.triggerKind === "webhook" && node.config.authMode !== "none" && !node.config.secretRef) {
+        const secret = generateWebhookSecret(node.config.authMode || "standard");
         const ref = this.ws.vault.put(secret, {
           label: `Webhook · ${wf.name}`,
           kind: "workflow-webhook",
@@ -1333,19 +1511,68 @@ export class Workflows {
     }
   }
 
+  /** Sets a webhook trigger's authMode (`standard`, `none`, or `legacy`) without disturbing unrelated steps. */
+  setWebhookAuthMode(workflowId, nodeId, authMode) {
+    if (!WEBHOOK_AUTH_MODES.includes(authMode)) {
+      throw new Error(`Webhook authMode must be one of: ${WEBHOOK_AUTH_MODES.join(", ")}.`);
+    }
+    const wf = this.get(workflowId);
+    const node = wf.nodes.find((n) => n.id === nodeId && n.kind === "trigger" && n.triggerKind === "webhook");
+    if (!node) throw new Error("Webhook trigger node not found.");
+    node.config ??= {};
+    node.config.routeId ||= randomBytes(16).toString("hex");
+    node.config.authMode = authMode;
+    this.ensureWebhookSecrets(wf);
+    wf.updatedAt = Date.now();
+    this.ws.save();
+    return {
+      ok: true,
+      workflowId: wf.id,
+      name: wf.name,
+      nodeId: node.id,
+      routeId: node.config.routeId,
+      authMode: node.config.authMode,
+      hasSecret: Boolean(node.config.secretRef),
+    };
+  }
+
+  /** Stores a user- or provider-supplied webhook secret in the vault without echoing it back. */
+  setWebhookSecret(workflowId, nodeId, secret) {
+    const wf = this.get(workflowId);
+    const node = wf.nodes.find((n) => n.id === nodeId && n.kind === "trigger" && n.triggerKind === "webhook");
+    if (!node) throw new Error("Webhook trigger node not found.");
+    if (!this.ws.vault || this.ws.vault.locked) throw new Error("Credential vault is unavailable.");
+    const cleaned = validateWebhookSecretInput(secret);
+    if (node.config.secretRef) {
+      try {
+        this.ws.vault.remove(node.config.secretRef);
+      } catch {}
+    }
+    node.config.routeId ||= randomBytes(16).toString("hex");
+    node.config.secretRef = this.ws.vault.put(cleaned, {
+      label: `Webhook · ${wf.name}`,
+      kind: "workflow-webhook",
+      owner: "workflow:" + wf.id,
+    });
+    node.config.hasSecret = true;
+    wf.updatedAt = Date.now();
+    this.ws.save();
+    return { ok: true, routeId: node.config.routeId, hasSecret: true };
+  }
+
   /** Generates a fresh webhook secret in the vault and returns the plaintext once for the person to copy. */
   rotateWebhookSecret(workflowId, nodeId) {
     const wf = this.get(workflowId);
     const node = wf.nodes.find((n) => n.id === nodeId && n.kind === "trigger" && n.triggerKind === "webhook");
     if (!node) throw new Error("Webhook trigger node not found.");
     if (!this.ws.vault || this.ws.vault.locked) throw new Error("Credential vault is unavailable.");
-    const secret = "whsec_" + randomBytes(24).toString("hex");
+    const secret = generateWebhookSecret(node.config.authMode || "standard");
     if (node.config.secretRef) {
       try {
         this.ws.vault.remove(node.config.secretRef);
       } catch {}
     }
-    node.config.routeId ||= randomBytes(12).toString("hex");
+    node.config.routeId ||= randomBytes(16).toString("hex");
     node.config.secretRef = this.ws.vault.put(secret, {
       label: `Webhook · ${wf.name}`,
       kind: "workflow-webhook",
@@ -1392,12 +1619,25 @@ export class Workflows {
   /** Deletes a workflow and its vault-owned webhook secrets. */
   remove(id) {
     const wf = this.get(id);
-    if (this.ws.vault && !this.ws.vault.locked) {
-      for (const node of wf.nodes) {
-        if (node.config?.secretRef) {
-          try {
-            this.ws.vault.remove(node.config.secretRef);
-          } catch {}
+    this.ensureState();
+    const removedRoutes = new Set();
+    for (const node of wf.nodes) {
+      if (node.kind === "trigger" && node.triggerKind === "webhook" && node.config?.routeId) {
+        removedRoutes.add(node.config.routeId + ":");
+      }
+      if (this.ws.vault && !this.ws.vault.locked && node.config?.secretRef) {
+        try {
+          this.ws.vault.remove(node.config.secretRef);
+        } catch {}
+      }
+    }
+    if (removedRoutes.size && this.ws.state.workflowWebhookSeen) {
+      for (const key of Object.keys(this.ws.state.workflowWebhookSeen)) {
+        for (const prefix of removedRoutes) {
+          if (key.startsWith(prefix)) {
+            delete this.ws.state.workflowWebhookSeen[key];
+            break;
+          }
         }
       }
     }
@@ -2373,11 +2613,30 @@ export class Workflows {
     }
   }
 
+  pruneWebhookSeen(nowMs) {
+    this.ensureState();
+    const seen = this.ws.state.workflowWebhookSeen;
+    for (const [key, ts] of Object.entries(seen)) {
+      if (typeof ts !== "number" || nowMs - ts >= WEBHOOK_IDEMPOTENCY_TTL_MS) {
+        delete seen[key];
+      }
+    }
+    const keys = Object.keys(seen);
+    if (keys.length > MAX_WEBHOOK_SEEN) {
+      keys.sort((a, b) => seen[a] - seen[b]);
+      for (const key of keys.slice(0, keys.length - MAX_WEBHOOK_SEEN)) {
+        delete seen[key];
+      }
+    }
+    return seen;
+  }
+
   /**
-   * Handles incoming local webhook HTTP requests (`POST /botkins/v1/webhooks/:routeId`).
-   * Enforces 64KB max body, per-workflow secret stored in vault, and case-sensitive declared JSON fields.
+   * Handles incoming webhook HTTP requests (`POST /botkins/v1/webhooks/:routeId`).
+   * Enforces 64KB max body, one authMode per trigger (`standard`, `none`, `legacy`),
+   * 24h webhook-id idempotency, and nested declared JSON field extraction.
    */
-  handleWebhook(routeId, { method = "POST", headers = {}, rawBody = "" } = {}) {
+  handleWebhook(routeId, { method = "POST", headers = {}, rawBody = "", now = Date.now() } = {}) {
     const bodyBuf = Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(String(rawBody ?? ""), "utf8");
     if (bodyBuf.length > MAX_WEBHOOK_BYTES) {
       return { status: 413, body: { error: "Payload too large (max 64 KB)." } };
@@ -2400,30 +2659,56 @@ export class Workflows {
       return { status: 409, body: { error: "Workflow is paused." } };
     }
 
-    const expectedSecret = matchNode.config?.secretRef ? this.ws.vault?.get(matchNode.config.secretRef) : null;
-    if (!expectedSecret) {
-      return { status: 401, body: { error: "Webhook secret is not configured." } };
-    }
-
     // Normalize header keys to lowercase
     const hdr = {};
     for (const [k, v] of Object.entries(headers ?? {})) {
       hdr[k.toLowerCase()] = Array.isArray(v) ? v[0] : String(v ?? "");
     }
 
-    const authHeader = hdr["authorization"] || "";
-    const bearer = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
-    const direct = hdr["x-botkins-secret"] || "";
-    const sigHeader = hdr["x-hub-signature-256"] || hdr["x-botkins-signature"] || "";
-    const expectedHmac = "sha256=" + createHmac("sha256", expectedSecret).update(bodyBuf).digest("hex");
+    const authMode = WEBHOOK_AUTH_MODES.includes(matchNode.config?.authMode) ? matchNode.config.authMode : "legacy";
+    const nowMs = typeof now === "number" && Number.isFinite(now) ? now : Date.now();
+    let headerWebhookId = (hdr["webhook-id"] || "").trim();
 
-    const authorized =
-      (bearer && safeEqual(bearer, expectedSecret)) ||
-      (direct && safeEqual(direct, expectedSecret)) ||
-      (sigHeader && safeEqual(sigHeader.trim(), expectedHmac));
+    if (authMode === "standard") {
+      const expectedSecret = matchNode.config?.secretRef ? this.ws.vault?.get(matchNode.config.secretRef) : null;
+      if (!expectedSecret) {
+        return { status: 401, body: { error: "Webhook secret is not configured." } };
+      }
+      const verified = verifyStandardWebhook({ hdr, bodyBuf, secret: expectedSecret, nowMs });
+      if (!verified.ok) {
+        return { status: 401, body: { error: verified.error } };
+      }
+      headerWebhookId = verified.webhookId;
+    } else if (authMode === "legacy") {
+      const expectedSecret = matchNode.config?.secretRef ? this.ws.vault?.get(matchNode.config.secretRef) : null;
+      if (!expectedSecret) {
+        return { status: 401, body: { error: "Webhook secret is not configured." } };
+      }
+      const authHeader = hdr["authorization"] || "";
+      const bearer = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
+      const direct = hdr["x-botkins-secret"] || "";
+      const sigHeader = hdr["x-hub-signature-256"] || hdr["x-botkins-signature"] || "";
+      const expectedHmac = "sha256=" + createHmac("sha256", expectedSecret).update(bodyBuf).digest("hex");
 
-    if (!authorized) {
-      return { status: 401, body: { error: "Unauthorized webhook secret." } };
+      const authorized =
+        (bearer && safeEqual(bearer, expectedSecret)) ||
+        (direct && safeEqual(direct, expectedSecret)) ||
+        (sigHeader && safeEqual(sigHeader.trim(), expectedHmac));
+
+      if (!authorized) {
+        return { status: 401, body: { error: "Unauthorized webhook secret." } };
+      }
+    }
+
+    // Drop duplicate webhook-id deliveries within 24h after authentication succeeds.
+    if (headerWebhookId) {
+      const seen = this.pruneWebhookSeen(nowMs);
+      const dedupKey = `${routeId}:${headerWebhookId.slice(0, 200)}`;
+      if (typeof seen[dedupKey] === "number" && nowMs - seen[dedupKey] < WEBHOOK_IDEMPOTENCY_TTL_MS) {
+        return { status: 200, body: { ok: true, duplicate: true, webhookId: headerWebhookId } };
+      }
+      seen[dedupKey] = nowMs;
+      this.pruneWebhookSeen(nowMs);
     }
 
     const rawText = bodyBuf.toString("utf8");
@@ -2436,17 +2721,24 @@ export class Workflows {
       }
     }
 
+    const resolvedWebhookId =
+      headerWebhookId || (parsedJson && typeof parsedJson.id === "string" && parsedJson.id.trim() ? parsedJson.id.trim() : "");
+    const resolvedEventType = extractWebhookEventType(parsedJson);
+
     const payload = {
       body: rawText,
       payload: parsedJson !== null ? JSON.stringify(parsedJson, null, 2) : rawText,
       method: String(method).toUpperCase(),
-      received_at: new Date().toISOString(),
+      received_at: new Date(nowMs).toISOString(),
+      ...(resolvedWebhookId ? { webhook_id: resolvedWebhookId } : {}),
+      ...(resolvedEventType ? { event_type: resolvedEventType } : {}),
     };
 
-    // Extract declared webhook fields with exact case-sensitive key matching.
+    // Extract declared webhook fields with exact case-sensitive matching, supporting nested dot paths.
     const declaredFields = Array.isArray(matchNode.config?.fields) ? matchNode.config.fields : [];
     if (parsedJson && typeof parsedJson === "object") {
-      for (const spec of declaredFields) {
+      for (const rawSpec of declaredFields) {
+        const spec = typeof rawSpec === "string" ? { name: rawSpec.trim(), path: rawSpec.trim() } : rawSpec;
         if (!spec?.name) continue;
         const val = lookupField(parsedJson, spec.path || spec.name);
         if (val !== undefined) payload[spec.name] = val;
@@ -3284,7 +3576,7 @@ export class Workflows {
         config: {
           type: "object",
           description:
-            "Step config. Trigger(task): {event,toStatus,fromStatus,botName,taskId,titleContains}. Trigger(schedule): {cadence,time,days,cron,timezone}. Trigger(manual): {inputs}. Trigger(routine): {routineChatId,routineName,botId,onlyOnStatus}. Trigger(chat): {chatId,botId,mentionOnly,textContains}. Trigger(webhook): {fields}. Trigger(github): {repos,repo?,events,labels?,notBot?,firstTime?,titleContains?,baseBranch?,mentionHandles?,mentionHandle?,branch?,author?,pollMinutes?}. Events: issue.opened, issue.closed, issue.labeled, pr.opened, pr.updated, pr.reviewRequested, pr.reviewSubmitted, pr.checksFailed, pr.merged, comment, mention, assigned (legacy names migrated automatically). Trigger(channel): {channel,connection,conversation,sender,isDirect,mentionsBot,textContains}. Agent: {botName,botId,prompt,outputKey,outputFields}. Model: {model,prompt,outputKey,outputFields}. Condition: {expression,match,rules}. Approval: {message,noteField}. Output: {destination,chatId,botName,title,template,category,card,a2ui,action,repository,sameRepository,item,sameItem,body,labels,labelsFrom,assignees,reviewers,person,stateReason}. Destination 'github' supports actions: comment, label.add, label.remove, assign, review.request, review.approve, review.changes, close, reopen, issue.create. Optional card (chat destination only, {{field}} templates): {title,subtitle?,needsYou?,body?,fields?,link?,blocks?,dispatch?}. Optional a2ui (chat destination only, {{field}} templates in strings): array of A2UI v1.0 messages or {messages:[...],onAction?:'bot'|'resume'|'trigger',targetWorkflowId?,dispatch?}.",
+            "Step config. Trigger(task): {event,toStatus,fromStatus,botName,taskId,titleContains}. Trigger(schedule): {cadence,time,days,cron,timezone}. Trigger(manual): {inputs}. Trigger(routine): {routineChatId,routineName,botId,onlyOnStatus}. Trigger(chat): {chatId,botId,mentionOnly,textContains}. Trigger(webhook): {authMode?:'standard'|'none'|'legacy',secret?,fields?:[{name,path?,type?}]}. Trigger(github): {repos,repo?,events,labels?,notBot?,firstTime?,titleContains?,baseBranch?,mentionHandles?,mentionHandle?,branch?,author?,pollMinutes?}. Events: issue.opened, issue.closed, issue.labeled, pr.opened, pr.updated, pr.reviewRequested, pr.reviewSubmitted, pr.checksFailed, pr.merged, comment, mention, assigned (legacy names migrated automatically). Trigger(channel): {channel,connection,conversation,sender,isDirect,mentionsBot,textContains}. Agent: {botName,botId,prompt,outputKey,outputFields}. Model: {model,prompt,outputKey,outputFields}. Condition: {expression,match,rules}. Approval: {message,noteField}. Output: {destination,chatId,botName,title,template,category,card,a2ui,action,repository,sameRepository,item,sameItem,body,labels,labelsFrom,assignees,reviewers,person,stateReason}. Destination 'github' supports actions: comment, label.add, label.remove, assign, review.request, review.approve, review.changes, close, reopen, issue.create. Optional card (chat destination only, {{field}} templates): {title,subtitle?,needsYou?,body?,fields?,link?,blocks?,dispatch?}. Optional a2ui (chat destination only, {{field}} templates in strings): array of A2UI v1.0 messages or {messages:[...],onAction?:'bot'|'resume'|'trigger',targetWorkflowId?,dispatch?}.",
         },
       },
       required: ["id", "kind"],
@@ -3321,7 +3613,7 @@ export class Workflows {
     };
 
     const WORKFLOW_CREATE_FULL_DESC =
-      "Create an event-based Workflow graph and show it live on the Routines › Workflows canvas. Rejects invalid graphs or broken/ambiguous {{field}} references; trigger fields are fixed per trigger kind (task: id,title,bot,from,to,result,problem,priority; schedule: local_date,local_time,weekday,run_time,timezone; manual: run_time,triggered_by; routine: routine_id,routine_name,bot,status,result,run_id,finished_at; chat: chat_id,chat_title,bot,sender,text,time; webhook: body,payload,method,received_at; github: event,repository,number,pull_request,title,body,url,state,author,sender,author_association,labels,added_label,assignees,base_branch,head_branch,head_sha,merged,review_state,review_body,comment_body,comment_url,check_conclusion,mention; channel: channel,connection,conversation,sender,text,isDirect,mentionsBot).";
+      "Create an event-based Workflow graph and show it live on the Routines › Workflows canvas. Rejects invalid graphs or broken/ambiguous {{field}} references; trigger fields are fixed per trigger kind (task: id,title,bot,from,to,result,problem,priority; schedule: local_date,local_time,weekday,run_time,timezone; manual: run_time,triggered_by; routine: routine_id,routine_name,bot,status,result,run_id,finished_at; chat: chat_id,chat_title,bot,sender,text,time; webhook: body,payload,method,received_at,webhook_id,event_type; github: event,repository,number,pull_request,title,body,url,state,author,sender,author_association,labels,added_label,assignees,base_branch,head_branch,head_sha,merged,review_state,review_body,comment_body,comment_url,check_conclusion,mention; channel: channel,connection,conversation,sender,text,isDirect,mentionsBot).";
     const WORKFLOW_CREATE_EXAMPLES = [
       {
         name: "Triage new GitHub issues",
