@@ -1,0 +1,305 @@
+{
+  "format": "botkins.a2ui-recipe",
+  "schemaVersion": 1,
+  "protocolVersion": "1.0",
+  "id": "botkins/purchase-complete",
+  "version": "1.0.0",
+  "title": "Purchase Complete",
+  "description": "Order confirmation receipt showing purchased items, payment summary, shipping destination, and estimated arrival dates.",
+  "author": {
+    "id": "botkins",
+    "name": "Botkins"
+  },
+  "tags": ["shopping", "purchase", "receipt", "delivery"],
+  "minCatalogVersion": 1,
+  "dataSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "merchant": { "type": "string", "minLength": 1, "maxLength": 80 },
+      "orderNumber": { "type": "string", "minLength": 1, "maxLength": 48 },
+      "statusLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+      "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+      "arrivalSummary": { "type": "string", "minLength": 1, "maxLength": 120 },
+      "totalPaid": { "type": "string", "minLength": 1, "maxLength": 32 },
+      "receiptLines": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 4,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "label": { "type": "string", "minLength": 1, "maxLength": 48 },
+            "value": { "type": "string", "minLength": 1, "maxLength": 64 }
+          },
+          "required": ["label", "value"]
+        }
+      },
+      "estimatedArrivalWindow": { "type": "string", "minLength": 1, "maxLength": 64 },
+      "shippingMethod": { "type": "string", "minLength": 1, "maxLength": 96 },
+      "arrivalConfidence": { "type": "string", "minLength": 1, "maxLength": 48 },
+      "shippingCity": { "type": "string", "minLength": 1, "maxLength": 64 },
+      "shippingAddress": { "type": "string", "minLength": 1, "maxLength": 160 },
+      "deliveryStages": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 6,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": { "type": "string", "minLength": 1, "maxLength": 32 },
+            "label": { "type": "string", "minLength": 1, "maxLength": 40 },
+            "sublabel": { "type": "string", "maxLength": 64 },
+            "status": { "type": "string", "enum": ["idle", "running", "done", "failed"] },
+            "progress": { "type": "number", "minimum": 0, "maximum": 100 }
+          },
+          "required": ["id", "label", "status"]
+        }
+      },
+      "lineItems": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 25,
+        "items": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": { "type": "string", "minLength": 1, "maxLength": 120 }
+        }
+      },
+      "placedAt": { "type": "string", "minLength": 1, "maxLength": 80 },
+      "receiptNote": { "type": "string", "minLength": 1, "maxLength": 80 },
+      "notifyUpdates": { "type": "boolean" },
+      "receiptUrl": { "type": "string", "format": "uri", "maxLength": 512 }
+    },
+    "required": [
+      "merchant",
+      "orderNumber",
+      "statusLabel",
+      "title",
+      "arrivalSummary",
+      "totalPaid",
+      "receiptLines",
+      "estimatedArrivalWindow",
+      "shippingMethod",
+      "arrivalConfidence",
+      "shippingCity",
+      "shippingAddress",
+      "deliveryStages",
+      "lineItems",
+      "placedAt",
+      "receiptNote",
+      "notifyUpdates",
+      "receiptUrl"
+    ]
+  },
+  "components": [
+    {
+      "id": "root",
+      "component": "Column",
+      "children": [
+        "hero",
+        "arrival_metrics",
+        "delivery_stages",
+        "items_table",
+        "meta_divider",
+        "order_meta",
+        "notify_toggle",
+        "actions_row"
+      ]
+    },
+    {
+      "id": "hero",
+      "component": "HeroArtifact",
+      "variant": "receipt",
+      "tone": "sage",
+      "eyebrow": { "@path": "/merchant" },
+      "meta": { "@path": "/orderNumber" },
+      "badge": { "@path": "/statusLabel" },
+      "badgeTone": "positive",
+      "title": { "@path": "/title" },
+      "subtitle": { "@path": "/arrivalSummary" },
+      "value": { "@path": "/totalPaid" },
+      "items": { "@path": "/receiptLines" }
+    },
+    {
+      "id": "arrival_metrics",
+      "component": "Row",
+      "justify": "stretch",
+      "align": "stretch",
+      "children": ["metric_arrival", "metric_shipping"]
+    },
+    {
+      "id": "metric_arrival",
+      "component": "Metric",
+      "weight": 1,
+      "label": "Estimated arrival",
+      "value": { "@path": "/estimatedArrivalWindow" },
+      "note": { "@path": "/shippingMethod" },
+      "delta": { "@path": "/arrivalConfidence" },
+      "tone": "positive"
+    },
+    {
+      "id": "metric_shipping",
+      "component": "Metric",
+      "weight": 1,
+      "label": "Delivering to",
+      "value": { "@path": "/shippingCity" },
+      "note": { "@path": "/shippingAddress" },
+      "tone": "neutral"
+    },
+    {
+      "id": "delivery_stages",
+      "component": "PipelineStepper",
+      "title": "Delivery estimate",
+      "orientation": "horizontal",
+      "steps": { "@path": "/deliveryStages" }
+    },
+    {
+      "id": "items_table",
+      "component": "Table",
+      "title": "Order details",
+      "columns": ["Item", "Qty", "Price"],
+      "rows": { "@path": "/lineItems" },
+      "emptyText": "No items listed."
+    },
+    {
+      "id": "meta_divider",
+      "component": "Divider",
+      "axis": "horizontal"
+    },
+    {
+      "id": "order_meta",
+      "component": "Row",
+      "justify": "spaceBetween",
+      "align": "center",
+      "children": ["placed_at_text", "receipt_note_text"]
+    },
+    {
+      "id": "placed_at_text",
+      "component": "Text",
+      "variant": "caption",
+      "text": { "@path": "/placedAt" }
+    },
+    {
+      "id": "receipt_note_text",
+      "component": "Text",
+      "variant": "caption",
+      "text": { "@path": "/receiptNote" }
+    },
+    {
+      "id": "notify_toggle",
+      "component": "CheckBox",
+      "label": "Notify me when it ships and on delivery day",
+      "value": { "@path": "/notifyUpdates" }
+    },
+    {
+      "id": "actions_row",
+      "component": "Row",
+      "justify": "start",
+      "align": "center",
+      "children": ["track_btn", "receipt_btn", "done_btn"]
+    },
+    {
+      "id": "track_btn",
+      "component": "Button",
+      "variant": "default",
+      "child": "track_btn_label",
+      "action": {
+        "event": {
+          "name": "track_purchase",
+          "userMessage": "Check shipment status for this order.",
+          "context": {
+            "merchant": { "@path": "/merchant" },
+            "orderNumber": { "@path": "/orderNumber" },
+            "estimatedArrivalWindow": { "@path": "/estimatedArrivalWindow" },
+            "notifyUpdates": { "@path": "/notifyUpdates" }
+          }
+        }
+      }
+    },
+    {
+      "id": "track_btn_label",
+      "component": "Text",
+      "variant": "body",
+      "text": "Track shipment"
+    },
+    {
+      "id": "receipt_btn",
+      "component": "Button",
+      "variant": "borderless",
+      "child": "receipt_btn_label",
+      "action": {
+        "functionCall": {
+          "@call": "openUrl",
+          "args": {
+            "url": { "@path": "/receiptUrl" }
+          }
+        }
+      }
+    },
+    {
+      "id": "receipt_btn_label",
+      "component": "Text",
+      "variant": "body",
+      "text": "View receipt"
+    },
+    {
+      "id": "done_btn",
+      "component": "Button",
+      "variant": "primary",
+      "child": "done_btn_label",
+      "action": {
+        "event": {
+          "name": "acknowledge_purchase",
+          "userMessage": "Got it, thanks for confirming this order.",
+          "context": {
+            "merchant": { "@path": "/merchant" },
+            "orderNumber": { "@path": "/orderNumber" }
+          }
+        }
+      }
+    },
+    {
+      "id": "done_btn_label",
+      "component": "Text",
+      "variant": "body",
+      "text": "Got it"
+    }
+  ],
+  "sampleData": {
+    "merchant": "Fieldcraft Supply",
+    "orderNumber": "Order #FC-88412",
+    "statusLabel": "Confirmed",
+    "title": "Purchase complete · 2 items",
+    "arrivalSummary": "Est. arrival Fri, Dec 5 to Mon, Dec 8",
+    "totalPaid": "$148.50",
+    "receiptLines": [
+      { "label": "Subtotal", "value": "$134.00" },
+      { "label": "Shipping (UPS Ground)", "value": "$4.95" },
+      { "label": "Tax", "value": "$9.55" },
+      { "label": "Paid with", "value": "Visa •••• 4242" }
+    ],
+    "estimatedArrivalWindow": "Dec 5 to Dec 8",
+    "shippingMethod": "UPS Ground · 3 to 5 business days",
+    "arrivalConfidence": "On schedule",
+    "shippingCity": "Portland, OR",
+    "shippingAddress": "742 Maple Ave, Portland, OR 97205",
+    "deliveryStages": [
+      { "id": "ordered", "label": "Ordered", "sublabel": "Dec 2", "status": "done", "progress": 100 },
+      { "id": "preparing", "label": "Preparing", "sublabel": "Est. Dec 3", "status": "running", "progress": 35 },
+      { "id": "shipped", "label": "Shipped", "sublabel": "UPS Ground", "status": "idle", "progress": 0 },
+      { "id": "arrives", "label": "Arrives", "sublabel": "Est. Dec 5-8", "status": "idle", "progress": 0 }
+    ],
+    "lineItems": [
+      ["Insulated Pour-Over Kettle (0.9L, Matte Black)", "1", "$98.00"],
+      ["Unbleached Cone Paper Filters (100 pack)", "2", "$36.00"]
+    ],
+    "placedAt": "Placed Dec 2, 2026 at 5:28 PM CT",
+    "receiptNote": "Confirmation emailed",
+    "notifyUpdates": true,
+    "receiptUrl": "https://example.org/orders/FC-88412"
+  }
+}
