@@ -3,13 +3,16 @@ import {
   anchorIndexToTickIndex,
   computeRailLayout,
   computeTickMetrics,
+  createTimelineVisibilityController,
   DESKTOP_WAVE_CONFIG,
   extractTimelineAnchors,
   formatTimelineTimestamp,
   pointerYToTickPosition,
   resolveActiveAnchorIndex,
   sampleTimelineTicks,
+  TIMELINE_IDLE_HIDE_MS,
   type TimelineAnchor,
+  type TimelineVisibilityController,
 } from "./scrollTimelineModel";
 import type { Message } from "./types";
 import "./scroll-timeline.css";
@@ -23,6 +26,19 @@ type ScrollTimelineProps = {
 };
 
 const POPOVER_EDGE_PAD = 28;
+const SCROLL_KEYS = new Set(["PageUp", "PageDown", "ArrowUp", "ArrowDown", "Home", "End", " "]);
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  const tag = target.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+}
+
+function isInteractiveSpaceTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return !!target.closest("button, a[href], summary, [role='button'], [role='link'], [role='slider']");
+}
 
 export function ScrollTimeline({ chatId, messages, loadedFrom, scrollerRef, onJump }: ScrollTimelineProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -31,8 +47,17 @@ export function ScrollTimeline({ chatId, messages, loadedFrom, scrollerRef, onJu
   const [activeAnchorIndex, setActiveAnchorIndex] = useState(0);
   const [focusPos, setFocusPos] = useState<number | null>(null);
   const [keyboardFocused, setKeyboardFocused] = useState(false);
+  const [visible, setVisible] = useState(false);
   const draggingRef = useRef(false);
   const lastDragAnchorRef = useRef<number>(-1);
+  const visibilityRef = useRef<TimelineVisibilityController | null>(null);
+  if (!visibilityRef.current) {
+    visibilityRef.current = createTimelineVisibilityController({
+      idleMs: TIMELINE_IDLE_HIDE_MS,
+      onChange: setVisible,
+    });
+  }
+  const visibility = visibilityRef.current;
 
   const reducedMotion =
     typeof window !== "undefined" &&
@@ -40,6 +65,9 @@ export function ScrollTimeline({ chatId, messages, loadedFrom, scrollerRef, onJu
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   const anchors = useMemo(() => extractTimelineAnchors(messages, loadedFrom), [messages, loadedFrom]);
+  const hasRail = anchors.length >= 2;
+
+  useEffect(() => () => visibility.dispose(), [visibility]);
 
   // Measure the vertical room inside .messages-wrap between the header and the floating composer.
   useEffect(() => {
@@ -54,7 +82,7 @@ export function ScrollTimeline({ chatId, messages, loadedFrom, scrollerRef, onJu
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [anchors.length >= 2]);
+  }, [hasRail]);
 
   const layout = useMemo(() => computeRailLayout(anchors.length, availableHeight), [anchors.length, availableHeight]);
   const ticks = useMemo(() => sampleTimelineTicks(anchors, layout.maxTicks), [anchors, layout.maxTicks]);
@@ -82,7 +110,7 @@ export function ScrollTimeline({ chatId, messages, loadedFrom, scrollerRef, onJu
   // Keep active tick synchronized with the chat's scroll position and content resizes.
   useEffect(() => {
     const scroller = scrollerRef.current;
-    if (!scroller || anchors.length < 2) return;
+    if (!scroller || !hasRail) return;
     let raf = 0;
     const schedule = () => {
       if (raf) return;
@@ -100,17 +128,136 @@ export function ScrollTimeline({ chatId, messages, loadedFrom, scrollerRef, onJu
       ro?.disconnect();
       if (raf) cancelAnimationFrame(raf);
     };
-  }, [anchors, chatId, scrollerRef, syncActiveFromScroll]);
+  }, [anchors, chatId, hasRail, scrollerRef, syncActiveFromScroll]);
 
-  // Reset transient hover/drag state when switching chats.
+  // Reveal the rail only when the user actually tries to scroll the chat (never on programmatic scroll).
   useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller || !hasRail) return;
+
+    let touchStartY: number | null = null;
+    let touchMoved = false;
+    let touchMomentumUntil = 0;
+    let keyScrollUntil = 0;
+
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.deltaY === 0) return;
+      visibility.poke();
+    };
+
+    const onTouchStart = (event: TouchEvent) => {
+      touchStartY = event.touches[0]?.clientY ?? null;
+      touchMoved = false;
+    };
+
+    const onTouchMove = (event: TouchEvent) => {
+      const y = event.touches[0]?.clientY;
+      if (touchStartY === null || y === undefined) return;
+      if (!touchMoved && Math.abs(y - touchStartY) >= 4) {
+        touchMoved = true;
+        visibility.hold("touch");
+      }
+    };
+
+    const onTouchEnd = () => {
+      touchStartY = null;
+      if (touchMoved) {
+        touchMoved = false;
+        touchMomentumUntil = Date.now() + 900;
+        visibility.release("touch");
+      }
+    };
+
+    const onScrollerScroll = () => {
+      const now = Date.now();
+      if (now < touchMomentumUntil) {
+        touchMomentumUntil = now + 300;
+        visibility.poke();
+      } else if (now < keyScrollUntil) {
+        visibility.poke();
+      }
+    };
+
+    const onScrollEnd = () => {
+      touchMomentumUntil = 0;
+    };
+
+    const onScrollerPointerDown = (event: globalThis.PointerEvent) => {
+      if (event.target !== scroller) return;
+      if (scroller.offsetWidth <= scroller.clientWidth) return;
+      const rect = scroller.getBoundingClientRect();
+      const onRightBar = event.clientX >= rect.left + scroller.clientLeft + scroller.clientWidth;
+      const onLeftBar = event.clientX < rect.left + scroller.clientLeft;
+      if (onRightBar || onLeftBar) {
+        visibility.hold("scrollbar");
+      }
+    };
+
+    const onWindowPointerEnd = () => {
+      visibility.release("scrollbar");
+    };
+
+    const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (!SCROLL_KEYS.has(event.key)) return;
+      if (isEditableTarget(event.target)) return;
+      if (event.key === " " && isInteractiveSpaceTarget(event.target)) return;
+      const targetNode = event.target instanceof Node ? event.target : null;
+      if (targetNode && scroller.contains(targetNode)) {
+        visibility.poke();
+      } else {
+        keyScrollUntil = Date.now() + 250;
+      }
+    };
+
+    scroller.addEventListener("wheel", onWheel, { passive: true });
+    scroller.addEventListener("touchstart", onTouchStart, { passive: true });
+    scroller.addEventListener("touchmove", onTouchMove, { passive: true });
+    scroller.addEventListener("touchend", onTouchEnd, { passive: true });
+    scroller.addEventListener("touchcancel", onTouchEnd, { passive: true });
+    scroller.addEventListener("scroll", onScrollerScroll, { passive: true });
+    scroller.addEventListener("scrollend", onScrollEnd, { passive: true });
+    scroller.addEventListener("pointerdown", onScrollerPointerDown);
+    window.addEventListener("pointerup", onWindowPointerEnd);
+    window.addEventListener("pointercancel", onWindowPointerEnd);
+    window.addEventListener("keydown", onWindowKeyDown);
+
+    return () => {
+      scroller.removeEventListener("wheel", onWheel);
+      scroller.removeEventListener("touchstart", onTouchStart);
+      scroller.removeEventListener("touchmove", onTouchMove);
+      scroller.removeEventListener("touchend", onTouchEnd);
+      scroller.removeEventListener("touchcancel", onTouchEnd);
+      scroller.removeEventListener("scroll", onScrollerScroll);
+      scroller.removeEventListener("scrollend", onScrollEnd);
+      scroller.removeEventListener("pointerdown", onScrollerPointerDown);
+      window.removeEventListener("pointerup", onWindowPointerEnd);
+      window.removeEventListener("pointercancel", onWindowPointerEnd);
+      window.removeEventListener("keydown", onWindowKeyDown);
+      visibility.release("touch");
+      visibility.release("scrollbar");
+    };
+  }, [chatId, hasRail, scrollerRef, visibility]);
+
+  // Reset visibility and transient hover/drag state when switching chats or losing the rail.
+  useEffect(() => {
+    visibility.hide();
     setFocusPos(null);
     setKeyboardFocused(false);
     draggingRef.current = false;
     lastDragAnchorRef.current = -1;
-  }, [chatId]);
+  }, [chatId, hasRail, visibility]);
 
-  if (anchors.length < 2 || ticks.length < 2) return null;
+  // Clear transient hover/focus state once the rail auto-hides.
+  useEffect(() => {
+    if (visible) return;
+    setFocusPos(null);
+    setKeyboardFocused(false);
+    draggingRef.current = false;
+    lastDragAnchorRef.current = -1;
+  }, [visible]);
+
+  if (!hasRail || ticks.length < 2) return null;
 
   const activeTickIndex = anchorIndexToTickIndex(Math.min(activeAnchorIndex, anchors.length - 1), ticks);
   const focusedTickIndex = focusPos !== null ? Math.round(focusPos) : null;
@@ -122,7 +269,14 @@ export function ScrollTimeline({ chatId, messages, loadedFrom, scrollerRef, onJu
     return pointerYToTickPosition(clientY - rect.top, layout.pitch, ticks.length);
   };
 
+  const handlePointerEnter = (event: PointerEvent<HTMLDivElement>) => {
+    if (!visible) return;
+    if (event.pointerType !== "touch") visibility.hold("hover");
+  };
+
   const handlePointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    if (!visible && !draggingRef.current) return;
+    if (event.pointerType !== "touch") visibility.hold("hover");
     const pos = posFromClientY(event.clientY);
     setFocusPos(pos);
     if (draggingRef.current) {
@@ -137,8 +291,9 @@ export function ScrollTimeline({ chatId, messages, loadedFrom, scrollerRef, onJu
   };
 
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || !visible) return;
     event.preventDefault();
+    visibility.hold("drag");
     event.currentTarget.setPointerCapture?.(event.pointerId);
     const pos = posFromClientY(event.clientY);
     setFocusPos(pos);
@@ -164,9 +319,17 @@ export function ScrollTimeline({ chatId, messages, loadedFrom, scrollerRef, onJu
       setActiveAnchorIndex(tick.anchorIndex);
       onJump(tick.anchor, { highlight: true });
     }
-    if (event.pointerType !== "mouse") {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const insideRail =
+      event.clientX >= rect.left &&
+      event.clientX <= rect.right &&
+      event.clientY >= rect.top &&
+      event.clientY <= rect.bottom;
+    if (event.pointerType !== "mouse" || !insideRail) {
       setFocusPos(null);
+      visibility.release("hover");
     }
+    visibility.release("drag");
   };
 
   const handlePointerCancel = (event: PointerEvent<HTMLDivElement>) => {
@@ -176,11 +339,14 @@ export function ScrollTimeline({ chatId, messages, loadedFrom, scrollerRef, onJu
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
     setFocusPos(null);
+    visibility.release("hover");
+    visibility.release("drag");
   };
 
   const handlePointerLeave = () => {
     if (draggingRef.current) return;
     setFocusPos(null);
+    visibility.release("hover");
   };
 
   const stepBy = (delta: number) => {
@@ -188,6 +354,7 @@ export function ScrollTimeline({ chatId, messages, loadedFrom, scrollerRef, onJu
     const nextIdx = Math.max(0, Math.min(ticks.length - 1, base + delta));
     const tick = ticks[nextIdx];
     if (!tick) return;
+    visibility.poke();
     setFocusPos(nextIdx);
     setActiveAnchorIndex(tick.anchorIndex);
     onJump(tick.anchor, { highlight: true });
@@ -214,6 +381,7 @@ export function ScrollTimeline({ chatId, messages, loadedFrom, scrollerRef, onJu
       stepBy(ticks.length);
     } else if (event.key === "Escape") {
       setFocusPos(null);
+      visibility.release("focus");
       event.currentTarget.blur();
     }
   };
@@ -228,11 +396,11 @@ export function ScrollTimeline({ chatId, messages, loadedFrom, scrollerRef, onJu
       : rawPopoverTop;
 
   return (
-    <div ref={containerRef} className="scroll-timeline" aria-hidden={false}>
+    <div ref={containerRef} className={"scroll-timeline" + (visible ? " visible" : "")} aria-hidden={!visible}>
       <div
         className="scroll-timeline-rail"
         role="slider"
-        tabIndex={0}
+        tabIndex={visible ? 0 : -1}
         aria-label="Chat scroll timeline"
         aria-orientation="vertical"
         aria-valuemin={1}
@@ -243,14 +411,19 @@ export function ScrollTimeline({ chatId, messages, loadedFrom, scrollerRef, onJu
             ? `${(shownPopover ?? activeTick).anchor.label}${formatTimelineTimestamp((shownPopover ?? activeTick).anchor.time) ? `, ${formatTimelineTimestamp((shownPopover ?? activeTick).anchor.time)}` : ""}`
             : undefined
         }
+        onPointerEnter={handlePointerEnter}
         onPointerMove={handlePointerMove}
         onPointerDown={handlePointerDown}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
         onPointerLeave={handlePointerLeave}
-        onFocus={() => setKeyboardFocused(true)}
+        onFocus={() => {
+          setKeyboardFocused(true);
+          visibility.hold("focus");
+        }}
         onBlur={() => {
           setKeyboardFocused(false);
+          visibility.release("focus");
           if (!draggingRef.current) setFocusPos(null);
         }}
         onKeyDown={handleKeyDown}

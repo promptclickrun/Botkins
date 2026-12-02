@@ -104,6 +104,7 @@ function TimelineTickRow({ index, top, active, focusPos, mutedColor, inkColor, s
 }
 
 export type ScrollTimelineProps = {
+  chatId: string;
   /** Inverted FlatList items (index 0 = newest at bottom). */
   data: readonly Item[];
   viewport: ReturnType<typeof createChatViewport>;
@@ -113,11 +114,12 @@ export type ScrollTimelineProps = {
   onJump: (anchor: MobileTimelineAnchor) => void;
 };
 
-export function ScrollTimeline({ data, viewport, top, bottom, atLatest, onJump }: ScrollTimelineProps) {
+export function ScrollTimeline({ chatId, data, viewport, top, bottom, atLatest, onJump }: ScrollTimelineProps) {
   const { colors } = useTheme();
   const still = !!useReducedMotion();
   const formatTime = useContext(MessageTimestamp);
   const visibleKeys = useStore(viewport.rows);
+  const visible = useStore(viewport.timeline.visible);
 
   const [containerHeight, setContainerHeight] = useState(380);
   const [scrubIndex, setScrubIndex] = useState<number | null>(null);
@@ -144,17 +146,51 @@ export function ScrollTimeline({ data, viewport, top, bottom, atLatest, onJump }
   const didScrubSV = useSharedValue(0);
   const pitchSV = useSharedValue(layout.pitch);
   const countSV = useSharedValue(ticks.length);
-
-  useEffect(() => {
-    pitchSV.value = layout.pitch;
-    countSV.value = ticks.length;
-  }, [layout.pitch, ticks.length, pitchSV, countSV]);
+  const railOpacity = useSharedValue(visible ? 1 : 0);
 
   const ticksRef = useRef(ticks);
   ticksRef.current = ticks;
   const onJumpRef = useRef(onJump);
   onJumpRef.current = onJump;
   const tappedTickRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    pitchSV.value = layout.pitch;
+    countSV.value = ticks.length;
+  }, [layout.pitch, ticks.length, pitchSV, countSV]);
+
+  useEffect(() => {
+    const target = visible ? 1 : 0;
+    railOpacity.value = still ? target : withTiming(target, { duration: visible ? 140 : 260 });
+    if (!visible) {
+      focusPos.value = -1;
+      lastIndexSV.value = -1;
+      didScrubSV.value = 0;
+      tappedTickRef.current = null;
+      setScrubIndex(null);
+    }
+  }, [visible, still, railOpacity, focusPos, lastIndexSV, didScrubSV]);
+
+  useEffect(() => {
+    viewport.timeline.hide();
+    railOpacity.value = 0;
+    focusPos.value = -1;
+    lastIndexSV.value = -1;
+    didScrubSV.value = 0;
+    tappedTickRef.current = null;
+    setScrubIndex(null);
+  }, [chatId, viewport, railOpacity, focusPos, lastIndexSV, didScrubSV]);
+
+  const railAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: railOpacity.value,
+  }));
+
+  const handleScrubStart = useCallback((idx: number) => {
+    viewport.timeline.hold("scrub");
+    tappedTickRef.current = idx;
+    haptic.select();
+    setScrubIndex(idx);
+  }, [viewport]);
 
   const handleScrubTick = useCallback((idx: number) => {
     tappedTickRef.current = idx;
@@ -165,25 +201,30 @@ export function ScrollTimeline({ data, viewport, top, bottom, atLatest, onJump }
   const handleCommitTick = useCallback((idx: number) => {
     tappedTickRef.current = null;
     setScrubIndex(null);
+    viewport.timeline.release("scrub");
     const tick = ticksRef.current[idx];
     if (tick) onJumpRef.current(tick.anchor);
-  }, []);
+  }, [viewport]);
 
   const handleTapTick = useCallback((idx: number) => {
     const alreadyTicked = tappedTickRef.current === idx;
     tappedTickRef.current = null;
     setScrubIndex(null);
+    viewport.timeline.release("scrub");
+    viewport.timeline.poke();
     if (!alreadyTicked) haptic.select();
     const tick = ticksRef.current[idx];
     if (tick) onJumpRef.current(tick.anchor);
-  }, []);
+  }, [viewport]);
 
   const handleClearScrub = useCallback(() => {
     tappedTickRef.current = null;
     setScrubIndex(null);
-  }, []);
+    viewport.timeline.release("scrub");
+  }, [viewport]);
 
   const pan = usePanGesture({
+    enabled: visible,
     activeOffsetY: [-4, 4],
     failOffsetX: [-20, 20],
     onBegin: (event) => {
@@ -197,7 +238,7 @@ export function ScrollTimeline({ data, viewport, top, bottom, atLatest, onJump }
       focusPos.value = pos;
       const idx = Math.round(pos);
       lastIndexSV.value = idx;
-      scheduleOnRN(handleScrubTick, idx);
+      scheduleOnRN(handleScrubStart, idx);
     },
     onActivate: () => {
       "worklet";
@@ -234,6 +275,7 @@ export function ScrollTimeline({ data, viewport, top, bottom, atLatest, onJump }
   });
 
   const tap = useTapGesture({
+    enabled: visible,
     onActivate: (event) => {
       "worklet";
       const count = countSV.value;
@@ -262,6 +304,7 @@ export function ScrollTimeline({ data, viewport, top, bottom, atLatest, onJump }
     const nextIdx = Math.max(0, Math.min(ticks.length - 1, activeTickIndex + delta));
     const tick = ticks[nextIdx];
     if (tick && nextIdx !== activeTickIndex) {
+      viewport.timeline.poke();
       haptic.select();
       onJump(tick.anchor);
     }
@@ -269,7 +312,7 @@ export function ScrollTimeline({ data, viewport, top, bottom, atLatest, onJump }
 
   if (anchors.length < 2 || ticks.length < 2) return null;
 
-  const scrubbedTick = scrubIndex !== null ? ticks[Math.max(0, Math.min(ticks.length - 1, scrubIndex))] : null;
+  const scrubbedTick = visible && scrubIndex !== null ? ticks[Math.max(0, Math.min(ticks.length - 1, scrubIndex))] : null;
   const scrubbedTime = scrubbedTick?.anchor.time ? formatTime(scrubbedTick.anchor.time) : "";
   const rawTooltipY = (scrubIndex ?? 0) * layout.pitch;
   const clampedTooltipY =
@@ -283,20 +326,25 @@ export function ScrollTimeline({ data, viewport, top, bottom, atLatest, onJump }
     : undefined;
 
   return (
-    <View
-      pointerEvents="box-none"
+    <Animated.View
+      pointerEvents={visible ? "box-none" : "none"}
+      accessibilityElementsHidden={!visible}
+      importantForAccessibility={visible ? "auto" : "no-hide-descendants"}
       onLayout={onLayout}
-      style={{
-        position: "absolute",
-        right: 0,
-        top: top + 10,
-        bottom: bottom + 14,
-        justifyContent: "center",
-        alignItems: "flex-end",
-        zIndex: 8,
-      }}
+      style={[
+        {
+          position: "absolute",
+          right: 0,
+          top: top + 10,
+          bottom: bottom + 14,
+          justifyContent: "center",
+          alignItems: "flex-end",
+          zIndex: 8,
+        },
+        railAnimatedStyle,
+      ]}
     >
-      <View style={{ position: "relative", alignItems: "flex-end" }} pointerEvents="box-none">
+      <View style={{ position: "relative", alignItems: "flex-end" }} pointerEvents={visible ? "box-none" : "none"}>
         {scrubbedTick && (
           <View
             pointerEvents="none"
@@ -332,7 +380,7 @@ export function ScrollTimeline({ data, viewport, top, bottom, atLatest, onJump }
 
         <GestureDetector gesture={gesture}>
           <View
-            accessible
+            accessible={visible}
             accessibilityRole="adjustable"
             accessibilityLabel="Chat scroll timeline"
             accessibilityValue={{
@@ -375,6 +423,6 @@ export function ScrollTimeline({ data, viewport, top, bottom, atLatest, onJump }
           </View>
         </GestureDetector>
       </View>
-    </View>
+    </Animated.View>
   );
 }
