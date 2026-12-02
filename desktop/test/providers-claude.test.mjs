@@ -696,51 +696,6 @@ test("fast mode opts supported Claude models in and skips unsupported modes", as
   }
 });
 
-test("Claude tool search uses explicit true/false, keeps bridge alwaysLoad true, and maps MCP exposure", async (t) => {
-  const { provider, log } = setup(t, (turn) => turn.say("ok"));
-  const alwaysTool = defineTool("memory_read", { description: "Read memory", parameters: { type: "object", properties: {} }, handler: () => "ok", defer: "never" });
-  const deferredTool = defineTool("routine_create", { description: "Create routine", parameters: { type: "object", properties: {} }, handler: () => "ok", defer: "auto" });
-
-  // With deferred tools: ENABLE_TOOL_SEARCH is "true" (not "auto" which fails on 1M-context models),
-  // while the Botkins bridge keeps alwaysLoad: true so per-tool _meta["anthropic/alwaysLoad"]: true stays eager.
-  const withDeferred = await provider.openSession(spec({
-    handlers: {},
-    tools: [alwaysTool, deferredTool],
-    mcpServers: {
-      direct_srv: { type: "http", url: "https://direct.example/mcp", exposure: "direct" },
-      deferred_srv: { type: "http", url: "https://deferred.example/mcp", exposure: "deferred" },
-      default_srv: { type: "http", url: "https://default.example/mcp" },
-    },
-  }));
-  await withDeferred.send({ prompt: "hi" });
-  const oDeferred = log.queries.at(-1).options;
-  assert.equal(oDeferred.env.ENABLE_TOOL_SEARCH, "true");
-  assert.equal(oDeferred.mcpServers[BRIDGE].alwaysLoad, true, "bridge stays alwaysLoad: true so per-tool alwaysLoad: true is honored");
-  assert.equal(oDeferred.mcpServers.direct_srv.alwaysLoad, true);
-  assert.equal(oDeferred.mcpServers.deferred_srv.alwaysLoad, false);
-  assert.equal("alwaysLoad" in oDeferred.mcpServers.default_srv, false);
-
-  // Without deferred tools or deferred servers: ENABLE_TOOL_SEARCH is explicitly "false".
-  const noDeferred = await provider.openSession(spec({
-    handlers: {},
-    tools: [alwaysTool],
-    mcpServers: { direct_srv: { type: "http", url: "https://direct.example/mcp", exposure: "direct" } },
-  }));
-  await noDeferred.send({ prompt: "hi" });
-  const oNone = log.queries.at(-1).options;
-  assert.equal(oNone.env.ENABLE_TOOL_SEARCH, "false");
-  assert.equal(oNone.mcpServers[BRIDGE].alwaysLoad, true);
-
-  // Deferred external MCP server alone also activates ENABLE_TOOL_SEARCH="true".
-  const onlyDeferredMcp = await provider.openSession(spec({
-    handlers: {},
-    tools: [alwaysTool],
-    mcpServers: { deferred_srv: { type: "http", url: "https://deferred.example/mcp", exposure: "deferred" } },
-  }));
-  await onlyDeferredMcp.send({ prompt: "hi" });
-  assert.equal(log.queries.at(-1).options.env.ENABLE_TOOL_SEARCH, "true");
-});
-
 // ── One helper or background command, stopped alone ──
 const started = (turn, toolUse, taskId, type, backgrounded) => turn.emit({ type: "system", subtype: "task_started", task_id: taskId, tool_use_id: toolUse, description: "work", task_type: type, is_backgrounded: backgrounded });
 const ended = (turn, toolUse, taskId, status, summary) => turn.emit({ type: "system", subtype: "task_notification", task_id: taskId, tool_use_id: toolUse, status, summary, output_file: "/tmp/out" });

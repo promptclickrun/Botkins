@@ -2511,7 +2511,7 @@ export class Workspace {
     for (const tool of allTurnTools) {
       const decision = this.policyFor(bot, chat, run, task, tool.name, { tool, family: tool.family });
       if (decision !== "always" && decision !== "deferred") continue;
-      if ((decision === "always" && !tool.deferredExposure) || pinnedTools.has(tool.name)) {
+      if (decision === "always" || pinnedTools.has(tool.name)) {
         alwaysTools.push(tool);
       } else {
         deferredTools.push(tool);
@@ -2749,6 +2749,8 @@ export class Workspace {
     // The bot's MCP servers start beside the harness and the plugins below, not after them.
     const access = this.accessForTurn(chat, task);
     const check = run?.recovery?.proactiveCheck;
+    const routing = access.mcp && !check && !task?.compactRequested ? this.mcpApps.prepare(bot) : null;
+    routing?.catch(() => {});
     const previous = task?.recovering && run?.recovery?.botId === bot.id ? run.recovery.route : null;
     const choice = previous?.choice ?? this.effectiveModel(chat);
     // A recovered turn goes on where it ran; one saved before program harnesses says only whether Copilot hosted it.
@@ -2774,9 +2776,6 @@ export class Workspace {
           planExit: () => ({ approved: false }), autoSwitch: () => "no", form: () => ({ action: "cancel" }) },
       });
     }
-    const deferExposure = this.shouldDeferMcpThroughBridge(provider, hosted?.model ?? choice);
-    const routing = access.mcp && !task?.compactRequested ? this.mcpApps.prepare(bot, { deferExposure }) : null;
-    routing?.catch(() => {});
     // Migrate legacy single-provider fields into per-harness records (`sessions[providerId]`).
     if (!chat.temporary) migrateSessionHolder(chat, this.providers.default.id);
     const defaultSessionId = chat.sessionId ?? chat.id;
@@ -2918,7 +2917,7 @@ export class Workspace {
     // come with Botkins' own below, and the harness doesn't get them (desktop/mcp-apps.mjs). Each
     // stays on the side it began the session on: one that doesn't answer now isn't handed to the
     // harness, where its tools would have other names. Its tools say so when they are called.
-    const routed = allowMcp ? await (routing ?? this.mcpApps.prepare(bot, { deferExposure })) : new Map();
+    const routed = allowMcp ? await (routing ?? this.mcpApps.prepare(bot)) : new Map();
     const ownServers = allowMcp ? this.integrations.serversFor(bot, { liveOAuth }) : {};
     if (run && !run.panelId && !chat.helper && !access.member && !channelRestricted) {
       await this.claudeArtifacts.primeAvailability().catch(() => {});
@@ -3172,30 +3171,14 @@ export class Workspace {
     });
   }
   /**
-   * Whether `exposure: "deferred"` MCP servers should be routed through Botkins' bridge for this
-   * harness/model. Pi has native deferred MCP discovery (`builtin:tool-search`), and Copilot /
-   * Claude Code use native deferral; OMP, Codex, OpenCode, and ACP have no native MCP deferral.
-   */
-  shouldDeferMcpThroughBridge(provider, model) {
-    if (!provider || provider.id === "pi") return false;
-    return resolveDeferralMode({
-      providerId: provider.id,
-      model,
-      settings: this.state.settings,
-      hasDeferred: true,
-    }) === "bridge";
-  }
-  /**
    * Starts what a turn of this chat would start before its session: the provider that runs it (a
    * program, a runtime), the gateway a plan's model goes through, and the bot's MCP servers that
    * Botkins runs. Each is kept by its owner, so the turn then finds them ready. Never throws.
    */
   async warmRoute(chat, bot) {
     try {
-      const choice = this.effectiveModel(chat);
-      const { provider, hosted } = await this.runnerFor(choice);
-      const deferExposure = this.shouldDeferMcpThroughBridge(provider, hosted?.model ?? choice);
-      if (this.accessForTurn(chat, null).mcp) void this.mcpApps.prepare(bot, { deferExposure }).catch(() => {});
+      if (this.accessForTurn(chat, null).mcp) void this.mcpApps.prepare(bot).catch(() => {});
+      const { provider } = await this.runnerFor(this.effectiveModel(chat));
       await provider.warm();
     } catch {
       // The turn reports whatever is wrong.
