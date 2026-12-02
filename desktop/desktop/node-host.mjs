@@ -29,7 +29,7 @@ import {
   verifyExecBinding,
 } from "./node-exec.mjs";
 import { nodeScreenCapture, nodeScreenInfo, nodeScreenInput } from "./node-screen.mjs";
-import { formatVisibleText } from "./computer-use.mjs";
+import { filterComputerApps, formatVisibleText, normalizeAppsArgs } from "./computer-use.mjs";
 import {
   permissionWaitingDetail,
   runImsgPresence,
@@ -322,7 +322,13 @@ function summarizeArgs(operation, params = {}, extra = {}) {
   if (operation === "screen.info") return "displays";
   if (operation === "screen.capture") return `display=${params.display || "primary"}`;
   if (operation === "screen.input") return `display=${params.display || "primary"} events=${Array.isArray(params.events) ? params.events.length : 0}`;
-  if (operation === "computer.apps") return params.include_background ? "include_background=true" : "apps";
+  if (operation === "computer.apps") {
+    const parts = [];
+    if (params.include_background) parts.push("include_background=true");
+    if (typeof params.query === "string" && params.query.trim()) parts.push(`query="${safeText(params.query.trim(), 80)}"`);
+    if (Number.isInteger(params.limit)) parts.push(`limit=${params.limit}`);
+    return parts.length ? parts.join(" ") : "apps";
+  }
   if (operation === "computer.observe") return `pid=${params.pid ?? "?"}${params.window_id ? ` window=${params.window_id}` : ""}`;
   if (operation === "computer.act") {
     const target = params.element_token ? `token=${params.element_token}` : params.x != null && params.y != null ? `(${params.x},${params.y})` : "";
@@ -1202,7 +1208,9 @@ export class NodeHost {
       if (!cu) {
         throw new Error("Native computer use is off on this node. Turn it on in Settings › Access.");
       }
-      const cuParams = params && typeof params === "object" ? params : {};
+      const cuParams = jobOp === "computer.apps"
+        ? normalizeAppsArgs(params && typeof params === "object" ? params : {})
+        : params && typeof params === "object" ? params : {};
       if (jobOp === "computer.act" && typeof cu.preflightAct === "function") {
         await cu.preflightAct(cuParams);
       }
@@ -1642,7 +1650,11 @@ export class NodeHost {
         if (!cu) throw new Error("Native computer use is off on this node.");
         const actor = { botId: row.sourceBotId, botName: row.sourceBotName };
         if (row.operation === "computer.apps") {
-          row.result = await cu.apps(row.params ?? {}, actor);
+          const appsResult = await cu.apps(row.params ?? {}, actor);
+          row.result =
+            appsResult && typeof appsResult === "object" && typeof appsResult.omittedBackground === "number" && typeof appsResult.totalCount === "number"
+              ? appsResult
+              : filterComputerApps(appsResult, row.params ?? {});
         } else if (row.operation === "computer.observe") {
           row.result = await cu.observe(row.params ?? {}, actor);
         } else if (row.operation === "computer.act") {

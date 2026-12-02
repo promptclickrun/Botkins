@@ -13,6 +13,252 @@ const focusedByPid = new Map();
 let snapshotSeq = 0;
 const latestSnapshotByPid = new Map();
 
+const DELIVERY_MODES = new Set(["background", "foreground"]);
+const SCROLL_DIRECTIONS = new Set(["up", "down", "left", "right"]);
+const SCROLL_BY = new Set(["line", "page"]);
+const CAPTURE_MODES = new Set(["ax", "vision"]);
+const TREE_FORMATS = new Set(["markdown", "elements", "both"]);
+
+const isInt = (v) => typeof v === "number" && Number.isInteger(v);
+const isNonNegInt = (v) => isInt(v) && v >= 0;
+const isPosInt = (v) => isInt(v) && v >= 1;
+const isNum = (v) => typeof v === "number" && Number.isFinite(v);
+const isBool = (v) => typeof v === "boolean";
+const isStr = (v) => typeof v === "string";
+const isStrArray = (v) => Array.isArray(v) && v.every(isStr);
+const isObj = (v) => Boolean(v && typeof v === "object" && !Array.isArray(v));
+
+// Strict cua-driver v0.63.2 argument schemas (additionalProperties: false).
+const TOOL_SCHEMAS = {
+  list_apps: {
+    required: [],
+    props: {
+      session: isStr,
+    },
+  },
+  get_desktop_state: {
+    required: [],
+    props: {
+      max_image_dimension: isNonNegInt,
+      screenshot_out_file: isStr,
+      session: isStr,
+    },
+  },
+  get_window_state: {
+    required: ["pid"],
+    props: {
+      capture_mode: (v) => isStr(v) && CAPTURE_MODES.has(v),
+      display_only: isBool,
+      full_output: isBool,
+      include_accessibility_tree: isBool,
+      include_screenshot: isBool,
+      max_depth: isPosInt,
+      max_dimension: isPosInt,
+      max_elements: isPosInt,
+      max_image_dimension: isNonNegInt,
+      pid: isNonNegInt,
+      query: isStr,
+      screenshot_out_file: isStr,
+      session: isStr,
+      since: isStr,
+      timeout_ms: (v) => isInt(v) && v >= 100 && v <= 120000,
+      tree_format: (v) => isStr(v) && TREE_FORMATS.has(v),
+      verbose: isBool,
+      window_id: isNonNegInt,
+    },
+  },
+  click: {
+    required: [],
+    props: {
+      button: isStr,
+      capture_id: isStr,
+      coordinate_frame: isStr,
+      count: (v) => isInt(v) && v >= 1 && v <= 3,
+      cursor_id: isStr,
+      delivery_mode: (v) => isStr(v) && DELIVERY_MODES.has(v),
+      element_token: isStr,
+      from_zoom: isStr,
+      modifier: isStrArray,
+      pid: isNonNegInt,
+      scope: isStr,
+      session: isStr,
+      target: isObj,
+      ui_tree_revision: isNonNegInt,
+      window_id: isNonNegInt,
+      x: isNum,
+      y: isNum,
+    },
+  },
+  double_click: {
+    required: [],
+    props: {
+      coordinate_frame: isStr,
+      cursor_id: isStr,
+      delivery_mode: (v) => isStr(v) && DELIVERY_MODES.has(v),
+      element_token: isStr,
+      from_zoom: isStr,
+      pid: isNonNegInt,
+      session: isStr,
+      ui_tree_revision: isNonNegInt,
+      window_id: isNonNegInt,
+      x: isNum,
+      y: isNum,
+    },
+  },
+  right_click: {
+    required: [],
+    props: {
+      coordinate_frame: isStr,
+      cursor_id: isStr,
+      delivery_mode: (v) => isStr(v) && DELIVERY_MODES.has(v),
+      element_token: isStr,
+      from_zoom: isStr,
+      modifier: isStrArray,
+      pid: isNonNegInt,
+      session: isStr,
+      ui_tree_revision: isNonNegInt,
+      window_id: isNonNegInt,
+      x: isNum,
+      y: isNum,
+    },
+  },
+  type_text: {
+    required: ["text"],
+    props: {
+      coordinate_frame: isStr,
+      delay_ms: (v) => isInt(v) && v >= 0 && v <= 200,
+      delivery_mode: (v) => isStr(v) && DELIVERY_MODES.has(v),
+      element_token: isStr,
+      pid: isNonNegInt,
+      scope: isStr,
+      session: isStr,
+      target: isObj,
+      text: isStr,
+      ui_tree_revision: isNonNegInt,
+      window_id: isNonNegInt,
+      x: isNum,
+      y: isNum,
+    },
+  },
+  press_key: {
+    required: ["key"],
+    props: {
+      coordinate_frame: isStr,
+      delivery_mode: (v) => isStr(v) && DELIVERY_MODES.has(v),
+      element_token: isStr,
+      key: isStr,
+      modifiers: isStrArray,
+      pid: isNonNegInt,
+      scope: isStr,
+      session: isStr,
+      target: isObj,
+      ui_tree_revision: isNonNegInt,
+      window_id: isNonNegInt,
+      x: isNum,
+      y: isNum,
+    },
+  },
+  hotkey: {
+    required: ["keys"],
+    props: {
+      delivery_mode: (v) => isStr(v) && DELIVERY_MODES.has(v),
+      element_token: isStr,
+      keys: (v) => isStrArray(v) && v.length > 0,
+      pid: isNonNegInt,
+      scope: isStr,
+      session: isStr,
+      target: isObj,
+      ui_tree_revision: isNonNegInt,
+      window_id: isNonNegInt,
+      x: isNum,
+      y: isNum,
+    },
+  },
+  scroll: {
+    required: ["direction"],
+    props: {
+      amount: (v) => isInt(v) && v >= 1 && v <= 50,
+      by: (v) => isStr(v) && SCROLL_BY.has(v),
+      coordinate_frame: isStr,
+      cursor_id: isStr,
+      delivery_mode: (v) => isStr(v) && DELIVERY_MODES.has(v),
+      direction: (v) => isStr(v) && SCROLL_DIRECTIONS.has(v),
+      element_token: isStr,
+      pid: isNonNegInt,
+      scope: isStr,
+      session: isStr,
+      target: isObj,
+      ui_tree_revision: isNonNegInt,
+      window_id: isNonNegInt,
+      x: isNum,
+      y: isNum,
+    },
+  },
+  drag: {
+    required: ["from_x", "from_y", "to_x", "to_y"],
+    props: {
+      button: isStr,
+      coordinate_frame: isStr,
+      cursor_id: isStr,
+      delivery_mode: (v) => isStr(v) && DELIVERY_MODES.has(v),
+      duration_ms: (v) => isInt(v) && v >= 0 && v <= 10000,
+      from_x: isNum,
+      from_y: isNum,
+      from_zoom: isStr,
+      modifier: isStrArray,
+      pid: isNonNegInt,
+      scope: isStr,
+      session: isStr,
+      steps: (v) => isInt(v) && v >= 1 && v <= 200,
+      target: isObj,
+      to_x: isNum,
+      to_y: isNum,
+      ui_tree_revision: isNonNegInt,
+      window_id: isNonNegInt,
+    },
+  },
+  set_value: {
+    required: ["value"],
+    props: {
+      delivery_mode: (v) => isStr(v) && DELIVERY_MODES.has(v),
+      element_token: isStr,
+      pid: isNonNegInt,
+      session: isStr,
+      ui_tree_revision: isNonNegInt,
+      value: isStr,
+      window_id: isNonNegInt,
+    },
+  },
+};
+
+function validateToolArgs(name, args) {
+  const schema = TOOL_SCHEMAS[name];
+  if (!schema) return `unknown tool: ${name}`;
+  if (!args || typeof args !== "object" || Array.isArray(args)) {
+    return `${name}: arguments must be an object`;
+  }
+  const accepted = Object.keys(schema.props).filter((k) => k !== "session").sort().join(", ");
+  for (const [key, value] of Object.entries(args)) {
+    if (value === undefined) continue;
+    const validator = schema.props[key];
+    if (!validator) {
+      return `${name}: unknown argument ${key}; accepted: ${accepted}`;
+    }
+    if (!validator(value)) {
+      if (key === "window_id") {
+        return `${name}: invalid type for window_id (${JSON.stringify(value)}), expected u64`;
+      }
+      return `${name}: invalid argument ${key}`;
+    }
+  }
+  for (const req of schema.required) {
+    if (args[req] === undefined || args[req] === null) {
+      return `${name}: missing required argument ${req}`;
+    }
+  }
+  return null;
+}
+
 function logCall(entry) {
   if (!logFile) return;
   try {
@@ -29,25 +275,87 @@ function send(msg) {
 function handleToolCall(name, args = {}) {
   logCall({ name, args, driver_pid: process.pid });
 
+  const validationError = validateToolArgs(name, args);
+  if (validationError) {
+    return {
+      isError: true,
+      content: [{ type: "text", text: validationError }],
+      structuredContent: {
+        refusal: { code: "invalid_arguments", message: validationError },
+      },
+    };
+  }
+
   if (name === "list_apps") {
-    if (process.env.FAKE_CUA_STRICT_SCHEMA === "1") {
-      const allowed = new Set(["session"]);
-      const extra = Object.keys(args).filter((k) => !allowed.has(k));
-      if (extra.length) {
-        return {
-          isError: true,
-          content: [{ type: "text", text: `unknown field \`${extra[0]}\`, expected \`session\`` }],
-        };
+    const apps = [
+      {
+        pid: 4242,
+        name: "Safari",
+        bundle_id: "com.apple.Safari",
+        kind: "window",
+        active: true,
+        running: true,
+        windows: [{ window_id: 1001, title: "Safari - Sign In", visible: true }],
+      },
+      {
+        pid: 5151,
+        name: "Notes",
+        bundle_id: "com.apple.Notes",
+        kind: "window",
+        active: false,
+        running: true,
+        windows: [{ window_id: 1002, title: "Notes - Main", visible: true }],
+      },
+      { pid: 1, name: "systemd", bundle_id: null, kind: "daemon", active: false, running: true, windows: [] },
+      { pid: 2, name: "kthreadd", bundle_id: null, kind: "daemon", active: false, running: true, windows: [] },
+      {
+        pid: 8888,
+        name: "HiddenAgent",
+        bundle_id: "com.example.HiddenAgent",
+        kind: "agent",
+        active: false,
+        running: true,
+        windows: [{ window_id: 1009, title: "Hidden Utility", visible: false }],
+      },
+      {
+        pid: 9999,
+        name: "HelperDaemon",
+        bundle_id: "com.example.Helper",
+        kind: "daemon",
+        active: false,
+        running: true,
+        windows: [],
+      },
+      {
+        pid: 0,
+        name: "About Xfce",
+        bundle_id: "xfce4-about.desktop",
+        kind: "installed",
+        active: false,
+        running: false,
+        windows: [],
+      },
+    ];
+    const extraCount = Number.parseInt(process.env.FAKE_CUA_EXTRA_APPS || "0", 10);
+    if (Number.isInteger(extraCount) && extraCount > 0) {
+      for (let i = 1; i <= extraCount; i += 1) {
+        const idx = String(i).padStart(3, "0");
+        apps.push({
+          pid: 20000 + i,
+          name: `ExtraApp-${idx}`,
+          bundle_id: `com.example.extra.${idx}`,
+          kind: "window",
+          active: false,
+          running: true,
+          windows: [{ window_id: 20000 + i, title: `ExtraApp ${idx} Window`, visible: true }],
+        });
       }
     }
-    const apps = [
-      { pid: 4242, name: "Safari", bundle_id: "com.apple.Safari", active: true, background: false },
-      { pid: 5151, name: "Notes", bundle_id: "com.apple.Notes", active: false, background: false },
-      { pid: 9999, name: "HelperDaemon", bundle_id: "com.example.Helper", active: false, background: true },
-    ];
+    const processes = apps.filter((a) => a.running).map((a) => ({ pid: a.pid, name: a.name }));
+    const payload = { apps, processes, driver_pid: process.pid };
     return {
-      content: [{ type: "text", text: JSON.stringify({ apps, driver_pid: process.pid }) }],
-      structuredContent: { apps, driver_pid: process.pid },
+      content: [{ type: "text", text: JSON.stringify(payload) }],
+      structuredContent: payload,
     };
   }
 
@@ -57,12 +365,6 @@ function handleToolCall(name, args = {}) {
     const mutated = Boolean(process.env.FAKE_CUA_MUTATE_SECURE_FILE && existsSync(process.env.FAKE_CUA_MUTATE_SECURE_FILE));
     const focusedToken = process.env.FAKE_CUA_NO_FOCUS_REPORT === "1" ? null : (focusedByPid.get(pid) ?? null);
     if (process.env.FAKE_CUA_TREE_MARKDOWN === "1") {
-      if (args.window_id !== undefined && !Number.isInteger(args.window_id)) {
-        return {
-          isError: true,
-          content: [{ type: "text", text: `invalid type: string "${args.window_id}", expected u64` }],
-        };
-      }
       snapshotSeq += 1;
       const snapshotId = `s${String(snapshotSeq).padStart(8, "0")}`;
       latestSnapshotByPid.set(pid, snapshotId);
@@ -111,8 +413,8 @@ function handleToolCall(name, args = {}) {
     const payload = {
       pid,
       app,
-      window_id: args.window_id || "win-1",
-      window_title: `${app} — Sign In`,
+      window_id: args.window_id ?? (pid === 5151 ? 1002 : 1001),
+      window_title: `${app} - Sign In`,
       elements,
     };
     const content = [{ type: "text", text: JSON.stringify(payload) }];
@@ -123,20 +425,11 @@ function handleToolCall(name, args = {}) {
   }
 
   if (name === "get_desktop_state") {
-    if (process.env.FAKE_CUA_STRICT_SCHEMA === "1") {
-      const allowed = new Set(["max_image_dimension", "screenshot_out_file", "session"]);
-      const extra = Object.keys(args).filter((k) => !allowed.has(k));
-      if (extra.length) {
-        return {
-          isError: true,
-          content: [{ type: "text", text: `unknown field \`${extra[0]}\`, expected one of \`max_image_dimension\`, \`screenshot_out_file\`, \`session\`` }],
-        };
-      }
-    }
     const payload = {
       displays: [{ id: "main", width: 1440, height: 900, primary: true }],
-      windows: [{ pid: 4242, app: "Safari", window_id: "win-1", title: "Safari - Sign In" }],
+      windows: [{ pid: 4242, app: "Safari", window_id: 1001, title: "Safari - Sign In" }],
     };
+    // cua-driver v0.63.2 always attaches the desktop screenshot to get_desktop_state.
     const content = [
       { type: "text", text: JSON.stringify(payload) },
       { type: "image", mimeType: "image/jpeg", data: TINY_JPEG_B64 },
@@ -144,52 +437,8 @@ function handleToolCall(name, args = {}) {
     return { content, structuredContent: payload };
   }
 
-  if (process.env.FAKE_CUA_STRICT_SCHEMA === "1") {
-    const strictSchemas = {
-      click: { allowed: new Set(["button", "capture_id", "coordinate_frame", "count", "cursor_id", "delivery_mode", "element_token", "from_zoom", "modifier", "pid", "scope", "session", "target", "ui_tree_revision", "window_id", "x", "y"]), required: [] },
-      double_click: { allowed: new Set(["coordinate_frame", "cursor_id", "delivery_mode", "element_token", "from_zoom", "pid", "session", "ui_tree_revision", "window_id", "x", "y"]), required: [] },
-      right_click: { allowed: new Set(["coordinate_frame", "cursor_id", "delivery_mode", "element_token", "from_zoom", "modifier", "pid", "session", "ui_tree_revision", "window_id", "x", "y"]), required: [] },
-      type_text: { allowed: new Set(["coordinate_frame", "delay_ms", "delivery_mode", "element_token", "pid", "scope", "session", "target", "text", "ui_tree_revision", "window_id", "x", "y"]), required: ["text"] },
-      press_key: { allowed: new Set(["coordinate_frame", "delivery_mode", "element_token", "key", "modifiers", "pid", "scope", "session", "target", "ui_tree_revision", "window_id", "x", "y"]), required: ["key"] },
-      hotkey: { allowed: new Set(["delivery_mode", "element_token", "keys", "pid", "scope", "session", "target", "ui_tree_revision", "window_id", "x", "y"]), required: ["keys"] },
-      scroll: { allowed: new Set(["amount", "by", "coordinate_frame", "cursor_id", "delivery_mode", "direction", "element_token", "pid", "scope", "session", "target", "ui_tree_revision", "window_id", "x", "y"]), required: ["direction"] },
-      drag: { allowed: new Set(["button", "coordinate_frame", "cursor_id", "delivery_mode", "duration_ms", "from_x", "from_y", "from_zoom", "modifier", "pid", "scope", "session", "steps", "target", "to_x", "to_y", "ui_tree_revision", "window_id"]), required: ["from_x", "from_y", "to_x", "to_y"] },
-      set_value: { allowed: new Set(["delivery_mode", "element_token", "pid", "session", "ui_tree_revision", "value", "window_id"]), required: ["value"] },
-    };
-    const spec = strictSchemas[name];
-    if (spec) {
-      const extra = Object.keys(args).filter((k) => !spec.allowed.has(k));
-      if (extra.length) {
-        return {
-          isError: true,
-          content: [{ type: "text", text: `unknown field \`${extra[0]}\` for tool \`${name}\`` }],
-        };
-      }
-      for (const reqKey of spec.required) {
-        if (args[reqKey] === undefined) {
-          return {
-            isError: true,
-            content: [{ type: "text", text: `missing field \`${reqKey}\` for tool \`${name}\`` }],
-          };
-        }
-      }
-    }
-  }
-
   if (process.env.FAKE_CUA_TREE_MARKDOWN === "1") {
     const pid = Number(args.pid || 4242);
-    if (args.window_id !== undefined && !Number.isInteger(args.window_id)) {
-      return {
-        isError: true,
-        content: [{ type: "text", text: `invalid type: string "${args.window_id}", expected u64` }],
-      };
-    }
-    if (name === "set_value" && typeof args.value !== "string") {
-      return {
-        isError: true,
-        content: [{ type: "text", text: "missing field `value`" }],
-      };
-    }
     if (args.element_token) {
       const latest = latestSnapshotByPid.get(pid);
       const prefix = String(args.element_token).split(":")[0];
@@ -223,9 +472,9 @@ function handleToolCall(name, args = {}) {
     ok: true,
     action: name,
     pid: args.pid,
-    window_id: args.window_id || "win-1",
+    window_id: args.window_id ?? (Number(args.pid) === 5151 ? 1002 : 1001),
     app: Number(args.pid) === 5151 ? "Notes" : "Safari",
-    window_title: Number(args.pid) === 5151 ? "Notes — Main" : "Safari — Sign In",
+    window_title: Number(args.pid) === 5151 ? "Notes - Main" : "Safari - Sign In",
     element_token: args.element_token || null,
     delivery_mode: deliveryMode,
     effect: {
@@ -281,14 +530,7 @@ rl.on("line", (line) => {
       jsonrpc: "2.0",
       id: req.id,
       result: {
-        tools: [
-          { name: "list_apps" },
-          { name: "get_window_state" },
-          { name: "get_desktop_state" },
-          { name: "click" },
-          { name: "type_text" },
-          { name: "set_value" },
-        ],
+        tools: Object.keys(TOOL_SCHEMAS).map((name) => ({ name })),
       },
     });
     return;
