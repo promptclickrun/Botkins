@@ -184,6 +184,7 @@ export class NativeBrowserEngine {
     this.profilePersistent = false;
     this.activeLaunch = null;
     this.starting = null;
+    this.closing = null;
     this.tabsById = new Map(); // numericTabId -> TabState
     this.tabIdByTarget = new Map(); // targetId -> numericTabId
     this.nextTabId = 1;
@@ -263,6 +264,12 @@ export class NativeBrowserEngine {
   }
 
   async ensureStarted(signal) {
+    while (this.closing) {
+      await this.closing;
+    }
+    if (signal?.aborted) {
+      throw new Error("Built-in browser launch was stopped.");
+    }
     if (this.cdp && !this.cdp.closed) return;
     if (this.starting) {
       await this.starting;
@@ -1166,6 +1173,17 @@ export class NativeBrowserEngine {
   }
 
   async close() {
+    if (this.closing) return this.closing;
+    const run = this._closeImpl();
+    this.closing = run;
+    try {
+      await run;
+    } finally {
+      if (this.closing === run) this.closing = null;
+    }
+  }
+
+  async _closeImpl() {
     if (this.idleTimer) {
       clearTimeout(this.idleTimer);
       this.idleTimer = null;

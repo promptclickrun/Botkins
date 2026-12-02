@@ -13,7 +13,7 @@ import {
   assertSafeNavigationUrl,
   installNavigationGuard,
 } from "../desktop/browser/policy.mjs";
-import { buildCompactAxState } from "../desktop/browser/ax.mjs";
+import { buildCompactAxState, readFormControlMetadata } from "../desktop/browser/ax.mjs";
 import {
   isBlockedCdpMethod,
   validateBatchSteps,
@@ -811,5 +811,108 @@ describe("NativeBrowserEngine live Chromium pipe smoke test", () => {
       await new Promise((r) => server.close(r));
       await rm(dataDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("NativeBrowserEngine lifecycle and CDP cleanup", () => {
+  it("waits for an in-flight close() before ensureStarted() launches a new Chromium process", async () => {
+    const events = [];
+    let releaseFirstExit;
+    const firstExitPromise = new Promise((resolve) => {
+      releaseFirstExit = resolve;
+    });
+
+    const engine = new NativeBrowserEngine({
+      executable: "/fake/chromium",
+      persist: true,
+      dataDir: await mkdtemp(path.join(os.tmpdir(), "botkins-race-test-")),
+      idleMs: 60_000,
+    });
+
+    const fakeCdp = {
+      closed: false,
+      async send(method) {
+        events.push(`cdp:${method}`);
+        return {};
+      },
+      close() {
+        this.closed = true;
+        events.push("cdp:close");
+      },
+    };
+    const fakeChild = {
+      exitCode: null,
+      signalCode: null,
+      killed: false,
+      kill() {},
+    };
+    engine.cdp = fakeCdp;
+    engine.child = fakeChild;
+    engine.childExitPromise = firstExitPromise;
+    engine.profilePersistent = true;
+
+    let launchCount = 0;
+    engine._launch = async () => {
+      launchCount += 1;
+      events.push(`launch:${launchCount}`);
+      engine.cdp = { closed: false };
+    };
+
+    try {
+      const close1 = engine.close();
+      const close2 = engine.close();
+      assert.equal(engine.closing !== null, true);
+
+      const startPromise = engine.ensureStarted();
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(launchCount, 0, "ensureStarted must not spawn while close() is still awaiting child exit");
+
+      fakeChild.exitCode = 0;
+      events.push("child:exited");
+      releaseFirstExit();
+
+      await Promise.all([close1, close2, startPromise]);
+      assert.equal(launchCount, 1);
+      assert.equal(engine.closing, null);
+      assert.ok(events.indexOf("child:exited") < events.indexOf("launch:1"));
+    } finally {
+      await rm(engine.dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it("releases remote objectId in readFormControlMetadata even when callFunctionOn fails", async () => {
+    const released = [];
+    const cdp = {
+      async send(method, params) {
+        if (method === "DOM.describeNode") {
+          return {
+            node: {
+              localName: "input",
+              attributes: ["type", "password", "name", "pass", "id", "pw"],
+            },
+          };
+        }
+        if (method === "DOM.resolveNode") {
+          return { object: { objectId: `obj-${params.backendNodeId}` } };
+        }
+        if (method === "Runtime.callFunctionOn") {
+          if (params.objectId === "obj-2") throw new Error("detached node");
+          return { result: { value: true } };
+        }
+        if (method === "Runtime.releaseObject") {
+          released.push(params.objectId);
+          return {};
+        }
+        return {};
+      },
+    };
+
+    const meta = await readFormControlMetadata(cdp, "sess-1", [
+      { role: { value: "textbox" }, backendDOMNodeId: 1 },
+      { role: { value: "textbox" }, backendDOMNodeId: 2 },
+    ]);
+    assert.equal(meta.get(1)?.hasValue, true);
+    assert.equal(meta.get(2)?.hasValue, undefined);
+    assert.deepEqual(released.sort(), ["obj-1", "obj-2"]);
   });
 });

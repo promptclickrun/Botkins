@@ -36,6 +36,8 @@ function Background({ name }: { name: string }) {
   const nativeBrowserOn = nativeBrowser ?? settings?.nativeBrowser === true;
   const [nativeDisplay, setNativeDisplayBusy] = useState<"auto" | "visible" | "headless" | null>(null);
   const nativeDisplayMode = nativeDisplay ?? settings?.nativeBrowserDisplay ?? "auto";
+  const [nativePersist, setNativePersistBusy] = useState<boolean | null>(null);
+  const nativePersistOn = nativePersist ?? settings?.nativeBrowserPersist !== false;
   const [clearingBrowser, setClearingBrowser] = useState(false);
   // An older computer has no such setting.
   if (!background) return null;
@@ -72,6 +74,16 @@ function Background({ name }: { name: string }) {
       setNativeDisplayBusy(null);
     }
   };
+  const toggleNativePersist = async (next: boolean) => {
+    setNativePersistBusy(next);
+    try {
+      await api.setPreferences({ nativeBrowserPersist: next });
+    } catch {
+      // Revert optimistic state on failure
+    } finally {
+      setNativePersistBusy(null);
+    }
+  };
   const confirmClearBrowserData = () => {
     Alert.alert("Clear built-in browser data?", "This signs out of sites and deletes cookies stored in Botkins' built-in browser.", [
       { text: "Cancel", style: "cancel" },
@@ -94,6 +106,18 @@ function Background({ name }: { name: string }) {
         <Row leading={<IconTile icon={ScreenShare} color={colors.ink2} />} title="Computer use on this computer" titleLines={2} subtitle="Let bots inspect and click native apps (background mode by default; permissions are granted on the computer)" subtitleLines={3} toggled={computerUseOn} disabled={!online || computerUse !== null} onToggle={(next) => void toggleComputerUse(next)} />
         {hasNativeBrowser && (
           <Row leading={<IconTile icon={Globe} color={colors.ink2} />} title="Built-in browser on this computer" titleLines={2} subtitle="Let interactive owner-chat bots browse public web pages in an isolated Chromium instance" subtitleLines={3} toggled={nativeBrowserOn} disabled={!online || nativeBrowser !== null} onToggle={(next) => void toggleNativeBrowser(next)} />
+        )}
+        {hasNativeBrowser && nativeBrowserOn && (
+          <Row
+            leading={<IconTile icon={HardDrive} color={colors.ink2} />}
+            title="Keep cookies and logins"
+            titleLines={2}
+            subtitle="Saved inside Botkins only; your personal browser profile is never touched"
+            subtitleLines={2}
+            toggled={nativePersistOn}
+            disabled={!online || nativePersist !== null}
+            onToggle={(next) => void toggleNativePersist(next)}
+          />
         )}
         {hasNativeBrowser && nativeBrowserOn && (
           <Row

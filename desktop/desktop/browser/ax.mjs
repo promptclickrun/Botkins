@@ -131,9 +131,10 @@ export async function readFormControlMetadata(cdp, sessionId, axNodes, { signal 
           ...(attrs.autocomplete && { autocomplete: attrs.autocomplete.trim() }),
         };
         if (inputType === "password") {
+          let objectId = null;
           try {
             const resolved = await cdp.send("DOM.resolveNode", { backendNodeId }, { sessionId, signal, timeoutMs: 1500 });
-            const objectId = resolved?.object?.objectId;
+            objectId = resolved?.object?.objectId ?? null;
             if (objectId) {
               const check = await cdp.send(
                 "Runtime.callFunctionOn",
@@ -146,7 +147,13 @@ export async function readFormControlMetadata(cdp, sessionId, axNodes, { signal 
               );
               if (check?.result?.value === true) entry.hasValue = true;
             }
-          } catch {}
+          } catch {
+            // Best-effort password fill check; never fail snapshot on one node.
+          } finally {
+            if (objectId) {
+              await cdp.send("Runtime.releaseObject", { objectId }, { sessionId, timeoutMs: 1000 }).catch(() => {});
+            }
+          }
         }
         domMeta.set(backendNodeId, entry);
       } catch {}
