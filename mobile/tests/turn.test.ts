@@ -873,3 +873,45 @@ test("interim MEDIA lines and A2UI surfaces land on the chat canvas when folded,
   assert.deepEqual(surfacedGroup.message.a2uiSurfaces, [surfaceA]);
 });
 
+test("promoted A2UI card renders on the main chat canvas (never inside a fold) and hides vacated [SILENT] shell", () => {
+  const promoted = { surfaceId: "disk-status", version: "1.0" as const, catalogId: "cat", components: [], dataModel: { pct: 38 } };
+  const run1: Run = { id: "r1", botId: "alfie", status: "Completed", time: 100, finished: 120, steps: [] };
+  const run2: Run = {
+    id: "r2",
+    botId: "alfie",
+    status: "Completed",
+    time: 200,
+    finished: 260,
+    steps: [{ id: "st1", name: "bash", status: "Done", started: 220 }],
+  };
+  const messages: Message[] = [
+    { role: "user", text: "Check disk", runId: "r1", time: 100 },
+    { role: "assistant", botId: "alfie", text: "[SILENT]", runId: "r1", time: 115 },
+    { role: "user", text: "Clean disk", runId: "r2", time: 200 },
+    { role: "assistant", botId: "alfie", text: "Pruning now...", interim: true, runId: "r2", time: 210 },
+    { role: "assistant", botId: "alfie", text: "Cleaned 95 GiB.", runId: "r2", time: 255, a2uiSurfaces: [promoted] },
+  ];
+
+  for (const prefs of [
+    { steps: "folded" as const, thinking: "folded" as const, updates: true, foldFinishedSteps: true },
+    { steps: "show" as const, thinking: "show" as const, updates: true, foldFinishedSteps: false },
+    { steps: "show" as const, thinking: "show" as const, updates: true, foldFinishedSteps: true, island: true },
+  ]) {
+    const items = chatTimeline({
+      messages,
+      from: 0,
+      runs: { r1: run1, r2: run2 },
+      running: null,
+      live: {},
+      timeline: true,
+      group: false,
+      screens: [],
+      prefs,
+    });
+    const assistantRows = items.filter((item) => item.kind === "message" && item.message.role === "assistant");
+    assert.equal(assistantRows.length, 1, "only the committed non-interim reply with the promoted card renders on canvas");
+    assert.equal(assistantRows[0]!.kind === "message" ? assistantRows[0]!.message.text : "", "Cleaned 95 GiB.");
+    assert.deepEqual(assistantRows[0]!.kind === "message" ? assistantRows[0]!.message.a2uiSurfaces : undefined, [promoted]);
+  }
+});
+

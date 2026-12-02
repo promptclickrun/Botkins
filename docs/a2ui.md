@@ -28,10 +28,11 @@ Both catalogs are advertised in `render_ui` and in Link `Meta.a2uiRendererCapabi
 
 ## In-Place Mutation Loop
 
-When a user clicks an action button on a surface or background progress advances, bots update the existing card in place by reusing its `surfaceId` with `updateDataModel` or `updateComponents` instead of calling `createSurface` to emit a duplicate card.
+When a user clicks an action button on a surface or background progress advances, bots update the existing card by reusing its `surfaceId` with `updateDataModel` or `updateComponents` instead of calling `createSurface` to emit a duplicate card.
 
 - Use `updateDataModel` when updating bound status labels, metrics, checklist rows, pipeline stages, active scenes, or deck progress.
 - Use `updateComponents` when the card structure changes (for example, replacing a `SlotGrid` picker with a confirmed `StatusBadge` after booking).
+- **Automatic canvas promotion:** When a bot turn or workflow chat output updates an existing live surface via `updateDataModel` or `updateComponents`, Botkins moves that single surface onto the turn's committed non-interim assistant message at the bottom of the chat canvas (never inside a folded interim message) so the refreshed card appears right below the reply with no duplicate left behind. Vacated card-only messages are hidden cleanly without shifting chat message indices, while zero-LLM `chat.a2uiPatchData` interactions and explicit `[SILENT]` turns keep the surface where it already sits.
 - Action turns remind the bot of the originating `surfaceId` so follow-up mutations land on the exact card that triggered the turn.
 
 ```json

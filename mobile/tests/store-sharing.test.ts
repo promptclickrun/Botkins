@@ -94,6 +94,44 @@ test("a message or a run that changed is taken as it came", () => {
   assert.equal(mergeChat(held, { ...page(), activeFork: "other" }).activeFork, "other");
 });
 
+test("mergeChat strips promoted A2UI surfaces from cached earlier pages without shifting message indices", () => {
+  const cardV1 = { surfaceId: "disk-status", version: "1.0" as const, catalogId: "cat", components: [], dataModel: { pct: 99 } };
+  const cardV2 = { surfaceId: "disk-status", version: "1.0" as const, catalogId: "cat", components: [], dataModel: { pct: 38 } };
+  const proseCardV1 = { surfaceId: "deploy-card", version: "1.0" as const, catalogId: "cat", components: [], dataModel: { ok: false } };
+  const proseCardV2 = { surfaceId: "deploy-card", version: "1.0" as const, catalogId: "cat", components: [], dataModel: { ok: true } };
+
+  const oldMessages: Message[] = [
+    { role: "assistant", text: "Disk 99%", time: 1, textFromCards: true, a2uiSurfaces: [cardV1] },
+    { role: "assistant", text: "Deploy started.", time: 2, a2uiSurfaces: [proseCardV1] },
+    { role: "user", text: "Earlier chat", time: 3 },
+    { role: "assistant", text: "Still here", time: 4 },
+  ];
+  const held = mergeChat(undefined, { from: 0, total: 4, messages: oldMessages, runs: [] });
+
+  // New page starts at index 2 (after the two earlier messages holding cardV1 / proseCardV1)
+  const nextPage = {
+    from: 2,
+    total: 5,
+    messages: [
+      { role: "user" as const, text: "Earlier chat", time: 3 },
+      { role: "assistant" as const, text: "Still here", time: 4 },
+      { role: "assistant" as const, text: "Updated both cards.", time: 5, a2uiSurfaces: [cardV2, proseCardV2] },
+    ],
+    runs: [],
+  };
+  const merged = mergeChat(held, nextPage);
+
+  assert.equal(merged.from, 0);
+  assert.equal(merged.messages.length, 5, "indices stay stable");
+  assert.equal(merged.messages[0]!.text, "[SILENT]", "vacated card-only shell hides as [SILENT]");
+  assert.equal(merged.messages[0]!.textFromCards, undefined);
+  assert.equal(merged.messages[0]!.a2uiSurfaces, undefined);
+  assert.equal(merged.messages[1]!.text, "Deploy started.", "prior prose message keeps its prose");
+  assert.equal(merged.messages[1]!.a2uiSurfaces, undefined);
+  assert.equal(merged.messages[4]!.a2uiSurfaces?.length, 2);
+  assert.deepEqual(merged.messages[4]!.a2uiSurfaces?.map((s) => s.surfaceId), ["disk-status", "deploy-card"]);
+});
+
 test("one chat's context changing leaves the other 299 chats the objects they were", () => {
   empty();
   const chats = Array.from({ length: 300 }, (_, n) => ({ id: "chat-" + n, botId: "b" + (n % 20), title: "Chat " + n, time: 5000 - n, count: 12, last: { role: "assistant", text: words, time: 5000 - n }, context: { current: 1000 + n, limit: 200000, updatedAt: 1 } }));

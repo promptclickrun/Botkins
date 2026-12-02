@@ -166,7 +166,7 @@ import { SessionSearch } from "./session-search.mjs";
 import { HowToBotkins } from "./how-to-botkins.mjs";
 import { memberCanSpaces, narrower, personName, speakerContext, speakerPrompt, turnAccess } from "./team-turn.mjs";
 import { Spaces } from "./spaces.mjs";
-import { a2uiTools, attachRunA2uiSurfaces, handleChatA2uiAction, handleChatA2uiFunction, handleChatA2uiPatchData } from "./a2ui-host.mjs";
+import { a2uiTools, attachRunA2uiSurfaces, handleChatA2uiAction, handleChatA2uiFunction, handleChatA2uiPatchData, hasPendingRunA2uiSurfaces } from "./a2ui-host.mjs";
 import { PAIR_COMMAND, buildPairA2uiSurface, parsePairCommand } from "./pair-command.mjs";
 
 // This identifier only correlates a local bubble with its echo. The host still owns every queue and run ID.
@@ -3696,8 +3696,10 @@ export class Workspace {
       if (task.stopped) { run.status = "Stopped"; run.ending = "stopped"; }
       if (run.status === "Needs you") run.ending ??= "failed";
       if (run.ending) commitInterim(chat, run, task);
-      if (!run.noOutput && !hiddenRun(run) && run.a2uiSurfaces?.some((s) => s && !s.deleted)) {
-        attachRunA2uiSurfaces(chat, run, lastSpeaker);
+      if (!run.noOutput && !hiddenRun(run) && hasPendingRunA2uiSurfaces(run)) {
+        attachRunA2uiSurfaces(chat, run, lastSpeaker, task?.replyFrom ?? 0);
+      } else {
+        delete run.a2uiUpdatedIds;
       }
       for (const step of run.steps ?? [])
         if (step.status === "Running") step.status = "Interrupted";
@@ -4195,13 +4197,14 @@ export class Workspace {
         if (task.stopped || this.closing) return;
         const empty = typeof text !== "string" || !text.trim();
         const hasUi = Boolean(run.cards?.length || run.a2uiSurfaces?.some((s) => s && !s.deleted));
+        const hasUpdatedA2ui = Boolean(run.a2uiUpdatedIds?.length);
         const silentTail = isSilent(text || task.stream);
         const hasInterim = !routine && hasCommittedInterim(chat, run, task);
         if (silentTail && !hasInterim && !hasUi) {
           run.noOutput = true;
           run.silent = true;
           noOutput = true;
-        } else if (empty && !hasUi && !hasInterim && (routine || run.reaction)) {
+        } else if (empty && !hasUi && !hasUpdatedA2ui && !hasInterim && (routine || run.reaction)) {
           run.noOutput = true;
           noOutput = true;
         }
@@ -4214,7 +4217,7 @@ export class Workspace {
           run.revealed = true;
           delete run.notify;
         }
-        if (empty && !hasUi && !hasInterim && !botSteps(run.steps).length && !task.stream?.trim() && !routine && !run.reaction && task.reactedBy !== bot.id)
+        if (empty && !hasUi && !hasUpdatedA2ui && !hasInterim && !botSteps(run.steps).length && !task.stream?.trim() && !routine && !run.reaction && task.reactedBy !== bot.id)
           throw new Error(bot.name + " finished without a reply.");
         const said = silentTail ? "" : (text || task.stream);
         if (!noOutput) this.commitAssistantReply(chat, run, task, said, bot);
@@ -4348,8 +4351,10 @@ export class Workspace {
       // A reaction's turn that never replied leaves no half-written text either.
       if (hiddenRun(run)) task.stream = "";
       if (run.ending) commitInterim(chat, run, task);
-      if (!run.noOutput && !hiddenRun(run) && run.a2uiSurfaces?.some((s) => s && !s.deleted)) {
-        attachRunA2uiSurfaces(chat, run, task.speaker || bot?.id);
+      if (!run.noOutput && !hiddenRun(run) && hasPendingRunA2uiSurfaces(run)) {
+        attachRunA2uiSurfaces(chat, run, task.speaker || bot?.id, task?.replyFrom ?? 0);
+      } else {
+        delete run.a2uiUpdatedIds;
       }
       for (const step of run.steps ?? [])
         if (step.status === "Running") step.status = "Interrupted";
@@ -4797,7 +4802,7 @@ export class Workspace {
     const beforeLast = chat.messages.at(-1);
     const wasInterim = !!beforeLast?.interim;
     finishReply(chat, run, task, safeFinal);
-    attachRunA2uiSurfaces(chat, run, task?.speaker || bot?.id);
+    attachRunA2uiSurfaces(chat, run, task?.speaker || bot?.id, task?.replyFrom ?? 0);
     if (chat?.channel) {
       const committedMsg = chat.messages.at(-1);
       if (committedMsg?.role === "assistant" && typeof committedMsg.text === "string") {

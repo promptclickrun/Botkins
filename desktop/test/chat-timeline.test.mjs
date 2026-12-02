@@ -200,3 +200,27 @@ test("interim MEDIA lines, A2UI surfaces, and action cards surface to canvas wit
   });
 });
 
+test("renders a promoted A2UI surface on a non-interim reply event while omitting vacated [SILENT] shells", () => {
+  const surface = { surfaceId: "disk-card", version: "1.0", catalogId: "cat", components: [], dataModel: { used: "38%" } };
+  const run1 = { id: "r1", status: "Completed", time: 10, finished: 20, steps: [] };
+  const run2 = { id: "r2", status: "Completed", time: 30, finished: 50, steps: [{ id: "s1", name: "bash", status: "Done", started: 35 }] };
+  const messages = [
+    { role: "user", text: "Disk space?", runId: "r1", time: 10 },
+    { role: "assistant", text: "[SILENT]", runId: "r1", time: 15 },
+    { role: "user", text: "Clean it", runId: "r2", time: 30 },
+    { role: "assistant", text: "Running cleanup...", interim: true, runId: "r2", time: 32 },
+    { role: "assistant", text: "Done.", runId: "r2", time: 48, a2uiSurfaces: [surface] },
+  ];
+
+  const run1Events = orderedRunEvents(run1, messages, { includeReplies: true });
+  assert.equal(run1Events.some((e) => e.kind === "reply"), false, "vacated [SILENT] shell must not render as a reply");
+
+  const run2Events = orderedRunEvents(run2, messages, { includeReplies: true });
+  const interims = run2Events.filter((e) => e.kind === "interim");
+  const replies = run2Events.filter((e) => e.kind === "reply");
+  assert.equal(interims.length, 1);
+  assert.equal(interims[0].value.a2uiSurfaces, undefined);
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0].value.a2uiSurfaces?.[0]?.surfaceId, "disk-card");
+});
+
