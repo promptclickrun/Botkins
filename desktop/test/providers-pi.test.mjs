@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { EXTRA_USAGE, PiProvider, PiRpc, bundledPi, errorText, launcher, parseOmpMcpOutput, parsePiMcpNotify, pluginAlias } from "../desktop/providers/pi/index.mjs";
+import { EXTRA_USAGE, PiProvider, PiRpc, bundledPi, errorText, launcher, parseOmpMcpOutput, parsePiMcpNotify, pluginAlias, summarizePiStderr } from "../desktop/providers/pi/index.mjs";
 import { INVENTORY } from "../desktop/providers/pi/extension-shared.mjs";
 import { execFileSync } from "node:child_process";
 import { Providers } from "../desktop/providers/index.mjs";
@@ -761,4 +761,33 @@ test("Pi sourcesOnly restricts launch flags, omits external servers/skills, rest
   assert.ok(normalStart.args.includes("builtin:codemode"), "normal Pi turns load builtin:codemode");
   await normal.close();
 });
+
+test("summarizePiStderr extracts the real exception instead of trailing Node.js version line", () => {
+  const crash = [
+    "file:///srv/hermes/chunk.js:479",
+    "x".repeat(2000),
+    "   ^^^",
+    "",
+    "TypeError: Cannot read properties of undefined (reading 'toLowerCase')",
+    "    at selectReference (file:///srv/hermes/chunk.js:479:35427)",
+    "    at async main (file:///srv/hermes/chunk.js:1242:16546)",
+    "",
+    "Node.js v26.12.1",
+    "",
+  ].join("\n");
+  assert.equal(
+    summarizePiStderr(crash),
+    "TypeError: Cannot read properties of undefined (reading 'toLowerCase')",
+  );
+  assert.equal(summarizePiStderr("fatal: invalid flag\nNode.js v26.12.1\n"), "fatal: invalid flag");
+  assert.equal(summarizePiStderr(""), "");
+});
+
+test("Pi rejects sessions with missing model ID cleanly before spawning Pi", { skip }, async () => {
+  const { provider } = setup();
+  const session = await provider.openSession(spec({ model: { source: "botkins-claude" } }));
+  assert.throws(() => session.target(), /no model ID was provided/);
+  await session.close();
+});
+
 

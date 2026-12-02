@@ -971,9 +971,36 @@ function AskEditor({
     <View style={{ gap: space.lg }}>
       {node.kind === "agent" ? (
         <Choice label="Bot" options={bots.map((b) => ({ value: b.id, label: b.name }))} value={cfg.botId ?? bots.find((b) => b.name === cfg.botName)?.id} onChange={(botId: string) => setConfig({ botId, botName: bots.find((b) => b.id === botId)?.name })} />
-      ) : (
-        <Choice label="Model" options={[{ value: "", label: "Default" }, ...(models ?? []).slice(0, 24).map((m) => ({ value: m.id, label: m.name }))]} value={cfg.model ?? ""} onChange={(model: string) => setConfig({ model: model || undefined })} />
-      )}
+      ) : (() => {
+        const rawModel =
+          typeof cfg.model === "string"
+            ? cfg.model
+            : cfg.model && typeof cfg.model === "object" && typeof (cfg.model as { model?: unknown }).model === "string"
+              ? ((cfg.model as { provider?: string; model: string }).provider
+                  ? `${(cfg.model as { provider?: string; model: string }).provider}/${(cfg.model as { model: string }).model}`
+                  : (cfg.model as { model: string }).model)
+              : "";
+        const availableModels = (models ?? []).filter((m) => m.available !== false);
+        const optionValue = (m: (typeof availableModels)[number]) => (m.provider ? `${m.provider}/${m.id}` : m.id);
+        const idCounts = new Map<string, number>();
+        for (const m of availableModels) idCounts.set(m.id, (idCounts.get(m.id) ?? 0) + 1);
+        const matched = rawModel
+          ? availableModels.find((m) => optionValue(m) === rawModel) ?? availableModels.find((m) => m.id === rawModel)
+          : undefined;
+        const selectedValue = matched ? optionValue(matched) : rawModel;
+        const shown = availableModels.slice(0, 24);
+        if (matched && !shown.includes(matched)) shown.unshift(matched);
+        const options = [
+          { value: "", label: "Default" },
+          ...(selectedValue && !matched ? [{ value: selectedValue, label: selectedValue }] : []),
+          ...shown.map((m) => {
+            const value = optionValue(m);
+            const suffix = (idCounts.get(m.id) ?? 0) > 1 && (m.providerName || m.provider) ? ` (${m.providerName || m.provider})` : "";
+            return { value, label: (m.name || m.id) + suffix };
+          }),
+        ];
+        return <Choice label="Model" options={options} value={selectedValue} onChange={(model: string) => setConfig({ model: model || undefined })} />;
+      })()}
       <TemplateField label="Prompt" value={cfg.prompt ?? ""} onChange={(prompt) => setConfig({ prompt })} fields={fields} problems={problemsFor(analysis, "prompt")} placeholder={node.kind === "agent" ? "What should the bot do?" : "What should the model answer?"} />
       {node.kind === "agent" && (
         <CredentialsSection

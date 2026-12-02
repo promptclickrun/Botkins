@@ -289,6 +289,9 @@ export class Harness {
    * without a new session.
    */
   async session(selection, route = HOST) {
+    if (!selection || typeof selection !== "object" || typeof selection.model !== "string" || !selection.model.trim()) {
+      throw new Error("No model selected for this session.");
+    }
     const base = await this.gateway.start();
     const owner = this.providers.for(selection);
     const plan = PLANS[owner.id];
