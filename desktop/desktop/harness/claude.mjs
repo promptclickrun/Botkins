@@ -63,6 +63,10 @@ export const QUIET = {
   // No feedback uploads from a run, and no request of its own for a session title.
   DISABLE_FEEDBACK_COMMAND: "1",
   CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1",
+  // One-shot stateless runs (claude -p --no-session-persistence) never continue a server thread.
+  // Active threading suppresses the second message cache breakpoint, causing full conversation
+  // prefix rewrites on every turn.
+  CLAUDE_CODE_TETHER_LIVE: "0",
 };
 /**
  * Claude Code names its caller on every request, and a plan's five-hour window is metered by that
@@ -275,7 +279,7 @@ export function startedUp(log) {
 }
 
 /** A run's environment: the person's own, with Claude Code's extras off and the run named for Botkins. */
-function runEnvironment(env) {
+export function runEnvironment(env) {
   const environment = { ...env, ...QUIET, ...CALLER };
   for (const name of DROPPED) delete environment[name];
   return environment;
