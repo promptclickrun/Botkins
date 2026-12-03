@@ -1,4 +1,5 @@
-// Unit tests for pure GitHub workflow UI logic on mobile (and parity with desktop/src/workflowGithub.ts).
+// Unit tests for pure GitHub workflow UI logic on mobile (src/features/workflows/github.ts, a re-export
+// of the desktop app's desktop/src/shared/workflowGithub.ts).
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -29,10 +30,10 @@ import {
 import { remoteArgs } from "../link-host/methods.mjs";
 import { authorize, defaultTeam } from "../link-host/team.mjs";
 
-test("mobile github helpers stay in exact parity with desktop/src/workflowGithub.ts", () => {
-  const mobile = readFileSync(new URL("../src/features/workflows/github.ts", import.meta.url), "utf8");
-  const desktop = readFileSync(new URL("../../desktop/src/workflowGithub.ts", import.meta.url), "utf8");
-  assert.equal(mobile, desktop);
+test("the phone's GitHub helpers only re-export the desktop's shared module", () => {
+  const phone = readFileSync(new URL("../src/features/workflows/github.ts", import.meta.url), "utf8");
+  const code = phone.split("\n").filter((line) => line.trim() && !line.trim().startsWith("//"));
+  assert.deepEqual(code, ['export * from "../../../../desktop/src/shared/workflowGithub";']);
 });
 
 test("groupReposByOwner groups alphabetically by owner, deduplicates case-insensitively, and filters by query", () => {

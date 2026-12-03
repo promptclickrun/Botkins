@@ -11,7 +11,7 @@ import { main as cliMain } from "../cli/main.mjs";
 import { CHANGES } from "../desktop/terminal/coverage.mjs";
 
 // Load TypeScript helper module via Vite/Node-compatible transpile? Node 24+ runs TS directly with strip-types.
-const gh = await import("../src/workflowGithub.ts");
+const gh = await import("../src/shared/workflowGithub.ts");
 
 function makeFakeWorkspace() {
   const events = new EventEmitter();

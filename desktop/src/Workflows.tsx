@@ -30,7 +30,7 @@ import {
   makeWorkflowId,
   removeStepBridge,
 } from "./workflowGraph";
-import { workflowRunStatusLabel } from "./workflowGithub";
+import { workflowRunStatusLabel } from "./shared/workflowGithub";
 import { memberTeam } from "./teamAccess";
 import type {
   Bot,

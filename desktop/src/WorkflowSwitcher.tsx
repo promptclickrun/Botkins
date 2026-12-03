@@ -12,7 +12,7 @@ import {
   Upload,
 } from "lucide-react";
 import type { Workflow, WorkflowRun, WorkflowTriggerKind } from "./types";
-import { workflowRunStatusLabel } from "./workflowGithub";
+import { workflowRunStatusLabel } from "./shared/workflowGithub";
 
 interface Props {
   workflows: Workflow[];
