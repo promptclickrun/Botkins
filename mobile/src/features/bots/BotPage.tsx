@@ -1,7 +1,7 @@
 import { MenuView } from "@react-native-menu/menu";
 import { type Href, router, Stack, useLocalSearchParams } from "expo-router";
 import { AudioLines, Bell, BellOff, BookmarkPlus, Brain, Copy, Download, Eye, EyeOff, Folder, FolderKanban, MessageCircle, Palette, Pin, Plus, Repeat, ScreenShare, ScrollText, SlidersHorizontal, Sparkles, SquarePen, Star, Trash2, TrendingUp, Users, Wrench } from "lucide-react-native";
-import { useMemo, useState } from "react";
+import { Children, isValidElement, type ReactNode, useMemo, useState } from "react";
 import { Alert, StyleSheet, View } from "react-native";
 import { bubbleLabelFor, isValidHexColor } from "@/features/chat/agentBubble";
 import { openChat } from "@/features/chat/navigate";
@@ -36,6 +36,17 @@ function BotPageScreen() {
   if (!bot)
     return <Page>{synced ? <EmptyState title="This bot is gone" action="Go back" onAction={() => router.back()} /> : <Loading />}</Page>;
   return <BotDetail bot={bot} />;
+}
+
+/** A labeled group of rows. Nothing shows when the person's role leaves it no rows. */
+function Section({ label, children }: { label: string; children: ReactNode }) {
+  if (!Children.toArray(children).some(isValidElement)) return null;
+  return (
+    <View>
+      <Label>{label}</Label>
+      <Group>{children}</Group>
+    </View>
+  );
 }
 
 function EditButton({ id }: { id: string }) {
@@ -152,9 +163,10 @@ function BotDetail({ bot }: { bot: Bot }) {
             <Button title="New chat" icon={SquarePen} variant="secondary" onPress={() => void newBotChat(bot.id)} style={{ flex: 1 }} />
           </View>
         )}
+        {!member && <Button title="Computer control" icon={ScreenShare} variant="secondary" wide onPress={() => router.push("/remote")} style={{ alignSelf: "stretch" }} accessibilityLabel={"Computer control. Watch " + bot.name + " work on your computer"} />}
       </View>
 
-      <Group>
+      <Section label="Brain">
         <Row
           leading={<ProviderIcon provider={model.provider} name={model.providerLabel} size={32} tile />}
           title="Model"
@@ -164,6 +176,42 @@ function BotDetail({ bot }: { bot: Bot }) {
           onPress={canManage ? () => router.push({ pathname: "/chat/model", params: { scope: "bot", id: bot.id } }) : undefined}
         />
         {canManage && <Row leading={<IconTile icon={ScrollText} color={colors.info} />} title="Instructions" subtitle={firstLine ?? "None yet"} chevron onPress={() => router.push({ pathname: "/bot/[id]/instructions", params: { id: bot.id } })} />}
+        {!member && <Row leading={<IconTile icon={Brain} color={colors.warning} />} title="Memory" chevron onPress={() => router.push({ pathname: "/bot/[id]/memory", params: { id: bot.id } })} />}
+        {/* What the bot learned is the owner's, as its memory is (desktop/src/BotLearning.tsx). The route is new: typed routes learn it the next time Metro starts. */}
+        {!member && learningSupported && <Row leading={<IconTile icon={TrendingUp} color={colors.success} />} title="Self-improvement" value={settings?.selfImprovement === false ? "Off on computer" : bot.learning?.on === false ? "Off" : "On"} chevron onPress={() => router.push(("/bot/" + encodeURIComponent(bot.id) + "/learning") as Href)} />}
+      </Section>
+
+      <Section label="Abilities">
+        {!member && <Row leading={<IconTile icon={Wrench} color={colors.success} />} title="Skills & tools" value={capabilities} chevron onPress={() => router.push({ pathname: "/bot/[id]/capabilities", params: { id: bot.id } })} />}
+        {!member && (
+          <Row
+            leading={<IconTile icon={SlidersHorizontal} color={brand.tide} />}
+            title="Tool loading"
+            subtitle={toolPolicySupported ? "Always, on demand, or off" : "Update the app on your computer"}
+            chevron={toolPolicySupported}
+            disabled={!toolPolicySupported}
+            onPress={toolPolicySupported ? () => router.push(("/bot/" + encodeURIComponent(bot.id) + "/tools") as Href) : undefined}
+          />
+        )}
+        {/* The route is new: typed routes learn it the next time Metro starts. A role that manages bots sets a bot's Proactive agent up; anyone it looks out for has their own alerts there. */}
+        {proactiveSupported && (canManage || looksOutForMe) && (
+          <Row
+            leading={<IconTile icon={Sparkles} color={colors.accent} />}
+            title="Proactive"
+            subtitle={standing === "paused" ? "Paused on this computer" : standing === "mine-off" ? "Your alerts are off" : standing === "out" ? "Doesn't look out for you" : undefined}
+            value={standing === "setup" ? "Set up" : standing === "on" ? "On" : standing === "out" ? undefined : "Off"}
+            chevron
+            onPress={() => router.push(("/bot/" + encodeURIComponent(bot.id) + "/proactive") as Href)}
+          />
+        )}
+        {/* The route is new: typed routes learn it the next time Metro starts. */}
+        {!member && <Row leading={<IconTile icon={FolderKanban} color={colors.info} />} title="Access" value={projects ? grantSummary(settings, bot, projects) : undefined} chevron onPress={() => router.push(("/bot/access?id=" + encodeURIComponent(bot.id)) as Href)} />}
+        {canManage && settings?.teamwork !== false && (
+          <Row leading={<IconTile icon={Users} color={colors.ink2} />} title="Teamwork" subtitle="Other bots can ask it for help" toggled={bot.teamwork !== false} onToggle={(teamwork) => void attempt(api.setBotFlags(bot.id, { teamwork }))} />
+        )}
+      </Section>
+
+      <Section label="Look and voice">
         {canManage && <Row leading={<IconTile icon={Palette} color={colors.accent} />} title="Look" chevron onPress={() => router.push({ pathname: "/bot/[id]/look", params: { id: bot.id } })} />}
         {canManage && (
           <Row
@@ -182,36 +230,9 @@ function BotDetail({ bot }: { bot: Bot }) {
         )}
         {/* A role that manages bots sets a bot's voice. The shared settings are sent to it without keys or addresses; an older computer sends a member none, and then there is nothing to choose from. */}
         {canManage && (!member || !!sharedVoice) && <Row leading={<IconTile icon={AudioLines} color={colors.ink2} />} title="Voice" subtitle={botVoice ? botVoiceSummary(bot.voice, sharedVoice, phoneVoice) : "Update the app on your computer"} chevron={botVoice} disabled={!botVoice} onPress={botVoice ? () => router.push({ pathname: "/bot/[id]/voice", params: { id: bot.id } }) : undefined} />}
-        {/* The route is new: typed routes learn it the next time Metro starts. A role that manages bots sets a bot's Proactive agent up; anyone it looks out for has their own alerts there. */}
-        {proactiveSupported && (canManage || looksOutForMe) && (
-          <Row
-            leading={<IconTile icon={Sparkles} color={colors.accent} />}
-            title="Proactive"
-            subtitle={standing === "paused" ? "Paused on this computer" : standing === "mine-off" ? "Your alerts are off" : standing === "out" ? "Doesn't look out for you" : undefined}
-            value={standing === "setup" ? "Set up" : standing === "on" ? "On" : standing === "out" ? undefined : "Off"}
-            chevron
-            onPress={() => router.push(("/bot/" + encodeURIComponent(bot.id) + "/proactive") as Href)}
-          />
-        )}
-        {!member && (
-          <Row
-            leading={<IconTile icon={SlidersHorizontal} color={brand.tide} />}
-            title="Tools"
-            subtitle={toolPolicySupported ? "Always, on demand, or off" : "Update the app on your computer"}
-            chevron={toolPolicySupported}
-            disabled={!toolPolicySupported}
-            onPress={toolPolicySupported ? () => router.push(("/bot/" + encodeURIComponent(bot.id) + "/tools") as Href) : undefined}
-          />
-        )}
-        {!member && <Row leading={<IconTile icon={Wrench} color={colors.success} />} title="Skills & tools" value={capabilities} chevron onPress={() => router.push({ pathname: "/bot/[id]/capabilities", params: { id: bot.id } })} />}
-        {!member && <Row leading={<IconTile icon={Brain} color={colors.warning} />} title="Memory" chevron onPress={() => router.push({ pathname: "/bot/[id]/memory", params: { id: bot.id } })} />}
-        {/* What the bot learned is the owner's, as its memory is (desktop/src/BotLearning.tsx). The route is new: typed routes learn it the next time Metro starts. */}
-        {!member && learningSupported && <Row leading={<IconTile icon={TrendingUp} color={colors.success} />} title="Self-improvement" value={settings?.selfImprovement === false ? "Off on computer" : bot.learning?.on === false ? "Off" : "On"} chevron onPress={() => router.push(("/bot/" + encodeURIComponent(bot.id) + "/learning") as Href)} />}
-        {/* The route is new: typed routes learn it the next time Metro starts. */}
-        {!member && <Row leading={<IconTile icon={FolderKanban} color={colors.info} />} title="Access" value={projects ? grantSummary(settings, bot, projects) : undefined} chevron onPress={() => router.push(("/bot/access?id=" + encodeURIComponent(bot.id)) as Href)} />}
-      </Group>
+      </Section>
 
-      {(canManage || canArrange || !member || pushActive) && <Group>
+      {(canArrange || pushActive || (canManage && !member && sections)) && <Section label="Home and notifications">
         {pushActive && (
           <Row
             leading={<IconTile icon={muted ? BellOff : Bell} color={muted ? colors.muted : colors.ink2} />}
@@ -222,7 +243,6 @@ function BotDetail({ bot }: { bot: Bot }) {
             onToggle={(enabled) => void toggleNotifications(enabled)}
           />
         )}
-        {!member && <Row leading={<IconTile icon={ScreenShare} color={brand.tide} />} title="Control computer" subtitle={"Watch " + bot.name + " work on your computer"} chevron onPress={() => router.push("/remote")} />}
         {canArrange && <Row leading={<IconTile icon={Pin} color={colors.ink2} />} title="Pinned" toggled={!!bot.pinned} onToggle={(pinned) => void attempt(api.setBotFlags(bot.id, { pinned }))} />}
         {canManage && !member && sections && (
           <MenuView title="Move to section" actions={moveToSection(bot, sections).subactions ?? []} onPressAction={({ nativeEvent }) => runSectionChoice(bot, nativeEvent.event, prompt.ask)}>
@@ -231,10 +251,7 @@ function BotDetail({ bot }: { bot: Bot }) {
             </View>
           </MenuView>
         )}
-        {canManage && settings?.teamwork !== false && (
-          <Row leading={<IconTile icon={Users} color={colors.ink2} />} title="Teamwork" subtitle="Other bots can ask it for help" toggled={bot.teamwork !== false} onToggle={(teamwork) => void attempt(api.setBotFlags(bot.id, { teamwork }))} />
-        )}
-      </Group>}
+      </Section>}
 
       {canSeeToday && <View>
         <Label>Routines</Label>
@@ -266,7 +283,7 @@ function BotDetail({ bot }: { bot: Bot }) {
         </View>
       )}
 
-      {(canCreate || canManage || canArrange || canDelete || !member) && <Group>
+      {(canCreate || canManage || canArrange || canDelete || !member) && <Section label="Manage">
         {canCreate && <Row leading={<IconTile icon={Copy} color={colors.ink2} />} title="Duplicate" onPress={() => void duplicate()} />}
         {!member && <Row leading={<IconTile icon={BookmarkPlus} color={colors.ink2} />} title="Save as template" onPress={() => void attempt(api.saveTemplate(bot.id), "Saved as a template")} />}
         {!member && <Row
@@ -285,7 +302,7 @@ function BotDetail({ bot }: { bot: Bot }) {
           onPress={() => toggleHidden(bot)}
         />}
         {canDelete && <Row leading={<IconTile icon={Trash2} color={colors.danger} />} title="Delete bot" tone="danger" onPress={remove} />}
-      </Group>}
+      </Section>}
     </Page>
   );
 }

@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { Modal, Platform, StyleSheet, View } from "react-native";
 import type { LinkRoute } from "@/link/client";
 import type { ScreenDisplay } from "@/link/types";
-import { Glass, Group, IconButton, Label, Row, Sheet, space, T, useTheme } from "@/ui";
+import { Group, Label, Row, Sheet, space, T, Tap } from "@/ui";
 import { chrome, QUALITY, type QualityId } from "./chrome";
 import type { PointerMode } from "./gestures";
 
@@ -29,14 +29,21 @@ const routeLabel = (route: LinkRoute | null) => route === "direct" ? "Direct con
 const sf = (symbol: string) => Platform.OS === "ios" ? symbol : undefined;
 const selected = (on: boolean) => on ? "on" as const : "off" as const;
 
+// The viewer's round buttons keep chrome's dark look whatever the app theme is: themed glass and ink
+// would draw dark icons on dark glass over the black stage in a light theme.
 function MenuIcon({ icon: Icon, label }: { icon: typeof Ellipsis; label: string }) {
-  const { colors } = useTheme();
   return (
-    <View accessible accessibilityRole="button" accessibilityLabel={label}>
-      <Glass style={styles.circle}>
-        <Icon size={22} color={colors.ink} strokeWidth={2} />
-      </Glass>
+    <View accessible accessibilityRole="button" accessibilityLabel={label} style={styles.circle}>
+      <Icon size={22} color={chrome.ink} strokeWidth={2} />
     </View>
+  );
+}
+
+function ChromeButton({ icon: Icon, label, onPress, disabled }: { icon: typeof Ellipsis; label: string; onPress?: () => void; disabled?: boolean }) {
+  return (
+    <Tap onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }} sink={0.9} style={styles.circle}>
+      <Icon size={22} color={chrome.ink} strokeWidth={2} />
+    </Tap>
   );
 }
 
@@ -84,12 +91,12 @@ export function ViewerHeader({ name, route, status, viewOnly, options, back, hel
   const subtitle = [status ?? routeLabel(route), viewOnly ? "View only" : undefined].filter(Boolean).join(" · ");
   return (
     <View style={styles.header}>
-      <IconButton icon={ChevronLeft} label="Back" variant="glass" size={44} onPress={back} />
+      <ChromeButton icon={ChevronLeft} label="Back" onPress={back} />
       <View accessible accessibilityRole="header" accessibilityLabel={[name, subtitle].filter(Boolean).join(", ")} style={styles.title}>
         <T variant="headline" color={chrome.ink} numberOfLines={1}>{name}</T>
         {!!subtitle && <T variant="caption" color={chrome.muted} numberOfLines={2}>{subtitle}</T>}
       </View>
-      <IconButton icon={CircleHelp} label="Gesture help" variant="glass" size={44} onPress={help} />
+      <ChromeButton icon={CircleHelp} label="Gesture help" onPress={help} />
       <MenuView actions={actions} onPressAction={({ nativeEvent }) => select(nativeEvent.event)} isAnchoredToRight>
         <MenuIcon icon={Ellipsis} label="Computer options" />
       </MenuView>
@@ -107,8 +114,8 @@ export function ControlBar({ enabled, paste, keyboard }: { enabled: boolean; pas
         }}>
           <MenuIcon icon={ClipboardPaste} label="Clipboard" />
         </MenuView>
-      ) : <IconButton icon={ClipboardPaste} label="Clipboard" disabled variant="glass" size={44} />}
-      <IconButton icon={Keyboard} label="Keyboard" variant="glass" size={44} disabled={!enabled} onPress={keyboard} />
+      ) : <ChromeButton icon={ClipboardPaste} label="Clipboard" disabled />}
+      <ChromeButton icon={Keyboard} label="Keyboard" disabled={!enabled} onPress={keyboard} />
     </View>
   );
 }
@@ -229,7 +236,7 @@ function ConnectionStats({ details, close }: { details: StreamDetails; close: ()
 const styles = StyleSheet.create({
   header: { flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.md, paddingVertical: space.xs },
   title: { flex: 1, minWidth: 0, paddingHorizontal: space.xs },
-  circle: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  circle: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", overflow: "hidden", backgroundColor: chrome.glass, borderWidth: StyleSheet.hairlineWidth, borderColor: chrome.glassLine },
   bar: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.lg, paddingVertical: space.xs },
   problem: { marginHorizontal: space.lg, marginTop: space.sm, paddingHorizontal: space.md, paddingVertical: space.sm, borderRadius: 12, backgroundColor: chrome.warn },
 });
