@@ -33,7 +33,13 @@ const kept = <T extends object>(section: T | undefined): T | undefined => {
 export function tidyVoice(voice: BotVoice | undefined): BotVoice | null {
   const tts = kept(voice?.tts);
   const live = kept(voice?.live);
-  return tts || live ? { ...(tts && { tts }), ...(live && { live }) } : null;
+  const working = voice?.working;
+  return tts || live || working ? { ...(tts && { tts }), ...(live && { live }), ...(working && { working }) } : null;
+}
+
+/** `voice` with its own working sound level, or back to the shared one (undefined). */
+export function withWorking(voice: BotVoice | undefined, working: BotVoice["working"]): BotVoice | null {
+  return tidyVoice({ ...voice, working });
 }
 
 /** `voice` with one section changed. A field set to undefined goes back to the shared setting. */

@@ -10,6 +10,8 @@ import { Group, IconTile, ProviderIcon, Row, space, T, useTextPrompt, useTheme }
 import { markOf, missing, OTHER, providerName, providerState, type Typing, withTyped } from "../choices";
 import { ProviderSheet } from "../ProviderSheet";
 import { type SheetProvider, setupFor } from "./summary";
+import { DEFAULT_WORKING_LEVEL, WORKING_LEVEL_NAMES, WORKING_LEVELS, WORKING_SOUND_CAPABILITY, type WorkingLevel } from "../workingSound";
+import { usePart } from "@/state/hooks";
 
 export type Option = { value: string; label: string; subtitle?: string };
 
@@ -117,3 +119,26 @@ export function useSpeed(value: number, commit: (value: number) => void) {
 }
 
 export const speedLabel = (speed: number) => (Math.round(speed * 100) / 100).toString() + "×";
+
+export const useWorkingSoundSupported = () => !!usePart("meta")?.capabilities?.includes(WORKING_SOUND_CAPABILITY);
+
+/** The working sound's level in Settings › Voice, shared by the computer and every phone. Nothing on a computer that doesn't keep one. */
+export function WorkingChoice({ voice }: { voice: VoiceSettings | undefined }) {
+  const supported = useWorkingSoundSupported();
+  if (!supported || !voice) return null;
+  const level: WorkingLevel = voice.working?.level ?? DEFAULT_WORKING_LEVEL;
+  return (
+    <View>
+      <Group>
+        <Choice
+          title="Working sound"
+          subtitle={level === "off" ? "Silence while the bot works" : "A soft chime, then a quiet tick"}
+          value={level}
+          options={WORKING_LEVELS.map((id) => ({ value: id, label: WORKING_LEVEL_NAMES[id] }))}
+          onChange={(next) => save({ working: { level: next as WorkingLevel } })}
+        />
+      </Group>
+      <Note>Plays in voice mode while the bot works on a reply. A quick reply skips it.</Note>
+    </View>
+  );
+}

@@ -1080,6 +1080,7 @@ export function memberVoice(voice) {
     stt: voice.stt,
     tts: voice.tts,
     live: voice.live,
+    ...(voice.working && { working: voice.working }),
     providers: {
       openai: { baseUrl: "", hasKey: openai?.hasKey === true },
       azure: { kind: azure?.kind === "speech" ? "speech" : "openai", hasKey: azure?.hasKey === true, ...(azure?.endpoint && { endpoint: SET }), ...(azure?.region && { region: SET }), ...(azure?.sttDeployment && { sttDeployment: SET }), ...(azure?.ttsDeployment && { ttsDeployment: SET }) },

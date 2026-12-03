@@ -4141,6 +4141,7 @@ export type BotTemplate = {
 export type SttProvider = "device" | "openai" | "azure" | "elevenlabs" | "custom" | "local";
 export type TtsProvider = "device" | "openai" | "azure" | "elevenlabs" | "gemini" | "custom" | "local";
 export type LiveProvider = "codex" | "openai" | "azure" | "gemini" | "elevenlabs";
+export type WorkingLevel = "off" | "subtle" | "normal";
 export type VoiceKeyProvider = "openai" | "azure" | "elevenlabs" | "gemini" | "custom";
 /**
  * A voice of a bot's own ("bot-voice-v1"), saved with the bot. Every field is optional: one that is
@@ -4149,6 +4150,8 @@ export type VoiceKeyProvider = "openai" | "azure" | "elevenlabs" | "gemini" | "c
 export type BotVoice = {
   tts?: { provider?: TtsProvider; model?: string; voice?: string; speed?: number };
   live?: { provider?: LiveProvider; model?: string; voice?: string };
+  /** The working sound in voice mode ("voice-working-sound-v1"), over the shared level. */
+  working?: WorkingLevel;
 };
 export type LocalVoiceModel = { id: string; name: string; kind: "stt" | "tts"; installed: boolean; sizeMB?: number; voices?: { id: string; name: string }[] };
 export type VoiceSettings = {
@@ -4158,6 +4161,8 @@ export type VoiceSettings = {
   tts: { provider: TtsProvider; model?: string; voice?: string; speed?: number; auto?: boolean };
   /** null until the person picks one. */
   live: { provider: LiveProvider | null; model?: string; voice?: string };
+  /** The working sound in voice mode ("voice-working-sound-v1"): a soft chime, then a quiet tick, while the bot works. A computer without it sends none: Normal. */
+  working?: { level: WorkingLevel };
   providers: {
     openai: { baseUrl: string; hasKey: boolean };
     azure: { kind: "openai" | "speech"; endpoint?: string; region?: string; sttDeployment?: string; ttsDeployment?: string; apiVersion?: string; hasKey: boolean };
@@ -4176,6 +4181,7 @@ export type VoicePatch = {
   stt?: Partial<VoiceSettings["stt"]>;
   tts?: Partial<VoiceSettings["tts"]>;
   live?: Partial<VoiceSettings["live"]>;
+  working?: { level?: WorkingLevel | null };
   providers?: { openai?: { baseUrl?: string }; azure?: Partial<Omit<VoiceSettings["providers"]["azure"], "hasKey">>; elevenlabs?: { agentId?: string }; custom?: { baseUrl?: string } };
 };
 export type VoiceOptions = { models: { id: string; name: string }[]; voices: { id: string; name: string; language?: string; preview?: string }[] };

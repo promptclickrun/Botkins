@@ -14,7 +14,7 @@ import { useVoiceOptions } from "../options";
 import { setPhoneVoice, usePhoneVoice } from "../prefs";
 import { UPDATE_COMPUTER, useLiveVoicePreviewSupported, useVoiceSettings, useVoiceSupported } from "../state";
 import { canPreviewLiveProvider, previewLiveVoice, stopSpeech, useSpeakingNow } from "../tts";
-import { Choice, Note, type Option, save, SetupRow, TypedChoice, useProviderSheet, withDefault } from "./shared";
+import { Choice, Note, type Option, save, SetupRow, TypedChoice, useProviderSheet, withDefault, WorkingChoice } from "./shared";
 import { LIVE_INPUTS, liveInputLine, UNBUILT } from "./summary";
 
 const LIVE_SAMPLE_ID = "voice-live-sample";
@@ -103,6 +103,7 @@ export default function LiveVoice() {
           <Note>{liveInputLine(input) + " Saved on this phone."}</Note>
         </View>
       )}
+      {!!provider && <WorkingChoice voice={voice} />}
       {sheet}
     </Page>
   );

@@ -120,6 +120,8 @@ const DEFAULTS = {
 
 // ── Small helpers ───────────────────────────────────────────────────────────────────────────────
 const isPlain = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+/** The working sound's levels (desktop/src/shared/workingSound.ts has the same). */
+export const WORKING_LEVELS = ["off", "subtle", "normal"];
 const own = (object, key) => isPlain(object) && Object.hasOwn(object, key);
 const clean = (text) => String(text).replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
 const sentence = (text) => (/[.!?]$/.test(text) ? text : text + ".");
@@ -326,7 +328,8 @@ function azureVoiceName(voice, model, language) {
 
 // ── A voice of a bot's own ──────────────────────────────────────────────────────────────────────
 // A bot may keep a voice of its own (`bot.voice`, saved with the bot by the app; "bot-voice-v1"):
-//   { tts?: { provider?, model?, voice?, speed? }, live?: { provider?, model?, voice? } }
+//   { tts?: { provider?, model?, voice?, speed? }, live?: { provider?, model?, voice? }, working?: "off" | "subtle" | "normal" }
+// `working` is the bot's working sound in voice mode ("voice-working-sound-v1"), over the shared one.
 // Every field is optional and an absent one means "the same as Settings › Voice". No key is ever in
 // it: keys stay per provider and shared.
 
@@ -334,8 +337,12 @@ function azureVoiceName(voice, model, language) {
 export function checkBotVoice(value) {
   if (value === null || value === undefined) return { voice: null };
   const bad = (error) => ({ error });
-  if (!isPlain(value) || Object.keys(value).some((key) => key !== "tts" && key !== "live")) return bad("That voice can't be saved.");
+  if (!isPlain(value) || Object.keys(value).some((key) => key !== "tts" && key !== "live" && key !== "working")) return bad("That voice can't be saved.");
   const voice = {};
+  if (value.working !== undefined && value.working !== null && value.working !== "") {
+    if (!WORKING_LEVELS.includes(value.working)) return bad("The working sound is Off, Subtle or Normal.");
+    voice.working = value.working;
+  }
   for (const section of ["tts", "live"]) {
     const given = value[section];
     if (given === undefined || given === null) continue;
@@ -384,6 +391,12 @@ export function effectiveTts(shared, override) {
   return { provider, model: own.model ?? (same ? shared.model : undefined), voice: own.voice ?? (same ? shared.voice : undefined), speed: own.speed ?? shared.speed };
 }
 
+/** The working sound a bot gets: its own level, else the shared one, else "normal". */
+export function effectiveWorking(shared, own) {
+  if (WORKING_LEVELS.includes(own)) return own;
+  return WORKING_LEVELS.includes(shared?.level) ? shared.level : "normal";
+}
+
 /** The same for live voice. `asked` is a provider a caller names itself; the bot's choices count only for a provider they fit. */
 export function effectiveLive(shared, override, asked) {
   const own = override ?? {};
@@ -427,6 +440,7 @@ export class Voice {
       stt: { provider: "device" },
       tts: { provider: "device", speed: 1, auto: false },
       live: { provider: null },
+      working: { level: "normal" },
       providers: { openai: { baseUrl: OPENAI_BASE }, azure: { kind: "openai" }, elevenlabs: {}, custom: {} },
     };
   }
@@ -469,8 +483,8 @@ export class Voice {
     } catch {
       throw new Failure("The computer's keychain didn't answer, so nothing was saved.");
     }
-    const { stt, tts, live, providers } = data;
-    const body = { version: 1, ...(this.protect && { wrapped: true }), settings: { stt, tts, live, providers }, tools: data.tools, keys };
+    const { stt, tts, live, working, providers } = data;
+    const body = { version: 1, ...(this.protect && { wrapped: true }), settings: { stt, tts, live, working, providers }, tools: data.tools, keys };
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     writeFileSync(this.file + ".tmp", JSON.stringify(body, null, 1), { mode: 0o600 });
     renameSync(this.file + ".tmp", this.file);
@@ -495,7 +509,7 @@ export class Voice {
 
   /** What the person has chosen, with the helpers the app offers. No key in it. */
   settings() {
-    const { stt, tts, live, providers, keys } = this.data;
+    const { stt, tts, live, working, providers, keys } = this.data;
     const local = this.helpers().local;
     let models = [];
     try {
@@ -512,6 +526,7 @@ export class Voice {
       stt,
       tts,
       live,
+      working,
       providers: {
         openai: { ...providers.openai, hasKey: "openai" in keys },
         azure: { ...providers.azure, hasKey: "azure" in keys },
@@ -629,6 +644,14 @@ export class Voice {
     attempt(() => choose("stt", STT_PROVIDERS, "speech to text"));
     attempt(() => choose("tts", TTS_PROVIDERS, "text to speech"));
     attempt(() => choose("live", LIVE_PROVIDERS, "live voice"));
+    attempt(() => {
+      const given = patch.working;
+      if (given === undefined) return;
+      if (!isPlain(given)) throw new Failure("Those working sound settings can't be saved.");
+      const level = given.level === undefined ? data.working.level : given.level === null ? "normal" : given.level;
+      if (!WORKING_LEVELS.includes(level)) throw new Failure("The working sound is Off, Subtle or Normal.");
+      data.working = { level };
+    });
     const given = patch.providers;
     if (given === undefined) return;
     if (!isPlain(given)) throw new Failure("Those provider settings can't be saved.");

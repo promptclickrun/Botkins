@@ -2755,7 +2755,10 @@ export type LiveProvider = "codex" | "openai" | "azure" | "gemini" | "elevenlabs
 export type BotVoice = {
   tts?: { provider?: TtsProvider; model?: string; voice?: string; speed?: number };
   live?: { provider?: LiveProvider; model?: string; voice?: string };
+  /** The working sound in voice mode ("voice-working-sound-v1"), over the shared level. */
+  working?: WorkingLevel;
 };
+export type WorkingLevel = "off" | "subtle" | "normal";
 export type VoiceKeyProvider = "openai" | "azure" | "elevenlabs" | "gemini" | "custom";
 export type LocalVoiceModel = { id: string; name: string; kind: "stt" | "tts"; installed: boolean; sizeMB?: number; voices?: { id: string; name: string }[] };
 export type VoiceSettings = {
@@ -2765,6 +2768,8 @@ export type VoiceSettings = {
   tts: { provider: TtsProvider; model?: string; voice?: string; speed?: number; auto?: boolean };
   /** null until the person picks one. */
   live: { provider: LiveProvider | null; model?: string; voice?: string };
+  /** The working sound in voice mode ("voice-working-sound-v1"): a soft chime, then a quiet tick, while the bot works. A computer without it sends none: Normal. */
+  working?: { level: WorkingLevel };
   providers: {
     openai: { baseUrl: string; hasKey: boolean };
     azure: { kind: "openai" | "speech"; endpoint?: string; region?: string; sttDeployment?: string; ttsDeployment?: string; apiVersion?: string; hasKey: boolean };
@@ -2777,7 +2782,7 @@ export type VoiceSettings = {
     codex: { available: boolean; signedIn: boolean };
   };
 };
-export type VoicePatch = { stt?: Partial<VoiceSettings["stt"]>; tts?: Partial<VoiceSettings["tts"]>; live?: Partial<VoiceSettings["live"]>; providers?: { openai?: { baseUrl?: string }; azure?: Partial<Omit<VoiceSettings["providers"]["azure"], "hasKey">>; elevenlabs?: { agentId?: string }; custom?: { baseUrl?: string } } };
+export type VoicePatch = { stt?: Partial<VoiceSettings["stt"]>; tts?: Partial<VoiceSettings["tts"]>; live?: Partial<VoiceSettings["live"]>; working?: { level?: WorkingLevel | null }; providers?: { openai?: { baseUrl?: string }; azure?: Partial<Omit<VoiceSettings["providers"]["azure"], "hasKey">>; elevenlabs?: { agentId?: string }; custom?: { baseUrl?: string } } };
 export type VoiceOptions = { models: { id: string; name: string }[]; voices: { id: string; name: string; language?: string; preview?: string }[] };
 /**
  * What a phone tells the computer about itself for a live call. `place` is at most 120 characters;

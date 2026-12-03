@@ -12,6 +12,7 @@ import { useReducedMotion } from "@/ui/BotAvatar";
 import { endLiveCall } from "./liveCall";
 import { LiveSessionController, type LiveSessionState, phoneLiveKit } from "./live/session";
 import type { LiveStatus } from "./live/types";
+import { liveWorkingSound, phoneWorkingLevel } from "./workingSound";
 import { effectiveLive } from "./botVoice";
 import { createVoicePiPBridge, resolveBotPiPColors } from "./pip";
 import { callRoutes, voicePiP } from "../../../modules/botkins-audio";
@@ -38,6 +39,7 @@ const INITIAL: LiveSessionState = {
   holding: false,
   level: 0,
   metered: false,
+  botSound: false,
   savesTurns: false,
   savesHistory: false,
 };
@@ -110,7 +112,11 @@ export function useLiveSession({ chatId, botId, computer }: { chatId: string; bo
     });
     pip.start({ status: INITIAL.status, muted: INITIAL.muted });
     let old = display(INITIAL);
+    // The working sound replaces the silence while the bot thinks or runs a tool, and stops as soon as its voice is heard.
+    const workingLevel = phoneWorkingLevel(botId);
     const off = next.subscribe((value) => {
+      if (value.status === "thinking" && !value.botSound) liveWorkingSound.start(workingLevel);
+      else void liveWorkingSound.stop();
       pip.update({ status: value.status, muted: value.muted, level: value.level });
       if (value.metered && !stillNow.current) {
         setLevels(true);
@@ -133,6 +139,7 @@ export function useLiveSession({ chatId, botId, computer }: { chatId: string; bo
       pip.stop();
       micHandle.release();
       off();
+      void liveWorkingSound.stop();
       controller.current = null;
       next.end();
       if (!callRoutes?.endCall) void audioModule()?.setAudioModeAsync({ allowsRecording: false, shouldRouteThroughEarpiece: false }).catch(() => {});

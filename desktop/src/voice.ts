@@ -6,6 +6,8 @@ import type { DeskLiveSession, DeskVoiceSettings, LiveProvider, LiveVoiceEvent }
 import { liveInputMode, MicGate, RELEASE_TAIL_MS, type InputMode } from "./liveInput";
 import { formatGeminiCloseError, GeminiLiveSession, openAiManualTurn, usesOpenAiRealtimeClientEvents } from "./liveProtocol";
 import { botDeviceVoices } from "./botVoice";
+import type { WorkingLevel } from "./shared/workingSound";
+import { workingLevel, workingSound } from "./workingSound";
 
 const api = window.botkins;
 
@@ -564,12 +566,13 @@ export function liveOn() {
 export function useLive() {
   return useSyncExternalStore(live.subscribe, live.get);
 }
-/** Starts a live voice for a chat, ending one that was already on. */
-export function startLive(chatId: string, provider: string) {
+/** Starts a live voice for a chat, ending one that was already on. `working` is the bot's own working sound level, if it set one. */
+export function startLive(chatId: string, provider: string, working?: WorkingLevel) {
   call?.end();
   // The voice does the talking now: nothing else is read aloud over it.
   stopReading();
-  call = new LiveCall(chatId, provider);
+  void workingSound.stop();
+  call = new LiveCall(chatId, provider, working);
   void call.start();
 }
 export function endLive() {
@@ -621,6 +624,8 @@ class PcmPlayer {
   analyser: AnalyserNode;
   /** The last step before the speakers: its gain is 0 while the person has the sound off. */
   private heard: GainNode;
+  /** Called as each piece of the voice's sound is queued: the working sound stops for it. */
+  onPlay: () => void = () => {};
   constructor(public ctx: AudioContext) {
     this.out = ctx.createGain();
     this.heard = ctx.createGain();
@@ -636,6 +641,7 @@ class PcmPlayer {
     const bytes = typeof data === "string" ? unb64(data) : data;
     const samples = new Int16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.byteLength / 2));
     if (!samples.length) return;
+    this.onPlay();
     const buffer = this.ctx.createBuffer(1, samples.length, rate);
     const channel = buffer.getChannelData(0);
     for (let i = 0; i < samples.length; i++) channel[i] = samples[i] / 0x8000;
@@ -699,7 +705,11 @@ class LiveCall {
   private elevenReplies = 0;
   private lastElevenReply?: string;
 
-  constructor(chatId: string, provider: string) {
+  /** The bot's own working sound level; the shared one is read when it has none. */
+  private readonly working?: WorkingLevel;
+
+  constructor(chatId: string, provider: string, working?: WorkingLevel) {
+    this.working = working;
     this.state = { chatId, provider, status: "connecting", speaking: null, working: false, muted: false, speaker: true, level: 0, error: "", inputMode: this.inputMode };
     this.gate = new MicGate(this.inputMode, Date.now, provider === "elevenlabs" ? "silence" : "drop");
     live.set(this.state);
@@ -708,6 +718,13 @@ class LiveCall {
     if (call !== this) return;
     this.state = { ...this.state, ...patch };
     live.set(this.state);
+    this.workingSound();
+  }
+  /** While the bot works and says nothing, the working sound replaces the silence; any sound of the voice stops it. */
+  private workingSound() {
+    const { status, working, speaking } = this.state;
+    if (status === "live" && working && speaking !== "bot") workingSound.start(workingLevel(this.working));
+    else void workingSound.stop();
   }
   /** Codex records both speakers in the host. Other providers report their words from here. */
   heard(role: "user" | "assistant", text: string, final: boolean, options?: { item?: string; replace?: boolean; started?: boolean }) {
@@ -841,6 +858,7 @@ class LiveCall {
         if (!codex && event.item_id) this.heard("user", "", false, { item: event.item_id, started: true });
         return;
       case "output_audio_buffer.started":
+        void workingSound.stop();
         this.gate.playing(true);
         for (const track of this.mic?.getAudioTracks() ?? []) track.enabled = false;
         return;
@@ -914,6 +932,7 @@ class LiveCall {
     const session = (this.session = await api.startLiveVoice(this.state.chatId, {}));
     if (this.ended) return this.stop();
     this.player = new PcmPlayer(this.ctx!);
+    this.player.onPlay = () => void workingSound.stop();
     this.applySpeaker();
     this.outAnalyser = this.player.analyser;
     let ws: WebSocket;
@@ -1193,6 +1212,7 @@ class LiveCall {
     this.geminiSession?.reset();
     this.geminiSession = null;
     window.clearInterval(this.timer);
+    if (call === this) void workingSound.stop();
     if (this.releaseTimer !== null) window.clearTimeout(this.releaseTimer);
     this.off?.();
     this.off = null;

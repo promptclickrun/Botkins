@@ -32,6 +32,8 @@ export type LiveSessionState = {
   holding: boolean;
   level: number;
   metered: boolean;
+  /** The voice's own sound is heard now (not the microphone). */
+  botSound: boolean;
   savesTurns: boolean;
   savesHistory: boolean;
 };
@@ -94,6 +96,7 @@ export class LiveSessionController {
       holding: false,
       level: 0,
       metered: false,
+      botSound: false,
       savesTurns: options.savesTurns,
       savesHistory: options.savesHistory,
     };
@@ -154,6 +157,7 @@ export class LiveSessionController {
         this.lastMeter = now;
         this.update({ level: Math.max(0, Math.min(level, 1)), metered: true });
       }),
+      next.on("botSound", (botSound) => this.update({ botSound })),
       next.on("inputItem", history.inputItem),
       next.on("error", (problem) => {
         this.update({ problem });

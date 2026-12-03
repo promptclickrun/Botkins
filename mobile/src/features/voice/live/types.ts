@@ -11,7 +11,7 @@ export type Line = { id: string; who: "you" | "bot"; text: string; final: boolea
 export type ToolRunner = (name: string, args: Record<string, unknown>) => Promise<string>;
 
 /** `level`: how loud whoever has the sound is, 0 to 1 (the bot while its sound plays, else the microphone). */
-type Events = { status: LiveStatus; inputItem: string; line: Line; error: string; level: number };
+type Events = { status: LiveStatus; inputItem: string; line: Line; error: string; level: number; botSound: boolean };
 /** The least time between two `level` events: the dock's sound strip needs no more. */
 export const LEVEL_EVERY_MS = 100;
 
@@ -133,7 +133,7 @@ export function argsOf(value: unknown): Record<string, unknown> {
 /** The transcript, the status and tool calls, the same for every transport. */
 export abstract class LiveBase implements LiveTransport {
   status: LiveStatus = "connecting";
-  private listeners: { [K in keyof Events]: Set<(value: Events[K]) => void> } = { status: new Set(), inputItem: new Set(), line: new Set(), error: new Set(), level: new Set() };
+  private listeners: { [K in keyof Events]: Set<(value: Events[K]) => void> } = { status: new Set(), inputItem: new Set(), line: new Set(), error: new Set(), level: new Set(), botSound: new Set() };
   private lines = new Map<string, Line>();
   private toolsRunning = 0;
   protected ended = false;
@@ -142,6 +142,7 @@ export abstract class LiveBase implements LiveTransport {
   /** The time, for pacing `level`. A transport given a clock of its own sets it. */
   protected clock: () => number = Date.now;
   private heard = { mic: 0, out: 0, told: 0 };
+  private botSounding = false;
   /** The loudest the microphone was while it was sent in this push-to-talk turn, and whether this call reports microphone levels at all. */
   private turnPeak = 0;
   private metered = false;
@@ -178,6 +179,11 @@ export abstract class LiveBase implements LiveTransport {
     if (sound.mic !== undefined) {
       this.metered = true;
       if (this.gate.open()) this.turnPeak = Math.max(this.turnPeak, sound.mic);
+    }
+    if (sound.out !== undefined && sound.out > 0.02 !== this.botSounding) {
+      // Told at once, not paced: the working sound must stop before the voice's first word.
+      this.botSounding = sound.out > 0.02;
+      this.emit("botSound", this.botSounding);
     }
     Object.assign(this.heard, sound);
     const now = this.clock();

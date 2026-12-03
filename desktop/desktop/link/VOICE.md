@@ -59,6 +59,7 @@ type VoiceSettings = {
   stt: { provider: SttProvider; model?: string; language?: string };           // default { provider: "device" }
   tts: { provider: TtsProvider; model?: string; voice?: string; speed?: number; auto?: boolean }; // speed 0.5 to 2, default 1; auto default false
   live: { provider: LiveProvider | null; model?: string; voice?: string };      // null until the person picks one
+  working: { level: "off" | "subtle" | "normal" };                              // the working sound; default "normal"
   providers: {
     openai:     { baseUrl: string; hasKey: boolean };                          // default "https://api.openai.com/v1"
     azure:      { kind: "openai" | "speech"; endpoint?: string; region?: string; sttDeployment?: string; ttsDeployment?: string; apiVersion?: string; hasKey: boolean };
@@ -175,6 +176,7 @@ A bot may keep a voice of its own, saved with the bot by the app (`bot.voice`, s
 type BotVoice = {
   tts?: { provider?: TtsProvider; model?: string; voice?: string; speed?: number };
   live?: { provider?: LiveProvider; model?: string; voice?: string };
+  working?: "off" | "subtle" | "normal"; // its own working sound ("voice-working-sound-v1"); absent is "Use default"
 };
 ```
 
@@ -185,6 +187,21 @@ Every field is optional, and an absent one means the same as the shared settings
 - **"This phone" and "This computer" (`device`).** A system voice isn't portable between a phone and a computer. When a bot's reading provider is `device`, nothing is asked of this module: each device keeps its own voice and speed for that bot (the phone in its own saved prefs, the desktop window in its local settings).
 - **A team member.** A role that manages bots (`agents.manage`) sets `bot.voice` on the bots it can see, with `updateBot` like any other change to the bot: reading and live voice, every field above, and `null` for "Same as Settings". Another bot is refused. To choose, such a role is sent the `voice` part cut by `memberVoice` (`team.mjs`): the shared choices and whether each provider has a key, sign-in or model, never a key, and never an address, region, deployment or agent id (an address that is set is sent as the mark `(set)`). It may call `link.voice.options` and `link.voice.speak` (a sample). `link.voice.set` and `link.voice.key` stay the owner's, so a member never sets Settings › Voice or a key. A role that doesn't manage bots is sent no `voice` part. The desktop window used as a client reads the same part for its card (`voiceSettings`, `voiceOptions` and `speak` go to the host in `remotehosts.mjs`).
 - **The capability** `bot-voice-v1` is named by the app (`backend.capabilities`) and by the demo computer (`BOTKINS_DEV_BOT_VOICE=off` leaves it out). A phone shows the controls only with it.
+
+## The working sound (`voice-working-sound-v1`)
+
+In voice mode the silence while a bot works is filled with a quiet sound. The rules live once in `desktop/src/shared/workingSound.ts`, and the phone re-exports them (`mobile/src/features/voice/workingSound.ts`). This module only keeps the level.
+
+- **When it plays.** Once the person's turn ends and the bot starts working, a soft chime, then a quiet tick every so often, until the reply starts. A reply that starts within `GRACE_MS` (1.5 s) is just said, with no chime. The stop fades over `FADE_MS` (80 ms), and the reply waits for `stop()` to resolve, so the two never overlap.
+- **Levels.** `normal` (the default): volume 0.6, a tick every 4 s. `subtle`: volume 0.3, a tick every 7 s. `off`: silence. The files are mastered at about -14 dBFS peak, well under a reply.
+- **Talking by turns.** The phone's talk loop (`talk.ts`) starts it while it waits for `askBot`. The desktop starts it while a turn runs with "Read replies aloud" on (`useReadAloud` in `Extras.tsx`).
+- **Live voice.** It follows the call's "working" state: tool calls and thinking (`LiveState.working` on the desktop, `status === "thinking"` on the phone). It stops when the voice's own sound arrives (the first queued PCM, `output_audio_buffer.started`, or the phone transport's `botSound` event), so it never plays over speech.
+- **Where it is kept.** The global level is `settings.working.level` in `voice.json` (`set({ working: { level } })`; `null` goes back to `normal`; anything else is refused with "The working sound is Off, Subtle or Normal."). A bot's own level is `bot.voice.working`, checked by `botVoiceField` with the rest of its voice. The bot's level wins over the global one (`effectiveWorking` here, `workingLevelFor` in the apps). Both travel in the `voice` and `bots` parts, so the phone and the desktop agree.
+- **The phone's audio session.** Talking by turns claims the reply's own session (`playsInSilentMode`, `duckOthers`, background) before the first sound, so the reply that follows doesn't change the session under it or duck the sound. In live voice the call already holds the session, and the sound plays in it unchanged.
+- **The capability.** A computer that names `voice-working-sound-v1` keeps both levels. Without it a phone shows no control and plays Normal, and never sends `working` (an older computer refuses it in a bot's voice). The demo computer leaves it out with `BOTKINS_DEV_WORKING_SOUND=off`.
+- **The sounds** are Botkins' own, synthesized by `desktop/scripts/make-working-sounds.mjs` into `desktop/src/shared/sounds/`. No third-party audio is in them.
+
+The tests are in `desktop/test/working-sound.test.mjs`.
 
 ## Errors and limits
 

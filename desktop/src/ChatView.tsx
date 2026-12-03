@@ -955,6 +955,7 @@ function ChatViewBody({
     chat.id,
     latestReply && { key: latestIndex + ":" + latestReply.text.length, text: latestReply.text, index: latestIndex, botId: latestReply.botId ?? bot.id },
     !busy,
+    bot.voice?.working,
   );
   // Read aloud and Stop on a reply (src/voice.ts): one thing is read at a time, a reply by its chat and place.
   const reading = useReading();

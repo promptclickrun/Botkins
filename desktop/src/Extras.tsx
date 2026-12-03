@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import type { LinkPreview } from "./types";
+import type { LinkPreview, WorkingLevel } from "./types";
 import { liveOn, readAloud, stopReading } from "./voice";
+import { workingLevel, workingSound } from "./workingSound";
 import "./extras.css";
 
 // Only a link the reader can see gets a preview: Markdown link targets and code are skipped, so a
@@ -63,16 +64,31 @@ export function toggleSpeech(text: string) {
   void readAloud("text:" + text.length + ":" + text.slice(0, 80), text);
 }
 
-/** Reads each new reply aloud, once it is finished, while the setting is on and this chat is open. */
-export function useReadAloud(enabled: boolean, chatId: string, latest?: { key: string; text: string; index?: number; botId?: string }, finished = true) {
+/**
+ * Reads each new reply aloud, once it is finished, while the setting is on and this chat is open.
+ * Meanwhile the working sound fills the wait (src/shared/workingSound.ts), and the reply starts only
+ * after it has faded. `working` is the bot's own level, if it set one.
+ */
+export function useReadAloud(enabled: boolean, chatId: string, latest?: { key: string; text: string; index?: number; botId?: string }, finished = true, working?: WorkingLevel) {
   const last = useRef<string | undefined>(undefined);
   useEffect(() => {
     last.current = latest?.key;
-    return () => stopReading();
+    return () => {
+      void workingSound.stop();
+      stopReading();
+    };
   }, [chatId]);
+  useEffect(() => {
+    if (!enabled || finished || liveOn()) return;
+    workingSound.start(workingLevel(working));
+    return () => void workingSound.stop();
+  }, [enabled, finished, chatId]);
   useEffect(() => {
     if (!latest || latest.key === last.current || !finished) return;
     last.current = latest.key;
-    if (enabled && latest.text && !liveOn()) void readAloud(latest.index != null ? chatId + ":" + latest.index : latest.key, latest.text, latest.botId);
+    if (enabled && latest.text && !liveOn()) {
+      const key = latest.index != null ? chatId + ":" + latest.index : latest.key;
+      void workingSound.stop().then(() => readAloud(key, latest.text, latest.botId));
+    }
   }, [latest?.key, enabled, finished]);
 }

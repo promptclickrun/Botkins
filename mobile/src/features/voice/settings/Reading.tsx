@@ -13,7 +13,7 @@ import { useVoiceOptions } from "../options";
 import { setPhoneVoice, usePhoneVoice } from "../prefs";
 import { useVoiceSettings, useVoiceSupported } from "../state";
 import { type PhoneVoice, phoneLanguage, phoneVoices, speakText, stopSpeech, useSpeakingNow } from "../tts";
-import { Choice, Note, type Option, providerOptions, save, SetupRow, speedLabel, TypedChoice, useProviderSheet, useSpeed, withDefault } from "./shared";
+import { Choice, Note, type Option, providerOptions, save, SetupRow, speedLabel, TypedChoice, useProviderSheet, useSpeed, withDefault, WorkingChoice } from "./shared";
 
 const SAMPLE = "Hi, I'm your Botkin. This is how I sound.";
 const SAMPLE_ID = "voice-sample";
@@ -109,6 +109,7 @@ export default function Reading() {
           }}
         />
       </Group>
+      <WorkingChoice voice={voice} />
       {supported && !voice && online && <Loading />}
       {sheet}
     </Page>
