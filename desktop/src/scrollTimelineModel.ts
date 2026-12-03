@@ -1,4 +1,5 @@
 import { isSilentMessage } from "../desktop/link/silent-reply.mjs";
+import { a2uiPromptKind } from "../desktop/link/a2ui-prompt.mjs";
 import type { Message } from "./types";
 
 const KNOWN_RECEIPT_TEXTS = new Set(["Allow once", "Always allow", "Always allow here", "Deny", "Refused", "Approved", "Cancelled", "Answered"]);
@@ -152,6 +153,8 @@ const MAX_LABEL_CHARS = 92;
 export function isA2uiProtocolPrompt(message: Pick<Message, "role" | "text">): boolean {
   if (message.role !== "user") return false;
   const text = message.text.trim();
+  if (a2uiPromptKind(text)) return true;
+  // Older hosts wrote a one-line header without the fenced payload.
   if (!text.startsWith("[A2UI action ") && !text.startsWith("[A2UI callAgentFunction ")) return false;
   return text.includes("surface=") && text.includes("component=");
 }

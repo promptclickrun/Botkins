@@ -1,5 +1,6 @@
 // Pure presentation helpers for bot-to-bot rail cards (T3 Code-style vertical accent rail).
 // Kept aligned with desktop/src/agentRailModel.ts (tested by desktop/test/agent-rail.test.mjs).
+import { a2uiActionPromptLabel } from "../../../link-host/a2ui-prompt.mjs";
 import type { Bot, BotTask, Message, MessageFrom, Run, TaskHandoff, TaskStatus, TeamAsk } from "@/link/types";
 
 export const BODY_PREVIEW_LINES = 2;
@@ -574,11 +575,14 @@ export function isAnswerReceipt(
 ): boolean {
   if (!message || message.role !== "user" || message.from?.kind === "bot") return false;
   if (message.receipt === true || !!message.answer) return true;
+  if (a2uiActionPromptLabel(message.text) !== null) return true;
   return !!previous?.request && KNOWN_RECEIPT_TEXTS.has(message.text);
 }
 
-/** Quiet system-line wording for an answer receipt ("You answered · Allow once"). */
+/** Quiet system-line wording for an answer receipt ("You answered · Allow once", "You chose · Approve"). */
 export function answerReceiptLabel(message: Pick<Message, "text">): string {
+  const card = a2uiActionPromptLabel(message.text);
+  if (card !== null) return card ? "You chose · " + card : "You answered";
   const text = String(message.text ?? "").trim();
   if (!text || text === "Answered") return "You answered";
   return "You answered · " + text;
