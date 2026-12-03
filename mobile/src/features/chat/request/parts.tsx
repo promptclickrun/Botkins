@@ -118,7 +118,7 @@ export function Frame({ children, actions, room }: { children: ReactNode; action
 // --- Choices --------------------------------------------------------------------------------
 
 /** One choice: a full-width row, its label and description wrapping as far as they need, checked when chosen. */
-export function ChoiceRow({ parts, selected, onPress, disabled }: { parts: ChoiceParts; selected: boolean; onPress: () => void; disabled?: boolean }) {
+export function ChoiceRow({ parts, selected, onPress, disabled, badges, multiple }: { parts: ChoiceParts; selected: boolean; onPress: () => void; disabled?: boolean; badges?: ReactNode; multiple?: boolean }) {
   const { colors, control } = useTheme();
   const mark = 22;
   return (
@@ -128,7 +128,7 @@ export function ChoiceRow({ parts, selected, onPress, disabled }: { parts: Choic
         onPress();
       }}
       disabled={disabled}
-      accessibilityRole="radio"
+      accessibilityRole={multiple ? "checkbox" : "radio"}
       accessibilityLabel={choiceLabel(parts)}
       accessibilityState={{ checked: selected, disabled: !!disabled }}
       style={({ pressed }) => ({
@@ -150,13 +150,14 @@ export function ChoiceRow({ parts, selected, onPress, disabled }: { parts: Choic
         <T variant="callout" weight="600">
           {parts.label}
         </T>
+        {badges}
         {!!parts.description && (
           <T variant="subhead" color="muted">
             {parts.description}
           </T>
         )}
       </View>
-      <View style={{ width: mark, height: mark, borderRadius: mark / 2, borderWidth: selected ? 0 : 1.5, borderColor: colors.lineStrong, backgroundColor: selected ? colors.accent : "transparent", alignItems: "center", justifyContent: "center" }}>
+      <View style={{ width: mark, height: mark, borderRadius: multiple ? 6 : mark / 2, borderWidth: selected ? 0 : 1.5, borderColor: colors.lineStrong, backgroundColor: selected ? colors.accent : "transparent", alignItems: "center", justifyContent: "center" }}>
         {selected && <Check size={14} color={colors.onAccent} strokeWidth={3} />}
       </View>
     </Pressable>
@@ -308,15 +309,15 @@ export function Disclosure({ title, children }: { title: string; children: React
 }
 
 /** The address a request wants opened, by its host, with a way to open it. */
-export function LinkLine({ url }: { url: string }) {
+export function LinkLine({ url, label }: { url: string; label?: string }) {
   const { colors } = useTheme();
   const host = hostOf(url);
   if (!host) return null;
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 44, paddingLeft: space.md, borderRadius: radius.md, backgroundColor: colors.sunken }}>
       <Globe size={16} color={colors.muted} strokeWidth={2.2} />
-      <T variant="subhead" weight="600" style={{ flex: 1 }} accessibilityLabel={"Address, " + host}>
-        {host}
+      <T variant="subhead" weight="600" style={{ flex: 1 }} accessibilityLabel={(label ? label + ", " : "Address, ") + host}>
+        {label ?? host}
       </T>
       <Tap onPress={() => void WebBrowser.openBrowserAsync(url).catch(() => {})} feel="select" accessibilityLabel={"Open " + host} style={{ height: 44, justifyContent: "center", paddingHorizontal: space.md }}>
         <T variant="subhead" weight="700" color="accentText">

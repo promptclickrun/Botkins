@@ -2024,6 +2024,7 @@ function ChatViewBody({
             req={requests[0]}
             count={requests.length}
             bot={state.bots.find((b) => b.id === requests[0].botId)?.name ?? bot.name}
+            botInfo={state.bots.find((b) => b.id === requests[0].botId) ?? bot}
           />
         )}
         {side && (

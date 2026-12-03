@@ -92,6 +92,7 @@ export const DEFAULT_ALWAYS_TOOLS = new Set([
   "session_search",
   "how_to_botkins",
   "ask_user",
+  "ask_person",
   "react",
   "emote",
   "render_ui",
@@ -128,6 +129,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   // help
   ["how_to_botkins", "help"],
   ["ask_user", "help"],
+  ["ask_person", "help"],
   // reactions
   ["react", "reactions"],
   ["emote", "reactions"],
@@ -258,6 +260,7 @@ const UNATTENDED_DENIED_TOOLS = new Set([
   "wiki_edit",
   "wiki_organize",
   "ask_user",
+  "ask_person",
   // mac interact tools
   "imessage_send",
   "imessage_tapback",
@@ -314,7 +317,7 @@ const PANEL_REFRESH_DENIED_FAMILIES = new Set([
   "browser",
 ]);
 
-const PANEL_REFRESH_DENIED_TOOLS = new Set(["render_card", "today_routine", "today_remove", "ask_user"]);
+const PANEL_REFRESH_DENIED_TOOLS = new Set(["render_card", "today_routine", "today_remove", "ask_user", "ask_person"]);
 
 /** Tools restricted to the host owner (denied in member turns). */
 const OWNER_ONLY_FAMILIES = new Set(["notes", "scriptCommands", "browser", "computerUse", "claudeArtifacts", "payments"]);
@@ -607,7 +610,7 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
 
   // Channel restrictions
   if (isChannel) {
-    if (toolName === "ask_user") return true;
+    if (toolName === "ask_user" || toolName === "ask_person") return true;
     const profile = context?.channels?.toolProfileForChat?.(chat) ?? "restricted";
     if (profile === "restricted" && !RESTRICTED_READ_ONLY_TOOLS.has(toolName)) return true;
   }

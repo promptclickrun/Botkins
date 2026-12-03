@@ -2,6 +2,7 @@
 // (desktop/src/types.ts); a chat arrives as a summary and its messages come separately.
 import type { ProtonCalls, ProtonStatusFields } from "./proton-pass";
 type LinkProtonCall<K extends keyof ProtonCalls> = (...args: Parameters<ProtonCalls[K]>) => Awaited<ReturnType<ProtonCalls[K]>>;
+import type { AskLink, AskOption, AskQuestion, AskSection, Risk } from "../../../desktop/src/shared/askCard";
 
 export type SkillUpload = { filename: string; data: string; replace?: string[] };
 export type SkillImportResult = { added: string[]; conflicts: string[] };
@@ -1183,6 +1184,8 @@ export type RequestAnswer = {
   /** A saved credential's reference instead of text: the computer puts the value in. */
   value?: string | CredentialRef;
   content?: Record<string, unknown>;
+  /** A card of several questions: each answer by its question's id. */
+  answers?: Record<string, string>;
   /** Only the in-app request panel sends it, after it showed a `review` request whole (a script command's script). The computer refuses a yes to one without it. */
   reviewed?: true;
 };
@@ -1305,6 +1308,24 @@ export type AgentRequest = {
   detail?: string;
   /** Set when "Always allow in this chat" is on offer. */
   remember?: string;
+  /** A rich question's and approval's optional fields (desktop/desktop/ask.mjs, approval-fields.mjs; src/shared/askCard.ts). */
+  options?: AskOption[];
+  questions?: AskQuestion[];
+  multiSelect?: true;
+  topic?: string;
+  summary?: string;
+  context?: AskSection[];
+  links?: AskLink[];
+  defaultIfSkipped?: string;
+  risk?: Risk;
+  toolName?: string;
+  action?: string;
+  cwd?: string;
+  host?: string;
+  reason?: string;
+  undo?: string;
+  changes?: string;
+  expiresAt?: number;
   choices?: string[];
   freeform?: boolean;
   schema?: { properties: Record<string, FormField>; required?: string[] };

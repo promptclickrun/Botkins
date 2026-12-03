@@ -143,6 +143,7 @@ import { Connects } from "./connects.mjs";
 import { McpApps, proxyName, proxyPrefix } from "./mcp-apps.mjs";
 import { SessionPrompts, contextNote, digest, stableTools, toolChanges } from "./session-prompts.mjs";
 import { reactionTool } from "./reactions.mjs";
+import { askPersonTool } from "./ask.mjs";
 import { ReactionTurns } from "./reaction-turns.mjs";
 import { setReaction } from "./link/message-reactions.mjs";
 import {
@@ -2109,6 +2110,7 @@ export class Workspace {
       ...safe(() => this.claudeArtifacts.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
       ...safe(() => this.connects.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
       ...safe(() => reactionTool(this, probeBot, probeChat, probeRun, probeTask)),
+      ...safe(() => askPersonTool(this, probeBot, probeChat, probeRun, probeTask, () => {})),
       ...safe(() => this.sidepane.tools(probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => this.tasks.tools(probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => this.teamwork.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
@@ -2502,6 +2504,8 @@ export class Workspace {
                 // Connect cards for the apps of the computer's Composio account (desktop/connects.mjs).
                 ...this.connects.tools(bot, chat, run, task),
                 ...reactionTool(this, bot, chat, run, task),
+                // A rich question card for every harness (desktop/ask.mjs); tool-policy.mjs keeps it out wherever ask_user is.
+                ...askPersonTool(this, bot, chat, run, task, task && ((request) => this.interactions.question(chat, task, request))),
                 // The chat's side pane, in a turn the person is there for.
                 ...this.sidepane.tools(bot, chat, run, task),
                 ...this.tasks.tools(bot, chat, run, task),

@@ -264,7 +264,7 @@ const KINDS: [RegExp, string][] = [
   [/^(grep|glob|search|search_files|find|rg|ls|list_dir|list_directory)$/, "search-files"],
   [/^(web_search|websearch|search_web|bing_search|google_search)$/, "web"],
   [/^(web_fetch|webfetch|fetch|fetch_url|browse|browser_navigate)$/, "web-page"],
-  [/^(ask_user|ask)$/, "ask"],
+  [/^(ask_user|ask_person|ask)$/, "ask"],
   [/^(task|subagent|run_subagent|delegate)$/, "helper"],
   [/^(sql|update_todo|todo|todo_write|todowrite|manage_todo_list|update_plan)$/, "plan"],
   [/^(skill|read_skill|use_skill)$/, "skill"],
@@ -329,7 +329,7 @@ export function inputField(input: string | undefined, ...names: string[]): strin
 /** A step as a line. A question the bot asked reads as one ("Asked you: Which one?"). */
 export function stepLabel(step: Step): string {
   if (isLookupStep(step)) return stepHeadline(step);
-  if (/^(ask_user|ask)$/i.test(step.name)) {
+  if (/^(ask_user|ask_person|ask)$/i.test(step.name)) {
     const question = inputField(step.input, "question", "prompt", "message");
     if (question) return "Asked you: " + question;
   }

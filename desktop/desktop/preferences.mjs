@@ -295,7 +295,8 @@ export function clarificationMessage(settings) {
   return lines.length
     ? // Said without naming one program's tool: the Copilot runtime has ask_user, Claude Code and Codex have their own.
       "\nAsk the person a question, with your tool for asking them (ask_user where you have it), in these situations:\n" +
-        lines.join("\n")
+        lines.join("\n") +
+        "\nWhen the person needs context to decide (what you found, trade-offs, a recommendation) or you have several related questions, use ask_person where you have it: a short summary, options with descriptions and one marked recommended, and folded context."
     : "";
 }
 

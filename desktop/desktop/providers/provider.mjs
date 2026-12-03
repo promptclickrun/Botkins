@@ -43,7 +43,14 @@
 //   The adapter describes each request in neutral terms:
 //     { kind, toolName, title, label, preview, detail, remember: [text, ...key] | null,
 //       readOnly, sandboxEscape, managed }
-//   and the handler answers { allow: boolean, interactive?: boolean }.
+//   and optionally, for the approval card: risk ("low" | "medium" | "high"), cwd, host, reason,
+//   undo, changes, action ("run a command"). See desktop/approval-fields.mjs.
+//   The handler answers { allow: boolean, interactive?: boolean }.
+//
+// Questions (handlers.question)
+//   { question, choices, allowFreeform } and, all optional, the rich fields of desktop/ask.mjs:
+//   options with descriptions, header, summary, context, links, multiSelect, defaultIfSkipped, and
+//   `questions` for several on one card. Resolves { answer, wasFreeform, answers? }.
 //
 // Session events (ProviderSession.on)
 //   Each event is { type, data, id?, agentId? }. agentId is set for a helper (sub-agent) the

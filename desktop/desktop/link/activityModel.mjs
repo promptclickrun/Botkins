@@ -9,7 +9,7 @@ const KIND_PATTERNS = [
   [/^(grep|glob|search|search_files|find|rg|ls|list_dir|list_directory)$/, "search-files"],
   [/^(web_search|search_web|bing_search|google_search)$/, "web"],
   [/^(web_fetch|fetch|fetch_url|browse|browser_navigate)$/, "web-page"],
-  [/^(ask_user|ask)$/, "ask"],
+  [/^(ask_user|ask_person|ask)$/, "ask"],
   [/^(task|subagent|run_subagent|delegate)$/, "helper"],
   [/^(sql|update_todo|todo|todo_write|todowrite|manage_todo_list)$/, "plan"],
   [/^(skill|read_skill|use_skill)$/, "skill"],

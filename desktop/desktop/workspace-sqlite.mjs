@@ -29,7 +29,7 @@ export const WORKSPACE_DB_FILENAME = "workspace.db";
 export const SCHEMA_VERSION = 2;
 
 /** Steps whose input/output are small or rendered inline in the chat transcript. */
-const KEEPS_STEP_TEXT = /^(ask_user|ask)$/i;
+const KEEPS_STEP_TEXT = /^(ask_user|ask_person|ask)$/i;
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS kv (
@@ -1393,7 +1393,7 @@ export class SqliteWorkspaceStore {
             WHEN r.status = 'Working'
               OR rs.input IS NULL
               OR length(rs.input) <= ${LIGHT_STEP_TEXT}
-              OR lower(COALESCE(rs.name, '')) IN ('ask_user', 'ask')
+              OR lower(COALESCE(rs.name, '')) IN ('ask_user', 'ask_person', 'ask')
             THEN rs.input
             ELSE NULL
           END AS input,
@@ -1401,7 +1401,7 @@ export class SqliteWorkspaceStore {
             WHEN r.status = 'Working'
               OR rs.output IS NULL
               OR length(rs.output) <= ${LIGHT_STEP_TEXT}
-              OR lower(COALESCE(rs.name, '')) IN ('ask_user', 'ask')
+              OR lower(COALESCE(rs.name, '')) IN ('ask_user', 'ask_person', 'ask')
             THEN rs.output
             ELSE NULL
           END AS output,
@@ -1409,14 +1409,14 @@ export class SqliteWorkspaceStore {
             WHEN r.status != 'Working'
               AND rs.input IS NOT NULL
               AND length(rs.input) > ${LIGHT_STEP_TEXT}
-              AND lower(COALESCE(rs.name, '')) NOT IN ('ask_user', 'ask')
+              AND lower(COALESCE(rs.name, '')) NOT IN ('ask_user', 'ask_person', 'ask')
             THEN 1 ELSE 0
           END AS input_deferred,
           CASE
             WHEN r.status != 'Working'
               AND rs.output IS NOT NULL
               AND length(rs.output) > ${LIGHT_STEP_TEXT}
-              AND lower(COALESCE(rs.name, '')) NOT IN ('ask_user', 'ask')
+              AND lower(COALESCE(rs.name, '')) NOT IN ('ask_user', 'ask_person', 'ask')
             THEN 1 ELSE 0
           END AS output_deferred
         FROM run_steps rs

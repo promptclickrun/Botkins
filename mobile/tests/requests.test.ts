@@ -47,6 +47,23 @@ import {
   UNKNOWN_LINE,
 } from "../src/features/chat/request/secure";
 import type { Credential, SecureField } from "../src/link/types";
+import {
+  approvalBadges,
+  approvalHeading,
+  approvalRows,
+  cardAnswer,
+  expiryCaption,
+  hasContext,
+  questionCaption,
+  questionHeading,
+  questionSteps,
+  rememberAsCheck,
+  rememberCheckLabel,
+  sendLabel,
+  stepAnswer,
+  stepLabel,
+  togglePick,
+} from "../src/features/chat/request/askCard";
 
 const request = (over: Partial<AgentRequest>): AgentRequest => ({ id: "r1", chatId: "c1", botId: "b1", kind: "question", title: "Which one?", ...over });
 
@@ -329,4 +346,51 @@ test("payment-card and id-card presets detect fields and build per-field credent
   assert.equal(detectSecurePreset(request({ kind: "secure", fields: idFields }), idFields), "id-card");
   assert.equal(inferStructuredField("id-card", idFields[0]), "number");
   assert.equal(inferStructuredField("id-card", idFields[2]), "dateOfBirth");
+});
+
+// --- The rich question and approval cards (src/features/chat/request/askCard.ts) ------------------
+
+test("a plain question is one step; a card of several questions steps through them", () => {
+  const plain = questionSteps(request({ choices: ["A", "B"], freeform: false }));
+  assert.deepEqual(plain, [{ id: "", prompt: "Which one?", options: [{ label: "A" }, { label: "B" }], allowCustom: false }]);
+  const questions = [
+    { id: "env", prompt: "Where?", options: [{ label: "Staging" }], allowCustom: false },
+    { id: "notes", prompt: "Notes?", options: [], allowCustom: true, skippable: true as const },
+  ];
+  assert.equal(questionSteps(request({ questions })).length, 2);
+  assert.deepEqual(cardAnswer(request({ questions }), { env: "Staging", notes: null }), { action: "answer", answers: { env: "Staging" } });
+  assert.deepEqual(cardAnswer(request({ choices: ["A"] }), { "": "A" }), { action: "answer", value: "A" });
+});
+
+test("an answer is the typed text, else the picks in the options' order; several picks toggle", () => {
+  const step = { id: "p", prompt: "Parts?", options: [{ label: "API" }, { label: "UI" }], allowCustom: true, multiSelect: true as const };
+  assert.deepEqual(togglePick(step, ["API"], "UI"), ["API", "UI"]);
+  assert.deepEqual(togglePick(step, ["API", "UI"], "API"), ["UI"]);
+  assert.deepEqual(togglePick({ ...step, multiSelect: undefined }, ["API"], "UI"), ["UI"]);
+  assert.equal(stepAnswer(step, ["UI", "API"], ""), "API, UI");
+  assert.equal(stepAnswer(step, ["UI"], "  mine "), "mine");
+  assert.equal(stepAnswer(step, [], " "), null);
+});
+
+test("the cards' words: who asks, the caption, the step and the send button", () => {
+  assert.equal(questionHeading("Glory"), "Glory has a question");
+  assert.equal(questionCaption(request({ topic: "Deploy", time: 1_000_000 }), 1_000_000 + 3 * 60000), "Deploy · 3 min ago");
+  assert.equal(stepLabel(1, 3), "Question 2 of 3");
+  assert.equal(sendLabel("Glory"), "Send to Glory");
+  assert.equal(hasContext(request({})), false);
+  assert.equal(hasContext(request({ links: [{ label: "CI", url: "https://ci" }] })), true);
+});
+
+test("an approval says what it wants, shows only the details it has, and offers Always allow as a check", () => {
+  const ask = request({ kind: "permission", title: "Run?", action: "run a command", risk: "high", toolName: "bash", host: "Mac Studio", cwd: "/work", remember: "this exact command" });
+  assert.equal(approvalHeading(ask, "Glory"), "Glory wants to run a command");
+  assert.equal(approvalHeading(request({ kind: "permission", title: "Run?" }), "Glory"), "Glory needs approval");
+  assert.equal(approvalHeading({ ...ask, dispatch: true }, "Glory"), "Glory needs approval");
+  assert.deepEqual(approvalBadges(ask), [{ label: "High risk", tone: "negative" }, { label: "bash", tone: "neutral" }, { label: "Mac Studio", tone: "accent" }]);
+  assert.deepEqual(approvalRows(ask), [["Directory", "/work"]]);
+  assert.equal(rememberAsCheck(ask), true);
+  assert.equal(rememberAsCheck({ ...ask, dispatch: true }), false);
+  assert.equal(rememberCheckLabel("this exact command"), "Always allow this exact command in this chat");
+  assert.equal(expiryCaption(10 * 60000, 6 * 60000), "Expires in 4 min");
+  assert.equal(expiryCaption(undefined), undefined);
 });

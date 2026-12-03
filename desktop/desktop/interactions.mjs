@@ -4,6 +4,8 @@ import { commitInterim, answerReceipt } from "./transcript.mjs";
 import { createHash, randomUUID } from "node:crypto";
 
 import { secureAnswer } from "./secure-input.mjs";
+import { checkQuestionAnswer, questionView, restoredQuestion } from "./ask.mjs";
+import { approvalFields, riskOf } from "./approval-fields.mjs";
 
 export { displayValue } from "./display.mjs";
 
@@ -35,7 +37,7 @@ export class Interactions {
     for (const view of Array.isArray(list) ? list : []) {
       const chat = this.ws.state.chats.find((c) => c.id === view?.chatId);
       if (!chat || view.kind !== "question" || typeof view.id !== "string" || typeof view.title !== "string" || !Array.isArray(view.choices) || this.entries.has(view.id)) continue;
-      this.entries.set(view.id, { chat, task: null, view: { ...view, detached: true }, resolve() {}, detached: true });
+      this.entries.set(view.id, { chat, task: null, view: { ...restoredQuestion(view), detached: true }, resolve() {}, detached: true });
     }
   }
   /** The requests still open that were asked in a turn, a detached question among them. */
@@ -117,16 +119,7 @@ export class Interactions {
       throw new Error("This approval holds a script that has to be read first. Open the request in the app, where all of it is shown, and answer it there.");
     if (answer.action === "remember" && !view.remember && !view.dispatch)
       throw new Error("This approval cannot be remembered.");
-    if (
-      view.kind === "question" &&
-      answer.action !== "cancel" &&
-      (answer.action !== "answer" ||
-        typeof answer.value !== "string" ||
-        !answer.value.trim() ||
-        answer.value.length > 32000 ||
-        (!view.freeform && !view.choices.includes(answer.value)))
-    )
-      throw new Error("Choose an answer or enter a response.");
+    if (view.kind === "question") answer = checkQuestionAnswer(view, answer);
     if (view.kind === "secure") answer = secureAnswer(view, answer);
     if (entry.detached) {
       // Its turn is over: a dismissal just closes the card, and an answer is the person's next message, quoting the question.
@@ -201,6 +194,12 @@ export class Interactions {
       title: request.title,
       detail: request.detail,
       remember: request.remember ? request.remember[0] : null,
+      // What Botkins knows about any harness's request: how risky it looks, and the folder a command or a change works in.
+      ...approvalFields({
+        ...request,
+        risk: request.risk ?? riskOf(request),
+        cwd: request.cwd ?? (["shell", "write"].includes(request.kind) ? this.ws.projects?.folderFor?.(chat) : undefined),
+      }),
     });
     if (task.stopped || task.ended || !["approve", "remember"].includes(action)) return { allow: false };
     if (action === "remember" && key) {
@@ -209,20 +208,21 @@ export class Interactions {
     }
     return { allow: true, interactive: true };
   }
+  /**
+   * Asks the person and waits. The request's rich fields are optional (desktop/ask.mjs). Resolves
+   * { answer, wasFreeform } and, for a card of several questions, `answers` keyed by question id
+   * (`answer` then reads every question with its answer).
+   */
   async question(chat, task, req) {
-    const choices = req.choices ?? [];
-    const answer = await this.request(chat, task, {
-      kind: "question",
-      title: req.question,
-      choices,
-      freeform: req.allowFreeform !== false || !choices.length,
-    }, undefined, { detachAfter: this.detachAfter, signal: req.signal });
+    const view = questionView(req);
+    const answer = await this.request(chat, task, view, undefined, { detachAfter: this.detachAfter, signal: req.signal });
     if (answer.action === "detached") return { answer: DETACHED_NOTE, wasFreeform: true };
     if (answer.action === "cancel")
       throw new Error("The user dismissed the question.");
+    if (answer.answers) return { answer: answer.value, answers: answer.answers, wasFreeform: true };
     return {
       answer: answer.value,
-      wasFreeform: !choices.includes(answer.value),
+      wasFreeform: !view.choices.includes(answer.value),
     };
   }
   async elicit(chat, task, req) {
