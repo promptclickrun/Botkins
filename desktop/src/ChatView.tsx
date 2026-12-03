@@ -83,7 +83,7 @@ import {
   formatMessageHtmlForPdf,
   shareableMarkdown,
   type CopyFormat,
-} from "./messageExport";
+} from "./shared/messageExport";
 import { keptUnread } from "./unread";
 import ContextDetails from "./ContextDetails";
 import { BotAvatar, activityLabel, botActivity, chatActivity, useOutcome } from "./Avatar";

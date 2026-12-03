@@ -31,7 +31,7 @@ import {
   Volume2,
   type LucideIcon,
 } from "lucide-react";
-import { COPY_FORMATS, type CopyFormat } from "./messageExport";
+import { COPY_FORMATS, type CopyFormat } from "./shared/messageExport";
 import { firstEmoji, MORE_REACTIONS, messageMenuGroups, QUICK_REACTIONS, sentLine, type MessageMenuTarget } from "./messageMenu";
 import { defaultCustomReminder, localDay, reminderPresets, validateReminderDateTime, type ReminderWhen } from "./messageReminder";
 import "./messagedrawer.css";

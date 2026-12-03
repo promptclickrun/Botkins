@@ -1,4 +1,4 @@
-// Copy-format conversion (src/messageExport.ts): shareable Markdown, iMessage Unicode styling,
+// Copy-format conversion (src/shared/messageExport.ts, also built into the phone): shareable Markdown, iMessage Unicode styling,
 // plain text, and print-ready PDF HTML.
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -10,7 +10,7 @@ import {
   pdfFileSlug,
   shareableMarkdown,
   styleUnicode,
-} from "../src/messageExport.ts";
+} from "../src/shared/messageExport.ts";
 
 test("COPY_FORMATS exposes Markdown, iMessage, PDF, and TXT", () => {
   assert.deepEqual(

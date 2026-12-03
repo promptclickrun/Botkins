@@ -4,7 +4,7 @@
 // then what to do with the message in the chat, then what to do with its words, then when it was
 // sent. A reaction is one click: it is sent at once and the drawer closes.
 
-import type { CopyFormat } from "./messageExport";
+import type { CopyFormat } from "./shared/messageExport";
 import type { ReminderWhen } from "./messageReminder";
 
 /** The eleven reactions in the drawer's first rows, in order. The twelfth place opens the rest. */

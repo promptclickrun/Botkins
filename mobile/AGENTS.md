@@ -108,6 +108,10 @@ A standing rule from the owner (2026-11-19): every setting and control the app o
 - Never put an `eslint-disable` for the hooks rules in a component: the React Compiler then skips that component.
 - Before a release, compare the two apps: the computer's Settings pages (`../desktop/src`, start at its Settings navigation in `Settings.tsx`) and its per-bot, per-chat, routine, task, tool, skill and provider controls, against `src/features/` here.
 
+### Code shared with the computer
+
+Platform-neutral TypeScript that both apps run is kept once, in `../desktop/src/shared/`, so the desktop app and its Docker build (whose context is `desktop/` alone) still build without this folder. The phone imports it through a one-line re-export at its old path (`src/features/chat/messageExport.ts`), and `metro.config.js` adds that folder to Metro's `watchFolders` so iOS and Android bundles resolve it. Edit the shared file, never the re-export. Only pure logic belongs there: no React, React Native, Electron, DOM or native APIs, and no imports from either app. Clipboard, share sheet, save and print stay in each app.
+
 ### What the phone can't do
 
 (Each entry needs its proof. None yet.)
