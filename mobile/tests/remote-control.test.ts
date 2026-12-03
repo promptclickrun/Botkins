@@ -246,7 +246,7 @@ test("the viewer header follows the actual connection and its menu selects the r
     "@react-native-menu/menu": { MenuView: "Menu" }, "expo-clipboard": {},
     "lucide-react-native": { ChevronLeft: "Back", Ellipsis: "Ellipsis", CircleHelp: "Help" },
     "react-native": { Modal: "Modal", View: "View", Platform: { OS: "ios" }, StyleSheet: { create: styles => styles } },
-    "@/ui": { T: "T", IconButton: "Button", Glass: "Glass", space: {}, useTheme: () => ({ colors: {} }) },
+    "@/ui": { T: "T", Tap: "Tap", space: {} },
   });
   const options = {
     mode: "trackpad", control: true, displays: [{ id: "1", label: "Main" }, { id: "usb:2", label: "External" }], display: "1",
