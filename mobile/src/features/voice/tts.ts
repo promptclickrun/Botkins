@@ -1,7 +1,9 @@
 // Reading aloud, app-wide: one thing at a time. "This phone" speaks with expo-speech; every other
 // provider is asked through the computer (`link.voice.speak`) part by part, each part written to a
 // cache file and played in order with expo-audio, at most two parts asked ahead of the one playing.
-// If the computer fails part-way, the phone's own voice reads the rest.
+// If the computer fails part-way, the phone's own voice reads the rest. A local model set to run on
+// "This phone" for the bot (phone/runLocation.ts) reads here with Phonon, part by part, and the
+// computer reads what it can't, saying so; a cloud provider is never used in its place.
 import { create } from "zustand";
 import type { LiveProvider, TtsProvider } from "@/link/types";
 import { api } from "@/state/link";
@@ -11,6 +13,8 @@ import { effectiveTts } from "./botVoice";
 import { usePhoneVoice } from "./prefs";
 import { speakable, splitForSpeech } from "./speakable";
 import { botVoiceOf, botVoiceSupported, ttsProvider, voiceSettings } from "./state";
+import { currentHost, phoneInstalled, planFor, speakOnPhoneModel } from "./phone/engine";
+import { phoneModel } from "./phone/catalog";
 
 export const NEEDS_APP_UPDATE = "This needs the newest Botkins app.";
 export const LIVE_PREVIEW_SAMPLE = "Hi! This is how I sound in live voice.";
@@ -25,7 +29,8 @@ export function canPreviewLiveProvider(provider: LiveProvider | null | undefined
 /** What is being read aloud now, by the id its caller gave, or null. */
 export const useSpeakingNow = create<{ id: string | null }>(() => ({ id: null }));
 
-type Job = { id: string; text: string; provider?: TtsProvider; voice?: string; speed?: number; quiet?: boolean; botId?: string };
+/** `bot` is the bot reading, for where its local model runs; `botId` is sent to the computer only when it keeps a bot's own voice. */
+type Job = { id: string; text: string; provider?: TtsProvider; voice?: string; speed?: number; quiet?: boolean; botId?: string; bot?: string };
 type Clip = { uri: string; remove(): void };
 
 class Reading {
@@ -114,12 +119,37 @@ async function writeClip(index: number, audio: string, format: string): Promise<
   };
 }
 
-/** Plays one file to its end. Rejects when it can't be played. */
-function playClip(reading: Reading, clip: Clip): Promise<void> {
+/** A cache file for a part the phone makes itself. */
+function newClip(index: number): Clip {
+  const fs = fileSystemModule();
+  if (!fs) throw new Error(NEEDS_APP_UPDATE);
+  const file = new fs.File(fs.Paths.cache, "botkins-speech-" + Date.now().toString(36) + "-" + index + ".wav");
+  return {
+    uri: file.uri,
+    remove() {
+      try {
+        if (file.exists) file.delete();
+      } catch {
+        // Already gone.
+      }
+    },
+  };
+}
+
+/** Plays one file to its end, at `rate` (pitch kept). Rejects when it can't be played. */
+function playClip(reading: Reading, clip: Clip, rate = 1): Promise<void> {
   const audio = audioModule();
   if (!audio) return Promise.reject(new Error(NEEDS_APP_UPDATE));
   return new Promise((resolve, reject) => {
     const player = audio.createAudioPlayer(clip.uri, { updateInterval: 250 });
+    if (rate !== 1) {
+      try {
+        player.shouldCorrectPitch = true;
+        player.setPlaybackRate(rate, "high");
+      } catch {
+        // It plays at its own speed.
+      }
+    }
     let settled = false;
     const finish = (error?: Error) => {
       if (settled) return;
@@ -181,6 +211,53 @@ async function speakThroughComputer(reading: Reading, parts: string[]) {
   }
 }
 
+/**
+ * A local model on this phone: each part made by Phonon while the one before plays, at most one
+ * ahead. When the phone fails, the computer reads the rest, and the person is told.
+ */
+async function speakWithPhoneModel(reading: Reading, parts: string[], model: string, voice: string | undefined, rate: number) {
+  const made: (Promise<Clip> | undefined)[] = [];
+  const make = (index: number) => {
+    if (index >= parts.length || made[index]) return;
+    const clip = newClip(index);
+    const job = speakOnPhoneModel(model, parts[index]!, voice, clip.uri).then(() => {
+      if (reading.stopped) clip.remove();
+      else reading.keep(clip);
+      return clip;
+    });
+    job.catch(() => clip.remove());
+    made[index] = job;
+  };
+  for (let index = 0; index < parts.length; index++) {
+    if (reading.stopped) return;
+    make(index);
+    make(index + 1);
+    let clip: Clip;
+    try {
+      clip = await made[index]!;
+    } catch {
+      if (reading.stopped) return;
+      showToast("This phone couldn't read that aloud. Using " + currentHost().name + ".", "error");
+      await speakThroughComputer(reading, parts.slice(index));
+      return;
+    }
+    if (reading.stopped) return;
+    await playClip(reading, clip, rate).catch(() => {});
+    reading.drop(clip);
+  }
+}
+
+/** Local models: on this phone when it is chosen for the bot and can, else on the computer (saying why). */
+async function speakLocal(reading: Reading, parts: string[]) {
+  const plan = planFor(reading.job.bot, "reading");
+  if (plan.where === "phone") {
+    const rate = reading.job.speed ?? voiceSettings()?.tts.speed ?? 1;
+    return speakWithPhoneModel(reading, parts, plan.model, plan.voice, rate);
+  }
+  if (plan.fallback && !reading.job.quiet) showToast(plan.fallback);
+  return speakThroughComputer(reading, parts);
+}
+
 async function run(job: Job) {
   const reading = new Reading(job);
   current = reading;
@@ -191,6 +268,7 @@ async function run(job: Job) {
       await playbackSession();
       const provider = job.provider ?? ttsProvider();
       if (provider === "device" || !audioModule() || !fileSystemModule()) await speakOnPhone(reading, words);
+      else if (provider === "local") await speakLocal(reading, splitForSpeech(words));
       else await speakThroughComputer(reading, splitForSpeech(words));
     }
   } finally {
@@ -236,6 +314,7 @@ export function speakText(id: string, text: string, options: SpeakOptions = {}) 
     speed: options.speed ?? (options.provider || own?.provider === "device" ? undefined : (mine ?? settings)?.speed),
     quiet: options.quiet,
     ...(options.botId && botVoiceSupported() && { botId: options.botId }),
+    ...(options.botId && { bot: options.botId }),
   };
   if (options.queue && current) {
     if (current.job.id !== id && !waiting.some((item) => item.id === id)) waiting.push(job);
@@ -280,10 +359,50 @@ export function previewLiveVoice(id: string, options: LivePreviewOptions) {
 }
 
 /**
- * Plays a local speech model's sample from the computer (or stops when `id` is already playing):
- * its verified sample before install, live synthesis after. Changes no setting.
+ * Plays a local speech model's sample (or stops when `id` is already playing). Installed on this
+ * phone, the phone reads it, with no network; otherwise the computer sends its verified sample
+ * before install and live synthesis after. Changes no setting.
  */
 export function previewLocalModel(id: string, model: string, voice?: string) {
+  if (phoneModel(model)?.kind === "tts" && phoneInstalled(model)) return previewOnPhone(id, model, voice);
+  previewFromComputer(id, model, voice);
+}
+
+const PHONE_SAMPLE = "Hi, I'm Phonon. I run right here on your phone, with no internet needed.";
+
+function previewOnPhone(id: string, model: string, voice?: string) {
+  if (useSpeakingNow.getState().id === id) {
+    stopSpeech();
+    return;
+  }
+  stopSpeech();
+  const reading = new Reading({ id, text: PHONE_SAMPLE });
+  current = reading;
+  useSpeakingNow.setState({ id });
+  void (async () => {
+    try {
+      await playbackSession();
+      const clip = newClip(0);
+      reading.keep(clip);
+      await speakOnPhoneModel(model, PHONE_SAMPLE, voice, clip.uri);
+      if (reading.stopped) return;
+      await playClip(reading, clip);
+      reading.drop(clip);
+    } catch (error) {
+      if (!reading.stopped) showToast(sentence(error), "error");
+    } finally {
+      reading.stop();
+      if (current === reading) {
+        current = null;
+        const next = waiting.shift();
+        if (next) void run(next);
+        else useSpeakingNow.setState({ id: null });
+      }
+    }
+  })();
+}
+
+function previewFromComputer(id: string, model: string, voice?: string) {
   if (useSpeakingNow.getState().id === id) {
     stopSpeech();
     return;

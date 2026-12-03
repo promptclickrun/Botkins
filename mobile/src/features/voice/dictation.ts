@@ -1,6 +1,8 @@
 // Dictation into a text field. "This phone" uses the phone's own recognizer (on-device when it can),
 // with words as they come. Any other provider records a 16 kHz mono WAV, sends it to the computer
 // (`link.voice.transcribe`) when the person stops or after 100 seconds, and delivers the text once.
+// A local model set to run on "This phone" for the bot (phone/runLocation.ts) reads the same
+// recording here with Parakeet; when it can't, the computer reads it and the person is told.
 import { useEffect, useRef, useState } from "react";
 import { Platform } from "react-native";
 import { api } from "@/state/link";
@@ -11,6 +13,7 @@ import { nextPhrase } from "./speakable";
 import { stopSpeech } from "./tts";
 import { sttProvider, useSttProvider, voiceSettings } from "./state";
 import { encodeWav, pcm16ToMono, STT_RATE } from "../../../link-host/wav.mjs";
+import { currentHost, planFor, transcribeOnPhone } from "./phone/engine";
 
 /** The longest recording sent to the computer, in seconds. */
 export const MAX_RECORDING = 100;
@@ -241,8 +244,26 @@ function toBase64(bytes: Uint8Array): string {
   return globalThis.btoa(binary);
 }
 
-/** Records and sends the recording to the computer. */
-async function startRecording(handlers: Handlers): Promise<Session | null> {
+/**
+ * The text of a recording: Parakeet on this phone when a local model runs here for the bot, else
+ * the computer. A phone that fails hands the same recording to the computer and says so.
+ */
+async function readRecording(uri: string, data: () => Promise<string>, format: "wav" | "m4a", botId: string | undefined): Promise<string> {
+  const language = voiceSettings()?.stt.language || undefined;
+  const plan = sttProvider() === "local" && format === "wav" ? planFor(botId, "dictation") : ({ where: "host" } as const);
+  if (plan.where === "phone") {
+    try {
+      return await transcribeOnPhone(plan.model, uri, language);
+    } catch {
+      showToast("This phone couldn't read that. Using " + currentHost().name + ".");
+    }
+  } else if ("fallback" in plan && plan.fallback) showToast(plan.fallback);
+  const { text } = await api["link.voice.transcribe"]({ audio: await data(), format, language });
+  return text;
+}
+
+/** Records and sends the recording to the computer, or reads it on this phone. */
+async function startRecording(handlers: Handlers, botId?: string): Promise<Session | null> {
   if (needsPcmRecording(Platform.OS, sttProvider())) return startPcmRecording(handlers);
   const audio = audioModule();
   const fs = fileSystemModule();
@@ -316,9 +337,7 @@ async function startRecording(handlers: Handlers): Promise<Session | null> {
       if (!uri) throw new Error("Nothing was recorded.");
       // A tap, or a clip as quiet as the room: a speech model would make up a word for it. Without metering only the length is known.
       if (!hasSpeech(Date.now() - started, metered ? peak : 1)) return;
-      const data = await new fs.File(uri).base64();
-      const language = voiceSettings()?.stt.language;
-      const { text } = await api["link.voice.transcribe"]({ audio: data, format: Platform.OS === "ios" ? "wav" : "m4a", language: language || undefined });
+      const text = await readRecording(uri, () => new fs.File(uri).base64(), Platform.OS === "ios" ? "wav" : "m4a", botId);
       if (text.trim()) handlers.onText(text.trim(), true);
     } catch (error) {
       showToast(error instanceof Error && error.message ? error.message : "Your computer couldn't read that.", "error");
@@ -342,10 +361,10 @@ async function startRecording(handlers: Handlers): Promise<Session | null> {
 /** Whether this build can listen with the chosen provider (the phone's recognizer, or a recording for the computer). */
 export const canListen = () => (sttProvider() === "device" ? canRecognize() : canRecord());
 
-/** Starts listening with the chosen provider. Resolves to null when it could not start (a toast said why). */
-export function listen(handlers: Handlers): Promise<Session | null> {
+/** Starts listening with the chosen provider, for `botId` when a bot is listening. Resolves to null when it could not start (a toast said why). */
+export function listen(handlers: Handlers, botId?: string): Promise<Session | null> {
   stopSpeech();
-  return sttProvider() === "device" ? startOnPhone(handlers) : startRecording(handlers);
+  return sttProvider() === "device" ? startOnPhone(handlers) : startRecording(handlers, botId);
 }
 
 export type DictationState = { available: boolean; listening: boolean; level: number; start(): void; stop(): void };

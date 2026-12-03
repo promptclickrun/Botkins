@@ -70,7 +70,7 @@ async function loop(chatId: string, alive: () => boolean) {
   let silent = 0;
   while (alive()) {
     useTalk.setState({ phase: "listening", heard: "", level: 0 });
-    const said = await hearOnce(alive);
+    const said = await hearOnce(alive, botId);
     if (!alive()) return;
     if (!said) {
       // Nothing was said: once more, then the talk ends by itself.
@@ -105,7 +105,7 @@ async function loop(chatId: string, alive: () => boolean) {
 }
 
 /** Listens for one turn of speech. Resolves with what was said, or "" when nothing was. */
-function hearOnce(alive: () => boolean): Promise<string> {
+function hearOnce(alive: () => boolean, botId?: string): Promise<string> {
   return new Promise((resolve) => {
     const onPhone = sttProvider() === "device";
     const finals: string[] = [];
@@ -159,7 +159,7 @@ function hearOnce(alive: () => boolean): Promise<string> {
       if (!spoke) session?.cancel();
     }, NOTHING_MS);
     const longest = setTimeout(() => session?.stop(), LONGEST_MS);
-    void listen(handlers).then(
+    void listen(handlers, botId).then(
       (started) => {
         if (!started) return finish();
         if (done || !alive()) return started.cancel();
