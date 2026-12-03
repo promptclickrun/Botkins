@@ -1136,6 +1136,36 @@ small.error-text {
 .keyed-model .keyed-model-problem {
   grid-column: 1 / -1;
 }
+.keyed-model .keyed-model-efforts {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 4px;
+}
+.keyed-effort-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.keyed-effort-chip {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  color: var(--ink-2);
+  font-size: calc(11px * var(--text-scale));
+  font-family: inherit;
+  cursor: pointer;
+}
+.keyed-effort-chip.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
 .keyed-field .segmented {
   justify-self: start;
 }

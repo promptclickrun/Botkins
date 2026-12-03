@@ -3414,13 +3414,13 @@ export type HarnessStatus = {
 /** Which of OpenAI's APIs a model is spoken to in ("keyed-providers-v1"). */
 export type KeyApi = "responses" | "completions";
 /** A model a person names for Azure Foundry (a deployment) or an OpenAI endpoint. */
-export type KeyedModel = { id: string; name?: string; api?: KeyApi; contextWindow?: number; maxOutput?: number };
+export type KeyedModel = { id: string; name?: string; api?: KeyApi; contextWindow?: number; maxOutput?: number; efforts?: string[] };
 /** The settings of OpenRouter (none), Azure Foundry and an OpenAI endpoint. Never a key. */
-export type KeyedConfig = { endpoint?: string; baseUrl?: string; api?: KeyApi; apiVersion?: string; models?: KeyedModel[] };
+export type KeyedConfig = { name?: string; endpoint?: string; baseUrl?: string; api?: KeyApi; apiVersion?: string; models?: KeyedModel[] };
 /** What the app shows for a provider that answers on a key (`ProviderStatus.keyed`; its `signIn` is "key"). */
 export type KeyedProvider = {
-  /** The settings this provider takes. OpenRouter: none; Azure Foundry: endpoint, apiVersion, models; an OpenAI endpoint: baseUrl, api, models. */
-  fields: Array<"endpoint" | "baseUrl" | "api" | "apiVersion" | "models">;
+  /** The settings this provider takes. OpenRouter: none; Azure Foundry: name, endpoint, apiVersion, models; an OpenAI endpoint: name, baseUrl, api, models. */
+  fields: Array<"name" | "endpoint" | "baseUrl" | "api" | "apiVersion" | "models">;
   /** A key is kept on the computer (it is never sent back). */
   hasKey: boolean;
   /** True only for an OpenAI endpoint: a server on this computer or your own network needs no key. */

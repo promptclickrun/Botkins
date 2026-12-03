@@ -18,11 +18,15 @@ export const DEFAULT_API: KeyApi = "responses";
 /** A new Foundry model row's API. */
 export const DEFAULT_MODEL_API: KeyApi = "completions";
 
+/** The thinking levels a manually configured keyed model can offer. */
+export const EFFORT_CHOICES = ["low", "medium", "high", "xhigh", "max"] as const;
+export const DEFAULT_EFFORTS = ["low", "medium", "high"] as const;
+
 /** One model row in the editor. `row` keeps the row's place while rows come and go. */
-export type ModelRow = { row: string; id: string; name: string; api: KeyApi; extra?: Pick<KeyedModel, "contextWindow" | "maxOutput"> };
-export type KeyedForm = { endpoint: string; baseUrl: string; api: KeyApi; apiVersion: string; models: ModelRow[] };
+export type ModelRow = { row: string; id: string; name: string; api: KeyApi; efforts: string[]; extra?: Pick<KeyedModel, "contextWindow" | "maxOutput"> };
+export type KeyedForm = { name: string; endpoint: string; baseUrl: string; api: KeyApi; apiVersion: string; models: ModelRow[] };
 /** What is wrong with the form, by field; a model's problem is under its row. */
-export type FormProblems = { endpoint?: string; baseUrl?: string; apiVersion?: string; models?: Record<string, string> };
+export type FormProblems = { name?: string; endpoint?: string; baseUrl?: string; apiVersion?: string; models?: Record<string, string> };
 
 /** The words and placeholders of one provider's settings. */
 export type KeyedWords = {
@@ -30,11 +34,12 @@ export type KeyedWords = {
   /** The key's name inside a sentence. */
   keyName: string;
   keyHint?: string;
+  name: { label: string; placeholder: string };
   endpoint: { label: string; placeholder: string };
   baseUrl: { label: string; placeholder: string };
   apiVersion: { label: string; placeholder: string };
   api: { label: string };
-  models: { label: string; hint: string; id: string; idPlaceholder: string; name: string; namePlaceholder: string; add: string };
+  models: { label: string; hint: string; id: string; idPlaceholder: string; name: string; namePlaceholder: string; reasoning: string; add: string };
 };
 
 export function keyedWords(providerId: string, keyed: Pick<KeyedProvider, "keyOptional">): KeyedWords {
@@ -43,6 +48,7 @@ export function keyedWords(providerId: string, keyed: Pick<KeyedProvider, "keyOp
     keyLabel: foundry ? "Resource key" : "API key",
     keyName: foundry ? "resource key" : "API key",
     keyHint: keyed.keyOptional ? "Leave empty for a server that needs none." : undefined,
+    name: { label: "Display name", placeholder: foundry ? "Azure Foundry" : "OpenAI endpoint" },
     endpoint: { label: "Endpoint", placeholder: "https://your-resource.services.ai.azure.com" },
     baseUrl: { label: "Base URL", placeholder: "https://api.openai.com/v1" },
     apiVersion: { label: "API version", placeholder: "Leave empty for the v1 API" },
@@ -55,15 +61,17 @@ export function keyedWords(providerId: string, keyed: Pick<KeyedProvider, "keyOp
           idPlaceholder: "gpt-5-mini",
           name: "Display name",
           namePlaceholder: "Optional",
+          reasoning: "Thinking levels",
           add: "Add a model",
         }
       : {
           label: "Extra models",
-          hint: "Models the server doesn't list by itself. Optional.",
+          hint: "Models the server doesn't list by itself, or models with custom names or thinking levels. Optional.",
           id: "Model id",
           idPlaceholder: "llama-4-scout",
           name: "Display name",
           namePlaceholder: "Optional",
+          reasoning: "Thinking levels",
           add: "Add a model",
         },
   };
@@ -73,6 +81,7 @@ export function keyedWords(providerId: string, keyed: Pick<KeyedProvider, "keyOp
 export function keyedParts(keyed: Pick<KeyedProvider, "fields">) {
   const has = (field: KeyedProvider["fields"][number]) => keyed.fields.includes(field);
   return {
+    name: has("name"),
     endpoint: has("endpoint"),
     baseUrl: has("baseUrl"),
     api: has("api"),
@@ -87,30 +96,33 @@ export function keyedParts(keyed: Pick<KeyedProvider, "fields">) {
 
 let rows = 0;
 /** A new, empty model row. */
-export const newRow = (api: KeyApi = DEFAULT_MODEL_API): ModelRow => ({ row: "r" + ++rows, id: "", name: "", api });
+export const newRow = (api: KeyApi = DEFAULT_MODEL_API): ModelRow => ({ row: "r" + ++rows, id: "", name: "", api, efforts: [] });
 
 /** The form as the computer's config has it. */
 export function formFromConfig(config: KeyedConfig | undefined): KeyedForm {
   const c = config ?? {};
   return {
+    name: c.name ?? "",
     endpoint: c.endpoint ?? "",
     baseUrl: c.baseUrl ?? "",
     api: c.api ?? DEFAULT_API,
     apiVersion: c.apiVersion ?? "",
     models: (c.models ?? []).map((m) => {
       const extra = { ...(m.contextWindow !== undefined && { contextWindow: m.contextWindow }), ...(m.maxOutput !== undefined && { maxOutput: m.maxOutput }) };
-      return { ...newRow(m.api ?? DEFAULT_MODEL_API), id: m.id, name: m.name ?? "", ...(Object.keys(extra).length > 0 && { extra }) };
+      const efforts = Array.isArray(m.efforts) ? [...m.efforts] : [];
+      return { ...newRow(m.api ?? DEFAULT_MODEL_API), id: m.id, name: m.name ?? "", efforts, ...(Object.keys(extra).length > 0 && { extra }) };
     }),
   };
 }
 
 /** A row the person left blank is dropped, not an error. */
-const blankRow = (r: ModelRow) => !r.id.trim() && !r.name.trim();
+const blankRow = (r: ModelRow) => !r.id.trim() && !r.name.trim() && r.efforts.length === 0;
 
 /** The whole config to send (providerConfigure replaces it): only this provider's fields, trimmed, empty ones left out. */
 export function configFromForm(keyed: Pick<KeyedProvider, "fields">, form: KeyedForm): KeyedConfig {
   const parts = keyedParts(keyed);
   const config: KeyedConfig = {};
+  if (parts.name && form.name.trim()) config.name = form.name.trim();
   if (parts.endpoint && form.endpoint.trim()) config.endpoint = trimUrl(form.endpoint);
   if (parts.baseUrl && form.baseUrl.trim()) config.baseUrl = trimUrl(form.baseUrl);
   if (parts.api) config.api = form.api;
@@ -122,6 +134,7 @@ export function configFromForm(keyed: Pick<KeyedProvider, "fields">, form: Keyed
         id: r.id.trim(),
         ...(r.name.trim() && { name: r.name.trim() }),
         ...(parts.modelApi && { api: r.api }),
+        ...(r.efforts.length > 0 && { efforts: [...r.efforts] }),
         ...r.extra,
       }));
   return config;
@@ -150,6 +163,7 @@ export function formProblems(providerId: string, keyed: Pick<KeyedProvider, "fie
   const parts = keyedParts(keyed);
   const words = keyedWords(providerId, { keyOptional: false });
   const problems: FormProblems = {};
+  if (parts.name && form.name.trim().length > 80) problems.name = "The name is at most 80 characters.";
   const endpoint = parts.endpoint ? urlProblem(form.endpoint, true) : null;
   if (endpoint) problems.endpoint = endpoint;
   const baseUrl = parts.baseUrl ? urlProblem(form.baseUrl, false) : null;
@@ -181,11 +195,12 @@ export function formChanged(keyed: Pick<KeyedProvider, "fields" | "config">, for
 function sameConfig(a: KeyedConfig, b: KeyedConfig) {
   const norm = (c: KeyedConfig) =>
     JSON.stringify({
+      name: c.name,
       endpoint: c.endpoint,
       baseUrl: c.baseUrl,
       api: c.api,
       apiVersion: c.apiVersion,
-      models: c.models?.map((m) => [m.id, m.name, m.api, m.contextWindow, m.maxOutput]),
+      models: c.models?.map((m) => [m.id, m.name, m.api, m.efforts, m.contextWindow, m.maxOutput]),
     });
   return norm(a) === norm(b);
 }

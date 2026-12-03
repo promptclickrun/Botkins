@@ -14,9 +14,9 @@ const status = async (backend: MockBackend, id: string) => ((await backend.call(
 test("the settings call is the owner's, and is cut to its shape before the computer sees it", () => {
   assert.ok(REMOTE_METHODS.has("providerConfigure"));
   assert.equal(TEAM_METHODS.providerConfigure, "owner");
-  const [id, config] = remoteArgs("providerConfigure", ["foundry", { endpoint: "https://n.openai.azure.com", secret: "x", models: [{ id: "a", extra: 1 }] }]) as [string, Record<string, unknown>];
+  const [id, config] = remoteArgs("providerConfigure", ["foundry", { name: "My Foundry", endpoint: "https://n.openai.azure.com", secret: "x", models: [{ id: "a", efforts: ["low", "high"], extra: 1 }] }]) as [string, Record<string, unknown>];
   assert.equal(id, "foundry");
-  assert.deepEqual(config, { endpoint: "https://n.openai.azure.com", models: [{ id: "a", name: undefined, api: undefined, contextWindow: undefined, maxOutput: undefined }] });
+  assert.deepEqual(config, { name: "My Foundry", endpoint: "https://n.openai.azure.com", models: [{ id: "a", name: undefined, api: undefined, contextWindow: undefined, maxOutput: undefined, efforts: ["low", "high"] }] });
   assert.deepEqual((remoteArgs("providerConfigure", ["foundry", "nonsense"]) as unknown[])[1], {});
 });
 
@@ -27,8 +27,8 @@ test("the demo names the capability and shows the three providers off, with what
   assert.deepEqual([router.signIn, router.enabled, router.connected, router.signInWays], ["key", false, false, { guided: false, token: true }]);
   assert.deepEqual([router.keyed?.fields, router.keyed?.hasKey, router.keyed?.keyOptional, router.keyed?.keyUrl], [[], false, false, "https://openrouter.ai/keys"]);
   assert.match(router.keyed?.needs ?? "", /sk-or-/);
-  assert.deepEqual((await status(demo, "foundry")).keyed?.fields, ["endpoint", "apiVersion", "models"]);
-  assert.deepEqual((await status(demo, "openai-api")).keyed?.fields, ["baseUrl", "api", "models"]);
+  assert.deepEqual((await status(demo, "foundry")).keyed?.fields, ["name", "endpoint", "apiVersion", "models"]);
+  assert.deepEqual((await status(demo, "openai-api")).keyed?.fields, ["name", "baseUrl", "api", "models"]);
   assert.equal((await status(demo, "openai-api")).keyed?.keyOptional, true);
 });
 

@@ -10,6 +10,7 @@ import { useAsk } from "./Pages";
 import { plainError, reloadProviders } from "./providers";
 import {
   API_CHOICES,
+  EFFORT_CHOICES,
   configFromForm,
   formChanged,
   formFromConfig,
@@ -166,6 +167,11 @@ function KeyedSettings({ provider, keyed, busy, setBusy }: { provider: ProviderS
     setSaved(false);
   };
   const setRow = (row: string, next: Partial<ModelRow>) => set({ models: form.models.map((r) => (r.row === row ? { ...r, ...next } : r)) });
+  const toggleEffort = (row: ModelRow, level: string) => {
+    const has = row.efforts.includes(level);
+    const next = has ? row.efforts.filter((e) => e !== level) : EFFORT_CHOICES.filter((e) => e === level || row.efforts.includes(e));
+    setRow(row.row, { efforts: next });
+  };
   const fid = (name: string) => "keyed-" + provider.id + "-" + name;
 
   async function save() {
@@ -194,6 +200,9 @@ function KeyedSettings({ provider, keyed, busy, setBusy }: { provider: ProviderS
         void save();
       }}
     >
+      {parts.name && (
+        <Text id={fid("name")} label={words.name.label} placeholder={words.name.placeholder} value={form.name} problem={shown.name} onChange={(name) => set({ name })} />
+      )}
       {parts.endpoint && (
         <Text id={fid("endpoint")} label={words.endpoint.label} placeholder={words.endpoint.placeholder} value={form.endpoint} problem={shown.endpoint} onChange={(endpoint) => set({ endpoint })} url />
       )}
@@ -252,6 +261,25 @@ function KeyedSettings({ provider, keyed, busy, setBusy }: { provider: ProviderS
               >
                 <X size={14} />
               </button>
+              <div className="keyed-model-efforts" role="group" aria-label={words.models.reasoning + ", model " + (i + 1)}>
+                <small>{words.models.reasoning}</small>
+                <div className="keyed-effort-chips">
+                  {EFFORT_CHOICES.map((level) => {
+                    const active = r.efforts.includes(level);
+                    return (
+                      <button
+                        key={level}
+                        type="button"
+                        className={"keyed-effort-chip" + (active ? " active" : "")}
+                        aria-pressed={active}
+                        onClick={() => toggleEffort(r, level)}
+                      >
+                        {level}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
               {shown.models?.[r.row] && (
                 <small className="error-text keyed-model-problem" role="alert">
                   {shown.models[r.row]}

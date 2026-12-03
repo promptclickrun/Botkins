@@ -3,11 +3,11 @@
 // touches a file, the network or a key.
 //
 //   openrouter  no settings; the address is fixed.
-//   foundry     endpoint (the Azure resource, kept as <origin>/openai/v1), apiVersion, models.
-//   openai-api  baseUrl, api ("responses" | "completions"), models.
+//   foundry     name (optional), endpoint (the Azure resource, kept as <origin>/openai/v1), apiVersion, models.
+//   openai-api  name (optional), baseUrl, api ("responses" | "completions"), models.
 //
-// A model is { id, name?, api?, contextWindow?, maxOutput? }. `id` is what the endpoint calls it
-// (for Foundry, the deployment's name).
+// A model is { id, name?, api?, contextWindow?, maxOutput?, efforts? }. `id` is what the endpoint
+// calls it (for Foundry, the deployment's name).
 
 export const KEYED_IDS = ["openrouter", "foundry", "openai-api"];
 
@@ -24,14 +24,14 @@ export const KEYED = {
   foundry: {
     name: "Azure Foundry",
     description: "The models you deployed in your Azure AI Foundry resource.",
-    fields: ["endpoint", "apiVersion", "models"],
+    fields: ["name", "endpoint", "apiVersion", "models"],
     keyOptional: false,
     keyUrl: "https://ai.azure.com",
   },
   "openai-api": {
     name: "OpenAI endpoint",
     description: "OpenAI's API, or any server that speaks it (Ollama, vLLM, LM Studio).",
-    fields: ["baseUrl", "api", "models"],
+    fields: ["name", "baseUrl", "api", "models"],
     keyOptional: true,
   },
 };
@@ -43,7 +43,8 @@ export const MODEL_ID = /^[\w.:/@+-]{1,128}$/;
 export const MAX_MODELS = 50;
 export const MAX_NAME = 80;
 const MAX_TOKENS = 100_000_000;
-const MODEL_KEYS = ["id", "name", "api", "contextWindow", "maxOutput"];
+export const KEYED_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const MODEL_KEYS = ["id", "name", "api", "contextWindow", "maxOutput", "efforts"];
 const APIS = ["responses", "completions"];
 
 const blank = (value) => value === undefined || value === null || value === "";
@@ -125,6 +126,16 @@ function modelList(raw) {
         if (!Number.isInteger(entry[key]) || entry[key] < 1 || entry[key] > MAX_TOKENS) fail("A model's " + key + " is a whole number of tokens.");
         out[key] = entry[key];
       }
+    if (!blank(entry.efforts)) {
+      if (!Array.isArray(entry.efforts)) fail("A model's efforts have to be a list of thinking levels.");
+      const efforts = [];
+      for (const item of entry.efforts) {
+        const level = typeof item === "string" ? item.trim().toLowerCase() : "";
+        if (!KEYED_EFFORTS.includes(level)) fail("A model's thinking levels are " + KEYED_EFFORTS.join(", ") + ".");
+        if (!efforts.includes(level)) efforts.push(level);
+      }
+      if (efforts.length) out.efforts = efforts;
+    }
     return out;
   });
 }
@@ -140,6 +151,11 @@ export function normaliseConfig(id, raw) {
   if (typeof given !== "object" || Array.isArray(given)) fail("The settings have to be an object.");
   for (const key of Object.keys(given)) if (!spec.fields.includes(key) && !blank(given[key])) fail(spec.name + ' doesn\'t take "' + key + '".');
   const config = {};
+  if (spec.fields.includes("name") && !blank(given.name)) {
+    const name = typeof given.name === "string" ? given.name.trim() : "";
+    if (!name || name.length > MAX_NAME || /[\u0000-\u001f\u007f]/.test(name)) fail("The name is one line of at most " + MAX_NAME + " characters.");
+    config.name = name;
+  }
   if (spec.fields.includes("endpoint") && !blank(given.endpoint)) config.endpoint = foundryEndpoint(given.endpoint);
   if (spec.fields.includes("baseUrl") && !blank(given.baseUrl)) {
     const url = address(given.baseUrl, "The address", { local: true });
