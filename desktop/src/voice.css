@@ -118,7 +118,11 @@
 }
 .voice-model-progress {
   display: grid;
+  grid-template-columns: 1fr;
   gap: 6px;
+}
+.voice-model-progress .voice-model-track {
+  width: 100%;
 }
 .voice-model-progress small {
   color: var(--muted);
