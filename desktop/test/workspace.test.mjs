@@ -444,3 +444,40 @@ test("longPromptCache is on by default, takes only on or off, and is kept across
   assert.equal(ws.state.settings.longPromptCache, false);
   assert.equal(new Workspace(dir, async () => ({}), () => {}).state.settings.longPromptCache, false);
 });
+
+test("toolLoading defaults to always, migrates existing installs to always, and keeps explicit deferred across restarts", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "botkins-tool-loading-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  // Fresh install defaults to "always".
+  const fresh = new Workspace(dir, async () => ({}), () => {});
+  assert.equal(fresh.state.settings.toolLoading, "always");
+  for (const bad of ["all", "auto", true, 1, null, ""]) {
+    assert.throws(() => fresh.setPreferences({ toolLoading: bad }), /always or deferred/);
+  }
+  assert.equal(fresh.state.settings.toolLoading, "always", "refused value changes nothing");
+
+  // Simulate an existing install saved before toolLoading existed (field missing in workspace.json).
+  const legacyDir = mkdtempSync(join(tmpdir(), "botkins-tool-loading-legacy-"));
+  t.after(() => rmSync(legacyDir, { recursive: true, force: true }));
+  const seed = new Workspace(legacyDir, async () => ({}), () => {});
+  delete seed.state.settings.toolLoading;
+  seed.save();
+  const migrated = new Workspace(legacyDir, async () => ({}), () => {});
+  assert.equal(migrated.state.settings.toolLoading, "always", "existing install migrates to always");
+
+  // Corrupted/unknown value also migrates to "always".
+  migrated.state.settings.toolLoading = "legacy-defer";
+  migrated.save();
+  assert.equal(new Workspace(legacyDir, async () => ({}), () => {}).state.settings.toolLoading, "always");
+
+  // Explicit choice of "deferred" persists across restarts and marks sessionPrompts stale on change.
+  const chat = migrated.chat(migrated.createChat(migrated.state.bots[0].id));
+  const prompt = migrated.sessionPrompt(chat, migrated.state.bots[0], { id: "copilot" }, { model: "claude-opus-4-7", source: "claude" });
+  assert.equal(migrated.sessionPrompts.get(prompt.key)?.stale, undefined);
+  migrated.setPreferences({ toolLoading: "deferred" });
+  assert.equal(migrated.state.settings.toolLoading, "deferred");
+  assert.equal(migrated.sessionPrompts.get(prompt.key)?.stale, true, "switching toolLoading marks active prompts stale once");
+  assert.equal(new Workspace(legacyDir, async () => ({}), () => {}).state.settings.toolLoading, "deferred");
+});
+

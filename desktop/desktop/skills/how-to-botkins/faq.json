@@ -255,6 +255,12 @@
    "title": "Apps, tools and plugins",
    "items": [
     {
+     "id": "can-i-choose-which-tools-a-bot-gets",
+     "question": "Can I choose which tools a bot gets?",
+     "answer": "Yes. Under Settings › General › Harness, Tool loading controls how allowed tools load across your harnesses. Always is the default: every allowed tool is sent up front with no deferral, and per-tool On demand settings load eagerly so bots have their full tool list on the first turn. Deferred is an opt-in mode that keeps on-demand tools behind tool_search to cut initial prompt size, using cache-safe defer_loading on the Claude gateway (Copilot, Pi, and OMP on Claude plans) or the tool_search bridge on other harnesses.\n Per bot, open Settings › Bots › Tools (or run botkins bots tools list <bot> and botkins bots tools set <bot> <family|tool> <always|deferred|off>) to set a tool family or individual tool to Always, On demand, or Off. Off is enforced in both global modes. When Deferred is enabled, routine and task runs pin recently used tools as Always. Channel, member-role, and unattended restrictions still apply on top.",
+     "url": "https://botkins.app/faq#can-i-choose-which-tools-a-bot-gets"
+    },
+    {
      "id": "how-do-bots-use-gmail-slack-github-and-other-apps",
      "question": "How do bots use Gmail, Slack, GitHub and other apps?",
      "answer": "Through your own Composio account, which connects more than 1,000 apps. Sign in once under Marketplace › Apps, then connect each app. A bot can show a Connect card in chat when it needs one. Your app connections live in your Composio account, not with Botkins.",

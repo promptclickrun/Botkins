@@ -1710,6 +1710,8 @@ export type Preferences = {
   longPromptCache?: boolean;
   /** Stop a tool that runs longer than this many minutes without progress (default 15, 0 = off). Missing on an older computer. */
   toolCallTimeoutMinutes?: number;
+  /** How allowed tools load on each turn: "always" (default, all allowed tools up front) or "deferred" (on-demand tools behind tool_search). Missing on an older computer. */
+  toolLoading?: "always" | "deferred";
   /** Tools that run in Botkins on a Mac, switched there only: iMessage and Mail. Missing on an older computer or one that isn't a Mac. */
   macTools?: { imessage?: DeviceLevel; mail?: DeviceLevel };
   /** Model used by headless Claude Code artifact sub-runs. */

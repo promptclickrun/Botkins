@@ -20,6 +20,10 @@ const toolTimeoutOption = (minutes: number) => ({
   value: String(minutes),
   label: minutes ? minutes + (minutes === 1 ? " minute" : " minutes") : "Off",
 });
+const TOOL_LOADING_OPTIONS = [
+  { value: "always", label: "Always" },
+  { value: "deferred", label: "Deferred" },
+];
 
 /** Settings › Harness: what runs a bot's turn around the model. The choice is the computer's. */
 export default function HarnessSettings() {
@@ -75,6 +79,23 @@ export default function HarnessSettings() {
           A chat keeps its conversation when you switch. Its next reply starts on the other harness.
         </T>
       </View>
+      {settings.toolLoading !== undefined && (
+        <View>
+          <Group>
+            <ChoiceMenu
+              title="Tool loading"
+              value={settings.toolLoading}
+              options={TOOL_LOADING_OPTIONS}
+              onChange={(value) => void attempt(api.setPreferences({ toolLoading: value as "always" | "deferred" }))}
+            />
+          </Group>
+          <T variant="footnote" color="muted" style={{ marginTop: 8, paddingHorizontal: 4 }}>
+            {settings.toolLoading === "deferred"
+              ? "Keeps on-demand tools behind tool_search to cut initial prompt size, loading them only when a bot searches for them."
+              : "Loads every allowed tool up front on every harness. Per-tool Off settings stay off, and On demand tools load eagerly."}
+          </T>
+        </View>
+      )}
       <View>
         <Group>
           <Row

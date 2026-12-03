@@ -485,24 +485,40 @@ test("claude-relay restoreToolReferences restores stripped tool_reference blocks
 });
 
 test("resolveDeferralMode and formatDeferredPromptLine wire claude-gateway for Copilot, Pi, and OMP Claude-plan models", () => {
+  // Default (toolLoading: "always" or unset) loads all allowed tools eagerly on every harness.
   assert.equal(
     resolveDeferralMode({ providerId: "copilot", model: { model: "claude-opus-4-7", source: "claude" }, hasDeferred: true }),
-    "claude-gateway",
+    "all",
   );
   assert.equal(
     resolveDeferralMode({ providerId: "pi", model: { model: "claude-sonnet-4-6", source: "botkins-claude" }, hasDeferred: true }),
-    "claude-gateway",
+    "all",
   );
   assert.equal(
     resolveDeferralMode({ providerId: "omp", model: { model: "claude-sonnet-4-6", source: "botkins-claude" }, hasDeferred: true }),
+    "all",
+  );
+
+  // Explicit toolLoading: "deferred" restores #532 cache-safe claude-gateway behavior unchanged.
+  const deferredSettings = { toolLoading: "deferred" };
+  assert.equal(
+    resolveDeferralMode({ providerId: "copilot", model: { model: "claude-opus-4-7", source: "claude" }, settings: deferredSettings, hasDeferred: true }),
     "claude-gateway",
   );
-  // Explicit modelToolLoading: "all" disables deferral
+  assert.equal(
+    resolveDeferralMode({ providerId: "pi", model: { model: "claude-sonnet-4-6", source: "botkins-claude" }, settings: deferredSettings, hasDeferred: true }),
+    "claude-gateway",
+  );
+  assert.equal(
+    resolveDeferralMode({ providerId: "omp", model: { model: "claude-sonnet-4-6", source: "botkins-claude" }, settings: deferredSettings, hasDeferred: true }),
+    "claude-gateway",
+  );
+  // Explicit modelToolLoading: "all" disables deferral even when global toolLoading is "deferred"
   assert.equal(
     resolveDeferralMode({
       providerId: "copilot",
       model: { model: "claude-opus-4-7", source: "claude" },
-      settings: { modelToolLoading: { "claude/claude-opus-4-7": "all" } },
+      settings: { toolLoading: "deferred", modelToolLoading: { "claude/claude-opus-4-7": "all" } },
       hasDeferred: true,
     }),
     "all",
@@ -517,9 +533,9 @@ test("resolveDeferralMode and formatDeferredPromptLine wire claude-gateway for C
     }),
     "claude-gateway",
   );
-  // Non-Claude Copilot stays "all" by default
+  // Non-Claude Copilot stays "all" even under global Deferred unless explicitly opted in per model
   assert.equal(
-    resolveDeferralMode({ providerId: "copilot", model: { model: "gpt-5.4", source: "chatgpt" }, hasDeferred: true }),
+    resolveDeferralMode({ providerId: "copilot", model: { model: "gpt-5.4", source: "chatgpt" }, settings: deferredSettings, hasDeferred: true }),
     "all",
   );
 
@@ -615,6 +631,7 @@ test("Harness.session scopes Claude gateway baseUrl per session and Gateway rout
 
 test("Workspace.prepareTurnTools exposes claude-gateway tools with defer:never and rejects disabled tool stubs", async (t) => {
   const ws = makeWorkspace(t);
+  ws.setPreferences({ toolLoading: "deferred" });
   const bot = ws.state.bots[0];
   const chat = ws.chat(ws.createChat(bot.id));
   const run = { id: "r-cg", chatId: chat.id, botId: bot.id, status: "Working", steps: [] };
@@ -772,6 +789,7 @@ test("adjustContextToolTokens scales toolDefinitionsTokens and keeps currentToke
 
 test("Workspace reconciles session.usage_info with gateway sent-tool usage through executeTurn", async (t) => {
   const ws = makeWorkspace(t);
+  ws.setPreferences({ toolLoading: "deferred" });
   const bot = ws.state.bots[0];
   const chat = ws.chat(ws.createChat(bot.id));
 
@@ -858,3 +876,172 @@ test("Workspace reconciles session.usage_info with gateway sent-tool usage throu
   );
   assert.equal(nonClaude.data.toolDefinitionsTokens, 53_500);
 });
+
+test("toolLoading Always (default) sends no defer_loading, includes On demand tools eagerly, and respects Off", (t) => {
+  const ws = makeWorkspace(t);
+  assert.equal(ws.state.settings.toolLoading, "always");
+  const bot = ws.state.bots[0];
+  const chat = ws.chat(ws.createChat(bot.id));
+  const run = { id: "r-always", chatId: chat.id, botId: bot.id, status: "Working", steps: [] };
+
+  // Turn off workflows while leaving routines on its default "deferred" (On demand) setting.
+  ws.setBotToolPolicy(bot.id, "workflows", "off", { scope: "family" });
+
+  for (const [providerId, model] of [
+    ["copilot", { model: "claude-opus-4-7", source: "claude" }],
+    ["pi", { model: "claude-sonnet-4-6", source: "botkins-claude" }],
+    ["omp", { model: "claude-sonnet-4-6", source: "botkins-claude" }],
+    ["copilot", { model: "gpt-5.4", source: "copilot" }],
+    ["claude", { model: "claude-sonnet-4-6" }],
+    ["codex", { model: "gpt-5.4" }],
+  ]) {
+    const prep = ws.prepareTurnTools(bot, chat, run, null, {
+      provider: { id: providerId },
+      model,
+      claudeSessionKey: chat.id,
+    });
+    assert.equal(prep.mode, "all", `${providerId}/${model.model} must load all tools eagerly under Always`);
+    assert.equal(prep.deferredPromptLine, "", `${providerId} must emit no deferred prompt line under Always`);
+    assert.ok(!prep.exposed.some((tool) => tool.name === "tool_search"), `${providerId} must not inject tool_search under Always`);
+    assert.ok(prep.exposed.some((tool) => tool.name === "routine_create"), `${providerId} must include On demand tools eagerly under Always`);
+    assert.ok(!prep.exposed.some((tool) => tool.name === "workflow_list"), `${providerId} must still respect per-tool Off under Always`);
+    assert.ok(prep.exposed.every((tool) => tool.defer === "never"), `${providerId} must mark every tool defer:never under Always`);
+  }
+});
+
+test("switching Deferred to Always mid-session strips defer_loading and never emits 400-causing tool_reference blocks", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "botkins-switch-defer-"));
+  const bridge = new ToolBridge();
+  const fixture = fileURLToPath(new URL("./fixtures/fake-claude.mjs", import.meta.url));
+  const logFile = join(dir, "fake-claude-log.json");
+  const launch = (_file, args, options) => spawn(process.execPath, [fixture, ...args], options);
+
+  const gateway = new Gateway({
+    claude: async () => ({
+      file: "claude",
+      env: { ...process.env, FAKE_CLAUDE_LOG: logFile },
+      cwd: dir,
+      bridge,
+    }),
+    launch,
+    waiting: 0,
+    settleMs: 0,
+  });
+  const base = await gateway.start();
+  t.after(async () => {
+    await gateway.stop();
+    await bridge.stop();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  // Turn 1: Deferred mode active with tool_search + deferred tool.
+  gateway.setClaudeSessionPolicy("chat/switch", {
+    enabled: true,
+    alwaysTools: ["bash", "tool_search"],
+    deferredTools: ["Home_Assistant-turn_on", "routine_list"],
+    disabledTools: [],
+  });
+  const turn1Res = await fetch(`${base}/claude/s/${encodeURIComponent("chat/switch")}/v1/messages`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-api-key": gateway.secret },
+    body: JSON.stringify({
+      model: "claude-opus-4-7",
+      max_tokens: 64,
+      tools: [
+        makeTool("bash", "Run shell"),
+        makeTool("tool_search", "Search deferred tools"),
+        makeTool("Home_Assistant-turn_on", "Turn on light"),
+        makeTool("routine_list", "List routines"),
+      ],
+      messages: [{ role: "user", content: "Turn on the lights" }],
+    }),
+  });
+  assert.equal(turn1Res.status, 200);
+  await turn1Res.text();
+  const turn1Log = JSON.parse(readFileSync(logFile, "utf8"));
+  const turn1Extra = JSON.parse(turn1Log.settings.env.CLAUDE_CODE_EXTRA_BODY);
+  assert.equal(turn1Extra.tools.find((tool) => tool.name === "mcp__botkins__Home_Assistant-turn_on")?.defer_loading, true);
+  assert.ok(gateway.getClaudeToolUsage("chat/switch")?.active, "Deferred turn should report active tool usage");
+
+  // Switch running session from Deferred -> Always while history retains BOTH a tool_search result AND a raw tool_reference block.
+  gateway.setClaudeSessionPolicy("chat/switch", {
+    enabled: false,
+    alwaysTools: ["bash", "Home_Assistant-turn_on", "routine_list"],
+    deferredTools: [],
+    disabledTools: [],
+  });
+  const turn2Res = await fetch(`${base}/claude/s/${encodeURIComponent("chat/switch")}/v1/messages`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-api-key": gateway.secret },
+    body: JSON.stringify({
+      model: "claude-opus-4-7",
+      max_tokens: 64,
+      tools: [
+        makeTool("bash", "Run shell"),
+        makeTool("Home_Assistant-turn_on", "Turn on light", { defer_loading: true }),
+        makeTool("routine_list", "List routines"),
+      ],
+      messages: [
+        { role: "user", content: "Turn on the lights" },
+        { role: "assistant", content: [{ type: "tool_use", id: "tu_search", name: "tool_search", input: { query: "light" } }] },
+        {
+          role: "user",
+          content: [
+            { type: "tool_result", tool_use_id: "tu_search", content: JSON.stringify({ tool_references: ["Home_Assistant-turn_on"] }) },
+          ],
+        },
+        { role: "assistant", content: [{ type: "tool_use", id: "tu_ref", name: "tool_search", input: { query: "routine" } }] },
+        {
+          role: "user",
+          content: [
+            { type: "tool_result", tool_use_id: "tu_ref", content: [{ type: "tool_reference", tool_name: "routine_list" }] },
+          ],
+        },
+        { role: "assistant", content: [{ type: "text", text: "Done." }] },
+        { role: "user", content: "Check status" },
+      ],
+    }),
+  });
+  assert.equal(turn2Res.status, 200);
+  await turn2Res.text();
+
+  const turn2Log = JSON.parse(readFileSync(logFile, "utf8"));
+  const turn2Extra = turn2Log.settings?.env?.CLAUDE_CODE_EXTRA_BODY
+    ? JSON.parse(turn2Log.settings.env.CLAUDE_CODE_EXTRA_BODY)
+    : null;
+  // No tool carries defer_loading: true after switching to Always (when no tool needs extra_body, extra_body may be omitted entirely).
+  if (turn2Extra?.tools) {
+    assert.ok(
+      turn2Extra.tools.every((tool) => tool.defer_loading === undefined),
+      "Always mode must strip defer_loading from every outgoing tool",
+    );
+  }
+  // Stale tool usage is cleared so context meter reports full tool count.
+  assert.equal(gateway.getClaudeToolUsage("chat/switch"), null);
+
+  // Verify frames() with allowToolReferences: false never emits tool_reference blocks from either raw refs or tool_search JSON.
+  const names = toolNames([makeTool("Home_Assistant-turn_on", "Turn on light"), makeTool("routine_list", "List routines")]);
+  const sanitized = frames(
+    [
+      { role: "assistant", content: [{ type: "tool_use", id: "tu_1", name: "tool_search", input: { query: "light" } }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_1", content: JSON.stringify({ tool_references: ["Home_Assistant-turn_on"] }) }] },
+      { role: "assistant", content: [{ type: "tool_use", id: "tu_2", name: "tool_search", input: { query: "routine" } }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_2", content: [{ type: "tool_reference", tool_name: "routine_list" }] }] },
+    ],
+    names,
+    { availableTools: new Set(["Home_Assistant-turn_on", "routine_list"]), allowToolReferences: false },
+  );
+  const allResultSubBlocks = sanitized
+    .flatMap((turn) => turn.message.content)
+    .filter((b) => b.type === "tool_result")
+    .flatMap((b) => (Array.isArray(b.content) ? b.content : []));
+  assert.equal(
+    allResultSubBlocks.some((b) => b?.type === "tool_reference"),
+    false,
+    "must not emit tool_reference blocks when deferral is off",
+  );
+  const downgraded = sanitized[3].message.content[0].content;
+  assert.deepEqual(downgraded, [{ type: "text", text: "[Tool loaded: routine_list]" }]);
+  assert.equal(typeof sanitized[1].message.content[0].content, "string", "tool_search JSON stays plain text when deferral is off");
+});
+

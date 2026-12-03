@@ -127,7 +127,7 @@ export function parentOf(id: SectionId): SectionId {
   return id;
 }
 const SECTIONS: { id: SectionId; label: string; icon: LucideIcon; about: string; words?: string }[] = [
-  { id: "general", label: "General", icon: Settings2, about: "Default models, harness, and Claude artifacts.", words: "default model routines harness claude artifacts grants fast mode thinking" },
+  { id: "general", label: "General", icon: Settings2, about: "Default models, harness, and Claude artifacts.", words: "default model routines harness claude artifacts grants fast mode thinking tool loading deferred always" },
   { id: "this", label: "This computer", icon: Monitor, about: "How Botkins runs here, its phones, storage, and node host.", words: "background startup run keep running tray tasks parallel limits" },
   { id: "running", label: "Running", icon: Monitor, about: "Background, startup, and parallel tasks.", words: "background startup run keep running tray tasks parallel limits" },
   { id: "tools", label: "Tools and skills", icon: Wrench, about: "Skills, MCP servers, and the marketplace." },

@@ -33,9 +33,19 @@ const HARNESS_HELP: Record<NonNullable<Values["harness"]>, string> = {
 const TOOL_TIMEOUT_CHOICES = [0, 5, 10, 15, 30, 60, 120];
 const toolTimeoutLabel = (minutes: number) => (minutes ? minutes + (minutes === 1 ? " minute" : " minutes") : "Off");
 
+const TOOL_LOADING_CHOICES: { id: NonNullable<Values["toolLoading"]>; name: string }[] = [
+  { id: "always", name: "Always" },
+  { id: "deferred", name: "Deferred" },
+];
+const TOOL_LOADING_HELP: Record<NonNullable<Values["toolLoading"]>, string> = {
+  always: "Loads every allowed tool up front on every harness. Per-tool Off settings stay off, and On demand tools load eagerly.",
+  deferred: "Keeps on-demand tools behind tool_search to cut initial prompt size, loading them only when a bot searches for them.",
+};
+
 /** Settings › General › Harness: one harness for every plan (the Copilot SDK), or each provider's own. */
 export function HarnessSettings({ settings, change, fail, setup = true, windows = false }: Props & { setup?: boolean; windows?: boolean }) {
   const harness = settings.harness ?? "pi";
+  const toolLoading = settings.toolLoading ?? "always";
   const toolTimeout = settings.toolCallTimeoutMinutes ?? 15;
   const timeoutChoices = TOOL_TIMEOUT_CHOICES.includes(toolTimeout)
     ? TOOL_TIMEOUT_CHOICES
@@ -58,6 +68,20 @@ export function HarnessSettings({ settings, change, fail, setup = true, windows 
         </div>
         <div className="set-control">
           <Choices label="Harness" value={harness} options={options} onChange={(id) => void change({ harness: id }).catch(fail)} />
+        </div>
+      </div>
+      <div className="set-row">
+        <div className="set-label">
+          <span className="set-name">Tool loading</span>
+          <small>{TOOL_LOADING_HELP[toolLoading]}</small>
+        </div>
+        <div className="set-control">
+          <Choices
+            label="Tool loading"
+            value={toolLoading}
+            options={TOOL_LOADING_CHOICES}
+            onChange={(id) => void change({ toolLoading: id }).catch(fail)}
+          />
         </div>
       </div>
       <SwitchRow

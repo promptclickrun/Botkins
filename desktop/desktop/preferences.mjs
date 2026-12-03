@@ -6,8 +6,16 @@ import { maxChangesField } from "./hill-climber.mjs";
 import { defaultProactive, proactiveField } from "./proactive-settings.mjs";
 import { taskLimitField } from "./task-limits.mjs";
 import { defaultWorkspacePrune, workspacePruneField } from "./workspace-prune.mjs";
-import { MODEL_TOOL_LOADING_VALUES, normalizeModelToolLoading } from "./tool-defer.mjs";
+import {
+  DEFAULT_TOOL_LOADING,
+  MODEL_TOOL_LOADING_VALUES,
+  TOOL_LOADING_VALUES,
+  normalizeModelToolLoading,
+  toolLoadingField,
+} from "./tool-defer.mjs";
 import { carouselOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY } from "./link/settings-sync.mjs";
+
+export { DEFAULT_TOOL_LOADING, TOOL_LOADING_VALUES, toolLoadingField };
 
 // The app's themes, each in light and dark, and the fonts a person can read it in
 // (desktop/themes.json, written by scripts/build-themes.mjs; the same as the phone app's). The
@@ -256,6 +264,8 @@ export const defaultSettings = {
   proactive: defaultProactive,
   // Automatic workspace pruning (desktop/workspace-prune.mjs). Off by default.
   workspacePrune: { ...defaultWorkspacePrune },
+  // Global tool loading mode: "always" (default, send all allowed tools up front) or "deferred" (on-demand tools behind tool_search).
+  toolLoading: DEFAULT_TOOL_LOADING,
   // Per-model tool loading override: { [modelKey]: "auto" | "all" | "defer" }.
   // Local and small models fall back to loading all tools unless overridden here.
   modelToolLoading: {},
@@ -532,6 +542,11 @@ export function changeSettings(settings, patch) {
         if (!["haiku", "sonnet", "opus"].includes(value))
           throw new Error("Choose haiku, sonnet, or opus for Claude artifacts.");
         next.claudeArtifactModel = value;
+        break;
+      case "toolLoading":
+        if (!TOOL_LOADING_VALUES.includes(value))
+          throw new Error("Choose always or deferred for tool loading.");
+        next.toolLoading = value;
         break;
       case "modelToolLoading": {
         if (!value || typeof value !== "object" || Array.isArray(value))

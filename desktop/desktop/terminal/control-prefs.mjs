@@ -19,7 +19,7 @@ import { defaultProactive } from "../proactive-settings.mjs";
 import { TASK_LIMITS, taskLimits } from "../task-limits.mjs";
 import { usageCsv } from "../usage.mjs";
 import { defaultWorkspacePrune, MAX_KEEP_DAYS, MIN_KEEP_DAYS, PRUNE_MODES, workspacePruneField } from "../workspace-prune.mjs";
-import { MODEL_TOOL_LOADING_VALUES, normalizeModelToolLoading } from "../tool-defer.mjs";
+import { MODEL_TOOL_LOADING_VALUES, TOOL_LOADING_VALUES, normalizeModelToolLoading, toolLoadingField } from "../tool-defer.mjs";
 import { CHAT_BOT_TAPS, CHAT_COMPLETION_POSITIONS, CHAT_STEPS, CHAT_THINKING, carouselOrderField, chatDisplayField } from "../link/settings-sync.mjs";
 import { ControlError } from "./socket.mjs";
 
@@ -108,6 +108,7 @@ export const PREFERENCES = {
   "workspacePrune.auto": switches("Automatically prune old workspace runs at startup and once a day"),
   "workspacePrune.keepDays": { type: "int", min: MIN_KEEP_DAYS, max: MAX_KEEP_DAYS, about: "Days of run history to keep before auto-pruning (1 to 3650)" },
   "workspacePrune.mode": choice(PRUNE_MODES, "How auto-pruning compacts old runs: trim (drop tool inputs/outputs) or delete (remove old runs)"),
+  toolLoading: choice(TOOL_LOADING_VALUES, "How tools load on a turn: always (all allowed tools up front, the default) or deferred (on-demand tools behind tool_search)"),
   modelToolLoading: { type: "model-map", about: "Per-model tool loading overrides as model=auto|all|defer|default pairs (comma-separated or JSON)" },
 };
 /** What each choice of the preference `harness` is, in a sentence. */
@@ -156,6 +157,7 @@ function wholeSettings(settings = {}) {
     carouselOrder: carouselOrderField(settings.carouselOrder),
     proactive: { ...defaultProactive, ...settings.proactive },
     workspacePrune: workspacePruneField(settings.workspacePrune),
+    toolLoading: toolLoadingField(settings.toolLoading),
     modelToolLoading: normalizeModelToolLoading(settings.modelToolLoading),
     // The limits in force: the person's setting, else the environment's, else the default.
     tasksMax: taskLimits(settings).tasksMax,
