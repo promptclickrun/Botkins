@@ -314,11 +314,12 @@ export class Harness {
     };
     // The key providers' models, by connection: [{ id, api, connection, title, models }].
     const keyed = () =>
-      KEYED_IDS.filter((id) => this.providers.byId.has(id)).flatMap((id) =>
-        ["completions", "responses"]
-          .map((api) => ({ id, api, connection: keyConnection(id, api), title: KEYED[id].name + (api === "responses" ? " (Responses)" : ""), models: listed(id).filter((model) => (model.api === "responses" ? "responses" : "completions") === api) }))
-          .filter((group) => group.models.length),
-      );
+      KEYED_IDS.filter((id) => this.providers.byId.has(id)).flatMap((id) => {
+        const label = this.providers.byId.get(id)?.name || KEYED[id].name;
+        return ["completions", "responses"]
+          .map((api) => ({ id, api, connection: keyConnection(id, api), title: label + (api === "responses" ? " (Responses)" : ""), models: listed(id).filter((model) => (model.api === "responses" ? "responses" : "completions") === api) }))
+          .filter((group) => group.models.length);
+      });
     /** The connection that serves the selected model, when its provider is a key provider. */
     const keySource = () => keyConnection(owner.id, owner.apiFor?.(selection.model) ?? listed(owner.id).find((model) => model.id === selection.model)?.api ?? "completions");
     if (PI_COMPATIBLE.has(route)) {

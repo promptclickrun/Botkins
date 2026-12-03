@@ -149,9 +149,10 @@ const MODELS = [
 // The providers that answer on a key ("keyed-providers-v1"): what each takes, as the computer says it.
 const KEYED = {
   openrouter: { fields: [], keyOptional: false, keyUrl: "https://openrouter.ai/keys" },
-  foundry: { fields: ["endpoint", "apiVersion", "models"], keyOptional: false, keyUrl: "https://ai.azure.com" },
-  "openai-api": { fields: ["baseUrl", "api", "models"], keyOptional: true },
+  foundry: { fields: ["name", "endpoint", "apiVersion", "models"], keyOptional: false, keyUrl: "https://ai.azure.com" },
+  "openai-api": { fields: ["name", "baseUrl", "api", "models"], keyOptional: true },
 };
+const KEYED_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 /** True for a server on this computer or the private network, which needs no key. */
 const localAddress = (address) => {
   try {
@@ -174,10 +175,11 @@ function keyedNeeds(backend, id) {
   return key || localAddress(config.baseUrl) ? null : "Paste an API key. Only a server on this computer or your own network works without one.";
 }
 function keyedModels(backend, id) {
-  const { name } = PROVIDERS.find((p) => p.id === id);
-  const entry = (model, api) => ({ id: model.id, name: model.name ?? model.id, provider: id, providerName: name, efforts: [], available: true, ...(model.contextWindow && { contextWindow: model.contextWindow }), ...(model.maxOutput && { maxOutput: model.maxOutput }), tools: true, api: model.api ?? api });
-  if (id === "openrouter") return [{ id: "deepseek/deepseek-v4-pro", name: "DeepSeek V4 Pro", efforts: ["low", "medium", "high"] }, { id: "openai/gpt-5.5", name: "GPT-5.5", efforts: ["low", "medium", "high"] }, { id: "mistralai/mistral-large", name: "Mistral Large", efforts: [] }].map((m) => ({ ...entry(m, "completions"), efforts: m.efforts }));
+  const { name: defaultName } = PROVIDERS.find((p) => p.id === id);
   const { config } = backend.keyed[id];
+  const name = config?.name || defaultName;
+  const entry = (model, api) => ({ id: model.id, name: model.name ?? model.id, provider: id, providerName: name, efforts: Array.isArray(model.efforts) ? [...model.efforts] : [], available: true, ...(model.contextWindow && { contextWindow: model.contextWindow }), ...(model.maxOutput && { maxOutput: model.maxOutput }), tools: true, api: model.api ?? api });
+  if (id === "openrouter") return [{ id: "deepseek/deepseek-v4-pro", name: "DeepSeek V4 Pro", efforts: ["low", "medium", "high"] }, { id: "openai/gpt-5.5", name: "GPT-5.5", efforts: ["low", "medium", "high"] }, { id: "mistralai/mistral-large", name: "Mistral Large", efforts: [] }].map((m) => ({ ...entry(m, "completions"), efforts: m.efforts }));
   const own = (config.models ?? []).map((m) => entry(m, id === "foundry" ? "completions" : config.api));
   // A local server lists its own models.
   return id === "openai-api" && !own.some((m) => m.id === "llama3.3") ? [...own, entry({ id: "llama3.3" }, config.api)] : own;
@@ -189,7 +191,7 @@ function keyedStatus(backend, p, status) {
   const { key, config } = backend.keyed[p.id];
   const needs = keyedNeeds(backend, p.id);
   const { message: _message, ...rest } = status;
-  return { ...rest, connected: needs === null, signOut: key, ...(key && { plan: "API key" }), ...(needs && { message: needs }), keyed: { fields: spec.fields, hasKey: key, keyOptional: spec.keyOptional, config: structuredClone(config), needs, ...(spec.keyUrl && { keyUrl: spec.keyUrl }) } };
+  return { ...rest, ...(config?.name && { name: config.name }), connected: needs === null, signOut: key, ...(key && { plan: "API key" }), ...(needs && { message: needs }), keyed: { fields: spec.fields, hasKey: key, keyOptional: spec.keyOptional, config: structuredClone(config), needs, ...(spec.keyUrl && { keyUrl: spec.keyUrl }) } };
 }
 const KEYED_MODEL_ID = /^[\w.:/@+-]{1,128}$/;
 const PROVIDERS = [
@@ -3490,6 +3492,11 @@ export class MockBackend {
       const given = config && typeof config === "object" && !Array.isArray(config) ? config : {};
       for (const name of Object.keys(given)) if (!spec.fields.includes(name) && given[name] !== undefined && given[name] !== "") throw new Error("This provider doesn't take \"" + name + "\".");
       const next = {};
+      if (spec.fields.includes("name") && given.name) {
+        const label = String(given.name).trim();
+        if (!label || label.length > 80 || /[\u0000-\u001f\u007f]/.test(label)) throw new Error("The name is one line of at most 80 characters.");
+        next.name = label;
+      }
       for (const name of ["endpoint", "baseUrl"]) {
         if (!spec.fields.includes(name) || !given[name]) continue;
         let url;
@@ -3508,7 +3515,10 @@ export class MockBackend {
         if (models.length > 50) throw new Error("Botkins takes at most 50 models here.");
         next.models = models.map((m) => {
           if (!m || !KEYED_MODEL_ID.test(String(m.id ?? "").trim())) throw new Error("A model's id is its name at the endpoint: letters, digits and . _ : / @ + - (at most 128).");
-          return { id: String(m.id).trim(), ...(m.name && { name: String(m.name).trim().slice(0, 80) }), ...(m.api && { api: m.api }), ...(m.contextWindow && { contextWindow: m.contextWindow }), ...(m.maxOutput && { maxOutput: m.maxOutput }) };
+          const efforts = Array.isArray(m.efforts)
+            ? [...new Set(m.efforts.map((v) => String(v ?? "").trim().toLowerCase()).filter((v) => KEYED_EFFORTS.includes(v)))]
+            : undefined;
+          return { id: String(m.id).trim(), ...(m.name && { name: String(m.name).trim().slice(0, 80) }), ...(m.api && { api: m.api }), ...(m.contextWindow && { contextWindow: m.contextWindow }), ...(m.maxOutput && { maxOutput: m.maxOutput }), ...(efforts?.length && { efforts }) };
         });
       }
       this.keyed[id].config = next;

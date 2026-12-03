@@ -8,15 +8,15 @@ import { providerAction } from "../src/features/models/signin";
 import { providerBadge, providerLine } from "../src/features/models/status";
 
 const openrouter: KeyedProvider = { fields: [], hasKey: false, keyOptional: false, config: {}, needs: "Add your OpenRouter API key.", keyUrl: "https://openrouter.ai/keys" };
-const foundry: KeyedProvider = { fields: ["endpoint", "apiVersion", "models"], hasKey: true, keyOptional: false, config: {}, needs: "Add the endpoint." };
-const endpoint: KeyedProvider = { fields: ["baseUrl", "api", "models"], hasKey: false, keyOptional: true, config: { baseUrl: "http://localhost:11434/v1", api: "completions" }, needs: null };
+const foundry: KeyedProvider = { fields: ["name", "endpoint", "apiVersion", "models"], hasKey: true, keyOptional: false, config: {}, needs: "Add the endpoint." };
+const endpoint: KeyedProvider = { fields: ["name", "baseUrl", "api", "models"], hasKey: false, keyOptional: true, config: { baseUrl: "http://localhost:11434/v1", api: "completions" }, needs: null };
 
 test("each provider shows only its own fields", () => {
-  assert.deepEqual(keyedParts(openrouter), { endpoint: false, baseUrl: false, api: false, apiVersion: false, models: false, modelApi: false, any: false });
+  assert.deepEqual(keyedParts(openrouter), { name: false, endpoint: false, baseUrl: false, api: false, apiVersion: false, models: false, modelApi: false, any: false });
   const f = keyedParts(foundry);
-  assert.ok(f.endpoint && f.apiVersion && f.models && f.modelApi && !f.baseUrl && !f.api);
+  assert.ok(f.name && f.endpoint && f.apiVersion && f.models && f.modelApi && !f.baseUrl && !f.api);
   const e = keyedParts(endpoint);
-  assert.ok(e.baseUrl && e.api && e.models && !e.modelApi && !e.endpoint && !e.apiVersion);
+  assert.ok(e.name && e.baseUrl && e.api && e.models && !e.modelApi && !e.endpoint && !e.apiVersion);
 });
 
 test("the words: a resource key for Foundry, and an optional key for an endpoint", () => {

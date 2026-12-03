@@ -31,7 +31,7 @@ function chats(item) {
   return !(Number.isFinite(retired) && retired < Date.now());
 }
 
-export { KEYED, KEYED_IDS, KEY_PATHS } from "./config.mjs";
+export { KEYED, KEYED_EFFORTS, KEYED_IDS, KEY_PATHS } from "./config.mjs";
 
 /** Where a provider's key is kept in the vault: the same place as a token pasted for any provider (desktop/terminal/signin.mjs). */
 export const keyVaultId = (id) => "terminal-provider-" + id;
@@ -55,16 +55,16 @@ export class KeyedProvider extends ModelProvider {
     if (!KEYED[id]) throw new Error("Unknown keyed provider " + id);
     const spec = KEYED[id];
     this.id = id;
-    this.name = spec.name;
+    this.spec = spec;
     this.description = spec.description;
     // Off until the person adds a key (or settings) for it.
     this.defaultEnabled = false;
-    this.spec = spec;
     this.file = join(dataDir, id + ".json");
     this.vault = vault;
     this.fetch = fetcher;
     this.saved = undefined;
     this.listed = null;
+    this.name = this.config().name || spec.name;
   }
 
   // ── Key and settings ────────────────────────────────────────────────────────────────────────
@@ -104,6 +104,7 @@ export class KeyedProvider extends ModelProvider {
       renameSync(this.file + ".tmp", this.file);
     }
     this.saved = config;
+    this.name = config.name || this.spec.name;
     this.listed = null;
     return this.config();
   }
@@ -189,7 +190,7 @@ export class KeyedProvider extends ModelProvider {
       name: model.name ?? id,
       provider: this.id,
       api: modelApi(config, model),
-      efforts: [],
+      efforts: Array.isArray(model.efforts) ? [...model.efforts] : [],
       // The endpoint's models are used for what a bot does: calling tools.
       ...modelDetails({ tools: true, contextWindow: model.contextWindow, maxOutput: model.maxOutput }),
       available: true,

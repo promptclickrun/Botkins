@@ -151,7 +151,7 @@ test("Foundry needs a key, an endpoint and a deployment, one sentence at a time"
   provider.configure({ endpoint: "https://n.openai.azure.com", models: [{ id: "gpt-x" }] });
   const status = await provider.status();
   assert.equal(status.connected, true);
-  assert.deepEqual(status.keyed.fields, ["endpoint", "apiVersion", "models"]);
+  assert.deepEqual(status.keyed.fields, ["name", "endpoint", "apiVersion", "models"]);
   assert.equal(status.keyed.keyUrl, "https://ai.azure.com");
   assert.equal(status.keyed.keyOptional, false);
 });
@@ -169,8 +169,41 @@ test("an OpenAI endpoint needs an address, and a key unless it is local", async 
   const status = await provider.status();
   assert.equal(status.keyed.keyOptional, true);
   assert.equal(status.keyed.keyUrl, undefined);
-  assert.deepEqual(status.keyed.fields, ["baseUrl", "api", "models"]);
+  assert.deepEqual(status.keyed.fields, ["name", "baseUrl", "api", "models"]);
   assert.equal(needs("openai-api", { baseUrl: "http://192.168.0.4:1/v1" }, false), null);
+});
+
+test("custom provider name and manual model thinking levels persist and flow into models and harness", async () => {
+  const server = async () => json({ data: [{ id: "goat-pro" }, { id: "goat-mini" }] });
+  const { provider, dir, vault } = make("openai-api", { key: "sk-goat", fetch: server });
+  assert.equal(provider.name, "OpenAI endpoint");
+  provider.configure({
+    name: "CommandCode GOAT",
+    baseUrl: "https://api.commandcode.example/v1",
+    api: "completions",
+    models: [{ id: "goat-pro", name: "GOAT Pro", efforts: ["low", "medium", "high"] }],
+  });
+  assert.equal(provider.name, "CommandCode GOAT");
+  const models = await provider.models();
+  const pro = models.find((m) => m.id === "goat-pro");
+  const mini = models.find((m) => m.id === "goat-mini");
+  assert.deepEqual(pro.efforts, ["low", "medium", "high"]);
+  assert.deepEqual(mini.efforts, []);
+
+  // Reopened provider loads the saved display name and model thinking levels from disk.
+  const reopened = new KeyedProvider({ id: "openai-api", dataDir: join(dir, "keyed"), vault: () => vault, fetch: server });
+  assert.equal(reopened.name, "CommandCode GOAT");
+  assert.deepEqual((await reopened.models()).find((m) => m.id === "goat-pro").efforts, ["low", "medium", "high"]);
+
+  // Clearing name resets back to default.
+  reopened.configure({ baseUrl: "https://api.commandcode.example/v1", api: "completions", models: [] });
+  assert.equal(reopened.name, "OpenAI endpoint");
+
+  // Validation rejects invalid thinking levels, non-array efforts, and control chars in name.
+  assert.throws(() => normaliseConfig("openai-api", { name: "bad\nname" }), /one line/);
+  assert.throws(() => normaliseConfig("openai-api", { models: [{ id: "a", efforts: ["turbo"] }] }), /thinking levels/);
+  assert.throws(() => normaliseConfig("openai-api", { models: [{ id: "a", efforts: "high" }] }), /list of thinking levels/);
+  assert.throws(() => normaliseConfig("openrouter", { name: "Custom" }), /doesn't take "name"/);
 });
 
 test("a switched-off provider still shows its settings, and a vault that can't be read means no key", async () => {
@@ -701,8 +734,8 @@ test("`providers set` sends the options as settings: models replace the list, na
   assert.equal(done.exit, 0, done.err);
   assert.deepEqual(done.calls.at(-1), ["providers.set", "foundry", { endpoint: "https://n.openai.azure.com", apiVersion: "2025-03-01-preview", models: [{ id: "DeepSeek-V4-Pro" }, { id: "o-x", name: "O X", api: "responses" }] }]);
   assert.equal(done.json().connected, true);
-  const local = await botkins(["providers", "set", "openai-api", "--base-url", "http://localhost:11434/v1", "--api", "completions"], answers);
-  assert.deepEqual(local.calls.at(-1), ["providers.set", "openai-api", { baseUrl: "http://localhost:11434/v1", api: "completions" }]);
+  const local = await botkins(["providers", "set", "openai-api", "--name", "CommandCode GOAT", "--base-url", "http://localhost:11434/v1", "--api", "completions", "--model", "goat-pro", "--model-efforts", "goat-pro=low,medium,high"], answers);
+  assert.deepEqual(local.calls.at(-1), ["providers.set", "openai-api", { name: "CommandCode GOAT", baseUrl: "http://localhost:11434/v1", api: "completions", models: [{ id: "goat-pro", efforts: ["low", "medium", "high"] }] }]);
   assert.match(local.out, /Azure Foundry is set\. It is ready\./);
   const cleared = await botkins(["providers", "set", "foundry", "--clear-models"], { "providers.set": { ...SET_ANSWER, connected: false, needs: "Add at least one deployment: the name you gave a model in your Azure resource." } });
   assert.deepEqual(cleared.calls[0], ["providers.set", "foundry", { clearModels: true }]);

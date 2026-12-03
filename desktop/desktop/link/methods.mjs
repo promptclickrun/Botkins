@@ -1211,13 +1211,21 @@ function keyedConfig(value) {
   const object = value && typeof value === "object" && !Array.isArray(value) ? value : {};
   const text = (item, limit = PROVIDER_LIMITS.address) => (typeof item === "string" ? item.slice(0, limit) : undefined);
   const count = (item) => (typeof item === "number" ? item : undefined);
+  const efforts = (item) => (Array.isArray(item) ? item.slice(0, 8).map((v) => (typeof v === "string" ? v.slice(0, 20) : "")).filter(Boolean) : undefined);
   const models = Array.isArray(object.models)
     ? object.models.slice(0, 51).map((model) => {
         const one = model && typeof model === "object" ? model : {};
-        return { id: text(one.id, 200), name: text(one.name, 200), api: text(one.api, 20), contextWindow: count(one.contextWindow), maxOutput: count(one.maxOutput) };
+        return {
+          id: text(one.id, 200),
+          name: text(one.name, 200),
+          api: text(one.api, 20),
+          contextWindow: count(one.contextWindow),
+          maxOutput: count(one.maxOutput),
+          ...(one.efforts !== undefined && { efforts: efforts(one.efforts) }),
+        };
       })
     : undefined;
-  const out = { endpoint: text(object.endpoint), baseUrl: text(object.baseUrl), api: text(object.api, 20), apiVersion: text(object.apiVersion, 60), models };
+  const out = { name: text(object.name, 100), endpoint: text(object.endpoint), baseUrl: text(object.baseUrl), api: text(object.api, 20), apiVersion: text(object.apiVersion, 60), models };
   return Object.fromEntries(Object.entries(out).filter(([, item]) => item !== undefined));
 }
 

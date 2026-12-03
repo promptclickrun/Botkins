@@ -10,8 +10,8 @@ import { Alert, StyleSheet, View } from "react-native";
 import type { KeyedProvider, ProviderStatus } from "@/link/types";
 import { refresh } from "@/state/hooks";
 import { api } from "@/state/link";
-import { Button, Field, Group, haptic, IconButton, IconTile, Label, radius, Row, Segmented, space, T, useTheme } from "@/ui";
-import { API_CHOICES, configFromForm, formChanged, formFromConfig, formProblems, hasProblems, type KeyedForm, keyedParts, keyedWords, keyPage, type ModelRow, newRow } from "./keyed";
+import { Button, Field, Group, haptic, IconButton, IconTile, Label, radius, Row, Segmented, space, T, Tap, useTheme } from "@/ui";
+import { API_CHOICES, configFromForm, EFFORT_CHOICES, formChanged, formFromConfig, formProblems, hasProblems, type KeyedForm, keyedParts, keyedWords, keyPage, type ModelRow, newRow } from "./keyed";
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : "That didn't work. Try again.");
 
@@ -72,6 +72,11 @@ export function KeyedSettings({ provider, keyed }: { provider: ProviderStatus; k
   const changed = formChanged(keyed, form);
   const set = (next: Partial<KeyedForm>) => setForm((f) => ({ ...f, ...next }));
   const setRow = (row: string, next: Partial<ModelRow>) => set({ models: form.models.map((r) => (r.row === row ? { ...r, ...next } : r)) });
+  const toggleEffort = (row: ModelRow, level: string) => {
+    const has = row.efforts.includes(level);
+    const next = has ? row.efforts.filter((e) => e !== level) : EFFORT_CHOICES.filter((e) => e === level || row.efforts.includes(e));
+    setRow(row.row, { efforts: next });
+  };
 
   const save = async () => {
     setTried(true);
@@ -99,6 +104,7 @@ export function KeyedSettings({ provider, keyed }: { provider: ProviderStatus; k
       <View>
         <Label>Settings</Label>
         <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.line }]}>
+          {parts.name && <Field label={words.name.label} placeholder={words.name.placeholder} value={form.name} onChangeText={(name) => set({ name })} error={shown.name} autoCorrect={false} />}
           {parts.endpoint && <Field label={words.endpoint.label} placeholder={words.endpoint.placeholder} value={form.endpoint} onChangeText={(endpoint) => set({ endpoint })} error={shown.endpoint} {...url} />}
           {parts.baseUrl && <Field label={words.baseUrl.label} placeholder={words.baseUrl.placeholder} value={form.baseUrl} onChangeText={(baseUrl) => set({ baseUrl })} error={shown.baseUrl} {...url} />}
           {parts.api && (
@@ -150,6 +156,35 @@ export function KeyedSettings({ provider, keyed }: { provider: ProviderStatus; k
                     <Segmented options={API_CHOICES} value={r.api} onChange={(value) => setRow(r.row, { api: value })} />
                   </View>
                 )}
+                <View style={{ gap: 6 }}>
+                  <T variant="label" color="muted" style={{ paddingHorizontal: space.xs }}>
+                    {words.models.reasoning}
+                  </T>
+                  <View style={styles.efforts}>
+                    {EFFORT_CHOICES.map((level) => {
+                      const active = r.efforts.includes(level);
+                      return (
+                        <Tap
+                          key={level}
+                          onPress={() => toggleEffort(r, level)}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: active }}
+                          style={[
+                            styles.effortChip,
+                            {
+                              borderColor: active ? colors.accent : colors.line,
+                              backgroundColor: active ? colors.accentSoft : colors.canvas,
+                            },
+                          ]}
+                        >
+                          <T variant="footnote" weight={active ? "600" : "400"} color={active ? "accent" : "muted"}>
+                            {level}
+                          </T>
+                        </Tap>
+                      );
+                    })}
+                  </View>
+                </View>
               </View>
             ))}
             <Button title={words.models.add} icon={Plus} variant="secondary" wide onPress={() => set({ models: [...form.models, newRow()] })} />
@@ -174,4 +209,6 @@ export function KeyedSettings({ provider, keyed }: { provider: ProviderStatus; k
 
 const styles = StyleSheet.create({
   card: { gap: space.md, padding: space.lg, borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth },
+  efforts: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  effortChip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, borderWidth: StyleSheet.hairlineWidth },
 });

@@ -448,23 +448,25 @@ export const workspace = {
         },
       },
       set: {
-        summary: "Set up a provider that answers on a key: its endpoint, address, API and models",
-        usage: "botkins providers set <provider> [--endpoint <url>] [--base-url <url>] [--api responses|completions] [--api-version <version>] [--model <id>[=<api>]] [--model-name <id>=<name>] [--clear-models] [--yes]",
+        summary: "Set up a provider that answers on a key: its name, endpoint, address, API and models",
+        usage: "botkins providers set <provider> [--name <name>] [--endpoint <url>] [--base-url <url>] [--api responses|completions] [--api-version <version>] [--model <id>[=<api>]] [--model-name <id>=<name>] [--model-efforts <id>=<levels>] [--clear-models] [--yes]",
         options: {
+          name: { type: "string", value: "name", about: "Display name for Azure Foundry or an OpenAI endpoint (\"\" to reset to default)" },
           endpoint: { type: "string", value: "url", about: "Azure Foundry: your resource's address, like https://NAME.services.ai.azure.com" },
           "base-url": { type: "string", value: "url", about: "OpenAI endpoint: the server's address, like https://api.openai.com/v1 or http://localhost:11434/v1" },
           api: { type: "string", value: "api", about: "OpenAI endpoint: responses (the default) or completions" },
           "api-version": { type: "string", value: "version", about: "Azure Foundry: sent as ?api-version= on each request, for older routes (\"\" for none)" },
           model: { type: "string", multiple: true, value: "id[=api]", about: "A model (Foundry: a deployment's name), with its API when it is not the usual one. Give it again for each; these replace the list" },
           "model-name": { type: "string", multiple: true, value: "id=name", about: "The name to show for one of the --model models" },
+          "model-efforts": { type: "string", multiple: true, value: "id=low,medium,high", about: "Comma-separated thinking levels (low, medium, high, xhigh, max) for one of the --model models" },
           "clear-models": { type: "boolean", about: "Empty the list of models" },
           yes: { type: "boolean", about: "Change the address that the kept key is sent to, with no question" },
         },
         details: [
           "What you give replaces that setting; the others stay as they are. The key is not set here: `botkins providers login <provider>` takes it from a hidden question or standard input.",
           "  openrouter  has no settings.",
-          "  foundry     --endpoint, --api-version (optional) and --model: the deployments of your Azure resource. A model speaks completions (Chat Completions) unless you give =responses.",
-          "  openai-api  --base-url, --api, and --model for models the server's own list (GET /models) doesn't show.",
+          "  foundry     --name (optional), --endpoint, --api-version (optional) and --model: the deployments of your Azure resource. A model speaks completions (Chat Completions) unless you give =responses.",
+          "  openai-api  --name (optional), --base-url, --api, and --model for models the server's own list (GET /models) doesn't show or to declare thinking levels (--model-efforts).",
           "The provider is switched on when its key and settings are complete. `botkins providers list` says what is still missing.",
           "The key is sent to the address that is set. Changing the address while a key is kept asks first (with no terminal it needs --yes), and says where the key will go.",
         ].join("\n"),
@@ -473,6 +475,7 @@ export const workspace = {
           const [id] = context.args;
           const o = context.options;
           const patch = {};
+          if (o.name !== undefined) patch.name = o.name;
           if (o.endpoint !== undefined) patch.endpoint = o.endpoint;
           if (o["base-url"] !== undefined) patch.baseUrl = o["base-url"];
           if (o.api !== undefined) {
@@ -488,18 +491,28 @@ export const workspace = {
             if (at < 1 || at === entry.length - 1) throw usage("--model-name is <id>=<name>.");
             names.set(entry.slice(0, at), entry.slice(at + 1));
           }
+          const effortsMap = new Map();
+          for (const entry of o["model-efforts"] ?? []) {
+            const at = entry.indexOf("=");
+            if (at < 1 || at === entry.length - 1) throw usage("--model-efforts is <id>=<low,medium,high>.");
+            const levels = entry.slice(at + 1).split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+            if (!levels.length) throw usage("--model-efforts needs at least one thinking level: low, medium, high, xhigh, max.");
+            effortsMap.set(entry.slice(0, at), levels);
+          }
           if (given.length) {
             patch.models = given.map((entry) => {
               const at = entry.indexOf("=");
               const model = at < 0 ? entry : entry.slice(0, at);
               const api = at < 0 ? undefined : entry.slice(at + 1);
               if (api !== undefined && !["responses", "completions"].includes(api)) throw usage("A model's api is responses or completions: --model " + shownText(model) + "=responses.");
-              return { id: model, ...(names.has(model) && { name: names.get(model) }), ...(api && { api }) };
+              return { id: model, ...(names.has(model) && { name: names.get(model) }), ...(effortsMap.has(model) && { efforts: effortsMap.get(model) }), ...(api && { api }) };
             });
             for (const name of names.keys()) if (!patch.models.some((model) => model.id === name)) throw usage("--model-name names " + shownText(name) + ", which no --model gives.");
+            for (const name of effortsMap.keys()) if (!patch.models.some((model) => model.id === name)) throw usage("--model-efforts names " + shownText(name) + ", which no --model gives.");
           } else if (names.size) throw usage("--model-name goes with --model: name the models you list.");
+          else if (effortsMap.size) throw usage("--model-efforts goes with --model: name the models you list.");
           if (o["clear-models"]) patch.clearModels = true;
-          if (!Object.keys(patch).length) throw usage("Say what to set: --endpoint, --base-url, --api, --api-version, --model or --clear-models.");
+          if (!Object.keys(patch).length) throw usage("Say what to set: --name, --endpoint, --base-url, --api, --api-version, --model or --clear-models.");
           // A kept key goes to the new address: that is shown and asked first (also with --json, on standard error).
           const to = patch.endpoint ?? patch.baseUrl;
           let agreed = false;
