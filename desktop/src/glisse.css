@@ -203,7 +203,7 @@ button.lg-button.lg-compact[data-icon="only"] {
    slot = innerWidth / tabs.length, so stretching inside flex columns shifts the
    selection lens off-slot and hides the selected tab label. */
 .lg-segmented {
-  --lg-tab-height: 30px;
+  --lg-tab-height: calc(30px * var(--text-scale, 1));
   align-self: flex-start;
   width: max-content;
   flex: none;
@@ -217,7 +217,7 @@ button.lg-button.lg-compact[data-icon="only"] {
 }
 
 .lg-tab-bar {
-  --lg-tab-height: 32px;
+  --lg-tab-height: calc(32px * var(--text-scale, 1));
   --lg-tab-inset: 3px;
   align-self: flex-start;
   width: max-content;
@@ -230,6 +230,14 @@ button.lg-button.lg-compact[data-icon="only"] {
   white-space: nowrap;
   gap: 6px;
   padding: 0 8px;
+}
+
+@container (max-width: 560px) {
+  .lg-tab-bar :is(.lg-tab, .lg-tab-copy),
+  .lg-segmented :is(.lg-tab, .lg-tab-copy) {
+    font-size: min(calc(13px * var(--text-scale)), 14px);
+    padding: 0 4px;
+  }
 }
 
 .lg-tab-bar .count {
@@ -329,6 +337,9 @@ button.lg-button.send-glass.stop-quiet {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
 .plugin-refresh-glass.lg-button {

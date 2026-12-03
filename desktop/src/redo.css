@@ -135,7 +135,7 @@
   border-radius: 0;
   background: none;
   color: inherit;
-  font-size: calc(11px * var(--text-scale));
+  font-size: min(calc(11px * var(--text-scale)), 11.5px);
   font-weight: 600;
   line-height: 1.2;
   opacity: 1;
@@ -1338,11 +1338,14 @@
 }
 
 /* A short window: the places sit a little closer, so more of them show. */
-@media (max-height: 640px) {
+@media (max-height: 760px) {
+  :root .shell.collapsed > aside > nav {
+    gap: 2px;
+  }
   :root .shell.collapsed > aside > nav button {
     height: 48px;
   }
   :root .shell.collapsed > aside > .newchat {
-    margin-bottom: 4px;
+    margin-bottom: 6px;
   }
 }

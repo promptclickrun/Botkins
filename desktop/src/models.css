@@ -163,15 +163,17 @@
   white-space: nowrap;
 }
 .mp-group-count {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: none;
   white-space: nowrap;
   font-weight: 400;
   font-variant-numeric: tabular-nums;
-  color: var(--faint);
+  color: var(--muted);
 }
 .mp-group-count.chosen {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-weight: 500;
   color: var(--accent-text);
 }
@@ -212,7 +214,7 @@
   padding: 7px 10px 2px 33px;
   font-size: calc(12px * var(--text-scale));
   font-weight: 600;
-  color: var(--faint);
+  color: var(--muted);
 }
 .mp-option {
   display: flex;
