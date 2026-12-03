@@ -127,7 +127,8 @@ test("ChatList chip press with 300 chats commits chip selection before deferred 
   const reanimated = {
     __esModule: true,
     default: { View: "AnimatedView", ScrollView: "AnimatedScrollView" },
-    FadeIn: { duration: () => ({}), delay: () => ({ duration: () => ({}) }) },
+    FadeIn: { duration: () => ({}), delay: () => ({ duration: () => ({ reduceMotion: () => ({}) }) }) },
+    ReduceMotion: { Never: "never", System: "system" },
     useAnimatedRef: () => useRef({ current: null }),
     useAnimatedScrollHandler: () => () => {},
     useSharedValue: (v: unknown) => useRef({ value: v }).current,
@@ -158,10 +159,10 @@ test("ChatList chip press with 300 chats commits chip selection before deferred 
     LinkBanner: "LinkBanner",
     Loading: "Loading",
     LOADING_GRID_DELAY_MS: 120,
-    LoadingGrid: (p: Record<string, unknown>) => {
-      assert.equal(p.delay, 0, "mount the faces immediately so their reveal does not wait for the JS list work");
+    Skeleton: (p: Record<string, unknown>) => {
+      assert.equal(p.delay, 0, "mount the placeholder rows immediately so their reveal does not wait for the JS list work");
       loadingRenders++;
-      return el("LoadingGrid", p);
+      return el("Skeleton", p);
     },
     Mascot: "Mascot",
     Row: "Row",
@@ -344,7 +345,7 @@ test("ChatList chip press with 300 chats commits chip selection before deferred 
     const deferred = commits[1]!;
     assert.equal(urgent.picked, expectedValue, "chip selected state updates in the urgent first commit");
     assert.equal(urgent.boardRenders, 0, "urgent first commit must NOT render ChatBoard");
-    assert.ok(urgent.loadingRenders >= 1, "urgent first commit renders LoadingGrid while the new filter settles");
+    assert.ok(urgent.loadingRenders >= 1, "urgent first commit renders the placeholder rows while the new filter settles");
     assert.equal(urgent.staleResultsHidden, true, "urgent first commit hides and disables stale results instead of tearing them down");
     assert.ok(deferred.boardRenders >= 1, "deferred commit renders ChatBoard for the new filter");
     if (i > 0) firstCommitTimes.push(urgent.actualDuration);
@@ -402,7 +403,7 @@ test("hidden Work tab does not re-render its body when chats change on another t
       BotAvatar: "BotAvatar", Button: "Button", Chip: "Chip", Dot: "Dot", EmptyState: "EmptyState",
       Glass: "Glass", Group: "Group", HoldMenu: (p: { children?: unknown }) => el("HoldMenu", null, p.children as never),
       IconButton: "IconButton", IconTile: "IconTile", Label: "Label", Loading: "Loading",
-      LoadingGrid: "LoadingGrid", Mascot: "Mascot", Page: (p: { children?: unknown }) => el("Page", null, p.children as never),
+      LoadingGrid: "LoadingGrid", Mascot: "Mascot", Skeleton: "Skeleton", Page: (p: { children?: unknown }) => el("Page", null, p.children as never),
       Row: "Row", T: "T", Tap: "Tap",
       haptic: { select() {} }, radius: { md: 12, lg: 16 },
       space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20 },

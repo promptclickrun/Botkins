@@ -16,7 +16,7 @@ import { api, attempt } from "@/state/link";
 import { type AutomationsView, setPrefs, usePrefs } from "@/state/prefs";
 import { showToast, useApp } from "@/state/store";
 import { ago, clockTime, upcoming } from "@/state/time";
-import { BotAvatar, Button, Chip, Dot, EmptyState, Glass, Group, haptic, HoldMenu, IconButton, IconTile, Label, LiquidSegmented, Loading, LoadingGrid, Mascot, Page, radius, Row, space, switchColors, T, Tap, tint, useFrozenWhenHidden, useTabReady, useTheme } from "@/ui";
+import { BotAvatar, Button, Chip, Dot, EmptyState, Glass, Group, haptic, HoldMenu, IconButton, IconTile, Label, LiquidSegmented, Loading, Mascot, Page, radius, Row, Skeleton, space, switchColors, T, Tap, tint, useFrozenWhenHidden, useTabReady, useTheme } from "@/ui";
 import { isFinished, routineName, routineSubtitle, SplitRow, taskSubtitle } from "./bits";
 import { buildNotifyTargetView } from "./notifyTargets";
 import { cronLabel, scheduleLabel } from "./cron";
@@ -443,9 +443,9 @@ const TaskPart = memo(function TaskPart({ tasks, bots }: { tasks: BotTask[]; bot
         <>
           <TaskChips view={view} onChange={setView} counts={counts} />
           {pending ? (
-            <View style={{ paddingVertical: 28, alignItems: "center" }}>
-              <LoadingGrid label="Loading" />
-            </View>
+            <Group inset={space.lg + 40 + space.md}>
+              <Skeleton rows={Math.max(1, Math.min(3, counts[view]))} avatar={40} lines={2} rowHeight={64} inset={space.lg} label="Loading" />
+            </Group>
           ) : (
             <Group inset={space.lg + 40 + space.md}>
               {shown.length ? (

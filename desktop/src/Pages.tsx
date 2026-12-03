@@ -53,7 +53,7 @@ import {
 } from "lucide-react";
 import { Button, Input, SearchField } from "glisse";
 import { BotAvatar, activityLabel, botActivity, chatActivity } from "./Avatar";
-import LoadingGrid from "./LoadingGrid";
+import Skeleton from "./Skeleton";
 import type { Bot, Chat, Section, State } from "./types";
 import { memberTeam, teamCan } from "./teamAccess";
 import { botUnreadChats, unreadBotIds } from "./unread";
@@ -1852,7 +1852,7 @@ export function ChatsPage({
         <ChatFilterChips state={state} actions={actions} filter={filter} setFilter={setFilter} />
       </div>
       {pending ? (
-        <LoadingGrid label="Loading" />
+        <Skeleton rows={8} label="Loading" />
       ) : (
         <ChatList state={state} actions={actions} query={deferredQuery} filter={deferredFilter} />
       )}
@@ -1921,7 +1921,7 @@ export function ChatListColumn({
       </div>
       <div className="chatlist-scroll">
         {pending ? (
-          <LoadingGrid compact label="Loading" />
+          <Skeleton rows={8} label="Loading" />
         ) : (
           <ChatList state={state} actions={actions} query={deferredQuery} filter={deferredFilter} selectedChatId={selectedChatId} />
         )}

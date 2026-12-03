@@ -1,0 +1,77 @@
+/* Placeholder rows (Skeleton.tsx). The rows copy a chat row's box (.row: 10px 8px, 12px gap) so
+ * the list lands without a jump. */
+.skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 8px;
+}
+.skeleton-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.skeleton-bone {
+  --skeleton-bone: var(--sunken);
+  --skeleton-light: color-mix(in srgb, var(--raised) 85%, transparent);
+  display: block;
+  flex: none;
+  background-color: var(--skeleton-bone);
+  /* One band fixed to the window, painted by every bone, so it reads as one light. */
+  background-image: linear-gradient(105deg, transparent 46%, var(--skeleton-light) 50%, transparent 54%);
+  background-attachment: fixed;
+  background-repeat: no-repeat;
+  background-size: 300vw 100vh;
+  background-position: -160vw 0;
+  animation: skeleton-sweep 2.8s infinite;
+  animation-play-state: var(--visible-animation-state, paused);
+}
+.skeleton-avatar {
+  border-radius: 50%;
+}
+.skeleton-title {
+  height: 12px;
+  border-radius: 6px;
+}
+.skeleton-line {
+  height: 10px;
+  border-radius: 5px;
+}
+:root[data-mode="dark"] .skeleton-bone {
+  --skeleton-light: color-mix(in srgb, var(--line-strong) 55%, transparent);
+}
+:root:not([data-backdrop="clean"]) .skeleton-bone {
+  --skeleton-bone: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+:root[data-mode="dark"]:not([data-backdrop="clean"]) .skeleton-bone {
+  --skeleton-bone: color-mix(in srgb, var(--ink) 14%, transparent);
+}
+/* A sweep in 12 steps over 1.35s, then a rest with nothing to paint (the phone's shimmerSteps). */
+@keyframes skeleton-sweep {
+  0% {
+    background-position: -160vw 0;
+    animation-timing-function: steps(12, end);
+  }
+  48% {
+    background-position: -40vw 0;
+  }
+  100% {
+    background-position: -40vw 0;
+  }
+}
+/* Less motion: the placeholders stay still. Forced colors: outlines, since fills are dropped. */
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-bone {
+    animation: none;
+    background-image: none;
+  }
+}
+@media (forced-colors: active) {
+  .skeleton-bone {
+    animation: none;
+    background-image: none;
+    border: 1px solid GrayText;
+  }
+}
