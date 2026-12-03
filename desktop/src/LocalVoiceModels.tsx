@@ -7,17 +7,9 @@ import { ArrowLeft, Download, Mic, Play, Square, Trash2, Volume2, X } from "luci
 import type { LocalVoiceModel } from "./types";
 import { Group, ValueRow, errorText } from "./SettingsRows";
 import { playClip, useReading } from "./voice";
+import { modelAction, modelPercent, modelSize as megabytes, modelState } from "./shared/localModels";
 
 const api = window.botkins;
-
-export const megabytes = (model: LocalVoiceModel) => (model.sizeMB ?? Math.round((model.sizeBytes ?? 0) / 1e6)) + " MB";
-export function modelState(model: LocalVoiceModel) {
-  if (model.installed) return "Installed";
-  if (model.job?.state === "downloading") return "Downloading " + Math.floor((100 * model.job.received) / Math.max(1, model.job.total)) + "%";
-  if (model.job?.state === "failed") return "Didn't install";
-  if (model.supported === false) return "Not on this computer yet";
-  return "Not installed";
-}
 
 export function LocalVoiceModels({ models, back, refresh }: { models: LocalVoiceModel[]; back: () => void; refresh: () => void }) {
   const [open, setOpen] = useState<string | null>(null);
@@ -55,7 +47,8 @@ function ModelDetail({ model, back, refresh }: { model: LocalVoiceModel; back: (
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [voice, setVoice] = useState(model.voices?.[0]?.id ?? "");
-  const downloading = model.job?.state === "downloading";
+  const action = modelAction(model);
+  const downloading = action === "cancel";
   // While a download runs, the list is read again now and then, in case a push is missed.
   useEffect(() => {
     if (!downloading) return;
@@ -79,7 +72,7 @@ function ModelDetail({ model, back, refresh }: { model: LocalVoiceModel; back: (
     void act(() => api.removeLocalVoiceModel(model.id));
   };
   const previewKey = "local-model-" + model.id;
-  const pct = model.job ? Math.floor((100 * model.job.received) / Math.max(1, model.job.total)) : 0;
+  const pct = modelPercent(model);
   return (
     <div className="int-section voice-settings">
       <div className="voice-detail-head">
