@@ -48,7 +48,7 @@ import {
   isGithubUncertainStep,
   WORKFLOW_GITHUB_ACTION_OPTIONS,
   workflowStepStatusLabel,
-} from "./workflowGithub";
+} from "./shared/workflowGithub";
 
 interface Props {
   workflow: Workflow;

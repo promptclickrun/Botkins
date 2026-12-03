@@ -110,7 +110,7 @@ A standing rule from the owner (2026-11-19): every setting and control the app o
 
 ### Code shared with the computer
 
-Platform-neutral TypeScript that both apps run is kept once, in `../desktop/src/shared/`, so the desktop app and its Docker build (whose context is `desktop/` alone) still build without this folder. The phone imports it through a one-line re-export at its old path (`src/features/chat/messageExport.ts`), and `metro.config.js` adds that folder to Metro's `watchFolders` so iOS and Android bundles resolve it. Edit the shared file, never the re-export. Only pure logic belongs there: no React, React Native, Electron, DOM or native APIs, and no imports from either app. Clipboard, share sheet, save and print stay in each app.
+Platform-neutral TypeScript that both apps run is kept once, in `../desktop/src/shared/`, so the desktop app and its Docker build (whose context is `desktop/` alone) still build without this folder. The phone imports it through one-line re-exports at the old paths (`src/features/chat/messageExport.ts`, `src/features/workflows/github.ts`), and `metro.config.js` adds that folder to Metro's `watchFolders` so iOS and Android bundles resolve it. Edit the shared file, never the re-export. Only pure logic belongs there: no React, React Native, Electron, DOM or native APIs, and no imports from either app. Clipboard, share sheet, save and print stay in each app.
 
 ### What the phone can't do
 

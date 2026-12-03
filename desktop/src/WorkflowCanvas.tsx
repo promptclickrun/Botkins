@@ -49,7 +49,7 @@ import {
   isGithubUncertainStep,
   WORKFLOW_GITHUB_ACTION_OPTIONS,
   workflowStepStatusLabel,
-} from "./workflowGithub";
+} from "./shared/workflowGithub";
 import { estimateNodeHeight, workflowCredentialBadgeText, WORKFLOW_NODE_W } from "./workflowGraph";
 
 const NODE_W = WORKFLOW_NODE_W;

@@ -80,7 +80,7 @@ import {
   type GithubAccessAlert,
   type GithubUncertainDetails,
   type WorkflowGithubAction,
-} from "./workflowGithub";
+} from "./shared/workflowGithub";
 
 const api = window.botkins;
 
