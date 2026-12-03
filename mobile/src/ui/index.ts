@@ -27,6 +27,7 @@ export { ProviderIcon } from "./ProviderIcon";
 export { QrCode } from "./QrCode";
 export { LinkBanner, Loading, Page, Sheet, TAB_BAR_ROOM } from "./Screen";
 export { SelectableText } from "./SelectableText";
+export { Skeleton, type SkeletonProps } from "./Skeleton";
 export { Slider } from "./Slider";
 export { Tap } from "./Tap";
 export { type TextPromptOptions, useTextPrompt } from "./TextPrompt";

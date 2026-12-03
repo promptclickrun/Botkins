@@ -7,7 +7,7 @@ import { router, useIsFocused, useScrollToTop } from "expo-router";
 import { Archive, ChevronDown, ChevronUp, Ellipsis, FolderPlus, PanelLeftClose, Pin, Search, SquarePen, X } from "lucide-react-native";
 import { memo, type ReactNode, startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
-import Animated, { FadeIn, useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
+import Animated, { FadeIn, ReduceMotion, useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { BoardScroll } from "@/features/home/BotBoard";
 import type { Bot, ChatSummary, MessagePin, Section } from "@/link/types";
@@ -16,7 +16,7 @@ import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
-import { BackdropLayer, BotAvatar, Chip, EmptyState, foldGap, Glass, Group, HoldMenu, IconButton, IconTile, Label, LinkBanner, listWidth, Loading, LOADING_GRID_DELAY_MS, LoadingGrid, Mascot, radius, Row, space, T, Tap, tint, useFrozenWhenHidden, useShape, useTabReady, useTheme } from "@/ui";
+import { BackdropLayer, BotAvatar, Chip, EmptyState, foldGap, Glass, Group, HoldMenu, IconButton, IconTile, Label, LinkBanner, listWidth, Loading, LOADING_GRID_DELAY_MS, Mascot, radius, Row, Skeleton, space, T, Tap, tint, useFrozenWhenHidden, useShape, useTabReady, useTheme } from "@/ui";
 import { GroupFace } from "./bits";
 import { ChatBoard } from "./ChatBoard";
 import { ChatPane } from "./ChatScreen";
@@ -31,8 +31,9 @@ import { ChatChips } from "./ChatChips";
 import { chatChips, type ChatFilter, chatsForFilter, runningChatIds } from "./sections";
 import { chatsPageUnreadChats, isChatsPageArchived, isChatsPageChat } from "./unread";
 
-// Let the UI thread reveal the grid while JS is busy preparing the section's rows.
-const FILTER_LOADER_ENTER = FadeIn.delay(LOADING_GRID_DELAY_MS).duration(60);
+// Let the UI thread reveal the placeholder rows while JS is busy preparing the section's rows. It
+// is only a fade, so it runs with Reduce Motion too: skipping it would flash the rows on a fast switch.
+const FILTER_LOADER_ENTER = FadeIn.delay(LOADING_GRID_DELAY_MS).duration(60).reduceMotion(ReduceMotion.Never);
 
 function SearchField({ value, onChange }: { value: string; onChange: (text: string) => void }) {
   const { colors, dark, type, control } = useTheme();
@@ -478,9 +479,9 @@ const ChatListSidebar = memo(function ChatListSidebar({
               <Animated.View
                 pointerEvents="none"
                 entering={FILTER_LOADER_ENTER}
-                style={{ position: "absolute", top: 0, right: 0, left: 0, alignItems: "center", paddingTop: 48 }}
+                style={{ position: "absolute", top: 0, right: 0, left: 0 }}
               >
-                <LoadingGrid delay={0} label="Loading" />
+                <Skeleton delay={0} rows={6} avatar={48} rowHeight={72} label="Loading" />
               </Animated.View>
             )}
           </View>
