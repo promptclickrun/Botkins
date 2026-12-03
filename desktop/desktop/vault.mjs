@@ -198,8 +198,12 @@ export class Vault {
       tag: cipher.getAuthTag().toString("base64"),
       data: data.toString("base64"),
     };
-    this.save();
-    this.revision++;
+    // The entry changed in memory even when saving it fails, so readers that cache by revision must hear of it.
+    try {
+      this.save();
+    } finally {
+      this.revision++;
+    }
     return this.ref(id);
   }
   /** The secret behind a reference, or null when there is none or it can't be read. */
@@ -244,8 +248,11 @@ export class Vault {
         removed++;
       }
     if (removed) {
-      this.save();
-      this.revision++;
+      try {
+        this.save();
+      } finally {
+        this.revision++;
+      }
     }
     return removed;
   }
