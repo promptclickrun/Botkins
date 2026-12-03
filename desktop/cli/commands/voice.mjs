@@ -187,7 +187,73 @@ const voiceGroup = {
         context.print(done, (now) => (now.hasKey ? "Saved the " + name + " key." : "Removed the " + name + " key."));
       },
     },
+    models: {
+      summary: "List, install and remove the speech models that run on this computer",
+      commands: {
+        list: {
+          summary: "List the local speech models, their size and license, and whether each is installed",
+          usage: "botkins voice models list",
+          async run(context) {
+            context.print(await context.client.call("voice.models.list"), modelsText);
+          },
+        },
+        install: {
+          summary: "Download and install a local speech model (resumes a download that stopped)",
+          usage: "botkins voice models install <model>",
+          arguments: [{ name: "model", required: true }],
+          details: "Every file is checked against the size and SHA-256 pinned in the app before the model is put in place. The command waits and shows the progress.",
+          async run(context) {
+            const id = one(context, "Name the model (see `botkins voice models list`).");
+            const started = await context.client.call("voice.models.install", id);
+            if (started.installed) return void context.print({ id, installed: true }, () => "It is installed already.");
+            let last = -1;
+            for (;;) {
+              await new Promise((resolve) => setTimeout(resolve, 500));
+              const model = (await context.client.call("voice.models.list")).find((item) => item.id === id);
+              if (model?.installed) return void context.print({ id, installed: true }, () => "Installed " + model.name + ".");
+              if (!model?.job) return void context.print({ id, installed: false }, () => "The install stopped.");
+              if (model.job.state === "failed") {
+                context.note(model.job.error ?? "The install failed.");
+                return EXIT.failed;
+              }
+              const pct = Math.floor((100 * model.job.received) / Math.max(1, model.job.total));
+              if (pct !== last && !context.json) context.stderr.write("\r" + model.name + ": " + pct + "%");
+              last = pct;
+            }
+          },
+        },
+        cancel: {
+          summary: "Stop a model's download. What was fetched is kept, so installing again resumes it",
+          usage: "botkins voice models cancel <model>",
+          arguments: [{ name: "model", required: true }],
+          async run(context) {
+            const id = one(context, "Name the model.");
+            context.print(await context.client.call("voice.models.cancel", id), (done) => (done.canceled ? "Stopped the download." : "No download was running."));
+          },
+        },
+        remove: {
+          summary: "Delete a local speech model's files",
+          usage: "botkins voice models remove <model> [--yes]",
+          arguments: [{ name: "model", required: true }],
+          options: YES,
+          async run(context) {
+            const id = one(context, "Name the model.");
+            if (!(await confirm(context, "Remove " + id + " and delete its files?"))) return EXIT.failed;
+            context.print(await context.client.call("voice.models.remove", id, { agreed: true }), () => "Removed " + id + ".");
+          },
+        },
+      },
+    },
   },
 };
+
+function modelsText(models) {
+  return models
+    .map((model) => {
+      const state = model.installed ? "installed" : model.job ? model.job.state + " " + Math.floor((100 * model.job.received) / Math.max(1, model.job.total)) + "%" : model.supported ? "not installed" : "not on this computer yet";
+      return [safe(model.id).padEnd(24), (model.kind === "stt" ? "dictation" : "reading").padEnd(10), (model.sizeMB + " MB").padEnd(9), safe(model.license).padEnd(12), state].join(" ");
+    })
+    .join("\n");
+}
 
 export const voiceCommands = { voice: voiceGroup };

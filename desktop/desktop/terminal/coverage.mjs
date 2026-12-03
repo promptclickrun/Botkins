@@ -350,6 +350,12 @@ export const WORKSPACE = {
   voiceOptions: cmd("voice options"),
   setVoice: cmd("voice set"),
   setVoiceKey: cmd("voice key"),
+  localVoiceModels: cmd("voice models list"),
+  installLocalVoiceModel: cmd("voice models install"),
+  cancelLocalVoiceModel: cmd("voice models cancel"),
+  removeLocalVoiceModel: cmd("voice models remove"),
+  // A sample is played in the window that asked for it.
+  previewLocalVoiceModel: no("window"),
   macToolsStatus: cmd("mac-tools status"),
   setMacTool: cmd("mac-tools set"),
   // ── Panels and the team ──
@@ -514,6 +520,12 @@ export const LINK = {
   ...each("link.pullRequest link.pullRequestDiff", no("window's own")),
   ...each("link.frame.chat link.frame.page", no("phone's own")),
   ...each("link.voice.endLive link.voice.key link.voice.live link.voice.options link.voice.previewLive link.voice.set link.voice.speak link.voice.transcribe", no("phone's own")),
+  ...each("link.voice.models.list link.voice.models.plan link.voice.models.status", cmd("voice models list")),
+  "link.voice.models.install": cmd("voice models install"),
+  "link.voice.models.cancel": cmd("voice models cancel"),
+  "link.voice.models.remove": cmd("voice models remove"),
+  // A sample is played on the device that asked for it.
+  "link.voice.models.preview": no("phone's own"),
 };
 
 /**
@@ -766,6 +778,10 @@ export const CHANGES = {
   },
   // The provider's name only. The key is the second argument and is never read here; on a failure only a known name is used.
   "voice.key": (args, value) => value?.provider ?? (["openai", "azure", "elevenlabs", "gemini", "custom"].includes(args?.[0]) ? args[0] : null),
+  // A local speech model, by its catalog id (desktop/desktop/speech/catalog.mjs).
+  "voice.models.install": 0,
+  "voice.models.cancel": 0,
+  "voice.models.remove": 0,
   // ── Spaces and panels (control-spaces.mjs) ──
   // (A space is named by its name, which the answer has: a person's own name for it. A panel and a card are by their ids, never by a title: that is a bot's text. Never a note, a state value, a routine's prompt or a message.)
   "space.add": (args, value) => value?.name ?? args?.[0],
@@ -890,7 +906,7 @@ export const MORE_READS = {
   wiki: ["wiki.tree", "wiki.find", "wiki.page", "wiki.search", "wiki.history", "wiki.version", "wiki.exportPlan"],
   prefs: ["preferences.get", "preferences.harnesses", "usage.report", "usage.export", "cache.info", "workspace.stats", "macTools.status"],
   credentials: ["credentials.list", "credentials.grants", "credentials.audit", "credentials.vault", "credentials.managers", "protonPass.installPlan", "protonPass.signInRead", "providers.usage", "providers.installPlan", "providers.install.read", "providers.install.input", "providers.install.cancel"],
-  voice: ["voice.get", "voice.options"], // (`voice.options` can make the service ask a provider for its lists, with the saved key, at the address that the app saved: the call cannot choose it.)
+  voice: ["voice.get", "voice.options", "voice.models.list"], // (`voice.options` can make the service ask a provider for its lists, with the saved key, at the address that the app saved: the call cannot choose it.)
   // (Spaces and panels)
   spaces: ["space.list", "space.get", "panel.list", "panel.get", "panel.routine.review", "card.list", "card.get"],
   // (Sharing a space)

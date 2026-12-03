@@ -265,13 +265,13 @@ test("the commands are in `botkins help --json`, and the lists of the command li
   const { botkins } = await service(t);
   const help = (await botkins(["help", "--json"])).json();
   const area = help.areas.find((entry) => entry.name === "voice");
-  assert.deepEqual(area.commands.map((command) => command.path[1]), ["show", "options", "set", "key"]);
+  assert.deepEqual(area.commands.map((command) => command.path.slice(1).join(" ")), ["show", "options", "set", "key", "models list", "models install", "models cancel", "models remove"]);
   for (const command of area.commands) assert.match(command.usage, /^botkins /);
   // The key's own command takes no key as an option, and asks (a replacement or a removal) with --yes.
   const key = area.commands.find((command) => command.path[1] === "key");
   assert.deepEqual(key.options.map((option) => option.name), ["--remove", "--yes"]);
   assert.equal(key.asks, "--yes");
-  assert.deepEqual(area.commands.filter((command) => command.asks).map((command) => command.path[1]), ["set", "key"], "only the address and the key ask");
+  assert.deepEqual(area.commands.filter((command) => command.asks).map((command) => command.path.slice(1).join(" ")), ["set", "key", "models remove"], "only the address, the key and removing a model ask");
   assert.ok(area.commands.every((command) => command.options.every((option) => !/key|secret|token/i.test(option.name) || option.name === "--remove")));
   // `voice set` has one option that names an address, `--address`, and it asks with --yes (the address takes the key away).
   const set = area.commands.find((command) => command.path[1] === "set");

@@ -116,6 +116,30 @@
   font-size: 22px;
   line-height: 1;
 }
+.voice-model-progress {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+}
+.voice-model-progress .voice-model-track {
+  width: 100%;
+}
+.voice-model-progress small {
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+}
+.voice-model-track {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+.voice-model-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.25s ease;
+}
 .voice-detail-head {
   display: flex;
   align-items: center;

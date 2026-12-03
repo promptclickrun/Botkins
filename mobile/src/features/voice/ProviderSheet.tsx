@@ -140,7 +140,7 @@ function LocalSheet({ voice, onClose }: { voice: VoiceSettings; onClose: () => v
                 {models.length ? (
                   models.map((model) => <Row key={model.id} title={model.name} subtitle={[sizeLabel(model.sizeMB), model.installed ? "Installed" : "Not installed"].filter(Boolean).join(" · ")} />)
                 ) : (
-                  <Row title="No models" subtitle="Add one in Botkins on your computer" disabled />
+                  <Row title="No models" subtitle="Add one under Settings › Voice › Local models" disabled />
                 )}
               </Group>
             </View>

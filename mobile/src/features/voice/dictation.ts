@@ -10,6 +10,7 @@ import { audioModule, canRecognize, canRecord, fileSystemModule, recognitionModu
 import { nextPhrase } from "./speakable";
 import { stopSpeech } from "./tts";
 import { sttProvider, useSttProvider, voiceSettings } from "./state";
+import { encodeWav, pcm16ToMono, STT_RATE } from "../../../link-host/wav.mjs";
 
 /** The longest recording sent to the computer, in seconds. */
 export const MAX_RECORDING = 100;
@@ -134,8 +135,115 @@ function recordingOptions(audio: NonNullable<ReturnType<typeof audioModule>>) {
   return { ...common, bitRate: 64000, outputFormat: "mpeg4" as const, audioEncoder: "aac" as const, audioSource: "voice_recognition" as const };
 }
 
+/** Whether this recording must be WAV: a model on the computer reads 16 kHz mono PCM only, and Android's recorder writes AAC. */
+export const needsPcmRecording = (os: string, provider: string) => os === "android" && provider === "local";
+
+/**
+ * Android with a local model: raw 16 kHz mono 16-bit PCM from expo-audio's stream, wrapped as WAV
+ * here (link-host/wav.mjs). The computer also converts any other WAV, so a phone that gets another
+ * rate from its microphone still works.
+ */
+async function startPcmRecording(handlers: Handlers): Promise<Session | null> {
+  const audio = audioModule();
+  const StreamClass = (audio?.AudioModule as unknown as { AudioStream?: new (options: { sampleRate: number; channels: number; encoding: string }) => PcmStream } | undefined)?.AudioStream;
+  if (!audio || !StreamClass) {
+    showToast("This needs the newest Botkins app.", "error");
+    return null;
+  }
+  const permission = await audio.requestRecordingPermissionsAsync().catch(() => null);
+  if (!permission?.granted) {
+    showToast(MIC_ONLY_REFUSED, "error");
+    return null;
+  }
+  await audio.setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true }).catch(() => {});
+  const stream = new StreamClass({ sampleRate: STT_RATE, channels: 1, encoding: "int16" });
+  const parts: Float32Array[] = [];
+  let rate: number = STT_RATE;
+  let channels = 1;
+  let peak = 0;
+  let total = 0;
+  const started = Date.now();
+  const subscription = stream.addListener("audioStreamBuffer", (buffer) => {
+    rate = buffer.sampleRate || rate;
+    channels = buffer.channels || channels;
+    const samples = pcm16ToMono(new Uint8Array(buffer.data), channels);
+    total += samples.length;
+    if (total > rate * MAX_RECORDING) return void send();
+    parts.push(samples);
+    let level = 0;
+    for (let i = 0; i < samples.length; i++) level = Math.max(level, Math.abs(samples[i]!));
+    peak = Math.max(peak, level);
+    handlers.setLevel(Math.min(1, level * 2));
+  });
+  try {
+    await stream.start();
+  } catch {
+    subscription.remove();
+    await audio.setAudioModeAsync({ allowsRecording: false }).catch(() => {});
+    showToast("The microphone couldn't start. Try again.", "error");
+    return null;
+  }
+  let closed = false;
+  let sending = false;
+  const close = async () => {
+    subscription.remove();
+    try {
+      stream.stop();
+    } catch {
+      // Already stopped.
+    }
+    await audio.setAudioModeAsync({ allowsRecording: false }).catch(() => {});
+  };
+  const send = async () => {
+    if (closed || sending) return;
+    sending = true;
+    handlers.quiet();
+    await close();
+    try {
+      if (!hasSpeech(Date.now() - started, peak)) return;
+      const joined = new Float32Array(parts.reduce((sum, part) => sum + part.length, 0));
+      let at = 0;
+      for (const part of parts) {
+        joined.set(part, at);
+        at += part.length;
+      }
+      const wav = encodeWav(joined, rate);
+      const language = voiceSettings()?.stt.language;
+      const { text } = await api["link.voice.transcribe"]({ audio: toBase64(wav), format: "wav", language: language || undefined });
+      if (text.trim()) handlers.onText(text.trim(), true);
+    } catch (error) {
+      showToast(error instanceof Error && error.message ? error.message : "Your computer couldn't read that.", "error");
+    } finally {
+      closed = true;
+      handlers.ended();
+    }
+  };
+  return {
+    stop: () => void send(),
+    cancel: () => {
+      if (closed) return;
+      closed = true;
+      void close();
+      handlers.ended();
+    },
+  };
+}
+
+type PcmStream = {
+  start(): Promise<void>;
+  stop(): void;
+  addListener(event: "audioStreamBuffer", listener: (buffer: { data: ArrayBuffer; sampleRate: number; channels: number }) => void): { remove(): void };
+};
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return globalThis.btoa(binary);
+}
+
 /** Records and sends the recording to the computer. */
 async function startRecording(handlers: Handlers): Promise<Session | null> {
+  if (needsPcmRecording(Platform.OS, sttProvider())) return startPcmRecording(handlers);
   const audio = audioModule();
   const fs = fileSystemModule();
   if (!audio || !fs) return null;

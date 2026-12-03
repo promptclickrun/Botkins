@@ -243,6 +243,8 @@ export default function RootLayout() {
               <Stack.Screen name="settings/voice/reading" />
               <Stack.Screen name="settings/voice/live" />
               <Stack.Screen name="settings/voice/keys" />
+              <Stack.Screen name="settings/voice/models/index" />
+              <Stack.Screen name="settings/voice/models/[id]" />
               <Stack.Screen name="settings/notifications" />
               <Stack.Screen name="settings/access" />
               <Stack.Screen name="settings/window" />
