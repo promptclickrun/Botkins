@@ -37,6 +37,21 @@ private struct Refusal: Error, CustomStringConvertible {
   let description: String
 }
 
+/** Progress at most four times a second, and always the last. Called from URLSession's queue. */
+private final class Pace: @unchecked Sendable {
+  private let lock = NSLock()
+  private var last = Date.distantPast
+
+  func due(final: Bool) -> Bool {
+    lock.withLock {
+      let now = Date()
+      guard final || now.timeIntervalSince(last) > 0.25 else { return false }
+      last = now
+      return true
+    }
+  }
+}
+
 public final class BotkinsSpeechModule: Module {
   private let store = ModelStore.shared
   private var memoryObserver: NSObjectProtocol?
@@ -72,12 +87,10 @@ public final class BotkinsSpeechModule: Module {
     AsyncFunction("install") { (plan: [String: Any]) async throws in
       let data = try JSONSerialization.data(withJSONObject: plan)
       guard let decoded = try? JSONDecoder().decode(InstallPlan.self, from: data) else { throw Refusal(description: "That model can't be installed.") }
-      var last = Date.distantPast
+      let pace = Pace()
       do {
         try await self.store.install(decoded) { received, total in
-          let now = Date()
-          guard received >= total || now.timeIntervalSince(last) > 0.25 else { return }
-          last = now
+          guard pace.due(final: received >= total) else { return }
           self.sendEvent("progress", ["id": decoded.id, "received": received, "total": total])
         }
       } catch is CancellationError {
