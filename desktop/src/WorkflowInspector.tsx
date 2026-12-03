@@ -430,7 +430,7 @@ function GithubColorLabelPicker({
           })}
         </div>
       ) : (
-        <p className="wf-hint">{loading ? "Loading repository labels…" : "No labels loaded yet. Type a label below or select a repo."}</p>
+        <p className="wf-hint">{loading ? "Loading repository labels…" : "No labels yet. Pick a repo or type one below."}</p>
       )}
 
       <div className="wf-gh-custom-row">
@@ -545,7 +545,7 @@ function GithubDeliveryLog({
       </div>
 
       {groups.length === 0 ? (
-        <p className="wf-hint">No GitHub deliveries recorded for this trigger yet.</p>
+        <p className="wf-hint">No deliveries yet.</p>
       ) : (
         <div className="wf-gh-delivery-groups">
           {groups.map((grp) => (
@@ -726,7 +726,7 @@ function GithubTriggerSettings({
           </div>
         ) : signIn?.status === "waiting" && signIn.code ? (
           <div className="wf-gh-auth-body">
-            <p className="wf-hint">Enter this one-time code on GitHub to finish connecting:</p>
+            <p className="wf-hint">Enter this code on GitHub:</p>
             <div className="wf-gh-code-row">
               <code className="wf-gh-code">{signIn.code}</code>
               <button type="button" className="wf-mini-btn wf-mini-btn-primary" onClick={handleCopyAndOpen}>
@@ -833,7 +833,7 @@ function GithubTriggerSettings({
             placeholder="@botkins-agent"
             onChange={(e) => setConfig({ mentionHandle: e.target.value, mentionHandles: undefined })}
           />
-          <p className="wf-hint">Triggers when an issue, PR, or comment mentions any listed handle (comma-separated).</p>
+          <p className="wf-hint">Runs when an issue, PR or comment mentions any of these. Separate with commas.</p>
         </div>
       )}
 
@@ -1213,7 +1213,7 @@ function GithubOutputSettings({
               checked={labelsFromAgent}
               onChange={(e) => setConfig({ labelsFrom: e.target.checked ? "agent" : undefined })}
             />
-            <span>Let agent pick from repository label catalog</span>
+            <span>Let the bot pick labels</span>
           </label>
           {!labelsFromAgent ? (
             <GithubColorLabelPicker
@@ -1224,7 +1224,7 @@ function GithubOutputSettings({
               onChange={(labels) => setConfig({ labels })}
             />
           ) : (
-            <p className="wf-hint">At run time, the model chooses only from real labels on the target repository.</p>
+            <p className="wf-hint">The bot picks only from the repo's existing labels.</p>
           )}
         </div>
       )}
@@ -1307,7 +1307,7 @@ function GithubOutputSettings({
               </div>
             </>
           ) : (
-            <p className="wf-hint">At run time, the model chooses only from real repository collaborators.</p>
+            <p className="wf-hint">The bot picks only from the repo's collaborators.</p>
           )}
         </div>
       )}
@@ -1380,8 +1380,8 @@ function OutputFieldsEditor({
       {fields.length === 0 ? (
         <p className="wf-hint">
           {showPath
-            ? "Optional. Define named fields (supports nested JSON paths like data.subject) so downstream steps can use {{field}}."
-            : "Optional. Define named fields so downstream steps can reference them as {{field}}."}
+            ? "Optional. Name fields (paths like data.subject work) for later steps to use as {{field}}."
+            : "Optional. Name fields for later steps to use as {{field}}."}
         </p>
       ) : (
         <div className="wf-field-rows">
@@ -1612,7 +1612,7 @@ export function WorkflowInspector({
         <div className="wf-inspector-body">
           {!node ? (
             <div className="wf-inspector-empty">
-              <p>Select a step on the canvas to edit its settings, or click any step type in the toolbar to add one.</p>
+              <p>Select a step to edit it, or add one from the toolbar.</p>
             </div>
           ) : (
             <div className="wf-form">
@@ -1864,7 +1864,7 @@ export function WorkflowInspector({
                             </button>
                           </div>
                           <p className="wf-hint">
-                            Local and tailnet requests hit this host directly. Public webhook delivery needs a tunnel pointing to this path. Max body 64 KB.
+                            Local and tailnet requests reach your computer directly. Public webhooks need a tunnel to this path. Max body 64 KB.
                           </p>
                         </div>
 
@@ -1959,7 +1959,7 @@ export function WorkflowInspector({
                                     Hide
                                   </button>
                                 </div>
-                                <p className="wf-hint">Shown once. Copy this secret now because it cannot be viewed again.</p>
+                                <p className="wf-hint">Copy it now. It won't be shown again.</p>
                               </div>
                             )}
 
@@ -1971,7 +1971,7 @@ export function WorkflowInspector({
 
                             <p className="wf-hint">
                               {authMode === "standard"
-                                ? "Verifies Standard Webhooks headers (webhook-id, webhook-timestamp, webhook-signature) with a 5-minute window and 24-hour duplicate protection. Paste a provider secret (such as from Composio) or generate a whsec_ secret."
+                                ? "Checks Standard Webhooks signatures and drops duplicates. Paste a provider secret, such as from Composio, or generate one."
                                 : "Accepts Authorization: Bearer <secret>, X-Botkins-Secret, or HMAC X-Hub-Signature-256 / X-Botkins-Signature (sha256=hex)."}
                             </p>
                           </div>
@@ -2311,7 +2311,7 @@ export function WorkflowInspector({
                   {node.config.destination === "notification" && (isOwner || (Array.isArray(node.config.channels) && node.config.channels.length > 0)) && (
                     <div className="wf-field-group">
                       <label className="wf-label">Also send to channels</label>
-                      <small className="muted">Approved Telegram, iMessage, Slack or Discord conversations. Only the owner chooses them.</small>
+                      <small className="muted">Approved Telegram, iMessage, Slack or Discord chats. Only the owner picks them.</small>
                       <ChannelTargetsPicker
                         destinations={channelDestinations.list}
                         loaded={channelDestinations.loaded || !isOwner}
@@ -2324,7 +2324,7 @@ export function WorkflowInspector({
                   {(node.config.destination || "chat") === "chat" && (
                     <>
                       <div className="wf-field-group">
-                        <label className="wf-label">Target chat (optional — defaults to bot’s main chat)</label>
+                        <label className="wf-label">Chat (optional, defaults to the bot's main chat)</label>
                         <select value={node.config.chatId || ""} onChange={(e) => setConfig({ chatId: e.target.value || undefined })}>
                           <option value="">Bot’s main chat</option>
                           {ordinaryChats.map((c) => (
@@ -2361,7 +2361,7 @@ export function WorkflowInspector({
                             })
                           }
                         />
-                        <span>Post as action card (Dispatch / Dismiss + Needs-you badge)</span>
+                        <span>Post as an action card</span>
                       </label>
                       {node.config.card && (() => {
                         const card = node.config.card;
@@ -2391,7 +2391,7 @@ export function WorkflowInspector({
                               placeholder="[{{repo}}#{{number}}]({{url}})"
                             />
                             <WorkflowFieldInput
-                              label="Needs your direction flag (optional — yes/true or no/false)"
+                              label="Needs you (optional, yes or no)"
                               multiline={false}
                               value={typeof card.needsYou === "boolean" ? (card.needsYou ? "true" : "false") : card.needsYou || ""}
                               onChange={(needsYou) => setCard({ needsYou: needsYou || undefined })}
@@ -2399,7 +2399,7 @@ export function WorkflowInspector({
                               placeholder="{{needs_colt}}"
                             />
                             <WorkflowFieldInput
-                              label="Summary body (optional — falls back to message template)"
+                              label="Summary (optional, defaults to the message)"
                               value={card.body || ""}
                               onChange={(body) => setCard({ body: body || undefined })}
                               analysis={analysis}
@@ -2464,7 +2464,7 @@ export function WorkflowInspector({
                               ))}
                             </div>
                             <WorkflowFieldInput
-                              label="Reference link URL (optional, e.g. GitHub comment)"
+                              label="Link (optional)"
                               multiline={false}
                               value={card.link?.url || ""}
                               onChange={(url) =>
@@ -2499,7 +2499,7 @@ export function WorkflowInspector({
                                   })
                                 }
                               />
-                              <span>Enable Dispatch button (starts a new chat with a bot)</span>
+                              <span>Add a Dispatch button that starts a chat</span>
                             </label>
                             {dispatch && (
                               <>
@@ -2518,7 +2518,7 @@ export function WorkflowInspector({
                                   </select>
                                 </div>
                                 <WorkflowFieldInput
-                                  label="New chat title (optional — defaults to card title)"
+                                  label="Chat title (optional, defaults to the card title)"
                                   multiline={false}
                                   value={dispatch.chatTitle || ""}
                                   onChange={(chatTitle) => setDispatch({ chatTitle: chatTitle || undefined })}
@@ -2526,7 +2526,7 @@ export function WorkflowInspector({
                                   placeholder="{{repo}} #{{number}}: {{title}}"
                                 />
                                 <WorkflowFieldInput
-                                  label="Dispatch prompt (first message sent to the bot)"
+                                  label="First message to the bot"
                                   value={dispatch.prompt || ""}
                                   onChange={(prompt) => setDispatch({ prompt })}
                                   analysis={analysis}
@@ -2662,7 +2662,7 @@ export function WorkflowInspector({
                   )}
                   {node.config.destination !== "github" && (
                     <WorkflowFieldInput
-                      label={node.config.card || node.config.a2ui ? "Fallback text template (optional — for notifications & older clients)" : "Message template"}
+                      label={node.config.card || node.config.a2ui ? "Plain-text fallback (optional, for notifications)" : "Message template"}
                       value={node.config.template || ""}
                       onChange={(template) => setConfig({ template })}
                       analysis={analysis}
@@ -2679,7 +2679,7 @@ export function WorkflowInspector({
         <div className="wf-inspector-body">
           {runs.length === 0 ? (
             <div className="wf-inspector-empty">
-              <p>No runs yet. Trigger this workflow manually or wait for its trigger event.</p>
+              <p>No runs yet.</p>
             </div>
           ) : (
             <div className="wf-runs-pane">

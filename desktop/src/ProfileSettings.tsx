@@ -391,8 +391,8 @@ function ProfileWizard({
               </h2>
               <p className="profile-stage-sub">
                 {migration
-                  ? "Keep your existing workspaces connected under one identity across desktop and mobile."
-                  : "Optional continuity for your computers and trusted devices."}
+                  ? "Keep your computers linked under one profile."
+                  : "Optional. Links your computers and devices."}
               </p>
             </div>
 
@@ -400,9 +400,7 @@ function ProfileWizard({
               <div className="profile-migration-banner">
                 <Compass size={17} aria-hidden="true" />
                 <span>
-                  This installation has existing bots or chats. Set up a profile to link your existing computers, or
-                  continue without a profile. Without one, this workspace stays here and you’ll pair each device
-                  separately.
+                  You already have bots or chats here. Without a profile, you pair each device separately.
                 </span>
               </div>
             )}
@@ -414,7 +412,7 @@ function ProfileWizard({
                 </span>
                 <span className="profile-benefit-text">
                   <strong>Find and reconnect your computers</strong>
-                  <small>Keep your desktop hosts listed so you can switch back anytime.</small>
+                  <small>Switch between your computers anytime.</small>
                 </span>
               </li>
               <li className="profile-benefit">
@@ -423,7 +421,7 @@ function ProfileWizard({
                 </span>
                 <span className="profile-benefit-text">
                   <strong>Approve new devices securely</strong>
-                  <small>Confirm phones and computers with a short verification code and your passkey.</small>
+                  <small>Confirm each one with a short code and your passkey.</small>
                 </span>
               </li>
               <li className="profile-benefit">
@@ -432,7 +430,7 @@ function ProfileWizard({
                 </span>
                 <span className="profile-benefit-text">
                   <strong>One directory across devices</strong>
-                  <small>Share the same profile name, avatar, and computer list on desktop and mobile.</small>
+                  <small>Same name, picture and computer list everywhere.</small>
                 </span>
               </li>
             </ul>
@@ -843,7 +841,7 @@ function SignedInProfile({ state }: { state: State }) {
 
         {feedbackBanner}
 
-        <Group footer="Offline computers remain listed and will retry binding when they are reachable.">
+        <Group footer="Offline computers stay listed and reconnect when they're back.">
           {profile.hosts.length ? (
             profile.hosts.map((host) => {
               const isLocal = Boolean(localServerId && host.serverId === localServerId);
@@ -902,7 +900,7 @@ function SignedInProfile({ state }: { state: State }) {
         {profile.localDisconnected && (
           <Group
             title="This computer"
-            footer="This computer was removed from your profile directory. Reconnect it so your other devices can find it."
+            footer="Removed from your profile. Reconnect it so your other devices can find it."
           >
             <div className="set-row">
               <div className="profile-row-main">
@@ -1015,7 +1013,7 @@ function SignedInProfile({ state }: { state: State }) {
 
         <Group
           title="Trusted"
-          footer="Revoking a device removes its profile access without unpairing local computers."
+          footer="Revoking a device doesn't unpair it from your computers."
         >
           {orderedDevices.length ? (
             orderedDevices.map((device) => (
@@ -1079,8 +1077,8 @@ function SignedInProfile({ state }: { state: State }) {
               <div className="profile-danger-banner-copy">
                 <strong>Delete Botkins profile?</strong>
                 <small>
-                  This permanently deletes your hosted Botkins profile, its host directory and trusted devices. Local
-                  bots, chats, and unrelated manual pairings stay on this computer.
+                  This permanently deletes your profile, its computer list and trusted devices. Bots, chats and
+                  paired devices stay on this computer.
                 </small>
               </div>
             </div>
@@ -1377,7 +1375,7 @@ function SignedInProfile({ state }: { state: State }) {
             </span>
             <div className="set-label">
               <span className="set-name">Sign out</span>
-              <small>Local bots, chats, and unrelated pairings stay on this computer</small>
+              <small>Bots, chats and paired devices stay on this computer</small>
             </div>
           </div>
         </button>

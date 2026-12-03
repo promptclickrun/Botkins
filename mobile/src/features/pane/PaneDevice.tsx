@@ -194,15 +194,15 @@ export function PaneDevice({ panel, chatId }: { panel: PanePanel; chatId: string
   };
 
   if (isMember) {
-    return <EmptyState icon={Smartphone} title="Owner-only simulator" text="Live device simulators are available only to the owner of this computer." />;
+    return <EmptyState icon={Smartphone} title="Owner-only simulator" text="Only this computer's owner can use live simulators." />;
   }
   if (!supported) {
-    return <EmptyState icon={Smartphone} title="Update desktop host" text="This computer does not support live device simulators yet." />;
+    return <EmptyState icon={Smartphone} title="Update desktop host" text="This computer doesn't support live simulators yet." />;
   }
   if (!enabled) {
     return (
       <View style={{ flex: 1, justifyContent: "center", alignItems: "center", padding: space.xl, gap: space.md }}>
-        <EmptyState icon={Smartphone} title="Device simulators are off" text="Enable Device simulators in Settings › Access to stream and control simulators." />
+        <EmptyState icon={Smartphone} title="Device simulators are off" text="Turn on Device simulators in Settings › Access." />
         <Button
           title="Enable simulators"
           onPress={() => {

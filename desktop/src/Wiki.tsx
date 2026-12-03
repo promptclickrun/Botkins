@@ -753,7 +753,7 @@ export default function Wiki({
         ) : (
           edit?.elsewhere && (
             <p className="wiki-banner" role="status">
-              <span>This page was changed somewhere else while you were editing. Saving lets you choose which version to keep.</span>
+              <span>This page changed while you were editing. Save to choose which version to keep.</span>
             </p>
           )
         )}

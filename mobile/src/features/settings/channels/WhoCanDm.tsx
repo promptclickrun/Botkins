@@ -355,7 +355,7 @@ export default function WhoCanDm() {
       {!conn && pairings.length === 0 && (
         <EmptyState
           title="No pending requests"
-          text="When someone messages a channel using Pairing mode, they will show up here."
+          text="People who message a Pairing channel show up here."
         />
       )}
 

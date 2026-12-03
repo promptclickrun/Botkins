@@ -94,8 +94,8 @@ export default function NodeApprovalSheet() {
         </T>
         <T variant="subhead" color="muted" center>
           {done
-            ? "Your answer was delivered to the node host."
-            : "It may have already been answered on another device or timed out."}
+            ? "Answer sent to the node host."
+            : "It may have been answered elsewhere or timed out."}
         </T>
         <Button title="Close" variant="secondary" onPress={close} />
       </View>

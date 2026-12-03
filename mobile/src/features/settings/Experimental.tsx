@@ -22,7 +22,7 @@ export default function Experimental() {
   const set = (enabled: boolean) => void attempt(api.setPreferences({ proactive: { enabled } }));
   const turnOn = (enabled: boolean) =>
     enabled
-      ? Alert.alert("Turn on the Proactive agent?", "Every bot that was set up to look out for someone wakes on its own, reads what its tools reach (such as your inbox and calendar) and messages them, with nobody watching. Each wake uses the model.", [
+      ? Alert.alert("Turn on the Proactive agent?", "Bots you set up wake on their own, read what their tools reach (like your inbox and calendar) and message people unattended. Each wake uses the model.", [
           { text: "Cancel", style: "cancel" },
           { text: "Turn on", onPress: () => set(true) },
         ])
@@ -31,12 +31,12 @@ export default function Experimental() {
   return (
     <Page title="Experimental">
       <T variant="footnote" color="muted">
-        These are new. They may change or go away, and they can use your model more than you expect.
+        New and may change. They can use more of your model than you expect.
       </T>
       <View>
         <Label>Proactive agent</Label>
         <Group>
-          <Row title="Proactive agent" subtitle="Turns the feature on for this computer. Team members can't change it" toggled={on} onToggle={turnOn} />
+          <Row title="Proactive agent" subtitle="Applies to this computer. Team members can't change it" toggled={on} onToggle={turnOn} />
         </Group>
         <T variant="footnote" color="muted">
           A bot that looks around, tells you what matters and offers to take care of it. It is on from the start, and a bot does nothing until you set it up on its page. Off pauses every bot's agent and keeps what each was set to. A check reads and drafts only: it never sends, posts, buys or deletes until you take its offer.

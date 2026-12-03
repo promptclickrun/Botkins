@@ -38,8 +38,8 @@ const TOOL_LOADING_CHOICES: { id: NonNullable<Values["toolLoading"]>; name: stri
   { id: "deferred", name: "Deferred" },
 ];
 const TOOL_LOADING_HELP: Record<NonNullable<Values["toolLoading"]>, string> = {
-  always: "Loads every allowed tool and MCP server up front on every harness and model. Off settings stay off.",
-  deferred: "Keeps on-demand tool families and MCP servers behind tool_search on every harness and model until a bot searches for them.",
+  always: "Loads every allowed tool up front. Tools you turned off stay off.",
+  deferred: "Loads extra tools only when a bot searches for them.",
 };
 
 /** Settings › General › Harness: one harness for every plan (the Copilot SDK), or each provider's own. */
@@ -86,13 +86,13 @@ export function HarnessSettings({ settings, change, fail, setup = true, windows 
       </div>
       <SwitchRow
         label="Keep prompt cache longer"
-        help="Extends prompt cache to ~1 hour on Pi/OMP when supported."
+        help="With Pi or OMP, keeps a chat's cache for an hour instead of five minutes where the provider allows it."
         checked={settings.longPromptCache ?? true}
         onChange={(on) => void change({ longPromptCache: on }).catch(fail)}
       />
       <Row
         label="Stop a tool that runs longer than"
-        help="Stops idle tool calls after this timeout; active streams and waits are spared."
+        help="Stops a tool that sits idle this long. Busy ones keep going."
       >
         {(id, d) => (
           <select
@@ -409,7 +409,7 @@ export function AppearanceSettings({ settings, change, fail }: Props) {
         <div className="set-row">
           <div className="set-label">
             <span>Display style</span>
-            <small>Show agent replies directly on the canvas or inside message bubbles.</small>
+            <small>Replies on the canvas or in bubbles.</small>
           </div>
           <div className="set-control">
             <Choices
@@ -538,7 +538,7 @@ export function ChatDisplaySettings({ settings, change, chatMode, mainChats = tr
         </select>}
       </Row>
       {!island && <SwitchRow label="Fold finished steps" help="Collapse finished work into one expandable line with its time and step count." checked={settings.foldFinishedSteps ?? true} onChange={(on) => syncDisplay({ foldFinishedSteps: on }, { foldFinishedSteps: on })} />}
-      <Row label="Thinking" help={({ folded: "Folded: thinking stays in the working line under the turn", open: "Open: the latest lines of thought, in the same window", hidden: "Hidden: no thinking in the chat or the working line" })[settings.thinking ?? "open"]}>
+      <Row label="Thinking" help={({ folded: "Folded: thinking stays in the working line under the turn", open: "Open: latest thoughts, shown inline", hidden: "Hidden: no thinking in the chat or the working line" })[settings.thinking ?? "open"]}>
         {(id, desc) => <select id={id} aria-describedby={desc} value={settings.thinking ?? "open"} onChange={e => {
           const thinking = e.target.value as NonNullable<Values["thinking"]>;
           syncDisplay({ thinking, thinkingPicked: true }, { thinking });
@@ -554,7 +554,7 @@ export function ChatDisplaySettings({ settings, change, chatMode, mainChats = tr
       />
       <SwitchRow
         label="Show routine chats"
-        help="Include chats created and owned by routines in the chat list."
+        help="List chats that routines start."
         checked={!!settings.showRoutineChats}
         onChange={(on) => void change({ showRoutineChats: on }).catch(fail)}
       />
@@ -625,7 +625,7 @@ const SUMMARY_TURNS = [0, ...Array.from({ length: 26 }, (_, i) => i + 5)];
 export function SummarySettings({ settings, change, fail }: Props) {
   if (settings.autoSummarize === undefined) return null;
   return (
-    <Group title="Chat titles" footer="Auto-names chats using the routines model. Manually renamed chats keep your title.">
+    <Group title="Chat titles" footer="Uses the routines model. Chats you rename keep your title.">
       <Row label="Auto-summarize">
         {(id) => (
           <select id={id} value={settings.autoSummarize} onChange={(e) => void change({ autoSummarize: Number(e.target.value) }).catch(fail)}>
@@ -645,7 +645,7 @@ export function SummarySettings({ settings, change, fail }: Props) {
 export function SelfImprovementSettings({ settings, change, fail }: Props) {
   if (settings.selfImprovement === undefined) return null;
   return (
-    <Group title="Self-improvement" footer="Bots note your corrections and their own failures, and quietly improve their own memory, instructions and skills. Changes per review applies to bots without their own number. Each bot's switch and what it changed are on its page.">
+    <Group title="Self-improvement" footer="Bots learn from your corrections and their own failures. Each bot's page has its own switch and change log.">
       <SwitchRow label="Bots learn from chats" checked={settings.selfImprovement !== false} onChange={(selfImprovement) => void change({ selfImprovement }).catch(fail)} />
       <Row label="Changes per review">
         {(id) => (
@@ -687,7 +687,7 @@ export function BehaviorSettings({ settings, change, fail }: Props) {
         </Row>
         <ValueRow
           label="Remembered approvals"
-          help="Saved tool approvals and cross-host Teamwork permissions."
+          help="Saved tool and Teamwork approvals."
           value={
             <Button
               variant="glass"

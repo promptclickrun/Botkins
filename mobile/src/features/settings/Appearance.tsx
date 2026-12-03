@@ -591,13 +591,13 @@ export default function Appearance() {
           <T variant="body">Main chat</T>
           <Segmented options={MAIN_CHAT} value={mainChat} onChange={(next) => setPrefs({ mainChat: next })} />
           <T variant="footnote" color="muted">
-            {mainChat === "carousel" ? "The first tab opens on a bot's chat, with your bots in a row above it." : "The first tab opens on the list of your bots."} The button at its top left shows the other.
+            {mainChat === "carousel" ? "Opens on a bot's chat, with your bots in a row above." : "Opens on your list of bots."} The button at its top left shows the other.
           </T>
         </View>
         <Row
           leading={<IconTile icon={Tag} color={brand.rose} />}
           title="Name tag"
-          subtitle={nameTag ? "Your bot's name stays under it in the row of bots" : "Shows while you change bots, then fades"}
+          subtitle={nameTag ? "Bot names stay visible in the row" : "Shows while you change bots, then fades"}
           subtitleLines={2}
           toggled={nameTag}
           onToggle={(next) => setPrefs({ nameTag: next })}

@@ -248,7 +248,7 @@ export default function ConvertToNodeWizard({
     return (
       <div className="ncw-root">
         <div className="ncw-card">
-          <p className="ncw-sub">Inspecting local bots, chats, routines, skills, panels, wiki, and vault…</p>
+          <p className="ncw-sub">Checking what's on this computer…</p>
         </div>
       </div>
     );

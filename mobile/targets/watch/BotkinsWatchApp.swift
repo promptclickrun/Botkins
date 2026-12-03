@@ -157,7 +157,7 @@ private struct SessionsPage: View {
     Group {
       if let rows = session.snapshot.sessions {
         if rows.isEmpty {
-          Text("No recent chats yet. Start a session to make one.")
+          Text("No recent chats yet.")
             .font(.footnote)
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)

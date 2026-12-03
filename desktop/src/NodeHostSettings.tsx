@@ -10,9 +10,9 @@ const api = window.botkins;
 
 const EXEC_MODES: Array<{ value: NodeHostExecPolicy["mode"]; label: string; help: string }> = [
   { value: "deny", label: "Deny", help: "Refuse all remote shell execution requests." },
-  { value: "allowlist", label: "Allowlist", help: "Run matching allowlist commands automatically; refuse everything else." },
-  { value: "ask", label: "Ask (default)", help: "Ask for approval before running any command unless allowlisted or granted." },
-  { value: "full", label: "Full", help: "Run remote shell commands without asking, including shell strings and interpreters." },
+  { value: "allowlist", label: "Allowlist", help: "Run allowlisted commands. Refuse everything else." },
+  { value: "ask", label: "Ask (default)", help: "Ask before any command that isn't allowlisted or granted." },
+  { value: "full", label: "Full", help: "Run any remote shell command without asking." },
 ];
 
 function formatTime(ms?: number) {
@@ -66,7 +66,7 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
         {hasLocalData && (
           <Group
             title="Convert this computer to a Node host"
-            footer="Backs up locally first, lets you move or share bots, and preserves phone pairing."
+            footer="Backs up first and keeps phone pairing. You choose which bots to move or share."
             actions={
               <button
                 type="button"
@@ -81,7 +81,7 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
             <ValueRow
               label="Local workspace"
               value={`${state.bots.length} bot${state.bots.length === 1 ? "" : "s"} · ${state.chats.length} chat${state.chats.length === 1 ? "" : "s"}`}
-              help="Choose what to move or keep before enabling Node host mode."
+              help="You choose what to move or keep before converting."
             />
             {interruptedJob && (
               <ValueRow
@@ -95,7 +95,7 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
 
         <Group
           title="Node host"
-          footer="Lets your other Botkins hosts run scoped file, shell, and screen actions here under your approval policy."
+          footer="Lets your other Botkins hosts run file, shell and screen actions here, with your approval."
           actions={
             <button
               type="button"
@@ -140,7 +140,7 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
     <>
       <Group
         title="Status"
-        footer="Pause stops new requests and running jobs immediately. Disconnect disables node mode and clears grants."
+        footer="Pause stops new requests and running jobs at once. Disconnect turns off node mode and clears grants."
         actions={
           <>
             <button
@@ -191,7 +191,7 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
         <ValueRow
           label="Status"
           value={node.paused ? "Paused" : "Online"}
-          help={node.paused ? "Kill switch active: rejecting requests and stopping running jobs." : "Ready for requests from your other hosts."}
+          help={node.paused ? "Paused. Requests are refused and running jobs stopped." : "Ready for requests from your other hosts."}
         />
         <Row label="Node name" help="Shown to your other Botkins hosts and in approval cards.">
           {(id, describedBy) => (
@@ -294,7 +294,7 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
             </select>
           )}
         </Row>
-        <Row label="Add allowlist rule" help="Executable name or resolved path glob (e.g. uname, git, /usr/bin/git). Scope to * or a source bot ID.">
+        <Row label="Add allowlist rule" help="A command name or path glob, such as git or /usr/bin/git. Scope it to * or a bot ID.">
           {(id, describedBy) => (
             <span style={{ display: "inline-flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
               <input
@@ -361,7 +361,7 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
 
       <Group
         title="File access & shared folders"
-        footer="Whole computer access still requires per-operation grants."
+        footer="Whole computer access still asks for each operation."
       >
         <SwitchRow
           label="Whole computer file access"
@@ -374,7 +374,7 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
           <ValueRow
             label="No project folders yet"
             value="None"
-            help="Create a project with a folder under Work › Projects, then turn on sharing here."
+            help="Add a project with a folder in Work › Projects, then share it here."
           />
         ) : (
           node.availableProjects.map((project) => (
@@ -407,7 +407,7 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
         }
       >
         {node.grants.length === 0 ? (
-          <ValueRow label="No saved grants" value="None" help="When you choose Allow for today or Always allow, it appears here." />
+          <ValueRow label="No saved grants" value="None" help="Allow for today and Always allow show up here." />
         ) : (
           node.grants.map((grant) => (
             <div className="set-row" key={grant.id}>

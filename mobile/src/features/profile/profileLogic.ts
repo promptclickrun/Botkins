@@ -2,11 +2,11 @@ import type { ProfileAttempt, ProfileHost, ProfileSession } from "@/link/profile
 
 /** The first-run explanation is deliberately explicit: a local pairing is still useful without an account. */
 export const PROFILE_OPTIONAL_COPY =
-  "A Botkins profile keeps your identity and trusted hosts available on your desktop and other phones. You can keep using this phone without one, but local setup will not continue across devices.";
+  "A Botkins profile brings your computers to your other devices. This phone works without one, but its setup will not continue across devices.";
 export const PROFILE_MIGRATION_COPY =
-  "Your existing computer pairings stay on this phone. Add a Botkins profile to use the same identity on your desktop and other phones, and keep these hosts together.";
+  "Your existing computer pairings stay on this phone. Add a profile to use them on your other devices too.";
 export const PROFILE_BROWSER_COPY =
-  "Continue in the secure Botkins page. Use your passkey, then complete either trusted-device approval or the email code, and return to Botkins to finish.";
+  "Use your passkey in the browser, then approve on a trusted device or enter the email code. Come back here to finish.";
 export const PROFILE_INDEX_FOOTNOTE =
   "Your profile lets this phone find your computers and lets your bots know it's you.";
 
@@ -255,7 +255,7 @@ export const CONFIRM_COPY = {
   },
   removeHost: {
     title: "Remove profile host?",
-    message: "This revokes profile access on the host. A migrated local pairing may be removed with it; unrelated local-only pairings stay on this phone.",
+    message: "This computer loses access to your profile. Other pairings on this phone stay.",
     confirm: "Remove",
   },
   removePhoto: {
@@ -265,16 +265,16 @@ export const CONFIRM_COPY = {
   },
   signOut: {
     title: "Sign out of profile?",
-    message: "Profile-enrolled host access and protected profile data will be removed. Unrelated local-only pairings stay; migrated profile-bound keys are removed.",
+    message: "Computers added through your profile are removed from this phone. Pairings made on this phone stay.",
     confirm: "Sign out",
   },
   signOutOffline: {
     title: "Signed out on this phone",
-    message: "The profile service was unreachable, so this device could not be revoked there. Connect to the internet and sign in again to check trusted devices.",
+    message: "Couldn't reach Botkins to revoke this phone. Sign in again when online to check your trusted devices.",
   },
   deleteProfile: {
     title: "Delete Botkins profile?",
-    message: "This permanently deletes the profile, its host directory and trusted devices. Local-only pairings and workspaces stay on this phone.",
+    message: "This deletes your profile, its computer list and trusted devices for good. Pairings made on this phone stay.",
     confirm: "Continue",
   },
 } as const;

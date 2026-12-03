@@ -87,8 +87,8 @@ export function ChannelTargetsPicker({
       {gone.length > 0 && (
         <p className="routine-target-note" role="status">
           {gone.length === 1
-            ? "1 destination is no longer approved and is skipped. Untick it to clean it up."
-            : `${gone.length} destinations are no longer approved and are skipped. Untick them to clean them up.`}
+            ? "1 destination is no longer approved and is skipped. Untick it."
+            : `${gone.length} destinations are no longer approved and are skipped. Untick them.`}
         </p>
       )}
       {gone.map((t) => (

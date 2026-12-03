@@ -338,7 +338,7 @@ export default function AddChannel() {
         : "Who answers";
 
   const captionText = replaceMode
-    ? "Enter replacement credentials to save directly to your computer's vault."
+    ? "Enter new credentials. They're saved to your computer's vault."
     : step === 1
       ? "Choose where people will message your bot."
       : step === 2

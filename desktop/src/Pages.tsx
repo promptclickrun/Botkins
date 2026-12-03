@@ -1177,7 +1177,7 @@ function chatMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskF
           (async () => {
             const ok = await ask({
               title: "Delete this Main chat?",
-              body: "This removes the chat and its history. Opening the bot again starts a new Main chat. You can't undo this.",
+              body: "This deletes the chat and its history. The bot starts a new Main chat. You can't undo this.",
               confirm: "Delete chat",
               danger: true,
             });

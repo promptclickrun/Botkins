@@ -610,7 +610,7 @@ export function WorkflowStepsList({
         <div className="wf-paused-banner" role="status">
           <PauseCircle size={15} />
           <span>
-            <strong>Paused</strong> — events and schedules won’t fire while paused. Manual runs still work.
+            <strong>Paused.</strong> Events and schedules won't run it. Manual runs still work.
           </span>
           <button type="button" className="wf-banner-btn" onClick={onResume}>
             <Play size={12} /> Resume

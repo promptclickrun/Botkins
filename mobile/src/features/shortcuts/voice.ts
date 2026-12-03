@@ -23,7 +23,7 @@ export async function startVoiceShortcut(host: string | undefined, bot: string |
   const bots = useApp.getState().parts.bots ?? [];
   const agent = bot ? bots.find(item => item.id === bot && !item.hidden) : bots.find(item => !item.hidden);
   if (!agent) throw new Error("Choose an available bot in Botkins.");
-  if (!voiceSettings()?.live.provider && !canTalk()) throw new Error("Choose a live voice or enable dictation in Botkins to start talking.");
+  if (!voiceSettings()?.live.provider && !canTalk()) throw new Error("Choose a live voice or turn on dictation in Botkins first.");
   const chat = await api.createChat(agent.id);
   checkHost();
   showChat(chat);

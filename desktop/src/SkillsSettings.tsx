@@ -561,7 +561,7 @@ function ScriptSheet({ name, close, saved }: { name?: string; close: () => void;
           {...field("script")}
         />
         <small className="int-hint">
-          Runs on this computer, with your account's access, each time you type the command. No model reads it. It runs in the chat's project folder, or the bot's own folder, and Stop ends it. The words after the name are in $BOTKINS_ARGS and on standard input.
+          Runs on your computer with your access. No model reads it. It runs in the chat's project folder or the bot's own folder. Arguments are in $BOTKINS_ARGS and on standard input.
         </small>
       </label>
     </Sheet>

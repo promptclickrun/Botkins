@@ -101,7 +101,7 @@ export default function Computers() {
             <Row
               leading={<IconTile icon={Layers} color={brand.fern} />}
               title="Operate all bots in one view"
-              subtitle="Bring bots, chats, notifications and approvals from connected computers together."
+              subtitle="Bots, chats and approvals from every computer, together"
               subtitleLines={3}
               toggled={unifiedPref}
               onToggle={(next) => setUnifiedHosts(next)}

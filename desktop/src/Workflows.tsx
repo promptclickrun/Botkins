@@ -87,7 +87,7 @@ function starterTemplates(bots: Bot[]): StarterTemplate[] {
       flow: ["Task moves to Review", `${aBot} looks it over`, "Tells you in chat"],
       build: () => ({
         name: "Task review handoff",
-        description: `Runs ${botName} whenever a Task Board item moves to Review and posts the summary to chat.`,
+        description: `When a task moves to Review, ${botName} sums it up in chat.`,
         nodes: [
           {
             id: "trig_task",
@@ -142,7 +142,7 @@ function starterTemplates(bots: Bot[]): StarterTemplate[] {
       setUp: "the repository to watch",
       build: () => ({
         name: "PR approval gate",
-        description: "Watches PR changes via GitHub, asks for approval, and posts the outcome.",
+        description: "Sums up each pull request, asks you, and posts the outcome.",
         nodes: [
           {
             id: "trig_gh",
@@ -200,7 +200,7 @@ function starterTemplates(bots: Bot[]): StarterTemplate[] {
       flow: ["Every weekday at 8:30", `${aBot} writes a brief`, "Posts to Today"],
       build: () => ({
         name: "Weekday morning brief",
-        description: "Posts a concise morning brief to Today’s Feed every weekday at 8:30 AM.",
+        description: "Posts a morning brief to Today every weekday at 8:30.",
         nodes: [
           {
             id: "trig_sched",
@@ -660,7 +660,7 @@ export function WorkflowsView({
                 <Plus size={20} />
               </span>
               <strong>Start from scratch</strong>
-              <span className="wf-template-line">An empty canvas with one trigger and one bot step, ready for yours.</span>
+              <span className="wf-template-line">One trigger and one bot step. Build from there.</span>
             </button>
           </div>
         </section>

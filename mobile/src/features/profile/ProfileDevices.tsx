@@ -40,7 +40,7 @@ export default function ProfileDevices() {
         <EmptyState
           icon={Smartphone}
           title="No trusted devices yet"
-          text="Devices signed in to your Botkins profile will appear here."
+          text="Devices signed in to your profile show here."
         />
       ) : (
         <>

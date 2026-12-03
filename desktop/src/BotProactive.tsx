@@ -211,7 +211,7 @@ export default function BotProactive({ state, bot, setUpNow }: { state: State; b
                   </option>
                 ))}
               </select>
-              <small>Wakes it to check its own sources even when Botkins saw no change. Each look uses the model.</small>
+              <small>Checks its sources even when nothing changed. Each check uses the model.</small>
             </label>
           )}
           <label>

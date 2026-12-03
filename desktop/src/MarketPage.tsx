@@ -128,8 +128,8 @@ function Discover({
 
   const hero = popular[0];
   const more: { view: MarketView; title: string; sub: string; icon: typeof Wrench; tile: string }[] = [
-    ...(recipesAllowed ? [{ view: "recipes" as MarketView, title: "Recipes", sub: "Interactive A2UI card layouts with live previews.", icon: LayoutTemplate, tile: "tide" }] : []),
-    { view: "skills", title: "Skills", sub: "Know-how your bots can learn, from skills.sh and plugins.", icon: Sparkles, tile: "fern" },
+    ...(recipesAllowed ? [{ view: "recipes" as MarketView, title: "Recipes", sub: "Card layouts your bots can send.", icon: LayoutTemplate, tile: "tide" }] : []),
+    { view: "skills", title: "Skills", sub: "Know-how your bots can learn.", icon: Sparkles, tile: "fern" },
     { view: "plugins", title: "Plugins", sub: "Skills, tools, hooks and commands in one install.", icon: Wrench, tile: "clay" },
     { view: "pi", title: "Pi packages", sub: "Extensions for the Pi harness.", icon: Package, tile: "tide" },
   ];

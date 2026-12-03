@@ -253,7 +253,7 @@ export default function TasksPage({
           label: "New task",
           run: () => openNew({ status: "ready", kind: "task" }),
         }}
-        lede="Group work under Epics, link tasks to Projects, and assign an orchestrator bot so reviews keep moving without blocking main chats."
+        lede="Group work into epics and link tasks to projects."
       />
       <WorkNeeds state={state} openChat={openChat} openTask={(t) => openTask(t)} requestChanges={(t) => openTask(t, true)} fail={fail} />
 
@@ -551,7 +551,7 @@ export default function TasksPage({
             {current?.kind === "epic" && current.status === "done" && (
               <p className="epic-done-banner">
                 <Check size={14} aria-hidden="true" />
-                <span>This epic is completed. Reopen it anytime to bring it back to active epics.</span>
+                <span>This epic is done. Reopen it anytime.</span>
               </p>
             )}
             {current?.status === "review" && current.reviewerBotId && (
@@ -765,7 +765,7 @@ export default function TasksPage({
                     ))}
                   </ul>
                 ) : (
-                  <p className="epic-children-empty">No child tasks yet. Add tasks here or assign an existing task to this Epic.</p>
+                  <p className="epic-children-empty">No tasks in this epic yet.</p>
                 )}
               </div>
             )}

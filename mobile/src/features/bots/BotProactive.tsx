@@ -123,7 +123,7 @@ export default function BotProactive() {
         <>
           <Group>
             <ChoiceMenu title="Check for changes" subtitle="A check with nothing new uses no model" value={String(p.every)} options={everyOptions} onChange={(v) => set({ every: Number(v) })} />
-            {rules.lookAround && <ChoiceMenu title="Look around" subtitle="Each look uses the model" value={String(p.sweepHours)} options={sweepOptions} onChange={(v) => set({ sweepHours: Number(v) })} />}
+            {rules.lookAround && <ChoiceMenu title="Look around" subtitle="Each check uses the model" value={String(p.sweepHours)} options={sweepOptions} onChange={(v) => set({ sweepHours: Number(v) })} />}
             <ChoiceMenu title="Most alerts a day" subtitle="For each person" value={String(p.maxPerDay)} options={capOptions} onChange={(v) => set({ maxPerDay: Number(v) })} />
             <ChoiceMenu
               title="Alerts go to"

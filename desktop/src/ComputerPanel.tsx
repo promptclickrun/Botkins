@@ -45,7 +45,7 @@ export default function ComputerPanel({
         </span>
         <span>
           <strong>This computer</strong>
-          <small>Your bots work here, on the computer you are at.</small>
+          <small>Where your bots work.</small>
         </span>
       </div>
       <h3 className="group-label">What bots may do</h3>
@@ -60,7 +60,7 @@ export default function ComputerPanel({
         agentControl={state.settings.deviceSimulatorAgentControl === true}
       />
       <h3 className="group-label">From your phone</h3>
-      <ScreenPanel state={state} note="Whether a paired phone may see or use this screen is your choice." />
+      <ScreenPanel state={state} note="Choose whether a paired phone can see or use this screen." />
     </div>
   );
 }

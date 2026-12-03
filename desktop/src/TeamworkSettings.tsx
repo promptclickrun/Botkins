@@ -18,7 +18,7 @@ export default function TeamworkSettings({
 }) {
   return (
     <div className="int-section">
-      <Group footer="Cross-host handoffs require approval on the receiving computer.">
+      <Group footer="Handoffs to another computer need approval there.">
         <SwitchRow label="Bots ask each other for help" checked={on} onChange={change} />
       </Group>
       <Group title="Bots" footer={on ? undefined : "Turn on Teamwork above to choose participating bots."}>

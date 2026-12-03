@@ -78,14 +78,14 @@ export default function Feedback() {
         <Field label="Title" placeholder={kind === "bug" ? "What went wrong, in a few words" : "What you'd like, in a few words"} value={title} onChangeText={setTitle} maxLength={120} returnKeyType="next" />
         <Field
           label={kind === "bug" ? "What happened" : "Details"}
-          placeholder={kind === "bug" ? "What you did, what you expected, and what happened instead." : "What it would let you do, and how you'd use it."}
+          placeholder={kind === "bug" ? "What you did, what you expected, and what happened instead." : "What it would let you do"}
           value={body}
           onChangeText={setBody}
           maxLength={8000}
           area
         />
         <T variant="footnote" color="muted">
-          This opens a public issue on GitHub with what you write here, the app version ({version || "unknown"}) and your platform. Leave out names, chats and anything private.
+          Posts a public GitHub issue with this text, the app version ({version || "unknown"}) and your platform. Leave out anything private.
         </T>
         {!supported && !!meta && <T variant="footnote" color="danger">Update Botkins on your computer to send feedback from here.</T>}
         {!online && <T variant="footnote" color="danger">Connect to your computer to send feedback.</T>}

@@ -136,7 +136,7 @@ export default function Usage({ runCount }: { runCount: number }) {
                 </small>
               )}
             </div>
-            <div className="metric" title="Input read from the prompt cache, as a share of all input: uncached, read from cache and written to it. Turns recorded before this was counted are left out.">
+            <div className="metric" title="Share of all input read from the prompt cache. Older turns without cache data are left out.">
               <small>Cache hit rate</small>
               <strong>{hasRate(t) ? percent(t.cacheHitRate) : "—"}</strong>
               {hasRate(t) && <small>Of all input</small>}

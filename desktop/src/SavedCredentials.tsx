@@ -307,7 +307,7 @@ export default function SavedCredentials() {
       {locked && (
         <div className="cred-lost" role="status">
           <LockKeyhole size={15} aria-hidden="true" />
-          <span>The saved credentials are locked on this computer. They are listed, but can't be used, changed or added to until Botkins opens them again. Quit and reopen Botkins, and allow it to use the keychain when it asks.</span>
+          <span>Saved credentials are locked on this computer. Quit and reopen Botkins, then allow keychain access when asked.</span>
         </div>
       )}
       {note && (
@@ -397,7 +397,7 @@ export default function SavedCredentials() {
       </Group>
       <Group
         title="Standing bot grants"
-        footer="Scoped per bot, credential, destination, and action. Default asks every time."
+        footer="Each grant covers one bot, credential, site and action. Without one, bots ask every time."
         actions={
           <button type="button" className="set-button" onClick={() => void loadGrants()}>
             <RefreshCw size={14} aria-hidden="true" />
@@ -1279,8 +1279,8 @@ function BrowseSheet({ status, close, linked }: { status: PasswordManagerStatus;
             </div>
             <small className="int-hint">
               {mode === "link"
-                ? `Recommended: Botkins saves only where to find it. The value stays in ${status.name} and is read on demand.`
-                : `Explicit copy: the current value is encrypted in Botkins' local vault and marked as a copy. Future changes in ${status.name} will not sync.`}
+                ? `Recommended. The value stays in ${status.name} and is read when needed.`
+                : `Encrypts a copy in Botkins. Later changes in ${status.name} won't sync.`}
             </small>
           </div>
         </>

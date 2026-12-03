@@ -269,7 +269,7 @@ export function BotToolsFamilyScreen() {
             <View style={{ padding: space.md, gap: space.sm }}>
               <T variant="footnote" color="muted">
                 {family.autoEnabledByLink
-                  ? "Turned on to On demand when Link connected on this host. Changing this overrides it for this bot."
+                  ? "Set to On demand when you connected Link. Changing it here applies to this bot only."
                   : `Applies to tools in ${family.label} without a per-tool override.`}
               </T>
               <Segmented

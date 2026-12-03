@@ -373,7 +373,7 @@ export default function DeviceSimulatorPanel({
         <div className="sim-empty">
           <Smartphone size={28} aria-hidden="true" />
           <strong>Owner-only simulator view</strong>
-          <p>Live device simulators are available only to the owner of this computer.</p>
+          <p>Only this computer's owner can use live simulators.</p>
         </div>
       </div>
     );
@@ -385,7 +385,7 @@ export default function DeviceSimulatorPanel({
         <div className="sim-empty">
           <Smartphone size={28} aria-hidden="true" />
           <strong>Device simulators are off</strong>
-          <p>Turn on Device simulators to run and interact with local or Node Host iOS Simulators and Android Emulators.</p>
+          <p>Turn them on to use iOS Simulators and Android Emulators here.</p>
           <button
             type="button"
             className="btn primary"

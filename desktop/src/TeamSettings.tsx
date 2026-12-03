@@ -36,7 +36,7 @@ const SCOPES: { id: TeamScope; label: string; actions: string[] }[] = [
   { id: "agents", label: "Agents", actions: ["view", "chat", "create", "manage", "delete"] },
   { id: "today", label: "Today", actions: ["view", "use", "create", "manage", "delete"] },
   { id: "skills", label: "Skills", actions: ["read", "use", "create", "manage", "delete"] },
-  { id: "mcp", label: "MCP Servers", actions: ["view", "use", "create", "manage", "delete"] },
+  { id: "mcp", label: "Tools", actions: ["view", "use", "create", "manage", "delete"] },
   { id: "plugins", label: "Plugins", actions: ["view", "use", "install", "manage", "uninstall"] },
   { id: "settings", label: "Settings", actions: ["view", "manage"] },
 ];

@@ -108,7 +108,7 @@ export function ClaudeArtifactsSettings({
           <small>
             {status?.grants?.length
               ? `${status.grants.length} ${status.grants.length === 1 ? "bot" : "bots"} can publish without asking first (including from routines).`
-              : "No standing grants yet. Bots ask on their first publish per chat."}
+              : "None yet. Bots ask the first time they publish in a chat."}
           </small>
         </div>
         {visibleBots.length > 0 && (

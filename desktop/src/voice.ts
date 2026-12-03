@@ -820,7 +820,7 @@ class LiveCall {
     if (this.ended) return this.stop();
     this.session = await api.startLiveVoice(this.state.chatId, { sdp: pc.localDescription!.sdp });
     if (this.ended) return this.stop();
-    if (this.session.kind !== "webrtc") throw new Error("The live voice answered in a way Botkins doesn't know.");
+    if (this.session.kind !== "webrtc") throw new Error("Live voice sent a reply Botkins can't read.");
     // A Codex session runs its tool calls and transcript in the main process, which tells the page.
     // With a key, the main process only sends words for the voice to say later (see `later`).
     const codex = this.state.provider === "codex";
@@ -964,7 +964,7 @@ class LiveCall {
         this.update({ status: "live" });
       };
       ws.onmessage = (e) => this.elevenMessage(e.data, ws);
-    } else throw new Error("The live voice answered in a way Botkins doesn't know.");
+    } else throw new Error("Live voice sent a reply Botkins can't read.");
     this.ws = ws;
     this.off = api.onLiveVoice((event: LiveVoiceEvent) => {
       if (event.sessionId === session.id && event.type === "say") this.later(event.text, (message) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(message)));

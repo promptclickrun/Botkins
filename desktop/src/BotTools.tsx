@@ -215,7 +215,7 @@ export default function BotTools({ bot, supported = true }: { bot: Bot; supporte
 
         <Group
           title={activeFamily.label}
-          footer="Always keeps the tool loaded on every turn. On demand loads it only when needed. Off hides it from this bot."
+          footer="Always loads it every turn. On demand loads it when needed. Off hides it from this bot."
         >
           {activeFamily.tools.length !== 1 && (
             <div className="set-row">
@@ -223,7 +223,7 @@ export default function BotTools({ bot, supported = true }: { bot: Bot; supporte
                 <span className="set-name">Family default</span>
                 <small>
                   {activeFamily.autoEnabledByLink
-                    ? "Turned on to On demand when Link connected on this host. Changing this overrides it for this bot."
+                    ? "Set to On demand when you connected Link. Changing it here applies to this bot only."
                     : `Applies to every tool in ${activeFamily.label} without a custom override.`}
                 </small>
               </div>

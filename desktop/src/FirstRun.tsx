@@ -65,7 +65,7 @@ export function FirstRunFrame({
             <h1 id={label} ref={titleRef} tabIndex={-1}>
               Welcome to Botkins
             </h1>
-            <p>Your AI bots, each with its own role and instructions. Three steps and you're talking to one.</p>
+            <p>AI bots, each with its own role. Three steps to your first chat.</p>
           </div>
         </header>
         <ol className="firstrun-steps">

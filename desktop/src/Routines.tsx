@@ -225,7 +225,7 @@ export function ZoneInput({ value, onChange }: { value: string; onChange: (z: st
 
 type Destination = RoutineDelivery["to"];
 const DESTINATIONS: { id: Destination; name: string; note: string }[] = [
-  { id: "none", name: "No output", note: "The routine does its work quietly and publishes no reply or notification." },
+  { id: "none", name: "No output", note: "Runs quietly. No reply, no alert." },
   { id: "routine", name: "Routine chat", note: "Results stay in this routine's chat." },
   { id: "chat", name: "Chat with the bot", note: "Also sent as an unread message from the bot." },
   { id: "feed", name: "Feed", note: "Also posted to Feed on Today." },
@@ -435,8 +435,8 @@ export default function RoutinesPage({
         filters={section === "routines" && (owners.length > 1 || botFilter) ? <BotChips bots={owners} value={botFilter} change={setBotFilter} /> : null}
         lede={
           section === "workflows"
-            ? "Steps your bots take by themselves when something happens: a time, a task, a pull request."
-            : "Work your bots do on a schedule, each in its own chat."
+            ? "Steps bots run when something happens."
+            : "Work bots do on a schedule."
         }
       />
       {!work.side && <div className="routines-mode-bar">
@@ -1025,7 +1025,7 @@ function RoutineEditor({
                 </option>
               ))}
             </select>
-            {item && <small>To run it with another bot, use Duplicate for….</small>}
+            {item && <small>To change bots, use Duplicate for….</small>}
           </label>
           <label>
             Name
@@ -1045,8 +1045,8 @@ function RoutineEditor({
               />
               <small className="muted">
                 {scripted
-                  ? "A script runs on this computer with no model. Turn on a follow-up action to have " + botName + " act on its output."
-                  : botName + " follows your instructions in a model turn."}
+                  ? "A script runs on your computer with no model. Add a follow-up to have " + botName + " act on it."
+                  : botName + " follows your instructions."}
               </small>
             </fieldset>
           )}
@@ -1185,10 +1185,10 @@ function RoutineEditor({
                 {to === "none"
                   ? "No-output routines never publish or notify."
                   : effectiveNotifyMode === "everyone"
-                    ? "Alerts everyone who can see the routine, wherever notifications are on."
+                    ? "Alerts everyone who can see this routine."
                     : effectiveNotifyMode === "quiet"
-                      ? "This routine runs quietly. Its result still goes where you chose."
-                      : "Choose which people or individual devices receive alerts when a run finishes."}
+                      ? "No alerts. The result still goes where you chose."
+                      : "Choose who gets an alert when a run finishes."}
               </small>
               {to !== "none" && effectiveNotifyMode === "specific" && (
                 <NotifyTargetPicker
@@ -1228,7 +1228,7 @@ function RoutineEditor({
               <small className="muted">
                 {to === "none" || effectiveNotifyMode === "quiet"
                   ? "A quiet routine sends nothing to a channel."
-                  : "Also send the result to these approved Telegram, iMessage, Slack or Discord conversations. Quiet hours apply."}
+                  : "Also send the result to these conversations. Quiet hours apply."}
               </small>
               <ChannelTargetsPicker destinations={channelDestinations.list} loaded={channelDestinations.loaded} value={channels} onChange={setChannels} />
             </fieldset>
@@ -1302,8 +1302,8 @@ function NotifyTargetPicker({
       {removedCount > 0 && (
         <p className="routine-target-note" role="status">
           {removedCount === 1
-            ? "1 removed person or device is skipped. Saving cleans it up."
-            : `${removedCount} removed people or devices are skipped. Saving cleans them up.`}
+            ? "1 removed recipient is skipped. Saving cleans it up."
+            : `${removedCount} removed recipients are skipped. Saving cleans them up.`}
         </p>
       )}
       {people.map((person) => {

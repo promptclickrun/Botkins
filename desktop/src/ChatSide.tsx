@@ -195,12 +195,12 @@ export default function ChatSide({
                 {(d.compact || d.reset) && (
                   <div className="chat-side-context-actions">
                     {d.compact && (
-                      <button type="button" className="btn small" disabled={d.busy} title="Compact: summarize earlier turns to free up context" onClick={d.compact}>
+                      <button type="button" className="btn small" disabled={d.busy} title="Summarize earlier turns to free up context" onClick={d.compact}>
                         Compact
                       </button>
                     )}
                     {d.reset && (
-                      <button type="button" className="btn small quiet danger" disabled={d.busy} title="Start the main chat's context over; the earlier thread stays" onClick={d.reset}>
+                      <button type="button" className="btn small quiet danger" disabled={d.busy} title="Start the context over. The earlier thread stays." onClick={d.reset}>
                         Reset context
                       </button>
                     )}

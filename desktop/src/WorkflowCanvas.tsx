@@ -475,13 +475,13 @@ export function WorkflowCanvas({
             <KeyRound size={13} /> Use Credentials
           </button>
         )}
-        <button type="button" className="wf-palette-btn" onClick={() => onAddNode("model")} title="One-shot LLM structured extraction">
+        <button type="button" className="wf-palette-btn" onClick={() => onAddNode("model")} title="Extract fields with a model">
           <Sparkles size={13} /> Model
         </button>
         <button type="button" className="wf-palette-btn" onClick={() => onAddNode("condition")} title="Branch on fields without a model">
           <GitBranch size={13} /> Condition
         </button>
-        <button type="button" className="wf-palette-btn" onClick={() => onAddNode("approval")} title="Pause and wait for person's approval">
+        <button type="button" className="wf-palette-btn" onClick={() => onAddNode("approval")} title="Pause until you approve or reject">
           <ShieldCheck size={13} /> Approval
         </button>
         <button type="button" className="wf-palette-btn" onClick={() => onAddNode("output")} title="Post to chat, Feed, Ideas, Goals, or Notification">
@@ -494,7 +494,7 @@ export function WorkflowCanvas({
         <div className="wf-paused-banner" role="status">
           <PauseCircle size={15} />
           <span>
-            <strong>Paused</strong> — events and schedules won’t fire while paused. Manual runs still work.
+            <strong>Paused.</strong> Events and schedules won't run it. Manual runs still work.
           </span>
           <button type="button" className="wf-banner-btn" onClick={onResume}>
             <Play size={12} /> Resume

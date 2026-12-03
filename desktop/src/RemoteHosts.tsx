@@ -353,10 +353,10 @@ export function HostUnreachable({ state, pairAgain }: { state: State; pairAgain:
         <h1>{connecting ? "Connecting to " + using.name + "…" : using.state === "revoked" ? using.name + " no longer knows this computer" : using.name + " can't be reached"}</h1>
         <p>
           {connecting
-            ? "This window shows the bots and chats on " + using.name + ". They appear here once it answers."
+            ? "Its bots and chats appear here once it answers."
             : using.state === "revoked"
-              ? "Pair again to use it, or go back to the bots on this computer."
-              : "It may be off, asleep or on another network, or a different computer answered at its address. Botkins keeps trying."}
+              ? "Pair again to use it."
+              : "It may be off, asleep or on another network. Botkins keeps trying."}
         </p>
         <div className="host-down-actions">
           <button type="button" className="set-button primary" disabled={busy} onClick={() => go(null)}>
@@ -379,7 +379,7 @@ export function HostUnreachable({ state, pairAgain }: { state: State; pairAgain:
             {error}
           </small>
         )}
-        <small className="host-down-foot">You can also switch computers from the side menu.</small>
+        <small className="host-down-foot">Switch computers from the side menu.</small>
       </div>
     </div>
   );
@@ -542,7 +542,7 @@ export function TeamJoin({ initialJoin, approved }: { initialJoin?: string; appr
     <div className="host-team">
       {teamJoin?.status === "pending" || teamJoin?.status === "offline" ? (
         <div className="host-join-message" role="status">
-          <strong>The request has been sent to the owner of the team.</strong>
+          <strong>Request sent to the team owner.</strong>
           <small>Waiting for {teamJoin.team}.</small>
           {teamJoin.status === "offline" && <small>Can't reach {teamJoin.team} right now. Try again when the owner's computer is on.</small>}
           <div className="host-join-actions">
@@ -559,7 +559,7 @@ export function TeamJoin({ initialJoin, approved }: { initialJoin?: string; appr
           <strong>You're in. Welcome to {teamJoin.team}.</strong>
           {!approved && (
             <>
-              <small>Press Use beside the team, or choose it in the computer switcher.</small>
+              <small>Press Use beside the team to switch to it.</small>
               <button type="button" className="set-button" onClick={() => void cancelTeam()}>
                 Done
               </button>
@@ -940,7 +940,7 @@ export function ComputersAndTeams({ state, initialJoin }: { state: State; initia
       </div>
       {adding === "computer" && (
         <div className="host-panel">
-          <PairForm paired={(host) => "Paired with " + host.name + ". Press Use beside it, or choose it in the side menu."} />
+          <PairForm paired={(host) => "Paired with " + host.name + ". Press Use beside it to switch."} />
         </div>
       )}
       {adding === "team" && (

@@ -57,7 +57,7 @@ export default function Access() {
             <Row
               leading={<IconTile icon={Smartphone} color={brand.tide} />}
               title="Device simulators (iOS & Android)"
-              subtitle="Run and interact with local or Node Host simulators in the chat side pane"
+              subtitle="Use simulators in the chat side pane"
               toggled={simEnabled}
               disabled={!online}
               onToggle={(on) => void holdSim({ deviceSimulators: on }, () => api.setPreferences({ deviceSimulators: on }))}
@@ -65,7 +65,7 @@ export default function Access() {
             {simEnabled && (
               <Row
                 title="Allow bots to control simulators"
-                subtitle="Attended owner chats only; never offered to routines or background tasks"
+                subtitle="Only in your own chats, never in routines"
                 toggled={simAgent}
                 disabled={!online}
                 onToggle={(on) => void holdSim({ deviceSimulatorAgentControl: on }, () => api.setPreferences({ deviceSimulatorAgentControl: on }))}
@@ -74,7 +74,7 @@ export default function Access() {
             {simEnabled && simStatus && !simStatus.toolchain.installed && (
               <Row
                 title={installingSim ? "Installing simulator toolchain…" : "Install simulator toolchain (MIT)"}
-                subtitle="Enables low-latency streaming and iOS touch input on this host"
+                subtitle="Faster streaming and iOS touch input"
                 disabled={!online || installingSim}
                 chevron
                 onPress={async () => {

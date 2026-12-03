@@ -209,7 +209,7 @@ export default function DeviceAccess() {
   const old = meta && !meta.capabilities?.includes("device-v1");
 
   return (
-    <Page title="Device access" caption="Bots can use what you turn on here. They ask while Botkins is open, or soon after a notification.">
+    <Page title="Device access" caption="Bots can use what you turn on here.">
       {old && (
         <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs, marginTop: -space.md }}>
           Update Botkins on your computer
