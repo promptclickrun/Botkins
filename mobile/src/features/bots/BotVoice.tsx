@@ -16,7 +16,12 @@ import { Choice, Note, type Option, speedLabel, useSpeed, useWorkingSoundSupport
 import { builtFor } from "@/features/voice/settings/LiveVoice";
 import { useBotVoiceSupported, useLiveVoicePreviewSupported, useVoiceSettings } from "@/features/voice/state";
 import { canPreviewLiveProvider, type PhoneVoice, phoneLanguage, phoneVoices, previewLiveVoice, speakText, stopSpeech, useSpeakingNow } from "@/features/voice/tts";
-import { useBot, useOnline } from "@/state/hooks";
+import { useBot, useCapability, useOnline } from "@/state/hooks";
+import type { PhoneUse } from "@/features/voice/phone/catalog";
+import { phoneInstalled, phoneModelsHere } from "@/features/voice/phone/engine";
+import { useHost } from "@/features/voice/phone/hooks";
+import { choiceKey, setRunChoice, useRunChoices } from "@/features/voice/phone/runLocation";
+import { LOCAL_MODELS } from "@/features/voice/settings/LocalModels";
 import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
 import { Button, EmptyState, Group, Label, Loading, Row, Sheet, Slider, space, T } from "@/ui";
@@ -50,6 +55,7 @@ export default function BotVoice() {
   return (
     <Sheet title="Voice">
       <Reading bot={bot} voice={voice} />
+      <PhoneRun bot={bot} voice={voice} />
       <Live bot={bot} voice={voice} />
       <Working bot={bot} voice={voice} />
     </Sheet>
@@ -181,6 +187,52 @@ function Live({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
           />
         </View>
       )}
+    </View>
+  );
+}
+
+const RUN_DEFAULT = "";
+
+/**
+ * Where this bot's local models run, on this phone only (phone/runLocation.ts): "Same as Local
+ * models", "This phone" with one of the models on it, or the computer. Shown only on a phone that
+ * can run a local model, with a computer that has Local models, for the uses whose provider is local.
+ */
+function PhoneRun({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
+  const supported = useCapability(LOCAL_MODELS);
+  const host = useHost();
+  const choices = useRunChoices();
+  const reading = effectiveTts(voice.tts, bot.voice?.tts).provider === "local";
+  const dictation = voice.stt.provider === "local";
+  if (!supported || !host.id || (!reading && !dictation)) return null;
+  const rows = ([reading && "reading", dictation && "dictation"].filter(Boolean) as PhoneUse[])
+    .map((use) => ({ use, models: phoneModelsHere().filter((model) => model.use === use) }))
+    .filter((row) => row.models.length);
+  if (!rows.length) return null;
+  return (
+    <View>
+      <Label>Local models</Label>
+      <Group>
+        {rows.map(({ use, models }) => {
+          const own = choices[choiceKey(host.id!, bot.id, use)];
+          const value = !own ? RUN_DEFAULT : own.where === "phone" ? "phone:" + own.model : "host";
+          const options: Option[] = [
+            { value: RUN_DEFAULT, label: "Same as Local models" },
+            ...models.map((model) => ({ value: "phone:" + model.id, label: models.length > 1 ? "This phone, " + model.name : "This phone", subtitle: phoneInstalled(model.id) ? undefined : model.name + " isn't installed here" })),
+            { value: "host", label: host.name },
+          ];
+          return (
+            <Choice
+              key={use}
+              title={use === "reading" ? "Reading aloud runs on" : "Dictation runs on"}
+              value={value}
+              options={options}
+              onChange={(next) => setRunChoice(host.id!, bot.id, use, next === RUN_DEFAULT ? null : next === "host" ? { where: "host", model: "" } : { where: "phone", model: next.slice("phone:".length) })}
+            />
+          );
+        })}
+      </Group>
+      <Note>{"Kept on this phone. If this phone can't, " + host.name + " does it, and says so."}</Note>
     </View>
   );
 }

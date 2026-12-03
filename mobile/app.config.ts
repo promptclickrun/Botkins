@@ -11,6 +11,9 @@ const config: ExpoConfig = {
   userInterfaceStyle: "automatic",
   ios: {
     bundleIdentifier: "app.botkins.mobile",
+    // iOS 18: the speech models that run on the phone (modules/botkins-speech) need it, Phonon's
+    // Core ML models and Parakeet's int4 encoder both. The extensions and the Watch app keep their own minimums (targets/).
+    deploymentTarget: "18.0",
     // The Watch app and extensions in targets/ are signed for the same team.
     appleTeamId: process.env.TEAM_ID,
     // Each upload to TestFlight needs a higher number: scripts/testflight.sh passes it in.
