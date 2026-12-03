@@ -20,6 +20,10 @@ A standing rule from the owner: "We shouldn't be enforcing time outs if it's con
 - Deadlines for a startup or connection handshake, a one-shot probe or a model list stay: the person can't see or stop those. A routine's own max-runtime setting, if one is ever added, is the person's choice and is honored.
 - The owner's explicit choice (2026-11-24): a question a bot asked (not an approval) that goes unanswered for 10 minutes is detached (`desktop/interactions.mjs`). That ends the wait, never the turn: the question's tool call gets a plain "No answer yet" result, the card stays in the chat as waiting, and the person's later answer starts a new turn that quotes it. A detached question never fails a turn, and it survives a restart of the program: the workspace file keeps it (`detachedQuestions`, apart from the live waits of turns, which are never restored) and it comes back with its id. Approvals keep waiting with no limit.
 
+## Code shared with the phone
+
+`src/shared/` holds platform-neutral TypeScript that the phone app also builds (it re-exports it and adds the folder to Metro's `watchFolders`; see `mobile/AGENTS.md`, "Code shared with the computer"). Keep it pure: no React, Electron, DOM or native APIs, and no imports from outside `src/shared/`. Its tests run in both `test/` and `../mobile/tests/`. Today it holds `messageExport.ts`, the copy formats (Markdown, iMessage, plain text, PDF HTML).
+
 ## Design and style
 
 Follow root `DESIGN.md` and `STYLE.md` (mirrored in the Botkins Claude Design System) for all desktop UI, components, and copy:

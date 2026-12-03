@@ -1,7 +1,8 @@
-// Copy-format conversion (src/features/chat/messageExport.ts): shareable Markdown, iMessage
-// Unicode styling, plain text, HTML-for-PDF, and parity with the desktop copy formatter.
+// Copy-format conversion (src/features/chat/messageExport.ts, a re-export of the desktop app's
+// desktop/src/shared/messageExport.ts): shareable Markdown, iMessage Unicode styling, plain text,
+// HTML-for-PDF, and that the phone builds the desktop's one implementation.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   COPY_FORMATS,
@@ -137,10 +138,8 @@ test("formatMessageHtmlForPdf escapes HTML and renders headings, tables, and cod
   assert.equal(pdfFileSlug("   "), "message");
 });
 
-test("desktop messageExport matches mobile messageExport", {
-  skip: !existsSync(new URL("../../desktop/src/messageExport.ts", import.meta.url)),
-}, () => {
-  const mobile = readFileSync(new URL("../src/features/chat/messageExport.ts", import.meta.url), "utf8");
-  const desktop = readFileSync(new URL("../../desktop/src/messageExport.ts", import.meta.url), "utf8");
-  assert.equal(desktop, mobile);
+test("the phone's formatter only re-exports the desktop's shared module", () => {
+  const phone = readFileSync(new URL("../src/features/chat/messageExport.ts", import.meta.url), "utf8");
+  const code = phone.split("\n").filter((line) => line.trim() && !line.trim().startsWith("//"));
+  assert.deepEqual(code, ['export * from "../../../../desktop/src/shared/messageExport";']);
 });
