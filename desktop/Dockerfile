@@ -151,7 +151,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 # tini so the service is stopped properly and the tools it starts are reaped. Firefox can run
 # on hosts where Docker's namespace restrictions prevent Chromium from starting its sandbox.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates git tini \
+  && apt-get install -y --no-install-recommends ca-certificates git tini bzip2 \
     xvfb xauth x11-utils xdotool ffmpeg openbox hsetroot dbus-daemon xterm pcmanfm \
     chromium firefox-esr fonts-dejavu-core fonts-liberation \
   && rm -rf /var/lib/apt/lists/*
@@ -172,11 +172,13 @@ COPY design/botkins-kit/customize.js ./design/botkins-kit/customize.js
 COPY design/botkins-kit/motion ./design/botkins-kit/motion
 COPY design/botkins-kit/avatars ./design/botkins-kit/avatars
 COPY install/botkins ./bin/botkins
-COPY scripts/ptts.mjs ./scripts/ptts.mjs
-# The pinned Phonon runtime for local reading voices (desktop/speech/ptts-bundle.mjs), checked against
-# its SHA-256. No model is in the image: the person installs one in Settings.
+COPY scripts/ptts.mjs scripts/sherpa.mjs ./scripts/
+# The pinned Phonon runtime for local reading voices (desktop/speech/ptts-bundle.mjs) and the pinned
+# speech to text runtime (desktop/speech/sherpa-bundle.mjs), each checked against its SHA-256. No model
+# is in the image: the person installs one in Settings.
 RUN BOTKINS_PTTS_CACHE=/tmp/ptts node scripts/ptts.mjs linux "$(node -p process.arch)" /opt/botkins/vendor/ptts \
-  && rm -rf /tmp/ptts scripts
+  && BOTKINS_SHERPA_CACHE=/tmp/sherpa node scripts/sherpa.mjs linux "$(node -p process.arch)" /opt/botkins/vendor/sherpa \
+  && rm -rf /tmp/ptts /tmp/sherpa scripts
 
 RUN groupadd --system --gid 10001 botkins \
   && useradd --system --uid 10001 --gid 10001 --create-home --home-dir /var/lib/botkins/home --shell /usr/sbin/nologin botkins \
