@@ -159,8 +159,30 @@ export class McpOAuth {
   write(server, data) {
     this.vault.put(JSON.stringify(data), { label: server.name + " sign-in", kind: "oauth", owner: server.vaultOwner ?? "mcp:" + server.id }, this.entry(server));
   }
-  /** What the app's page shows about a server's sign-in. */
+  /**
+   * What the app's page shows about a server's sign-in. Every visible window flush asks this for each
+   * OAuth server, so the public fields are kept per server for one vault generation (the same vault,
+   * revision and lock state) and the vault is read again only after it changes. Only those fields are
+   * kept: never a token, the saved record or an error. `signingIn` is read live every time.
+   */
   status(server) {
+    return { ...this.shown(server), signingIn: this.flows.has(server.id) };
+  }
+  shown(server) {
+    const { vault } = this;
+    const revision = vault?.revision;
+    // A vault without a counter can't say when it changed: it is read every time.
+    if (!Number.isSafeInteger(revision)) return this.display(server);
+    const locked = vault.locked === true;
+    const gen = this.generation;
+    if (!gen || gen.vault !== vault || gen.revision !== revision || gen.locked !== locked)
+      this.generation = { vault, revision, locked, views: new Map() };
+    const views = this.generation.views;
+    let view = views.get(server.id);
+    if (!view) views.set(server.id, (view = this.display(server)));
+    return view;
+  }
+  display(server) {
     const saved = this.read(server);
     return {
       signedIn: !!saved?.accessToken && !saved.needsSignIn,
@@ -169,7 +191,6 @@ export class McpOAuth {
       ...(saved?.scope && { scope: saved.scope }),
       ...(saved?.issuer && { issuer: saved.issuer }),
       canRenew: !!saved?.refreshToken,
-      signingIn: this.flows.has(server.id),
     };
   }
   /**

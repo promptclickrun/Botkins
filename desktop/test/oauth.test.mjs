@@ -999,3 +999,148 @@ test("a registration made for a sign-in that was cancelled or timed out is used 
   await assert.rejects(fourth.done, /Sign-in was cancelled\./);
   assert.equal(registrations(), 2);
 });
+
+// ---- Snapshots read each server's public sign-in status from the vault once per vault generation.
+
+/** The status exactly as it was worked out before it was kept: straight from the vault, every time. */
+const statusFromVault = (oauth, server) => {
+  let saved = null;
+  try {
+    saved = JSON.parse(oauth.vault.get("mcp-oauth-" + server.id));
+  } catch {}
+  return {
+    signedIn: !!saved?.accessToken && !saved.needsSignIn,
+    ...(saved?.needsSignIn && { needsSignIn: true }),
+    ...(saved?.expiresAt && { expiresAt: saved.expiresAt }),
+    ...(saved?.scope && { scope: saved.scope }),
+    ...(saved?.issuer && { issuer: saved.issuer }),
+    canRenew: !!saved?.refreshToken,
+    signingIn: oauth.flows.has(server.id),
+  };
+};
+/** Counts the vault reads made through `get`. */
+const counted = (vault) => {
+  const reads = { n: 0 };
+  const get = vault.get.bind(vault);
+  vault.get = (ref) => (reads.n++, get(ref));
+  return reads;
+};
+const signedInRecord = (i) => ({ issuer: "https://as" + i + ".example", accessToken: "secret-access-" + i, refreshToken: "secret-refresh-" + i, expiresAt: 4_000_000_000_000 + i, scope: "tools.read" });
+
+test("a snapshot's sign-in status reads the vault once per server until the vault changes", (t) => {
+  const vault = new Vault(tempDir(t));
+  const oauth = new McpOAuth({ vault, open: () => {} });
+  const servers = Array.from({ length: 5 }, (_, i) => ({ id: "s" + i, name: "Server " + i, url: "https://mcp" + i + ".example/mcp" }));
+  servers.forEach((server, i) => oauth.write(server, signedInRecord(i)));
+  const expected = servers.map((server) => statusFromVault(oauth, server));
+  const reads = counted(vault);
+  for (let round = 0; round < 100; round++) for (const [i, server] of servers.entries()) assert.deepEqual(oauth.status(server), expected[i]);
+  assert.ok(reads.n <= 5, "100 rounds of 5 unchanged servers read the vault " + reads.n + " times (it was 500)");
+  // What is kept is the public fields only: no token, no saved record.
+  const kept = JSON.stringify([...oauth.generation.views.values()]);
+  assert.doesNotMatch(kept, /secret-|accessToken|refreshToken|clientId/);
+  // A caller that changes what it was given changes nothing kept.
+  const given = oauth.status(servers[0]);
+  given.signedIn = false;
+  given.scope = "changed";
+  assert.deepEqual(oauth.status(servers[0]), expected[0]);
+});
+
+test("the kept sign-in status follows every change of the vault and of a sign-in in progress", async (t) => {
+  const vault = new Vault(tempDir(t));
+  const oauth = new McpOAuth({ vault, open: () => {}, fetch: async () => assert.fail("nothing is fetched") });
+  const servers = [0, 1, 2].map((i) => ({ id: "s" + i, name: "Server " + i, url: "https://mcp" + i + ".example/mcp" }));
+  const same = (what) => {
+    for (const server of servers) assert.deepEqual(oauth.status(server), statusFromVault(oauth, server), what + ": " + server.id);
+  };
+  same("nothing saved");
+  servers.forEach((server, i) => oauth.write(server, signedInRecord(i)));
+  same("signed in");
+  // put: fields appear, change and drop out (an omitted field stays omitted).
+  oauth.write(servers[0], { issuer: "https://as0.example", accessToken: "a", needsSignIn: true });
+  oauth.write(servers[1], { accessToken: "b", scope: "other" });
+  same("after put");
+  assert.deepEqual(oauth.status(servers[1]), { signedIn: true, scope: "other", canRenew: false, signingIn: false });
+  // remove
+  vault.remove("mcp-oauth-" + servers[2].id);
+  same("after remove");
+  assert.deepEqual(oauth.status(servers[2]), { signedIn: false, canRenew: false, signingIn: false });
+  // lock and unlock, also when nothing bumps the revision
+  vault.locked = true;
+  same("locked");
+  assert.equal(oauth.status(servers[1]).signedIn, false);
+  vault.locked = false;
+  same("unlocked");
+  assert.equal(oauth.status(servers[1]).signedIn, true);
+  // A replaced vault, even one at the same revision, is read again.
+  const other = new Vault(tempDir(t));
+  new McpOAuth({ vault: other, open: () => {} }).write(servers[1], { accessToken: "c", issuer: "https://elsewhere.example" });
+  while (other.revision < vault.revision) other.revision++;
+  while (vault.revision < other.revision) vault.revision++;
+  oauth.vault = other;
+  same("vault replaced");
+  assert.equal(oauth.status(servers[1]).issuer, "https://elsewhere.example");
+  assert.equal(oauth.status(servers[0]).signedIn, false);
+  oauth.vault = vault;
+  same("vault put back");
+  // A sign-in that starts and is cancelled shows at once, without a vault read.
+  const reads = counted(vault);
+  oauth.flows.set(servers[0].id, { cancel() {}, abort() {} });
+  assert.equal(oauth.status(servers[0]).signingIn, true);
+  assert.equal(oauth.cancel(servers[0].id), true);
+  oauth.flows.delete(servers[0].id);
+  assert.equal(oauth.status(servers[0]).signingIn, false);
+  assert.equal(reads.n, 0);
+  same("flow cancelled");
+  // sign-out
+  await oauth.signOut(servers[1]);
+  same("signed out");
+  assert.deepEqual(oauth.status(servers[1]), { signedIn: false, canRenew: false, signingIn: false });
+});
+
+test("a vault without a revision is read every time, and a failed read is never kept", (t) => {
+  const store = new Map();
+  const vault = { get: (ref) => store.get(ref) ?? null, put: (secret, meta, id) => store.set(id, secret), remove: (ref) => store.delete(ref) };
+  const oauth = new McpOAuth({ vault, open: () => {} });
+  const server = { id: "s", name: "S", url: "https://mcp.example/mcp" };
+  oauth.write(server, signedInRecord(0));
+  const reads = counted(vault);
+  for (let i = 0; i < 10; i++) assert.equal(oauth.status(server).signedIn, true);
+  assert.equal(reads.n, 10);
+  store.set("mcp-oauth-s", JSON.stringify({ accessToken: "x", needsSignIn: true }));
+  assert.deepEqual(oauth.status(server), { signedIn: false, needsSignIn: true, canRenew: false, signingIn: false });
+  // A real vault whose read fails: the failure goes to the caller, and the next status reads again.
+  const real = new Vault(tempDir(t));
+  const kept = new McpOAuth({ vault: real, open: () => {} });
+  kept.write(server, signedInRecord(1));
+  const get = real.get.bind(real);
+  real.get = () => {
+    throw new Error("read failed");
+  };
+  assert.throws(() => kept.status(server), /read failed/);
+  real.get = get;
+  assert.equal(kept.status(server).signedIn, true);
+});
+
+test("a vault entry that changed but couldn't be saved still moves the vault's revision", (t) => {
+  const vault = new Vault(tempDir(t));
+  const before = vault.revision;
+  vault.save = () => {
+    throw new Error("disk full");
+  };
+  assert.throws(() => vault.put("x", {}, "one"), /disk full/);
+  assert.ok(vault.revision > before);
+});
+
+test("workspace snapshots reuse the kept sign-in status and still show every change", async (t) => {
+  const { ws, id, view } = await setup(t);
+  await ws.integrations.signIn(id);
+  const shown = view().auth;
+  assert.equal(shown.signedIn, true);
+  const reads = counted(ws.vault);
+  for (let i = 0; i < 50; i++) assert.deepEqual(view().auth, shown);
+  assert.ok(reads.n <= 1, "50 snapshots read the vault " + reads.n + " times");
+  await ws.integrations.signOut(id);
+  assert.equal(view().auth.signedIn, false);
+  assert.equal(view().auth.canRenew, false);
+});
