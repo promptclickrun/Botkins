@@ -23,6 +23,22 @@ export function chatActivity(live: QuietLive | undefined, chatId: string): Avata
   }
   return live.streams[chatId] ? "talking" : (busyStateFromIntent(live.intents[chatId]) as AvatarState);
 }
+// Chats by id, built once per chats array: every bot row and the widgets ask about the same array.
+// A short list is searched instead, which is cheaper than building the index.
+const INDEX_FROM = 64;
+const chatIndexes = new WeakMap<ChatSummary[], Map<string, ChatSummary>>();
+function chatById(chats: ChatSummary[], id: string) {
+  if (chats.length < INDEX_FROM) return chats.find((chat) => chat.id === id);
+  let index = chatIndexes.get(chats);
+  if (!index) {
+    index = new Map();
+    // The first chat with an id wins, as `chats.find` does.
+    for (let i = 0; i < chats.length; i++) if (!index.has(chats[i].id)) index.set(chats[i].id, chats[i]);
+    chatIndexes.set(chats, index);
+  }
+  return index.get(id);
+}
+
 /** The same across all of a bot's chats. */
 export function botActivity(live: QuietLive | undefined, chats: ChatSummary[], botId: string): AvatarState {
   if (!live) return "idle";
@@ -31,12 +47,12 @@ export function botActivity(live: QuietLive | undefined, chats: ChatSummary[], b
   for (const [chatId, entry] of Object.entries(live.emotes ?? {})) {
     const emote = activeEmoteState(entry);
     if (!emote) continue;
-    const targetBot = entry.botId ?? chats.find((c) => c.id === chatId)?.botId;
+    const targetBot = entry.botId ?? chatById(chats, chatId)?.botId;
     if (targetBot === botId) return emote as AvatarState;
   }
   let busy: AvatarState = "idle";
   for (const chatId of Object.keys(live.streams)) {
-    const chat = chats.find((c) => c.id === chatId);
+    const chat = chatById(chats, chatId);
     if (!chat || (chat.botId !== botId && !chat.botIds?.includes(botId))) continue;
     if (chat.botIds && live.speakers[chatId] && live.speakers[chatId] !== botId) continue;
     if (live.streams[chatId]) return "talking";
@@ -45,7 +61,7 @@ export function botActivity(live: QuietLive | undefined, chats: ChatSummary[], b
   if (busy !== "idle") return busy;
   for (const [chatId, people] of Object.entries(live.typing ?? {})) {
     if (!people?.length) continue;
-    const chat = chats.find((c) => c.id === chatId);
+    const chat = chatById(chats, chatId);
     if (chat && !chat.botIds?.length && chat.botId === botId) return "listening";
   }
   return "idle";
