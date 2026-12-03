@@ -581,5 +581,10 @@ test("preferences: toolLoading defaults to always and switches between always an
   assert.notEqual(refused.exit, 0);
   assert.match(refused.err, /toolLoading takes one of always, deferred/);
   assert.equal(workspace.state.settings.toolLoading, "always");
+  // Removed per-model override is no longer a valid CLI preference.
+  const allPrefs = (await botkins(["preferences", "show", "--json"])).json();
+  assert.equal(Object.hasOwn(allPrefs, "modelToolLoading"), false);
+  const removed = await botkins(["preferences", "set", "modelToolLoading", "gpt-5.4=defer"]);
+  assert.notEqual(removed.exit, 0);
 });
 

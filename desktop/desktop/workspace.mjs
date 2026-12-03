@@ -53,12 +53,16 @@ import {
   TOOL_FAMILIES,
   buildCatalogEntry,
   familyForTool,
+  isMcpServerFamily,
+  mcpServerFamilyId,
+  mcpServerSlug,
   normalizeFamilyId,
   normalizeHostPolicy,
   normalizeToolSetting,
   policyFor as computeToolPolicy,
   resolveBotToolSetting,
   resolveHostFamilySetting,
+  resolveMcpServerSetting,
   summarizeBotTools,
 } from "./tool-policy.mjs";
 import {
@@ -136,7 +140,7 @@ import {
 import { Apps } from "./apps.mjs";
 import { createComposio } from "./composio.mjs";
 import { Connects } from "./connects.mjs";
-import { McpApps, proxyPrefix } from "./mcp-apps.mjs";
+import { McpApps, proxyName, proxyPrefix } from "./mcp-apps.mjs";
 import { SessionPrompts, contextNote, digest, stableTools, toolChanges } from "./session-prompts.mjs";
 import { reactionTool } from "./reactions.mjs";
 import { ReactionTurns } from "./reaction-turns.mjs";
@@ -462,8 +466,11 @@ export class Workspace {
     } catch {
       this.state.settings.toolCallTimeoutMinutes = TOOL_CALL_TIMEOUT_DEFAULT;
     }
-    // Migrate existing installs to Always unless Deferred was explicitly chosen.
+    // Migrate existing installs to Always unless Deferred was explicitly chosen, and remove legacy per-model overrides.
     this.state.settings.toolLoading = toolLoadingField(this.state.settings.toolLoading);
+    if (Object.hasOwn(this.state.settings, "modelToolLoading")) {
+      delete this.state.settings.modelToolLoading;
+    }
     // Match older work rows to their original prompts once, including failed turns with no assistant message.
     for (const chat of this.state.chats) {
       if (chat.main) continue; // Main chats have always recorded run ids when appending each turn.
@@ -985,8 +992,11 @@ export class Workspace {
     if (patch && Object.hasOwn(patch, "tasksCreatorReviewExisting") && patch.tasksCreatorReviewExisting === true) {
       this.tasks?.applyCreatorReviewMigration(true);
     }
-    if (patch && (Object.hasOwn(patch, "modelToolLoading") || Object.hasOwn(patch, "toolLoading"))) {
+    if (patch && Object.hasOwn(patch, "toolLoading")) {
       this.sessionPrompts?.staleWhere(() => true);
+      if (toolLoadingField(this.state.settings.toolLoading) === "deferred") {
+        this.mcpApps?.warm({ routeAll: true });
+      }
     }
     this.save();
   }
@@ -2165,10 +2175,31 @@ export class Workspace {
     return normalizeHostPolicy(this.state.hostToolPolicy);
   }
 
-  /** Resolve the host-level default for one tool family (e.g. `"payments"`). */
+  /** Resolve a family identifier, also accepting configured MCP server names (e.g. `"HiveAttic"` -> `"mcp:hiveattic"`). */
+  resolveFamilyTarget(raw) {
+    const text = String(raw ?? "").trim();
+    if (!text) return null;
+    const direct = normalizeFamilyId(text);
+    if (direct) return direct;
+    const needle = mcpServerSlug(text);
+    for (const server of this.integrations?.servers ?? []) {
+      if (!server?.name) continue;
+      if (server.name.toLowerCase() === text.toLowerCase() || mcpServerSlug(server.name) === needle) {
+        return mcpServerFamilyId(server.name);
+      }
+    }
+    return null;
+  }
+
+  /** Effective policy for one MCP server on a bot (`mcp:<slug>` > `mcp` > host `mcp:<slug>` > host `mcp` > `"deferred"`). */
+  mcpServerPolicy(bot, serverName) {
+    return resolveMcpServerSetting(this.getBotToolPolicy(bot?.id), serverName, this.getHostToolPolicy());
+  }
+
+  /** Resolve the host-level default for one tool family (e.g. `"payments"`, `"mcp"`, or `"mcp:hiveattic"`). */
   hostToolPolicyForFamily(family) {
     const raw = String(family ?? "").trim();
-    const resolved = normalizeFamilyId(raw);
+    const resolved = this.resolveFamilyTarget(raw);
     if (!resolved) throw new Error(`Unknown tool family "${raw}".`);
     return resolveHostFamilySetting(this.getHostToolPolicy(), resolved);
   }
@@ -2180,7 +2211,7 @@ export class Workspace {
    */
   setHostToolPolicy(family, setting, { auto = false, reason = null } = {}) {
     const rawFamily = String(family ?? "").trim();
-    const resolvedFamily = normalizeFamilyId(rawFamily);
+    const resolvedFamily = this.resolveFamilyTarget(rawFamily);
     if (!resolvedFamily) throw new Error(`Unknown tool family "${rawFamily}".`);
     const clear = setting === null || setting === undefined || setting === "default";
     const normalized = clear ? null : normalizeToolSetting(setting);
@@ -2307,7 +2338,20 @@ export class Workspace {
     const catalog = this.toolCatalogEntries();
     const policy = this.getBotToolPolicy(bot.id);
     const usage = this.getToolUsage(bot.id);
-    return summarizeBotTools(bot, catalog, policy, usage, this.getHostToolPolicy());
+    const off = new Set(bot.mcpOff ?? []);
+    const mcpServers = (this.integrations?.servers ?? [])
+      .filter((server) => server?.enabled && !off.has(server.id))
+      .map((server) => {
+        const known = this.mcpApps?.knownTools?.(server);
+        const tools = Array.isArray(known)
+          ? known.map((t) => ({
+              name: proxyName(server.name, t.name),
+              description: t.description ?? t.title ?? t.name,
+            }))
+          : [];
+        return { name: server.name, tools };
+      });
+    return summarizeBotTools(bot, catalog, policy, usage, this.getHostToolPolicy(), mcpServers);
   }
 
   /**
@@ -2327,13 +2371,16 @@ export class Workspace {
     const catalog = this.toolCatalogEntries();
     const catalogNames = new Set(catalog.map((e) => e.name));
     const catalogFamilies = new Set([...TOOL_FAMILIES.map((f) => f.id), ...catalog.map((e) => e.family)]);
+    for (const server of this.integrations?.servers ?? []) {
+      if (server?.name) catalogFamilies.add(mcpServerFamilyId(server.name));
+    }
 
     let resolvedScope = scope === "family" || scope === "tool" ? scope : null;
     let resolvedTarget = rawTarget;
 
     if (resolvedScope === "family") {
-      const fam = normalizeFamilyId(rawTarget) ?? (catalogFamilies.has(rawTarget) ? rawTarget : null);
-      if (!fam || !catalogFamilies.has(fam)) throw new Error(`Unknown tool family "${rawTarget}".`);
+      const fam = this.resolveFamilyTarget(rawTarget) ?? (catalogFamilies.has(rawTarget) ? rawTarget : null);
+      if (!fam || (!catalogFamilies.has(fam) && !isMcpServerFamily(fam))) throw new Error(`Unknown tool family "${rawTarget}".`);
       resolvedTarget = fam;
     } else if (resolvedScope === "tool") {
       if (!catalogNames.has(rawTarget) && !/^[a-z0-9_.:-]+$/i.test(rawTarget)) {
@@ -2341,8 +2388,8 @@ export class Workspace {
       }
       resolvedTarget = rawTarget;
     } else {
-      const fam = normalizeFamilyId(rawTarget) ?? (catalogFamilies.has(rawTarget) ? rawTarget : null);
-      if (fam && catalogFamilies.has(fam) && !catalogNames.has(rawTarget)) {
+      const fam = this.resolveFamilyTarget(rawTarget) ?? (catalogFamilies.has(rawTarget) ? rawTarget : null);
+      if (fam && (catalogFamilies.has(fam) || isMcpServerFamily(fam)) && !catalogNames.has(rawTarget)) {
         resolvedScope = "family";
         resolvedTarget = fam;
       } else if (catalogNames.has(rawTarget)) {
@@ -2502,13 +2549,17 @@ export class Workspace {
   /**
    * Partition this turn's allowed tools into `always` vs `deferred` and choose how deferred tools
    * are exposed to `provider`:
-   *   - `"all"`: small/local models or explicit `modelToolLoading: "all"` — send all directly
+   *   - `"all"`: global `toolLoading: "always"` or no deferred tools — send all allowed tools directly
    *   - `"claude-gateway"`: cache-safe Anthropic `defer_loading: true` on the Claude gateway + `tool_search`
-   *   - `"native-copilot"` / `"native-claude"`: native deferral (`defer: "never"` vs `"auto"`), no bridge
    *   - `"bridge"`: send `"always"` tools directly + `tool_search` / `tool_get` / `tool_call`
-   * Never offers both native deferral and the bridge for the same tools.
    */
-  prepareTurnTools(bot, chat, run, task, { provider = null, model = null, mcpTools = [], claudeSessionKey = null, hasMcpServers = false } = {}) {
+  prepareTurnTools(
+    bot,
+    chat,
+    run,
+    task,
+    { provider = null, model = null, mcpTools = [], claudeSessionKey = null, hasMcpServers = false, deferredMcpServers = [] } = {},
+  ) {
     const allTurnTools = [...this.sessionTools(bot, chat, run, task), ...mcpTools];
     const pinnedTools = recentToolsForRun(this.state, { chat, run, task });
     const alwaysTools = [];
@@ -2550,6 +2601,11 @@ export class Workspace {
       };
     }
 
+    const deferredServerNames = [...new Set([
+      ...(Array.isArray(deferredMcpServers) ? deferredMcpServers : []),
+      ...deferredTools.map((t) => t.mcpServer).filter(Boolean),
+    ])].sort((a, b) => a.localeCompare(b));
+
     if (mode === "claude-gateway") {
       const searchTool = createClaudeGatewaySearchTool({
         ws: this,
@@ -2565,7 +2621,7 @@ export class Workspace {
         deferredTools,
         pinnedTools,
         allTurnTools,
-        deferredPromptLine: formatDeferredPromptLine(families, { mode: "claude-gateway" }),
+        deferredPromptLine: formatDeferredPromptLine(families, { mode: "claude-gateway", mcpServers: deferredServerNames }),
         exposed: [
           ...alwaysTools.map((t) => ({ ...t, defer: "never" })),
           ...deferredTools.map((t) => ({ ...t, defer: "never" })),
@@ -2574,22 +2630,8 @@ export class Workspace {
       };
     }
 
-    if (mode === "native-copilot" || mode === "native-claude") {
-      return {
-        mode,
-        alwaysTools,
-        deferredTools,
-        pinnedTools,
-        allTurnTools,
-        deferredPromptLine: "",
-        exposed: [
-          ...alwaysTools.map((t) => ({ ...t, defer: "never" })),
-          ...deferredTools.map((t) => ({ ...t, defer: "auto" })),
-        ],
-      };
-    }
-
-    // Bridge mode: send only always tools directly + tool_search / tool_get / tool_call.
+    // Bridge mode: universal fallback for every non-claude-gateway harness (including Copilot non-Claude,
+    // Claude Code, Codex, Pi/OMP non-Claude, OpenCode, ACP, and keyed models).
     const onInnerEvent = (event) => {
       if (task?.emitInnerToolEvent) {
         task.emitInnerToolEvent(event);
@@ -2620,7 +2662,7 @@ export class Workspace {
       deferredTools,
       pinnedTools,
       allTurnTools,
-      deferredPromptLine: formatDeferredPromptLine(families),
+      deferredPromptLine: formatDeferredPromptLine(families, { mode: "bridge", mcpServers: deferredServerNames }),
       exposed: [
         ...alwaysTools.map((t) => ({ ...t, defer: "never" })),
         ...bridgeTools,
@@ -2786,7 +2828,11 @@ export class Workspace {
     // The bot's MCP servers start beside the harness and the plugins below, not after them.
     const access = this.accessForTurn(chat, task);
     const check = run?.recovery?.proactiveCheck;
-    const routing = access.mcp && !check && !task?.compactRequested ? this.mcpApps.prepare(bot) : null;
+    const isDeferred = toolLoadingField(this.state.settings.toolLoading) === "deferred";
+    const allowMcpServer = (server) => this.mcpServerPolicy(bot, typeof server === "string" ? server : server?.name).setting !== "off";
+    const routing = access.mcp && !check && !task?.compactRequested
+      ? this.mcpApps.prepare(bot, { routeAll: isDeferred, allowServer: allowMcpServer })
+      : null;
     routing?.catch(() => {});
     const previous = task?.recovering && run?.recovery?.botId === bot.id ? run.recovery.route : null;
     const choice = previous?.choice ?? this.effectiveModel(chat);
@@ -2957,12 +3003,50 @@ export class Workspace {
     // Whether this turn's plugins may still run, asked by a hook that fires after the turn moved on.
     const pluginAuthorized = hooks ? () => this.plugins.authorizes(bot.id, pluginSpec.ids ?? []) : undefined;
     if (task && !chat.helper) Object.assign(task, { pluginHooks: hooks ?? null, pluginAuthorized: pluginAuthorized ?? null });
-    // Servers with views (and the Composio tool) are run by Botkins, when they answer; their tools
-    // come with Botkins' own below, and the harness doesn't get them (desktop/mcp-apps.mjs). Each
-    // stays on the side it began the session on: one that doesn't answer now isn't handed to the
-    // harness, where its tools would have other names. Its tools say so when they are called.
-    const routed = allowMcp ? await (routing ?? this.mcpApps.prepare(bot)) : new Map();
+    // Servers with views, Composio, and under Deferred every allowed MCP server run through Botkins
+    // (desktop/mcp-apps.mjs) so their tools are family-tagged and partitioned under the same
+    // Always/On demand/Off policy as Botkins tools. Each server stays on the side it began the
+    // session on (`prompt.record.routes`), changing the tool list at most once.
+    const routed = allowMcp ? await (routing ?? this.mcpApps.prepare(bot, { routeAll: isDeferred, allowServer: allowMcpServer })) : new Map();
     const ownServers = allowMcp ? this.integrations.serversFor(bot, { liveOAuth }) : {};
+    for (const name of Object.keys(ownServers)) {
+      if (!allowMcpServer(name)) delete ownServers[name];
+    }
+    const pluginMcpServers = allowMcp && fullPlugins ? { ...(pluginSpec.mcpServers ?? {}) } : {};
+    for (const name of Object.keys(pluginMcpServers)) {
+      if (!allowMcpServer(name)) delete pluginMcpServers[name];
+    }
+    if (allowMcp && isDeferred && Object.keys(pluginMcpServers).length > 0) {
+      const pluginExtraServers = Object.entries(pluginMcpServers).map(([name, cfg]) => ({
+        id: "plugin-mcp:" + name,
+        name,
+        type: cfg.type ?? (cfg.command ? "stdio" : "http"),
+        command: cfg.command,
+        args: cfg.args,
+        cwd: cfg.workingDirectory ?? cfg.cwd,
+        env: cfg.env,
+        url: cfg.url,
+        headers: cfg.headers,
+        oauth: !!cfg.oauth,
+        enabled: true,
+        _directConfig: cfg,
+        ...(cfg.oauth && {
+          _auth: async (reason) => {
+            const token = await this.plugins.token(bot.id, { server: name, reason });
+            return typeof token === "string" ? token : (token?.accessToken ? (token.tokenType || "Bearer") + " " + token.accessToken : null);
+          },
+        }),
+      }));
+      const pluginNames = new Set(pluginExtraServers.map((s) => s.name));
+      const pluginRouted = await this.mcpApps.prepare(bot, {
+        routeAll: true,
+        allowServer: (server) => pluginNames.has(server.name),
+        extraServers: pluginExtraServers,
+      });
+      for (const [name, entry] of pluginRouted) {
+        if (!routed.has(name)) routed.set(name, entry);
+      }
+    }
     if (run && !run.panelId && !chat.helper && !access.member && !channelRestricted) {
       await this.claudeArtifacts.primeAvailability().catch(() => {});
     }
@@ -2975,30 +3059,59 @@ export class Workspace {
           }),
         )
       : [];
+    const deferredMcpServers = [];
+    const alwaysMcpServers = [];
+    if (allowMcp) {
+      const seenServers = new Set();
+      const offIds = new Set(bot?.mcpOff ?? []);
+      const serverNames = [
+        ...(this.integrations?.servers ?? []).filter((s) => s?.enabled && !offIds.has(s.id)).map((s) => s.name),
+        ...Object.keys(ownServers),
+        ...Object.keys(pluginMcpServers),
+      ];
+      for (const name of serverNames) {
+        if (!name || seenServers.has(name) || name.toLowerCase() === "composio") continue;
+        seenServers.add(name);
+        const { setting } = this.mcpServerPolicy(bot, name);
+        if (setting === "deferred") deferredMcpServers.push(name);
+        else if (setting === "always") alwaysMcpServers.push(name);
+      }
+    }
     const hasMcpServers =
       Object.keys(ownServers).length > 0 ||
-      (allowMcp && fullPlugins && Object.keys(pluginSpec.mcpServers ?? {}).length > 0);
+      Object.keys(pluginMcpServers).length > 0;
     const prepared = this.prepareTurnTools(bot, chat, run, task, {
       provider,
       model: hosted?.model ?? choice,
       mcpTools,
       claudeSessionKey,
       hasMcpServers,
+      deferredMcpServers,
     });
     // What the session was told when it began, or what it begins with now (desktop/session-prompts.mjs).
     const prompt = this.sessionPrompt(chat, bot, provider, hosted?.model ?? choice, providerSessionId, providerEstablished, {
       deferredToolsLine: prepared.deferredPromptLine,
     });
     // (A server that isn't Botkins' yet, one that wasn't ready when the session began, goes to the
-    // harness until it is; it then stays Botkins', which changes the tool list once.)
+    // harness until it is; it then stays Botkins', which changes the tool list once. Under Deferred,
+    // a deferred server never falls back onto the harness eagerly if cold or in backoff.)
     const routes = prompt.record.routes;
     const routesBefore = JSON.stringify(routes);
     for (const name of routed.keys()) routes[name] = "botkins";
-    for (const name of Object.keys(ownServers)) if (routes[name] === "botkins") delete ownServers[name];
+    for (const name of Object.keys(ownServers)) {
+      if (routes[name] === "botkins" || (isDeferred && this.mcpServerPolicy(bot, name).setting === "deferred")) {
+        delete ownServers[name];
+      }
+    }
+    for (const name of Object.keys(pluginMcpServers)) {
+      if (routes[name] === "botkins" || (isDeferred && this.mcpServerPolicy(bot, name).setting === "deferred")) {
+        delete pluginMcpServers[name];
+      }
+    }
     if (JSON.stringify(routes) !== routesBefore) this.sessionPrompts.save(prompt.key, prompt.record);
     const mcpServers = {
       ...ownServers,
-      ...(allowMcp && fullPlugins ? pluginSpec.mcpServers : {}),
+      ...pluginMcpServers,
     };
     const current = prepared.exposed;
     // Which of its tools are new to the session, and which this turn hasn't, said with the turn's message (tellSession).
@@ -3032,6 +3145,7 @@ export class Workspace {
         alwaysTools: alwaysNames,
         deferredTools: prepared.deferredTools.map((t) => t.name),
         disabledTools,
+        alwaysMcpServers,
         usageCounts: this.getToolUsage?.(bot.id) ?? null,
         initialToolBytes,
       });
@@ -3112,6 +3226,7 @@ export class Workspace {
     const parts = this.instructionParts(chat, bot, { deferredToolsLine });
     const basis = digest([
       parts.fixed, provider.id, model?.model ?? "", model?.source ?? "",
+      toolLoadingField(this.state.settings.toolLoading),
       // A space's panels are listed as the turn's people may see them: other people, another prompt.
       chat.spaceId ? this.turnPeople(chat).people.toSorted() : null,
       // Channel tool profile changes must always open a fresh session with the new tool list.
@@ -3259,7 +3374,11 @@ export class Workspace {
    */
   async warmRoute(chat, bot) {
     try {
-      if (this.accessForTurn(chat, null).mcp) void this.mcpApps.prepare(bot).catch(() => {});
+      if (this.accessForTurn(chat, null).mcp) {
+        const routeAll = toolLoadingField(this.state.settings.toolLoading) === "deferred";
+        const allowServer = (server) => this.mcpServerPolicy(bot, server?.name).setting !== "off";
+        void this.mcpApps.prepare(bot, { routeAll, allowServer }).catch(() => {});
+      }
       const { provider } = await this.runnerFor(this.effectiveModel(chat));
       await provider.warm();
     } catch {
@@ -3272,7 +3391,7 @@ export class Workspace {
    */
   async warmUp() {
     if (this.closing) return;
-    this.mcpApps.warm();
+    this.mcpApps.warm({ routeAll: toolLoadingField(this.state.settings.toolLoading) === "deferred" });
     try {
       // Whether the default harness's program is here: Settings then shows the one that runs.
       await this.harness.checkPrograms();

@@ -38,8 +38,8 @@ const TOOL_LOADING_CHOICES: { id: NonNullable<Values["toolLoading"]>; name: stri
   { id: "deferred", name: "Deferred" },
 ];
 const TOOL_LOADING_HELP: Record<NonNullable<Values["toolLoading"]>, string> = {
-  always: "Loads every allowed tool up front on every harness. Per-tool Off settings stay off, and On demand tools load eagerly.",
-  deferred: "Keeps on-demand tools behind tool_search to cut initial prompt size, loading them only when a bot searches for them.",
+  always: "Loads every allowed tool and MCP server up front on every harness and model. Off settings stay off.",
+  deferred: "Keeps on-demand tool families and MCP servers behind tool_search on every harness and model until a bot searches for them.",
 };
 
 /** Settings › General › Harness: one harness for every plan (the Copilot SDK), or each provider's own. */

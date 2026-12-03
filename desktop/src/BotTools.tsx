@@ -15,7 +15,14 @@ const CHOICES: { value: BotToolSetting; label: string }[] = [
 
 function familySubtitle(family: BotToolFamilySummary): string {
   const { total, always, deferred, off } = family.counts;
-  if (total === 0) return "No tools";
+  if (total === 0) {
+    if (family.setting === "always") return "Always";
+    if (family.setting === "deferred") {
+      return family.autoEnabledByLink ? "On demand · Turned on by connecting Link" : "On demand";
+    }
+    if (family.setting === "off") return "Off";
+    return "No tools";
+  }
   if (always === total) return "Always";
   if (deferred === total) {
     return family.autoEnabledByLink ? "On demand · Turned on by connecting Link" : "On demand";
@@ -173,13 +180,15 @@ export default function BotTools({ bot, supported = true }: { bot: Bot; supporte
 
   if (activeFamily) {
     const familyUniform: BotToolSetting | null =
-      activeFamily.counts.always === activeFamily.counts.total
-        ? "always"
-        : activeFamily.counts.deferred === activeFamily.counts.total
-          ? "deferred"
-          : activeFamily.counts.off === activeFamily.counts.total
-            ? "off"
-            : activeFamily.setting;
+      activeFamily.counts.total === 0
+        ? activeFamily.setting
+        : activeFamily.counts.always === activeFamily.counts.total
+          ? "always"
+          : activeFamily.counts.deferred === activeFamily.counts.total
+            ? "deferred"
+            : activeFamily.counts.off === activeFamily.counts.total
+              ? "off"
+              : activeFamily.setting;
 
     return (
       <>
@@ -198,7 +207,9 @@ export default function BotTools({ bot, supported = true }: { bot: Bot; supporte
             Tools
           </button>
           <span className="bot-tools-header-count">
-            {activeFamily.counts.total} {activeFamily.counts.total === 1 ? "tool" : "tools"}
+            {activeFamily.counts.total === 0
+              ? "Family policy"
+              : `${activeFamily.counts.total} ${activeFamily.counts.total === 1 ? "tool" : "tools"}`}
           </span>
         </div>
 
@@ -206,7 +217,7 @@ export default function BotTools({ bot, supported = true }: { bot: Bot; supporte
           title={activeFamily.label}
           footer="Always keeps the tool loaded on every turn. On demand loads it only when needed. Off hides it from this bot."
         >
-          {activeFamily.tools.length > 1 && (
+          {activeFamily.tools.length !== 1 && (
             <div className="set-row">
               <div className="set-label">
                 <span className="set-name">Family default</span>

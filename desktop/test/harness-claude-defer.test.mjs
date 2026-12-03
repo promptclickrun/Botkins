@@ -85,7 +85,7 @@ test("name normalization, family inference, and tool_reference extraction handle
   assert.equal(isServerTool({ type: "tool_search_tool_bm25_20251119", name: "tool_search_tool_bm25" }), true);
   assert.equal(isServerTool(makeTool("bash")), false);
 
-  assert.equal(inferToolFamily("Home_Assistant-turn_on"), "home_assistant");
+  assert.equal(inferToolFamily("Home_Assistant-turn_on"), "mcp:home_assistant");
   assert.equal(inferToolFamily("composio__GMAIL_SEARCH"), "composio");
   assert.equal(inferToolFamily("phone_calendar_events"), "phone");
   assert.equal(inferToolFamily("node_exec"), "teamwork");
@@ -513,7 +513,7 @@ test("resolveDeferralMode and formatDeferredPromptLine wire claude-gateway for C
     resolveDeferralMode({ providerId: "omp", model: { model: "claude-sonnet-4-6", source: "botkins-claude" }, settings: deferredSettings, hasDeferred: true }),
     "claude-gateway",
   );
-  // Explicit modelToolLoading: "all" disables deferral even when global toolLoading is "deferred"
+  // Legacy modelToolLoading overrides are ignored: only the global toolLoading setting applies.
   assert.equal(
     resolveDeferralMode({
       providerId: "copilot",
@@ -521,26 +521,31 @@ test("resolveDeferralMode and formatDeferredPromptLine wire claude-gateway for C
       settings: { toolLoading: "deferred", modelToolLoading: { "claude/claude-opus-4-7": "all" } },
       hasDeferred: true,
     }),
-    "all",
+    "claude-gateway",
   );
-  // Explicit modelToolLoading: "defer" on Claude gateway STILL picks cache-safe claude-gateway, never mutating native-copilot
   assert.equal(
     resolveDeferralMode({
       providerId: "copilot",
       model: { model: "claude-opus-4-7", source: "claude" },
-      settings: { modelToolLoading: { "claude/claude-opus-4-7": "defer" } },
+      settings: { toolLoading: "always", modelToolLoading: { "claude/claude-opus-4-7": "defer" } },
       hasDeferred: true,
     }),
-    "claude-gateway",
-  );
-  // Non-Claude Copilot stays "all" even under global Deferred unless explicitly opted in per model
-  assert.equal(
-    resolveDeferralMode({ providerId: "copilot", model: { model: "gpt-5.4", source: "chatgpt" }, settings: deferredSettings, hasDeferred: true }),
     "all",
   );
+  // Non-Claude Copilot uses the universal Botkins bridge under global Deferred (never "all" or native-copilot).
+  assert.equal(
+    resolveDeferralMode({ providerId: "copilot", model: { model: "gpt-5.4", source: "chatgpt" }, settings: deferredSettings, hasDeferred: true }),
+    "bridge",
+  );
+  assert.equal(
+    resolveDeferralMode({ providerId: "copilot", model: { model: "gemini-4-neon", source: "copilot" }, settings: deferredSettings, hasDeferred: true }),
+    "bridge",
+  );
 
-  const line = formatDeferredPromptLine(["routines", "phone"], { mode: "claude-gateway" });
+  const line = formatDeferredPromptLine(["routines", "phone"], { mode: "claude-gateway", mcpServers: ["HiveAttic", "Home_Assistant"] });
   assert.match(line, /tool_search/);
+  assert.match(line, /HiveAttic/);
+  assert.match(line, /Home_Assistant/);
   assert.doesNotMatch(line, /tool_call/);
 });
 

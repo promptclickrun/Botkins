@@ -8,9 +8,7 @@ import { taskLimitField } from "./task-limits.mjs";
 import { defaultWorkspacePrune, workspacePruneField } from "./workspace-prune.mjs";
 import {
   DEFAULT_TOOL_LOADING,
-  MODEL_TOOL_LOADING_VALUES,
   TOOL_LOADING_VALUES,
-  normalizeModelToolLoading,
   toolLoadingField,
 } from "./tool-defer.mjs";
 import { carouselOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY } from "./link/settings-sync.mjs";
@@ -266,9 +264,6 @@ export const defaultSettings = {
   workspacePrune: { ...defaultWorkspacePrune },
   // Global tool loading mode: "always" (default, send all allowed tools up front) or "deferred" (on-demand tools behind tool_search).
   toolLoading: DEFAULT_TOOL_LOADING,
-  // Per-model tool loading override: { [modelKey]: "auto" | "all" | "defer" }.
-  // Local and small models fall back to loading all tools unless overridden here.
-  modelToolLoading: {},
   clarify: ["missing"],
   clarificationInstructions: "",
   notifications: {
@@ -548,25 +543,6 @@ export function changeSettings(settings, patch) {
           throw new Error("Choose always or deferred for tool loading.");
         next.toolLoading = value;
         break;
-      case "modelToolLoading": {
-        if (!value || typeof value !== "object" || Array.isArray(value))
-          throw new Error("Invalid model tool loading map");
-        const merged = { ...(settings.modelToolLoading ?? {}) };
-        for (const [k, v] of Object.entries(value)) {
-          const key = String(k || "").trim();
-          if (!key || key.length > 160 || key.includes("\0"))
-            throw new Error("Invalid model key in modelToolLoading");
-          if (v === null || v === "" || v === "default") {
-            delete merged[key];
-            continue;
-          }
-          if (!MODEL_TOOL_LOADING_VALUES.includes(v))
-            throw new Error("Choose auto, all, or defer for modelToolLoading");
-          merged[key] = v;
-        }
-        next.modelToolLoading = normalizeModelToolLoading(merged);
-        break;
-      }
       case "macTools":
         // A phone can ask for setPreferences, so this one is refused here: only the app's own window may change it.
         throw new Error("iMessage and Mail tools can be changed only in Botkins on the computer, under Settings › MCP servers.");

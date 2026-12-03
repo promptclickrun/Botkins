@@ -17,7 +17,7 @@
 //     results, and are rejected with a clear error at execution time.
 //   - Disabling or enabling a deferred tool costs 0 cache busts; toggling an always-loaded tool
 //     costs at most 1 predictable cache bust at the toggle, then returns to delta-only writes.
-import { DEFAULT_ALWAYS_TOOLS, familyForTool } from "../tool-policy.mjs";
+import { DEFAULT_ALWAYS_TOOLS, familyForTool, isMcpServerFamily, mcpServerFamilyId, mcpServerSlug } from "../tool-policy.mjs";
 import { bm25Search, MAX_SEARCH_RESULTS, shortToolDescription } from "../tool-defer.mjs";
 
 const MAX_SESSIONS = 200;
@@ -81,10 +81,11 @@ export function inferToolFamily(name) {
   const unwrapped = unwrapBotkinsToolName(name);
   if (unwrapped !== name) return familyForTool(unwrapped);
   const mcpDouble = /^mcp__(.+?)__(.+)$/.exec(name);
-  if (mcpDouble) return mcpDouble[1].toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  if (mcpDouble) return mcpServerFamilyId(mcpDouble[1]);
   if (name.startsWith("composio__")) return "composio";
+  if (name.includes("__")) return mcpServerFamilyId(name.slice(0, name.indexOf("__")));
   const dashed = /^([A-Za-z][A-Za-z0-9_]{1,40})-(.+)$/.exec(name);
-  if (dashed) return dashed[1].toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  if (dashed) return mcpServerFamilyId(dashed[1]);
   return familyForTool(name);
 }
 
@@ -377,6 +378,7 @@ export class ClaudeDeferralRegistry {
       alwaysTools: toNameSet(policy.alwaysTools),
       deferredTools: toNameSet(policy.deferredTools),
       disabledTools: toNameSet(policy.disabledTools),
+      alwaysMcpFamilies: new Set([...(policy.alwaysMcpServers ?? [])].map((s) => mcpServerFamilyId(s))),
       usageCounts: policy.usageCounts ?? null,
     };
     if (!entry.policy.enabled) {
@@ -434,6 +436,10 @@ export class ClaudeDeferralRegistry {
     if (policy) {
       if (setMatchesName(policy.alwaysTools, name)) return false;
       if (setMatchesName(policy.deferredTools, name)) return true;
+      if (policy.alwaysMcpFamilies?.size) {
+        const fam = inferToolFamily(name);
+        if (isMcpServerFamily(fam) && policy.alwaysMcpFamilies.has(fam)) return false;
+      }
     }
     if (typeof explicitDefer === "boolean") return explicitDefer;
     if (setMatchesName(this.defaultDeferred, name)) return true;
@@ -651,7 +657,14 @@ export class ClaudeDeferralRegistry {
     }
 
     const fam = typeof family === "string" && family.trim() ? family.trim().toLowerCase() : null;
-    const candidates = [...byName.values()].filter((t) => !fam || String(t.family ?? "").toLowerCase() === fam);
+    const candidates = [...byName.values()].filter((t) => {
+      if (!fam) return true;
+      const tf = String(t.family ?? "").toLowerCase();
+      if (tf === fam) return true;
+      if (fam === "mcp" && isMcpServerFamily(tf)) return true;
+      if (tf === mcpServerFamilyId(fam)) return true;
+      return false;
+    });
     const trimmed = String(query ?? "").trim();
 
     let hits = [];

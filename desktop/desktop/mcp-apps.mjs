@@ -34,6 +34,7 @@ import { defineTool } from "./providers/provider.mjs";
 import { displayValue } from "./display.mjs";
 import { searchPath } from "./providers/cli.mjs";
 import { composioServer, connectionResults, payloadOf } from "./composio.mjs";
+import { mcpServerFamilyId } from "./tool-policy.mjs";
 
 /** The capability a window or a phone checks before it asks for a view. */
 export const MCP_APPS = "mcp-apps-v1";
@@ -324,6 +325,13 @@ export class McpApps {
     }
   }
   upstreamFor(server) {
+    if (server._directConfig) {
+      return new Upstream(server, server._directConfig, {
+        version: this.ws.version,
+        auth: server._auth,
+        fetch: (url, init) => this.ws.fetch(url, init),
+      });
+    }
     const integrations = this.ws.integrations;
     const config = { ...(server.type === "stdio" ? { type: "stdio", command: server.command, args: [...(server.args ?? [])], env: integrations.open(server.env), ...(server.cwd && existsSync(server.cwd) && { workingDirectory: server.cwd }) } : { type: server.type, url: server.url, headers: integrations.open(server.headers) }) };
     const auth = server.oauth
@@ -365,12 +373,25 @@ export class McpApps {
   sweep(now = this.now()) {
     const servers = new Map((this.ws.integrations?.servers ?? []).map((server) => [server.id, server]));
     for (const [id, upstream] of this.upstreams) {
+      if (String(id).startsWith("plugin-mcp:")) {
+        if (now - upstream.used > IDLE_MS) {
+          this.upstreams.delete(id);
+          void upstream.close();
+        }
+        continue;
+      }
       const server = servers.get(id);
       if (!server?.enabled || upstream.key !== serverKey(server) || now - upstream.used > IDLE_MS) {
         this.upstreams.delete(id);
         void upstream.close();
       }
     }
+  }
+  /** Cached tool list for a server when already warm, or null. */
+  knownTools(server) {
+    if (!server?.id) return null;
+    const held = this.upstreams.get(server.id);
+    return held && held.key === serverKey(server) && Array.isArray(held.list) ? held.list : null;
   }
   close() {
     clearInterval(this.timer);
@@ -412,18 +433,27 @@ export class McpApps {
 
   /**
    * The servers Botkins runs for this bot's turn instead of the harness: { name → { server, upstream, tools } }.
+   * When `routeAll` is true (Deferred tool loading), every allowed server is routed through Botkins so its tools
+   * are family-tagged and partitioned under the same Always/On demand/Off policy as built-in tools.
    * Cold servers are waited on up to `readyMs`; any still pending then enters backoff so subsequent
    * turns don't stall repeatedly while a broken server is unreachable.
    */
-  async prepare(bot, { readOnly = false } = {}) {
+  async prepare(bot, { readOnly = false, routeAll = false, allowServer = null, extraServers = [] } = {}) {
     const off = new Set(bot?.mcpOff ?? []);
-    const servers = (this.ws.integrations?.servers ?? []).filter((server) => server.enabled && !off.has(server.id));
+    const candidates = (this.ws.integrations?.servers ?? []).filter((server) => server.enabled && !off.has(server.id));
+    const seenNames = new Set(candidates.map((s) => s.name));
+    for (const extra of Array.isArray(extraServers) ? extraServers : []) {
+      if (!extra?.name || seenNames.has(extra.name)) continue;
+      seenNames.add(extra.name);
+      candidates.push(extra);
+    }
+    const servers = typeof allowServer === "function" ? candidates.filter((server) => allowServer(server)) : candidates;
     const routed = new Map();
     const waits = [];
     const pending = new Map();
     let done = false;
     for (const server of servers) {
-      const ready = this.ready(server, readOnly);
+      const ready = this.ready(server, { readOnly, routeAll });
       if (!ready) continue;
       const { upstream, tools } = ready;
       const add = (list) => {
@@ -470,16 +500,18 @@ export class McpApps {
    * Connects the servers Botkins runs, in the background, so a turn finds them ready: at launch
    * (Workspace.warmUp) and when a chat opens (Workspace.warmRoute, through `prepare`).
    */
-  warm() {
-    for (const server of this.ws.integrations?.servers ?? []) if (server.enabled) this.ready(server);
+  warm({ routeAll = false } = {}) {
+    for (const server of this.ws.integrations?.servers ?? []) if (server.enabled) this.ready(server, { routeAll });
   }
   /**
    * Starts connecting to a server Botkins runs: { upstream, tools } where `tools` settles to its
    * tools, or to null when it couldn't be reached. Null for a server Botkins doesn't run (it is
    * looked at in the background instead) or one in backoff after a recent failure or timeout.
    */
-  ready(server, readOnly = false) {
-    if (!readOnly && !this.wanted(server)) {
+  ready(server, readOnlyOrOpts = false) {
+    const readOnly = typeof readOnlyOrOpts === "boolean" ? readOnlyOrOpts : Boolean(readOnlyOrOpts?.readOnly);
+    const routeAll = typeof readOnlyOrOpts === "object" && Boolean(readOnlyOrOpts?.routeAll);
+    if (!readOnly && !routeAll && !this.wanted(server)) {
       this.discover(server);
       return null;
     }
@@ -493,7 +525,7 @@ export class McpApps {
       }
     }
     const upstream = this.upstream(server);
-    if (readOnly) upstream.usedForReads = true; // A concurrent view-discovery pass must leave this connection open.
+    if (readOnly || routeAll) upstream.usedForReads = true; // A concurrent view-discovery pass must leave this connection open.
     if (upstream.list) {
       upstream.used = this.now();
       return { upstream, tools: Promise.resolve(upstream.list) };
@@ -540,7 +572,8 @@ export class McpApps {
         const isComposio = server.id === "composio" || String(server.name || "").toLowerCase() === "composio" || name.startsWith("composio__");
         out.push(
           defineTool(name, {
-            family: isComposio ? "composio" : "mcp",
+            family: isComposio ? "composio" : mcpServerFamilyId(server.name),
+            ...(!isComposio && { mcpServer: server.name }),
             description: clip(str(tool.description) || str(tool.title) || tool.name, 2000) + " (" + server.name + ")",
             parameters: tool.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : { type: "object", properties: {} },
             // Botkins asks itself (in `invoke`), the same way on every harness: some never ask for a Botkins tool.
