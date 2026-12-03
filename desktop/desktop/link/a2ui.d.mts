@@ -249,3 +249,13 @@ export function validateA2uiPatchDataPayload(payload: unknown): {
   path?: string;
   value?: any;
 };
+
+/** Exact fields of each built-in component, shared by the render_ui description and validation errors. */
+export const A2UI_COMPONENT_FIELDS: Readonly<Record<string, string>>;
+/** Every property each built-in component accepts. */
+export const A2UI_COMPONENT_PROPS: Readonly<Record<string, Set<string>>>;
+/** A validation failure holding every problem found in one call. */
+export class A2uiValidationError extends Error {
+  constructor(problems: Array<string | Error>);
+  problems: string[];
+}
