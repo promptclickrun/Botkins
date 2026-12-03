@@ -601,10 +601,13 @@ test("oversized tool definitions are trimmed with full guidance + input_examples
   const run = { id: "r-trim", chatId: chat.id, botId: bot.id, status: "Working", steps: [] };
   const tools = ws.sessionTools(bot, chat, run);
 
+  // render_ui keeps its component field list in the direct description (budget in
+  // a2ui-recipes.test.mjs): models given only the short form guessed fields and every guess failed.
   for (const name of ["routine_create", "routine_update", "today_publish", "workflow_create", "render_card", "render_ui"]) {
     const tool = tools.find((x) => x.name === name);
     assert.ok(tool, `${name} exists in sessionTools`);
-    assert.ok(tool.description.length <= 420, `${name} short direct description (${tool.description.length} chars)`);
+    const budget = name === "render_ui" ? 8000 : 420;
+    assert.ok(tool.description.length <= budget, `${name} direct description (${tool.description.length} chars)`);
     const full = fullToolDefinition(tool);
     assert.ok(full.description.length > tool.description.length, `${name} has richer fullDescription for tool_get`);
     assert.ok(Array.isArray(full.input_examples) && full.input_examples.length >= 1, `${name} includes input_examples`);

@@ -364,9 +364,12 @@ test("built-in render_ui tool description, action turn prompt, and delivery guid
   const defs = a2uiTools(ws, bot, chat, { a2uiSurfaces: [] }, null);
   const renderUi = defs.find((d) => d.name === "render_ui");
   assert.ok(renderUi, "render_ui tool definition missing");
+  // render_ui is always loaded, so its description is paid on every turn (cached, as it never
+  // changes). It carries the exact field list of every component, because a model that guesses
+  // fields fails and retries; keep it near this budget when adding components.
   assert.ok(
-    renderUi.description.length <= 420,
-    `render_ui short description (${renderUi.description.length} chars) must stay <= 420 chars`,
+    renderUi.description.length <= 8000,
+    `render_ui description (${renderUi.description.length} chars) must stay <= 8000 chars`,
   );
   assert.match(renderUi.description, /surfaceId/i);
   assert.match(renderUi.description, /updateDataModel/);

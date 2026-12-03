@@ -8,6 +8,7 @@ import { SILENT, isSilentMessage } from "./link/silent-reply.mjs";
 import {
   A2UI_BASIC_CATALOG_ID,
   A2UI_BOTKINS_CATALOG_ID,
+  A2UI_COMPONENT_FIELDS,
   A2UI_LIMITS,
   A2UI_SUPPORTED_CATALOG_IDS,
   A2UI_VERSION,
@@ -27,7 +28,6 @@ import {
 } from "./link/a2ui.mjs";
 import {
   expandRecipeToA2uiMessages,
-  formatRecipeErrors,
   validateRecipeLiveData,
 } from "./link/a2ui-recipe.mjs";
 import {
@@ -395,7 +395,15 @@ export function applyBotA2uiRecipe(ws, bot, chat, run, args = {}) {
 
   const liveCheck = validateRecipeLiveData(record.envelope, args.dataModel);
   if (!liveCheck.valid) {
-    throw new Error(`Recipe "${record.id}" dataModel validation failed: ${formatRecipeErrors(liveCheck.errors)}`);
+    // Every problem at once, so any model fixes them in one retry. The recipe's sampleData is not
+    // sent here: a local recipe's sample may hold someone's data, so it stays behind recipe_library get.
+    const errors = liveCheck.errors ?? [];
+    const list = errors.slice(0, 40).map((e, i) => `${i + 1}. ${e.path || "/"}: ${e.message}`).join("\n");
+    const more = errors.length > 40 ? `\n…and ${errors.length - 40} more.` : "";
+    throw new Error(
+      `Recipe "${record.id}" dataModel validation failed with ${errors.length} problem${errors.length === 1 ? "" : "s"}. Fix all of them, then send again:\n${list}${more}\n` +
+        `recipe_library op "get" with id "${record.id}" shows its dataSchema and a sample dataModel.`,
+    );
   }
 
   const provenance = {
@@ -1285,6 +1293,48 @@ const RENDER_UI_SHORT_DESCRIPTION =
   "Shows BELOW reply text (never say \"the card above\"). " +
   `Catalogs: Basic (${A2UI_BASIC_CATALOG_ID}), Botkins v2 (${A2UI_BOTKINS_CATALOG_ID}).`;
 
+/** Writes the shapes every component shares once, as Tone, Confirm and Action, to keep the guide short. */
+const compactFields = (fields) =>
+  fields
+    .replaceAll("{prompt, confirmLabel?, cancelLabel?, tone?: neutral|positive|warning|negative|accent}", "Confirm")
+    .replaceAll("neutral|positive|warning|negative|accent", "Tone")
+    .replaceAll('{event: {name, context?}} or {functionCall: {"@call": "openUrl", args: {url}}}', "Action")
+    .replace(/, (justify|align)\?: [a-zA-Z|]+/g, ", $1?");
+
+/**
+ * The exact wire format with the field list of every component. It is part of the description a
+ * model reads first, on every harness and model size: a model that has to guess a field from the
+ * public A2UI spec guesses wrong ("type", "theme", JSON Patch "op"), and each guess costs a retry.
+ */
+const RENDER_UI_FORMAT_GUIDE =
+  "\n\nRULES (the call is rejected otherwise):\n" +
+  "- Each message is {\"version\": \"1.0\", <kind>: {...}} with exactly one kind: createSurface, updateComponents, updateDataModel or deleteSurface.\n" +
+  `- createSurface takes only surfaceId, catalogId, components, dataModel, sendDataModel. Never "theme". Set "catalogId": "${A2UI_BOTKINS_CATALOG_ID}" to use any Botkins component; Basic components work there too.\n` +
+  "- components is a flat list. Each is {\"id\", \"component\": \"Name\", ...fields}: the key is \"component\", never \"type\". One has id \"root\". Containers list child ids, not nested objects.\n" +
+  "- Use only the fields listed below. Fields ending in ? are optional. A text, number, boolean or list field can be bound to the data model with {\"@path\": \"/pointer\"}; a field that takes one of a fixed set of words (a|b|c) needs the word itself.\n" +
+  "- updateDataModel is {surfaceId, path?, value}: it sets the value at a JSON Pointer (no path replaces the whole model). It is not JSON Patch: no \"op\".\n" +
+  "- A schedule, day plan, flight, trip, recipe, playlist or contact has a ready recipe: pass recipe (daily-brief, flight-status, trip-day, recipe-card, track-list, contact-card) and dataModel; recipe_library op get shows its dataSchema.\n" +
+  "\nCOMPONENTS AND FIELDS (Tone = neutral|positive|warning|negative|accent; Confirm = {prompt, confirmLabel?, cancelLabel?, tone?: Tone}; Action, and every action? field, = {event: {name, context?}} to come back to you, or {functionCall: {\"@call\": \"openUrl\", args: {url}}} to open a link):\n" +
+  Object.entries(A2UI_COMPONENT_FIELDS)
+    .map(([name, fields]) => `- ${name}: ${compactFields(fields)}`)
+    .join("\n") +
+  "\n\nEXAMPLE (tomorrow's schedule):\n" +
+  JSON.stringify([
+    {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "tomorrow",
+        catalogId: A2UI_BOTKINS_CATALOG_ID,
+        components: [
+          { id: "root", component: "Column", children: ["title", "strip"] },
+          { id: "title", component: "Text", variant: "h3", text: "Thursday, Dec 4" },
+          { id: "strip", component: "ScheduleStrip", items: { "@path": "/events" } },
+        ],
+        dataModel: { events: [{ id: "e1", time: "9:00", title: "Standup", duration: "15m" }] },
+      },
+    },
+  ]);
+
 const RENDER_UI_FULL_DESCRIPTION =
   "Render or update an interactive A2UI v1.0 UI surface inline inside this chat message (works natively on desktop and mobile). " +
   "Pass EITHER `messages` (raw A2UI v1.0 envelope messages) OR `recipe` + `dataModel` (a curated Botkins or local `.recipe.json` template; bare slugs like \"daily-brief\" resolve to \"botkins/daily-brief\"), never both. " +
@@ -1386,8 +1436,8 @@ export function a2uiTools(ws, bot, chat, run, task) {
     defineTool("render_ui", {
       family: "a2ui",
       shortDescription: "Render or update an interactive A2UI v1.0 UI surface inline in chat (via messages or a curated recipe + dataModel).",
-      description: RENDER_UI_SHORT_DESCRIPTION,
-      fullDescription: RENDER_UI_FULL_DESCRIPTION,
+      description: RENDER_UI_SHORT_DESCRIPTION + RENDER_UI_FORMAT_GUIDE,
+      fullDescription: RENDER_UI_FULL_DESCRIPTION + RENDER_UI_FORMAT_GUIDE,
       parameters: {
         type: "object",
         properties: {

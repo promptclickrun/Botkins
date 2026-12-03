@@ -440,7 +440,7 @@ function validateDynamic(v, kind, where) {
       }
       return;
     }
-    throw new Error(`${where} must be a ${kind}, {"@path": "..."}, or {"@call": "..."}.`);
+    throw new Error(`${where} must be ${KIND_PHRASES[kind] ?? `a ${kind}`}, or a binding like {"@path": "/items"}, not an object.`);
   }
   if (kind === "string" && typeof v === "string") {
     if (v.length > A2UI_LIMITS.maxStringLength) throw new Error(`${where} string exceeds maximum length.`);
@@ -451,7 +451,25 @@ function validateDynamic(v, kind, where) {
   if (kind === "stringList" && Array.isArray(v) && v.every((s) => typeof s === "string")) return;
   if (kind === "array" && Array.isArray(v)) return;
   if (kind === "any" && (typeof v === "string" || typeof v === "number" || typeof v === "boolean" || Array.isArray(v))) return;
-  throw new Error(`${where} must be a ${kind}, {"@path": "..."}, or {"@call": "..."}.`);
+  throw new Error(`${where} must be ${KIND_PHRASES[kind] ?? `a ${kind}`}, or a binding like {"@path": "/items"}, not ${describeJsonType(v)}.`);
+}
+
+const KIND_PHRASES = {
+  string: "a string",
+  number: "a number",
+  boolean: "true or false",
+  stringList: "an array of strings",
+  array: "an array",
+  any: "a JSON value",
+};
+
+function describeJsonType(v) {
+  if (v === null) return "null";
+  if (Array.isArray(v)) return "an array";
+  if (typeof v === "string") return "a string";
+  if (typeof v === "number") return "a number";
+  if (typeof v === "boolean") return "a boolean";
+  return "an object";
 }
 
 function validateChildList(v, where) {
@@ -886,6 +904,71 @@ const BOTKINS_COMPONENT_ALLOWED_PROPS = {
   ]),
 };
 
+/** Every property each built-in component accepts (anything else is rejected). */
+export const A2UI_COMPONENT_PROPS = Object.freeze({ ...BASIC_COMPONENT_ALLOWED_PROPS, ...BOTKINS_COMPONENT_ALLOWED_PROPS });
+
+const TONES = "neutral|positive|warning|negative|accent";
+const CONFIRM_SHAPE = `{prompt, confirmLabel?, cancelLabel?, tone?: ${TONES}}`;
+const ACTION_SHAPE = '{event: {name, context?}} or {functionCall: {"@call": "openUrl", args: {url}}}';
+
+/**
+ * The exact fields of every built-in component, in the shape a model writes them: required fields
+ * first, optional ones marked `?`, item shapes inline. One table feeds the render_ui description
+ * and every validation error, so a model of any size learns the real contract from either. A test
+ * keeps the top-level names equal to the allowed-property sets above. Any field may instead be
+ * bound to the data model with {"@path": "/pointer"}.
+ */
+export const A2UI_COMPONENT_FIELDS = Object.freeze({
+  Text: "text, variant?: h1|h2|h3|h4|h5|body|caption|eyebrow|meta|tabular",
+  Image: "url, description?, fit?: contain|cover|fill|none|scaleDown, variant?: icon|avatar|smallFeature|mediumFeature|largeFeature|header",
+  Icon: "name",
+  Video: "url, posterUrl?",
+  AudioPlayer: "url, description?",
+  Row: "children: [component ids], justify?: start|center|end|spaceBetween|spaceAround|spaceEvenly|stretch, align?: start|center|end|stretch",
+  Column: "children: [component ids], justify?: start|center|end|spaceBetween|spaceAround|spaceEvenly|stretch, align?: start|center|end|stretch",
+  List: "children: [component ids], direction?: vertical|horizontal, align?: start|center|end|stretch",
+  Card: "child: component id",
+  Tabs: "tabs: [{title, child: component id}]",
+  Modal: "trigger: component id, content: component id",
+  Divider: "axis?: horizontal|vertical",
+  Button: `action: ${ACTION_SHAPE}, child: component id of a Text (or labelTemplate: "Book {{label}}"), variant?: default|primary|borderless, confirm?: ${CONFIRM_SHAPE}, @checks?`,
+  TextField: "label, value, placeholder?, variant?: shortText|longText|number|obscured, @checks?",
+  CheckBox: "label, value: boolean, @checks?",
+  ChoicePicker: "options: [{label, value}], value: [strings], label?, variant?: mutuallyExclusive|multipleSelection, displayStyle?: checkbox|chips, filterable?: boolean, @checks?",
+  Slider: "max: number, value: number, min?: number, label?, steps?: integer, @checks?",
+  DateTimeInput: "value, label?, enableDate?: boolean, enableTime?: boolean, min?, max?, @checks?",
+  BotAvatar: "name, botId?, role?, status?: idle|working|online|offline|error, expression?, state?, animated?: boolean, size?: sm|md|lg, action?",
+  Badge: `label, tone?: ${TONES}, icon?`,
+  StatusBadge: `label, tone?: ${TONES}, pulse?: boolean`,
+  Metric: `label, value, note?, delta?, tone?: ${TONES}`,
+  Progress: `label, value: number, max: number, valueLabel?, note?, tone?: ${TONES}`,
+  Chart: "kind: bar|line, items: [{label, value: number}] (or labels: [strings] with series: [{name, values: [numbers]}]), title?, unit?",
+  Table: "columns: [strings], rows: [[strings]], title?, emptyText?",
+  TaskCard: "title, summary?, status?, priority?: low|normal|high|urgent, botName?, due?, child?: component id, action?, actionLabel?",
+  ApprovalCard: "title, summary?, status?: pending|approved|rejected, risk?: low|medium|high, approveLabel?, rejectLabel?, approveAction?, rejectAction?, child?: component id",
+  NutritionFacts: "calories, nutrients: [{name, amount?, dailyValue?, indent?: 0|1|2, bold?: boolean}], title?, subtitle?, servings?, servingSize?, vitamins?: [same as nutrients], footnote?",
+  ScheduleStrip: `items: [{id, time, title, duration?, tag?, tone?: ${TONES}}], title?, activeId?, action?`,
+  Checklist: `items: [{id, label, done?: boolean, note?, pill?, pillTone?: ${TONES}, actionLabel?, action?}], title?, showCount?: boolean, action?`,
+  ActionRow: `title, subtitle?, icon?, badge?, badgeTone?: ${TONES}, status?: pending|confirmed|dismissed, actions?: [{id, label or labelTemplate, variant?: default|primary|borderless, tone?, nextStatus?: confirmed|dismissed, confirm?: ${CONFIRM_SHAPE}, action?}]`,
+  PipelineStepper: "steps: [{id, label, status?: idle|running|done|failed, sublabel?, progress?: 0-100}], title?, subtitle?, orientation?: horizontal|vertical",
+  TriageList: `items: [{id, title, subtitle?, meta?, badge?, badgeTone?: ${TONES}, actions?: [{id, label, kind?: reply, tone?, confirm?, action?}]}], title?, draftPathPrefix?: "/pointer"`,
+  ControlGrid: "tiles: [{id, label, kind?: toggle|confirmToggle|slider|stepper|counter, value?, subtitle?, icon?, unit?, min?, max?, step?, target?, action?}], title?, columns?: 1|2|3, scenes?: [{id, label, action?}], activeScene?",
+  CompareCards: `options: [{id, title, value?, price?, tag?, tagTone?: ${TONES}, note?, specs?: [strings]}], title?, selected?, labelPath?: "/pointer", action?`,
+  SlotGrid: "days: [{label, slots: [{id, label, value?, disabled?: boolean}]}], title?, selected?, labelPath?: \"/pointer\", action?",
+  CardDeck: `steps: [{id, label, child: component id, icon?, subtitle?, status?, skippable?: boolean}] (1-12), title?, subtitle?, activeIndex?: number, completedPath?: "/pointer", autoAdvance?: boolean, allowSkip?: boolean, skipLabel?, completeTitle?, completeSubtitle?, completeAction?, completeActionLabel?, tone?: ${TONES}, confirm?: ${CONFIRM_SHAPE}`,
+  HeroArtifact: `variant: calendar|weather|alert|receipt|bill|pr-checks|home-scene|habit-rings|bot-team|metric-hero, tone?: lavender|sage|peach|blue|neutral, eyebrow?, meta?, title?, subtitle?, value?, delta?, badge?, badgeTone?: ${TONES}, icon?, additions?: number, deletions?: number, items?: [{label, value?, status?, time?}]`,
+  OptionList: `options: [{id, title, value?, subtitle?, badge?, disabled?: boolean}], presentation?: inline|sheet, title?, subtitle?, selected?, labelPath?: "/pointer", trigger?: component id, triggerLabel?, triggerLabelTemplate?, triggerVariant?: button|row, confirmLabel?, confirmLabelTemplate?, completeStep?: boolean, tone?: ${TONES}, confirm?: ${CONFIRM_SHAPE}, action?`,
+  Collapsible: "label, child: component id (or children: [component ids]), expandedLabel?, defaultOpen?: boolean, openPath?: \"/pointer\", variant?: subtle|row|card",
+  Banner: "tone?: dawn|day|dusk|night|clear|cloudy|rain|lavender|sage|peach|slate, heroValue?, heroSubtitle?, stats?: [{value, label}] (max 3), segments?: [{startPct: 0-100, widthPct: 0-100, tone: work|accent|warning|negative|muted, label?}], axisLabels?: [strings]",
+  QuestionCard: `questions: [{id, prompt, options: [{id, label, description?, badge?}] (1-9), description?, allowCustom?: boolean, customPlaceholder?, skippable?: boolean}] (1-12), activeIndex?: number, answersPath?: "/pointer", status?, allowSkip?: boolean, allowDismiss?: boolean, backLabel?, skipLabel?, continueLabel?, submitLabel?, submittedTitle?, submittedSubtitle?, submitAction?, dismissAction?, confirm?: ${CONFIRM_SHAPE}`,
+});
+
+/** "ScheduleStrip fields: items: [...], title?, ..." for one built-in component, or "" for others. */
+function fieldsHint(type) {
+  const fields = Object.hasOwn(A2UI_COMPONENT_FIELDS, type) ? A2UI_COMPONENT_FIELDS[type] : "";
+  return fields ? `${type} fields: ${fields}.` : "";
+}
+
 const NUTRITION_ROW_KEYS = new Set(["name", "amount", "dailyValue", "indent", "bold"]);
 
 function validateNutritionRows(rows, where) {
@@ -933,12 +1016,75 @@ function validateActionConfirm(confirm, where) {
   }
 }
 
-function validateBotkinsComponent(comp, where) {
+/**
+ * Runs `check` on a built-in component and reports every problem in it at once: each unknown
+ * property, and each bad or missing field. After a field fails, it gets a valid stand-in of its type
+ * and the component is checked again, so the next problem shows. Stand-ins only steer the search;
+ * a component with any problem is never returned.
+ */
+function checkBuiltinComponent(comp, allowed, where, check) {
   const type = comp.component;
-  const allowed = BOTKINS_COMPONENT_ALLOWED_PROPS[type];
-  for (const key of Object.keys(comp)) {
-    if (!allowed.has(key)) throw new Error(`${where} (${type}) has unknown property "${key}".`);
+  const unknown = Object.keys(comp).filter((key) => !allowed.has(key));
+  const problems = [];
+  if (unknown.length) {
+    const names = unknown.map((k) => `"${k}"`).join(", ");
+    const hint = unknown.includes("type") ? ' Name the component with "component", not "type".' : "";
+    problems.push(`${where} (${type}) has unknown ${unknown.length === 1 ? "property" : "properties"} ${names}.${hint} ${fieldsHint(type)}`);
   }
+  let probe = unknown.length ? Object.fromEntries(Object.entries(comp).filter(([key]) => allowed.has(key))) : comp;
+  const setAside = new Set();
+  for (let round = 0; round < 16; round++) {
+    try {
+      check(probe);
+      break;
+    } catch (err) {
+      const message = String(err?.message ?? err);
+      // A stand-in that cannot satisfy the check (a pair of fields, a non-empty list) fails the same way again.
+      if (problems.some((p) => p === message || p.startsWith(`${message} `))) break;
+      // The field list goes with the first problem of this component only, so it is said once.
+      problems.push(problems.length ? message : `${message} ${fieldsHint(type)}`);
+      const field = failedField(message, where, type);
+      if (!field || setAside.has(field) || field === "id" || field === "component") break;
+      setAside.add(field);
+      probe = { ...probe, [field]: standIn(type, field) };
+    }
+  }
+  throwProblems(problems);
+}
+
+/** The top-level field a component check failed on, read from its message, or "" when unclear. */
+function failedField(message, where, type) {
+  if (message.startsWith(`${where}.`)) return /^[@\w]+/.exec(message.slice(where.length + 1))?.[0] ?? "";
+  const head = `${where} (${type}) `;
+  if (!message.startsWith(head)) return "";
+  const rest = message.slice(head.length);
+  return (
+    /^requires [^"]*?"([@\w]+)"/.exec(rest)?.[1] ??
+    /^(?:requires|invalid) (\w+)\b/.exec(rest)?.[1] ??
+    /^(\w+) (?:must|allows|cannot)\b/.exec(rest)?.[1] ??
+    ""
+  );
+}
+
+/** A value of the type a missing field takes, per A2UI_COMPONENT_FIELDS, used only to keep checking. */
+function standIn(type, field) {
+  const fields = Object.hasOwn(A2UI_COMPONENT_FIELDS, type) ? A2UI_COMPONENT_FIELDS[type] : "";
+  const spec = new RegExp(`(?:^|, |\\(or |with )${field.replace("@", "\\@")}\\??(?:: ([^,]+))?`).exec(fields)?.[1]?.trim() ?? "";
+  if (spec.startsWith("[")) return [];
+  if (spec.startsWith("{event") || spec.startsWith("Action")) return { event: { name: "placeholder" } };
+  if (spec.startsWith("{")) return {};
+  if (/^(number|integer|0-100)/.test(spec)) return 1;
+  if (spec.startsWith("boolean")) return false;
+  const choice = /^([\w-]+)\|/.exec(spec);
+  return choice ? choice[1] : "placeholder";
+}
+
+function validateBotkinsComponent(comp, where) {
+  checkBuiltinComponent(comp, BOTKINS_COMPONENT_ALLOWED_PROPS[comp.component], where, (c) => validateBotkinsFields(c, where));
+}
+
+function validateBotkinsFields(comp, where) {
+  const type = comp.component;
   if (type !== "HeroArtifact" && type !== "Banner" && comp.tone !== undefined && !TONE_VALUES.has(comp.tone)) {
     throw new Error(`${where} (${type}) invalid tone "${comp.tone}".`);
   }
@@ -1435,6 +1581,188 @@ function validateCustomCatalogComponent(comp, def, where) {
   if (comp.action !== undefined) validateAction(comp.action, where);
 }
 
+/** Checks the values of one Basic catalog component (its property names are checked already). */
+function validateBasicFields(comp, where) {
+  const type = comp.component;
+  if (CHECKABLE_COMPONENTS.has(type)) validateChecks(comp["@checks"], where);
+  switch (type) {
+    case "Text":
+      if (comp.text === undefined) throw new Error(`${where} (Text) requires "text".`);
+      validateDynamic(comp.text, "string", `${where}.text`);
+      if (comp.variant !== undefined && !A2UI_TEXT_VARIANTS.has(comp.variant)) {
+        throw new Error(`${where} (Text) invalid variant "${comp.variant}".`);
+      }
+      break;
+    case "Image":
+      if (comp.url === undefined) throw new Error(`${where} (Image) requires "url".`);
+      validateDynamic(comp.url, "string", `${where}.url`);
+      if (comp.description !== undefined) validateDynamic(comp.description, "string", `${where}.description`);
+      if (comp.fit !== undefined && !["contain", "cover", "fill", "none", "scaleDown"].includes(comp.fit)) {
+        throw new Error(`${where} (Image) invalid fit "${comp.fit}".`);
+      }
+      if (comp.variant !== undefined && !["icon", "avatar", "smallFeature", "mediumFeature", "largeFeature", "header"].includes(comp.variant)) {
+        throw new Error(`${where} (Image) invalid variant "${comp.variant}".`);
+      }
+      break;
+    case "Icon":
+      if (comp.name === undefined) throw new Error(`${where} (Icon) requires "name".`);
+      if (typeof comp.name === "string") {
+        if (!comp.name.trim()) throw new Error(`${where} (Icon) name cannot be empty.`);
+      } else if (isPlainObject(comp.name) && typeof comp.name.path === "string" && Object.keys(comp.name).length === 1) {
+        // Custom SVG path object per catalog spec
+      } else {
+        validateDynamic(comp.name, "string", `${where}.name`);
+      }
+      break;
+    case "Video":
+      if (comp.url === undefined) throw new Error(`${where} (Video) requires "url".`);
+      validateDynamic(comp.url, "string", `${where}.url`);
+      if (comp.posterUrl !== undefined) validateDynamic(comp.posterUrl, "string", `${where}.posterUrl`);
+      break;
+    case "AudioPlayer":
+      if (comp.url === undefined) throw new Error(`${where} (AudioPlayer) requires "url".`);
+      validateDynamic(comp.url, "string", `${where}.url`);
+      if (comp.description !== undefined) validateDynamic(comp.description, "string", `${where}.description`);
+      break;
+    case "Row":
+    case "Column":
+      if (comp.children === undefined) throw new Error(`${where} (${type}) requires "children".`);
+      validateChildList(comp.children, `${where}.children`);
+      if (comp.justify !== undefined && !JUSTIFY_VALUES.has(comp.justify)) {
+        throw new Error(`${where} (${type}) invalid justify "${comp.justify}".`);
+      }
+      if (comp.align !== undefined && !ALIGN_VALUES.has(comp.align)) {
+        throw new Error(`${where} (${type}) invalid align "${comp.align}".`);
+      }
+      break;
+    case "List":
+      if (comp.children === undefined) throw new Error(`${where} (List) requires "children".`);
+      validateChildList(comp.children, `${where}.children`);
+      if (comp.direction !== undefined && !["vertical", "horizontal"].includes(comp.direction)) {
+        throw new Error(`${where} (List) invalid direction "${comp.direction}".`);
+      }
+      if (comp.align !== undefined && !ALIGN_VALUES.has(comp.align)) {
+        throw new Error(`${where} (List) invalid align "${comp.align}".`);
+      }
+      break;
+    case "Card":
+      if (typeof comp.child !== "string" || !comp.child.trim()) throw new Error(`${where} (Card) requires "child" component ID.`);
+      break;
+    case "Tabs":
+      if (!Array.isArray(comp.tabs) || !comp.tabs.length || comp.tabs.length > 20) {
+        throw new Error(`${where} (Tabs) requires a non-empty "tabs" array (max 20).`);
+      }
+      comp.tabs.forEach((tab, ti) => {
+        if (!isPlainObject(tab) || tab.title === undefined || typeof tab.child !== "string" || !tab.child.trim()) {
+          throw new Error(`${where}.tabs[${ti}] requires "title" and "child".`);
+        }
+        if (Object.keys(tab).some((k) => k !== "title" && k !== "child")) {
+          throw new Error(`${where}.tabs[${ti}] has unknown property.`);
+        }
+        validateDynamic(tab.title, "string", `${where}.tabs[${ti}].title`);
+      });
+      break;
+    case "Modal":
+      if (typeof comp.trigger !== "string" || !comp.trigger.trim()) throw new Error(`${where} (Modal) requires "trigger" component ID.`);
+      if (typeof comp.content !== "string" || !comp.content.trim()) throw new Error(`${where} (Modal) requires "content" component ID.`);
+      break;
+    case "Divider":
+      if (comp.axis !== undefined && !["horizontal", "vertical"].includes(comp.axis)) {
+        throw new Error(`${where} (Divider) invalid axis "${comp.axis}".`);
+      }
+      break;
+    case "Button":
+      if (comp.child !== undefined && (typeof comp.child !== "string" || !comp.child.trim())) {
+        throw new Error(`${where} (Button) child must be a non-empty component ID.`);
+      }
+      if (comp.labelTemplate !== undefined) {
+        validateDynamic(comp.labelTemplate, "string", `${where}.labelTemplate`);
+      }
+      if ((typeof comp.child !== "string" || !comp.child.trim()) && comp.labelTemplate === undefined) {
+        throw new Error(`${where} (Button) requires "child" component ID or "labelTemplate".`);
+      }
+      if (comp.confirm !== undefined) validateActionConfirm(comp.confirm, where);
+      if (comp.variant !== undefined && !["default", "primary", "borderless"].includes(comp.variant)) {
+        throw new Error(`${where} (Button) invalid variant "${comp.variant}".`);
+      }
+      if (comp.action === undefined) throw new Error(`${where} (Button) requires "action".`);
+      validateAction(comp.action, where);
+      break;
+    case "TextField":
+      if (comp.label === undefined) throw new Error(`${where} (TextField) requires "label".`);
+      validateDynamic(comp.label, "string", `${where}.label`);
+      if (comp.value === undefined) throw new Error(`${where} (TextField) requires "value".`);
+      validateDynamic(comp.value, "string", `${where}.value`);
+      if (comp.placeholder !== undefined) validateDynamic(comp.placeholder, "string", `${where}.placeholder`);
+      if (comp.variant !== undefined && !["longText", "number", "shortText", "obscured"].includes(comp.variant)) {
+        throw new Error(`${where} (TextField) invalid variant "${comp.variant}".`);
+      }
+      break;
+    case "CheckBox":
+      if (comp.label === undefined) throw new Error(`${where} (CheckBox) requires "label".`);
+      validateDynamic(comp.label, "string", `${where}.label`);
+      if (comp.value === undefined) throw new Error(`${where} (CheckBox) requires "value".`);
+      validateDynamic(comp.value, "boolean", `${where}.value`);
+      break;
+    case "ChoicePicker":
+      if (comp.label !== undefined) validateDynamic(comp.label, "string", `${where}.label`);
+      if (comp.variant !== undefined && !["multipleSelection", "mutuallyExclusive"].includes(comp.variant)) {
+        throw new Error(`${where} (ChoicePicker) invalid variant "${comp.variant}".`);
+      }
+      if (!Array.isArray(comp.options) || !comp.options.length || comp.options.length > 60) {
+        throw new Error(`${where} (ChoicePicker) requires a non-empty "options" array (max 60).`);
+      }
+      comp.options.forEach((opt, oi) => {
+        if (!isPlainObject(opt) || opt.label === undefined || typeof opt.value !== "string") {
+          throw new Error(`${where}.options[${oi}] requires "label" and string "value".`);
+        }
+        if (Object.keys(opt).some((k) => k !== "label" && k !== "value")) {
+          throw new Error(`${where}.options[${oi}] has unknown property.`);
+        }
+        validateDynamic(opt.label, "string", `${where}.options[${oi}].label`);
+      });
+      if (comp.value === undefined) throw new Error(`${where} (ChoicePicker) requires "value".`);
+      validateDynamic(comp.value, "stringList", `${where}.value`);
+      if (comp.displayStyle !== undefined && !["checkbox", "chips"].includes(comp.displayStyle)) {
+        throw new Error(`${where} (ChoicePicker) invalid displayStyle "${comp.displayStyle}".`);
+      }
+      if (comp.filterable !== undefined && typeof comp.filterable !== "boolean") {
+        throw new Error(`${where} (ChoicePicker) filterable must be a boolean.`);
+      }
+      break;
+    case "Slider":
+      if (comp.label !== undefined) validateDynamic(comp.label, "string", `${where}.label`);
+      if (comp.min !== undefined && (typeof comp.min !== "number" || !Number.isFinite(comp.min))) {
+        throw new Error(`${where} (Slider) min must be a finite number.`);
+      }
+      if (typeof comp.max !== "number" || !Number.isFinite(comp.max)) {
+        throw new Error(`${where} (Slider) requires finite number "max".`);
+      }
+      if (comp.min !== undefined && comp.max <= comp.min) {
+        throw new Error(`${where} (Slider) max must be greater than min.`);
+      }
+      if (comp.value === undefined) throw new Error(`${where} (Slider) requires "value".`);
+      validateDynamic(comp.value, "number", `${where}.value`);
+      if (comp.steps !== undefined && (!Number.isInteger(comp.steps) || comp.steps < 1)) {
+        throw new Error(`${where} (Slider) steps must be a positive integer.`);
+      }
+      break;
+    case "DateTimeInput":
+      if (comp.value === undefined) throw new Error(`${where} (DateTimeInput) requires "value".`);
+      validateDynamic(comp.value, "string", `${where}.value`);
+      if (comp.label !== undefined) validateDynamic(comp.label, "string", `${where}.label`);
+      if (comp.enableDate !== undefined && typeof comp.enableDate !== "boolean") {
+        throw new Error(`${where} (DateTimeInput) enableDate must be a boolean.`);
+      }
+      if (comp.enableTime !== undefined && typeof comp.enableTime !== "boolean") {
+        throw new Error(`${where} (DateTimeInput) enableTime must be a boolean.`);
+      }
+      if (comp.min !== undefined) validateDynamic(comp.min, "string", `${where}.min`);
+      if (comp.max !== undefined) validateDynamic(comp.max, "string", `${where}.max`);
+      break;
+  }
+}
+
 /**
  * Validates one A2UI v1.0 component against common_types.json, the active surface catalog,
  * per-component `@catalogId` override, Botkins Catalog, and any registered/inline catalogs.
@@ -1452,7 +1780,10 @@ export function validateA2uiComponent(raw, index, options = {}) {
     throw new Error(`${where}.id must be a non-empty string (max ${A2UI_LIMITS.maxComponentIdLength} chars).`);
   }
   if (typeof comp.component !== "string" || !comp.component.trim()) {
-    throw new Error(`${where}.component must be a non-empty string.`);
+    const hint = typeof comp.type === "string" && comp.type.trim()
+      ? ` Rename "type" to "component": {"id": "${comp.id}", "component": "${comp.type}", ...}.`
+      : ' Example: {"id": "root", "component": "Column", "children": ["title"]}.';
+    throw new Error(`${where}.component must be a non-empty string naming the component.${hint}`);
   }
   if (comp.component === "Surface") {
     throw new Error(`${where}.component cannot be "Surface" (the Surface container is implicit in v1.0).`);
@@ -1484,189 +1815,7 @@ export function validateA2uiComponent(raw, index, options = {}) {
 
   // Built-in Basic catalog validation (also allowed as fallback components inside a Botkins-catalog surface).
   if ((effectiveCatalogId === A2UI_BASIC_CATALOG_ID || effectiveCatalogId === A2UI_BOTKINS_CATALOG_ID) && A2UI_BASIC_COMPONENTS.has(type)) {
-    const allowed = BASIC_COMPONENT_ALLOWED_PROPS[type];
-    for (const key of Object.keys(comp)) {
-      if (!allowed.has(key)) throw new Error(`${where} (${type}) has unknown property "${key}".`);
-    }
-    if (CHECKABLE_COMPONENTS.has(type)) validateChecks(comp["@checks"], where);
-
-    switch (type) {
-      case "Text":
-        if (comp.text === undefined) throw new Error(`${where} (Text) requires "text".`);
-        validateDynamic(comp.text, "string", `${where}.text`);
-        if (comp.variant !== undefined && !A2UI_TEXT_VARIANTS.has(comp.variant)) {
-          throw new Error(`${where} (Text) invalid variant "${comp.variant}".`);
-        }
-        break;
-      case "Image":
-        if (comp.url === undefined) throw new Error(`${where} (Image) requires "url".`);
-        validateDynamic(comp.url, "string", `${where}.url`);
-        if (comp.description !== undefined) validateDynamic(comp.description, "string", `${where}.description`);
-        if (comp.fit !== undefined && !["contain", "cover", "fill", "none", "scaleDown"].includes(comp.fit)) {
-          throw new Error(`${where} (Image) invalid fit "${comp.fit}".`);
-        }
-        if (comp.variant !== undefined && !["icon", "avatar", "smallFeature", "mediumFeature", "largeFeature", "header"].includes(comp.variant)) {
-          throw new Error(`${where} (Image) invalid variant "${comp.variant}".`);
-        }
-        break;
-      case "Icon":
-        if (comp.name === undefined) throw new Error(`${where} (Icon) requires "name".`);
-        if (typeof comp.name === "string") {
-          if (!comp.name.trim()) throw new Error(`${where} (Icon) name cannot be empty.`);
-        } else if (isPlainObject(comp.name) && typeof comp.name.path === "string" && Object.keys(comp.name).length === 1) {
-          // Custom SVG path object per catalog spec
-        } else {
-          validateDynamic(comp.name, "string", `${where}.name`);
-        }
-        break;
-      case "Video":
-        if (comp.url === undefined) throw new Error(`${where} (Video) requires "url".`);
-        validateDynamic(comp.url, "string", `${where}.url`);
-        if (comp.posterUrl !== undefined) validateDynamic(comp.posterUrl, "string", `${where}.posterUrl`);
-        break;
-      case "AudioPlayer":
-        if (comp.url === undefined) throw new Error(`${where} (AudioPlayer) requires "url".`);
-        validateDynamic(comp.url, "string", `${where}.url`);
-        if (comp.description !== undefined) validateDynamic(comp.description, "string", `${where}.description`);
-        break;
-      case "Row":
-      case "Column":
-        if (comp.children === undefined) throw new Error(`${where} (${type}) requires "children".`);
-        validateChildList(comp.children, `${where}.children`);
-        if (comp.justify !== undefined && !JUSTIFY_VALUES.has(comp.justify)) {
-          throw new Error(`${where} (${type}) invalid justify "${comp.justify}".`);
-        }
-        if (comp.align !== undefined && !ALIGN_VALUES.has(comp.align)) {
-          throw new Error(`${where} (${type}) invalid align "${comp.align}".`);
-        }
-        break;
-      case "List":
-        if (comp.children === undefined) throw new Error(`${where} (List) requires "children".`);
-        validateChildList(comp.children, `${where}.children`);
-        if (comp.direction !== undefined && !["vertical", "horizontal"].includes(comp.direction)) {
-          throw new Error(`${where} (List) invalid direction "${comp.direction}".`);
-        }
-        if (comp.align !== undefined && !ALIGN_VALUES.has(comp.align)) {
-          throw new Error(`${where} (List) invalid align "${comp.align}".`);
-        }
-        break;
-      case "Card":
-        if (typeof comp.child !== "string" || !comp.child.trim()) throw new Error(`${where} (Card) requires "child" component ID.`);
-        break;
-      case "Tabs":
-        if (!Array.isArray(comp.tabs) || !comp.tabs.length || comp.tabs.length > 20) {
-          throw new Error(`${where} (Tabs) requires a non-empty "tabs" array (max 20).`);
-        }
-        comp.tabs.forEach((tab, ti) => {
-          if (!isPlainObject(tab) || tab.title === undefined || typeof tab.child !== "string" || !tab.child.trim()) {
-            throw new Error(`${where}.tabs[${ti}] requires "title" and "child".`);
-          }
-          if (Object.keys(tab).some((k) => k !== "title" && k !== "child")) {
-            throw new Error(`${where}.tabs[${ti}] has unknown property.`);
-          }
-          validateDynamic(tab.title, "string", `${where}.tabs[${ti}].title`);
-        });
-        break;
-      case "Modal":
-        if (typeof comp.trigger !== "string" || !comp.trigger.trim()) throw new Error(`${where} (Modal) requires "trigger" component ID.`);
-        if (typeof comp.content !== "string" || !comp.content.trim()) throw new Error(`${where} (Modal) requires "content" component ID.`);
-        break;
-      case "Divider":
-        if (comp.axis !== undefined && !["horizontal", "vertical"].includes(comp.axis)) {
-          throw new Error(`${where} (Divider) invalid axis "${comp.axis}".`);
-        }
-        break;
-      case "Button":
-        if (comp.child !== undefined && (typeof comp.child !== "string" || !comp.child.trim())) {
-          throw new Error(`${where} (Button) child must be a non-empty component ID.`);
-        }
-        if (comp.labelTemplate !== undefined) {
-          validateDynamic(comp.labelTemplate, "string", `${where}.labelTemplate`);
-        }
-        if ((typeof comp.child !== "string" || !comp.child.trim()) && comp.labelTemplate === undefined) {
-          throw new Error(`${where} (Button) requires "child" component ID or "labelTemplate".`);
-        }
-        if (comp.confirm !== undefined) validateActionConfirm(comp.confirm, where);
-        if (comp.variant !== undefined && !["default", "primary", "borderless"].includes(comp.variant)) {
-          throw new Error(`${where} (Button) invalid variant "${comp.variant}".`);
-        }
-        if (comp.action === undefined) throw new Error(`${where} (Button) requires "action".`);
-        validateAction(comp.action, where);
-        break;
-      case "TextField":
-        if (comp.label === undefined) throw new Error(`${where} (TextField) requires "label".`);
-        validateDynamic(comp.label, "string", `${where}.label`);
-        if (comp.value === undefined) throw new Error(`${where} (TextField) requires "value".`);
-        validateDynamic(comp.value, "string", `${where}.value`);
-        if (comp.placeholder !== undefined) validateDynamic(comp.placeholder, "string", `${where}.placeholder`);
-        if (comp.variant !== undefined && !["longText", "number", "shortText", "obscured"].includes(comp.variant)) {
-          throw new Error(`${where} (TextField) invalid variant "${comp.variant}".`);
-        }
-        break;
-      case "CheckBox":
-        if (comp.label === undefined) throw new Error(`${where} (CheckBox) requires "label".`);
-        validateDynamic(comp.label, "string", `${where}.label`);
-        if (comp.value === undefined) throw new Error(`${where} (CheckBox) requires "value".`);
-        validateDynamic(comp.value, "boolean", `${where}.value`);
-        break;
-      case "ChoicePicker":
-        if (comp.label !== undefined) validateDynamic(comp.label, "string", `${where}.label`);
-        if (comp.variant !== undefined && !["multipleSelection", "mutuallyExclusive"].includes(comp.variant)) {
-          throw new Error(`${where} (ChoicePicker) invalid variant "${comp.variant}".`);
-        }
-        if (!Array.isArray(comp.options) || !comp.options.length || comp.options.length > 60) {
-          throw new Error(`${where} (ChoicePicker) requires a non-empty "options" array (max 60).`);
-        }
-        comp.options.forEach((opt, oi) => {
-          if (!isPlainObject(opt) || opt.label === undefined || typeof opt.value !== "string") {
-            throw new Error(`${where}.options[${oi}] requires "label" and string "value".`);
-          }
-          if (Object.keys(opt).some((k) => k !== "label" && k !== "value")) {
-            throw new Error(`${where}.options[${oi}] has unknown property.`);
-          }
-          validateDynamic(opt.label, "string", `${where}.options[${oi}].label`);
-        });
-        if (comp.value === undefined) throw new Error(`${where} (ChoicePicker) requires "value".`);
-        validateDynamic(comp.value, "stringList", `${where}.value`);
-        if (comp.displayStyle !== undefined && !["checkbox", "chips"].includes(comp.displayStyle)) {
-          throw new Error(`${where} (ChoicePicker) invalid displayStyle "${comp.displayStyle}".`);
-        }
-        if (comp.filterable !== undefined && typeof comp.filterable !== "boolean") {
-          throw new Error(`${where} (ChoicePicker) filterable must be a boolean.`);
-        }
-        break;
-      case "Slider":
-        if (comp.label !== undefined) validateDynamic(comp.label, "string", `${where}.label`);
-        if (comp.min !== undefined && (typeof comp.min !== "number" || !Number.isFinite(comp.min))) {
-          throw new Error(`${where} (Slider) min must be a finite number.`);
-        }
-        if (typeof comp.max !== "number" || !Number.isFinite(comp.max)) {
-          throw new Error(`${where} (Slider) requires finite number "max".`);
-        }
-        if (comp.min !== undefined && comp.max <= comp.min) {
-          throw new Error(`${where} (Slider) max must be greater than min.`);
-        }
-        if (comp.value === undefined) throw new Error(`${where} (Slider) requires "value".`);
-        validateDynamic(comp.value, "number", `${where}.value`);
-        if (comp.steps !== undefined && (!Number.isInteger(comp.steps) || comp.steps < 1)) {
-          throw new Error(`${where} (Slider) steps must be a positive integer.`);
-        }
-        break;
-      case "DateTimeInput":
-        if (comp.value === undefined) throw new Error(`${where} (DateTimeInput) requires "value".`);
-        validateDynamic(comp.value, "string", `${where}.value`);
-        if (comp.label !== undefined) validateDynamic(comp.label, "string", `${where}.label`);
-        if (comp.enableDate !== undefined && typeof comp.enableDate !== "boolean") {
-          throw new Error(`${where} (DateTimeInput) enableDate must be a boolean.`);
-        }
-        if (comp.enableTime !== undefined && typeof comp.enableTime !== "boolean") {
-          throw new Error(`${where} (DateTimeInput) enableTime must be a boolean.`);
-        }
-        if (comp.min !== undefined) validateDynamic(comp.min, "string", `${where}.min`);
-        if (comp.max !== undefined) validateDynamic(comp.max, "string", `${where}.max`);
-        break;
-    }
-
+    checkBuiltinComponent(comp, BASIC_COMPONENT_ALLOWED_PROPS[type], where, (c) => validateBasicFields(c, where));
     return comp;
   }
 
@@ -1678,6 +1827,12 @@ export function validateA2uiComponent(raw, index, options = {}) {
 
   // Unknown catalog or unknown component
   if (!allowUnknownComponents) {
+    if (A2UI_BOTKINS_COMPONENTS.has(type)) {
+      throw new Error(
+        `${where} uses Botkins component "${type}" on a surface without the Botkins catalog. ` +
+        `Set "catalogId": "${A2UI_BOTKINS_CATALOG_ID}" on createSurface (or "@catalogId" on this component). ${fieldsHint(type)}`,
+      );
+    }
     throw new Error(
       `${where} uses unsupported component "${type}" in catalog "${effectiveCatalogId}". ` +
       `Supported Basic Catalog components: ${[...A2UI_BASIC_COMPONENTS].join(", ")}; ` +
@@ -1729,6 +1884,61 @@ function validateFunctionResponseBody(body, where) {
   };
 }
 
+/**
+ * A failed check that holds every problem found, not just the first, so a model fixes them all in
+ * one retry. `problems` keeps each message; `message` numbers them.
+ */
+export class A2uiValidationError extends Error {
+  constructor(problems) {
+    const list = problems.flatMap((p) => (p instanceof A2uiValidationError ? p.problems : [String(p?.message ?? p)]));
+    super(formatProblems(list));
+    this.name = "A2uiValidationError";
+    this.problems = list;
+  }
+}
+
+const MAX_REPORTED_PROBLEMS = 40;
+const MAX_PROBLEM_CHARS = 600;
+
+/**
+ * Numbers the problems for the model, capped so a large broken payload cannot flood its context:
+ * each component's field list is said once (later repeats point back to it), each line is cut to
+ * MAX_PROBLEM_CHARS, and past MAX_REPORTED_PROBLEMS only the count of the rest is given.
+ */
+function formatProblems(list) {
+  if (list.length === 1) return list[0];
+  const saidFields = new Set();
+  const lines = list.slice(0, MAX_REPORTED_PROBLEMS).map((problem, i) => {
+    let text = problem.replace(/ (\w+) fields: .*$/, (whole, type) => {
+      if (saidFields.has(type)) return ` (${type} fields above.)`;
+      saidFields.add(type);
+      return whole;
+    });
+    if (text.length > MAX_PROBLEM_CHARS) text = `${text.slice(0, MAX_PROBLEM_CHARS - 1)}…`;
+    return `${i + 1}. ${text}`;
+  });
+  const rest = list.length - lines.length;
+  const more = rest > 0 ? `\n…and ${rest} more like these. Fix the ones above first.` : "";
+  return `${list.length} problems. Fix all of them, then send again:\n${lines.join("\n")}${more}`;
+}
+
+function throwProblems(problems) {
+  if (problems.length) throw new A2uiValidationError(problems);
+}
+
+/** Validates each component, adding every failure to `problems`; returns the components that passed. */
+function validateComponentList(list, options, problems) {
+  const out = [];
+  list.forEach((c, i) => {
+    try {
+      out.push(validateA2uiComponent(c, i, options));
+    } catch (err) {
+      problems.push(err);
+    }
+  });
+  return out;
+}
+
 /** Validates a single A2UI v1.0 agent-to-renderer envelope message. */
 export function validateA2uiMessage(raw, options = {}) {
   if (!isPlainObject(raw)) throw new Error("Each A2UI message must be a JSON object.");
@@ -1737,7 +1947,7 @@ export function validateA2uiMessage(raw, options = {}) {
   }
   const keys = Object.keys(raw).filter((k) => k !== "version");
   if (keys.length !== 1 || !ENVELOPE_KINDS.includes(keys[0])) {
-    throw new Error(`A2UI message must contain "version": "1.0" and exactly one of: ${ENVELOPE_KINDS.join(", ")}.`);
+    throw new Error(`A2UI message must contain "version": "1.0" and exactly one of: ${ENVELOPE_KINDS.join(", ")}. Example: {"version": "1.0", "createSurface": {"surfaceId": "plan", ...}}.`);
   }
   const kind = keys[0];
   const body = raw[kind];
@@ -1746,41 +1956,47 @@ export function validateA2uiMessage(raw, options = {}) {
   const registry = options.registry || buildCatalogRegistry(options.inlineCatalogs || options.extraCatalogs || []);
 
   if (kind === "createSurface") {
+    const problems = [];
     if ("theme" in body) {
-      throw new Error('A2UI v1.0 createSurface must not include "theme" (Botkins styles surfaces with its own theme tokens).');
+      problems.push('A2UI v1.0 createSurface must not include "theme". Remove it: Botkins styles every surface with the app theme.');
     }
     const allowed = new Set(["surfaceId", "catalogId", "sendDataModel", "components", "dataModel", "metadata"]);
     for (const k of Object.keys(body)) {
-      if (!allowed.has(k)) throw new Error(`A2UI createSurface has unknown property "${k}".`);
+      if (k !== "theme" && !allowed.has(k)) problems.push(`A2UI createSurface has unknown property "${k}". Allowed: surfaceId, catalogId, components, dataModel, sendDataModel, metadata.`);
     }
     if (typeof body.surfaceId !== "string" || !body.surfaceId.trim() || body.surfaceId.length > A2UI_LIMITS.maxSurfaceIdLength) {
-      throw new Error(`createSurface.surfaceId must be a non-empty string (max ${A2UI_LIMITS.maxSurfaceIdLength} chars).`);
+      problems.push(`createSurface.surfaceId must be a non-empty string (max ${A2UI_LIMITS.maxSurfaceIdLength} chars).`);
     }
-    if (body.catalogId !== undefined && typeof body.catalogId !== "string") {
-      throw new Error("createSurface.catalogId must be a string.");
-    }
+    const catalogOk = body.catalogId === undefined || typeof body.catalogId === "string";
+    if (!catalogOk) problems.push(`createSurface.catalogId must be a string, for example "${A2UI_BOTKINS_CATALOG_ID}".`);
     if (body.sendDataModel !== undefined && typeof body.sendDataModel !== "boolean") {
-      throw new Error("createSurface.sendDataModel must be a boolean.");
+      problems.push("createSurface.sendDataModel must be true or false.");
     }
     if (body.metadata !== undefined) {
-      if (!isPlainObject(body.metadata)) throw new Error("createSurface.metadata must be an object.");
-      for (const k of Object.keys(body.metadata)) {
-        if (k !== "extensions") throw new Error(`createSurface.metadata has unknown property "${k}".`);
+      try {
+        if (!isPlainObject(body.metadata)) throw new Error("createSurface.metadata must be an object.");
+        for (const k of Object.keys(body.metadata)) {
+          if (k !== "extensions") throw new Error(`createSurface.metadata has unknown property "${k}".`);
+        }
+        validateExtensions(body.metadata.extensions, "createSurface.metadata");
+      } catch (err) {
+        problems.push(err);
       }
-      validateExtensions(body.metadata.extensions, "createSurface.metadata");
     }
-    const surfaceCatalogId = body.catalogId || A2UI_BASIC_CATALOG_ID;
+    // A catalogId of the wrong type still lets the components be checked, against the Basic catalog.
+    const surfaceCatalogId = (catalogOk && body.catalogId) || A2UI_BASIC_CATALOG_ID;
     const compOpts = { ...options, surfaceCatalogId, registry };
     let components;
     if (body.components !== undefined) {
       if (!Array.isArray(body.components) || !body.components.length) {
-        throw new Error("createSurface.components must be a non-empty array when provided.");
+        problems.push("createSurface.components must be a non-empty array when provided.");
+      } else if (body.components.length > A2UI_LIMITS.maxComponents) {
+        problems.push(`createSurface.components exceeds maximum of ${A2UI_LIMITS.maxComponents}.`);
+      } else {
+        components = validateComponentList(body.components, compOpts, problems);
       }
-      if (body.components.length > A2UI_LIMITS.maxComponents) {
-        throw new Error(`createSurface.components exceeds maximum of ${A2UI_LIMITS.maxComponents}.`);
-      }
-      components = body.components.map((c, i) => validateA2uiComponent(c, i, compOpts));
     }
+    throwProblems(problems);
     let dataModel;
     if (body.dataModel !== undefined) {
       if (!isPlainObject(body.dataModel)) throw new Error("createSurface.dataModel must be a JSON object.");
@@ -1804,20 +2020,22 @@ export function validateA2uiMessage(raw, options = {}) {
 
   if (kind === "updateComponents") {
     const allowed = new Set(["surfaceId", "components"]);
+    const problems = [];
     for (const k of Object.keys(body)) {
-      if (!allowed.has(k)) throw new Error(`A2UI updateComponents has unknown property "${k}".`);
+      if (!allowed.has(k)) problems.push(`A2UI updateComponents has unknown property "${k}". Allowed: surfaceId, components.`);
     }
-    if (typeof body.surfaceId !== "string" || !body.surfaceId.trim() || body.surfaceId.length > A2UI_LIMITS.maxSurfaceIdLength) {
-      throw new Error("updateComponents.surfaceId must be a non-empty string.");
-    }
+    const idOk = typeof body.surfaceId === "string" && body.surfaceId.trim() && body.surfaceId.length <= A2UI_LIMITS.maxSurfaceIdLength;
+    if (!idOk) problems.push("updateComponents.surfaceId must be a non-empty string.");
+    let components = [];
     if (!Array.isArray(body.components) || !body.components.length) {
-      throw new Error("updateComponents.components must be a non-empty array.");
+      problems.push("updateComponents.components must be a non-empty array.");
+    } else if (body.components.length > A2UI_LIMITS.maxComponents) {
+      problems.push(`updateComponents.components exceeds maximum of ${A2UI_LIMITS.maxComponents}.`);
+    } else {
+      const surfaceCatalogId = (idOk && options.surfaceCatalogById?.get(body.surfaceId.trim())) || options.surfaceCatalogId || A2UI_BASIC_CATALOG_ID;
+      components = validateComponentList(body.components, { ...options, surfaceCatalogId, registry }, problems);
     }
-    if (body.components.length > A2UI_LIMITS.maxComponents) {
-      throw new Error(`updateComponents.components exceeds maximum of ${A2UI_LIMITS.maxComponents}.`);
-    }
-    const surfaceCatalogId = options.surfaceCatalogById?.get(body.surfaceId.trim()) || options.surfaceCatalogId || A2UI_BASIC_CATALOG_ID;
-    const components = body.components.map((c, i) => validateA2uiComponent(c, i, { ...options, surfaceCatalogId, registry }));
+    throwProblems(problems);
     return {
       version: A2UI_VERSION,
       updateComponents: {
@@ -1829,18 +2047,25 @@ export function validateA2uiMessage(raw, options = {}) {
 
   if (kind === "updateDataModel") {
     const allowed = new Set(["surfaceId", "path", "value"]);
-    for (const k of Object.keys(body)) {
-      if (!allowed.has(k)) throw new Error(`A2UI updateDataModel has unknown property "${k}".`);
+    const problems = [];
+    const unknown = Object.keys(body).filter((k) => !allowed.has(k));
+    if (unknown.length) {
+      const patchLike = unknown.some((k) => k === "op" || k === "ops" || k === "patch");
+      const hint = patchLike
+        ? ' updateDataModel is not JSON Patch: drop "op" and send {"surfaceId", "path": "/pointer", "value"} to set one value (path "/" or no path replaces the whole data model; value null deletes).'
+        : " Allowed: surfaceId, path, value.";
+      problems.push(`A2UI updateDataModel has unknown ${unknown.length === 1 ? "property" : "properties"} ${unknown.map((k) => `"${k}"`).join(", ")}.${hint}`);
     }
     if (typeof body.surfaceId !== "string" || !body.surfaceId.trim() || body.surfaceId.length > A2UI_LIMITS.maxSurfaceIdLength) {
-      throw new Error("updateDataModel.surfaceId must be a non-empty string.");
+      problems.push("updateDataModel.surfaceId must be a non-empty string.");
     }
     if (body.path !== undefined && typeof body.path !== "string") {
-      throw new Error("updateDataModel.path must be a string.");
+      problems.push('updateDataModel.path must be a JSON Pointer string such as "/events".');
     }
     if (!Object.hasOwn(body, "value")) {
-      throw new Error('updateDataModel requires "value" (set null to delete).');
+      problems.push('updateDataModel requires "value" (set null to delete).');
     }
+    throwProblems(problems);
     const value = sanitizeJsonValue(body.value);
     if (byteSize(value) > A2UI_LIMITS.maxDataModelBytes) {
       throw new Error(`updateDataModel.value exceeds ${A2UI_LIMITS.maxDataModelBytes} bytes.`);
@@ -1910,12 +2135,20 @@ export function validateA2uiMessages(messages, options = {}) {
   const registry = options.registry || buildCatalogRegistry(options.inlineCatalogs || options.extraCatalogs || []);
   const surfaceCatalogById = new Map(options.surfaceCatalogById || []);
   const out = [];
-  for (const m of messages) {
+  const problems = [];
+  messages.forEach((m, i) => {
     if (isPlainObject(m?.createSurface) && typeof m.createSurface.surfaceId === "string" && m.createSurface.surfaceId.trim()) {
       surfaceCatalogById.set(m.createSurface.surfaceId.trim(), m.createSurface.catalogId || A2UI_BASIC_CATALOG_ID);
     }
-    out.push(validateA2uiMessage(m, { ...options, registry, surfaceCatalogById }));
-  }
+    try {
+      out.push(validateA2uiMessage(m, { ...options, registry, surfaceCatalogById }));
+    } catch (err) {
+      const where = messages.length > 1 ? `messages[${i}] ` : "";
+      const list = err instanceof A2uiValidationError ? err.problems : [String(err?.message ?? err)];
+      problems.push(...list.map((p) => where + p));
+    }
+  });
+  throwProblems(problems);
   return out;
 }
 
@@ -2861,7 +3094,7 @@ export function validateSurfaceTree(surface, registry = null) {
     byId.set(c.id, c);
   }
   if (!byId.has("root")) {
-    errors.push('Surface must contain a component with id "root".');
+    errors.push('Surface must contain a component with id "root" (the top of the tree, usually a Column).');
   }
 
   const defOf = (c) => {
@@ -2875,7 +3108,7 @@ export function validateSurfaceTree(surface, registry = null) {
     for (const { field, id: targetId } of refs) {
       const target = byId.get(targetId);
       if (!target) {
-        errors.push(`Component "${c.id}" references missing ${field} "${targetId}".`);
+        errors.push(`Component "${c.id}" references missing ${field} "${targetId}". Add a component with "id": "${targetId}" or change the reference.`);
         continue;
       }
       if (parentDef?.allowedChildren && !parentDef.allowedChildren.includes(target.component)) {
@@ -3035,21 +3268,23 @@ export function applyA2uiMessages(existingSurfaces, rawMessages, meta = {}, opti
     }
   }
 
-  // Validate tree integrity for every non-deleted touched surface that was created or had component updates.
+  // Validate tree integrity for every non-deleted touched surface that was created or had component
+  // updates, reporting the problems of all of them together.
+  const treeProblems = [];
   for (const id of touchedIds) {
     const surface = map.get(id);
     if (!surface || surface.deleted) continue;
     if (!surface.components.length) {
-      throw new Error(`Surface "${id}" has no components. Include components with a "root" component.`);
+      treeProblems.push(`Surface "${id}" has no components. Include components with a "root" component.`);
+      continue;
     }
     const treeCheck = validateSurfaceTree(surface, registry);
-    if (!treeCheck.valid) {
-      throw new Error(`Surface "${id}" tree error: ${treeCheck.errors[0]}`);
-    }
+    if (!treeCheck.valid) treeProblems.push(...treeCheck.errors.map((e) => `Surface "${id}" tree error: ${e}`));
     if (byteSize(surface) > A2UI_LIMITS.maxPayloadBytes) {
-      throw new Error(`Surface "${id}" exceeds maximum stored size of ${A2UI_LIMITS.maxPayloadBytes} bytes.`);
+      treeProblems.push(`Surface "${id}" exceeds maximum stored size of ${A2UI_LIMITS.maxPayloadBytes} bytes.`);
     }
   }
+  throwProblems(treeProblems);
 
   return {
     surfaces: map,
