@@ -297,6 +297,11 @@ export function formatDeferredPromptLine(deferredToolsOrFamilies, { mode = "brid
   return line;
 }
 
+export const TOOL_LOADING_VALUES = ["always", "deferred"];
+export const DEFAULT_TOOL_LOADING = "always";
+/** Normalizes the global tool loading setting: existing installs default to `"always"` unless `"deferred"` was explicitly chosen. */
+export const toolLoadingField = (value) => (value === "deferred" ? "deferred" : DEFAULT_TOOL_LOADING);
+
 /**
  * Sanitize per-model tool loading overrides (`{ [modelKey]: "auto" | "all" | "defer" }`).
  */
@@ -344,6 +349,7 @@ export function isSmallOrLocalModel(model, providerId = "") {
  */
 export function resolveDeferralMode({ providerId = "", model = null, settings = null, hasDeferred = false } = {}) {
   if (!hasDeferred) return "all";
+  const globalMode = toolLoadingField(settings?.toolLoading);
   const overrides = normalizeModelToolLoading(settings?.modelToolLoading);
   const modelId = typeof model === "string" ? model : String(model?.model ?? "");
   const source = typeof model === "object" && model ? String(model.source ?? "") : "";
@@ -360,7 +366,10 @@ export function resolveDeferralMode({ providerId = "", model = null, settings = 
     }
   }
   if (override === "all") return "all";
-  if (override !== "defer" && isSmallOrLocalModel(model, providerId)) return "all";
+  if (override !== "defer") {
+    if (globalMode !== "deferred") return "all";
+    if (isSmallOrLocalModel(model, providerId)) return "all";
+  }
 
   // Claude-plan gateway turns (Copilot, Pi, OMP -> Botkins Claude gateway -> Claude Code) use
   // cache-safe `defer_loading: true` + client-side `tool_search` returning `tool_reference` blocks

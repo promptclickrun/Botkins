@@ -306,3 +306,15 @@ test("the demo computer defaults toolCallTimeoutMinutes to 15 and allows off (0)
   await assert.rejects(backend.call("setPreferences", [{ toolCallTimeoutMinutes: 241 }]));
   await assert.rejects(backend.call("setPreferences", [{ toolCallTimeoutMinutes: "15" }]));
 });
+
+test("the demo computer defaults toolLoading to always and accepts only always or deferred", async () => {
+  const backend = new MockBackend();
+  assert.equal(backend.state.settings.toolLoading, "always");
+  await backend.call("setPreferences", [{ toolLoading: "deferred" }]);
+  assert.equal(backend.state.settings.toolLoading, "deferred");
+  await backend.call("setPreferences", [{ toolLoading: "always" }]);
+  assert.equal(backend.state.settings.toolLoading, "always");
+  await assert.rejects(backend.call("setPreferences", [{ toolLoading: "all" }]));
+  await assert.rejects(backend.call("setPreferences", [{ toolLoading: true }]));
+});
+

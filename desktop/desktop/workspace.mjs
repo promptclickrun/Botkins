@@ -87,6 +87,7 @@ import {
   sidebarField,
   toolCallTimeoutField,
   TOOL_CALL_TIMEOUT_DEFAULT,
+  toolLoadingField,
   validateSelection,
   providersField,
 } from "./preferences.mjs";
@@ -461,6 +462,8 @@ export class Workspace {
     } catch {
       this.state.settings.toolCallTimeoutMinutes = TOOL_CALL_TIMEOUT_DEFAULT;
     }
+    // Migrate existing installs to Always unless Deferred was explicitly chosen.
+    this.state.settings.toolLoading = toolLoadingField(this.state.settings.toolLoading);
     // Match older work rows to their original prompts once, including failed turns with no assistant message.
     for (const chat of this.state.chats) {
       if (chat.main) continue; // Main chats have always recorded run ids when appending each turn.
@@ -982,7 +985,7 @@ export class Workspace {
     if (patch && Object.hasOwn(patch, "tasksCreatorReviewExisting") && patch.tasksCreatorReviewExisting === true) {
       this.tasks?.applyCreatorReviewMigration(true);
     }
-    if (patch && Object.hasOwn(patch, "modelToolLoading")) {
+    if (patch && (Object.hasOwn(patch, "modelToolLoading") || Object.hasOwn(patch, "toolLoading"))) {
       this.sessionPrompts?.staleWhere(() => true);
     }
     this.save();

@@ -568,3 +568,18 @@ test("preferences: toolCallTimeoutMinutes takes off or 1 to 240 minutes", { skip
   }
   assert.equal(workspace.state.settings.toolCallTimeoutMinutes, 0);
 });
+
+test("preferences: toolLoading defaults to always and switches between always and deferred", { skip }, async (t) => {
+  const { botkins, workspace } = await service(t);
+  assert.deepEqual((await botkins(["preferences", "show", "toolLoading", "--json"])).json(), { toolLoading: "always" });
+  assert.equal((await botkins(["preferences", "set", "toolLoading", "deferred"])).exit, 0);
+  assert.equal(workspace.state.settings.toolLoading, "deferred");
+  assert.deepEqual((await botkins(["preferences", "show", "toolLoading", "--json"])).json(), { toolLoading: "deferred" });
+  assert.equal((await botkins(["preferences", "set", "toolLoading", "always"])).exit, 0);
+  assert.equal(workspace.state.settings.toolLoading, "always");
+  const refused = await botkins(["preferences", "set", "toolLoading", "eager"]);
+  assert.notEqual(refused.exit, 0);
+  assert.match(refused.err, /toolLoading takes one of always, deferred/);
+  assert.equal(workspace.state.settings.toolLoading, "always");
+});
+

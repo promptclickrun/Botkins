@@ -46,7 +46,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } fr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ClaudeRelay } from "./claude-relay.mjs";
-import { extractToolReferences, isSearchToolName, isServerTool } from "./claude-defer.mjs";
+import { extractToolReferences, isAnthropicToolSearch, isSearchToolName, isServerTool } from "./claude-defer.mjs";
 import { createInterface } from "node:readline";
 
 /** The name Claude Code knows the runtime's tools under: "mcp__botkins__<tool>". */
@@ -148,7 +148,7 @@ export function toolSchema(schema) {
  * and materializes `tool_reference` blocks from client-side `tool_search` results (strictly
  * validated against `availableTools` so Anthropic never rejects a missing tool reference).
  */
-export function frames(messages, names = toolNames([]), { availableTools = null } = {}) {
+export function frames(messages, names = toolNames([]), { availableTools = null, allowToolReferences = true } = {}) {
   const list = Array.isArray(messages) ? messages : [];
   const searchToolUseIds = new Set();
   for (const message of list) {
@@ -163,6 +163,29 @@ export function frames(messages, names = toolNames([]), { availableTools = null 
   const normalizeToolResult = (block) => {
     const content = block.content;
     if (Array.isArray(content) && content.some((sub) => sub && typeof sub === "object" && sub.type === "tool_reference")) {
+      // When deferral is off, downgrade historical tool_reference blocks to plain text so Anthropic never rejects them with HTTP 400.
+      if (!allowToolReferences) {
+        const textBlocks = [];
+        for (const sub of content) {
+          if (!sub || typeof sub !== "object") continue;
+          const { cache_control: _c, ...clean } = sub;
+          if (clean.type === "tool_reference") {
+            const rawName =
+              typeof clean.tool_name === "string"
+                ? clean.tool_name.startsWith(PREFIX)
+                  ? names.original(clean.tool_name)
+                  : clean.tool_name
+                : "";
+            if (rawName) textBlocks.push({ type: "text", text: `[Tool loaded: ${rawName}]` });
+          } else {
+            textBlocks.push(clean);
+          }
+        }
+        return {
+          ...block,
+          content: textBlocks.length ? textBlocks : [{ type: "text", text: "[Tools loaded]" }],
+        };
+      }
       // Anthropic rejects `tool_result.content` that mixes `tool_reference` with `text` or other blocks
       // (`400 Tool definitions/code execution functions cannot be mixed with other content`).
       const validRefs = [];
@@ -186,7 +209,7 @@ export function frames(messages, names = toolNames([]), { availableTools = null 
           : [{ type: "text", text: "[No matching tools available]" }],
       };
     }
-    if (typeof block.tool_use_id === "string" && searchToolUseIds.has(block.tool_use_id) && block.is_error !== true) {
+    if (allowToolReferences && typeof block.tool_use_id === "string" && searchToolUseIds.has(block.tool_use_id) && block.is_error !== true) {
       const refs = extractToolReferences(content).filter((name) => !availableTools || availableTools.has(name));
       if (refs.length) {
         // Pure `tool_reference` array only: Anthropic forbids mixing text and `tool_reference` in one `tool_result`.
@@ -876,7 +899,8 @@ export async function claudeTurn(body, { file, fastMode, env, cwd, bridge, emit,
   const tools = listedTools(body.tools, names);
   const serverTools = serverToolsOf(body.tools);
   const availableTools = new Set(tools.map((tool) => names.original(PREFIX + tool.name)));
-  const turns = frames(body.messages, names, { availableTools });
+  const allowToolReferences = tools.some((tool) => tool.defer_loading === true) || serverTools.some(isAnthropicToolSearch);
+  const turns = frames(body.messages, names, { availableTools, allowToolReferences });
   const queried = turns.at(-1).message.content;
   const toolReferences = collectToolReferenceResults(turns);
   const relayOpts = toolReferences.size ? { toolReferences } : undefined;

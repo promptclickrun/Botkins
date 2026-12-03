@@ -645,6 +645,7 @@ test("automatic Link deferred setting still enforces unattended, non-owner, chan
   });
 
   // Connect Link so payments is automatically set to "deferred" at host level.
+  ws.setPreferences({ toolLoading: "deferred" });
   const started = await ws.linkWallet.startConnect();
   const polled = await ws.linkWallet.pollConnect(started.id);
   assert.equal(polled.status, "connected");

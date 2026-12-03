@@ -3719,6 +3719,8 @@ export type Preferences = {
   longPromptCache?: boolean;
   /** Stop a tool that runs longer than this many minutes without progress (default 15, 0 = off). Missing on an older computer. */
   toolCallTimeoutMinutes?: number;
+  /** How allowed tools load on each turn: "always" (default, all allowed tools up front) or "deferred" (on-demand tools behind tool_search). Missing on an older computer. */
+  toolLoading?: "always" | "deferred";
   /**
    * Turns between a chat's summaries into a new title, on the Default routines model: 5 to 30, or 0
    * for off (desktop/summaries.mjs). Missing on an older computer.

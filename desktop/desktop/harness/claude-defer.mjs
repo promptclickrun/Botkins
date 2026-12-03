@@ -464,13 +464,28 @@ export class ClaudeDeferralRegistry {
     const policy = entry?.policy ?? null;
     const enabled = policy ? policy.enabled : this.defaultEnabled;
     if (!enabled) {
-      if (entry && (entry.toolUsage || entry.initialToolUsage)) {
-        entry.toolUsage = null;
-        entry.initialToolUsage = null;
-        this.notifyToolUsage(entry.key, null);
+      if (entry) {
+        entry.active = false;
+        entry.liveDeferred.clear();
+        if (entry.toolUsage || entry.initialToolUsage) {
+          entry.toolUsage = null;
+          entry.initialToolUsage = null;
+          this.notifyToolUsage(entry.key, null);
+        }
       }
+      const hadDeferFlag = incoming.some((tool) => !isServerTool(tool) && typeof tool?.defer_loading === "boolean");
+      const outBody = hadDeferFlag
+        ? {
+            ...body,
+            tools: incoming.map((tool) => {
+              if (!tool || typeof tool !== "object" || isServerTool(tool) || typeof tool.defer_loading !== "boolean") return tool;
+              const { defer_loading: _defer, ...rest } = tool;
+              return rest;
+            }),
+          }
+        : body;
       return {
-        body,
+        body: outBody,
         active: false,
         eagerCount: customIncoming.length,
         deferredCount: 0,
