@@ -47,6 +47,26 @@ export function uploadDraft({ version, names, local, notes, run }) {
   run(process.execPath, ["scripts/check-release.mjs", version]);
 }
 
+// The standalone package commands each build dist first. A full release builds it once from the
+// validated tag and hands the same dist to all three packagers, which then skip their own build.
+export function packageRelease({ root, version, commit, resume, run }) {
+  const out = join(root, "release", version);
+  const receipt = join(root, "release", ".built-" + version);
+  if (resume) {
+    if (!existsSync(receipt) || readFileSync(receipt, "utf8") !== commit) throw Error("Finish packaging this tagged commit before resuming its upload.");
+    return;
+  }
+  if (existsSync(out)) throw Error("This version already has build output. Resume its completed build or use a fresh checkout.");
+  // package-windows.mjs and package-linux.mjs run `npm ci` through the npm that started this run.
+  if (!process.env.npm_execpath) throw Error("Start the release with npm run release.");
+  rmSync(join(root, "dist"), { recursive: true, force: true });
+  run("npm", ["run", "build"]);
+  run(process.execPath, [join(root, "node_modules/electron-builder/cli.js"), "--mac", "zip", "--arm64", "--publish", "never"]);
+  run(process.execPath, [join(root, "scripts/package-windows.mjs")]);
+  run(process.execPath, [join(root, "scripts/package-linux.mjs")]);
+  writeFileSync(receipt, commit);
+}
+
 function verifyDesktopSignatures(files, version) {
   const temp = mkdtempSync(join(tmpdir(), "botkins-verify-desktop-"));
   try {
@@ -92,16 +112,7 @@ async function main() {
 
   if (existingDraft("v" + version, run) && !values.resume) throw Error("A draft already exists. Resume its original build.");
   const out = join(root, "release", version);
-  const receipt = join(root, "release", ".built-" + version);
-  if (values.resume) {
-    if (!existsSync(receipt) || readFileSync(receipt, "utf8") !== commit) throw Error("Finish packaging this tagged commit before resuming its upload.");
-  } else {
-    if (existsSync(out)) throw Error("This version already has build output. Resume its completed build or use a fresh checkout.");
-    run("npm", ["run", "package", "--", "--mac", "zip", "--arm64"]);
-    run("npm", ["run", "package:windows"]);
-    run("npm", ["run", "package:linux"]);
-    writeFileSync(receipt, commit);
-  }
+  packageRelease({ root, version, commit, resume: values.resume, run });
   const local = await readFolders([out, join(out, "windows"), join(out, "linux")]);
   const problems = checkRelease({ version, ...local });
   if (problems.length) throw Error(problems.join("\n"));
