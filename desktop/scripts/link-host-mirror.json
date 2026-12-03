@@ -4,6 +4,8 @@
     "README.md",
     "VOICE.md",
     "a2ui-botkins-catalog.json",
+    "a2ui-prompt.d.mts",
+    "a2ui-prompt.mjs",
     "a2ui-recipe.d.mts",
     "a2ui-recipe.mjs",
     "a2ui.d.mts",

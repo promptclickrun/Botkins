@@ -1929,7 +1929,7 @@ function ChatViewBody({
                   <Clock size={14} />
                   <span className="queued-text">
                     <small>Queued</small>
-                    {q.text}
+                    {isAnswerReceipt({ role: "user", text: q.text }) ? answerReceiptLabel(q) : q.text}
                     {!!q.attachments?.length && (
                       <small>
                         {" "}

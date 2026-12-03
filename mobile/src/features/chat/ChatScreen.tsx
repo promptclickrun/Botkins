@@ -55,7 +55,7 @@ import { closed, sessionTodos, todoLabel, TRANSFER_TODOS } from "../../../link-h
 import { TodoList } from "./TodoList";
 import { latestTurn } from "./helpers";
 import { AgentMessageRail } from "./AgentMessageRail";
-import { isAgentMessage, isAnswerReceipt } from "./agentRailModel";
+import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import { CrewCard } from "./CrewCard";
 import { LiveTurn, TurnText, WorkPart } from "./LiveTurn";
 import { CAPSULE, StatusCapsule } from "./StatusCapsule";
@@ -303,7 +303,7 @@ function Queued({ chatId, items, steerable, working }: { chatId: string; items: 
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space.lg, gap: space.sm }}>
       {items.map((item) => {
-        const label = isA2uiProtocolPrompt({ role: "user", text: item.text }) ? "Card response" : item.text;
+        const label = isA2uiProtocolPrompt({ role: "user", text: item.text }) ? "Card response" : isAnswerReceipt({ role: "user", text: item.text }) ? answerReceiptLabel(item) : item.text;
         const actionLabel = queuedActionLabel(working, steerable, item);
         const inner = (
           <>
