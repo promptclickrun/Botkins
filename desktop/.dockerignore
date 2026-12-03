@@ -10,6 +10,9 @@ test-results
 .env.*
 coverage
 docs/screens
+# The checkout's test suite, which the display driver and stand-in phones run from the checkout;
+# anchored so only the top-level tree is left out of the workspace image's `COPY . .`.
+/test
 userdata
 Dockerfile*
 docker-compose*.yml
