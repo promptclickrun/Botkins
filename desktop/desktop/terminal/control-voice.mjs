@@ -103,6 +103,23 @@ export function voiceApi({ workspace, handlers }) {
       await handlers.setVoiceKey(wanted, key === null ? null : key);
       return { provider: wanted, hasKey: await hasKey(wanted) };
     },
+    /** The local speech models: size, license, whether this computer runs them, installed, and any download's progress. */
+    "voice.models.list": () => handlers.localVoiceModels(),
+    /** Starts or resumes a model's download from its pinned files. Answers { jobId } at once. */
+    "voice.models.install": ([id]) => {
+      if (typeof id !== "string" || !id) throw bad("Name the model, such as phonon-31m-en.");
+      return handlers.installLocalVoiceModel(id);
+    },
+    "voice.models.cancel": ([id]) => {
+      if (typeof id !== "string" || !id) throw bad("Name the model.");
+      return handlers.cancelLocalVoiceModel(id);
+    },
+    /** Deletes a model's files. The command line asks first. */
+    "voice.models.remove": ([id, options]) => {
+      if (typeof id !== "string" || !id) throw bad("Name the model.");
+      if (options?.agreed !== true) throw bad("Removing a model deletes its files. Show that to the person and give `{ \"agreed\": true }` (on the command line, `botkins voice models remove " + id + " --yes`).", "NEEDS_YES");
+      return handlers.removeLocalVoiceModel(id);
+    },
   };
 }
 

@@ -8,6 +8,7 @@ import { formatGeminiCloseError, GeminiLiveSession, openAiManualTurn, usesOpenAi
 import { botDeviceVoices } from "./botVoice";
 import type { WorkingLevel } from "./shared/workingSound";
 import { workingLevel, workingSound } from "./workingSound";
+import { encodeWav, STT_RATE } from "../desktop/link/wav.mjs";
 
 const api = window.botkins;
 
@@ -264,6 +265,28 @@ export async function previewLiveVoice(
   }
 }
 
+/** Plays audio that came from the computer (a model's sample), stopping whatever else plays; tracked by `key` like readAloud. */
+export async function playClip(key: string, load: () => Promise<{ audio: Uint8Array; format: "mp3" | "wav" }>) {
+  const same = reading.get().key === key;
+  stopReading();
+  if (same) return;
+  const mine = ++generation;
+  reading.set({ key, error: "", errorKey: null });
+  const finish = (error = "") => {
+    if (mine !== generation) return;
+    stopCurrent = null;
+    reading.set({ key: null, error, errorKey: error ? key : null });
+  };
+  try {
+    const clip = await load();
+    if (mine !== generation) return;
+    await playAudioBytes(clip.audio, clip.format, mine);
+    finish();
+  } catch (e) {
+    finish(voiceError(e));
+  }
+}
+
 async function playAudioBytes(bytes: Uint8Array, format: "mp3" | "wav", mine: number) {
   const audio = new Audio();
   const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: format === "mp3" ? "audio/mpeg" : "audio/wav" }));
@@ -459,6 +482,29 @@ async function previewCodexWebRtc(options: { voice?: string; botId?: string; tex
 }
 
 // ── Recording (dictation through a provider) ────────────────────────────────────────────────────
+
+/**
+ * A recording as the 16 kHz mono 16-bit WAV that local speech to text takes. The window records
+ * WebM, which only cloud providers read: Chromium decodes it, an offline context resamples it, and
+ * the shared writer (desktop/link/wav.mjs) wraps it.
+ */
+export async function toSttWav(bytes: Uint8Array): Promise<Uint8Array> {
+  const decoder = new AudioContext();
+  let decoded: AudioBuffer;
+  try {
+    decoded = await decoder.decodeAudioData(bytes.slice().buffer);
+  } finally {
+    void decoder.close();
+  }
+  const frames = Math.max(1, Math.ceil(decoded.duration * STT_RATE));
+  const offline = new OfflineAudioContext(1, frames, STT_RATE);
+  const source = offline.createBufferSource();
+  source.buffer = decoded;
+  source.connect(offline.destination);
+  source.start();
+  const rendered = await offline.startRendering();
+  return encodeWav(rendered.getChannelData(0), STT_RATE);
+}
 
 /** Audio from the microphone, for transcribe(). Shows how loud it is while it records. */
 export class Recorder {

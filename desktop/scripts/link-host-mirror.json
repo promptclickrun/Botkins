@@ -90,6 +90,8 @@
     "video.mjs",
     "voice-history.mjs",
     "voice.mjs",
+    "wav.d.mts",
+    "wav.mjs",
     "vendor/qrcode.mjs"
   ],
   "excluded": {

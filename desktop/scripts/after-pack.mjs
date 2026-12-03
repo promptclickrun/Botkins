@@ -1,7 +1,9 @@
 // electron-builder afterPack hook: stages the checksum-verified pinned MIT cua-driver binary
-// into the packaged app's resources/cua-driver folder before signing & notarization.
+// into the packaged app's resources/cua-driver folder, and the pinned Phonon runtime (ptts) into
+// resources/ptts, before signing & notarization (both sit outside the ASAR).
 import { join } from "node:path";
 import { stageCuaDriver } from "./cua-driver.mjs";
+import { stagePtts } from "./ptts.mjs";
 
 const ARCH_NAMES = {
   0: "ia32",
@@ -26,13 +28,15 @@ function resourcesDirFor(context) {
 }
 
 export default async function afterPack(context) {
+  const platform = context.electronPlatformName;
+  const arch = archName(context.arch);
+  const targetArch = platform === "darwin" && arch === "universal" ? "arm64" : arch;
+  if (process.env.BOTKINS_SKIP_PTTS_DOWNLOAD === "1") console.log("Skipping ptts bundling (BOTKINS_SKIP_PTTS_DOWNLOAD=1).");
+  else await stagePtts({ platform, arch: targetArch, destDir: join(resourcesDirFor(context), "ptts"), log: console.log });
   if (process.env.BOTKINS_SKIP_CUA_DRIVER_DOWNLOAD === "1") {
     console.log("Skipping cua-driver bundling (BOTKINS_SKIP_CUA_DRIVER_DOWNLOAD=1).");
     return;
   }
-  const platform = context.electronPlatformName;
-  const arch = archName(context.arch);
-  const targetArch = platform === "darwin" && arch === "universal" ? "arm64" : arch;
   const destDir = join(resourcesDirFor(context), "cua-driver");
   await stageCuaDriver({
     platform,

@@ -172,6 +172,11 @@ COPY design/botkins-kit/customize.js ./design/botkins-kit/customize.js
 COPY design/botkins-kit/motion ./design/botkins-kit/motion
 COPY design/botkins-kit/avatars ./design/botkins-kit/avatars
 COPY install/botkins ./bin/botkins
+COPY scripts/ptts.mjs ./scripts/ptts.mjs
+# The pinned Phonon runtime for local reading voices (desktop/speech/ptts-bundle.mjs), checked against
+# its SHA-256. No model is in the image: the person installs one in Settings.
+RUN BOTKINS_PTTS_CACHE=/tmp/ptts node scripts/ptts.mjs linux "$(node -p process.arch)" /opt/botkins/vendor/ptts \
+  && rm -rf /tmp/ptts scripts
 
 RUN groupadd --system --gid 10001 botkins \
   && useradd --system --uid 10001 --gid 10001 --create-home --home-dir /var/lib/botkins/home --shell /usr/sbin/nologin botkins \

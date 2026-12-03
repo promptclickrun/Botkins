@@ -95,6 +95,7 @@ import { SavedCredentials, trialToolDirs } from "./savedcredentials.mjs";
 import { forgetChatPeople, teamHandlers } from "./team-ipc.mjs";
 import { chatSectionHandlers, withOwnerChatSections } from "./chat-sections-ipc.mjs";
 import { phoneSignIns } from "./phone-signin.mjs";
+import { LocalSpeech } from "./speech/local-speech.mjs";
 
 /**
  * How a trial run's Copilot runtime signs in to GitHub without the keychain: with the token in
@@ -518,6 +519,14 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     fetchImpl: (url, init) => host.fetch(url, init),
   });
   workspace.recipeMarket = recipeMarket;
+  // Local speech models (desktop/desktop/speech/): installed from pinned files, run by the bundled ptts.
+  // A change (a download's progress, an install, a removal) resends the voice settings to the window and phones.
+  const localSpeech = new LocalSpeech({
+    dataDir,
+    fetcher: (url, init) => host.fetch(url, init),
+    changed: () => notify("voice"),
+    log: (line) => console.log(line),
+  });
   const handlers = {
     pickSkillUpload: async () => {
       const paths = await host.dialogs.open({title: "Upload skill", properties: ["openFile"], filters: [{ name: "Skills", extensions: ["md", "zip"] }]});
@@ -1510,6 +1519,15 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     voiceOptions: (kind, provider, model) => voiceDesk.options(kind, provider, model),
     transcribe: (bytes, format, language) => voiceDesk.transcribe(bytes, format, language),
     speak: (text, options) => voiceDesk.speak(text, options ?? {}),
+    // Settings › Voice › Local models: the same calls a phone makes (link.voice.models.*).
+    localVoiceModels: () => localSpeech.store.list(),
+    installLocalVoiceModel: (id) => localSpeech.store.install(String(id ?? "")),
+    cancelLocalVoiceModel: (id) => localSpeech.store.cancel(String(id ?? "")),
+    removeLocalVoiceModel: (id) => localSpeech.store.remove(String(id ?? "")),
+    previewLocalVoiceModel: async (id, options) => {
+      const made = await localSpeech.preview(String(id ?? ""), options ?? {});
+      return { audio: new Uint8Array(made.audio), format: made.format, source: made.source };
+    },
     previewLiveVoice: async (options = {}) => {
       if (options?.prepare) return void host.window.peerToPeer(true);
       if (options?.stop) {
@@ -1673,8 +1691,21 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       finishMcpSignIn: (serverId, address) => phoneSignIn.finish(serverId, String(address ?? "")),
     },
     screen: screens,
-    // The app's own speech helpers for voice.mjs (desktop/link/VOICE.md). No local engine yet.
-    voice: { ...(codexVoice && { codex: codexVoice }) },
+    // The app's own speech helpers for voice.mjs (desktop/link/VOICE.md): local models run by the
+    // bundled ptts (`local`), their install and preview (`localModels`), and Codex live voice.
+    voice: {
+      local: localSpeech,
+      localModels: {
+        list: () => localSpeech.store.list(),
+        plan: (id) => localSpeech.store.plan(id),
+        install: (id) => localSpeech.store.install(id),
+        status: (jobId) => localSpeech.store.status(jobId),
+        cancel: (id) => localSpeech.store.cancel(id),
+        remove: (id) => localSpeech.store.remove(id),
+        preview: (id, options) => localSpeech.preview(id, options),
+      },
+      ...(codexVoice && { codex: codexVoice }),
+    },
   };
   // The port the link listens on instead of its saved one: the host's own choice (0 is any free
   // port, which tests use), else BOTKINS_LINK_PORT, so a trial run never takes the installed app's.

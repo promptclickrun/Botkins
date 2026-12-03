@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, AudioLines, Check, KeyRound, Mic, Play, Square, Volume2, type LucideIcon } from "lucide-react";
+import { ArrowLeft, AudioLines, Check, Cpu, KeyRound, Mic, Play, Square, Volume2, type LucideIcon } from "lucide-react";
 import { Slider } from "glisse";
-import type { DeskVoiceSettings, LiveProvider, SttProvider, State, TtsProvider, VoiceKeyProvider, VoiceOptions, VoicePatch } from "./types";
+import type { DeskVoiceSettings, LiveProvider, LocalVoiceModel, SttProvider, State, TtsProvider, VoiceKeyProvider, VoiceOptions, VoicePatch } from "./types";
 import { Group, Row, SwitchRow, errorText } from "./SettingsRows";
 import { stopCancel } from "./SkillsSettings";
 import { DEFAULT_WORKING_LEVEL, WORKING_LEVEL_NAMES, WORKING_LEVELS, type WorkingLevel } from "./shared/workingSound";
 import { Choices } from "./Preferences";
 import { canPreviewLiveProvider, previewLiveVoice, readAloud, stopReading, systemVoices, useReading } from "./voice";
 import { providerLack } from "./botVoice";
+import { LocalVoiceModels } from "./LocalVoiceModels";
 import "./voice.css";
 
 const api = window.botkins;
@@ -39,8 +40,13 @@ const LIVE: { id: LiveProvider | ""; name: string }[] = [
 ];
 const NAMES: Record<VoiceKeyProvider, string> = { openai: "OpenAI", azure: "Azure", elevenlabs: "ElevenLabs", gemini: "Gemini", custom: "Your own server" };
 const SAMPLE = "Hello. This is how Botkins reads replies aloud.";
-const LOCAL_NOTE = "Not available yet. For a local speech server such as Whisper or Piper, use Your own server.";
-type VoicePage = "overview" | "dictation" | "reading" | "live" | "keys";
+const LOCAL_NOTE = "Runs on this computer with no key, and nothing leaves it. Install a model under Local models.";
+/** The local provider, labelled "(install a model first)" until one of that kind is installed. */
+function localOption<T extends { id: string; name: string }>(list: T[], s: DeskVoiceSettings, kind: "stt" | "tts") {
+  const ready = s.providers.local.models.some((m) => m.kind === kind && m.installed);
+  return list.map((p) => (p.id === "local" && !ready ? { ...p, name: p.name + " (install a model first)" } : p));
+}
+type VoicePage = "overview" | "dictation" | "reading" | "live" | "keys" | "local";
 type LiveInput = "live" | "ptt";
 const LIVE_INPUT_KEY = "botkins.liveInput";
 const LIVE_INPUTS: { id: LiveInput; name: string }[] = [
@@ -297,6 +303,15 @@ export default function VoiceSettings({ state }: { state: State }) {
   const [deviceVoices, setDeviceVoices] = useState<{ id: string; name: string }[]>([]);
   const reading = useReading();
   useEffect(() => () => stopReading(), [page]);
+  // Local models: read on their own page, so a download's progress moves without reloading everything.
+  const [localModels, setLocalModels] = useState<LocalVoiceModel[]>();
+  const refreshLocal = () => {
+    void api.localVoiceModels().then(setLocalModels, () => {});
+    void api.voiceSettings().then(setS, () => {});
+  };
+  useEffect(() => {
+    if (page === "local") refreshLocal();
+  }, [page]);
   const load = () =>
     api
       .voiceSettings()
@@ -402,6 +417,8 @@ export default function VoiceSettings({ state }: { state: State }) {
     : s.live.provider === "codex" && !codex.signedIn
       ? "Sign in under Model providers"
       : keyNote(s, s.live.provider, "live") || (liveInput === "ptt" ? "Push to talk" : "Live conversation");
+  const localCount = s.providers.local.models.filter((m) => m.installed).length;
+  if (page === "local") return <LocalVoiceModels models={localModels ?? s.providers.local.models} back={() => setPage("overview")} refresh={refreshLocal} />;
   const goKeys = (provider: VoiceKeyProvider) => {
     setKeysFocus(provider);
     setPage("keys");
@@ -419,6 +436,9 @@ export default function VoiceSettings({ state }: { state: State }) {
         <p className="set-foot voice-note">Saved on this computer, for every phone.</p>
         <Group>
           <VoiceFeatureRow icon={KeyRound} title="Keys and servers" value={keyCount === 0 ? "None" : keyCount + (keyCount === 1 ? " key" : " keys")} subtitle="Kept on this computer" onClick={() => setPage("keys")} />
+          {s.providers.local.available && (
+            <VoiceFeatureRow icon={Cpu} title="Local models" value={localCount === 0 ? "None" : localCount + " installed"} subtitle="Speech that runs on this computer" onClick={() => setPage("local")} />
+          )}
         </Group>
       </div>
     );
@@ -444,8 +464,8 @@ export default function VoiceSettings({ state }: { state: State }) {
           label="Speech to text"
           help={dictationHelp}
           value={s.stt.provider}
-          options={STT.map((p) => (p.id === "local" ? { ...p, name: p.name + " (not available yet)" } : p))}
-          disabledIds={s.providers.local.available ? [] : ["local"]}
+          options={localOption(STT, s, "stt")}
+          disabledIds={s.providers.local.models.some((m) => m.kind === "stt" && m.installed) ? [] : ["local"]}
           empty={null}
           change={(provider) => void change({ stt: { provider: provider as SttProvider } }).catch(() => {})}
         />
@@ -477,8 +497,8 @@ export default function VoiceSettings({ state }: { state: State }) {
           label="Text to speech"
           help={readingHelp}
           value={s.tts.provider}
-          options={TTS.map((p) => (p.id === "local" ? { ...p, name: p.name + " (not available yet)" } : p))}
-          disabledIds={s.providers.local.available ? [] : ["local"]}
+          options={localOption(TTS, s, "tts")}
+          disabledIds={s.providers.local.models.some((m) => m.kind === "tts" && m.installed) ? [] : ["local"]}
           empty={null}
           change={(provider) => void change({ tts: { provider: provider as TtsProvider } }).catch(() => {})}
         />

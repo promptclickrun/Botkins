@@ -2760,7 +2760,27 @@ export type BotVoice = {
 };
 export type WorkingLevel = "off" | "subtle" | "normal";
 export type VoiceKeyProvider = "openai" | "azure" | "elevenlabs" | "gemini" | "custom";
-export type LocalVoiceModel = { id: string; name: string; kind: "stt" | "tts"; installed: boolean; sizeMB?: number; voices?: { id: string; name: string }[] };
+export type LocalVoiceModel = {
+  id: string;
+  name: string;
+  kind: "stt" | "tts";
+  installed: boolean;
+  sizeMB?: number;
+  voices?: { id: string; name: string; language?: string }[];
+  /** With "local-voice-models-v1": what Settings › Voice › Local models shows. */
+  detail?: string;
+  license?: string;
+  licenseUrl?: string;
+  attribution?: string;
+  languages?: string[];
+  sizeBytes?: number;
+  /** The computer can run it (its engine is bundled for that OS and CPU). */
+  supported?: boolean;
+  preview?: boolean;
+  minPhoneRamMB?: number;
+  /** A download that is running or failed; it moves with each new `voice` part. */
+  job?: { id: string; state: "downloading" | "failed" | "done" | "canceled"; received: number; total: number; error?: string };
+};
 export type VoiceSettings = {
   /** "device" is the phone's or the computer's own speech, and the default. */
   stt: { provider: SttProvider; model?: string; language?: string };
@@ -3511,6 +3531,16 @@ export type Calls = {
   "link.voice.transcribe"(input: { audio: string; format: "wav" | "m4a" | "mp3" | "webm"; language?: string }): { text: string };
   /** Text to speech on the computer's provider: base64 audio to play. At most 4,000 characters; split long text by sentence. */
   "link.voice.speak"(input: { text: string; voice?: string; speed?: number; botId?: string }): { audio: string; format: "mp3" | "wav" };
+  /** Local speech models ("local-voice-models-v1"). Install, cancel and remove are the owner's. */
+  "link.voice.models.list"(): LocalVoiceModel[];
+  "link.voice.models.plan"(id: string): { id: string; name: string; sizeBytes: number; destination: string; license: string; files: number; supported: boolean };
+  /** Starts or resumes a download; progress is in the `voice` part (providers.local.models[].job). */
+  "link.voice.models.install"(id: string): { jobId: string | null; installed?: boolean };
+  "link.voice.models.status"(jobId: string): { jobId: string; model?: string; state: string; received?: number; total?: number; error?: string };
+  "link.voice.models.cancel"(id: string): { canceled: boolean };
+  "link.voice.models.remove"(id: string): { removed: boolean };
+  /** base64 WAV: the verified sample before install, live synthesis after. */
+  "link.voice.models.preview"(id: string, options?: { voice?: string }): { audio: string; format: "wav"; source: "sample" | "live" };
   /** Sets up a live voice session for a chat with a bot. `sdp` is this phone's WebRTC offer, for the providers that use WebRTC. */
   /**
    * `context` is what the phone says about itself for the voice: roughly where the person is, only

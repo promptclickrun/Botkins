@@ -83,10 +83,15 @@ function verifyDesktopSignatures(files, version) {
       throw Error("Unexpected upstream embedded.provisionprofile inside bundled CuaDriver.app.");
     }
     run("codesign", ["--verify", "--deep", "--strict", cuaApp]);
-    run("unzip", ["-q", files.get("Botkins-" + version + "-win.zip"), "Botkins.exe", "resources/cua-driver/cua-driver.exe", "-d", temp]);
+    // The Phonon runtime for local reading voices: signed with the app, like every Mach-O in Resources.
+    const ptts = join(app, "Contents", "Resources", "ptts", "ptts");
+    if (!existsSync(ptts)) throw Error("Missing bundled ptts inside Botkins.app.");
+    run("codesign", ["--verify", "--strict", ptts]);
+    run("unzip", ["-q", files.get("Botkins-" + version + "-win.zip"), "Botkins.exe", "resources/cua-driver/cua-driver.exe", "resources/ptts/ptts.exe", "-d", temp]);
     if (!existsSync(join(temp, "resources", "cua-driver", "cua-driver.exe"))) {
       throw Error("Missing bundled cua-driver.exe in Windows zip.");
     }
+    if (!existsSync(join(temp, "resources", "ptts", "ptts.exe"))) throw Error("Missing bundled ptts.exe in Windows zip.");
     const ca = process.env.BOTKINS_WINDOWS_CA_FILE;
     run("osslsigncode", ["verify", ...(ca ? ["-CAfile", ca, "-TSA-CAfile", ca] : []), "-in", join(temp, "Botkins.exe")]);
   } finally {

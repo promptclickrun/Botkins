@@ -279,6 +279,44 @@ export function previewLiveVoice(id: string, options: LivePreviewOptions) {
   void runLivePreview(reading, options.provider, sample);
 }
 
+/**
+ * Plays a local speech model's sample from the computer (or stops when `id` is already playing):
+ * its verified sample before install, live synthesis after. Changes no setting.
+ */
+export function previewLocalModel(id: string, model: string, voice?: string) {
+  if (useSpeakingNow.getState().id === id) {
+    stopSpeech();
+    return;
+  }
+  stopSpeech();
+  const reading = new Reading({ id, text: "" });
+  current = reading;
+  useSpeakingNow.setState({ id });
+  void (async () => {
+    try {
+      await playbackSession();
+      if (!audioModule() || !fileSystemModule()) throw new Error(NEEDS_APP_UPDATE);
+      const result = await api["link.voice.models.preview"](model, voice ? { voice } : {});
+      if (reading.stopped) return;
+      const clip = await writeClip(0, result.audio, result.format);
+      if (reading.stopped) return clip.remove();
+      reading.keep(clip);
+      await playClip(reading, clip);
+      reading.drop(clip);
+    } catch (error) {
+      if (!reading.stopped) showToast(sentence(error), "error");
+    } finally {
+      reading.stop();
+      if (current === reading) {
+        current = null;
+        const next = waiting.shift();
+        if (next) void run(next);
+        else useSpeakingNow.setState({ id: null });
+      }
+    }
+  })();
+}
+
 async function runLivePreview(reading: Reading, provider: LiveProvider, sample: string) {
   try {
     await playbackSession();

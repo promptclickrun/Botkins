@@ -15,6 +15,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { b64u, random } from "./crypto.mjs";
 import { Failure } from "./tools.mjs";
+import { isSttWav, normalizeWav } from "./wav.mjs";
 
 export const STT_PROVIDERS = ["device", "openai", "azure", "elevenlabs", "custom", "local"];
 export const TTS_PROVIDERS = ["device", "openai", "azure", "elevenlabs", "gemini", "custom", "local"];
@@ -852,8 +853,16 @@ export class Voice {
     if (provider === "local") {
       if (format !== "wav") throw new Failure("Local speech needs a wav recording.");
       const local = this.local("transcribe");
+      // Local recognizers take 16 kHz mono 16-bit PCM only: any other WAV is converted here first.
+      // One that can't be read is passed on as it is, and the model says whether it can use it.
+      let wav = buffer;
       try {
-        result = await local.transcribe(buffer, { model: this.localModel("stt", model), language: lang });
+        if (!isSttWav(buffer)) wav = Buffer.from(normalizeWav(buffer));
+      } catch {
+        wav = buffer;
+      }
+      try {
+        result = await local.transcribe(wav, { model: this.localModel("stt", model), language: lang });
       } catch (error) {
         if (error instanceof Failure) throw error;
         this.log("voice: the local speech model failed");

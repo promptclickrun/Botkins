@@ -90,6 +90,8 @@ const PROFILE_REQUEST_TIMEOUT = 10_000;
 // "maintenance-v1": this copy lets a phone clear the cache and send the computer's own test notification.
 /** The link tells people of notes and changes in their spaces (space-alerts.mjs). Named only while the app has spaces. */
 const SPACE_ALERTS_CAPABILITY = "space-alerts-v1";
+/** Install, preview and remove local speech models from a phone (link.voice.models.*). */
+export const LOCAL_VOICE_MODELS = "local-voice-models-v1";
 const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", BROWSER_CAPABILITY, "voice-v1", "live-voice-preview-v1", "devices-v1", "device-person-v1", "device-pairing-v1", "maintenance-v1", "teams-v1", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-section-filters-v1", "message-pins-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "host-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "feedback-v1"];
 /** A custom view (an html block): the page a bot wrote and its data, at the sizes the desktop app keeps them to. */
 /** Calls that make a chat and answer its id. */
@@ -355,6 +357,20 @@ export class LinkHost extends EventEmitter {
         const spoken = await this.voice.speak({ text: a[0]?.text, voice: a[0]?.voice, speed: a[0]?.speed, override: this.botVoice(a[0]?.botId)?.tts });
         return { audio: spoken.audio.toString("base64"), format: spoken.format };
       },
+      // Local speech models ("local-voice-models-v1"): what the app's adapter offers as `localModels`.
+      // Install, cancel and remove change this computer and are the owner's (team.mjs). Progress
+      // shows in the `voice` part (providers.local.models[].job), which is sent again as it moves.
+      "link.voice.models.list": async () => this.localModels().list(),
+      "link.voice.models.plan": async (_session, a) => this.localModels().plan(String(a[0] ?? "")),
+      "link.voice.models.install": async (_session, a) => this.localModels().install(String(a[0] ?? "")),
+      "link.voice.models.status": async (_session, a) => this.localModels().status(String(a[0] ?? "")),
+      "link.voice.models.cancel": async (_session, a) => this.localModels().cancel(String(a[0] ?? "")),
+      "link.voice.models.remove": async (_session, a) => this.localModels().remove(String(a[0] ?? "")),
+      "link.voice.models.preview": async (_session, a) => {
+        const input = a[1] && typeof a[1] === "object" ? a[1] : {};
+        const made = await this.localModels().preview(String(a[0] ?? ""), { voice: typeof input.voice === "string" ? input.voice : undefined });
+        return { audio: made.audio.toString("base64"), format: made.format, source: made.source };
+      },
       "link.voice.live": (session, a) => this.liveVoice(a[0], session.principal, session.deviceId),
       "link.voice.endLive": async (_session, a) => this.voice.endLive(a[0]),
       "link.voice.previewLive": async (_session, a) => {
@@ -588,6 +604,13 @@ export class LinkHost extends EventEmitter {
     // The first look only notes what is going on, so nothing old is announced.
     this.push.start();
     this.spaceAlerts.start();
+  }
+
+  /** The app's local speech models (`backend.voice.localModels`, desktop/desktop/speech/), or a plain refusal. */
+  localModels() {
+    const models = this.backend.voice?.localModels;
+    if (!models) throw new Failure("Local speech models aren't available on this computer.");
+    return models;
   }
 
   // ── Live voice ──────────────────────────────────────────────────────────────────────────────
@@ -2750,7 +2773,7 @@ export class LinkHost extends EventEmitter {
       protocol: PROTOCOL,
       // The app names what it supports itself (`backend.capabilities`); a look with eyes and its own
       // colors is one of those when the app keeps looks on its bots, and the link's own otherwise.
-      capabilities: [...new Set([...Object.keys(this.backend.extras ?? {}), ...(Array.isArray(this.backend.capabilities) ? this.backend.capabilities : []), ...CAPABILITIES.filter((c) => (c !== "stream-appends-v1" && c !== "reasoning-appends-v1") || this.backend.streamAppends !== false), ...(this.backend.protonSetup === false ? [] : [PROTON_SETUP]), ...(this.headless() ? [GRANT_CAPABILITY, ...(this.ownRelay() ? [GRANT_RELAY_CAPABILITY] : [])] : []), ...(typeof this.backend.frames?.page === "function" ? ["frames-v1"] : []), ...(typeof this.backend.setLook === "function" ? [] : ["looks-v2", ...headCapabilities]), ...(this.spaces.on ? [SPACE_ALERTS_CAPABILITY] : [])])],
+      capabilities: [...new Set([...Object.keys(this.backend.extras ?? {}), ...(Array.isArray(this.backend.capabilities) ? this.backend.capabilities : []), ...CAPABILITIES.filter((c) => (c !== "stream-appends-v1" && c !== "reasoning-appends-v1") || this.backend.streamAppends !== false), ...(this.backend.protonSetup === false ? [] : [PROTON_SETUP]), ...(this.headless() ? [GRANT_CAPABILITY, ...(this.ownRelay() ? [GRANT_RELAY_CAPABILITY] : [])] : []), ...(typeof this.backend.frames?.page === "function" ? ["frames-v1"] : []), ...(typeof this.backend.setLook === "function" ? [] : ["looks-v2", ...headCapabilities]), ...(this.spaces.on ? [SPACE_ALERTS_CAPABILITY] : []), ...(this.backend.voice?.localModels ? [LOCAL_VOICE_MODELS] : [])])],
       a2uiRendererCapabilities: getA2uiRendererCapabilities(),
     };
   }

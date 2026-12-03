@@ -350,6 +350,14 @@ const POLICY = {
   // The voices a provider lists, for choosing a bot's own voice ("bot-voice-v1"): a role that manages bots needs it, and it lists only names.
   "link.voice.options": ["agents", "manage"],
   "link.voice.previewLive": ["agents", "manage"],
+  // Local speech models: a role that manages bots may see and hear them to choose a bot's voice; only the owner changes this computer.
+  "link.voice.models.list": ["agents", "manage"],
+  "link.voice.models.plan": ["agents", "manage"],
+  "link.voice.models.status": ["agents", "manage"],
+  "link.voice.models.preview": ["agents", "manage"],
+  "link.voice.models.install": "owner",
+  "link.voice.models.cancel": "owner",
+  "link.voice.models.remove": "owner",
   "link.voice.transcribe": ["agents", "chat"],
   "link.voice.speak": ["agents", "chat"],
   "link.voice.live": ["agents", "chat"],

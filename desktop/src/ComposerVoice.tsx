@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { AudioLines, Info, Mic, Square } from "lucide-react";
-import { Recorder, startLive, useLive, voiceError } from "./voice";
+import { Recorder, startLive, toSttWav, useLive, voiceError } from "./voice";
 import { effectiveLive } from "./botVoice";
 import type { BotAvatarProps } from "./Avatar";
 import type { BotVoice } from "./types";
@@ -51,6 +51,7 @@ export function useComposerVoice({
   const [level, setLevel] = useState(0);
   const [note, setNote] = useState<Note | null>(null);
   const language = useRef<string | undefined>(undefined);
+  const provider = useRef<string | undefined>(undefined);
   const liveState = useLive();
   // The dock's keyboard button puts the message box back while the call goes on. Each call starts docked.
   const [typing, setTyping] = useState(false);
@@ -123,6 +124,7 @@ export function useComposerVoice({
         return;
       }
       language.current = settings.stt.language;
+      provider.current = settings.stt.provider;
       const next = new Recorder();
       await next.start();
       setRecorder(next);
@@ -136,8 +138,11 @@ export function useComposerVoice({
     setRecorder(null);
     setWriting(true);
     try {
-      const { bytes, format } = await current.stop();
-      const { text } = await api.transcribe(bytes, format, language.current);
+      const recorded = await current.stop();
+      // A model on this computer reads WAV only: the WebM recording is converted here first.
+      const local = provider.current === "local";
+      const bytes = local ? await toSttWav(recorded.bytes) : recorded.bytes;
+      const { text } = await api.transcribe(bytes, local ? "wav" : recorded.format, language.current);
       if (text) insert(text);
       else setNote({ text: "Nothing was heard. Try again, closer to the mic." });
     } catch (e) {

@@ -2604,6 +2604,13 @@ declare global {
       transcribe(bytes: Uint8Array, format: "wav" | "m4a" | "mp3" | "webm", language?: string): Promise<{ text: string }>;
       /** { device: true }: speak it with the page's own voices. Otherwise the audio, in parts. */
       speak(text: string, options?: { voice?: string; speed?: number; botId?: string }): Promise<{ device: true } | { parts: { audio: Uint8Array; format: "mp3" | "wav" }[] }>;
+      /** Settings › Voice › Local models (desktop/desktop/speech/). */
+      localVoiceModels(): Promise<LocalVoiceModel[]>;
+      installLocalVoiceModel(id: string): Promise<{ jobId: string | null; installed?: boolean }>;
+      cancelLocalVoiceModel(id: string): Promise<{ canceled: boolean }>;
+      removeLocalVoiceModel(id: string): Promise<{ removed: boolean }>;
+      /** The shipped sample before install, live synthesis after. Changes no setting. */
+      previewLocalVoiceModel(id: string, options?: { voice?: string }): Promise<{ audio: Uint8Array; format: "wav"; source: "sample" | "live" }>;
       /** Previews a live voice: audio clip for Gemini/OpenAI/ElevenLabs, or recv-only WebRTC for Codex. */
       previewLiveVoice(options?: {
         prepare?: boolean;
@@ -4153,7 +4160,26 @@ export type BotVoice = {
   /** The working sound in voice mode ("voice-working-sound-v1"), over the shared level. */
   working?: WorkingLevel;
 };
-export type LocalVoiceModel = { id: string; name: string; kind: "stt" | "tts"; installed: boolean; sizeMB?: number; voices?: { id: string; name: string }[] };
+export type LocalVoiceModel = {
+  id: string;
+  name: string;
+  kind: "stt" | "tts";
+  installed: boolean;
+  sizeMB?: number;
+  voices?: { id: string; name: string; language?: string }[];
+  /** From the app's local models (desktop/desktop/speech/): what Settings › Voice › Local models shows. */
+  detail?: string;
+  license?: string;
+  licenseUrl?: string;
+  attribution?: string;
+  languages?: string[];
+  sizeBytes?: number;
+  /** This computer can run it (the engine is bundled for this OS and CPU). */
+  supported?: boolean;
+  preview?: boolean;
+  /** A download that is running, or failed. */
+  job?: { id: string; state: "downloading" | "failed" | "done" | "canceled"; received: number; total: number; error?: string };
+};
 export type VoiceSettings = {
   /** "device" is the computer's own speech, and the default. */
   stt: { provider: SttProvider; model?: string; language?: string };
