@@ -31,6 +31,15 @@ These modules let a paired phone running Botkins use a desktop app over the loca
 | `qr.mjs` | The pairing QR code (the generator in `vendor/` is MIT licensed). |
 | `mock-backend.mjs`, `dev-host.mjs` | A made-up computer for developing the phone app: `npm run dev-host`. |
 
+## One source
+
+This folder is the source of the files the Botkins desktop app copies into `desktop/desktop/link/`. The list is `desktop/scripts/link-host-mirror.json`: `files` are copied byte for byte, and `excluded` names each file kept apart on purpose, with the reason.
+
+- To change a listed file, edit it here, then run `npm run link:sync` in `desktop/`. Commit both copies; the desktop copy stays checked in so a desktop or Docker build needs nothing outside `desktop/`.
+- `npm run link:check` in `desktop/` writes nothing. It fails, naming each file, when a listed desktop copy is missing or differs, or when a file here is neither listed nor excluded. `desktop/test/link-host-mirror.test.mjs` runs the same check in CI.
+- The sync never writes or removes a file that is not listed. `screen.mjs` stays separate (the desktop's `Screen` backs off on a still screen and wakes on input), as do the dev mocks and the desktop's own `CONTRACT.md`, `SPACES.md` and `TEAMS.md`.
+- To add a file, put it in `files` (or in `excluded` with a reason) and run the sync. To keep a listed file different on the desktop on purpose, move it from `files` to `excluded` with the reason in the same change.
+
 ## Adopting it in a desktop app
 
 Copy every file except `mock-backend.mjs` and `dev-host.mjs` into the app (the Botkins desktop app keeps them in `desktop/link/`), then create one `LinkHost` in the main process:
