@@ -95,8 +95,7 @@ const KEYS = [
   ["workspacePrune.auto", "on | off", "Automatically prune old workspace runs at startup and once a day"],
   ["workspacePrune.keepDays", "1 to 3650", "Days of run history to keep before auto-pruning"],
   ["workspacePrune.mode", "trim | delete", "How auto-pruning compacts old runs: trim or delete"],
-  ["toolLoading", "always | deferred", "How tools load on a turn: always (all allowed tools up front, the default) or deferred (on-demand tools behind tool_search)"],
-  ["modelToolLoading", "model=auto|all|defer|default (comma-separated or JSON) | none", "Per-model override for deferred tool loading"],
+  ["toolLoading", "always | deferred", "How tools load on a turn across every harness and model: always (default) or deferred (on-demand behind tool_search)"],
 ];
 /** The keys, for the help of `preferences set`. */
 export const PREFERENCE_KEYS = KEYS.map(([key]) => key);

@@ -91,8 +91,8 @@ export default function HarnessSettings() {
           </Group>
           <T variant="footnote" color="muted" style={{ marginTop: 8, paddingHorizontal: 4 }}>
             {settings.toolLoading === "deferred"
-              ? "Keeps on-demand tools behind tool_search to cut initial prompt size, loading them only when a bot searches for them."
-              : "Loads every allowed tool up front on every harness. Per-tool Off settings stay off, and On demand tools load eagerly."}
+              ? "Keeps on-demand tool families and MCP servers behind tool_search on every harness and model until a bot searches for them."
+              : "Loads every allowed tool and MCP server up front on every harness and model. Off settings stay off."}
           </T>
         </View>
       )}

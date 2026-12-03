@@ -52,11 +52,11 @@ export const TOOL_FAMILIES = [
   { id: "browser", label: "Browser", description: "Control paired Chromium extensions or the built-in browser." },
   { id: "computerUse", label: "Computer use", description: "Inspect and interact with native desktop apps.", aliases: ["computer_use"] },
   { id: "simulators", label: "Device simulators", description: "List, open, view, and interact with iOS Simulators and Android Emulators.", aliases: ["simulator", "devices"] },
-  { id: "composio", label: "Connected apps", description: "Connect and call Composio and MCP app tools.", aliases: ["connects", "mcp"] },
+  { id: "composio", label: "Connected apps", description: "Connect and call Composio app tools.", aliases: ["connects"] },
   { id: "secureInputs", label: "Vault & passwords", description: "Saved credentials and secure input prompts.", aliases: ["vault", "secure_inputs"] },
   { id: "payments", label: "Agent payments", description: "Stripe Link wallet spend requests and checkout fill.", aliases: ["link_payments", "linkWallet"] },
   { id: "plugins", label: "Plugins", description: "Search and propose Botkins plugins." },
-  { id: "mcp", label: "MCP apps", description: "Tools provided by connected MCP servers." },
+  { id: "mcp", label: "MCP servers", description: "Default policy for tools from connected MCP servers." },
   { id: "scriptCommands", label: "Script commands", description: "List and propose approved shell script commands.", aliases: ["script_commands"] },
   { id: "updates", label: "App updates", description: "Check for and install Botkins app updates." },
 ];
@@ -342,12 +342,53 @@ const OWNER_ONLY_TOOLS = new Set([
   "node_notify",
 ]);
 
-/** Resolve a canonical family ID from a name or alias, or null if unknown. */
+const MCP_SERVER_FAMILY_RE = /^mcp:([a-z0-9][a-z0-9_-]{0,63})$/i;
+
+/** Stable lowercase slug for an MCP server name, matching `mcp-apps.mjs:proxyPrefix`. */
+export function mcpServerSlug(serverName) {
+  const clean = String(serverName ?? "")
+    .trim()
+    .replace(/[^A-Za-z0-9_-]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .toLowerCase();
+  return (clean || "x").slice(0, 64);
+}
+
+/** Canonical tool family ID for an MCP server (`"composio"` for Composio, `"mcp:<slug>"` otherwise). */
+export function mcpServerFamilyId(serverName) {
+  const raw = String(serverName ?? "").trim();
+  if (!raw) return "mcp";
+  if (raw.toLowerCase() === "composio") return "composio";
+  return `mcp:${mcpServerSlug(raw)}`;
+}
+
+/** Whether `family` is a per-server MCP family ID (`"mcp:<slug>"`). */
+export function isMcpServerFamily(family) {
+  return typeof family === "string" && MCP_SERVER_FAMILY_RE.test(family.trim());
+}
+
+/** Extract the normalized server slug from a `"mcp:<slug>"` family ID, or null. */
+export function mcpServerSlugFromFamily(family) {
+  if (typeof family !== "string") return null;
+  const match = MCP_SERVER_FAMILY_RE.exec(family.trim());
+  return match ? match[1].toLowerCase() : null;
+}
+
+/** Resolve a canonical family ID from a name, alias, or `mcp:<server>` family, or null if unknown. */
 export function normalizeFamilyId(value) {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   if (!trimmed) return null;
-  return FAMILY_LOOKUP.get(trimmed.toLowerCase()) ?? null;
+  const builtIn = FAMILY_LOOKUP.get(trimmed.toLowerCase());
+  if (builtIn) return builtIn;
+  if (/^mcp:/i.test(trimmed)) {
+    const rest = trimmed.slice(4).trim();
+    if (!rest) return null;
+    if (rest.toLowerCase() === "composio") return "composio";
+    const slug = mcpServerSlug(rest);
+    return /^[a-z0-9][a-z0-9_-]{0,63}$/.test(slug) ? `mcp:${slug}` : null;
+  }
+  return null;
 }
 
 /** Validate a tool policy setting ("always" | "deferred" | "off"), returning null if invalid. */
@@ -391,7 +432,8 @@ export function familyForTool(toolName, toolObj = null, catalogMap = null) {
   if (name.startsWith("profile_")) return "profile";
   if (name.startsWith("note_")) return "notes";
   if (name.startsWith("todo_") || name.startsWith("project_")) return "projects";
-  if (name.startsWith("composio__") || name.includes("__")) return "composio";
+  if (name.startsWith("composio__")) return "composio";
+  if (name.includes("__")) return mcpServerFamilyId(name.slice(0, name.indexOf("__")));
   return "other";
 }
 
@@ -496,13 +538,20 @@ export function normalizeBotPolicy(raw) {
 
 /**
  * Resolve a bot's own configured setting for one tool (without turn-kind cuts).
- * Precedence: per-tool override > per-family override > host family default > shipped default.
+ * Precedence:
+ *   - Built-in families: per-tool override > bot family override > host family default > shipped default.
+ *   - Per-server MCP families (`mcp:<slug>`): per-tool override > bot server family override >
+ *     bot `"mcp"` family override > host server family default > host `"mcp"` family default > shipped default.
  */
 export function resolveBotToolSetting(policy, toolName, family = familyForTool(toolName), hostPolicy = null) {
   const toolOverride = policy?.tools?.[toolName];
   if (SETTING_SET.has(toolOverride)) return { setting: toolOverride, source: "tool", auto: false, reason: null };
   const familyOverride = policy?.families?.[family];
   if (SETTING_SET.has(familyOverride)) return { setting: familyOverride, source: "family", auto: false, reason: null };
+  if (isMcpServerFamily(family)) {
+    const mcpOverride = policy?.families?.mcp;
+    if (SETTING_SET.has(mcpOverride)) return { setting: mcpOverride, source: "family", auto: false, reason: null };
+  }
   const hostEntry = hostPolicy?.families?.[family];
   if (hostEntry && SETTING_SET.has(hostEntry.setting)) {
     const auto = hostEntry.auto === true;
@@ -513,7 +562,29 @@ export function resolveBotToolSetting(policy, toolName, family = familyForTool(t
       reason: auto && typeof hostEntry.reason === "string" ? hostEntry.reason : null,
     };
   }
+  if (isMcpServerFamily(family)) {
+    const hostMcp = hostPolicy?.families?.mcp;
+    if (hostMcp && SETTING_SET.has(hostMcp.setting)) {
+      const auto = hostMcp.auto === true;
+      return {
+        setting: hostMcp.setting,
+        source: "host",
+        auto,
+        reason: auto && typeof hostMcp.reason === "string" ? hostMcp.reason : null,
+      };
+    }
+  }
   return { setting: defaultSettingForTool(toolName, family), source: "default", auto: false, reason: null };
+}
+
+/**
+ * Resolve the effective policy for an entire MCP server (for example `"HiveAttic"` or `"Home_Assistant"`).
+ * Precedence: bot per-server family > bot `"mcp"` family > host per-server family > host `"mcp"` family > `"deferred"`.
+ */
+export function resolveMcpServerSetting(policy, serverName, hostPolicy = null) {
+  const family = mcpServerFamilyId(serverName);
+  const resolved = resolveBotToolSetting(policy, "", family, hostPolicy);
+  return { family, ...resolved };
 }
 
 /**
@@ -542,13 +613,14 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
   }
 
   // Member role restrictions (from team-turn.mjs:turnAccess)
+  const isMcpFamily = family === "composio" || family === "mcp" || isMcpServerFamily(family);
   if (access?.member) {
     if (OWNER_ONLY_FAMILIES.has(family) || OWNER_ONLY_TOOLS.has(toolName)) return true;
     if (family === "plugins" && !access.plugins) return true;
-    if (family === "composio" && !access.mcp) return true;
+    if (isMcpFamily && !access.mcp) return true;
   } else {
     if (family === "plugins" && access?.plugins === false) return true;
-    if (family === "composio" && access?.mcp === false) return true;
+    if (isMcpFamily && access?.mcp === false) return true;
   }
 
   // Helper chat: only record-reading tools
@@ -687,22 +759,30 @@ export function buildCatalogEntry(tool, now = Date.now()) {
 }
 
 /** Build the grouped family + tool summary returned to desktop UI, mobile UI, and CLI. */
-export function summarizeBotTools(bot, catalogEntries, policy, usageByTool = {}, hostPolicy = null) {
+export function summarizeBotTools(bot, catalogEntries, policy, usageByTool = {}, hostPolicy = null, mcpServers = []) {
   const normalized = normalizeBotPolicy(policy);
   const normalizedHost = normalizeHostPolicy(hostPolicy);
   const byFamily = new Map();
   for (const fam of TOOL_FAMILIES) {
     byFamily.set(fam.id, []);
   }
+  const serverMetaByFamily = new Map();
   const seen = new Set();
-  for (const entry of catalogEntries ?? []) {
-    if (!entry?.name || seen.has(entry.name)) continue;
+
+  const addTool = (entry, fallbackFamily = null) => {
+    if (!entry?.name || seen.has(entry.name)) return;
     seen.add(entry.name);
-    const fam = FAMILY_BY_ID.has(entry.family) ? entry.family : familyForTool(entry.name, entry);
+    const fam =
+      (FAMILY_BY_ID.has(entry.family) || isMcpServerFamily(entry.family))
+        ? entry.family
+        : (fallbackFamily ?? familyForTool(entry.name, entry));
     if (!byFamily.has(fam)) byFamily.set(fam, []);
     const { setting, source, auto, reason } = resolveBotToolSetting(normalized, entry.name, fam, normalizedHost);
     const usage = usageByTool?.[entry.name];
-    let description = entry.short_description ?? "";
+    let description = entry.short_description ?? entry.shortDescription ?? "";
+    if (!description && typeof entry.description === "string") {
+      description = shortDescription(entry.description);
+    }
     if (!description && entry.full_definition_json) {
       try {
         description = shortDescription(JSON.parse(entry.full_definition_json).description);
@@ -723,16 +803,60 @@ export function summarizeBotTools(bot, catalogEntries, policy, usageByTool = {},
       usageCount: Number(usage?.count ?? 0),
       lastUsed: Number(usage?.last_used ?? usage?.lastUsed ?? 0),
     });
+  };
+
+  for (const entry of catalogEntries ?? []) addTool(entry);
+
+  for (const server of Array.isArray(mcpServers) ? mcpServers : []) {
+    const name = typeof server === "string" ? server.trim() : String(server?.name ?? "").trim();
+    if (!name) continue;
+    const fam = mcpServerFamilyId(name);
+    if (fam === "composio") continue;
+    if (!byFamily.has(fam)) byFamily.set(fam, []);
+    if (!serverMetaByFamily.has(fam)) {
+      serverMetaByFamily.set(fam, {
+        id: fam,
+        label: name,
+        description: `Tools from the ${name} MCP server.`,
+        mcpServer: name,
+      });
+    }
+    for (const tool of Array.isArray(server?.tools) ? server.tools : []) {
+      addTool({ ...tool, family: fam }, fam);
+    }
   }
 
+  // Also preserve explicit bot/host per-server MCP policy entries even if the server is temporarily offline.
+  for (const id of [...Object.keys(normalized.families), ...Object.keys(normalizedHost.families)]) {
+    if (!isMcpServerFamily(id)) continue;
+    if (!byFamily.has(id)) byFamily.set(id, []);
+    if (!serverMetaByFamily.has(id)) {
+      const slug = mcpServerSlugFromFamily(id) ?? id;
+      serverMetaByFamily.set(id, {
+        id,
+        label: slug,
+        description: `Tools from the ${slug} MCP server.`,
+        mcpServer: slug,
+      });
+    }
+  }
+
+  const hasMcpServers = serverMetaByFamily.size > 0;
   const families = [];
   const totals = { total: 0, always: 0, deferred: 0, off: 0 };
 
-  const orderedIds = [...TOOL_FAMILIES.map((f) => f.id), ...[...byFamily.keys()].filter((id) => !FAMILY_BY_ID.has(id))];
+  const dynamicIds = [...byFamily.keys()]
+    .filter((id) => !FAMILY_BY_ID.has(id))
+    .sort((a, b) => (serverMetaByFamily.get(a)?.label ?? a).localeCompare(serverMetaByFamily.get(b)?.label ?? b));
+  const orderedIds = [...TOOL_FAMILIES.map((f) => f.id), ...dynamicIds];
   for (const id of orderedIds) {
     const tools = (byFamily.get(id) ?? []).sort((a, b) => a.name.localeCompare(b.name));
-    if (!tools.length) continue;
-    const meta = FAMILY_BY_ID.get(id) ?? { id, label: id, description: "" };
+    const isServerFam = serverMetaByFamily.has(id);
+    const showEmptyUmbrella =
+      id === "mcp" &&
+      (hasMcpServers || Boolean(normalized.families.mcp) || Boolean(normalizedHost.families.mcp));
+    if (!tools.length && !isServerFam && !showEmptyUmbrella) continue;
+    const meta = FAMILY_BY_ID.get(id) ?? serverMetaByFamily.get(id) ?? { id, label: id, description: "" };
     const counts = { total: tools.length, always: 0, deferred: 0, off: 0 };
     for (const tool of tools) {
       counts[tool.setting]++;
@@ -751,13 +875,20 @@ export function summarizeBotTools(bot, catalogEntries, policy, usageByTool = {},
       hostAutoReason === LINK_WALLET_AUTO_REASON &&
       tools.some((t) => t.source === "host" && t.auto && t.autoReason === LINK_WALLET_AUTO_REASON);
     let setting = "mixed";
-    if (counts.always === counts.total) setting = "always";
-    else if (counts.deferred === counts.total) setting = "deferred";
-    else if (counts.off === counts.total) setting = "off";
+    if (!tools.length) {
+      setting = resolveBotToolSetting(normalized, "", id, normalizedHost).setting;
+    } else if (counts.always === counts.total) {
+      setting = "always";
+    } else if (counts.deferred === counts.total) {
+      setting = "deferred";
+    } else if (counts.off === counts.total) {
+      setting = "off";
+    }
     families.push({
       id: meta.id,
       label: meta.label,
       description: meta.description,
+      ...(meta.mcpServer ? { mcpServer: meta.mcpServer } : {}),
       setting,
       explicitSetting,
       hostSetting,

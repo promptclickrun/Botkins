@@ -457,14 +457,18 @@ test("toolLoading defaults to always, migrates existing installs to always, and 
   }
   assert.equal(fresh.state.settings.toolLoading, "always", "refused value changes nothing");
 
-  // Simulate an existing install saved before toolLoading existed (field missing in workspace.json).
+  // Simulate an existing install saved before toolLoading existed, with legacy modelToolLoading overrides.
   const legacyDir = mkdtempSync(join(tmpdir(), "botkins-tool-loading-legacy-"));
   t.after(() => rmSync(legacyDir, { recursive: true, force: true }));
   const seed = new Workspace(legacyDir, async () => ({}), () => {});
   delete seed.state.settings.toolLoading;
+  seed.state.settings.modelToolLoading = { "gpt-5.4": "defer", "claude/claude-opus-4-7": "all" };
   seed.save();
   const migrated = new Workspace(legacyDir, async () => ({}), () => {});
   assert.equal(migrated.state.settings.toolLoading, "always", "existing install migrates to always");
+  assert.equal(Object.hasOwn(migrated.state.settings, "modelToolLoading"), false, "legacy modelToolLoading is migrated away on load");
+  // Reloading verifies the migration persisted cleanly.
+  assert.equal(Object.hasOwn(new Workspace(legacyDir, async () => ({}), () => {}).state.settings, "modelToolLoading"), false);
 
   // Corrupted/unknown value also migrates to "always".
   migrated.state.settings.toolLoading = "legacy-defer";

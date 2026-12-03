@@ -23,7 +23,14 @@ const notify = () => {
 
 function familySubtitle(family: BotToolFamilySummary): string {
   const { total, always, deferred, off } = family.counts;
-  if (total === 0) return "No tools";
+  if (total === 0) {
+    if (family.setting === "always") return "Always";
+    if (family.setting === "deferred") {
+      return family.autoEnabledByLink ? "On demand · Turned on by connecting Link" : "On demand";
+    }
+    if (family.setting === "off") return "Off";
+    return "No tools";
+  }
   if (always === total) return "Always";
   if (deferred === total) {
     return family.autoEnabledByLink ? "On demand · Turned on by connecting Link" : "On demand";
@@ -238,15 +245,24 @@ export function BotToolsFamilyScreen() {
   }
 
   const familyUniform: BotToolSetting =
-    family.counts.always === family.counts.total
-      ? "always"
-      : family.counts.off === family.counts.total
-        ? "off"
-        : family.setting ?? "deferred";
+    family.counts.total === 0
+      ? family.setting ?? "deferred"
+      : family.counts.always === family.counts.total
+        ? "always"
+        : family.counts.off === family.counts.total
+          ? "off"
+          : family.setting ?? "deferred";
 
   return (
-    <Page title={family.label} caption={`${bot.name} · ${family.counts.total} ${family.counts.total === 1 ? "tool" : "tools"}`}>
-      {family.tools.length > 1 && (
+    <Page
+      title={family.label}
+      caption={
+        family.counts.total === 0
+          ? `${bot.name} · Family policy`
+          : `${bot.name} · ${family.counts.total} ${family.counts.total === 1 ? "tool" : "tools"}`
+      }
+    >
+      {family.tools.length !== 1 && (
         <View>
           <Label>Family default</Label>
           <Group>
@@ -266,38 +282,40 @@ export function BotToolsFamilyScreen() {
         </View>
       )}
 
-      <View>
-        <Label>Tools</Label>
-        <Group>
-          {family.tools.map((tool, index) => (
-            <View
-              key={tool.name}
-              style={{
-                padding: space.md,
-                gap: space.sm,
-                borderTopWidth: index === 0 ? 0 : 1,
-                borderTopColor: colors.line,
-              }}
-            >
-              <View style={{ gap: 2 }}>
-                <T variant="callout" weight="600" numberOfLines={1}>
-                  {tool.name}
-                </T>
-                {!!tool.shortDescription && (
-                  <T variant="footnote" color="muted" numberOfLines={2}>
-                    {tool.shortDescription}
+      {family.tools.length > 0 && (
+        <View>
+          <Label>Tools</Label>
+          <Group>
+            {family.tools.map((tool, index) => (
+              <View
+                key={tool.name}
+                style={{
+                  padding: space.md,
+                  gap: space.sm,
+                  borderTopWidth: index === 0 ? 0 : 1,
+                  borderTopColor: colors.line,
+                }}
+              >
+                <View style={{ gap: 2 }}>
+                  <T variant="callout" weight="600" numberOfLines={1}>
+                    {tool.name}
                   </T>
-                )}
+                  {!!tool.shortDescription && (
+                    <T variant="footnote" color="muted" numberOfLines={2}>
+                      {tool.shortDescription}
+                    </T>
+                  )}
+                </View>
+                <Segmented
+                  options={CHOICES}
+                  value={tool.setting}
+                  onChange={(setting) => setPolicy("tool", tool.name, setting)}
+                />
               </View>
-              <Segmented
-                options={CHOICES}
-                value={tool.setting}
-                onChange={(setting) => setPolicy("tool", tool.name, setting)}
-              />
-            </View>
-          ))}
-        </Group>
-      </View>
+            ))}
+          </Group>
+        </View>
+      )}
     </Page>
   );
 }
