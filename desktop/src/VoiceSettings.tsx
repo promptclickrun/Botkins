@@ -4,6 +4,7 @@ import { Slider } from "glisse";
 import type { DeskVoiceSettings, LiveProvider, SttProvider, State, TtsProvider, VoiceKeyProvider, VoiceOptions, VoicePatch } from "./types";
 import { Group, Row, SwitchRow, errorText } from "./SettingsRows";
 import { stopCancel } from "./SkillsSettings";
+import { DEFAULT_WORKING_LEVEL, WORKING_LEVEL_NAMES, WORKING_LEVELS, type WorkingLevel } from "./shared/workingSound";
 import { Choices } from "./Preferences";
 import { canPreviewLiveProvider, previewLiveVoice, readAloud, stopReading, systemVoices, useReading } from "./voice";
 import { providerLack } from "./botVoice";
@@ -268,6 +269,23 @@ function TypedPick({ label, help, value, options, change, typing }: { label: str
 }
 
 /** Settings › Voice: dictation, reading aloud, live voice, and the keys and servers they use. */
+const WORKING_CHOICES = WORKING_LEVELS.map((id) => ({ id, name: WORKING_LEVEL_NAMES[id] }));
+
+/** The working sound's level. The same choice shows on Reading aloud and Live voice, and every phone shares it. */
+function WorkingRow({ level, change }: { level: WorkingLevel; change: (level: WorkingLevel) => void }) {
+  return (
+    <div className="set-row">
+      <div className="set-label">
+        <span className="set-name">Working sound</span>
+        <small>{level === "off" ? "Silence while the bot works." : "A soft chime, then a quiet tick, while the bot works on a spoken reply. A quick reply skips it."}</small>
+      </div>
+      <div className="set-control">
+        <Choices label="Working sound" value={level} options={WORKING_CHOICES} onChange={change} />
+      </div>
+    </div>
+  );
+}
+
 export default function VoiceSettings({ state }: { state: State }) {
   const [s, setS] = useState<DeskVoiceSettings>();
   const [page, setPage] = useState<VoicePage>("overview");
@@ -494,6 +512,7 @@ export default function VoiceSettings({ state }: { state: State }) {
           checked={!!state.settings.readAloud}
           onChange={(on) => void api.setPreferences({ readAloud: on }).catch((e) => setError(errorText(e)))}
         />
+        <WorkingRow level={s.working?.level ?? DEFAULT_WORKING_LEVEL} change={(level) => void change({ working: { level } }).catch(() => {})} />
       </Group>
       )}
 
@@ -552,6 +571,7 @@ export default function VoiceSettings({ state }: { state: State }) {
           />
         )}
         {liveOptions.error && <p className="set-status error-text voice-inline">{liveOptions.error}</p>}
+        <WorkingRow level={s.working?.level ?? DEFAULT_WORKING_LEVEL} change={(level) => void change({ working: { level } }).catch(() => {})} />
         <div className="set-row">
           <div className="set-label"><span className="set-name">How you talk</span><small>{liveInput === "ptt" ? "Hold the key while you talk. Let go and it answers." : "Talk freely. It listens while you speak and answers when you pause."}</small></div>
           <div className="set-control"><Choices label="How you talk" value={liveInput} options={LIVE_INPUTS} onChange={(next) => { setLiveInput(next); saveLiveInput(next); }} /></div>

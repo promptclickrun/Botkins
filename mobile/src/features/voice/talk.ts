@@ -14,6 +14,7 @@ import { askBot } from "./live/askBot";
 import { LOOK_AT_PHONE, NO_REPLY, STILL_WORKING } from "./live/askBot";
 import { sttProvider } from "./state";
 import { speakText, stopSpeech, useSpeakingNow } from "./tts";
+import { phoneWorkingLevel, talkWorkingSound } from "./workingSound";
 
 export type TalkPhase = "off" | "listening" | "sending" | "waiting" | "speaking";
 export const useTalk = create<{ chatId: string | null; phase: TalkPhase; heard: string; level: number }>(() => ({ chatId: null, phase: "off", heard: "", level: 0 }));
@@ -53,6 +54,7 @@ export function endTalk() {
   releaseBackgroundHold = null;
   session?.cancel();
   session = null;
+  void talkWorkingSound.stop();
   if (useTalk.getState().phase !== "off") stopSpeech();
   useTalk.setState({ chatId: null, phase: "off", heard: "", level: 0 });
 }
@@ -77,7 +79,15 @@ async function loop(chatId: string, alive: () => boolean) {
     }
     silent = 0;
     useTalk.setState({ phase: "waiting", heard: said, level: 0 });
-    const reply = await askBot(said, chatAccess(chatId));
+    // The bot works: a chime, then a quiet tick, unless the reply comes within the grace window.
+    talkWorkingSound.start(phoneWorkingLevel(botId));
+    let reply: string;
+    try {
+      reply = await askBot(said, chatAccess(chatId));
+    } finally {
+      // The reply waits for the fade, so the two never overlap.
+      await talkWorkingSound.stop();
+    }
     if (!alive()) return;
     if (reply.startsWith("The message didn't reach the bot")) {
       showToast("That didn't reach your computer.", "error");

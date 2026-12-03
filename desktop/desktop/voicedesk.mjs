@@ -496,6 +496,7 @@ function emptySettings() {
     stt: { provider: "device" },
     tts: { provider: "device", speed: 1, auto: false },
     live: { provider: null },
+    working: { level: "normal" },
     providers: {
       openai: { baseUrl: "https://api.openai.com/v1", hasKey: false },
       azure: { kind: "openai", hasKey: false },

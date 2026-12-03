@@ -7,11 +7,12 @@ import { Play, Square } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 import type { Bot, LiveProvider, TtsProvider, VoiceSettings } from "@/link/types";
-import { effectiveLive, effectiveTts, tidyVoice, unpinIfBare, withProvider, withSection } from "@/features/voice/botVoice";
+import { effectiveLive, effectiveTts, tidyVoice, unpinIfBare, withProvider, withSection, withWorking } from "@/features/voice/botVoice";
+import { DEFAULT_WORKING_LEVEL, WORKING_LEVEL_NAMES, WORKING_LEVELS, type WorkingLevel } from "@/features/voice/workingSound";
 import { LIVE_PROVIDERS, missing, providerName, TTS_PROVIDERS } from "@/features/voice/choices";
 import { useVoiceOptions } from "@/features/voice/options";
 import { setBotDeviceVoice, usePhoneVoice } from "@/features/voice/prefs";
-import { Choice, Note, type Option, speedLabel, useSpeed } from "@/features/voice/settings/shared";
+import { Choice, Note, type Option, speedLabel, useSpeed, useWorkingSoundSupported } from "@/features/voice/settings/shared";
 import { builtFor } from "@/features/voice/settings/LiveVoice";
 import { useBotVoiceSupported, useLiveVoicePreviewSupported, useVoiceSettings } from "@/features/voice/state";
 import { canPreviewLiveProvider, type PhoneVoice, phoneLanguage, phoneVoices, previewLiveVoice, speakText, stopSpeech, useSpeakingNow } from "@/features/voice/tts";
@@ -50,6 +51,7 @@ export default function BotVoice() {
     <Sheet title="Voice">
       <Reading bot={bot} voice={voice} />
       <Live bot={bot} voice={voice} />
+      <Working bot={bot} voice={voice} />
     </Sheet>
   );
 }
@@ -179,6 +181,23 @@ function Live({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
           />
         </View>
       )}
+    </View>
+  );
+}
+
+/** The bot's own working sound in voice mode, over Settings › Voice. "Use default" follows Settings. */
+function Working({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
+  const supported = useWorkingSoundSupported();
+  if (!supported) return null;
+  const shared: WorkingLevel = voice.working?.level ?? DEFAULT_WORKING_LEVEL;
+  const options: Option[] = [{ value: "", label: "Use default", subtitle: WORKING_LEVEL_NAMES[shared] }, ...WORKING_LEVELS.map((id) => ({ value: id, label: WORKING_LEVEL_NAMES[id] }))];
+  return (
+    <View>
+      <Label>Working sound</Label>
+      <Group>
+        <Choice title="While it works" value={bot.voice?.working ?? ""} options={options} onChange={(next) => saveVoice(bot, withWorking(bot.voice, (next || undefined) as WorkingLevel | undefined))} />
+      </Group>
+      <Note>This bot's choice wins over Settings › Voice.</Note>
     </View>
   );
 }

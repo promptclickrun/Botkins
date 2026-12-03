@@ -1539,6 +1539,8 @@ export class MockBackend {
     // "bot-voice-v1": a bot may have a voice of its own. BOTKINS_DEV_BOT_VOICE=off is an older computer.
     this.botVoice = process.env.BOTKINS_DEV_BOT_VOICE !== "off";
     if (this.botVoice) this.capabilities.push("bot-voice-v1");
+    // "voice-working-sound-v1": the working sound's level, shared and per bot. BOTKINS_DEV_WORKING_SOUND=off is an older computer.
+    if (this.botVoice && process.env.BOTKINS_DEV_WORKING_SOUND !== "off") this.capabilities.push("voice-working-sound-v1");
     // "provider-signin-v1": signing a model provider in, and installing one, from a phone (mock-signin.mjs).
     this.signIns = new DemoSignIns(this);
     this.protonSetup = proton;

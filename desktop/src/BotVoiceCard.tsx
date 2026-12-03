@@ -5,7 +5,8 @@
 // The phone has the same card (mobile/src/features/bots/BotVoice.tsx), in the same words.
 import { useEffect, useRef, useState } from "react";
 import { Play, Square } from "lucide-react";
-import { botDeviceVoices, botVoiceSummary, effectiveLive, effectiveTts, LIVE_NAMES, providerLack, setBotDeviceVoice, tidyVoice, TTS_NAMES, unpinIfBare, withProvider, withSection } from "./botVoice";
+import { botDeviceVoices, botVoiceSummary, effectiveLive, effectiveTts, LIVE_NAMES, providerLack, setBotDeviceVoice, tidyVoice, TTS_NAMES, unpinIfBare, withProvider, withSection, withWorking } from "./botVoice";
+import { DEFAULT_WORKING_LEVEL, WORKING_LEVEL_NAMES, WORKING_LEVELS, type WorkingLevel } from "./shared/workingSound";
 import type { Bot, BotVoice, DeskVoiceSettings, LiveProvider, TtsProvider } from "./types";
 import { errorText } from "./SettingsRows";
 import { useOptions } from "./VoiceSettings";
@@ -205,6 +206,17 @@ export default function BotVoiceCard({ bot }: { bot: Bot }) {
         )}
         {liveError && <small className="error-text" role="alert">{liveError}</small>}
         <small className="muted">Keys and sign-ins are set in Settings › Voice.</small>
+      </fieldset>
+      <fieldset>
+        <legend>Working sound</legend>
+        <Pick
+          label="While it works"
+          value={own?.working ?? ""}
+          empty={"Use default (" + WORKING_LEVEL_NAMES[shared.working?.level ?? DEFAULT_WORKING_LEVEL] + ")"}
+          items={WORKING_LEVELS.map((id) => ({ id, name: WORKING_LEVEL_NAMES[id] }))}
+          change={(level) => save(withWorking(own, (level || undefined) as WorkingLevel | undefined))}
+        />
+        <small className="muted">Plays in voice mode while this bot works on a reply. Its choice wins over Settings › Voice.</small>
       </fieldset>
       {error && <p className="field-error" role="alert">{error}</p>}
     </section>

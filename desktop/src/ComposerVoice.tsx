@@ -169,7 +169,7 @@ export function useComposerVoice({
       if (provider === "azure" && !settings.providers.azure.endpoint) return setNote({ text: "Live voice by Azure needs your resource's endpoint. Add it in Settings › Voice.", settings: true });
       const id = chatId ?? (await startChat?.());
       if (!id) return;
-      startLive(id, provider);
+      startLive(id, provider, botVoice?.working);
     } catch (e) {
       setNote({ text: voiceError(e), error: true });
     }
