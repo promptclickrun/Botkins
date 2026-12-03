@@ -38,7 +38,7 @@ const LIVE: { id: LiveProvider | ""; name: string }[] = [
 ];
 const NAMES: Record<VoiceKeyProvider, string> = { openai: "OpenAI", azure: "Azure", elevenlabs: "ElevenLabs", gemini: "Gemini", custom: "Your own server" };
 const SAMPLE = "Hello. This is how Botkins reads replies aloud.";
-const LOCAL_NOTE = "Not available yet. A speech server on this computer (one that runs Whisper or Piper, for example) works through Your own server.";
+const LOCAL_NOTE = "Not available yet. For a local speech server such as Whisper or Piper, use Your own server.";
 type VoicePage = "overview" | "dictation" | "reading" | "live" | "keys";
 type LiveInput = "live" | "ptt";
 const LIVE_INPUT_KEY = "botkins.liveInput";
@@ -351,8 +351,8 @@ export default function VoiceSettings({ state }: { state: State }) {
       ? s.device.stt
         ? "Uses the Mac's own dictation. If nothing happens, switch Dictation on in System Settings › Keyboard."
         : platform === "win32"
-          ? "Windows has no dictation that Botkins can start. Press Windows key + H to dictate into any text field, or choose a speech service here."
-          : "This computer has no dictation that Botkins can start. Choose a speech service here to dictate in Botkins."
+          ? "Botkins can't start Windows dictation. Press Windows key + H, or choose a speech service here."
+          : "This computer has no built-in dictation. Choose a speech service here."
       : s.stt.provider === "local"
         ? LOCAL_NOTE
         : keyNote(s, s.stt.provider, "stt") || "Your recording goes to " + (STT.find((p) => p.id === s.stt.provider)?.name ?? "it") + " to be written out.";
@@ -364,12 +364,12 @@ export default function VoiceSettings({ state }: { state: State }) {
         : keyNote(s, s.tts.provider, "tts") || "The text goes to " + (TTS.find((p) => p.id === s.tts.provider)?.name ?? "it") + " to be read.";
   const codex = s.providers.codex;
   const liveHelp = !s.live.provider
-    ? "Choose who does the talking. Live voice then answers out loud as you speak, and your bot does the work."
+    ? "Choose who talks. Live voice answers out loud while your bot does the work."
     : s.live.provider === "codex"
       ? !codex.available
         ? "ChatGPT isn't one of this app's model providers right now."
         : codex.signedIn
-          ? "Uses your ChatGPT plan through the Codex app. This is an early Codex feature and may stop working after a Codex update."
+          ? "Uses your ChatGPT plan through the Codex app. Early Codex feature; a Codex update may break it."
           : "Sign in with ChatGPT in Settings › Model providers first."
       : keyNote(s, s.live.provider, "live") || "Your voice goes straight to " + (LIVE.find((p) => p.id === s.live.provider)?.name.replace(/ key$/, "") ?? "it") + " while live voice is on.";
   const azure = s.providers.azure;
@@ -421,7 +421,7 @@ export default function VoiceSettings({ state }: { state: State }) {
         <h2>{page === "dictation" ? "Dictation" : page === "reading" ? "Reading aloud" : page === "live" ? "Live voice" : "Keys and servers"}</h2>
       </div>
       {page === "dictation" && (
-      <Group title="Dictation" footer="The microphone button beside the message box turns speech into text. Nothing is sent until you send it.">
+      <Group title="Dictation" footer="The microphone beside the message box types what you say. Nothing sends until you send it.">
         <Pick
           label="Speech to text"
           help={dictationHelp}
@@ -490,7 +490,7 @@ export default function VoiceSettings({ state }: { state: State }) {
         </Row>
         <SwitchRow
           label="Read replies aloud"
-          help="Each new reply in the chat you have open is read as soon as it is finished."
+          help="Reads each new reply in the open chat when it finishes."
           checked={!!state.settings.readAloud}
           onChange={(on) => void api.setPreferences({ readAloud: on }).catch((e) => setError(errorText(e)))}
         />
@@ -517,7 +517,7 @@ export default function VoiceSettings({ state }: { state: State }) {
           reading.error && reading.errorKey === "voice-live-sample" ? (
             <span className="error-text" role="alert">{reading.error}</span>
           ) : (
-            "Press the Live Voice button where Send is when the message box is empty. Talk, and the bot answers out loud."
+            "With the message box empty, Send becomes Live Voice. Press it and talk."
           )
         }
       >
@@ -613,7 +613,7 @@ export default function VoiceSettings({ state }: { state: State }) {
       </Group>
       )}
       <p className="set-foot voice-note">
-        {mac ? "macOS asks whether Botkins may use the microphone the first time you dictate with a speech service or start live voice." : "Botkins uses the microphone only while you dictate with a speech service or live voice is on."}
+        {mac ? "macOS asks for microphone access the first time you dictate or start live voice." : "Botkins uses the microphone only while you dictate or live voice is on."}
       </p>
     </div>
   );

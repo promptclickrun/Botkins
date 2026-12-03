@@ -25,14 +25,14 @@ function chipStatus(name: string, optional: boolean, analysis?: NodeFieldAnalysi
   if (analysis.ambiguous[name]) {
     return {
       warn: true,
-      tooltip: `Ambiguous field "${name}" — provided by multiple steps on the same path (${analysis.ambiguous[name].join(", ")}).`,
+      tooltip: `Ambiguous field "${name}": more than one earlier step sets it (${analysis.ambiguous[name].join(", ")}).`,
     };
   }
   const meta = analysis.available.find((f) => f.name === name);
   if (!meta) {
     return {
       warn: true,
-      tooltip: `Unknown field "${name}" — no upstream step provides it.`,
+      tooltip: `Unknown field "${name}": no earlier step sets it.`,
     };
   }
   if (!meta.guaranteed && !optional) {
@@ -43,7 +43,7 @@ function chipStatus(name: string, optional: boolean, analysis?: NodeFieldAnalysi
   }
   return {
     warn: false,
-    tooltip: `${name} (${meta.type}) · from ${meta.sources.join(", ")}${meta.description ? ` — ${meta.description}` : ""}`,
+    tooltip: `${name} (${meta.type}) · from ${meta.sources.join(", ")}${meta.description ? `. ${meta.description}` : ""}`,
   };
 }
 

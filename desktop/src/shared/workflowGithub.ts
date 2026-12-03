@@ -169,7 +169,7 @@ export const SKIP_REASON_META: Record<WorkflowGithubSkipReason, { label: string;
   self: { label: "Self-loop guard", description: "Caused by this workflow's own GitHub action" },
   chain: { label: "Chain cap", description: "Hit 3 bot-caused runs in 10 minutes for this item" },
   offline: { label: "Offline gap", description: "Relay was disconnected during this window" },
-  refused: { label: "Refused", description: "Refused by host policy or paused workflow" },
+  refused: { label: "Refused", description: "Blocked by policy or the workflow is paused" },
 };
 
 const REPO_RE = /^[\w.-]+\/[\w.-]+$/;
@@ -373,8 +373,8 @@ export function deriveGithubAccessAlerts(input: {
       detail: !status.installed
         ? "Install the GitHub CLI (gh) on this computer to access repositories."
         : role === "output"
-          ? "Connect GitHub to allow this output step to write to repositories."
-          : "Connect GitHub to watch repository events and load labels.",
+          ? "Connect GitHub so this step can post."
+          : "Connect GitHub to watch repos and load labels.",
       action: "connect",
     });
     return alerts;
@@ -421,8 +421,8 @@ export function deriveGithubAccessAlerts(input: {
         title: "Read-only GitHub access",
         detail:
           readOnlyRepos.length > 0
-            ? `Your GitHub credentials only have read access to ${readOnlyRepos.join(", ")}. Reconnect with write access so this step can post.`
-            : "Your connected GitHub token is missing the repo write scope. Reconnect GitHub to grant write access.",
+            ? `GitHub gives read-only access to ${readOnlyRepos.join(", ")}. Reconnect with write access so this step can post.`
+            : "GitHub is connected without write access. Reconnect to allow it.",
         action: "reconnect",
       });
     }
@@ -438,7 +438,7 @@ export function deriveGithubAccessAlerts(input: {
         kind: "eventsOff",
         repos: eventsOffRepos,
         title: "Webhook events off",
-        detail: `Real-time GitHub App webhook events are disabled for ${eventsOffRepos.join(", ")}. Enable events in GitHub or rely on local polling.`,
+        detail: `Live GitHub events are off for ${eventsOffRepos.join(", ")}. Turn them on in GitHub, or Botkins will check periodically.`,
         action: "github",
       });
     } else if (status.webhookEventsEnabled === false) {
@@ -446,7 +446,7 @@ export function deriveGithubAccessAlerts(input: {
         kind: "eventsOff",
         repos: cleanedRepos,
         title: "Webhook events off",
-        detail: "GitHub App webhook subscriptions are turned off for this connection. Local polling fallback is active.",
+        detail: "Live GitHub events are off for this connection. Botkins checks periodically instead.",
         action: "github",
       });
     }
@@ -747,8 +747,8 @@ export function resolveGithubUncertainDetails(
     summary,
     confirmTitle: "Retry anyway?",
     confirmMessage: target
-      ? `${actionLabel} on ${target} may have already posted to GitHub. Check GitHub first — retrying anyway could post it a second time.`
-      : `${actionLabel} may have already posted to GitHub. Check GitHub first — retrying anyway could post it a second time.`,
+      ? `${actionLabel} on ${target} may have already posted to GitHub. Check GitHub first. Retrying could post it twice.`
+      : `${actionLabel} may have already posted to GitHub. Check GitHub first. Retrying could post it twice.`,
   };
 }
 

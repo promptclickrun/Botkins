@@ -118,7 +118,7 @@ export const TOOL_PROFILE_OPTIONS: { value: ChannelToolProfile; label: string; d
   {
     value: "standard",
     label: "Standard",
-    description: "Widened tools for external senders. Approval-gated actions still wait for you in Botkins.",
+    description: "More tools for outside senders. Risky steps still wait for your approval.",
   },
 ];
 
@@ -615,7 +615,7 @@ export function blockedEventFixPlan(
       return {
         title: `${who} was blocked`,
         subtitle: `${place} · Groups off`,
-        explanation: "Group messages are disabled on this channel. Enable groups and add this conversation to answer there.",
+        explanation: "Groups are off on this channel. Turn them on to answer here.",
         actions: [
           {
             id: "enable_groups",
@@ -720,7 +720,7 @@ export function blockedEventFixPlan(
       return {
         title: `${who} was blocked`,
         subtitle: `${place}${reason ? ` · ${auditReasonLabel(reason)}` : ""}`,
-        explanation: "This event was blocked by the channel's policy or limits. Review the connection settings to adjust it.",
+        explanation: "Blocked by this channel's rules or limits. Change them in the connection settings.",
         actions: entry.senderId
           ? [
               {

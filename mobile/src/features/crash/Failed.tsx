@@ -23,7 +23,7 @@ export function Failed({ error, retry }: ErrorBoundaryProps) {
         <Text accessibilityRole="header" style={{ color: colors.ink, fontSize: 24, fontWeight: "700" }}>
           This screen couldn&apos;t be shown
         </Text>
-        <Text style={{ color: colors.muted, fontSize: 16, lineHeight: 22 }}>Something in the app failed while drawing it. Your chats and bots are on your computer and are not affected.</Text>
+        <Text style={{ color: colors.muted, fontSize: 16, lineHeight: 22 }}>Your chats and bots live on your computer and are safe.</Text>
         <View style={{ backgroundColor: colors.surface, borderRadius: radius.md, padding: space.md, gap: space.sm }}>
           <Text selectable style={{ color: colors.ink, fontSize: 14, lineHeight: 20 }}>
             {note.message}

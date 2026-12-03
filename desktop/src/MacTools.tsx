@@ -122,7 +122,7 @@ export default function MacTools({ state }: { state: State }) {
         <div className="set-row stacked" role="status">
           <div className="set-label">
             <span className="set-name">iMessage needs imsg</span>
-            <small>It isn't installed on this computer. Install it in Terminal, then come back to this page.</small>
+            <small>Not installed. Install it in Terminal, then come back.</small>
           </div>
           <div className="set-control">
             <code className="int-mono">{status.imsg.install.command}</code>

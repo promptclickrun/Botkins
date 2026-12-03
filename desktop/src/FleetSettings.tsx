@@ -134,7 +134,7 @@ export default function FleetSettings({ state, initialJoin }: { state: State; in
               Pair a new device
             </button>
           )}
-          <button type="button" className="set-button" disabled={!!working || !view} onClick={() => void run("check", () => api.fleetCheck(), (v) => (installable(v).length ? "" : "Every computer that could be asked is up to date."))}>
+          <button type="button" className="set-button" disabled={!!working || !view} onClick={() => void run("check", () => api.fleetCheck(), (v) => (installable(v).length ? "" : "Every reachable computer is up to date."))}>
             <RefreshCw size={14} aria-hidden="true" className={working === "check" ? "spin" : undefined} />
             {working === "check" ? "Checking…" : "Check all"}
           </button>
@@ -211,7 +211,7 @@ export default function FleetSettings({ state, initialJoin }: { state: State; in
       {error && <small className="host-error host-note" role="alert">{error}</small>}
       {note && <small className="host-note" role="status">{note}</small>}
       {hosts.some((h) => !h.local && h.state !== "online" && !h.member) && (
-        <p className="set-foot">A computer that isn't connected is updated once it is. Turn on the unified view to keep every computer connected here.</p>
+        <p className="set-foot">Offline computers update when they reconnect. Turn on the unified view to keep them all connected.</p>
       )}
       <ComputersAndTeams state={state} initialJoin={initialJoin} />
     </>

@@ -180,7 +180,7 @@ function TriggerEditor({
   return (
     <View style={{ gap: space.lg }}>
       <Choice label="Starts when" options={TRIGGER_KINDS.map((k) => ({ value: k, label: TRIGGER_LABEL[k] }))} value={kind} onChange={setKind} />
-      {kind === "manual" && <T variant="footnote" color="muted">Runs when someone taps Run now, here or on the computer. Manual runs work while the workflow is paused.</T>}
+      {kind === "manual" && <T variant="footnote" color="muted">Runs when someone taps Run now, here or on the computer, even while paused.</T>}
       {kind === "schedule" && (
         <>
           <Choice label="How often" options={(["daily", "weekdays", "weekly", "custom"] as const).map((v) => ({ value: v, label: cap(v) }))} value={cfg.cadence ?? "daily"} onChange={(cadence: string) => setConfig({ cadence })} />
@@ -388,7 +388,7 @@ function WebhookTriggerEditor({
                 <Group>
                   <View style={{ padding: space.md, gap: space.sm }}>
                     <T variant="mono">{freshSecret}</T>
-                    <T variant="footnote" color="muted">Shown once. Copy this secret now because it cannot be viewed again.</T>
+                    <T variant="footnote" color="muted">Shown once. Copy it now.</T>
                     <View style={{ flexDirection: "row", gap: space.sm }}>
                       <View style={{ flex: 1 }}>
                         <Button
@@ -1362,7 +1362,7 @@ function OutputEditor({
                 value={savedChannels}
                 disabled={!isOwner}
                 onChange={(next) => setConfig({ channels: next.length ? next : undefined })}
-                note="Approved Telegram, iMessage, Slack or Discord conversations. Only the owner chooses them."
+                note="Approved Telegram, iMessage, Slack or Discord chats. Only the owner picks them."
               />
             </View>
           )}

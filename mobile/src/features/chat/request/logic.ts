@@ -105,7 +105,7 @@ export const DETACHED_LINE = "Waiting for your answer. Your reply starts a new t
 /** The line under an approval that can be remembered. */
 export const rememberNote = (remember: string, artifactGrant = false, botName?: string) =>
   artifactGrant
-    ? `Always allow saves a standing grant for ${botName || "this bot"} (including routines). Manage grants in Settings › General › Claude artifacts.`
+    ? `Always allow lets ${botName || "this bot"} do this again, routines included. Manage it in Settings › General › Claude artifacts.`
     : "Remembering this approval allows " + remember + " for this conversation.";
 // --- What is shown ---------------------------------------------------------------------------
 

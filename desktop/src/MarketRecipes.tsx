@@ -101,7 +101,7 @@ export default function MarketRecipes({
             <ShieldAlert size={20} />
           </span>
           <strong>Recipes need an update</strong>
-          <p>Update Botkins on this host to browse and install Marketplace recipes.</p>
+          <p>Update Botkins on your computer to get recipes.</p>
         </div>
       </Group>
     );
@@ -144,7 +144,7 @@ export default function MarketRecipes({
       ) : recipes.length === 0 ? (
         <Group>
           <div className="set-row">
-            <small>{mode === "installed" ? "No recipes installed on this host yet." : "No recipes match your search."}</small>
+            <small>{mode === "installed" ? "No recipes installed yet." : "No recipes match your search."}</small>
           </div>
         </Group>
       ) : (
@@ -270,7 +270,7 @@ export function RecipeDetailView({
     setStatusNote("");
     try {
       await api["market.recipeUninstall"](preview.id);
-      setStatusNote(`Removed from ${hostLabel}. Existing chat cards stay intact.`);
+      setStatusNote(`Removed from ${hostLabel}. Cards already in chats keep working.`);
       onChanged();
       await loadPreview();
     } catch (err) {
@@ -352,7 +352,7 @@ export function RecipeDetailView({
             <div className="market-recipe-preview-bar">
               <span className="market-recipe-preview-label">
                 <LayoutTemplate size={14} aria-hidden="true" />
-                Live isolated preview (in-memory sample data)
+                Preview with sample data
               </span>
               {!preview.updateRequired && preview.surface && (
                 <button

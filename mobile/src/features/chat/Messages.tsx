@@ -114,7 +114,7 @@ function copyInFormat(text: string, title: string) {
           showToast("Copied plain text", "success");
         } else if (format === "pdf") {
           if (!hasNativeExport) {
-            showToast("PDF export requires an updated app build", "error");
+            showToast("Update the app to export PDFs", "error");
             return;
           }
           const copyToClipboard = Platform.OS === "ios";
@@ -135,7 +135,7 @@ function copyInFormat(text: string, title: string) {
 async function saveCardViewToPhotos(ref: RefObject<ComponentRef<typeof View> | null>, backgroundHex: string) {
   try {
     if (!hasNativeExport) {
-      showToast("Saving cards as images requires an updated app build", "error");
+      showToast("Update the app to save cards as images", "error");
       return;
     }
     const tag = ref.current ? findNodeHandle(ref.current) : null;

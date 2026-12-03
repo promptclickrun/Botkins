@@ -196,7 +196,7 @@ export default function StorageSettings({
     <>
       <Group
         title="Workspace history"
-        footer="Active turns and open tasks are never touched. Writes a gzip archive before pruning."
+        footer="Active turns and open tasks are never touched. A backup is saved first."
         actions={
           <>
             <button
@@ -369,7 +369,7 @@ export default function StorageSettings({
             <div className="set-row stacked">
               <div className="set-label">
                 <span className="set-name">Archive location</span>
-                <small>Written as a compressed .json.gz backup before workspace.json is updated.</small>
+                <small>A .json.gz backup is saved here before each cleanup.</small>
               </div>
               <div className="set-control">
                 <code className="storage-archive-path">{preview.archivePath ?? stats?.archiveDir ?? "data/archive/"}</code>

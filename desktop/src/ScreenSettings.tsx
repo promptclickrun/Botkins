@@ -108,7 +108,7 @@ export function ScreenRows({ status, busy, run }: { status: PhoneLink; busy: boo
  * The side pane's Screen panel: the same rows as Settings › Phone. Showing it reads the setting
  * and changes nothing; only the person's own choice here changes it.
  */
-export function ScreenPanel({ state, note = "A bot opened this panel. Whether a phone may see or use this screen is your choice." }: { state: State; note?: string }) {
+export function ScreenPanel({ state, note = "A bot opened this panel. You decide if a phone can see or use this screen." }: { state: State; note?: string }) {
   const [status, setStatus] = useState<PhoneLink>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -181,7 +181,7 @@ export function ScreenPanel({ state, note = "A bot opened this panel. Whether a 
           )}
         </>
       ) : (
-        <p className="set-status">Phone access is off, so no phone can see this screen. It is turned on in Settings › Phone.</p>
+        <p className="set-status">Phone access is off. Turn it on in Settings › Phone.</p>
       )}
     </div>
   );

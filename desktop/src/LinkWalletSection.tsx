@@ -18,12 +18,12 @@ const POLICY_CHOICES: { value: BotToolSetting; label: string }[] = [
 
 function paymentPolicyNote(policy: HostToolFamilyPolicy): string {
   if (policy.auto && policy.reason === "link-wallet" && policy.setting === "deferred") {
-    return "Turned on to On demand automatically when Link connected. Bots with their own setting keep it.";
+    return "Set to On demand when you connected Link. Bots with their own setting keep it.";
   }
   if (policy.source === "host") {
-    return "Set manually for this host. Bots with their own setting keep it.";
+    return "Set by you on this computer. Bots with their own setting keep it.";
   }
-  return "Shipped default for this host. Bots with their own setting keep it.";
+  return "Default for this computer. Bots with their own setting keep it.";
 }
 
 function isAllowedLinkUrl(raw?: string | null): boolean {
@@ -135,7 +135,7 @@ export function LinkWalletSection({
             res.wallet.toolPolicy.setting === "deferred";
           setNote(
             autoOnDemand
-              ? "Connected Link wallet. Agent payment tools are now On demand."
+              ? "Link connected. Payment tools are now On demand."
               : "Connected Link wallet.",
           );
           setError("");
@@ -202,7 +202,7 @@ export function LinkWalletSection({
   const disconnect = async () => {
     const ok = await dialogs.ask({
       title: "Disconnect Link wallet?",
-      body: "Revokes your Link session and wipes its sealed tokens from this computer's vault.",
+      body: "Signs out of Link and deletes its tokens from this computer.",
       confirm: "Disconnect",
       danger: true,
     });
@@ -212,7 +212,7 @@ export function LinkWalletSection({
     setNote("");
     try {
       await api.linkWalletDisconnect();
-      setNote("Disconnected Link wallet and wiped sealed tokens.");
+      setNote("Link disconnected.");
       await loadWallet(false);
     } catch (e) {
       setError(errorText(e));
@@ -252,7 +252,7 @@ export function LinkWalletSection({
     <>
       <Group
         title="Agent payments (Link wallet)"
-        footer="Every purchase is approved inside Link. Botkins never stores card numbers or exposes tokens to models or the phone."
+        footer="You approve every purchase in Link. Botkins never stores your card number."
         actions={
           wallet?.connected ? (
             <button type="button" className="set-button" disabled={busy} onClick={() => void loadWallet(true)}>
@@ -320,7 +320,7 @@ export function LinkWalletSection({
                 <span className="set-name">Link by Stripe</span>
                 <span className="set-pill warn">Vault locked</span>
               </span>
-              <small>Unlock or reset the Botkins credential vault above before connecting or using Link.</small>
+              <small>Unlock the vault above to use Link.</small>
             </div>
           </div>
         ) : wallet.pending ? (
@@ -363,7 +363,7 @@ export function LinkWalletSection({
                 <span className="set-name">Link by Stripe</span>
                 <span className="set-pill">Not connected</span>
               </span>
-              <small>Connect your Link wallet so bots can request purchases you approve directly in Link.</small>
+              <small>Bots can ask to buy things. You approve each one in Link.</small>
             </div>
             <div className="set-control">
               <button
@@ -421,7 +421,7 @@ export function LinkWalletSection({
 
       <Group
         title="Agent payments audit log"
-        footer="Records merchant, amount, status, bot, and time. Never logs card numbers or tokens."
+        footer="Merchant, amount, status, bot and time. Never card numbers."
         actions={
           <button type="button" className="set-button" onClick={() => void loadAudit()}>
             <RefreshCw size={14} aria-hidden="true" />
@@ -439,7 +439,7 @@ export function LinkWalletSection({
               <History size={20} />
             </span>
             <strong>No agent payments yet</strong>
-            <p>Spend requests, approvals, denials, and checkouts appear here.</p>
+            <p>Purchase requests show up here.</p>
           </div>
         ) : (
           audit.slice(0, 25).map((entry) => (

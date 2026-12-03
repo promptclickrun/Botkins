@@ -103,8 +103,8 @@ function RemoteScreen({ initialDisplay }: { initialDisplay?: string }) {
   else if (member) gate = { title: "Only the computer's owner can open its screen." };
   else if (!supported) gate = { title: "Update Botkins on your computer to share its screen." };
   else if (mode === "off") gate = host?.headless
-    ? { title: "Screen sharing is off", text: "Choose a level under Screen on this computer's settings page.", action: "Open computer settings", onAction: () => router.navigate("/settings/desktop") }
-    : { title: "Screen sharing is off", text: "On your computer, open Botkins settings and choose a screen access level under Phone." };
+    ? { title: "Screen sharing is off", text: "Turn it on under Screen in this computer's settings.", action: "Open computer settings", onAction: () => router.navigate("/settings/desktop") }
+    : { title: "Screen sharing is off", text: "Turn it on in Botkins settings › Phone on your computer." };
   else if (owner === "paused") gate = { title: "Screen sharing paused", text: "You left Botkins. Reconnect to see the computer again.", action: "Reconnect", onAction: () => setOwner("checking") };
   else if (owner === "failed") gate = { title: "Couldn't check it's you", action: "Try again", onAction: () => setOwner("checking") };
   else if (owner === "checking") gate = { title: "Checking it's you…", busy: true };

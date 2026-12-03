@@ -286,7 +286,7 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
               onChange={(runs) => set({ runs })}
             />
             <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-              {scripted ? "A script runs on your computer with no model. Turn on a follow-up action to have " + (botName ?? "the bot") + " act on its output." : (botName ?? "The bot") + " follows your instructions in a model turn."}
+              {scripted ? "A script runs on your computer with no model. Add a follow-up to have " + (botName ?? "the bot") + " act on it." : (botName ?? "The bot") + " follows your instructions."}
             </T>
           </View>
         )}
@@ -303,7 +303,7 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
               autoCapitalize="none"
               autoCorrect={false}
               spellCheck={false}
-              hint={"Runs with your shell in " + (botName ? botName + "'s" : "the bot's") + " folder on your computer. Stops after 10 minutes. The output is kept with the run."}
+              hint={"Runs with your shell in " + (botName ? botName + "'s" : "the bot's") + " folder. Stops after 10 minutes. Output is saved with the run."}
             />
             <Group>
               <Row
@@ -371,10 +371,10 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
                 {!canNotify(draft.place)
                   ? "No-output routines never publish or notify."
                   : effectiveNotifyMode === "quiet"
-                    ? "Runs without sending alerts. The agent can still notify on a specific run."
+                    ? "No alerts, unless the bot decides a run needs one."
                     : effectiveNotifyMode === "everyone"
-                      ? "Alerts everyone who can see this routine on their devices with alerts enabled."
-                      : "Only the selected people and devices are alerted when a run finishes."}
+                      ? "Alerts everyone who can see this routine."
+                      : "Alerts only the people and devices you pick."}
               </T>
 
               {effectiveNotifyMode === "specific" && (
@@ -478,7 +478,7 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
             note={
               canDeliver && (!canNotify(draft.place) || (canTargetNotify ? effectiveNotifyMode === "quiet" : !draft.notify))
                 ? "A quiet routine sends nothing to a channel."
-                : "Also send the result to these approved Telegram, iMessage, Slack or Discord conversations. Quiet hours apply."
+                : "Also send the result to these conversations. Quiet hours apply."
             }
           />
         </View>
@@ -487,7 +487,7 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
         <Group>
           <Row
             title="Delete after running"
-            subtitle="Remove this one-time routine automatically once it finishes delivering"
+            subtitle="Remove this routine once it has run"
             trailing={<Badge label={draft.deleteAfterRun ? "On" : "Off"} tone={draft.deleteAfterRun ? "accent" : "neutral"} />}
             onPress={() => set({ deleteAfterRun: !draft.deleteAfterRun })}
           />
@@ -497,7 +497,7 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
         <Group>
           <Row
             title="Allow creating Ready tasks"
-            subtitle="Let this routine create Ready tasks assigned to a bot so follow-up work starts automatically"
+            subtitle="Follow-up tasks it creates start right away"
             trailing={<Badge label={draft.allowReadyTasks ? "On" : "Off"} tone={draft.allowReadyTasks ? "accent" : "neutral"} />}
             onPress={() => set({ allowReadyTasks: !draft.allowReadyTasks })}
           />

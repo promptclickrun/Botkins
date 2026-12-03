@@ -20,7 +20,7 @@ export const levelOf = (mode: ScreenMode | undefined) => LEVELS.find((level) => 
 export type Blocked = "offline" | "relay" | "pair-again" | "passcode";
 export const BLOCKED: Record<Blocked, string> = {
   offline: "Your computer can't be reached right now.",
-  relay: "Connect to the computer's own network to change this. It can't be changed through the relay.",
+  relay: "Join the computer's network to change this. It can't change over the relay.",
   "pair-again": "Pair this phone with the computer again to change this from here.",
   passcode: "Set a passcode on this phone to change this from here.",
 };
@@ -69,7 +69,7 @@ export function setByLine(setBy: HostPart["screenSetBy"], thisDevice: string | u
 export function confirmWords(level: "view" | "control", computer: string): { title: string; message: string; action: string } {
   return {
     title: level === "control" ? "Let phones view and control " + computer + "?" : "Let phones view " + computer + "'s screen?",
-    message: levelOf(level).grants + " You confirm with Face ID, Touch ID or your passcode. You can turn it off here at any time.",
+    message: levelOf(level).grants + " Confirm with Face ID, Touch ID or your passcode. Turn it off here any time.",
     action: "Turn on",
   };
 }

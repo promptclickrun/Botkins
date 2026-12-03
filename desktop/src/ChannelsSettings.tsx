@@ -63,8 +63,8 @@ const CHANNEL_GUIDES: Record<
 > = {
   slack: {
     name: "Slack",
-    transportLabel: "Socket Mode (outbound WebSocket, no public URL)",
-    summary: "Connects outbound via Slack Socket Mode using an App-level token and Bot token stored in your vault.",
+    transportLabel: "Socket Mode, no public URL needed",
+    summary: "Needs an app-level token and a bot token from your Slack app.",
     steps: [
       "Create an app at api.slack.com/apps (From scratch).",
       "Enable Socket Mode and generate an App-level token with the connections:write scope (xapp-...).",
@@ -79,20 +79,20 @@ const CHANNEL_GUIDES: Record<
   },
   telegram: {
     name: "Telegram",
-    transportLabel: "Long polling (getUpdates, no public URL)",
-    summary: "Polls Telegram Bot API directly using a bot token from @BotFather.",
+    transportLabel: "Long polling, no public URL needed",
+    summary: "Needs a bot token from @BotFather.",
     steps: [
       "Message @BotFather on Telegram and run /newbot.",
       "Choose a display name and username ending in bot.",
-      "If you plan to allow group channels later, check /setprivacy in @BotFather.",
-      "Paste the bot token below — it is saved directly into your encrypted vault.",
+      "For group channels, set /setprivacy in @BotFather.",
+      "Paste the bot token below.",
     ],
     secrets: [{ key: "botToken", label: "Bot token", placeholder: "123456:ABC-...", required: true }],
   },
   discord: {
     name: "Discord",
-    transportLabel: "Gateway WebSocket (outbound, Message Content intent)",
-    summary: "Connects to Discord Gateway v10 over WebSocket with DM, guild message, and Message Content intents.",
+    transportLabel: "Gateway, no public URL needed",
+    summary: "Needs a bot token with the Message Content intent on.",
     steps: [
       "Open the Discord Developer Portal and create a New Application.",
       "Go to the Bot tab, reset/copy the Bot Token, and turn ON the Message Content Intent under Privileged Gateway Intents.",
@@ -103,13 +103,13 @@ const CHANNEL_GUIDES: Record<
   },
   imessage: {
     name: "iMessage",
-    transportLabel: "imsg CLI (local Mac or paired Mac node host)",
-    summary: "Watches inbound Messages via `imsg watch` and replies with `imsg send`, locally on macOS or over an encrypted Mac node host link.",
+    transportLabel: "imsg CLI on this Mac or a paired Mac",
+    summary: "Uses the imsg CLI on a Mac signed in to Messages.",
     steps: [
-      "On the Mac running Messages, install the imsg CLI (for example: brew install steipete/tap/imsg).",
-      "Grant Full Disk Access to Botkins (or your terminal/node host) so imsg can read chat history.",
-      "The first time Botkins replies, click Allow on macOS’s “Botkins wants access to control Messages” prompt.",
-      "If this computer is Linux or cloud-hosted, pick a paired Mac node host below.",
+      "On the Mac running Messages, install imsg: brew install steipete/tap/imsg",
+      "Give Botkins (or your terminal or node host) Full Disk Access so imsg can read chats.",
+      "On the first reply, click Allow when macOS asks to let Botkins control Messages.",
+      "If this computer isn't a Mac, pick a paired Mac below.",
     ],
     secrets: [],
   },
@@ -306,7 +306,7 @@ export default function ChannelsSettings({ state }: { state: State }) {
       setLabel("");
       setSecretValues({});
       setNodeHostId("");
-      setNote(`${guide.name} channel saved. Tokens are stored in your vault and never echoed.`);
+      setNote(`${guide.name} channel saved.`);
       await refresh();
       backToIndex();
     } catch (err) {
@@ -409,7 +409,7 @@ export default function ChannelsSettings({ state }: { state: State }) {
       <NavPage back="Channels" title="Add a channel" onBack={backToIndex}>
       <Group
         title="Publish a bot to a channel"
-        footer="Secrets are stored in the encrypted vault."
+        footer="Tokens are kept in your encrypted vault."
         actions={
           <button type="button" className="set-button primary" disabled={busy || (!defaultLocalBots.length && !(kind === "imessage" && defaultRemoteHosts.some((h) => h.bots.length > 0)))} onClick={() => void handleAdd()}>
             Add {guide.name} channel
@@ -461,7 +461,7 @@ export default function ChannelsSettings({ state }: { state: State }) {
           )}
         </Row>
 
-        <Row label="Label" help="Friendly name shown in Settings and Workflows">
+        <Row label="Label" help="Shown in Settings and Workflows">
           {(id, describedBy) => (
             <input
               id={id}
@@ -480,8 +480,8 @@ export default function ChannelsSettings({ state }: { state: State }) {
           label="Bound bot"
           help={
             kind === "imessage"
-              ? "The bot that answers messages arriving on this channel (local or on a paired remote computer)"
-              : "The bot that answers messages arriving on this channel"
+              ? "Answers messages on this channel. It can be on this computer or a paired one."
+              : "Answers messages on this channel"
           }
         >
           {(id, describedBy) => (
@@ -533,7 +533,7 @@ export default function ChannelsSettings({ state }: { state: State }) {
         </Row>
 
         {kind === "imessage" && (
-          <Row label="Mac host" help="Run locally on this Mac, or forward through a paired Mac node host.">
+          <Row label="Mac host" help="This Mac, or a paired Mac that runs Messages.">
             {(id, describedBy) => (
               <select
                 id={id}
@@ -558,7 +558,7 @@ export default function ChannelsSettings({ state }: { state: State }) {
           <Row
             key={field.key}
             label={field.label}
-            help="Stored in vault only; never written to workspace.json or logs."
+            help="Never written to settings files or logs."
           >
             {(id, describedBy) => (
               <input
@@ -583,7 +583,7 @@ export default function ChannelsSettings({ state }: { state: State }) {
       <NavPage back="Channels" title="Pairing approvals" onBack={backToIndex}>
       <Group
         title={`Waiting (${pairings.length})`}
-        footer="Approve one-time DM pairing codes here or on your phone."
+        footer="Approve pairing codes here or on your phone."
       >
         {pairings.length === 0 ? (
           <ValueRow label="No pending pairing codes" value="Quiet" />
@@ -690,10 +690,10 @@ export default function ChannelsSettings({ state }: { state: State }) {
                 label="Bound bot"
                 help={
                   conn.botHostId
-                    ? `Answering via remote computer: ${conn.botHostName || conn.botHostId}`
+                    ? `Answers from ${conn.botHostName || conn.botHostId}`
                     : conn.kind === "imessage"
-                      ? "Bot that receives inbound messages on this connection (local or paired remote computer)"
-                      : "Bot that receives inbound messages on this connection"
+                      ? "Answers messages on this channel. It can be on this computer or a paired one."
+                      : "Answers messages on this channel"
                 }
               >
                 {(id, describedBy) => {
@@ -773,7 +773,7 @@ export default function ChannelsSettings({ state }: { state: State }) {
                 }}
               </Row>
 
-              <Row label="DM policy" help="Pairing requires owner approval before a stranger triggers a bot turn.">
+              <Row label="DM policy" help="Pairing: you approve each new person before the bot answers them.">
                 {(id, describedBy) => (
                   <select
                     id={id}
@@ -798,7 +798,7 @@ export default function ChannelsSettings({ state }: { state: State }) {
 
               <SwitchRow
                 label="Phone notifications for replies"
-                help="Off by default. Send a push notification to your paired phone when a reply finishes on this channel."
+                help="Notify your phone when a reply on this channel finishes."
                 checked={Boolean(conn.policy.notifyPhone)}
                 disabled={busy}
                 onChange={(checked) =>
@@ -813,7 +813,7 @@ export default function ChannelsSettings({ state }: { state: State }) {
 
               <SwitchRow
                 label="Interim messages"
-                help="Send the bot's short updates (the lines before it uses a tool) as their own messages while it works. Off: only the final reply is sent."
+                help="Send the bot's short progress lines while it works. Off: only the final reply."
                 checked={conn.policy.interimMessages === true}
                 disabled={busy}
                 onChange={(checked) =>
@@ -828,7 +828,7 @@ export default function ChannelsSettings({ state }: { state: State }) {
 
               <SwitchRow
                 label="Allow group channels"
-                help="Off by default. Only listed group/channel IDs are accepted when enabled."
+                help="Only the group IDs you list are accepted."
                 checked={Boolean(conn.policy.groups?.enabled)}
                 disabled={busy}
                 onChange={(checked) =>
@@ -842,7 +842,7 @@ export default function ChannelsSettings({ state }: { state: State }) {
 
               {conn.policy.groups?.enabled && (
                 <>
-                  <Row label="Group trigger mode" help="Mention requires an @mention or reply to the bot.">
+                  <Row label="Group trigger mode" help="Mention only: the bot answers when @mentioned or replied to.">
                     {(id, describedBy) => (
                       <select
                         id={id}
@@ -906,8 +906,8 @@ export default function ChannelsSettings({ state }: { state: State }) {
                 label="Tool profile"
                 help={
                   conn.policy.toolProfile === "standard"
-                    ? "Warning: Standard profile widens tools for external channel turns. Approval-gated tools still prompt only on desktop/phone."
-                    : "Restricted (default): shell, file writes, node ops, browser, outbound mail/messages, purchases, vault, and routine/task/plugin edits are disabled."
+                    ? "People on this channel can reach more tools. Approvals still go to your desktop or phone."
+                    : "No shell, file writes, browser, outgoing mail or messages, purchases, vault, or edits to routines, tasks and plugins."
                 }
               >
                 {(id, describedBy) => (
@@ -922,18 +922,18 @@ export default function ChannelsSettings({ state }: { state: State }) {
                       void runAction(
                         () => api.channelSetPolicy(conn.id, { toolProfile: next }),
                         next === "standard"
-                          ? "Warning: widened tool profile to Standard for this channel."
-                          : "Switched channel back to Restricted tool profile.",
+                          ? "This channel now uses Standard tools."
+                          : "This channel is back to Restricted tools.",
                       );
                     }}
                   >
-                    <option value="restricted">Restricted (read-only knowledge tools)</option>
-                    <option value="standard">Standard (widened — use with care)</option>
+                    <option value="restricted">Restricted (read-only tools)</option>
+                    <option value="standard">Standard (more tools)</option>
                   </select>
                 )}
               </Row>
 
-              <Row label="Daily turn cap" help="Notifies you and pauses replies once reached for the day.">
+              <Row label="Daily turn cap" help="At the cap, replies pause for the day and you get a notice.">
                 {(id, describedBy) => (
                   <div style={{ display: "flex", gap: 6 }}>
                     <input
@@ -979,8 +979,8 @@ export default function ChannelsSettings({ state }: { state: State }) {
       {view === AUDIT && (
       <NavPage back="Channels" title="Audit log" onBack={backToIndex}>
       <Group
-        title="Recent events (metadata only)"
-        footer="Records connection, sender ID, conversation, and decision without storing message bodies."
+        title="Recent events"
+        footer="Who wrote, where, and what the bot decided. Message text is never stored."
         actions={
           <div style={{ display: "flex", gap: 6 }}>
             <select className="set-select" value={auditConn} onChange={(e) => setAuditConn(e.target.value)}>

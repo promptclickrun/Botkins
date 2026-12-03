@@ -52,7 +52,7 @@ export default function Scan() {
         <EmptyState
           icon={Camera}
           title="Allow the camera"
-          text="Botkins uses it only to read a pairing code or a team invite."
+          text="Only to scan pairing and invite codes."
           action={permission.canAskAgain ? "Continue" : "Open Settings"}
           onAction={() => (permission.canAskAgain ? void request() : void Linking.openSettings())}
         />

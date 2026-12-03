@@ -287,7 +287,7 @@ export default function McpSettings({ state, credentials }: { state: State; cred
                   {(t.busy || status) && (
                     <small className={"int-note " + (t.busy ? "" : tone)} role="status" title={t.status}>
                       {t.busy ? (
-                        "Connecting… this can take a few seconds."
+                        "Connecting…"
                       ) : (
                         <>
                           <i aria-hidden="true" />
@@ -849,7 +849,7 @@ function ServerSheet({ server, close, saved }: { server?: McpServer; close: () =
               </button>
               {advanced && (
                 <div className="int-advanced">
-                  <small className="int-hint">Enter a client here if your server operator gave you one. Leave these fields empty to use automatic setup.</small>
+                  <small className="int-hint">Only if the server's operator gave you a client. Leave empty for automatic setup.</small>
                   <label>
                     Client ID
                     <input className="int-mono" spellCheck={false} value={clientId} onChange={(e) => setClientId(e.target.value)} />
@@ -920,7 +920,7 @@ function ServerSheet({ server, close, saved }: { server?: McpServer; close: () =
           </label>
           <div className="int-field">
             <span className="int-field-label">Keys and settings</span>
-            <small className="int-hint">Put API keys and tokens here: the variable name the program reads, such as API_KEY, and its value.</small>
+            <small className="int-hint">API keys and tokens go here, by the variable name the program reads, such as API_KEY.</small>
             <Pairs rows={env} set={setEnv} noun="variable" placeholder="API_KEY" />
           </div>
           <label>

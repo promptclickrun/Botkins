@@ -712,7 +712,7 @@ export default function ChannelDetail() {
         >
           <Field
             label="Daily turn cap"
-            hint="Pauses inbound replies for the rest of the day once reached."
+            hint="Replies pause for the rest of the day once reached."
             value={dailyCapDraft}
             onChangeText={setDailyCapDraft}
             keyboardType="number-pad"

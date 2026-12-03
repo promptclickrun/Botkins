@@ -115,7 +115,7 @@ export default function GithubSettings({ state }: { state: State }) {
     <div className="set-stack">
       <Group
         title="Botkins Agent on GitHub"
-        footer={`Mention @${appSlug} on issues and PRs to summon a bot.`}
+        footer={`Mention @${appSlug} on an issue or PR to call a bot.`}
       >
         <ValueRow
           label="Connection"
@@ -176,12 +176,12 @@ export default function GithubSettings({ state }: { state: State }) {
 
       <Group
         title="Installations"
-        footer="Bindings expire every 7 days. Re-authorize after expiry or when adding new repos."
+        footer="Re-authorize every 7 days, and after you add repos."
       >
         {!hasInstallations ? (
           <ValueRow
             label="No installations bound"
-            help={`Click "Install Botkins Agent" above to connect your account or org.`}
+            help="Click Install Botkins Agent above."
             value=""
           />
         ) : (
@@ -234,7 +234,7 @@ export default function GithubSettings({ state }: { state: State }) {
 
       <Group
         title="Repositories"
-        footer={`Installer and write collaborators can summon @${appSlug}; add extra logins per repo if needed.`}
+        footer={`The installer and anyone with write access can call @${appSlug}. Add more logins per repo.`}
       >
         {!(status?.repos?.length) ? (
           <ValueRow
@@ -308,11 +308,11 @@ export default function GithubSettings({ state }: { state: State }) {
 
       <Group
         title="Fallback without App binding"
-        footer="Only needed for unbound self-hosted relays accessing private repos."
+        footer="Only for a self-hosted relay reaching private repos without the app."
       >
         <SwitchRow
-          label="Send local gh token to relay when unbound"
-          help="Uses your local GitHub CLI token when no app binding exists."
+          label="Send your gh token to the relay"
+          help="Uses your GitHub CLI token when the app isn't installed."
           checked={Boolean(status?.relayUserTokenFallback)}
           disabled={busy}
           onChange={(checked) => void handleRelayTokenFallback(checked)}

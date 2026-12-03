@@ -295,7 +295,7 @@ export default function GithubSettings() {
             <Group>
               <Row
                 title="No repositories yet"
-                subtitle="Install Botkins Agent on GitHub and grant access to repositories, then tap Refresh."
+                subtitle="Install Botkins Agent on GitHub, then tap Refresh."
               />
             </Group>
           ) : (
@@ -319,7 +319,7 @@ export default function GithubSettings() {
                     <View style={{ padding: space.md, gap: space.xs }}>
                       <Field
                         label="Extra allowlist (optional)"
-                        hint="Comma-separated GitHub logins allowed in addition to the installer and write collaborators."
+                        hint="GitHub logins, comma-separated. The installer and write collaborators are always allowed."
                         placeholder="alice, bob"
                         value={draft}
                         onChangeText={(text) => setAllowDrafts((prev) => ({ ...prev, [repo.fullName]: text }))}
@@ -347,14 +347,14 @@ export default function GithubSettings() {
           <Label>Fallback without App binding</Label>
           <Group>
             <Row
-              title="Send local gh token to relay when unbound"
-              subtitle="When no live Botkins Agent binding exists, your local GitHub CLI token is sent to the relay to check private repository access."
+              title="Send your gh token to the relay"
+              subtitle="Without Botkins Agent, your gh token goes to the relay to check private repo access."
               toggled={Boolean(status?.relayUserTokenFallback)}
               onToggle={(checked) => void toggleRelayTokenFallback(checked)}
             />
           </Group>
           <T variant="caption" color="muted" style={{ marginTop: space.xs }}>
-            Off by default. Bound rooms never send a personal token, and public repositories need no token. Turn this on only for private repositories on an unbound self-hosted relay.
+            Off by default. Only for a self-hosted relay reaching private repos without the app.
           </T>
         </View>
       </View>

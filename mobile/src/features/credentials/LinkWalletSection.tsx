@@ -21,12 +21,12 @@ const POLICY_CHOICES: { value: BotToolSetting; label: string }[] = [
 
 function paymentPolicyNote(policy: HostToolFamilyPolicy): string {
   if (policy.auto && policy.reason === "link-wallet" && policy.setting === "deferred") {
-    return "Turned on to On demand automatically when Link connected. Bots with their own setting keep it.";
+    return "Set to On demand when you connected Link. Bots with their own setting keep it.";
   }
   if (policy.source === "host") {
-    return "Set manually for this host. Bots with their own setting keep it.";
+    return "Set by you on this computer. Bots with their own setting keep it.";
   }
-  return "Shipped default for this host. Bots with their own setting keep it.";
+  return "Default for this computer. Bots with their own setting keep it.";
 }
 
 export function isAllowedLinkUrl(raw?: string | null): boolean {
@@ -187,7 +187,7 @@ export function LinkWalletSection({ refreshKey = 0 }: { refreshKey?: number }) {
   const disconnect = () =>
     Alert.alert(
       "Disconnect Link wallet?",
-      "Revokes the Link session and wipes its sealed tokens from your computer's vault.",
+      "Signs out of Link and deletes its tokens from your computer's vault.",
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -334,7 +334,7 @@ export function LinkWalletSection({ refreshKey = 0 }: { refreshKey?: number }) {
             <Row
               leading={<IconTile icon={CreditCard} color={colors.accent} size={36} />}
               title="Connect Link"
-              subtitle="Approve agent purchases directly in Stripe Link"
+              subtitle="Approve bot purchases in Stripe Link"
               tone="accent"
               chevron
               onPress={busy ? undefined : () => void connect()}
@@ -379,7 +379,7 @@ export function LinkWalletSection({ refreshKey = 0 }: { refreshKey?: number }) {
       <Modal visible={auditOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setAuditOpen(false)}>
         <Sheet title="Payment audit log" onClose={() => setAuditOpen(false)}>
           {!auditCount ? (
-            <EmptyState icon={History} title="No agent payments yet" text="Spend requests, approvals, denials, and checkouts appear here." />
+            <EmptyState icon={History} title="No agent payments yet" text="Purchase requests show up here." />
           ) : (
             <Group>
               {audit!.map((entry) => (

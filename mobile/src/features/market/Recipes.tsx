@@ -96,11 +96,11 @@ export function RecipesPage() {
     <Page title="Recipes" keyboard onRefresh={onRefresh} refreshing={refreshing}>
       {!supported ? (
         <T variant="subhead" color="muted" center style={{ paddingVertical: space.huge }}>
-          This host does not advertise Marketplace recipes yet.
+          Update the app on your computer to browse recipes.
         </T>
       ) : !allowed ? (
         <T variant="subhead" color="muted" center style={{ paddingVertical: space.huge }}>
-          You do not have permission to browse recipes on this host.
+          Your team role can't browse recipes.
         </T>
       ) : (
         <>
@@ -128,7 +128,7 @@ export function RecipesPage() {
             <Loading />
           ) : filtered.length === 0 ? (
             <T variant="subhead" color="muted" center style={{ paddingVertical: space.huge }}>
-              {filter === "installed" ? "No recipes installed on this host yet." : "No matching recipes found."}
+              {filter === "installed" ? "No recipes installed yet." : "No matching recipes."}
             </T>
           ) : (
             <Group>
@@ -208,8 +208,8 @@ export function RecipeDetailPage() {
         res.unchanged
           ? `Already up to date (v${res.version}).`
           : res.status === "updated"
-            ? `Updated to v${res.version} on this host.`
-            : `Installed v${res.version} on this host.`,
+            ? `Updated to v${res.version}.`
+            : `Installed v${res.version}.`,
       );
       await fetchPreview();
     } catch (e) {
@@ -227,7 +227,7 @@ export function RecipeDetailPage() {
     try {
       await api["market.recipeUninstall"](preview.id);
       await loadRecipes(true);
-      setNotice("Removed from this host. Existing chat cards keep working.");
+      setNotice("Removed. Cards already in chats keep working.");
       await fetchPreview();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Uninstall failed.");
@@ -302,7 +302,7 @@ export function RecipeDetailPage() {
                 previewResetKey={resetKey}
               />
               <T variant="caption" color="muted">
-                Isolated preview. Taps update example state in memory only and never message bots or change host data.
+                Preview only. Taps never message bots or change anything.
               </T>
             </View>
           )}
@@ -312,18 +312,18 @@ export function RecipeDetailPage() {
               <Button title="Update required" disabled wide onPress={() => {}} />
             ) : !isOwner ? (
               <T variant="footnote" color="muted" center>
-                Only the host owner can install or remove recipes.
+                Only the owner of your computer can install or remove recipes.
               </T>
             ) : preview.identicalInstalled ? (
-              <Button title={`Installed on this host (v${preview.version})`} disabled wide onPress={() => {}} />
+              <Button title={`Installed (v${preview.version})`} disabled wide onPress={() => {}} />
             ) : preview.reviewToken ? (
               <Button
                 title={
                   busy
                     ? "Installing..."
                     : preview.installed
-                      ? `Update to v${preview.version} on this host`
-                      : "Install on this host"
+                      ? `Update to v${preview.version}`
+                      : "Install"
                 }
                 disabled={busy}
                 wide

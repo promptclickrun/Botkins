@@ -10,7 +10,7 @@ import { ChoiceRow } from "./shared";
 type Status = Awaited<ReturnType<(typeof api)["claudeArtifacts.status"]>>;
 
 const MODELS: { value: "haiku" | "sonnet" | "opus"; title: string; subtitle: string }[] = [
-  { value: "haiku", title: "Haiku", subtitle: "Fastest and uses the least of your Claude plan" },
+  { value: "haiku", title: "Haiku", subtitle: "Fastest, lightest on your plan" },
   { value: "sonnet", title: "Sonnet", subtitle: "Balanced speed and capability" },
   { value: "opus", title: "Opus", subtitle: "Highest reasoning, highest plan usage" },
 ];
@@ -73,7 +73,7 @@ export default function ClaudeArtifactsScreen() {
         </Group>
         <T variant="footnote" color="muted" style={{ marginTop: 8, paddingHorizontal: 4 }}>
           {status.available
-            ? "Offered to every bot regardless of harness. Pages are private on claude.ai by default."
+            ? "Every bot can use it. Pages are private on claude.ai."
             : status.reason || "Install Claude Code and sign in with a claude.ai subscription."}
         </T>
       </View>

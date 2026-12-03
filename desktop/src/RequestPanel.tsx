@@ -195,7 +195,7 @@ export default function RequestPanel({
       // A request that holds a script is shown whole below (its full request is open): this panel says so, and only it does.
       await window.botkins.respond(req.id, req.review && ["approve", "today", "remember"].includes(payload.action) ? { ...payload, reviewed: true } : payload);
     } catch (e) {
-      setError(secure ? "The secure answer could not be sent. Check the fields and try again." : String(e));
+      setError(secure ? "Couldn't send that. Check the fields and try again." : String(e));
       setBusy(false);
     }
   }
@@ -342,7 +342,7 @@ export default function RequestPanel({
           {req.remember && !req.dispatch && (
             <small>
               {req.artifactGrant
-                ? `Always allow saves a standing grant for ${req.botName || "this bot"} (including routines). Manage grants in Settings › General › Claude artifacts.`
+                ? `Always allow lets ${req.botName || "this bot"} do this again, routines included. Manage it in Settings › General › Claude artifacts.`
                 : `Remembering this approval allows ${req.remember} for this conversation.`}
             </small>
           )}

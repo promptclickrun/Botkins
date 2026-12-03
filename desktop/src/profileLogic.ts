@@ -7,8 +7,8 @@ export const DESKTOP_CONFIRM_COPY = {
   revokeDevice: "Revoke trusted device? It will need approval before it can use this profile again.",
   disconnectHost: "Disconnect this computer from your profile? Other devices will no longer find it through your profile.",
   removePhoto: "Remove your picture? People in your chats will see your initial instead.",
-  signOut: "Sign out of profile? Local bots, chats, and unrelated manual pairings stay on this computer.",
-  deleteProfile: "Delete this hosted Botkins profile permanently? Local bots, chats, and unrelated manual pairings stay on this computer.",
+  signOut: "Sign out of profile? Bots, chats and paired devices stay on this computer.",
+  deleteProfile: "Delete your Botkins profile permanently? Bots, chats and paired devices stay on this computer.",
 } as const;
 
 export type DesktopHostStatus = {

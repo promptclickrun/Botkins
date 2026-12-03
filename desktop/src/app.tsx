@@ -1462,7 +1462,7 @@ function App() {
             {deferredPage === "Home" && state.bots.length === 0 && (
               <div className="empty">
                 {memberHost ? (
-                  "No agents are visible to this role. Ask the team owner if you need access."
+                  "Your role can't see any bots. Ask the team owner for access."
                 ) : isNodeHost && state.nodeHost ? (
                   <div style={{ display: "grid", gap: 10, justifyItems: "center", maxWidth: 460 }}>
                     <strong>

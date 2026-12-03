@@ -19,7 +19,7 @@ export default function ExperimentalSettings({ state, bots, settings, change }: 
   const turnOn = async () => {
     const yes = await dialogs.ask({
       title: "Turn on the Proactive agent?",
-      body: "Every bot that was set up to look out for someone wakes on its own, reads what its tools reach (such as your inbox and calendar) and messages them, with nobody watching. Each wake uses the model.",
+      body: "Bots you set up wake on their own, read what their tools reach (like your inbox and calendar) and message people unattended. Each wake uses the model.",
       confirm: "Turn on",
     });
     if (yes) set(true);
@@ -32,9 +32,9 @@ export default function ExperimentalSettings({ state, bots, settings, change }: 
     <>
       <Group
         title="Proactive agent"
-        footer="Bots wake on schedule, draft offers, and never send or delete without your confirmation."
+        footer="Bots wake on a schedule and draft offers. They never send or delete without asking you."
       >
-        <SwitchRow label="Proactive agent" help="Enable for this computer." checked={on} onChange={(next) => (next ? void turnOn() : set(false))} />
+        <SwitchRow label="Proactive agent" help="Applies to this computer. Team members can't change it." checked={on} onChange={(next) => (next ? void turnOn() : set(false))} />
       </Group>
       <Group title="Bots with a Proactive agent" footer={on ? undefined : "Paused while turned off above."}>
         {proactive.length ? (

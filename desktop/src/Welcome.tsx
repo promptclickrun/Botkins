@@ -55,9 +55,9 @@ const SITES: Record<string, string> = { copilot: "GitHub", codex: "ChatGPT", cla
 export function signInError(e: unknown, provider?: Pick<ProviderStatus, "id" | "name">): { text: string; plans?: boolean; cancelled?: boolean } {
   const raw = plainError(e);
   if (/cancel|denied|declined/i.test(raw))
-    return { text: "Sign-in was cancelled. Try again when you're ready.", cancelled: true };
+    return { text: "Sign-in was cancelled.", cancelled: true };
   if (!provider) {
-    if (/network|ENOTFOUND|ECONN|EAI_AGAIN|timed? ?out|offline/i.test(raw)) return { text: "Botkins couldn't reach the sign-in page. Check your internet connection and try again." };
+    if (/network|ENOTFOUND|ECONN|EAI_AGAIN|timed? ?out|offline/i.test(raw)) return { text: "Couldn't reach the sign-in page. Check your connection and try again." };
     return { text: "Sign-in didn't finish. " + (raw || "Try again.") };
   }
   if (

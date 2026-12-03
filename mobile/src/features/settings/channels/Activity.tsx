@@ -201,7 +201,7 @@ export default function ChannelActivity() {
           title="No activity yet"
           text={
             filter === "all"
-              ? "Inbound decisions, pairings, and replies appear here with metadata only — never message bodies."
+              ? "Blocks, pairings and replies show here, never message text."
               : `No ${filter} events in this view.`
           }
         />

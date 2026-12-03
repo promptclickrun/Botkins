@@ -243,7 +243,7 @@ export default function Join() {
       <Sheet title="Join a team" onClose={leave}>
         <View style={{ alignItems: "center", gap: space.lg, paddingHorizontal: space.lg, paddingTop: space.huge }}>
           <ActivityIndicator size="large" color={colors.muted} />
-          <T variant="title3" center>The request has been sent to the owner of the team.</T>
+          <T variant="title3" center>Request sent to the team owner.</T>
           <T variant="footnote" color="muted" center>Waiting for approval</T>
         </View>
         {view.phase === "pending" && <Button title="Cancel request" variant="ghost" wide onPress={cancel} />}
@@ -274,7 +274,7 @@ export default function Join() {
   return (
     <Sheet title="Join a team" onClose={leave}>
       <View style={{ gap: space.md }}>
-        <T variant="callout" color="muted">Enter the code the team owner shared, paste the whole invite link, or scan the owner's QR code.</T>
+        <T variant="callout" color="muted">Enter the owner's invite code or link, or scan their QR code.</T>
       </View>
       <View style={{ gap: space.sm }}>
         <Field

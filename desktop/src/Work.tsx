@@ -144,7 +144,7 @@ export function ActivityPage({
       <header className="page-head">
         <div className="page-heading">
           <h1 className="page-title">Activity</h1>
-          <p className="page-sub">Every request a bot was given, newest first, and what is scheduled next.</p>
+          <p className="page-sub">What your bots were asked, newest first, and what's scheduled.</p>
         </div>
       </header>
       <div className="chip-row" role="group" aria-label="Filter">

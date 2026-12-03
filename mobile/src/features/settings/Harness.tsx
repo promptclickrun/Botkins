@@ -91,8 +91,8 @@ export default function HarnessSettings() {
           </Group>
           <T variant="footnote" color="muted" style={{ marginTop: 8, paddingHorizontal: 4 }}>
             {settings.toolLoading === "deferred"
-              ? "Keeps on-demand tool families and MCP servers behind tool_search on every harness and model until a bot searches for them."
-              : "Loads every allowed tool and MCP server up front on every harness and model. Off settings stay off."}
+              ? "Loads extra tools only when a bot searches for them."
+              : "Loads every allowed tool up front. Tools you turned off stay off."}
           </T>
         </View>
       )}
@@ -105,7 +105,7 @@ export default function HarnessSettings() {
           />
         </Group>
         <T variant="footnote" color="muted" style={{ marginTop: 8, paddingHorizontal: 4 }}>
-          With Pi or OMP, keeps a chat's prompt cache for about an hour instead of five minutes where the provider supports it (GitHub Copilot's models do), so a chat you come back to after a break still starts from cache. A plan isn't billed by the token, so this costs nothing extra.
+          With Pi or OMP, keeps a chat's cache for an hour instead of five minutes where the provider allows it. Free on a plan.
         </T>
       </View>
       {settings.toolCallTimeoutMinutes !== undefined && (

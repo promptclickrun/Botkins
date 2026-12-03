@@ -139,7 +139,7 @@ function Editor({ original, command }: { original?: string; command?: ScriptComm
       <Field
         label="Script"
         placeholder={'echo "You typed: $BOTKINS_ARGS"'}
-        hint="Runs on your computer, with your account's access, each time you type the command. No model reads it. Stop ends it. The words after the name are in $BOTKINS_ARGS and on standard input."
+        hint="Runs on your computer with your access. No model reads it. Arguments are in $BOTKINS_ARGS and on standard input."
         value={draft.script}
         onChangeText={(script) => set({ script })}
         autoCapitalize="none"

@@ -22,12 +22,12 @@ const STEPS: { value: ChatPrefs["steps"]; label: string; subtitle: string }[] = 
 ];
 const THINKING: { value: ChatPrefs["thinking"]; label: string; subtitle: string }[] = [
   { value: "folded", label: "Folded", subtitle: "Chain of thought stays in the working rail" },
-  { value: "show", label: "Open", subtitle: "The latest lines of thought, in the same window" },
+  { value: "show", label: "Open", subtitle: "Latest thoughts, shown inline" },
   { value: "hide", label: "Hidden", subtitle: "Not shown while a bot works" },
 ];
 const THREADS_MENU_MODES: { value: Prefs["threadsMenuMode"]; label: string; subtitle: string }[] = [
-  { value: "auto-close", label: "Auto-close", subtitle: "Closes when you select a chat" },
-  { value: "sticky", label: "Sticky", subtitle: "Stays open until you tap collapse" },
+  { value: "auto-close", label: "Auto-close", subtitle: "Closes when you pick a chat" },
+  { value: "sticky", label: "Sticky", subtitle: "Stays open until you collapse it" },
 ];
 
 /** Under the row's title: what the choice made does. */
@@ -88,7 +88,7 @@ export default function Chat() {
           <Row title="Updates" subtitle="Interim messages land in the chat" toggled={prefs.updates} onToggle={(updates) => setChatPrefs({ updates })} />
           {/* With Open, a finished turn always folds into the island's receipt, so the switch would do nothing. */}
           {!islandOn(prefs) && <Row title="Fold finished steps" subtitle="One line with elapsed time and step count" subtitleLines={2} toggled={prefs.foldFinishedSteps} onToggle={(foldFinishedSteps) => setChatPrefs({ foldFinishedSteps })} />}
-          <Row title="Text streaming" subtitle="See the reply a few words at a time as it writes" toggled={prefs.textStreaming} onToggle={(textStreaming) => setChatPrefs({ textStreaming })} />
+          <Row title="Text streaming" subtitle="Show the reply as it's written" toggled={prefs.textStreaming} onToggle={(textStreaming) => setChatPrefs({ textStreaming })} />
           <Row title="Rich cards" subtitle="Charts, tables and suggested replies" toggled={prefs.richCards} onToggle={(richCards) => setChatPrefs({ richCards })} />
           <Row title="Timestamps" toggled={prefs.timestamps} onToggle={(timestamps) => setChatPrefs({ timestamps })} />
         </Group>
@@ -103,14 +103,14 @@ export default function Chat() {
             onChange={mode => void attempt(api.setProactiveChatMode(mode))} />}
           <ChoiceMenu
             title="Threads side menu"
-            subtitle={threadsMenuMode === "sticky" ? "Stays open on Threads until you tap collapse" : "Closes automatically when you select a chat"}
+            subtitle={threadsMenuMode === "sticky" ? "Stays open until you collapse it" : "Closes when you pick a chat"}
             value={threadsMenuMode}
             options={THREADS_MENU_MODES}
             onChange={(next) => setPrefs({ threadsMenuMode: next })}
           />
           <Row
             title="Show routine chats"
-            subtitle="Include chats created and owned by routines in your chat list"
+            subtitle="List chats that routines start"
             subtitleLines={2}
             toggled={!!settings?.showRoutineChats}
             disabled={!online || !canViewAgents}

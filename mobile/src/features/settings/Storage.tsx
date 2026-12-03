@@ -96,7 +96,7 @@ export default function Storage() {
           <Row
             leading={<IconTile icon={HardDrive} color={colors.ink2} />}
             title="Owner only"
-            subtitle="Workspace storage and pruning can only be managed by the computer's owner."
+            subtitle="Only the computer's owner can manage storage."
             subtitleLines={3}
           />
         </Group>
@@ -187,7 +187,7 @@ export default function Storage() {
   const previewSub =
     preview && preview.affectedCount > 0
       ? `${formatStorageBytes(preview.beforeBytes)} → ${formatStorageBytes(preview.afterBytes)}`
-      : "Active turns, newest run per chat, and open approvals, tasks or workflows are protected.";
+      : "Active and newest runs, and open approvals, tasks and workflows, are kept.";
 
   return (
     <Page title="Storage" keyboard>
@@ -239,8 +239,8 @@ export default function Storage() {
             <Segmented options={MODE_OPTIONS} value={mode} onChange={onSelectMode} />
             <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
               {mode === "trim"
-                ? "Keeps run summaries, usage, todos and step names; drops large tool inputs and outputs."
-                : "Removes old run records completely after saving a gzip archive."}
+                ? "Keeps summaries and usage. Drops large tool inputs and outputs."
+                : "Archives old runs, then deletes them."}
             </T>
           </View>
 
@@ -258,7 +258,7 @@ export default function Storage() {
               <Row
                 leading={<IconTile icon={CalendarClock} color={colors.ink2} />}
                 title="Auto-prune workspace"
-                subtitle="Runs at startup and once a day using the window and mode above"
+                subtitle="At startup and once a day, with the settings above"
                 subtitleLines={2}
                 toggled={pref.auto}
                 disabled={!online || pruning}

@@ -861,7 +861,7 @@ function Feedback() {
   );
   return (
     <Group
-      footer="Opens a public GitHub issue with your app version and platform. Don't include private info."
+      footer="Opens a public GitHub issue with your app version and platform. Leave out anything private."
       actions={<button type="button" className="set-button primary" disabled={!ready} onClick={() => void send()}>{busy ? "Sending\u2026" : kind === "bug" ? "Report bug" : "Send request"}</button>}
     >
       <Row label="Kind">
@@ -874,7 +874,7 @@ function Feedback() {
         {(id) => <input id={id} value={title} maxLength={120} placeholder={kind === "bug" ? "What went wrong, in a few words" : "What you\u2019d like, in a few words"} onChange={(e) => setTitle(e.target.value)} />}
       </Row>
       <Row label={kind === "bug" ? "What happened" : "Details"} help={problem || undefined} stacked>
-        {(id, describedBy) => <textarea id={id} aria-describedby={describedBy} rows={8} value={body} maxLength={8000} placeholder={kind === "bug" ? "What you did, what you expected, and what happened instead." : "What it would let you do, and how you\u2019d use it."} onChange={(e) => setBody(e.target.value)} />}
+        {(id, describedBy) => <textarea id={id} aria-describedby={describedBy} rows={8} value={body} maxLength={8000} placeholder={kind === "bug" ? "What you did, what you expected, and what happened instead." : "What it would let you do"} onChange={(e) => setBody(e.target.value)} />}
       </Row>
     </Group>
   );

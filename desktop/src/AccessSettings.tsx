@@ -149,7 +149,7 @@ export function NativeBrowserSection({
                 <div className="access-cua-perm-row">
                   <label htmlFor={persistId} className="access-cua-label">
                     <strong>Keep cookies and logins</strong>
-                    <small>Saved inside Botkins only; your personal browser profile is never touched.</small>
+                    <small>Kept inside Botkins. Your own browser is never touched.</small>
                   </label>
                   <Switch
                     id={persistId}

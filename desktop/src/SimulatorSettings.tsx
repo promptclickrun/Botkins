@@ -116,7 +116,7 @@ export function DeviceSimulatorsSection({
                     status.capabilities.emulator ? "Android Emulator" : null,
                   ]
                     .filter(Boolean)
-                    .join(" · ") || "No local simulator runtime detected (can still view paired Node Hosts)."}
+                    .join(" · ") || "No simulator on this computer. Paired node hosts still show."}
                 </p>
 
                 <p className="access-cua-note">
@@ -125,7 +125,7 @@ export function DeviceSimulatorsSection({
                     ? `Installed (${Object.entries(status.toolchain.versions)
                         .map(([k, v]) => `${k}@${v}`)
                         .join(", ")})`
-                    : "Not installed yet (optional — enables low-latency hub streaming and iOS touch input)."}
+                    : "Not installed. Optional: adds faster streaming and iOS touch input."}
                 </p>
 
                 {remoteHosts.length > 0 && (

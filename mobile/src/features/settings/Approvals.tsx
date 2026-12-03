@@ -64,7 +64,7 @@ export default function Approvals() {
     void attempt(api.setPreferences({ clarify: next }));
   };
   const forget = () =>
-    Alert.alert("Forget remembered approvals?", "Bots will ask again for tool use and cross-host Teamwork.", [
+    Alert.alert("Forget remembered approvals?", "Bots will ask again before using tools.", [
       { text: "Cancel", style: "cancel" },
       { text: "Forget", style: "destructive", onPress: () => void attempt(api.clearApprovals(), "Forgotten") },
     ]);

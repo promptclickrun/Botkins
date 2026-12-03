@@ -126,17 +126,17 @@ const HELP = [
     ["Trackpad", "Slide one finger to move the pointer. Tap once to click, or twice to double-click."],
     ["Drag", "Tap, then touch again and slide without lifting your finger."],
     ["Right-click", "Tap with two fingers or hold one finger still."],
-    ["Scroll", "Slide two fingers together to scroll on the computer, even when zoomed in."],
-    ["Direct touch", "Turn off Trackpad mode in Computer options. Tap where you want to click, or slide from an item to drag it."],
+    ["Scroll", "Slide two fingers to scroll, even when zoomed in."],
+    ["Direct touch", "Turn off Trackpad mode in Computer options. Tap to click, or slide an item to drag it."],
   ] },
   { title: "Screen", rows: [
-    ["Zoom and pan", "Pinch to zoom. Slide three fingers to move around the enlarged screen. In trackpad mode the view also follows the pointer."],
-    ["Fit, display and quality", "Use Computer options to fit the entire screen, switch displays or adjust picture quality."],
+    ["Zoom and pan", "Pinch to zoom. Slide three fingers to pan. In trackpad mode the view follows the pointer."],
+    ["Fit, display and quality", "Open Computer options to fit the screen, switch displays or change quality."],
   ] },
   { title: "Keyboard and clipboard", rows: [
     ["Type", "Tap Keyboard. Use the row above the phone keyboard for Escape, Tab, Delete and the arrow keys."],
-    ["Shortcuts", "Tap one or more modifier keys, then the letter or key for the shortcut. The modifiers release after that key."],
-    ["Paste", "Tap Clipboard, then Paste from phone to type your clipboard text on the computer."],
+    ["Shortcuts", "Tap the modifier keys, then the shortcut key. Modifiers release after it."],
+    ["Paste", "Tap Clipboard, then Paste from phone to type your clipboard on the computer."],
   ] },
 ];
 

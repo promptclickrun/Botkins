@@ -85,7 +85,7 @@ function Background({ name }: { name: string }) {
     }
   };
   const confirmClearBrowserData = () => {
-    Alert.alert("Clear built-in browser data?", "This signs out of sites and deletes cookies stored in Botkins' built-in browser.", [
+    Alert.alert("Clear built-in browser data?", "Signs you out of sites and deletes the built-in browser's cookies.", [
       { text: "Cancel", style: "cancel" },
       {
         text: "Clear data",
@@ -103,16 +103,16 @@ function Background({ name }: { name: string }) {
       <Group>
         <Row leading={<IconTile icon={MonitorCog} color={colors.ink2} />} title="Keep running with its window closed" titleLines={2} subtitle="Routines keep running, and your phones can reach it" subtitleLines={2} toggled={background.keepRunning} disabled={!online} onToggle={(keepRunning) => set({ keepRunning })} />
         <Row leading={<IconTile icon={LogIn} color={colors.ink2} />} title="Start when the computer starts" titleLines={2} subtitle="Opens quietly when you sign in to it" subtitleLines={2} toggled={background.runAtStartup} disabled={!online} onToggle={(runAtStartup) => set({ runAtStartup })} />
-        <Row leading={<IconTile icon={ScreenShare} color={colors.ink2} />} title="Computer use on this computer" titleLines={2} subtitle="Let bots inspect and click native apps (background mode by default; permissions are granted on the computer)" subtitleLines={3} toggled={computerUseOn} disabled={!online || computerUse !== null} onToggle={(next) => void toggleComputerUse(next)} />
+        <Row leading={<IconTile icon={ScreenShare} color={colors.ink2} />} title="Computer use on this computer" titleLines={2} subtitle="Let bots see and click apps. Grant access on the computer." subtitleLines={3} toggled={computerUseOn} disabled={!online || computerUse !== null} onToggle={(next) => void toggleComputerUse(next)} />
         {hasNativeBrowser && (
-          <Row leading={<IconTile icon={Globe} color={colors.ink2} />} title="Built-in browser on this computer" titleLines={2} subtitle="Let interactive owner-chat bots browse public web pages in an isolated Chromium instance" subtitleLines={3} toggled={nativeBrowserOn} disabled={!online || nativeBrowser !== null} onToggle={(next) => void toggleNativeBrowser(next)} />
+          <Row leading={<IconTile icon={Globe} color={colors.ink2} />} title="Built-in browser on this computer" titleLines={2} subtitle="Let bots in your chats browse the web in a separate browser" subtitleLines={3} toggled={nativeBrowserOn} disabled={!online || nativeBrowser !== null} onToggle={(next) => void toggleNativeBrowser(next)} />
         )}
         {hasNativeBrowser && nativeBrowserOn && (
           <Row
             leading={<IconTile icon={HardDrive} color={colors.ink2} />}
             title="Keep cookies and logins"
             titleLines={2}
-            subtitle="Saved inside Botkins only; your personal browser profile is never touched"
+            subtitle="Kept in Botkins only, apart from your own browser"
             subtitleLines={2}
             toggled={nativePersistOn}
             disabled={!online || nativePersist !== null}
@@ -123,7 +123,7 @@ function Background({ name }: { name: string }) {
           <Row
             leading={<IconTile icon={Eraser} color={colors.ink2} />}
             title="Clear built-in browser data"
-            subtitle="Sign out of sites and delete Botkins' built-in Chromium profile"
+            subtitle="Sign out of sites and delete its cookies"
             subtitleLines={2}
             disabled={!online || clearingBrowser}
             onPress={confirmClearBrowserData}

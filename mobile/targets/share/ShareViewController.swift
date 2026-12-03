@@ -619,7 +619,7 @@ private struct ShareSheetView: View {
                 .foregroundStyle(.secondary)
             }
           } else if model.content.urls.isEmpty && model.content.texts.isEmpty && model.content.attachments.isEmpty {
-            Text("Nothing attached yet — add a note above or try sharing again.")
+            Text("Nothing attached yet. Add a note above or share again.")
               .font(.footnote)
               .foregroundStyle(.secondary)
           } else {

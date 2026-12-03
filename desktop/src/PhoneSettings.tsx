@@ -146,7 +146,7 @@ export default function PhoneSettings({ state }: { state: State }) {
       </p>
     );
   if (status.managed)
-    return <p className="set-status">Manage screen access on your paired phone. To pair another phone, open a pairing code on the server.</p>;
+    return <p className="set-status">Manage screen access on your paired phone. To pair another, open a pairing code on your computer.</p>;
   if (status.locked)
     return (
       <div className="cred-lost" role="alert">

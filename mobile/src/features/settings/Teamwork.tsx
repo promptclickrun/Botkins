@@ -11,7 +11,7 @@ export default function Teamwork() {
       <Group>
         <Row
           title="Teamwork"
-          subtitle="Bots can ask for help here or on another computer in your profile. The other computer asks for your approval."
+          subtitle="Bots can ask bots on your other computers for help. You approve each request."
           subtitleLines={3}
           toggled={settings?.teamwork !== false}
           disabled={!settings}

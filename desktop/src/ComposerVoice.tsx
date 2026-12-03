@@ -109,7 +109,7 @@ export function useComposerVoice({
         if (settings.device.stt) {
           input.current?.focus();
           const started = await api.startDictation();
-          if (started.started) setNote({ text: "Dictation is on. Speak, then press Done in the Mac's dictation, or Escape. If nothing happens, switch Dictation on in System Settings › Keyboard." });
+          if (started.started) setNote({ text: "Dictation is on. Speak, then press Done or Escape. Nothing happening? Turn on Dictation in System Settings › Keyboard." });
           return;
         }
         const info = await api.appInfo().catch(() => null);
@@ -139,7 +139,7 @@ export function useComposerVoice({
       const { bytes, format } = await current.stop();
       const { text } = await api.transcribe(bytes, format, language.current);
       if (text) insert(text);
-      else setNote({ text: "Nothing was heard. Try again, a little closer to the microphone." });
+      else setNote({ text: "Nothing was heard. Try again, closer to the mic." });
     } catch (e) {
       setNote({ text: voiceError(e), error: true });
     } finally {
@@ -157,10 +157,10 @@ export function useComposerVoice({
       const settings = await api.voiceSettings();
       // This bot's own live voice, when it has one, over the shared choice (the main process applies it to the call).
       const provider = effectiveLive(settings.live, botVoice?.live).provider;
-      if (!provider) return setNote({ text: "Live voice needs a voice to talk with. Choose one in Settings › Voice.", settings: true });
+      if (!provider) return setNote({ text: "Choose a live voice in Settings › Voice.", settings: true });
       if (!settings.ready) return setNote({ text: settings.problem || "Voice isn't ready yet.", error: true });
       if (provider === "codex" && !settings.providers.codex.signedIn)
-        return setNote({ text: "Live voice by ChatGPT needs you signed in with ChatGPT in Settings › Model providers.", settings: true });
+        return setNote({ text: "Sign in to ChatGPT in Settings › Model providers to use its live voice.", settings: true });
       // A key that isn't there yet is asked for here, before a chat is made or the microphone opens.
       const named = { openai: "OpenAI", azure: "Azure", gemini: "Gemini", elevenlabs: "ElevenLabs" } as const;
       if (provider !== "codex" && !settings.providers[provider].hasKey)
@@ -202,7 +202,7 @@ export function useComposerVoice({
     strip = (
       <div className="voice-strip" role="status" aria-label="Recording">
         <span className="voice-dot" aria-hidden="true" />
-        <span>Listening… Press Done when you have finished.</span>
+        <span>Listening… Press Done when finished.</span>
         <Meter level={level} who="you" />
         <span className="voice-actions">
           <button type="button" className="set-button primary" onClick={() => void finish()}>
