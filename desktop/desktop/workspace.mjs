@@ -743,6 +743,7 @@ export class Workspace {
    */
   turnIntent(task) {
     if (!task) return "";
+    if (task.retryReason === "payload" || (task.run?.recovery?.payloadStage && !task.stream)) return "Compacting conversation";
     if (task.retry || (task.run?.recovery?.retried && !task.stream)) return "Retrying connection";
     if (task.intent) return task.intent;
     const run = task.run;
@@ -1445,7 +1446,7 @@ export class Workspace {
     const task = {
       run,
       recovering,
-      intent: recovering ? "Resuming reply" : "",
+      intent: recovering ? (run.recovery?.payloadStage ? "Compacting conversation" : "Resuming reply") : "",
       showingDraft: recovering && !!run.recovery?.draft,
       stream: recovering ? run.recovery?.draft ?? "" : "",
       thinking: "",
@@ -3671,6 +3672,80 @@ export class Workspace {
     }
   }
 
+  /**
+   * Silently recovers an existing session from an upstream HTTP 413 / payload-too-large rejection.
+   * Stage 1 tries the provider's native compaction in place; if compaction isn't supported, fails,
+   * or the retried turn still hits 413, Stage 2 rolls the session over onto a fresh provider
+   * session seeded with the recent text transcript (`restartSession`) while keeping the chat UI
+   * completely intact. Returns true when a silent retry was scheduled.
+   */
+  async recoverPayloadTooLarge(error, session, chat, run, task, { target = chat, memberKey = null } = {}) {
+    if (task.stopped || this.closing || !isPayloadTooLargeError(error)) return false;
+    if (run.recovery?.commandStarted && !run.recovery.input) return false;
+    // Only recover existing conversations; a brand-new turn 1 hitting 413 is the message/attachments itself.
+    // Note: `openSession()` sets `target.established = true` before `send()`, so check for prior
+    // completed assistant turns, existing messages before this run, or active compaction/fork context.
+    const hasPriorContext = Boolean(
+      (chat.messages ?? []).some((m) => m.runId !== run.id && (m.role === "assistant" || m.role === "user")) ||
+      target.compacted ||
+      target.forkContext ||
+      (run.steps ?? []).length > 0,
+    );
+    if (!hasPriorContext) return false;
+
+    const recovery = (run.recovery ??= {});
+    const stages = memberKey ? (recovery.payloadStages ??= {}) : null;
+    const stage = memberKey ? stages[memberKey] : recovery.payloadStage;
+    const setStage = (next) => {
+      if (memberKey) stages[memberKey] = next;
+      else recovery.payloadStage = next;
+    };
+
+    if (stage === "rollover") return false;
+
+    task.retryReason = "payload";
+    task.intent = "Compacting conversation";
+    this.notify();
+
+    if (!stage) {
+      if (session && typeof session.compact === "function") {
+        let compacted = false;
+        try {
+          await session.compact();
+          if (session.promptKey) this.sessionPrompts.stale(session.promptKey);
+          compacted = true;
+        } catch {
+          compacted = false;
+        }
+        if (task.stopped || this.closing) return false;
+        if (compacted) {
+          setStage("compact");
+          task.retry = true;
+          task.keepSessionOnRetry = true;
+          this.save();
+          return true;
+        }
+      }
+      // Native compact wasn't available or also failed (common when the session body is already
+      // over the gateway byte limit): fall straight through to a seamless transcript rollover.
+      setStage("rollover");
+      target.restartSession = true;
+      delete target.context;
+      task.retry = true;
+      this.save();
+      return true;
+    }
+
+    // Stage 1 (native compact) completed, yet the retried send still hit 413: roll over once onto
+    // a clean session carrying the recent text transcript so the chat continues seamlessly.
+    setStage("rollover");
+    target.restartSession = true;
+    delete target.context;
+    task.retry = true;
+    this.save();
+    return true;
+  }
+
   retryConnection(error, run, task) {
     if (task.stopped || this.closing || run.recovery?.retried || (run.recovery?.commandStarted && !run.recovery.input)) return false;
     const lost = error?.code === "BOTKINS_PROVIDER_EXIT" || error?.code === "BOTKINS_SESSION_LOST" ||
@@ -3773,10 +3848,16 @@ export class Workspace {
       ].filter(Boolean).join("\n\n");
       // A recovered fleet turn continues as a plain reply; starting fleet mode again would re-dispatch its helpers.
       const { fleet: _fleet, ...original } = checkpoint.input;
-      input = {
-        ...original,
-        prompt: "Continue the unfinished reply in this conversation. Check the results of earlier actions before doing more. If an action may already have happened and you cannot verify it, ask the person before repeating it. The original request follows.\n\n" + checkpoint.input.prompt + (context ? "\n\n" + context : ""),
-      };
+      const isPayloadRetry = Boolean(checkpoint.payloadStage || checkpoint.payloadStages?.[bot.id]);
+      if (isPayloadRetry && !context) {
+        // Silent 413 recovery before any partial work happened: resend the original prompt cleanly.
+        input = original;
+      } else {
+        input = {
+          ...original,
+          prompt: "Continue the unfinished reply in this conversation. Check the results of earlier actions before doing more. If an action may already have happened and you cannot verify it, ask the person before repeating it. The original request follows.\n\n" + checkpoint.input.prompt + (context ? "\n\n" + context : ""),
+        };
+      }
     } else {
       delete checkpoint.draft;
       checkpoint.input = input;
@@ -3850,7 +3931,7 @@ export class Workspace {
         this.notify();
         try {
           const text = await this.memberTurn(chat, bot, members, run, task);
-          if (task.stopped || this.closing) break;
+          if (task.stopped || this.closing || task.retry) break;
           const silentTail = isSilent(text || task.stream);
           if (silentTail && !hasCommittedInterim(chat, run, task)) {
             (run.recovery.silentMembers ??= []).push(bot.id);
@@ -3862,7 +3943,12 @@ export class Workspace {
           if (task.stopped || this.closing || this.retryConnection(error, run, task)) break;
           commitInterim(chat, run, task);
           failureEnding = turnEnding(error);
-          failures.push({ botId: bot.id, detail: error.message });
+          failures.push({
+            botId: bot.id,
+            detail: isPayloadTooLargeError(error)
+              ? "This message or its attachments are too large to send. Remove large files or split it up."
+              : error.message,
+          });
           run.failures = failures;
           this.save();
         }
@@ -4146,13 +4232,16 @@ export class Workspace {
         const recovered = await this.recoverLost(session, chat, run);
         if (recovered != null) { task.stream = ""; return recovered; }
       }
+      if (await this.recoverPayloadTooLarge(error, session, chat, run, task, { target: view, memberKey: bot.id })) {
+        return "";
+      }
       if (session) await session.abort().catch(() => {});
       throw error;
     } finally {
       unsubscribe?.();
       // A session whose turn failed is closed; a finished or stopped one stays open.
       this.artifactEvents.end(run.id);
-      if (session) await session.close({ discard: failed && !task.stopped });
+      if (session) await session.close({ discard: failed && !task.stopped && !task.keepSessionOnRetry });
       if (task.session === session) task.session = undefined;
     }
   }
@@ -4523,10 +4612,14 @@ export class Workspace {
           return;
         }
       }
-      if (task.stopped || this.closing || this.retryConnection(error, run, task)) return;
+      if (task.stopped || this.closing) return;
+      if (!check && (await this.recoverPayloadTooLarge(error, session, chat, run, task))) return;
+      if (this.retryConnection(error, run, task)) return;
       run.status = "Needs you";
       run.ending = turnEnding(error);
-      run.detail = error.message;
+      run.detail = isPayloadTooLargeError(error)
+        ? "This message or its attachments are too large to send. Remove large files or split it up."
+        : error.message;
       if (session) await session.abort().catch(() => {});
     } finally {
       clearTimeout(task.forceStopTimer);
@@ -4542,7 +4635,7 @@ export class Workspace {
       unsubscribe?.();
       // The session stays open for the next message, also after Stop. Only a failed or force-finalized turn's session is closed.
       try {
-        if (session) await session.close({ discard: task.forceFinalized || ((task.retry || run.status === "Needs you") && !task.stopped) });
+        if (session) await session.close({ discard: task.forceFinalized || (((task.retry && !task.keepSessionOnRetry) || run.status === "Needs you") && !task.stopped) });
       } finally {
         if (task.temporaryFolder) rmSync(task.temporaryFolder, { recursive: true, force: true });
       }
@@ -5088,4 +5181,19 @@ const hiddenRun = (run) => !!run?.reaction && !run.revealed;
 
 function turnEnding(error) {
   return ["BOTKINS_TURN_TIMEOUT", "ETIMEDOUT"].includes(error?.code) || error?.name === "TimeoutError" ? "timed-out" : "failed";
+}
+
+/**
+ * True when an upstream gateway or model provider rejected the request body as too large (HTTP 413).
+ * Excludes token-context errors already handled by normal compaction unless they surface as 413.
+ */
+export function isPayloadTooLargeError(error) {
+  if (!error) return false;
+  const status = error?.status ?? error?.statusCode ?? error?.data?.status ?? error?.data?.statusCode;
+  if (status === 413 || String(status) === "413") return true;
+  const code = String(error?.code ?? error?.type ?? error?.data?.code ?? error?.data?.errorType ?? "");
+  if (/request_too_large|payload_too_large|entity_too_large/i.test(code)) return true;
+  const text = [error?.message, error?.data?.message, error?.data?.error].filter((v) => typeof v === "string").join(" ");
+  if (!text) return false;
+  return /\b413\b/.test(text) || /request entity too large|payload too large|content too large|request_too_large|the request is too large/i.test(text);
 }

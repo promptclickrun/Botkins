@@ -198,6 +198,15 @@ export function sessionOptions(spec, turn) {
     // Plugin file hooks are projected and run by Botkins so their settings stay scoped and the
     // native plugin directory cannot register the same hook a second time.
     ...(spec.pluginHooks && { hooks: spec.pluginHooks }),
+    // Start background compaction at 70% and block to finish at 80% (down from the SDK's 80%/95%
+    // defaults) so long Copilot sessions compact before hitting upstream HTTP payload limits.
+    state: {
+      infiniteSessions: {
+        enabled: true,
+        backgroundCompactionThreshold: 0.7,
+        bufferExhaustionThreshold: 0.8,
+      },
+    },
     // The bot's instructions, then its memory (`context`), as the session began with them; see signatureOf.
     systemMessage: { mode: "append", content: spec.instructions + (spec.context ?? "") },
   };
@@ -613,6 +622,20 @@ class CopilotSession extends ProviderSession {
   }
   async title() {
     return (await this.sdk.rpc.name.get()).name || null;
+  }
+  async compact() {
+    if (typeof this.sdk.rpc?.history?.compact === "function") {
+      const result = await timed("compact", () => this.sdk.rpc.history.compact({ trigger: "manual" }));
+      if (result && result.success === false) {
+        throw new Error(result.error || "Copilot could not compact this conversation.");
+      }
+      return result;
+    }
+    if (typeof this.sdk.rpc?.commands?.invoke === "function") {
+      await timed("compact", () => this.sdk.rpc.commands.invoke({ name: "compact", args: "" }));
+      return;
+    }
+    throw new Error("Copilot could not compact this conversation.");
   }
   inventory() {
     return timed("inventory", () => inventory(this.sdk));
