@@ -44,6 +44,8 @@ function secureInputAttrs(kind: SecureFieldKind): {
   }
 }
 import { HostChip } from "./RemoteHosts";
+import { ApprovalCard, QuestionCard } from "./AskCards";
+import type { Bot } from "./types";
 
 function SchemaInput({
   name,
@@ -138,7 +140,21 @@ function SchemaInput({
     />
   );
 }
-export default function RequestPanel({
+/** Whether a request takes the question or approval card (src/AskCards.tsx). The ones with their own words and rules keep this panel. */
+function richCard(req: AgentRequest): "question" | "approval" | null {
+  if (req.kind === "question" && !looksSecret(req.title, req.label)) return "question";
+  if (req.kind === "permission" && !req.dispatch && !req.credentialGrant && !req.artifactGrant && !req.review && !req.nodeJob) return "approval";
+  return null;
+}
+
+export default function RequestPanel({ req, count, bot, botInfo }: { req: AgentRequest; count: number; bot: string; botInfo?: Bot }) {
+  const card = richCard(req);
+  if (card === "question") return <QuestionCard req={req} bot={botInfo} botName={bot} count={count} />;
+  if (card === "approval") return <ApprovalCard req={req} bot={botInfo} botName={bot} count={count} />;
+  return <PlainRequestPanel req={req} count={count} bot={bot} />;
+}
+
+function PlainRequestPanel({
   req,
   count,
   bot,

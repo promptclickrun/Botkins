@@ -1,3 +1,4 @@
+import type { AskLink, AskOption, AskQuestion, AskSection, Risk } from "./shared/askCard";
 import type { Calls, ScreenFrame, ScreenInfo, ScreenInput } from "../desktop/remote/client/types";
 import type { CallToolResult, ReadResourceResult } from "@modelcontextprotocol/client";
 import type { SpaceContent, SpaceNotify, SpaceShareInput, SpaceStart, SpaceSummary } from "./spaces";
@@ -3877,6 +3878,8 @@ export type RequestAnswer = {
   /** A saved credential's reference instead of text: the computer puts the value in. */
   value?: string | CredentialRef;
   content?: Record<string, unknown>;
+  /** A card of several questions: each answer by its question's id. */
+  answers?: Record<string, string>;
   /** Only the in-app request panel sends it, after it showed a `review` request whole (a script command's script). The computer refuses a yes to one without it. */
   reviewed?: true;
 };
@@ -3913,6 +3916,24 @@ export type AgentRequest = {
   operation?: string;
   resourceId?: string;
   resourceName?: string;
+  /** A rich question's and approval's optional fields (desktop/desktop/ask.mjs, approval-fields.mjs; src/shared/askCard.ts). */
+  options?: AskOption[];
+  questions?: AskQuestion[];
+  multiSelect?: true;
+  topic?: string;
+  summary?: string;
+  context?: AskSection[];
+  links?: AskLink[];
+  defaultIfSkipped?: string;
+  risk?: Risk;
+  toolName?: string;
+  action?: string;
+  cwd?: string;
+  host?: string;
+  reason?: string;
+  undo?: string;
+  changes?: string;
+  expiresAt?: number;
   choices?: string[];
   freeform?: boolean;
   schema?: { properties: Record<string, FormField>; required?: string[] };

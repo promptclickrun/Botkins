@@ -1377,8 +1377,11 @@ export class ComputerUse {
             const preview = hasTypedText ? `${validated.action}: "${visibleText}"` : summary;
             const decision = await this.ws.interactions.permission(chat, task, {
               kind: "custom-tool",
+              toolName: "computer_act",
               label: "Computer action",
               title: summary,
+              host: "This computer",
+              ...(hasTypedText && { risk: "high" }),
               detail: [
                 meta?.app ? `App: ${meta.app} (PID ${validated.pid})` : `PID: ${validated.pid}`,
                 ...(meta?.windowTitle ? [`Window: ${meta.windowTitle}`] : []),

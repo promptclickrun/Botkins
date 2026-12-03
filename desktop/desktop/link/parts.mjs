@@ -331,7 +331,7 @@ export function runsByChat(state, chatIds) {
 /** The longest input or output a light step keeps. Longer ones are fetched when the step is opened. */
 export const LIGHT_STEP_TEXT = 400;
 /** Steps that a chat draws from their input or output, so they keep both: a question the bot asked. */
-const KEEPS_TEXT = /^(ask_user|ask)$/i;
+const KEEPS_TEXT = /^(ask_user|ask_person|ask)$/i;
 
 /**
  * A run for a client that asked for light steps ("step-details-v1"): a step's input and output stay

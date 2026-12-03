@@ -100,6 +100,32 @@ export function describeRequest(toolName, input, hints = {}) {
   }
 }
 
+/**
+ * Claude Code's AskUserQuestion as one card: every question, each option's description, its header
+ * as the topic and multiSelect. Resolves Claude Code's `answers`, keyed by each question's text.
+ */
+export async function askClaudeQuestions(handlers, input) {
+  const questions = (Array.isArray(input?.questions) ? input.questions : []).filter((q) => typeof q?.question === "string" && q.question.trim());
+  const asked = questions.map((q) => ({
+    id: q.question,
+    prompt: q.question,
+    ...(typeof q.header === "string" && { header: q.header }),
+    options: (q.options ?? []).map((o) => ({ label: o.label, ...(typeof o.description === "string" && { description: o.description }) })),
+    allowCustom: true,
+    ...(q.multiSelect === true && { multiSelect: true }),
+  }));
+  if (!asked.length) return {};
+  const [first] = asked;
+  const reply = await handlers.question(
+    asked.length === 1
+      ? { question: first.prompt, choices: first.options.map((o) => o.label), options: first.options, allowFreeform: true, header: first.header, multiSelect: first.multiSelect }
+      : { questions: asked },
+  );
+  if (reply.answers) return Object.fromEntries(asked.filter((q) => Object.hasOwn(reply.answers, q.id)).map((q) => [q.id, reply.answers[q.id]]));
+  // A detached card, or an older phone that sent one answer: every question gets it.
+  return Object.fromEntries(asked.map((q) => [q.id, reply.answer]));
+}
+
 const resultText = (content) => (typeof content === "string" ? content : mcpText({ content }));
 
 /**
@@ -540,12 +566,7 @@ class ClaudeSession extends ProviderSession {
     if (toolName.startsWith("mcp__" + BRIDGE + "__")) return { behavior: "allow", updatedInput: input };
     try {
       if (toolName === "AskUserQuestion") {
-        const answers = {};
-        for (const q of input.questions ?? []) {
-          const reply = await handlers.question({ question: q.question, choices: (q.options ?? []).map((o) => o.label), allowFreeform: true });
-          answers[q.question] = reply.answer;
-        }
-        return { behavior: "allow", updatedInput: { ...input, answers } };
+        return { behavior: "allow", updatedInput: { ...input, answers: await askClaudeQuestions(handlers, input) } };
       }
       if (toolName === "ExitPlanMode") {
         const reply = await handlers.planExit({ summary: "The plan is ready. Carry it out?", planContent: String(input.plan ?? ""), actions: ["Carry out the plan"] });

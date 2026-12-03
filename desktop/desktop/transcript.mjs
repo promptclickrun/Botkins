@@ -1,4 +1,5 @@
 import { isSilent } from "./link/silent-reply.mjs";
+import { answersReceipt } from "./ask.mjs";
 
 const RAW_TEXT = new WeakMap();
 
@@ -92,6 +93,7 @@ export function answerReceipt(view, answer) {
     return ({ approve: "Allow this time", today: "Allow for today", remember: "Always allow", deny: "Deny", deny_always: "Always deny" })[answer.action];
   if (view.artifactGrant) return ({ approve: "Allow for this chat", remember: "Always allow", deny: "Deny" })[answer.action];
   if (view.kind === "permission") return ({ approve:"Allow once", remember:"Allow for this chat", deny:"Deny" })[answer.action];
+  if (view.kind === "question" && view.questions?.length && answer.answers) return answersReceipt(view, answer.answers);
   if (view.kind === "question" && view.freeform === false && view.choices?.includes(answer.value)) return answer.value;
   return "Answered";
 }

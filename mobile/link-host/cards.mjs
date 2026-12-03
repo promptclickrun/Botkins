@@ -93,6 +93,8 @@ export function askOf(request) {
   if (request.dispatch || request.review) return "open";
   if (request.kind === "permission") return looksDangerous(request) ? "risky" : "approve";
   if (request.kind === "question") {
+    // A card of several questions is stepped through in the app.
+    if (Array.isArray(request.questions) && request.questions.length > 1) return "open";
     const choices = Array.isArray(request.choices) ? request.choices : [];
     if (!choices.length) return "question";
     if (choices.length <= 3 && choices.every((choice) => typeof choice === "string" && choice.trim() && choice.trim().length <= CHOICE_MAX && !choice.includes("\n"))) return "question";

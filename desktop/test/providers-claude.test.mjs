@@ -355,6 +355,24 @@ test("a conversation resumes its session, a coding chat reads its project's sett
   assert.equal(log.queries.at(-1).options.resume, uuidFor("chat-2"));
 });
 
+test("AskUserQuestion asks every question on one card, with descriptions, headers and multiSelect", async () => {
+  const { askClaudeQuestions } = await import("../desktop/providers/claude/index.mjs");
+  const seen = [];
+  const input = {
+    questions: [
+      { question: "Who is it for?", header: "Audience", options: [{ label: "Team", description: "Only us" }, { label: "Everyone" }] },
+      { question: "Which parts?", header: "Parts", multiSelect: true, options: [{ label: "API" }, { label: "UI" }] },
+    ],
+  };
+  const answers = await askClaudeQuestions({ question: async (request) => (seen.push(request), { answers: { "Who is it for?": "Team", "Which parts?": "API, UI" } }) }, input);
+  assert.equal(seen.length, 1, "one request, not one per question");
+  assert.deepEqual(seen[0].questions[0], { id: "Who is it for?", prompt: "Who is it for?", header: "Audience", options: [{ label: "Team", description: "Only us" }, { label: "Everyone" }], allowCustom: true });
+  assert.equal(seen[0].questions[1].multiSelect, true);
+  assert.deepEqual(answers, { "Who is it for?": "Team", "Which parts?": "API, UI" });
+  // A detached card, or one plain answer, fills every question.
+  assert.deepEqual(await askClaudeQuestions({ question: async () => ({ answer: "Later" }) }, input), { "Who is it for?": "Later", "Which parts?": "Later" });
+});
+
 test("what Claude Code asks of the person goes through the turn's handlers", async (t) => {
   const asked = [];
   let allow = true;
