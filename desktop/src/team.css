@@ -38,6 +38,17 @@
 }
 .team-name-row {
   min-height: 54px;
+  flex-wrap: wrap;
+}
+.team-name-row .set-control {
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 220px;
+  justify-content: flex-end;
+}
+.team-name-row .set-control input {
+  min-width: 0;
+  flex: 1 1 140px;
 }
 .team-person {
   display: inline-flex;

@@ -1,6 +1,7 @@
 /* Settings › Computers (src/FleetSettings.tsx). */
 .fleet-summary {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   margin-bottom: 18px;
@@ -23,6 +24,7 @@
 }
 .fleet-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-left: auto;
 }

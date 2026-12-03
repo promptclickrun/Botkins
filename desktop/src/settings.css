@@ -231,8 +231,13 @@ input.switch:focus-visible {
   max-width: 62%;
 }
 .set-row.stacked .set-control {
-  max-width: none;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
   display: block;
+  container-type: inline-size;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 .set-control select,
 .set-toolbar select {
@@ -326,8 +331,11 @@ p.set-status.error-text {
   border: 0;
   background: transparent;
   padding: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 .set-preview article.user {
+  max-width: 100%;
   white-space: nowrap;
   margin: 0;
   padding: 6px 12px;
@@ -680,6 +688,7 @@ dialog.settings-window::backdrop {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  container-type: inline-size;
 }
 /* Close sits at the top right of the page, over the scrolling column. */
 .set-close {
@@ -687,6 +696,10 @@ dialog.settings-window::backdrop {
   top: 12px;
   right: 16px;
   z-index: 2;
+  background: color-mix(in srgb, var(--canvas) 88%, transparent);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
 }
 .set-scroll {
   flex: 1;
@@ -716,6 +729,31 @@ dialog.settings-window::backdrop {
 }
 .set-page.wide {
   max-width: calc(960px + 2 * var(--page-pad-x));
+}
+@container (max-width: 840px) {
+  .set-page {
+    padding-right: max(var(--page-pad-x), 54px);
+  }
+}
+@container (max-width: 680px) {
+  .set-row:has(.lg-segmented) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .set-row:has(.lg-segmented) > .set-control {
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
+    container-type: inline-size;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+}
+@container (max-width: 1080px) {
+  .set-page.wide {
+    padding-right: max(var(--page-pad-x), 54px);
+  }
 }
 /* Sections still put a status line or a sub-heading between groups; the gap spaces them. */
 .set-page > p.set-status {
@@ -747,6 +785,11 @@ dialog.settings-window::backdrop {
 }
 .set-views {
   margin-top: -6px;
+  width: 100%;
+  max-width: 100%;
+  container-type: inline-size;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 /* Usage inside Settings: the range buttons read as one segmented control. */
 .set-scroll .usage .filters {
@@ -1509,7 +1552,7 @@ dialog.bot-studio:not([open]) {
 }
 .set-row.place-row.off .place-name,
 .set-row.place-row.off .place-icon {
-  color: var(--faint);
+  color: var(--muted);
 }
 .place-grip {
   display: grid;
