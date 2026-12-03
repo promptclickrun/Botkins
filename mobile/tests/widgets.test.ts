@@ -63,6 +63,44 @@ test("a Botkin's newest chats, without routines, each with its own model and sta
   assert.deepEqual(part.chats.mira.map((chat) => [chat.id, chat.state, chat.label]), [["week", "needs-you", "Needs you"]]);
 });
 
+test("a Botkin's chats are grouped once: ties keep their order, group/panel/routine/archived chats and hidden bots are left out, a request in another chat and an active chat below third are still found", () => {
+  const chats = [
+    { id: "p-old", botId: "patch", title: "Old", time: NOW - 9000, count: 1 },
+    { id: "p-tie-a", botId: "patch", title: "Tie A", time: NOW - 2000, count: 1 },
+    { id: "p-archived", botId: "patch", title: "Archived", time: NOW, count: 1, archived: true },
+    { id: "p-tie-b", botId: "patch", title: "", time: NOW - 2000, count: 1 },
+    { id: "p-group", botId: "patch", title: "Group", time: NOW, count: 1, botIds: ["patch", "mira"] },
+    { id: "p-panel", botId: "patch", title: "Panel", time: NOW, count: 1, panelId: "x" },
+    { id: "p-new", botId: "patch", title: "Newest", time: NOW - 1000, count: 1 },
+    { id: "p-tie-c", botId: "patch", title: "Tie C", time: NOW - 2000, count: 1 },
+    { id: "m-routine", botId: "mira", title: "Brief", time: NOW, count: 1, schedules: [{ id: 1, routine: true }] },
+    { id: "m-chat", botId: "mira", title: "Mira chat", time: NOW - 3000, count: 1 },
+    { id: "e-chat", botId: "echo", title: "Echo chat", time: NOW, count: 1 },
+    { id: "m-asked", botId: "mira", title: "Asked here", time: NOW - 4000, count: 1, botIds: ["mira", "patch"] },
+  ];
+  const runs = [{ id: "r", chatId: "p-old", title: "", status: "Working", time: NOW - 30_000 }];
+  // Patch works in its fifth-newest chat; Mira asks in a group chat that is not one of her own.
+  const state = live({ streams: { "p-old": false }, intents: { "p-old": "Running the tests" }, active: ["p-old"], requests: [{ id: "q", chatId: "m-asked", botId: "mira", kind: "question", title: "Which one?" }] });
+  const part = computerPart(input({ chats, runs, live: state }));
+  assert.deepEqual(part, {
+    name: "Demo Mac",
+    at: NOW / 1000,
+    bots: [
+      { id: "mira", name: "Mira", role: "Chief of staff", head: "tinker", palette: "original", eyes: "oval", state: "needs-input", label: "Needs you", pinned: true, chat: { id: "m-asked", title: "Asked here" }, ask: "Which one?" },
+      { id: "patch", name: "Patch", role: "Coding partner", head: "tinker", palette: "original", eyes: "oval", provider: "claude", state: "coding", label: "Coding…", chat: { id: "p-old", title: "Old", startedAt: (NOW - 30_000) / 1000 } },
+    ],
+    chats: {
+      mira: [{ id: "m-chat", title: "Mira chat", state: "idle", label: "" }],
+      patch: [
+        { id: "p-new", title: "Newest", provider: "claude", state: "idle", label: "" },
+        { id: "p-tie-a", title: "Tie A", provider: "claude", state: "idle", label: "" },
+        { id: "p-tie-b", title: "New chat", provider: "claude", state: "idle", label: "" },
+      ],
+    },
+    models: { "claude-fable-5-2": "Fable 5.2" },
+  });
+});
+
 test("one part for each paired computer; usage and model names stay when a look has none", () => {
   const usage = { items: [{ provider: "claude", limits: [{ id: "weekly", label: "Weekly", percentRemaining: 7 }] }], fetchedAt: NOW - 60_000 };
   const first = withComputer(undefined, "mac", computerPart(input({ usage })), ["mac", "box"], NOW);
