@@ -212,17 +212,36 @@ function latestRuns(runs: RunSummary[]) {
   return latest;
 }
 
+/**
+ * Each shown bot's own chats (not a group's, a panel's, a routine's or archived ones), newest first,
+ * found in one pass over all chats. Chats with the same time keep their order in `chats`.
+ */
+export function ownChats(chats: ChatSummary[], botIds: string[]): Map<string, ChatSummary[]> {
+  // Indexed loops: on Hermes, iterators cost as much as the scans this saves for two bots.
+  const own = new Map<string, ChatSummary[]>();
+  for (let i = 0; i < botIds.length; i++) own.set(botIds[i], []);
+  for (let i = 0; i < chats.length; i++) {
+    const chat = chats[i];
+    const bucket = own.get(chat.botId);
+    if (!bucket || chat.botIds || chat.panelId || chat.archived || chat.schedules?.some((schedule) => schedule.routine)) continue;
+    bucket.push(chat);
+  }
+  for (let i = 0; i < botIds.length; i++) own.get(botIds[i])!.sort((a, b) => b.time - a.time);
+  return own;
+}
+
 /** One computer's part of the snapshot. */
 export function computerPart({ name, bots, chats, runs, live, defaultProvider, models, usage, look, now, panels }: Input): WidgetComputer {
   const latest = latestRuns(runs);
-  const own = (botId: string) => chats.filter((chat) => chat.botId === botId && !chat.botIds && !chat.panelId && !chat.archived && !chat.schedules?.some((schedule) => schedule.routine)).sort((a, b) => b.time - a.time);
   const chatParts: Record<string, WidgetChat[]> = {};
   const shown = bots.filter((bot) => !bot.hidden);
   // Pinned first, then the computer's own order (shared with the desktop app).
   const ordered = [...shown.filter((bot) => bot.pinned), ...shown.filter((bot) => !bot.pinned)];
+  const own = ownChats(chats, ordered.map((bot) => bot.id));
   const out: WidgetBot[] = ordered.map((bot) => {
     const state = botActivity(live, chats, bot.id);
-    const mine = own(bot.id);
+    // All of the bot's chats: the widget previews three, but the chat at work may be further down.
+    const mine = own.get(bot.id)!;
     chatParts[bot.id] = mine.slice(0, 3).map((chat) => {
       const run = latest.get(chat.id);
       const activity = chatActivity(live, chat.id);
