@@ -1,9 +1,11 @@
 // electron-builder afterPack hook: stages the checksum-verified pinned MIT cua-driver binary
-// into the packaged app's resources/cua-driver folder, and the pinned Phonon runtime (ptts) into
-// resources/ptts, before signing & notarization (both sit outside the ASAR).
+// into the packaged app's resources/cua-driver folder, the pinned Phonon runtime (ptts) into
+// resources/ptts and the pinned speech to text runtime (sherpa-onnx) into resources/sherpa, before
+// signing & notarization (all sit outside the ASAR).
 import { join } from "node:path";
 import { stageCuaDriver } from "./cua-driver.mjs";
 import { stagePtts } from "./ptts.mjs";
+import { stageSherpa } from "./sherpa.mjs";
 
 const ARCH_NAMES = {
   0: "ia32",
@@ -33,6 +35,8 @@ export default async function afterPack(context) {
   const targetArch = platform === "darwin" && arch === "universal" ? "arm64" : arch;
   if (process.env.BOTKINS_SKIP_PTTS_DOWNLOAD === "1") console.log("Skipping ptts bundling (BOTKINS_SKIP_PTTS_DOWNLOAD=1).");
   else await stagePtts({ platform, arch: targetArch, destDir: join(resourcesDirFor(context), "ptts"), log: console.log });
+  if (process.env.BOTKINS_SKIP_SHERPA_DOWNLOAD === "1") console.log("Skipping sherpa-onnx bundling (BOTKINS_SKIP_SHERPA_DOWNLOAD=1).");
+  else await stageSherpa({ platform, arch: targetArch, destDir: join(resourcesDirFor(context), "sherpa"), log: console.log });
   if (process.env.BOTKINS_SKIP_CUA_DRIVER_DOWNLOAD === "1") {
     console.log("Skipping cua-driver bundling (BOTKINS_SKIP_CUA_DRIVER_DOWNLOAD=1).");
     return;

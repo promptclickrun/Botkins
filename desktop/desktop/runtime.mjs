@@ -519,7 +519,8 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     fetchImpl: (url, init) => host.fetch(url, init),
   });
   workspace.recipeMarket = recipeMarket;
-  // Local speech models (desktop/desktop/speech/): installed from pinned files, run by the bundled ptts.
+  // Local speech models (desktop/desktop/speech/): installed from pinned files, run by the bundled ptts
+  // (reading voices) and sherpa-onnx (Parakeet speech to text).
   // A change (a download's progress, an install, a removal) resends the voice settings to the window and phones.
   const localSpeech = new LocalSpeech({
     dataDir,
@@ -1692,7 +1693,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     },
     screen: screens,
     // The app's own speech helpers for voice.mjs (desktop/link/VOICE.md): local models run by the
-    // bundled ptts (`local`), their install and preview (`localModels`), and Codex live voice.
+    // bundled ptts and sherpa-onnx (`local`), their install and preview (`localModels`), and Codex live voice.
     voice: {
       local: localSpeech,
       localModels: {

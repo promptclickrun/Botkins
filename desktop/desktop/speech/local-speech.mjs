@@ -1,20 +1,23 @@
 // The `local` helper that link/voice.mjs asks for (VOICE.md, "What the desktop app provides"):
-// models(), synthesize() and, once an engine exists, transcribe(). Reading voices run the pinned
-// ptts binary (ptts-bundle.mjs) on an installed model folder, one process per request, started on
-// demand and gone when it answers: nothing stays running while idle. ptts never reaches the
-// internet here (HF_HUB_OFFLINE=1, a local folder and a voice from that folder).
+// models(), synthesize() and transcribe(). Reading voices run the pinned ptts binary
+// (ptts-bundle.mjs) and speech to text runs the pinned sherpa-onnx program (sherpa-bundle.mjs) on an
+// installed model folder, one process per request, started on demand and gone when it answers:
+// nothing stays running while idle. Neither reaches the internet here (a local folder and files from it).
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Failure } from "../link/tools.mjs";
 import { SPEECH_CATALOG } from "./catalog.mjs";
 import { hashFile, SpeechModels } from "./installer.mjs";
 import { resolveBundledPtts } from "./ptts-bundle.mjs";
+import { resolveBundledSherpa } from "./sherpa-bundle.mjs";
 
 const SAMPLES = fileURLToPath(new URL("./samples/", import.meta.url));
 const MAX_SECONDS = 120;
+// Parakeet reads a minute of speech in a few seconds on four threads; more threads gain little.
+const STT_THREADS = Math.max(1, Math.min(4, availableParallelism() - 1));
 
 /** Phonon's `duration_delta` for a speed: 0 at 1x, -0.3 at 2x (faster), 0.3 at 0.5x. */
 export function durationDelta(speed = 1) {
@@ -31,12 +34,37 @@ export function runPtts(binary, args, { timeoutMs = MAX_SECONDS * 1000, run = ex
   });
 }
 
+/** The text from sherpa-onnx-offline's output: one JSON object per file, on stdout. */
+export function sherpaText(stdout) {
+  for (const line of String(stdout).split("\n")) {
+    const start = line.indexOf("{");
+    if (start < 0) continue;
+    try {
+      const parsed = JSON.parse(line.slice(start));
+      if (typeof parsed.text === "string") return parsed.text.trim();
+    } catch {
+      // Not the result line.
+    }
+  }
+  throw Object.assign(new Error("sherpa-onnx gave no text"), { detail: String(stdout).slice(-400) });
+}
+
+export function runSherpa(binary, args, { timeoutMs = MAX_SECONDS * 1000, run = execFile } = {}) {
+  return new Promise((resolve, reject) => {
+    run(binary, args, { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+      if (error) reject(Object.assign(new Error("sherpa-onnx failed"), { detail: String(stderr || error.message).slice(-400) }));
+      else resolve(String(stdout));
+    });
+  });
+}
+
 export class LocalSpeech {
-  constructor({ dataDir, fetcher, changed = () => {}, binary = resolveBundledPtts(), run, log = () => {} }) {
+  constructor({ dataDir, fetcher, changed = () => {}, binary = resolveBundledPtts(), sherpa = resolveBundledSherpa(), run, log = () => {} }) {
     this.binary = binary;
+    this.sherpa = sherpa;
     this.run = run;
     this.log = log;
-    this.store = new SpeechModels({ dir: join(dataDir, "speech-models"), fetcher, changed, engines: () => (this.binary ? { phonon: true } : {}) });
+    this.store = new SpeechModels({ dir: join(dataDir, "speech-models"), fetcher, changed, engines: () => ({ ...(this.binary && { phonon: true }), ...(this.sherpa && { parakeet: true }) }) });
     void this.store.load().catch(() => log("speech: the installed models could not be read"));
   }
 
@@ -70,9 +98,39 @@ export class LocalSpeech {
     }
   }
 
-  /** No local speech-to-text engine on this computer yet (Parakeet comes in a later phase). */
-  async transcribe() {
-    throw new Failure("Install a speech to text model in Settings › Voice › Local models first.");
+  /**
+   * wav: 16 kHz mono 16-bit PCM (voice.mjs converts any other WAV first). Parakeet finds the language
+   * itself, so `language` is not passed on. Returns { text }.
+   */
+  async transcribe(wav, { model: id } = {}) {
+    const model = this.store.model(id);
+    if (model.kind !== "stt") throw new Failure(model.name + " doesn't do speech to text.");
+    if (model.hostEngine !== "parakeet" || !this.sherpa) throw new Failure(model.name + " can't run on this computer yet.");
+    if (!this.store.isInstalled(model.id)) throw new Failure("Install " + model.name + " in Settings › Voice › Local models first.");
+    const folder = this.store.folder(model);
+    const path = (name) => join(folder, model.files.find((file) => file.path.startsWith(name + ".")).path);
+    const work = await mkdtemp(join(tmpdir(), "botkins-stt-"));
+    try {
+      const input = join(work, "speech.wav");
+      await writeFile(input, wav);
+      const args = [
+        "--tokens=" + join(folder, "tokens.txt"),
+        "--encoder=" + path("encoder"),
+        "--decoder=" + path("decoder"),
+        "--joiner=" + path("joiner"),
+        "--model-type=nemo_transducer",
+        "--num-threads=" + STT_THREADS,
+        input,
+      ];
+      try {
+        return { text: sherpaText(await runSherpa(this.sherpa, args, { ...(this.run && { run: this.run }) })) };
+      } catch (error) {
+        this.log("speech: sherpa-onnx failed: " + (error.detail ?? error.message));
+        throw new Failure("The local speech model couldn't read that.");
+      }
+    } finally {
+      await rm(work, { recursive: true, force: true });
+    }
   }
 
   /**

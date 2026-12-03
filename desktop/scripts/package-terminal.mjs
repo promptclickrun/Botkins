@@ -80,6 +80,10 @@ export function build({ out, only = TARGETS, npm = process.env.npm_execpath, log
       if (process.env.BOTKINS_SKIP_PTTS_DOWNLOAD !== "1") {
         execFileSync(process.execPath, [join(root, "scripts", "ptts.mjs"), system === "macos" ? "darwin" : "linux", arch, join(stage, "vendor", "ptts")], { stdio: "inherit" });
       }
+      // The speech to text runtime for Parakeet (desktop/speech/sherpa-bundle.mjs): pinned and checked, no model.
+      if (process.env.BOTKINS_SKIP_SHERPA_DOWNLOAD !== "1") {
+        execFileSync(process.execPath, [join(root, "scripts", "sherpa.mjs"), system === "macos" ? "darwin" : "linux", arch, join(stage, "vendor", "sherpa")], { stdio: "inherit" });
+      }
       const file = name + ".tar.gz";
       execFileSync("tar", [...tarOwner(), "-czf", join(out, file), "-C", work, name], { stdio: "inherit", env: { ...process.env, COPYFILE_DISABLE: "1" } });
       built.push(file);

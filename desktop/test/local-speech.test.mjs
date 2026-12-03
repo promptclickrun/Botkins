@@ -1,6 +1,7 @@
 // Local speech models (desktop/desktop/speech/): the pinned catalog, the installer's streamed hash
 // check, cancel and resume, removal, owner-only install over the link, WAV normalization for local
-// speech to text, and (when this machine has the pinned ptts) a real reading with Phonon.
+// speech to text, Parakeet through sherpa-onnx, and (when this machine has the pinned runtimes) a
+// real reading with Phonon and a real transcription with Parakeet.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -9,8 +10,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SPEECH_CATALOG, verifyCatalog } from "../desktop/speech/catalog.mjs";
 import { SpeechModels } from "../desktop/speech/installer.mjs";
-import { durationDelta, LocalSpeech } from "../desktop/speech/local-speech.mjs";
+import { durationDelta, LocalSpeech, sherpaText } from "../desktop/speech/local-speech.mjs";
 import { PTTS_ASSETS, pttsAsset } from "../desktop/speech/ptts-bundle.mjs";
+import { SHERPA_ASSETS, sherpaAsset } from "../desktop/speech/sherpa-bundle.mjs";
 import { authorize } from "../desktop/link/index.mjs";
 import { decodeWav, encodeWav, isSttWav, normalizeWav, pcm16ToMono } from "../desktop/link/wav.mjs";
 import { Voice } from "../desktop/link/voice.mjs";
@@ -64,8 +66,8 @@ function fixture({ ranges = true, corrupt = false, stallAfter = 0 } = {}) {
   return { catalog, fetcher, asked, a, b };
 }
 
-const until = async (check) => {
-  for (let i = 0; i < 400 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 5));
+const until = async (check, ms = 2000) => {
+  for (let i = 0; i < ms / 5 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 5));
   assert.ok(check(), "timed out");
 };
 
@@ -74,7 +76,7 @@ test("the shipped catalog pins every file by https URL, size and sha256, and lis
   assert.deepEqual(SPEECH_CATALOG.map((model) => model.id), ["phonon-31m-en", "kokoro-82m-fast", "kokoro-82m-balanced", "kitten-tts-2-nano-en", "parakeet-tdt-0.6b-v3"]);
   assert.equal(SPEECH_CATALOG.find((model) => model.id === "parakeet-tdt-0.6b-v3").minPhoneRamMB, 6144);
   // Only Phonon runs on this computer in this phase.
-  assert.deepEqual(SPEECH_CATALOG.filter((model) => model.hostEngine).map((model) => model.id), ["phonon-31m-en"]);
+  assert.deepEqual(SPEECH_CATALOG.filter((model) => model.hostEngine).map((model) => model.id), ["phonon-31m-en", "parakeet-tdt-0.6b-v3"]);
   // The shipped preview sample is the one pinned.
   const phonon = SPEECH_CATALOG[0];
   const sample = readFileSync(new URL("../desktop/speech/samples/" + phonon.preview.file, import.meta.url));
@@ -262,6 +264,69 @@ test("voice.mjs hands a local recognizer a 16 kHz mono WAV, whatever WAV it was 
     assert.equal(isSttWav(given), true);
     await assert.rejects(voice.transcribe({ audio: Buffer.from("x".repeat(100)), format: "m4a" }), /needs a wav/);
     voice.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the pinned sherpa-onnx archives cover the five desktop targets without text to speech", () => {
+  assert.deepEqual(Object.keys(SHERPA_ASSETS).sort(), ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-x64"]);
+  assert.equal(sherpaAsset("win32", "arm64"), null);
+  assert.equal(sherpaAsset("windows", "x86_64").binary, "sherpa-onnx-offline.exe");
+  for (const asset of Object.values(SHERPA_ASSETS)) {
+    assert.match(asset.sha256, /^[0-9a-f]{64}$/);
+    assert.ok(/-no-tts$|linux-aarch64-shared-cpu$/.test(asset.folder), asset.folder);
+    // Only the program and ONNX Runtime are copied: never sherpa's own libraries, which hold the TTS code.
+    assert.ok(asset.files.every((file) => /sherpa-onnx-offline|onnxruntime/.test(file)), asset.folder);
+  }
+});
+
+test("Parakeet transcribes through sherpa-onnx with the installed files, and reads its JSON answer", async () => {
+  const dir = temp();
+  try {
+    let call = null;
+    const run = (binary, args, _options, done) => {
+      call = { binary, args, wav: readFileSync(args.at(-1)) };
+      done(null, 'Started\n{"lang": "", "emotion": "", "text": " Hello there. ", "timestamps": [0.1]}\n', "");
+    };
+    const speech = new LocalSpeech({ dataDir: dir, fetcher: () => assert.fail("no download"), binary: null, sherpa: "/opt/sherpa-onnx-offline", run });
+    const model = SPEECH_CATALOG.find((m) => m.id === "parakeet-tdt-0.6b-v3");
+    assert.equal(speech.store.supported(model), true);
+    await assert.rejects(speech.transcribe(Buffer.from("wav"), { model: model.id }), /Install Parakeet/);
+    speech.store.installed.set(model.id, true);
+    const wav = encodeWav(new Float32Array(1600));
+    assert.deepEqual(await speech.transcribe(wav, { model: model.id, language: "fr" }), { text: "Hello there." });
+    assert.equal(call.binary, "/opt/sherpa-onnx-offline");
+    assert.deepEqual(new Uint8Array(call.wav), new Uint8Array(wav));
+    const folder = speech.store.folder(model);
+    for (const flag of ["--encoder=" + join(folder, "encoder.int4.onnx"), "--decoder=" + join(folder, "decoder.int8.onnx"), "--joiner=" + join(folder, "joiner.int8.onnx"), "--tokens=" + join(folder, "tokens.txt"), "--model-type=nemo_transducer"]) assert.ok(call.args.includes(flag), flag);
+    await assert.rejects(speech.transcribe(wav, { model: "phonon-31m-en" }), /doesn't do speech to text/);
+    const failing = new LocalSpeech({ dataDir: dir, fetcher: () => {}, binary: null, sherpa: "/x", run: (_b, _a, _o, done) => done(new Error("boom"), "", "bad model") });
+    failing.store.installed.set(model.id, true);
+    await assert.rejects(failing.transcribe(wav, { model: model.id }), /couldn't read that/);
+    assert.throws(() => sherpaText("no json here"), /no text/);
+    const without = new LocalSpeech({ dataDir: dir, fetcher: () => {}, binary: null, sherpa: null });
+    assert.equal(without.store.supported(model), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const sherpa = process.env.BOTKINS_SHERPA_BIN;
+const parakeetDir = process.env.BOTKINS_PARAKEET_DIR;
+test("with the pinned sherpa-onnx and an installed Parakeet, speech is transcribed on this computer", { skip: !(sherpa && parakeetDir) && "set BOTKINS_SHERPA_BIN and BOTKINS_PARAKEET_DIR to run" }, async () => {
+  const dir = temp();
+  try {
+    const model = SPEECH_CATALOG.find((m) => m.id === "parakeet-tdt-0.6b-v3");
+    const speech = new LocalSpeech({ dataDir: dir, binary: null, sherpa, fetcher: async (url) => new Response(readFileSync(join(parakeetDir, model.files.find((f) => f.url === url).path))) });
+    await speech.store.load();
+    speech.store.install(model.id);
+    await until(() => speech.store.isInstalled(model.id), 600_000);
+    const clip = readFileSync(process.env.BOTKINS_PARAKEET_CLIP ?? join(parakeetDir, "test.wav"));
+    const { text } = await speech.transcribe(Buffer.from(normalizeWav(clip)), { model: model.id });
+    assert.match(text.toLowerCase(), /\w+ \w+/);
+    await speech.store.remove(model.id);
+    assert.equal(speech.store.isInstalled(model.id), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

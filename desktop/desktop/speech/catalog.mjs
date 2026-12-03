@@ -3,8 +3,9 @@
 // file is pinned here by its immutable URL, exact size and SHA-256, and the installer refuses
 // anything else. A new model or version is a change to this file and an app release.
 //
-// `hostEngine` names the engine that runs the model on this computer; null means this computer
-// can't run it yet (later phases add Kokoro, Kitten and Parakeet). The phone fields
+// `hostEngine` names the engine that runs the model on this computer: "phonon" (the bundled ptts) or
+// "parakeet" (the bundled sherpa-onnx). null means this computer can't run it yet (Kokoro and Kitten
+// need an ONNX Runtime binding the app doesn't ship). The phone fields
 // (`minPhoneRamMB`) are for the phone engines, which come later too.
 
 const HF = "https://huggingface.co";
@@ -160,7 +161,7 @@ export const SPEECH_CATALOG = deepFreeze([
     name: "Parakeet",
     detail: "NVIDIA Parakeet TDT 0.6B v3, 25 languages",
     engine: "sherpa-parakeet",
-    hostEngine: null,
+    hostEngine: "parakeet",
     version: "parakeet-tdt-0.6b-v3 int4@03f89626",
     license: "CC-BY-4.0",
     licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
