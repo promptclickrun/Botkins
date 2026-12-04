@@ -462,3 +462,19 @@ test("desktop decide() respects one-voice delegated jobs and per-agent filters",
     "worker turn suppressed on desktop when creator bot reviews",
   );
 });
+
+test("a quiet workflow Agent step's turn is no notification; once it fails it is one again", () => {
+  const { push } = makePushHarness({ chats: [], runs: [], bots: [] });
+  const chat = { id: "c-wf", botId: "glory", workflowId: "wf1", title: "Workflow · Backup", messages: [] };
+  const quiet = { id: "r-q", chatId: "c-wf", workflowRunId: "wr1", workflowNodeId: "s_backup", workflowQuiet: true, notify: false, status: "Completed", time: 1 };
+  assert.equal(push.kindOf(quiet, chat), null);
+  assert.equal(push.kindOf({ ...quiet, notify: undefined, workflowQuiet: undefined }, chat), "replies");
+  // settleQuietRun (desktop/workspace.mjs) takes notify:false off a quiet turn that failed.
+  const failed = { ...quiet, status: "Needs you", ending: "failed" };
+  delete failed.notify;
+  assert.equal(push.kindOf(failed, chat), "replies");
+
+  const bot = { id: "glory", name: "Glory" };
+  assert.equal(decide({ type: "turn", chat, run: quiet, bot }, { settings: defaultSettings, focused: false }), null);
+  assert.ok(decide({ type: "turn", chat, run: failed, bot }, { settings: defaultSettings, focused: false }));
+});

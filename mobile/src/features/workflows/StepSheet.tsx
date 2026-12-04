@@ -1208,6 +1208,17 @@ function AskEditor({
           onChange={(patch) => setConfig(patch)}
         />
       )}
+      {node.kind === "agent" && (
+        <Group>
+          <Row
+            title="Quiet (don't notify)"
+            subtitle="No alert when this step finishes. You still hear if it fails."
+            subtitleLines={2}
+            toggled={cfg.quiet === true}
+            onToggle={(quiet) => setConfig({ quiet: quiet ? true : undefined })}
+          />
+        </Group>
+      )}
       <View style={{ gap: space.sm }}>
         <T variant="footnote" color="muted" weight="600">
           Answer fields

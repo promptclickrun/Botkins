@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Bell,
+  BellOff,
   Bot as BotIcon,
   CalendarClock,
   CheckCircle2,
@@ -212,13 +213,21 @@ function nodePreview(node: WorkflowNode, bots: Bot[], analysis?: NodeFieldAnalys
     const credTitle = Array.isArray(cfg.credentials)
       ? cfg.credentials.map((c: any) => c?.name || c?.id).filter(Boolean).join(", ")
       : undefined;
+    const quiet = cfg.quiet === true;
     return (
       <>
-        {credBadge && (
+        {(credBadge || quiet) && (
           <div className="wf-node-meta-lines">
-            <span className="wf-pill wf-pill-cred" title={credTitle}>
-              🔑 {credBadge}
-            </span>
+            {credBadge && (
+              <span className="wf-pill wf-pill-cred" title={credTitle}>
+                🔑 {credBadge}
+              </span>
+            )}
+            {quiet && (
+              <span className="wf-pill muted wf-pill-quiet" title="No alert when this step finishes. You still hear if it fails.">
+                <BellOff size={11} aria-hidden="true" /> Quiet
+              </span>
+            )}
           </div>
         )}
         <PreviewWithChips text={cfg.prompt || ""} analysis={analysis} />

@@ -591,6 +591,7 @@ export class Workspace {
         delete run.stopRequested;
         delete run.scriptRunning;
         delete run.recovery;
+        settleQuietRun(run);
         const panel = this.state.panels.find((p) => p.id === run.panelId);
         if (panel)
           panel.lastCheck = {
@@ -3996,7 +3997,8 @@ export class Workspace {
       this.subagents.releaseRun(run.id);
       run.finished = Date.now();
       chat.time = Date.now();
-      if (run.status !== "Stopped" && !run.silent && !isRoutineChat(chat)) chat.unread = true;
+      settleQuietRun(run);
+      if (run.status !== "Stopped" && !run.silent && !quietDone(run) && !isRoutineChat(chat)) chat.unread = true;
       this.catalogs.delete(chat.id);
       if (this.active.get(chat.id) === task) this.active.delete(chat.id);
       for (const item of this.queues.get(chat.id) ?? []) delete item.steerFailed;
@@ -4670,6 +4672,7 @@ export class Workspace {
       this.subagents.releaseRun(run.id);
       run.finished = Date.now();
       chat.time = Date.now();
+      settleQuietRun(run);
       if (run.panelId) {
         const panel = this.state.panels.find((p) => p.id === run.panelId);
         if (panel)
@@ -4687,7 +4690,7 @@ export class Workspace {
         if (panel) this.spaces.touch(panel.spaceId);
       }
       // A finished reply marks its conversation unread until the person opens it. Panel refreshes stay quiet.
-      if (run.status !== "Stopped" && !run.panelId && !chat.temporary && !hiddenRun(run) && !run.silent && !isRoutineChat(chat)) chat.unread = true;
+      if (run.status !== "Stopped" && !run.panelId && !chat.temporary && !hiddenRun(run) && !run.silent && !quietDone(run) && !isRoutineChat(chat)) chat.unread = true;
       this.catalogs.delete(chat.id);
       if (this.active.get(chat.id) === task) this.active.delete(chat.id);
       for (const item of this.queues.get(chat.id) ?? []) delete item.steerFailed;
@@ -4850,9 +4853,10 @@ export class Workspace {
     finishCanvas(run);
     this.subagents.releaseRun(run.id);
     run.finished = now;
+    settleQuietRun(run);
     if (chat) {
       chat.time = now;
-      if (run.status !== "Stopped" && !run.panelId && !chat.temporary && !hiddenRun(run) && !run.silent && !isRoutineChat(chat)) chat.unread = true;
+      if (run.status !== "Stopped" && !run.panelId && !chat.temporary && !hiddenRun(run) && !run.silent && !quietDone(run) && !isRoutineChat(chat)) chat.unread = true;
     }
     if (run.panelId) {
       const panel = this.state.panels.find((p) => p.id === run.panelId);
@@ -5182,6 +5186,18 @@ const REACTION_GUIDANCE =
 
 /** A reaction's turn that hasn't replied: the apps aren't shown it (desktop/reaction-turns.mjs). */
 const hiddenRun = (run) => !!run?.reaction && !run.revealed;
+
+/**
+ * A workflow's quiet Agent step (`quiet: true` on the step, desktop/workflows.mjs) starts its turn with
+ * `notify: false` and `workflowQuiet`. Only a reply is kept quiet: a turn that failed tells the person as
+ * any other failed turn does, so its `notify: false` is taken off once it has ended.
+ */
+export function settleQuietRun(run) {
+  if (run?.workflowQuiet === true && run.status !== "Completed" && run.status !== "Working") delete run.notify;
+}
+
+/** A quiet workflow step's turn that finished well: no notification and no unread mark. */
+const quietDone = (run) => run?.workflowQuiet === true && run.notify === false && run.status === "Completed";
 
 function turnEnding(error) {
   return ["BOTKINS_TURN_TIMEOUT", "ETIMEDOUT"].includes(error?.code) || error?.name === "TimeoutError" ? "timed-out" : "failed";
