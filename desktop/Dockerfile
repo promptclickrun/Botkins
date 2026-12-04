@@ -110,6 +110,7 @@ WORKDIR /app
 COPY package.json ./
 COPY desktop/link ./desktop/link
 COPY desktop/headless ./desktop/headless
+COPY desktop/atomic-write.mjs ./desktop/atomic-write.mjs
 # A gadget's Botkin is drawn from the design kit beside the link (desktop/link/botkin-svg.mjs).
 COPY design/botkins-kit/customize.js ./design/botkins-kit/customize.js
 COPY design/botkins-kit/motion ./design/botkins-kit/motion

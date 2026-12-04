@@ -13,6 +13,7 @@
 // it) and can replace or remove one. The workspace file holds references ("vault:<id>"), not values.
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { writeAtomic } from "./atomic-write.mjs";
 import { join } from "node:path";
 
 export const REF = "vault:";
@@ -155,8 +156,7 @@ export class Vault {
         writeFileSync(this.keyFile, this.key.toString("base64") + "\n", { mode: 0o600 });
       key = { by: "file" };
     }
-    writeFileSync(this.file + ".tmp", JSON.stringify({ version: 1, key, entries: this.entries }), { mode: 0o600 });
-    renameSync(this.file + ".tmp", this.file);
+    writeAtomic(this.file, JSON.stringify({ version: 1, key, entries: this.entries }));
   }
   /** A vault reference as stored in the workspace file. */
   ref(id) {

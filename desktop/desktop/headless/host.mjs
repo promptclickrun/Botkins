@@ -1,6 +1,7 @@
 // Public phone link. No Workspace, model providers, Electron renderer or agent
 // tools run in this container. Its data volume is never mounted in the workspace.
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { writeAtomic } from "../atomic-write.mjs";
 import { dirname } from "node:path";
 import { LinkHost } from "../link/index.mjs";
 import { teamPeople } from "../link/team.mjs";
@@ -48,8 +49,7 @@ function write() {
   if (!pairing || pairing.code !== current?.code) return rmSync(file, { force: true });
   const status = host.status().relay;
   const value = { ...current, relay: relayUrl ? { url: status.url, connected: status.connected } : null };
-  writeFileSync(file + ".tmp", JSON.stringify(value) + "\n", { mode: 0o600 });
-  renameSync(file + ".tmp", file);
+  writeAtomic(file, JSON.stringify(value) + "\n");
 }
 function pair() {
   const pairing = host.startPairing(ttl);

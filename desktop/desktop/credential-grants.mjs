@@ -15,7 +15,8 @@
 // No credential value ever enters grants, audit records, or persisted JSON.
 
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { writeAtomic } from "./atomic-write.mjs";
 import { dirname, isAbsolute, join } from "node:path";
 import { pinOrigin } from "./link/domain-match.mjs";
 
@@ -146,9 +147,7 @@ export function grantTupleKey({ botId, credentialId, destination, operation }) {
 
 function writeAtomic0600(file, data) {
   mkdirSync(dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-  writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
-  renameSync(tmp, file);
+  writeAtomic(file, JSON.stringify(data, null, 2));
 }
 
 /**

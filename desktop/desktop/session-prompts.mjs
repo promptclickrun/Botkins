@@ -18,7 +18,8 @@
 // provider, a compacted Main chat), a compaction, another model, or a change to the bot's own
 // instructions or profile, which are the part of the prompt that is never told as a change.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { writeAtomic } from "./atomic-write.mjs";
 import { join } from "node:path";
 
 /** The parts of a bot's instructions that change while a session lasts, as a context note names them. */
@@ -234,8 +235,7 @@ export class SessionPrompts {
     if (!file || !record || record.temporary) return;
     try {
       mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-      writeFileSync(file + ".tmp", JSON.stringify(record), { mode: 0o600 });
-      renameSync(file + ".tmp", file);
+      writeAtomic(file, JSON.stringify(record));
     } catch (error) {
       console.error("Session prompt:", error.message);
     }

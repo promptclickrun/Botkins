@@ -1,9 +1,10 @@
 // The fields Botkins reads from workspace.json. The loader runs before any part can save or
 // publish the workspace. Settings, messages and other user content keep their own formats.
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { botAccess } from "./access.mjs";
+import { writeAtomic } from "./atomic-write.mjs";
 
 const workspaceFields = new Set([
   "apps", "board", "bots", "channels", "chats", "claudeArtifacts", "frames", "mcpServers", "mediaPass", "panels",
@@ -17,11 +18,6 @@ const projectFields = new Set([
   "folders", "mode",
   "path", // migrateProject reads the folder from this field in early files.
 ]);
-
-function writeAtomic(file, text) {
-  writeFileSync(file + ".tmp", text, { mode: 0o600 });
-  renameSync(file + ".tmp", file);
-}
 
 const digest = text => createHash("sha256").update(text).digest("hex");
 const checkpointDir = file => join(dirname(file), "turn-checkpoints");
@@ -39,7 +35,7 @@ export class WorkspaceWriter {
     this.written = new Set();
     if (existsSync(this.directory)) {
       for (const name of readdirSync(this.directory)) {
-        if (/^[a-f0-9]{64}\.json(?:\.tmp)?$/.test(name)) this.written.add(join(this.directory, name));
+        if (/^[a-f0-9]{64}\.json(?:\.tmp|\.\d+\.[0-9a-f-]{36}\.tmp)?$/.test(name)) this.written.add(join(this.directory, name));
       }
     }
   }

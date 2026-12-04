@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { writeAtomic } from "./atomic-write.mjs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { absoluteFilePath, chunk, fileDetails, publicFile, thumbnail } from "./artifact-files.mjs";
 import { safeName } from "./link/uploads.mjs";
@@ -26,8 +27,7 @@ export class Artifacts {
 
   save() {
     if (this.collecting) { this.changed = true; return; }
-    writeFileSync(this.file + ".tmp", JSON.stringify(this.rows), { mode: 0o600 });
-    renameSync(this.file + ".tmp", this.file);
+    writeAtomic(this.file, JSON.stringify(this.rows));
     this.revision++;
   }
 
