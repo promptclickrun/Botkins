@@ -7,7 +7,26 @@ import { SPEECH_CATALOG } from "../../desktop/desktop/speech/catalog.mjs";
 import { fitsPhone, installPlan, PHONE_MODELS, phoneModel, phoneModelBytes, verifyPhoneCatalog } from "../src/features/voice/phone/catalog";
 import { choiceFor, choiceKey, MAX_CHOICES, resolveRun, type RunChoices, runLabel, withChoice } from "../src/features/voice/phone/runRules";
 import { phoneModelAction, phoneModelState } from "../src/features/voice/phone/view";
-import { applyPick, localPicks, pickedLocal } from "../src/features/voice/phone/pick";
+import { applyBotPick, applyPick, HOST_ONLY, localPicks, pickedForBot, pickedLocal } from "../src/features/voice/phone/pick";
+
+test("a bot's own Local models pick: Same as Settings, a phone model, or a computer model", () => {
+  const picks = [
+    { value: "phone:phonon-31m-en", label: "Phonon", subtitle: "This phone" },
+    { value: "host:kokoro-82m-fast", label: "Kokoro Fast", subtitle: "Mac Studio" },
+  ];
+  const onlyPhonon = (id: string) => id === "phonon-31m-en";
+  assert.equal(pickedForBot(undefined, onlyPhonon, undefined, picks), "", "no choice of its own follows Settings");
+  assert.equal(pickedForBot({ where: "phone", model: "phonon-31m-en" }, onlyPhonon, undefined, picks), "phone:phonon-31m-en");
+  assert.equal(pickedForBot({ where: "phone", model: "phonon-31m-en" }, () => false, undefined, picks), "", "a removed phone model shows Settings, which is what runs");
+  assert.equal(pickedForBot({ where: "host", model: "" }, onlyPhonon, "kokoro-82m-fast", picks), "host:kokoro-82m-fast");
+  assert.equal(pickedForBot({ where: "host", model: "" }, onlyPhonon, undefined, picks), HOST_ONLY);
+
+  assert.deepEqual(applyBotPick(""), { run: null, hostModel: "" });
+  assert.deepEqual(applyBotPick("phone:phonon-31m-en"), { run: { where: "phone", model: "phonon-31m-en" }, hostModel: "" });
+  // The bot's computer pick wins over Settings' phone choice for every bot.
+  assert.deepEqual(applyBotPick("host:kokoro-82m-fast"), { run: { where: "host", model: "" }, hostModel: "kokoro-82m-fast" });
+  assert.deepEqual(applyBotPick(HOST_ONLY), { run: { where: "host", model: "" }, hostModel: "" });
+});
 
 test("the Local models Model row lists installed models on this phone and the computer, and picking one saves it in the right place", () => {
   const hostModels = [

@@ -17,10 +17,8 @@ import { builtFor } from "@/features/voice/settings/LiveVoice";
 import { useBotVoiceSupported, useLiveVoicePreviewSupported, useVoiceSettings } from "@/features/voice/state";
 import { canPreviewLiveProvider, type PhoneVoice, phoneLanguage, phoneVoices, previewLiveVoice, speakText, stopSpeech, useSpeakingNow } from "@/features/voice/tts";
 import { useBot, useCapability, useOnline } from "@/state/hooks";
-import type { PhoneUse } from "@/features/voice/phone/catalog";
-import { phoneInstalled, phoneModelsHere } from "@/features/voice/phone/engine";
-import { useHost } from "@/features/voice/phone/hooks";
-import { choiceKey, setRunChoice, useRunChoices } from "@/features/voice/phone/runLocation";
+import { phoneModelVoices } from "@/features/voice/phone/engine";
+import { useBotLocalPicks, useHost } from "@/features/voice/phone/hooks";
 import { LOCAL_MODELS } from "@/features/voice/settings/LocalModels";
 import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
@@ -90,6 +88,19 @@ function Reading({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
   const fits = provider === voice.tts.provider;
   const none = fits ? "Same as Settings" : "Default";
   const hasSpeed = provider !== "gemini";
+  const localModels = provider === "local";
+  const localRow = useBotLocalPicks(bot.id, "reading", voice.providers.local.models, own?.provider === "local" ? own.model : undefined);
+  // Phonon on this phone has its own voices; the computer's list is for its models.
+  const phonePick = localModels && localRow.value.startsWith("phone:") ? localRow.value.slice("phone:".length) : null;
+  const [phoneModelVoiceIds, setPhoneModelVoiceIds] = useState<string[] | undefined>();
+  useEffect(() => {
+    if (!phonePick) return;
+    let live = true;
+    void phoneModelVoices(phonePick).then((found) => live && setPhoneModelVoiceIds(found));
+    return () => {
+      live = false;
+    };
+  }, [phonePick]);
   const shown = onPhone ? (local?.speed ?? phoneSpeed) : (effective.speed ?? 1);
   // Saved a moment after the slider stops, into the bot's voice as it is then: a provider or voice
   // picked meanwhile is not undone.
@@ -100,16 +111,28 @@ function Reading({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
   });
   const voiceOptions: Option[] = onPhone
     ? listed("Default", (voices ?? []).map((item) => ({ id: item.id, name: item.name, subtitle: QUALITY[item.quality] })))
-    : listed(none, options?.voices ?? []);
-  const loadingVoices = onPhone ? voices === undefined : options === undefined;
+    : phonePick
+      ? listed("Default", (phoneModelVoiceIds ?? []).map((id) => ({ id, name: id })))
+      : listed(none, options?.voices ?? []);
+  const loadingVoices = onPhone ? voices === undefined : phonePick ? phoneModelVoiceIds === undefined : options === undefined;
   const playing = useSpeakingNow((state) => state.id === "bot-voice-sample");
   return (
     <View>
       <Label>Reading aloud</Label>
       <Group>
         <Choice title="Provider" subtitle={lack ?? undefined} value={own?.provider ?? ""} options={providerChoices} onChange={(next) => saveVoice(bot, withProvider(bot.voice, "tts", next || undefined))} />
-        {!onPhone && !!options?.models.length && <Choice title="Model" value={own?.model ?? ""} options={listed(none, options.models.filter((item) => item.id))} onChange={(model) => saveVoice(bot, unpinIfBare(withSection(bot.voice, "tts", { ...(model ? { provider: own?.provider ?? provider } : {}), model: model || undefined }), "tts", voice.tts.provider))} />}
-        {loadingVoices ? <Row title="Voice" value="Loading…" disabled /> : voiceOptions.length > 1 && <Choice title="Voice" value={onPhone ? (local?.voice ?? "") : (own?.voice ?? "")} options={voiceOptions} onChange={(next) => (onPhone ? setBotDeviceVoice(bot.id, { voice: next || undefined }) : saveVoice(bot, unpinIfBare(withSection(bot.voice, "tts", { ...(next ? { provider: own?.provider ?? provider } : {}), voice: next || undefined }), "tts", voice.tts.provider)))} />}
+        {localModels ? (
+          <Choice
+            title="Model"
+            value={localRow.value}
+            options={[same(), ...localRow.picks]}
+            onChange={(next) => {
+              const hostModel = localRow.pick(next);
+              saveVoice(bot, unpinIfBare(withSection(bot.voice, "tts", { ...(hostModel ? { provider: "local" as const } : {}), model: hostModel || undefined, voice: undefined }), "tts", voice.tts.provider));
+            }}
+          />
+        ) : !onPhone && !!options?.models.length && <Choice title="Model" value={own?.model ?? ""} options={listed(none, options.models.filter((item) => item.id))} onChange={(model) => saveVoice(bot, unpinIfBare(withSection(bot.voice, "tts", { ...(model ? { provider: own?.provider ?? provider } : {}), model: model || undefined }), "tts", voice.tts.provider))} />}
+        {loadingVoices ? <Row title="Voice" value="Loading…" disabled /> : voiceOptions.length > 1 && <Choice title="Voice" value={onPhone ? (local?.voice ?? "") : phonePick ? (localRow.voice ?? "") : (own?.voice ?? "")} options={voiceOptions} onChange={(next) => (phonePick ? localRow.setVoice(next || undefined) : onPhone ? setBotDeviceVoice(bot.id, { voice: next || undefined }) : saveVoice(bot, unpinIfBare(withSection(bot.voice, "tts", { ...(next ? { provider: own?.provider ?? provider } : {}), voice: next || undefined }), "tts", voice.tts.provider)))} />}
         {hasSpeed && (
           <View style={{ paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.sm }}>
             <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
@@ -191,46 +214,22 @@ function Live({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
   );
 }
 
-const RUN_DEFAULT = "";
-
 /**
- * Where this bot's local models run, on this phone only (phone/runLocation.ts): "Same as Local
- * models", "This phone" with one of the models on it, or the computer. Shown only on a phone that
- * can run a local model, with a computer that has Local models, for the uses whose provider is local.
+ * The bot's own dictation model when dictation uses Local models and this phone has one: "Same as
+ * Settings", a model on this phone, or the computer. Kept on this phone (phone/runLocation.ts).
  */
 function PhoneRun({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
   const supported = useCapability(LOCAL_MODELS);
   const host = useHost();
-  const choices = useRunChoices();
-  const reading = effectiveTts(voice.tts, bot.voice?.tts).provider === "local";
-  const dictation = voice.stt.provider === "local";
-  if (!supported || !host.id || (!reading && !dictation)) return null;
-  const rows = ([reading && "reading", dictation && "dictation"].filter(Boolean) as PhoneUse[])
-    .map((use) => ({ use, models: phoneModelsHere().filter((model) => model.use === use) }))
-    .filter((row) => row.models.length);
-  if (!rows.length) return null;
+  const dictation = useBotLocalPicks(bot.id, "dictation", voice.providers.local.models, undefined);
+  const phoneDictation = dictation.picks.some((item) => item.value.startsWith("phone:"));
+  // Reading's model is in Reading aloud above. Dictation has no provider of a bot's own, so its local model is picked here.
+  if (!supported || !host.id || voice.stt.provider !== "local" || !phoneDictation) return null;
   return (
     <View>
-      <Label>Local models</Label>
+      <Label>Dictation</Label>
       <Group>
-        {rows.map(({ use, models }) => {
-          const own = choices[choiceKey(host.id!, bot.id, use)];
-          const value = !own ? RUN_DEFAULT : own.where === "phone" ? "phone:" + own.model : "host";
-          const options: Option[] = [
-            { value: RUN_DEFAULT, label: "Same as Local models" },
-            ...models.map((model) => ({ value: "phone:" + model.id, label: models.length > 1 ? "This phone, " + model.name : "This phone", subtitle: phoneInstalled(model.id) ? undefined : model.name + " isn't installed here" })),
-            { value: "host", label: host.name },
-          ];
-          return (
-            <Choice
-              key={use}
-              title={use === "reading" ? "Reading aloud runs on" : "Dictation runs on"}
-              value={value}
-              options={options}
-              onChange={(next) => setRunChoice(host.id!, bot.id, use, next === RUN_DEFAULT ? null : next === "host" ? { where: "host", model: "" } : { where: "phone", model: next.slice("phone:".length) })}
-            />
-          );
-        })}
+        <Choice title="Model" value={dictation.value} options={[same(), ...dictation.picks]} onChange={(next) => void dictation.pick(next)} />
       </Group>
       <Note>{"Kept on this phone. If this phone can't, " + host.name + " does it, and says so."}</Note>
     </View>
