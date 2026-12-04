@@ -96,6 +96,8 @@ import { forgetChatPeople, teamHandlers } from "./team-ipc.mjs";
 import { chatSectionHandlers, withOwnerChatSections } from "./chat-sections-ipc.mjs";
 import { phoneSignIns } from "./phone-signin.mjs";
 import { LocalSpeech } from "./speech/local-speech.mjs";
+import { perfHealth, startPerfMonitor } from "./perf-monitor.mjs";
+import { createSentinel } from "./sentinel.mjs";
 
 /**
  * How a trial run's Copilot runtime signs in to GitHub without the keychain: with the token in
@@ -1926,8 +1928,12 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
   };
   let checking = [];
   let stopUpdateChecks = null;
+  // A read-only look over the workspace every 5 minutes, writing alerts to sentinel/issues.jsonl (desktop/sentinel.mjs).
+  const sentinel = trial ? null : createSentinel({ dataDir });
   return {
     workspace,
+    /** Event-loop stalls (desktop/perf-monitor.mjs) and the sentinel's last pass, for `botkins doctor`. */
+    health: () => ({ eventLoop: perfHealth(), sentinel: sentinel?.status() ?? null }),
     // Used only by the desktop/service profile manager to protect its hosted session and browser
     // verifier.  It never enters a renderer snapshot or the phone link.
     secretStore: keys,
@@ -1958,6 +1964,8 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
      * now and then. Called once the program around this is ready to show what happens.
      */
     begin() {
+      startPerfMonitor();
+      sentinel?.start();
       for (const turn of workspace.resumeActive()) turn.catch((error) => console.error("Resume chat:", error.message));
       timer = setInterval(tick, 5000);
       host.power.onResume(tick);
@@ -1985,6 +1993,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     /** Stops for good (the program is quitting). Resolves when the providers, the tools and the link have closed. */
     stop() {
       stopAnnouncing();
+      sentinel?.stop();
       workspace.closing = true;
       void workspace.channels.stopAll().catch(() => {});
       workspace.reactionTurns?.close();

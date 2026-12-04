@@ -350,6 +350,7 @@ export function controlApi(service) {
         desktopOnly: DESKTOP_ONLY,
         // What a bot's shell finds: asked of this process, with its own environment (desktop/terminal/reach.mjs).
         botShell: await checkReach(),
+        health: runtime.health?.() ?? null,
       };
     },
     /** Stops the service, as its service manager would. For a `botkins serve` started by hand. */

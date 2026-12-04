@@ -86,6 +86,8 @@ export async function examine({ paths, client, env, fetcher = fetch, node = proc
   }
   if (seen) {
     checks.push(check("Service", true, "Running, version " + seen.version + ", Node.js " + seen.node + "."));
+    const loop = seen.health?.eventLoop;
+    if (loop) checks.push(check("Event loop", loop.ok !== false ? true : null, (loop.stalls ? loop.stalls + " stall(s) of 1 s or more since start" + (loop.window ? ", " + loop.window.stalls + " in the last " + loop.window.minutes + " min" : "") : "No stalls of 1 s or more since start") + (loop.sleeps ? "; " + loop.sleeps + " sleep(s) of the computer not counted." : "."), loop.ok === false ? "See `botkins doctor --json` for the minute-by-minute delays." : undefined));
     const socketMode = existsSync(paths.socket) ? mode(paths.socket) : null;
     checks.push(check("Control socket", socketMode === null || (socketMode & 0o077) === 0, socketMode === null ? paths.socket : paths.socket + " is mode " + socketMode.toString(8) + (socketMode & 0o077 ? ": other users can reach the service." : ", this user only."), socketMode !== null && socketMode & 0o077 ? "chmod 600 '" + paths.socket + "'" : undefined));
     checks.push(check("Secrets at rest", seen.vault.locked ? false : seen.secrets.source === "file" ? null : true, seen.vault.locked ? "The credential vault can't be opened with this host key." : "The vault's key and the phone link's are wrapped by the host key from the " + seen.secrets.where + "." + (seen.secrets.source === "file" ? " A key file protects a copy of the data folder only when it is kept outside it." : ""), seen.vault.locked ? "Put the earlier host key back, or reset the vault from a paired phone (Settings › Credentials)." : undefined));
@@ -133,7 +135,7 @@ export async function examine({ paths, client, env, fetcher = fetch, node = proc
       checks.push(check("Relay", wanted ? false : null, new URL(url).host + " can't be reached from this computer (" + (error.cause?.code ?? error.name) + ").", wanted ? "Check this computer's outgoing HTTPS access." : undefined));
     }
   }
-  return { ok: checks.every((entry) => entry.ok !== false), user: userInfo().username, dataDir: paths.root, checks, ...(seen && { desktopOnly: seen.desktopOnly }) };
+  return { ok: checks.every((entry) => entry.ok !== false), user: userInfo().username, dataDir: paths.root, checks, ...(seen && { desktopOnly: seen.desktopOnly }), ...(seen?.health && { health: seen.health }) };
 }
 
 export const service = {
@@ -269,7 +271,7 @@ export const service = {
   doctor: {
     summary: "Check this computer and the service, and say what to fix",
     usage: "botkins doctor",
-    details: "Checks Node.js, the data folder's permissions, the config, the control socket, the phone link's port, the install folder of the whole computer's service, the installed service's files, whether the relay can be reached and each provider's sign-in. Exits 1 when something needs fixing.",
+    details: "Checks Node.js, the data folder's permissions, the config, the control socket, the phone link's port, the install folder of the whole computer's service, the installed service's files, whether the relay can be reached, each provider's sign-in, and event-loop stalls of 1 s or more (a sleep of the computer is not counted; `--json` has the minute-by-minute delays and the sentinel's last pass). Exits 1 when something needs fixing.",
     async run(context) {
       // Only the whole computer's service is updated by root, so only its install folder has to be root's own.
       const installFolder = () => {
