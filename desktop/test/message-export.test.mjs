@@ -8,9 +8,42 @@ import {
   formatForIMessage,
   formatMessageHtmlForPdf,
   pdfFileSlug,
+  repairFences,
   shareableMarkdown,
   styleUnicode,
+  transcriptMarkdown,
 } from "../src/shared/messageExport.ts";
+
+test("repairFences closes an unclosed backtick fence", () => {
+  assert.equal(repairFences("Here:\n```js\nconst a = 1;"), "Here:\n```js\nconst a = 1;\n```");
+  assert.equal(repairFences("```\ncode\n\n\n"), "```\ncode\n```");
+});
+
+test("repairFences matches a longer fence and does not close it with a shorter one", () => {
+  assert.equal(repairFences("````md\n```\ninner\n```"), "````md\n```\ninner\n```\n````");
+  assert.equal(repairFences("`````\nx\n`````"), "`````\nx\n`````");
+});
+
+test("repairFences closes tilde fences with tildes and ignores backticks inside them", () => {
+  assert.equal(repairFences("~~~~\n```\nstill code"), "~~~~\n```\nstill code\n~~~~");
+  assert.equal(repairFences("~~~\na\n~~~\n```py\nb"), "~~~\na\n~~~\n```py\nb\n```");
+});
+
+test("repairFences leaves closed fences and inline backticks alone", () => {
+  for (const md of ["```\na\n```\n\nafter", "Use ``` `code` ``` inline", "plain text", "```ts\nx\n```\n~~~\ny\n~~~"]) {
+    assert.equal(repairFences(md), md);
+  }
+});
+
+test("transcriptMarkdown repairs each message so a cut-off fence does not swallow the next", () => {
+  const out = transcriptMarkdown("Fix it", [
+    { speaker: "You", text: "show me" },
+    { speaker: "Alfie", text: "```sh\nnpm test" },
+    { speaker: "You", text: "thanks\nMEDIA:/x.png" },
+    { speaker: "Alfie", text: "  " },
+  ]);
+  assert.equal(out, "# Fix it\n\n---\n\n**You**\n\nshow me\n\n---\n\n**Alfie**\n\n```sh\nnpm test\n```\n\n---\n\n**You**\n\nthanks\n");
+});
 
 test("COPY_FORMATS exposes Markdown, iMessage, PDF, and TXT", () => {
   assert.deepEqual(

@@ -21,6 +21,7 @@ import {
   Copy,
   Ellipsis,
   FileDiff,
+  FileDown,
   FolderGit2,
   GitFork,
   PanelLeft,
@@ -81,9 +82,12 @@ import {
   formatAsPlainText,
   formatForIMessage,
   formatMessageHtmlForPdf,
+  pdfFileSlug,
   shareableMarkdown,
+  transcriptMarkdown,
   type CopyFormat,
 } from "./shared/messageExport";
+import { ChatFind } from "./ChatFind";
 import { keptUnread } from "./unread";
 import ContextDetails from "./ContextDetails";
 import { BotAvatar, activityLabel, botActivity, chatActivity, useOutcome } from "./Avatar";
@@ -193,6 +197,7 @@ function ChatOptions({
   pickModel,
   invite,
   botSettings,
+  exportMarkdown,
 }: {
   state: State;
   chat: Chat;
@@ -200,6 +205,7 @@ function ChatOptions({
   pickModel?: () => void;
   invite?: () => void;
   botSettings?: () => void;
+  exportMarkdown?: () => void;
 }) {
   const item = regenerateTitleItem(state, chat, fail);
   const items: MenuEntry[] = [];
@@ -217,6 +223,7 @@ function ChatOptions({
     ...(pickModel ? [{ label: "Model and thinking…", icon: <BrainCircuit size={14} aria-hidden="true" />, onSelect: pickModel }] : []),
     ...(invite ? [{ label: "Invite…", icon: <UserPlus size={14} aria-hidden="true" />, onSelect: invite }] : []),
     ...(botSettings ? [{ label: "Bot settings", icon: <SlidersHorizontal size={14} aria-hidden="true" />, onSelect: botSettings }] : []),
+    ...(exportMarkdown ? [{ label: "Export as Markdown…", icon: <FileDown size={14} aria-hidden="true" />, onSelect: exportMarkdown }] : []),
   ];
   if (items.length && more.length) items.push("separator");
   items.push(...more);
@@ -752,6 +759,37 @@ function ChatViewBody({
     requestAnimationFrame(() =>
       document.querySelector<HTMLTextAreaElement>(".composewrap textarea[role=combobox]")?.focus(),
     );
+  // The whole chat as one Markdown file. A paired computer's chat may have only its latest page
+  // here, so the earlier pages are fetched first.
+  const exportMarkdown = () =>
+    void (async () => {
+      let messages = chat.messages;
+      let cursor = loadedFrom;
+      while (cursor > 0) {
+        // Asks for the page that ends just before `cursor` (desktop/main.mjs adds 11 back).
+        const page = await window.botkins.artifactMessagePage(chat.id, Math.max(0, cursor - 11)).catch(() => null);
+        const earlierPart = page ? page.messages.filter((_, i) => page.from + i < cursor) : [];
+        if (!page || !earlierPart.length || page.from >= cursor) break;
+        messages = [...earlierPart, ...messages];
+        cursor = page.from;
+      }
+      const botName = (id?: string) => state.bots.find((b) => b.id === id)?.name ?? bot.name;
+      const markdown = transcriptMarkdown(
+        chat.title,
+        messages.map((m) => ({
+          speaker: m.role === "user" ? m.author?.name ?? "You" : m.role === "command" ? "Command" : botName(m.botId),
+          when: m.time ? new Date(m.time).toLocaleString() : undefined,
+          text: m.text ?? "",
+        })),
+      );
+      const url = URL.createObjectURL(new Blob([markdown], { type: "text/markdown" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = pdfFileSlug(chat.title, "chat") + ".md";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      setNotice(cursor > 0 ? "Exported the loaded part of the chat" : "Exported Markdown");
+    })().catch((e) => setNotice(e instanceof Error ? e.message : String(e)));
   const forkThread = (index: number) => window.botkins.forkChat(chat.id, index).then(id => openChat?.(id));
   const forkLabel = ownMain ? "Fork in Main chat" : "Fork from here";
   const act = {
@@ -1553,10 +1591,22 @@ function ChatViewBody({
             pickModel={!group && canManageAgents ? pickModel : undefined}
             invite={!chat.main && peopleView ? () => setShowPeople(true) : undefined}
             botSettings={canManageAgents ? botSettings : undefined}
+            exportMarkdown={chat.messages.length ? exportMarkdown : undefined}
           />
         </div>
       </div>
       <div className="messages-wrap">
+        <ChatFind
+          root={scroller}
+          chatId={chat.id}
+          onScreen={onScreen}
+          reveal={() => {
+            gliding.current = false;
+            readingBeginning.current = false;
+            stick.current = false;
+            setAway(true);
+          }}
+        />
         <div
           className="messages"
           ref={scroller}
