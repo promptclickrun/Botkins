@@ -2,7 +2,11 @@
 //
 // Design:
 // - Off by default (`settings.computerUse === false`). Owner chats only (never member chats).
-// - Lazy stdio MCP child process (`cua-driver mcp`): never spawned at app startup, closed on exit.
+// - Lazy stdio MCP child process (`cua-driver mcp --direct`, embedded): never spawned at app startup,
+//   closed on exit. The bundled driver owns its runtime inside Botkins' process tree, so macOS attributes
+//   Accessibility and Screen Recording to Botkins and a standalone /Applications/CuaDriver.app (any
+//   version, running or not) is never in the call path. Without --direct, `cua-driver mcp` on macOS
+//   proxies to that standalone app's daemon and fails whenever the two versions differ.
 // - Curated 4-tool surface: computer_apps, computer_observe (uses get_window_state, never
 //   get_accessibility_tree), computer_act (background delivery default, secure-field refusal,
 //   effect/escalation verbatim passthrough, Botkins approval gating), computer_desktop.
@@ -13,7 +17,20 @@
 import { execFile, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { defineTool } from "./providers/provider.mjs";
-import { CUA_DRIVER_LICENSE, CUA_DRIVER_VERSION, resolveBundledCuaDriver } from "./cua-driver-bundle.mjs";
+import { CUA_DRIVER_LICENSE, resolveBundledCuaDriver } from "./cua-driver-bundle.mjs";
+
+/** How Botkins runs the bundled driver: it owns the runtime itself and never hands calls to another copy. */
+export const CUA_DRIVER_MCP_ARGS = Object.freeze(["mcp", "--direct"]);
+/**
+ * The driver's environment. CUA_DRIVER_EMBEDDED=1 keeps it inside Botkins' TCC responsibility chain and
+ * stops it from launching or prompting for a standalone CuaDriver.app. Botkins ships the driver, so the
+ * driver's own update notice and telemetry are off.
+ */
+export const CUA_DRIVER_EMBEDDED_ENV = Object.freeze({
+  CUA_DRIVER_EMBEDDED: "1",
+  CUA_DRIVER_RS_UPDATE_CHECK: "false",
+  CUA_DRIVER_RS_TELEMETRY_ENABLED: "false",
+});
 
 const PROTOCOL_VERSION = "2024-11-05";
 const CALL_TIMEOUT_MS = 30_000;
@@ -387,15 +404,15 @@ export class CuaDriverClient {
 
   #resolveLaunch() {
     if (this.command) {
-      return { command: this.command, args: this.args ?? ["mcp"] };
+      return { command: this.command, args: this.args ?? [...CUA_DRIVER_MCP_ARGS] };
     }
     const found = this.resolveBinary();
     if (!found?.path) {
       throw new Error(
-        `Bundled cua-driver (${CUA_DRIVER_VERSION}) was not found on this computer. Reinstall Botkins or set BOTKINS_CUA_DRIVER_BIN.`,
+        "The bundled cua-driver was not found on this computer. Reinstall Botkins or set BOTKINS_CUA_DRIVER_BIN.",
       );
     }
-    return { command: found.path, args: this.args ?? ["mcp"] };
+    return { command: found.path, args: this.args ?? [...CUA_DRIVER_MCP_ARGS] };
   }
 
   async #ensureStarted() {
@@ -405,7 +422,7 @@ export class CuaDriverClient {
     const child = spawn(command, args, {
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
-      env: { ...process.env, ...(this.env ?? {}) },
+      env: { ...process.env, ...CUA_DRIVER_EMBEDDED_ENV, ...(this.env ?? {}) },
     });
     this.#child = child;
     let stderrBuf = "";
@@ -477,7 +494,7 @@ export class CuaDriverClient {
       await this.#request("initialize", {
         protocolVersion: PROTOCOL_VERSION,
         capabilities: {},
-        clientInfo: { name: "botkins", version: CUA_DRIVER_VERSION },
+        clientInfo: { name: "botkins", version: "1" },
       });
       this.#notify("notifications/initialized", {});
     })();
@@ -1432,7 +1449,7 @@ export class ComputerUse {
       enabled,
       bundled,
       binarySource: found?.source ?? null,
-      version: CUA_DRIVER_VERSION,
+      version: found?.version ?? null,
       license: CUA_DRIVER_LICENSE,
       platform: this.platform,
     };
@@ -1441,27 +1458,24 @@ export class ComputerUse {
       let accessibility = false;
       let screenRecording = false;
       let checkedWith = "electron";
+      // The bundled driver runs embedded in Botkins' process tree, so macOS answers its permission
+      // checks with Botkins' own grants: what Electron reports is what the driver gets. Never ask
+      // `cua-driver permissions status`: outside embedded mode it starts the standalone
+      // /Applications/CuaDriver.app, whose grants are not the ones Botkins' calls run with.
       const screen = this.screenAdapter();
       if (typeof screen?.granted === "function") {
         const g = screen.granted();
         accessibility = Boolean(g?.accessibility);
         screenRecording = Boolean(g?.screenRecording);
-      }
-      if (bundled) {
-        const probe = await this.exec(found.path, ["permissions", "status", "--json"]);
-        if (probe.code === 0 && probe.stdout.trim()) {
-          try {
-            const parsed = JSON.parse(probe.stdout);
-            const a = parsed.accessibility ?? parsed.permissions?.accessibility;
-            const s = parsed.screen_recording ?? parsed.screenRecording ?? parsed.permissions?.screen_recording ?? parsed.permissions?.screenRecording;
-            if (typeof a === "boolean") accessibility = a;
-            else if (typeof a?.granted === "boolean") accessibility = a.granted;
-            if (typeof s === "boolean") screenRecording = s;
-            else if (typeof s?.granted === "boolean") screenRecording = s.granted;
-            checkedWith = "cua-driver";
-          } catch {
-            // Fall back to Electron permission state.
-          }
+      } else if (bundled && enabled) {
+        // No window (the terminal host): ask the embedded driver itself, read-only and with no prompt.
+        try {
+          const { data } = await this.client.callTool("check_permissions", { prompt: false });
+          if (typeof data?.accessibility === "boolean") accessibility = data.accessibility;
+          if (typeof data?.screen_recording === "boolean") screenRecording = data.screen_recording;
+          checkedWith = "cua-driver";
+        } catch {
+          // Report not granted; the Settings page offers the buttons.
         }
       }
       return {
@@ -1530,11 +1544,10 @@ export class ComputerUse {
     if (typeof screen?.request === "function") {
       await screen.request(kind).catch(() => {});
     }
-    const found = this.resolveBinary();
-    if (found?.path) {
-      const flag = kind === "accessibility" ? "accessibility" : "screen-recording";
-      await this.exec(found.path, ["permissions", "grant", flag, "--json"]).catch(() => {});
-    }
+    // macOS gives a running process the grants it had at launch. Stop the embedded driver so the next
+    // call starts a fresh one under the new grants. (`cua-driver permissions grant` is not used: it
+    // opens the standalone CuaDriver.app, whose grants are not Botkins'.)
+    this.client.stop();
     return this.status();
   }
 

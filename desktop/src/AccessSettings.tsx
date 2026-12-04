@@ -250,7 +250,7 @@ export function ComputerUseSection({ enabled }: { enabled: boolean }) {
 
           {!status.bundled && (
             <p className="access-cua-warn">
-              Bundled CUA driver (v{status.version}) is not present in this build.
+              The bundled CUA driver is not present in this build.
             </p>
           )}
 
