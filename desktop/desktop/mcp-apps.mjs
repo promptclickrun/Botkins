@@ -35,6 +35,7 @@ import { displayValue } from "./display.mjs";
 import { searchPath } from "./providers/cli.mjs";
 import { composioServer, connectionResults, payloadOf } from "./composio.mjs";
 import { mcpServerFamilyId } from "./tool-policy.mjs";
+import { createSpanWriter, serverTimingMs } from "./mcp-spans.mjs";
 
 /** The capability a window or a phone checks before it asks for a view. */
 export const MCP_APPS = "mcp-apps-v1";
@@ -159,8 +160,11 @@ export function serverKey(server) {
  */
 export class Upstream {
   /** `config` is the server as the harness would get it (secrets read); `auth` gives a bearer token for a remote one. */
-  constructor(server, config, { version = "0.0.0", auth, fetch = globalThis.fetch } = {}) {
+  constructor(server, config, { version = "0.0.0", auth, fetch = globalThis.fetch, spans = null } = {}) {
     this.server = server;
+    this.spans = spans;
+    /** tool name → the last Server-Timing figure (ms) its tools/call response carried. */
+    this.serverTimes = new Map();
     this.key = serverKey(server);
     this.config = config;
     this.version = version;
@@ -194,6 +198,15 @@ export class Upstream {
         if (token) {
           headers.set("Authorization", token);
           response = await this.fetch(url, { ...init, headers, redirect: "error" });
+        }
+      }
+      const timing = serverTimingMs(response.headers?.get?.("server-timing"));
+      if (timing !== null && typeof init.body === "string" && init.body.includes('"tools/call"')) {
+        try {
+          const name = JSON.parse(init.body)?.params?.name;
+          if (typeof name === "string") this.serverTimes.set(name, timing);
+        } catch {
+          // A batch or an unreadable body: no server figure for it.
         }
       }
       return response;
@@ -262,9 +275,12 @@ export class Upstream {
     });
     return this.listing;
   }
-  async call(name, args) {
+  async call(name, args, { turn = null } = {}) {
     const client = await this.open();
-    return client.callTool({ name, arguments: args ?? {} }, { timeout: CALL_MS });
+    const run = () => client.callTool({ name, arguments: args ?? {} }, { timeout: CALL_MS });
+    if (!this.spans) return run();
+    this.serverTimes.delete(name);
+    return this.spans.time({ turn, server: this.server.name, tool: name, serverMs: () => this.serverTimes.get(name) ?? null }, run);
   }
   async read(uri) {
     const client = await this.open();
@@ -287,6 +303,8 @@ export class McpApps {
     this.dir = join(ws.dir, "mcp-views");
     this.file = join(ws.dir, "mcp-apps.json");
     this.connect = connect ?? ((server) => this.upstreamFor(server));
+    // Timing of each MCP tool call, a JSONL file a day (desktop/mcp-spans.mjs).
+    this.spans = ws.dir ? createSpanWriter({ dir: join(ws.dir, "spans") }) : null;
     this.readyMs = readyMs;
     this.retryMs = retryMs;
     this.now = now;
@@ -330,6 +348,7 @@ export class McpApps {
         version: this.ws.version,
         auth: server._auth,
         fetch: (url, init) => this.ws.fetch(url, init),
+        spans: this.spans,
       });
     }
     const integrations = this.ws.integrations;
@@ -340,7 +359,7 @@ export class McpApps {
           return token?.accessToken ? (token.tokenType || "Bearer") + " " + token.accessToken : null;
         }
       : undefined;
-    return new Upstream(server, config, { version: this.ws.version, auth, fetch: (url, init) => this.ws.fetch(url, init) });
+    return new Upstream(server, config, { version: this.ws.version, auth, fetch: (url, init) => this.ws.fetch(url, init), spans: this.spans });
   }
   /** The connection to a server, made again when its settings changed. */
   upstream(server) {
@@ -395,6 +414,7 @@ export class McpApps {
   }
   close() {
     clearInterval(this.timer);
+    this.spans?.flush();
     for (const upstream of this.upstreams.values()) void upstream.close();
     this.upstreams.clear();
   }
@@ -601,7 +621,7 @@ export class McpApps {
       const decision = chat && task ? await this.ws.interactions.permission(chat, task, { kind: "mcp", toolName: tool.name, title: "Use " + label + "?", label, preview: displayValue(args, Infinity), remember: ["MCP tool " + server.name + "/" + tool.name, server.name, tool.name], readOnly: false }) : { allow: false };
       if (!decision.allow) throw new Error("The person didn't allow " + label + ".");
     }
-    const result = await upstream.call(tool.name, args);
+    const result = await upstream.call(tool.name, args, { turn: run?.id ?? null });
     if (server === composioServer(this.ws.integrations?.servers) && tool.name === "COMPOSIO_MANAGE_CONNECTIONS" && chat && run && !run.proactive) {
       const told = await this.connectCards(bot, chat, run, result);
       if (told) return told;
@@ -763,7 +783,7 @@ export class McpApps {
    * Answers { result } (the tool's whole result, for the view), or { needsApproval } for the window or phone to ask first.
    */
   async callTool(chatId, cardId, name, args = {}, { approved = false } = {}) {
-    const { chat, card } = this.find(chatId, cardId);
+    const { chat, run, card } = this.find(chatId, cardId);
     const { upstream } = await this.origin(chat, card);
     if (typeof name !== "string" || !name) throw new Error("Name the tool.");
     if (args !== undefined && (typeof args !== "object" || args === null || Array.isArray(args) || JSON.stringify(args).length > MAX_ARGS)) throw new Error("Those arguments can't be sent.");
@@ -771,7 +791,7 @@ export class McpApps {
     if (!tool || !visibilityOf(tool).has("app")) throw new Error("This view can't use that tool.");
     const mode = this.ws.effectiveApproval ? this.ws.effectiveApproval(chat) : (chat.approval ?? this.ws.state.settings?.approval);
     if (tool.annotations?.readOnlyHint !== true && mode !== "all" && approved !== true) return { needsApproval: { tool: tool.name, title: clip(str(tool.title) || tool.name, 80), server: card.server } };
-    const result = await upstream.call(name, args);
+    const result = await upstream.call(name, args, { turn: run?.id ?? null });
     return { result: { content: Array.isArray(result?.content) ? result.content : [], ...(result?.structuredContent && { structuredContent: result.structuredContent }), ...(result?._meta && { _meta: result._meta }), ...(result?.isError && { isError: true }) } };
   }
 
