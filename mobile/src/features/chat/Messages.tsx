@@ -14,7 +14,7 @@ import { useChat, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { showToast } from "@/state/store";
-import { resolveAgentBubble } from "./agentBubble";
+import { bubbleFitsContent, resolveAgentBubble } from "./agentBubble";
 import { MessageTimestamp } from "./MessageDates";
 import { speakText, stopSpeech, useSpeakingNow } from "@/features/voice/tts";
 import { ArtifactChips, InlineMedia, MediaCarousel } from "@/features/artifacts/ArtifactBits";
@@ -608,12 +608,13 @@ function Reply({ message, index, id, botId, bot, title, markdown, actions, activ
   const asBubble = agentMessages === "bubbles" && !!message.text.trim();
   const bubble = asBubble ? resolveAgentBubble(bot?.bubbleColor, agentBubbleColor, colors.surface, colors.ink) : null;
   const textColor = bubble?.isCustom ? bubble.textColor : undefined;
+  const fits = bubbleFitsContent(message.text, !!parts?.some((part) => part.kind !== "text"));
   const wrapBubble = (body: ReactNode) =>
     bubble ? (
       <View
         style={{
           alignSelf: "flex-start",
-          maxWidth: "88%",
+          ...(fits ? { maxWidth: "88%" } : { width: "88%" }),
           borderRadius: 20,
           borderTopLeftRadius: 6,
           paddingHorizontal: 15,

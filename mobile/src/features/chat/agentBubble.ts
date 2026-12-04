@@ -44,6 +44,18 @@ export function contrastInk(hex: string): "#FFFFFF" | "#111827" {
   return contrast("#FFFFFF", hex) >= contrast("#111827", hex) ? "#FFFFFF" : "#111827";
 }
 
+const BLOCK_MARKDOWN = /\n\s*\n|^\s{0,3}(?:[-*+]\s|\d+[.)]\s|#{1,6}\s|>|```|~~~|\||[-*_]{3,}\s*$)/m;
+
+/**
+ * Whether a reply can shrink its bubble to the text. Yoga sizes a content-sized parent from its
+ * children's measured width, so lists, tables and code (flex: 1 columns, measured widths) collapse
+ * and spill out of a shrink-to-fit bubble. Those replies get a definite width instead.
+ */
+export function bubbleFitsContent(text: string, hasMedia = false): boolean {
+  if (hasMedia) return false;
+  return !BLOCK_MARKDOWN.test(text.trim());
+}
+
 export type ResolvedAgentBubble = {
   backgroundColor: string;
   textColor: string;
