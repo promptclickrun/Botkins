@@ -3257,3 +3257,44 @@ test("Workflow Model step passes a normalized model selection object and sources
   assert.deepEqual(seenSessionSpecs[0].handlers.permission(), { allow: false });
 });
 
+
+test("an accepted @mention on a workflow trigger gets one eyes reaction on the summoning comment", { timeout: 4000 }, async (t) => {
+  const reactions = [];
+  const client = {
+    async listLabels() { return []; },
+    async listAssignees() { return []; },
+    async executeAction() { return { objectIds: [] }; },
+    async addReaction(repo, spec) { reactions.push({ repo, ...spec }); return { ok: true }; },
+  };
+  const { ws } = setup(t, { workflows: { githubOutputClient: client } });
+  const mk = (name) => ws.workflows.create({
+    name,
+    nodes: [
+      { id: "tg", kind: "trigger", triggerKind: "github", label: "GH", config: { repos: ["org/app"], events: ["mention"], mentionHandle: "@botkins-agent" } },
+    ],
+    edges: [],
+  });
+  mk("Mention A");
+  mk("Mention B");
+  const frame = (deliveryId, body, user = { login: "colt", type: "User" }) => ({
+    deliveryId,
+    event: "issue_comment",
+    repository: "org/app",
+    payload: {
+      action: "created",
+      repository: { full_name: "org/app" },
+      sender: user,
+      issue: { number: 7, title: "Bug", body: "", html_url: "https://github.com/org/app/issues/7", user },
+      comment: { id: 555, body, html_url: "https://github.com/org/app/issues/7#issuecomment-555", user },
+    },
+  });
+  const out = ws.workflows.receiveGithubDelivery(frame("d1", "@botkins-agent fix this"));
+  assert.ok(out.some((o) => o.outcome === "started"));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(reactions, [{ repo: "org/app", objectKey: "comment:555", number: 7, content: "eyes" }]);
+
+  ws.workflows.receiveGithubDelivery(frame("d2", "no handle here"));
+  ws.workflows.receiveGithubDelivery(frame("d3", "@botkins-agent again", { login: "botkins-agent[bot]", type: "Bot" }));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(reactions.length, 1);
+});
