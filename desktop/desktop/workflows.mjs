@@ -1345,6 +1345,9 @@ export class Workflows {
       // Non-owners (bot, import, socket) must never keep, add, swap, or opt into credentials; they may
       // only edit a workflow if every credential and external-trigger opt-in is explicitly cleared.
       if (node.kind === "agent") {
+        // Quiet ("don't notify") is stored only when on: absent means the step notifies as before.
+        if (cfg.quiet === true) node.config.quiet = true;
+        else delete node.config.quiet;
         if (by !== "owner") {
           const hasRawCreds =
             cfg.credentials !== undefined &&
@@ -3202,6 +3205,9 @@ export class Workflows {
     const chatId = this.ws.createChat(bot.id, `Workflow · ${wf.name.slice(0, 60)}`);
     const chat = this.ws.state.chats.find((c) => c.id === chatId);
     if (chat) chat.workflowId = wf.id;
+    // A quiet step (`quiet: true`) keeps its chat for the record but tells nobody when its turn finishes well.
+    // A turn that fails still notifies (settleQuietRun in desktop/workspace.mjs).
+    const quiet = node.config?.quiet === true;
 
     const runOneAttempt = async (promptText) => {
       return await new Promise((resolve, reject) => {
@@ -3213,6 +3219,7 @@ export class Workflows {
             workflowNodeId: node.id,
             workflowName: wf.name,
             workflowNodeLabel: node.label,
+            ...(quiet && { notify: false, workflowQuiet: true }),
             ...(workflowCredentials.length ? { workflowCredentials } : {}),
             title: `Workflow · ${wf.name.slice(0, 60)} · ${node.label.slice(0, 40)}`,
           });
@@ -3576,7 +3583,7 @@ export class Workflows {
         config: {
           type: "object",
           description:
-            "Step config. Trigger(task): {event,toStatus,fromStatus,botName,taskId,titleContains}. Trigger(schedule): {cadence,time,days,cron,timezone}. Trigger(manual): {inputs}. Trigger(routine): {routineChatId,routineName,botId,onlyOnStatus}. Trigger(chat): {chatId,botId,mentionOnly,textContains}. Trigger(webhook): {authMode?:'standard'|'none'|'legacy',secret?,fields?:[{name,path?,type?}]}. Trigger(github): {repos,repo?,events,labels?,notBot?,firstTime?,titleContains?,baseBranch?,mentionHandles?,mentionHandle?,branch?,author?,pollMinutes?}. Events: issue.opened, issue.closed, issue.labeled, pr.opened, pr.updated, pr.reviewRequested, pr.reviewSubmitted, pr.checksFailed, pr.merged, comment, mention, assigned (legacy names migrated automatically). Trigger(channel): {channel,connection,conversation,sender,isDirect,mentionsBot,textContains}. Agent: {botName,botId,prompt,outputKey,outputFields}. Model: {model,prompt,outputKey,outputFields}. Condition: {expression,match,rules}. Approval: {message,noteField}. Output: {destination,chatId,botName,title,template,category,card,a2ui,action,repository,sameRepository,item,sameItem,body,labels,labelsFrom,assignees,reviewers,person,stateReason}. Destination 'github' supports actions: comment, label.add, label.remove, assign, review.request, review.approve, review.changes, close, reopen, issue.create. Optional card (chat destination only, {{field}} templates): {title,subtitle?,needsYou?,body?,fields?,link?,blocks?,dispatch?}. Optional a2ui (chat destination only, {{field}} templates in strings): array of A2UI v1.0 messages or {messages:[...],onAction?:'bot'|'resume'|'trigger',targetWorkflowId?,dispatch?}.",
+            "Step config. Trigger(task): {event,toStatus,fromStatus,botName,taskId,titleContains}. Trigger(schedule): {cadence,time,days,cron,timezone}. Trigger(manual): {inputs}. Trigger(routine): {routineChatId,routineName,botId,onlyOnStatus}. Trigger(chat): {chatId,botId,mentionOnly,textContains}. Trigger(webhook): {authMode?:'standard'|'none'|'legacy',secret?,fields?:[{name,path?,type?}]}. Trigger(github): {repos,repo?,events,labels?,notBot?,firstTime?,titleContains?,baseBranch?,mentionHandles?,mentionHandle?,branch?,author?,pollMinutes?}. Events: issue.opened, issue.closed, issue.labeled, pr.opened, pr.updated, pr.reviewRequested, pr.reviewSubmitted, pr.checksFailed, pr.merged, comment, mention, assigned (legacy names migrated automatically). Trigger(channel): {channel,connection,conversation,sender,isDirect,mentionsBot,textContains}. Agent: {botName,botId,prompt,outputKey,outputFields,quiet?} (quiet:true = a finished turn sends no notification and leaves no unread mark; a failed turn still notifies). Model: {model,prompt,outputKey,outputFields}. Condition: {expression,match,rules}. Approval: {message,noteField}. Output: {destination,chatId,botName,title,template,category,card,a2ui,action,repository,sameRepository,item,sameItem,body,labels,labelsFrom,assignees,reviewers,person,stateReason}. Destination 'github' supports actions: comment, label.add, label.remove, assign, review.request, review.approve, review.changes, close, reopen, issue.create. Optional card (chat destination only, {{field}} templates): {title,subtitle?,needsYou?,body?,fields?,link?,blocks?,dispatch?}. Optional a2ui (chat destination only, {{field}} templates in strings): array of A2UI v1.0 messages or {messages:[...],onAction?:'bot'|'resume'|'trigger',targetWorkflowId?,dispatch?}.",
         },
       },
       required: ["id", "kind"],

@@ -2112,6 +2112,17 @@ export function WorkflowInspector({
                     fields={Array.isArray(node.config.outputFields) ? node.config.outputFields : []}
                     onChange={(outputFields) => setConfig({ outputFields })}
                   />
+                  <div className="wf-field-group">
+                    <label className="wf-check">
+                      <input
+                        type="checkbox"
+                        checked={node.config.quiet === true}
+                        onChange={(e) => setConfig({ quiet: e.target.checked ? true : undefined })}
+                      />
+                      <span>Quiet (don't notify)</span>
+                    </label>
+                    <p className="wf-hint">No alert when this step finishes. You still hear if it fails.</p>
+                  </div>
                 </>
               )}
 

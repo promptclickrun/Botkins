@@ -595,6 +595,93 @@ test("END-TO-END: task status → review → condition → agent step → chat o
   assert.match(posted.text, /Reviewed! Summary based on: Task Ship Workflows PR/);
 });
 
+test("a quiet Agent step runs with notify:false and no unread mark; a normal step notifies as before", async (t) => {
+  const { ws } = setup(t, { replyFn: () => "Backup done." });
+  const bot = ws.state.bots[0];
+  const wf = ws.workflows.create({
+    name: "Nightly backup",
+    nodes: [
+      { id: "t1", kind: "trigger", triggerKind: "manual", label: "Run", config: {} },
+      { id: "quiet", kind: "agent", label: "Create backup", config: { botId: bot.id, prompt: "Back up", quiet: true } },
+      { id: "loud", kind: "agent", label: "Upload backup", config: { botId: bot.id, prompt: "Upload" } },
+    ],
+    edges: [
+      { id: "e1", from: "t1", to: "quiet" },
+      { id: "e2", from: "quiet", to: "loud" },
+    ],
+  });
+  assert.equal(ws.state.workflows[0].nodes[1].config.quiet, true);
+  assert.equal("quiet" in ws.state.workflows[0].nodes[2].config, false);
+
+  const started = await ws.workflows.runManual(wf.id);
+  const finished = await waitFor(() => (ws.workflows.getRun(started.id)?.status === "completed" ? ws.workflows.getRun(started.id) : null));
+  const turnOf = (nodeId) => ws.state.runs.find((r) => r.workflowRunId === finished.id && r.workflowNodeId === nodeId);
+
+  const quietTurn = turnOf("quiet");
+  assert.equal(quietTurn.status, "Completed");
+  assert.equal(quietTurn.notify, false);
+  assert.equal(quietTurn.workflowQuiet, true);
+  // The step's chat stays for the record, unbadged.
+  const quietChat = ws.chat(finished.steps.quiet.chatId);
+  assert.ok(quietChat.messages.some((m) => m.role === "assistant" && /Backup done/.test(m.text)));
+  assert.notEqual(quietChat.unread, true);
+
+  const loudTurn = turnOf("loud");
+  assert.equal(loudTurn.status, "Completed");
+  assert.notEqual(loudTurn.notify, false);
+  assert.equal(loudTurn.workflowQuiet, undefined);
+  assert.equal(ws.chat(finished.steps.loud.chatId).unread, true);
+});
+
+test("a quiet Agent step that fails still notifies", async (t) => {
+  const { ws } = setup(t, {
+    replyFn: () => {
+      throw new Error("Drive upload failed");
+    },
+  });
+  const bot = ws.state.bots[0];
+  const wf = ws.workflows.create({
+    name: "Nightly backup",
+    nodes: [
+      { id: "t1", kind: "trigger", triggerKind: "manual", label: "Run", config: {} },
+      { id: "quiet", kind: "agent", label: "Upload", config: { botId: bot.id, prompt: "Upload", quiet: true } },
+    ],
+    edges: [{ id: "e1", from: "t1", to: "quiet" }],
+  });
+  const started = await ws.workflows.runManual(wf.id);
+  const finished = await waitFor(() => (ws.workflows.getRun(started.id)?.status === "failed" ? ws.workflows.getRun(started.id) : null));
+  const turn = ws.state.runs.find((r) => r.workflowRunId === finished.id && r.workflowNodeId === "quiet");
+  assert.equal(turn.status, "Needs you");
+  assert.equal(turn.workflowQuiet, true);
+  assert.equal(turn.notify, undefined, "a failed quiet turn drops notify:false so the person hears of it");
+  assert.equal(ws.chat(turn.chatId).unread, true);
+});
+
+test("quiet on an Agent step is kept only when true and survives export and import", (t) => {
+  const { ws } = setup(t);
+  const bot = ws.state.bots[0];
+  const wf = ws.workflows.create({
+    name: "Quiet round trip",
+    nodes: [
+      { id: "t1", kind: "trigger", triggerKind: "manual", label: "Run", config: {} },
+      { id: "a1", kind: "agent", label: "Quiet", config: { botId: bot.id, prompt: "x", quiet: true } },
+      { id: "a2", kind: "agent", label: "Loud", config: { botId: bot.id, prompt: "x", quiet: "yes" } },
+    ],
+    edges: [{ id: "e1", from: "t1", to: "a1" }, { id: "e2", from: "a1", to: "a2" }],
+  });
+  const saved = ws.state.workflows.find((w) => w.id === wf.id);
+  assert.equal(saved.nodes[1].config.quiet, true);
+  assert.equal("quiet" in saved.nodes[2].config, false);
+
+  const exported = exportWorkflow(saved, ws.state.bots);
+  assert.equal(exported.workflow.nodes[1].config.quiet, true);
+  const imported = parseImportedWorkflow(exported, ws.state.bots);
+  assert.equal(imported.draft.nodes[1].config.quiet, true);
+
+  ws.workflows.update(wf.id, { nodes: saved.nodes.map((n) => (n.id === "a1" ? { ...n, config: { ...n.config, quiet: false } } : n)) });
+  assert.equal("quiet" in ws.state.workflows.find((w) => w.id === wf.id).nodes[1].config, false);
+});
+
 function signStandardWebhook(secret, webhookId, timestamp, rawBody) {
   const key = secret.startsWith("whsec_")
     ? Buffer.from(secret.slice("whsec_".length), "base64")

@@ -724,6 +724,9 @@
 .wf-pill.muted {
   color: var(--muted);
 }
+.wf-pill-quiet {
+  gap: 4px;
+}
 .wf-code-preview {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11.5px;

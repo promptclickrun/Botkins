@@ -1,6 +1,6 @@
 // The workflow as a canvas: drag with one finger to move around, pinch to zoom, hold a step to move it.
 // Edges are SVG under the steps. A plus at each way out adds a step there.
-import { LocateFixed, Minus, Plus, Rows3, TriangleAlert } from "lucide-react-native";
+import { BellOff, LocateFixed, Minus, Plus, Rows3, TriangleAlert } from "lucide-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type LayoutChangeEvent, View } from "react-native";
 import { GestureDetector, useCompetingGestures, usePanGesture, usePinchGesture, useSimultaneousGestures, useTapGesture } from "react-native-gesture-handler";
@@ -296,6 +296,7 @@ function CanvasNode({
   const { colors } = useTheme();
   const Icon = iconFor(node);
   const credBadge = credentialBadgeText(node);
+  const quiet = node.kind === "agent" && node.config?.quiet === true;
   const nodeId = node.id;
 
   const hold = usePanGesture({
@@ -375,9 +376,12 @@ function CanvasNode({
           <Icon size={18} color={color} strokeWidth={2.2} />
         </View>
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <T variant="footnote" weight="700" numberOfLines={1}>
-            {node.label}
-          </T>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+            <T variant="footnote" weight="700" numberOfLines={1} style={{ flexShrink: 1 }}>
+              {node.label}
+            </T>
+            {quiet && <BellOff size={12} color={colors.muted} accessibilityLabel="Quiet" />}
+          </View>
           {credBadge && (
             <View style={{ alignSelf: "flex-start", paddingHorizontal: 6, paddingVertical: 1, borderRadius: radius.pill, backgroundColor: colors.warningSoft }}>
               <T variant="caption" weight="700" numberOfLines={1}>
