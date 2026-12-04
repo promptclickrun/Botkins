@@ -32,5 +32,27 @@ export function applyPick(value: string): { run: RunChoice | null; hostModel?: s
   return { run: null, hostModel: value.slice(HOST.length) };
 }
 
+/**
+ * A bot's own pick on its Voice page: "" (Same as Settings) unless this phone has a choice for the
+ * bot. A phone choice whose model is gone, or a computer choice, shows the computer model the bot
+ * keeps (`hostModel`, its own tts.model), else the computer named on its own (`hostOnly`).
+ */
+export function pickedForBot(own: RunChoice | undefined, phoneInstalled: (id: string) => boolean, hostModel: string | undefined, picks: LocalPick[]): string {
+  if (own?.where === "phone" && phoneInstalled(own.model)) return PHONE + own.model;
+  if (hostModel && picks.some((pick) => pick.value === HOST + hostModel)) return HOST + hostModel;
+  if (own?.where === "host") return HOST_ONLY;
+  return "";
+}
+
+/** The computer, with the model Settings chose there: dictation has no model of a bot's own. */
+export const HOST_ONLY = "host:";
+
+/** What a bot's pick changes: this phone's choice for the bot (null follows Settings) and the bot's own computer model ("" clears it). */
+export function applyBotPick(value: string): { run: RunChoice | null; hostModel: string } {
+  if (!value) return { run: null, hostModel: "" };
+  if (value.startsWith(PHONE)) return { run: { where: "phone", model: value.slice(PHONE.length) }, hostModel: "" };
+  return { run: { where: "host", model: "" }, hostModel: value.slice(HOST.length) };
+}
+
 /** A Local models provider still needs a model when neither the computer nor this phone has one installed. */
 export const localReady = (picks: LocalPick[]) => picks.length > 0;

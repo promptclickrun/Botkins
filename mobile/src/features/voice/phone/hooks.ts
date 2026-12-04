@@ -3,8 +3,8 @@ import type { LocalVoiceModel } from "@/link/types";
 import { useApp } from "@/state/store";
 import type { PhoneUse } from "./catalog";
 import { phoneModelHere, phoneModelsHere, usePhoneModels } from "./engine";
-import { applyPick, localPicks, pickedLocal } from "./pick";
-import { choiceFor, type RunWhere, setRunChoice, useRunChoices } from "./runLocation";
+import { applyBotPick, applyPick, HOST_ONLY, localPicks, pickedForBot, pickedLocal } from "./pick";
+import { choiceFor, choiceKey, type RunWhere, setRunChoice, useRunChoices } from "./runLocation";
 
 /** The computer in use: its id scopes the choices, and its name is what a row says. */
 export function useHost(): { id: string | null; name: string } {
@@ -37,5 +37,30 @@ export function useLocalPicks(use: PhoneUse, hostModels: LocalVoiceModel[] | und
     return change.hostModel;
   };
   return { picks, value, pick };
+}
+
+/**
+ * A bot's own Model row for Local models. Reading lists every installed model; dictation lists this
+ * phone's and the computer as one row, because a bot keeps no dictation model of its own there.
+ * `pick` saves this phone's choice for the bot and returns the bot's own computer model ("" clears it).
+ */
+export function useBotLocalPicks(botId: string, use: PhoneUse, hostModels: LocalVoiceModel[] | undefined, ownHostModel: string | undefined) {
+  const host = useHost();
+  const installed = usePhoneModels((state) => state.installed);
+  const own = useRunChoices((choices) => (host.id ? choices[choiceKey(host.id, botId, use)] : undefined));
+  const isInstalled = (id: string) => !!installed[id] && !!phoneModelHere(id);
+  const all = localPicks(use, { name: host.name, models: hostModels ?? [] }, { models: phoneModelsHere(), installed: isInstalled });
+  const picks = use === "reading" ? all : [...all.filter((item) => item.value.startsWith("phone:")), { value: HOST_ONLY, label: host.name, subtitle: "The model in Settings" }];
+  const value = pickedForBot(own, isInstalled, use === "reading" ? ownHostModel : undefined, picks);
+  const pick = (next: string) => {
+    const change = applyBotPick(next);
+    if (host.id) setRunChoice(host.id, botId, use, change.run);
+    return change.hostModel;
+  };
+  /** The voice of the phone model this bot runs here, kept with this phone's choice for the bot. */
+  const setVoice = (voice: string | undefined) => {
+    if (host.id && own?.where === "phone") setRunChoice(host.id, botId, use, { where: "phone", model: own.model, ...(voice && { voice }) });
+  };
+  return { picks, value, pick, voice: own?.where === "phone" ? own.voice : undefined, setVoice };
 }
 export const usePhoneJob = (id: string) => usePhoneModels((state) => state.jobs[id]);
