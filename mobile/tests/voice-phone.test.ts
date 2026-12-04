@@ -1298,7 +1298,7 @@ test("each provider says in one line what it still needs", () => {
   assert.equal(missing("tts", "azure", azure), "Needs a speech deployment");
   const local = settings({ local: { available: true, models: [{ id: "w", name: "Whisper", kind: "stt", installed: true }] } });
   assert.equal(missing("stt", "local", local), null);
-  assert.equal(missing("tts", "local", local), "Install a model on your computer");
+  assert.equal(missing("tts", "local", local), "Install a model in Local models");
   assert.equal(providerState("openai", settings({ openai: { baseUrl: "x", hasKey: true } })), "Key saved");
   assert.equal(providerState("codex", base), "Not signed in");
   assert.equal(providerState("local", local), "1 installed");

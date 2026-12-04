@@ -7,7 +7,7 @@ import { Group, Loading, Page } from "@/ui";
 import { LANGUAGES, OTHER_MODEL, providerName, STT_PROVIDERS, missing } from "../choices";
 import { useVoiceOptions } from "../options";
 import { UPDATE_COMPUTER, useVoiceSettings, useVoiceSupported } from "../state";
-import { Choice, Note, providerOptions, save, SetupRow, TypedChoice, useProviderSheet, withDefault } from "./shared";
+import { Choice, LocalModelChoice, Note, providerOptions, save, SetupRow, TypedChoice, useProviderSheet, withDefault } from "./shared";
 
 export default function Dictation() {
   const supported = useVoiceSupported();
@@ -30,7 +30,9 @@ export default function Dictation() {
             disabled={!voice}
           />
           {/* Azure's model may be typed: a model it has that the list doesn't, or the deployment of Azure OpenAI audio. */}
-          {provider === "azure" ? (
+          {provider === "local" ? (
+            <LocalModelChoice use="dictation" voice={voice} />
+          ) : provider === "azure" ? (
             <TypedChoice title="Model" value={voice?.stt.model ?? ""} items={withDefault(options?.models ?? [])} typing={OTHER_MODEL} onChange={(model) => save({ stt: { model } })} />
           ) : (
             !!options?.models.length && <Choice title="Model" value={voice?.stt.model ?? ""} options={withDefault(options.models)} onChange={(model) => save({ stt: { model: model || undefined } })} />

@@ -7,6 +7,32 @@ import { SPEECH_CATALOG } from "../../desktop/desktop/speech/catalog.mjs";
 import { fitsPhone, installPlan, PHONE_MODELS, phoneModel, phoneModelBytes, verifyPhoneCatalog } from "../src/features/voice/phone/catalog";
 import { choiceFor, choiceKey, MAX_CHOICES, resolveRun, type RunChoices, runLabel, withChoice } from "../src/features/voice/phone/runRules";
 import { phoneModelAction, phoneModelState } from "../src/features/voice/phone/view";
+import { applyPick, localPicks, pickedLocal } from "../src/features/voice/phone/pick";
+
+test("the Local models Model row lists installed models on this phone and the computer, and picking one saves it in the right place", () => {
+  const hostModels = [
+    { id: "kokoro-82m-fast", name: "Kokoro Fast", kind: "tts" as const, installed: true },
+    { id: "kitten-tts-2-nano-en", name: "Kitten nano", kind: "tts" as const, installed: false },
+    { id: "parakeet-tdt-0.6b-v3", name: "Parakeet", kind: "stt" as const, installed: true },
+  ];
+  const onlyPhonon = (id: string) => id === "phonon-31m-en";
+  const reading = localPicks("reading", { name: "Mac Studio", models: hostModels }, { models: PHONE_MODELS, installed: onlyPhonon });
+  assert.deepEqual(reading, [
+    { value: "phone:phonon-31m-en", label: "Phonon", subtitle: "This phone" },
+    { value: "host:kokoro-82m-fast", label: "Kokoro Fast", subtitle: "Mac Studio" },
+  ]);
+  // Phonon on the phone alone is enough to pick, with nothing installed on the computer.
+  assert.deepEqual(localPicks("reading", { name: "Mac Studio", models: [] }, { models: PHONE_MODELS, installed: onlyPhonon }).map((p) => p.value), ["phone:phonon-31m-en"]);
+  assert.deepEqual(localPicks("dictation", { name: "Mac Studio", models: hostModels }, { models: PHONE_MODELS, installed: onlyPhonon }).map((p) => p.value), ["host:parakeet-tdt-0.6b-v3"]);
+
+  assert.equal(pickedLocal({ where: "phone", model: "phonon-31m-en" }, onlyPhonon, "kokoro-82m-fast", reading), "phone:phonon-31m-en");
+  assert.equal(pickedLocal({ where: "phone", model: "phonon-31m-en" }, () => false, "kokoro-82m-fast", reading), "host:kokoro-82m-fast", "a phone choice whose model was removed falls back to the computer's");
+  assert.equal(pickedLocal(undefined, onlyPhonon, undefined, reading), "host:kokoro-82m-fast");
+  assert.equal(pickedLocal(undefined, onlyPhonon, undefined, reading.slice(0, 1)), "phone:phonon-31m-en");
+
+  assert.deepEqual(applyPick("phone:phonon-31m-en"), { run: { where: "phone", model: "phonon-31m-en" } });
+  assert.deepEqual(applyPick("host:kokoro-82m-fast"), { run: null, hostModel: "kokoro-82m-fast" });
+});
 
 test("the phone catalog pins every download and names the computer's model for each", () => {
   assert.equal(verifyPhoneCatalog(), true);
