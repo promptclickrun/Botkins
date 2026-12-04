@@ -46,7 +46,7 @@ import { isRoutineChat } from "./routine-chat.mjs";
 import { getA2uiRendererCapabilities } from "./a2ui.mjs";
 import { Failure, searchDirs } from "./tools.mjs";
 import { ASK_BOT_DESCRIPTION, cleanBotVoice, liveContextOf, liveInstructions, Voice } from "./voice.mjs";
-import { Uploads } from "./uploads.mjs";
+import { UploadFailure, Uploads } from "./uploads.mjs";
 
 export const PROTOCOL = 1;
 const PREFIX = "/botkins/v1/";
@@ -266,8 +266,10 @@ export class LinkHost extends EventEmitter {
    *   clock. Without it the saved settings apply (see setRelay and relay.mjs). `own: true` says the relay at
    *   that address is this server's own and the only way phones reach it: a headless host then keeps a phone's
    *   presence key from a pairing through it and takes the screen grant calls through it (grant.mjs).
+   * @param options.uploadReferences  async (paths) → Set of the paths a chat still names. With it, a phone's
+   *   upload older than a week is removed only when no chat names it (uploads.mjs). Without it, by age alone.
    */
-  constructor({ dir, backend, port, protect, reveal, extraHosts = [], searchPath, managerSearchPath, screenInput, relay, fetch, profileFetch, botkins, demoSpaceLinks = false, spaceLinkTiming, chunkTiming, credentialGrants = null, log = () => {} }) {
+  constructor({ dir, backend, port, protect, reveal, extraHosts = [], searchPath, managerSearchPath, screenInput, relay, fetch, profileFetch, botkins, demoSpaceLinks = false, spaceLinkTiming, chunkTiming, credentialGrants = null, uploadReferences = null, log = () => {} }) {
     super();
     Object.assign(this, { backend, log, portOverride: port, extraHosts, credentialGrants, fetch: fetch ?? globalThis.fetch, profileFetch: profileFetch ?? fetch ?? globalThis.fetch });
     this.botkins = botkins === undefined ? botkinRenderer() : botkins;
@@ -278,7 +280,7 @@ export class LinkHost extends EventEmitter {
     this.store = new LinkStore(dir, { protect, reveal });
     this.credentials = new Credentials({ dir, protect, reveal, searchPath: managerSearchPath ?? searchPath, onChange: () => this.changed(), protonDemo: backend.protonDemo,
       onProtonFinished: (action, outcome) => this.log("Proton Pass setup: " + action + " (" + outcome + ")") });
-    this.uploads = new Uploads({ dir, log: (line) => this.log(line) });
+    this.uploads = new Uploads({ dir, log: (line) => this.log(line), referenced: uploadReferences });
     this.prs = new PullRequests({ backend, searchPath });
     this.screen = new Screen({
       adapter: () => this.backend.screen,
@@ -2490,7 +2492,9 @@ export class LinkHost extends EventEmitter {
       const result = await this.dispatch(session, message, gone, via, push, seq);
       text = result instanceof Json ? '{"r":' + result.text + "}" : JSON.stringify({ r: result ?? null });
     } catch (error) {
-      text = JSON.stringify({ e: { message: plain(error).slice(0, 600) } });
+      // An upload refused as a conflict (409) or for want of room (507) says so, for a phone that retries.
+      const status = error instanceof UploadFailure ? error.status : undefined;
+      text = JSON.stringify({ e: { message: plain(error).slice(0, 600), ...(status && { status }) } });
     }
     return seal(session.toPhone, seqNonce(seq), Buffer.from(text, "utf8"), "ok:" + session.id);
   }

@@ -1,5 +1,6 @@
 // Files a person attaches to a message: picked on the phone, sent to the computer in parts of at
 // most 3 MB with `link.upload`, then named in `send`'s attachments.
+import * as Crypto from "expo-crypto";
 import { File, FileMode } from "expo-file-system";
 import type { LinkClient } from "@/link/client";
 import type { UploadedFile } from "@/link/types";
@@ -79,12 +80,13 @@ export async function uploadWithLink(
     if (total > MAX_BYTES) throw new Error(`"${name}" is too large. Files can be up to 25 MB.`);
     let sent = 0;
     let id: string | undefined;
+    const uploadId = Crypto.randomUUID();
     for (;;) {
       const bytes = await handle.readBytes(PART);
       const last = bytes.length < PART || (total > 0 && sent + bytes.length >= total);
       signal?.throwIfAborted();
       if (sent + bytes.length > MAX_BYTES) throw new Error(`"${name}" is too large. Files can be up to 25 MB.`);
-      const result = await link.call<UploadedFile>("link.upload", { ...(id ? { id } : {}), name, data: toBase64(bytes), last });
+      const result = await link.call<UploadedFile>("link.upload", id ? { id, name, data: toBase64(bytes), last } : { uploadId, name, data: toBase64(bytes), last });
       id = result.id;
       sent += bytes.length;
       onProgress?.(total ? Math.min(1, sent / total) : 1);
@@ -108,11 +110,12 @@ export function upload(uri: string, name: string, onProgress: (fraction: number)
       const total = handle.size ?? 0;
       let sent = 0;
       let id: string | undefined;
+      const uploadId = Crypto.randomUUID();
       for (;;) {
         const bytes = await handle.readBytes(PART);
         const last = bytes.length < PART || (total > 0 && sent + bytes.length >= total);
         if (stopped()) throw new Error("Removed");
-        const result = await api["link.upload"]({ ...(id ? { id } : {}), name, data: toBase64(bytes), last });
+        const result = await api["link.upload"](id ? { id, name, data: toBase64(bytes), last } : { uploadId, name, data: toBase64(bytes), last });
         id = result.id;
         sent += bytes.length;
         onProgress(total ? Math.min(1, sent / total) : 1);
