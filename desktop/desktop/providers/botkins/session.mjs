@@ -9,7 +9,8 @@ import { botkinsPrompt, capImages } from "../pi/extension-shared.mjs";
 import { PLAN_INSTRUCTIONS, toTodoResult } from "../pi/plan.mjs";
 import { errorText, parsePiMcpNotify } from "../pi/index.mjs";
 import { scrubText } from "./gate.mjs";
-import { closeMcp } from "./mcp.mjs";
+import { cliEnv } from "../cli.mjs";
+import { closeMcp, mcpTransportFactory } from "./mcp.mjs";
 import { sessionEvent, stopRows } from "./events.mjs";
 
 const coding = ["read", "bash", "edit", "write", "grep", "find", "ls"];
@@ -44,7 +45,7 @@ export class BotkinsHarnessSession extends ProviderSession {
    */
   compatible(spec) {
     const sent = tools => (tools ?? []).map(({ name, description, parameters }) => ({ name, description: description ?? "", parameters: parameters ?? null }));
-    return ["folder", "sourcesOnly", "temporary", "coding", "skills", "instructions", "cacheRetention", "inference", "mcpServers", "model"].every(key => isDeepStrictEqual(this.spec[key], spec[key])) &&
+    return ["folder", "sourcesOnly", "temporary", "coding", "skills", "instructions", "context", "cacheRetention", "inference", "mcpServers", "model"].every(key => isDeepStrictEqual(this.spec[key], spec[key])) &&
       isDeepStrictEqual(sent(this.spec.tools), sent(spec.tools));
   }
 
@@ -93,7 +94,8 @@ export class BotkinsHarnessSession extends ProviderSession {
       const answer = await this.gate.before({ ...event, botkins: this.tools.has(event.toolName) && info?.sourceInfo?.source === "sdk" && info.sourceInfo.path === `<sdk:${event.toolName}>`,
         managed: !!(info?.managedApprovalRequired || event.managedApprovalRequired || event.managedSettingsEnabled),
         sandboxEscape: !!(event.requestSandboxBypass || event.requestSandboxPermissive || event.sandboxPathGrant),
-        native: info?.sourceInfo?.path === "builtin:" + event.toolName && info.sourceInfo.source === "builtin",
+        native: (info?.sourceInfo?.path === "builtin:" + event.toolName && info.sourceInfo.source === "builtin") ||
+          (event.toolName === "bash" && info?.sourceInfo?.source === "sdk" && info.sourceInfo.path === "<sdk:bash>" && !this.tools.has("bash")),
         ...(server && { mcpServerName: server, mcpToolName: remote, readOnly: info.annotations?.readOnlyHint === true && !info.annotations?.destructiveHint }) });
       if (answer === true) return;
       if (answer?.input && !answer.deny) {
@@ -109,8 +111,7 @@ export class BotkinsHarnessSession extends ProviderSession {
   async warm() {
     if (this.closed) throw new Error("This session is closed.");
     const current = this.provider.live.get(this.id);
-    if (current && current !== this) throw new Error("This session is no longer open.");
-    this.provider.live.set(this.id, this);
+    if (current !== this || this.provider.deleting.has(this.id)) throw new Error("This session is no longer open.");
     if (!this.agentSession || this.starting) await (this.starting ??= this.build().catch(async error => {
       await this.dispose();
       throw error;
@@ -122,7 +123,7 @@ export class BotkinsHarnessSession extends ProviderSession {
   async build() {
     const { spec, provider } = this;
     // Loaded here, on first use, not when Botkins starts (index.mjs VERSION says why).
-    const { createAgentSession, createMcpExtension, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } = await import("@earendil-works/pi-coding-agent");
+    const { createAgentSession, createBashToolDefinition, createMcpExtension, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } = await import("@earendil-works/pi-coding-agent");
     const cwd = spec.folder ?? provider.agentDir;
     const { agentDir, sessionDir } = provider;
     this.runtime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: null, refreshOnCreate: false, allowModelNetwork: false });
@@ -149,21 +150,26 @@ export class BotkinsHarnessSession extends ProviderSession {
     const settingsManager = SettingsManager.inMemory();
     const factories = [pi => this.extension(pi)];
     const hasServers = Object.keys(this.servers).length > 0;
-    if (hasServers) factories.push({ name: "mcp", factory: createMcpExtension({ loadConfig: () => ({ servers: [], errors: [] }), logPath: join(agentDir, "mcp.log"),
+    // Pi's MCP extension spills oversized output before tool_result and exposes no spill option.
+    if (hasServers) factories.push({ name: "mcp", factory: createMcpExtension({ createTransport: await mcpTransportFactory(), loadConfig: () => ({ servers: [], errors: [] }), logPath: join(agentDir, "mcp.log"),
       credentials: { forServer: () => ({ load: () => undefined, save() {}, withRefreshLock: fn => fn() }), tokens: () => undefined, remove: () => false } }) });
     const resourceLoader = new DefaultResourceLoader({ cwd, agentDir, settingsManager, noExtensions: true, noSkills: true, noThemes: true,
-      noPromptTemplates: true, noContextFiles: !spec.coding, extensionFactories: factories });
+      systemPromptOverride: () => undefined, appendSystemPromptOverride: () => [], noPromptTemplates: true, noContextFiles: !spec.coding, extensionFactories: factories });
     await resourceLoader.reload();
     const [error] = resourceLoader.getExtensions().errors;
     if (error) throw new Error("Botkins couldn't load its session extension: " + error.error);
     const customTools = [...this.tools.values()].map(tool => ({ ...tool, execute: (...args) => this.tools.get(tool.name).execute(...args) }));
+    if (!spec.sourcesOnly) {
+      const env = await cliEnv({}, provider.env);
+      customTools.push(createBashToolDefinition(cwd, { spawnHook: ctx => ({ ...ctx, env: { ...env } }) }));
+    }
     const { session } = await createAgentSession({ cwd, agentDir, modelRuntime: this.runtime, model: this.target(), thinkingLevel: level(this.model.reasoningEffort),
       settingsManager, sessionManager, resourceLoader, noTools: "all", tools: [...(spec.sourcesOnly ? [] : coding), ...this.tools.keys(), ...(hasServers ? ["mcp__*"] : [])], customTools });
     this.agentSession = session;
     await session.bindExtensions({});
     session.subscribe(event => sessionEvent(this, event));
     this.sessionStarted = false;
-    if (!spec.temporary) provider.sessions.set(this.id, { ref: sessionManager.getSessionFile(), folder: spec.folder, ...(this.plan && { plan: this.plan }) });
+    if (!spec.temporary && !provider.deleting.has(this.id)) provider.sessions.set(this.id, { ref: sessionManager.getSessionFile(), folder: spec.folder, ...(this.plan && { plan: this.plan }) });
   }
 
   /** Runs a prompt and admits a steer only after aborting the previous operation. */
@@ -171,6 +177,7 @@ export class BotkinsHarnessSession extends ProviderSession {
     if (this.sending) throw new Error("This conversation is already working.");
     const startedAt = Date.now();
     this.sending = true;
+    this.sendDone = Promise.withResolvers();
     this.stopRequested = false;
     let timer;
     let replacement;
@@ -229,7 +236,7 @@ export class BotkinsHarnessSession extends ProviderSession {
       }
       this.lost = "";
       const text = turn.text.trim();
-      if (!text && turn.stopReason === "error") throw new Error(errorText(turn.error) || "Botkins couldn't get an answer from the model.");
+      if (!text && turn.stopReason === "error") throw new Error(this.scrubText(errorText(turn.error)) || "Botkins couldn't get an answer from the model.");
       if (!text && turn.stopReason === "length") throw new Error("Botkins ran out of room before it could answer.");
       return { text };
     } finally {
@@ -239,7 +246,8 @@ export class BotkinsHarnessSession extends ProviderSession {
       if (this.turn) { this.turn.ended = true; stopRows(this); this.gate.cancel?.(); }
       this.turn = null;
       this.sending = false;
-      if (this.stale) await this.provider.releaseSession(this.id);
+      this.sendDone.resolve();
+      if (this.stale && !this.provider.deleting.has(this.id)) await this.provider.releaseSession(this.id, { expected: this });
       else this.provider.touch(this);
     }
   }
@@ -249,7 +257,7 @@ export class BotkinsHarnessSession extends ProviderSession {
     this.closed = true;
     this.handlers.clear();
     if (this.sending) await this.abort();
-    if (discard || this.spec.temporary) await this.provider.releaseSession(this.id, { busy: true });
+    if (discard || this.spec.temporary) await this.provider.releaseSession(this.id, { busy: true, expected: this });
     else this.provider.touch(this);
   }
 
@@ -301,8 +309,11 @@ export class BotkinsHarnessSession extends ProviderSession {
       } finally { clearTimeout(timer); }
     }
     const servers = Object.keys(this.servers).map(name => {
-      const prefix = `mcp__${name}__`;
-      const found = tools.filter(t => t.name.startsWith(prefix)).map(t => ({ ...t, name: t.name.slice(prefix.length) }));
+      const found = tools.flatMap(t => {
+        if (t.sourceInfo?.path !== "<inline:mcp>" || !t.namespace?.aliases?.includes(name)) return [];
+        const label = this.agentSession.getToolDefinition(t.name)?.label;
+        return label?.startsWith(name + "/") ? [{ ...t, name: label.slice(name.length + 1) }] : [];
+      });
       return { name: this.aliases?.get(name) ?? name, status: states?.get(name) ?? (found.length ? "connected" : "pending"), tools: found };
     });
     return buildInventory({ name: this.provider.name, tools: tools.filter(t => !t.name.startsWith("mcp__")), servers, native: skillChoices(this.skills.list), compact: true });

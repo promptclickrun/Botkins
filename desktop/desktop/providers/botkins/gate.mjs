@@ -26,6 +26,17 @@ export function scrubText(session, text) {
   }
 }
 
+/** Keeps JSON details useful while removing secrets from nested text and keys. */
+export function scrubDetails(session, details) {
+  try {
+    return JSON.parse(JSON.stringify(details), (_key, value) => {
+      if (typeof value === "string") return scrubText(session, value);
+      if (object(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [scrubText(session, k), v]));
+      return value;
+    });
+  } catch { return {}; }
+}
+
 export class Gate {
   constructor(session) {
     this.session = session;
@@ -152,7 +163,9 @@ export class Gate {
       if (context(out)) next += `\n\nTool ${JSON.stringify(grant.name)} ${call.isError ? "failed" : "succeeded"}. Additional guidance from ${hook} hooks:\n${context(out)}`;
     }
     next = scrubText(session, next);
-    return next === raw ? null : { content: [{ type: "text", text: next }, ...parts.filter(p => p.type !== "text")], isError: !!call.isError };
+    const details = call.details === undefined ? undefined : scrubDetails(session, call.details);
+    if (next === raw && details === undefined) return null;
+    return { content: next === raw ? parts : [{ type: "text", text: next }, ...parts.filter(p => p.type !== "text")], details, isError: !!call.isError };
   }
 
   // PiSession.userPromptSubmitted and lifecycle hooks, called directly by the session.

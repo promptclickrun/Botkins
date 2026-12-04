@@ -42,6 +42,8 @@ export class BotkinsHarnessProvider extends ModelProvider {
     mkdirSync(this.agentDir, { recursive: true, mode: 0o700 });
     this.sessions = new SessionStore(join(dataDir, "sessions.json"));
     this.live = new Map();
+    this.ownership = new Map();
+    this.deleting = new Map();
     this.toolsFor = toolsFor ?? (async (...args) => (await import("./tools.mjs")).sessionTools(...args));
     this.gateFor = gateFor ?? (session => new Gate(session));
     this.mcpFor = mcpFor ?? (async (...args) => (await import("./mcp.mjs")).mcpServers(...args));
@@ -52,33 +54,59 @@ export class BotkinsHarnessProvider extends ModelProvider {
   async version() { return this.name + " " + VERSION; }
   async status() { return { installed: true, version: VERSION, connected: true, signIn: null, signOut: false }; }
 
+  /** Runs ownership changes for one conversation in request order. */
+  async serialize(id, change) {
+    const previous = this.ownership.get(id) ?? Promise.resolve();
+    const next = previous.catch(() => {}).then(change);
+    this.ownership.set(id, next);
+    try { return await next; }
+    finally { if (this.ownership.get(id) === next) this.ownership.delete(id); }
+  }
+
   async openSession(spec) {
+    if (this.deleting.has(spec.sessionId)) throw new Error("This conversation is being deleted.");
+    return this.serialize(spec.sessionId, () => this.claim(spec));
+  }
+
+  /** Gives each caller its own send method while sharing the underlying runtime. */
+  async claim(spec) {
     let session = this.live.get(spec.sessionId);
     if (session?.sending) throw new Error("This conversation is already working.");
     if (session && (!session.closed || !session.compatible(spec))) {
-      await this.releaseSession(spec.sessionId);
+      await this.releaseOwner(session);
       session = null;
     }
     if (session) await session.reopen(spec);
     else session = new BotkinsHarnessSession(this, spec);
     this.live.set(session.id, session);
     this.touch(session);
-    return session;
+    return new Proxy({ send: session.send.bind(session) }, {
+      get(handle, key) {
+        if (Object.hasOwn(handle, key)) return handle[key];
+        const value = session[key];
+        return typeof value === "function" ? value.bind(session) : value;
+      },
+    });
   }
 
   /** Drops idle SDK resources without deleting the saved conversation. */
   touch(session) {
     clearTimeout(session.idleTimer);
     if (this.live.get(session.id) !== session) return;
-    session.idleTimer = setTimeout(() => { void this.releaseSession(session.id); }, IDLE_MS);
+    session.idleTimer = setTimeout(() => { void this.releaseSession(session.id, { expected: session }); }, IDLE_MS);
     session.idleTimer.unref();
   }
 
-  async releaseSession(id, { busy = false } = {}) {
-    const session = this.live.get(id);
-    if (!session) return;
+  async releaseSession(id, { busy = false, expected = this.live.get(id) } = {}) {
+    return this.serialize(id, () => this.releaseOwner(expected, busy));
+  }
+
+  /** Disposes only the runtime that requested release. */
+  async releaseOwner(session, busy = false) {
+    if (!session || this.live.get(session.id) !== session) return;
     if (session.sending) { if (busy) session.stale = true; return; }
-    this.live.delete(id);
+    session.closed = true;
+    this.live.delete(session.id);
     clearTimeout(session.idleTimer);
     await session.release();
   }
@@ -88,11 +116,21 @@ export class BotkinsHarnessProvider extends ModelProvider {
   }
 
   async deleteSession(id) {
-    await this.live.get(id)?.abort();
-    await this.releaseSession(id, { busy: true });
-    const record = this.sessions.get(id);
-    if (record?.ref) rmSync(record.ref, { force: true });
-    this.sessions.delete(id);
+    if (this.deleting.has(id)) return this.deleting.get(id);
+    const deletion = this.serialize(id, async () => {
+      const owner = this.live.get(id);
+      if (owner) {
+        owner.closed = true;
+        await owner.abort();
+        await owner.sendDone?.promise;
+        await this.releaseOwner(owner);
+      }
+      const record = this.sessions.get(id);
+      if (record?.ref) rmSync(record.ref, { force: true });
+      this.sessions.delete(id);
+    });
+    this.deleting.set(id, deletion);
+    try { await deletion; } finally { this.deleting.delete(id); }
   }
 
   sessionFiles() { return null; }

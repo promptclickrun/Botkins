@@ -215,7 +215,9 @@ export function appendStream(task, data) {
 /** How long the turn's hot path waits to write the state (Workspace.saveSoon). */
 const SAVE_SOON_MS = 750;
 /** The harnesses Botkins hands a plugin's MCP servers and hooks to. The others get its skills only. */
-const PLUGIN_RUNTIMES = new Set(["copilot", "pi", "omp"]);
+const PLUGIN_RUNTIMES = new Set(["copilot", "pi", "botkins", "omp"]);
+/** The Pi-compatible harnesses: their MCP sign-ins renew while a session runs (liveOAuth). */
+const PI_RUNTIMES = new Set(["pi", "botkins", "omp"]);
 /** Hook events a child doesn't run itself. A Copilot `task` child runs neither (test/subagent-hooks-probe-live.mjs). */
 const PARENT_ONLY_HOOKS = new Set(["onSessionStart", "onSessionEnd", "onSubagentStart", "onSubagentStop"]);
 /**
@@ -2586,7 +2588,7 @@ export class Workspace {
 
     const modelSource = typeof model === "object" && model ? String(model.source ?? "") : "";
     const isClaudeGateway =
-      (provider?.id === "copilot" || provider?.id === "pi" || provider?.id === "omp") &&
+      (provider?.id === "copilot" || PI_RUNTIMES.has(provider?.id)) &&
       (modelSource === "claude" || modelSource === "botkins-claude");
     const hasActiveGatewayDeferral =
       isClaudeGateway && !!claudeSessionKey && !!this.harness?.gateway?.claudeDeferral?.sessions?.has?.(claudeSessionKey);
@@ -2995,10 +2997,11 @@ export class Workspace {
     const allowMcp = access.mcp && !channelRestricted;
     const allowPlugins = access.plugins && !channelRestricted;
     const allowSkills = access.skills && !channelRestricted;
-    // The harnesses that take a plugin's MCP servers and hooks from Botkins (Pi and OMP run the
-    // hooks in Botkins' approval step: providers/pi/index.mjs). The others get its skills only.
+    // The harnesses that take a plugin's MCP servers and hooks from Botkins (Pi, OMP and the
+    // Botkins harness run the hooks in Botkins' approval step: providers/pi/index.mjs,
+    // providers/botkins/gate.mjs). The others get its skills only.
     const fullPlugins = PLUGIN_RUNTIMES.has(provider.id);
-    const liveOAuth = provider.id === "pi" || provider.id === "omp";
+    const liveOAuth = PI_RUNTIMES.has(provider.id);
     const pluginSpec = allowPlugins
       ? await this.plugins.session(bot, chat, { skillsOnly: !fullPlugins, liveOAuth })
       : { directories: [], mcpServers: {}, hooks: undefined };

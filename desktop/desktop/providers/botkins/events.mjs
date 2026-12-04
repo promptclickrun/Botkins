@@ -1,4 +1,5 @@
 import { displayValue } from "../../display.mjs";
+import { scrubDetails } from "./gate.mjs";
 import { usageData } from "../provider.mjs";
 
 /** Extracts the text shown for a message or a tool result. */
@@ -50,8 +51,9 @@ export function sessionEvent(session, event) {
   } else if (event.type === "message_end" && event.message.role === "assistant") {
     const { content, stopReason, errorMessage, usage } = event.message;
     if (!turn.text && textOf(content)) session.emit("assistant.message_delta", { deltaContent: turn.text = textOf(content) });
-    Object.assign(turn, { stopReason, error: errorMessage, thinking: null });
-    if (stopReason === "error" && !session.stopRequested) turn.pending.push(session.gate.errorOccurred(errorMessage));
+    const error = session.scrubText(errorMessage);
+    Object.assign(turn, { stopReason, error, thinking: null });
+    if (stopReason === "error" && !session.stopRequested) turn.pending.push(session.gate.errorOccurred(error));
     if (usage) {
       session.emit("assistant.usage", usageData({ input: usage.input, output: usage.output, cacheRead: usage.cacheRead, cacheWrite: usage.cacheWrite, model: session.model.model,
         ...(!turn.reportedUsage && turn.firstTokenMs != null && { firstTokenMs: turn.firstTokenMs }) }));
@@ -63,7 +65,7 @@ export function sessionEvent(session, event) {
   } else if (event.type === "tool_execution_start") toolRow(session, event.toolCallId, event.toolName, event.args);
   else if (event.type === "tool_execution_update" || event.type === "tool_execution_end") {
     const result = event.result ?? event.partialResult;
-    const output = session.scrubText(textOf(result?.content) || (result?.details ? displayValue(result.details, 12000) : ""));
+    const output = session.scrubText(textOf(result?.content) || (result?.details ? displayValue(scrubDetails(session, result.details), 12000) : ""));
     if (event.type === "tool_execution_update") session.emit("tool.execution_partial_result", { toolCallId: event.toolCallId, partialOutput: output });
     else {
       turn.rows.delete(event.toolCallId);

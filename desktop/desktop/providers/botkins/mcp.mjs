@@ -1,3 +1,6 @@
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { cliEnv } from "../cli.mjs";
 import { isDeepStrictEqual } from "node:util";
 import { serversWithTokens } from "../sessions.mjs";
 import { pluginAlias } from "../pi/index.mjs";
@@ -18,6 +21,21 @@ function record(config) {
     ...(config.type === "sse" && { type: "sse" }), exposure };
 }
 
+/** Expands home-relative paths the same way the Pi stdio transport does. */
+function expandHome(path) {
+  if (path === "~") return homedir();
+  return path.startsWith("~/") || (process.platform === "win32" && path.startsWith("~\\")) ? join(homedir(), path.slice(2)) : path;
+}
+
+/** Passes resolved Botkins settings to the transport without inheriting the host environment. */
+export async function mcpTransportFactory() {
+  const { StdioTransport, StreamableHttpTransport } = await import("@earendil-works/pi-mcp");
+  return ({ config }, cwd, authProvider) => config.url
+    ? new StreamableHttpTransport({ url: config.url, headers: config.headers, authProvider })
+    : new StdioTransport({ command: expandHome(config.command), args: config.args?.map(expandHome), cwd: resolve(cwd, expandHome(config.cwd ?? ".")),
+      env: config.env, inheritEnv: false, stderr: "pipe" });
+}
+
 /** Register only these records. The calling extension must disable its default file config loader. */
 export async function mcpServers(spec, session) {
   session.aliases = new Map();
@@ -29,6 +47,7 @@ export async function mcpServers(spec, session) {
     if (name === "botkins" || /^bkp_[a-z]{12}$/.test(name) || Object.hasOwn(Object.prototype, name)) continue;
     const native = record(config);
     if (!native) continue;
+    if (native.command) native.env = await cliEnv(native.env, session.provider?.env);
     const shown = name.startsWith("plugin_") ? pluginAlias(name) : name;
     if (session.mcpRecords.has(shown)) throw new Error("Duplicate MCP server alias.");
     if (shown !== name) session.aliases.set(shown, name);

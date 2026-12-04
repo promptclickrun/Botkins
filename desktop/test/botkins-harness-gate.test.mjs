@@ -127,7 +127,13 @@ test("MCP records come only from the spec and keep the plugin's cwd under its al
   const config = { type: "stdio", command: "fixture", workingDirectory: "/fixture", args: ["serve"], env: { MODE: "test" } };
   const { spec, session, before } = fixture({ approval: "all", mcpServers: { [name]: config, botkins: config } });
   const shown = pluginAlias(name);
-  assert.deepEqual(await mcpServers(spec, session), { [shown]: { command: "fixture", args: ["serve"], cwd: "/fixture", env: config.env, exposure: "direct", timeout: 600 } });
+  session.provider = { env: { PATH: "/bin", BOTKINS_KEY_FILE: "private" } };
+  const records = await mcpServers(spec, session);
+  const { env } = records[shown];
+  assert.equal(env.MODE, "test");
+  assert.ok(env.PATH);
+  assert.ok(!Object.hasOwn(env, "BOTKINS_KEY_FILE"));
+  assert.deepEqual(records, { [shown]: { command: "fixture", args: ["serve"], cwd: "/fixture", env, exposure: "direct", timeout: 600 } });
   assert.equal(await before(mcp(shown)), true);
   config.cwd = "/other";
   assert.equal(await before(mcp(shown)), false);
