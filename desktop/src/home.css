@@ -351,6 +351,41 @@
 .chat-item > .row.chatrow:hover {
   background: none;
 }
+/* Shift+Click bulk selection (src/chatSelection.ts). A skipped row keeps the mark but greys out. */
+.chat-item:has(> .row.chatrow.picked) {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.chat-item:has(> .row.chatrow.pick-skipped) {
+  background: var(--sunken);
+  box-shadow: inset 3px 0 0 var(--line, var(--muted));
+}
+.row.chatrow.pick-skipped .rowtext {
+  opacity: 0.55;
+}
+.chat-cleanup {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 12px;
+}
+.chat-cleanup-count {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.chat-cleanup-count small {
+  color: var(--muted);
+}
+.chat-cleanup .btn {
+  height: 30px;
+  padding: 0 10px;
+}
 .chat-item .rowtext {
   display: flex;
   flex-direction: column;

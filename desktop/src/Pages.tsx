@@ -56,6 +56,7 @@ import { BotAvatar, activityLabel, botActivity, chatActivity } from "./Avatar";
 import Skeleton from "./Skeleton";
 import type { Bot, Chat, Section, State } from "./types";
 import { memberTeam, teamCan } from "./teamAccess";
+import { skipReason, skippedLine, splitBulkSelection, toggleSelected, type SkipReason } from "./chatSelection";
 import { botUnreadChats, unreadBotIds } from "./unread";
 import "./agents.css";
 import "./groups.css";
@@ -1244,6 +1245,8 @@ export const ChatRow = memo(function ChatRow({
   drag,
   look = "list",
   selected,
+  pick,
+  picked,
 }: {
   state: State;
   chat: Chat;
@@ -1256,6 +1259,10 @@ export const ChatRow = memo(function ChatRow({
   look?: "list" | "card";
   /** The chat open beside the list, drawn selected. */
   selected?: boolean;
+  /** Shift+Click: toggles the row in the list's bulk selection instead of opening it. */
+  pick?: (id: string) => void;
+  /** The row is in the bulk selection; with a reason when a bulk action will skip it. */
+  picked?: { skip?: SkipReason };
 }) {
   const b = state.bots.find((b) => b.id === chat.botId);
   const members = (chat.botIds ?? []).map((id) => state.bots.find((x) => x.id === id)).filter((x): x is Bot => !!x);
@@ -1303,9 +1310,17 @@ export const ChatRow = memo(function ChatRow({
     );
   const row = (
     <button
-      className={"row chatrow" + (unread ? " unread" : "")}
+      className={"row chatrow" + (unread ? " unread" : "") + (picked ? " picked" : "") + (picked?.skip ? " pick-skipped" : "")}
       aria-current={selected ? "true" : undefined}
-      onClick={() => open(chat.id)}
+      // Shift would otherwise select the text between this row and the last click.
+      onMouseDown={pick ? (e) => e.shiftKey && e.preventDefault() : undefined}
+      title={picked?.skip ? (picked.skip === "pinned" ? "Pinned: skipped by bulk actions" : "Running: skipped by bulk actions") : undefined}
+      onClick={(e) => {
+        if (pick && e.shiftKey) {
+          e.preventDefault();
+          pick(chat.id);
+        } else open(chat.id);
+      }}
     >
       {avatar}
       <span className="rowtext">
@@ -1689,6 +1704,45 @@ const ChatList = memo(function ChatList({
   const matched = groups.some((group) => group.chats.length);
   // A chat is dragged into a section only where its menu could move it there.
   const movable = !!sections && filter !== "Archived" && teamCan(state, "agents", "chat");
+  // Shift+Click picks chats for a bulk Archive or Delete (src/chatSelection.ts).
+  const canPick = teamCan(state, "agents", "chat");
+  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
+  const busy = (id: string) => state.streams[id] !== undefined || state.runs.some((r) => r.chatId === id && r.status === "Working");
+  const pick = useMemo(() => (canPick ? (id: string) => setPicked((p) => toggleSelected(p, id)) : undefined), [canPick]);
+  useEffect(() => {
+    if (!picked.size) return;
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) setPicked(new Set());
+    };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [picked.size]);
+  const bulk = splitBulkSelection(chats, picked, busy);
+  const pickedCount = bulk.targets.length + bulk.skipped.length;
+  const clearPicked = () => setPicked(new Set());
+  const bulkRun = (verb: "archive" | "restore" | "delete") => {
+    const targets = bulk.targets;
+    if (!targets.length) return;
+    const go = async () => {
+      if (verb === "delete") {
+        const ok = await dialogs.ask({
+          title: targets.length === 1 ? "Delete 1 chat?" : `Delete ${targets.length} chats?`,
+          body:
+            "This removes " + (targets.length === 1 ? "the chat and its history" : "these chats and their history") + ". You can't undo this." +
+            (bulk.skipped.length ? " " + skippedLine(bulk.skipped) + "." : ""),
+          confirm: targets.length === 1 ? "Delete chat" : "Delete chats",
+          danger: true,
+        });
+        if (!ok) return;
+      }
+      for (const c of targets) {
+        if (verb === "delete") await api().deleteChat(c.id);
+        else await api().setChatFlags(c.id, { archived: verb === "archive" });
+      }
+      clearPicked();
+    };
+    run(actions, go());
+  };
   function fold(id: string) {
     if (foldedChatSections.has(id)) foldedChatSections.delete(id);
     else foldedChatSections.add(id);
@@ -1706,6 +1760,8 @@ const ChatList = memo(function ChatList({
           drag={movable ? drag.row(c) : undefined}
           look="card"
           selected={c.id === selectedChatId}
+          pick={pick}
+          picked={picked.has(c.id) ? { skip: skipReason(c, busy) } : undefined}
         />
       ))}
     </div>
@@ -1748,8 +1804,29 @@ const ChatList = memo(function ChatList({
     );
   };
   const days = groups.filter((group) => group.kind === "day");
+  const skipped = skippedLine(bulk.skipped);
   return (
     <>
+      {pickedCount > 0 && (
+        <div className="chat-cleanup blg-surface" role="toolbar" aria-label="Selected chats">
+          <span className="chat-cleanup-count" aria-live="polite">
+            <strong>{pickedCount} selected</strong>
+            {skipped && <small>{skipped}</small>}
+          </span>
+          <span className="spacer" />
+          <button className="btn quiet" disabled={!bulk.targets.length} onClick={() => bulkRun(filter === "Archived" ? "restore" : "archive")}>
+            {filter === "Archived" ? <ArchiveRestore size={15} /> : <Archive size={15} />}
+            {filter === "Archived" ? "Restore" : "Archive"}
+          </button>
+          <button className="btn quiet danger" disabled={!bulk.targets.length} onClick={() => bulkRun("delete")}>
+            <Trash2 size={15} />
+            Delete…
+          </button>
+          <button className="btn quiet" onClick={clearPicked}>
+            Cancel
+          </button>
+        </div>
+      )}
       {groups.map((group) => (group.kind === "pinned" ? plain(group) : group.kind === "section" ? sectionGroup(group) : null))}
       {movable && sections!.length > 0 ? (
         // The chats in no section are one place to drop a chat on, which takes it out of its section.

@@ -667,3 +667,39 @@
   background: var(--sunken);
 }
 
+/* Find in chat (src/ChatFind.tsx): a floating bar over the transcript; matches are CSS highlights. */
+.chat-find {
+  position: absolute;
+  top: 8px;
+  right: 16px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px 4px 10px;
+  border-radius: 12px;
+}
+.chat-find input {
+  width: 200px;
+  height: 28px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  outline: none;
+}
+.chat-find-count {
+  min-width: 40px;
+  text-align: right;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+::highlight(botkins-find) {
+  background-color: color-mix(in srgb, #ffd54a 55%, transparent);
+  color: inherit;
+}
+::highlight(botkins-find-active) {
+  background-color: #ff9f1a;
+  color: #111;
+}
+

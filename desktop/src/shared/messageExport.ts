@@ -86,6 +86,50 @@ export function shareableMarkdown(source: string): string {
     .trim();
 }
 
+/**
+ * Closes a code fence left open at the end of `markdown` (a reply cut off mid-block), so the
+ * fence does not swallow whatever follows it in a joined transcript. The closer uses the opener's
+ * character and length. Text with every fence closed comes back unchanged.
+ */
+export function repairFences(markdown: string): string {
+  let open: { char: string; len: number } | null = null;
+  for (const line of markdown.replace(/\r\n?/g, "\n").split("\n")) {
+    const indent = line.length - line.trimStart().length;
+    if (indent > 3) continue;
+    const fence = parseFenceLine(line.trim());
+    if (!fence) continue;
+    if (open) {
+      if (fence.char === open.char && fence.len >= open.len && !line.trim().slice(fence.len).trim()) open = null;
+    } else if (fence.char !== "`" || !line.trim().slice(fence.len).includes("`")) {
+      open = { char: fence.char, len: fence.len };
+    }
+  }
+  if (!open) return markdown;
+  return markdown.replace(/\n*$/, "") + "\n" + open.char.repeat(open.len);
+}
+
+export type TranscriptEntry = {
+  /** Who wrote it: "You", a person's name or a bot's name. */
+  speaker: string;
+  /** A ready label for when it was written, if known. */
+  when?: string;
+  text: string;
+};
+
+/**
+ * One chat as a Markdown document: the title, then each message under its speaker, each made
+ * shareable (cards and MEDIA lines out) and with any open code fence closed. Empty messages drop.
+ */
+export function transcriptMarkdown(title: string, entries: TranscriptEntry[]): string {
+  const parts = [`# ${title.trim() || "Chat"}`];
+  for (const entry of entries) {
+    const body = repairFences(shareableMarkdown(entry.text ?? ""));
+    if (!body) continue;
+    parts.push(`**${entry.speaker}**${entry.when ? ` · ${entry.when}` : ""}\n\n${body}`);
+  }
+  return parts.join("\n\n---\n\n") + "\n";
+}
+
 export function pdfFileSlug(title: string, fallback = "message"): string {
   const slug = title
     .trim()
