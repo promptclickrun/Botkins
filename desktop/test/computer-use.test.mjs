@@ -1,12 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { Workspace } from "./starter.mjs";
-import { CUA_DRIVER_ASSETS, CUA_DRIVER_TAG, CUA_DRIVER_VERSION, resolveBundledCuaDriver } from "../desktop/cua-driver-bundle.mjs";
-import { CuaDriverClient, filterComputerApps } from "../desktop/computer-use.mjs";
+import { CUA_DRIVER_MIN_VERSION, CUA_DRIVER_TARGETS, assetFor, compareCuaDriverVersions, parseCuaDriverVersion, resolveBundledCuaDriver } from "../desktop/cua-driver-bundle.mjs";
+import { ensureArchive, resolveCuaDriverRelease } from "../scripts/cua-driver.mjs";
+import { CUA_DRIVER_EMBEDDED_ENV, CUA_DRIVER_MCP_ARGS, CuaDriverClient, filterComputerApps } from "../desktop/computer-use.mjs";
 import { Screen } from "../desktop/link/screen.mjs";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/fake-cua-driver.mjs", import.meta.url));
@@ -61,19 +63,98 @@ function makeWorkspace(t, { computerUse = false, approval = "ask", screenHost, e
   return { ws, chat, bot, run, task, readLog, dir };
 }
 
-test("cua-driver manifest pins v0.63.2 with SHA-256 checksums for all targets and honors env override", () => {
-  assert.equal(CUA_DRIVER_VERSION, "0.63.2");
-  assert.equal(CUA_DRIVER_TAG, "cua-driver-rs-v0.63.2");
+test("cua-driver has no hard-coded version: targets resolve from any release and the staged manifest names the version", (t) => {
+  assert.equal(CUA_DRIVER_MIN_VERSION, "0.63.2", "the floor is the oldest schema set Botkins is written against");
   for (const key of ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64", "win32-x64", "win32-arm64"]) {
-    const asset = CUA_DRIVER_ASSETS[key];
-    assert.ok(asset, `missing asset for ${key}`);
-    assert.match(asset.sha256, /^[0-9a-f]{64}$/, `invalid sha256 for ${key}`);
-    assert.ok(asset.url.includes(CUA_DRIVER_TAG));
+    assert.ok(CUA_DRIVER_TARGETS[key], `missing target ${key}`);
   }
+  const mac = assetFor("darwin", "arm64", "0.73.0");
+  assert.equal(mac.file, "cua-driver-rs-0.73.0-darwin-universal.tar.gz");
+  assert.equal(mac.url, "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.73.0/cua-driver-rs-0.73.0-darwin-universal.tar.gz");
+  assert.equal(assetFor("win32", "x64", "1.2.3").file, "cua-driver-rs-1.2.3-windows-x86_64.zip");
+  assert.equal(parseCuaDriverVersion("cua-driver-rs-v0.73.0"), "0.73.0");
+  assert.equal(parseCuaDriverVersion("v0.73.0"), "0.73.0");
+  assert.equal(parseCuaDriverVersion("nightly-cua-driver-rs-v0.73.1-nightly.20261203.1"), null);
+  assert.equal(parseCuaDriverVersion("cua-driver-rs-v0.73.1-nightly.1"), null);
+  assert.ok(compareCuaDriverVersions("0.100.0", "0.73.0") > 0);
+
   const resolved = resolveBundledCuaDriver({ env: { BOTKINS_CUA_DRIVER_BIN: FIXTURE } });
-  assert.ok(resolved);
   assert.equal(resolved.source, "env");
   assert.equal(resolved.path, FIXTURE);
+
+  const root = mkdtempSync(join(tmpdir(), "botkins-cua-pkg-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "vendor", "cua-driver"), { recursive: true });
+  writeFileSync(join(root, "vendor", "cua-driver", "cua-driver"), "");
+  writeFileSync(join(root, "vendor", "cua-driver", "manifest.json"), JSON.stringify({ version: "0.73.0" }));
+  const staged = resolveBundledCuaDriver({ platform: "linux", arch: "x64", env: {}, resourcesPath: undefined, packageRoot: root });
+  assert.equal(staged.source, "vendor");
+  assert.equal(staged.version, "0.73.0");
+});
+
+test("cua-driver build picks the newest stable release and verifies the archive against GitHub's published digest", async (t) => {
+  const digest = (text) => createHash("sha256").update(text).digest("hex");
+  const release = (version, { prerelease = true, draft = false, body = "archive-" + version } = {}) => ({
+    tag_name: "cua-driver-rs-v" + version,
+    prerelease,
+    draft,
+    assets: [{ name: `cua-driver-rs-${version}-linux-x86_64.tar.gz`, digest: "sha256:" + digest(body) }],
+  });
+  const releases = [
+    { ...release("0.74.0", { draft: true }) },
+    { tag_name: "nightly-cua-driver-rs-v0.73.1-nightly.20261203.1", draft: false, prerelease: true, assets: [] },
+    release("0.73.0"),
+    release("0.100.1"),
+    release("0.63.1"),
+    { tag_name: "cua-v9.9.9", draft: false, assets: [] },
+  ];
+  const urls = [];
+  const fetchImpl = async (url) => {
+    urls.push(url);
+    if (url.includes("/releases?")) return new Response(JSON.stringify(url.includes("page=1") ? releases : []));
+    if (url.endsWith("/releases/tags/cua-driver-rs-v0.70.5")) return new Response(JSON.stringify(release("0.70.5")));
+    if (url.endsWith("cua-driver-rs-0.100.1-linux-x86_64.tar.gz")) return new Response("archive-0.100.1");
+    if (url.endsWith("cua-driver-rs-0.70.5-linux-x86_64.tar.gz")) return new Response("tampered");
+    return new Response("missing", { status: 404 });
+  };
+  const latest = await resolveCuaDriverRelease({ env: {}, fetchImpl });
+  assert.equal(latest.version, "0.100.1", "newest stable release by semver, not by list order; drafts and nightlies skipped");
+
+  const cacheDir = mkdtempSync(join(tmpdir(), "botkins-cua-cache-"));
+  t.after(() => rmSync(cacheDir, { recursive: true, force: true }));
+  const { asset, archivePath } = await ensureArchive("linux", "x64", latest, { cacheDir, fetchImpl });
+  assert.equal(asset.sha256, digest("archive-0.100.1"));
+  assert.equal(readFileSync(archivePath, "utf8"), "archive-0.100.1");
+
+  const chosen = await resolveCuaDriverRelease({ env: { BOTKINS_CUA_DRIVER_VERSION: "0.70.5" }, fetchImpl });
+  assert.equal(chosen.version, "0.70.5", "BOTKINS_CUA_DRIVER_VERSION chooses a release for a build");
+  await assert.rejects(ensureArchive("linux", "x64", chosen, { cacheDir, fetchImpl }), /SHA-256 mismatch/);
+  await assert.rejects(ensureArchive("linux", "arm64", chosen, { cacheDir, fetchImpl }), /publishes no SHA-256 digest/);
+  await assert.rejects(resolveCuaDriverRelease({ env: { BOTKINS_CUA_DRIVER_VERSION: "latest-ish" }, fetchImpl }), /not a release version/);
+});
+
+test("the bundled driver runs embedded and direct, never through a standalone CuaDriver.app daemon", async (t) => {
+  assert.deepEqual([...CUA_DRIVER_MCP_ARGS], ["mcp", "--direct"]);
+  assert.equal(CUA_DRIVER_EMBEDDED_ENV.CUA_DRIVER_EMBEDDED, "1");
+  const dir = mkdtempSync(join(tmpdir(), "botkins-cua-launch-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const logFile = join(dir, "cua-calls.jsonl");
+  // A "binary" that records its own argv and environment, then serves the fake driver.
+  const shim = join(dir, "shim.mjs");
+  writeFileSync(
+    shim,
+    `import { appendFileSync } from "node:fs";\n` +
+      `appendFileSync(${JSON.stringify(join(dir, "launch.json"))}, JSON.stringify({ argv: process.argv.slice(2), embedded: process.env.CUA_DRIVER_EMBEDDED, update: process.env.CUA_DRIVER_RS_UPDATE_CHECK }) + "\\n");\n` +
+      `await import(${JSON.stringify(pathToFileURL(FIXTURE).href)});\n`,
+  );
+  // The client's default launch for a resolved binary is `<binary> mcp --direct`; node needs the shim first.
+  const wrapped = new CuaDriverClient({ command: process.execPath, args: [shim, ...CUA_DRIVER_MCP_ARGS], env: { FAKE_CUA_LOG: logFile } });
+  t.after(() => wrapped.close());
+  await wrapped.callTool("list_apps", {});
+  const launch = JSON.parse(readFileSync(join(dir, "launch.json"), "utf8").trim().split("\n")[0]);
+  assert.deepEqual(launch.argv, ["mcp", "--direct"]);
+  assert.equal(launch.embedded, "1", "embedded mode keeps TCC with Botkins and never starts /Applications/CuaDriver.app");
+  assert.equal(launch.update, "false");
 });
 
 test("computerUse defaults to false and tools are exposed only in owner chats when enabled", (t) => {
@@ -949,4 +1030,28 @@ test("fake-cua-driver enforces strict cua-driver v0.63.2 schemas and ComputerUse
   assert.match(tools.get("computer_act").description, /use_credential.*native_fill/);
   assert.match(tools.get("computer_act").description, /escalation\.suggested/);
   assert.match(tools.get("computer_desktop").description, /get_desktop_state/);
+});
+
+test("macOS status reads Botkins' own grants and never runs the standalone app's permission commands", async (t) => {
+  const { ComputerUse } = await import("../desktop/computer-use.mjs");
+  const execCalls = [];
+  let stopped = 0;
+  const cu = new ComputerUse(
+    { state: { settings: { computerUse: true } } },
+    {
+      platform: "darwin",
+      resolveBinary: () => ({ path: "/fake/cua-driver", source: "electron-resources", version: "0.73.0" }),
+      client: { stop: () => stopped++, close: () => {}, callTool: async () => assert.fail("a window is there, so the driver is not asked") },
+      exec: async (...args) => (execCalls.push(args), { code: 0, stdout: "{}" }),
+      screenAdapter: () => ({ granted: () => ({ accessibility: true, screenRecording: true }), request: async () => {} }),
+    },
+  );
+  t.after(() => cu.close());
+  const status = await cu.status();
+  assert.equal(status.version, "0.73.0", "the version comes from the staged manifest");
+  assert.equal(status.ready, true);
+  assert.equal(status.checkedWith, "electron");
+  await cu.requestPermission("accessibility");
+  assert.equal(stopped, 1, "a permission change restarts the embedded driver so it picks up the new grants");
+  assert.deepEqual(execCalls, [], "no `cua-driver permissions` command: it would open /Applications/CuaDriver.app");
 });

@@ -3636,7 +3636,8 @@ export type ComputerUseStatus = {
   enabled: boolean;
   bundled: boolean;
   binarySource: string | null;
-  version: string;
+  /** The bundled driver's version, from the manifest written when it was staged; null when unknown. */
+  version: string | null;
   license: string;
   platform: string;
   supported: boolean;

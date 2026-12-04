@@ -1,6 +1,7 @@
-// Pinned MIT-licensed cua-driver binary manifest, checksum-verified downloader, and macOS
-// re-signing helper. Never invokes upstream curl/shell installers: only pinned GitHub Release
-// archives verified against hard-coded SHA-256 checksums.
+// MIT-licensed cua-driver downloader, verifier and macOS re-signing helper.
+// Never invokes upstream curl/shell installers. It resolves a GitHub Release (the newest stable
+// `cua-driver-rs-vX.Y.Z`, or BOTKINS_CUA_DRIVER_VERSION), downloads the target's archive, and refuses
+// it unless its bytes match the SHA-256 digest GitHub publishes for that release asset.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -20,26 +21,29 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
-  CUA_DRIVER_ASSETS,
   CUA_DRIVER_LICENSE,
+  CUA_DRIVER_MIN_VERSION,
   CUA_DRIVER_REPO,
-  CUA_DRIVER_TAG,
-  CUA_DRIVER_VERSION,
+  CUA_DRIVER_TARGETS,
   assetFor,
+  compareCuaDriverVersions,
+  cuaDriverTag,
   normalizeTarget,
+  parseCuaDriverVersion,
   resolveBundledCuaDriver,
 } from "../desktop/cua-driver-bundle.mjs";
 
 export {
-  CUA_DRIVER_ASSETS,
   CUA_DRIVER_LICENSE,
+  CUA_DRIVER_MIN_VERSION,
   CUA_DRIVER_REPO,
-  CUA_DRIVER_TAG,
-  CUA_DRIVER_VERSION,
+  CUA_DRIVER_TARGETS,
   assetFor,
   normalizeTarget,
   resolveBundledCuaDriver,
 };
+
+const API = `https://api.github.com/repos/${CUA_DRIVER_REPO}`;
 
 export function sha256File(filePath) {
   return createHash("sha256").update(readFileSync(filePath)).digest("hex");
@@ -47,41 +51,94 @@ export function sha256File(filePath) {
 
 export function defaultCacheDir(env = process.env) {
   if (env.BOTKINS_CUA_DRIVER_CACHE) return env.BOTKINS_CUA_DRIVER_CACHE;
-  return join(homedir(), ".cache", "botkins", "cua-driver", CUA_DRIVER_VERSION);
+  return join(homedir(), ".cache", "botkins", "cua-driver");
+}
+
+function githubHeaders(env) {
+  const token = env.GITHUB_TOKEN || env.GH_TOKEN;
+  return { accept: "application/vnd.github+json", "user-agent": "botkins-build", ...(token && { authorization: `Bearer ${token}` }) };
+}
+
+async function getJson(url, { fetchImpl, env }) {
+  const response = await fetchImpl(url, { headers: githubHeaders(env), redirect: "follow" });
+  if (!response.ok) throw new Error(`GitHub answered HTTP ${response.status} for ${url}`);
+  return response.json();
+}
+
+/** The SHA-256 GitHub publishes for each asset of a release, by file name. */
+function assetDigests(release) {
+  const digests = {};
+  for (const asset of release?.assets ?? []) {
+    const match = /^sha256:([0-9a-f]{64})$/.exec(String(asset?.digest ?? ""));
+    if (asset?.name && match) digests[asset.name] = match[1];
+  }
+  return digests;
 }
 
 /**
- * Downloads the pinned archive into cacheDir (reusing cached copy if its SHA-256 matches)
- * and throws if the downloaded bytes do not match the pinned checksum.
+ * Picks the cua-driver release to bundle: BOTKINS_CUA_DRIVER_VERSION when set, otherwise the newest
+ * stable `cua-driver-rs-vX.Y.Z` release at or above CUA_DRIVER_MIN_VERSION. Returns its version and
+ * the per-asset SHA-256 digests GitHub publishes for it.
  */
-export async function ensureArchive(platform, arch, { cacheDir = defaultCacheDir(), fetchImpl = fetch, log = () => {} } = {}) {
-  const asset = assetFor(platform, arch);
-  mkdirSync(cacheDir, { recursive: true });
-  const archivePath = join(cacheDir, asset.file);
+export async function resolveCuaDriverRelease({ env = process.env, fetchImpl = fetch } = {}) {
+  const wanted = env.BOTKINS_CUA_DRIVER_VERSION;
+  if (wanted) {
+    const version = parseCuaDriverVersion(wanted);
+    if (!version) throw new Error(`BOTKINS_CUA_DRIVER_VERSION is not a release version: ${wanted}`);
+    const release = await getJson(`${API}/releases/tags/${cuaDriverTag(version)}`, { fetchImpl, env });
+    return { version, digests: assetDigests(release) };
+  }
+  // Every upstream driver release is marked pre-release, so /releases/latest does not find them.
+  for (let page = 1; page <= 5; page++) {
+    const releases = await getJson(`${API}/releases?per_page=100&page=${page}`, { fetchImpl, env });
+    if (!Array.isArray(releases) || releases.length === 0) break;
+    const stable = releases
+      .filter((release) => !release.draft)
+      .map((release) => ({ release, version: parseCuaDriverVersion(release.tag_name) }))
+      .filter(({ release, version }) => version && release.tag_name === cuaDriverTag(version))
+      .filter(({ version }) => compareCuaDriverVersions(version, CUA_DRIVER_MIN_VERSION) >= 0)
+      .sort((a, b) => compareCuaDriverVersions(b.version, a.version));
+    if (stable.length) return { version: stable[0].version, digests: assetDigests(stable[0].release) };
+  }
+  throw new Error(`No stable cua-driver release at or above ${CUA_DRIVER_MIN_VERSION} was found in ${CUA_DRIVER_REPO}.`);
+}
+
+/**
+ * Downloads the target's archive for `release` into cacheDir (reusing a cached copy whose SHA-256
+ * matches) and throws if the bytes do not match the digest GitHub publishes for that asset.
+ */
+export async function ensureArchive(platform, arch, release, { cacheDir = defaultCacheDir(), fetchImpl = fetch, log = () => {} } = {}) {
+  const asset = assetFor(platform, arch, release.version);
+  const sha256 = release.digests?.[asset.file];
+  if (!/^[0-9a-f]{64}$/.test(sha256 ?? "")) {
+    throw new Error(`GitHub publishes no SHA-256 digest for ${asset.file} in ${cuaDriverTag(release.version)}; refusing to bundle it.`);
+  }
+  const dir = join(cacheDir, release.version);
+  mkdirSync(dir, { recursive: true });
+  const archivePath = join(dir, asset.file);
   if (existsSync(archivePath)) {
-    const existing = sha256File(archivePath);
-    if (existing === asset.sha256) return { asset, archivePath };
+    if (sha256File(archivePath) === sha256) return { asset: { ...asset, sha256 }, archivePath };
     rmSync(archivePath, { force: true });
   }
-  log(`Downloading ${asset.file} (${CUA_DRIVER_TAG})...`);
+  log(`Downloading ${asset.file} (${cuaDriverTag(release.version)})...`);
   const response = await fetchImpl(asset.url, { redirect: "follow" });
   if (!response.ok) throw new Error(`Failed to download ${asset.url}: HTTP ${response.status}`);
   const buffer = Buffer.from(await response.arrayBuffer());
   const digest = createHash("sha256").update(buffer).digest("hex");
-  if (digest !== asset.sha256) {
-    throw new Error(`SHA-256 mismatch for ${asset.file}: expected ${asset.sha256}, got ${digest}`);
+  if (digest !== sha256) {
+    throw new Error(`SHA-256 mismatch for ${asset.file}: expected ${sha256}, got ${digest}`);
   }
   const tmp = archivePath + ".part-" + process.pid;
   writeFileSync(tmp, buffer);
   copyFileSync(tmp, archivePath);
   rmSync(tmp, { force: true });
-  return { asset, archivePath };
+  return { asset: { ...asset, sha256 }, archivePath };
 }
 
 /**
  * Extracts the verified archive into `destDir`, strips upstream provisioning profile on macOS
  * (so Botkins' own Developer ID signing + notarization signs cleanly under Botkins' Team ID),
- * and sets executable bits on Unix binaries.
+ * sets executable bits on Unix binaries, and records the version in manifest.json.
  */
 export function extractArchive(archivePath, asset, destDir, { run = execFileSync } = {}) {
   const work = mkdtempSync(join(tmpdir(), "botkins-cua-extract-"));
@@ -102,7 +159,7 @@ export function extractArchive(archivePath, asset, destDir, { run = execFileSync
     mkdirSync(destDir, { recursive: true });
 
     // Upstream release archives wrap their files in a single top-level directory
-    // (e.g. `cua-driver-rs-0.63.2-darwin-universal/`). Unwrap it when present.
+    // (e.g. `cua-driver-rs-0.73.0-darwin-universal/`). Unwrap it when present.
     let root = work;
     const expectedRel = asset.appBundleRelPath || asset.binaryRelPath;
     if (!existsSync(join(root, expectedRel))) {
@@ -141,7 +198,7 @@ export function extractArchive(archivePath, asset, destDir, { run = execFileSync
     if (!existsSync(binaryPath)) throw new Error(`Missing staged binary: ${binaryPath}`);
     writeFileSync(
       join(destDir, "manifest.json"),
-      JSON.stringify({ version: CUA_DRIVER_VERSION, tag: CUA_DRIVER_TAG, license: CUA_DRIVER_LICENSE, target: asset.key, sha256: asset.sha256, binary: asset.binaryRelPath }, null, 2) + "\n",
+      JSON.stringify({ version: asset.version, tag: cuaDriverTag(asset.version), license: CUA_DRIVER_LICENSE, target: asset.key, sha256: asset.sha256, binary: asset.binaryRelPath }, null, 2) + "\n",
     );
     return { binaryPath, destDir };
   } finally {
@@ -170,13 +227,15 @@ export function signMacCuaDriver(destDir, { identity, entitlements, run = execFi
   return { signed: true, appDir };
 }
 
-export async function stageCuaDriver({ platform, arch, destDir, cacheDir, fetchImpl, log, signIdentity, entitlements, run } = {}) {
-  const { asset, archivePath } = await ensureArchive(platform, arch, { cacheDir, fetchImpl, log });
+export async function stageCuaDriver({ platform, arch, destDir, cacheDir, fetchImpl = fetch, env = process.env, release, log, signIdentity, entitlements, run } = {}) {
+  const chosen = release ?? (await resolveCuaDriverRelease({ env, fetchImpl }));
+  log?.(`Bundling cua-driver ${chosen.version}.`);
+  const { asset, archivePath } = await ensureArchive(platform, arch, chosen, { cacheDir, fetchImpl, log });
   const staged = extractArchive(archivePath, asset, destDir, { run });
   if (asset.key.startsWith("darwin-") && signIdentity) {
     signMacCuaDriver(destDir, { identity: signIdentity, entitlements, run });
   }
-  return { ...staged, asset };
+  return { ...staged, asset, version: chosen.version };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -185,7 +244,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const destDir = process.argv[4] || join(dirname(fileURLToPath(new URL("../package.json", import.meta.url))), "vendor", "cua-driver");
   const signIdentity = process.env.BOTKINS_MAC_SIGN_IDENTITY || process.env.CSC_NAME || undefined;
   stageCuaDriver({ platform, arch, destDir, signIdentity, log: console.log })
-    .then(({ binaryPath }) => console.log("Staged cua-driver:", binaryPath))
+    .then(({ binaryPath, version }) => console.log(`Staged cua-driver ${version}:`, binaryPath))
     .catch((error) => {
       console.error(error.message);
       process.exitCode = 1;
