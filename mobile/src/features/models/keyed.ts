@@ -67,7 +67,7 @@ export function keyedWords(providerId: string, keyed: Pick<KeyedProvider, "keyOp
         }
       : {
           label: "Extra models",
-          hint: "Models the server doesn't list by itself, or models with custom names or thinking levels. Optional.",
+          hint: "Models the server doesn't list by itself, or models with custom names or thinking levels. Thinking levels come from the server's model list only when it declares them; most servers don't, so set them here. Levels set here win. Optional.",
           id: "Model id",
           idPlaceholder: "llama-4-scout",
           name: "Display name",

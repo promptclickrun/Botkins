@@ -14,7 +14,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ModelProvider } from "../provider.mjs";
 import { modelDetails } from "../../modeldetails.mjs";
-import { KEYED, KEYED_IDS, OPENROUTER_BASE, modelApi, needs, normaliseConfig } from "./config.mjs";
+import { KEYED, KEYED_EFFORTS, KEYED_IDS, OPENROUTER_BASE, modelApi, needs, normaliseConfig } from "./config.mjs";
 
 /**
  * A server's model list is often every model it has, most of which can't hold a chat: an Azure
@@ -29,6 +29,23 @@ function chats(item) {
   if (can && typeof can === "object" && can.chat_completion === false) return false;
   const retired = Date.parse(item.deprecation?.inference ?? "");
   return !(Number.isFinite(retired) && retired < Date.now());
+}
+
+/**
+ * The thinking levels a server's model list declares for a model, or [] when it says nothing.
+ * Only an explicit declaration counts: a list of levels (`supported_reasoning_efforts`, as some
+ * gateways send, or `supportedReasoningEfforts`), or OpenRouter's `supported_parameters` naming
+ * `reasoning` or `reasoning_effort` (copied by gateways that mirror its list). A plain OpenAI
+ * `/models` entry has no such field, and a model with no declaration offers no levels rather than
+ * guessed ones; the person can still set them by hand (Settings › Model providers).
+ */
+export function declaredEfforts(item) {
+  if (!item || typeof item !== "object") return [];
+  const listed = item.supported_reasoning_efforts ?? item.supportedReasoningEfforts ?? item.capabilities?.supported_reasoning_efforts;
+  if (Array.isArray(listed)) return KEYED_EFFORTS.filter((level) => listed.some((given) => typeof given === "string" && given.toLowerCase() === level));
+  const params = item.supported_parameters;
+  if (Array.isArray(params) && (params.includes("reasoning") || params.includes("reasoning_effort"))) return EFFORTS;
+  return [];
 }
 
 export { KEYED, KEYED_EFFORTS, KEYED_IDS, KEY_PATHS } from "./config.mjs";
@@ -181,8 +198,11 @@ export class KeyedProvider extends ModelProvider {
     } catch (error) {
       if (!configured.length) throw error;
     }
+    // A configured model's own levels win; one configured without levels takes what the server declares.
+    const declared = new Map(found.map((item) => [item.id, item.efforts]));
+    for (const model of configured) if (!model.efforts.length && declared.get(model.id)?.length) model.efforts = [...declared.get(model.id)];
     const known = new Set(configured.map((model) => model.id));
-    return [...configured, ...found.filter((id) => !known.has(id)).map((id) => this.entry(id, {}, config))];
+    return [...configured, ...found.filter((item) => !known.has(item.id)).map((item) => this.entry(item.id, { efforts: item.efforts }, config))];
   }
   entry(id, model, config) {
     return {
@@ -201,7 +221,7 @@ export class KeyedProvider extends ModelProvider {
     if (!answer.ok) throw new Error(this.name + " answered " + answer.status + " to the model list.");
     return answer.json();
   }
-  /** `GET <baseUrl>/models`: the ids a server lists that a bot can chat with. */
+  /** `GET <baseUrl>/models`: the models a server lists that a bot can chat with, as { id, efforts }. */
   async serverModels(config) {
     if (!config.baseUrl) return [];
     const key = this.key();
@@ -212,8 +232,13 @@ export class KeyedProvider extends ModelProvider {
       throw new Error("Couldn't read the model list from " + new URL(config.baseUrl).host + ": " + (error?.cause?.code ?? error?.message ?? error));
     }
     const items = (Array.isArray(body?.data) ? body.data : Array.isArray(body) ? body : []).filter((item) => typeof item === "string" || chats(item));
-    const ids = items.map((item) => (typeof item === "string" ? item : item?.id));
-    return [...new Set(ids.filter((id) => typeof id === "string" && id && id.length <= 200 && !NOT_CHAT.test(id)))].slice(0, MAX_LISTED);
+    const seen = new Map();
+    for (const item of items) {
+      const id = typeof item === "string" ? item : item?.id;
+      if (typeof id !== "string" || !id || id.length > 200 || NOT_CHAT.test(id) || seen.has(id)) continue;
+      seen.set(id, { id, efforts: declaredEfforts(item) });
+    }
+    return [...seen.values()].slice(0, MAX_LISTED);
   }
   /** OpenRouter's public list, keeping the models that can call tools (a bot's work is tool calls). */
   async openRouterModels() {
