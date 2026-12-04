@@ -137,8 +137,9 @@ export class Uploads {
           if (file.endsWith(PARTIAL)) {
             if (age > this.limits.idle && !staged.has(path)) rmSync(path, { force: true });
           } else if (age > this.limits.age) {
-            // A message names a file by its real path (ownFile), so that is the one looked for.
-            if (this.referenced) old.push(realpathSync(path));
+            // A message names a file by its real path (ownFile), but an older one may hold the path as
+            // joined here (a folder behind a symlink, like /var on macOS); either one keeps the file.
+            if (this.referenced) old.push([realpathSync(path), path]);
             else rmSync(path, { recursive: true, force: true });
           }
         }
@@ -152,14 +153,16 @@ export class Uploads {
     }
   }
   /** Removes the old files in `paths` that no chat names. When the check fails, nothing is removed. */
-  async collect(paths) {
+  async collect(entries) {
     this.claimed.clear();
-    const named = await this.referenced(paths);
+    const pairs = entries.map((entry) => (Array.isArray(entry) ? entry : [entry, entry]));
+    const named = await this.referenced([...new Set(pairs.flat())]);
     if (!(named instanceof Set)) throw new Error("no answer");
     const busy = new Set([...this.open.values()].flatMap((entry) => [entry.path, entry.partial]));
+    const paths = pairs.map(([real]) => real);
     let removed = 0;
-    for (const path of paths) {
-      if (named.has(path) || this.claimed.has(path) || busy.has(path)) continue;
+    for (const [path, joined] of pairs) {
+      if (named.has(path) || named.has(joined) || this.claimed.has(path) || busy.has(path) || busy.has(joined)) continue;
       try {
         // Still old: a file sent again since the check began is kept.
         if (this.now() - statSync(path).mtimeMs <= this.limits.age) continue;
