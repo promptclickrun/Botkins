@@ -13,7 +13,7 @@ import { main } from "../cli/main.mjs";
 import { ControlError } from "../desktop/terminal/socket.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { KEYED_IDS, KeyedProvider, keyVaultId } from "../desktop/providers/keyed/index.mjs";
+import { KEYED_IDS, KeyedProvider, declaredEfforts, keyVaultId } from "../desktop/providers/keyed/index.mjs";
 import { foundryEndpoint, isLocalAddress, needs, normaliseConfig } from "../desktop/providers/keyed/config.mjs";
 import { Gateway } from "../desktop/harness/gateway.mjs";
 import { Harness, keyConnection } from "../desktop/harness/index.mjs";
@@ -290,6 +290,24 @@ test("an OpenAI endpoint's list leaves out what can't chat: flagged, retired, or
   const { provider } = make("openai-api", { key: "sk-live", fetch, config: { baseUrl: "https://api.example.com/v1", api: "completions", models: [{ id: "tts-1-hd", name: "Named by hand" }] } });
   const models = await provider.models();
   assert.deepEqual(models.map((m) => m.id), ["tts-1-hd", "gpt-4o", "gpt-5-mini", "llama3.1:8b", "Phi-4-multimodal-instruct", "qwen2.5-coder"]);
+});
+
+test("an OpenAI endpoint's models take the thinking levels its list declares, never guessed ones, and levels set by hand win", async () => {
+  const data = [
+    { id: "plain" },
+    { id: "listed", supported_reasoning_efforts: ["LOW", "high", "turbo"] },
+    { id: "camel", supportedReasoningEfforts: ["medium"] },
+    { id: "mirrored", supported_parameters: ["tools", "reasoning"] },
+    { id: "no-reasoning", supported_parameters: ["tools"] },
+    { id: "pinned", supported_reasoning_efforts: ["low", "medium", "high"] },
+    { id: "named", supported_reasoning_efforts: ["high"] },
+  ];
+  const fetch = async () => json({ data });
+  const { provider } = make("openai-api", { key: "k", fetch, config: { baseUrl: "https://api.example.com/v1", models: [{ id: "pinned", efforts: ["max"] }, { id: "named", name: "Named" }] } });
+  const efforts = Object.fromEntries((await provider.models()).map((m) => [m.id, m.efforts]));
+  assert.deepEqual(efforts, { pinned: ["max"], named: ["high"], plain: [], listed: ["low", "high"], camel: ["medium"], mirrored: ["low", "medium", "high"], "no-reasoning": [] });
+  assert.deepEqual(declaredEfforts(null), []);
+  assert.deepEqual(declaredEfforts({ id: "x", supported_reasoning_efforts: "high" }), []);
 });
 
 test("an OpenAI endpoint that can't list its models offers the configured ones, or says why", async () => {
