@@ -4,7 +4,7 @@
 //
 // Where the app on the computer opens a dialog, a phone has a call that opens nothing: a file goes
 // out and comes in as text ("exportTemplateText", "importTemplateText", "exportUsageText",
-// "exportWikiFile"), and a folder is chosen from "listFolders", which names the folders inside the
+// "exportWikiFile", "exportChatText"), and a folder is chosen from "listFolders", which names the folders inside the
 // person's home folder and nothing else (no files, no contents). The desktop app decides what each
 // may read; this file checks the shape of what a phone sends.
 //
@@ -141,7 +141,7 @@ export const REMOTE_METHODS = new Set([
   "addSection", "renameSection", "deleteSection", "orderSections",
   "saveTemplate", "renameTemplate", "deleteTemplate", "exportTemplateText", "importTemplateText",
   // Chats
-  "mainChat", "changeMainFork", "setProactiveChatMode", "createChat", "createGroupChat", "setChatFlags", "markChatsRead", "renameChat", "regenerateChatTitle", "deleteChat", "forkChat", "reactToMessage", "chat.cardAction", "chat.a2uiAction", "chat.a2uiFunction", "chat.a2uiPatchData", "warmChat",
+  "mainChat", "changeMainFork", "setProactiveChatMode", "createChat", "createGroupChat", "setChatFlags", "markChatsRead", "renameChat", "regenerateChatTitle", "exportChatText", "deleteChat", "forkChat", "reactToMessage", "chat.cardAction", "chat.a2uiAction", "chat.a2uiFunction", "chat.a2uiPatchData", "warmChat",
   "setChatProject", "startProjectChat", "recordVoiceLine",
   "send", "stop", "stopHelper", "unqueue", "sendNow", "retry", "compact", "sideQuestion", "respond", "clearApprovals",
   "mentionables", "catalog", "linkPreview",
@@ -268,6 +268,15 @@ function fileArgs(method, args) {
       if (clean(object.templateId)) return [{ templateId: object.templateId }];
       if (clean(object.botId)) return [{ botId: object.botId }];
       return refuse("Choose a bot or a template to export.");
+    case "exportChatText": {
+      // A chat's transcript ("chat-export-v1"): the computer lays the file out (chat-export.mjs) and checks the rest.
+      if (!clean(first)) refuse("Choose a chat to export.");
+      const options = args[1] !== null && typeof args[1] === "object" && !Array.isArray(args[1]) ? args[1] : {};
+      if (!["md", "txt", "csv"].includes(options.format ?? "md")) refuse("Choose a format: md, txt or csv.");
+      if (options.fork !== undefined && options.fork !== null && !clean(options.fork)) refuse("Choose a fork by its id or its name.");
+      if (options.timeZone !== undefined && options.timeZone !== null && (typeof options.timeZone !== "string" || !/^[A-Za-z0-9_+\-/]{1,64}$/.test(options.timeZone))) refuse("That time zone is unknown.");
+      return [first, { format: options.format ?? "md", ...(typeof options.fork === "string" && { fork: options.fork }), ...(options.includeTools === true && { includeTools: true }), ...(typeof options.timeZone === "string" && { timeZone: options.timeZone }) }];
+    }
     case "exportUsageText":
       if (!Number.isInteger(first) || first < 1 || first > MAX_DAYS) refuse("Choose a range to export.");
       return [first];

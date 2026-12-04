@@ -296,6 +296,9 @@ export type MessageFrom = {
   chatId?: string;
   via: "teamwork" | "task" | "remote";
 };
+/** A chat transcript's format and what goes in it ("chat-export-v1"). */
+export type ChatExportFormat = "md" | "txt" | "csv";
+export type ChatExportOptions = { format?: ChatExportFormat; fork?: string; includeTools?: boolean; timeZone?: string };
 export type Message = {
   reactions?: { actor: string; emoji: string }[];
   clientMessageId?: string;
@@ -2049,6 +2052,10 @@ declare global {
       markChatsRead(ids: string[]): Promise<void>;
       renameChat(id: string, title: string): Promise<void>;
       regenerateChatTitle(id: string): Promise<string>;
+      /** A chat's transcript as a file ("chat-export-v1"): `{ name, text }`. The computer that holds the chat lays it out. */
+      exportChatText(id: string, options?: ChatExportOptions): Promise<{ name: string; text: string }>;
+      /** The same, for a chat on this computer, with no size limit (the window's own). */
+      exportChatHere(id: string, options?: ChatExportOptions): Promise<{ name: string; text: string }>;
       deleteChat(id: string): Promise<void>;
       /** The person's answer to a Feed post, idea or goal. Returns a new goal's id for "goal". */
       // Projects and Project Changes
@@ -2196,6 +2203,8 @@ declare global {
         html: string,
         title?: string,
       ): Promise<{ saved: boolean; path?: string }>;
+      /** Saves a chat's transcript on this computer, with the save dialog ("chat-export-v1"). */
+      saveChatExport(file: { name: string; text: string }): Promise<{ saved: boolean; path?: string }>;
       // Skills and MCP servers for every bot (Settings)
       /** Adds a server, or changes one when `id` is set. Returns its id. */
       saveMcpServer(data: McpServerInput): Promise<string>;

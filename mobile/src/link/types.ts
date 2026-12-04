@@ -3045,6 +3045,8 @@ export type Calls = {
   renameChat(id: string, title: string): void;
   /** Generates and saves a title from the chat's messages ("chat-title-regeneration-v1"). */
   regenerateChatTitle(id: string): string;
+  /** A chat's transcript as a file the phone shares ("chat-export-v1"). The computer lays it out; only a chat the caller is in. */
+  exportChatText(id: string, options?: { format?: "md" | "txt" | "csv"; fork?: string; includeTools?: boolean; timeZone?: string }): SharedFile;
   deleteChat(id: string): void;
   reactToMessage(chatId: string, index: number, time: number | null, emoji: string): NonNullable<Message["reactions"]>;
   "chat.cardAction"(chatId: string, target: number | string, action: "dispatch" | "dismiss"): ChatCardActionResult;

@@ -1309,7 +1309,7 @@ function runScriptRoutine(ws, chat, entry, trigger) {
     steps: [],
     ...(routines.noOutput(chat, entry.id) && { noOutput: true }),
   };
-  const message = { role: "user", text: followUp ? entry.prompt : "Run the routine's script.", runId: run.id, time };
+  const message = { role: "user", text: followUp ? entry.prompt : "Run the routine's script.", runId: run.id, time, automatic: true };
   const step = { id: "script-" + run.id, name: "Script", label: "Running the routine's script", input: entry.script.slice(0, 12000), status: "Running", started: time };
   run.steps.push(step);
   ws.state.runs.unshift(run);

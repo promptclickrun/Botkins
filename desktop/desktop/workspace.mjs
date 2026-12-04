@@ -1347,6 +1347,9 @@ export class Workspace {
       ...clientMessageTag(clientMessageId),
       runId: run.id,
       time: chat.time,
+      // A routine's, a task's or a panel refresh's prompt: no person wrote it. Kept on the message, so a
+      // fork (which drops run ids) and a prune (which drops runs) still know it (desktop/link/chat-export.mjs).
+      ...((context.scheduleId != null || context.panelId || context.taskId || proactiveCheck) && !author && !from && { automatic: true }),
       ...(author && { author }),
       ...(from && { from }),
       ...(also.length && { also }),

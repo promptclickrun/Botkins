@@ -218,6 +218,7 @@ function setupBoard({
     "./sectionMenus": { moveToSection: () => ({ id: "s", title: "Move" }), runSectionAction: () => {}, runSectionChoice: () => false, sectionActions: () => [] },
     "./sections": sectionsMod,
     "./titleActions": { regenerateTitle: () => {}, regenerateTitleAction: { id: "regen", title: "Regen" } },
+    "./exportActions": { canExport: () => false, exportA11yActions: () => [], exportChat: async () => {}, exportFormatOf: () => null, exportMenuAction: () => ({ id: "export", title: "Export" }) },
   });
 
   const botsMap = new Map([["b1", { id: "b1", name: "Glory", role: "Coder" }]]);

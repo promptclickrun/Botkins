@@ -27,6 +27,7 @@ import { readToggleForChat, shouldTriggerSwipe, SWIPE_READ, swipeOffset } from "
 import { moveToSection, runSectionAction, runSectionChoice, sectionActions } from "./sectionMenus";
 import { arrangeChats, arrangeChatsFlat, chatDropPlan, type ChatGroup, groupAt, type ListItem, listItems, sectionOfChat } from "./sections";
 import { regenerateTitle, regenerateTitleAction } from "./titleActions";
+import { canExport, exportA11yActions, exportChat, exportFormatOf, exportMenuAction } from "./exportActions";
 
 function remove(chat: ChatSummary) {
   Alert.alert("Delete this chat?", chat.title, [
@@ -59,6 +60,7 @@ const ChatRow = memo(function ChatRow({
   canView,
   canChat,
   canRegenerateTitle,
+  canExportChats,
   unified,
   me,
   onDrop,
@@ -71,6 +73,8 @@ const ChatRow = memo(function ChatRow({
   canView: boolean;
   canChat: boolean;
   canRegenerateTitle: boolean;
+  /** The computer lays transcripts out ("chat-export-v1"). */
+  canExportChats: boolean;
   unified: boolean;
   me: ReturnType<typeof myself>;
   onDrop: (chatId: string, group: string) => void;
@@ -91,6 +95,8 @@ const ChatRow = memo(function ChatRow({
   const mine = myPlace(chat, me) === "manages";
   const canRegenerate =
     canRegenerateTitle && canChat && mine && chat.count > 0 && !chat.panelId && !chat.schedules?.some((entry) => entry.routine);
+  // Anyone who sees a chat may export it; the computer checks it again ("chat-export-v1").
+  const exportable = canExport(chat, canExportChats, canView);
   const routine = isRoutineChat(chat);
   const unread = !!chat.unread && !routine;
   const readToggle = useMemo(() => readToggleForChat(chat, { canView, canChat }), [chat, canView, canChat]);
@@ -100,23 +106,25 @@ const ChatRow = memo(function ChatRow({
   }, [readToggle, chat.id, chat.unread, canChat]);
 
   const menu = useMemo(() => {
+    const exporting = exportable ? [exportMenuAction()] : [];
     if (!canChat) {
-      return readToggle ? [{ id: "unread", title: readToggle.actionLabel, image: readToggle.menuImage }] : [];
+      return [...(readToggle ? [{ id: "unread", title: readToggle.actionLabel, image: readToggle.menuImage }] : []), ...exporting];
     }
     const starters = mine && !chat.main ? [{ id: "rename", title: "Rename…", image: "pencil" }, ...(canRegenerate ? [regenerateTitleAction] : [])] : [];
     const ends = mine ? [{ id: "delete", title: "Delete", image: "trash", attributes: { destructive: true } }] : [];
     const filing = sections ? [moveToSection(chat, sections)] : [];
     return chat.archived
-      ? [{ id: "restore", title: "Restore", image: "tray.and.arrow.up" }, ...starters, ...ends]
+      ? [{ id: "restore", title: "Restore", image: "tray.and.arrow.up" }, ...starters, ...exporting, ...ends]
       : [
           { id: "pin", title: chat.pinned ? "Unpin" : "Pin", image: chat.pinned ? "pin.slash" : "pin" },
           ...filing,
           ...(readToggle ? [{ id: "unread", title: readToggle.actionLabel, image: readToggle.menuImage }] : []),
           ...starters,
+          ...exporting,
           ...(chat.main && !mine ? [] : [{ id: "archive", title: "Archive", image: "archivebox" }]),
           ...ends,
         ];
-  }, [canChat, chat, mine, canRegenerate, sections, readToggle]);
+  }, [canChat, chat, mine, canRegenerate, sections, readToggle, exportable]);
 
   const a11yActions = useMemo(() => {
     const list: { name: string; label: string }[] = [];
@@ -129,12 +137,15 @@ const ChatRow = memo(function ChatRow({
       if (own) list.push({ name: "none", label: "Move out of its section" });
     }
     if (canRegenerate) list.push({ name: regenerateTitleAction.id, label: regenerateTitleAction.title });
+    if (exportable) list.push(...exportA11yActions());
     return list.length ? list : undefined;
-  }, [readToggle, movable, chat, sections, canRegenerate]);
+  }, [readToggle, movable, chat, sections, canRegenerate, exportable]);
 
   const onMenuAction = useCallback(
     ({ nativeEvent }: { nativeEvent: { event: string } }) => {
       const action = nativeEvent.event;
+      const format = exportFormatOf(action);
+      if (format) return void exportChat(chat.id, format);
       if (runSectionChoice(chat, action)) return;
       if (action === "pin") void attempt(api.setChatFlags(chat.id, { pinned: !chat.pinned }));
       else if (action === "unread") toggleRead();
@@ -152,11 +163,13 @@ const ChatRow = memo(function ChatRow({
   const onA11yAction = useCallback(
     (event: { nativeEvent: { actionName: string } }) => {
       const action = event.nativeEvent.actionName;
-      if (action === "unread") toggleRead();
+      const format = exportable ? exportFormatOf(action) : null;
+      if (format) void exportChat(chat.id, format);
+      else if (action === "unread") toggleRead();
       else if (canRegenerate && action === regenerateTitleAction.id) regenerateTitle(chat.id);
       else onDrop(chat.id, action);
     },
-    [toggleRead, canRegenerate, chat.id, onDrop],
+    [toggleRead, canRegenerate, exportable, chat.id, onDrop],
   );
 
   const groupBots = useMemo(
@@ -592,6 +605,7 @@ export const ChatBoard = memo(function ChatBoard({ chats, archived, sections, bo
   const canView = useCan("agents", "view");
   const canChat = useCan("agents", "chat");
   const canRegenerateTitle = useCapability("chat-title-regeneration-v1");
+  const canExportChats = useCapability("chat-export-v1");
   const unified = useApp((s) => s.unified);
   const me = myself(usePart("meta"));
   const prompt = useTextPrompt();
@@ -831,6 +845,7 @@ export const ChatBoard = memo(function ChatBoard({ chats, archived, sections, bo
                   canView={canView}
                   canChat={canChat}
                   canRegenerateTitle={canRegenerateTitle}
+                  canExportChats={canExportChats}
                   unified={unified}
                   me={me}
                   onDrop={stableDrop}

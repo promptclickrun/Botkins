@@ -405,6 +405,24 @@ Pins are keyed by `(fork, index)`, so one conversation can retain separate pins 
 
 The call requires `agents.view`, as for the chat list. The host's app-side equivalents are `messagePinsFor(person, chatId)` and `setChatMessagePin(person, chatId, index, pinned, time?, fork?)`.
 
+## Chat transcripts (`chat-export-v1`)
+
+A chat's transcript as one file, in Markdown, plain text or CSV. The computer that holds the chat lays the file out (`link-host/chat-export.mjs`, mirrored to `desktop/desktop/link/chat-export.mjs`); a client never lays one out itself, so every device gets the same file. The computer's app names the capability.
+
+| Call | Answer |
+| --- | --- |
+| `exportChatText(chatId, { format?, fork?, includeTools?, timeZone? })` | `SharedFile`: `{ name, text }` |
+
+- `format` is `"md"` (the default), `"txt"` or `"csv"`. `name` is `<chat-title-slug>-<YYYY-MM-DD>.<ext>`, the date in `timeZone`.
+- `fork` names one of a Main chat's forks by its id or its name; without it, the active fork. `includeTools: true` adds each agent turn's tool calls as short lines. `timeZone` is an IANA name (the client's own, so the times read as the person's); without it, the computer's.
+- **Who may export:** the call needs `agents.view`, and it names a chat (`CHAT_METHODS`), so a member exports only a chat they started or were invited to, and its bot must be one their role sees. Someone invited may export (it reads, it changes nothing). The app checks the person again with the person the link puts in after the arguments. Another person's proactive alerts are never in it.
+- **What is in it:** one turn for each message, labeled `Human` (the person's display name) or `Agent` (the bot's name; in a group chat each bot by name), with its time in `timeZone` and its offset. Left out: interim and progress messages, tool calls and their output (unless `includeTools`), reactions, Botkins' own notes and commands, approval answers, a reply a bot kept silent, and the prompt a routine, a task or a panel refresh sent. A card is the line `[Card: <title>]`; a file is named, never put in.
+- **Markdown:** a header (title, bots, people, export time, message count), then `### <speaker> · <Human|Agent> · <time>` for each turn, separated by `---`. A message's own Markdown is kept as it is.
+- **Plain text:** the same, without Markdown: `[<time>] <speaker> (<Human|Agent>):`, then the text, with a blank line between turns.
+- **CSV:** RFC 4180 with CRLF line ends and a UTF-8 byte order mark, so Excel opens it cleanly. Columns `index,timestamp,role,speaker,text,attachments` (`tools` after them with `includeTools`); `timestamp` is ISO 8601 with its offset. A cell a spreadsheet would run as a formula starts with `'`.
+- The link cuts the call to a chat id, one of the three formats, a fork name and a time zone. The computer's sentences: "This chat no longer exists.", "That chat belongs to the owner or another member.", "Choose a format: md, txt or csv.", "This Main chat has no fork …", "That time zone is unknown." A file over 4 MB is refused in words (`files-v1`).
+- On the computer itself, the window's Export menu asks for the same file and saves it with the save dialog (`saveChatExport`), and `botkins chats export` prints or writes it.
+
 ## A project's artifacts (`project-artifacts-v1`)
 
 A project keeps a list of artifacts: `Project.artifacts?: string[]`, artifact ids, newest attached first, at most 200, left out while empty. The computer's app names the capability. Attaching changes nothing about the artifact and gives a bot nothing new.
