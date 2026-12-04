@@ -149,6 +149,24 @@ test("finishReply promotes the last interim message when the trailing turn ends 
   assert.equal(task.stream, "");
 });
 
+test("finishReply keeps text written before a card-only tool call as the reply, not a folded update", () => {
+  const chat = { messages: [] };
+  const run = { id: "r", steps: [{ name: "bash", started: 5 }] };
+  const task = { stream: "Checking the repo.", streamTime: 1 };
+  commitInterim(chat, run, task);
+  task.stream = "The real answer.";
+  task.streamTime = 10;
+  commitInterim(chat, run, task);
+  run.steps.push({ name: "mcp__botkins__render_ui", started: 11 }, { name: "emote", started: 12 });
+  task.stream = "Pick one on the card.";
+  finishReply(chat, run, task, "Pick one on the card.");
+  assert.deepEqual(chat.messages.map((m) => [m.text, !!m.interim]), [
+    ["Checking the repo.", true],
+    ["The real answer.", false],
+    ["Pick one on the card.", false],
+  ]);
+});
+
 test("a trailing tool call followed by [SILENT] promotes the bot's committed reply instead of hiding it as interim", async (t) => {
   const { Workspace } = await import("./starter.mjs");
   const { fakeClient, tempDir } = await import("./fake-copilot.mjs");

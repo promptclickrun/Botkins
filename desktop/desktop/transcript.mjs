@@ -37,10 +37,32 @@ export function hasCommittedInterim(chat, run, task) {
   return committedInterims(chat, run, task).length > 0;
 }
 
+// Tools that only show or decorate what the bot said. Text written before them is the reply, not an update.
+const PRESENTATION_TOOL = /(?:^|__|\.)(?:render_ui|render_card|side_pane_show|react|emote)$/;
+
+// The last committed updates that were followed by presentation tools only become replies.
+function promotePresentationTail(chat, run, segments) {
+  const steps = (run.steps ?? []).filter(step => typeof step.started === "number");
+  for (let n = segments.length - 1; n >= 0; n--) {
+    const segment = segments[n];
+    const after = steps.filter(step => step.started >= (segment.time ?? 0));
+    if (!after.length || !after.every(step => PRESENTATION_TOOL.test(step.name ?? ""))) return;
+    // An answer, a person's message or another bot's line after it means the turn went on past it.
+    const later = chat.messages.slice(chat.messages.indexOf(segment) + 1);
+    if (!later.every(m => m.role === "assistant" && m.runId === run.id && m.botId === segment.botId && !m.answer)) return;
+    delete segment.interim;
+  }
+}
+
 export function finishReply(chat, run, task, final) {
   if (run.noOutput) return;
-  // A continuation of the turn (desktop/keep-moving.mjs) is its own reply: it is not made of the text before it.
   const segments = committedInterims(chat, run, task);
+  finishReplyText(chat, run, task, final, segments);
+  promotePresentationTail(chat, run, segments.filter(m => m.interim));
+}
+
+function finishReplyText(chat, run, task, final, segments) {
+  // A continuation of the turn (desktop/keep-moving.mjs) is its own reply: it is not made of the text before it.
   const last = segments.at(-1);
   let text = final?.trim() || "";
   if (isSilent(text)) text = "";
