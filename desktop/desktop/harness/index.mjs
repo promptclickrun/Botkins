@@ -1,9 +1,10 @@
 // The harness: what runs a bot's turn (the loop, the tools, the approvals) around the model.
 //
 // Settings › General offers five choices (settings.harness), in this order:
-//   "pi", "botkins", "provider", "copilot", "omp". Pi is the default (2026-11-23). A choice the
-//   person made (settings.harnessPicked) is kept; while nobody chose, a default whose program
-//   isn't on this computer gives way to the next in the order (Harness.effective).
+//   "botkins", "pi", "provider", "copilot", "omp". Botkins is the default (2026-12-04; Pi was from
+//   2026-11-23). A choice the person made (settings.harnessPicked) is kept; while nobody chose, a
+//   default whose program isn't on this computer gives way to the next in the order
+//   (Harness.effective). Botkins ships with the app, so as the default it never gives way.
 //   "copilot"   One harness for every plan. The Copilot runtime runs the turn, and the model's own
 //               plan answers the model requests: GitHub Copilot's models as always, and a ChatGPT
 //               plan, a Claude plan and OpenCode's models through the gateway (gateway.mjs).
@@ -45,8 +46,8 @@ import { friendlyModel } from "../modelnames.mjs";
 import { KEYED, KEYED_IDS } from "../providers/keyed/config.mjs";
 import { copilotApi } from "../providers/copilot/relay.mjs";
 
-export const HARNESSES = ["pi", "botkins", "provider", "copilot", "omp"];
-export const DEFAULT_HARNESS = "pi";
+export const HARNESSES = ["botkins", "pi", "provider", "copilot", "omp"];
+export const DEFAULT_HARNESS = "botkins";
 /** The program harnesses: each needs its program on this computer. */
 const PROGRAMS = ["pi", "omp"];
 /** How long whether a program is on this computer is believed before it is looked for again. */

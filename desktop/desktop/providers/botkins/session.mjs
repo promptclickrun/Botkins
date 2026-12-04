@@ -1,322 +1,105 @@
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-import { isDeepStrictEqual } from "node:util";
-import { ProviderSession } from "../provider.mjs";
-import { buildInventory, resolvePrompt } from "../commands.mjs";
-import { resumeOrRecover } from "../sessions.mjs";
-import { skillChoices, skillSupport } from "../skills.mjs";
-import { botkinsPrompt, capImages } from "../pi/extension-shared.mjs";
-import { PLAN_INSTRUCTIONS, toTodoResult } from "../pi/plan.mjs";
-import { errorText, parsePiMcpNotify } from "../pi/index.mjs";
-import { scrubText } from "./gate.mjs";
-import { cliEnv } from "../cli.mjs";
-import { closeMcp, mcpTransportFactory } from "./mcp.mjs";
-import { sessionEvent, stopRows } from "./events.mjs";
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { ProviderSession } from '../provider.mjs';
+import { resolvePrompt } from '../commands.mjs';
+import { transcriptContext } from '../sessions.mjs';
+import { coding } from './capabilities/core-tools.capability.mjs';
+import { skillSupport } from '../skills.mjs';
+import { PLAN_INSTRUCTIONS,toTodoResult } from '../pi/plan.mjs';
+import { scrubText,scrubDetails } from './gate.mjs';
+import { closeMcp } from './mcp.mjs';
+import { Admission } from './capabilities/steering.capability.mjs';
 
-const coding = ["read", "bash", "edit", "write", "grep", "find", "ls"];
-const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-const level = effort => effort === "none" ? "off" : levels.includes(effort) ? effort : undefined;
+const facts = ['folder','coding','sourcesOnly','temporary','instructions','context','cacheRetention','inference','model','sessionId','established','hasReplies','nativeDialogs'];
+const declarations = tools => (tools ?? []).map(({name,description,parameters,defer}) => ({name,description,parameters,defer}));
 
-/** Keeps file paths visible to the model even when an attachment has no image content. */
-function withFiles({ prompt, attachments }) {
-  const paths = (attachments ?? []).filter(a => a.path).map(a => "- " + a.path);
-  return prompt + (paths.length ? "\n\nAttached:\n" + paths.join("\n") : "");
-}
-
+// Owns workspace handlers, grant state and the current claim on a remote AgentSession.
 export class BotkinsHarnessSession extends ProviderSession {
   interruptsForSteering = true;
-  mode = "interactive";
-  handlers = new Set();
-
-  constructor(provider, spec) {
-    super();
-    this.provider = provider;
-    this.spec = spec;
-    this.id = spec.sessionId;
-    this.model = { ...spec.model };
-    this.skills = spec.sourcesOnly ? { list: [], instructions: "", tools: [] } : skillSupport(spec);
+  listeners = new Set();
+  constructor(provider,spec) {
+    super(); this.provider = provider; this.id = spec.sessionId; this.spec = spec; this.model = {...spec.model};
+    this.lease = randomUUID(); this.gate = provider.gateFor(this);
   }
-
-  /**
-   * Reuses only a runtime built for the same folder, tools, credentials and server configuration.
-   * Tools compare by what the model is sent (name, description, schema), as Pi's bridge hashes
-   * them: the workspace fills in labels such as `family` after a chat first opens, and a prewarmed
-   * runtime must not be rebuilt for that.
-   */
   compatible(spec) {
-    const sent = tools => (tools ?? []).map(({ name, description, parameters }) => ({ name, description: description ?? "", parameters: parameters ?? null }));
-    return ["folder", "sourcesOnly", "temporary", "coding", "skills", "instructions", "context", "cacheRetention", "inference", "mcpServers", "model"].every(key => isDeepStrictEqual(this.spec[key], spec[key])) &&
-      isDeepStrictEqual(sent(this.spec.tools), sent(spec.tools));
+    return [...facts.filter(k => !['hasReplies','established','nativeDialogs'].includes(k)),'mcpServers','skills','plugins','packageSnapshot'].every(k => isDeepStrictEqual(spec[k],this.spec[k])) && isDeepStrictEqual(declarations(spec.tools),declarations(this.spec.tools));
   }
-
-  async reopen(spec) {
-    this.spec = spec;
-    this.closed = false;
-    this.mode = "interactive";
-    if (this.agentSession) await this.loadTools();
-  }
-
-  on(handler) { this.handlers.add(handler); return () => this.handlers.delete(handler); }
-  emit(type, data) { for (const handler of this.handlers) handler({ type, data }); }
-  scrubText(text) { return scrubText(this, text); }
-  isAlive() { return !this.closed; }
-
-  /** Resolves the chosen model on its Botkins gateway connection. */
-  target(selection = this.model) {
-    const providers = this.spec.inference?.providers ?? [];
-    const source = (providers.find(p => p.name === selection.source) ?? providers[0])?.name;
-    const model = this.runtime.getModel(source, selection.model?.trim());
-    if (!model) throw new Error("Botkins can't run this model: its provider has no connection here.");
-    return model;
-  }
-
-  async loadTools() {
-    const { tools, mode } = await this.provider.toolsFor(this.spec, { session: this, gate: this.gate, skills: this.skills, plan: this });
-    this.toolMode = mode;
-    this.tools = new Map(tools.map(tool => [tool.name, tool]));
-  }
-
-  /** Supplies the fixed prompt, tool approvals and image limit directly to the SDK. */
-  extension(pi) {
-    for (const [name, config] of Object.entries(this.servers)) pi.registerMcpServer(name, config);
-    pi.on("before_agent_start", event => ({ systemPrompt: botkinsPrompt(event.systemPrompt, this.instructions) }));
-    pi.on("context", event => {
-      const messages = capImages(event.messages);
-      if (messages) return { messages };
-    });
-    pi.on("tool_call", async event => {
-      const info = pi.getAllTools().find(tool => tool.name === event.toolName);
-      const mcp = info?.sourceInfo?.path === "<inline:mcp>";
-      const server = mcp && info.namespace?.aliases?.length === 1 ? info.namespace.aliases[0] : undefined;
-      // Pi may shorten the registered name. Its tool definition keeps the original server/tool label.
-      const label = mcp && this.agentSession.getToolDefinition(event.toolName)?.label;
-      const remote = server && label?.startsWith(server + "/") ? label.slice(server.length + 1) : undefined;
-      const answer = await this.gate.before({ ...event, botkins: this.tools.has(event.toolName) && info?.sourceInfo?.source === "sdk" && info.sourceInfo.path === `<sdk:${event.toolName}>`,
-        managed: !!(info?.managedApprovalRequired || event.managedApprovalRequired || event.managedSettingsEnabled),
-        sandboxEscape: !!(event.requestSandboxBypass || event.requestSandboxPermissive || event.sandboxPathGrant),
-        native: (info?.sourceInfo?.path === "builtin:" + event.toolName && info.sourceInfo.source === "builtin") ||
-          (event.toolName === "bash" && info?.sourceInfo?.source === "sdk" && info.sourceInfo.path === "<sdk:bash>" && !this.tools.has("bash")),
-        ...(server && { mcpServerName: server, mcpToolName: remote, readOnly: info.annotations?.readOnlyHint === true && !info.annotations?.destructiveHint }) });
-      if (answer === true) return;
-      if (answer?.input && !answer.deny) {
-        for (const key of Object.keys(event.input)) delete event.input[key];
-        Object.assign(event.input, answer.input);
-        return { input: event.input };
-      }
-      return { block: true, reason: answer?.reason || "The person didn't allow this." };
-    });
-    pi.on("tool_result", async event => await this.gate.after(event) ?? undefined);
-  }
-
-  async warm() {
-    if (this.closed) throw new Error("This session is closed.");
-    const current = this.provider.live.get(this.id);
-    if (current !== this || this.provider.deleting.has(this.id)) throw new Error("This session is no longer open.");
-    if (!this.agentSession || this.starting) await (this.starting ??= this.build().catch(async error => {
-      await this.dispose();
-      throw error;
-    }).finally(() => { this.starting = null; }));
-    this.provider.touch(this);
-  }
-
-  /** Builds a private SDK runtime and restores the conversation from its Pi session file. */
-  async build() {
-    const { spec, provider } = this;
-    // Loaded here, on first use, not when Botkins starts (index.mjs VERSION says why).
-    const { createAgentSession, createBashToolDefinition, createMcpExtension, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } = await import("@earendil-works/pi-coding-agent");
-    const cwd = spec.folder ?? provider.agentDir;
-    const { agentDir, sessionDir } = provider;
-    this.runtime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: null, refreshOnCreate: false, allowModelNetwork: false });
-    for (const { name, config } of spec.inference?.providers ?? []) this.runtime.registerProvider(name, config);
-    if (spec.cacheRetention === "long") {
-      const stream = this.runtime.streamSimple.bind(this.runtime);
-      this.runtime.streamSimple = (model, context, options) => stream(model, context, { ...options, cacheRetention: "long" });
+  async reopen(spec) { this.closed = false; this.spec = spec; this.model = {...spec.model}; this.lease = randomUUID(); this.opened = false; }
+  on(handler) { this.listeners.add(handler); return () => this.listeners.delete(handler); }
+  emit(type,data) { for (const fn of this.listeners) fn({type,data}); }
+  invoke(method, params = {}) { return this.peer.request('session.'+method,{id:this.id,lease:this.lease,...params}); }
+  async warm() { if (!this.opened) await (this.starting ??= this.open().finally(() => {this.starting = null;})); }
+  async open() {
+    const {provider,spec} = this;
+    this.peer = await provider.host();
+    const skills = spec.sourcesOnly ? {list:[],instructions:'',tools:[]} : skillSupport(spec);
+    const {tools} = await provider.toolsFor(spec,{session:this,skills,plan:this});
+    this.tools = new Map(tools.map(t => [t.name,t]));
+    const offered = tools.map(({name,label,parameters,description}) => ({name,label,parameters,description,family: name === 'update_plan' ? 'plan' : name === 'skill_read' ? 'skills' : 'botkins-tools'}));
+    const servers = await provider.mcpFor(spec,this);
+    this.gateSession ??= Object.create(this);
+    this.gateSession.spec = {...spec,tools:offered};
+    this.handlers = spec.handlers;
+    this.gate.session = this.gateSession;
+    const snapshot = Object.fromEntries(facts.map(k => [k,spec[k]]));
+    Object.assign(snapshot,{packageSnapshot:spec.packageSnapshot,tools:offered,skillList:skills.list,aliases:[...this.aliases ?? []],servers,unavailable:Object.keys(spec.sourcesOnly ? {} : spec.mcpServers ?? {}).filter(n => ![...this.mcpRecords?.values() ?? []].some(r => isDeepStrictEqual(r,spec.mcpServers[n]))),
+      instructions:(spec.instructions ?? '') + (this.tools.has('update_plan') ? '\n\n'+PLAN_INSTRUCTIONS+'\n\n' : '') + skills.instructions,
+      historyText:spec.hasReplies && typeof spec.history === 'function' ? transcriptContext(spec) : undefined});
+    const result = await this.invoke('open',{spec:snapshot});
+    this.agentSession = result.runtime; this.resumed = result.resumed; this.registry = new Map();
+    if (!spec.sourcesOnly) for (const [name,entry] of result.registry) {
+      if (entry.server && this.mcpRecords?.has(entry.server) && typeof entry.tool === 'string') this.registry.set(name,{server:entry.server,tool:entry.tool});
+      else if (coding.includes(name)) this.registry.set(name,{native:true,source:name === 'bash' ? 'sdk' : 'builtin',path:name === 'bash' ? '<sdk:bash>' : 'builtin:'+name});
     }
-    const known = !spec.temporary && provider.sessions.get(this.id);
-    const { value: sessionManager, recovered, lost } = await resumeOrRecover({ spec, hasRef: known && known.folder === spec.folder,
-      resume: () => existsSync(known.ref) ? SessionManager.open(known.ref, sessionDir, cwd) : null,
-      onMissing: () => {
-        provider.sessions.delete(this.id);
-        if (spec.hasReplies && !spec.history) throw Object.assign(new Error("Botkins no longer has this conversation."), { code: "BOTKINS_SESSION_LOST" });
-      },
-      create: () => spec.temporary ? SessionManager.inMemory(cwd) : SessionManager.create(cwd, sessionDir) });
-    this.lost = recovered && (spec.established || known) ? lost : "";
-    this.resumed = !recovered;
-    this.plan = this.resumed ? known.plan : undefined;
-    this.gate = provider.gateFor(this);
-    this.servers = await provider.mcpFor(spec, this);
-    await this.loadTools();
-    this.instructions = (spec.instructions ?? "") + (this.tools.has("update_plan") ? "\n\n" + PLAN_INSTRUCTIONS + "\n\n" : "") + this.skills.instructions + (spec.context ?? "");
-    const settingsManager = SettingsManager.inMemory();
-    const factories = [pi => this.extension(pi)];
-    const hasServers = Object.keys(this.servers).length > 0;
-    // Pi's MCP extension spills oversized output before tool_result and exposes no spill option.
-    if (hasServers) factories.push({ name: "mcp", factory: createMcpExtension({ createTransport: await mcpTransportFactory(), loadConfig: () => ({ servers: [], errors: [] }), logPath: join(agentDir, "mcp.log"),
-      credentials: { forServer: () => ({ load: () => undefined, save() {}, withRefreshLock: fn => fn() }), tokens: () => undefined, remove: () => false } }) });
-    const resourceLoader = new DefaultResourceLoader({ cwd, agentDir, settingsManager, noExtensions: true, noSkills: true, noThemes: true,
-      systemPromptOverride: () => undefined, appendSystemPromptOverride: () => [], noPromptTemplates: true, noContextFiles: !spec.coding, extensionFactories: factories });
-    await resourceLoader.reload();
-    const [error] = resourceLoader.getExtensions().errors;
-    if (error) throw new Error("Botkins couldn't load its session extension: " + error.error);
-    const customTools = [...this.tools.values()].map(tool => ({ ...tool, execute: (...args) => this.tools.get(tool.name).execute(...args) }));
-    if (!spec.sourcesOnly) {
-      const env = await cliEnv({}, provider.env);
-      customTools.push(createBashToolDefinition(cwd, { spawnHook: ctx => ({ ...ctx, env: { ...env } }) }));
-    }
-    const { session } = await createAgentSession({ cwd, agentDir, modelRuntime: this.runtime, model: this.target(), thinkingLevel: level(this.model.reasoningEffort),
-      settingsManager, sessionManager, resourceLoader, noTools: "all", tools: [...(spec.sourcesOnly ? [] : coding), ...this.tools.keys(), ...(hasServers ? ["mcp__*"] : [])], customTools });
-    this.agentSession = session;
-    await session.bindExtensions({});
-    session.subscribe(event => sessionEvent(this, event));
-    this.sessionStarted = false;
-    if (!spec.temporary && !provider.deleting.has(this.id)) provider.sessions.set(this.id, { ref: sessionManager.getSessionFile(), folder: spec.folder, ...(this.plan && { plan: this.plan }) });
+     this.opened = true;
+    if (this.mode) await this.invoke('setMode',{mode:this.mode});
   }
-
-  /** Runs a prompt and admits a steer only after aborting the previous operation. */
-  async send(message, timeoutMs, onReady) {
-    if (this.sending) throw new Error("This conversation is already working.");
-    const startedAt = Date.now();
-    this.sending = true;
-    this.sendDone = Promise.withResolvers();
-    this.stopRequested = false;
-    let timer;
-    let replacement;
-    let admitting;
-    let timedOut = false;
+  async send(message,timeoutMs,onReady) {
+    if (this.sending) throw Error('This conversation is already working.');
+    this.sending = true; this.stopRequested = false; this.sendDone = Promise.withResolvers();
+    const turn = this.turn = {lease:randomUUID(),controller:new AbortController()};
+    this.signal = turn.controller.signal;
     try {
-      await this.warm();
-      if (this.stopRequested || this.closed) return { text: "" };
-      const started = !this.sessionStarted && await this.gate.sessionStart(message.prompt);
-      this.sessionStarted = true;
-      const hooked = await this.gate.prompt(message.prompt);
-      if (hooked.block || this.stopRequested || this.closed) return { text: "" };
-      const turn = this.turn = { startedAt, rows: new Map(), text: "", pending: [] };
-      if (timeoutMs > 0) timer = setTimeout(() => { timedOut = true; void this.abort(); }, timeoutMs);
-      let prompt = [this.lost, this.mode === "plan" && "Plan mode: do not change any file. Work out a plan, show it, and ask before carrying it out.", started,
-        withFiles({ ...message, prompt: hooked.prompt })].filter(Boolean).join("\n\n");
-      let images = message.images ?? message.attachments?.filter(a => a.type === "image" && a.data && a.mimeType);
-      let ready = false;
-      let round = 0;
-      this.emit("user.message", {});
-      for (;;) {
-        await this.agentSession.prompt(prompt, { images, expandPromptTemplates: false, preflightResult: disposition => {
-          if (disposition !== "started") return;
-          admitting?.ack.resolve(true);
-          admitting = null;
-          if (ready) return;
-          ready = true;
-          queueMicrotask(() => onReady?.(next => {
-            if (this.turn !== turn || turn.ended || this.stopRequested || replacement || !this.agentSession?.isStreaming) return false;
-            const ack = Promise.withResolvers();
-            replacement = { next, ack };
-            this.gate.cancel?.();
-            this.spec.handlers?.cancelForSteer?.();
-            void this.agentSession.abort().catch(ack.reject);
-            return ack.promise;
-          }));
-        } });
-        await Promise.all(turn.pending.splice(0));
-        if (timedOut) throw Object.assign(new Error("Botkins took too long to answer."), { code: "BOTKINS_TURN_TIMEOUT" });
-        if (this.stopRequested || this.closed) break;
-        if (replacement) {
-          admitting = replacement;
-          prompt = withFiles(replacement.next);
-          images = replacement.next.images;
-          replacement = null;
-        } else {
-          if (["aborted", "error"].includes(turn.stopReason) || round >= 8) break;
-          const reason = await this.gate.agentStop(round++ > 0);
-          if (!reason) break;
-          const next = await this.gate.prompt(reason);
-          if (next.block || this.stopRequested) break;
-          prompt = next.prompt;
-          images = undefined;
-        }
-        Object.assign(turn, { text: "", gap: false, thinking: null, stopReason: null, error: null });
-      }
-      this.lost = "";
-      const text = turn.text.trim();
-      if (!text && turn.stopReason === "error") throw new Error(this.scrubText(errorText(turn.error)) || "Botkins couldn't get an answer from the model.");
-      if (!text && turn.stopReason === "length") throw new Error("Botkins ran out of room before it could answer.");
-      return { text };
-    } finally {
-      clearTimeout(timer);
-      admitting?.ack.resolve(false);
-      replacement?.ack.resolve(false);
-      if (this.turn) { this.turn.ended = true; stopRows(this); this.gate.cancel?.(); }
-      this.turn = null;
-      this.sending = false;
-      this.sendDone.resolve();
-      if (this.stale && !this.provider.deleting.has(this.id)) await this.provider.releaseSession(this.id, { expected: this });
-      else this.provider.touch(this);
-    }
-  }
-
-  async abort() { this.stopRequested = true; this.gate?.cancel?.(); await this.agentSession?.abort(); }
-  async close({ discard = false } = {}) {
-    this.closed = true;
-    this.handlers.clear();
-    if (this.sending) await this.abort();
-    if (discard || this.spec.temporary) await this.provider.releaseSession(this.id, { busy: true, expected: this });
-    else this.provider.touch(this);
-  }
-
-  async release() { await this.starting?.catch(() => {}); await this.dispose(); }
-  async dispose() {
-    await this.gate?.sessionEnd?.();
-    if (this.agentSession) {
-      await this.agentSession.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
-      this.agentSession.dispose();
-      this.agentSession = null;
-    }
-    if (this.mcpRecords || this.mcpRelay || this.mcpSse) await closeMcp(this);
-    this.runtime = null;
-    this.stale = false;
-  }
-
-  async currentModel() { return { model: this.model.model, reasoningEffort: this.model.reasoningEffort }; }
-  async switchModel(selection) {
-    const next = { ...this.model, ...selection };
-    if (this.agentSession) {
-      await this.agentSession.setModel(this.target(next));
-      if (level(next.reasoningEffort)) this.agentSession.setThinkingLevel(level(next.reasoningEffort));
-    }
-    this.model = next;
-  }
-  async setMode(mode) { this.mode = mode === "plan" ? "plan" : "interactive"; return true; }
-  storedPlan() { return this.plan ?? (this.spec.temporary ? null : this.provider.sessions.get(this.id)?.plan ?? null); }
-  async setPlan(plan) {
-    this.plan = toTodoResult(plan);
-    if (!this.spec.temporary) this.provider.sessions.update(this.id, record => { record.plan = this.plan; });
-    this.emit("session.todos_changed", {});
-  }
-  async todos() { return this.storedPlan() || null; }
-  async compact() { await this.warm(); await this.agentSession.compact(); }
-  async inventory() {
-    await this.warm();
-    const names = new Set(this.agentSession.getActiveToolNames());
-    const tools = this.agentSession.getAllTools().filter(t => names.has(t.name));
-    // The SDK exposes server state through its MCP status command, including servers with no tools.
-    const runner = this.agentSession.extensionRunner;
-    const command = runner.getCommand("mcp");
-    let states;
-    if (command) {
-      const ctx = runner.createCommandContext();
-      const ui = { ...ctx.ui, notify: text => { states = parsePiMcpNotify(text)?.states; } };
-      let timer;
-      try {
-        await Promise.race([command.handler("", { ...ctx, mode: "rpc", ui }), new Promise(resolve => { timer = setTimeout(resolve, 700); })]);
-      } finally { clearTimeout(timer); }
-    }
-    const servers = Object.keys(this.servers).map(name => {
-      const found = tools.flatMap(t => {
-        if (t.sourceInfo?.path !== "<inline:mcp>" || !t.namespace?.aliases?.includes(name)) return [];
-        const label = this.agentSession.getToolDefinition(t.name)?.label;
-        return label?.startsWith(name + "/") ? [{ ...t, name: label.slice(name.length + 1) }] : [];
+      await this.warm(); if (this.stopRequested || this.closed) return {text:''};
+      turn.toolRegistry = this.registry;
+      this.ready = () => onReady?.(async next => {
+        if (this.turn !== turn || this.stopRequested || turn.admission) return false;
+        const buffer = turn.admission = new Admission();
+        this.gate.cancel(); this.spec.handlers?.cancelForSteer?.();
+        let accepted = false;
+        try { accepted = await this.invoke('steer',{turn:turn.lease,message:next}); return accepted; }
+        finally {setImmediate(() => {if (turn.admission === buffer) delete turn.admission; buffer.finish(accepted,e => this.emit(e.name,e.data));});}
       });
-      return { name: this.aliases?.get(name) ?? name, status: states?.get(name) ?? (found.length ? "connected" : "pending"), tools: found };
-    });
-    return buildInventory({ name: this.provider.name, tools: tools.filter(t => !t.name.startsWith("mcp__")), servers, native: skillChoices(this.skills.list), compact: true });
+      const reply = await this.invoke('send',{turn:turn.lease,message,timeoutMs});
+      return {text:scrubText(this,reply.text)};
+    } catch(e) {e.message = scrubText(this,e.message); throw e;}
+    finally {
+      this.gate.cancel(); turn.controller.abort(); this.turn = this.ready = null; this.sending = false; this.sendDone.resolve();
+      if (this.stale) await this.provider.releaseSession(this.id,{expected:this}); else this.provider.touch(this);
+    }
   }
-  resolvePrompt(prompt, run, chat, host) { return resolvePrompt(this, prompt, run, chat, host); }
+  event(p) {
+    if (!this.turn && p.name !== 'session.compaction_complete') return;
+    if ((p.turn ?? null) !== (this.turn?.lease ?? null)) return;
+    if (p.name === 'ready') return this.ready?.();
+    const data = scrubDetails(this,p.data);
+    if (this.turn?.admission) this.turn.admission.push({...p,data}); else this.emit(p.name,data);
+  }
+  async abort() { this.stopRequested = true; this.turn?.controller.abort(); this.gate.cancel(); if (this.opened) await this.invoke('abort'); }
+  async close({discard=false} = {}) {
+    this.closed = true; this.listeners.clear(); if (this.sending) await this.abort();
+    if (discard || this.spec.temporary) await this.provider.releaseSession(this.id,{expected:this,busy:true});
+    else if (this.opened) await this.invoke('close');
+  }
+  async release(reason='user_exit') { await this.starting?.catch(()=>{}); if (this.opened) await this.invoke('release').catch(()=>{}); await this.gate.sessionEnd(reason); await closeMcp(this); }
+  async switchModel(selection) { await this.warm(); await this.invoke('switchModel',{selection}); this.model = {...this.model,...selection}; }
+  async currentModel() {return {model:this.model.model,reasoningEffort:this.model.reasoningEffort};}
+  async setMode(mode) {this.mode = mode; if (this.opened) await this.invoke('setMode',{mode}); return true;}
+  async setPlan(plan) {this.provider.sessions.set(this.id,{folder:this.spec.folder,plan:toTodoResult(plan)}); this.emit('session.todos_changed',{});}
+  storedPlan() {const record = this.provider.sessions.get(this.id); return !this.spec.temporary && record?.folder === this.spec.folder ? record?.plan ?? null : null;}
+  async todos() {return this.storedPlan();}
+  async compact() {await this.warm(); await this.invoke('compact');}
+  async inventory() {await this.warm(); return this.invoke('inventory');}
+  resolvePrompt(prompt,run,chat,host) {return resolvePrompt(this,prompt,run,chat,host);}
+  isAlive() {return !this.closed && (!this.peer || this.provider.peer === this.peer);}
 }

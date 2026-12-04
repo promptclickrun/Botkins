@@ -431,7 +431,8 @@ export class Workspace {
     if (isNew) this.state.settings.modelUnset = true;
     // The harness: one the person chose stays. One saved without `harnessPicked` was the default of
     // its time, not a choice: "copilot" was the only default before Pi (2026-11-23), so any other
-    // saved one was chosen. One not chosen follows the default (desktop/harness).
+    // saved one was chosen. One not chosen follows the default (desktop/harness), which is how
+    // workspaces that were on Pi by default move to the Botkins harness (2026-12-04).
     if (typeof this.state.settings.harnessPicked !== "boolean")
       this.state.settings.harnessPicked = HARNESSES.includes(savedHarness) && savedHarness !== "copilot";
     this.state.settings.harness = this.state.settings.harnessPicked ? harnessField(savedHarness) : DEFAULT_HARNESS;

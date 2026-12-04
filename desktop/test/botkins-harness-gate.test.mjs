@@ -12,14 +12,19 @@ function fixture(extra = {}, hooks = {}) {
   const interactions = new Interactions({ state: { settings: {} } });
   interactions.request = async (_chat, _task, card) => { cards.push(card); return { action: "deny" }; };
   spec.handlers = { permission(request) { requests.push(request); return interactions.permission(spec, {}, request); } };
-  const session = { spec, turn: {} };
+  const toolRegistry = new Map([["bash", { native: true, source: "builtin", path: "builtin:bash" }]]);
+  for (const server of Object.keys(spec.mcpServers ?? {})) {
+    const shown = server.startsWith("plugin_") ? pluginAlias(server) : server;
+    toolRegistry.set(mcp(shown).toolName, { server: shown, tool: "echo" });
+  }
+  const session = { spec, turn: { lease: "turn-one", toolRegistry } };
   const gate = session.gate = new Gate(session);
   let seq = 0;
-  const before = (args = {}) => gate.before({ toolName: "bash", toolCallId: String(++seq), native: true, input: { command: "pwd" }, ...args });
+  const before = (args = {}) => gate.before({ sessionId: "chat", lease: "turn-one", sourceInfo: { source: "builtin", path: "builtin:bash" }, toolName: "bash", toolCallId: String(++seq), native: true, input: { command: "pwd" }, ...args });
   return { spec, session, gate, before, cards, requests };
 }
-const own = { botkins: true, native: false, toolName: "wiki_read" };
-const mcp = server => ({ native: false, toolName: `mcp__${server}__echo`, mcpServerName: server, mcpToolName: "echo", input: { value: 7 } });
+const own = { sourceInfo: { source: "sdk", path: "<sdk:wiki_read>" }, botkins: true, native: false, toolName: "wiki_read" };
+const mcp = server => ({ sourceInfo: { source: "inline", path: "<inline:mcp>" }, native: false, toolName: `mcp__${server}__echo`, mcpServerName: server, mcpToolName: "echo", input: { value: 7 } });
 
 test("in-process tools skip permission; native commands use the shared approval policy", async () => {
   const { before, spec, cards, requests } = fixture();
@@ -41,6 +46,25 @@ test("in-process tools skip permission; native commands use the shared approval 
   assert.equal(await before({ sandboxEscape: true }), false);
   assert.equal(cards.length, 3);
   assert.equal(cards.at(-1).remember, null);
+});
+
+test("provenance needs the current exact tool and SDK source, not host flags", async () => {
+  const { before, spec, gate, requests } = fixture();
+  assert.equal(await before({ ...own, toolName: "unknown", readOnly: true, native: true }), false);
+  assert.equal(await before({ ...own, sourceInfo: { source: "package" } }), false);
+  spec.tools = [];
+  assert.equal(await before(own), false);
+  assert.equal(requests.length, 3);
+  spec.tools = [{ name: "wiki_read" }];
+  const call = { ...own, input: {}, toolCallId: "once", lease: "turn-one", sessionId: "chat" };
+  assert.equal(await before({ ...call, lease: "other" }), false);
+  assert.equal(await before({ ...call, sessionId: "other" }), false);
+  assert.equal(await before(call), true);
+  assert.equal(gate.takeCall({ ...call, lease: "other" }), false);
+  assert.equal(gate.takeCall({ ...call, input: { changed: true } }), false);
+  assert.equal(gate.takeCall(call), true);
+  assert.equal(gate.takeCall(call), false);
+  assert.equal(await before(call), false);
 });
 
 test("sources-only and unsupplied servers are refused before plugins or people", async () => {
@@ -86,7 +110,7 @@ test("result hooks see scrubbed text once, keep images and cannot put secrets ba
   const image = { type: "image", data: "abc", mimeType: "image/png" };
   for (const isError of [false, true]) {
     const toolCallId = String(isError);
-    const call = { ...own, toolCallId };
+    const call = { ...own, toolCallId, sessionId: "chat", lease: "turn-one" };
     assert.equal(await before(call), true);
     const result = await gate.after({ ...call, isError, content: [{ type: "text", text: "test-secret" }, image] });
     assert.equal(result.isError, isError);

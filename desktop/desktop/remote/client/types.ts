@@ -1195,7 +1195,7 @@ export type Preferences = {
    * "provider": each provider's own tool (Codex for ChatGPT, Claude Code for Claude). "pi" and "omp"
    * run ChatGPT and Claude plans (harnesses() says whether each is installed). Missing on an older computer.
    */
-  harness?: "copilot" | "provider" | "pi" | "omp";
+  harness?: "botkins" | "copilot" | "provider" | "pi" | "omp";
   /** Keep prompt cache longer: on (the default), a chat's prompt cache is kept for about an hour instead of five minutes where the provider supports it. Missing on an older computer. */
   longPromptCache?: boolean;
   /** Tools that run in Botkins on a Mac, switched there only: iMessage and Mail. Missing on an older computer or one that isn't a Mac. */

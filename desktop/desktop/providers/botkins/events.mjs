@@ -1,6 +1,7 @@
 import { displayValue } from "../../display.mjs";
 import { scrubDetails } from "./gate.mjs";
-import { usageData } from "../provider.mjs";
+import { usageEvents } from './capabilities/usage.capability.mjs';
+import { mcpIdentity } from './capabilities/mcp.capability.mjs';
 
 /** Extracts the text shown for a message or a tool result. */
 function textOf(parts) {
@@ -12,9 +13,9 @@ function toolRow(session, id, toolName, args) {
   const turn = session.turn;
   turn.thinking = null;
   turn.gap = true;
-  const match = /^mcp__(.+?)__(.+)$/.exec(toolName);
-  const name = match?.[2] ?? toolName;
-  const server = session.aliases?.get(match?.[1]) ?? match?.[1];
+  const identity = mcpIdentity(session,session.agentSession.getAllTools().find(t => t.name === toolName));
+  const name = identity?.tool ?? toolName;
+  const server = session.aliases?.get(identity?.server) ?? identity?.server;
   const key = args && Object.keys(args).length ? JSON.stringify(args) : "";
   const previous = turn.rows.get(id);
   if (previous && previous.name === name && (!key || previous.key === key)) return;
@@ -31,7 +32,7 @@ export function stopRows(session) {
 /** Translates a Pi session event into the events the workspace consumes. */
 export function sessionEvent(session, event) {
   const turn = session.turn;
-  if (event.type === "compaction_end") session.emit("session.compaction_complete", {});
+  if (!session.provider.registry && event.type === "compaction_end") session.emit("session.compaction_complete", {});
   if (!turn) return;
   if (event.type === "message_update") {
     const update = event.assistantMessageEvent;
@@ -54,14 +55,7 @@ export function sessionEvent(session, event) {
     const error = session.scrubText(errorMessage);
     Object.assign(turn, { stopReason, error, thinking: null });
     if (stopReason === "error" && !session.stopRequested) turn.pending.push(session.gate.errorOccurred(error));
-    if (usage) {
-      session.emit("assistant.usage", usageData({ input: usage.input, output: usage.output, cacheRead: usage.cacheRead, cacheWrite: usage.cacheWrite, model: session.model.model,
-        ...(!turn.reportedUsage && turn.firstTokenMs != null && { firstTokenMs: turn.firstTokenMs }) }));
-      turn.reportedUsage = true;
-      const tokenLimit = session.agentSession.model?.contextWindow;
-      const currentTokens = usage.contextTokens ?? usage.input + usage.cacheRead + usage.cacheWrite + usage.output;
-      if (tokenLimit && currentTokens) session.emit("session.usage_info", { currentTokens, tokenLimit });
-    }
+    if (usage && !session.provider.registry) for (const e of usageEvents(usage,session)) session.emit(e.type,e.data);
   } else if (event.type === "tool_execution_start") toolRow(session, event.toolCallId, event.toolName, event.args);
   else if (event.type === "tool_execution_update" || event.type === "tool_execution_end") {
     const result = event.result ?? event.partialResult;

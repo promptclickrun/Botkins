@@ -18,8 +18,8 @@ type Props = {
 };
 
 const HARNESSES: { id: NonNullable<Values["harness"]>; name: string }[] = [
-  { id: "pi", name: "Pi" },
   { id: "botkins", name: "Botkins" },
+  { id: "pi", name: "Pi" },
   { id: "provider", name: "Provider default" },
   { id: "copilot", name: "Copilot SDK" },
   { id: "omp", name: "OMP" },
@@ -28,7 +28,7 @@ const HARNESS_HELP: Record<NonNullable<Values["harness"]>, string> = {
   copilot: "Runs every model on the Copilot SDK with shared tools and skills.",
   provider: "Each model uses its provider's own CLI (Codex, Claude Code, Copilot SDK, OpenCode).",
   pi: "Pi runs every model on its own plan (Copilot Auto uses Copilot SDK).",
-  botkins: "Built-in harness for every model and plan, with nothing extra to install (Copilot Auto uses Copilot SDK).",
+  botkins: "Botkins' own harness for every model and plan, built in (Copilot Auto uses Copilot SDK).",
   omp: "OMP runs every model with Pi-compatible tools (Copilot Auto uses Copilot SDK).",
 };
 
@@ -46,7 +46,7 @@ const TOOL_LOADING_HELP: Record<NonNullable<Values["toolLoading"]>, string> = {
 
 /** Settings › General › Harness: one harness for every plan (the Copilot SDK), or each provider's own. */
 export function HarnessSettings({ settings, change, fail, setup = true, windows = false }: Props & { setup?: boolean; windows?: boolean }) {
-  const harness = settings.harness ?? "pi";
+  const harness = settings.harness ?? "botkins";
   const toolLoading = settings.toolLoading ?? "always";
   const toolTimeout = settings.toolCallTimeoutMinutes ?? 15;
   const timeoutChoices = TOOL_TIMEOUT_CHOICES.includes(toolTimeout)

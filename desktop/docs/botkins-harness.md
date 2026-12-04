@@ -1,88 +1,82 @@
 # The Botkins harness
 
-The Botkins harness runs a bot's turn inside the Botkins process. It is a fifth choice in
-Settings › Harness (`settings.harness = "botkins"`), next to Pi, Provider default, Copilot SDK
-and OMP. It uses Pi's libraries (`@earendil-works/pi-coding-agent`, `pi-agent-core`, `pi-ai`,
-`pi-mcp`), which Botkins already ships, but it starts no Pi process.
+The Botkins harness is Botkins' own harness and the default (`settings.harness = "botkins"`). It
+runs every model and plan on the Pi libraries Botkins ships (`@earendil-works/pi-coding-agent`,
+`pi-agent-core`, `pi-ai`, `pi-mcp`). It has full parity with the Pi harness. It is built so a new
+Botkins feature that needs harness support is one capability module.
 
-## Why
+## Processes
 
-The Pi harness (`desktop/providers/pi`) starts one `pi --mode rpc` process per chat. Botkins
-cannot reach inside that process, so it uses side channels:
-
-| What | Pi harness today | Botkins harness |
-|---|---|---|
-| Botkins tools | MCP over HTTP through the ToolBridge | Direct function calls (`customTools`) |
-| Approvals and plugin `preToolUse` | Extension dialog: `ctx.ui.select("botkins:permission …")` | Direct call to `PiSession.permission`-style logic |
-| `postToolUse` and secret scrubbing | Extension dialog: `ctx.ui.input("botkins:result …")` | Direct `tool_result` handler |
-| Instructions, connections, servers | A 0600 JSON file the extension reads (`BOTKINS_PI_SESSION`) | Passed in memory |
-| Tool inventory | Polled every 150 ms through `ctx.ui.setStatus` | Read from the session |
-| Start of a turn | Spawn, RPC framing, extension load | `session.prompt()` on a warm `AgentSession` |
-
-Each side channel adds latency, adds code that can break, and is the reason for several parity
-issues (#308–#317). The Botkins harness removes them.
-
-## Goals
-
-1. **Plugin-driven, with tool deferral and accurate tool search.** Every capability (Botkins tool
-   families, MCP servers, plugins, skills) loads as a plugin. Tools follow the per-bot policy
-   (`tool-policy.mjs`: always, on demand, off). Deferred tools are found with `tool_search`.
-2. **Fast time to first token.** No process start. `warm()` builds the `AgentSession` when the
-   chat opens. The first token is measured on every turn.
-3. **High cached input.** The tool list is fixed for a session and canonically ordered. The
-   system prompt never changes in a session. Live context arrives as a diff in the user message
-   (`tellSession`, as today).
-4. **Full parity.** Skills, MCP (stdio, HTTP, SSE, OAuth), plugin hooks, approvals, plan rows,
-   steering, compaction, subagents, the "/" menu, images, unattended-run limits.
-
-## Layers and file ownership
-
-Everything lives in `desktop/desktop/providers/botkins/`. Each layer owns its files. A layer
-imports another layer only through that layer's exported functions.
-
-| Layer | Files | Owns |
-|---|---|---|
-| L1 Core | `index.mjs`, `session.mjs`, `events.mjs` | `BotkinsHarnessProvider` and `BotkinsHarnessSession` (the `ModelProvider` / `ProviderSession` contract in `providers/provider.mjs`); the `AgentSession` lifecycle (create, warm, resume, release, idle sweep); session file location; the mapping of Pi agent events to Botkins session events; usage and `firstTokenMs`; steering, abort, compaction, model switch |
-| L2 Tools | `tools.mjs`, `deferral.mjs` | Botkins `defineTool` tools → Pi `ToolDefinition`; skills (`skill_read`); `update_plan`; tool policy and the deferral mode for the model's API (`claude-defer` for Anthropic, bridge `tool_search`/`tool_get`/`tool_call` for the rest); a session's tool list frozen and canonically sorted |
-| L3 Gate | `gate.mjs`, `mcp.mjs` | Approvals (`handlers.permission`), plugin hooks (`preToolUse`, `postToolUse`, `postToolUseFailure`, `userPromptSubmitted`, `sessionStart`, `agentStop`, `errorOccurred`, subagent hooks), secret scrubbing, image cap; MCP servers through `pi-mcp` including OAuth renewal and direct-proxy grants |
-| L4 Surface | `harness/index.mjs`, `runtime.mjs`, `preferences.mjs`, `src/Preferences.tsx`, `mobile/src/features/settings/harnessChoices.ts`, CLI | The `"botkins"` harness choice, routing (`via`), names and words in every surface, `botkins` CLI coverage |
-
-## The contract between layers
-
-```js
-// L2: tools.mjs
-/** The Pi tool definitions for a session, in a fixed order, and the deferral mode. */
-export function sessionTools(spec, { gate, plan, skills }) -> { tools: ToolDefinition[], mode, names: string[] }
-
-// L3: gate.mjs
-/** Called before every tool runs. Same answers as PiSession.permission today. */
-export class Gate {
-  constructor(session) // BotkinsHarnessSession
-  async before(call)   // -> true | false | { input } | { deny, reason }
-  async after(call)    // -> null | { content, isError }
-  async prompt(text)   // userPromptSubmitted -> { block } | { prompt }
-}
-// L3: mcp.mjs
-export async function mcpServers(spec, session) -> { [name]: piMcpConfig }
-
-// L1: session.mjs uses all three to build the AgentSession:
-//   createAgentSession({ cwd, agentDir, model, thinkingLevel, customTools, tools, resourceLoader,
-//                        sessionManager, settingsManager })
-//   and an inline extension that wires tool_call -> gate.before, tool_result -> gate.after,
-//   context -> capImages, before_agent_start -> the bot's system prompt.
+```
+Botkins process (main)                         Harness host process (one, long-lived, prewarmed)
+  Workspace, vault, relay, Link                  every Botkins harness AgentSession
+  providers/botkins/index.mjs  ── IPC ──►        providers/botkins/host/main.mjs
+    BotkinsHarnessProvider (client)                session runtime, capability modules (agent side),
+    host side of capabilities:                     Pi coding tools, pi-mcp clients,
+      Gate (approvals, hooks, scrubbing),          Marketplace Pi packages (enabled ones)
+      Botkins tool handlers, dialogs, plan,
+      MCP OAuth tokens, secrets
 ```
 
-## What stays the same
+- **One host process for all chats**, started at launch and kept warm (`warm()`), restarted when
+  it dies. Never one process per chat. Spawned like the bundled Pi (`electronNodeExecutable`,
+  `ELECTRON_RUN_AS_NODE`, cleared before user code runs), with a sanitized environment
+  (`cliEnv`: no `BOTKINS_KEY_FILE` / `BOTKINS_KEY_SOURCE`, no vault, no relay credentials).
+- **What stays in the main process:** the vault, plan sign-ins (the gateway), MCP OAuth tokens,
+  plugin hook handlers, approvals, Botkins tool handlers, secret scrubbing lists, workspace state.
+- **What runs in the host:** the Pi agent loop, Pi's coding tools (read, bash, edit, write, grep,
+  find, ls), MCP clients, Marketplace Pi packages, session files.
+- **Trust rule:** the host is untrusted. Every request it sends the main process is checked there
+  (the call belongs to a live turn of that session, the tool is in that turn's list, the grant is
+  single use). The host never receives a secret it does not need for one request.
+- **Crash isolation:** a host crash ends the active turns with a recoverable error
+  (`BOTKINS_SESSION_LOST` path: the session file is resumed by the restarted host) and never takes
+  down the app, the relay or the phone link.
 
-- The gateway (`harness/gateway.mjs`) answers every model request. Plan sign-ins never reach the
-  harness. Claude plan requests go through the unmodified Claude Code program, as on Pi.
-- The session prompt record (`session-prompts.mjs`), the live-context diff (`tellSession`), and
-  the turn kinds (helper, subagent, routine, task, panel, proactive) are the workspace's. The
-  harness follows `spec`.
+## IPC
 
-## Rollout
+`providers/botkins/ipc.mjs`: newline-delimited JSON over the child's stdio (or an IPC channel),
+request/response with ids plus one-way events. Typed by a single `PROTOCOL` table so both sides
+validate every message. Main → host: `session.open|warm|send|steer|abort|close|release|delete|
+switchModel|setMode|compact|inventory|title|sideQuestion`. Host → main: `event` (Botkins session
+events), `call` (Botkins tool handler), `gate.before|after|prompt|...`, `dialog`, `mcp.auth`,
+`plan.set`. Large payloads (images, tool results) are capped and chunked as Pi's RPC is.
 
-1. Ship behind the setting, off by default. CLI: `botkins prefs --harness botkins`.
-2. Run the offline parity contract (`test/harness-parity-live.mjs botkins`) in CI.
-3. Make it the default when it matches or beats Pi on time to first token and cache share for
-   every provider, and when the tool search evaluation passes.
+## Capability modules
+
+`providers/botkins/capabilities/*.capability.mjs`. Only files shipped in that folder load, in a
+fixed order (`capabilities/index.mjs` lists them; nothing is discovered from a project, skill or
+package). Each exports one declaration:
+
+```js
+export default defineCapability({
+  id: "plan",
+  applies: (turn) => !turn.temporary && !turn.sourcesOnly,   // can narrow, never widen access
+  // Agent side (runs in the host):
+  tools: (ctx) => [...],              // Pi tool definitions; their execute calls ctx.host(...)
+  extension: (pi, ctx) => {},         // Pi extension hooks (context, before_agent_start, ...)
+  events: { "tool_execution_end": (event, ctx) => [...botkinsEvents] },
+  inventory: (ctx) => [...],          // "/" menu entries
+  // Host side (runs in the main process):
+  host: { "plan.set": async (args, session) => {...} },
+});
+```
+
+The registry (`capabilities/index.mjs`) rejects duplicate ids, tool names, event owners and host
+methods at startup. Approval, scrubbing, cancellation and ownership checks wrap every
+contribution and cannot be skipped by a module.
+
+Shipped modules: `core-tools` (Pi coding tools), `botkins-tools` (Botkins tools as direct host
+calls, deferral), `skills`, `plan`, `dialogs` (select/input/editor/confirm/form/plan exit),
+`mcp`, `packages` (Marketplace Pi packages), `hooks` (plugin hook lifecycle), `images`,
+`usage`, `steering`, `compaction`, `prompt` (system prompt, no `.pi/SYSTEM.md`).
+
+**Adding a feature:** a new tool family, event, hook, dialog kind or "/" entry is one new
+`*.capability.mjs` file plus its test. A new phone interaction, Link method or CLI command still
+needs its client and coverage entry, as it does on every harness.
+
+## Contract tests
+
+`test/botkins-capabilities.test.mjs` runs each module against a fake host and a fake main side.
+`test/harness-parity-live.mjs botkins` runs the whole harness against a scripted model. The Pi
+dialog fixtures (`test/pi-dialogs.test.mjs`) and plugin hook traces run against both harnesses.

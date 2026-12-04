@@ -6,7 +6,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { BotkinsHarnessProvider } from "../desktop/providers/botkins/index.mjs";
+import { SessionPool } from '../desktop/providers/botkins/host/pool.mjs';
+import { BotkinsHarnessSession } from '../desktop/providers/botkins/host/runtime.mjs';
+class BotkinsHarnessProvider extends SessionPool {
+  createSession(spec) {return new BotkinsHarnessSession(this,spec);}
+}
 
 /** Runs the real Pi session against a scripted model without a gateway or external servers. */
 async function fixture(t, overrides = {}) {
@@ -203,6 +207,7 @@ test("tellSession adds the prewarm note only once", async t => {
 test("coding sessions ignore Pi system files but keep project guidance", async t => {
   const { session, spec, faux } = await fixture(t);
   spec.coding = true;
+  spec.sourcesOnly = false;
   mkdirSync(join(spec.folder, ".pi"));
   for (const name of ["SYSTEM", "APPEND_SYSTEM"]) writeFileSync(join(spec.folder, ".pi", name + ".md"), "unwanted-" + name);
   writeFileSync(join(spec.folder, "AGENTS.md"), "project-guidance");

@@ -249,8 +249,8 @@ export const defaultSettings = {
   // iMessage and Mail as bot tools, on a Mac only: "off", "read" or "interact" each (desktop/mactools.mjs).
   // Changed only by the app's own window (setMacTool), never by a phone.
   macTools: { imessage: "off", mail: "off" },
-  // What runs a turn around the model (desktop/harness): "pi" (the default), "botkins" (built-in
-  // inside Botkins), "provider" (each provider's own tool), "copilot" (one harness for every plan)
+  // What runs a turn around the model (desktop/harness): "botkins" (the default, built into
+  // Botkins), "pi", "provider" (each provider's own tool), "copilot" (one harness for every plan)
   // or "omp".
   harness: DEFAULT_HARNESS,
   // Model for headless Claude Code artifact sub-runs ("haiku" | "sonnet" | "opus").

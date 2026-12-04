@@ -1,142 +1,52 @@
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { ModelProvider } from "../provider.mjs";
-import { SessionStore } from "../sessions.mjs";
-import { Gate } from "./gate.mjs";
-import { BotkinsHarnessSession } from "./session.mjs";
-
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { randomUUID } from 'node:crypto';
+import { electronNodeExecutable } from '../../electron-node.mjs';
+import { cliEnv } from '../cli.mjs';
+import { SessionPool } from './host/pool.mjs';
+import { BotkinsHarnessSession } from './session.mjs';
+import { loadRegistry } from './capabilities/index.mjs';
+import { connect } from './ipc.mjs';
 export { BotkinsHarnessSession };
+export const BOTKINS_ID = 'botkins';
+const entry = fileURLToPath(new URL('./host/main.mjs',import.meta.url));
 
-/**
- * The version of the Pi libraries Botkins ships, read from their package file. The libraries
- * themselves load only when a session first needs them (session.mjs): importing them takes most of
- * a second and leaves a SIGHUP listener behind, which an app that never uses this harness must
- * not pay for.
- */
-const VERSION = (() => {
-  try {
-    // The package's exports leave out its package.json; its entry is dist/index.js, two levels down.
-    const entry = fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"));
-    return JSON.parse(readFileSync(join(dirname(entry), "..", "package.json"), "utf8")).version ?? "";
-  } catch {
-    return "";
-  }
-})();
-export const BOTKINS_ID = "botkins";
-const IDLE_MS = 15 * 60 * 1000;
-
-/** Holds a warm Pi session between uses of the same Botkins conversation. */
-export class BotkinsHarnessProvider extends ModelProvider {
-  id = BOTKINS_ID;
-  name = "Botkins";
-  description = "The Botkins harness: every model and plan in the app itself, with nothing to install.";
-  /** A harness, not a model provider: Providers lists it with Pi and OMP, never among the models. */
-  harness = true;
-
-  constructor({ dataDir, env, toolsFor, gateFor, mcpFor }) {
-    super();
-    this.env = env;
-    this.agentDir = join(dataDir, "agent");
-    this.sessionDir = join(dataDir, "sessions");
-    mkdirSync(this.agentDir, { recursive: true, mode: 0o700 });
-    this.sessions = new SessionStore(join(dataDir, "sessions.json"));
-    this.live = new Map();
-    this.ownership = new Map();
-    this.deleting = new Map();
-    this.toolsFor = toolsFor ?? (async (...args) => (await import("./tools.mjs")).sessionTools(...args));
-    this.gateFor = gateFor ?? (session => new Gate(session));
-    this.mcpFor = mcpFor ?? (async (...args) => (await import("./mcp.mjs")).mcpServers(...args));
-  }
-
-  /** Nothing to find: the Pi libraries ship with Botkins and run in this process. */
-  async locate() { return "in-process"; }
-  async version() { return this.name + " " + VERSION; }
-  async status() { return { installed: true, version: VERSION, connected: true, signIn: null, signOut: false }; }
-
-  /** Runs ownership changes for one conversation in request order. */
-  async serialize(id, change) {
-    const previous = this.ownership.get(id) ?? Promise.resolve();
-    const next = previous.catch(() => {}).then(change);
-    this.ownership.set(id, next);
-    try { return await next; }
-    finally { if (this.ownership.get(id) === next) this.ownership.delete(id); }
-  }
-
-  async openSession(spec) {
-    if (this.deleting.has(spec.sessionId)) throw new Error("This conversation is being deleted.");
-    return this.serialize(spec.sessionId, () => this.claim(spec));
-  }
-
-  /** Gives each caller its own send method while sharing the underlying runtime. */
-  async claim(spec) {
-    let session = this.live.get(spec.sessionId);
-    if (session?.sending) throw new Error("This conversation is already working.");
-    if (session && (!session.closed || !session.compatible(spec))) {
-      await this.releaseOwner(session);
-      session = null;
-    }
-    if (session) await session.reopen(spec);
-    else session = new BotkinsHarnessSession(this, spec);
-    this.live.set(session.id, session);
-    this.touch(session);
-    return new Proxy({ send: session.send.bind(session) }, {
-      get(handle, key) {
-        if (Object.hasOwn(handle, key)) return handle[key];
-        const value = session[key];
-        return typeof value === "function" ? value.bind(session) : value;
-      },
-    });
-  }
-
-  /** Drops idle SDK resources without deleting the saved conversation. */
-  touch(session) {
-    clearTimeout(session.idleTimer);
-    if (this.live.get(session.id) !== session) return;
-    session.idleTimer = setTimeout(() => { void this.releaseSession(session.id, { expected: session }); }, IDLE_MS);
-    session.idleTimer.unref();
-  }
-
-  async releaseSession(id, { busy = false, expected = this.live.get(id) } = {}) {
-    return this.serialize(id, () => this.releaseOwner(expected, busy));
-  }
-
-  /** Disposes only the runtime that requested release. */
-  async releaseOwner(session, busy = false) {
-    if (!session || this.live.get(session.id) !== session) return;
-    if (session.sending) { if (busy) session.stale = true; return; }
-    session.closed = true;
-    this.live.delete(session.id);
-    clearTimeout(session.idleTimer);
-    await session.release();
-  }
-
-  async releaseSessions(options) {
-    await Promise.all([...this.live.keys()].map(id => this.releaseSession(id, options)));
-  }
-
-  async deleteSession(id) {
-    if (this.deleting.has(id)) return this.deleting.get(id);
-    const deletion = this.serialize(id, async () => {
-      const owner = this.live.get(id);
-      if (owner) {
-        owner.closed = true;
-        await owner.abort();
-        await owner.sendDone?.promise;
-        await this.releaseOwner(owner);
+// One host owns SDK sessions. The main process owns every handler and approval.
+export class BotkinsHarnessProvider extends SessionPool {
+  constructor(options) { super({...options,store:'plans.json'}); this.options = options; }
+  createSession(spec) { return new BotkinsHarnessSession(this,spec); }
+  async locate() {return entry;}
+  async host() {return this.peer ?? (this.launching ??= this.launch().finally(()=>{this.launching=null;}));}
+  async launch() {
+    this.registry ??= await loadRegistry(this.options.capabilities);
+    const base = await cliEnv({},this.env);
+    const env = Object.fromEntries(Object.entries(base).filter(([key]) => /^(path|home|userprofile|systemroot|windir|comspec|pathext|appdata|localappdata|temp|tmp|tmpdir|lang|lc_.*|shell)$/i.test(key)));
+    if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1';
+    const child = this.child = spawn(electronNodeExecutable(),[entry,this.options.dataDir,...(this.options.testFaux ? ['--test-faux'] : [])],{env,stdio:['ignore','ignore','inherit','pipe','pipe'],windowsHide:true});
+    const peer = connect(child.stdio[4],child.stdio[3],'main',(method,p,signal) => this.receive(peer,method,p,signal),()=>{
+      child.kill(); if (this.peer !== peer) return;
+      this.peer = null;
+      for (const s of [...this.live.values()]) if (s.peer === peer) {
+        this.live.delete(s.id); clearTimeout(s.idleTimer); s.closed=true; s.opened=false; s.turn?.controller.abort(); void s.release('complete').catch(()=>{});
       }
-      const record = this.sessions.get(id);
-      if (record?.ref) rmSync(record.ref, { force: true });
-      this.sessions.delete(id);
+      if (!this.stopping) void this.host().catch(()=>{});
     });
-    this.deleting.set(id, deletion);
-    try { await deletion; } finally { this.deleting.delete(id); }
+    child.on('exit',peer.close).on('error',peer.close);
+    try {await peer.request('warm',{capabilities:this.options.capabilities}); this.peer = peer; return peer;} catch(e) {peer.close(); throw e;}
   }
-
-  sessionFiles() { return null; }
-  async suspend() { await this.stop(); }
-  async stop() {
-    await Promise.all([...this.live.values()].map(session => session.abort()));
-    await this.releaseSessions({ busy: true });
+  async receive(peer,method,p,signal) {
+    const s = this.live.get(p.id);
+    if (!s || s.peer !== peer || s.lease !== p.lease || s.closed) {if (method === 'event') return; throw Error('Expired session claim.');}
+    if (method === 'event') return s.event(p);
+    if (!s.turn || s.turn.lease !== p.turn || s.stopRequested || s.signal.aborted) throw Error('Expired turn.');
+    const entry = this.registry.host.get(method);
+    if (!entry || (entry.module.applies && !entry.module.applies(s.spec))) throw Error('Capability not available.');
+    const args = {...p.args,sessionId:s.id,lease:p.turn};
+    if (['call','plan.set','gate.before'].includes(method) && !s.tools.has(args.toolName) && !(method === 'gate.before' && s.registry.has(args.toolName))) throw Error('Tool unavailable in this turn.');
+    signal.throwIfAborted();
+    return entry.fn(args,s,signal);
   }
+  async warm() {await this.host();}
+  async deleteRemote(id) {await (await this.host()).request('session.delete',{id,lease:randomUUID()});}
+  async stop() {this.stopping=true; try {await super.stop(); await this.launching?.catch(()=>{}); this.peer?.close();} finally {this.stopping=false;}}
 }

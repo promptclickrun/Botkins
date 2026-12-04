@@ -17,9 +17,9 @@ test("harness choices show each program only when the computer reports it or it 
   // The computer's order: Pi (the default), Botkins (built-in), each provider's own, the Copilot SDK, OMP.
   assert.deepEqual(HARNESSES.map((choice) => choice.value), ["pi", "botkins", "provider", "copilot", "omp"]);
   assert.deepEqual(harnessChoices("copilot", undefined).map((choice) => choice.value), ["botkins", "provider", "copilot"]);
-  assert.deepEqual(harnessChoices("copilot", [status("pi", true)]).map((choice) => choice.value), ["pi", "botkins", "provider", "copilot"]);
+  assert.deepEqual(harnessChoices("copilot", [status("pi", true)]).map((choice) => choice.value), ["botkins", "pi", "provider", "copilot"]);
   assert.deepEqual(harnessChoices("omp", []).map((choice) => choice.value), ["botkins", "provider", "copilot", "omp"]);
-  assert.deepEqual(harnessChoices("pi", []).map((choice) => choice.value), ["pi", "botkins", "provider", "copilot"]);
+  assert.deepEqual(harnessChoices("pi", []).map((choice) => choice.value), ["botkins", "pi", "provider", "copilot"]);
   assert.equal(harnessName("botkins"), "Botkins");
   assert.equal(harnessName("omp"), "OMP");
 });

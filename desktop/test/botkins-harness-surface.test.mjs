@@ -52,8 +52,8 @@ const makeHarness = (providers, choice = () => BOTKINS, { picked = () => true, g
 
 test("harnessField accepts 'botkins' and DEFAULT_HARNESS stays 'pi'", () => {
   assert.equal(BOTKINS, "botkins");
-  assert.equal(DEFAULT_HARNESS, "pi");
-  assert.equal(HARNESSES.indexOf("botkins"), HARNESSES.indexOf("pi") + 1);
+  assert.equal(DEFAULT_HARNESS, "botkins");
+  assert.equal(HARNESSES[0], "botkins");
   assert.equal(harnessField("botkins"), "botkins");
 });
 
