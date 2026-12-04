@@ -13,6 +13,7 @@ import { isRoutineChat } from "../link/routine-chat.mjs";
 import { isSilentMessage } from "../link/silent-reply.mjs";
 import { withoutProactiveAlerts } from "../link/team.mjs";
 import { toolKind } from "../tool-kind.mjs";
+import { exportChatFor } from "../chat-transcripts.mjs";
 
 const MODES = ["default", "plan", "yolo"];
 const FLAGS = ["pinned", "archived", "unread"];
@@ -205,6 +206,19 @@ export function chatsApi({ workspace, handlers, bot }) {
       const found = chat(ref);
       await handlers.regenerateChatTitle(found.id);
       return view(chat(found.id));
+    },
+    /**
+     * A chat's transcript ("chat-export-v1"): `{ name, format, text, transcript }`. `options`: { format?: "md" | "txt" | "csv",
+     * fork?: a Main chat's fork by id or name, includeTools?: boolean, timeZone?: an IANA name }. The command line is the owner.
+     */
+    "chats.export"([ref, options = {}]) {
+      const found = chat(ref);
+      try {
+        const file = exportChatFor(workspace, found.id, options, "owner");
+        return { name: file.name, format: file.format, text: file.text, transcript: file.transcript };
+      } catch (error) {
+        throw new ControlError(error.message, "BAD_ARGUMENT");
+      }
     },
     /** Removes the chat with its messages and its runs. It cannot be undone, and a chat that works is refused. */
     async "chats.delete"([ref]) {

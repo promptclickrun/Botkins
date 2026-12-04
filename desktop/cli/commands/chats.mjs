@@ -4,7 +4,7 @@
 //
 // `botkins chats` keeps the chats that the Chats page of the window shows: rename, delete, fork, flags,
 // the project, group chats, the waiting messages and the sections. To talk to a bot is `botkins chat`.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { ago, CliError, EXIT, table, usage } from "../output.mjs";
 import { confirm, readAll } from "./input.mjs";
 import { approvalAction } from "./workspace.mjs";
@@ -222,6 +222,43 @@ export const chatsCommands = {
           context.print(await context.client.call("chats.messages", ref, options), (view) =>
             view.messages.length ? view.messages.map((message) => "[" + message.index + "] " + message.role + ": " + safe(message.text.replace(/\s+/g, " ").slice(0, 300))).join("\n") : "No messages.",
           );
+        },
+      },
+      export: {
+        summary: "Export a chat's transcript as Markdown, plain text or CSV",
+        usage: "botkins chats export <chat> [--format md|txt|csv] [--output <file>] [--include-tools] [--fork <id>] [--yes]",
+        options: {
+          format: { type: "string", value: "md|txt|csv", about: "The file's format (md)" },
+          output: { type: "string", value: "file", about: "Write the transcript to this file. Without it the transcript goes to standard output" },
+          "include-tools": { type: "boolean", about: "Add each reply's tool calls as short lines under it" },
+          fork: { type: "string", value: "id", about: "A Main chat's fork, by its id or its name. Without it, the active fork" },
+          ...YES,
+        },
+        details:
+          "Each message is one turn, labeled Human or Agent with the speaker's name and the time in this computer's time zone. Progress messages, tool calls, reactions and Botkins' own notes are left out; a card is one line and a file is named, not put in. A CSV has the columns index, timestamp, role, speaker, text and attachments, and starts with a byte order mark so that Excel reads it as UTF-8. --json prints the turns as data instead of the file. A file that is there already is overwritten only after a yes (--yes when there is no terminal). A new file can be read by you only.",
+        async run(context) {
+          const ref = one(context, CHAT);
+          const o = context.options;
+          if (o.format !== undefined && !["md", "txt", "csv"].includes(o.format)) throw usage("--format is md, txt or csv.");
+          if (o.fork !== undefined && !String(o.fork).trim()) throw usage("--fork names a fork by its id or its name.");
+          const file = await context.client.call("chats.export", ref, {
+            format: o.format ?? "md",
+            ...(o.fork !== undefined && { fork: o.fork }),
+            ...(o["include-tools"] === true && { includeTools: true }),
+          });
+          const path = o.output;
+          if (path === undefined) {
+            if (context.json) return void context.print(file.transcript);
+            return void context.stdout.write(file.text);
+          }
+          if (existsSync(path) && !(await confirm(context, "Replace " + path + "?"))) return EXIT.failed;
+          try {
+            writeFileSync(path, file.text, { mode: 0o600 });
+          } catch (error) {
+            throw new CliError("The file " + path + " cannot be written: " + error.message);
+          }
+          const done = { name: file.name, format: file.format, saved: path, bytes: Buffer.byteLength(file.text), messages: file.transcript.count };
+          context.print(context.json ? { ...done, transcript: file.transcript } : done, (saved) => "Saved " + saved.messages + " message" + (saved.messages === 1 ? "" : "s") + " of " + JSON.stringify(safe(file.transcript.title)) + " to " + safe(path) + ".");
         },
       },
       rename: {

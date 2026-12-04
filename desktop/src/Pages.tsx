@@ -27,6 +27,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  FileDown,
   FolderMinus,
   CircleAlert,
   Copy,
@@ -56,6 +57,7 @@ import { BotAvatar, activityLabel, botActivity, chatActivity } from "./Avatar";
 import Skeleton from "./Skeleton";
 import type { Bot, Chat, Section, State } from "./types";
 import { memberTeam, teamCan } from "./teamAccess";
+import { CHAT_EXPORT_FORMATS, canExportChat, exportChat } from "./chatExport";
 import { skipReason, skippedLine, splitBulkSelection, toggleSelected, type SkipReason } from "./chatSelection";
 import { botUnreadChats, unreadBotIds } from "./unread";
 import "./agents.css";
@@ -1143,8 +1145,19 @@ export function regenerateTitleItem(state: State, chat: Chat, fail: (error: unkn
   };
 }
 
+/** "Export…": the chat's transcript as Markdown, plain text or CSV, saved with the save dialog ("chat-export-v1"). */
+export function exportChatItem(state: State, chat: Chat, fail: (error: unknown) => void): MenuItem | undefined {
+  if (!canExportChat(state, chat)) return undefined;
+  return {
+    label: "Export…",
+    icon: FileDown,
+    submenu: CHAT_EXPORT_FORMATS.map(({ format, label }) => ({ label, run: () => void exportChat(state, chat, format).catch(fail) })),
+  };
+}
+
 function chatMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskFn): MenuItem[] {
   const titleItem = regenerateTitleItem(state, chat, actions.fail);
+  const exportItem = exportChatItem(state, chat, actions.fail);
   const common: MenuItem[] = [
     {
       label: chat.pinned ? "Unpin" : "Pin",
@@ -1166,6 +1179,7 @@ function chatMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskF
   // A Main chat can be archived or deleted, never renamed: the bot's next visit makes a new one.
   if (chat.main) return [
     ...common,
+    ...(exportItem ? [exportItem] : []),
     { label: "Archive", icon: Archive, run: () => run(actions, api().setChatFlags(chat.id, { archived: true })) },
     "separator",
     {
@@ -1206,6 +1220,7 @@ function chatMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskF
         ),
     },
     ...(titleItem ? [titleItem] : []),
+    ...(exportItem ? [exportItem] : []),
     {
       label: chat.archived ? "Restore" : "Archive",
       icon: chat.archived ? ArchiveRestore : Archive,

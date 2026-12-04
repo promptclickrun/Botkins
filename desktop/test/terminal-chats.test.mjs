@@ -596,3 +596,72 @@ test("chats messages --json reports real inner tool names and never tool_call or
   ]);
 });
 
+
+test("chats export prints a transcript or writes it, in md, txt or csv, with --include-tools, --fork and --json", { skip }, async (t) => {
+  const { botkins, client, workspace, dir } = await service(t);
+  await client.call("bots.add", { name: "Nova" });
+  const { chatId } = await client.call("chat.open", "Nova");
+  const chat = workspace.chat(chatId);
+  chat.title = "Export me, \"please\"";
+  workspace.state.runs.unshift({ id: "run-x", chatId, title: "t", time: 1, status: "Done", detail: "", steps: [{ id: "s", name: "bash", label: "echo hi", status: "done", started: 1 }] });
+  chat.messages.push(
+    { role: "user", text: "Line one, with a comma\nand \"quotes\"", time: Date.UTC(2026, 11, 4, 9) },
+    { role: "assistant", text: "Thinking out loud", interim: true, runId: "run-x", time: Date.UTC(2026, 11, 4, 9, 1) },
+    { role: "assistant", text: "**Done.**", runId: "run-x", time: Date.UTC(2026, 11, 4, 9, 2) },
+  );
+
+  const md = await botkins(["chats", "export", chatId]);
+  assert.equal(md.exit, 0, md.err);
+  assert.match(md.out, /^# Export me, "please"\n\n- \*\*Bots:\*\* Nova\n/);
+  assert.match(md.out, /\n### Nova · Agent · 2026-12-04 [^\n]+\n\n\*\*Done\.\*\*\n/);
+  assert.ok(!md.out.includes("Thinking out loud"), "interim messages stay out");
+  assert.ok(!md.out.includes("echo hi"), "tools stay out by default");
+
+  const txt = await botkins(["chats", "export", "Export me", "--format", "txt", "--include-tools"]);
+  assert.equal(txt.exit, 0, txt.err);
+  assert.match(txt.out, /\] Nova \(Agent\):\nDone\.\n {2}\[tool\] bash: echo hi\n$/);
+
+  const csv = await botkins(["chats", "export", chatId, "--format", "csv"]);
+  assert.ok(csv.out.startsWith("\uFEFFindex,timestamp,role,speaker,text,attachments\r\n"));
+  assert.match(csv.out, /\r\n1,2026-12-04T[^,]+,Human,[^,]+,"Line one, with a comma\r\nand ""quotes""",\r\n2,/);
+
+  const data = (await botkins(["chats", "export", chatId, "--json"])).json();
+  assert.equal(data.count, 2);
+  assert.deepEqual(data.turns.map((turn) => [turn.role, turn.speaker === "Nova"]), [["Human", false], ["Agent", true]]);
+
+  const path = join(dir, "out.csv");
+  const saved = await botkins(["chats", "export", chatId, "--format", "csv", "--output", path]);
+  assert.equal(saved.exit, 0, saved.err);
+  assert.match(saved.out, /^Saved 2 messages of "Export me, \\"please\\"" to /);
+  assert.equal(readFileSync(path, "utf8"), csv.out);
+  // A file that is there already is replaced only with a yes.
+  const again = await botkins(["chats", "export", chatId, "--output", path]);
+  assert.notEqual(again.exit, 0);
+  assert.equal(readFileSync(path, "utf8"), csv.out);
+  assert.equal((await botkins(["chats", "export", chatId, "--output", path, "--yes"])).exit, 0);
+  assert.match(readFileSync(path, "utf8"), /^# Export me/);
+
+  // A Main chat: the active fork, or another by --fork.
+  const main = (await botkins(["chats", "list", "--json"])).json().find((entry) => entry.main);
+  const mainChat = workspace.chat(main.id);
+  mainChat.messages.push({ role: "user", text: "In the original", time: 5 }, { role: "assistant", text: "Hello there", time: 6 });
+  await client.call("chats.fork", main.id, 0, true);
+  workspace.chat(main.id).messages.push({ role: "assistant", text: "In the fork", time: 7 });
+  const forkView = (await botkins(["chats", "show", main.id, "--json"])).json();
+  assert.equal(forkView.forks.length, 2);
+  assert.match((await botkins(["chats", "export", main.id])).out, /In the fork/);
+  const original = await botkins(["chats", "export", main.id, "--fork", "Original"]);
+  assert.match(original.out, /Hello there/);
+  assert.doesNotMatch(original.out, /In the fork/);
+  assert.match(original.out, /- \*\*Fork:\*\* Original\n/);
+  const wrong = await botkins(["chats", "export", main.id, "--fork", "nope"]);
+  assert.notEqual(wrong.exit, 0);
+  assert.match(wrong.err, /no fork "nope"/);
+
+  const bad = await botkins(["chats", "export", chatId, "--format", "pdf"]);
+  assert.notEqual(bad.exit, 0);
+  assert.match(bad.err, /--format is md, txt or csv/);
+  const help = await botkins(["help", "chats", "--json"]);
+  const command = help.json().areas.find((entry) => entry.name === "chats").commands.find((entry) => entry.command === "chats export");
+  assert.deepEqual(command.options.map((option) => option.name).sort(), ["--format", "--output", "--include-tools", "--fork", "--yes"].sort());
+});

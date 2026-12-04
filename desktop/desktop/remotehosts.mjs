@@ -56,6 +56,7 @@ export const HERE = new Set([
   "copyText",
   "saveCardImage",
   "saveMessagePdf",
+  "saveChatExport",
   "showEmojiPanel",
   "artifactMessagePage",
   "artifactMedia",

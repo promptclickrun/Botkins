@@ -36,6 +36,7 @@ import {
   Square,
 } from "lucide-react";
 import { Button, Glass, Menu as GlisseMenu, type MenuEntry } from "glisse";
+import { CHAT_EXPORT_FORMATS, canExportChat, exportChat } from "./chatExport";
 import { type CompletionScroll, finalReplyIndex } from "./completionScroll";
 import { isSilentMessage } from "../desktop/link/silent-reply.mjs";
 import { collectReplyMediaAndSurfaces, interimCanvasPayload } from "./interimMedia";
@@ -198,6 +199,7 @@ function ChatOptions({
   invite,
   botSettings,
   exportMarkdown,
+  saved,
 }: {
   state: State;
   chat: Chat;
@@ -206,6 +208,8 @@ function ChatOptions({
   invite?: () => void;
   botSettings?: () => void;
   exportMarkdown?: () => void;
+  /** Says where an export was saved. */
+  saved?: (path: string) => void;
 }) {
   const item = regenerateTitleItem(state, chat, fail);
   const items: MenuEntry[] = [];
@@ -223,7 +227,16 @@ function ChatOptions({
     ...(pickModel ? [{ label: "Model and thinking…", icon: <BrainCircuit size={14} aria-hidden="true" />, onSelect: pickModel }] : []),
     ...(invite ? [{ label: "Invite…", icon: <UserPlus size={14} aria-hidden="true" />, onSelect: invite }] : []),
     ...(botSettings ? [{ label: "Bot settings", icon: <SlidersHorizontal size={14} aria-hidden="true" />, onSelect: botSettings }] : []),
-    ...(exportMarkdown ? [{ label: "Export as Markdown…", icon: <FileDown size={14} aria-hidden="true" />, onSelect: exportMarkdown }] : []),
+    // The transcript in three formats where the chat's computer lays them out ("chat-export-v1"); else the window's own Markdown.
+    ...(canExportChat(state, chat)
+      ? CHAT_EXPORT_FORMATS.map(({ format, label }) => ({
+          label: "Export as " + label + "…",
+          icon: <FileDown size={14} aria-hidden="true" />,
+          onSelect: () => void exportChat(state, chat, format).then((path) => path && saved?.(path)).catch(fail),
+        }))
+      : exportMarkdown
+        ? [{ label: "Export as Markdown…", icon: <FileDown size={14} aria-hidden="true" />, onSelect: exportMarkdown }]
+        : []),
   ];
   if (items.length && more.length) items.push("separator");
   items.push(...more);
@@ -1592,6 +1605,7 @@ function ChatViewBody({
             invite={!chat.main && peopleView ? () => setShowPeople(true) : undefined}
             botSettings={canManageAgents ? botSettings : undefined}
             exportMarkdown={chat.messages.length ? exportMarkdown : undefined}
+            saved={() => setNotice("Exported")}
           />
         </div>
       </div>

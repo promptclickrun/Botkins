@@ -23,6 +23,7 @@ import { isRoutineChat } from "./routine-chat.mjs";
 import { proactiveChats, proactivePatch, proactiveSees, proactiveStart } from "./proactive-rules.mjs";
 import { findMainChat, makeMainChat, migrateMainChats, changeMainContext, visibleChat } from "./main-chat.mjs";
 import { Failure } from "./tools.mjs";
+import { chatExport, exportOptions } from "./chat-export.mjs";
 import { setDataAtPointer, validateA2uiPatchDataPayload } from "./a2ui.mjs";
 import { PROTON_DOWNLOADS, PROTON_GUIDE } from "./proton-install.mjs";
 import { PINS, VERSION } from "./proton-pins.mjs";
@@ -1531,7 +1532,7 @@ export class MockBackend {
     // What this stand-in app supports itself, beyond the link's own list.
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
-    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "self-improvement-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
+    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "self-improvement-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
     this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1");
     // "project-jobs-v1": BOTKINS_DEV_JOBS=off is a computer from before jobs.
     if (process.env.BOTKINS_DEV_JOBS !== "off") this.capabilities.push("project-jobs-v1");
@@ -3083,6 +3084,20 @@ export class MockBackend {
       const opening = chat.messages.find((message) => message.role === "user" && message.text?.trim());
       if (!opening) throw new Error("Send a message before regenerating the title.");
       return (chat.title = opening.text.trim().replace(/\s+/g, " ").slice(0, 80));
+    },
+    // A chat's transcript ("chat-export-v1"), laid out by the same module as the app's. The link has
+    // already checked that the caller is in the chat; this checks it again, as the app does.
+    exportChatText(id, options) {
+      const chat = this.chat(id);
+      if (this.caller.id !== "owner" && chat.createdBy !== this.caller.id && !this.teamOf?.()?.chats?.[chat.id]?.includes(this.caller.id)) throw new Error("That chat belongs to the owner or another member.");
+      const members = new Map((this.teamOf?.()?.members ?? []).map((member) => [member.id, member.name]));
+      const file = chatExport(chat, {
+        ...exportOptions(options),
+        botName: (botId) => this.state.bots.find((bot) => bot.id === botId)?.name ?? "",
+        personName: (person) => (person === "owner" ? OWNER_NAME : members.get(person) ?? ""),
+        runs: this.state.runs.filter((run) => run.chatId === chat.id),
+      });
+      return { name: file.name, text: file.text };
     },
     deleteChat(id) {
       if (this.chat(id).main) throw new Error("Main chat stays with its bot.");

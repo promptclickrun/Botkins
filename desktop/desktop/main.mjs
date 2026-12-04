@@ -677,6 +677,21 @@ else
         await writeFile(filePath, pdf);
         return { saved: true, path: filePath };
       },
+      // A chat's transcript ("chat-export-v1"), saved on this computer whichever computer holds the chat:
+      // the window first asks that computer for the file (`exportChatText`), then this opens the save dialog.
+      saveChatExport: async (file) => {
+        const name = typeof file?.name === "string" ? file.name.replace(/[\\/:*?"<>|\0-\x1f]+/g, "-").slice(0, 120) : "";
+        const kind = { md: ["Markdown", "md"], txt: ["Plain text", "txt"], csv: ["CSV", "csv"] }[name.split(".").pop()];
+        if (!kind || typeof file.text !== "string" || file.text.length > 40_000_000) throw new Error("There is nothing to export.");
+        const filePath = await host.dialogs.save({
+          title: "Export chat",
+          defaultPath: join(host.paths.documents(), name),
+          filters: [{ name: kind[0], extensions: [kind[1]] }],
+        });
+        if (!filePath) return { saved: false };
+        await writeFile(filePath, file.text, "utf8");
+        return { saved: true, path: filePath };
+      },
       "link.pullRequests": (where, query) => runtime.link.prs.lookup(where, query),
       "link.pullRequest": (input) => runtime.link.prs.panel(input),
       "link.pullRequestDiff": (input) => runtime.link.prs.panel(input, true),

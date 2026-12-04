@@ -233,6 +233,7 @@ test("ChatList chip press with 300 chats commits chip selection before deferred 
     "./sectionMenus": { moveToSection: () => ({ id: "s", title: "Move" }), runSectionAction: () => {}, runSectionChoice: () => false, sectionActions: () => [] },
     "./sections": sectionsMod,
     "./titleActions": { regenerateTitle: () => {}, regenerateTitleAction: { id: "regen", title: "Regen" } },
+    "./exportActions": { canExport: () => false, exportA11yActions: () => [], exportChat: async () => {}, exportFormatOf: () => null, exportMenuAction: () => ({ id: "export", title: "Export" }) },
   });
 
   const origBoard = ChatBoardMod.ChatBoard;

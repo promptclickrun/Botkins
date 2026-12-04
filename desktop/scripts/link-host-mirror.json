@@ -23,6 +23,7 @@
     "browser.mjs",
     "cards.d.mts",
     "cards.mjs",
+    "chat-export.mjs",
     "chat-sections.mjs",
     "credentials.mjs",
     "crypto.mjs",
