@@ -18,7 +18,7 @@ import { activityLabel, type AvatarState, useChatActivity } from "@/state/hooks"
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { BotAvatar, Markdown, space, T, useTheme } from "@/ui";
-import { resolveAgentBubble } from "./agentBubble";
+import { bubbleFitsContent, resolveAgentBubble } from "./agentBubble";
 import { Aside } from "./Aside";
 import { workWidth } from "./bits";
 import { islandOn } from "./islandModel";
@@ -99,7 +99,7 @@ export function LiveTurn({ chatId, bot, group, bots, item }: { chatId: string; b
       <View
         style={{
           alignSelf: "flex-start",
-          maxWidth: "88%",
+          ...(bubbleFitsContent(text) ? { maxWidth: "88%" } : { width: "88%" }),
           borderRadius: 20,
           borderTopLeftRadius: 6,
           paddingHorizontal: 15,

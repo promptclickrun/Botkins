@@ -7,6 +7,7 @@ import { remoteArgs } from "../link-host/methods.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import {
   AGENT_BUBBLE_SWATCHES,
+  bubbleFitsContent,
   bubbleLabelFor,
   contrastInk,
   isValidHexColor,
@@ -82,6 +83,17 @@ test("contrastInk picks high-contrast foreground for light and dark colors and e
     const fg = contrastInk(swatch.hex);
     assert.ok(contrast(fg, swatch.hex) >= 4.5, `${swatch.name} (${swatch.hex}) contrast with ${fg} must be >= 4.5`);
   }
+});
+
+test("bubbleFitsContent shrinks only plain one-paragraph replies", () => {
+  assert.equal(bubbleFitsContent("Merged and deployed."), true);
+  assert.equal(bubbleFitsContent("See `main` at e5f9035."), true);
+  assert.equal(bubbleFitsContent("Merged and deployed.\n\n- **PR:** #18\n- **Deploy:** done"), false);
+  assert.equal(bubbleFitsContent("1. one\n2. two"), false);
+  assert.equal(bubbleFitsContent("| a | b |\n| - | - |\n| 1 | 2 |"), false);
+  assert.equal(bubbleFitsContent("```\ncode\n```"), false);
+  assert.equal(bubbleFitsContent("First.\n\nSecond."), false);
+  assert.equal(bubbleFitsContent("Short", true), false);
 });
 
 test("normalizeAgentBubbleColor and bubbleLabelFor format values cleanly", () => {
