@@ -1,0 +1,40 @@
+{
+  "note": "Hover reveals in src/**/*.css with no touch (`@media (hover: none)` / `(pointer: coarse)`) or no :focus-visible/:focus-within equivalent today. Written by `node scripts/check-touch-parity.mjs --update`. This list may only shrink.",
+  "violations": {
+    "src/agents.css .botnav-item:hover > .menu-button": [
+      "touch"
+    ],
+    "src/all.css .all-tile:hover .all-pin": [
+      "touch"
+    ],
+    "src/canvas.css article:hover .msg-actions": [
+      "touch"
+    ],
+    "src/markdown.css .chat-carousel-viewport:is(:hover, :focus-within) .chat-carousel-nav": [
+      "touch"
+    ],
+    "src/redo.css .sidecol .bots-col .botgroup:hover .botgroup-head .menu-button": [
+      "touch"
+    ],
+    "src/redo.css .wf-yours-row:hover .wf-yours-delete": [
+      "touch"
+    ],
+    "src/sidepane.css .pane-tab:hover .pane-tab-close": [
+      "touch",
+      "focus"
+    ],
+    "src/spaces.css .today-panel:hover > .panel-corner": [
+      "touch"
+    ],
+    "src/style.css .shell.collapsed > aside > nav button:hover .nav-label": [
+      "touch"
+    ],
+    "src/wiki.css .wiki-folder-row:hover .wiki-row-menu": [
+      "touch"
+    ],
+    "src/workflows.css .wf-steps-shell .wf-step-card:hover .wf-step-del": [
+      "touch",
+      "focus"
+    ]
+  }
+}

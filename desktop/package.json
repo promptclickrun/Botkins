@@ -25,7 +25,8 @@
     "test:runtime": "node test/hook-changed-args-live.mjs && node test/skill-allowed-tools-live.mjs && node test/bot-shell-live.mjs && node test/secure-request-live.mjs",
     "test:harness-parity": "node test/harness-parity-live.mjs",
     "link:sync": "node scripts/link-host-mirror.mjs",
-    "link:check": "node scripts/link-host-mirror.mjs --check"
+    "link:check": "node scripts/link-host-mirror.mjs --check",
+    "check:gates": "node scripts/check-contrast.mjs && node scripts/check-touch-parity.mjs && node scripts/check-layer-imports.mjs"
   },
   "build": {
     "appId": "app.botkins.desktop",
