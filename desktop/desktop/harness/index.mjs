@@ -106,8 +106,9 @@ export function planModel(provider, model) {
 
 /**
  * The plans as Pi is told of them (desktop/providers/pi/extension.mjs registers each): the name Pi
- * knows the connection by, and Pi's API for the gateway's path. The ChatGPT path takes the bot's
- * instructions as `instructions`, which Pi sends only when it isn't told to use a developer message.
+ * knows the connection by, and Pi's API for the gateway's path. Pi sends the bot's instructions on
+ * the ChatGPT path as a system message, and the gateway sends each on as a developer message
+ * (chatgpt.mjs planRequest).
  */
 // Pi keeps a conversation's prompt cache for an hour (Settings › Keep prompt cache longer, which
 // sets PI_CACHE_RETENTION) on a connection whose models don't say `supportsLongCacheRetention:

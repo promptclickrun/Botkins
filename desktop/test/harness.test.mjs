@@ -868,6 +868,10 @@ test("planRequest refuses a request with no instructions, and never writes any i
   assert.throws(() => planRequest({ input: [], instructions: "" }), refused);
   assert.deepEqual(planRequest({ input: [{ role: "user", content: "hi" }], instructions: "Mine." }).input[0], dev("Mine."));
   assert.deepEqual(planRequest({ input: [{ role: "system", content: "Theirs." }, { role: "user", content: "hi" }] }).input[0], dev("Theirs."));
+  assert.deepEqual(planRequest({ input: "hi", instructions: "Mine." }).input, [dev("Mine."), { role: "user", content: "hi" }], "string input becomes a user message after the prompt");
+  const kept = { type: "message", role: "developer", content: [{ type: "input_text", text: "Already." }] };
+  assert.deepEqual(planRequest({ input: [kept, { role: "user", content: "hi" }] }).input[0], kept, "a developer message already there counts and is left as it was");
+  assert.throws(() => planRequest({ input: [{ role: "system", content: "" }, { role: "user", content: "hi" }] }), refused, "an empty system message is no system prompt");
 });
 
 test("planRequest sends a function tool that doesn't say strict as not strict, and keeps what a tool does say", () => {
