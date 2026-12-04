@@ -107,13 +107,13 @@ export function useOptions(kind: "stt" | "tts" | "live", provider: string | null
     // Codex lists live voices (through the computer's app), as the phone shows them; it has nothing for speech in or out.
     if (!provider || provider === "device" || (provider === "codex" && kind !== "live")) return;
     // Azure's voices belong to a model ("" is the standard ones), so they are read again when the model changes.
-    (provider === "azure" && kind === "tts" && model !== undefined ? api.voiceOptions(kind, provider, model) : api.voiceOptions(kind, provider))
+    (provider === "azure" && kind !== "stt" && model !== undefined ? api.voiceOptions(kind, provider, model) : api.voiceOptions(kind, provider))
       .then((o) => live && setOptions(o))
       .catch((e) => live && setError(errorText(e)));
     return () => {
       live = false;
     };
-  }, [kind, provider, stamp, provider === "azure" && kind === "tts" ? model : undefined]);
+  }, [kind, provider, stamp, provider === "azure" && kind !== "stt" ? model : undefined]);
   return { options, error };
 }
 
@@ -246,6 +246,7 @@ const OTHER = "__other__";
 /** The words of typing a model or a voice that isn't listed (the phone says the same). */
 const OTHER_MODEL = { choice: "Other model…", title: "Other model", message: "Type the model's name, such as MAI-Transcribe-2. For Azure OpenAI audio, type the deployment's name." };
 const OTHER_VOICE = { choice: "Other voice…", title: "Other voice", message: "Type the voice's name, such as en-US-Harper:MAI-Voice-2.1." };
+const OTHER_LIVE_VOICE = { choice: "Other voice…", title: "Other voice", message: "Type the voice's name as your Azure deployment takes it, such as marin." };
 
 /**
  * A choice that also lets the person type what isn't listed. A provider that names its own default
@@ -329,7 +330,8 @@ export default function VoiceSettings({ state }: { state: State }) {
   const stamp = JSON.stringify(s?.providers ?? null);
   const stt = useOptions("stt", s?.stt.provider ?? null, stamp);
   const tts = useOptions("tts", s?.tts.provider ?? null, stamp, s?.tts.model ?? "");
-  const liveOptions = useOptions("live", s?.live.provider ?? null, stamp);
+  // Azure's live voices depend on the deployment (MAI-Realtime-1 lists none).
+  const liveOptions = useOptions("live", s?.live.provider ?? null, stamp, s?.live.model ?? "");
   // The providers whose saved key went with a change of address (the link keeps a key with the
   // address it was given for), until a key is saved for the new one.
   const [dropped, setDropped] = useState<VoiceKeyProvider[]>([]);
@@ -579,7 +581,19 @@ export default function VoiceSettings({ state }: { state: State }) {
         ) : (
           liveOptions.options.models.length > 0 && <Pick label="Model" value={s.live.model ?? ""} options={liveOptions.options.models} change={(model) => void change({ live: { model } }).catch(() => {})} />
         )}
-        {liveOptions.options.voices.length > 0 && (
+        {/* On Azure a voice may be typed: MAI-Realtime-1 publishes none, so it lists only Default. */}
+        {s.live.provider === "azure" ? (
+          <TypedPick
+            label="Voice"
+            value={s.live.voice ?? ""}
+            options={liveOptions.options.voices}
+            typing={OTHER_LIVE_VOICE}
+            change={(voice) => {
+              if (reading.key === "voice-live-sample") stopReading();
+              return change({ live: { voice } });
+            }}
+          />
+        ) : liveOptions.options.voices.length > 0 && (
           <Pick
             label="Voice"
             value={s.live.voice ?? ""}

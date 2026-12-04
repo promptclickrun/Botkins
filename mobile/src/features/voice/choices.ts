@@ -101,6 +101,7 @@ export const OTHER_MODEL: Typing = {
   message: "Type the model's name, such as MAI-Transcribe-2. For Azure OpenAI audio, type the deployment's name.",
   confirm: "Use",
 };
+export const OTHER_LIVE_VOICE: Typing = { choice: "Other voice…", title: "Other voice", message: "Type the voice's name as your Azure deployment takes it, such as marin.", confirm: "Use" };
 export const OTHER_VOICE: Typing = { choice: "Other voice…", title: "Other voice", message: "Type the voice's name, such as en-US-Harper:MAI-Voice-2.1.", confirm: "Use" };
 
 /** A list of choices with what is saved but not listed (a typed model), then the entry that lets the person type another. */

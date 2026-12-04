@@ -1072,8 +1072,11 @@ export class Voice {
     }
     if (provider === "azure") {
       const azure = this.data.providers.azure;
-      // Live voice speaks the OpenAI realtime protocol, whichever service the audio settings use.
-      if (kind === "live") return { models: AZURE_LIVE, voices: pick(OPENAI_LIVE_VOICES) };
+      // Live voice speaks the OpenAI realtime protocol, whichever service the audio settings use. The
+      // gpt-realtime deployments take the documented Azure OpenAI voices. MAI-Realtime-1 is a limited
+      // preview with no published voice list, so none is offered and a voice may be typed; any other
+      // typed deployment is a gpt-realtime one.
+      if (kind === "live") return { models: AZURE_LIVE, voices: /^MAI-/i.test(model || DEFAULTS.azureLive) ? [] : pick(OPENAI_LIVE_VOICES) };
       if (azure.kind === "openai") {
         const deployment = kind === "stt" ? azure.sttDeployment : azure.ttsDeployment;
         return { models: deployment ? [{ id: deployment, name: deployment }] : [], voices: kind === "tts" ? pick(AZURE_OPENAI_VOICES) : [] };
@@ -1165,7 +1168,11 @@ export class Voice {
     let session;
     if (choice === "codex") session = await this.liveCodex({ sdp, voice: who, instructions: prompt, tools: list, about });
     else if (choice === "openai") session = await this.liveOpenai({ sdp, model: model ?? DEFAULTS.openai.live, voice: who ?? DEFAULTS.openai.liveVoice, instructions: prompt, tools: list });
-    else if (choice === "azure") session = await this.liveAzure({ sdp, model: model ?? DEFAULTS.azureLive, voice: who ?? DEFAULTS.azureLiveVoice, instructions: prompt, tools: list });
+    else if (choice === "azure") {
+      const deployment = model ?? DEFAULTS.azureLive;
+      // MAI-Realtime-1 publishes no voice list, so with none chosen it speaks in its own default.
+      session = await this.liveAzure({ sdp, model: deployment, voice: who ?? (/^MAI-/i.test(deployment) ? undefined : DEFAULTS.azureLiveVoice), instructions: prompt, tools: list });
+    }
     else if (choice === "gemini") session = await this.liveGemini({ model: model ?? DEFAULTS.geminiLive, voice: who ?? DEFAULTS.geminiVoice, instructions: prompt, tools: list });
     else session = await this.liveEleven({ voice: who, instructions: prompt, tools: list, firstMessage });
     // Only the oldest sessions are forgotten when too many are open; a Codex one is ended first.
@@ -1297,7 +1304,7 @@ export class Voice {
     // The chosen language is a hint, so a silent turn can't be heard as another language.
     const { language } = this.data.stt;
     const transcription = { model: transcribe, ...(language && { language: language.split("-")[0].toLowerCase() }) };
-    const session = { type: "realtime", model, ...(instructions && { instructions }), output_modalities: ["audio"], audio: { input: { turn_detection: { type: "semantic_vad" }, transcription }, output: { voice } } };
+    const session = { type: "realtime", model, ...(instructions && { instructions }), output_modalities: ["audio"], audio: { input: { turn_detection: { type: "semantic_vad" }, transcription }, output: voice ? { voice } : {} } };
     if (socket) {
       session.audio.input.format = { type: "audio/pcm", rate: 24000 };
       session.audio.output.format = { type: "audio/pcm", rate: 24000 };
