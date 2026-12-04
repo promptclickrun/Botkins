@@ -6,6 +6,7 @@ export type Harness = NonNullable<Preferences["harness"]>;
 // The same choices, names and words as Settings › General › Harness on the computer.
 export const HARNESSES: { value: Harness; title: string; subtitle: string }[] = [
   { value: "pi", title: "Pi", subtitle: "Pi for every model and plan" },
+  { value: "botkins", title: "Botkins", subtitle: "Built-in harness for every model and plan" },
   { value: "provider", title: "Provider default", subtitle: "Codex for ChatGPT, Claude Code for Claude" },
   { value: "copilot", title: "Copilot SDK", subtitle: "One harness for every model and plan" },
   { value: "omp", title: "OMP", subtitle: "Enhanced Pi harness for every model and plan" },
@@ -19,7 +20,7 @@ export const harnessName = (value: Preferences["harness"]) => HARNESSES.find((ha
 export function harnessChoices(current: Preferences["harness"], programs: HarnessStatus[] | HarnessStatus | undefined) {
   const list = Array.isArray(programs) ? programs : programs ? [programs] : [];
   const known = new Set(list.map((program) => program.id));
-  return HARNESSES.filter((harness) => harness.value === "copilot" || harness.value === "provider" || known.has(harness.value) || current === harness.value);
+  return HARNESSES.filter((harness) => harness.value === "botkins" || harness.value === "copilot" || harness.value === "provider" || known.has(harness.value) || current === harness.value);
 }
 
 /**

@@ -20,8 +20,8 @@ const open = (t, settings) => {
   return new Workspace(dir, fakeClient().client, () => {});
 };
 
-test("the order is Pi, each provider's own, Copilot, OMP; Pi is the default", () => {
-  assert.deepEqual(HARNESSES, ["pi", "provider", "copilot", "omp"]);
+test("the order is Pi, Botkins, each provider's own, Copilot, OMP; Pi is the default", () => {
+  assert.deepEqual(HARNESSES, ["pi", "botkins", "provider", "copilot", "omp"]);
   assert.equal(DEFAULT_HARNESS, "pi");
 });
 
@@ -33,7 +33,7 @@ test("a new computer starts on Pi, not as a choice", (t) => {
 
 test("the old default saved without a choice moves to Pi; anything chosen stays", (t) => {
   assert.equal(open(t, { harness: "copilot" }).state.settings.harness, "pi", "the old default was not a choice");
-  for (const chosen of ["provider", "omp", "pi"]) {
+  for (const chosen of ["botkins", "provider", "omp", "pi"]) {
     const ws = open(t, { harness: chosen });
     assert.equal(ws.state.settings.harness, chosen);
     assert.equal(ws.state.settings.harnessPicked, true);
@@ -50,8 +50,8 @@ test("picking a harness marks it the person's own", () => {
 test("a default whose program isn't here gives way to the next; a choice never does", (t) => {
   const ws = open(t);
   ws.harness.missing.add("pi");
-  assert.equal(ws.harness.effective(), "provider", "no Pi here: each provider's own tool runs");
-  assert.equal(ws.snapshot().settings.harness, "provider", "and Settings shows that one");
+  assert.equal(ws.harness.effective(), "botkins", "no Pi here: built-in Botkins runs next");
+  assert.equal(ws.snapshot().settings.harness, "botkins", "and Settings shows that one");
   assert.equal(ws.state.settings.harness, "pi", "what is saved stays the default, for when Pi arrives");
   ws.state.settings.harnessPicked = true;
   assert.equal(ws.harness.effective(), "pi", "a choice is kept even without its program");

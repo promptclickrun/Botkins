@@ -4,7 +4,7 @@ import { requireHarnessBinary, withRuntime } from "./fixtures/parity-runtime.mjs
 import { boundaryCases } from "./fixtures/parity-boundaries.mjs";
 
 const harness = process.argv[2];
-assert.ok(["copilot", "pi", "omp"].includes(harness), "Specify one required lane: copilot, pi or omp");
+assert.ok(["copilot", "pi", "omp", "botkins"].includes(harness), "Specify one required lane: copilot, pi, omp or botkins");
 
 // Inspect the declarations at the model endpoint, not the registry used to build them.
 function offered(tools, name) {
@@ -31,7 +31,7 @@ test(`${harness}: discover and dispatch wiki and teammate tools, cold and prewar
   await withRuntime(harness, async ({ ws, chat, turn }) => {
     const provider = ws.providers.require(harness);
     const sessionId = chat.sessionId ?? chat.id;
-    const live = () => harness === "copilot" ? provider.pool.get(sessionId)?.sdk : provider.live.get(sessionId)?.rpc;
+    const live = () => harness === "copilot" ? provider.pool.get(sessionId)?.sdk : harness === "botkins" ? provider.live.get(sessionId)?.agentSession : provider.live.get(sessionId)?.rpc;
     for (const phase of ["cold", "warm"]) {
       let prewarmed;
       if (phase === "warm") {

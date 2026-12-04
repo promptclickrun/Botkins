@@ -1369,7 +1369,7 @@ const standIn = () => {
 const harness = (providers, choice = () => "copilot", gate = standIn()) => new Harness({ providers, choice, dir: root, bridge: null, gateway: gate });
 
 test("Pi is the usual choice, and a saved value that is not a harness is that choice", () => {
-  assert.deepEqual(HARNESSES, ["pi", "provider", "copilot", "omp"]);
+  assert.deepEqual(HARNESSES, ["pi", "botkins", "provider", "copilot", "omp"]);
   assert.equal(harnessField("copilot"), "copilot");
   assert.equal(harnessField("provider"), "provider");
   assert.equal(harnessField("pi"), "pi");

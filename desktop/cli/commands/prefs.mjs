@@ -72,7 +72,7 @@ const KEYS = [
   ["notifications.bots.ids", "id,id | none", "Bot IDs to notify for when notifications.bots.mode is only"],
   ["notifications.mutedBots", "id,id | none", "Bot IDs muted from reply and routine notifications"],
   ["access.allBots", "on | off", "Every bot can use every project"],
-  ["harness", "copilot | provider | pi | omp", "What runs a bot's turn (`botkins preferences harnesses` lists the choices)"],
+  ["harness", "pi | botkins | provider | copilot | omp", "What runs a bot's turn (`botkins preferences harnesses` lists the choices)"],
   ["background.keepRunning", "on | off", "For the desktop app's window (this host runs as a service)"],
   ["background.runAtStartup", "on | off", "For the desktop app's window (this host starts with `botkins service install`)"],
   ["sidebar.order", "Home, Today, Chats, Work, Projects, Tasks, Routines, Spaces, Wiki, Market, Activity, Usage", "The order of the places on the side menu"],

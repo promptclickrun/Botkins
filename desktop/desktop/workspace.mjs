@@ -3885,6 +3885,8 @@ export class Workspace {
     // Botkins' own note (a continuation) is not from the person, so no speaker is put in front of it.
     const { note, ...sent } = input;
     const prompt = note ? input.prompt : this.speakerPrompt(input.prompt, chat, run, task, { labelled: isGroup(chat) });
+    // Time to first token is measured from here, the same way on every harness (streamDelta).
+    task.sentAt ??= Date.now();
     // No time limit: the person stops a turn that runs too long, and a turn whose harness is gone ends by itself.
     return session.send({ ...sent, ...(prompt !== input.prompt && { prompt }) }, undefined, onReady);
   }
@@ -4437,6 +4439,10 @@ export class Workspace {
           }
         }
         this.artifactEvents.tool(chat, bot.id, run, event);
+        if ((event.type === "assistant.message_delta" || event.type === "assistant.reasoning_delta") && !event.agentId && task.sentAt && run.firstTokenMs === undefined) {
+          // The first text or thought of the run's first send: what a person waits for.
+          run.firstTokenMs = Date.now() - task.sentAt;
+        }
         if (event.type === "assistant.message_delta") {
           if (event.agentId) return;
           this.streamDelta(run, task, event.data);
