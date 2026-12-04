@@ -38,6 +38,7 @@ import { deviceCall } from "./device-call.mjs";
 import { PLUGINS, PLUGIN_STARTS, pluginHandlers } from "./plugins.mjs";
 import { templateForReader } from "./link/template-bundle.mjs";
 import { AGENT_TEMPLATES, MARKET_REFRESH } from "./plugin-catalog.mjs";
+import { uploadReferences } from "./upload-references.mjs";
 import { COMPOSIO_APPS, composioHandlers } from "./composio.mjs";
 import { MCP_APPS, mcpAppHandlers } from "./mcp-apps.mjs";
 import { CLAUDE_ARTIFACTS_CAPABILITY, CLAUDE_ARTIFACT_METHODS } from "./claude-artifacts.mjs";
@@ -1714,6 +1715,9 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
   const linkPort = validPort(linkOptions.port, 0) ? linkOptions.port : validPort(Number(env("LINK_PORT")), 1) ? Number(env("LINK_PORT")) : undefined;
   link = new LinkHost({
     dir: join(dataDir, "link"),
+    // Old phone uploads are removed only when no chat still names them (upload-references.mjs).
+    uploadReferences: (paths) =>
+      workspace?.state ? uploadReferences(paths, { dbFile: workspace.sqlite ? workspace.dbFile : null, chats: () => workspace.state.chats }) : Promise.reject(new Error("the workspace isn't open")),
     botkins: botkinRenderer(undefined, downloadedFaces(dataDir).source),
     credentialGrants,
     // A trial run finds the password managers' tools only in the folders BOTKINS_TOOL_PATH names
