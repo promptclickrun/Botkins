@@ -16,7 +16,7 @@ function revisionOf(voice: VoiceSettings | undefined, provider: string) {
 /** undefined while loading; an empty list when the provider has none or the computer couldn't say. */
 export function useVoiceOptions(kind: "stt" | "tts" | "live", provider: string | null | undefined, voice: VoiceSettings | undefined, model?: string): VoiceOptions | undefined {
   // Azure's voices belong to a model ("" is the standard ones), so the list is asked again when the model changes.
-  const wanted = provider === "azure" && kind === "tts" ? (model ?? "") : undefined;
+  const wanted = provider === "azure" && (kind === "tts" || kind === "live") ? (model ?? "") : undefined;
   const key = provider && voice && provider !== "device" ? kind + ":" + provider + ":" + (wanted ?? "") + ":" + revisionOf(voice, provider) : null;
   const [loaded, setLoaded] = useState<{ key: string; options: VoiceOptions } | null>(null);
   useEffect(() => {

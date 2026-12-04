@@ -7,7 +7,7 @@ import { View } from "react-native";
 import type { LiveProvider } from "@/link/types";
 import { useOnline } from "@/state/hooks";
 import { Button, Group, Label, Loading, Page, Row, Segmented } from "@/ui";
-import { LIVE_PROVIDERS, missing, OTHER_MODEL, providerName } from "../choices";
+import { LIVE_PROVIDERS, missing, OTHER_LIVE_VOICE, OTHER_MODEL, providerName } from "../choices";
 import { planFor } from "../live/index";
 import { duplexAudio, webrtcModule } from "../native";
 import { useVoiceOptions } from "../options";
@@ -31,7 +31,8 @@ export default function LiveVoice() {
   const playing = useSpeakingNow((state) => state.id === LIVE_SAMPLE_ID);
   const [openSheet, sheet] = useProviderSheet(voice);
   const provider = voice?.live.provider ?? null;
-  const options = useVoiceOptions("live", provider, voice);
+  // Azure's live voices depend on the deployment (MAI-Realtime-1 lists none), so they are asked again when it changes.
+  const options = useVoiceOptions("live", provider, voice, voice?.live.model);
 
   useEffect(() => () => {
     if (useSpeakingNow.getState().id === LIVE_SAMPLE_ID) stopSpeech();
@@ -72,7 +73,19 @@ export default function LiveVoice() {
         ) : (
           !!provider && !!options?.models.length && <Choice title="Model" value={voice.live.model ?? ""} options={withDefault(options.models)} onChange={(model) => save({ live: { model: model || undefined } })} />
         )}
-        {!!provider && !!options?.voices.length && (
+        {/* On Azure a voice may be typed: MAI-Realtime-1 publishes none, so it lists only Default. */}
+        {provider === "azure" ? (
+          <TypedChoice
+            title="Voice"
+            value={voice.live.voice ?? ""}
+            items={withDefault(options?.voices ?? [])}
+            typing={OTHER_LIVE_VOICE}
+            onChange={(next) => {
+              stopLiveSample();
+              save({ live: { voice: next || undefined } });
+            }}
+          />
+        ) : !!provider && !!options?.voices.length && (
           <Choice
             title="Voice"
             value={voice.live.voice ?? ""}

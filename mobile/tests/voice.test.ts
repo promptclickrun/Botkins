@@ -1686,12 +1686,17 @@ test("options: a MAI model the voice list doesn't have gets the documented voice
   voice.set({ tts: { provider: "azure", model: "MAI-Voice-2.1-Flash", voice: ids[0] } });
 });
 
-test("options: Azure live voice offers the realtime models and the OpenAI voices, and asks nobody", async () => {
+test("options: Azure live voice offers the realtime models, the Azure OpenAI voices for gpt-realtime, none for MAI, and asks nobody", async () => {
   const { voice, net } = make();
   voice.set({ providers: { azure: SPEECH } });
   const live = await voice.options("live", "azure");
   assert.deepEqual(live.models.map((m: any) => m.id), ["MAI-Realtime-1", "gpt-realtime", "gpt-realtime-mini"]);
-  assert.ok(live.voices.some((v: any) => v.id === "marin"));
+  // MAI-Realtime-1 is the default and publishes no voices: none is offered, so none is guessed.
+  assert.deepEqual(live.voices, []);
+  assert.deepEqual((await voice.options("live", "azure", "MAI-Realtime-1")).voices, []);
+  const gpt = await voice.options("live", "azure", "gpt-realtime");
+  assert.deepEqual(gpt.voices.map((v: any) => v.id), ["alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse", "marin", "cedar"]);
+  assert.ok((await voice.options("live", "azure", "my-realtime-deployment")).voices.some((v: any) => v.id === "marin"));
   voice.set({ providers: { azure: { kind: "openai" } } });
   assert.deepEqual((await voice.options("live", "azure")).models.length, 3);
   assert.equal(net.seen.length, 0);
@@ -1715,7 +1720,10 @@ test("live on Azure over WebRTC: the computer posts the offer to the resource wi
   const sent = JSON.parse(String(form.get("session")));
   assert.equal(sent.type, "realtime");
   assert.equal(sent.model, "MAI-Realtime-1", "the default is the MAI realtime deployment");
-  assert.equal(sent.audio.output.voice, "marin");
+  assert.equal(sent.audio.output.voice, undefined, "MAI-Realtime-1 publishes no voices, so with none chosen it speaks in its own");
+  voice.set({ live: { model: "gpt-realtime" } });
+  await voice.live({ sdp: OFFER });
+  assert.equal(JSON.parse(String((net.last().body as FormData).get("session"))).audio.output.voice, "marin", "gpt-realtime falls back to marin");
   assert.equal(sent.instructions, "Be brief.");
   assert.equal(sent.tools.length, 2);
   assert.equal(JSON.stringify(session).includes(AZURE_KEY), false);
