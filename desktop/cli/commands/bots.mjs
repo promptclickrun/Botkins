@@ -2,7 +2,7 @@
 // `botsCommands` maps a top-level word to a group `{ summary, commands }`. A group whose word is there
 // already (`bots`, `routines`, `providers`, …) gets these commands added to its own.
 //
-// Here: `botkins bots duplicate|order|primary|flags|memory|learning|sections|import` and `botkins templates`.
+// Here: `botkins bots duplicate|order|primary|flags|memory|learning|sections|import|export|import-file` and `botkins templates`.
 //
 // Three rules hold in this file:
 //  - A long text (a bot's memory, a template) comes from `--file <path>`, or `-` for standard
@@ -12,7 +12,7 @@
 //  - A text that is shown has each character that hides or turns text written as its number
 //    (`safe`). `--json` gives the text as it is.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 import { CliError, EXIT, table, usage } from "../output.mjs";
 import { confirm, readAll } from "./input.mjs";
 import { safe, shellWord } from "./tools.mjs";
@@ -122,6 +122,40 @@ async function readTemplate(context, ref) {
     return call(context, "templates.market", ref, 2);
   }
 }
+
+const cadenceWords = (cadence) => {
+  const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  if (cadence.kind === "custom") return "cron " + safe(cadence.cron);
+  if (cadence.kind === "once") return safe(cadence.date) + " at " + safe(cadence.time);
+  return (cadence.kind === "weekly" ? cadence.days.map((day) => days[day]).join(", ") : cadence.kind === "weekdays" ? "Weekdays" : "Daily") + " at " + safe(cadence.time);
+};
+
+/** What `bots import-file` shows before it makes the bot: the words that will steer it, and each script in full. */
+const agentFileText = (found) =>
+  [
+    "This file makes a new bot. Its words steer the bot:",
+    "",
+    "  " + named(found.name) + (found.renamed ? " (a bot has the file's name, so this one gets a number)" : ""),
+    "      Role: " + named(found.role),
+    ...(found.summary ? ["      About: " + named(found.summary)] : []),
+    ...(found.model ? ["      Model: " + named(found.model)] : []),
+    ...(found.skills.length ? ["      Skills of its own: " + found.skills.map(named).join(", ")] : []),
+    ...(found.profileFiles.length ? ["      Profile files: " + found.profileFiles.join(", ") + (found.userProfile ? " (USER.md describes the person who exported it)" : "")] : []),
+    ...(found.memory ? ["      Memory: yes"] : []),
+    ...(found.mcpServers.length ? ["      MCP servers it uses: " + found.mcpServers.map(named).join(", ")] : []),
+    "      Projects: " + (found.projects.all ? "all" : found.projects.names.length ? found.projects.names.map(named).join(", ") : "none"),
+    "      Instructions (" + count(found.instructions.length, "character") + "):",
+    indent(found.instructions, "        "),
+    ...found.routines.flatMap((routine) => ["", "Paused routine: " + named(routine.name), "  " + cadenceWords(routine.cadence), ...(routine.script ? ["  Script (runs on this computer, outside any sandbox):", indent(routine.script, "    ")] : [])]),
+    ...unmappedLines(found.unmapped),
+    ...(found.harnessDiffers ? ["", "It was made on a computer whose harness is " + named(found.harnessDiffers.file) + ". Here it is " + named(found.harnessDiffers.here) + "."] : []),
+  ].join("\n");
+
+const unmappedLines = (unmapped) => [
+  ...(unmapped.mcpServers.length ? ["", "Not on this computer, so the bot goes without them: MCP servers " + unmapped.mcpServers.map(named).join(", ") + "."] : []),
+  ...(unmapped.projects.length ? ["", "No project here has these names, so the bot isn't given them: " + unmapped.projects.map(named).join(", ") + "."] : []),
+  ...(unmapped.catalogSkills.length ? ["", "Marketplace skills to install yourself (`botkins marketplace`): " + unmapped.catalogSkills.map(named).join(", ") + "."] : []),
+];
 
 const templateText = (template) =>
   [
@@ -442,6 +476,76 @@ export const botsCommands = {
           show(context, ["This makes " + (fresh.length === 1 ? "a bot" : count(fresh.length, "bot")) + " from " + (fresh.length === 1 ? "this agent" : "these agents") + ". Their instructions are words from elsewhere, and they steer the bot:", "", ...agentBlock(fresh), ...(skipped.length ? ["", "Left out, because it is a bot already: " + skipped.map(named).join(", ") + "."] : [])].join("\n"));
           if (!(await confirm(context, "Make " + (fresh.length === 1 ? "this bot" : "these " + count(fresh.length, "bot")) + "?"))) return EXIT.failed;
           context.print(await call(context, "bots.import", context.args), (done) => (done.added.length ? "Added " + done.added.map((bot) => named(bot.name)).join(", ") + "." : "Nothing was added.") + (done.skipped.length ? " Left out: " + done.skipped.map(named).join(", ") + " (a bot already)." : ""));
+        },
+      },
+      export: {
+        summary: "Write a bot as a portable agent file, to import on another computer",
+        usage: "botkins bots export <bot> [--output <file>] [--include-memory] [--include-routines] [--include-scripts] [--no-user-profile] [--format bundle|json] [--yes]",
+        options: {
+          output: { type: "string", value: "file", about: "Write the file here. \"-\" prints it. Without it, <bot-name>.botkins-agent.json in this folder" },
+          "include-memory": { type: "boolean", about: "Add the bot's memory (MEMORY.md)" },
+          "include-routines": { type: "boolean", about: "Add the bot's routines: name, cadence, instructions and where results go. Not their scripts" },
+          "include-scripts": { type: "boolean", about: "With --include-routines, add routine scripts too. A script runs on the computer that imports it, outside any sandbox" },
+          "no-user-profile": { type: "boolean", about: "Leave out USER.md, which describes you" },
+          format: { type: "string", value: "bundle|json", about: "bundle (the default) is the whole bot. json is a plain template file, as `botkins templates export` writes it" },
+          ...YES,
+        },
+        details: [
+          "The file holds the bot's name, role, about text, look, instructions, model, its IDENTITY.md, AGENTS.md and USER.md, its tool settings, its own skills (by their text), marketplace skills (by name and version), the names of the MCP servers it uses and the names of the projects it may use.",
+          "It never holds a credential or its id, a key or token, a sign-in or connection, a chat, a device or pairing, or a path of this computer: paths and text shaped like a key are taken out, and the export stops if a saved credential's value is in the bot's words. Skills the bot learned by itself stay here.",
+          "USER.md describes you. It is in the file unless you give --no-user-profile: read the file before you share it.",
+          "Bring it in on another computer with `botkins bots import-file <file>`. An existing file is replaced only after a yes.",
+        ].join("\n"),
+        async run(context) {
+          const ref = one(context, "Name the bot (its name or id).");
+          const o = context.options;
+          if (o["include-scripts"] && !o["include-routines"]) throw usage("--include-scripts goes with --include-routines.");
+          if (o.format !== undefined && !["bundle", "json"].includes(o.format)) throw usage("--format is bundle or json.");
+          if (o.format === "json" && (o["include-memory"] || o["include-routines"] || o["no-user-profile"])) throw usage("--format json is a plain template: it has no memory, routines or profile files.");
+          const file = await call(context, "bots.export", ref, {
+            memory: o["include-memory"] === true,
+            routines: o["include-routines"] === true,
+            scripts: o["include-scripts"] === true,
+            userProfile: o["no-user-profile"] !== true,
+            ...(o.format !== undefined && { format: o.format }),
+          });
+          for (const line of file.warnings) show(context, "Note: " + safe(line));
+          if (o.output === "-") return void context.stdout.write(file.text);
+          const path = o.output ?? join(context.cwd, file.file);
+          if (existsSync(path) && !(await confirm(context, "Replace the file " + JSON.stringify(safe(path)) + "?"))) return EXIT.failed;
+          try {
+            writeFileSync(path, file.text, { mode: 0o600 });
+          } catch (error) {
+            throw new CliError("The file " + path + " can't be written: " + error.message);
+          }
+          context.print({ name: file.name, path, warnings: file.warnings }, () => "Wrote " + named(file.name) + " to " + safe(path) + ". Bring it in on another computer with `botkins bots import-file " + shellWord(path, "<file>") + "`.");
+        },
+      },
+      "import-file": {
+        summary: "Make a new bot from an agent file that `botkins bots export` wrote",
+        usage: "botkins bots import-file <file> [--name <text>] [--yes]",
+        options: { name: { type: "string", value: "text", about: "The new bot's name (the file's without it)" }, ...YES },
+        details: [
+          "\"-\" reads standard input. A plain template file (`botkins templates export`) works too.",
+          "This always makes a new bot and never changes one you have. When a bot has the name already, the new one gets a number (\"Scout 2\"). Its routines come in paused: turn them on with `botkins routines resume`.",
+          "The file holds someone's words, and they steer the bot. So the command shows the bot's role, model, instructions, routines and each routine script in full first, and asks. With no terminal, or with the file on standard input, it needs --yes. A routine script runs on this computer outside any sandbox.",
+          "MCP servers and projects are matched by name. What this computer doesn't have, and marketplace skills to install, are listed after.",
+        ].join("\n"),
+        async run(context) {
+          const path = one(context, "Name the agent file, or - for standard input.");
+          stdinMeansYes(context, path);
+          const file = { ...(path !== "-" && { name: basename(path) }), text: await textFrom(context, path, "file") };
+          const name = context.options.name ?? null;
+          const found = await call(context, "bots.importFile.preview", file, name);
+          show(context, agentFileText(found));
+          if (found.routines.some((routine) => routine.script)) show(context, "\nThe scripts above run on this computer, outside any sandbox, when you turn their routines on.");
+          if (!(await confirm(context, "Make this bot?"))) return EXIT.failed;
+          const made = await call(context, "bots.importFile", file, name, { agreed: true });
+          context.print(made, (done) =>
+            ["Added " + named(done.name) + "." + (done.report.routines?.length ? " Its " + count(done.report.routines.length, "routine") + " are paused." : ""),
+              ...(done.report.skipped.length ? ["Left out: " + done.report.skipped.map(safe).join("; ") + "."] : []),
+              ...unmappedLines(done.report.unmapped).filter(Boolean),
+              "Talk to it with `botkins chat " + botWord(done.name) + "`."].join("\n"));
         },
       },
     },

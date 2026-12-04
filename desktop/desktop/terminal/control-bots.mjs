@@ -6,7 +6,8 @@
 //  - a bot's copy, order, primary place, flags (pinned, hidden, teamwork, section) and memory,
 //  - the sections that group the bots,
 //  - the agents that a model provider already has, which can become bots,
-//  - bot templates: save, list, rename, remove, and the text of a template file in and out.
+//  - bot templates: save, list, rename, remove, and the text of a template file in and out,
+//  - a whole bot as a portable agent file, out (`bots.export`) and in as a new bot (`bots.importFile`).
 //
 // A bot's memory, an agent's instructions and a template's text are words that steer a bot. They
 // come out and go in as they are (the command line shows them before a change that brings in
@@ -14,6 +15,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { templateForReader } from "../link/template-bundle.mjs";
 import { parseTemplateFile } from "../../desktop/templates.mjs";
+import { exportAgent, importAgent, previewAgent, previewView } from "../bot-export.mjs";
 import { defaultBotProactive } from "../proactive-settings.mjs";
 import { personName } from "../team-turn.mjs";
 import { ControlError } from "./socket.mjs";
@@ -306,6 +308,50 @@ export function botsApi({ workspace, handlers, bot }) {
       };
     },
 
+    // ── A bot as a portable agent file (desktop/bot-export.mjs) ──
+    /**
+     * A bot as the text of an agent file: { name, file, text, warnings }. Options: { memory, routines, scripts,
+     * userProfile, format }. Nothing from the vault, no connection id and no path of this computer is in it.
+     */
+    "bots.export": ([ref, options = {}]) => {
+      const found = bot(ref);
+      if (!options || typeof options !== "object" || Array.isArray(options)) throw new ControlError("Give the export's options as an object.", "BAD_ARGUMENT");
+      try {
+        return exportAgent(workspace, found.id, {
+          memory: options.memory === true,
+          routines: options.routines === true,
+          scripts: options.scripts === true,
+          userProfile: options.userProfile !== false,
+          ...(options.format !== undefined && { format: options.format }),
+        });
+      } catch (error) {
+        throw new ControlError(error.message, "BAD_ARGUMENT");
+      }
+    },
+    /** What an agent file would make, before anything is made: { name?, text } and an optional bot name. */
+    "bots.importFile.preview": ([file, name]) => {
+      const text = agentText(file);
+      try {
+        return previewView(previewAgent(workspace, text, { name: name ?? undefined }));
+      } catch (error) {
+        throw new ControlError(error.message, "BAD_ARGUMENT");
+      }
+    },
+    /**
+     * Makes a new bot from an agent file: { name?, text }. Never changes a bot that exists; a taken name
+     * gets a number. Routines come in paused. A file with routine scripts needs `{ agreed: true }` as the
+     * third argument: the caller showed the person each script, which runs on this computer, and got a yes.
+     */
+    async "bots.importFile"([file, name, mark]) {
+      const text = agentText(file);
+      try {
+        const made = await importAgent(workspace, text, { name: name ?? undefined, scripts: mark?.agreed === true });
+        return { ...placeView(bot(made.id)), renamed: made.renamed, report: made.report };
+      } catch (error) {
+        throw new ControlError(error.message, /scripts/.test(error.message) ? "NEEDS_YES" : "BAD_ARGUMENT");
+      }
+    },
+
     // ── Templates ──
     "templates.list": () => templates().map(templateView),
     "templates.get": ([ref, options]) => templateWhole(template(ref, options?.exact === true)),
@@ -365,6 +411,12 @@ export function botsApi({ workspace, handlers, bot }) {
       return templateWhole(template(id));
     },
   };
+}
+
+/** An agent file's text, as the command line sends it: { name?, text }. */
+function agentText(file) {
+  if (!file || typeof file !== "object" || typeof file.text !== "string") throw new ControlError("Give the file's text.", "BAD_ARGUMENT");
+  return file.text;
 }
 
 /** A file as the command line sends it: { name?, text }. Its text is read as the app reads a template file. */

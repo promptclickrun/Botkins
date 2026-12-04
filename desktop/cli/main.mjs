@@ -141,6 +141,8 @@ export async function main(argv, io = {}) {
       stdin,
       stdout,
       stderr,
+      // The folder a command writes a file to when it is given none (`bots export`).
+      cwd: io.cwd ?? process.cwd(),
       version: version(),
       color: paint(stdout, env),
       client: io.client ?? controlClient(paths.socket, path[0] === "pi" && path[1] === "install" ? { timeout: 150_000 } : undefined),

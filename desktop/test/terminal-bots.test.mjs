@@ -530,7 +530,7 @@ test("`botkins help --json` lists the new commands, and says which ones ask", as
   assert.deepEqual(bots.find((entry) => entry.command === "bots flags").options.map((option) => option.name), ["--pin", "--unpin", "--hide", "--show", "--teamwork", "--no-teamwork", "--section", "--no-section"]);
   assert.deepEqual(bots.find((entry) => entry.command === "bots memory").arguments, [{ name: "bot", required: true }]);
   assert.deepEqual(bots.find((entry) => entry.command === "bots import").arguments, [{ name: "agent", required: false, many: true }]);
-  assert.deepEqual(bots.filter((entry) => entry.asks).map((entry) => entry.command).filter((name) => /memory|sections|import/.test(name)).sort(), ["bots import", "bots memory", "bots sections remove"]);
+  assert.deepEqual(bots.filter((entry) => entry.asks).map((entry) => entry.command).filter((name) => /memory|sections|import/.test(name)).sort(), ["bots import", "bots import-file", "bots memory", "bots sections remove"]);
   out = "";
   assert.equal(await main(["help", "templates", "--json"], io), 0);
   const templates = JSON.parse(out).areas[0].commands;
