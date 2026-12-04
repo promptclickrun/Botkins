@@ -12,6 +12,12 @@ import { ProviderSheet } from "../ProviderSheet";
 import { type SheetProvider, setupFor } from "./summary";
 import { DEFAULT_WORKING_LEVEL, WORKING_LEVEL_NAMES, WORKING_LEVELS, WORKING_SOUND_CAPABILITY, type WorkingLevel } from "../workingSound";
 import { usePart } from "@/state/hooks";
+import type { PhoneUse } from "../phone/catalog";
+import { useLocalPicks } from "../phone/hooks";
+import { router } from "expo-router";
+
+// LocalModel.tsx imports this file, so its openLocalModels is not imported back.
+const openLocalModels = () => router.push("/settings/voice/models" as never);
 
 export type Option = { value: string; label: string; subtitle?: string };
 
@@ -57,6 +63,28 @@ export function TypedChoice({ title, subtitle, items, value, typing, onChange, d
       />
       {prompt.node}
     </>
+  );
+}
+
+/**
+ * The Model row when the provider is Local models: every model installed on this phone or on the
+ * computer, each saying where it runs. A phone model is this phone's own choice for every bot; a
+ * computer model is saved on the computer. With none installed, a row that opens Local models.
+ */
+export function LocalModelChoice({ use, voice }: { use: PhoneUse; voice: VoiceSettings | undefined }) {
+  const section = use === "reading" ? voice?.tts : voice?.stt;
+  const { picks, value, pick } = useLocalPicks(use, voice?.providers.local.models, section?.model);
+  if (!picks.length) return <Row title="Model" value="Install one" chevron onPress={openLocalModels} />;
+  return (
+    <Choice
+      title="Model"
+      value={value}
+      options={picks}
+      onChange={(next) => {
+        const hostModel = pick(next);
+        if (hostModel !== undefined) save(use === "reading" ? { tts: { model: hostModel, voice: "" } } : { stt: { model: hostModel } });
+      }}
+    />
   );
 }
 

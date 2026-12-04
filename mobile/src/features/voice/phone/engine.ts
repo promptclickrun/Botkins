@@ -5,6 +5,7 @@
 import { create } from "zustand";
 import { PhoneSpeech } from "../../../../modules/botkins-speech";
 import { useApp } from "@/state/store";
+import { setPhoneHasLocal } from "../choices";
 import { fitsPhone, installPlan, PHONE_MODELS, type PhoneModel, phoneModel, type PhoneUse } from "./catalog";
 import { choiceFor, resolveRun, type RunPlan, useRunChoices } from "./runLocation";
 
@@ -33,6 +34,8 @@ function readInstalled(): Installed {
 
 export const refreshPhoneModels = () => usePhoneModels.setState({ installed: readInstalled() });
 export const phoneInstalled = (id: string) => !!usePhoneModels.getState().installed[id];
+
+setPhoneHasLocal((kind) => phoneModelsHere().some((model) => model.kind === kind && phoneInstalled(model.id)));
 
 PhoneSpeech?.addListener("progress", ({ id, received, total }) => {
   const model = PHONE_MODELS.find((item) => item.storeId === id);

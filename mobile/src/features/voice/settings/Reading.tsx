@@ -13,7 +13,7 @@ import { useVoiceOptions } from "../options";
 import { setPhoneVoice, usePhoneVoice } from "../prefs";
 import { useVoiceSettings, useVoiceSupported } from "../state";
 import { type PhoneVoice, phoneLanguage, phoneVoices, speakText, stopSpeech, useSpeakingNow } from "../tts";
-import { Choice, Note, type Option, providerOptions, save, SetupRow, speedLabel, TypedChoice, useProviderSheet, useSpeed, withDefault, WorkingChoice } from "./shared";
+import { Choice, LocalModelChoice, Note, type Option, providerOptions, save, SetupRow, speedLabel, TypedChoice, useProviderSheet, useSpeed, withDefault, WorkingChoice } from "./shared";
 
 const SAMPLE = "Hi, I'm your Botkin. This is how I sound.";
 const SAMPLE_ID = "voice-sample";
@@ -33,6 +33,7 @@ export default function Reading() {
   const onPhone = provider === "device";
   const options = useVoiceOptions("tts", provider, voice, voice?.tts.model);
   const azure = provider === "azure";
+  const local = provider === "local";
   const lack = voice ? missing("tts", provider, voice) : null;
   const phone = usePhoneVoice();
   const readAloud = useChatPrefs((prefs) => prefs.readAloud);
@@ -68,7 +69,9 @@ export default function Reading() {
             disabled={!voice}
           />
           {/* Azure's voices belong to its model, so a new model clears the voice and the voices below are reloaded for it. */}
-          {azure ? (
+          {local ? (
+            <LocalModelChoice use="reading" voice={voice} />
+          ) : azure ? (
             <TypedChoice title="Model" value={voice?.tts.model ?? ""} items={withDefault(options?.models ?? [])} typing={OTHER_MODEL} onChange={(model) => save({ tts: { model, voice: "" } })} />
           ) : (
             !onPhone && !!options?.models.length && <Choice title="Model" value={voice?.tts.model ?? ""} options={withDefault(options.models)} onChange={(model) => save({ tts: { model: model || undefined } })} />

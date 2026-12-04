@@ -13,7 +13,7 @@ const NAMES: Record<string, string> = {
   elevenlabs: "ElevenLabs",
   gemini: "Gemini",
   custom: "Your own server",
-  local: "On your computer",
+  local: "Local models",
   codex: "ChatGPT sign-in",
 };
 export const providerName = (provider: string) => NAMES[provider] ?? provider;
@@ -22,6 +22,11 @@ export const providerName = (provider: string) => NAMES[provider] ?? provider;
 export const markOf = (provider: string): string | undefined => (provider === "codex" ? "openai" : provider === "device" || provider === "local" || provider === "custom" ? undefined : provider);
 
 type Kind = "stt" | "tts" | "live";
+
+// Whether this phone has a local model installed for reading (tts) or dictation (stt). The phone's
+// engine (phone/engine.ts) sets it; it stays false where the engine isn't built in, and in tests.
+let phoneHasLocal: (kind: "stt" | "tts") => boolean = () => false;
+export const setPhoneHasLocal = (check: (kind: "stt" | "tts") => boolean) => void (phoneHasLocal = check);
 
 /** One line on what a provider still needs before it can work, or null when it is ready. */
 export function missing(kind: Kind, provider: string, voice: VoiceSettings): string | null {
@@ -49,8 +54,10 @@ export function missing(kind: Kind, provider: string, voice: VoiceSettings): str
     case "custom":
       return p.custom.baseUrl ? null : "Needs your server's address";
     case "local": {
+      // A model installed on this phone is enough: it runs here with nothing on the computer.
+      if (kind !== "live" && phoneHasLocal(kind)) return null;
       if (!p.local.available) return "Not available on this computer";
-      return p.local.models.some((model) => model.installed && model.kind === kind) ? null : "Install a model on your computer";
+      return p.local.models.some((model) => model.installed && model.kind === kind) ? null : "Install a model in Local models";
     }
     case "codex":
       if (!p.codex.available) return "Not available on this computer";
