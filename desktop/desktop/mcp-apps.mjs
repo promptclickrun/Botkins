@@ -26,7 +26,8 @@
 //     and the tool's name, puts a Connect card in the chat for each app it started connecting
 //     (desktop/connects.mjs) and tells the model so, without the sign-in page.
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { writeAtomic } from "./atomic-write.mjs";
 import { join } from "node:path";
 import { Client, SSEClientTransport, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -318,8 +319,7 @@ export class McpApps {
     this.known[server.id] = { key: serverKey(server), views };
     try {
       mkdirSync(this.ws.dir, { recursive: true });
-      writeFileSync(this.file + ".tmp", JSON.stringify(this.known), { mode: 0o600 });
-      renameSync(this.file + ".tmp", this.file);
+      writeAtomic(this.file, JSON.stringify(this.known));
     } catch {
       // Discovery runs again on the next start.
     }

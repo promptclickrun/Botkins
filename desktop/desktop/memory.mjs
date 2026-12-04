@@ -2,7 +2,8 @@
 // The bot reads it at the start of every conversation (it is part of its instructions) and
 // changes it with memory_save and memory_forget. The person can read and edit it on the bot's page.
 // It belongs to Botkins, not to a model provider, so it works the same with any of them.
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { writeAtomic } from "./atomic-write.mjs";
 import { join } from "node:path";
 import { defineTool } from "./providers/provider.mjs";
 
@@ -52,8 +53,7 @@ export class Memory {
       rmSync(file, { force: true });
     } else {
       mkdirSync(join(this.dir, botId), { recursive: true });
-      writeFileSync(file + ".tmp", clean + "\n", { mode: 0o600 });
-      renameSync(file + ".tmp", file);
+      writeAtomic(file, clean + "\n");
     }
     // Open sessions keep the memory they began with in their instructions, so the start of their
     // requests stays cached; each is told what was added with its next message

@@ -1,5 +1,6 @@
 // The host owns installed plugin scope and configuration. Only list() is published to clients.
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { writeAtomic } from "./atomic-write.mjs";
 import { basename, join } from "node:path";
 import { createHash } from "node:crypto";
 import { PluginCatalog, snapshotStamp, verifySnapshot } from "./plugin-catalog.mjs";
@@ -220,8 +221,7 @@ export class Plugins {
   /** Writes the rows to the file, with no mark `starts` in any description. Returns the rows as written. */
   persist(rows) {
     const clean = rows.map(unmarkedRow);
-    writeFileSync(this.file + ".tmp", JSON.stringify(clean), { mode: 0o600 });
-    renameSync(this.file + ".tmp", this.file);
+    writeAtomic(this.file, JSON.stringify(clean));
     return clean;
   }
   /**

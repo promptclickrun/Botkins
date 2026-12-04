@@ -17,9 +17,10 @@
 //
 // Only the host owner's words teach a bot. Text a bot wrote (a teammate's ask, a routine's or task's
 // prompt, a panel refresh, a proactive check, a reaction) and a member's words are never lessons.
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { writeAtomic } from "./atomic-write.mjs";
 import { fileURLToPath } from "node:url";
 import { defineTool } from "./providers/provider.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
@@ -202,11 +203,6 @@ const readLines = (file) => {
     } catch {}
   }
   return out;
-};
-const writeAtomic = (file, text) => {
-  const tmp = file + "." + process.pid + "." + randomUUID().slice(0, 8) + ".tmp";
-  writeFileSync(tmp, text, { mode: 0o600 });
-  renameSync(tmp, file);
 };
 const dayOf = (t) => new Date(t).toISOString().slice(0, 10);
 const validBot = (id) => typeof id === "string" && /^[\w-]{1,80}$/.test(id);

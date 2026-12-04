@@ -8,7 +8,8 @@
 // Every setting has a default, so a file that is missing, or names only some, is fine. A file
 // that names something unknown, or gives a value of the wrong kind, is refused with one line for
 // each problem: the service doesn't start on a file it only half understands.
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { writeAtomic } from "../atomic-write.mjs";
 import { dirname } from "node:path";
 import { DEFAULT_RELAY_URL, cleanRelayUrl } from "../link/relay.mjs";
 import { DEFAULT_PORT } from "../link/store.mjs";
@@ -157,7 +158,6 @@ export function saveConfig(file, config) {
   const { config: whole, problems } = validate(config);
   if (problems.length) throw Object.assign(new Error(problems.join(" ")), { problems });
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-  writeFileSync(file + ".tmp", JSON.stringify(whole, null, 2) + "\n", { mode: 0o600 });
-  renameSync(file + ".tmp", file);
+  writeAtomic(file, JSON.stringify(whole, null, 2) + "\n");
   return whole;
 }

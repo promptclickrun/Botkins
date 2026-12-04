@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync,mkdirSync, writeFileSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync,mkdirSync, writeFileSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
@@ -1101,15 +1101,20 @@ test("a copy whose check could not be done is checked again when the list is ask
   assert.equal(times(), 2);
 });
 
-test("a write of the plugins file that fails in the one-time look is said in one line, with the file's name only", async (t) => {
+test("a write of the plugins file that fails in the one-time look is said in one line, with the file's name only", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async (t) => {
   const { open, source, dir, file } = managed(t);
   const ws = open();
   const old = await ws.plugins.addFolder(source("old", { "plugin.json": { name: "old-fixture", version: "1.0.0" } }));
   writeFileSync(file, JSON.stringify(JSON.parse(readFileSync(file, "utf8")).map(({ reading, ...row }) => row)));
-  // The temporary file's name is a folder: the write fails.
-  mkdirSync(file + ".tmp");
+  // The data folder can't take a new file: the write fails.
+  chmodSync(join(dir, "data"), 0o500);
   const warn = t.mock.method(console, "warn", () => {});
-  const again = open();
+  let again;
+  try {
+    again = open();
+  } finally {
+    chmodSync(join(dir, "data"), 0o700);
+  }
   assert.ok(old);
   const lines = warn.mock.calls.map((call) => call.arguments.join(" ")).filter((line) => /plugins file/.test(line));
   assert.equal(lines.length, 1);
