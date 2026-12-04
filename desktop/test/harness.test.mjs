@@ -829,7 +829,9 @@ test("no auth file and an API-key-only auth file are both a 401, each with its o
 
 // ---- ChatGPT: the request ----
 
-test("planRequest moves system messages into instructions, after any instructions already there", () => {
+const dev = (text) => ({ type: "message", role: "developer", content: [{ type: "input_text", text }] });
+
+test("planRequest sends the system prompt as developer messages in place, never as instructions", () => {
   const out = planRequest({
     model: "gpt-6-astra",
     instructions: "Base.",
@@ -840,9 +842,15 @@ test("planRequest moves system messages into instructions, after any instruction
       { type: "message", role: "assistant", content: "ok" },
     ],
   });
-  assert.equal(out.instructions, "Base.\n\nBe brief.\n\nUse tools.");
-  assert.deepEqual(out.input, [{ role: "user", content: "hi" }, { type: "message", role: "assistant", content: "ok" }]);
+  assert.equal(out.instructions, undefined, "from GPT-6.2 the endpoint puts instructions after input, which nothing caches");
+  assert.deepEqual(out.input, [dev("Base."), dev("Be brief."), { role: "user", content: "hi" }, dev("Use tools."), { type: "message", role: "assistant", content: "ok" }]);
   assert.equal(out.model, "gpt-6-astra", "the rest of the request is as it was");
+});
+
+test("planRequest keeps a conversation's start the same as it grows, so the endpoint can cache it", () => {
+  const first = planRequest({ instructions: "Sys", input: [{ role: "user", content: "hi" }] });
+  const later = planRequest({ instructions: "Sys", input: [{ role: "user", content: "hi" }, { type: "message", role: "assistant", content: "ok" }, { role: "user", content: "more" }] });
+  assert.deepEqual(later.input.slice(0, first.input.length), first.input);
 });
 
 test("planRequest makes the request one that is not stored and does stream, whatever was asked", () => {
@@ -858,7 +866,12 @@ test("planRequest refuses a request with no instructions, and never writes any i
   assert.throws(() => planRequest({ input: [{ role: "user", content: "hi" }] }), refused);
   assert.throws(() => planRequest({ input: "hi" }), refused);
   assert.throws(() => planRequest({ input: [], instructions: "" }), refused);
-  assert.equal(planRequest({ input: [{ role: "user", content: "hi" }], instructions: "Mine." }).instructions, "Mine.");
+  assert.deepEqual(planRequest({ input: [{ role: "user", content: "hi" }], instructions: "Mine." }).input[0], dev("Mine."));
+  assert.deepEqual(planRequest({ input: [{ role: "system", content: "Theirs." }, { role: "user", content: "hi" }] }).input[0], dev("Theirs."));
+  assert.deepEqual(planRequest({ input: "hi", instructions: "Mine." }).input, [dev("Mine."), { role: "user", content: "hi" }], "string input becomes a user message after the prompt");
+  const kept = { type: "message", role: "developer", content: [{ type: "input_text", text: "Already." }] };
+  assert.deepEqual(planRequest({ input: [kept, { role: "user", content: "hi" }] }).input[0], kept, "a developer message already there counts and is left as it was");
+  assert.throws(() => planRequest({ input: [{ role: "system", content: "" }, { role: "user", content: "hi" }] }), refused, "an empty system message is no system prompt");
 });
 
 test("planRequest sends a function tool that doesn't say strict as not strict, and keeps what a tool does say", () => {
@@ -1004,8 +1017,8 @@ test("chatgptTurn posts the request to the plan's endpoint as Botkins", async ()
   const sent = JSON.parse(init.body);
   assert.equal(sent.stream, true);
   assert.equal(sent.store, false);
-  assert.equal(sent.instructions, "Sys");
-  assert.deepEqual(sent.input, [{ role: "user", content: "hi" }]);
+  assert.equal(sent.instructions, undefined);
+  assert.deepEqual(sent.input, [dev("Sys"), { role: "user", content: "hi" }]);
 });
 
 test("chatgptTurn sends no account header without an account, and no version without one", async () => {
@@ -1175,9 +1188,9 @@ test("the gateway streams the ChatGPT plan's events with the last event filled i
   assert.equal(upstream[0].init.headers.authorization, "Bearer plan-token");
   assert.equal(upstream[0].init.headers.originator, "botkins");
   assert.equal(upstream[0].init.headers["user-agent"], "Botkins/9.9");
-  assert.equal(upstream[0].init.body.instructions, "Sys");
+  assert.equal(upstream[0].init.body.instructions, undefined);
   assert.equal(upstream[0].init.body.stream, true);
-  assert.deepEqual(upstream[0].init.body.input, [{ role: "user", content: "hi" }]);
+  assert.deepEqual(upstream[0].init.body.input, [dev("Sys"), { role: "user", content: "hi" }]);
 });
 
 test("the gateway passes on an error from the ChatGPT plan with its status and its words", async (t) => {
@@ -1448,7 +1461,7 @@ test("Pi's session has a connection to the gateway for each plan with models, in
   const [chatgpt, claude] = out.inference.providers;
   assert.equal(chatgpt.name, "botkins-chatgpt");
   assert.deepEqual({ ...chatgpt.config, models: undefined }, { name: "ChatGPT", baseUrl: "http://127.0.0.1:1/chatgpt", api: "openai-responses", apiKey: "s", authHeader: true, models: undefined });
-  // The plan's endpoint takes the bot's instructions as a system message, which Pi sends only when the model says so.
+  // Pi sends the bot's instructions as a system message, which the gateway sends on as a developer message (chatgpt.mjs).
   assert.ok(chatgpt.config.models.every((model) => model.compat?.supportsDeveloperRole === false));
   assert.deepEqual(chatgpt.config.models.map((model) => model.id), ["gpt-6-astra", "gpt-6-sol"], "an unavailable model isn't offered");
   assert.equal(claude.name, "botkins-claude");

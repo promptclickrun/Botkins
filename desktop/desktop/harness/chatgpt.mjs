@@ -6,7 +6,11 @@
 // request says who it is from (originator "botkins"), and usage counts against the person's plan.
 //
 // That endpoint differs from the public API in four ways, which are evened out here:
-//   - it takes the system prompt as `instructions`, never as a system message;
+//   - it refuses a system message, so each one is sent as a developer message in its place, and a
+//     top-level `instructions` goes first in the same way. Never as `instructions`: from GPT-6.2
+//     the endpoint puts `instructions` after `input`, so every new turn changed the request before
+//     the system prompt and nothing of it was cached (measured: 0 of 8.4k tokens cached on every
+//     turn, against 8.3k with a developer message; Codex itself sends it this way);
 //   - it takes a function tool that doesn't say `strict` as strict, and refuses the whole request
 //     when one schema isn't strict-ready (an MCP tool's `"format": "strip"`, measured). Pi leaves
 //     `strict` out, so such a tool is sent as not strict;
@@ -55,23 +59,29 @@ export function chatgptSignIn({ home = process.env.CODEX_HOME || join(homedir(),
 
 const textOf = (content) => (typeof content === "string" ? content : Array.isArray(content) ? content.map((part) => part?.text ?? "").join("") : "");
 
+/** A developer message with this text, in the endpoint's own content shape. */
+const developer = (text) => ({ type: "message", role: "developer", content: [{ type: "input_text", text }] });
+
 /**
- * The request as the plan's endpoint takes it: system messages become `instructions`, a function
- * tool that doesn't say whether it is strict is not, nothing is stored, and it streams.
+ * The request as the plan's endpoint takes it: the system prompt and system messages become
+ * developer messages where they stood (`instructions` first), a function tool that doesn't say
+ * whether it is strict is not, nothing is stored, and it streams.
  */
 export function planRequest(body) {
   const out = { ...body, store: false, stream: true };
   // The plan's endpoint refuses a cache retention ("Unsupported parameter"); it keeps its own.
   delete out.prompt_cache_retention;
   if (Array.isArray(out.tools)) out.tools = out.tools.map((tool) => (tool?.type === "function" && typeof tool.strict !== "boolean" ? { ...tool, strict: false } : tool));
-  if (Array.isArray(out.input)) {
-    const system = out.input.filter((item) => item?.role === "system" && (item.type === "message" || item.type === undefined));
-    out.instructions = [typeof out.instructions === "string" ? out.instructions : "", ...system.map((item) => textOf(item.content))].filter(Boolean).join("\n\n");
-    out.input = out.input.filter((item) => !system.includes(item));
-  }
-  // The endpoint wants instructions on every request. The runtime always sends its own; a request
-  // without any is refused, never given words nobody wrote.
-  if (typeof out.instructions !== "string" || !out.instructions) throw new PlanError(400, "invalid_request_error", "A request to a ChatGPT plan needs instructions (a system prompt), and this one has none.");
+  const base = typeof out.instructions === "string" ? out.instructions : "";
+  delete out.instructions;
+  const input = typeof out.input === "string" ? [{ role: "user", content: out.input }] : Array.isArray(out.input) ? out.input : [];
+  // Each system message stays where it was, so a later one never changes the cached start.
+  const items = input.map((item) => (item?.role === "system" && (item.type === "message" || item.type === undefined) ? developer(textOf(item.content)) : item));
+  if (base) items.unshift(developer(base));
+  // A request needs a system prompt. The runtime always sends one; a request without any is
+  // refused, never given words nobody wrote.
+  if (!items.some((item) => item?.role === "developer" && textOf(item.content))) throw new PlanError(400, "invalid_request_error", "A request to a ChatGPT plan needs instructions (a system prompt), and this one has none.");
+  out.input = items;
   return out;
 }
 
