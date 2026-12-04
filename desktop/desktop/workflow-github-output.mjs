@@ -440,6 +440,21 @@ export function createDefaultGithubOutputClient(options = {}) {
       return Array.isArray(res.data) ? res.data.map((u) => u?.login).filter(Boolean) : [];
     },
 
+    /**
+     * Adds a reaction (default 👀) to the comment or item that summoned a workflow. `objectKey` is the
+     * trigger's `comment:<id>`, `issue:<n>` or `pr:<n>`; anything else (reviews, labels) has no reactions API.
+     */
+    async addReaction(repo, { objectKey, number, content = "eyes" } = {}) {
+      const key = String(objectKey || "");
+      let path = "";
+      const commentId = /^comment:(\d+)$/.exec(key)?.[1];
+      if (commentId) path = `repos/${repo}/issues/comments/${commentId}/reactions`;
+      else if (/^(issue|pr):\d+$/.test(key) && Number(number) > 0) path = `repos/${repo}/issues/${Number(number)}/reactions`;
+      if (!path) return { ok: false, skipped: true };
+      const res = await request(repo, "POST", path, { content });
+      return { ok: true, authMode: res.authMode, id: res.data?.id ?? null };
+    },
+
     async executeAction(spec) {
       const { action, repository: repo, number, body, title, labels, assignees, reviewers, stateReason } = spec;
       switch (action) {

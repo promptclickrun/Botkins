@@ -2203,6 +2203,25 @@ export class Workflows {
     return results;
   }
 
+  /**
+   * Acknowledges an accepted `@mention` with an \u{1F440} reaction on the summoning comment or item, the way the
+   * built-in mention responder does, so the person sees the workflow picked it up before its steps finish.
+   * Once per object across workflows; best effort, never blocks or fails the run.
+   */
+  ackGithubMention({ event, repository, number, objectKey, causedByBot }) {
+    if (event !== "mention" || causedByBot || !repository || !objectKey) return;
+    if (typeof this.githubOutputClient?.addReaction !== "function") return;
+    const key = `${String(repository).toLowerCase()}|${objectKey}`;
+    this._ackedGithubMentions ??= new Map();
+    const now = Date.now();
+    for (const [k, at] of this._ackedGithubMentions) if (now - at > 60 * 60_000) this._ackedGithubMentions.delete(k);
+    if (this._ackedGithubMentions.has(key)) return;
+    this._ackedGithubMentions.set(key, now);
+    Promise.resolve()
+      .then(() => this.githubOutputClient.addReaction(repository, { objectKey, number, content: "eyes" }))
+      .catch(() => {});
+  }
+
   /** Checks whether `workflowId` already has an active run for `(repository, number)`. */
   hasActiveGithubItemRun(workflowId, repository, number) {
     const repoLow = String(repository || "").trim().toLowerCase();
@@ -2330,11 +2349,13 @@ export class Workflows {
         runId: null,
       });
       this.ws.save();
+      this.ackGithubMention({ event, repository, number, objectKey, causedByBot });
       return { workflowId: wf.id, nodeId: node.id, deliveryId, outcome: "waiting", reason: null };
     }
 
     // 5. Start run and record ledger + github run history
     const run = this.startRun(wf, node, payload, { githubDeliveryId: deliveryId, causedByBot });
+    this.ackGithubMention({ event, repository, number, objectKey, causedByBot });
     recordGithubRunItem(this.ws.state, {
       runId: run.id,
       workflowId: wf.id,
