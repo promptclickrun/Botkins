@@ -9,7 +9,7 @@ import type { ProfileHost } from "./profile";
 import { normalizeCode } from "./pairing";
 import { isRelayHost } from "./relay";
 import { sha256 } from "@noble/hashes/sha2.js";
-import type { ReasoningDelta, ReasoningView, Run, RunSummary, Step } from "./types";
+import type { ChatSummary, ReasoningDelta, ReasoningView, Run, RunSummary, Step } from "./types";
 
 const PREFIX = "/botkins/v1/";
 export const PROTOCOL = 1;
@@ -480,6 +480,7 @@ function reasoningPreview(items: ReasoningView["items"], botId?: string) {
 type RowPatch<T> = { base: number; set?: T[]; remove?: string[]; order?: string[] };
 type RunStepPatch = RowPatch<Step> & { patch: "steps"; run: string; metadata?: Omit<Run, "steps"> };
 type RunSummaryPatch = RowPatch<RunSummary> & { patch: "summaries" };
+type ChatSummaryPatch = RowPatch<ChatSummary> & { patch: "chats" };
 
 function patchedRows<T extends { id: string }>(held: T[], patch: RowPatch<T>): T[] | null {
   if (!patch.set?.length && !patch.remove?.length && !patch.order) return held;
@@ -518,6 +519,11 @@ export type LinkOptions = {
   runStepDeltas?: boolean;
   /** Receive keyed edits to the visible run summary list ("run-summary-deltas-v1"). */
   runSummaryDeltas?: boolean;
+  /**
+   * Receive keyed edits to the chat list ("chat-summary-deltas-v1"). Its rows then come without
+   * `context`: a watched chat's comes alone in "context:<id>". A computer without it sends whole rows.
+   */
+  chatSummaryDeltas?: boolean;
   fetch: FetchLike;
   /** Parts that changed on the computer, by name. A chat's detail is "chat:<id>", its running turn "run:<id>". */
   onParts(parts: Record<string, unknown>): void;
@@ -570,6 +576,8 @@ export class LinkClient {
   private supportsStepDeltas: boolean | undefined;
   private supportsSummaryDeltas: boolean | undefined;
   private summaryBase?: { version: number; rows: RunSummary[] };
+  private supportsChatDeltas: boolean | undefined;
+  private chatBase?: { version: number; rows: ChatSummary[] };
   private runBases = new Map<string, { version: number; run: Run }>();
   private receivedFullLive = false;
   /** What the last sync asked for, as the option said it and as it was sent. */
@@ -892,6 +900,8 @@ export class LinkClient {
         this.supportsStepDeltas = undefined;
         this.supportsSummaryDeltas = undefined;
         this.summaryBase = undefined;
+        this.supportsChatDeltas = undefined;
+        this.chatBase = undefined;
         this.runBases.clear();
         this.supportsPush = false;
         this.supportsChunks = undefined;
@@ -1032,6 +1042,7 @@ export class LinkClient {
     this.have = {};
     this.runBases.clear();
     this.summaryBase = undefined;
+    this.chatBase = undefined;
     this.texts.clear();
     this.reasonings.clear();
     throw new Retry();
@@ -1049,6 +1060,28 @@ export class LinkClient {
       parts.runs = rows;
     }
     this.summaryBase = { version: versions.runs!, rows };
+  }
+
+  /**
+   * The chat list as rows by id ("chat-summary-deltas-v1"). A patch applies to the rows held at the
+   * version it names; any other base asks again from nothing. When only a chat's context changed the
+   * computer sends no list, and the rows held are the ones at the new version.
+   */
+  private expandChatSummaries(parts: Record<string, unknown>, versions: Record<string, number>) {
+    const base = this.chatBase;
+    if (!Object.hasOwn(parts, "chats")) {
+      if (base && versions.chats !== undefined && base.version === this.have.chats) this.chatBase = { version: versions.chats, rows: base.rows };
+      return;
+    }
+    const wire = parts.chats as ChatSummary[] | ChatSummaryPatch;
+    let rows: ChatSummary[];
+    if (Array.isArray(wire)) rows = wire;
+    else {
+      if (wire?.patch !== "chats" || !base || base.version !== wire.base || this.have.chats !== wire.base) this.retryRunSync();
+      rows = patchedRows(base.rows, wire) ?? this.retryRunSync();
+      parts.chats = rows;
+    }
+    this.chatBase = { version: versions.chats!, rows };
   }
 
   private expandRunSteps(parts: Record<string, unknown>, versions: Record<string, number>) {
@@ -1220,6 +1253,7 @@ export class LinkClient {
           delete this.have["run:" + chat];
         }
         const requestSummaryDeltas = this.options.runSummaryDeltas && this.supportsSummaryDeltas !== false;
+        const requestChatDeltas = this.options.chatSummaryDeltas && this.supportsChatDeltas !== false;
         const requestStepDeltas = this.options.runStepDeltas && this.options.lightSteps && this.supportsStepDeltas !== false;
         if (poll.signal.aborted) continue;
         const push = !quick && routeOf(session) === "relay" && this.supportsPush &&
@@ -1233,6 +1267,7 @@ export class LinkClient {
             this.epoch = news.epoch;
             this.runBases.clear();
             this.summaryBase = undefined;
+            this.chatBase = undefined;
             this.have = {};
           }
           if ((this.options.streamAppends || this.options.runStepDeltas) && (watching !== this.watching || detailed !== this.reasoningWatching)) return;
@@ -1244,7 +1279,9 @@ export class LinkClient {
               this.supportsChunks = meta.capabilities?.includes("text-chunks-v1") === true;
               this.supportsStepDeltas = meta.capabilities?.includes("run-step-deltas-v1") === true;
               this.supportsSummaryDeltas = meta.capabilities?.includes("run-summary-deltas-v1") === true;
+              this.supportsChatDeltas = meta.capabilities?.includes("chat-summary-deltas-v1") === true;
             }
+            if (requestChatDeltas && this.supportsChatDeltas) this.expandChatSummaries(news.parts, news.v);
             if (requestSummaryDeltas && this.supportsSummaryDeltas) this.expandRunSummaries(news.parts, news.v);
             if (requestStepDeltas && this.supportsStepDeltas) this.expandRunSteps(news.parts, news.v);
             if (this.options.streamAppends) this.expandText(news.parts, watching.slice(0, 4), requestText);
@@ -1255,7 +1292,7 @@ export class LinkClient {
           }
           this.options.onSync?.();
         };
-        const args = { epoch: this.epoch, have: this.have, watch: watching, templateVersion: 2, ...(restricted && text !== "whole" && { textWatch: this.replyChats }), ...(this.keptPage && { keepPage: this.keptPage }), ...appends, ...(requestReasoning && { reasoningWatch, ...(this.options.separateThinking && { separateThinking: true }) }), ...(text !== "live" && { text: text === "chunks" ? "chunks" : false }), ...(this.options.lightSteps && { steps: "light" }), ...(requestStepDeltas && { runSteps: "delta" }), ...(requestSummaryDeltas && { runSummaries: "delta" }), ...(!push && { wait: quick ? 0 : 25_000 }) };
+        const args = { epoch: this.epoch, have: this.have, watch: watching, templateVersion: 2, ...(restricted && text !== "whole" && { textWatch: this.replyChats }), ...(this.keptPage && { keepPage: this.keptPage }), ...appends, ...(requestReasoning && { reasoningWatch, ...(this.options.separateThinking && { separateThinking: true }) }), ...(text !== "live" && { text: text === "chunks" ? "chunks" : false }), ...(this.options.lightSteps && { steps: "light" }), ...(requestStepDeltas && { runSteps: "delta" }), ...(requestSummaryDeltas && { runSummaries: "delta" }), ...(requestChatDeltas && { chatSummaries: "delta" }), ...(!push && { wait: quick ? 0 : 25_000 }) };
         if (push) this.pushSession = session;
         const pollLedger = trackResource("poll", "LinkClient:sync", push ? "link.follow" : "link.sync", this.pairing.serverId);
         let news: SyncNews;

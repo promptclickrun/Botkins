@@ -1886,6 +1886,8 @@ export type UsageFilter = { harness?: string };
  * "stream-appends-v1" (boolean indicators and cursor-based text), "text-chunks-v1" (word chunks), and
  * "text-watch-v1" (restrict text to the conversations that display replies).
  * "run-summary-deltas-v1" (incremental visible run summaries with runSummaries: "delta").
+ * "chat-summary-deltas-v1" (only the changed chat rows with chatSummaries: "delta", rows without `context`,
+ * and a watched chat's context window alone in "context:<chatId>").
  * "run-step-deltas-v1" (incremental working-run steps for a client that requests light steps and runSteps: "delta").
  * "step-details-v1" (steps without their long input and output for a client that asks; `link.step` reads one).
  * "turn-timeline-v1" (a turn in the order it happened: text before a step, a steer or a request

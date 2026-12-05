@@ -90,9 +90,9 @@ function refreshUnifiedStatus() {
     unifiedHosts: buildUnifiedHostsStatus(kept.list, primaryId, usePrefs.getState().excludedUnifiedHosts, pool),
   });
 }
-/** A key that belongs to one chat, run or reply and goes to the store as is, outside the merged lists. */
+/** A key that belongs to one chat, run, context or reply and goes to the store as is, outside the merged lists. */
 function isScopedOnlyKey(key: string): boolean {
-  return key.startsWith("chat:") || key.startsWith("run:") || key.startsWith("reasoning:") || key.startsWith("text:");
+  return key.startsWith("chat:") || key.startsWith("run:") || key.startsWith("reasoning:") || key.startsWith("text:") || key.startsWith("context:");
 }
 function pushMergedUnifiedParts(extra?: Record<string, unknown>) {
   if (!pool.size) return;
@@ -200,6 +200,7 @@ function follow(pairing: Pairing) {
     lightSteps: true,
     runStepDeltas: true,
     runSummaryDeltas: true,
+    chatSummaryDeltas: true,
     textStreaming: (route) => textMode(useChatPrefs.getState().textStreaming && AppState.currentState === "active" && replies.shown().length > 0,
       route, useApp.getState().parts.meta?.capabilities),
     onParts: (incoming) => {
@@ -268,6 +269,7 @@ function followUnified() {
       lightSteps: true,
       runStepDeltas: true,
       runSummaryDeltas: true,
+      chatSummaryDeltas: true,
       textStreaming: (route) =>
         textMode(
           useChatPrefs.getState().textStreaming &&
@@ -365,7 +367,7 @@ async function lookNearby(serverId: string) {
   }
 }
 
-const EMPTY = { route: null, synced: false, parts: {}, texts: {}, chats: {}, running: {}, models: undefined, providers: undefined, skills: undefined } as const;
+const EMPTY = { route: null, synced: false, parts: {}, texts: {}, chats: {}, running: {}, contexts: {}, models: undefined, providers: undefined, skills: undefined } as const;
 
 /**
  * Starts over on the computer in use, or on none: the link to the last one is closed, and nothing
@@ -642,7 +644,7 @@ export function activateProfilePairing(pairing: Pairing) {
   if (activeProfilePairing?.serverId === pairing.serverId && activeProfilePairing.secretKey === pairing.secretKey) return;
   client?.stop();
   activeProfilePairing = pairing;
-  useApp.setState({ pairing, link: "connecting", route: null, synced: false, parts: {}, texts: {}, chats: {}, running: {}, models: undefined, providers: undefined, skills: undefined });
+  useApp.setState({ pairing, link: "connecting", route: null, synced: false, parts: {}, texts: {}, chats: {}, running: {}, contexts: {}, models: undefined, providers: undefined, skills: undefined });
   follow(pairing);
 }
 
