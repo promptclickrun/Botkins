@@ -292,3 +292,57 @@ test("subagent_run validates cwd override, unknown models, and parallel/total li
   assert.equal(log.configs.get(childId).workingDirectory, join(dir, "custom-cwd"));
   assert.ok(MAX_SUBAGENTS >= MAX_PARALLEL);
 });
+
+test("a subagent with no model of its own runs on the Default subagents model; one its bot names wins; cleared, the parent's", async (t) => {
+  const asked = [];
+  const { ws, log } = setup(
+    t,
+    async (id, options, session) => {
+      if (id.includes("-sub-")) return { data: { content: "done" } };
+      const ask = asked.shift();
+      const res = JSON.parse(await session.tool("subagent_run", { task: "Work", ...(ask && { model: ask }) }));
+      return { data: { content: res.model ?? "parent's" } };
+    },
+    { extra: { models: [{ id: "auto" }, { id: "gpt-x", supportedReasoningEfforts: ["low", "high"] }, { id: "gpt-y" }] } },
+  );
+  const chatId = ws.createChat("pip");
+  const models = await ws.models();
+  const x = models.find((m) => m.id === "gpt-x");
+  assert.ok(x?.available);
+  await ws.setModel("subagents", null, { model: "gpt-x", provider: x.provider, reasoningEffort: "low" });
+  assert.deepEqual(ws.state.settings.subagentModel, { model: "gpt-x", provider: x.provider, ...(x.source && { source: x.source }), reasoningEffort: "low" });
+  await assert.rejects(() => ws.setModel("subagents", null, { model: "gpt-x", provider: x.provider }, "fast"), /Unknown fast mode or scope/);
+
+  const childModel = () => {
+    const child = [...log.configs.keys()].filter((k) => k.includes("-sub-")).at(-1);
+    return [log.configs.get(child).model, log.configs.get(child).inference?.reasoningEffort];
+  };
+  // No model named: the default, with its thinking level. The guidance names it.
+  asked.push(undefined);
+  await ws.send(chatId, "One");
+  assert.deepEqual(childModel(), ["gpt-x", "low"]);
+  assert.equal(ws.chat(chatId).messages.at(-1).text, x.provider + "/gpt-x");
+  assert.match(log.configs.get(chatId).systemMessage.content, /It runs on the default subagents model \([^)]*gpt-x\) unless you pass `model`/);
+  // A model the bot names wins.
+  asked.push("gpt-y");
+  await ws.send(chatId, "Two");
+  assert.equal(childModel()[0], "gpt-y");
+  // Cleared: the parent chat's model, as before.
+  await ws.setModel("subagents", null, null);
+  assert.equal(ws.state.settings.subagentModel, undefined);
+  asked.push(undefined);
+  await ws.send(chatId, "Three");
+  assert.equal(ws.chat(chatId).messages.at(-1).text, "parent's");
+});
+
+test("a Default subagents model that is no longer offered falls back to the parent chat's model", async (t) => {
+  const { ws } = setup(t, async (id, options, session) => {
+    if (id.includes("-sub-")) return { data: { content: "done" } };
+    const res = JSON.parse(await session.tool("subagent_run", { task: "Work" }));
+    return { data: { content: res.model ?? "parent's" } };
+  });
+  ws.state.settings.subagentModel = { model: "gone-model", provider: "nowhere" };
+  const chatId = ws.createChat("pip");
+  await ws.send(chatId, "Go");
+  assert.equal(ws.chat(chatId).messages.at(-1).text, "parent's");
+});

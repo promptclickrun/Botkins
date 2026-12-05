@@ -560,7 +560,7 @@ export const workspace = {
   },
   models: {
     summary: "List the models the signed-in providers offer",
-    usage: "botkins models [--default <provider/model>] [--routines <provider/model|none>] [--effort <level>] [--speed <off|fast|ultrafast|inherit> [--bot <bot> | --chat <id>]] [--chat <id> --model <provider/model|inherit>]",
+    usage: "botkins models [--default <provider/model>] [--routines <provider/model|none>] [--subagents <provider/model|none>] [--effort <level>] [--speed <off|fast|ultrafast|inherit> [--bot <bot> | --chat <id>]] [--chat <id> --model <provider/model|inherit>]",
     options: {
       model: { type: "string", value: "provider/model|inherit", about: "Set the model of the chat named by --chat" },
       speed: { type: "string", value: "mode", about: "Set fast mode. Fast and Ultrafast use your plan allowance much faster" },
@@ -568,24 +568,33 @@ export const workspace = {
       chat: { type: "string", value: "id", about: "Set speed for this chat" },
       default: { type: "string", value: "provider/model", about: "Make this the model a bot uses unless it has its own" },
       routines: { type: "string", value: "provider/model", about: "Make this the Default routines model: routines use it unless they have their own. \"none\" clears it" },
-      effort: { type: "string", value: "level", about: "With --routines: the thinking level, such as low or high" },
+      subagents: { type: "string", value: "provider/model", about: "Make this the Default subagents model: a subagent uses it unless the bot that starts it names a model. \"none\" clears it" },
+      effort: { type: "string", value: "level", about: "With --routines or --subagents: the thinking level, such as low or high" },
     },
-    details: "A routine uses its own model, else the Default routines model, else its bot's model, else the default model.",
+    details: "A routine uses its own model, else the Default routines model, else its bot's model, else the default model. A subagent uses the model its bot names, else the Default subagents model, else its parent chat's model.",
     async run(context) {
       const o = context.options;
       if (o.model !== undefined) {
-        if (!o.chat || o.bot || o.speed || o.default || o.routines || (o.model === "inherit" && o.effort)) throw usage("Choose --chat and --model, with an optional --effort for a model.");
+        if (!o.chat || o.bot || o.speed || o.default || o.routines || o.subagents || (o.model === "inherit" && o.effort)) throw usage("Choose --chat and --model, with an optional --effort for a model.");
         return void context.print(await context.client.call("models.chat", o.chat, o.model, o.effort), m => "Chat model: " + (m.provider ? m.provider + "/" : "") + m.model + ".");
       }
       if (o.speed !== undefined) {
-        if (o.default || o.routines || o.effort || (o.bot && o.chat)) throw usage("Set speed separately, for one scope at a time.");
+        if (o.default || o.routines || o.subagents || o.effort || (o.bot && o.chat)) throw usage("Set speed separately, for one scope at a time.");
         if (!["inherit", "off", "fast", "ultrafast"].includes(o.speed) || (o.speed === "inherit" && !o.bot && !o.chat))
           throw usage("Choose off, fast, ultrafast, or inherit for a bot or chat.");
         const scope = o.bot ? "bot" : o.chat ? "chat" : "global";
         return void context.print(await context.client.call("models.speed", scope, o.bot ?? o.chat ?? null, o.speed), () => "Saved " + scope + " fast mode (" + o.speed + ").");
       }
       if (o.bot || o.chat) throw usage("--bot and --chat go with --speed.");
-      if (o.effort !== undefined && o.routines === undefined) throw usage("--effort goes with --routines <provider/model>.");
+      if (o.routines !== undefined && o.subagents !== undefined) throw usage("Set the routines and subagents defaults one at a time.");
+      if (o.effort !== undefined && o.routines === undefined && o.subagents === undefined) throw usage("--effort goes with --routines or --subagents <provider/model>.");
+      if (o.subagents !== undefined) {
+        const cleared = o.subagents === "none";
+        if (cleared && o.effort !== undefined) throw usage("--effort goes with a model, not with none.");
+        return void context.print(await context.client.call("models.subagents", cleared ? null : o.subagents, o.effort), (model) =>
+          model ? "The Default subagents model is " + (model.provider ? model.provider + "/" : "") + model.model + (model.reasoningEffort ? " · " + model.reasoningEffort : "") + "." : "Subagents have no default model of their own: they use the model their bot names, else their parent chat's model.",
+        );
+      }
       if (o.routines !== undefined) {
         const cleared = o.routines === "none";
         if (cleared && o.effort !== undefined) throw usage("--effort goes with a model, not with none.");

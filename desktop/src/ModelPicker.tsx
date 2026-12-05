@@ -149,13 +149,15 @@ function reveal(list: HTMLElement | null, el: HTMLElement | null) {
 /** What the choice of no model of its own is called, by scope. */
 const INHERIT_LABELS = {
   routines: "Use the global default",
+  subagents: "Use the parent chat's model",
   bot: "Use the global default",
   chat: "Use the bot's default",
   routine: "Use the routines default",
 } as const;
 
 /**
- * The model and thinking picker for the global default, the Default routines model, a bot, a chat
+ * The model and thinking picker for the global default, the Default routines model, the Default
+ * subagents model, a bot, a chat
  * or a routine. Models are grouped under their provider; the thinking levels are the chosen model's
  * own. Saves with setModel, except for "routine": a routine's editor holds the choice (`onChange`)
  * and saves it with the routine, so the picker has no form or Save button of its own there.
@@ -172,7 +174,7 @@ export default function ModelPicker({
   onChange,
   openProviders,
 }: {
-  scope: "global" | "routines" | "bot" | "chat" | "routine";
+  scope: "global" | "routines" | "subagents" | "bot" | "chat" | "routine";
   id: string | null;
   value?: ModelChoice;
   inherited?: ModelChoice;
@@ -476,7 +478,7 @@ export default function ModelPicker({
               <span className="mp-text">
                 <span className="mp-name">{inheritText}</span>
                 <small id={uid + "-inherit-desc"}>
-                  {inherited ? <ModelBadge choice={inherited} models={models} size={12} /> : "Not set"}
+                  {inherited ? <ModelBadge choice={inherited} models={models} size={12} /> : scope === "subagents" ? "Whichever model the chat that starts it runs on" : "Not set"}
                 </small>
               </span>
             </div>
@@ -692,7 +694,7 @@ export default function ModelPicker({
                     const next = fastFlip(
                       effectiveSpeed,
                       speedSettings.inherited,
-                      scope === "routine" ? "routines" : scope,
+                      scope === "routine" || scope === "subagents" ? "routines" : scope,
                       preferredFast,
                     );
                     setSpeedEdit(next);

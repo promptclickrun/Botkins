@@ -270,6 +270,8 @@ export default function Settings({
   const memberHost = !!member || state.remote?.using?.member === true;
   // A computer this window reaches over the link may be older: routines have their own models from "routine-models-v1".
   const routineModels = !state.remote?.using || !!state.remote.using.capabilities?.includes("routine-models-v1");
+  // Subagents have their own default from "subagent-models-v1".
+  const subagentModels = !state.remote?.using || !!state.remote.using.capabilities?.includes("subagent-models-v1");
   const sections = SECTIONS.filter((item) => {
     if (item.id === "team" && state.remote?.using) return false;
     if (item.id === "node" && state.remote?.using) return false;
@@ -533,6 +535,13 @@ export default function Settings({
                 <Group title="Default routines model">
                   <div className="set-row stacked set-picker">
                     <ModelPicker scope="routines" id={null} value={settings.routineModel} inherited={settings.model} bot={bots[0]} openProviders={() => setSection("account")} />
+                  </div>
+                </Group>
+              )}
+              {subagentModels && (
+                <Group title="Default subagents model" footer="A subagent uses this unless the bot that starts it names a model. With none set, it uses its parent chat's model.">
+                  <div className="set-row stacked set-picker">
+                    <ModelPicker scope="subagents" id={null} value={settings.subagentModel} bot={bots[0]} openProviders={() => setSection("account")} />
                   </div>
                 </Group>
               )}
