@@ -1812,9 +1812,12 @@ export type UsageReport = {
   harnesses?: { id: string; label: string }[];
   /** The harness the report was narrowed to, when one was. */
   harness?: string;
+  /** The custom range the report covers, and whether its chart is by hour or by day. */
+  range?: { from: number; to: number };
+  bucket?: "hour" | "day";
 };
 /** What a usage report or its export is narrowed to. */
-export type UsageFilter = { harness?: string };
+export type UsageFilter = { harness?: string; /** A custom range ("usage-range-v1"): ms since 1970. */ range?: { from: number; to: number } };
 export type UsageExportRequest = import("./shared/usageView").UsageExportRequest;
 /** One limit of a provider's plan, as the provider stated it (docs/PROVIDER_USAGE.md). */
 export type ProviderLimit = {
@@ -3754,6 +3757,8 @@ export type Preferences = {
   chatDisplay?: import("../desktop/link/settings-sync.mjs").SyncedChatDisplay;
   /** Synced agent carousel order (bot IDs or canonical `hostId::botId` refs for unified multi-host mode). */
   carouselOrder?: string[];
+  /** Saved views of the Usage screen, synced across devices. */
+  usageViews?: import("./shared/usageView").UsageView[];
   /** Model used by headless Claude Code artifact sub-runs. */
   claudeArtifactModel?: "haiku" | "sonnet" | "opus";
   /**

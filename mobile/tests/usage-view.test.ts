@@ -57,3 +57,22 @@ test("the export's choices: a view keeps its harness, the full report doesn't; a
   assert.equal(checkExportRequest({ days: 30, tab: "harnesses", scope: "view", format: "pdf" }), "Choose CSV, PNG or HTML.");
   assert.equal(exportName({ days: 7, tab: "bots", scope: "view", format: "html", orientation: "portrait" }), "botkins-usage-7d-bots-portrait.html");
 });
+
+import { QUICK_SPANS, rangeLabel, rangeProblem, spanLabel, viewRange, viewRangeLabel, bucketLabel } from "../src/features/usage/view";
+
+test("custom ranges: the quick spans, what is wrong with a range, and how one reads", () => {
+  const H = 3_600_000;
+  const now = Date.UTC(2026, 11, 5, 15, 0);
+  assert.deepEqual(QUICK_SPANS.map((q) => q.label), ["Last hour", "Last 6 hours", "Last 24 hours", "Last 3 days", "Last 14 days"]);
+  assert.equal(rangeProblem({ from: now - H, to: now }, now), "");
+  assert.equal(rangeProblem({ from: now, to: now - H }, now), "The end must come after the start.");
+  assert.equal(rangeProblem({ from: now - 60_000, to: now }, now), "Choose a range of at least five minutes.");
+  assert.equal(rangeProblem({ from: now - 91 * 24 * H, to: now }, now), "Choose a range of 90 days at most.");
+  assert.deepEqual([spanLabel(H), spanLabel(6 * H), spanLabel(30 * 60_000), spanLabel(26 * H)], ["1 hour", "6 hours", "30 minutes", "1 day 2 hours"]);
+  assert.deepEqual(viewRange({ last: H }, now), { from: now - H, to: now }, "a saved \"last hour\" is always the last hour");
+  assert.equal(viewRange({ days: 30 }, now), null);
+  assert.equal(viewRangeLabel({ last: 6 * H }), "Last 6 hours");
+  assert.equal(viewRangeLabel({ days: 7 }), "7 days");
+  assert.match(rangeLabel({ from: now - 2 * H, to: now }, "en-US"), / – /);
+  assert.deepEqual([bucketLabel("2026-12-05T00:00"), bucketLabel("2026-12-05T13:00"), bucketLabel("2026-12-05T12:00")], ["12 AM", "1 PM", "12 PM"]);
+});

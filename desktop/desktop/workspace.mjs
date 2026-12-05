@@ -96,7 +96,7 @@ import {
   validateSelection,
   providersField,
 } from "./preferences.mjs";
-import { carouselOrderField, chatDisplayField } from "./link/settings-sync.mjs";
+import { carouselOrderField, chatDisplayField, usageViewsField } from "./link/settings-sync.mjs";
 import { backgroundField } from "./startup.mjs";
 import { DEFAULT_HARNESS, EARLIER_DEFAULT_HARNESS, HARNESSES, Harness, harnessField } from "./harness/index.mjs";
 import { adjustContextToolTokens } from "./harness/claude-defer.mjs";
@@ -469,6 +469,11 @@ export class Workspace {
       this.state.settings.carouselOrder = carouselOrderField(this.state.settings.carouselOrder);
     } catch {
       this.state.settings.carouselOrder = [];
+    }
+    try {
+      this.state.settings.usageViews = usageViewsField(this.state.settings.usageViews);
+    } catch {
+      this.state.settings.usageViews = [];
     }
     try {
       this.state.settings.workspacePrune = workspacePruneField(this.state.settings.workspacePrune);
