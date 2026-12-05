@@ -106,7 +106,37 @@ export const HERE = new Set([
   "profileMarkMigrationPrompted",
 ]);
 /** Window calls that are the link's own on another computer, by the name the link knows them. */
-const LINK_NAMES = { inviteToChat: "link.team.inviteToChat", removeFromChat: "link.team.removeFromChat", voiceOptions: "link.voice.options" };
+const LINK_NAMES = {
+  inviteToChat: "link.team.inviteToChat",
+  removeFromChat: "link.team.removeFromChat",
+  voiceOptions: "link.voice.options",
+  // Saved credentials and password managers on the paired host: the same owner-only link calls the
+  // phone uses (link/server.mjs, link/team.mjs), so the owner's desktop manages them from here too.
+  saveSavedCredential: "link.credentials.save",
+  removeSavedCredential: "link.credentials.remove",
+  checkSavedCredential: "link.credentials.check",
+  passwordManagers: "link.credentials.managers",
+  unlockPasswordManager: "link.credentials.unlock",
+  lockPasswordManager: "link.credentials.lock",
+  passwordManagerVaults: "link.credentials.vaults",
+  passwordManagerItems: "link.credentials.items",
+  passwordManagerItem: "link.credentials.item",
+  linkPasswordManagerField: "link.credentials.link",
+  copyPasswordManagerField: "link.credentials.copy",
+  credentialGrants: "link.credentials.grants",
+  setCredentialGrant: "link.credentials.setGrant",
+  revokeCredentialGrant: "link.credentials.revokeGrant",
+  credentialAudit: "link.credentials.audit",
+  protonPassInstallPlan: "link.credentials.protonPassInstallPlan",
+  protonPassInstall: "link.credentials.protonPassInstall",
+  protonPassSignInStart: "link.credentials.protonPassSignInStart",
+  protonPassSignInRead: "link.credentials.protonPassSignInRead",
+  protonPassSignInInput: "link.credentials.protonPassSignInInput",
+  protonPassSignInCancel: "link.credentials.protonPassSignInCancel",
+  protonPassDisconnect: "link.credentials.protonPassDisconnect",
+};
+/** The desktop calls above, for a test that checks each maps to a call the host's link answers. */
+export const REMOTE_LINK_NAMES = LINK_NAMES;
 /** Settings that belong only to this local computer, never synced to or from another host. */
 const OWN_SETTINGS = ["background", "onboarded"];
 /** Settings synced across devices: written to both the active host and local workspace when connected remotely. */
