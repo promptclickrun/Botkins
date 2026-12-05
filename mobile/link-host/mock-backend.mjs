@@ -1818,7 +1818,9 @@ export class MockBackend {
     return this.state.runs.flatMap((run) => (run.agents ?? []).map((agent) => {
       const steps = (run.steps ?? []).filter((step) => step.agentId === agent.id);
       const last = steps.at(-1);
-      return { id: agent.id, kind: "subagent", label: agent.name, chatId: run.chatId, runId: run.id, botId: this.state.chats.find((chat) => chat.id === run.chatId)?.botId, status: status[agent.status] ?? "running", started: agent.started, ...(agent.finished && { finished: agent.finished }), ...(last && { latest: { id: last.id, label: last.label ?? last.name, status: last.status } }), steps: steps.length, ...(agent.stoppable && { stoppable: true }) };
+      const botId = this.state.chats.find((chat) => chat.id === run.chatId)?.botId;
+      const model = agent.model ?? this.state.bots.find((bot) => bot.id === botId)?.model;
+      return { id: agent.id, kind: "subagent", label: agent.name, chatId: run.chatId, runId: run.id, botId, ...(model?.model && { model: model.provider + "/" + model.model }), status: status[agent.status] ?? "running", started: agent.started, ...(agent.finished && { finished: agent.finished }), ...(last && { latest: { id: last.id, label: last.label ?? last.name, status: last.status } }), steps: steps.length, ...(agent.stoppable && { stoppable: true }) };
     })).filter((row) => row.status === "running" || (row.finished ?? row.started) > now() - 86_400_000);
   }
   childWorkDetail(chatId, id) {

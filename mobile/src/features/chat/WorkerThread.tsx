@@ -13,12 +13,12 @@ import { useBots, useChat, useWatchedChat } from "@/state/hooks";
 import { useApp } from "@/state/store";
 import { Badge, Button, EmptyState, Label, Page, space, T, Tap, useOnShow, useTheme } from "@/ui";
 import { StepMark } from "./bits";
-import { elapsedWords, isWorking, kindWords, modelWords, statusTone, statusWords } from "./childWork";
+import { elapsedWords, isWorking, kindWords, modelWords, statusWords } from "./childWork";
 import { confirmStop } from "./CrewCard";
 import { openChat } from "./navigate";
 import { RequestPanel } from "./RequestPanel";
 import { useElapsedClock } from "./useElapsedClock";
-import { useChildWork, WorkerMark, workerTone } from "./workers";
+import { DOT, useChildWork, WorkerMark } from "./workers";
 
 export default function WorkerThread() {
   const { colors } = useTheme();
@@ -84,7 +84,7 @@ export default function WorkerThread() {
       }
     >
       <View style={{ flexDirection: "row", gap: space.sm }}>
-        <Badge label={statusWords[row.status]} tone={workerTone(statusTone[row.status])} />
+        <Badge label={statusWords[row.status]} tone={DOT[row.status]} />
       </View>
       {!!detail?.prompt && (
         <View style={{ gap: space.xs }}>

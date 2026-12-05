@@ -11,10 +11,8 @@ import { Badge, BotAvatar, Chip, Dot, space, T, Tap, type Tone, useOnShow, useTh
 import { CHILD_WORK_CAP, chatWorkersLine, elapsedWords, isWorking, workersOf, type ChildWorkRow, type ChildWorkStatus } from "./childWork";
 import { useElapsedClock } from "./useElapsedClock";
 
-/** The shared tones in the phone's words. */
-export const workerTone = (tone: "accent" | "warning" | "positive" | "negative" | "neutral"): Tone => (tone === "positive" ? "success" : tone === "negative" ? "danger" : tone);
-
-const DOT: Record<ChildWorkStatus, Tone> = { running: "info", waiting: "warning", done: "success", failed: "danger", stopped: "neutral" };
+/** A status's tone on the phone. Running reads in info blue, as its dot does: Ink's accent is grey. */
+export const DOT: Record<ChildWorkStatus, Tone> = { running: "info", waiting: "warning", done: "success", failed: "danger", stopped: "neutral" };
 
 /** The worker page for a row. (Typed routes are made when Metro starts; this one is cast until then.) */
 export const openWorker = (row: Pick<ChildWorkRow, "chatId" | "id">) => router.push({ pathname: "/chat/worker", params: { chatId: row.chatId, id: row.id } } as never);
@@ -83,7 +81,7 @@ export function WorkerStrip({ chatId, bots }: { chatId: string; bots: readonly B
   if (!working.length) return null;
   const finished = rows.length - working.length;
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: space.sm, alignItems: "center" }} accessibilityLabel="Out working for this chat">
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: space.sm, alignItems: "center", paddingRight: space.lg }} accessibilityLabel="Out working for this chat">
       <T variant="caption" weight="700" color="muted" style={{ letterSpacing: 0.6 }}>
         OUT WORKING
       </T>
