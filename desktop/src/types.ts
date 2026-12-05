@@ -4160,6 +4160,7 @@ export type BotTask = {
   projectId?: string;
   parentId?: string;
   dependsOn?: string[];
+  attachments?: Attachment[];
   createdAt: number;
   updatedAt: number;
   chatId?: string;
@@ -4185,6 +4186,7 @@ export type TaskInput = {
   priority?: TaskPriority;
   status?: "later" | "ready";
   review?: TaskReviewMode;
+  attachments?: Attachment[];
 };
 
 export type LinkPreview = { url: string; title: string; description: string; site: string; image?: string };

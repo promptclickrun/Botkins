@@ -1,10 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
-import { Tasks, STOP_IDLE_MS, taskNeedsPerson } from "../desktop/tasks.mjs";
+import { MAX_TASK_DETAILS, Tasks, STOP_IDLE_MS, taskNeedsPerson } from "../desktop/tasks.mjs";
+import { uploadReferences } from "../desktop/upload-references.mjs";
+import { remoteArgs } from "../desktop/link/methods.mjs";
 
 function setup(t, reply = (prompt) => "Done: " + prompt.split("\n")[2]) {
   const dir = mkdtempSync(join(tmpdir(), "botkins-tasks-"));
@@ -1144,5 +1146,111 @@ test("retrying a blocked task run moves it back to Working and finishes to Revie
   await settle(ws);
   assert.equal(tasks.get(id).status, "review");
   assert.equal(tasks.get(id).result, "Succeeded on retry");
+});
+
+test("tasks and epics accept details past 8,000 characters up to MAX_TASK_DETAILS and file attachments", async (t) => {
+  const sentPayloads = [];
+  const dir = mkdtempSync(join(tmpdir(), "botkins-tasks-files-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const epicSpec = join(dir, "epic-plan.md");
+  const taskSpec = join(dir, "task-spec.md");
+  writeFileSync(epicSpec, "# Epic Architecture\nFull spec.");
+  writeFileSync(taskSpec, "# Task Spec\nImplementation checklist.");
+
+  const handlers = new Set();
+  const session = {
+    on: (handler) => (handlers.add(handler), () => handlers.delete(handler)),
+    emit: (event) => handlers.forEach((handler) => handler(event)),
+    disconnect: async () => {},
+    abort: async () => {},
+    send: async (payload) => {
+      sentPayloads.push(payload);
+      const messageId = "msg:" + sentPayloads.length;
+      session.emit({ type: "user.message", id: messageId, data: { messageId } });
+      session.emit({ type: "assistant.message", data: { originatingMessageId: messageId, content: "Implemented from specs." } });
+      session.emit({ type: "session.idle", data: { mode: "interactive" } });
+      return messageId;
+    },
+  };
+  const ws = new Workspace(dir, async () => ({ createSession: async () => session, resumeSession: async () => session }), () => {});
+  const tasks = ws.tasks;
+  const pip = ws.state.bots[0].id;
+
+  // 1) Long details (> 8,000 chars) are accepted on both Epics and Tasks, while > MAX_TASK_DETAILS is rejected.
+  const longDetails = "Spec line.\n".repeat(1500).trim(); // ~16,500 chars
+  assert.ok(longDetails.length > 8000 && longDetails.length < MAX_TASK_DETAILS);
+  assert.throws(() => tasks.save({ title: "Too huge", body: "x".repeat(MAX_TASK_DETAILS + 1) }), /100,000 characters/);
+
+  // 2) Epic with long details and an attached plan file.
+  const epicId = tasks.save({
+    kind: "epic",
+    title: "Platform Rewrite",
+    body: longDetails,
+    attachments: [{ name: "epic-plan.md", path: epicSpec }],
+  });
+  const epic = tasks.get(epicId);
+  assert.equal(epic.body.length, longDetails.length);
+  assert.equal(epic.attachments?.length, 1);
+  assert.equal(epic.attachments[0].path, epicSpec);
+
+  // 3) Child task with its own long details + attachment inherits the Epic's details & attachment when dispatched.
+  const childId = tasks.save({
+    title: "Build phase 1",
+    body: longDetails,
+    botId: pip,
+    parentId: epicId,
+    status: "ready",
+    attachments: [taskSpec],
+  });
+  tasks.tick();
+  await settle(ws);
+  assert.equal(tasks.get(childId).status, "review");
+  assert.equal(sentPayloads.length, 1);
+  const sent = sentPayloads[0];
+  assert.match(sent.prompt, /Epic: Platform Rewrite/);
+  assert.match(sent.prompt, /Attached files \(2\):/);
+  assert.match(sent.prompt, /task-spec\.md/);
+  assert.match(sent.prompt, /epic-plan\.md/);
+  assert.deepEqual(
+    (sent.attachments ?? []).map((a) => a.path),
+    [taskSpec, epicSpec],
+    "worker turn receives both task and parent epic attachments",
+  );
+
+  // 4) Bot tools (task_create / task_update) accept attachments and clearing them via [].
+  const chatId = ws.createChat(pip, "Planner");
+  const activeTurn = { stopped: false };
+  ws.active.set(chatId, activeTurn);
+  const tools = Object.fromEntries(tasks.tools(ws.bot(pip), ws.chat(chatId), { id: "r1" }, activeTurn).map((x) => [x.name, x]));
+  const created = JSON.parse(await tools.task_create.handler({ title: "Bot attached", details: longDetails, attachments: [taskSpec] }));
+  assert.equal(created.attachments.length, 1);
+  assert.equal(created.attachments[0].path, taskSpec);
+  const cleared = JSON.parse(await tools.task_update.handler({ id: created.id, attachments: [] }));
+  assert.equal(cleared.attachments, undefined);
+  ws.active.delete(chatId);
+
+  // 5) uploadReferences protects task/epic attachments from upload cleanup.
+  const refs = await uploadReferences([epicSpec, taskSpec, join(dir, "unused.md")], {
+    chats: () => [],
+    tasks: () => ws.state.tasks,
+  });
+  assert.equal(refs.has(epicSpec), true);
+  assert.equal(refs.has(taskSpec), true);
+  assert.equal(refs.size, 2);
+
+  // 6) Link remoteArgs keeps existing task attachments and only accepts device-owned uploads for new paths.
+  const ownedUpload = join(dir, "phone-upload.md");
+  writeFileSync(ownedUpload, "from phone");
+  const fakeUploads = { ownFile: (dev, p) => (dev === "dev-1" && p === ownedUpload ? ownedUpload : null) };
+  const [filtered] = remoteArgs(
+    "saveTask",
+    [{ id: epicId, title: "Platform Rewrite", attachments: [{ name: "epic-plan.md", path: epicSpec }, { name: "phone-upload.md", path: ownedUpload }, { name: "etc", path: "/etc/passwd" }] }],
+    { deviceId: "dev-1", uploads: fakeUploads, state: ws.state },
+  );
+  assert.deepEqual(
+    filtered.attachments.map((a) => a.path),
+    [epicSpec, ownedUpload],
+    "preserves existing host attachment, allows device upload, rejects arbitrary path",
+  );
 });
 
