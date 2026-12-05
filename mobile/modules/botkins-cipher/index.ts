@@ -2,7 +2,7 @@
 // (API 28 and up). Bytes cross as Uint8Array, never as base64. Where the module is missing (a build
 // made before it, an Android phone without the cipher) `nativeCipher` is null and the link keeps
 // @noble in JavaScript (src/link/crypto.ts).
-import { requireOptionalNativeModule } from "expo";
+import { requireOptionalNativeModule } from "expo-modules-core";
 
 type CipherModule = {
   supported(): boolean;
