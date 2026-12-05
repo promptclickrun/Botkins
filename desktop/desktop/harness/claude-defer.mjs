@@ -12,11 +12,11 @@
 //   - Custom tools are canonically sorted by name with normalized key order for byte-identical
 //     serialization across turns.
 //   - Previously-seen tools that are disabled or removed mid-chat remain in the outgoing `tools`
-//     array as dormant `defer_loading: true` stubs (preventing HTTP 400 on stale `tool_reference`
-//     blocks and avoiding unnecessary history rewrites), are excluded from live `tool_search`
-//     results, and are rejected with a clear error at execution time.
-//   - Disabling or enabling a deferred tool costs 0 cache busts; toggling an always-loaded tool
-//     costs at most 1 predictable cache bust at the toggle, then returns to delta-only writes.
+//     array as dormant stubs, sent the way they were last sent while live (preventing HTTP 400 on
+//     stale `tool_reference` blocks and avoiding unnecessary history rewrites), are excluded from
+//     live `tool_search` results, and are rejected with a clear error at execution time.
+//   - Disabling or enabling a tool costs 0 cache busts: the tools array only ever grows. A tool
+//     first seen mid-session is added as `defer_loading: true` (Workspace.lateTools).
 import { DEFAULT_ALWAYS_TOOLS, familyForTool, isMcpServerFamily, mcpServerFamilyId, mcpServerSlug } from "../tool-policy.mjs";
 import { bm25Search, MAX_SEARCH_RESULTS, shortToolDescription } from "../tool-defer.mjs";
 
@@ -347,6 +347,8 @@ export class ClaudeDeferralRegistry {
       superset: new Map(),
       live: new Set(),
       liveDeferred: new Map(),
+      // How each tool was last sent while live (true: defer_loading). A tool a later turn lacks keeps it.
+      sentDefer: new Map(),
       active: false,
       toolUsage: null,
       initialToolUsage: null,
@@ -425,14 +427,17 @@ export class ClaudeDeferralRegistry {
    * Classifies a single custom tool as deferred (`true`) or eager (`false`).
    * Priority:
    *   1. `tool_search` is always eager.
-   *   2. Disabled or removed tools are forced `defer_loading: true`.
+   *   2. Disabled or removed tools are `defer_loading: true` unless session policy `alwaysTools`
+   *      names them (prepareRequest first keeps the way a tool was last sent while live), so the
+   *      tools array doesn't change when a turn lacks a tool, also after a restart.
    *   3. Session policy `alwaysTools` / `deferredTools`.
    *   4. Explicit `defer_loading` boolean on the incoming tool (when not overridden by session policy).
    *   5. Gateway defaults (`defaultAlways` / `defaultDeferred`), with unknown tools defaulting to deferred.
    */
   shouldDefer(name, { isLive, explicitDefer, policy } = {}) {
     if (isSearchToolName(name)) return false;
-    if (!isLive) return true;
+    // A tool the session sent in full stays so while a turn hasn't it (the workspace names it in alwaysTools).
+    if (!isLive) return !setMatchesName(policy?.alwaysTools, name);
     if (policy) {
       if (setMatchesName(policy.alwaysTools, name)) return false;
       if (setMatchesName(policy.deferredTools, name)) return true;
@@ -557,11 +562,15 @@ export class ClaudeDeferralRegistry {
       const def = session.superset.get(name);
       const isLive = live.has(name);
       if (!isLive) disabledCount++;
-      const defer = this.shouldDefer(name, {
+      // A tool that isn't live keeps the way it was last sent, so a turn without it (a routine's, a
+      // member's) leaves the cached tools as they were. Its stub answers that it isn't available.
+      const kept = isLive ? undefined : session.sentDefer.get(name);
+      const defer = kept ?? this.shouldDefer(name, {
         isLive,
         explicitDefer: explicitDeferByName.get(name),
         policy,
       });
+      if (isLive) session.sentDefer.set(name, defer);
       if (defer) {
         deferredCount++;
         deferredNames.add(name);

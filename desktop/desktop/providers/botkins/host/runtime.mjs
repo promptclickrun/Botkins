@@ -10,6 +10,7 @@ import { skillChoices, skillSupport } from "../../skills.mjs";
 import { capImages } from "../../pi/extension-shared.mjs";
 import { botkinsHarnessPrompt } from "../prompt.mjs";
 import { harnessShell } from "../shell.mjs";
+import { timingHooks } from "../capabilities/timing.capability.mjs";
 import { PLAN_INSTRUCTIONS, toTodoResult } from "../../pi/plan.mjs";
 import { EXTRA_USAGE, errorText, parsePiMcpNotify } from "../../pi/index.mjs";
 import { scrubText } from "../gate.mjs";
@@ -91,6 +92,7 @@ export class BotkinsHarnessSession extends ProviderSession {
     }
     for (const [name, config] of Object.entries(this.servers)) pi.registerMcpServer(name, config);
     pi.on("before_agent_start", event => ({ systemPrompt: botkinsHarnessPrompt(event.systemPrompt, this.instructions) }));
+    timingHooks(pi, this);
     pi.on("context", event => {
       const messages = capImages(event.messages);
       if (messages) return { messages };
@@ -218,6 +220,8 @@ export class BotkinsHarnessSession extends ProviderSession {
     let timedOut = false;
     try {
       await this.warm();
+      // The session is built and its conversation restored (desktop/turn-timing.mjs).
+      this.emit("turn.timing", { phases: { session: Date.now() } });
       if (this.stopRequested || this.closed) return { text: "" };
       const started = !this.sessionStarted && await this.gate.sessionStart(message.prompt);
       this.sessionStarted = true;

@@ -6,7 +6,9 @@ const message = x => object(x) && typeof x.prompt === 'string' && [x.images,x.at
 const empty = x => x === undefined || x === null;
 const toolArgs = a => text(a.toolName) && text(a.toolCallId) && object(a.input);
 const result = x => object(x) && Array.isArray(x.content);
-const eventNames = new Set(['ready','assistant.message_delta','assistant.reasoning_delta','assistant.usage','session.usage_info','user.message','session.compaction_complete','tool.execution_start','tool.execution_partial_result','tool.execution_complete']);
+const eventNames = new Set(['ready','assistant.message_delta','assistant.reasoning_delta','assistant.usage','session.usage_info','user.message','session.compaction_complete','tool.execution_start','tool.execution_partial_result','tool.execution_complete','turn.timing']);
+// A timing event carries only times, by the names of the phases it has (desktop/turn-timing.mjs).
+const timing = d => object(d.phases) && Object.entries(d.phases).every(([k,v]) => ['host','session','request','response'].includes(k) && Number.isFinite(v));
 export const MAX_BYTES = 32 * 1024 * 1024;
 export const DIALOG_METHODS = new Set(['select','input','editor','confirm','form']);
 // A dialog answer has exactly one of Pi's shapes, so the host can't read anything else from it.
@@ -30,7 +32,7 @@ export const PROTOCOL = Object.freeze(Object.fromEntries([
   ['dialog','main',p => turn(p) && object(p.args) && DIALOG_METHODS.has(p.args.method),dialogAnswer],
   // The token stays in the main process: the host learns only whether the server is signed in.
   ['mcp.auth','main',p => turn(p) && object(p.args) && text(p.args.server) && text(p.args.url),x => object(x) && Object.keys(x).length === 1 && typeof x.authorized === 'boolean'],
-  ['event','main',p => session(p) && eventNames.has(p.name) && object(p.data)],
+  ['event','main',p => session(p) && eventNames.has(p.name) && object(p.data) && (p.name !== 'turn.timing' || timing(p.data))],
 ].map(([name,to,check,reply]) => [name,{to,check,reply:reply ?? (() => true)}])));
 
 // Frame UTF-8 bytes before decoding so split Unicode and overlong lines are handled safely.

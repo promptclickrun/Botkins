@@ -13,7 +13,7 @@ export function defineCapability(declaration) {
 }
 
 // Resolve only names supplied by the application, never project resources.
-export const shipped = Object.freeze(['core-tools', 'botkins-tools', 'skills', 'plan', 'dialogs', 'mcp', 'packages', 'hooks', 'images', 'usage', 'steering', 'compaction', 'prompt']);
+export const shipped = Object.freeze(['core-tools', 'botkins-tools', 'skills', 'plan', 'dialogs', 'mcp', 'packages', 'hooks', 'images', 'usage', 'steering', 'compaction', 'prompt', 'timing']);
 export async function loadRegistry(names = shipped) {
   if (names.some(name => !shipped.includes(name))) throw Error('Unknown capability');
   const modules = await Promise.all(names.map(async name => (await import(new URL(`./${name}.capability.mjs`,import.meta.url))).default));

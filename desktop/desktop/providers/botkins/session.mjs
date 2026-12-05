@@ -62,6 +62,8 @@ export class BotkinsHarnessSession extends ProviderSession {
     const turn = this.turn = {lease:randomUUID(),controller:new AbortController()};
     this.signal = turn.controller.signal;
     try {
+      // The host process is ready once the session is open in it (desktop/turn-timing.mjs).
+      await this.provider.host(); this.emit('turn.timing',{phases:{host:Date.now()}});
       await this.warm(); if (this.stopRequested || this.closed) return {text:''};
       turn.toolRegistry = this.registry;
       this.ready = () => onReady?.(async next => {

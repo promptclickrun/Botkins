@@ -177,6 +177,7 @@ import { memberCanSpaces, narrower, personName, speakerContext, speakerPrompt, t
 import { Spaces } from "./spaces.mjs";
 import { a2uiTools, attachRunA2uiSurfaces, handleChatA2uiAction, handleChatA2uiFunction, handleChatA2uiPatchData, hasPendingRunA2uiSurfaces } from "./a2ui-host.mjs";
 import { PAIR_COMMAND, buildPairA2uiSurface, parsePairCommand } from "./pair-command.mjs";
+import { ordered, turnClock, writeTiming } from "./turn-timing.mjs";
 
 // This identifier only correlates a local bubble with its echo. The host still owns every queue and run ID.
 const clientMessageTag = id => typeof id === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(id) ? { clientMessageId: id } : {};
@@ -2588,7 +2589,7 @@ export class Workspace {
     chat,
     run,
     task,
-    { provider = null, model = null, mcpTools = [], claudeSessionKey = null, hasMcpServers = false, deferredMcpServers = [] } = {},
+    { provider = null, model = null, mcpTools = [], claudeSessionKey = null, hasMcpServers = false, deferredMcpServers = [], loading = null, keepDeferral = false } = {},
   ) {
     const allTurnTools = [...this.sessionTools(bot, chat, run, task), ...mcpTools];
     const pinnedTools = recentToolsForRun(this.state, { chat, run, task });
@@ -2598,7 +2599,10 @@ export class Workspace {
     for (const tool of allTurnTools) {
       const decision = this.policyFor(bot, chat, run, task, tool.name, { tool, family: tool.family });
       if (decision !== "always" && decision !== "deferred") continue;
-      if (decision === "always" || pinnedTools.has(tool.name)) {
+      // A session that already began sends each tool as it first did (sessionLoading).
+      const kept = loading?.get(tool.name);
+      if (kept === "deferred") deferredTools.push(tool);
+      else if (kept === "always" || decision === "always" || pinnedTools.has(tool.name)) {
         alwaysTools.push(tool);
       } else {
         deferredTools.push(tool);
@@ -2616,7 +2620,8 @@ export class Workspace {
       providerId: provider?.id ?? "",
       model,
       settings: this.state.settings,
-      hasDeferred: deferredTools.length > 0 || (isClaudeGateway && (hasMcpServers || hasActiveGatewayDeferral)),
+      // A session that began finding tools on demand goes on so, also in a turn with none to find (sessionLoading).
+      hasDeferred: keepDeferral || deferredTools.length > 0 || (isClaudeGateway && (hasMcpServers || hasActiveGatewayDeferral)),
     });
 
     if (mode === "all") {
@@ -3078,6 +3083,8 @@ export class Workspace {
         if (!routed.has(name)) routed.set(name, entry);
       }
     }
+    // Every MCP server Botkins runs for the turn is ready, plugins' too (desktop/turn-timing.mjs).
+    if (allowMcp) task?.clock?.mark("mcp");
     if (run && !run.panelId && !chat.helper && !access.member && !channelRestricted) {
       await this.claudeArtifacts.primeAvailability().catch(() => {});
     }
@@ -3111,7 +3118,7 @@ export class Workspace {
     const hasMcpServers =
       Object.keys(ownServers).length > 0 ||
       Object.keys(pluginMcpServers).length > 0;
-    const prepared = this.prepareTurnTools(bot, chat, run, task, {
+    let prepared = this.prepareTurnTools(bot, chat, run, task, {
       provider,
       model: hosted?.model ?? choice,
       mcpTools,
@@ -3144,17 +3151,41 @@ export class Workspace {
       ...ownServers,
       ...pluginMcpServers,
     };
+    // A session that already began sends each tool the way it first did, in full or on demand, so
+    // the tools at the start of its prompt stay as they were. A tool that first appears later (one
+    // only a person's turn has, a server that came up late) joins on demand (sessionLoading).
+    const { loading, changed: reloaded, seen, keepDeferral } = this.sessionLoading(prompt.record, prepared);
+    if (reloaded) {
+      prepared = this.prepareTurnTools(bot, chat, run, task, {
+        provider,
+        model: hosted?.model ?? choice,
+        mcpTools,
+        claudeSessionKey,
+        hasMcpServers,
+        deferredMcpServers,
+        loading,
+        keepDeferral,
+      });
+    }
+    this.keepLoading(prompt, loading);
     const current = prepared.exposed;
     // Which of its tools are new to the session, and which this turn hasn't, said with the turn's message (tellSession).
     const listed = prompt.record.tools.map((tool) => tool.name);
     const tools = this.stableTools(prompt, current, allowMcp);
-    this.toolsFor(prompt, listed, current);
+    const onDemand = new Set([...loading].filter(([, how]) => how === "deferred").map(([name]) => name));
+    // Tools the session found on demand before count as its own when a turn lacks them, as listed ones do.
+    const had = Object.entries(prompt.record.loading ?? {}).filter(([, how]) => how === "deferred").map(([name]) => name);
+    this.toolsFor(prompt, [...new Set([...listed, ...had])], current, { onDemand, seen });
     if (hosted && (hosted.model?.source === "claude" || hosted.model?.source === "botkins-claude")) {
       if (task) task.claudeSessionKey = claudeSessionKey;
       const liveNames = new Set(current.map((t) => t.name));
       const disabledTools = tools.filter((t) => !liveNames.has(t.name)).map((t) => t.name);
+      // A tool this turn hasn't stays sent the way the session first sent it (sessionLoading),
+      // also after a restart, when the gateway no longer remembers it.
+      const keptAlways = Object.entries(prompt.record.loading ?? {}).filter(([name, how]) => how === "always" && !liveNames.has(name)).map(([name]) => name);
       const alwaysNames = [
         ...prepared.alwaysTools.map((t) => t.name),
+        ...keptAlways,
         ...(prepared.mode === "claude-gateway" ? ["tool_search"] : []),
       ];
       const alwaysSet = new Set(alwaysNames);
@@ -3255,20 +3286,36 @@ export class Workspace {
   sessionPrompt(chat, bot, provider, model, sessionId = chat.sessionId ?? chat.id, established = !!chat.established, { deferredToolsLine = "" } = {}) {
     const key = provider.id + ":" + sessionId;
     const parts = this.instructionParts(chat, bot, { deferredToolsLine });
-    const basis = digest([
-      parts.fixed, provider.id, model?.model ?? "", model?.source ?? "",
+    const rest = [
+      provider.id, model?.model ?? "", model?.source ?? "",
       toolLoadingField(this.state.settings.toolLoading),
       // A space's panels are listed as the turn's people may see them: other people, another prompt.
       chat.spaceId ? this.turnPeople(chat).people.toSorted() : null,
       // Channel tool profile changes must always open a fresh session with the new tool list.
       chat.channel ? this.channels?.toolProfileForChat(chat) ?? "restricted" : null,
-    ]);
+    ];
+    // The line naming the families found on demand is not part of the basis: it follows the turn's
+    // tools (a person's turn has families a routine's hasn't), and the session keeps the line it
+    // began with (`record.deferredTools`). A tool that joins later is told with the turn's message.
+    const basis = digest([{ ...parts.fixed, deferredTools: "" }, ...rest]);
     let record = this.sessionPrompts.get(key);
     const begins = chat.temporary ? !record : !established;
+    // A record from before kept the line in its basis. Its basis matches the new one only when its
+    // line was empty, and the full one when its line is today's: either way it goes on, with that
+    // line. One whose line has changed since begins afresh, as it did before the line left the basis.
+    if (record && record.deferredTools === undefined) {
+      const line = record.basis === basis ? "" : record.basis === digest([parts.fixed, ...rest]) ? parts.fixed.deferredTools : null;
+      if (line !== null) {
+        record.basis = basis;
+        record.deferredTools = line;
+        this.sessionPrompts.save(key, record);
+      }
+    }
     if (!record || begins || record.stale || record.basis !== basis)
-      record = this.sessionPrompts.set(key, { chatId: chat.id, botId: bot.id, basis, parts: parts.live, told: parts.live, tools: [], routes: {} }, { temporary: !!chat.temporary });
+      record = this.sessionPrompts.set(key, { chatId: chat.id, botId: bot.id, basis, deferredTools: parts.fixed.deferredTools, parts: parts.live, told: parts.live, tools: [], routes: {} }, { temporary: !!chat.temporary });
     else this.sessionPrompts.used(key);
-    return { key, record, instructions: this.composeInstructions({ fixed: parts.fixed, live: record.parts }), live: parts.live, note: contextNote(record.told, parts.live) };
+    const fixed = { ...parts.fixed, deferredTools: record.deferredTools ?? parts.fixed.deferredTools };
+    return { key, record, instructions: this.composeInstructions({ fixed, live: record.parts }), live: parts.live, note: contextNote(record.told, parts.live) };
   }
   /**
    * The session's tools for this turn, in the order and with the definitions it began with
@@ -3288,18 +3335,73 @@ export class Workspace {
     return tools;
   }
   /**
+   * How each of a turn's tools is sent to a session: in full ("always") or found on demand
+   * ("deferred"). A session that began keeps how it first sent each tool (`record.loading`), so a
+   * turn that would choose otherwise (a routine's pinned tools, a person's turn after a task's)
+   * leaves the tools at the start of its prompt as they were. A tool the session has never had
+   * joins on demand when the session can find tools that way (tool_search is listed); else as the
+   * turn chooses, which adds it to the list once. A session that begins, or a record from before
+   * `loading` was kept, takes the turn's own choice. Returns { loading, changed, seen }:
+   *   loading  Map of each turn tool's name to "always" | "deferred"
+   *   changed  whether that differs from the turn's own choice (prepareTurnTools runs again)
+   *   seen     the names the session had before this turn (for toolChanges), or null when unknown
+   */
+  sessionLoading(record, prepared) {
+    // With every tool listed ("all"), none is found on demand, whatever its policy.
+    const natural = new Map([
+      ...prepared.alwaysTools.map((tool) => [tool.name, "always"]),
+      ...prepared.deferredTools.map((tool) => [tool.name, prepared.mode === "all" ? "always" : "deferred"]),
+    ]);
+    if (!record?.tools?.length) return { loading: natural, changed: false, keepDeferral: false, seen: null };
+    // A record from before `loading` was kept: how its listed tools were sent is recovered from the
+    // list. In bridge mode a listed tool was sent in full, and every other tool was found on demand.
+    // With the Claude gateway every tool is listed and only the gateway knew which it deferred, so
+    // the session's own tool_search, if listed, means the turn's choice is the best there is.
+    const kept = record.loading ?? (record.tools.some((tool) => tool.name === "tool_call")
+      ? Object.fromEntries([...natural.keys()].map((name) => [name, record.tools.some((tool) => tool.name === name) ? "always" : "deferred"]))
+      : Object.fromEntries(natural));
+    const canDefer = record.tools.some((tool) => tool.name === "tool_search");
+    const listed = new Set(record.tools.map((tool) => tool.name));
+    const loading = new Map();
+    // A session that finds tools on demand keeps doing so in a turn that has none to find, so its
+    // search tools stay live and no tool it sent on demand is sent in full.
+    const keepDeferral = canDefer && prepared.mode === "all";
+    let changed = keepDeferral;
+    for (const [name, choice] of natural) {
+      // Listed but not kept: a record that began keeping `loading` with a turn without the tool.
+      const fresh = !listed.has(name) && choice === "always" && canDefer && !BRIDGE_TOOL_NAMES.has(name);
+      const how = Object.hasOwn(kept, name) ? kept[name] : fresh ? "deferred" : choice;
+      loading.set(name, how);
+      if (how !== choice) changed = true;
+    }
+    // The listed tools were had too (the bridge's own tools are listed, never in `loading`).
+    return { loading, changed, keepDeferral, seen: new Set([...Object.keys(kept), ...listed]) };
+  }
+  /** Keeps how a session first sent each tool (sessionLoading), at once: the next turn needs it whether this one is answered or not. */
+  keepLoading(prompt, loading) {
+    const { record } = prompt;
+    const kept = record.loading ?? {};
+    const fresh = [...loading].filter(([name]) => !Object.hasOwn(kept, name));
+    if (!fresh.length && record.loading) return;
+    record.loading = { ...kept, ...Object.fromEntries(fresh) };
+    this.sessionPrompts.save(prompt.key, record);
+  }
+  /**
    * Works out what a session is to be told about its tools this turn (session-prompts.mjs
    * toolChanges). `listed` are the names the session had before this turn. The names that are new
    * are kept with the record until the message that tells them is answered, so a turn stopped
    * before that leaves them for the next.
    */
-  toolsFor(prompt, listed, current) {
+  toolsFor(prompt, listed, current, { onDemand = new Set(), seen = null } = {}) {
     const { record } = prompt;
-    const change = toolChanges(listed, [...new Set(current.map((tool) => tool.name))], record);
+    const change = toolChanges(listed, [...new Set(current.map((tool) => tool.name))], record, { onDemand, seen });
     prompt.toolNote = change.note;
     prompt.toolsMissing = change.missing;
-    if (JSON.stringify(change.added) !== JSON.stringify(record.untold ?? [])) {
-      if (change.added.length) record.untold = change.added;
+    // Told names stay pending until the message is answered; a pending name not in this turn waits for one that has it.
+    prompt.toolsLater = change.later;
+    const untold = [...new Set([...change.added, ...change.later])].sort();
+    if (JSON.stringify(untold) !== JSON.stringify(record.untold ?? [])) {
+      if (untold.length) record.untold = untold;
       else delete record.untold;
       this.sessionPrompts.save(prompt.key, record);
     }
@@ -3331,7 +3433,8 @@ export class Workspace {
       if (note) {
         if (prompt.note) prompt.record.told = prompt.live;
         if (prompt.toolNote) {
-          delete prompt.record.untold;
+          if (prompt.toolsLater?.length) prompt.record.untold = prompt.toolsLater;
+          else delete prompt.record.untold;
           if (prompt.toolsMissing) prompt.record.missing = prompt.toolsMissing;
         }
         this.sessionPrompts.save(prompt.key, prompt.record);
@@ -3909,6 +4012,7 @@ export class Workspace {
     const prompt = note ? input.prompt : this.speakerPrompt(input.prompt, chat, run, task, { labelled: isGroup(chat) });
     // Time to first token is measured from here, the same way on every harness (streamDelta).
     task.sentAt ??= Date.now();
+    task.clock?.mark("sent", task.sentAt);
     // No time limit: the person stops a turn that runs too long, and a turn whose harness is gone ends by itself.
     return session.send({ ...sent, ...(prompt !== input.prompt && { prompt }) }, undefined, onReady);
   }
@@ -3952,6 +4056,8 @@ export class Workspace {
     run.speakers = order.map((b) => b.id);
     // The / menu and side questions can't borrow a member session mid-turn.
     task.opened(null);
+    // Where the wait before the first reply goes: each phase is the first member's to reach it (desktop/turn-timing.mjs).
+    task.clock ??= turnClock();
     const failures = run.failures ?? [];
     let failureEnding = "failed";
     try {
@@ -4002,6 +4108,8 @@ export class Workspace {
       clearTimeout(task.forceStopTimer);
       task.finishing = true;
       task.ended = true;
+      const first = order.find((member) => member.id === run.speakers?.[0]) ?? order[0];
+      if (first) this.recordTiming(chat, first, run, task, task.firstMember);
       if (task.forceFinalized) return;
       if (task.stopped) commitInterim(chat, run, task);
       const lastSpeaker = task.speaker;
@@ -4187,6 +4295,9 @@ export class Workspace {
     let failed = false;
     try {
       session = await this.openSession(view, bot, run, task);
+      task.clock?.mark("opened");
+      // What explains the group's timing is its first member's (recordTiming).
+      task.firstMember ??= { harness: task.route?.via ?? (task.route?.hosted ? "copilot" : session.providerId ?? null), model: task.route?.choice?.model ?? null, resumed: session.resumed ?? null };
       task.session = session;
       if (task.stopped) return "";
       const handleMemberEvent = (event) => {
@@ -4213,6 +4324,7 @@ export class Workspace {
           run.recovery.eventId = event.id;
           this.save();
         }
+        if ((type === "assistant.message_delta" || type === "assistant.reasoning_delta") && !agentId) task.clock?.mark("firstToken");
         if (type === "assistant.message_delta") {
           if (agentId) return;
           this.streamDelta(run, task, data);
@@ -4221,6 +4333,8 @@ export class Workspace {
           this.notify();
         } else if (type === "session.todos_changed") {
           this.readSessionTodos(session, chat, run, task);
+        } else if (type === "turn.timing") {
+          if (!agentId) task.clock?.merge(data?.phases);
         } else if (recordCanvas(run, null, task, event)) {
           // Tag this member's reasoning, and show only its own while it thinks.
           if (type.startsWith("assistant.reasoning")) {
@@ -4391,7 +4505,10 @@ export class Workspace {
         Object.assign(task, { script: false, typedScript: undefined });
       }
       task.compactRequested = chat.main && !check && prompt.trim() === "/compact";
+      // Where the wait before the reply goes (desktop/turn-timing.mjs).
+      task.clock ??= turnClock();
       session = await this.openSession(chat, bot, run, task);
+      task.clock.mark("opened");
       task.session = session;
       task.opened(session);
       if (task.stopped || this.closing) return;
@@ -4464,6 +4581,7 @@ export class Workspace {
         if ((event.type === "assistant.message_delta" || event.type === "assistant.reasoning_delta") && !event.agentId && task.sentAt && run.firstTokenMs === undefined) {
           // The first text or thought of the run's first send: what a person waits for.
           run.firstTokenMs = Date.now() - task.sentAt;
+          task.clock?.mark("firstToken");
         }
         if (event.type === "assistant.message_delta") {
           if (event.agentId) return;
@@ -4478,6 +4596,9 @@ export class Workspace {
           this.save();
         } else if (event.type === "session.todos_changed") {
           this.readSessionTodos(session, chat, run, task);
+        } else if (event.type === "turn.timing") {
+          // A harness's own phases, each the time it was reached (desktop/turn-timing.mjs).
+          if (!event.agentId) task.clock?.merge(event.data?.phases);
         } else {
           if (event.type === "session.usage_info" && !event.agentId && event.data) {
             task.lastUsageInfo = { event, selection: run.model ?? chosen };
@@ -4666,6 +4787,7 @@ export class Workspace {
       // The turn is over however it ended: nothing may be approved for it any more, and teammates
       // still working for it stop (desktop/teamwork.mjs).
       task.ended = true;
+      this.recordTiming(chat, bot, run, task);
       for (const helper of task.helpers ?? []) helper.abort().catch(() => {});
       this.interactions.cancel(chat.id);
       await Promise.allSettled(task.reads);
@@ -4743,6 +4865,30 @@ export class Workspace {
    * date. The end of an item whose stop is being tried (Workspace.stopHelper) is held back until
    * it is known whether the stop worked.
    */
+  /**
+   * Keeps where the wait before a turn's reply went (desktop/turn-timing.mjs): on the run, and a
+   * line in the day's timing file with what explains it (the harness, the model, whether the
+   * session was new, the cache it read).
+   */
+  recordTiming(chat, bot, run, task, about = null) {
+    const clock = task.clock;
+    if (!clock || !Object.keys(clock.phases).length) return;
+    const phases = ordered(clock.phases);
+    run.timing = phases;
+    writeTiming(join(this.dir, "spans"), {
+      start: clock.start,
+      run: run.id,
+      chat: chat.id,
+      bot: bot.id,
+      harness: about?.harness ?? run.model?.harness ?? chat.sessionProvider ?? null,
+      model: about?.model ?? run.model?.model ?? null,
+      kind: run.scheduleId != null ? "routine" : run.taskId ? "task" : run.panelId ? "panel" : run.workflowRunId ? "workflow" : isGroup(chat) ? "group" : "chat",
+      resumed: about?.resumed ?? task.session?.resumed ?? null,
+      cacheRead: run.usage?.cacheRead ?? null,
+      input: run.usage?.input ?? null,
+      phases,
+    });
+  }
   listen(session, run, handler) {
     const process = (event) => {
       try {

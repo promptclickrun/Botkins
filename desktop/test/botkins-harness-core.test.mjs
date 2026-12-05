@@ -36,6 +36,10 @@ test("a warmed turn streams text, reports latency and requests long cache retent
   assert.equal(session.agentSession, agent);
   assert.equal(events.filter(e => e.type === "assistant.message_delta").map(e => e.data.deltaContent).join(""), "Hello from Pi");
   assert.ok(events.find(e => e.type === "assistant.usage").data.firstTokenMs >= 0);
+  // Where the wait went (desktop/turn-timing.mjs): the session is ready once per send. (The scripted
+  // model sends no HTTP request; the request and response phases are timingHooks', tested apart.)
+  const timed = events.filter(e => e.type === "turn.timing").map(e => e.data.phases);
+  assert.equal(timed.filter(p => Number.isFinite(p.session)).length, 1);
 });
 
 test("a tool denied by the gate produces a failure without running", async t => {
