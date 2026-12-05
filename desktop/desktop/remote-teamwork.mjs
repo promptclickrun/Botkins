@@ -18,7 +18,8 @@ export function remoteTeamworkAllowed(ws, bot, chat, run, task) {
 }
 
 export function requireRemoteTurn(ws, bot, chat, run, task) {
-  if (!run || task.stopped || task.ended || ws.closing || ws.active.get(chat.id) !== task)
+  const activeChild = ws.childWork?.live.get(task?.childId);
+  if (!run || task.stopped || task.ended || ws.closing || (ws.active.get(chat.id) !== task && !(activeChild?.task === task && activeChild?.chat === chat)))
     throw new Error("This turn is no longer active.");
   if (!remoteTeamworkAllowed(ws, bot, chat, run, task))
     throw new Error("Cross-host Teamwork is available in a private owner chat with Teamwork and access enabled.");

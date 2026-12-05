@@ -64,6 +64,50 @@ test("top-level turns expose subagent_* tools and guidance, while subagent child
   assert.ok(run.agents[0].finished >= run.agents[0].started);
 });
 
+test("a child survives its parent and returns behind a busy chat", async (t) => {
+  const child = Promise.withResolvers(), busy = Promise.withResolvers(), delivered = Promise.withResolvers();
+  let turns = 0;
+  const { ws } = setup(t, async (id, options, session) => {
+    if (id.includes("-sub-")) return { data: { content: await child.promise } };
+    if (++turns === 1) await session.tool("subagent_run", { task: "Inspect", async: true });
+    else if (turns === 2) await busy.promise;
+    else delivered.resolve(options.prompt);
+    return { data: { content: "Answer" } };
+  });
+  const id = ws.createChat("pip");
+  await ws.send(id, "Start");
+  const agent = ws.state.runs[0].agents[0];
+  assert.equal(agent.status, "Running");
+  assert.equal(agent.stoppable, true);
+  const next = ws.send(id, "Independent question");
+  child.resolve("child finding");
+  await tick();
+  assert.equal(turns, 2);
+  busy.resolve();
+  await next;
+  assert.match(await delivered.promise, /child finding/);
+});
+
+test("workspace restart delivers a saved child result with its unattended tool restrictions", async (t) => {
+  const { dir, ws } = setup(t);
+  const id = ws.createChat("pip");
+  const chat = ws.chat(id);
+  chat.childWork = [{ id: "saved", kind: "Subagent", botId: "pip", label: "Check", taskId: "task", result: "saved finding" }];
+  ws.save();
+  ws.close();
+  const seen = Promise.withResolvers();
+  const fake = fakeClient(async (_id, options, session) => {
+    seen.resolve({ prompt: options.prompt, tools: session.toolNames() });
+    return { data: { content: "[SILENT]" } };
+  });
+  const restored = new Workspace(join(dir, "data"), fake.client, () => {});
+  restored.resumeActive();
+  const result = await seen.promise;
+  assert.match(result.prompt, /saved finding/);
+  assert.ok(!result.tools.includes("memory_save"));
+  assert.ok(!result.tools.includes("wiki_write"));
+});
+
 test("parallel subagent_run fans out multiple children concurrently and collects all results", async (t) => {
   const seen = [];
   const { ws } = setup(t, async (id, options, session) => {
@@ -156,7 +200,7 @@ test("async subagent_run supports status, wait, and stop", async (t) => {
   const run = ws.state.runs[0];
   assert.equal(run.agents.length, 2);
   assert.equal(run.agents.find((a) => a.name === "Fast").status, "Done");
-  assert.equal(run.agents.find((a) => a.name === "Slow").detail, "Cancelled");
+  assert.equal(run.agents.find((a) => a.name === "Slow").status, "Stopped");
 });
 
 test("subagent_run validates cwd override, unknown models, and parallel/total limits", async (t) => {

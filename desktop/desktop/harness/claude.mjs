@@ -114,7 +114,8 @@ export function toolNames(tools) {
   for (const tool of Array.isArray(tools) ? tools : []) {
     const name = tool?.name;
     if (typeof name !== "string" || !name || forward.has(name)) continue;
-    const native = name.length <= 50 ? name : name.slice(0, 41) + "_" + createHash("sha256").update(name).digest("hex").slice(0, 8);
+    const bare = name.startsWith(PREFIX) ? name.slice(PREFIX.length) : name;
+    const native = bare.length <= 50 ? bare : bare.slice(0, 41) + "_" + createHash("sha256").update(name).digest("hex").slice(0, 8);
     if (back.has(native)) throw new PlanError(400, "invalid_request_error", "Two tools would have the same name for Claude Code: " + name + " and " + back.get(native) + ".");
     forward.set(name, native);
     back.set(native, name);

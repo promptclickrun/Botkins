@@ -11,6 +11,7 @@
 // - A teammate can't ask further teammates, so requests never loop.
 // - Up to 8 asks per reply, and the same message is never sent to the same teammate twice.
 // - Anything a teammate needs approved is asked in the chat it was called from.
+import { bounded } from "./child-work.mjs";
 import { randomUUID } from "node:crypto";
 import { defineTool } from "./providers/provider.mjs";
 import { isGroup } from "./groups.mjs";
@@ -384,7 +385,7 @@ export class Teamwork {
       })] : []),
       define("ask_teammate", {
         description:
-          "Ask a teammate to do part of the work and wait for their reply. " + (localNames ? "Local teammates: " + localNames + ". " : "") +
+          "Ask a teammate and wait up to four minutes. If they need longer, their reply comes back to this chat. " + (localNames ? "Local teammates: " + localNames + ". " : "") +
           (remote ? "For a bot on another computer, use the host ID and bot ID from list_host_teammates. " : "") +
           "They see only your message, so include the goal, the facts they need and what to send back. To ask several teammates at once, call this tool once for each in the same step.",
         parameters: {
@@ -428,10 +429,14 @@ export class Teamwork {
     if (message.length > MESSAGE_MAX) throw new Error("Keep the message under " + MESSAGE_MAX.toLocaleString("en-US") + " characters.");
     const body = message.trim();
     const asks = (run.teamwork ??= []);
+    const earlier = asks.find((a) => a.botId === helper.id && a.remote?.hostId === remote?.hostId && a.message === body && (a.constraints ?? "") === String(constraints ?? "").trim().slice(0, 2000) && (a.expecting ?? "") === String(expecting ?? "").trim().slice(0, 2000));
+    const pending = () => JSON.stringify({ teammate: helper.name, message: `Teammate ${helper.name} is still working. Their reply will come back to this chat.` });
+    if (earlier) {
+      if (earlier.error) throw new Error(helper.name + " couldn't answer: " + earlier.error);
+      return earlier.status === "answered" ? JSON.stringify({ teammate: helper.name, reply: earlier.reply }) : pending();
+    }
     // Node calls have no per-reply limit; only teammate asks, which each start a model turn, count here.
     if (asks.filter((a) => !String(a.botId).startsWith("node:")).length >= MAX_ASKS) throw new Error("You can ask teammates up to " + MAX_ASKS + " times in one reply. Answer with what you have.");
-    if (asks.some((a) => a.botId === helper.id && a.remote?.hostId === remote?.hostId && a.message === body))
-      throw new Error("You already sent " + helper.name + " this exact message in this reply. Use the answer you got.");
     const optional = (value) => (typeof value === "string" && value.trim() ? value.trim().slice(0, 2000) : undefined);
     const from = {
       kind: "bot",
@@ -448,6 +453,7 @@ export class Teamwork {
       ...(remote && { remote }),
       message: body,
       ...(optional(expecting) && { expecting: optional(expecting) }),
+      ...(optional(constraints) && { constraints: optional(constraints) }),
       status: "waiting",
       started: Date.now(),
     };
@@ -461,6 +467,11 @@ export class Teamwork {
     // The teammate is told whose request this is, as the asker was (desktop/team-turn.mjs).
     const whose = this.ws.speakerLine(chat, run, task, { helping: true });
     const prompt = (whose ? whose + "\n" : "") + "Message from " + bot.name + " (" + bot.role + "):\n" + content;
+    const parent = task;
+    task = this.ws.childWork.begin(chat, run, parent, entry.id, "Teammate", helper.name);
+    const agent = { id: entry.id, childWork: true, name: helper.name, prompt: body, started: entry.started, status: "Running", stoppable: true };
+    (run.agents ??= []).push(agent);
+    const work = async () => {
     try {
       // One teammate works on one ask at a time; a second ask to it waits its turn.
       const reply = remote
@@ -468,7 +479,7 @@ export class Teamwork {
         : await this.ws.locked(helperSessionId(chat, helper.id), () => this.helperTurn(chat, bot, helper, run, task, entry, prompt));
       entry.reply = reply.slice(0, REPLY_MAX);
       entry.status = "answered";
-      return JSON.stringify({ teammate: helper.name, reply });
+      return JSON.stringify({ teammate: helper.name, reply: entry.reply });
     } catch (error) {
       entry.status = task.stopped || task.ended ? "stopped" : "failed";
       entry.error = String(error.message).slice(0, 600);
@@ -477,8 +488,13 @@ export class Teamwork {
       entry.finished = Date.now();
       delete entry.intent;
       for (const step of entry.steps ?? []) if (step.status === "Running") step.status = "Interrupted";
-      this.ws.notify();
+      Object.assign(agent, { status: entry.status === "answered" ? "Done" : task.stopped ? "Stopped" : "Failed", finished: entry.finished, result: entry.reply, detail: entry.error });
+      delete agent.stoppable;
+      this.ws.childWork.finish(chat, entry.id, entry.reply ?? entry.error);
     }
+    };
+    try { return await bounded(work(), this.ws.childWork.waitMs, pending); }
+    finally { if (this.ws.active.get(chat.id) === parent && !parent.ended) this.ws.childWork.received(chat, entry.id); }
   }
   async listNodeFiles(chat, bot, run, task, rawArgs, invocation) {
     const { host, project, path: relPath = "" } = rawArgs;

@@ -430,6 +430,13 @@ test("Copilot-shaped request (multi-block user, harness cache_control, string an
   assert.equal(breakpoints(sent3), 4);
 });
 
+test("a Pi-qualified tool has one Claude gateway prefix and returns to Pi by its offered name", () => {
+  const name = "mcp__botkins__ask_person";
+  const names = toolNames([{ name }]);
+  assert.equal(names.native(name), name);
+  assert.equal(names.original(names.native(name)), name);
+});
+
 test("Pi/OMP-shaped request (string vs block content, harness cache_control, is_error and nested tool_result, trailing date, email reminder)", () => {
   const piSystem = [{ type: "text", text: "Pi system prompt", cache_control: { type: "ephemeral" } }];
   const piTools = [

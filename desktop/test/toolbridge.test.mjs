@@ -12,6 +12,38 @@ async function rpc(server, method, params) {
   const response = await fetch(server.url, { method: "POST", headers: { ...server.headers, "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, ...(params && { params }) }) });
   return (await response.json()).result;
 }
+test("a waiting call sends body bytes before the handler finishes", async (t) => {
+  const bridge = new ToolBridge({ heartbeatMs: 10 });
+  t.after(() => bridge.stop());
+  let finished = false;
+  const endpoint = await bridge.open([{ ...tool("wait"), handler: async () => {
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    finished = true;
+    return "answer";
+  } }]);
+  const response = await fetch(endpoint.url, { method: "POST", headers: endpoint.headers, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "wait" } }) });
+  const reader = response.clone().body.getReader();
+  await reader.read();
+  assert.equal(finished, false);
+  assert.equal((await response.json()).result.content[0].text, "answer");
+  await reader.cancel();
+});
+
+test("Pi receives the answer across multiple HTTP idle windows", async (t) => {
+  const { McpClient, StreamableHttpTransport } = await import("@earendil-works/pi-mcp");
+  const { Agent, fetch } = await import("undici");
+  const dispatcher = new Agent({ headersTimeout: 400, bodyTimeout: 400 });
+  const bridge = new ToolBridge({ heartbeatMs: 50 });
+  const endpoint = await bridge.open([{ ...tool("wait"), handler: async () => {
+    await new Promise((resolve) => setTimeout(resolve, 2400));
+    return "finished";
+  } }]);
+  const client = new McpClient({ name: "pi", version: "1" });
+  t.after(async () => { await client.close(); await bridge.stop(); await dispatcher.destroy(); });
+  await client.connect(new StreamableHttpTransport({ ...endpoint, fetch: (url, init) => fetch(url, { ...init, dispatcher }) }));
+  assert.equal((await client.callTool("wait", {})).content[0].text, "finished");
+});
+
 const names = async (server) => (await rpc(server, "tools/list")).tools.map((entry) => entry.name).sort();
 
 test("a kept address keeps listing its tools after close, so a backend that connects late still sees them", async (t) => {

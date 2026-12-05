@@ -102,7 +102,7 @@ const level = (effort) => (effort === "none" ? "off" : LEVELS.has(effort) ? effo
 /** A conversation lets go of its Pi after this long unused; the next turn starts it again on the same session. */
 const IDLE_MS = 15 * 60 * 1000;
 /** How long Pi lets one call to Botkins' tool server take. A call can wait for the person (a secure prompt), so it is longer than Pi's 60 seconds. */
-const BRIDGE_CALL_TIMEOUT_S = 10 * 60;
+const BRIDGE_CALL_TIMEOUT_S = 15 * 60;
 /**
  * How long OMP waits for initial MCP discovery before answering `get_state`. Local Botkins bridge
  * discovery finishes in milliseconds, so this keeps cold and prewarmed sessions populated while
