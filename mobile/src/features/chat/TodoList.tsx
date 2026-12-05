@@ -1,27 +1,14 @@
-import { Ban, Circle, CircleCheck, CircleDot, CircleX } from "lucide-react-native";
+import { Ban, Circle, CircleCheck, CircleX } from "lucide-react-native";
 import { View } from "react-native";
 import type { Todo } from "@/link/types";
 import { usePrefs } from "@/state/prefs";
-import { Group, radius, space, T, tint, useTheme } from "@/ui";
+import { Group, radius, space, T, tint, TurningRing, useTheme } from "@/ui";
 import { summarizeTodos } from "./activityModel";
-
-/**
- * The todo under way: a still ring with a dot. It used to spin for as long as the todo ran, a frame
- * loop at up to 120 Hz; the NOW pill beside it already says which one is under way (battery review,
- * 2026-12-05).
- */
-function InProgressTodoMark({ color }: { color: string }) {
-  return (
-    <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: 20, height: 20, alignItems: "center", justifyContent: "center" }}>
-      <CircleDot size={20} color={color} strokeWidth={2.2} />
-    </View>
-  );
-}
 
 function TodoMark({ status }: { status: Todo["status"] }) {
   const { colors } = useTheme();
   if (status === "done") return <CircleCheck size={20} color={colors.success} strokeWidth={2.2} />;
-  if (status === "in_progress") return <InProgressTodoMark color={colors.accent} />;
+  if (status === "in_progress") return <TurningRing color={colors.accent} />;
   if (status === "failed") return <CircleX size={20} color={colors.danger} strokeWidth={2.2} />;
   if (status === "blocked") return <CircleX size={20} color={colors.warning} strokeWidth={2.2} />;
   if (status === "cancelled") return <Ban size={20} color={colors.faint} strokeWidth={2.2} />;

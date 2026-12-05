@@ -1,5 +1,5 @@
-// While a turn runs, one quiet status line sits directly above the message box: a small still
-// accent dot, what the bot is doing (activityLabel or the island's thinking heading), and
+// While a turn runs, one quiet status line sits directly above the message box: a small accent dot that
+// breathes in a few steps and rests (BreathDot), what the bot is doing (activityLabel or the island's thinking heading), and
 // right-aligned tabular time and step count ("34:24 · 328 steps"). A tap opens the turn's activity.
 // The clock ticks once a second only while the chat is on screen and the app is in front.
 import { router } from "expo-router";
@@ -9,7 +9,7 @@ import type { Bot, Run } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { activityLabel, useChatActivity } from "@/state/hooks";
 import { useApp } from "@/state/store";
-import { space, T, Tap, useTheme } from "@/ui";
+import { BreathDot, space, T, Tap, useTheme } from "@/ui";
 import { stepCount } from "./fold";
 import { thinkingHeading } from "./islandModel";
 import { useElapsedClock } from "./useElapsedClock";
@@ -24,14 +24,6 @@ export function clock(ms: number): string {
   const minutes = Math.floor((total % 3600) / 60);
   const seconds = String(total % 60).padStart(2, "0");
   return hours ? hours + ":" + String(minutes).padStart(2, "0") + ":" + seconds : minutes + ":" + seconds;
-}
-
-/**
- * A still dot. It used to pulse for the whole turn, a frame loop on the UI thread at up to 120 Hz;
- * the ticking clock beside it already says the turn is alive (battery review, 2026-12-05).
- */
-function StatusDot({ color }: { color: string }) {
-  return <View style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: color, opacity: 0.9 }} />;
 }
 
 export function StatusCapsule({ chatId, bot, group, bots, run }: { chatId: string; bot?: Bot; group: boolean; bots: Map<string, Bot>; /** The turn under way, once the computer has started it. */ run?: Run }) {
@@ -59,7 +51,7 @@ export function StatusCapsule({ chatId, bot, group, bots, run }: { chatId: strin
         accessibilityLabel={name + (facts ? ", " + facts : "") + (run ? ", show activity" : "")}
         style={{ height: CAPSULE, paddingHorizontal: space.md, flexDirection: "row", alignItems: "center", gap: 8 }}
       >
-        <StatusDot color={state === "waiting" || state === "needs-input" ? colors.warning : colors.accent} />
+        <BreathDot color={state === "waiting" || state === "needs-input" ? colors.warning : colors.accent} />
         <T variant="footnote" color="muted" numberOfLines={1} style={{ flex: 1 }}>
           {doing}
         </T>
