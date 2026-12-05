@@ -12,7 +12,6 @@ import {
   COMPARE_COLUMNS,
   compareRows,
   count,
-  dayLabel,
   duration,
   type Grouping,
   harnessShares,
@@ -21,6 +20,8 @@ import {
   outcomes,
   overviewMetrics,
   quietColor,
+  rangeLabel,
+  bucketLabel,
   SOURCE_COLORS,
   tabLabel,
   tokens,
@@ -82,10 +83,10 @@ function dayChart(report: Report) {
   const bars = report.byDay
     .map((d) => {
       const all = d.input + d.output;
-      return `<span title="${esc(dayLabel(d.date))}"><i style="height:${(all / peak) * 100}%"><i style="height:${all ? (d.output / all) * 100 : 0}%"></i></i></span>`;
+      return `<span title="${esc(bucketLabel(d.date))}"><i style="height:${(all / peak) * 100}%"><i style="height:${all ? (d.output / all) * 100 : 0}%"></i></i></span>`;
     })
     .join("");
-  return `<div class="days">${bars}</div><div class="axis"><small>${esc(dayLabel(report.byDay[0].date))}</small><small class="legend"><b class="in"></b>Input <b class="out"></b>Output</small><small>Today</small></div>`;
+  return `<div class="days">${bars}</div><div class="axis"><small>${esc(bucketLabel(report.byDay[0].date))}</small><small class="legend"><b class="in"></b>Input <b class="out"></b>Output</small><small>${esc(report.range ? bucketLabel(report.byDay[report.byDay.length - 1].date) : "Today")}</small></div>`;
 }
 function barsHtml(bars: ReturnType<typeof chartBars>) {
   if (!bars.length) return `<div class="empty">Not recorded for these turns.</div>`;
@@ -216,8 +217,9 @@ export function usageHtml(page: Page) {
   const dark = request.dark === true;
   const harnessLabel = request.harness ? (page.report.harnesses?.find((h) => h.id === request.harness)?.label ?? request.harness) : "All harnesses";
   const made = page.made.toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
+  const span = request.range ? rangeLabel(request.range, "en-US") : "last " + page.report.days + " days";
   const filters = (report: Report, harness: string) =>
-    `<div class="filters">${[7, 30, 90].map((d) => `<span class="pill${d === report.days ? " on" : ""}">${d} days</span>`).join("")}<span class="pill on">${esc(harness)}</span></div>`;
+    `<div class="filters">${request.range ? `<span class="pill on">${esc(rangeLabel(request.range, "en-US"))}</span>` : [7, 30, 90].map((d) => `<span class="pill${d === report.days ? " on" : ""}">${d} days</span>`).join("")}<span class="pill on">${esc(harness)}</span></div>`;
   const nav = (tab: UsageTab) =>
     shape === "landscape"
       ? `<div class="tabs">${USAGE_TABS.map((t) => `<span class="${t.id === tab ? "on" : ""}">${esc(t.label)}</span>`).join("")}</div>`
@@ -227,7 +229,7 @@ export function usageHtml(page: Page) {
       ? `${nav(request.tab)}${filters(page.report, harnessLabel)}${tabHtml(page, request.tab, page.report, shape)}`
       : `${filters(page.full, "All harnesses")}${USAGE_TABS.map((t) => `<div class="section"><h2>${esc(t.label)}</h2>${tabHtml(page, t.id, page.full, shape)}</div>`).join("")}`;
   const title = "Botkins usage" + (request.scope === "view" ? " · " + tabLabel(request.tab) : " · Full report");
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:"><title>${esc(title)}</title><style>${STYLE(shape, dark)}</style></head><body><div class="page"><header><div><h1>Usage</h1><div class="sub">${esc(request.scope === "full" ? "Full report" : tabLabel(request.tab))} · last ${page.report.days} days · ${esc(made)}</div></div><span class="brand">${markSvg("botkins", 22, "#A83519")}Botkins</span></header>${body}<footer>Made by Botkins on ${esc(made)}. Token counts and costs are as each provider reported them. Copilot turns are counted in AI credits.</footer></div></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:"><title>${esc(title)}</title><style>${STYLE(shape, dark)}</style></head><body><div class="page"><header><div><h1>Usage</h1><div class="sub">${esc(request.scope === "full" ? "Full report" : tabLabel(request.tab))} · ${esc(span)} · ${esc(made)}</div></div><span class="brand">${markSvg("botkins", 22, "#A83519")}Botkins</span></header>${body}<footer>Made by Botkins on ${esc(made)}. Token counts and costs are as each provider reported them. Copilot turns are counted in AI credits.</footer></div></body></html>`;
 }
 
 /** The page's own width, for a picture of it. */

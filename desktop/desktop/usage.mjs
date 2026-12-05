@@ -142,22 +142,74 @@ export function usageRuns(state, days, now = Date.now(), timeZone) {
   return state.runs.filter((r) => r.time >= earliest && r.time <= now && r.status !== "Working" && keys.has(dayKey(r.time, timeZone)));
 }
 
+const HOUR = 3_600_000;
+/** The shortest and longest custom range: five minutes to 90 days. */
+export const RANGE_MIN_MS = 5 * 60_000;
+export const RANGE_MAX_MS = 90 * DAY;
+/**
+ * A custom range of a report, { from, to } in ms since 1970, or a sentence saying what is wrong.
+ * `to` may not be after `now` (rounded up a minute), and the range is five minutes to 90 days.
+ */
+export function rangeField(range, now = Date.now()) {
+  if (!range || typeof range !== "object" || Array.isArray(range)) return "Choose a start and an end.";
+  const from = Number(range.from);
+  const to = Number(range.to);
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return "Choose a start and an end.";
+  if (to <= from) return "The end must come after the start.";
+  if (to - from < RANGE_MIN_MS) return "Choose a range of at least five minutes.";
+  if (to - from > RANGE_MAX_MS + HOUR) return "Choose a range of 90 days at most.";
+  if (from > now + 60_000) return "The start can't be in the future.";
+  return { from: Math.floor(from), to: Math.floor(Math.min(to, now + 60_000)) };
+}
+/** Finished runs that started in [from, to). */
+export function runsBetween(state, from, to) {
+  return state.runs.filter((r) => r.time >= from && r.time < to && r.status !== "Working");
+}
+/**
+ * The buckets of a custom range's chart: hours for two days or less, else days, in `timeZone`.
+ * Each is { date, start } (`date` is "YYYY-MM-DD" for a day, "YYYY-MM-DDTHH:00" for an hour).
+ */
+export function rangeBuckets(from, to, timeZone) {
+  const unit = to - from <= 2 * DAY ? "hour" : "day";
+  const keyOf = unit === "hour" ? (t) => hourKey(t, timeZone) : (t) => dayKey(t, timeZone);
+  const step = unit === "hour" ? HOUR : DAY;
+  const keys = [];
+  const seen = new Set();
+  // Walk in steps from a little before the start, so the first partial bucket is there; the key decides.
+  for (let t = from; t < to + step; t += step) {
+    const key = keyOf(Math.min(t, to - 1));
+    if (!seen.has(key)) seen.add(key), keys.push(key);
+  }
+  return { unit, keys, keyOf };
+}
+/** "YYYY-MM-DDTHH:00" for an instant in a time zone. */
+export function hourKey(t, timeZone) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" }).formatToParts(t).map((p) => [p.type, p.value]));
+  return parts.year + "-" + parts.month + "-" + parts.day + "T" + parts.hour + ":00";
+}
+
 /**
  * Totals, a by-day series (oldest first, every day present), and by-model, by-bot and by-harness
  * rows (largest first). With `harness`, every one of them counts only that harness's turns;
  * `harnesses` names every harness of the range all the same, for the picker.
  */
-export function usageReport(state, { days = 30, now = Date.now(), timeZone, harness } = {}) {
-  if (![7, 30, 90].includes(days)) throw new Error("Choose 7, 30 or 90 days");
+export function usageReport(state, { days = 30, now = Date.now(), timeZone, harness, range } = {}) {
+  // A custom range ({ from, to }) takes the place of the days; the chart is then by hour or by day.
+  const custom = range === undefined || range === null ? null : rangeField(range, now);
+  if (typeof custom === "string") throw new Error(custom);
+  if (!custom && ![7, 30, 90].includes(days)) throw new Error("Choose 7, 30 or 90 days");
   const only = harnessFilter(harness);
-  const every = usageRuns(state, days, now, timeZone);
+  const every = custom ? runsBetween(state, custom.from, custom.to) : usageRuns(state, days, now, timeZone);
   const runs = only === undefined ? every : every.filter((run) => harnessOf(run) === only);
   const totals = blank();
   const byDay = new Map();
   const bySource = new Map();
   const byHour = Array.from({ length: 24 }, (_, hour) => ({ hour, turns: 0, tokens: 0 }));
   const hourOf = new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" });
-  for (let i = days - 1; i >= 0; i--) byDay.set(dayKey(now - i * DAY, timeZone), { date: dayKey(now - i * DAY, timeZone), ...blank() });
+  const buckets = custom ? rangeBuckets(custom.from, custom.to, timeZone) : null;
+  const bucketOf = buckets ? buckets.keyOf : (t) => dayKey(t, timeZone);
+  if (buckets) for (const key of buckets.keys) byDay.set(key, { date: key, ...blank() });
+  else for (let i = days - 1; i >= 0; i--) byDay.set(dayKey(now - i * DAY, timeZone), { date: dayKey(now - i * DAY, timeZone), ...blank() });
   const byModel = new Map(),
     byBot = new Map(),
     byHarness = new Map();
@@ -165,7 +217,7 @@ export function usageReport(state, { days = 30, now = Date.now(), timeZone, harn
   for (const run of runs) {
     add(totals, run);
     measure(totals, run);
-    const day = byDay.get(dayKey(run.time, timeZone));
+    const day = byDay.get(bucketOf(run.time)) ?? byDay.set(bucketOf(run.time), { date: bucketOf(run.time), ...blank() }).get(bucketOf(run.time));
     add(day, run);
     // Each day's tokens by harness, for the share-over-time chart.
     const tokens = (Number(run.usage?.input) || 0) + (Number(run.usage?.output) || 0);
@@ -198,9 +250,10 @@ export function usageReport(state, { days = 30, now = Date.now(), timeZone, harn
   settle(totals);
   const order = (a, b) => b.input + b.output - (a.input + a.output) || b.turns - a.turns;
   return {
-    days,
+    days: custom ? Math.max(1, Math.round((custom.to - custom.from) / DAY)) : days,
+    ...(custom && { range: custom, bucket: buckets.unit }),
     totals,
-    byDay: [...byDay.values()],
+    byDay: [...byDay.values()].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)),
     byModel: [...byModel.values()].map(settle).sort(order),
     byBot: [...byBot.values()].map(settle).sort(order),
     byHarness: [...byHarness.values()].map(settle).sort(order),
@@ -219,11 +272,13 @@ function cell(v) {
 }
 
 /** One CSV row per turn in the range, of one harness with `harness`. Text cells are quoted and guarded against spreadsheet formulas. */
-export function usageCsv(state, { days = 30, now = Date.now(), timeZone, harness } = {}) {
+export function usageCsv(state, { days = 30, now = Date.now(), timeZone, harness, range } = {}) {
   const only = harnessFilter(harness);
+  const custom = range === undefined || range === null ? null : rangeField(range, now);
+  if (typeof custom === "string") throw new Error(custom);
   const chats = new Map(state.chats.map((c) => [c.id, c]));
   const rows = [["time", "date", "bot", "chat", "title", "status", "trigger", "model", "input_tokens", "output_tokens", "cache_read_tokens", "cost", "duration_ms", "provider", "cache_write_tokens", "harness"]];
-  for (const run of usageRuns(state, days, now, timeZone).toSorted((a, b) => a.time - b.time)) {
+  for (const run of (custom ? runsBetween(state, custom.from, custom.to) : usageRuns(state, days, now, timeZone)).toSorted((a, b) => a.time - b.time)) {
     if (only !== undefined && harnessOf(run) !== only) continue;
     const chat = chats.get(run.chatId);
     const u = run.usage ?? {};

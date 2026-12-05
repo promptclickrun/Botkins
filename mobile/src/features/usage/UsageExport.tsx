@@ -10,16 +10,17 @@ import { useCapability, useOnline } from "@/state/hooks";
 import { api } from "@/state/link";
 import { showToast } from "@/state/store";
 import { EmptyState, Group, Label, Row, Sheet, useTheme } from "@/ui";
-import { EXPORT_FORMATS, EXPORT_ORIENTATIONS, EXPORT_SCOPES, type ExportFormat, type ExportOrientation, type ExportScope, isUsageTab, tabLabel } from "./view";
+import { EXPORT_FORMATS, EXPORT_ORIENTATIONS, EXPORT_SCOPES, type ExportFormat, type ExportOrientation, type ExportScope, isUsageTab, rangeLabel, tabLabel } from "./view";
 
 export default function UsageExport() {
-  const params = useLocalSearchParams<{ days?: string; harness?: string; tab?: string; harnessLabel?: string }>();
+  const params = useLocalSearchParams<{ days?: string; harness?: string; tab?: string; harnessLabel?: string; from?: string; to?: string }>();
   const { colors, dark } = useTheme();
   const can = useCapability("usage-export-v1");
   const online = useOnline();
   const days = [7, 30, 90].includes(Number(params.days)) ? Number(params.days) : 7;
   const tab = isUsageTab(params.tab) ? params.tab : "overview";
   const harness = params.harness || "";
+  const range = params.from && params.to && Number.isFinite(Number(params.from)) && Number.isFinite(Number(params.to)) ? { from: Number(params.from), to: Number(params.to) } : undefined;
   const [scope, setScope] = useState<ExportScope>("view");
   const [format, setFormat] = useState<ExportFormat>("csv");
   // The phone's own shape first.
@@ -30,7 +31,7 @@ export default function UsageExport() {
   const go = async () => {
     setBusy(true);
     try {
-      const file = await api.exportUsageFile({ days, tab, scope, format, ...(harness && scope === "view" && { harness }), ...(format !== "csv" && { orientation }), ...(dark && format !== "csv" && { dark: true }) });
+      const file = await api.exportUsageFile({ days, tab, scope, format, ...(range && { range }), ...(harness && scope === "view" && { harness }), ...(format !== "csv" && { orientation }), ...(dark && format !== "csv" && { dark: true }) });
       if (await shareFile(file)) {
         showToast("Exported.", "success");
         router.back();
@@ -41,7 +42,7 @@ export default function UsageExport() {
     setBusy(false);
   };
 
-  const viewNote = tabLabel(tab) + " · " + days + " days" + (harness ? " · " + (params.harnessLabel || harness) : "");
+  const viewNote = tabLabel(tab) + " · " + (range ? rangeLabel(range) : days + " days") + (harness ? " · " + (params.harnessLabel || harness) : "");
   return (
     <Sheet title="Export usage" action="Export" onAction={() => void go()} actionDisabled={!can || !online || busy} actionLoading={busy}>
       {!can ? (

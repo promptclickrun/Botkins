@@ -196,3 +196,92 @@
   gap: 8px;
   margin-top: 4px;
 }
+.usage-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.usage-range .chip svg {
+  margin-right: 2px;
+}
+.usage-range-dialog,
+.usage-views {
+  width: min(520px, 92vw);
+}
+.usage-quick {
+  margin: 4px 0 14px;
+  flex-wrap: wrap;
+}
+.usage-range-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.usage-range-fields label,
+.usage-view-save label {
+  display: grid;
+  gap: 4px;
+  font-weight: 600;
+}
+.usage-range-fields input,
+.usage-view-save input {
+  height: 36px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  color: inherit;
+  font: inherit;
+  font-weight: 400;
+}
+.usage-range-dialog .row-actions,
+.usage-views .row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+.usage-view-list {
+  list-style: none;
+  margin: 0 0 14px;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.usage-view-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface);
+  border-radius: var(--radius-sm);
+}
+.usage-view-open {
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 12px;
+  text-align: left;
+  border-radius: var(--radius-sm);
+}
+.usage-view-open small,
+.usage-view-save small {
+  color: var(--muted);
+  font-weight: 400;
+}
+.usage-view-list .icon {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  margin-right: 6px;
+}
+.usage-view-save {
+  display: grid;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.usage-view-save .btn {
+  justify-self: end;
+}

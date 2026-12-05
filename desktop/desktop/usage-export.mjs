@@ -9,6 +9,8 @@ import { usageCsv, usageReport } from "./usage.mjs";
 
 /** The phone may offer the new export menu only when the computer says so. */
 export const USAGE_EXPORT = "usage-export-v1";
+/** A usage report or export may cover a custom range ({ from, to }) in place of 7, 30 or 90 days. */
+export const USAGE_RANGE = "usage-range-v1";
 
 const load = () => import("./generated/usage-export-doc.mjs");
 
@@ -36,7 +38,7 @@ export async function usageExportFile(request, { state, timeZone, limits = async
   const checked = doc.checkExportRequest(request);
   if (typeof checked === "string") throw new Error(checked);
   const name = doc.exportName(checked);
-  const reportOf = (harness) => usageReport(state, { days: checked.days, now, timeZone, ...(harness && { harness }) });
+  const reportOf = (harness) => usageReport(state, { days: checked.days, now, timeZone, ...(harness && { harness }), ...(checked.range && { range: checked.range }) });
   const report = reportOf(checked.harness);
   const needsLimits = checked.scope === "full" || checked.tab === "limits";
   const cards = needsLimits ? limitsCards(await limits().catch(() => [])) : [];
@@ -44,7 +46,7 @@ export async function usageExportFile(request, { state, timeZone, limits = async
 
   if (checked.format === "csv") {
     // The full report is every turn, one row each; a view is the table its tab shows.
-    if (checked.scope === "full") return answer(usageCsv(state, { days: checked.days, now, timeZone }));
+    if (checked.scope === "full") return answer(usageCsv(state, { days: checked.days, now, timeZone, ...(checked.range && { range: checked.range }) }));
     return answer(doc.tabCsv(report, checked.tab, cards));
   }
   const full = checked.scope === "full" ? report : reportOf(undefined);

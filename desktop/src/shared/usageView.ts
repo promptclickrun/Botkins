@@ -27,6 +27,9 @@ export type Performance = {
 };
 export type Report = {
   days: number;
+  /** The custom range the report covers, and whether its chart is by hour or by day. */
+  range?: TimeRange;
+  bucket?: "hour" | "day";
   totals: Totals;
   byDay: (Totals & { date: string; harnessTokens?: Record<string, number> })[];
   byModel: (Totals & { model: string; provider?: string })[];
@@ -195,7 +198,7 @@ export type ExportFormat = "csv" | "png" | "html";
 export type ExportScope = "view" | "full";
 export type ExportOrientation = "portrait" | "landscape";
 /** What a usage export is asked for. `view` is this tab with these filters; `full` is every tab, every harness. */
-export type UsageExportRequest = { days: number; harness?: string; tab: UsageTab; scope: ExportScope; format: ExportFormat; orientation?: ExportOrientation; dark?: boolean };
+export type UsageExportRequest = { days: number; harness?: string; range?: TimeRange; tab: UsageTab; scope: ExportScope; format: ExportFormat; orientation?: ExportOrientation; dark?: boolean };
 export const EXPORT_FORMATS: { id: ExportFormat; label: string; note: string }[] = [
   { id: "csv", label: "CSV", note: "A table for a spreadsheet" },
   { id: "png", label: "PNG", note: "A picture of the report" },
@@ -219,7 +222,10 @@ export function checkExportRequest(value: unknown): UsageExportRequest | string 
   if (!EXPORT_FORMATS.some((f) => f.id === v.format)) return "Choose CSV, PNG or HTML.";
   if (v.harness !== undefined && v.harness !== null && v.harness !== "" && (typeof v.harness !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(v.harness))) return "Choose a harness.";
   if (v.orientation !== undefined && v.orientation !== "portrait" && v.orientation !== "landscape") return "Choose portrait or landscape.";
+  const r = v.range as Record<string, unknown> | undefined | null;
+  if (r !== undefined && r !== null && (typeof r !== "object" || !Number.isFinite(r.from) || !Number.isFinite(r.to) || (r.to as number) <= (r.from as number))) return "Choose a start and an end.";
   return {
+    ...(r && { range: { from: r.from as number, to: r.to as number } }),
     days: v.days as number,
     tab: v.tab,
     scope: v.scope,
@@ -231,7 +237,82 @@ export function checkExportRequest(value: unknown): UsageExportRequest | string 
 }
 /** The file name of an export. */
 export function exportName(request: UsageExportRequest, ext = request.format) {
+  const span = request.range ? stamp(request.range.from) + "-to-" + stamp(request.range.to) : request.days + "d";
   const what = request.scope === "full" ? "full" : request.tab + (request.harness ? "-" + request.harness : "");
   const shape = request.format === "csv" ? "" : "-" + (request.orientation ?? "landscape");
-  return "botkins-usage-" + request.days + "d-" + what + shape + "." + ext;
+  return "botkins-usage-" + span + "-" + what + shape + "." + ext;
+}
+
+// ── Time ranges ───────────────────────────────────────────────────────────────────────────────
+/** A custom range, ms since 1970. */
+export type TimeRange = { from: number; to: number };
+/** A saved view's range: a preset, a span back from now, or fixed times. */
+export type ViewRange = { days: 7 | 30 | 90 } | { last: number } | TimeRange;
+/** A saved view of Usage (synced as the `usageViews` preference). */
+export type UsageView = { id: string; name: string; tab: UsageTab; harness?: string; range: ViewRange };
+const MIN = 60_000;
+const HOUR_MS = 60 * MIN;
+const DAY_MS = 24 * HOUR_MS;
+/** The shortest and longest custom range. */
+export const RANGE_MIN_MS = 5 * MIN;
+export const RANGE_MAX_MS = 90 * DAY_MS;
+/** The quick spans of the custom picker, back from now. */
+export const QUICK_SPANS: { label: string; ms: number }[] = [
+  { label: "Last hour", ms: HOUR_MS },
+  { label: "Last 6 hours", ms: 6 * HOUR_MS },
+  { label: "Last 24 hours", ms: DAY_MS },
+  { label: "Last 3 days", ms: 3 * DAY_MS },
+  { label: "Last 14 days", ms: 14 * DAY_MS },
+];
+/** What is wrong with a custom range, or "" when it can be shown. */
+export function rangeProblem(range: TimeRange, now = Date.now()) {
+  if (!Number.isFinite(range.from) || !Number.isFinite(range.to)) return "Choose a start and an end.";
+  if (range.to <= range.from) return "The end must come after the start.";
+  if (range.to - range.from < RANGE_MIN_MS) return "Choose a range of at least five minutes.";
+  if (range.to - range.from > RANGE_MAX_MS + HOUR_MS) return "Choose a range of 90 days at most.";
+  if (range.from > now + MIN) return "The start can't be in the future.";
+  return "";
+}
+/** The custom range a saved view stands for now, or null for a preset. */
+export function viewRange(range: ViewRange, now = Date.now()): TimeRange | null {
+  if ("days" in range) return null;
+  if ("last" in range) return { from: now - range.last, to: now };
+  return { from: range.from, to: range.to };
+}
+const pad2 = (n: number) => String(n).padStart(2, "0");
+const stamp = (t: number) => {
+  const d = new Date(t);
+  return d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) + "-" + pad2(d.getHours()) + pad2(d.getMinutes());
+};
+/** A span as people say it: "1 hour", "6 hours", "3 days", "2 days 4 hours". */
+export function spanLabel(ms: number) {
+  const days = Math.floor(ms / DAY_MS);
+  const hours = Math.round((ms - days * DAY_MS) / HOUR_MS);
+  const minutes = Math.round(ms / MIN);
+  if (ms < HOUR_MS) return minutes + (minutes === 1 ? " minute" : " minutes");
+  if (!days) return hours + (hours === 1 ? " hour" : " hours");
+  return days + (days === 1 ? " day" : " days") + (hours ? " " + hours + (hours === 1 ? " hour" : " hours") : "");
+}
+/** A custom range in words, for its chip and the export: "Dec 4, 2:00 PM – Dec 5, 3:30 PM". */
+export function rangeLabel(range: TimeRange, locale?: string) {
+  const sameDay = new Date(range.from).toDateString() === new Date(range.to).toDateString();
+  const day = (t: number) => new Date(t).toLocaleDateString(locale, { month: "short", day: "numeric" });
+  const time = (t: number) => new Date(t).toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
+  return sameDay ? day(range.from) + ", " + time(range.from) + " – " + time(range.to) : day(range.from) + ", " + time(range.from) + " – " + day(range.to) + ", " + time(range.to);
+}
+/** How a saved view's range reads: "30 days", "Last 6 hours", or its dates. */
+export function viewRangeLabel(range: ViewRange) {
+  if ("days" in range) return range.days + " days";
+  if ("last" in range) return "Last " + spanLabel(range.last);
+  return rangeLabel(range);
+}
+/** A new view's id. */
+export const newViewId = () => "v" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+/** The chart's label for a bucket of a report: "Dec 5" for a day, "2 PM" for an hour. */
+export function bucketLabel(key: string) {
+  if (key.includes("T")) {
+    const hour = Number(key.slice(11, 13));
+    return hour === 0 ? "12 AM" : hour < 12 ? hour + " AM" : hour === 12 ? "12 PM" : hour - 12 + " PM";
+  }
+  return dayLabel(key);
 }

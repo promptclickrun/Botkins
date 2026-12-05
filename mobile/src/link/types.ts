@@ -1717,6 +1717,8 @@ export type Preferences = {
   };
   /** Synced agent carousel order ("sync-settings-v1"): bot IDs or canonical `serverId::botId` refs. */
   carouselOrder?: string[];
+  /** Saved views of the Usage screen, synced across devices: a name, tab, harness and range each. */
+  usageViews?: { id: string; name: string; tab: "overview" | "harnesses" | "models" | "bots" | "activity" | "limits"; harness?: string; range: { days: 7 | 30 | 90 } | { last: number } | { from: number; to: number } }[];
   teamwork?: boolean;
   /** On (the default): bots learn from the owner's corrections and their own failures. Each bot has its own switch too. Missing on an older computer. */
   selfImprovement?: boolean;
@@ -1844,11 +1846,14 @@ export type UsageReport = {
   harnesses?: { id: string; label: string }[];
   /** The harness the report was narrowed to, when one was. */
   harness?: string;
+  /** The custom range the report covers, and whether its chart is by hour or by day. */
+  range?: { from: number; to: number };
+  bucket?: "hour" | "day";
 };
 /** What a usage report or its export is narrowed to. */
-export type UsageFilter = { harness?: string };
+export type UsageFilter = { harness?: string; /** A custom range ("usage-range-v1"): ms since 1970. */ range?: { from: number; to: number } };
 /** The Usage screen's export ("usage-export-v1"): this view or the full report, as CSV, PNG or HTML, portrait or landscape. */
-export type UsageExportRequest = { days: number; harness?: string; tab: "overview" | "harnesses" | "models" | "bots" | "activity" | "limits"; scope: "view" | "full"; format: "csv" | "png" | "html"; orientation?: "portrait" | "landscape"; dark?: boolean };
+export type UsageExportRequest = { days: number; harness?: string; range?: { from: number; to: number }; tab: "overview" | "harnesses" | "models" | "bots" | "activity" | "limits"; scope: "view" | "full"; format: "csv" | "png" | "html"; orientation?: "portrait" | "landscape"; dark?: boolean };
 
 /**
  * `capabilities` names what this computer's link can do beyond the basics: "credentials-v1",

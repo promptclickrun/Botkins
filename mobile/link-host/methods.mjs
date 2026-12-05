@@ -259,8 +259,24 @@ const HARNESS_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /** The harness of a usage call's options, or undefined for every harness. Anything but options is dropped, as before. */
 function usageHarness(options) {
   if (options === null || typeof options !== "object" || Array.isArray(options)) return undefined;
-  if (!only(options, ["harness"]) || typeof options.harness !== "string" || !HARNESS_ID.test(options.harness)) refuse("Choose a harness.");
+  if (options.harness === undefined) return undefined;
+  if (typeof options.harness !== "string" || !HARNESS_ID.test(options.harness)) refuse("Choose a harness.");
   return options.harness;
+}
+/** A custom range of a usage call ("usage-range-v1"): { from, to } in ms; the computer checks the span. */
+function usageRange(options) {
+  const range = options?.range;
+  if (range === undefined || range === null) return undefined;
+  if (typeof range !== "object" || Array.isArray(range) || !only(range, ["from", "to"]) || !Number.isFinite(range.from) || !Number.isFinite(range.to)) refuse("Choose a start and an end.");
+  return { from: range.from, to: range.to };
+}
+/** A usage call's options: only a harness and a range. */
+function usageOptions(options) {
+  if (options === null || typeof options !== "object" || Array.isArray(options)) return undefined;
+  if (Object.keys(options).some((key) => key !== "harness" && key !== "range") || !Object.keys(options).length) refuse("Choose a harness.");
+  const harness = usageHarness(options);
+  const range = usageRange(options);
+  return harness || range ? { ...(harness && { harness }), ...(range && { range }) } : undefined;
 }
 
 /** The arguments of a call that stands in for a file or folder dialog, or null when `method` is not one. */
@@ -289,16 +305,17 @@ function fileArgs(method, args) {
     }
     case "exportUsageText": {
       if (!Number.isInteger(first) || first < 1 || first > MAX_DAYS) refuse("Choose a range to export.");
-      const harness = usageHarness(args[1]);
-      return harness ? [first, { harness }] : [first];
+      const options = usageOptions(args[1]);
+      return options ? [first, options] : [first];
     }
     case "exportUsageFile": {
       // The Usage screen's export ("usage-export-v1"): the computer checks the rest (usage-export.mjs).
-      if (!only(object, Object.keys(object).filter((key) => ["days", "harness", "tab", "scope", "format", "orientation", "dark"].includes(key))) || !Object.keys(object).length) refuse("Choose what to export.");
+      if (!only(object, Object.keys(object).filter((key) => ["days", "harness", "range", "tab", "scope", "format", "orientation", "dark"].includes(key))) || !Object.keys(object).length) refuse("Choose what to export.");
       if (![7, 30, 90].includes(object.days) || !["view", "full"].includes(object.scope) || !["csv", "png", "html"].includes(object.format) || typeof object.tab !== "string" || object.tab.length > 20) refuse("Choose what to export.");
       if (object.orientation !== undefined && !["portrait", "landscape"].includes(object.orientation)) refuse("Choose portrait or landscape.");
       const harness = object.harness === undefined || object.harness === null || object.harness === "" ? undefined : usageHarness({ harness: object.harness });
-      return [{ days: object.days, tab: object.tab, scope: object.scope, format: object.format, ...(harness && { harness }), ...(object.orientation && { orientation: object.orientation }), ...(object.dark === true && { dark: true }) }];
+      const range = usageRange(object);
+      return [{ days: object.days, tab: object.tab, scope: object.scope, format: object.format, ...(harness && { harness }), ...(range && { range }), ...(object.orientation && { orientation: object.orientation }), ...(object.dark === true && { dark: true }) }];
     }
     case "exportWikiFile": {
       if (!WIKI_FORMATS.includes(object.format)) refuse("Choose a format to export.");
@@ -592,8 +609,8 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
   }
   if (method === "usage") {
     if (args.length < 1 || args.length > 2 || !Number.isInteger(args[0])) throw new Error("Choose 7, 30 or 90 days.");
-    const harness = usageHarness(args[1]);
-    return harness ? [args[0], { harness }] : [args[0]];
+    const options = usageOptions(args[1]);
+    return options ? [args[0], options] : [args[0]];
   }
   if (method === "stopHelper" && (args.length !== 2 || !clean(args[0]) || !clean(args[1]))) throw new Error("Choose the helper or command to stop.");
   if (method === "routineRuns") {

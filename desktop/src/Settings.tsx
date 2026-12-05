@@ -731,7 +731,7 @@ export default function Settings({
           {section === "channels" && <ChannelsSettings state={state} />}
           {section === "github" && <GithubSettings state={state} />}
           {section === "voice" && <VoiceSettings state={state} />}
-          {section === "usage" && <Usage runCount={runCount} />}
+          {section === "usage" && <Usage runCount={runCount} views={preferences.usageViews ?? []} saveViews={(usageViews) => changePreferences({ usageViews })} />}
           {section === "storage" && (
             <StorageSettings
               settings={preferences}

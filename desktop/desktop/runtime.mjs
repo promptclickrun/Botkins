@@ -24,10 +24,12 @@ import { ToolBridge } from "./providers/toolbridge.mjs";
 import { tickChatSchedules } from "./schedules.mjs";
 import { Notifier } from "./notify.mjs";
 import { usageCsv, usageReport } from "./usage.mjs";
-import { USAGE_EXPORT, usageExportFile } from "./usage-export.mjs";
+import { USAGE_EXPORT, USAGE_RANGE, usageExportFile } from "./usage-export.mjs";
 import { friendlyName as modelFriendlyName } from "./modelnames.mjs";
 /** The harness a usage call is narrowed to, from its options: undefined for every harness. */
 const usageHarness = (options) => (options && typeof options === "object" && typeof options.harness === "string" ? options.harness : undefined);
+/** The custom range a usage call asks for ({ from, to }), or undefined for the days. */
+const usageRange = (options) => (options && typeof options === "object" && options.range && typeof options.range === "object" ? options.range : undefined);
 import { PROVIDER_USAGE, ProviderUsage } from "./providerusage.mjs";
 import { ARTIFACTS, SIDE_PANE } from "./sidepane.mjs";
 import { cloneProjectRepository } from "./project-clone.mjs";
@@ -179,7 +181,7 @@ export const TOOL_POLICY = "tool-policy-v1";
 export const PAYMENTS = "payments-v1";
 /** Live iOS Simulator & Android Emulator host/node viewer and control (`simulators-v1`). */
 export const SIMULATORS_CAPABILITY = "simulators-v1";
-export const CAPABILITIES = ["main-chat-v1", "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "models-v2", "fast-mode-v1", LOOKS_CAPABILITY, ...headCapabilities, SYNC_SETTINGS_CAP, BOT_VOICE, WORKING_SOUND, ROUTINE_DELIVERY, "routine-no-output-v1", ROUTINE_OWNER, ROUTINE_SCRIPTS, ROUTINE_MODELS, ROUTINE_SILENT, ROUTINE_NOTIFY_TARGETS, ROUTINE_SELF_DESTRUCT, ROUTINE_RUNS, SUBAGENT_MODELS, WORKFLOWS, CHANNELS, CHANNEL_NOTIFY, A2UI_CAPABILITY, A2UI_CATALOG_CAPABILITY, RECIPE_MARKET_CAPABILITY, WORKSPACE_PRUNE, TOOL_POLICY, PAYMENTS, SIMULATORS_CAPABILITY, PROACTIVE, PROACTIVE_LEARNING, PROACTIVE_TEAM, SELF_IMPROVEMENT, BOARD_MENTIONS, PROVIDER_USAGE, SIDE_PANE, REMOTE_HOSTS, FILES, FOLDERS, ARTIFACTS, PROJECT_ARTIFACTS, "project-folders-v1", "project-mode-v1", "project-clone-v1", PROJECT_JOBS, "secure-input-v1", "native-browser-v1", "turn-timeline-v1", PLUGINS, PLUGIN_STARTS, PROVIDER_SIGNIN, SPACES, AGENT_TEMPLATES, "agent-template-bundles-v1", COMPOSIO_APPS, MARKET_REFRESH, MCP_APPS, "pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", MARKETPLACE_V2, SCRIPT_COMMANDS_CAPABILITY, MCP_CATALOG_CAPABILITY, CHAT_TITLE_REGENERATION, CHAT_EXPORT, MARK_CHATS_READ, STOP_HELPER, CHILD_WORK, KEYED_PROVIDERS, CLAUDE_ARTIFACTS_CAPABILITY, USAGE_EXPORT];
+export const CAPABILITIES = ["main-chat-v1", "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "models-v2", "fast-mode-v1", LOOKS_CAPABILITY, ...headCapabilities, SYNC_SETTINGS_CAP, BOT_VOICE, WORKING_SOUND, ROUTINE_DELIVERY, "routine-no-output-v1", ROUTINE_OWNER, ROUTINE_SCRIPTS, ROUTINE_MODELS, ROUTINE_SILENT, ROUTINE_NOTIFY_TARGETS, ROUTINE_SELF_DESTRUCT, ROUTINE_RUNS, SUBAGENT_MODELS, WORKFLOWS, CHANNELS, CHANNEL_NOTIFY, A2UI_CAPABILITY, A2UI_CATALOG_CAPABILITY, RECIPE_MARKET_CAPABILITY, WORKSPACE_PRUNE, TOOL_POLICY, PAYMENTS, SIMULATORS_CAPABILITY, PROACTIVE, PROACTIVE_LEARNING, PROACTIVE_TEAM, SELF_IMPROVEMENT, BOARD_MENTIONS, PROVIDER_USAGE, SIDE_PANE, REMOTE_HOSTS, FILES, FOLDERS, ARTIFACTS, PROJECT_ARTIFACTS, "project-folders-v1", "project-mode-v1", "project-clone-v1", PROJECT_JOBS, "secure-input-v1", "native-browser-v1", "turn-timeline-v1", PLUGINS, PLUGIN_STARTS, PROVIDER_SIGNIN, SPACES, AGENT_TEMPLATES, "agent-template-bundles-v1", COMPOSIO_APPS, MARKET_REFRESH, MCP_APPS, "pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", MARKETPLACE_V2, SCRIPT_COMMANDS_CAPABILITY, MCP_CATALOG_CAPABILITY, CHAT_TITLE_REGENERATION, CHAT_EXPORT, MARK_CHATS_READ, STOP_HELPER, CHILD_WORK, KEYED_PROVIDERS, CLAUDE_ARTIFACTS_CAPABILITY, USAGE_EXPORT, USAGE_RANGE];
 /**
  * What a paired device is told this app supports. A feature whose calls the link does not carry
  * (desktop/link/methods.mjs) is left out, so a device never asks for what it cannot reach.
@@ -636,7 +638,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
         : void routines.setEnabled(chatId, id, action === "resume"),
     testNotification: () => notifier.test(),
     // `options.harness` narrows the report to one harness's turns; an older window or phone sends none.
-    usage: (days, options) => usageReport(workspace.state, { days, timeZone: zone(), harness: usageHarness(options) }),
+    usage: (days, options) => usageReport(workspace.state, { days, timeZone: zone(), harness: usageHarness(options), range: usageRange(options) }),
     // What the person did with a chat's side pane: chose a tab, closed or pinned a panel, closed or opened the pane (docs/SIDE_PANE.md).
     sidePane: (chatId, action, panelId) => workspace.sidepane.act(String(chatId), String(action), panelId == null ? null : String(panelId)),
     "artifacts.list": (query) => workspace.artifacts.list(query),
@@ -659,7 +661,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     },
     // Plans and limits, for the Usage page, the model picker and a paired phone (docs/PROVIDER_USAGE.md).
     providerUsage: (options) => providerUsage.list({ refresh: options?.refresh === true }),
-    exportUsageText: (days, options) => workspace.artifacts.exported(usageFile(days, (range) => usageCsv(workspace.state, { days: range, timeZone: zone(), harness: usageHarness(options) }))),
+    exportUsageText: (days, options) => workspace.artifacts.exported(usageFile(days, (range) => usageCsv(workspace.state, { days: range, timeZone: zone(), harness: usageHarness(options), range: usageRange(options) }))),
     // The Usage screen's export ("usage-export-v1", desktop/usage-export.mjs): CSV, PNG or HTML of
     // the open view or the full report. A phone and another computer get the file; the window saves it.
     exportUsageFile: async (request) => workspace.artifacts.exported(await usageExportFile(request, usageExportTools())),
@@ -679,7 +681,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       return true;
     },
     exportUsage: async (days, options) => {
-      const csv = usageCsv(workspace.state, { days, timeZone: zone(), harness: usageHarness(options) });
+      const csv = usageCsv(workspace.state, { days, timeZone: zone(), harness: usageHarness(options), range: usageRange(options) });
       const filePath = await host.dialogs.save({
         title: "Export usage",
         defaultPath: "botkins-usage-" + days + "d.csv",
