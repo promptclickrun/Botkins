@@ -439,6 +439,8 @@ for (const name of [
   "profileConnect",
   "profileMarkMigrationPrompted",
   "exportUsage",
+  "saveUsageExport",
+  "exportUsageFile",
   "refreshPanel",
   "changePanel",
   "clearCache",

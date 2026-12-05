@@ -263,24 +263,44 @@ const usageGroup = {
       },
     },
     export: {
-      summary: "Export one row for each turn as CSV, to standard output or to a file",
-      usage: "botkins usage export [--days <7|30|90>] [--harness <id>] [--output <path>] [--yes]",
-      options: { ...DAYS, ...HARNESS, output: { type: "string", value: "path", about: "Write the CSV to this file. Without it the CSV goes to standard output" }, ...YES },
-      details: "The rows hold the time, bot, chat, title, model, tokens, cost and harness of each turn. With --json and no --output the answer is { name, days, text }. A file that is there already is overwritten only after a yes (--yes when there is no terminal). A new file can be read by you only.",
+      summary: "Export usage as CSV, PNG or HTML: each turn, a tab of the Usage screen, or the full report",
+      usage: "botkins usage export [--days <7|30|90>] [--harness <id>] [--format <csv|png|html>] [--tab <tab>] [--scope <view|full>] [--orientation <portrait|landscape>] [--output <path>] [--yes]",
+      options: {
+        ...DAYS,
+        ...HARNESS,
+        format: { type: "string", value: "csv|png|html", about: "The kind of file. Without --format, --tab or --scope it is one CSV row for each turn" },
+        tab: { type: "string", value: "overview|harnesses|models|bots|activity|limits", about: "The Usage tab to export (the default is overview)" },
+        scope: { type: "string", value: "view|full", about: "view: the tab with --days and --harness. full: every tab, every harness" },
+        orientation: { type: "string", value: "portrait|landscape", about: "For PNG and HTML: as the phone shows it (portrait) or as the computer does (landscape, the default)" },
+        output: { type: "string", value: "path", about: "Write the file here. Without it a CSV or HTML goes to standard output; a PNG needs --output" },
+        ...YES,
+      },
+      details: "Without --format, --tab or --scope, the rows hold the time, bot, chat, title, model, tokens, cost and harness of each turn. With --json and no --output the answer is { name, days, text } (a PNG has base64 in place of text). A file that is there already is overwritten only after a yes (--yes when there is no terminal). A new file can be read by you only.",
       async run(context) {
-        const file = await context.client.call("usage.export", ...usageArgs(context));
+        const { format, tab, scope, orientation } = context.options;
+        const shaped = format !== undefined || tab !== undefined || scope !== undefined || orientation !== undefined;
+        if (format !== undefined && !["csv", "png", "html"].includes(format)) throw usage("--format is csv, png or html.");
+        if (scope !== undefined && !["view", "full"].includes(scope)) throw usage("--scope is view or full.");
+        if (orientation !== undefined && !["portrait", "landscape"].includes(orientation)) throw usage("--orientation is portrait or landscape.");
+        if (tab !== undefined && !["overview", "harnesses", "models", "bots", "activity", "limits"].includes(tab)) throw usage("--tab is overview, harnesses, models, bots, activity or limits.");
         const path = context.options.output;
+        if (format === "png" && path === undefined && !context.json) throw usage("A PNG needs --output <path>.");
+        const args = usageArgs(context);
+        const file = shaped
+          ? await context.client.call("usage.export", args[0] ?? 30, args[1] ?? null, { format: format ?? "csv", tab: tab ?? "overview", scope: scope ?? "view", ...(orientation && { orientation }) })
+          : await context.client.call("usage.export", ...args);
+        const bytes = typeof file.text === "string" ? Buffer.from(file.text, "utf8") : Buffer.from(file.base64, "base64");
         if (path === undefined) {
           if (context.json) return void context.print(file);
           return void context.stdout.write(file.text);
         }
         if (existsSync(path) && !(await confirm(context, "Replace " + path + "?"))) return EXIT.failed;
         try {
-          writeFileSync(path, file.text, { mode: 0o600 });
+          writeFileSync(path, bytes, { mode: 0o600 });
         } catch (error) {
           throw new CliError("The file " + path + " cannot be written: " + error.message);
         }
-        context.print({ name: file.name, days: file.days, saved: path, bytes: Buffer.byteLength(file.text) }, (done) => "Saved " + done.name + " (" + number(done.bytes) + " bytes) to " + safe(path) + ".");
+        context.print({ name: file.name, days: file.days, saved: path, bytes: bytes.length }, (done) => "Saved " + done.name + " (" + number(done.bytes) + " bytes) to " + safe(path) + ".");
       },
     },
   },

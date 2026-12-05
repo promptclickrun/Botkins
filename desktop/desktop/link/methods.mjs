@@ -181,7 +181,7 @@ export const REMOTE_METHODS = new Set([
   "wikiTree", "wikiPage", "saveWikiPage", "createWikiPage", "createWikiPageFor", "createWikiFolder", "moveWiki",
   "deleteWiki", "searchWiki", "wikiHistory", "wikiVersion", "restoreWikiVersion", "wikiExportPlan", "exportWikiFile",
   // Usage and storage. "testNotification" shows a notification on the computer, which is what its button is for.
-  "usage", "exportUsageText", "cacheInfo", "clearCache", "clearNativeBrowserProfile", "workspaceStats", "workspacePrune", "providerUsage", "testNotification",
+  "usage", "exportUsageText", "exportUsageFile", "cacheInfo", "clearCache", "clearNativeBrowserProfile", "workspaceStats", "workspacePrune", "providerUsage", "testNotification",
   // The computer's folders, by name only, and the two calls that take one a person chose there
   "listFolders", "addProjectFolder", "addSkillFolderAt",
   // What a bot made or was given ("artifacts-v1"): the app keeps an index, and these read only what is in it
@@ -291,6 +291,14 @@ function fileArgs(method, args) {
       if (!Number.isInteger(first) || first < 1 || first > MAX_DAYS) refuse("Choose a range to export.");
       const harness = usageHarness(args[1]);
       return harness ? [first, { harness }] : [first];
+    }
+    case "exportUsageFile": {
+      // The Usage screen's export ("usage-export-v1"): the computer checks the rest (usage-export.mjs).
+      if (!only(object, Object.keys(object).filter((key) => ["days", "harness", "tab", "scope", "format", "orientation", "dark"].includes(key))) || !Object.keys(object).length) refuse("Choose what to export.");
+      if (![7, 30, 90].includes(object.days) || !["view", "full"].includes(object.scope) || !["csv", "png", "html"].includes(object.format) || typeof object.tab !== "string" || object.tab.length > 20) refuse("Choose what to export.");
+      if (object.orientation !== undefined && !["portrait", "landscape"].includes(object.orientation)) refuse("Choose portrait or landscape.");
+      const harness = object.harness === undefined || object.harness === null || object.harness === "" ? undefined : usageHarness({ harness: object.harness });
+      return [{ days: object.days, tab: object.tab, scope: object.scope, format: object.format, ...(harness && { harness }), ...(object.orientation && { orientation: object.orientation }), ...(object.dark === true && { dark: true }) }];
     }
     case "exportWikiFile": {
       if (!WIKI_FORMATS.includes(object.format)) refuse("Choose a format to export.");

@@ -80,6 +80,27 @@ export class Reminders {
   people() {
     return [OWNER, ...(this.ws.teamOf()?.members ?? []).map((member) => member.id)];
   }
+  /**
+   * One plain notice for the owner about something outside any chat (a GitHub connection that GitHub
+   * ended, say). Sent once per `key`, never in quiet hours (it is dropped, not held: the page still shows
+   * it), and not counted against the daily cap. Goes to the computer's own notification and the owner's
+   * phones, the same way as a reminder. Answers whether it was sent.
+   */
+  notice({ key, title, body }, now = Date.now()) {
+    const { ws } = this;
+    if (!this.on || ws.closing || !key) return false;
+    const own = (this.state[OWNER] ??= { sent: {} });
+    own.sent ??= {};
+    if (own.sent[key]) return false;
+    if (inQuietHours(ws.state.settings.notifications?.quietHours, new Date(now), localZone())) return false;
+    own.sent[key] = now;
+    const reminder = { key, title, body, person: OWNER, ownerOnly: true, sentAt: now };
+    this.sentLately.push(reminder);
+    ws.save();
+    ws.events?.emit("reminder", reminder);
+    ws.notify?.();
+    return true;
+  }
   /** The reminders sent in the last few minutes. */
   recent(now = Date.now()) {
     this.sentLately = this.sentLately.filter((reminder) => now - reminder.sentAt < RECENT_MS);

@@ -287,6 +287,7 @@ const POLICY = {
   exportWikiFile: "owner",
   usage: "owner",
   exportUsageText: "owner",
+  exportUsageFile: "owner",
   cacheInfo: "owner",
   clearCache: "owner",
   clearNativeBrowserProfile: "owner",

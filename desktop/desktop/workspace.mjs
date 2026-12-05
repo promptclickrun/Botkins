@@ -78,7 +78,7 @@ import { Vault } from "./vault.mjs";
 import { Frames } from "./frames.mjs";
 import { ClaudeArtifacts } from "./claude-artifacts.mjs";
 import { Workflows } from "./workflows.mjs";
-import { GithubAgentManager } from "./github-agent.mjs";
+import { GithubAgentManager, workflowGithubRevoked } from "./github-agent.mjs";
 import { ChannelManager } from "./channels/index.mjs";
 import { effectiveChannelApproval } from "./channels/security.mjs";
 import { registerBuiltInAdapters } from "./channels/adapters/index.mjs";
@@ -865,7 +865,8 @@ export class Workspace {
       spaces: this.spaces.part(),
       // A project's list of artifacts holds only the ones that still exist.
       projects: this.projects.listed(),
-      workflows: this.workflows.list(),
+      // A GitHub-triggered workflow whose GitHub connection was ended by GitHub says so on its card.
+      workflows: withGithubRevoked(this.workflows.list(), this.githubAgent.status()),
       workflowRuns: this.workflows.listRuns(null, 100),
       // Channel Hooks: sanitized connections only (never vault refs or raw tokens).
       channels: this.channels.list(),
@@ -5518,4 +5519,13 @@ export function isPayloadTooLargeError(error) {
   const text = [error?.message, error?.data?.message, error?.data?.error].filter((v) => typeof v === "string").join(" ");
   if (!text) return false;
   return /\b413\b/.test(text) || /request entity too large|payload too large|content too large|request_too_large|the request is too large/i.test(text);
+}
+
+/** Each workflow, with `githubRevoked` on the ones whose GitHub trigger lost its binding (GitHub ended it). */
+function withGithubRevoked(workflows, status) {
+  if (!status?.revoked?.length) return workflows;
+  return workflows.map((wf) => {
+    const revoked = workflowGithubRevoked(wf, status);
+    return revoked ? { ...wf, githubRevoked: revoked } : wf;
+  });
 }

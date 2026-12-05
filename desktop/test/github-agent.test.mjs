@@ -541,3 +541,90 @@ test("RelayHost never sends gh user token on github-subscribe when bound or when
     assert.equal(lastFallback, false);
   }
 });
+
+test("bindings don't expire by age: an old expiresAt is ignored, a refresh never empties the list, and only a real ending is flagged", async () => {
+  const ws = makeFakeWorkspace();
+  const notices = [];
+  ws.reminders = { notice: (n) => (notices.push(n), true) };
+  const day = 24 * 60 * 60 * 1000;
+  const old = (over = {}) => ({
+    installationId: 186926902,
+    accountLogin: "promptclickrun",
+    accountType: "Organization",
+    installerLogin: "colt",
+    repositorySelection: "selected",
+    repoPermissions: [{ fullName: "promptclickrun/Botkins", pull: true, push: true, admin: false }],
+    suspended: false,
+    boundAt: Date.now() - 30 * day,
+    // What an older relay sends for a binding over 7 days old.
+    expiresAt: Date.now() - 23 * day,
+    ...over,
+  });
+  let relayAnswer = { ok: true, installations: [old()] };
+  const m = new GithubAgentManager(ws, { refreshInstallations: async () => relayAnswer });
+  m.syncInstallations({ installations: [old()] });
+  m.setRepoConfig("promptclickrun/Botkins", { answerMentions: true });
+
+  // The host ignores the old expiresAt: the repo is live and nothing reads as expired.
+  let status = m.status();
+  assert.equal(status.hasExpiredBindings, false);
+  assert.equal(status.installations[0].expired, undefined);
+  assert.equal(status.installations[0].expiresAt, undefined);
+  assert.equal(m.findInstallationForRepo("promptclickrun/botkins")?.installationId, 186926902);
+  assert.deepEqual(m.mentionEnabledRepos(), ["promptclickrun/botkins"]);
+
+  // An older relay answers the aged binding as expired with no repos: refresh keeps the list.
+  relayAnswer = { ok: true, installations: [old({ expired: true, repoPermissions: [], repos: [] })] };
+  status = await m.refresh();
+  assert.deepEqual(status.installations[0].repos, ["promptclickrun/botkins"]);
+  assert.equal(status.repos[0].fullName, "promptclickrun/botkins");
+  // A failed refresh keeps it too.
+  relayAnswer = { ok: false };
+  assert.deepEqual((await m.refresh()).installations[0].repos, ["promptclickrun/botkins"]);
+  assert.equal(notices.length, 0, "nothing ended, nothing said");
+
+  // A workflow on that repo shows nothing unusual while the binding lives.
+  const { workflowGithubRevoked } = await import("../desktop/github-agent.mjs");
+  const wf = { enabled: true, nodes: [{ kind: "trigger", triggerKind: "github", config: { repos: ["promptclickrun/Botkins"] } }] };
+  assert.equal(workflowGithubRevoked(wf, m.status()), null);
+
+  // GitHub ends it (an uninstall webhook, or a 404 at token mint): the owner is told once, the card is flagged.
+  relayAnswer = { ok: true, installations: [] };
+  status = await m.refresh();
+  assert.equal(status.hasExpiredBindings, true);
+  assert.equal(status.revoked[0].reason, "removed");
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].title, "GitHub connection ended");
+  assert.match(notices[0].body, /removed Botkins Agent on promptclickrun/);
+  assert.deepEqual(workflowGithubRevoked(wf, status), { installationId: 186926902, accountLogin: "promptclickrun", reason: "removed" });
+  await m.refresh();
+  assert.equal(notices.length, 1, "said once");
+
+  // Installed again: the flag goes.
+  relayAnswer = { ok: true, installations: [old({ boundAt: Date.now(), expiresAt: undefined })] };
+  status = await m.refresh();
+  assert.equal(status.hasExpiredBindings, false);
+  assert.deepEqual(status.revoked, []);
+
+  // A suspension is a real ending too.
+  relayAnswer = { ok: true, installations: [old({ suspended: true })] };
+  status = await m.refresh();
+  assert.equal(status.revoked[0].reason, "suspended");
+  assert.equal(notices.length, 2);
+
+  // The owner's own Disconnect is not a revocation: no notice, no flag.
+  relayAnswer = { ok: true, installations: [old()] };
+  await m.refresh();
+  m.setBridge({ unbindInstallation: async () => ({ ok: true, installations: [] }) });
+  status = await m.unbind(186926902);
+  assert.deepEqual(status.revoked, []);
+  assert.equal(notices.length, 2);
+});
+
+test("RelayHost treats any non-suspended binding as live whatever its old expiresAt", () => {
+  const host = new RelayHost({ url: "https://relay.botkins.app", key: newRelayKey(), serve: async () => ({ status: 200, body: "" }) });
+  host.setGithubInstallations([{ installationId: 1, suspended: false, expired: true, expiresAt: Date.now() - 1000 }]);
+  assert.equal(host.hasLiveGithubBinding(), true);
+  host.setGithubInstallations([{ installationId: 1, suspended: true }]);
+  assert.equal(host.hasLiveGithubBinding(), false);
+});

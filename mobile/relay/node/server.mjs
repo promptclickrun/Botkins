@@ -26,7 +26,6 @@ import { PendingRequests } from "../src/pending.ts";
 import { spaceFrame, spacePage } from "../src/space.ts";
 import {
   GITHUB_AGENT_SLUG_DEFAULT,
-  GITHUB_BINDING_TTL_MS,
   GITHUB_CLAIM_MAX,
   GITHUB_CLAIM_TTL_MS,
   GITHUB_DELIVERY_DEDUPE_MAX,
@@ -38,7 +37,6 @@ import {
   agentAppOf,
   allowsLegacyUserTokenAuth,
   authorizeSubscribedRepos,
-  bindingTtlMsOf,
   checkGitHubWebhookRequest,
   clampPermissionsForRepoAccess,
   fetchInstallationRepos,
@@ -346,12 +344,11 @@ function loadQrSource(file) {
 
 /** Persisted GitHub App installation bindings for the self-hosted Node relay (DATA_DIR/github-bindings.json). */
 class GitHubBindings {
-  constructor(file, ttlMs = GITHUB_BINDING_TTL_MS) {
+  constructor(file) {
     this.file = file;
-    this.ttlMs = Number.isSafeInteger(ttlMs) && ttlMs > 0 ? ttlMs : GITHUB_BINDING_TTL_MS;
     /** installationId (number) -> { installationId, accountLogin, accountType, installerLogin, repositorySelection, repos: Set<string>, suspended, updatedAt } */
     this.installations = new Map();
-    /** room -> Map<installationId, { installerLogin, boundAt, expiresAt, repos: Map<repoLower, { pull, push, admin }> }> */
+    /** room -> Map<installationId, { installerLogin, boundAt, repos: Map<repoLower, { pull, push, admin }> }>. A binding lasts until GitHub ends it. */
     this.roomBindings = new Map();
     /** installationId -> Set<room> */
     this.instToRooms = new Map();
@@ -378,8 +375,8 @@ class GitHubBindings {
           for (const entry of entries) {
             const id = Number(entry?.installationId);
             if (!this.installations.has(id)) continue;
+            // A saved `expiresAt` (from when bindings expired after 7 days) is ignored: old bindings work again.
             const boundAt = Number(entry.boundAt) || Date.now();
-            const expiresAt = Number(entry.expiresAt) || boundAt + this.ttlMs;
             const repoMap = new Map();
             for (const rp of normalizeRepoPermissions(entry.repoPermissions ?? [])) {
               repoMap.set(rp.fullName, { pull: rp.pull, push: rp.push, admin: rp.admin });
@@ -388,7 +385,6 @@ class GitHubBindings {
             this.roomBindings.get(room).set(id, {
               installerLogin: String(entry.installerLogin || ""),
               boundAt,
-              expiresAt,
               repos: repoMap,
             });
             if (!this.instToRooms.has(id)) this.instToRooms.set(id, new Set());
@@ -409,7 +405,6 @@ class GitHubBindings {
         installationId,
         installerLogin: binding.installerLogin,
         boundAt: binding.boundAt,
-        expiresAt: binding.expiresAt,
         repoPermissions: [...binding.repos.entries()]
           .sort(([a], [b]) => a.localeCompare(b))
           .map(([fullName, perms]) => ({ fullName, ...perms })),
@@ -422,7 +417,7 @@ class GitHubBindings {
     writeFileSync(this.file + ".tmp", JSON.stringify(payload), { mode: 0o600 });
     renameSync(this.file + ".tmp", this.file);
   }
-  bind(room, inst, now = Date.now(), ttlMs = this.ttlMs) {
+  bind(room, inst, now = Date.now()) {
     const id = Number(inst.installationId);
     const prevInst = this.installations.get(id);
     const installerLogin = String(inst.installerLogin || inst.accountLogin || "");
@@ -450,19 +445,15 @@ class GitHubBindings {
     for (const rp of normalizedPerms) {
       repoMap.set(rp.fullName, { pull: rp.pull, push: rp.push, admin: rp.admin });
     }
-    const effectiveTtl = Number.isSafeInteger(ttlMs) && ttlMs > 0 ? ttlMs : this.ttlMs;
-    const expiresAt = now + effectiveTtl;
     if (!this.roomBindings.has(room)) this.roomBindings.set(room, new Map());
     this.roomBindings.get(room).set(id, {
       installerLogin,
       boundAt: now,
-      expiresAt,
       repos: repoMap,
     });
     if (!this.instToRooms.has(id)) this.instToRooms.set(id, new Set());
     this.instToRooms.get(id).add(room);
     this.save();
-    return expiresAt;
   }
   unbind(room, installationId) {
     this.roomBindings.get(room)?.delete(installationId);
@@ -474,7 +465,7 @@ class GitHubBindings {
     }
     this.save();
   }
-  listForRoom(room, now = Date.now()) {
+  listForRoom(room) {
     const map = this.roomBindings.get(room);
     if (!map) return [];
     const ids = [...map.keys()].sort((a, b) => a - b);
@@ -483,13 +474,10 @@ class GitHubBindings {
       const inst = this.installations.get(id);
       const binding = map.get(id);
       if (!inst || !binding || inst.suspended) continue;
-      const expired = binding.expiresAt <= now;
-      const repoPermissions = expired
-        ? []
-        : [...binding.repos.entries()]
-            .filter(([, p]) => p.pull)
-            .sort(([a], [b]) => a.localeCompare(b))
-            .map(([fullName, p]) => ({ fullName, pull: Boolean(p.pull), push: Boolean(p.push), admin: Boolean(p.admin) }));
+      const repoPermissions = [...binding.repos.entries()]
+        .filter(([, p]) => p.pull)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([fullName, p]) => ({ fullName, pull: Boolean(p.pull), push: Boolean(p.push), admin: Boolean(p.admin) }));
       out.push({
         installationId: inst.installationId,
         accountLogin: inst.accountLogin,
@@ -501,22 +489,20 @@ class GitHubBindings {
         suspended: inst.suspended,
         updatedAt: inst.updatedAt,
         boundAt: binding.boundAt,
-        expiresAt: binding.expiresAt,
-        expired,
       });
     }
     return out;
   }
-  /** True only when the room has an active, non-expired binding for `installationId` whose per-room repo set includes `repoLower`. */
+  /** True only when the room has an active binding for `installationId` whose per-room repo set includes `repoLower`. */
   isRoomBoundToInstallationRepo(room, installationId, repoLower, now = Date.now()) {
     const inst = this.installations.get(installationId);
     if (!inst || inst.suspended) return false;
     const binding = this.roomBindings.get(room)?.get(installationId);
-    if (!binding || binding.expiresAt <= now) return false;
+    if (!binding) return false;
     const perms = binding.repos.get(repoLower);
     return Boolean(perms?.pull);
   }
-  /** Resolves `{ installationId, canWrite }` strictly from this room's non-expired verified repo set (never installation_repos or "all"). */
+  /** Resolves `{ installationId, canWrite }` strictly from this room's verified repo set (never installation_repos or "all"). */
   resolveForRepo(room, repoLower, now = Date.now()) {
     const map = this.roomBindings.get(room);
     if (!map) return null;
@@ -525,7 +511,7 @@ class GitHubBindings {
     for (const id of ids) {
       const inst = this.installations.get(id);
       const binding = map.get(id);
-      if (!inst || !binding || inst.suspended || binding.expiresAt <= now) continue;
+      if (!inst || !binding || inst.suspended) continue;
       const perms = binding.repos.get(repoLower);
       if (!perms?.pull) continue;
       const canWrite = Boolean(perms.push || perms.admin);
@@ -601,8 +587,9 @@ class GitHubBindings {
           : Boolean(accountLower && inst.accountLogin.toLowerCase() === accountLower);
         if (!instMatch) continue;
         if (binding.installerLogin.toLowerCase() !== memberLower) continue;
-        binding.repos.clear();
-        binding.expiresAt = now - 1;
+        // Unbound: the removed member sets up again if they still have other access.
+        map.delete(instId);
+        this.instToRooms.get(instId)?.delete(room);
         affected.add(room);
       }
     }
@@ -639,16 +626,11 @@ export function createRelay({
   githubAllowUserTokenAuth,
   githubApiBase,
   githubWebBase,
-  githubBindingTtlMs,
   fetch = globalThis.fetch,
 } = {}) {
   const invites = new Invites(dataDir ? join(dataDir, "invites.json") : null);
   const spaces = new Spaces(dataDir || null, spaceBytesMax);
-  const effectiveBindingTtlMs =
-    Number.isSafeInteger(githubBindingTtlMs) && githubBindingTtlMs > 0
-      ? githubBindingTtlMs
-      : bindingTtlMsOf(process.env);
-  const githubBindings = new GitHubBindings(dataDir ? join(dataDir, "github-bindings.json") : null, effectiveBindingTtlMs);
+  const githubBindings = new GitHubBindings(dataDir ? join(dataDir, "github-bindings.json") : null);
   const githubEnv = {
     GITHUB_AGENT_APP_ID: githubAgentAppId,
     GITHUB_AGENT_APP_SLUG: githubAgentAppSlug,
@@ -964,6 +946,17 @@ export function createRelay({
         if (!minted.ok) {
           log("github_token", { status: minted.status, error: minted.error });
           send(ws, JSON.stringify({ type: "github-token-result", requestId: checked.requestId, ok: false, error: minted.error }));
+          // GitHub says the installation is gone or suspended (a webhook may have been missed): unbind it
+          // everywhere, as the webhook would have, and tell every bound host.
+          if (minted.error === "installation_gone" || minted.error === "installation_suspended") {
+            const action = minted.error === "installation_gone" ? "deleted" : "suspend";
+            const affected = githubBindings.applyEvent({ event: "installation", action, installationId: access.installationId });
+            for (const roomName of affected) {
+              pruneRoomUnboundSubs(roomName);
+              pushInstallationsToRoom(roomName);
+            }
+            log("github_installation_revoked", { action, rooms: affected.length });
+          }
           return;
         }
         log("github_token", { status: 201 });
@@ -1439,7 +1432,7 @@ export function createRelay({
       });
     }
 
-    githubBindings.bind(verifiedState.room, oauth.installation, Date.now(), effectiveBindingTtlMs);
+    githubBindings.bind(verifiedState.room, oauth.installation, Date.now());
     pruneRoomUnboundSubs(verifiedState.room);
     pushInstallationsToRoom(verifiedState.room);
     log("github_setup", { status: 200, repos: oauth.installation.repos.length });

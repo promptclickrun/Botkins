@@ -30,7 +30,7 @@ import {
   makeWorkflowId,
   removeStepBridge,
 } from "./workflowGraph";
-import { workflowRunStatusLabel } from "./shared/workflowGithub";
+import { workflowGithubRevokedLabel, workflowRunStatusLabel } from "./shared/workflowGithub";
 import { memberTeam } from "./teamAccess";
 import type {
   Bot,
@@ -604,6 +604,8 @@ export function WorkflowsView({
               {workflows.map((wf) => {
                 const latest = allRuns.find((r) => r.workflowId === wf.id);
                 const trigger = wf.nodes.find((n) => n.kind === "trigger");
+                // GitHub ended the connection this workflow listens on: say so instead of looking healthy.
+                const revokedLabel = workflowGithubRevokedLabel(wf.githubRevoked);
                 return (
                   <li key={wf.id} className="wf-yours-row">
                     <button type="button" className="wf-list-open" onClick={() => setActiveId(wf.id)}>
@@ -612,8 +614,8 @@ export function WorkflowsView({
                       </span>
                       <span className="row-main">
                         <span className="row-title wf-list-title">{wf.name}</span>
-                        <span className="row-sub">
-                          {[trigger?.label, latest ? "Last run: " + workflowRunStatusLabel(latest).toLowerCase() : "Has not run yet"].filter(Boolean).join(" · ")}
+                        <span className="row-sub" style={revokedLabel ? { color: "var(--danger)", fontWeight: 600 } : undefined}>
+                          {revokedLabel ? revokedLabel + " · install again in Settings › GitHub" : [trigger?.label, latest ? "Last run: " + workflowRunStatusLabel(latest).toLowerCase() : "Has not run yet"].filter(Boolean).join(" · ")}
                         </span>
                       </span>
                     </button>
