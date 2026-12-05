@@ -218,6 +218,18 @@ test("coding sessions ignore Pi system files but keep project guidance", async t
   assert.doesNotMatch(prompt, /unwanted-/);
 });
 
+test("the model is told it runs in the Botkins harness, not Pi", async t => {
+  const { session, spec, faux } = await fixture(t);
+  spec.instructions = "You are Testy.";
+  let prompt;
+  faux.setResponses([ctx => { prompt = ctx.systemPrompt ?? JSON.stringify(ctx.messages.filter(m => m.role === "system")); return fauxAssistantMessage("Done"); }]);
+  await session.send({ prompt: "Who runs you?" });
+  assert.match(prompt, /Botkins harness/);
+  assert.doesNotMatch(prompt, /inside pi\b/i);
+  assert.doesNotMatch(prompt, /PI_\*/);
+  assert.match(prompt, /You are Testy\./);
+});
+
 test("tool details are scrubbed in the JSONL entry and partial output", async t => {
   const { session, provider, spec, faux } = await fixture(t, { gateFor: undefined, toolsFor: () => ({ tools: [{ name: "example", label: "Example", description: "Example.", parameters: { type: "object", properties: {} }, execute(_id, _args, _signal, update) {
     const result = { content: [], details: { changes: [{ diff: "prefix synthetic-secret" }] } };

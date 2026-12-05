@@ -7,7 +7,8 @@ import { ProviderSession } from "../../provider.mjs";
 import { buildInventory, resolvePrompt } from "../../commands.mjs";
 import { resumeOrRecover } from "../../sessions.mjs";
 import { skillChoices, skillSupport } from "../../skills.mjs";
-import { botkinsPrompt, capImages } from "../../pi/extension-shared.mjs";
+import { capImages } from "../../pi/extension-shared.mjs";
+import { botkinsHarnessPrompt } from "../prompt.mjs";
 import { PLAN_INSTRUCTIONS, toTodoResult } from "../../pi/plan.mjs";
 import { EXTRA_USAGE, errorText, parsePiMcpNotify } from "../../pi/index.mjs";
 import { scrubText } from "../gate.mjs";
@@ -88,7 +89,7 @@ export class BotkinsHarnessSession extends ProviderSession {
       return;
     }
     for (const [name, config] of Object.entries(this.servers)) pi.registerMcpServer(name, config);
-    pi.on("before_agent_start", event => ({ systemPrompt: botkinsPrompt(event.systemPrompt, this.instructions) }));
+    pi.on("before_agent_start", event => ({ systemPrompt: botkinsHarnessPrompt(event.systemPrompt, this.instructions) }));
     pi.on("context", event => {
       const messages = capImages(event.messages);
       if (messages) return { messages };
