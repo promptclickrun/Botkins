@@ -9,6 +9,7 @@ import { resumeOrRecover } from "../../sessions.mjs";
 import { skillChoices, skillSupport } from "../../skills.mjs";
 import { capImages } from "../../pi/extension-shared.mjs";
 import { botkinsHarnessPrompt } from "../prompt.mjs";
+import { harnessShell } from "../shell.mjs";
 import { PLAN_INSTRUCTIONS, toTodoResult } from "../../pi/plan.mjs";
 import { EXTRA_USAGE, errorText, parsePiMcpNotify } from "../../pi/index.mjs";
 import { scrubText } from "../gate.mjs";
@@ -186,7 +187,7 @@ export class BotkinsHarnessSession extends ProviderSession {
     const customTools = [...this.tools.values()].map(tool => ({ ...tool, execute: (...args) => this.tools.get(tool.name).execute(...args) }));
     if (!spec.sourcesOnly) {
       const env = await cliEnv({}, provider.env);
-      customTools.push(createBashToolDefinition(cwd, { spawnHook: ctx => ({ ...ctx, env: { ...env } }) }));
+      customTools.push(harnessShell(createBashToolDefinition(cwd, { spawnHook: ctx => ({ ...ctx, env: { ...env } }) }), cwd));
     }
     const { session } = await createAgentSession({ cwd, agentDir, modelRuntime: this.runtime, model: this.target(), thinkingLevel: level(this.model.reasoningEffort),
       settingsManager, sessionManager, resourceLoader, noTools: "all", tools: [...(spec.sourcesOnly ? [] : coding), ...this.tools.keys(), ...(hasServers ? ["mcp__*"] : []), ...packageTools(resourceLoader, packages)], customTools });

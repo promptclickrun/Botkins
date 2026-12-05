@@ -273,3 +273,17 @@ test("deferred tool_call wrappers are hidden and tool_search/tool_get lookups fo
   assert.ok(!parts.runs[0].summary.includes("tool_search"));
 });
 
+
+test("a command headline leaves out a leading cd into its folder", async () => {
+  const { commandShown } = await import("../desktop/link/activityModel.mjs");
+  assert.equal(commandShown("cd /srv/work/Botkins && git status -sb"), "git status -sb");
+  assert.equal(commandShown("cd '/a b' ; cd sub && npm test"), "npm test");
+  assert.equal(commandShown('cd "x y"&&ls'), "ls");
+  assert.equal(commandShown("cd /tmp"), "cd /tmp");
+  assert.equal(commandShown("cd /tmp || exit 1"), "cd /tmp || exit 1");
+  assert.equal(commandShown("git log && cd x && ls"), "git log && cd x && ls");
+  const ran = step("c1", "bash", { input: JSON.stringify({ command: "cd /srv/work/Botkins && gh pr checks 594 --watch" }), label: "cd /srv/work/Botkins && gh pr checks 594 --watch" });
+  assert.equal(stepHeadline(ran), "gh pr checks 594 --watch");
+  const told = step("c2", "bash", { input: JSON.stringify({ command: "npm test", workdir: "desktop", description: "Run the tests" }) });
+  assert.equal(stepHeadline(told), "Run the tests");
+});

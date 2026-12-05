@@ -34,8 +34,10 @@ export function describeToolCall(call, { name, server, configured }) {
       }),
     });
   if (name === "bash") {
-    const command = String(input.command ?? "");
-    return permissionRequest({ ...common, kind: "shell", label: "Shell command", title: "Run this command?", preview: command, remember: call.native === true && command ? ["this exact command", command] : null });
+    // The Botkins harness runs a command in `workdir`. The folder is part of what is approved.
+    const workdir = typeof input.workdir === "string" && input.workdir.trim() ? input.workdir : "";
+    const command = (workdir ? "# in " + workdir + "\n" : "") + String(input.command ?? "");
+    return permissionRequest({ ...common, kind: "shell", label: "Shell command", title: "Run this command?", preview: command, remember: call.native === true && input.command ? ["this exact command", command] : null });
   }
   // OMP's hashline patch may change, delete or move multiple files. Show exactly what OMP
   // received; neither an apparent path nor the first file header defines a reusable scope.

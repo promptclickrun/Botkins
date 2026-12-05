@@ -38,6 +38,7 @@ import {
   formatWorkingDuration,
   parseStepInput,
   stepHeadline,
+  commandShown,
 } from "./activityModel";
 import { StepMark } from "./bits";
 
@@ -444,7 +445,7 @@ export function CommandCard({
   const { colors } = useTheme();
   const [expanded, setExpanded] = useState(false);
   const failed = step.status === "Failed";
-  const cmd = parsed.command || stepHeadline(step, parsed);
+  const cmd = parsed.command ? commandShown(parsed.command) : stepHeadline(step, parsed);
   const rawOut = (step.output || step.progress || "").trim();
   const clipped = clipLines(rawOut, 4, true);
   const took = stepSeconds(step);
