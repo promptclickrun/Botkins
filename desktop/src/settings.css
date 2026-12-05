@@ -1996,3 +1996,82 @@ p.phone-note {
     transition: none;
   }
 }
+/* Settings › Harness: Botkins first, the others folded under "Other harnesses". */
+.harness-list {
+  display: grid;
+  gap: 4px;
+}
+.harness-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.harness-option:hover {
+  background: var(--sunken);
+}
+.harness-option input[type="radio"] {
+  margin: 3px 0 0;
+  padding: 0;
+  flex: none;
+  accent-color: var(--accent);
+}
+.harness-option span {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.harness-option strong {
+  font-size: calc(14px * var(--text-scale));
+  font-weight: 500;
+  color: var(--ink);
+}
+.harness-option.on strong {
+  font-weight: 600;
+}
+.harness-others {
+  border-top: 1px solid var(--line);
+  padding-top: 4px;
+}
+.harness-others summary {
+  display: flex;
+  align-items: center;
+  list-style: none;
+  gap: 8px;
+  padding: 8px 10px;
+  cursor: pointer;
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 600;
+  color: var(--muted);
+}
+.harness-others summary::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin: 0 2px 2px 0;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  align-self: center;
+  transition: transform 0.15s ease;
+}
+.harness-others[open] summary::before {
+  transform: rotate(45deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .harness-others summary::before {
+    transition: none;
+  }
+}
+.harness-others summary::-webkit-details-marker {
+  display: none;
+}
+.harness-others .harness-in-use {
+  font-weight: 400;
+}
+.harness-others .harness-option {
+  margin-left: 14px;
+}

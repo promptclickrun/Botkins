@@ -1,6 +1,6 @@
 import { router } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
-import { Download, ExternalLink } from "lucide-react-native";
+import { ChevronDown, Download, ExternalLink } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { SIGNIN_CAPABILITY } from "@/features/models/signin";
@@ -8,9 +8,9 @@ import type { HarnessStatus } from "@/link/types";
 import { useCapability, useSettings } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
-import { Button, EmptyState, Group, Label, Loading, Page, Row, T, useOnShow } from "@/ui";
+import { Button, EmptyState, Group, Label, Loading, Page, Row, T, useOnShow, useTheme } from "@/ui";
 import { ChoiceMenu } from "./Chat";
-import { harnessChoices, programAction } from "./harnessChoices";
+import { FEATURED_HARNESS, harnessChoices, programAction } from "./harnessChoices";
 import { ChoiceRow, useHeld } from "./shared";
 
 export { HARNESSES, harnessName } from "./harnessChoices";
@@ -28,11 +28,14 @@ const TOOL_LOADING_OPTIONS = [
 /** Settings › Harness: what runs a bot's turn around the model. The choice is the computer's. */
 export default function HarnessSettings() {
   const settings = useSettings();
+  const { colors } = useTheme();
   const shown = useOnShow();
   const revision = useApp((state) => state.parts.revs?.providers);
   const capable = useCapability(SIGNIN_CAPABILITY);
   const [cache, holdCache] = useHeld(settings && { longPromptCache: settings.longPromptCache });
   const [programs, setPrograms] = useState<HarnessStatus[]>([]);
+  // "Other harnesses" starts open when one of them is in use, so a person never hunts for their own choice.
+  const [othersOpen, setOthersOpen] = useState<boolean | null>(null);
   // Asked again when the screen shows, after an install, and when the computer's providers change.
   useEffect(() => {
     if (!shown) return;
@@ -59,21 +62,34 @@ export default function HarnessSettings() {
     );
   const programOf = (id: string) => programs.find((program) => program.id === id);
   const selectedProgram = settings.harness ? programOf(settings.harness) : undefined;
+  const choices = harnessChoices(settings.harness, programs);
+  const featured = choices.filter((harness) => harness.value === FEATURED_HARNESS);
+  const others = choices.filter((harness) => harness.value !== FEATURED_HARNESS);
+  const otherInUse = others.find((harness) => harness.value === settings.harness);
+  const open = othersOpen ?? !!otherInUse;
+  const choiceRow = (harness: (typeof choices)[number]) => (
+    <ChoiceRow
+      key={harness.value}
+      title={harness.title}
+      subtitle={programOf(harness.value) && !programOf(harness.value)?.installed ? "Not installed on your computer" : harness.subtitle}
+      selected={settings.harness === harness.value}
+      warning={settings.harness === harness.value && !!selectedProgram && !selectedProgram.installed}
+      onPress={() => settings.harness !== harness.value && void attempt(api.setPreferences({ harness: harness.value }))}
+    />
+  );
   return (
     <Page title="Harness">
       <View>
         <Label>What runs your bots</Label>
-        <Group>
-          {harnessChoices(settings.harness, programs).map((harness) => (
-            <ChoiceRow
-              key={harness.value}
-              title={harness.title}
-              subtitle={programOf(harness.value) && !programOf(harness.value)?.installed ? "Not installed on your computer" : harness.subtitle}
-              selected={settings.harness === harness.value}
-              warning={settings.harness === harness.value && !!selectedProgram && !selectedProgram.installed}
-              onPress={() => settings.harness !== harness.value && void attempt(api.setPreferences({ harness: harness.value }))}
-            />
-          ))}
+        <Group>{featured.map(choiceRow)}</Group>
+        <Group style={{ marginTop: 12 }}>
+          <Row
+            title="Other harnesses"
+            value={!open && otherInUse ? otherInUse.title + " in use" : undefined}
+            trailing={<ChevronDown size={18} color={colors.faint} strokeWidth={2.2} style={open ? { transform: [{ rotate: "180deg" }] } : undefined} />}
+            onPress={() => setOthersOpen(!open)}
+          />
+          {open && others.map(choiceRow)}
         </Group>
         <T variant="footnote" color="muted" style={{ marginTop: 8, paddingHorizontal: 4 }}>
           A chat keeps its conversation when you switch. Its next reply starts on the other harness.

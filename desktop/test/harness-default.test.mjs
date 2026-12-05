@@ -1,7 +1,7 @@
-// The default harness (desktop/harness/index.mjs, Workspace's loader): Pi, then each provider's own
-// tool, then Copilot, then OMP. A choice the person made is kept; the old default ("copilot") saved
-// without `harnessPicked` was not a choice and moves to Pi; a default whose program isn't here
-// gives way to the next in the order.
+// The default harness (desktop/harness/index.mjs, Workspace's loader): a new workspace starts on
+// Botkins. One that already exists keeps the harness it runs, chosen or only the default of its
+// time, so an update never moves anyone's bots. A default whose program isn't here gives way to the
+// next in the order.
 import assert from "node:assert/strict";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -31,9 +31,13 @@ test("a new computer starts on Botkins, not as a choice", (t) => {
   assert.equal(ws.state.settings.harnessPicked, false);
 });
 
-test("an earlier default saved without a choice moves to Botkins; anything chosen stays", (t) => {
-  assert.equal(open(t, { harness: "copilot" }).state.settings.harness, "botkins", "the old default was not a choice");
-  assert.equal(open(t, { harness: "pi", harnessPicked: false }).state.settings.harness, "botkins", "Pi as the default was not a choice either");
+test("an existing workspace keeps the harness it runs; anything chosen stays", (t) => {
+  // Pi was the default before Botkins: a workspace on it by default stays on Pi, still not a choice.
+  const onPi = open(t, { harness: "pi", harnessPicked: false });
+  assert.deepEqual([onPi.state.settings.harness, onPi.state.settings.harnessPicked], ["pi", false]);
+  // "copilot" without a choice predates Pi; that workspace has run Pi's default since 0.17 too.
+  assert.equal(open(t, { harness: "copilot" }).state.settings.harness, "pi", "the oldest default runs as Pi did");
+  assert.equal(open(t, {}).state.settings.harness, "pi", "an existing workspace with no harness saved runs as before");
   for (const chosen of ["botkins", "provider", "omp", "pi"]) {
     const ws = open(t, { harness: chosen });
     assert.equal(ws.state.settings.harness, chosen);

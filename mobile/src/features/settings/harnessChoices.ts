@@ -3,14 +3,17 @@ import type { HarnessStatus, Preferences } from "@/link/types";
 
 export type Harness = NonNullable<Preferences["harness"]>;
 
-// The same choices, names and words as Settings › General › Harness on the computer.
+// The same choices, names and words as Settings › General › Harness on the computer: Botkins on its
+// own, then the rest under "Other harnesses" in this order.
 export const HARNESSES: { value: Harness; title: string; subtitle: string }[] = [
   { value: "botkins", title: "Botkins", subtitle: "Built-in harness for every model and plan" },
-  { value: "pi", title: "Pi", subtitle: "Pi for every model and plan" },
   { value: "provider", title: "Provider default", subtitle: "Codex for ChatGPT, Claude Code for Claude" },
-  { value: "copilot", title: "Copilot SDK", subtitle: "One harness for every model and plan" },
+  { value: "copilot", title: "Copilot", subtitle: "One harness for every model and plan" },
+  { value: "pi", title: "Pi", subtitle: "Pi for every model and plan" },
   { value: "omp", title: "OMP", subtitle: "Enhanced Pi harness for every model and plan" },
 ];
+/** The harness Settings shows first, outside the "Other harnesses" section. */
+export const FEATURED_HARNESS: Harness = "botkins";
 export const harnessName = (value: Preferences["harness"]) => HARNESSES.find((harness) => harness.value === value)?.title;
 
 /**

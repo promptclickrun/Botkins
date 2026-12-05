@@ -85,7 +85,7 @@ export const PREFERENCES = {
   "notifications.bots.ids": { type: "ids", about: "Bot IDs to notify for when notifications.bots.mode is only, comma-separated or none" },
   "notifications.mutedBots": { type: "ids", about: "Bot IDs muted from reply/routine notifications, comma-separated or none" },
   "access.allBots": switches("Every bot can use every project"),
-  harness: choice(HARNESSES, "What runs a bot's turn: botkins (built into Botkins, the default), pi (Pi), provider (each provider's own tool), copilot (one for every plan) or omp (OMP)"),
+  harness: choice(HARNESSES, "What runs a bot's turn: botkins (built into Botkins, the default for a new install), provider (each provider's own tool), copilot (one for every plan), pi (Pi) or omp (OMP). An existing install keeps the one it runs"),
   "background.keepRunning": switches("The desktop app keeps running when its window closes (for the app's window; this host runs as a service)"),
   "background.runAtStartup": switches("The desktop app starts with the computer (for the app's window; this host starts with `botkins service install`)"),
   "sidebar.order": { type: "list", values: SIDEBAR, about: "The order of the places on the side menu: " + SIDEBAR.join(", ") },
