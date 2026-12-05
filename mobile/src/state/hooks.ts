@@ -10,6 +10,8 @@ import { byId } from "./byId";
 import { api, watchChat } from "./link";
 import { type ChatView, type PhoneParts, useApp } from "./store";
 import { can } from "./team";
+import { isReady } from "./bootCacheLogic";
+export { isReady };
 
 const NONE: never[] = [];
 
@@ -28,6 +30,11 @@ export const useChats = (): ChatSummary[] => usePart("chats") ?? NONE;
 export const useChat = (id: string | undefined) => useApp((state) => byId(state.parts.chats, id));
 export const useSettings = () => usePart("settings");
 export const useOnline = () => useApp((state) => state.link === "online");
+/**
+ * Whether a screen has the computer's state to draw: live (`synced`) or from the boot cache
+ * (`hydrated`). For drawing only. Writes back to the computer wait for `synced`.
+ */
+export const useReady = () => useApp(isReady);
 export const useCan = (scope: Scope, action: string) => useApp((state) => can(state.parts, scope, action));
 export const useMember = () => useApp((state) => state.parts.meta?.you?.kind === "member");
 /**

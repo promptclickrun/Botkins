@@ -11,7 +11,7 @@ import { openChat } from "@/features/chat/navigate";
 import { actOnIdea, discussBoardItem } from "@/features/chat/open";
 import type { BoardItem, Bot, Panel } from "@/link/types";
 import { cronLabel } from "@/features/work/cron";
-import { useBots, useCan, usePart } from "@/state/hooks";
+import { useBots, useCan, usePart, useReady } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
@@ -427,7 +427,7 @@ export default function Today() {
 
 /** What the bots put on the board today, and their panels. `seen` is for a page that shows it below other things. */
 export function TodayContent({ seen }: { seen?: SeenSignal }) {
-  const synced = useApp((state) => state.synced);
+  const synced = useReady();
   const allBots = useBots();
   const board = usePart("board");
   const panels = usePart("panels");

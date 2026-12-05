@@ -11,7 +11,7 @@ import Animated, { FadeIn, ReduceMotion, useAnimatedRef, useAnimatedScrollHandle
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { BoardScroll } from "@/features/home/BotBoard";
 import type { Bot, ChatSummary, MessagePin, Section } from "@/link/types";
-import { activityLabel, isConversation, useBots, useCan, useCapability, useChatActivity, useChats, useOnline, usePart, useSettings } from "@/state/hooks";
+import { activityLabel, isConversation, useBots, useCan, useCapability, useChatActivity, useChats, useOnline, usePart, useSettings, useReady } from "@/state/hooks";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
@@ -338,7 +338,7 @@ const ChatListSidebar = memo(function ChatListSidebar({
 }) {
   const rawChats = useChats();
   const rawBots = useBots();
-  const rawSynced = useApp((state) => state.synced);
+  const rawSynced = useReady();
   const rawLive = usePart("live");
   const rawSettings = useSettings();
   const rawHeld = usePart("chatSections");

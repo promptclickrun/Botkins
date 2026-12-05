@@ -26,6 +26,7 @@ standIn("expo/fetch", { fetch: async () => { throw new Error("unexpected network
 standIn("../src/state/nearby", {});
 standIn("../src/state/presence", {});
 standIn("../modules/botkins-cipher", { nativeCipher: null });
+standIn("../src/state/bootCache", { readBootCache: () => null, writeBootCache: async () => {}, forgetBootCache: () => {} });
 const prefs = { primaryHost: null, unifiedHosts: true, excludedUnifiedHosts: [], settingsHost: null };
 standIn("../src/state/prefs", { usePrefs: { getState: () => prefs }, loadPrefs: async () => {}, setPrefs() {} });
 standIn("../src/state/chatPrefs", { useChatPrefs: { subscribe() {}, getState: () => ({ textStreaming: true }) }, textMode: () => "chunks" });

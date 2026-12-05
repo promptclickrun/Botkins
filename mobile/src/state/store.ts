@@ -40,8 +40,16 @@ export type AppState = {
   link: LinkState;
   /** How the phone reaches the computer right now: null while there is no session. */
   route: LinkRoute | null;
-  /** The first state arrived from the computer since the app started. */
+  /**
+   * The first state arrived from the computer since the app started. Live data only: a gate that
+   * writes to the computer or to the widgets waits for this, never for `hydrated`.
+   */
   synced: boolean;
+  /**
+   * `parts` and `chats` came from the boot cache (src/state/bootCache.ts) and may be drawn before
+   * the link syncs. A screen that only shows things waits for `synced || hydrated` (useReady).
+   */
+  hydrated: boolean;
   parts: Partial<PhoneParts>;
   texts: Record<string, ChatText | undefined>;
   chats: Record<string, ChatView | undefined>;
@@ -68,6 +76,7 @@ export const useApp = create<AppState>(() => ({
   link: "connecting",
   route: null,
   synced: false,
+  hydrated: false,
   parts: {},
   texts: {},
   chats: {},
@@ -199,10 +208,22 @@ function normalizeLive(live: Live | QuietLive, previous?: QuietLive): QuietLive 
   return changed ? next : previous;
 }
 
-/** Takes in the parts the computer sent. */
-export function applyParts(incoming: Record<string, unknown>) {
+/**
+ * Takes in the parts the computer sent. `live` false is for parts that are not the computer's word
+ * yet (unified mode's merge while every computer still shows its boot cache): they are drawn, and
+ * `synced` stays as it was.
+ */
+export function applyParts(incoming: Record<string, unknown>, { live = true }: { live?: boolean } = {}) {
   useApp.setState((state) => {
     let parts = state.parts;
+    // The first live sync (it always carries `meta`) is the whole state: a part only the boot cache had goes.
+    if (live && !state.synced && state.hydrated && "meta" in incoming) {
+      for (const key of Object.keys(parts)) {
+        if (key in incoming || key === "live") continue;
+        if (parts === state.parts) parts = { ...parts };
+        delete (parts as Record<string, unknown>)[key];
+      }
+    }
     let texts = state.texts;
     const putText = (id: string, next: ChatText | null) => {
       const held = texts[id];
@@ -259,8 +280,9 @@ export function applyParts(incoming: Record<string, unknown>) {
         Object.assign(parts, { [name]: rows });
       }
     }
-    if (state.synced && parts === state.parts && texts === state.texts && chats === state.chats && running === state.running && contexts === state.contexts) return state;
-    return { parts, texts, chats, running, contexts, synced: true };
+    const synced = state.synced || live;
+    if (synced === state.synced && parts === state.parts && texts === state.texts && chats === state.chats && running === state.running && contexts === state.contexts) return state;
+    return { parts, texts, chats, running, contexts, synced };
   });
 }
 
