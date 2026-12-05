@@ -5,6 +5,7 @@
 import { VoiceTurns } from "./link/voice-history.mjs";
 import { Failure } from "./link/tools.mjs";
 import { ackFirstRule, ASK_BOT_DESCRIPTION, cleanBotVoice, effectiveTts, liveInstructions as sharedLiveInstructions, MAX_AUDIO, MAX_SPEAK } from "./link/voice.mjs";
+import { stripCitationLinks } from "./link/voice-citations.mjs";
 
 /** The one tool a live voice has. The voice only talks; the bot does the work, as a normal turn in the chat. */
 export const ASK_BOT = {
@@ -25,17 +26,22 @@ const NOT_READY = "Voice isn't ready yet. Try again in a moment.";
 const MAX_WAITS = 5;
 const LIVE_CONTEXT_WAIT = 2000;
 
-/** Plain text for speaking: Markdown marks, code blocks and link addresses left out. */
+/** Plain text for speaking: Markdown marks, code blocks, citation links and link addresses left out. */
 export function speakable(text) {
-  return String(text ?? "")
-    .replace(/```[\s\S]*?```/g, " (The code is in the chat.) ")
+  return stripCitationLinks(
+    String(text ?? "").replace(/```[\s\S]*?```/g, " (The code is in the chat.) "),
+  )
     .replace(/`([^`]*)`/g, "$1")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\[[^\]]*\]/g, "$1")
+    .replace(/^[ \t]*\[[^\]]+\]:[ \t]*\S+.*$/gm, "")
+    .replace(/\[\^[^\]]+\]/g, "")
     .replace(/<?https?:\/\/[^\s>]+>?/g, "a link")
     .replace(/^\s{0,3}#{1,6}\s+/gm, "")
     .replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, "")
     .replace(/[*_~>|#]/g, "")
+    .replace(/[ \t]+([,.;:!?])/g, "$1")
     .replace(/[ \t]+/g, " ")
     .replace(/\s*\n\s*/g, "\n")
     .trim();
@@ -86,7 +92,7 @@ export function liveInstructions(bot, profile = "") {
   const name = String(bot?.name ?? "the bot").slice(0, 80);
   const about = [bot?.role, bot?.instructions].filter(Boolean).join("\n\n");
   const defaults = [
-    "You are the voice of " + name + ", a bot the person works with. Speak as " + name + ", in the first person, warmly and briefly: this is a spoken conversation, so no lists, no Markdown, and one or two sentences unless asked for more. Never say that you are ChatGPT, Gemini or another assistant.",
+    "You are the voice of " + name + ", a bot the person works with. Speak as " + name + ", in the first person, warmly and briefly: this is a spoken conversation, so no lists, no Markdown, no citations, and one or two sentences unless asked for more. Never say that you are ChatGPT, Gemini or another assistant.",
     "You only do the talking. For anything beyond small talk (a question about their work, anything to look up, do, remember or change, or anything that needs " +
       name +
       "'s memory, tools or files), call the ask_bot tool once with the request in the person's own words, wait for the result, and then tell them what it answered in your own words. Never make up what the bot would say.",

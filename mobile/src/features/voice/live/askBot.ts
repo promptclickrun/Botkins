@@ -2,6 +2,8 @@
 // goes to the bot in its chat. The message is sent, the turn is waited out, and the reply's text is
 // what the voice hears. Every transport runs tools through here. Pure, for the tests.
 
+import { stripCitationLinks } from "../../../../link-host/voice-citations.mjs";
+
 export const ASK_BOT = "ask_bot";
 export const MAX_REPLY = 4000;
 export const CUT_NOTE = " (The reply was cut here. The rest is in the chat.)";
@@ -37,7 +39,8 @@ export function replyText(messages: ChatMessage[]): string {
   const text = messages
     .slice(start)
     .filter((message) => message.role === "assistant" && message.text.trim())
-    .map((message) => message.text.trim())
+    .map((message) => stripCitationLinks(message.text).trim())
+    .filter(Boolean)
     .join("\n\n");
   if (!text) return NO_REPLY;
   if (text.length <= MAX_REPLY) return text;

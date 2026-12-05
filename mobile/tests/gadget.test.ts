@@ -471,6 +471,7 @@ test("words for a gadget are the phone's words, in smaller parts", () => {
     "# Launch plan\n\n- **Monday**: write the post\n- Tuesday: [ship it](https://example.com/x)\n\n```js\nconsole.log(1)\n```\n\nSee https://botkins.app/docs for more.",
     "A short answer.",
     "| Day | Task |\n| --- | --- |\n| Mon | Write |\n\n> Quoted *text* and `code`.",
+    "It is in theaters only ([CableTV](https://cabletv.com/a), [Yahoo](https://yahoo.com/b)). Regal has showings ([JustWatch](https://justwatch.com/c)).",
     "One long sentence with no end that keeps going and going, past the first part's size, past the second part's size, so that it has to be cut at a comma or at a space somewhere along the way, and then some more words follow to make it longer still, and longer, and longer, until it is done",
   ];
   for (const sample of samples) {

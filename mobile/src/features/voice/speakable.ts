@@ -1,6 +1,7 @@
 // Text made ready to be heard: Markdown cleaned to plain sentences, and long text split into parts
 // a speech provider can say one after the other. Pure (no React Native), so tests/voice-phone.test.ts
 // runs it.
+import { stripCitationLinks } from "../../../link-host/voice-citations.mjs";
 
 /** A link's words without its address; a bare address as its site's name. */
 function siteOf(url: string): string {
@@ -20,6 +21,8 @@ export function speakable(markdown: string): string {
   text = text.replace(/(^|\n\n)((?: {4}|\t)[^\n]*(?:\n(?: {4}|\t)[^\n]*)*)/g, "$1Code block.");
   // HTML tags and comments.
   text = text.replace(/<!--[\s\S]*?-->/g, " ").replace(/<\/?[a-z][^>]*>/gi, " ");
+  // Citation links (e.g. "([JustWatch](https://...))", "[1]") are skipped when speaking.
+  text = stripCitationLinks(text);
   // Images say their description, links their words.
   text = text.replace(/!\[([^\]]*)\]\([^)]*\)/g, (_all, alt: string) => (alt.trim() ? "Image: " + alt.trim() + "." : ""));
   text = text.replace(/\[([^\]]+)\]\((?:[^()]|\([^)]*\))*\)/g, "$1");
