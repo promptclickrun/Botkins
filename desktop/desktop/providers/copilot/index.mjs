@@ -44,6 +44,7 @@ import { matchModel, readAgents } from "./agents.mjs";
 import { env } from "../../home.mjs";
 import { modelDetails } from "../../modeldetails.mjs";
 import { copilotUsage } from "../../providerusage.mjs";
+import { contentFilterError } from "../content-filter.mjs";
 
 const permissionMode = { all: "allow-all", assisted: "assisted" };
 const STEER_ADMISSION_MS = 10_000;
@@ -385,6 +386,7 @@ class CopilotSession extends ProviderSession {
     const pendingSteers = new Map();
     let idleBeforeSteer;
     let lastAssistant;
+    let filtered = false;
     let admitted = false;
     let deadline;
     let watch;
@@ -441,6 +443,10 @@ class CopilotSession extends ProviderSession {
       }
     };
     const onEvent = (event) => {
+      // Whether the latest model call of this turn was ended by a content filter. The runtime can
+      // end such a turn with no session.error, only this flag on the call's usage. (Read before
+      // admission too: a usage event never goes in the buffer below.)
+      if (event?.type === "assistant.usage" && !event.agentId) filtered = event.data?.contentFilterTriggered === true || /^content_filter$/i.test(String(event.data?.finishReason ?? ""));
       // Activity before send() returns its message id still proves that the runtime is alive.
       watch?.touch();
       // A transport can publish deltas and tool activity before its send response arrives. Those
@@ -517,6 +523,8 @@ class CopilotSession extends ProviderSession {
       admission.catch(() => {});
       const response = await Promise.race([admission, outcome]);
       if (prefix) this.entry.lost = "";
+      // A reply its last model call's content filter cut off is not a finished one (content-filter.mjs).
+      if (filtered) throw contentFilterError("The model returned no content because the response was blocked by content filtering.");
       return { text: response?.data?.content?.trim() || "" };
     } finally {
       ended = true;
