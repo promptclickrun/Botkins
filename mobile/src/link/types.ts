@@ -821,7 +821,12 @@ export type ChatSummary = {
   /** The people invited to it ("team-people-v1"): "owner" or a member's id. The owner and the chat's people get it. */
   invited?: string[];
   title: string;
+  /** The chat's last change. */
   time: number;
+  /** When the chat was made; never changes. An older computer leaves it out, and `time` stands in. */
+  createdAt?: number;
+  /** When the chat's last turn ended; set only as a turn ends. An older computer leaves it out, and `time` stands in. */
+  completedAt?: number;
   pinned?: boolean;
   archived?: boolean;
   unread?: boolean;
@@ -1717,6 +1722,8 @@ export type Preferences = {
   };
   /** Synced agent carousel order ("sync-settings-v1"): bot IDs or canonical `serverId::botId` refs. */
   carouselOrder?: string[];
+  /** Synced order of the chips over Threads ("sync-settings-v1"): "all", "unread", "running", "archived", "section:<id>". The leftmost is the view Threads opens on. */
+  chatChipOrder?: string[];
   teamwork?: boolean;
   /** On (the default): bots learn from the owner's corrections and their own failures. Each bot has its own switch too. Missing on an older computer. */
   selfImprovement?: boolean;

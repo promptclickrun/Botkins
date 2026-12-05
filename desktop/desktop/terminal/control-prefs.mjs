@@ -20,7 +20,7 @@ import { TASK_LIMITS, taskLimits } from "../task-limits.mjs";
 import { usageCsv } from "../usage.mjs";
 import { defaultWorkspacePrune, MAX_KEEP_DAYS, MIN_KEEP_DAYS, PRUNE_MODES, workspacePruneField } from "../workspace-prune.mjs";
 import { TOOL_LOADING_VALUES, toolLoadingField } from "../tool-defer.mjs";
-import { CHAT_BOT_TAPS, CHAT_COMPLETION_POSITIONS, CHAT_STEPS, CHAT_THINKING, carouselOrderField, chatDisplayField } from "../link/settings-sync.mjs";
+import { CHAT_BOT_TAPS, CHAT_COMPLETION_POSITIONS, CHAT_STEPS, CHAT_THINKING, carouselOrderField, chatChipOrderField, chatDisplayField } from "../link/settings-sync.mjs";
 import { ControlError } from "./socket.mjs";
 
 const bad = (message, code = "BAD_ARGUMENT") => new ControlError(message, code);
@@ -103,6 +103,7 @@ export const PREFERENCES = {
   "chatDisplay.wrapCode": switches("Wrap long lines in code blocks"),
   "chatDisplay.timestamps": switches("Show timestamps under messages"),
   carouselOrder: { type: "ids", about: "Synced agent carousel order (bot IDs or hostId::botId refs), comma-separated or none" },
+  chatChipOrder: { type: "ids", about: "Synced Threads chip order, leftmost is the default view (all, unread, running, archived, section:<id>), comma-separated or none" },
   "proactive.chatMode": choice(["main", "new"], "Where your proactive chat alerts land: Main chat or New chat every time"),
   "proactive.enabled": switches("Experimental: the computer's switch for the Proactive agent (each bot's own is `botkins bots proactive`)"),
   "workspacePrune.auto": switches("Automatically prune old workspace runs at startup and once a day"),
@@ -155,6 +156,7 @@ function wholeSettings(settings = {}) {
     sidebar: sidebarField(settings.sidebar),
     chatDisplay: chatDisplayField(settings.chatDisplay),
     carouselOrder: carouselOrderField(settings.carouselOrder),
+    chatChipOrder: chatChipOrderField(settings.chatChipOrder),
     proactive: { ...defaultProactive, ...settings.proactive },
     workspacePrune: workspacePruneField(settings.workspacePrune),
     toolLoading: toolLoadingField(settings.toolLoading),

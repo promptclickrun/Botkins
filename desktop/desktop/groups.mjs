@@ -18,6 +18,7 @@ export function createGroupChat(ws, botIds, title) {
     botIds: bots.map((b) => b.id),
     title: (title?.trim() || bots.map((b) => b.name).join(", ")).slice(0, 120),
     time: Date.now(),
+    createdAt: Date.now(),
     messages: [],
     established: false,
     // Per member: the message index it has seen up to, and whether its session exists.

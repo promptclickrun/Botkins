@@ -11,7 +11,7 @@ import {
   TOOL_LOADING_VALUES,
   toolLoadingField,
 } from "./tool-defer.mjs";
-import { carouselOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY } from "./link/settings-sync.mjs";
+import { carouselOrderField, chatChipOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY } from "./link/settings-sync.mjs";
 
 export { DEFAULT_TOOL_LOADING, TOOL_LOADING_VALUES, toolLoadingField };
 
@@ -246,6 +246,8 @@ export const defaultSettings = {
   chatDisplay: { ...DEFAULT_CHAT_DISPLAY },
   // Synced agent carousel order (bot IDs or canonical `<serverId>::<rawBotId>` refs for unified multi-host mode).
   carouselOrder: [],
+  // Synced order of the chips over the Threads list ("all", "unread", "running", "archived", "section:<id>"); the leftmost is the view Threads opens on.
+  chatChipOrder: [],
   // iMessage and Mail as bot tools, on a Mac only: "off", "read" or "interact" each (desktop/mactools.mjs).
   // Changed only by the app's own window (setMacTool), never by a phone.
   macTools: { imessage: "off", mail: "off" },
@@ -534,6 +536,9 @@ export function changeSettings(settings, patch) {
         break;
       case "carouselOrder":
         next.carouselOrder = carouselOrderField(value);
+        break;
+      case "chatChipOrder":
+        next.chatChipOrder = chatChipOrderField(value);
         break;
       case "claudeArtifactModel":
         if (!["haiku", "sonnet", "opus"].includes(value))

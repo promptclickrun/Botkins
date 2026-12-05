@@ -28,7 +28,7 @@ import { chatExport, exportOptions } from "./chat-export.mjs";
 import { setDataAtPointer, validateA2uiPatchDataPayload } from "./a2ui.mjs";
 import { PROTON_DOWNLOADS, PROTON_GUIDE } from "./proton-install.mjs";
 import { PINS, VERSION } from "./proton-pins.mjs";
-import { carouselOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY, SYNC_SETTINGS_CAP } from "./settings-sync.mjs";
+import { carouselOrderField, chatChipOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY, SYNC_SETTINGS_CAP } from "./settings-sync.mjs";
 
 const now = () => Date.now();
 
@@ -524,6 +524,7 @@ export function seed() {
       sidebar: { order: [...SIDEBAR], hidden: SIDEBAR.filter((place) => !["Home", "Chats", "Work"].includes(place)), collapsed: true },
       chatDisplay: { ...DEFAULT_CHAT_DISPLAY },
       carouselOrder: [],
+      chatChipOrder: [],
       teamwork: true,
       // Bots learn from the owner's corrections and their own failures (the desktop's desktop/hill-climber.mjs).
       selfImprovement: true,
@@ -2710,6 +2711,9 @@ export class MockBackend {
       }
       if (rest.carouselOrder !== undefined) {
         rest.carouselOrder = carouselOrderField(rest.carouselOrder);
+      }
+      if (rest.chatChipOrder !== undefined) {
+        rest.chatChipOrder = chatChipOrderField(rest.chatChipOrder);
       }
       if (rest.background) {
         const next = { ...settings.background, ...rest.background };

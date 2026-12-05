@@ -4,6 +4,9 @@
 // imports, so tests/chat-sections.test.ts runs it.
 import type { ChatSummary, Section } from "@/link/types";
 import { dayBucket } from "@/state/time";
+import { chipAt, chipMoved, completedOf, inChipOrder, mergedChipOrder, threadComparator } from "./threadsOrder";
+
+const NO_ACTIVE: ReadonlySet<string> = new Set();
 
 /** The computer takes a section name up to this long. */
 export const SECTION_NAME_MAX = 40;
@@ -14,12 +17,13 @@ export type ChatGroup = { key: string; title: string; chats: ChatSummary[]; sect
 
 /**
  * The Chats list, top to bottom: pinned chats; each of the person's sections, in their order, with
- * its chats; then the chats in no section, by day. Each group's chats are newest first. A pinned
+ * its chats; then the chats in no section, by day. In each group the working chats (`active`) come
+ * first, newest made first, then the rest by when they last finished (threadsOrder.ts). A pinned
  * chat shows under Pinned, as a pinned bot does on Home. A section shows also when it is empty, so
  * a chat can be moved into it; while searching, only groups with a match show.
  */
-export function arrangeChats(chats: ChatSummary[], sections: Section[] | undefined, now = Date.now(), { searching = false, dragging = false }: { searching?: boolean; dragging?: boolean } = {}): ChatGroup[] {
-  const newest = [...chats].sort((a, b) => b.time - a.time);
+export function arrangeChats(chats: ChatSummary[], sections: Section[] | undefined, now = Date.now(), { searching = false, dragging = false, active = NO_ACTIVE }: { searching?: boolean; dragging?: boolean; active?: ReadonlySet<string> } = {}): ChatGroup[] {
+  const newest = [...chats].sort(threadComparator(active));
   const known = new Set((sections ?? []).map((section) => section.id));
   const groups: ChatGroup[] = [];
   const pinned = newest.filter((chat) => chat.pinned);
@@ -31,7 +35,7 @@ export function arrangeChats(chats: ChatSummary[], sections: Section[] | undefin
   }
   let days = 0;
   for (const day of ["Today", "Yesterday", "Earlier"] as const) {
-    const list = newest.filter((chat) => !chat.pinned && !(chat.sectionId && known.has(chat.sectionId)) && dayBucket(chat.time, now) === day);
+    const list = newest.filter((chat) => !chat.pinned && !(chat.sectionId && known.has(chat.sectionId)) && (active.has(chat.id) ? "Today" : dayBucket(completedOf(chat), now)) === day);
     if (list.length) days = groups.push({ key: "day:" + day, title: day, chats: list });
   }
   // And when every chat is in a section, a place to take one out.
@@ -41,12 +45,13 @@ export function arrangeChats(chats: ChatSummary[], sections: Section[] | undefin
 
 /**
  * The Chats list as one list (the phone's layout since the redesign): every chat that isn't pinned,
- * newest first, under "Recent", whatever its section; pinned chats are drawn above it as a row of
- * their own. While a chat is dragged, Pinned and each section show as places to drop it on, above
- * the list. The chips above it choose which chats it holds (`chatsForFilter`).
+ * under "Recent", whatever its section: the working chats (`active`) first, newest made first, then
+ * the rest by when they last finished; pinned chats are drawn above it as a row of their own. While
+ * a chat is dragged, Pinned and each section show as places to drop it on, above the list. The
+ * chips above it choose which chats it holds (`chatsForFilter`).
  */
-export function arrangeChatsFlat(chats: ChatSummary[], sections: Section[] | undefined, { dragging = false }: { dragging?: boolean } = {}): ChatGroup[] {
-  const recent = [...chats].filter((chat) => !chat.pinned).sort((a, b) => b.time - a.time);
+export function arrangeChatsFlat(chats: ChatSummary[], sections: Section[] | undefined, { dragging = false, active = NO_ACTIVE }: { dragging?: boolean; active?: ReadonlySet<string> } = {}): ChatGroup[] {
+  const recent = [...chats].filter((chat) => !chat.pinned).sort(threadComparator(active));
   const groups: ChatGroup[] = [];
   if (dragging) {
     groups.push({ key: "pinned", title: "Pinned", chats: [] });
@@ -80,8 +85,9 @@ export type ChatChip = { value: ChatFilter; label: string; count?: number };
 
 /**
  * The chips, in their usual order: All, Unread (with its count, only for someone who may read chats),
- * Running (with its count), then each section. `order` is the person's own order (`prefs.chatChipOrder`):
- * the chips it names come first, in its order, and any it doesn't name (a new section) follow in the usual order.
+ * Running (with its count), then each section. `order` is the person's own order (`prefs.chatChipOrder`, synced with the desktop app
+ * as `settings.chatChipOrder`): the chips it names come first, in its order, and any it doesn't
+ * name (a new section) follow in the usual order.
  */
 export function chatChips(sections: Section[] | undefined, unreadCount: number, canView: boolean, runningCount = 0, order: readonly string[] = []): ChatChip[] {
   const usual: ChatChip[] = [
@@ -90,22 +96,22 @@ export function chatChips(sections: Section[] | undefined, unreadCount: number, 
     { value: "running", label: "Running", ...(runningCount ? { count: runningCount } : {}) },
     ...(sections ?? []).map((section) => ({ value: ("section:" + section.id) as ChatFilter, label: section.name })),
   ];
-  const rank = new Map(order.map((value, at) => [value, at]));
-  return usual.map((chip, at) => ({ chip, at })).sort((a, b) => (rank.get(a.chip.value) ?? order.length + a.at) - (rank.get(b.chip.value) ?? order.length + b.at)).map(({ chip }) => chip);
+  return inChipOrder(usual, order);
 }
 
-/** The chip order after `value` is dropped at `index` among the others. The leftmost chip is the one the Chats screen opens on. */
-export function withChipAt(chips: readonly ChatChip[], value: ChatFilter, index: number): ChatFilter[] {
-  const rest = chips.map((chip) => chip.value).filter((one) => one !== value);
-  rest.splice(Math.max(0, Math.min(index, rest.length)), 0, value);
-  return rest;
+/**
+ * The chip order after `value` is dropped at `index` among the others. The leftmost chip is the one
+ * the Chats screen opens on. Chips in `saved` this screen doesn't show (the desktop app's Archived
+ * chip) keep their place after the rest, so the two apps can share one order.
+ */
+export function withChipAt(chips: readonly ChatChip[], value: ChatFilter, index: number, saved?: readonly string[]): ChatFilter[] {
+  return mergedChipOrder(chipAt(chips, value, index), saved) as ChatFilter[];
 }
 
 /** The chip order with `value` one place left (-1) or right (1), or null when it is already at that end. */
-export function withChipMoved(chips: readonly ChatChip[], value: ChatFilter, by: -1 | 1): ChatFilter[] | null {
-  const at = chips.findIndex((chip) => chip.value === value);
-  const to = at + by;
-  return at >= 0 && to >= 0 && to < chips.length ? withChipAt(chips, value, to) : null;
+export function withChipMoved(chips: readonly ChatChip[], value: ChatFilter, by: -1 | 1, saved?: readonly string[]): ChatFilter[] | null {
+  const next = chipMoved(chips, value, by);
+  return next && (mergedChipOrder(next, saved) as ChatFilter[]);
 }
 
 /** The list as a flat run of items: each group's heading, then its chats unless the section is folded. */

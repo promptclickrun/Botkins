@@ -90,6 +90,7 @@ const KEYS = [
   ["chatDisplay.wrapCode", "on | off", "Wrap long lines in code blocks"],
   ["chatDisplay.timestamps", "on | off", "Show timestamps under messages"],
   ["carouselOrder", "id,id | none", "Synced agent carousel order (bot IDs or hostId::botId refs)"],
+  ["chatChipOrder", "chip,chip | none", "Synced Threads chip order; the leftmost is the default view (all, unread, running, archived, section:<id>)"],
   ["proactive.chatMode", "main | new", "Proactive signals: Main chat or New chat every time, for you on this computer"],
   ["proactive.enabled", "on | off", "Experimental: the computer's switch for the Proactive agent (each bot's own is `botkins bots proactive`)"],
   ["workspacePrune.auto", "on | off", "Automatically prune old workspace runs at startup and once a day"],

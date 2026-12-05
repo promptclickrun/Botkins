@@ -71,7 +71,7 @@ export class HostDispatch {
         if (!bot) throw new Error("This teammate is unavailable.");
         const scope = digest([...identity, sourceBotId, targetBotId]);
         const chatId = randomUUID();
-        const chat = { id: chatId, botId: bot.id, hostDispatch: true, helper: true, dispatchScope: scope, title: "Request from " + sourceBotName + " on " + peer.name, time: now, messages: [] };
+        const chat = { id: chatId, botId: bot.id, hostDispatch: true, helper: true, dispatchScope: scope, title: "Request from " + sourceBotName + " on " + peer.name, time: now, createdAt: now, messages: [] };
         row = { id: payload.id, host, scope, fingerprint, chatId, sourceBotId, sourceBotName, sourceHostId: peer.serverId, sourceHostName: peer.name, targetBotId, message, createdAt, status: "pending" };
         this.records = this.records.filter(item => active(item) || item.createdAt >= now - WEEK);
         this.records.push(row);

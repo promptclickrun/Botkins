@@ -254,6 +254,10 @@ export type LookEyes = "oval" | "button" | "smile" | "sleepy" | "wink" | "curiou
  */
 export type BotLook = { head: string; palette: string; eyes?: LookEyes; colors?: [string, string, string, string] };
 export type Section = { id: string; name: string };
+/** A chat section's rules ("chat-section-filters-v1"): chats whose title or messages hold a keyword, and/or with one of these bots, show in it too. */
+export type ChatSectionFilters = { keywords?: string[]; botIds?: string[] };
+/** A section on the Threads page, with its rules when it has any. */
+export type ChatSection = Section & { filters?: ChatSectionFilters };
 export type Attachment = {
   name: string;
   path: string;
@@ -516,7 +520,12 @@ export type Chat = {
   mode?: ChatMode;
   panelId?: string;
   title: string;
+  /** The chat's last change. */
   time: number;
+  /** When the chat was made; never changes. An older computer leaves it out, and `time` stands in. */
+  createdAt?: number;
+  /** When the chat's last turn ended; set only as a turn ends. An older computer leaves it out, and `time` stands in. */
+  completedAt?: number;
   model?: ModelChoice;
   messages: Message[];
   pinned?: boolean;
@@ -524,6 +533,8 @@ export type Chat = {
   unread?: boolean;
   /** The section of the Chats page the person put this chat in ("chat-sections-v1"); left out for a chat in none. */
   sectionId?: string;
+  /** The person's sections whose rules match this chat ("chat-section-filters-v1"). */
+  matchedSectionIds?: string[];
   /** Set on a chat made by Fork from here. */
   forkedFrom?: { chatId: string; messageIndex: number };
   /** The last known context-window use, from session.usage_info. */
@@ -1117,6 +1128,8 @@ export type UnifiedHostStatus = {
   team?: string;
   bots?: number;
   requests?: number;
+  /** What that computer can do (its link's capabilities). */
+  capabilities?: string[];
 };
 /** One computer on Settings › Computers (desktop/fleet.mjs). "local" is this computer. */
 export type FleetHost = {
@@ -1646,7 +1659,7 @@ export type State = {
   requests: AgentRequest[];
   sections: Section[];
   /** The person's own sections on the Chats page, in their order ("chat-sections-v1"). Left out when the computer in use has none. */
-  chatSections?: Section[];
+  chatSections?: ChatSection[];
   /** Bot templates the person saved or imported. */
   templates?: BotTemplate[];
   /** Feed posts, ideas and goals that bots publish to Today. */
@@ -2034,8 +2047,10 @@ declare global {
       "link.spaces.here": (id: string | null, panelId?: string) => Promise<void>;
       "link.team.setLinkSharing": (on: boolean) => Promise<void>;
       // Sections on the Chats page ("chat-sections-v1"): the link keeps them, for the owner here.
-      "link.chats.addSection": (name: string) => Promise<string>;
-      "link.chats.renameSection": (id: string, name: string) => Promise<null>;
+      /** `filters` needs "chat-section-filters-v1" on the computer in use; `chatId` files that chat in the new section. */
+      "link.chats.addSection": (name: string, filters?: ChatSectionFilters, chatId?: string) => Promise<string>;
+      /** `filters` left out keeps the rules; given, it replaces them. */
+      "link.chats.renameSection": (id: string, name: string, filters?: ChatSectionFilters) => Promise<null>;
       "link.chats.deleteSection": (id: string) => Promise<null>;
       "link.chats.orderSections": (ids: string[]) => Promise<null>;
       "link.chats.setSection": (chatId: string, sectionId: string | null) => Promise<null>;
@@ -3765,6 +3780,8 @@ export type Preferences = {
   chatDisplay?: import("../desktop/link/settings-sync.mjs").SyncedChatDisplay;
   /** Synced agent carousel order (bot IDs or canonical `hostId::botId` refs for unified multi-host mode). */
   carouselOrder?: string[];
+  /** Synced order of the chips over the Threads list ("all", "unread", "running", "archived", "section:<id>"); the leftmost is the view Threads opens on. */
+  chatChipOrder?: string[];
   /** Model used by headless Claude Code artifact sub-runs. */
   claudeArtifactModel?: "haiku" | "sonnet" | "opus";
   /**

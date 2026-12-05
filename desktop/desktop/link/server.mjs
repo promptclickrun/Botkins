@@ -28,7 +28,7 @@ import { baseParts, CHAT_PAGE, CHUNK_HOLD_MAX_MS, CHUNK_LIVE_MS, CHUNK_MS, chatP
 import { chatRowsFor, runRowsFor } from "./run-step-delta.mjs";
 import { jsonFragments, sameFragments } from "./json-cache.mjs";
 import { reasoningPreview } from "./reasoning-preview.mjs";
-import { carouselOrderField, chatDisplayField } from "./settings-sync.mjs";
+import { carouselOrderField, chatChipOrderField, chatDisplayField } from "./settings-sync.mjs";
 import { PullRequests } from "./prs.mjs";
 import { Push } from "./push.mjs";
 import { cleanRelayUrl, RelayHost, roomOf, signWithRelayKey, validRelayKey } from "./relay.mjs";
@@ -1916,11 +1916,17 @@ export class LinkHost extends EventEmitter {
   chatSectionsFor(person) {
     return this.chatSections.for(person);
   }
-  addChatSection(person, name) {
-    return this.chatSections.add(person, name);
+  /** `filters` (`{ keywords?, botIds? }`, "chat-section-filters-v1") and `chatId` (a chat to file in it) are optional. */
+  addChatSection(person, name, filters, chatId) {
+    return this.chatSections.add(person, name, filters, chatId);
   }
-  renameChatSection(person, id, name) {
-    return this.chatSections.rename(person, id, name);
+  /** `filters` left out keeps the section's rules; given, it replaces them (empty lists clear them). */
+  renameChatSection(person, id, name, filters) {
+    return this.chatSections.rename(person, id, name, filters);
+  }
+  /** Chat id -> the person's section ids whose rules match it ("chat-section-filters-v1"). */
+  chatSectionMatchesFor(person, chats) {
+    return this.chatSections.matches(chats ?? [])[person] ?? {};
   }
   deleteChatSection(person, id) {
     return this.chatSections.remove(person, id);
@@ -2134,6 +2140,7 @@ export class LinkHost extends EventEmitter {
       if ("showRoutineChats" in patch) nextView.showRoutineChats = patch.showRoutineChats;
       if ("chatDisplay" in patch) nextView.chatDisplay = chatDisplayField(patch.chatDisplay, view.chatDisplay);
       if ("carouselOrder" in patch) nextView.carouselOrder = carouselOrderField(patch.carouselOrder);
+      if ("chatChipOrder" in patch) nextView.chatChipOrder = chatChipOrderField(patch.chatChipOrder);
       view = nextView;
     }
     this.setTeam({ ...team, views: { ...(team.views ?? {}), [principal.memberId]: view } });
@@ -2585,6 +2592,10 @@ export class LinkHost extends EventEmitter {
         if (Object.hasOwn(rest, "carouselOrder")) {
           try { ownPatch.carouselOrder = carouselOrderField(rest.carouselOrder); } catch (e) { throw new Failure(e instanceof Error ? e.message : "Invalid carousel order"); }
           delete rest.carouselOrder;
+        }
+        if (Object.hasOwn(rest, "chatChipOrder")) {
+          try { ownPatch.chatChipOrder = chatChipOrderField(rest.chatChipOrder); } catch (e) { throw new Failure(e instanceof Error ? e.message : "Invalid chip order"); }
+          delete rest.chatChipOrder;
         }
         if (Object.keys(ownPatch).length) {
           this.memberView(principal, method, [ownPatch], state);

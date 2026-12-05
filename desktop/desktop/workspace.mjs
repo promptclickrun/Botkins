@@ -96,7 +96,7 @@ import {
   validateSelection,
   providersField,
 } from "./preferences.mjs";
-import { carouselOrderField, chatDisplayField } from "./link/settings-sync.mjs";
+import { carouselOrderField, chatChipOrderField, chatDisplayField } from "./link/settings-sync.mjs";
 import { backgroundField } from "./startup.mjs";
 import { DEFAULT_HARNESS, EARLIER_DEFAULT_HARNESS, HARNESSES, Harness, harnessField } from "./harness/index.mjs";
 import { adjustContextToolTokens } from "./harness/claude-defer.mjs";
@@ -179,6 +179,7 @@ import { Spaces } from "./spaces.mjs";
 import { a2uiTools, attachRunA2uiSurfaces, handleChatA2uiAction, handleChatA2uiFunction, handleChatA2uiPatchData, hasPendingRunA2uiSurfaces } from "./a2ui-host.mjs";
 import { PAIR_COMMAND, buildPairA2uiSurface, parsePairCommand } from "./pair-command.mjs";
 import { ordered, turnClock, writeTiming } from "./turn-timing.mjs";
+import { backfillChatTimes } from "./chat-times.mjs";
 
 // This identifier only correlates a local bubble with its echo. The host still owns every queue and run ID.
 const clientMessageTag = id => typeof id === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(id) ? { clientMessageId: id } : {};
@@ -471,6 +472,11 @@ export class Workspace {
       this.state.settings.carouselOrder = [];
     }
     try {
+      this.state.settings.chatChipOrder = chatChipOrderField(this.state.settings.chatChipOrder);
+    } catch {
+      this.state.settings.chatChipOrder = [];
+    }
+    try {
       this.state.settings.workspacePrune = workspacePruneField(this.state.settings.workspacePrune);
     } catch {
       this.state.settings.workspacePrune = workspacePruneField();
@@ -506,6 +512,7 @@ export class Workspace {
     for (const chat of this.state.chats) {
       if (chat.unread && isRoutineChat(chat)) chat.unread = false;
     }
+    backfillChatTimes(this.state.chats, this.state.runs);
     migrateAgents(this.state);
     migrateMainChats(this.state.bots, this.state.chats);
     migrateChatSessions(this.state.chats, this.providers.default.id);
@@ -1263,13 +1270,16 @@ export class Workspace {
     return chat.id;
   }
   buildChat(botId, title, panelId, createdBy) {
+    const now = Date.now();
     return {
       id: randomUUID(),
       botId,
       ...(createdBy && { createdBy }),
       panelId,
       title,
-      time: Date.now(),
+      time: now,
+      // Set once, never changed: the Threads list puts working chats newest made first.
+      createdAt: now,
       messages: [],
       established: false,
     };
@@ -1942,6 +1952,7 @@ export class Workspace {
       ...(createdBy && { createdBy }),
       title: "Fork of " + source.title.slice(0, 70),
       time: Date.now(),
+      createdAt: Date.now(),
       messages: messages.map(({ runId: _r, ...m }) => m),
       established: false,
       forkedFrom: { chatId, messageIndex },
@@ -4194,7 +4205,9 @@ export class Workspace {
       finishCanvas(run);
       this.subagents.releaseRun(run.id);
       run.finished = Date.now();
-      chat.time = Date.now();
+      chat.time = run.finished;
+      // Only a turn's end sets this, never its start: the Threads list orders idle chats by it.
+      chat.completedAt = run.finished;
       settleQuietRun(run);
       if (run.status !== "Stopped" && !run.silent && !quietDone(run) && !isRoutineChat(chat)) chat.unread = true;
       this.catalogs.delete(chat.id);
@@ -4891,7 +4904,9 @@ export class Workspace {
       finishCanvas(run);
       this.subagents.releaseRun(run.id);
       run.finished = Date.now();
-      chat.time = Date.now();
+      chat.time = run.finished;
+      // Only a turn's end sets this, never its start: the Threads list orders idle chats by it.
+      chat.completedAt = run.finished;
       settleQuietRun(run);
       if (run.panelId) {
         const panel = this.state.panels.find((p) => p.id === run.panelId);
@@ -5102,6 +5117,7 @@ export class Workspace {
     settleQuietRun(run);
     if (chat) {
       chat.time = now;
+      chat.completedAt = now;
       if (run.status !== "Stopped" && !run.panelId && !chat.temporary && !hiddenRun(run) && !run.silent && !quietDone(run) && !isRoutineChat(chat)) chat.unread = true;
     }
     if (run.panelId) {

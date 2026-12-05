@@ -4,6 +4,7 @@
 // 3. Menu layout / All-page arrangement (`bar`, `allOrder` <-> host `settings.sidebar`)
 // 4. Chat display (`steps`, `thinking`, `updates`, `foldFinishedSteps`, `completionPosition`, `botTap`, `richCards`, `markdown`, `highlight`, `wrapCode`, `timestamps`)
 // 5. Agent carousel order (single-host and unified cross-host canonical `<serverId>::<rawBotId>` refs)
+// 6. Threads chip order (`prefs.chatChipOrder` <-> host `settings.chatChipOrder`; the leftmost chip is the default view)
 //
 // Outgoing changes push to the connected host (or all online hosts in unified mode for synced settings).
 // Incoming host `parts.settings` updates reconcile into local `usePrefs` / `useChatPrefs` without echoing back.
@@ -18,6 +19,7 @@ import { unscopeId } from "@/state/unified";
 import {
   canonicalBotRef,
   cleanCarouselOrder,
+  cleanChatChipOrder,
   cleanChatDisplay,
   hostAppearanceToMobilePrefs,
   missingDownloadedFaceIds,
@@ -82,6 +84,10 @@ export function pushMobilePrefsPatch(patch: Partial<Prefs>, before: Prefs) {
   if (Object.keys(out).length > 0) {
     pushSyncedPreferences(out);
   }
+  // Sent alone: a computer from before the field refuses it, and the rest of a patch still lands.
+  if (patch.chatChipOrder !== undefined && hostSupportsSync()) {
+    pushSyncedPreferences({ chatChipOrder: cleanChatChipOrder(patch.chatChipOrder) });
+  }
 }
 
 /** Pushes a mobile `ChatPrefs` change to the host (`settings.chatDisplay` + legacy flags). */
@@ -130,12 +136,14 @@ export function mobileBotCarouselRefs(bot: { id: string; hostId?: string }, fall
 let lastAppearanceJson = "";
 let lastSidebarJson = "";
 let lastChatDisplayJson = "";
+let lastChipOrderJson = "";
 let lastBotFaceKey = "";
 
 export function resetSettingsSyncCursors() {
   lastAppearanceJson = "";
   lastSidebarJson = "";
   lastChatDisplayJson = "";
+  lastChipOrderJson = "";
   lastBotFaceKey = "";
 }
 
@@ -209,6 +217,26 @@ export function applyHostSettingsSync(state: ReturnType<typeof useApp.getState>)
           } finally {
             applyingRemote = false;
           }
+        }
+      }
+    }
+  }
+
+  // 3b. Threads chip order (owner and member: each keeps their own). The computer's wins; a computer
+  // that has none yet takes this phone's, so an order set before the sync isn't lost.
+  if (Array.isArray(settings.chatChipOrder)) {
+    const host = cleanChatChipOrder(settings.chatChipOrder);
+    const json = JSON.stringify(host);
+    if (json !== lastChipOrderJson) {
+      lastChipOrderJson = json;
+      const mine = usePrefs.getState().chatChipOrder;
+      if (!host.length && mine.length) pushSyncedPreferences({ chatChipOrder: mine });
+      else if (host.join("\n") !== mine.join("\n")) {
+        applyingRemote = true;
+        try {
+          setPrefs({ chatChipOrder: host });
+        } finally {
+          applyingRemote = false;
         }
       }
     }
