@@ -8,7 +8,8 @@ import { forget, keep, readKept } from "@/state/keep";
 import * as Network from "expo-network";
 import { AppState, Platform } from "react-native";
 import { checkJoin, findHost, findInvite, type FetchLike, type JoinAttempt, type JoinTarget, LinkClient, LinkError, pair, type PairDevice, type Pairing, startJoin } from "@/link/client";
-import { setRandomSource } from "@/link/crypto";
+import { setCipher, setRandomSource } from "@/link/crypto";
+import { nativeCipher } from "../../modules/botkins-cipher";
 import type { PairTarget } from "@/link/pairing";
 import type { ProfileHost } from "@/link/profile";
 import { relayFetch } from "@/link/relay";
@@ -48,6 +49,8 @@ const savePairing = (pairing: Pairing) => keep(pairingKey(pairing.serverId), JSO
 const fetcher = relayFetch(expoFetch as unknown as FetchLike);
 
 setRandomSource((length) => Crypto.getRandomBytes(length));
+// Link messages are sealed and opened in native code when this build has it (chosen once, here).
+setCipher(nativeCipher);
 
 let client: LinkClient | null = null;
 type PooledHost = {
