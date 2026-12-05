@@ -1966,7 +1966,7 @@ declare global {
       profileMarkMigrationPrompted(): Promise<ProfileState>;
       models(): Promise<ModelInfo[]>;
       setModel(
-        scope: "global" | "routines" | "subagents" | "bot" | "chat",
+        scope: "global" | "routines" | "subagents" | "compaction" | "bot" | "chat",
         id: string | null,
         value: ModelChoice | null,
         fastMode?: FastMode | null,
@@ -3710,6 +3710,8 @@ export type Preferences = {
   routineModel?: ModelChoice;
   /** The Default subagents model ("subagent-models-v1"): a subagent uses it when its bot names no model, before the parent chat's. */
   subagentModel?: ModelChoice;
+  /** The Default compaction model ("compaction-models-v1"): compact-on-resume uses it before falling back to the chat's model. */
+  compactionModel?: ModelChoice;
   appearance: Appearance;
   completionPosition?: import("./chatDisplay").ChatDisplay["completionPosition"];
   /** What selecting a bot does on this device: open Main chat (the usual), its latest chat, or a new one. */
@@ -3791,6 +3793,8 @@ export type Preferences = {
   longPromptCache?: boolean;
   /** Stop a tool that runs longer than this many minutes without progress (default 15, 0 = off). Missing on an older computer. */
   toolCallTimeoutMinutes?: number;
+  /** Idle window in minutes before resuming a large chat compacts its prior context with the compaction model (default 60, 0 = off). Missing on an older computer. */
+  compactOnResumeMinutes?: number;
   /** How allowed tools load on each turn: "always" (default, all allowed tools up front) or "deferred" (on-demand tools behind tool_search). Missing on an older computer. */
   toolLoading?: "always" | "deferred";
   /**

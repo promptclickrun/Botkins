@@ -171,6 +171,19 @@ export function toolCallTimeoutField(value) {
   return value;
 }
 
+/** Default idle window for compact-on-resume in minutes (0 = off). */
+export const COMPACT_ON_RESUME_DEFAULT = 60;
+export const COMPACT_ON_RESUME_MIN = 5;
+export const COMPACT_ON_RESUME_MAX = 1440;
+
+/** Validates `settings.compactOnResumeMinutes`: 0 (off) or an integer 5..1440 minutes. */
+export function compactOnResumeField(value) {
+  if (value === 0) return 0;
+  if (!Number.isInteger(value) || value < COMPACT_ON_RESUME_MIN || value > COMPACT_ON_RESUME_MAX)
+    throw new Error("Choose off, or " + COMPACT_ON_RESUME_MIN + " to " + COMPACT_ON_RESUME_MAX + " minutes.");
+  return value;
+}
+
 export const defaultSettings = {
   model: { model: "auto" },
   appearance: {
@@ -239,6 +252,8 @@ export const defaultSettings = {
   longPromptCache: true,
   // Stop a single tool step that runs without progress longer than this many minutes (0 = off).
   toolCallTimeoutMinutes: TOOL_CALL_TIMEOUT_DEFAULT,
+  // Idle window (in minutes) before resuming a large chat compacts its prior context with the compaction model (0 = off).
+  compactOnResumeMinutes: COMPACT_ON_RESUME_DEFAULT,
   // Turns between a chat's summaries into a new title: 5 to 30, or 0 for off (desktop/summaries.mjs).
   autoSummarize: AUTO_SUMMARIZE_DEFAULT,
   sidebar: { order: [...SIDEBAR], hidden: SIDEBAR.filter((item) => !SIDEBAR_USUAL.includes(item)), collapsed: ICONS_ONLY },
@@ -490,6 +505,9 @@ export function changeSettings(settings, patch) {
         break;
       case "toolCallTimeoutMinutes":
         next.toolCallTimeoutMinutes = toolCallTimeoutField(value);
+        break;
+      case "compactOnResumeMinutes":
+        next.compactOnResumeMinutes = compactOnResumeField(value);
         break;
       case "selfImprovementMaxChanges":
         // null clears it: each bot's own number, else 3 (desktop/hill-climber.mjs).

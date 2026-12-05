@@ -592,6 +592,12 @@ export function controlApi(service) {
       else if (ref !== undefined) await workspace.setModel("subagents", null, { ...(await selection(ref)), ...(effort && { reasoningEffort: String(effort) }) });
       return state().settings.subagentModel ?? null;
     },
+    /** The Default compaction model: `ref` sets it (with a thinking level, `effort`), null clears it, nothing reads it. */
+    "models.compaction": async ([ref, effort]) => {
+      if (ref === null || ref === "") await workspace.setModel("compaction", null, null);
+      else if (ref !== undefined) await workspace.setModel("compaction", null, { ...(await selection(ref)), ...(effort && { reasoningEffort: String(effort) }) });
+      return state().settings.compactionModel ?? null;
+    },
 
     // ── Chat ─────────────────────────────────────────────────────────────────────────────────
     async "chat.main"([ref]) {

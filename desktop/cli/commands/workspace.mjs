@@ -569,25 +569,33 @@ export const workspace = {
       default: { type: "string", value: "provider/model", about: "Make this the model a bot uses unless it has its own" },
       routines: { type: "string", value: "provider/model", about: "Make this the Default routines model: routines use it unless they have their own. \"none\" clears it" },
       subagents: { type: "string", value: "provider/model", about: "Make this the Default subagents model: a subagent uses it unless the bot that starts it names a model. \"none\" clears it" },
-      effort: { type: "string", value: "level", about: "With --routines or --subagents: the thinking level, such as low or high" },
+      compaction: { type: "string", value: "provider/model", about: "Make this the Default compaction model: compact-on-resume uses it to summarize idle chats. \"none\" clears it" },
+      effort: { type: "string", value: "level", about: "With --routines, --subagents or --compaction: the thinking level, such as low or high" },
     },
-    details: "A routine uses its own model, else the Default routines model, else its bot's model, else the default model. A subagent uses the model its bot names, else the Default subagents model, else its parent chat's model.",
+    details: "A routine uses its own model, else the Default routines model, else its bot's model, else the default model. A subagent uses the model its bot names, else the Default subagents model, else its parent chat's model. Compact-on-resume uses the Default compaction model, else the chat's model.",
     async run(context) {
       const o = context.options;
       if (o.model !== undefined) {
-        if (!o.chat || o.bot || o.speed || o.default || o.routines || o.subagents || (o.model === "inherit" && o.effort)) throw usage("Choose --chat and --model, with an optional --effort for a model.");
+        if (!o.chat || o.bot || o.speed || o.default || o.routines || o.subagents || o.compaction || (o.model === "inherit" && o.effort)) throw usage("Choose --chat and --model, with an optional --effort for a model.");
         return void context.print(await context.client.call("models.chat", o.chat, o.model, o.effort), m => "Chat model: " + (m.provider ? m.provider + "/" : "") + m.model + ".");
       }
       if (o.speed !== undefined) {
-        if (o.default || o.routines || o.subagents || o.effort || (o.bot && o.chat)) throw usage("Set speed separately, for one scope at a time.");
+        if (o.default || o.routines || o.subagents || o.compaction || o.effort || (o.bot && o.chat)) throw usage("Set speed separately, for one scope at a time.");
         if (!["inherit", "off", "fast", "ultrafast"].includes(o.speed) || (o.speed === "inherit" && !o.bot && !o.chat))
           throw usage("Choose off, fast, ultrafast, or inherit for a bot or chat.");
         const scope = o.bot ? "bot" : o.chat ? "chat" : "global";
         return void context.print(await context.client.call("models.speed", scope, o.bot ?? o.chat ?? null, o.speed), () => "Saved " + scope + " fast mode (" + o.speed + ").");
       }
       if (o.bot || o.chat) throw usage("--bot and --chat go with --speed.");
-      if (o.routines !== undefined && o.subagents !== undefined) throw usage("Set the routines and subagents defaults one at a time.");
-      if (o.effort !== undefined && o.routines === undefined && o.subagents === undefined) throw usage("--effort goes with --routines or --subagents <provider/model>.");
+      if ([o.routines, o.subagents, o.compaction].filter((v) => v !== undefined).length > 1) throw usage("Set the routines, subagents, and compaction defaults one at a time.");
+      if (o.effort !== undefined && o.routines === undefined && o.subagents === undefined && o.compaction === undefined) throw usage("--effort goes with --routines, --subagents or --compaction <provider/model>.");
+      if (o.compaction !== undefined) {
+        const cleared = o.compaction === "none";
+        if (cleared && o.effort !== undefined) throw usage("--effort goes with a model, not with none.");
+        return void context.print(await context.client.call("models.compaction", cleared ? null : o.compaction, o.effort), (model) =>
+          model ? "The Default compaction model is " + (model.provider ? model.provider + "/" : "") + model.model + (model.reasoningEffort ? " · " + model.reasoningEffort : "") + "." : "Compaction has no default model of its own: it uses the chat's model.",
+        );
+      }
       if (o.subagents !== undefined) {
         const cleared = o.subagents === "none";
         if (cleared && o.effort !== undefined) throw usage("--effort goes with a model, not with none.");
