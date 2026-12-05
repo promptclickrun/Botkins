@@ -377,6 +377,15 @@ export function parseStepInput(step) {
   return result;
 }
 
+/**
+ * The command without a leading `cd <dir> &&` (or `;`), so a headline shows what ran and not
+ * where. Several `cd`s in a row all go. A lone `cd` or one followed by `||` stays as written.
+ */
+export function commandShown(command) {
+  const rest = command.replace(/^\s*(?:cd\s+(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s*(?:&&|;)\s*)+/, "");
+  return rest.trim() ? rest : command;
+}
+
 export function stepHeadline(step, parsed = parseStepInput(step)) {
   const kind = parsed.kind ?? classifyStep(step) ?? "tool";
   const running = step?.status === "Running";
@@ -393,7 +402,7 @@ export function stepHeadline(step, parsed = parseStepInput(step)) {
     return running ? "Looking up tools" : "Looked up tools";
   }
   if (kind === "command") {
-    return parsed.description || (parsed.command ? firstLine(parsed.command, 88) : null) || step?.label || (running ? "Running command" : "Ran a command");
+    return parsed.description || (parsed.command ? firstLine(commandShown(parsed.command), 88) : null) || step?.label || (running ? "Running command" : "Ran a command");
   }
   if (kind === "edit") {
     if (parsed.fileName) return (running ? "Editing " : "Edited ") + parsed.fileName;

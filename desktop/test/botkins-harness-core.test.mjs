@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { Workspace } from "../desktop/workspace.mjs";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
@@ -281,4 +281,28 @@ test("spawned bash and stdio tools omit host keystore settings", async t => {
   await session.send({ prompt: "Check" });
   assert.deepEqual([readFileSync(join(spec.folder, "shell-env"), "utf8"), JSON.parse(readFileSync(sample))], [":", [null, null]]);
   assert.equal(process.env.BOTKINS_KEY_FILE, "synthetic-parent-marker");
+});
+
+test("bash runs in workdir, takes a description, and the prompt steers off cd prefixes and shell grep", async t => {
+  const { session, spec, faux } = await fixture(t);
+  spec.sourcesOnly = false;
+  mkdirSync(join(spec.folder, "sub"));
+  let prompt = "";
+  faux.setResponses([
+    (context) => { prompt = context.messages.filter(m => m.role === "system").map(m => typeof m.content === "string" ? m.content : m.content.map(c => c.text ?? "").join("")).join("\n"); return fauxAssistantMessage(fauxToolCall("bash", { command: "pwd > here", workdir: "sub", description: "Note the folder" }), { stopReason: "toolUse" }); },
+    fauxAssistantMessage(fauxToolCall("bash", { command: "true", workdir: "missing" }), { stopReason: "toolUse" }),
+    fauxAssistantMessage("Done"),
+  ]);
+  const events = [];
+  session.on(e => events.push(e));
+  await session.send({ prompt: "Go" });
+  assert.equal(readFileSync(join(spec.folder, "sub", "here"), "utf8").trim(), realpathSync(join(spec.folder, "sub")));
+  const done = events.filter(e => e.type === "tool.execution_complete");
+  assert.deepEqual(done.map(e => e.data.success), [true, false]);
+  for (const tool of ["grep", "find", "ls", "read"]) assert.match(prompt, new RegExp("^- " + tool + ":", "m"));
+  assert.match(prompt, /Set bash's workdir/);
+  assert.match(prompt, /Use read, grep, find and ls/);
+  assert.doesNotMatch(prompt, /Execute bash commands \(ls, grep, find, etc\.\)/);
+  const bash = session.agentSession.getToolDefinition("bash");
+  assert.deepEqual(Object.keys(bash.parameters.properties).sort(), ["command", "description", "timeout", "workdir"]);
 });

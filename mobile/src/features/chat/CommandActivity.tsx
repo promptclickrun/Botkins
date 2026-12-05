@@ -16,7 +16,7 @@ import { api } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { Badge, Button, EmptyState, Label, radius, Sheet, space, T, type Tone, useOnShow, useTheme } from "@/ui";
 import { openLink } from "@/ui/LinkHold";
-import { parseStepInput } from "./activityModel";
+import { commandShown, parseStepInput } from "./activityModel";
 import { clockOffset, commandOf, linkLabel, onComputer, outputLinks, outputTail, whyThought } from "./crew";
 import { confirmStop, Elapsed, STOP_HELPER, useRun } from "./CrewCard";
 import { useWatchedReasoning } from "./useWatchedReasoning";
@@ -70,7 +70,7 @@ export default function CommandActivity() {
   const tail = outputTail(text, LINES);
   const links = outputLinks(text);
   const parsed = parseStepInput(step);
-  const name = parsed.command?.split("\n")[0]?.trim() || step.label || step.name;
+  const name = parsed.description || (parsed.command && commandShown(parsed.command).split("\n")[0]?.trim()) || step.label || step.name;
   const botName = bot?.name ?? "The bot";
   const why = whyThought(run.reasoning, step.started);
   const stoppable = canStop && live && !!step.stoppable;

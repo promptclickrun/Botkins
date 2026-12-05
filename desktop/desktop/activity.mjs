@@ -1,5 +1,6 @@
 import { backgroundShell } from "./link/activity-steps.mjs";
 import { displayValue } from "./display.mjs";
+import { commandShown } from "./link/activityModel.mjs";
 
 function toolLabel(name, args) {
   if (!args || typeof args !== "object") return name;
@@ -12,9 +13,9 @@ function toolLabel(name, args) {
     args.path ||
     args.file_path ||
     args.filename;
-  return typeof detail === "string"
-    ? detail.split("\n")[0].slice(0, 180)
-    : name;
+  if (typeof detail !== "string") return name;
+  const shown = detail === args.command ? commandShown(detail) : detail;
+  return shown.split("\n")[0].slice(0, 180);
 }
 
 // Provider instance IDs and tool-call IDs can differ. Keep the association private to the run.
