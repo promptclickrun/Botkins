@@ -1030,28 +1030,6 @@ export class RemoteHosts {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
   }
-  /**
-   * The chat of the computer in use as this window follows it, for a live voice's `ask_bot`: its bot, whether a
-   * turn runs or waits on the person, and its loaded messages. Null when it isn't there.
-   */
-  chatView(chatId) {
-    const state = this.snapshot();
-    const chat = state.chats.find((item) => item.id === chatId);
-    if (!chat) return null;
-    // `live.active` names the chats with a turn under way; a queued message is a turn still to come.
-    const busy = (this.parts.live?.active ?? []).includes(chatId) || (state.queued?.[chatId]?.length ?? 0) > 0;
-    const asking = state.requests.some((request) => request.chatId === chatId);
-    return { botId: chat.botId ?? chat.botIds?.[0] ?? null, busy, asking, messages: chat.messages ?? [] };
-  }
-  /** The live voice a bot of the computer in use speaks with: its own, else the shared one (what that computer's `link.voice.live` picks). */
-  liveProvider(botId) {
-    const own = cleanBotVoice((this.parts.bots ?? []).find((bot) => bot.id === botId)?.voice)?.live?.provider;
-    return own || this.parts.voice?.live?.provider || null;
-  }
-  /** Follows one more chat in detail, keeping the ones followed now. */
-  follow(chatId) {
-    if (!this.watching.includes(chatId)) this.watch([chatId, ...this.watching]);
-  }
   wake() {
     if (this.unified) {
       for (const slot of this.pool.values()) slot.client.wake();
@@ -1130,12 +1108,38 @@ export class RemoteHosts {
     if (!client || !hostId) throw new Error("No other computer is in use.");
     const name = this.find(hostId).name;
     const still = () => this.current === hostId && this.client === client;
+    // What that client was sent, and only while it is still the one in use: never another computer's parts.
+    const parts = () => (still() ? this.parts : null);
     return {
       hostId,
+      name,
       still,
+      capabilities: [...(this.parts.meta?.capabilities ?? [])],
       call: (method, args) => {
         if (!still()) throw new Error("You switched computers, so nothing was sent to " + name + ". Try again.");
         return this.callHost(hostId, method, args);
+      },
+      /**
+       * That computer's chat as this client follows it: its bot, whether it waits on the person, the runs still going,
+       * and its loaded messages. Null when it isn't there, or once the window moved on.
+       */
+      chat: (chatId) => {
+        const own = parts();
+        if (!own) return null;
+        const state = snapshotOf(own);
+        const chat = state.chats.find((item) => item.id === chatId);
+        if (!chat) return null;
+        const running = state.runs.filter((run) => run.chatId === chatId && run.status === "Working").map((run) => run.id);
+        return { botId: chat.botId ?? chat.botIds?.[0] ?? null, asking: state.requests.some((request) => request.chatId === chatId), running, messages: chat.messages ?? [] };
+      },
+      follow: (chatId) => {
+        if (still() && !this.watching.includes(chatId)) this.watch([chatId, ...this.watching]);
+      },
+      onChange: (fn) => this.onChange(fn),
+      liveProvider: (botId) => {
+        const own = parts();
+        if (!own) return null;
+        return cleanBotVoice((own.bots ?? []).find((bot) => bot.id === botId)?.voice)?.live?.provider || own.voice?.live?.provider || null;
       },
     };
   }

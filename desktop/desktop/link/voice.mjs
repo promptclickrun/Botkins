@@ -1178,7 +1178,8 @@ export class Voice {
     // Only the oldest sessions are forgotten when too many are open; a Codex one is ended first.
     this.sessions.set(session.id, { provider: choice, at: this.now(), chatId: about?.chatId, deviceId: about?.deviceId, memberId: about?.author?.memberId });
     while (this.sessions.size > MAX_SESSIONS) this.endLive(this.sessions.keys().next().value);
-    return session;
+    // The provider the session is with, so a client can check its addresses belong to that provider ("live-endpoint-v1").
+    return { ...session, provider: choice };
   }
 
   /** Ends a session this module set up. An id it doesn't know is ignored. */
@@ -1366,7 +1367,20 @@ export class Voice {
     url.protocol = url.protocol === "http:" ? "ws:" : "wss:";
     url.pathname = url.pathname.replace(/\/+$/, "") + "/realtime";
     url.search = "?model=" + encodeURIComponent(model);
-    return { id: "live-" + b64u(random(9)), kind: "openai-ws", url: url.toString(), token: minted.value, expiresAt: minted.expires_at * 1000, session: event };
+    return this.callsOf({ id: "live-" + b64u(random(9)), kind: "openai-ws", url: url.toString(), token: minted.value, expiresAt: minted.expires_at * 1000, session: event }, base);
+  }
+
+  /**
+   * A session's OpenAI-protocol socket form, when the client exchanges its offer with the provider itself
+   * ("live-endpoint-v1"): the short-lived secret minted above (`client_secrets`, ten minutes, this session's
+   * settings) also opens a call at `{base}/realtime/calls`, so the client's microphone goes to the provider's own
+   * address, which the client checks, and never through or because of this computer. The key stays here.
+   */
+  callsOf(session, base) {
+    const url = new URL(base);
+    url.pathname = url.pathname.replace(/\/+$/, "") + "/realtime/calls";
+    url.search = "";
+    return { ...session, calls: url.toString() };
   }
 
   /** Gemini and ElevenLabs take a schema subset: `$schema` and `additionalProperties` are dropped, and an empty one left out. */

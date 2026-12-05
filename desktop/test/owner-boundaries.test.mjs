@@ -199,56 +199,6 @@ test("a bound call refuses once the window moved to another computer", async (t)
   assert.deepEqual(sent, []);
 });
 
-// ── Live voice in another computer's chat ───────────────────────────────────────────────────────
-
-test("live voice in another computer's chat: started there, both speakers written into the chat, ask_bot waits for the reply, ended there", async (t) => {
-  const { remoteLive } = await import("../desktop/remote-live.mjs");
-  const { liveContextFor } = await import("../desktop/live-context.mjs");
-  const listeners = new Set();
-  const ws = new Workspace(tempDir(t), fakeClient(async () => ({ data: { content: "Tomatoes need water on Thursday." } })).client, () => listeners.forEach((fn) => fn()));
-  const handlers = {
-    recordVoiceLine: (chatId, id, text, final, author, options) => ws.recordVoiceLine(chatId, id, text, final, author ?? undefined, options),
-    send: (id, text, options) => void ws.submit(id, text, { delivery: "steer", voiceId: options?.voiceId }),
-  };
-  const link = new LinkHost({
-    dir: join(tempDir(t), "link"),
-    port: 0,
-    backend: { info: () => ({ app: "botkins", version: "9.9.9", platform: process.platform }), capabilities: [REMOTE_HOSTS], liveContext: (args) => liveContextFor(ws, args), snapshot: () => ws.snapshot(), call: (method, args) => handlers[method](...args), subscribe: (fn) => (listeners.add(fn), () => listeners.delete(fn)) },
-  });
-  t.after(() => link.stop());
-  await link.start();
-  await link.setEnabled(true);
-  const ended = [];
-  // The provider stands in below the link's own live call, so the link keeps the session as a phone's.
-  link.voice.set({ live: { provider: "gemini" } });
-  link.voice.liveGemini = async () => ({ id: "voice-remote", kind: "gemini-ws", url: "wss://provider.example/live", expiresAt: Date.now() + 60_000, setup: {}, input: { sampleRate: 16000 }, output: { sampleRate: 24000 } });
-  const endLive = link.voice.endLive.bind(link.voice);
-  link.voice.endLive = (id) => (ended.push(id), endLive(id));
-  const chatId = ws.createChat("pip");
-  const remote = new RemoteHosts({ file: join(tempDir(t), "remote-hosts.json"), protect: null, lib, device: { name: "Laptop", platform: "darwin" } });
-  t.after(() => remote.stop());
-  const { id } = await remote.pair({ address: "127.0.0.1:" + link.status().port, code: link.startPairing().code });
-  remote.use(id);
-  await until("the host to answer", () => remote.state === "online" && remote.snapshot().chats.some((c) => c.id === chatId));
-  const live = remoteLive({ bind: () => remote.bind(), chat: (cid) => remote.chatView(cid), follow: (cid) => remote.follow(cid), changed: (fn) => remote.onChange(fn), settleMs: 50 });
-
-  const session = await live.start(chatId, {});
-  assert.deepEqual([session.id, session.kind], ["voice-remote", "gemini-ws"]);
-  assert.ok(!JSON.stringify(session).includes("sk-"), "no provider key comes back");
-  // The person's words and the voice's, written into the chat there.
-  await live.transcript(session.id, "When do the tomatoes need water?", true, { role: "user", item: "in-1" });
-  const answer = await live.tool(session.id, "ask_bot", { request: "When do the tomatoes need water?" });
-  assert.equal(answer, "Tomatoes need water on Thursday.");
-  await live.transcript(session.id, "On Thursday.", true, { role: "assistant", item: "out-1" });
-  const lines = ws.chat(chatId).messages.map((m) => [m.role, m.text]);
-  assert.ok(lines.some(([role, text]) => role === "user" && /tomatoes need water/.test(text)), JSON.stringify(lines));
-  assert.ok(lines.some(([role, text]) => role === "assistant" && /Thursday/.test(text)), JSON.stringify(lines));
-  await assert.rejects(live.tool(session.id, "run_shell", {}), /doesn't have/);
-  await live.end(session.id);
-  assert.deepEqual(ended, ["voice-remote"]);
-  await assert.rejects(live.transcript(session.id, "late", true), /has ended/);
-});
-
 // ── The window's calls, as the main process answers them (desktop/remote-window.mjs) ────────────
 
 test("a skill file picked for one computer: upload and its replace step go there, and a switch in between sends nothing", async (t) => {
@@ -326,10 +276,55 @@ test("dictation on another computer's chat is this computer's: it starts here, a
   }
 });
 
-test("a ChatGPT (Codex) live voice of another computer is refused here in words, before anything starts there", async () => {
-  const { remoteLive, CODEX_HERE } = await import("../desktop/remote-live.mjs");
-  const started = [];
-  const live = remoteLive({ bind: () => ({ still: () => true, call: async (m) => started.push(m) }), chat: () => ({ botId: "pip", messages: [] }), follow() {}, changed: () => () => {}, provider: () => "codex" });
-  await assert.rejects(live.start("c1", {}), { message: CODEX_HERE });
-  assert.deepEqual(started, []);
+
+test("a live voice call is ended only by the device that started it: the link's record decides, not a claimed chat", async (t) => {
+  const listeners = new Set();
+  const ws = new Workspace(tempDir(t), fakeClient().client, () => listeners.forEach((fn) => fn()));
+  const chatId = ws.createChat("pip");
+  const link = new LinkHost({
+    dir: join(tempDir(t), "link"),
+    port: 0,
+    backend: { info: () => ({ app: "botkins", version: "9.9.9", platform: process.platform }), capabilities: [REMOTE_HOSTS], snapshot: () => ws.snapshot(), call: async () => null, subscribe: (fn) => (listeners.add(fn), () => listeners.delete(fn)) },
+  });
+  t.after(() => link.stop());
+  await link.start();
+  await link.setEnabled(true);
+  link.voice.set({ live: { provider: "gemini" } });
+  let n = 0;
+  link.voice.liveGemini = async () => ({ id: "voice-" + ++n, kind: "gemini-ws", url: "wss://generativelanguage.googleapis.com/ws", expiresAt: Date.now() + 60_000, setup: {}, input: { sampleRate: 16000 }, output: { sampleRate: 24000 } });
+  const address = "127.0.0.1:" + link.status().port;
+  const pairPhone = async (name) => clientOf(t, await lib.pair(globalThis.fetch, { hosts: [address], code: link.startPairing().code }, { name, platform: "ios" }));
+  const one = await pairPhone("Phone one");
+  const two = await pairPhone("Phone two");
+  // A member, who may chat with the bot.
+  const guest = structuredClone(link.team().roles.find((role) => role.id === "r_guest"));
+  await link.saveRole({ ...guest, bots: "all" });
+  const invite = await link.createInvite({ groupId: "g_everyone", days: 7, maxUses: 1 });
+  const { serverKey } = lib.parseJoinUrl(invite.link);
+  const joiner = new RemoteHosts({ file: join(tempDir(t), "member-hosts.json"), protect: null, lib, device: { name: "Avery's laptop", platform: "darwin" } });
+  t.after(() => joiner.stop());
+  const pending = await joiner.startTeamJoin({ hosts: [address], code: invite.code, serverId: link.status().serverId, serverKey, name: "Studio" });
+  await link.approve(link.team().requests[0].id);
+  assert.equal((await joiner.checkTeamJoin(pending.id)).status, "approved");
+  joiner.use(joiner.list()[0].id);
+  await until("the member online", () => joiner.state === "online");
+  const member = joiner.client;
+
+  const mine = await one.call("link.voice.live", { chatId, botId: "pip" });
+  assert.equal(mine.provider, "gemini", "the session says which provider it is with");
+  // The member's own call in a chat of theirs is theirs to end; the owner's is not, whatever chat it names.
+  ws.chat(chatId).createdBy = undefined;
+  const memberChat = ws.createChat("pip");
+  ws.chat(memberChat).createdBy = link.team().members[0].id;
+  ws.save();
+  const theirs = await member.call("link.voice.live", { chatId: memberChat, botId: "pip" });
+  await member.call("link.voice.endLive", mine.id);
+  await member.call("link.voice.endLive", { chatId: memberChat, id: mine.id });
+  assert.ok(link.voice.sessions.has(mine.id), "a member can't end the owner's call");
+  await member.call("link.voice.endLive", theirs.id);
+  assert.equal(link.voice.sessions.has(theirs.id), false, "the member ends their own");
+  // The owner's other device may end the owner's call; it ends nothing it can't see.
+  await two.call("link.voice.endLive", mine.id);
+  assert.equal(link.voice.sessions.has(mine.id), false);
+  await two.call("link.voice.endLive", "voice-unknown");
 });

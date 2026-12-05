@@ -874,8 +874,11 @@ class LiveCall {
       if (event.sessionId !== this.session?.id) return;
       if (event.type === "say") {
         if (!codex) this.later(event.text, (message) => channel.readyState === "open" && channel.send(JSON.stringify(message)));
-      } else if (!codex) return;
-      else if (event.type === "ended") event.reason ? this.fail(new Error(event.reason)) : this.end();
+      } else if (event.type === "ended") {
+        // A Codex session ends in the main process; a call on another computer ends here when the window moves away
+        // from it (desktop/remote-live.mjs). Either way the microphone and the connection close now.
+        if (codex || event.reason) event.reason ? this.fail(new Error(event.reason)) : this.end();
+      }
     });
     await pc.setRemoteDescription({ type: "answer", sdp: this.session.sdp });
   }
@@ -1013,7 +1016,10 @@ class LiveCall {
     } else throw new Error("Live voice sent a reply Botkins can't read.");
     this.ws = ws;
     this.off = api.onLiveVoice((event: LiveVoiceEvent) => {
-      if (event.sessionId === session.id && event.type === "say") this.later(event.text, (message) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(message)));
+      if (event.sessionId !== session.id) return;
+      if (event.type === "say") this.later(event.text, (message) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(message)));
+      // The call ended here (another computer's call, after a switch): close the microphone and the socket now.
+      else if (event.type === "ended") event.reason ? this.fail(new Error(event.reason)) : this.end();
     });
     ws.onerror = () => this.fail(new Error("The live voice couldn't connect. Check your network and try again."));
     ws.onclose = (e) => {

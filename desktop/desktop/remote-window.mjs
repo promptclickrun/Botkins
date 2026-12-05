@@ -11,11 +11,20 @@ export const PICKED_ELSEWHERE = "You switched computers, so nothing was sent. Ch
 const NOT_MINE = Symbol("not answered here");
 
 /**
- * `remote` is the RemoteHosts; `host` gives `dialogs`, `paths.documents()`, `pdf(html)` and `window.peerToPeer(on)`;
+ * `remote` is the RemoteHosts; `host` gives `dialogs`, `paths.documents()`, `pdf(html)`, `fetch` (this computer's own,
+ * for the voice provider) and `window.peerToPeer(on)` and `window.send(channel, message)`;
  * `local(name, args)` runs a call on this computer.
  */
 export function remoteWindow({ remote, host, local }) {
-  const live = remoteLive({ bind: () => remote.bind(), chat: (id) => remote.chatView(String(id)), follow: (id) => remote.follow(String(id)), changed: (fn) => remote.onChange(fn), provider: (botId) => remote.liveProvider(botId) });
+  // A call that ends here (a switch, a new call) tells the window, which closes its microphone and connection.
+  const live = remoteLive({
+    bind: () => remote.bind(),
+    ended: (sessionId, reason) => {
+      host.window.peerToPeer(false);
+      host.window.send?.("live-voice", { sessionId, type: "ended", reason });
+    },
+    fetch: host.fetch ?? globalThis.fetch,
+  });
   const dialogs = remoteDialogs({ bind: () => remote.bind(), dialogs: host.dialogs, documents: () => host.paths.documents(), pdf: (html) => host.pdf(html) });
   async function answer(name, args) {
     const using = remote.inUse();

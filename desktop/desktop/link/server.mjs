@@ -93,7 +93,7 @@ const PROFILE_REQUEST_TIMEOUT = 10_000;
 const SPACE_ALERTS_CAPABILITY = "space-alerts-v1";
 /** Install, preview and remove local speech models from a phone (link.voice.models.*). */
 export const LOCAL_VOICE_MODELS = "local-voice-models-v1";
-const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", BROWSER_CAPABILITY, "voice-v1", "live-voice-preview-v1", "devices-v1", "device-person-v1", "device-pairing-v1", "maintenance-v1", "teams-v1", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-section-filters-v1", "message-pins-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "host-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "feedback-v1", "owner-host-v1"];
+const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", BROWSER_CAPABILITY, "voice-v1", "live-voice-preview-v1", "devices-v1", "device-person-v1", "device-pairing-v1", "maintenance-v1", "teams-v1", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-section-filters-v1", "message-pins-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "host-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "feedback-v1", "owner-host-v1", "live-endpoint-v1"];
 /** A custom view (an html block): the page a bot wrote and its data, at the sizes the desktop app keeps them to. */
 /** Calls that make a chat and answer its id. */
 const MAKES_CHAT = new Set(["createChat", "createGroupChat", "forkChat", "startProjectChat"]);
@@ -375,7 +375,16 @@ export class LinkHost extends EventEmitter {
         return { audio: made.audio.toString("base64"), format: made.format, source: made.source };
       },
       "link.voice.live": (session, a) => this.liveVoice(a[0], session.principal, session.deviceId),
-      "link.voice.endLive": async (_session, a) => this.voice.endLive(a[0]),
+      // A call is ended by the device that started it (or the owner's own device): the link's record of the session says
+      // whose it is, never what the caller claims. An unknown or someone else's session ends nothing and says nothing.
+      "link.voice.endLive": async (session, a) => {
+        const known = typeof a[0] === "string" ? this.voice.sessions.get(a[0]) : undefined;
+        if (!known) return;
+        const member = session.principal?.kind === "member" ? session.principal.memberId : undefined;
+        const mine = known.deviceId === session.deviceId && known.memberId === member;
+        if (!mine && (member !== undefined || known.memberId !== undefined)) return;
+        return this.voice.endLive(a[0]);
+      },
       "link.voice.previewLive": async (_session, a) => {
         const input = a[0] && typeof a[0] === "object" ? a[0] : {};
         const result = await this.voice.previewLive({
