@@ -16,6 +16,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { ModelProvider, ProviderSession, usageData } from "../provider.mjs";
+import { setProviderBilling } from "../../pricing/index.mjs";
 import { cliEnv, findBinary, run, versionOf } from "../cli.mjs";
 import { buildInventory, resolvePrompt } from "../commands.mjs";
 import { SessionStore, mcpText, missingConversation, resumeOrRecover, serversWithTokens, transcriptContext, uuidFor } from "../sessions.mjs";
@@ -243,7 +244,7 @@ class ClaudeSession extends ProviderSession {
     const { record: initialRecord, exists: initialExists } = await this.target();
     const runTurn = async (record, exists, lost) => {
       const abort = new AbortController();
-      const turn = (this.turn = { text: [], streamed: 0, seen: 0, any: false, live: null, last: null, abort, userId: randomUUID(), failure: "", stderr: "", context: 0, jobs: new Map(), level: null });
+      const turn = (this.turn = { text: [], streamed: 0, seen: 0, any: false, live: null, last: null, abort, userId: randomUUID(), failure: "", stderr: "", context: 0, jobs: new Map(), level: null, requests: [], open: new Map() });
       let release;
       const held = new Promise((resolve) => (release = resolve));
       const prompt =
@@ -360,6 +361,16 @@ class ClaudeSession extends ProviderSession {
     switch (event.type) {
       case "stream_event": {
         const e = event.event;
+        // Each model request, the helpers' too, as Anthropic reports it: the model that answered,
+        // its speed and its tokens, so each is priced on its own (pricing/index.mjs).
+        if (e.type === "message_start" && e.message) {
+          const request = { model: e.message.model, usage: { ...e.message.usage } };
+          turn.open.set(agentId ?? "", request);
+          if (turn.requests.length < 1000) turn.requests.push(request);
+        } else if (e.type === "message_delta" && e.usage) {
+          const request = turn.open.get(agentId ?? "");
+          if (request) Object.assign(request.usage, Object.fromEntries(Object.entries(e.usage).filter(([, value]) => value !== null && value !== undefined)));
+        }
         if (e.type === "content_block_start") {
           turn.live = e.content_block?.type === "thinking" ? { kind: "thinking", id: randomUUID() } : e.content_block?.type === "text" ? { kind: "text", any: false } : null;
         } else if (e.type === "content_block_delta" && turn.live) {
@@ -545,6 +556,7 @@ class ClaudeSession extends ProviderSession {
     this.provider.noteLimits(result.modelUsage);
     const main = models.find(([name]) => name.includes(this.model.model)) ?? models[0];
     // Anthropic's input_tokens leaves out the cache: what was written to it is its own count.
+    const requests = claudeRequests(turn.requests, result.modelUsage);
     this.emit("assistant.usage", usageData({
       input: usage.input_tokens,
       output: usage.output_tokens,
@@ -552,8 +564,10 @@ class ClaudeSession extends ProviderSession {
       cacheWrite: usage.cache_creation_input_tokens,
       // A plan isn't billed by the token; a cost is only shown for a metered account.
       ...(this.provider.metered && typeof result.total_cost_usd === "number" && { cost: result.total_cost_usd }),
+      metered: !!this.provider.metered,
       duration: result.duration_ms,
       model: main?.[0] ?? this.model.model,
+      ...(requests.length && { requests }),
     }));
     if (main?.[1]?.contextWindow && turn.context) this.emit("session.usage_info", { currentTokens: turn.context, tokenLimit: main[1].contextWindow });
   }
@@ -677,6 +691,40 @@ class ClaudeSession extends ProviderSession {
   }
 }
 
+/**
+ * A turn's model requests as assistant.usage rows (provider.mjs): one per message Claude Code's
+ * stream started, with Anthropic's uncached input, cache reads, cache writes (the 1-hour part
+ * apart) and speed. Without stream events, one row per model of the result's `modelUsage`.
+ */
+export function claudeRequests(streamed = [], modelUsage = {}) {
+  const used = Object.entries(modelUsage && typeof modelUsage === "object" ? modelUsage : {});
+  const tokens = (row) => row.inputTokens + row.outputTokens + row.cacheReadTokens + row.cacheWriteTokens;
+  const rows = streamed.map(({ model, usage = {} }) => ({
+      model,
+      inputTokens: usage.input_tokens || 0,
+      outputTokens: usage.output_tokens || 0,
+      cacheReadTokens: usage.cache_read_input_tokens || 0,
+      cacheWriteTokens: usage.cache_creation_input_tokens || 0,
+      ...(usage.cache_creation?.ephemeral_1h_input_tokens > 0 && { cacheWrite1hTokens: usage.cache_creation.ephemeral_1h_input_tokens }),
+      ...(usage.speed === "fast" && { speed: "fast" }),
+    }));
+  const whole = used.map(([model, use]) => ({
+    model: use?.canonicalModel || model,
+    inputTokens: use?.inputTokens || 0,
+    outputTokens: use?.outputTokens || 0,
+    cacheReadTokens: use?.cacheReadInputTokens || 0,
+    cacheWriteTokens: use?.cacheCreationInputTokens || 0,
+    ...(use?.cacheCreationEphemeral1hInputTokens > 0 && { cacheWrite1hTokens: use.cacheCreationEphemeral1hInputTokens }),
+  }));
+  // The stream's rows are used only when they hold all the turn's tokens (a helper's requests may
+  // not stream); else the result's per-model totals, priced as one request per model.
+  const streamedTokens = rows.reduce((sum, row) => sum + tokens(row), 0);
+  const total = whole.reduce((sum, row) => sum + tokens(row), 0);
+  if (rows.length && streamedTokens > 0 && (!whole.length || streamedTokens >= total * 0.99)) return rows;
+  // Neither has the turn's tokens: the event's own totals are priced as one request.
+  return total > 0 ? whole.filter((row) => tokens(row) > 0) : [];
+}
+
 export class ClaudeProvider extends ModelProvider {
   id = "claude";
   name = "Claude";
@@ -791,6 +839,8 @@ export class ClaudeProvider extends ModelProvider {
     if (!info.loggedIn) return { ...base, connected: false, signOut: false, message: "Sign in with your Claude account." };
     // Only a claude.ai sign-in is a plan; an API key or a cloud provider is billed by use.
     this.metered = info.authMethod !== "claude.ai";
+    // Every harness's turn on Claude's models is billed this way, the gateway's too.
+    setProviderBilling(this.id, { metered: this.metered });
     return {
       ...base,
       connected: true,

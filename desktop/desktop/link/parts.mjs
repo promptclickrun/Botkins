@@ -67,16 +67,26 @@ function chatSummary(chat) {
   };
 }
 
-/** Drop legacy Copilot multiplier `cost` before sending runs over the link (only USD costs stay). */
+/**
+ * A run's usage as it goes over the link: only USD really charged stays in `cost`, and the
+ * per-request rows (up to 500, desktop/pricing) stay on the computer: `apiCost` and `speed` carry them.
+ */
 function cleanUsage(run) {
   const u = run?.usage;
   if (!u) return undefined;
+  const { requests: _rows, reportedCost: _reported, ...rest } = u;
   const copilot = run.model?.provider === "copilot" || run.model?.harness === "copilot";
-  if (copilot && Number.isFinite(u.cost) && !Number.isFinite(u.aiCredits)) {
-    const { cost: _multiplier, ...rest } = u;
-    return rest;
+  // A legacy Copilot multiplier is no USD figure.
+  const multiplier = copilot && Number.isFinite(u.cost) && !Number.isFinite(u.aiCredits);
+  // A plan or a local model charges nothing per token. Before billing kinds, a plan's turn run by
+  // the Copilot harness recorded credits GitHub never charged: only Copilot's own models have them.
+  const unbilled = u.billing === "plan" || u.billing === "local" || (!u.billing && Number.isFinite(u.aiCredits) && !!run.model?.provider && run.model.provider !== "copilot");
+  if (multiplier) delete rest.cost;
+  if (unbilled) {
+    delete rest.cost;
+    delete rest.aiCredits;
   }
-  return u;
+  return rest;
 }
 
 function runSummary(run) {

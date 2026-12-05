@@ -180,6 +180,7 @@ import { a2uiTools, attachRunA2uiSurfaces, handleChatA2uiAction, handleChatA2uiF
 import { PAIR_COMMAND, buildPairA2uiSurface, parsePairCommand } from "./pair-command.mjs";
 import { ordered, turnClock, writeTiming } from "./turn-timing.mjs";
 import { backfillChatTimes } from "./chat-times.mjs";
+import { PriceRefresh } from "./pricing/refresh.mjs";
 
 // This identifier only correlates a local bubble with its echo. The host still owns every queue and run ID.
 const clientMessageTag = id => typeof id === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(id) ? { clientMessageId: id } : {};
@@ -650,6 +651,16 @@ export class Workspace {
       this.watchdogTimer = setInterval(() => this.checkWatchdog(), this.watchdogIntervalMs);
       this.watchdogTimer.unref?.();
     }
+    // API list prices for every turn (desktop/pricing): the shipped snapshot, or the copy refreshed
+    // once a day into the data folder, with the person's per-model overrides.
+    this.prices = new PriceRefresh(dir, { fetch: options?.priceFetch ?? globalThis.fetch, log: (line) => console.error(line) });
+    this.prices.apply(this.state.settings.pricing?.overrides);
+    if (options?.refreshPrices !== false && options?.watchdogIntervalMs !== 0) {
+      const refresh = () => void this.prices.refresh();
+      this.priceTimer = setInterval(refresh, 6 * 3_600_000);
+      this.priceTimer.unref?.();
+      setTimeout(refresh, 60_000).unref?.();
+    }
     this.appVersion = options?.appVersion ?? WORKSPACE_APP_VERSION;
     this.toolCatalog = [];
     this.toolCatalogByName = new Map();
@@ -702,6 +713,7 @@ export class Workspace {
   }
   /** Flush any pending save and close the underlying SQLite handle cleanly. */
   close() {
+    if (this.priceTimer) clearInterval(this.priceTimer);
     if (this.watchdogTimer) {
       clearInterval(this.watchdogTimer);
       this.watchdogTimer = null;
@@ -1022,6 +1034,7 @@ export class Workspace {
   }
   setPreferences(patch) {
     this.state.settings = changeSettings(this.state.settings, patch);
+    if (patch && Object.hasOwn(patch, "pricing")) this.prices.apply(this.state.settings.pricing?.overrides);
     if (patch && Object.hasOwn(patch, "proactive")) this.proactive.sync();
     if (patch && Object.hasOwn(patch, "tasksCreatorReviewExisting") && patch.tasksCreatorReviewExisting === true) {
       this.tasks?.applyCreatorReviewMigration(true);

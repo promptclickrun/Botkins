@@ -30,6 +30,7 @@ import { chatgptTurn, completeOutput } from "./chatgpt.mjs";
 import { COPILOT_ENDPOINTS, copilotBody, copilotHeaders, copilotUrl } from "./copilot.mjs";
 import { completion } from "./opencode.mjs";
 import { KEYED, KEY_PATHS } from "../providers/keyed/config.mjs";
+import { speedLedger } from "../pricing/index.mjs";
 
 const MAX_BODY = 64 * 1024 * 1024;
 
@@ -46,8 +47,8 @@ export class Gateway {
    * @param options.settleMs How long such a run must have waited before it takes a request (tests pass 0).
    * @param options.fetch, options.launch  For tests.
    */
-  constructor({ chatgpt = null, claude = null, keyed = () => null, copilot = () => null, opencode = () => null, speedTier = async () => undefined, version = "", fetch: fetcher = globalThis.fetch, launch, waiting = 2, settleMs, claudeDeferral = {}, log = () => {} } = {}) {
-    Object.assign(this, { chatgpt, claude, keyed, copilot, opencode, speedTier, version, fetch: fetcher, launch, log });
+  constructor({ chatgpt = null, claude = null, keyed = () => null, copilot = () => null, opencode = () => null, speedTier = async () => undefined, version = "", fetch: fetcher = globalThis.fetch, launch, waiting = 2, settleMs, claudeDeferral = {}, log = () => {}, ledger = speedLedger } = {}) {
+    Object.assign(this, { chatgpt, claude, keyed, copilot, opencode, speedTier, version, fetch: fetcher, launch, log, ledger });
     // Loopback relay stabilizing Claude Code's outbound POST /v1/messages request bodies for prompt caching.
     this.relay = claude ? new ClaudeRelay({ log }) : null;
     // Per-session cache-safe tool deferral registry for the Claude gateway path.
@@ -197,7 +198,7 @@ export class Gateway {
           }
         }
         const tier = speed ? await this.speedTier(plan === "chatgpt" ? "codex" : "claude", body.model, speed).catch(() => undefined) : undefined;
-        if (plan === "chatgpt" && !sessionKey && endpoint === "/responses") return await this.chatgptRequest(body, response, gone.signal, tier);
+        if (plan === "chatgpt" && !sessionKey && endpoint === "/responses") return await this.chatgptRequest(body, response, gone.signal, tier, speed);
         if (plan === "claude" && endpoint === "/v1/messages") return await this.claudeRequest(body, response, gone.signal, tier === "fast", sessionKey);
       }
       throw new PlanError(404, "not_found_error", "Not found");
@@ -327,9 +328,11 @@ export class Gateway {
     response.end("data: [DONE]\n\n");
   }
 
-  async chatgptRequest(body, response, signal, serviceTier) {
+  async chatgptRequest(body, response, signal, serviceTier, speed) {
     if (!this.chatgpt) throw new PlanError(503, "api_error", "ChatGPT isn't set up on this computer.");
-    const answer = await chatgptTurn(body, { ...this.chatgpt, serviceTier, fetch: this.fetch, version: this.version, signal });
+    // The speed this request is billed at: the one asked for, unless the plan refused its tier (usage, pricing/index.mjs).
+    const used = (tier) => this.ledger?.record({ provider: "codex", model: body?.model, speed: tier ? speed : undefined });
+    const answer = await chatgptTurn(body, { ...this.chatgpt, serviceTier, used, fetch: this.fetch, version: this.version, signal });
     if (!answer.ok) {
       // The endpoint's own words go back as they are: the runtime shows them.
       const text = await answer.text();
@@ -364,7 +367,19 @@ export class Gateway {
     const streaming = outgoing.stream !== false;
     const whole = assemble();
     let began = false;
+    // The model and speed Claude Code really used for this request (Anthropic names both on each
+    // message): the harness only knows the alias it sent, such as `opus` (usage, pricing/index.mjs).
+    let served = null;
+    const note = (event) => {
+      if (event?.type === "message_start" && event.message) served = { model: event.message.model, speed: event.message.usage?.speed };
+      else if (event?.type === "message_delta" && served && event.usage?.speed) served.speed = event.usage.speed;
+      else if (event?.type === "message_stop" && served) {
+        this.ledger?.record({ provider: "claude", model: body?.model, session: sessionKey, speed: served.speed ?? (fastMode ? "fast" : undefined), resolved: served.model });
+        served = null;
+      }
+    };
     const emit = (event) => {
+      note(event);
       if (!streaming) return whole.take(event);
       if (!began) {
         began = true;

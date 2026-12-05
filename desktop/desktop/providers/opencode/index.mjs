@@ -239,6 +239,7 @@ class OpenCodeSession extends ProviderSession {
           cacheWrite: usage.cacheWrite,
           ...(usage.cost > 0 && { cost: usage.cost }),
           model: this.model.model,
+          ...(turn.requests?.length && { requests: turn.requests }),
         }));
       return { text };
     } finally {
@@ -351,6 +352,9 @@ class OpenCodeSession extends ProviderSession {
         return;
       case "session.step.ended":
         if (turn && data.tokens) {
+          // Each step is one model request, priced on its own (pricing/index.mjs).
+          if ((turn.requests ??= []).length < 1000)
+            turn.requests.push({ ...usageData({ input: data.tokens.input, output: (data.tokens.output ?? 0) + (data.tokens.reasoning ?? 0), cacheRead: data.tokens.cache?.read, cacheWrite: data.tokens.cache?.write }), model: this.model.model });
           turn.usage.input += data.tokens.input ?? 0;
           turn.usage.output += (data.tokens.output ?? 0) + (data.tokens.reasoning ?? 0);
           turn.usage.cacheRead += data.tokens.cache?.read ?? 0;

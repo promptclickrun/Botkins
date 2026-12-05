@@ -553,6 +553,21 @@ export function changeSettings(settings, patch) {
       case "macTools":
         // A phone can ask for setPreferences, so this one is refused here: only the app's own window may change it.
         throw new Error("iMessage and Mail tools can be changed only in Botkins on the computer, under Settings › MCP servers.");
+      case "pricing": {
+        // Per-model price overrides, USD per 1M tokens: { overrides: { [model]: { input, output, cacheRead?, cacheWrite? } } } (desktop/pricing).
+        const overrides = value?.overrides;
+        if (!value || typeof value !== "object" || Array.isArray(value) || (overrides !== undefined && (typeof overrides !== "object" || overrides === null || Array.isArray(overrides))))
+          throw new Error("Invalid price overrides");
+        const price = (v, optional) => (optional && v === undefined) || (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 100_000);
+        const clean = {};
+        for (const [model, prices] of Object.entries(overrides ?? {}).slice(0, 200)) {
+          if (!model.trim() || model.length > 200 || !prices || typeof prices !== "object") throw new Error("Invalid price overrides");
+          if (!price(prices.input) || !price(prices.output) || !price(prices.cacheRead, true) || !price(prices.cacheWrite, true)) throw new Error("Invalid price for " + model);
+          clean[model.trim()] = { input: prices.input, output: prices.output, ...(prices.cacheRead !== undefined && { cacheRead: prices.cacheRead }), ...(prices.cacheWrite !== undefined && { cacheWrite: prices.cacheWrite }) };
+        }
+        next.pricing = { overrides: clean };
+        break;
+      }
       default:
         throw new Error("Unknown setting");
     }

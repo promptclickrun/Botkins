@@ -312,7 +312,7 @@ test("usage: the report as text and JSON, and the export to standard output or a
   assert.equal(narrowed.exit, 0, narrowed.err);
   assert.match(narrowed.out, /^The last 7 days, Claude Code only: 1 turn\./);
   const narrowedCsv = await botkins(["usage", "export", "--harness", "claude"]);
-  assert.deepEqual(narrowedCsv.out.trim().split("\n").slice(1).map((line) => line.split(",").at(-1)), ["claude"]);
+  assert.deepEqual(narrowedCsv.out.trim().split("\n").slice(1).map((line) => line.split(",")[15]), ["claude"]);
   assert.equal((await botkins(["usage", "show", "--harness", "Not A Harness"])).exit === 0, false);
   workspace.state.runs.pop();
   // The Usage screen's export from the command line: a tab as CSV or HTML, or the full report.

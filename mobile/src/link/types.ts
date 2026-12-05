@@ -933,7 +933,23 @@ export type ReasoningView = { run: string; items: Reasoning[] };
  */
 export type Subagent = { id: string; name: string; description?: string; status: "Running" | "Done" | "Failed" | "Stopped"; started: number; finished?: number; detail?: string; prompt?: string; intent?: string; result?: string; /** The computer can stop it on its own (`stopHelper`, "stop-helper-v1"). Set only while it runs. */ stoppable?: boolean };
 /** `input` is the input that was neither read from nor written to the prompt cache. */
-export type Usage = { input: number; output: number; cacheRead?: number; cacheWrite?: number; cost?: number; aiCredits?: number; model?: string; durationMs?: number };
+export type Usage = {
+  input: number;
+  output: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  /** USD really charged: none for a plan or a local model (the computer leaves it out). */
+  cost?: number;
+  aiCredits?: number;
+  model?: string;
+  durationMs?: number;
+  /** The turn's tokens at API list price in USD. Absent from an older computer or run. */
+  apiCost?: number;
+  /** False when a request's model had no known price. */
+  priced?: boolean;
+  billing?: "plan" | "api" | "credits" | "local";
+  speed?: "fast" | "ultrafast";
+};
 export type TeamAsk = {
   id: string;
   toolCallId?: string;

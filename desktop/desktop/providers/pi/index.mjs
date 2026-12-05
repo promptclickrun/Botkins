@@ -959,7 +959,8 @@ class PiSession extends ProviderSession {
         const usage = message.usage;
         if (usage) {
           // pi-ai's `input` is the uncached input for every API it speaks (it takes the cached part out of OpenAI's).
-          this.emit("assistant.usage", usageData({ input: usage.input, output: usage.output, cacheRead: usage.cacheRead, cacheWrite: usage.cacheWrite, model: this.model.model }));
+          // One message is one model request (pricing/index.mjs prices each), with the model that answered and its 1-hour cache writes.
+          this.emit("assistant.usage", usageData({ input: usage.input, output: usage.output, cacheRead: usage.cacheRead, cacheWrite: usage.cacheWrite, ...(usage.cacheWrite1h > 0 && { cacheWrite1h: usage.cacheWrite1h }), model: this.model.model, ...(message.responseModel && { resolvedModel: message.responseModel }) }));
           const window = this.windowOf(this.model.model);
           const used = usage.contextTokens ?? (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0) + (usage.output ?? 0);
           if (window && used) this.emit("session.usage_info", { currentTokens: used, tokenLimit: window });

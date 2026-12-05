@@ -62,6 +62,13 @@
 //     assistant.usage                data.inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens,
 //                                    cost, duration, model. inputTokens is the input that was neither
 //                                    read from nor written to the prompt cache (usageData below).
+//                                    Optional, for pricing (desktop/pricing): cacheWrite1hTokens (the
+//                                    1-hour part of the writes), resolvedModel (the model that really
+//                                    answered an alias), speed ("fast" | "ultrafast"), metered (a
+//                                    plan provider on an API key), aiCredits (Copilot), and
+//                                    requests: [the same fields, one per model request] when one
+//                                    event reports several requests. An event without `requests`
+//                                    is priced as one request.
 //     session.usage_info             data.currentTokens, tokenLimit and the optional breakdown
 //     session.todos_changed          (then ProviderSession.todos())
 //     user.message                   id is the fork boundary of the turn
@@ -87,7 +94,7 @@
  * Copilot runtime) holds all of it. With `includesCache`, the cached part is taken out, so
  * `inputTokens` is always the uncached input and a cache hit rate can be read from any of them.
  */
-export function usageData({ input, output, cacheRead, cacheWrite, includesCache = false, ...rest }) {
+export function usageData({ input, output, cacheRead, cacheWrite, cacheWrite1h, includesCache = false, ...rest }) {
   const count = (value) => (Number.isFinite(value) && value > 0 ? value : 0);
   const read = count(cacheRead);
   const write = count(cacheWrite);
@@ -96,6 +103,7 @@ export function usageData({ input, output, cacheRead, cacheWrite, includesCache 
     outputTokens: count(output),
     cacheReadTokens: read,
     cacheWriteTokens: write,
+    ...(count(cacheWrite1h) > 0 && { cacheWrite1hTokens: Math.min(count(cacheWrite1h), write) }),
     ...rest,
   };
 }
