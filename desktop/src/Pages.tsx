@@ -16,8 +16,10 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
+import { isPrimaryPointerPress } from "./transcriptViewport";
 import { createPortal } from "react-dom";
 import {
   Archive,
@@ -256,11 +258,22 @@ function Menu({ request, close }: { request: MenuRequest; close: () => void }) {
   );
 }
 
-/** Opens a context menu from a ⋯ button click or a right-click. */
+/** Opens a context menu from a ⋯ button pointerdown/click or a right-click. */
 export function useMenu() {
   const [request, setRequest] = useState<MenuRequest>();
+  const openedByPointerDown = useRef(0);
   const close = useRef(() => setRequest(undefined)).current;
-  function show(e: ReactMouseEvent<HTMLElement>, label: string, items: MenuItem[]) {
+  function show(e: ReactMouseEvent<HTMLElement> | ReactPointerEvent<HTMLElement>, label: string, items: MenuItem[]) {
+    if (e.type === "click" && e.detail > 0 && performance.now() - openedByPointerDown.current < 400) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (e.type === "pointerdown") {
+      const pe = e as ReactPointerEvent<HTMLElement>;
+      if (!isPrimaryPointerPress(pe)) return;
+      openedByPointerDown.current = performance.now();
+    }
     e.preventDefault();
     e.stopPropagation();
     const button = (e.target as HTMLElement).closest<HTMLElement>('.menu-button, button[aria-haspopup="menu"]');
@@ -650,6 +663,7 @@ function BotCard({
         className="menu-button icon-btn"
         aria-label={"Options for " + b.name}
         aria-haspopup="menu"
+        onPointerDown={(e) => menu(e, b)}
         onClick={(e) => menu(e, b)}
       >
         <Ellipsis size={16} />
@@ -772,6 +786,7 @@ export function BotCards({
                   className="menu-button icon-btn"
                   aria-label={"Options for section " + section.name}
                   aria-haspopup="menu"
+                  onPointerDown={sectionMenu}
                   onClick={sectionMenu}
                 >
                   <Ellipsis size={16} />
@@ -1014,6 +1029,7 @@ export function SidebarBots({ state, actions, compact, selectedBotId }: { state:
           className="menu-button"
           aria-label={"Options for " + b.name}
           aria-haspopup="menu"
+          onPointerDown={(e) => menu.show(e, b.name, items())}
           onClick={(e) => menu.show(e, b.name, items())}
         >
           <Ellipsis size={15} />
@@ -1391,6 +1407,7 @@ export const ChatRow = memo(function ChatRow({
         className={"menu-button" + (card ? " icon-btn" : "")}
         aria-label="Chat options"
         aria-haspopup="menu"
+        onPointerDown={(e) => menu.show(e, chat.title, items())}
         onClick={(e) => menu.show(e, chat.title, items())}
       >
         <Ellipsis size={16} />
@@ -1821,7 +1838,13 @@ const ChatList = memo(function ChatList({
           </button>
           <span className="spacer" />
           {movable && (
-            <button className="menu-button icon-btn" aria-label={"Options for section " + section.name} aria-haspopup="menu" onClick={sectionMenu}>
+            <button
+              className="menu-button icon-btn"
+              aria-label={"Options for section " + section.name}
+              aria-haspopup="menu"
+              onPointerDown={sectionMenu}
+              onClick={sectionMenu}
+            >
               <Ellipsis size={16} />
             </button>
           )}

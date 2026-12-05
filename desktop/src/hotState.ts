@@ -146,6 +146,10 @@ export class WindowState {
   text(host: string, chat: string) {
     return host === hostOf(this.current) ? this.current?.streams[chat] ?? "" : "";
   }
+  /** Whether a streaming body is currently open (in-progress) for `chat` on `host`. */
+  streaming(host: string, chat: string) {
+    return host === hostOf(this.current) && this.current?.streams !== undefined && Object.hasOwn(this.current.streams, chat);
+  }
   subscribeText(chat: string, fn: Listener) {
     const listeners = this.rows.get(chat) ?? new Set<Listener>();
     this.rows.set(chat, listeners);
