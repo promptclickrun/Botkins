@@ -11,6 +11,7 @@ import { ASK_ONLY_OPERATIONS, normalizeDestination, OPERATION_LABELS } from "./c
 import { runAppFill, isAppFillEnabled } from "./secure-app-fill.mjs";
 import { BLOCKED_SHELLS, resolveTrustedExecutable } from "./trusted-executable.mjs";
 import { turnLive } from "./child-work.mjs";
+import { credentialDestinationAllowed } from "./workflow-credential-destinations.mjs";
 
 export { BLOCKED_SHELLS, resolveTrustedExecutable };
 
@@ -1499,6 +1500,40 @@ export class SecureInputs {
                   ...wfAuditMeta,
                 });
                 throw new Error("Blocked: that credential is not attached to this workflow step.");
+              }
+
+              // 0b. An attachment with `destinations` (every one a bot proposed) goes only to a listed HTTPS host or path,
+              // and only by a direct HTTPS request. Page fills are refused: the browser side resolves the live tab by
+              // origin and lets a form submit to a same-site sibling, so a path or host pin can't be held there.
+              // This runs before any credential metadata or value is read.
+              if (isWorkflowCredTurn) {
+                const attached = workflowCreds.find((c) => String(c?.id ?? "").trim() === credentialId);
+                const pinned = Array.isArray(attached?.destinations) ? attached.destinations : null;
+                if (pinned) {
+                  const httpsOp = ["https_form", "bearer_get", "https_header"].includes(operation);
+                  const reason = !httpsOp
+                    ? `This step may use the credential only for direct HTTPS requests (https_form, bearer_get, https_header), not ${operation}.`
+                    : !credentialDestinationAllowed(destination, pinned)
+                      ? `Destination is not one of this step's allowed destinations (${pinned.join(", ") || "none"}).`
+                      : "";
+                  if (reason) {
+                    grants?.recordRateFailure(bot.id);
+                    grants?.recordAudit({
+                      botId: bot.id,
+                      botName,
+                      credentialId,
+                      credentialName: String(attached?.name || credentialId),
+                      source: String(attached?.source || "vault"),
+                      destination,
+                      operation,
+                      outcome: "denied",
+                      grantLevel: "workflow",
+                      reason,
+                      ...wfAuditMeta,
+                    });
+                    throw new Error("Blocked: " + reason);
+                  }
+                }
               }
 
               // 1. Refuse immediately when the vault is locked (clear message + audit).

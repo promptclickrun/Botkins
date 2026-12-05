@@ -902,6 +902,8 @@ export interface WorkflowCredentialAttachment {
   name: string;
   source: string;
   kind?: string;
+  /** Hosts or https:// prefixes this step may send the credential to. Absent: anywhere the prompt names. */
+  destinations?: string[];
 }
 
 export interface WorkflowCredentialChoice {
