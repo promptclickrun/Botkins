@@ -19,6 +19,9 @@ export default function Providers() {
   // The Default routines model, on a computer that has one ("routine-models-v1"). Without it routines use the default model.
   const routineModels = !!usePart("meta")?.capabilities?.includes("routine-models-v1");
   const routines = describeChoice(settings?.routineModel ?? settings?.model, models, defaultProviderOf(providers));
+  // The Default subagents model, on a computer that has one ("subagent-models-v1"). Without it subagents use their parent chat's model.
+  const subagentModels = !!usePart("meta")?.capabilities?.includes("subagent-models-v1");
+  const subagents = describeChoice(settings?.subagentModel, models, defaultProviderOf(providers));
 
   const reload = async () => {
     setRefreshing(true);
@@ -47,10 +50,22 @@ export default function Providers() {
             onPress={canManage ? () => router.push({ pathname: "/chat/model", params: { scope: "routines" } }) : undefined}
           />
         )}
+        {subagentModels && (
+          <Row
+            leading={<ProviderIcon provider={subagents.provider} name={subagents.providerLabel} size={36} tile />}
+            title="Default subagents model"
+            subtitle={models ? (settings?.subagentModel ? subagents.label : "Not set") : undefined}
+            chevron={canManage}
+            onPress={canManage ? () => router.push({ pathname: "/chat/model", params: { scope: "subagents" } }) : undefined}
+          />
+        )}
       </Group>
-      {routineModels && (
+      {(routineModels || subagentModels) && (
         <T variant="footnote" color="muted" style={{ marginTop: -space.md, paddingHorizontal: space.lg }}>
-          Routines use their own default unless they choose a model. With none set, they use the bot's model, then the default model.
+          {[
+            routineModels && "Routines use their own default unless they choose a model. With none set, they use the bot's model, then the default model.",
+            subagentModels && "Subagents use their default unless the bot that starts one names a model. With none set, they use their parent chat's model.",
+          ].filter(Boolean).join(" ")}
         </T>
       )}
 

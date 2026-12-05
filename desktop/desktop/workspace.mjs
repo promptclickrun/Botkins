@@ -1037,16 +1037,19 @@ export class Workspace {
   }
   /**
    * Sets a model choice. `scope` is "global" (the default model), "routines" (the Default routines
-   * model, null clears it), "bot" or "chat" (null clears them). A routine's own model is its chat's.
+   * model, null clears it), "subagents" (the Default subagents model, null clears it), "bot" or
+   * "chat" (null clears them). A routine's own model is its chat's.
    */
   async setModel(scope, id, value, fastMode) {
-    if (fastMode !== undefined && (scope === "routines" || (fastMode !== null && !["off", "fast", "ultrafast"].includes(fastMode))))
+    const defaults = { routines: "routineModel", subagents: "subagentModel" };
+    if (fastMode !== undefined && (Object.hasOwn(defaults, scope) || (fastMode !== null && !["off", "fast", "ultrafast"].includes(fastMode))))
       throw new Error("Unknown fast mode or scope");
     // Validate before changing either setting. Three-argument callers only change the model.
     const selection = value == null ? null : validateSelection(await this.models(), value);
-    if (scope === "routines") {
-      if (value == null) delete this.state.settings.routineModel;
-      else this.state.settings.routineModel = selection;
+    if (Object.hasOwn(defaults, scope)) {
+      // The Default routines model and the Default subagents model: null clears them.
+      if (value == null) delete this.state.settings[defaults[scope]];
+      else this.state.settings[defaults[scope]] = selection;
       this.clearCatalogs();
       this.save();
       return;

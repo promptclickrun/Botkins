@@ -586,6 +586,12 @@ export function controlApi(service) {
       else if (ref !== undefined) await workspace.setModel("routines", null, { ...(await selection(ref)), ...(effort && { reasoningEffort: String(effort) }) });
       return state().settings.routineModel ?? null;
     },
+    /** The Default subagents model: `ref` sets it (with a thinking level, `effort`), null clears it, nothing reads it. */
+    "models.subagents": async ([ref, effort]) => {
+      if (ref === null || ref === "") await workspace.setModel("subagents", null, null);
+      else if (ref !== undefined) await workspace.setModel("subagents", null, { ...(await selection(ref)), ...(effort && { reasoningEffort: String(effort) }) });
+      return state().settings.subagentModel ?? null;
+    },
 
     // ── Chat ─────────────────────────────────────────────────────────────────────────────────
     async "chat.main"([ref]) {

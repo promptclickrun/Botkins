@@ -1937,7 +1937,7 @@ declare global {
       profileMarkMigrationPrompted(): Promise<ProfileState>;
       models(): Promise<ModelInfo[]>;
       setModel(
-        scope: "global" | "routines" | "bot" | "chat",
+        scope: "global" | "routines" | "subagents" | "bot" | "chat",
         id: string | null,
         value: ModelChoice | null,
         fastMode?: FastMode | null,
@@ -3673,6 +3673,8 @@ export type Preferences = {
   model: ModelChoice;
   /** The Default routines model: routines without their own use it before their bot's (desktop/workspace.mjs, effectiveModel). */
   routineModel?: ModelChoice;
+  /** The Default subagents model ("subagent-models-v1"): a subagent uses it when its bot names no model, before the parent chat's. */
+  subagentModel?: ModelChoice;
   appearance: Appearance;
   completionPosition?: import("./chatDisplay").ChatDisplay["completionPosition"];
   /** What selecting a bot does on this device: open Main chat (the usual), its latest chat, or a new one. */

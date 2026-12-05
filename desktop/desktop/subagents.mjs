@@ -23,6 +23,11 @@ import { turnLive } from "./child-work.mjs";
 export const SUBAGENT_TYPE = "botkins-subagent";
 export const MAX_SUBAGENTS = 16;
 export const MAX_PARALLEL = 8;
+/**
+ * Says that setModel takes the scope "subagents": the Default subagents model
+ * (`settings.subagentModel`), which a subagent runs on when its caller names no model.
+ */
+export const SUBAGENT_MODELS = "subagent-models-v1";
 const TASK_MAX = 16000;
 const RESULT_MAX = 32000;
 const LABEL_MAX = 80;
@@ -86,6 +91,18 @@ export class Subagents {
     this.runs = new Map();
   }
 
+  /** The Default subagents model when it is set and still offered, else undefined (the parent chat's model). */
+  async defaultModel() {
+    const chosen = this.ws.state.settings.subagentModel;
+    if (!chosen?.model) return undefined;
+    try {
+      return validateSelection(await this.ws.models(), chosen);
+    } catch {
+      // A default whose provider was switched off since: the parent's model, as with none set.
+      return undefined;
+    }
+  }
+
   /** Prompt guidance shown to top-level turns when host subagents are available. */
   brief(chat, run) {
     // A panel's chat never has the subagent tools; another chat has them on every turn (tools below).
@@ -93,7 +110,9 @@ export class Subagents {
     return (
       "\n\n## Subagents\n" +
       "subagent_run hands a focused task to an isolated worker (`tasks` runs up to 8 in parallel; `async: true` runs it in the background for subagent_status, subagent_wait and subagent_stop). " +
-      "It runs on your model unless you pass `model`: any model of any provider switched on here (\"provider/model\" or the model's name). Give simple or bulk work a cheaper, faster model. " +
+      (this.ws.state.settings.subagentModel?.model
+        ? "It runs on the default subagents model (" + modelName(this.ws.state.settings.subagentModel) + ") unless you pass `model`: any model of any provider switched on here (\"provider/model\" or the model's name). "
+        : "It runs on your model unless you pass `model`: any model of any provider switched on here (\"provider/model\" or the model's name). Give simple or bulk work a cheaper, faster model. ") +
       "You can finish this turn before the worker. Any result you have not collected will come back to this chat. Prefer these over your harness's own subagent tools."
     );
   }
@@ -138,7 +157,7 @@ export class Subagents {
           properties: {
             task: { type: "string", description: "Task prompt for a single subagent." },
             label: { type: "string", description: "Short label shown in Activity (2-5 words)." },
-            model: { type: "string", description: "Optional model for this worker, from any provider switched on here (e.g. 'gemini-4-neon' or 'openrouter/qwen/qwen3-coder'). Defaults to the current chat model. Pick a cheaper model for simple work." },
+            model: { type: "string", description: "Optional model for this worker, from any provider switched on here (e.g. 'gemini-4-neon' or 'openrouter/qwen/qwen3-coder'). Defaults to the default subagents model when one is set, else the current chat model. Pick a cheaper model for simple work." },
             cwd: { type: "string", description: "Optional working directory for the subagent." },
             readonly: { type: "boolean", description: "When true, instructs the subagent to only inspect/read and make no modifications." },
             expecting: { type: "string", description: "Expected output shape (e.g. 'one-line summary', 'JSON list')." },
@@ -258,7 +277,8 @@ export class Subagents {
       if (!body) throw new Error(`Subagent #${i + 1} is missing a non-empty task.`);
       if (body.length > TASK_MAX) throw new Error(`Keep each subagent task under ${TASK_MAX.toLocaleString("en-US")} characters.`);
       const label = cleanLine(item.label, LABEL_MAX) || (isBatch ? `Subagent ${i + 1}` : "Subagent");
-      const modelOverride = await resolveSubagentModel(this.ws, item.model);
+      // A named model wins; without one the Default subagents model, then the parent chat's (effectiveModel).
+      const modelOverride = (await resolveSubagentModel(this.ws, item.model)) ?? (await this.defaultModel());
       const folderOverride = resolveSubagentFolder(this.ws, chat, item.cwd);
       prepared.push({
         body,
