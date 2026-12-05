@@ -16,6 +16,7 @@ import { keep, readKept } from "@/state/keep";
 import { AppState, Platform } from "react-native";
 import { create } from "zustand";
 import { Activities } from "../../modules/botkins-activity";
+import { count } from "./ledger";
 import { lookOf } from "@/data/botLook";
 import { type Pairing, pushKeyOf } from "@/link/client";
 import type { ActivityState, PushPrefs, RunSummary } from "@/link/types";
@@ -536,6 +537,7 @@ async function followActivities() {
     } else over.delete(chatId);
     if (same(shown.get(chatId), state)) continue;
     shown.set(chatId, state);
+    count("liveActivityUpdates");
     void Activities.update(chatId, state).catch(() => {});
   }
 }
@@ -624,6 +626,7 @@ async function followCards(previews: boolean, mode: "all" | "bots") {
     }
     if (drawn.get(key) === text) continue;
     drawn.set(key, text);
+    count("liveActivityUpdates");
     await Activities.updateCard(key, JSON.stringify(card.state), card.detail && JSON.stringify(card.detail), host, card.relevance).catch(() => {});
   }
 }

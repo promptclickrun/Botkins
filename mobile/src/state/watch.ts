@@ -2,6 +2,7 @@
 // (Settings › Apple Watch) and the recent sessions of every visible Botkin. It reads
 // only one bounded chat page and never registers that page as a visible iPhone chat.
 import { WatchCompanion } from "../../modules/botkins-watch";
+import { count } from "./ledger";
 import { chatForTap } from "@/features/chat/habits";
 import { chatActivity } from "./sessionActivity";
 import type { ChatSummary } from "@/link/types";
@@ -127,6 +128,7 @@ function publish(durable = true) {
   const snapshot = { ...pending, revision };
   const json = encodeWatchSnapshot(snapshot);
   sentSignature = signature;
+  count("watchSnapshots");
   const delivery = !durable && WatchCompanion.updateProgress ? WatchCompanion.updateProgress(json) : WatchCompanion.update(json);
   void delivery.catch(() => {});
 }

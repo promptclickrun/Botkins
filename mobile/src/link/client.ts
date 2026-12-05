@@ -2,7 +2,7 @@
 // It pairs with a computer, opens encrypted sessions, makes calls, and follows the computer's
 // state by polling or receiving sealed relay updates. Nothing here depends on React Native, so the same
 // code runs in the tests.
-import { type ResourceHandle, trackResource } from "../state/ledger";
+import { count, measure, type ResourceHandle, trackResource } from "../state/ledger";
 import { agree, b64u, box, cleanCode, concat, fromUtf8, hkdf, INFO, newKeyPair, open, randomBytes, seal, pushNonce, seqBytes, seqNonce, unb64u, unbox, utf8 } from "./crypto";
 import type { PairTarget } from "./pairing";
 import type { ProfileHost } from "./profile";
@@ -924,7 +924,10 @@ export class LinkClient {
           const aad = "push:" + session.id + ":" + seq + ":" + (first ? "first" : "more");
           let news: SyncNews;
           try {
-            news = JSON.parse(fromUtf8(open(session.toPhone, pushNonce(counter), part.subarray(8), aad)));
+            count("linkMessages");
+            count("linkBytes", part.length);
+            const plain = measure("decryptMs", () => open(session.toPhone, pushNonce(counter), part.subarray(8), aad));
+            news = measure("parseMs", () => JSON.parse(fromUtf8(plain)));
           } catch {
             throw new Retry();
           }
@@ -948,7 +951,10 @@ export class LinkClient {
       return response.arrayBuffer();
     });
     const bytes = new Uint8Array(body);
-    const answer = JSON.parse(fromUtf8(open(session.toPhone, seqNonce(seq), bytes, "ok:" + session.id))) as { r?: T; e?: { message: string } };
+    count("linkMessages");
+    count("linkBytes", bytes.length);
+    const plain = measure("decryptMs", () => open(session.toPhone, seqNonce(seq), bytes, "ok:" + session.id));
+    const answer = measure("parseMs", () => JSON.parse(fromUtf8(plain))) as { r?: T; e?: { message: string } };
     if (answer.e) throw new LinkError("remote", answer.e.message);
     return answer.r as T;
   }

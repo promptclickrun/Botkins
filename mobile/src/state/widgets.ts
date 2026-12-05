@@ -3,6 +3,7 @@
 // background. The native side saves it in the App Group and asks iOS to draw the widgets again.
 import { AppState } from "react-native";
 import { Activities } from "../../modules/botkins-activity";
+import { count } from "./ledger";
 import { lookOf } from "@/data/botLook";
 import { watchFaces } from "@/data/downloadedFaces";
 import { readPanels, readSpaceOnce, watchSpaceContents } from "@/features/spaces/data";
@@ -80,6 +81,8 @@ function write() {
   const next = snapshotNow();
   if (!next || !Activities?.setWidgetData || sameSnapshot(saved, next)) return;
   saved = next;
+  // Each write asks iOS to reload every widget timeline.
+  count("widgetReloads");
   void Activities.setWidgetData(JSON.stringify(next)).catch(() => {});
 }
 const pacer = createCoalescedPacer({ quietMs: WIDGET_QUIET_MS, minIntervalMs: WIDGET_MIN_INTERVAL_MS, run: write });
