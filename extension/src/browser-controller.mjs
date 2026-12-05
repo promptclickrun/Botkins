@@ -18,6 +18,7 @@
 //              in the group.
 
 import { DRIVER_VERSION } from "./dom-driver.mjs";
+import { destinationAllowed } from "./site.mjs";
 import {
   PAYMENT_IFRAME_EXACT_HOSTS,
   evaluateCardFillFrameUrl,
@@ -3000,6 +3001,16 @@ export class BrowserController {
         err.secureCode = "origin_mismatch";
         throw err;
       }
+      // A scoped workflow credential: the tab's address (and where it is going) must be on the step's list.
+      const destinations = Array.isArray(args?.destinations)
+        ? args.destinations.filter((d) => typeof d === "string" && d).slice(0, 10)
+        : null;
+      const localHttp = { allowLocalHttp: args?.allowLocalHttp === true };
+      if (destinations && (!destinationAllowed(tab.url || "", destinations, localHttp) || (tab.pendingUrl && !destinationAllowed(tab.pendingUrl, destinations, localHttp)))) {
+        const err = new Error("Refused secure fill: this page is not one of the step's allowed destinations.");
+        err.secureCode = "destination_not_allowed";
+        throw err;
+      }
 
       if (!this.hasScripting()) {
         throw new Error("Secure fill requires chrome.scripting and will not fall back to CDP.");
@@ -3016,6 +3027,7 @@ export class BrowserController {
           ...(args?.autoMap === true && { autoMap: true }),
           submit: Boolean(args?.submit),
           allowLocalHttp: args?.allowLocalHttp === true,
+          ...(destinations && { destinations }),
         },
         { frameIds: [0] },
       );
@@ -3036,6 +3048,8 @@ export class BrowserController {
         const err = new Error(
           res.code === "origin_mismatch"
             ? "Refused secure fill: tab origin does not match the approved origin."
+            : res.code === "destination_not_allowed"
+              ? "Refused secure fill: this page or its form target is not one of the step's allowed destinations."
             : res.code === "password_type_mismatch"
               ? "Refused secure fill: a password value can only be filled into a password input."
               : res.code === "type_mismatch"

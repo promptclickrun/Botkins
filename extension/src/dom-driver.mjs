@@ -3,10 +3,10 @@
 // containing other extensions' iframes (Proton Pass, 1Password, Bitwarden, Grammarly, etc.)
 // work normally.
 
-import { isSameSite } from "./site.mjs";
+import { destinationAllowed, isSameSite } from "./site.mjs";
 import { evaluateCardFillFrameUrl, isAllowedPaymentIframeHost } from "./payment-allowlist.mjs";
 
-export const DRIVER_VERSION = "0.5.0";
+export const DRIVER_VERSION = "0.6.0";
 
 const BLOCKED_IFRAME_SCHEMES = [
   "chrome-extension:",
@@ -1610,12 +1610,18 @@ export function createDomDriver(win = globalThis) {
     return String(el.tagName || "").toLowerCase();
   };
 
+  // A workflow credential a bot attached carries `destinations` (desktop/workflow-credential-destinations.mjs):
+  // for the length of one secureFill, every page it is filled on and every form target must be on that list.
+  let scopedDestinations = null;
+  let scopedLocalHttp = false;
+
   function isSameSiteSubmitDestination(rawAttr, targetDoc, expectedOrigin) {
     try {
       const trimmed = rawAttr === null || rawAttr === undefined ? "" : String(rawAttr).trim();
       const docUrl = targetDoc?.URL || "";
       // Per HTML, a missing or empty action/formaction submits to the document URL (not <base href>).
       const resolvedUrl = trimmed ? new URL(trimmed, targetDoc?.baseURI || docUrl) : new URL(docUrl);
+      if (scopedDestinations && !destinationAllowed(resolvedUrl, scopedDestinations, { allowLocalHttp: scopedLocalHttp })) return false;
       return isSameSite(resolvedUrl, expectedOrigin);
     } catch {
       return false;
@@ -1744,6 +1750,19 @@ export function createDomDriver(win = globalThis) {
     const expectedOrigin = String(opts.origin || "").trim();
     const allowLocalHttp = opts.allowLocalHttp === true;
     const resolved = [];
+    scopedDestinations = Array.isArray(opts.destinations) ? opts.destinations.filter((d) => typeof d === "string") : null;
+    scopedLocalHttp = allowLocalHttp;
+    // The live page (and the top page) must be on the step's list, not only on the approved origin.
+    const scopedPageOk = () => {
+      if (!scopedDestinations) return true;
+      try {
+        if (!destinationAllowed(String(win.location.href), scopedDestinations, { allowLocalHttp })) return false;
+        if (win !== win.top && !destinationAllowed(String(win.top.location.href), scopedDestinations, { allowLocalHttp })) return false;
+        return true;
+      } catch {
+        return false;
+      }
+    };
     try {
       if (!expectedOrigin || !secureFrameOriginOk(expectedOrigin, allowLocalHttp)) {
         return {
@@ -1751,6 +1770,9 @@ export function createDomDriver(win = globalThis) {
           code: "origin_mismatch",
           error: "Tab origin does not match the approved origin.",
         };
+      }
+      if (!scopedPageOk()) {
+        return { ok: false, code: "destination_not_allowed", error: "This page is not one of the step's allowed destinations." };
       }
 
       const doc = win.document;
@@ -2030,6 +2052,23 @@ export function createDomDriver(win = globalThis) {
           error: "Tab origin changed before filling.",
         };
       }
+      // A scoped credential: the page, each field's own document and each field's form target must all be on
+      // the step's list before any value is written, so nothing is typed into a page that could post it elsewhere.
+      if (scopedDestinations) {
+        if (!scopedPageOk()) {
+          return { ok: false, code: "destination_not_allowed", error: "This page is not one of the step's allowed destinations." };
+        }
+        for (const item of resolved) {
+          let docUrl = "";
+          try {
+            docUrl = String(item.ownerDoc?.URL || "");
+          } catch {}
+          const blankChild = docUrl === "about:blank" || docUrl === "about:srcdoc";
+          if ((!blankChild && !destinationAllowed(docUrl, scopedDestinations, { allowLocalHttp })) || !secureSubmitDestinationOk(item.el, expectedOrigin)) {
+            return { ok: false, code: "destination_not_allowed", error: "A field's page or form target is not one of the step's allowed destinations." };
+          }
+        }
+      }
 
       const filled = [];
       for (const item of resolved) {
@@ -2086,7 +2125,7 @@ export function createDomDriver(win = globalThis) {
       let submitRefused = "";
       if (opts.submit === true && resolved.length > 0) {
         const lastEl = resolved[resolved.length - 1].el;
-        if (!secureFrameOriginOk(expectedOrigin, allowLocalHttp)) {
+        if (!secureFrameOriginOk(expectedOrigin, allowLocalHttp) || !scopedPageOk()) {
           submitRefused = "origin_changed";
         } else if (!resolved.every((item) => secureSubmitDestinationOk(item.el, expectedOrigin))) {
           submitRefused = "cross_site_action";
@@ -2108,6 +2147,8 @@ export function createDomDriver(win = globalThis) {
         ...(stepHint && { stepHint }),
       };
     } finally {
+      scopedDestinations = null;
+      scopedLocalHttp = false;
       for (const item of resolved) {
         item.value = "";
         item.el = null;

@@ -863,7 +863,7 @@ test("bot workflow_create with credentials raises a review card with real names,
   assert.match(card.detail, /Look up item/);
   assert.match(card.detail, /Runs as: Pip/);
   assert.match(card.detail, /Sample API Key \(api-key, Botkins Vault\)/);
-  assert.match(card.detail, /only to api\.example\.com/);
+  assert.match(card.detail, /only to api\.example\.com \(HTTPS requests, and logins or forms/);
   assert.match(card.detail, /manual "Start" \(t1\)/);
   assert.match(card.detail, /Look up the item status on the example API\.\nReply with the status\./);
   assert.ok(!card.detail.includes(SAMPLE_SECRET));
@@ -1074,7 +1074,7 @@ test("workflow use_credential refuses a destination outside the step's list and 
     assert.equal(audit.credentialName, "Sample API Key");
     assert.match(audit.reason, /allowed destinations/);
   }
-  await assert.rejects(() => use(pinnedId, "/usr/bin/curl", "env_exec"), /only for direct HTTPS/i);
+  await assert.rejects(() => use(pinnedId, "/usr/bin/curl", "env_exec"), /HTTPS requests and browser page fills/i);
   assert.equal(sent.length, 2, "no refused call reached the network");
 
   // Owner-attached without destinations: any HTTPS host, as before
@@ -1099,15 +1099,17 @@ test("cleanWorkflowCredentials keeps destinations metadata only, and an empty pi
 // 7. Review boundaries (Sentinel #604): browser fills, step settings, signing secrets, shown scope
 // ---------------------------------------------------------------------------
 
-test("a scoped workflow credential refuses every page fill before reading the credential, even to a listed host", async (t) => {
+test("a scoped workflow credential page-fills through the extension with the step's list, and is refused off the list, on the built-in browser, or before any read", async (t) => {
   const dir = tmp(t);
   const creds = new Credentials({ dir, ...plainVault(), searchPath: [] });
   const grants = new CredentialGrants({ file: join(dir, "grants.json"), rateLimitPerMinute: 50 });
-  const id = await creds.save({ name: "Sample Login", kind: "login", username: "u@example.com", value: "SAMPLE_LOGIN_CANARY_1!" });
+  const secret = "SAMPLE_LOGIN_CANARY_1!";
+  const id = await creds.save({ name: "Sample Login", kind: "login", username: "u@example.com", value: secret });
   let reads = 0;
   const realResolve = creds.resolveEntry.bind(creds);
   creds.resolveEntry = async (x) => (reads++, realResolve(x));
   const fills = [];
+  let devices = [{ id: "dev-1", name: "Chrome", connected: true, enabled: true }];
   const task = { id: "t-fill", stopped: false, ended: false };
   const chat = { id: "c-fill" };
   const fakeWs = {
@@ -1118,29 +1120,65 @@ test("a scoped workflow credential refuses every page fill before reading the cr
     interactions: { request: async () => ({ action: "approve" }) },
   };
   const browserTools = {
-    devices: () => [{ id: "dev-1", name: "Chrome", connected: true, enabled: true }],
-    call: async () => ({ tabs: [{ id: 7, title: "Sign in", url: "https://login.example.com/signin" }] }),
-    secureFill: async (_d, payload) => (fills.push(payload), { filled: payload.fields.map((f) => f.key), missing: [] }),
+    devices: () => devices,
+    call: async () => ({ tabs: [{ id: 7, title: "Sign in", url: "https://login.example.com/app/signin" }] }),
+    secureFill: async (deviceId, payload) => (fills.push({ deviceId, ...payload, fields: payload.fields.map((f) => f.key) }), { filled: payload.fields.map((f) => f.key), missing: [] }),
   };
-  const si = new SecureInputs(fakeWs, async () => {}, { credentials: () => creds, credentialGrants: grants, browserTools });
+  const si = new SecureInputs(fakeWs, performSecureUse, { credentials: () => creds, credentialGrants: grants, browserTools });
   const run = {
     id: "r-fill",
     workflowRunId: "wfr-fill",
     workflowNodeId: "s1",
-    workflowCredentials: [{ id, name: "Sample Login", source: "vault", kind: "login", destinations: ["login.example.com"] }],
+    workflowCredentials: [{ id, name: "Sample Login", source: "vault", kind: "login", destinations: ["https://login.example.com/app"] }],
   };
   const use = new Map(si.tools({ id: "pip", name: "Pip" }, chat, run, task).map((x) => [x.name, x.handler])).get("use_credential");
+
+  // Allowed: a page fill (and fill + submit) on a listed page goes to the extension, with the list for the page to enforce.
   for (const operation of ["page_fill", "page_fill_submit", "extension_fill"]) {
-    await assert.rejects(
-      () => use({ credentialId: id, operation, destination: "https://login.example.com/signin", tabId: 7 }),
-      /only for direct HTTPS/i,
-      operation,
-    );
-    const audit = grants.audit({ workflowRunId: "wfr-fill", limit: 1 })[0];
-    assert.equal(audit.outcome, "denied");
+    const res = JSON.parse(await use({ credentialId: id, operation, destination: "https://login.example.com/app/signin", tabId: 7 }));
+    assert.equal(res.applied, true, operation);
   }
-  assert.equal(reads, 0, "no credential metadata was read for a refused fill");
-  assert.equal(fills.length, 0);
+  assert.equal(fills.length, 3);
+  for (const fill of fills) {
+    assert.equal(fill.deviceId, "dev-1");
+    assert.deepEqual(fill.destinations, ["https://login.example.com/app"]);
+  }
+
+  // Refused before any read: an unlisted page on the same origin, and another site.
+  const readsBefore = reads;
+  for (const destination of ["https://login.example.com/other", "https://attacker.example.net/app/signin"]) {
+    await assert.rejects(() => use({ credentialId: id, operation: "page_fill", destination, tabId: 7 }), /allowed destinations/i, destination);
+    assert.equal(grants.audit({ workflowRunId: "wfr-fill", limit: 1 })[0].outcome, "denied");
+  }
+  await assert.rejects(() => use({ credentialId: id, operation: "env_exec", destination: "/usr/bin/true" }), /HTTPS requests and browser page fills/i);
+  assert.equal(reads, readsBefore, "no credential metadata was read for a refused use");
+
+  // The built-in browser (which only checks the origin) never fills a scoped credential: workflow turns
+  // don't get it at all, and a scoped fill needs a paired extension even when nothing else is open.
+  devices = [{ id: "native", name: "Built-in", kind: "native", connected: true, enabled: true }];
+  await assert.rejects(
+    () => use({ credentialId: id, operation: "page_fill", destination: "https://login.example.com/app/signin", tabId: 7 }),
+    /No connected browser|Botkins extension/i,
+  );
+  devices = [];
+  await assert.rejects(
+    () => use({ credentialId: id, operation: "page_fill", destination: "https://login.example.com/app/signin" }),
+    /Botkins extension|Open the target page/i,
+  );
+  assert.equal(fills.length, 3);
+  assert.ok(!JSON.stringify(grants.audit()).includes(secret));
+});
+
+test("the host refuses a scoped fill to a browser extension too old to enforce destinations in the page", async () => {
+  const { BrowserTools } = await import("../desktop/link/browser.mjs");
+  const fake = Object.create(BrowserTools.prototype);
+  const device = { id: "dev-old", kind: "browser", browser: { enabled: true, version: "0.2.0" } };
+  fake.enabledDevices = () => [device];
+  fake.isLive = () => true;
+  fake.pending = new Map();
+  const payload = { tabId: 1, origin: "https://login.example.com", fields: [{ key: "password", kind: "password", value: "x-secret-1" }], destinations: ["login.example.com"] };
+  await assert.rejects(() => fake.secureFill("dev-old", payload), /too old/i);
+  assert.equal(fake.pending.size, 0, "nothing was queued for the old extension");
 });
 
 test("changing a credentialed step's outputFields, outputKey or label needs a card that shows before and after", async (t) => {

@@ -1129,6 +1129,86 @@ test(
 );
 
 test(
+  "secureFill with a workflow step's destinations fills only on a listed page whose form targets are all listed, and writes nothing otherwise",
+  { skip: !chromeBin ? "No Chromium/Chrome binary available on this host" : false },
+  async () => {
+    const driverCode = readFileSync(driverBundlePath, "utf8");
+    const page = (action) => `<!doctype html><html><body>
+      <form id="f" method="post"${action === null ? "" : ` action="${action}"`}>
+        <input id="pw" name="password" type="password" value="">
+        <button id="go" type="submit">Sign In</button>
+      </form>
+      <script>
+        window.__submits = 0;
+        document.getElementById("f").addEventListener("submit", (e) => { e.preventDefault(); window.__submits++; });
+      </script>
+    </body></html>`;
+    const pages = {
+      "/app/login": page(null),
+      "/app/login-to-session": page("/app/session"),
+      "/app/login-to-sibling": page("/other/collect"),
+      "/other/login": page(null),
+    };
+    const server = http.createServer((req, res) => {
+      const path = (req.url || "/").split("?")[0];
+      if (!Object.hasOwn(pages, path)) {
+        res.writeHead(404);
+        res.end("Not found");
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(pages[path]);
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const destinations = [`${origin}/app/`];
+    const browser = await launchChromium(chromeBin);
+    const dummySecret = "dummy-test-pass-002";
+
+    async function fillOn(path, submit) {
+      await browser.navigate(`${origin}${path}`);
+      const frameTree = await browser.cdp.send("Page.getFrameTree");
+      const isolated = await browser.cdp.send("Page.createIsolatedWorld", {
+        frameId: frameTree.frameTree.frame.id,
+        worldName: `botkins-scoped-${path}`,
+      });
+      const contextId = isolated.executionContextId;
+      await browser.cdp.evalInContext(driverCode, { contextId });
+      const payload = { origin, allowLocalHttp: true, submit, destinations, fields: [{ key: "password", kind: "password", value: dummySecret }] };
+      const res = await browser.cdp.evalInContext(`window.__botkinsDomDriver.dispatch("secureFill", ${JSON.stringify(payload)})`, { contextId });
+      const pw = await browser.cdp.evalInContext(`document.getElementById("pw").value`);
+      const submits = await browser.cdp.evalInContext(`window.__submits`);
+      return { res, pw, submits };
+    }
+
+    try {
+      for (const path of ["/app/login", "/app/login-to-session"]) {
+        const ok = await fillOn(path, true);
+        assert.equal(ok.res.ok, true, path);
+        assert.deepEqual(ok.res.filled, ["password"]);
+        assert.equal(ok.res.submitted, true, path);
+        assert.equal(ok.submits, 1);
+        assert.equal(ok.pw, dummySecret);
+      }
+      // A same-origin page outside the list, and a listed page whose form posts outside the list: nothing is written.
+      for (const path of ["/other/login", "/app/login-to-sibling"]) {
+        const refused = await fillOn(path, true);
+        assert.equal(refused.res.ok, false, path);
+        assert.equal(refused.res.code, "destination_not_allowed", path);
+        assert.equal(refused.pw, "", `${path} must not receive the secret`);
+        assert.equal(refused.submits, 0);
+        assert.ok(!JSON.stringify(refused.res).includes(dummySecret));
+      }
+      // Without destinations (an owner's attachment) the same-origin page fills as before.
+      await browser.navigate(`${origin}/other/login`);
+    } finally {
+      await browser.close();
+      server.close();
+    }
+  },
+);
+
+test(
   "secureFill fills payment-card & id-card inputs (including <select> expiry/state and <input type=date>) and redacts card/ID numbers in snapshots",
   { skip: !chromeBin ? "No Chromium/Chrome binary available on this host" : false },
   async () => {
