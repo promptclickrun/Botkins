@@ -153,6 +153,7 @@ const INHERIT_LABELS = {
   bot: "Use the global default",
   chat: "Use the bot's default",
   routine: "Use the routines default",
+  message: "Use the agent's default",
 } as const;
 
 /**
@@ -174,7 +175,8 @@ export default function ModelPicker({
   onChange,
   openProviders,
 }: {
-  scope: "global" | "routines" | "subagents" | "bot" | "chat" | "routine";
+  /** "message": the model for one message in a project chat, held like a routine's and given by `onChange`. */
+  scope: "global" | "routines" | "subagents" | "bot" | "chat" | "routine" | "message";
   id: string | null;
   value?: ModelChoice;
   inherited?: ModelChoice;
@@ -189,7 +191,7 @@ export default function ModelPicker({
   /** Opens Settings › Model providers. Without it the picker names the providers but offers no link. */
   openProviders?: () => void;
 }) {
-  const held = scope === "routine";
+  const held = scope === "routine" || scope === "message";
   const catalog = useModelCatalog();
   const { providers } = useProviders();
   // What is left of each provider's plan, for the line under its name.
@@ -694,7 +696,7 @@ export default function ModelPicker({
                     const next = fastFlip(
                       effectiveSpeed,
                       speedSettings.inherited,
-                      scope === "routine" || scope === "subagents" ? "routines" : scope,
+                      scope === "routine" || scope === "subagents" || scope === "message" ? "routines" : scope,
                       preferredFast,
                     );
                     setSpeedEdit(next);
@@ -724,6 +726,13 @@ export default function ModelPicker({
             Reload
           </button>
         </p>
+      )}
+      {scope === "message" && done && (
+        <div className="model-save">
+          <Button type="button" variant="filled" className="lg-compact" onClick={done}>
+            Done
+          </Button>
+        </div>
       )}
       {!empty && !held && (
         <div className="model-save">

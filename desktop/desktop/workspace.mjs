@@ -137,6 +137,8 @@ import {
   isGroup,
   markSeen,
   memberSessionId,
+  projectChatInstructions,
+  projectResponder,
   responders,
 } from "./groups.mjs";
 import { Apps } from "./apps.mjs";
@@ -243,6 +245,24 @@ const unsaved = new Set();
 let exitHooked = false;
 
 /** One message that holds a batch (`all`, the first message among them), prefixed so the model reads every one. */
+/**
+ * The agent a person picked for one message in a project chat: `{ botId, model? }`. The model is a model
+ * choice (`ModelChoice`), checked against the catalog when the agent's turn starts. Returns undefined for none.
+ */
+export function projectAgentChoice(value) {
+  if (value == null) return undefined;
+  if (typeof value !== "object" || Array.isArray(value) || typeof value.botId !== "string" || !value.botId || value.botId.length > 256)
+    throw new Error("Choose the agent for this message.");
+  const model = value.model;
+  if (model != null && (typeof model !== "object" || Array.isArray(model) || typeof model.model !== "string" || !model.model))
+    throw new Error("Choose a model for this message, or none.");
+  const keep = (key) => typeof model?.[key] === "string" && model[key] && model[key].length <= 200 ? { [key]: model[key] } : {};
+  return {
+    botId: value.botId,
+    ...(model && { model: { model: model.model.slice(0, 200), ...keep("provider"), ...keep("source"), ...keep("reasoningEffort") } }),
+  };
+}
+
 function mergeMessages(first, all) {
   const attachments = [...new Map(all.flatMap((each) => each.attachments).map((a) => [a.path, a])).values()];
   return {
@@ -1287,7 +1307,7 @@ export class Workspace {
   }
   send(chatId, text, options = {}) {
     if (this.closing) throw new Error("Botkins is closing");
-    const { attachments: files, quote: rawQuote, mentions: rawMentions, voiceId, clientMessageId, author, from, also: rawAlso, proactiveCheck, merged: rawMerged, allowScript, keepTitle, ...context } = options;
+    const { attachments: files, quote: rawQuote, mentions: rawMentions, voiceId, clientMessageId, author, from, also: rawAlso, proactiveCheck, merged: rawMerged, allowScript, keepTitle, agent: rawAgent, ...context } = options;
     // People whose limits apply to this turn beside the chat's maker and the message's writer:
     // someone else wrote text that runs in it (a routine's prompt on a panel that another person
     // refreshes). Members only: the owner narrows nothing.
@@ -1318,6 +1338,9 @@ export class Workspace {
       throw new Error("Chat unavailable or already working");
     // Reactions waiting for their turn are seen with this message's turn instead.
     this.reactionTurns?.forget(chatId);
+    // A project's own chat: the agent the person picked for this message, and its model (desktop/projects.mjs).
+    const agent = chat.projectChat ? projectAgentChoice(rawAgent) : undefined;
+    if (agent) this.projects.projectAgent(chat, agent.botId);
     const bot = this.state.bots.find((b) => b.id === chat.botId);
     // A chat in a project refuses new turns when one of its bots lost access (desktop/access.mjs).
     this.access.assertChat(chat, this.projects.botsOf(chat));
@@ -1361,6 +1384,7 @@ export class Workspace {
       // Anything else that starts a turn (a proactive offer, a space or a panel asking, a retry by a program, the voice desk, a routine's follow-up) treats "/name" as the ordinary text it is.
       ...(allowScript === true && { allowScript: true }),
       title: context.title || prompt.slice(0, 100),
+      ...(agent && { agent }),
       time: chat.time,
       status: "Working",
       detail: "",
@@ -1382,7 +1406,9 @@ export class Workspace {
       ...(attachments.length && { attachments }),
       ...(quote && { quote }),
       ...(refs.list.length && { mentions: refs.list, context: refs.context }),
+      ...(agent && { agent }),
     }, voiceId);
+    if (agent) chat.lastAgent = agent.botId;
     if (!context.panelId && context.scheduleId == null && !proactiveCheck && !context.reaction) {
       this.recordHumanMentions(chat, prompt, { senderId: author?.memberId ?? "owner", senderName: author?.name });
     }
@@ -1503,7 +1529,7 @@ export class Workspace {
       if (typed) Object.assign(task, { script: true, typedScript: typed });
     }
     // A group chat names its first speaker at once, so the UI never shows a nameless typing row.
-    if (isGroup(chat)) task.speaker = responders(chat, this.state.bots, prompt)[0]?.id;
+    if (isGroup(chat)) task.speaker = this.speakersOf(chat, prompt, run)[0]?.id;
     // A new turn counts the plugins' blocks again from none. A recovery or a retry of the same turn comes through here
     // too (recovering is true), and it goes on with the count it had.
     if (!recovering) this.plugins.turnStarted?.(chatId);
@@ -1543,6 +1569,7 @@ export class Workspace {
       // Checked now so a bad mention is refused at once, and again when the message is sent.
       ...(this.mentions.resolve(chat, options.mentions, options.author).list.length && { mentions: options.mentions }),
       ...(options.author && { author: options.author }),
+      ...(chat.projectChat && options.agent && { agent: projectAgentChoice(options.agent) }),
     };
     const list = this.queues.get(chat.id) ?? [];
     if (list.filter((q) => !q.taskReviewId).length >= 20) throw new Error("Up to 20 messages can wait at once.");
@@ -1682,6 +1709,7 @@ export class Workspace {
         ...(next.allowScript === true && !rest.length && { allowScript: true }),
         voiceId: next.voiceId,
         clientMessageId: next.clientMessageId,
+        ...(next.agent && { agent: next.agent }),
         ...(rest.length && { merged: rest }),
       }).catch((err) => console.error("Queued turn:", err.message));
       if (next.taskReviewId) this.tasks?.creatorReviewStarted(next.taskReviewId, chatId);
@@ -4109,10 +4137,17 @@ export class Workspace {
    * session, after reading what the others said since its last turn. Stop ends the whole turn;
    * a member that fails is recorded on the run and the others still answer.
    */
+  /** Who answers a group's message: the bots it names, or all in turn; in a project chat, the one agent picked for it. */
+  speakersOf(chat, prompt, run) {
+    if (!chat.projectChat) return responders(chat, this.state.bots, prompt);
+    const members = (chat.botIds ?? []).map((id) => this.state.bots.find((b) => b.id === id)).filter(Boolean);
+    const bot = projectResponder(chat, members, run?.agent?.botId);
+    return bot ? [bot] : [];
+  }
   async executeGroupTurn(chat, prompt, run, task) {
     const bots = this.state.bots;
     const members = chat.botIds.map((id) => bots.find((b) => b.id === id)).filter(Boolean);
-    const order = responders(chat, bots, prompt);
+    const order = this.speakersOf(chat, prompt, run);
     run.speakers = order.map((b) => b.id);
     // The / menu and side questions can't borrow a member session mid-turn.
     task.opened(null);
@@ -4319,7 +4354,9 @@ export class Workspace {
       ...(chat.channel && { channel: chat.channel }),
       messages: member.restartSession ? chat.messages : chat.messages.filter((m) => m.botId === bot.id),
       fastMode: chat.fastMode,
-      groupInstructions: groupInstructions(bot, members),
+      // In a project chat, the model the person picked for this message (else the bot's own).
+      ...(chat.projectChat && run.agent?.botId === bot.id && run.agent.model && { model: validateSelection(await this.models(), run.agent.model) }),
+      groupInstructions: chat.projectChat ? projectChatInstructions(bot, members, this.projects.projectOf(chat)) : groupInstructions(bot, members),
       // The group's project gives each member its context and to-do tools, never a folder.
       projectId: chat.projectId,
       group: true,

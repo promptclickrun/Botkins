@@ -38,6 +38,7 @@ function chatSummary(chat) {
     id: chat.id,
     botId: chat.botId,
     ...(chat.botIds && { botIds: chat.botIds }),
+    ...(chat.projectChat && { projectChat: true, ...(chat.lastAgent && { lastAgent: chat.lastAgent }) }),
     ...(chat.hostDispatch && { hostDispatch: true }),
     ...(chat.createdBy && { createdBy: chat.createdBy }),
     title: chat.title,

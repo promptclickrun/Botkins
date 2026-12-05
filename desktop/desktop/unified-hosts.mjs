@@ -692,6 +692,7 @@ const RETURNS_SCOPED_ID = new Set([
   "createProject",
   "addProject",
   "startProjectChat",
+  "projectChat",
   "spaces.create",
   "spaces.ask",
   "addTodo",

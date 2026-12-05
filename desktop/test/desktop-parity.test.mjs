@@ -114,6 +114,7 @@ test("a chat nobody wrote in is archived when it is left; every other chat is ke
   assert.equal(leftEmpty(chat(), { streams: { other: "" }, queued: { other: [{}], c: [] } }), true);
   // Not an ordinary conversation, or one the person set something on.
   assert.equal(leftEmpty(chat({ panelId: "panel" }), idle), false, "a panel's chat");
+  assert.equal(leftEmpty(chat({ projectChat: true, projectId: "p1" }), idle), false, "a project's own chat");
   assert.equal(leftEmpty(chat({ schedules: [{ id: 1, routine: true }] }), idle), false, "a routine's chat");
   assert.equal(leftEmpty(chat({ schedules: [{ id: 1 }] }), idle), false, "a chat with a schedule");
   assert.equal(leftEmpty(chat({ pinned: true }), idle), false);

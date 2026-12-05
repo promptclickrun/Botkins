@@ -90,6 +90,7 @@ const POLICY = {
   warmChat: ["agents", "chat"],
   setChatProject: "owner",
   startProjectChat: "owner",
+  projectChat: "owner",
   send: ["agents", "chat"],
   recordVoiceLine: ["agents", "chat"],
   stop: ["agents", "chat"],

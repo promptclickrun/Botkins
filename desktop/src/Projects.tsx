@@ -56,7 +56,8 @@ const COLORS: ProjectColor[] = ["coral", "amber", "green", "teal", "blue", "viol
 const clean = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
 const plural = (n: number, one: string, many = one + "s") => n + " " + (n === 1 ? one : many);
 
-export type ProjectsTarget = { projectId?: string; n: number };
+/** `details` opens the project's full page at that section; without it a project opens in its workspace, when the computer has one ("project-chat-v1"). */
+export type ProjectsTarget = { projectId?: string; details?: Section; n: number };
 
 /** Projects by name. */
 export function sortedProjects(state: State) {
@@ -73,10 +74,13 @@ export default function Projects({
   botPage,
   openSpace,
   openNew,
+  openProjectChat,
   fail,
 }: {
   state: State;
   target: ProjectsTarget;
+  /** Opens a project's own chat in its workspace ("project-chat-v1"). Without it a project opens on its page. */
+  openProjectChat?: (projectId: string) => void;
   actions: PageActions;
   /** Work's tabs and tools, shown above the list of projects. */
   work: WorkNav;
@@ -88,7 +92,13 @@ export default function Projects({
   openNew: (chatId: string) => void;
   fail: (e: unknown) => void;
 }) {
-  const [selected, setSelected] = useState(target.projectId ?? "");
+  // A project opens in its workspace when the computer has one; its full page is one step further (`details`).
+  const workspace = !!openProjectChat;
+  const [selected, setSelected] = useState(target.projectId && (target.details || !workspace) ? target.projectId : "");
+  useEffect(() => {
+    if (target.projectId && !target.details && workspace) openProjectChat(target.projectId);
+  }, []);
+  const choose = (id: string) => (workspace ? openProjectChat(id) : setSelected(id));
   const [creating, setCreating] = useState(false);
   const project = state.projects?.find((p) => p.id === selected);
   const projects = sortedProjects(state);
@@ -99,7 +109,9 @@ export default function Projects({
           key={project.id}
           state={state}
           project={project}
+          initial={target.projectId === project.id ? target.details : undefined}
           back={() => setSelected("")}
+          openProjectChat={workspace ? () => openProjectChat(project.id) : undefined}
           actions={actions}
           openChat={openChat}
           openTask={openTask}
@@ -132,7 +144,7 @@ export default function Projects({
               <ul className="edit-list project-list group">
                 {projects.map((p) => (
                   <li key={p.id} className="link-row">
-                    <ProjectRow state={state} project={p} open={() => setSelected(p.id)} />
+                    <ProjectRow state={state} project={p} open={() => choose(p.id)} />
                   </li>
                 ))}
               </ul>
@@ -146,7 +158,7 @@ export default function Projects({
           close={() => setCreating(false)}
           created={(id) => {
             setCreating(false);
-            setSelected(id);
+            choose(id);
           }}
         />
       )}
@@ -157,7 +169,7 @@ export default function Projects({
 function ProjectRow({ state, project: p, open }: { state: State; project: Project; open: () => void }) {
   const todo = p.todos.filter((t) => !t.done).length;
   // As the project's own page counts them: an archived chat is not listed there.
-  const chats = state.chats.filter((c) => c.projectId === p.id && !c.archived).length;
+  const chats = state.chats.filter((c) => c.projectId === p.id && !c.archived && !c.projectChat).length;
   const panels = state.panels.filter((x) => x.projectId === p.id).length;
   return (
     <button className="record-row" onClick={open}>
@@ -250,11 +262,13 @@ function NewProjectDialog({
   );
 }
 
-type Section = "jobs" | "overview" | "tasks" | "chats" | "panels" | "todos" | "artifacts" | "access" | "changes";
+export type Section = "jobs" | "overview" | "tasks" | "chats" | "panels" | "todos" | "artifacts" | "access" | "changes";
 
 function ProjectPage({
   state,
   project,
+  initial,
+  openProjectChat,
   back,
   actions,
   openChat,
@@ -266,6 +280,10 @@ function ProjectPage({
 }: {
   state: State;
   project: Project;
+  /** The section it opens at. */
+  initial?: Section;
+  /** Back to the project's workspace ("project-chat-v1"). */
+  openProjectChat?: () => void;
   back: () => void;
   actions: PageActions;
   openChat: (id: string, messageIndex?: number) => void;
@@ -275,12 +293,13 @@ function ProjectPage({
   openNew: (chatId: string) => void;
   fail: (e: unknown) => void;
 }) {
-  // A project opens on its Jobs: the place to start work in it (src/ProjectJobs.tsx).
-  const [section, setSection] = useState<Section>("jobs");
+  // With a project chat, the chat is where work starts and this page holds the project's details: it opens on
+  // its Overview. Without one (an older computer), it opens on its Jobs (src/ProjectJobs.tsx).
+  const [section, setSection] = useState<Section>(initial ?? (openProjectChat ? "overview" : "jobs"));
   const [repo, setRepo] = useState(false);
   const [changedFiles, setChangedFiles] = useState<number | null>(null);
   const [artifactsPreview, setArtifactsPreview] = useState<Artifact[]>();
-  const chats = state.chats.filter((c) => c.projectId === project.id && !c.archived).sort((a, b) => b.time - a.time);
+  const chats = state.chats.filter((c) => c.projectId === project.id && !c.archived && !c.projectChat).sort((a, b) => b.time - a.time);
   const panels = state.panels.filter((p) => p.projectId === project.id);
   const projectTasks = (state.tasks ?? []).filter((t) => t.projectId === project.id && t.status !== "archived");
   const open = project.todos.filter((t) => !t.done).length;
@@ -330,7 +349,8 @@ function ProjectPage({
   // Overview (the name, the description and the folder) and Changes are the computer's own.
   const working = projectJobs(state, project.id).filter((c) => ["working", "setting-up", "needs-you"].includes(jobStage(state, c))).length;
   const menu: [Section, string, typeof Info, string][] = [
-    ["jobs", "Jobs", Rocket, working ? String(working) : ""],
+    // With a project chat, the jobs box steps back: worktree jobs stay here until the coordinator starts them (phase 2).
+    ...(openProjectChat ? [] : ([["jobs", "Jobs", Rocket, working ? String(working) : ""]] as [Section, string, typeof Info, string][])),
     ["overview", "Overview", Info, ""],
     ["tasks", "Tasks & Epics", CheckSquare, projectTasks.length ? String(projectTasks.length) : ""],
     ["todos", "To-do", ListTodo, open ? String(open) : ""],
@@ -339,13 +359,14 @@ function ProjectPage({
     ["panels", spaces ? "Spaces and panels" : "Panels", LayoutDashboard, panels.length + attached ? String(panels.length + attached) : ""],
     ["access", "Access", ShieldCheck, globalAccess(state) ? "All" : allowed + "/" + state.bots.length],
     ...(repo ? ([["changes", "Changes", GitCompareArrows, ""]] as [Section, string, typeof Info, string][]) : []),
+    ...(openProjectChat ? ([["jobs", "Worktree jobs", Rocket, working ? String(working) : ""]] as [Section, string, typeof Info, string][]) : []),
   ];
   return (
     <div className="project-page page-section">
       <div className="work-back">
-        <button type="button" className="link-button" onClick={back}>
+        <button type="button" className="link-button" onClick={openProjectChat ?? back}>
           <ChevronLeft size={16} aria-hidden="true" />
-          All projects
+          {openProjectChat ? "Project chat" : "All projects"}
         </button>
       </div>
       <header className="page-head project-head">
@@ -523,7 +544,7 @@ function Overview({
   useEffect(() => {
     if (!dirty) setDraft(initial);
   }, [initial]);
-  const chats = state.chats.filter((c) => c.projectId === project.id).length;
+  const chats = state.chats.filter((c) => c.projectId === project.id && !c.projectChat).length;
 
   const index = useMemo(
     () =>

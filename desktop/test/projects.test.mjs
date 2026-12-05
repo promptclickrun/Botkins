@@ -249,7 +249,7 @@ test("artifacts on a project: attach, move to the front, take off, and one that 
   assert.equal(PROJECT_ARTIFACTS, "project-artifacts-v1");
   assert.ok(CAPABILITIES.includes(PROJECT_ARTIFACTS));
   // A paired device hears of it only when the link carries all three calls.
-  const gated = new Set(["agent-template-bundles-v1", "message-reactions-v1", "project-folders-v1", "project-mode-v1", "project-clone-v1", "project-jobs-v1", "spaces-v1", "voice-history-v1", "voice-turns-v1", "market-refresh-v1", "mcp-apps-v1", "pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", "marketplace-v2-v1", "a2ui-recipes-market-v1", "script-commands-v1", "mcp-catalog-v1", "chat-title-regeneration-v1", "chat-export-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "routine-runs-v1", "workflows-v1", "claude-artifacts-v1", "channels-v1", "workspace-prune-v1", "tool-policy-v1", "payments-v1", "simulators-v1"]);
+  const gated = new Set(["agent-template-bundles-v1", "message-reactions-v1", "project-folders-v1", "project-mode-v1", "project-clone-v1", "project-jobs-v1", "project-chat-v1", "spaces-v1", "voice-history-v1", "voice-turns-v1", "market-refresh-v1", "mcp-apps-v1", "pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", "marketplace-v2-v1", "a2ui-recipes-market-v1", "script-commands-v1", "mcp-catalog-v1", "chat-title-regeneration-v1", "chat-export-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "routine-runs-v1", "workflows-v1", "claude-artifacts-v1", "channels-v1", "workspace-prune-v1", "tool-policy-v1", "payments-v1", "simulators-v1"]);
   assert.equal(linkCapabilities(new Set(["botTools"])).includes("tool-policy-v1"), false);
   assert.ok(linkCapabilities(new Set(["botTools", "setBotToolPolicy"])).includes("tool-policy-v1"));
   assert.equal(linkCapabilities(new Set(PAYMENT_METHODS.slice(1))).includes("payments-v1"), false);
@@ -265,6 +265,9 @@ test("artifacts on a project: attach, move to the front, take off, and one that 
   assert.ok(linkCapabilities(new Set(["exportChatText"])).includes("chat-export-v1"));
   assert.ok(!linkCapabilities(new Set()).includes("chat-export-v1"));
   assert.ok(linkCapabilities(new Set(["markChatsRead"])).includes("mark-chats-read-v1"));
+  // A project's own chat is advertised only when the link can open it.
+  assert.ok(!linkCapabilities(new Set()).includes("project-chat-v1"));
+  assert.ok(linkCapabilities(new Set(["projectChat"])).includes("project-chat-v1"));
   // Jobs are advertised only when the link carries every job call (desktop/jobs.mjs).
   assert.equal(linkCapabilities(new Set(JOB_CALLS.slice(1))).includes(PROJECT_JOBS), false);
   assert.ok(linkCapabilities(new Set(JOB_CALLS)).includes(PROJECT_JOBS));
