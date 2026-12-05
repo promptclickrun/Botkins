@@ -98,7 +98,7 @@ import {
 } from "./preferences.mjs";
 import { carouselOrderField, chatDisplayField } from "./link/settings-sync.mjs";
 import { backgroundField } from "./startup.mjs";
-import { DEFAULT_HARNESS, HARNESSES, Harness, harnessField } from "./harness/index.mjs";
+import { DEFAULT_HARNESS, EARLIER_DEFAULT_HARNESS, HARNESSES, Harness, harnessField } from "./harness/index.mjs";
 import { adjustContextToolTokens } from "./harness/claude-defer.mjs";
 import { friendlyModel } from "./modelnames.mjs";
 import { meterLimit } from "./modeldetails.mjs";
@@ -432,11 +432,18 @@ export class Workspace {
     if (isNew) this.state.settings.modelUnset = true;
     // The harness: one the person chose stays. One saved without `harnessPicked` was the default of
     // its time, not a choice: "copilot" was the only default before Pi (2026-11-23), so any other
-    // saved one was chosen. One not chosen follows the default (desktop/harness), which is how
-    // workspaces that were on Pi by default move to the Botkins harness (2026-12-04).
+    // saved one was chosen. Only a new workspace starts on the default (Botkins, 2026-12-04). One
+    // that already exists keeps the harness it runs, even one it only had as the default: an update
+    // never moves anyone's bots to another harness. Settings offers Botkins first instead.
     if (typeof this.state.settings.harnessPicked !== "boolean")
       this.state.settings.harnessPicked = HARNESSES.includes(savedHarness) && savedHarness !== "copilot";
-    this.state.settings.harness = this.state.settings.harnessPicked ? harnessField(savedHarness) : DEFAULT_HARNESS;
+    this.state.settings.harness = this.state.settings.harnessPicked
+      ? harnessField(savedHarness)
+      : isNew
+        ? DEFAULT_HARNESS
+        : HARNESSES.includes(savedHarness) && savedHarness !== "copilot"
+          ? savedHarness
+          : EARLIER_DEFAULT_HARNESS;
     // Staying on: a workspace from before the choice has the usual one, and a damaged one too.
     try {
       this.state.settings.background = backgroundField(this.state.settings.background);

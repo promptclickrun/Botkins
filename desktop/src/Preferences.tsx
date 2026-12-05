@@ -17,14 +17,16 @@ type Props = {
   fail: (e: unknown) => void;
 };
 
-const HARNESSES: { id: NonNullable<Values["harness"]>; name: string }[] = [
-  { id: "botkins", name: "Botkins" },
-  { id: "pi", name: "Pi" },
+type HarnessId = NonNullable<Values["harness"]>;
+// Settings shows Botkins on its own, then the rest under "Other harnesses" in this order.
+const BOTKINS_HARNESS: { id: HarnessId; name: string } = { id: "botkins", name: "Botkins" };
+const OTHER_HARNESSES: { id: HarnessId; name: string }[] = [
   { id: "provider", name: "Provider default" },
-  { id: "copilot", name: "Copilot SDK" },
+  { id: "copilot", name: "Copilot" },
+  { id: "pi", name: "Pi" },
   { id: "omp", name: "OMP" },
 ];
-const HARNESS_HELP: Record<NonNullable<Values["harness"]>, string> = {
+const HARNESS_HELP: Record<HarnessId, string> = {
   copilot: "Runs every model on the Copilot SDK with shared tools and skills.",
   provider: "Each model uses its provider's own CLI (Codex, Claude Code, Copilot SDK, OpenCode).",
   pi: "Pi runs every model on its own plan (Copilot Auto uses Copilot SDK).",
@@ -60,16 +62,34 @@ export function HarnessSettings({ settings, change, fail, setup = true, windows 
   useEffect(() => void load(), []);
   // An older computer only offers program harnesses it reports, plus the one already selected.
   const knownPrograms = new Set(programs.map((item) => item.id));
-  const options = HARNESSES.filter((option) => option.id === "botkins" || option.id === "copilot" || option.id === "provider" || knownPrograms.has(option.id) || harness === option.id);
+  const others = OTHER_HARNESSES.filter((option) => option.id === "copilot" || option.id === "provider" || knownPrograms.has(option.id) || harness === option.id);
+  const otherSelected = others.find((option) => option.id === harness);
+  // Folded unless the harness in use is one of them, so a person never has to hunt for their own choice.
+  const [othersOpen, setOthersOpen] = useState(!!otherSelected);
+  const option = ({ id, name }: { id: HarnessId; name: string }) => (
+    <label key={id} className={"harness-option" + (harness === id ? " on" : "")}>
+      <input type="radio" name="harness" value={id} checked={harness === id} onChange={() => void change({ harness: id }).catch(fail)} />
+      <span>
+        <strong>{name}</strong>
+        <small>{HARNESS_HELP[id]}</small>
+      </span>
+    </label>
+  );
   return (
     <Group title="Harness">
-      <div className={"set-row" + (options.length > 3 ? " stacked" : "")}>
+      <div className="set-row stacked">
         <div className="set-label">
-          <span className="set-name">What runs your bots</span>
-          <small>{HARNESS_HELP[harness]}</small>
+          <span className="set-name" id="harness-label">What runs your bots</span>
         </div>
-        <div className="set-control">
-          <Choices label="Harness" value={harness} options={options} onChange={(id) => void change({ harness: id }).catch(fail)} />
+        <div className="harness-list" role="radiogroup" aria-labelledby="harness-label">
+          {option(BOTKINS_HARNESS)}
+          <details className="harness-others" open={othersOpen} onToggle={(e) => setOthersOpen(e.currentTarget.open)}>
+            <summary>
+              Other harnesses
+              {otherSelected && !othersOpen && <span className="harness-in-use">{otherSelected.name} in use</span>}
+            </summary>
+            {others.map(option)}
+          </details>
         </div>
       </div>
       <div className="set-row">

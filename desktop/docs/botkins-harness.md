@@ -1,6 +1,7 @@
 # The Botkins harness
 
-The Botkins harness is Botkins' own harness and the default (`settings.harness = "botkins"`). It
+The Botkins harness is Botkins' own harness and the default for a new install (`settings.harness = "botkins"`).
+An install that already exists keeps the harness it runs; Settings offers Botkins first. It
 runs every model and plan on the Pi libraries Botkins ships (`@earendil-works/pi-coding-agent`,
 `pi-agent-core`, `pi-ai`, `pi-mcp`). It has full parity with the Pi harness. It is built so a new
 Botkins feature that needs harness support is one capability module.

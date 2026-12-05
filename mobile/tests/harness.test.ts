@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HarnessStatus } from "../src/link/types";
-import { HARNESSES, harnessChoices, harnessName, programAction } from "../src/features/settings/harnessChoices";
+import { FEATURED_HARNESS, HARNESSES, harnessChoices, harnessName, programAction } from "../src/features/settings/harnessChoices";
 
 const status = (id: string, installed: boolean): HarnessStatus => ({
   id,
@@ -14,12 +14,14 @@ const status = (id: string, installed: boolean): HarnessStatus => ({
 });
 
 test("harness choices show each program only when the computer reports it or it is selected", () => {
-  // The computer's order: Botkins (built in, the default), Pi, each provider's own, the Copilot SDK, OMP.
-  assert.deepEqual(HARNESSES.map((choice) => choice.value), ["botkins", "pi", "provider", "copilot", "omp"]);
+  // Settings' order: Botkins on its own, then "Other harnesses": Provider default, Copilot, Pi, OMP.
+  assert.deepEqual(HARNESSES.map((choice) => choice.value), ["botkins", "provider", "copilot", "pi", "omp"]);
+  assert.equal(FEATURED_HARNESS, "botkins");
   assert.deepEqual(harnessChoices("copilot", undefined).map((choice) => choice.value), ["botkins", "provider", "copilot"]);
-  assert.deepEqual(harnessChoices("copilot", [status("pi", true)]).map((choice) => choice.value), ["botkins", "pi", "provider", "copilot"]);
+  assert.deepEqual(harnessChoices("copilot", [status("pi", true)]).map((choice) => choice.value), ["botkins", "provider", "copilot", "pi"]);
   assert.deepEqual(harnessChoices("omp", []).map((choice) => choice.value), ["botkins", "provider", "copilot", "omp"]);
-  assert.deepEqual(harnessChoices("pi", []).map((choice) => choice.value), ["botkins", "pi", "provider", "copilot"]);
+  assert.deepEqual(harnessChoices("pi", []).map((choice) => choice.value), ["botkins", "provider", "copilot", "pi"]);
+  assert.equal(harnessName("copilot"), "Copilot");
   assert.equal(harnessName("botkins"), "Botkins");
   assert.equal(harnessName("omp"), "OMP");
 });
