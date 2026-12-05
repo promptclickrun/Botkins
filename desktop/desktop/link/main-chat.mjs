@@ -6,7 +6,6 @@ export function makeMainChat(botId, person = "owner") {
   return {
     id: randomUUID(), botId, ...(person !== "owner" && { createdBy: person }),
     main: true, title: "Main chat", time: 0, messages: [], established: false,
-    activeFork: "original", forks: [{ id: "original", name: "Original" }],
   };
 }
 
@@ -57,34 +56,28 @@ export function retireMainChat(chat) {
   if (!chat.titleSet) chat.title = "Earlier Main chat";
 }
 
-export function changeMainContext(chat, action, value, transcript) {
+/**
+ * Changes a Main chat's context in place. Only "reset" is left: a fork is a new chat (Workspace.forkChat),
+ * never a second conversation kept inside the Main chat. A Main chat that holds forks from before can
+ * still "switch" back to one of them, so nothing it kept is lost.
+ */
+export function changeMainContext(chat, action, value) {
   if (!chat.main) throw new Error("Choose a Main chat.");
   if (action === "reset") return clearMainContext(chat);
-  let id, next;
-  if (action === "switch") {
-    if (!chat.forks.some(fork => fork.id === value)) throw new Error("Choose a fork of this Main chat.");
-    if (value === chat.activeFork) return;
-    id = value;
-    next = chat.savedForks?.[id];
-    if (!next) throw new Error("This fork is no longer available.");
-  } else {
-    if (action !== "fork") throw new Error("Choose reset, fork or switch.");
-    if (!Number.isInteger(value) || value < 0 || value >= chat.messages.length) throw new Error("Choose a message to fork from.");
-    id = randomUUID();
-    const messages = structuredClone(chat.messages.slice(0, value + 1));
-    next = { sessionId: id, established: false, messages };
-    if (chat.compacted && messages.length >= chat.compacted.through) next.compacted = chat.compacted;
-    if (messages.length && transcript) next.forkContext = transcript(messages);
-    chat.forks.push({ id, name: "Fork " + (chat.forks.length + 1) });
-  }
+  if (action === "fork") throw new Error("A fork is a new chat now: fork from the message instead.");
+  if (action !== "switch") throw new Error("Choose reset.");
+  if (!chat.forks?.some(fork => fork.id === value)) throw new Error("Choose a fork of this Main chat.");
+  if (value === chat.activeFork) return;
+  const next = chat.savedForks?.[value];
+  if (!next) throw new Error("This fork is no longer available.");
   const held = {};
   for (const key of forkFields) {
     if (Object.hasOwn(chat, key)) held[key] = chat[key];
     delete chat[key];
   }
   (chat.savedForks ??= {})[chat.activeFork] = held;
-  delete chat.savedForks[id];
-  Object.assign(chat, next, { activeFork: id, time: Date.now() });
+  delete chat.savedForks[value];
+  Object.assign(chat, next, { activeFork: value, time: Date.now() });
 }
 
 /** Inactive transcripts stay in the workspace file. Clients get the fork picker and the active conversation. */

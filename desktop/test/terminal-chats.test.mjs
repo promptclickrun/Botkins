@@ -528,7 +528,7 @@ test("help --json lists the chats commands with usage and options, and a command
   assert.equal(by("delete").asks, "--yes");
   assert.equal(by("sections delete").asks, "--yes");
   assert.equal(by("project").asks, "--yes");
-  assert.deepEqual(by("fork").options.map((option) => option.name).sort(), ["--at", "--in-main"].sort());
+  assert.deepEqual(by("fork").options.map((option) => option.name), ["--at"]);
   assert.deepEqual(by("aside").arguments.map((argument) => argument.name), ["chat", "question"]);
   for (const command of area.commands) assert.match(command.usage, /^botkins chats /);
 });
@@ -575,12 +575,9 @@ test("the terminal opens Main chat, resets its context in place and resumes its 
   const reset = await botkins(["chats", "reset", id, "--json"]);
   assert.equal(reset.exit, 0, reset.err);
   const fresh = reset.json();
+  // Reset clears the bot's context and keeps the same chat: a Main chat never looks new, and keeps no forks.
   assert.equal(fresh.id, id);
-  // Reset clears the bot's context and keeps the same chat and fork: a Main chat never looks new.
-  assert.equal(fresh.activeFork, "original");
-  const back = await botkins(["chats", "switch-fork", id, "original", "--json"]);
-  assert.equal(back.exit, 0, back.err);
-  assert.equal(back.json().activeFork, "original");
+  assert.equal(fresh.forks, undefined);
   const set = await botkins(["preferences", "set", "proactive.chatMode", "new", "--json"]);
   assert.equal(set.exit, 0, set.err);
   assert.equal(set.json().value, "new");
@@ -669,12 +666,14 @@ test("chats export prints a transcript or writes it, in md, txt or csv, with --i
   assert.equal((await botkins(["chats", "export", chatId, "--output", path, "--yes"])).exit, 0);
   assert.match(readFileSync(path, "utf8"), /^# Export me/);
 
-  // A Main chat: the active fork, or another by --fork.
+  // A Main chat that kept forks from an earlier version: the active fork, or another by --fork.
   const main = (await botkins(["chats", "list", "--json"])).json().find((entry) => entry.main);
-  const mainChat = workspace.chat(main.id);
-  mainChat.messages.push({ role: "user", text: "In the original", time: 5 }, { role: "assistant", text: "Hello there", time: 6 });
-  await client.call("chats.fork", main.id, 0, true);
-  workspace.chat(main.id).messages.push({ role: "assistant", text: "In the fork", time: 7 });
+  Object.assign(workspace.chat(main.id), {
+    activeFork: "f2",
+    forks: [{ id: "original", name: "Original" }, { id: "f2", name: "Fork 2" }],
+    messages: [{ role: "user", text: "In the original", time: 5 }, { role: "assistant", text: "In the fork", time: 7 }],
+    savedForks: { original: { messages: [{ role: "user", text: "In the original", time: 5 }, { role: "assistant", text: "Hello there", time: 6 }] } },
+  });
   const forkView = (await botkins(["chats", "show", main.id, "--json"])).json();
   assert.equal(forkView.forks.length, 2);
   assert.match((await botkins(["chats", "export", main.id])).out, /In the fork/);

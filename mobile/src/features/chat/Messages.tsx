@@ -60,7 +60,6 @@ export type MessageActions = {
   remindAutoDelete?: boolean;
   /** Missing in a group chat, which can't be forked. */
   onFork?: (index: number) => void;
-  onMainFork?: (index: number) => void;
   /** A turn is under way, so forking waits. */
   busy: boolean;
   onMarkUnread?: () => void;
@@ -71,7 +70,7 @@ export type MessageActions = {
 };
 
 /** What every message's drawer has from the chat. `own` adds what this message's words allow. */
-function holdMenu(message: Message, index: number, actions: MessageActions | undefined, own: Omit<MessageMenuActions, "react" | "reply" | "remind" | "fork" | "mainFork" | "busy" | "markUnread" | "pin">, reading = false) {
+function holdMenu(message: Message, index: number, actions: MessageActions | undefined, own: Omit<MessageMenuActions, "react" | "reply" | "remind" | "fork" | "busy" | "markUnread" | "pin">, reading = false) {
   const mine = actions?.actor ? message.reactions?.find((r) => r.actor === actions.actor)?.emoji : undefined;
   openMessageMenu({
     mine,
@@ -91,7 +90,6 @@ function holdMenu(message: Message, index: number, actions: MessageActions | und
             }
           : undefined,
       fork: actions?.onFork ? () => actions.onFork!(index) : undefined,
-      mainFork: actions?.onMainFork ? () => actions.onMainFork!(index) : undefined,
       busy: actions?.busy,
       markUnread: actions?.onMarkUnread,
       pin: index >= 0 && actions?.onPin ? () => actions.onPin!(index, message) : undefined,

@@ -32,17 +32,14 @@ export default function ContextDetails({
   close,
   compact,
   reset,
-  switchFork,
 }: {
   chat: Chat;
   runs: Run[];
   busy: boolean;
   close: () => void;
   compact: () => void;
-  /** Starts the main chat's context over (a new thread); the earlier one stays to switch back to. */
+  /** Clears the Main chat's context in place: the messages stay on screen, the next reply starts fresh. */
   reset?: () => void;
-  /** Switches the main chat to another of its threads. */
-  switchFork?: (id: string) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -207,18 +204,6 @@ export default function ContextDetails({
             </div>
           )}
         </dl>
-      )}
-      {switchFork && (chat.forks?.length ?? 0) > 1 && (
-        <label className="cd-thread">
-          <span>Thread</span>
-          <select aria-label="Main chat thread" disabled={busy} value={chat.activeFork} onChange={(e) => switchFork(e.target.value)}>
-            {chat.forks!.map((f) => (
-              <option key={f.id} value={f.id}>
-                {f.name}
-              </option>
-            ))}
-          </select>
-        </label>
       )}
       <div className="cd-actions">
         <small>Compact summarizes earlier turns to free space. The chat itself stays.</small>

@@ -15,8 +15,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Bot, ChatContext, ChatSummary, Message, MessagePin, Preferences, Project, QueuedMessage, Run } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { type AvatarState, useBot, useBots, useCan, useCapability, useChat, useChatActivity, useChatAvatarState, useModels, usePart, useSettings, useWatchedChat } from "@/state/hooks";
-import { api, attempt, loadEarlier, pooledEntries, reactToMessage } from "@/state/link";
-import { hostOfId } from "@/state/unified";
+import { api, attempt, loadEarlier, reactToMessage } from "@/state/link";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { effectiveModel, effortLabel, findModel, modelName } from "@/state/models";
 import { type ChatView, pendingSends, showToast, useApp } from "@/state/store";
@@ -159,24 +158,14 @@ function ChatTitle({ chat, bot, bots, state, model, room, docked }: { chat: Chat
   );
 }
 
-function ChatMenu({ chat, bot, bots, started, projects, settings, onDelete, panes = 0, onPane, onOpen, round, context }: { /** The button as a round one of this size, like the bar's other round buttons (the first tab's bar). */ round?: number; /** With `round`: the chat's context window, drawn as the button's edge and named in the menu's first line. */ context?: ChatContext; /** How many tabs the chat's side pane has, and opening it. */ panes?: number; onPane?: () => void; /** Opens another chat in the same place (beside the list); else it replaces this page. */ onOpen?: (id: string) => void; chat: ChatSummary; bot?: Bot; bots: Map<string, Bot>; /** The chat has messages: its project and mode are settled. */ started: boolean; projects?: Project[]; settings?: Preferences; onDelete: () => void }) {
+function ChatMenu({ chat, bot, bots, started, projects, settings, onDelete, panes = 0, onPane, simulatorOpen, onOpen, round, context }: { /** The button as a round one of this size, like the bar's other round buttons (the first tab's bar). */ round?: number; /** With `round`: the chat's context window, drawn as the button's edge and named in the menu's first line. */ context?: ChatContext; /** How many tabs the chat's side pane has, and opening it. */ panes?: number; onPane?: () => void; /** A device simulator is one of the side pane's tabs: the menu brings it forward. */ simulatorOpen?: () => void; /** Opens another chat in the same place (beside the list); else it replaces this page. */ onOpen?: (id: string) => void; chat: ChatSummary; bot?: Bot; bots: Map<string, Bot>; /** The chat has messages: its project and mode are settled. */ started: boolean; projects?: Project[]; settings?: Preferences; onDelete: () => void }) {
   const { colors } = useTheme();
-  const canManage = useCan("agents", "manage");
   const project = projects?.find((p) => p.id === chat.projectId);
   // The people in a chat ("team-people-v1"). Someone invited takes part; renaming, compacting,
   // deleting and the chat's model, project and people are its starter's (and the owner's).
   const multiple = useCapability("project-folders-v1");
   const savesMode = useCapability("project-mode-v1");
   const canShare = useCapability("team-people-v1") && !chat.hostDispatch;
-  const primarySimulatorsCapable = useCapability("simulators-v1");
-  const unified = useApp((s) => s.unified);
-  const primaryId = useApp((s) => s.pairing?.serverId ?? null);
-  const chatHostEntry = unified ? pooledEntries().find((e) => e.pairing.serverId === hostOfId(chat.id, primaryId)) : undefined;
-  const simulatorsCapable = unified
-    ? Boolean(chatHostEntry?.parts.meta?.capabilities.includes("simulators-v1"))
-    : primarySimulatorsCapable;
-  const simulatorsSetting = unified ? chatHostEntry?.parts.settings?.deviceSimulators === true : settings?.deviceSimulators === true;
-  const simulatorsOn = simulatorsCapable && simulatorsSetting;
   const teamSize = usePart("team")?.people?.length ?? 0;
   const person = myself(usePart("meta"));
   const ownMain = chat.main && (chat.createdBy ?? "owner") === person;
@@ -186,23 +175,23 @@ function ChatMenu({ chat, bot, bots, started, projects, settings, onDelete, pane
   const prompt = useTextPrompt();
   const rename = () => prompt.ask({ title: "Rename chat", value: chat.title, onSubmit: (title) => void attempt(api.renameChat(chat.id, title)) });
   const used = context ? contextPercent(context) : undefined;
+  const diff = useChangeCounts(project?.folder ? project.id : undefined, chat.folder);
   const actions = [
+    // The project's uncommitted changes lead, as their counts: a green +added and a red −removed (a menu row takes one color per image, so each count is its own).
+    ...(project?.folder ? [changesAction(diff, colors)] : []),
     // Where the bar has no meter of its own, the menu's button is the meter and this line is its number.
     ...(used !== undefined ? [{ id: "context", title: "Context · " + used + "% used", image: "circle.dashed" }] : []),
-    ...(bot && !chat.botIds ? [{ id: "new", title: "New chat with " + bot.name, image: "square.and.pencil" }] : []),
+    ...(bot && !chat.botIds ? [{ id: "new", title: "Start a side thread", image: "bubble.left.and.text.bubble.right" }] : []),
     ...(!chat.main && canShare && (mine ? teamSize > 1 : place === "invited") ? [{ id: "people", title: mine ? "Invite" : "People in this chat", image: mine ? "person.badge.plus" : "person.2" }] : []),
-    ...(canManage && mine ? [{ id: "model", title: "Model…", image: "cpu" }] : []),
     // Before the first message the chat can still change its project and mode.
     ...(started || !mine ? [] : projectActions({ chat, projects, settings, bots }, multiple)),
-    ...(project?.folder ? [{ id: "changes", title: "Changes", image: "plus.forwardslash.minus" }] : []),
     ...(panes > 0 ? [{ id: "pane", title: "Side pane", image: "sidebar.right" }] : []),
-    ...(simulatorsOn && person === "owner" ? [{ id: "simulator", title: "Device simulator", image: "iphone" }] : []),
+    ...(simulatorOpen ? [{ id: "simulator", title: "Device simulator", image: "iphone" }] : []),
     { id: "pin", title: chat.pinned ? "Unpin" : "Pin", image: chat.pinned ? "pin.slash" : "pin" },
     ...(mine && !chat.main ? [{ id: "rename", title: "Rename", image: "pencil" }] : []),
     ...(canRegenerate && !chat.main ? [regenerateTitleAction] : []),
     ...(mine ? [{ id: "compact", title: "Compact", image: "arrow.down.right.and.arrow.up.left" }] : []),
     ...(ownMain ? [
-      ...(chat.forks ?? []).map(f => ({ id: "fork:" + f.id, title: f.name, state: f.id === chat.activeFork ? "on" as const : "off" as const })),
       { id: "reset", title: "Reset context", image: "arrow.counterclockwise" },
       { id: "delete", title: "Delete", image: "trash", attributes: { destructive: true } },
     ] : mine ? [{ id: "delete", title: "Delete", image: "trash", attributes: { destructive: true } }] : []),
@@ -217,20 +206,15 @@ function ChatMenu({ chat, bot, bots, started, projects, settings, onDelete, pane
         if (runProjectChoice(chat, action, savesMode)) return;
         if (action === "context") return void router.push({ pathname: "/chat/context", params: { id: chat.id } });
         if (action === "pane") return void onPane?.();
-        if (action === "simulator")
-          return void attempt(api["simulators.open"]({ chatId: chat.id })).then((res) => {
-            if (res?.panel?.id) router.push({ pathname: "/chat/pane", params: { chatId: chat.id, panel: res.panel.id } });
-          });
+        if (action === "simulator") return void simulatorOpen?.();
         if (action === "people") return void router.push({ pathname: "/chat/people", params: { id: chat.id } });
-        if (action === "changes" && project) router.push(("/chat/changes?id=" + encodeURIComponent(project.id) + "&chatId=" + encodeURIComponent(chat.id)) as Href);
+        if (action.startsWith("changes") && project) router.push(("/chat/changes?id=" + encodeURIComponent(project.id) + "&chatId=" + encodeURIComponent(chat.id)) as Href);
         else if (action === "new" && bot)
           void attempt(api.createChat(bot.id)).then((id) => id && (onOpen ? onOpen(id) : router.replace({ pathname: "/chat/[id]", params: { id } })));
-        else if (action === "model") router.push({ pathname: "/chat/model", params: { scope: "chat", id: chat.id } });
         else if (action === "pin") void attempt(api.setChatFlags(chat.id, { pinned: !chat.pinned }), chat.pinned ? "Unpinned" : "Pinned");
         else if (action === "rename") rename();
         else if (action === regenerateTitleAction.id) regenerateTitle(chat.id);
         else if (action === "reset") void attempt(api.changeMainFork(chat.id, "reset", undefined, chat.activeFork));
-        else if (action.startsWith("fork:")) void attempt(api.changeMainFork(chat.id, "switch", action.slice(5), chat.activeFork));
         else if (action === "compact") void attempt(api.compact(chat.id), "Compacting");
         else if (action === "delete")
           Alert.alert("Delete this chat?", "Its messages are deleted too.", [
@@ -254,6 +238,39 @@ function ChatMenu({ chat, bot, bots, started, projects, settings, onDelete, pane
     </MenuView>
     </>
   );
+}
+
+/** The added and removed line counts of a project folder's uncommitted changes, read again when a turn of the chat ends. undefined until known or when the folder isn't a repository. */
+function useChangeCounts(projectId: string | undefined, folder: string | undefined) {
+  const live = useApp((state) => (projectId ? (state.parts.live?.active?.length ?? 0) : 0));
+  const [counts, setCounts] = useState<{ added: number; removed: number }>();
+  useEffect(() => {
+    if (!projectId) return setCounts(undefined);
+    let current = true;
+    api.projectChanges(projectId, folder).then(
+      (changes) => current && setCounts(changes.repo ? { added: changes.added, removed: changes.removed } : undefined),
+      () => current && setCounts(undefined),
+    );
+    return () => {
+      current = false;
+    };
+  }, [projectId, folder, live]);
+  return counts;
+}
+
+/** The Changes row of the chat menu: the counts as a green +N and a red −N, or a plain diff mark while they load. */
+function changesAction(counts: { added: number; removed: number } | undefined, colors: { success: string; danger: string }) {
+  if (!counts) return { id: "changes", title: "±", image: "plus.forwardslash.minus" };
+  return {
+    id: "changes",
+    title: "",
+    displayInline: true,
+    preferredElementSize: "medium" as const,
+    subactions: [
+      { id: "changes:added", title: "+" + counts.added, titleColor: colors.success, image: "plus", imageColor: colors.success },
+      { id: "changes:removed", title: "−" + counts.removed, titleColor: colors.danger, image: "minus", imageColor: colors.danger },
+    ],
+  };
 }
 
 /** How far the context ring stands out from the round button it is the edge of. */
@@ -1169,8 +1186,6 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
           : undefined,
       remindAutoDelete: selfDestructOn,
       onFork: group ? undefined : index => void attempt(api.forkChat(chatId, index)).then(id => id && openChat(id)),
-      onMainFork: chat?.main && (chat.createdBy ?? "owner") === myself(meta)
-        ? index => void attempt(api.changeMainFork(chatId, "fork", index, chat.activeFork)) : undefined,
       busy: working,
     }),
     [group, chat, meta?.you, me, chatId, working, paneId, reactionsOn, canRemind, selfDestructOn, setPin, isPinned, fork],
@@ -1255,7 +1270,9 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const measured = chat.context && chat.context.limit > 0 ? chat.context : undefined;
   // The first tab's bar has no meter of its own: its menu button wears the context ring.
   const meter = measured ? <ContextMeter chatId={chat.id} context={measured} /> : null;
-  const menu = <ChatMenu round={bar ? STRIP.button : undefined} context={bar ? measured : undefined} chat={chat} bot={bot} bots={bots} started={!!view && view.messages.length > 0} projects={projects} settings={settings} onDelete={() => void remove()} panes={pane.tabs} onPane={() => pane.show()} onOpen={paneId ? openChat : undefined} />;
+  // A device simulator open in the side pane: the menu offers it only then.
+  const simulator = view?.pane?.panels.find((panel) => panel.kind === "device");
+  const menu = <ChatMenu simulatorOpen={simulator ? () => pane.show(simulator.id) : undefined} round={bar ? STRIP.button : undefined} context={bar ? measured : undefined} chat={chat} bot={bot} bots={bots} started={!!view && view.messages.length > 0} projects={projects} settings={settings} onDelete={() => void remove()} panes={pane.tabs} onPane={() => pane.show()} onOpen={paneId ? openChat : undefined} />;
   const barEnd = (
     <View style={{ flexDirection: "row", alignItems: "center" }}>
       {meter}
