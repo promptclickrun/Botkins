@@ -1292,7 +1292,7 @@ export class Workspace {
     const also = [...new Set((Array.isArray(rawAlso) ? rawAlso : []).filter((id) => typeof id === "string" && id && id !== "owner"))].slice(0, 8);
     // A routine that sends its result elsewhere tells the bot so, in this turn's prompt (desktop/routines.mjs).
     const where = context.scheduleId != null ? this.panels.routines.destinationNote(this.state.chats.find((c) => c.id === chatId), context.scheduleId) : "";
-    const prompt = textField(text, 32000, "message");
+    const prompt = textField(text, context.taskId ? 150000 : 32000, "message");
     const attachments = validateAttachments(files);
     const quote =
       typeof rawQuote === "string" && rawQuote.trim()

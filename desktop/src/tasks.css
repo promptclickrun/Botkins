@@ -672,3 +672,66 @@
   font-size: calc(12.5px * var(--text-scale));
   color: var(--muted);
 }
+
+.task-attach-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: calc(11px * var(--text-scale));
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.task-attachments-box {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+}
+.task-attachments-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.task-attachments-head small {
+  color: var(--muted);
+  font-weight: 600;
+}
+.task-attachments-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.task-attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: calc(12px * var(--text-scale));
+  color: var(--ink);
+}
+.task-attachment-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 240px;
+}
+.task-attachment-chip button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border-radius: 4px;
+  color: var(--muted);
+}
+.task-attachment-chip button:hover {
+  color: var(--ink);
+  background: var(--hover);
+}

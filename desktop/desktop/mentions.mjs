@@ -260,7 +260,8 @@ export class Mentions {
             (parent ? "\nParent " + (parent.kind === "epic" ? "Epic" : "task") + ": " + parent.title + " (id: " + parent.id + ")" : "") +
             (progress ? "\nProgress: " + progress.done + "/" + progress.total + " child tasks done" : "") +
             (children.length ? "\nChild tasks:\n" + children.slice(0, 20).map((c) => "- " + c.title + " (id: " + c.id + ", " + c.status + (c.botId ? ", " + (state.bots.find((b) => b.id === c.botId)?.name ?? c.botId) : "") + ")").join("\n") : "") +
-            (task.body ? "\nDetails:\n" + task.body.slice(0, 1500) : "") +
+            (task.body ? "\nDetails:\n" + task.body.slice(0, 4000) : "") +
+            (task.attachments?.length ? "\nAttached files: " + task.attachments.map((a) => a.name + " (" + a.path + ")").join(", ") : "") +
             (task.result ? "\nResult:\n" + task.result.slice(0, 1000) : "") +
             (task.problem ? "\nProblem:\n" + task.problem.slice(0, 800) : ""),
         );

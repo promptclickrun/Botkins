@@ -1534,6 +1534,7 @@ export type BotTask = {
   projectId?: string;
   parentId?: string;
   dependsOn?: string[];
+  attachments?: { name: string; path: string; kind?: "file" | "directory" }[];
   createdAt: number;
   updatedAt: number;
   chatId?: string;
@@ -1558,6 +1559,7 @@ export type TaskInput = {
   priority?: TaskPriority;
   status?: "later" | "ready";
   review?: TaskReviewMode;
+  attachments?: { name: string; path: string; kind?: "file" | "directory" }[];
 };
 export type ProjectTodo = { id: string; text: string; done: boolean; createdAt: number; doneAt?: number };
 export type ProjectColor = "coral" | "amber" | "green" | "teal" | "blue" | "violet" | "pink" | "gray";

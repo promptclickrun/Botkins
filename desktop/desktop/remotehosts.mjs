@@ -1160,6 +1160,27 @@ export class RemoteHosts {
       }
       args = [args[0], args[1], { ...args[2], attachments: uploaded }];
     }
+    if (name === "saveTask" && args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) && Array.isArray(args[0].attachments) && args[0].attachments.length > 0) {
+      const existing = args[0].id ? (parts.tasks ?? []).find((t) => t.id === args[0].id) : null;
+      const existingPaths = new Set((existing?.attachments ?? []).map((a) => a.path));
+      const needsUpload = args[0].attachments.some((item) => {
+        const p = typeof item === "string" ? item : item?.path;
+        return typeof p === "string" && !existingPaths.has(p);
+      });
+      if (needsUpload && !(parts.meta?.capabilities ?? []).includes("uploads-v1")) {
+        throw new Error(host.name + " can't receive file attachments yet. Update Botkins there.");
+      }
+      const resolved = [];
+      for (const item of args[0].attachments) {
+        const p = typeof item === "string" ? item : item?.path;
+        if (typeof p === "string" && existingPaths.has(p)) {
+          resolved.push(existing.attachments.find((a) => a.path === p));
+        } else {
+          resolved.push(await this.uploadAttachment(host, client, item));
+        }
+      }
+      args = [{ ...args[0], attachments: resolved }];
+    }
     try {
       return await client.call(name, ...args);
     } catch (error) {

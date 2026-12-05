@@ -564,7 +564,7 @@ function catalogArgs(method, args) {
  * (`context.uploads`, for `context.deviceId`); any other attachment is dropped without a word, and the
  * path kept is the file's real one. Its mentions are cleaned to the shapes above.
  */
-export function remoteArgs(method, args, { deviceId, uploads } = {}) {
+export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
   if (method === "markChatsRead") {
     if (args.length !== 1 || !Array.isArray(args[0]) || args[0].length > MAX_MARK_CHATS_READ || !args[0].every((id) => clean(id))) {
       throw new Error("Choose valid chats to mark as read.");
@@ -809,6 +809,29 @@ export function remoteArgs(method, args, { deviceId, uploads } = {}) {
     }
     const said = cleanMentions(mentions);
     return [args[0], args[1], { ...options, ...(own.length && { attachments: own }), ...(said.length && { mentions: said }) }];
+  }
+  if (method === "saveTask" && args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) && args[0].attachments !== undefined) {
+    const data = args[0];
+    if (!Array.isArray(data.attachments)) throw new Error("Attachments must be a list.");
+    const kept = [];
+    const existing = data.id ? (state?.tasks ?? []).find((t) => t.id === data.id) : null;
+    const existingByPath = new Map((existing?.attachments ?? []).map((a) => [a.path, a]));
+    for (const item of data.attachments) {
+      if (kept.length >= MAX_ATTACHMENTS) break;
+      const rawPath = typeof item === "string" ? item : item?.path;
+      if (typeof rawPath !== "string" || !rawPath) continue;
+      // Preserve attachments already on this task/epic, or accept new files uploaded by this device.
+      const prev = existingByPath.get(rawPath);
+      if (prev) {
+        if (!kept.some((a) => a.path === prev.path)) kept.push(prev);
+        continue;
+      }
+      const ownPath = uploads?.ownFile(deviceId, rawPath);
+      if (ownPath && !kept.some((a) => a.path === ownPath)) {
+        kept.push({ name: typeof item?.name === "string" && item.name.trim() ? safeName(item.name) : basename(ownPath), path: ownPath, kind: "file" });
+      }
+    }
+    return [{ ...data, attachments: kept }];
   }
   if (method === "addBot" && args[0]?.bundle !== undefined) {
     args = [{ ...args[0], bundle: templateBundle(args[0].bundle) }];
