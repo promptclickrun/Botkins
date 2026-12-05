@@ -211,6 +211,7 @@ function setupBoard({
     "@/state/store": { useApp },
     "@/state/time": { ago: () => "1m" },
     "./split": { openFromList: () => {}, useChatSplit },
+    "./workers": { ThreadWorkers: "ThreadWorkers", useChildWork: () => undefined },
     "@/ui": ui,
     "./bits": { GroupFace: "GroupFace", plainPreview: (text: string) => text },
     "./people": { myPlace: () => "manages", myself: () => ({ kind: "owner" }) },
