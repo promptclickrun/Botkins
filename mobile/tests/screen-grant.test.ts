@@ -359,7 +359,8 @@ test("set on the computer itself, the level carries no phone's name", async () =
 test("no bot can reach it: not a call the app offers phones, not a tool on the computer or on the phone", async () => {
   const names = ["link.screen.grant.begin", "link.screen.grant.confirm", "link.screen.revoke", "setScreenMode", "applyScreen"];
   for (const name of names) assert.equal(REMOTE_METHODS.has(name), false, name);
-  assert.deepEqual([...REMOTE_METHODS].filter((name) => /screen|grant/i.test(name)), [], "none of the app's calls for phones names the screen");
+  // (nodeRevokeGrant takes away a node host's saved approval for a bot: it is no screen grant.)
+  assert.deepEqual([...REMOTE_METHODS].filter((name) => /screen|grant/i.test(name) && name !== "nodeRevokeGrant"), [], "none of the app's calls for phones names the screen");
   // The tools a bot can run on a phone, as the computer offers them and as the phone runs them.
   for (const tool of DEVICE_TOOLS as { name: string; description?: string }[]) assert.equal(/screen|grant/i.test(tool.name), false, tool.name);
   for (const name of Object.keys(PHONE_TOOLS)) assert.equal(/screen|grant/i.test(name), false, name);

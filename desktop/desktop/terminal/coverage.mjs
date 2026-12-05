@@ -475,6 +475,12 @@ export const LINK = {
   "link.devices.pairStart": cmd("pair"),
   "link.devices.pairCancel": cmd("pair"),
   "link.host.rename": cmd("hosts rename"),
+  // This computer's phone access, as an owner's other device manages it ("owner-host-v1"). The same as `status`, `relay on|reset` here.
+  "link.host.status": cmd("status"),
+  "link.host.setRelay": cmd("relay on"),
+  "link.host.resetRelay": cmd("relay reset"),
+  // The screen's level is the window's choice here (setPhoneScreen); from an owner's other device it is that device's.
+  "link.host.setScreen": no("phone's own"),
   // Gadgets (desktop/link/gadget.mjs). A person names one from a cable; the rest are a gadget's own calls,
   // which only a paired gadget makes, as a phone makes its own.
   "link.gadgets.add": cmd("gadgets add"),

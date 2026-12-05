@@ -444,6 +444,30 @@ const POLICY = {
   // The people in a chat ("team-people-v1"): its creator or the owner invites; an invited person may leave.
   "link.team.inviteToChat": ["agents", "chat"],
   "link.team.removeFromChat": ["agents", "chat"],
+  // The node host and the tool servers' vault reset from an owner's own device ("node-remote-v1", methods.mjs OWNER_REMOTE_METHODS).
+  nodeStatus: "owner",
+  nodeSetup: "owner",
+  nodeRename: "owner",
+  nodePause: "owner",
+  nodeSetWholeComputer: "owner",
+  nodeSetExecMode: "owner",
+  nodeAddAllowlistRule: "owner",
+  nodeRemoveAllowlistRule: "owner",
+  nodeAuditLog: "owner",
+  nodeShareProject: "owner",
+  nodeRevokeGrant: "owner",
+  nodeDisconnect: "owner",
+  nodeConvertInspect: "owner",
+  nodeConvertPlan: "owner",
+  nodeConvertRun: "owner",
+  nodeConvertStatus: "owner",
+  nodeConvertUndo: "owner",
+  resetVault: "owner",
+  // This computer's phone access, its relay and its screen level, from an owner's own device ("owner-host-v1").
+  "link.host.status": "owner",
+  "link.host.setRelay": "owner",
+  "link.host.resetRelay": "owner",
+  "link.host.setScreen": "owner",
   nodeHostStatus: "owner",
   nodeHostSetup: "owner",
   nodeHostUpdate: "owner",
@@ -1206,6 +1230,17 @@ const BROWSER_ALLOWED_METHODS = new Set([
   "link.browser.answer",
 ]);
 
+/**
+ * Calls only an owner's own phone or computer makes, never a gadget, though a gadget is the owner's too: the
+ * computer's node host, its tool vault, its phone access, relay and screen ("node-remote-v1", "owner-host-v1").
+ */
+export const OWNER_DEVICE_ONLY = new Set([
+  "nodeStatus", "nodeSetup", "nodeRename", "nodePause", "nodeSetWholeComputer", "nodeSetExecMode",
+  "nodeAddAllowlistRule", "nodeRemoveAllowlistRule", "nodeAuditLog", "nodeShareProject", "nodeRevokeGrant", "nodeDisconnect",
+  "nodeConvertInspect", "nodeConvertPlan", "nodeConvertRun", "nodeConvertStatus", "nodeConvertUndo", "resetVault",
+  "link.host.status", "link.host.setRelay", "link.host.resetRelay", "link.host.setScreen",
+]);
+
 /** One member's refusal sentence, or "" when the call may proceed. */
 export function authorize(principal, team, method, args = [], lookups = {}) {
   if (lookups.browser) {
@@ -1216,6 +1251,8 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
     const chatId = ["link.messages", "link.step", "link.push.activity"].includes(method) ? String(args[0]) : chatIdOf(method, args, lookups);
     if ((method === "respond" && (lookup("request", args[0], lookups)?.dispatch || lookup("request", args[0], lookups)?.review)) || lookup("chat", chatId, lookups)?.hostDispatch)
       return "Open the Teamwork request on the owner's computer or paired phone.";
+    // What an owner's own phone or computer may do for the computer itself, a gadget may not.
+    if (OWNER_DEVICE_ONLY.has(method)) return "Do that from your phone or computer.";
   }
   if (principal?.kind === "owner") return "";
   if (principal?.kind !== "member") return "Only a paired owner or team member can do that.";

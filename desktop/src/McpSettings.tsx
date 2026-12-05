@@ -464,7 +464,7 @@ export function CredentialsSettings({ state, mcp }: { state: State; mcp?: () => 
         </div>
       </Group>
       {/* Password managers and the credentials phones share (src/SavedCredentials.tsx). */}
-      <SavedCredentials />
+      <SavedCredentials key={state.remote?.using?.id ?? "local"} remote={state.remote?.using ? { id: state.remote.using.id, name: state.remote.using.name } : undefined} />
       {vault?.locked && (
         <div className="cred-lost" role="alert">
           <TriangleAlert size={15} aria-hidden="true" />

@@ -11,6 +11,15 @@ A standing rule from the owner (2026-11-20): the terminal host's command line an
 - A command that puts something on the host that runs commands (a plugin with hooks, a tool that starts a program) shows what will run first and needs the person's yes.
 - The guide for people and agents is `docs/terminal.md`. The phone has the same kind of rule in `mobile/AGENTS.md`, "Parity with the computer".
 
+## An owner's device does everything
+
+A standing rule from the owner (2026-12-05): "If I'm on a trusted device, EVERYTHING SHOULD WORK." This app used from another computer (Settings › Computers) or the owner's phone does what that computer's own window does. "That can only be done on <host> itself" is never an answer for the owner.
+
+- Every `api.*` call in `src/` is sent to the computer in use (`REMOTE_METHODS` in `link/methods.mjs`, or a mapping to the link's own call in `desktop/owner-calls.mjs`), opens its file dialog here and moves the file as text (`DIALOG_CALLS`), or is in `LOCAL_ONLY` with one line that says why it is this computer's own. `test/owner-parity.test.mjs` fails on a call that is none of these.
+- An owner call is "owner" in `link/team.mjs` (a member is refused in plain words), and a call that changes the computer itself is in `OWNER_DEVICE_ONLY` (a gadget is refused too).
+- A secret (a master password, a typed value, a key) goes inside the sealed session as an argument only. Nothing logs it and no answer holds a value.
+- A computer too old for a call answers "Update <host> to do this from here." with an Update button (`src/UpdateHost.tsx`), never a dead end.
+
 ## A turn is never failed for being quiet
 
 A standing rule from the owner: "We shouldn't be enforcing time outs if it's controllable." The person can stop any turn (Stop in the chat and on the phone, Stop on Work and Routines), so a turn, a routine or a task has no idle or wall-clock limit. The one exception, by the owner's choice: a routine's script (`desktop/routine-script.mjs`) still stops after 10 minutes.

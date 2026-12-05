@@ -2476,7 +2476,9 @@ declare global {
       exportWiki(
         request:
           | { format: "zip"; paths?: string[]; title: string; everything?: boolean }
-          | { format: "html" | "pdf"; html: string; title: string },
+          | { format: "html" | "pdf"; html: string; title: string }
+          // Another computer in use lays out its own pages (desktop/remote-dialogs.mjs): it is sent their paths.
+          | { format: "zip" | "html" | "pdf"; paths: string[]; title: string },
       ): Promise<string | null>;
       /** Shows the file the last export saved, in Finder or Explorer. */
       revealWikiExport(): Promise<void>;
@@ -3553,7 +3555,7 @@ export type PhoneLink = {
   /** The name phones show for this computer. */
   name: string;
   addresses: { address: string; kind: "lan" | "tailnet" | "loopback" | "link"; interface: string }[];
-  devices: { id: string; name: string; person?: string; platform: string; kind?: "phone" | "desktop" | "gadget" | "browser"; gadget?: GadgetInfo; browser?: { enabled: boolean; mode: "all" | "group"; browser?: string; profile?: string; version?: string }; createdAt: number; lastSeenAt: number; connected: boolean; canNotify?: boolean }[];
+  devices: { id: string; name: string; person?: string; platform: string; kind?: "phone" | "desktop" | "gadget" | "browser"; gadget?: GadgetInfo; browser?: { enabled: boolean; mode: "all" | "group"; browser?: string; profile?: string; version?: string }; createdAt: number; lastSeenAt: number; connected: boolean; canNotify?: boolean; /** The device this window is (another computer in use, "owner-host-v1"). */ current?: boolean }[];
   /** The link has "gadget-settings-v1": a gadget's page with its settings, Wi-Fi and restart, and `gadget` on each gadget above. */
   gadgetSettings?: boolean;
   /** An open pairing code. `qr` is the code's link as one SVG path in a square of `size` units. */

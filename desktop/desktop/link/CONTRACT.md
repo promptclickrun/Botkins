@@ -188,7 +188,9 @@ A host with `text-chunks-v1` accepts `text: "chunks"` on either route. The first
 
 ### What a client may call
 
-`link-host/methods.mjs` (`REMOTE_METHODS`) lists the app's calls. A call that opens a window, a file dialog or the browser on the host is not in it. The link's own calls start with `link.`; `Calls` in `types.ts` types all of them. Check `meta.capabilities` before using a feature, and say "Update the app on your computer" when its name is missing.
+`link-host/methods.mjs` (`REMOTE_METHODS`) lists the app's calls. A call that opens a window, a file dialog or the browser on the host is not in it. `OWNER_REMOTE_METHODS` among them (the node host and the tool vault's reset, "node-remote-v1") are an owner's own device's only: `team.mjs` refuses a member, and `OWNER_DEVICE_ONLY` refuses a gadget.
+
+An owner's own device does everything the host's own window does (the owner's rule of 2026-12-05). With "owner-host-v1" it manages the host's phone access too: `link.host.status` answers what the host's Settings › Phones shows (devices, an open code with its QR path, the relay, the screen's level; never a key, a notification address or the relay's room), `link.host.setRelay(on)` and `link.host.resetRelay()` change the relay, and `link.host.setScreen("off")` turns the screen off. Turning the screen on is not one of them: that widens what devices may do, so it stays with the host's own window, or a phone's presence-checked grant on a headless host. The desktop app's client side is `desktop/owner-calls.mjs`. The link's own calls start with `link.`; `Calls` in `types.ts` types all of them. Check `meta.capabilities` before using a feature, and say "Update the app on your computer" when its name is missing.
 
 With `client-message-id-v1`, a client may include a locally generated `clientMessageId` in the options for `send`. The host echoes it on the queued item and on the user message when delivered. A client can show the message immediately and replace its local row when either echo arrives. Each press of Send gets its own ID, even for identical text.
 

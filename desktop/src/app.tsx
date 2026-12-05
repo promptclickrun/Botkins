@@ -835,7 +835,11 @@ function App() {
         return;
       }
       if (command === "copy") {
-        await api.copyReply(id);
+        // Another computer's chat: the reply is the one this window shows, copied to this computer's clipboard.
+        const here = state?.chats.find((c) => c.id === id);
+        const shown = state?.remote?.using || (here?.hostId ?? "local") !== "local" ? [...(here?.messages ?? [])].reverse().find((m) => m.role === "assistant" && !m.interim && m.text)?.text : undefined;
+        if (shown) await api.copyText(shown);
+        else await api.copyReply(id);
         clear();
         return;
       }

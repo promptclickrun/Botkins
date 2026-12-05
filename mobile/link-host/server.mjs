@@ -40,6 +40,7 @@ import { SpaceAlerts } from "./space-alerts.mjs";
 import { Spaces } from "./spaces.mjs";
 import { ChatTyping } from "./typing.mjs";
 import { headCapabilities, cleanLook, deviceKind, LinkStore, personName, SCREEN_MODES } from "./store.mjs";
+import { qrPath } from "./qr.mjs";
 import { chatSectionsOf, withChatSections, messagePinsMapOf, withMessagePins, authorize, chatPeople, cleanGroup, cleanRole, filterParts, ownerParts, inChat, panelOfFrame, panelView, spaceCan, inviteLink, inviteLookup, MAX_CHAT_PEOPLE, newInviteCode, normalizeCode, OWNER, personOf, sharedBotFlags, teamPeople, viewOf, visible, withBotFlags, withChatFlags, hasAction, roleOfMember, seenItemsOf, spacesViewOf } from "./team.mjs";
 import { avatarOf, cleanAvatar, ownerApprovalChats, privateProactiveChat, withoutProactiveAlerts } from "./team.mjs";
 import { isRoutineChat } from "./routine-chat.mjs";
@@ -92,7 +93,7 @@ const PROFILE_REQUEST_TIMEOUT = 10_000;
 const SPACE_ALERTS_CAPABILITY = "space-alerts-v1";
 /** Install, preview and remove local speech models from a phone (link.voice.models.*). */
 export const LOCAL_VOICE_MODELS = "local-voice-models-v1";
-const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", BROWSER_CAPABILITY, "voice-v1", "live-voice-preview-v1", "devices-v1", "device-person-v1", "device-pairing-v1", "maintenance-v1", "teams-v1", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-section-filters-v1", "message-pins-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "host-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "feedback-v1"];
+const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", BROWSER_CAPABILITY, "voice-v1", "live-voice-preview-v1", "devices-v1", "device-person-v1", "device-pairing-v1", "maintenance-v1", "teams-v1", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-section-filters-v1", "message-pins-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "host-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "feedback-v1", "owner-host-v1"];
 /** A custom view (an html block): the page a bot wrote and its data, at the sizes the desktop app keeps them to. */
 /** Calls that make a chat and answer its id. */
 const MAKES_CHAT = new Set(["createChat", "createGroupChat", "forkChat", "startProjectChat"]);
@@ -420,6 +421,31 @@ export class LinkHost extends EventEmitter {
       // The owner names this computer from any of their devices ("host-rename-v1"). The name is the
       // one every device and the profile directory show, so it is changed here and nowhere else.
       "link.host.rename": async (_session, a) => this.renameHost(a[0]),
+      // This computer's phone access from an owner's own phone or computer ("owner-host-v1"), as its Settings › Phones
+      // shows it: the devices, the open code, the relay and the screen's level. Never a key, a notification address or
+      // the relay's room. Each answers the same view.
+      "link.host.status": async (session) => this.hostView(session.deviceId),
+      "link.host.setRelay": async (session, a) => {
+        if (typeof a[0] !== "boolean") throw new Failure("Choose on or off.");
+        this.assertTrustedOwnerDevice(session.deviceId);
+        this.setRelay({ enabled: a[0] });
+        return this.hostView(session.deviceId);
+      },
+      "link.host.resetRelay": async (session) => {
+        this.assertTrustedOwnerDevice(session.deviceId);
+        this.resetRelay();
+        return this.hostView(session.deviceId);
+      },
+      // Turning the screen off from an owner's own computer or phone: taking access away is always one step.
+      // Turning it on is not here. It widens what devices may do with this screen, so it stays with this
+      // computer's own window, or a phone's presence-checked grant on a headless host (grant.mjs).
+      "link.host.setScreen": async (session, a) => {
+        if (a[0] !== "off") throw new Failure(this.headless() ? "Turn the screen on from your phone, which confirms it is you." : "Turn the screen on at " + this.store.name + ". Turning it off works from here.");
+        this.assertTrustedOwnerDevice(session.deviceId);
+        const device = this.store.device(session.deviceId);
+        this.applyScreen("off", device ? { deviceId: device.id, name: device.name, at: Date.now() } : null);
+        return this.hostView(session.deviceId);
+      },
       "link.frame.page": async (_session, a) => this.framePage(a[0]),
       "link.frame.chat": async (_session, a) => this.frameChat(a[0]),
       "link.upload": (session, a) => this.uploads.put(session.deviceId, a[0]),
@@ -1302,6 +1328,26 @@ export class LinkHost extends EventEmitter {
       port: this.port,
       addresses: this.server ? reachable() : [],
       relay: !!this.relaySettings(),
+    };
+  }
+  /**
+   * This computer's phone access as an owner's own device is shown it ("owner-host-v1"): what its Settings › Phones
+   * page shows, less what belongs to that page's own computer (its network permission and its system's screen
+   * permissions). No key, no notification address, no relay room.
+   */
+  hostView(asking) {
+    this.assertTrustedOwnerDevice(asking);
+    const { serverId: _serverId, relay, push, ...rest } = this.status();
+    const pairing = rest.pairing;
+    return {
+      ...rest,
+      devices: rest.devices.map(({ presenceKey: _presence, admin: _admin, ...device }) => ({ ...device, ...(device.kind === "gadget" && { gadget: this.gadgetView(this.store.device(device.id)) }), ...(device.id === asking && { current: true }) })),
+      push: (push ?? []).map(({ deviceId, name, prefs }) => ({ deviceId, name, prefs })),
+      relay: { enabled: relay?.enabled === true, connected: relay?.connected === true, ...(relay?.problem === "taken" && { problem: "taken" }) },
+      pairing: pairing ? { code: pairing.code, expiresAt: pairing.expiresAt, url: pairing.url, qr: qrPath(pairing.url) } : null,
+      canSetPerson: true,
+      gadgetSettings: true,
+      ...(this.headless() && { headless: true }),
     };
   }
   /** Cancels an active pairing code from a trusted owner device ("device-pairing-v1"). */

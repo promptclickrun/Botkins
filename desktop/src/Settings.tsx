@@ -64,6 +64,7 @@ import StorageSettings from "./StorageSettings";
 import GithubSettings from "./GithubSettings";
 import { ClaudeArtifactsSettings } from "./ClaudeArtifactsSettings";
 import { memberTeam, teamCan } from "./teamAccess";
+import { UpdateHost } from "./UpdateHost";
 import "./settings.css";
 
 const api = window.botkins;
@@ -273,8 +274,9 @@ export default function Settings({
   // Subagents have their own default from "subagent-models-v1".
   const subagentModels = !state.remote?.using || !!state.remote.using.capabilities?.includes("subagent-models-v1");
   const sections = SECTIONS.filter((item) => {
-    if (item.id === "team" && state.remote?.using) return false;
-    if (item.id === "node" && state.remote?.using) return false;
+    // An owner's own device does everything the other computer's window does (owner-calls.mjs); an older computer says so in its capabilities.
+    if (item.id === "team" && state.remote?.using && (state.remote.using.member || !state.remote.using.capabilities?.includes("teams-v1"))) return false;
+    if (item.id === "node" && state.remote?.using && (state.remote.using.member || !state.remote.using.capabilities?.includes("node-remote-v1"))) return false;
     // A computer reached over the link may be older than this window: it says so in its capabilities.
     if (item.id === "experimental" && state.remote?.using && !state.remote.using.capabilities?.includes("proactive-agent-v2")) return false;
     if (!memberHost) return true;
@@ -719,10 +721,8 @@ export default function Settings({
           {section === "access" && <AccessSettings state={state} />}
           {/* Phones and computers paired to this one. While another computer is in use its own devices are managed there. */}
           {section === "phone" &&
-            (state.remote?.using ? (
-              <p className="set-status" role="status">
-                You are using {state.remote.using.name}. The phones and computers paired to it are managed on {state.remote.using.name} itself.
-              </p>
+            (state.remote?.using && !state.remote.using.capabilities?.includes("owner-host-v1") ? (
+              <UpdateHost name={state.remote.using.name} what="manage its phones and computers from here" />
             ) : (
               <PhoneSettings state={state} />
             ))}

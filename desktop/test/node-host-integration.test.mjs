@@ -38,6 +38,7 @@ async function startComputer(t, { dir, name, directory, answer, empty = false })
         folders: {},
         handlers: {
           respond: (id, choice, person) => workspace.interactions.respond(id, choice, true, person),
+          nodeStatus: () => workspace.nodeHost.view(),
         },
       }),
     },
@@ -591,9 +592,10 @@ test("full conversion of a 3-bot host (move 1, keep 1, delete 1) over real Teamw
   assert.equal(remoteSt.nodeHost.name, "Mac Mini Node");
   assert.equal(remoteSt.nodeHost.online, true);
 
-  // A paired phone can NEVER invoke node or conversion controls directly (gated out of REMOTE_METHODS).
-  await assert.rejects(ownerPhone.call("nodePause", true), /can't be done from a phone/i);
-  await assert.rejects(ownerPhone.call("nodeConvertRun", { nodeName: "Bad" }), /can't be done from a phone/i);
+  // The owner's own phone reaches this computer's node host ("node-remote-v1"); another computer's node host is
+  // reached only through this computer's Teamwork peers, never over the Link.
+  assert.equal((await ownerPhone.call("nodeStatus")).name, "Mac Mini Node");
+  await assert.rejects(ownerPhone.call("nodeConvertRun", { nodeName: "Bad", runAs: "root" }), /conversion choices/i);
   await assert.rejects(ownerPhone.call("nodeRemoteControl", { hostId: source.row.serverId, action: "pause" }), /can't be done from a phone/i);
 
   // A team member's host (member: true) can NEVER invoke remote node control.

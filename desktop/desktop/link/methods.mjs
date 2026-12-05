@@ -125,6 +125,22 @@ export const PAYMENT_METHODS = [
   "linkWalletCancel",
   "linkWalletAudit",
 ];
+/**
+ * The computer's node host role, its exec policy and its conversion ("node-remote-v1", the desktop's
+ * desktop/node-host.mjs and node-convert.mjs). The owner's alone (team.mjs): a member, a gadget and a
+ * browser extension are refused. `nodeArgs` cuts each to its shape.
+ */
+export const NODE_METHODS = [
+  "nodeStatus", "nodeSetup", "nodeRename", "nodePause", "nodeSetWholeComputer", "nodeSetExecMode",
+  "nodeAddAllowlistRule", "nodeRemoveAllowlistRule", "nodeAuditLog", "nodeShareProject", "nodeRevokeGrant", "nodeDisconnect",
+  "nodeConvertInspect", "nodeConvertPlan", "nodeConvertRun", "nodeConvertStatus", "nodeConvertUndo",
+];
+/**
+ * Calls an owner's own paired device (a phone, or this app used from another computer) makes on the
+ * computer's behalf, that a team member never may: the node host and the tool servers' vault reset.
+ * Each is "owner" in team.mjs, and test/owner-parity.test.mjs checks a member is refused every one.
+ */
+export const OWNER_REMOTE_METHODS = [...NODE_METHODS, "resetVault"];
 /** How a new panel may start, and the limits of what people write into a space. */
 export const PANEL_STARTS = ["checklist", "tracker", "chart", "table", "notes", "app"];
 export const SPACE_SIZES = { name: 40, prompt: 4000, note: 2000, label: 80, state: 64 * 1024, stateKeys: 200 };
@@ -206,6 +222,8 @@ export const REMOTE_METHODS = new Set([
   ...CLAUDE_ARTIFACT_METHODS,
   // Live iOS Simulator & Android Emulator viewer/control ("simulators-v1", owner-only)
   ...SIMULATOR_METHODS,
+  // The node host and the tool servers' vault reset ("node-remote-v1"): the owner's own devices only.
+  ...OWNER_REMOTE_METHODS,
 ]);
 
 const MAX_ATTACHMENTS = 10;
@@ -821,7 +839,83 @@ export function remoteArgs(method, args, { deviceId, uploads } = {}) {
       return next;
     }
   }
-  return fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? spaceArgs(method, args) ?? args;
+  return nodeArgs(method, args) ?? fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? spaceArgs(method, args) ?? args;
+}
+
+/**
+ * The node host calls ("node-remote-v1"), cut to the shapes desktop/node-host.mjs and node-convert.mjs
+ * read: short names and ids, one of the four exec modes, a rule's pattern and bot, and a conversion's
+ * plain choices. The computer checks each again. Null for any other call; `resetVault` takes nothing.
+ */
+const EXEC_MODES = ["deny", "allowlist", "ask", "full"];
+export function nodeArgs(method, args) {
+  if (method === "resetVault") return [];
+  if (!NODE_METHODS.includes(method)) return null;
+  const first = args[0];
+  const name = (value, sentence) => (typeof value === "string" && value.trim() && value.trim().length <= 80 && !/[\u0000-\u001f]/.test(value) ? value.trim() : refuse(sentence));
+  const id = (value, sentence) => (clean(value) && value.length <= 200 ? value : refuse(sentence));
+  switch (method) {
+    case "nodeStatus":
+    case "nodeDisconnect":
+    case "nodeConvertInspect":
+    case "nodeConvertStatus":
+      return [];
+    case "nodeSetup": {
+      const given = typeof first === "string" ? first : plain(first) ? first.name : undefined;
+      return given === undefined || given === null || given === "" ? [{}] : [{ name: name(given, "Give this node host a name of up to 80 characters.") }];
+    }
+    case "nodeRename":
+      return [name(first, "Give this node host a name of up to 80 characters.")];
+    case "nodePause":
+    case "nodeSetWholeComputer":
+      if (typeof first !== "boolean") refuse("Choose on or off.");
+      return [first];
+    case "nodeSetExecMode":
+      if (!EXEC_MODES.includes(first)) refuse("Choose deny, allowlist, ask or full.");
+      return [first];
+    case "nodeAddAllowlistRule": {
+      if (!plain(first) || typeof first.pattern !== "string" || !first.pattern.trim() || first.pattern.length > 240) refuse("Give the rule a command pattern of up to 240 characters.");
+      const botId = first.botId === undefined || first.botId === null ? undefined : id(first.botId, "Choose a bot for the rule.").slice(0, 160);
+      return [{ pattern: first.pattern, ...(botId !== undefined && { botId }) }];
+    }
+    case "nodeRemoveAllowlistRule":
+    case "nodeRevokeGrant":
+      // No id takes them all away, as the window's "Remove all" and "Revoke all" do.
+      return first === undefined || first === null ? [] : [id(first, "That no longer exists.")];
+    case "nodeAuditLog":
+      return first === undefined || first === null ? [] : [Number.isInteger(first) && first >= 1 && first <= 1000 ? first : refuse("Choose 1 to 1,000 entries.")];
+    case "nodeShareProject":
+      if (args[1] !== undefined && typeof args[1] !== "boolean") refuse("Choose on or off.");
+      return [id(first, "Choose a project."), args[1] !== false];
+    case "nodeConvertUndo": {
+      const snapshotId = typeof first === "string" ? first : plain(first) ? first.snapshotId : undefined;
+      return snapshotId === undefined || snapshotId === null ? [{}] : [{ snapshotId: id(snapshotId, "That snapshot no longer exists.") }];
+    }
+    case "nodeConvertPlan":
+    case "nodeConvertRun":
+      return [convertInput(first)];
+    default:
+      return null;
+  }
+}
+
+/**
+ * A conversion's choices as the wizard sends them (desktop/node-convert.mjs reads `nodeName`, `jobId`, `resume`,
+ * `sameForAll`, `botActions`, `sharedProjects`, `confirmDelete` and `requireConfirmation`, and checks each).
+ * Here: a plain object of bounded size with those keys only, as JSON, so nothing but data reaches the computer.
+ */
+const CONVERT_KEYS = ["nodeName", "jobId", "resume", "sameForAll", "botActions", "sharedProjects", "confirmDelete", "requireConfirmation"];
+function convertInput(value) {
+  if (value === undefined || value === null) return {};
+  if (!plain(value) || Object.keys(value).some((key) => !CONVERT_KEYS.includes(key))) refuse("Check the conversion choices.");
+  let text;
+  try {
+    text = JSON.stringify(value);
+  } catch {
+    refuse("Check the conversion choices.");
+  }
+  if (text.length > 64 * 1024) refuse("Those conversion choices are too large.");
+  return JSON.parse(text);
 }
 
 /** The calls of "marketplace-v2-v1", cut to their shape: a listing id, or a review's token and the choices made in it. */
