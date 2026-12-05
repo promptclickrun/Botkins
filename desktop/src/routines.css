@@ -435,6 +435,23 @@
   gap: 10px;
   flex-wrap: wrap;
 }
+.usage-filters {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.usage-harness {
+  height: 32px;
+  min-width: 160px;
+  max-width: 240px;
+  padding: 2px 8px;
+  font-size: calc(13px * var(--text-scale));
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  color: inherit;
+}
 .usage-top .filters {
   margin: 14px 0;
 }

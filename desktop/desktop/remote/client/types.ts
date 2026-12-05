@@ -1290,7 +1290,15 @@ export type UsageReport = {
   byDay: (UsageTotals & { date: string })[];
   byModel: (UsageTotals & { model: string })[];
   byBot: (UsageTotals & { botId: string; name: string })[];
+  /** Turns by the harness they ran in (`harness` is its id, "unknown" when a turn didn't record it). An older computer leaves it out. */
+  byHarness?: (UsageTotals & { harness: string; label: string })[];
+  /** Every harness with turns in the range, whatever the filter, for the picker. An older computer leaves it out. */
+  harnesses?: { id: string; label: string }[];
+  /** The harness the report was narrowed to, when one was. */
+  harness?: string;
 };
+/** What a usage report or its export is narrowed to. */
+export type UsageFilter = { harness?: string };
 
 /**
  * `capabilities` names what this computer's link can do beyond the basics: "credentials-v1",
@@ -2048,9 +2056,9 @@ export type Calls = {
   addTodo(projectId: string, text: string): string;
   updateTodo(projectId: string, todoId: string, patch: { text?: string; done?: boolean }): void;
   deleteTodo(projectId: string, todoId: string): void;
-  usage(days: number): UsageReport;
+  usage(days: number, filter?: UsageFilter): UsageReport;
   /** The usage table of 7, 30 or 90 days as the text of a .csv file. Needs "files-v1". */
-  exportUsageText(days: number): SharedFile;
+  exportUsageText(days: number, filter?: UsageFilter): SharedFile;
   // The calls below were always allowed to a phone; they got their types when the phone got their screens.
   /** Agents in the providers' own tools that can become bots, and making bots of some of them (answers the new bots' ids). */
   importableAgents(): ImportableAgent[];

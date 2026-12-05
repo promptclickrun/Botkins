@@ -4408,8 +4408,15 @@ export class MockBackend {
       const j = i + delta;
       if (j >= 0 && j < project.todos.length) [project.todos[i], project.todos[j]] = [project.todos[j], project.todos[i]];
     },
-    usage: (days) => ({
+    usage: (days, filter) => ({
       days,
+      ...(filter?.harness && { harness: filter.harness }),
+      harnesses: [{ id: "botkins", label: "Botkins" }, { id: "claude", label: "Claude Code" }, { id: "copilot", label: "Copilot" }],
+      byHarness: [
+        { harness: "botkins", label: "Botkins", turns: 120, input: 900_000, output: 60_000, cacheRead: 400_000, cost: 7.9, priced: 80 },
+        { harness: "claude", label: "Claude Code", turns: 44, input: 380_000, output: 26_000, cacheRead: 150_000, cost: 3.6, priced: 30 },
+        { harness: "copilot", label: "Copilot", turns: 20, input: 140_000, output: 10_000, cacheRead: 60_000, cost: 0.9, priced: 10 },
+      ].filter((row) => !filter?.harness || row.harness === filter.harness),
       totals: { turns: 184, input: 1_420_000, output: 96_000, cacheRead: 610_000, cost: 12.4, priced: 120 },
       byDay: Array.from({ length: Math.min(days, 14) }, (_, i) => ({ date: new Date(now() - i * 24 * HOUR).toISOString().slice(0, 10), turns: 6 + ((i * 7) % 11), input: 80_000, output: 6000, cacheRead: 30_000, cost: 0.7, priced: 6 })),
       byModel: [{ model: "Claude Fable 5.2", turns: 80, input: 700_000, output: 50_000, cacheRead: 300_000, cost: 8.1, priced: 80 }, { model: "GPT-5.5 Codex", turns: 64, input: 500_000, output: 30_000, cacheRead: 200_000, cost: 4.3, priced: 40 }],

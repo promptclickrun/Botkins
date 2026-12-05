@@ -4,6 +4,8 @@
 // with the cached part inside `input`), so only the newer ones go into the cache hit rate.
 // `cost` is USD. Earlier Copilot runs stored the SDK's non-USD model multiplier in `cost`, so
 // Copilot runs only count toward USD totals when recorded with `aiCredits` ($0.01 per credit).
+import { ACP_AGENTS } from "./providers/acp/agents.mjs";
+
 const DAY = 86400000;
 
 /** YYYY-MM-DD for an instant in a time zone. */
@@ -52,6 +54,41 @@ export const modelOf = (run) => run.usage?.model || run.model?.model || "Unknown
 /** The provider a run's model belongs to, for runs made since a run records it. */
 export const providerOf = (run) => (typeof run.model?.provider === "string" ? run.model.provider : "");
 
+// The runners a turn can go through, by the names Settings › Harness gives them (Botkins, Copilot,
+// Pi, OMP) and the names its "Provider default" line gives each provider's own program (Codex,
+// Claude Code, OpenCode). An ACP agent goes by its own name (providers/acp/agents.mjs).
+const HARNESS_LABELS = {
+  botkins: "Botkins",
+  copilot: "Copilot",
+  pi: "Pi",
+  omp: "OMP",
+  claude: "Claude Code",
+  codex: "Codex",
+  opencode: "OpenCode",
+  ...Object.fromEntries(ACP_AGENTS.map((agent) => [agent.id, agent.name])),
+};
+/** A harness id that no run records: the turns whose runner can't be told. */
+export const UNKNOWN_HARNESS = "unknown";
+/** A harness's name as people read it. */
+export const harnessLabel = (id) => (id === UNKNOWN_HARNESS ? "Unknown" : (HARNESS_LABELS[id] ?? id));
+/**
+ * The runner a turn went through. A run records it as `model.harness`; an older one that ran on
+ * its own provider's program recorded that program as `model.provider`, and an older turn of a
+ * key provider (OpenRouter, Foundry, an OpenAI endpoint) or with no model at all is "unknown".
+ */
+export function harnessOf(run) {
+  const recorded = run?.model?.harness;
+  if (typeof recorded === "string" && recorded) return recorded;
+  const provider = providerOf(run);
+  return Object.hasOwn(HARNESS_LABELS, provider) ? provider : UNKNOWN_HARNESS;
+}
+/** The harness filter of a report: a harness id, or undefined for every harness. */
+function harnessFilter(harness) {
+  if (harness === undefined || harness === null || harness === "") return undefined;
+  if (typeof harness !== "string" || harness.length > 64) throw new Error("Choose a harness");
+  return harness;
+}
+
 /** Runs in the last `days` calendar days, ending today, in `timeZone`. */
 export function usageRuns(state, days, now = Date.now(), timeZone) {
   const keys = new Set();
@@ -61,15 +98,22 @@ export function usageRuns(state, days, now = Date.now(), timeZone) {
   return state.runs.filter((r) => r.time >= earliest && r.time <= now && r.status !== "Working" && keys.has(dayKey(r.time, timeZone)));
 }
 
-/** Totals, a by-day series (oldest first, every day present), and by-model and by-bot rows (largest first). */
-export function usageReport(state, { days = 30, now = Date.now(), timeZone } = {}) {
+/**
+ * Totals, a by-day series (oldest first, every day present), and by-model, by-bot and by-harness
+ * rows (largest first). With `harness`, every one of them counts only that harness's turns;
+ * `harnesses` names every harness of the range all the same, for the picker.
+ */
+export function usageReport(state, { days = 30, now = Date.now(), timeZone, harness } = {}) {
   if (![7, 30, 90].includes(days)) throw new Error("Choose 7, 30 or 90 days");
-  const runs = usageRuns(state, days, now, timeZone);
+  const only = harnessFilter(harness);
+  const every = usageRuns(state, days, now, timeZone);
+  const runs = only === undefined ? every : every.filter((run) => harnessOf(run) === only);
   const totals = blank();
   const byDay = new Map();
   for (let i = days - 1; i >= 0; i--) byDay.set(dayKey(now - i * DAY, timeZone), { date: dayKey(now - i * DAY, timeZone), ...blank() });
   const byModel = new Map(),
-    byBot = new Map();
+    byBot = new Map(),
+    byHarness = new Map();
   const botOf = new Map(state.chats.map((c) => [c.id, c.botId]));
   for (const run of runs) {
     add(totals, run);
@@ -84,6 +128,9 @@ export function usageReport(state, { days = 30, now = Date.now(), timeZone } = {
     if (!byBot.has(botId))
       byBot.set(botId, { botId, name: state.bots.find((b) => b.id === botId)?.name ?? "Deleted bot", ...blank() });
     add(byBot.get(botId), run);
+    const id = harnessOf(run);
+    if (!byHarness.has(id)) byHarness.set(id, { harness: id, label: harnessLabel(id), ...blank() });
+    add(byHarness.get(id), run);
   }
   const order = (a, b) => b.input + b.output - (a.input + a.output) || b.turns - a.turns;
   return {
@@ -92,6 +139,9 @@ export function usageReport(state, { days = 30, now = Date.now(), timeZone } = {
     byDay: [...byDay.values()],
     byModel: [...byModel.values()].sort(order),
     byBot: [...byBot.values()].sort(order),
+    byHarness: [...byHarness.values()].sort(order),
+    ...(only !== undefined && { harness: only }),
+    harnesses: [...new Set(every.map(harnessOf))].map((id) => ({ id, label: harnessLabel(id) })).sort((a, b) => a.label.localeCompare(b.label)),
   };
 }
 
@@ -102,11 +152,13 @@ function cell(v) {
   return /[",\n\r']/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
 
-/** One CSV row per turn in the range. Text cells are quoted and guarded against spreadsheet formulas. */
-export function usageCsv(state, { days = 30, now = Date.now(), timeZone } = {}) {
+/** One CSV row per turn in the range, of one harness with `harness`. Text cells are quoted and guarded against spreadsheet formulas. */
+export function usageCsv(state, { days = 30, now = Date.now(), timeZone, harness } = {}) {
+  const only = harnessFilter(harness);
   const chats = new Map(state.chats.map((c) => [c.id, c]));
-  const rows = [["time", "date", "bot", "chat", "title", "status", "trigger", "model", "input_tokens", "output_tokens", "cache_read_tokens", "cost", "duration_ms", "provider", "cache_write_tokens"]];
+  const rows = [["time", "date", "bot", "chat", "title", "status", "trigger", "model", "input_tokens", "output_tokens", "cache_read_tokens", "cost", "duration_ms", "provider", "cache_write_tokens", "harness"]];
   for (const run of usageRuns(state, days, now, timeZone).toSorted((a, b) => a.time - b.time)) {
+    if (only !== undefined && harnessOf(run) !== only) continue;
     const chat = chats.get(run.chatId);
     const u = run.usage ?? {};
     rows.push([
@@ -125,6 +177,7 @@ export function usageCsv(state, { days = 30, now = Date.now(), timeZone } = {}) 
       u.durationMs ?? "",
       providerOf(run),
       u.cacheWrite ?? "",
+      harnessOf(run),
     ]);
   }
   return rows.map((r) => r.map(cell).join(",")).join("\n") + "\n";

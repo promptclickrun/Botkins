@@ -253,6 +253,16 @@ const refuse = (sentence) => {
   throw new Error(sentence);
 };
 
+// A usage report's harness filter: a harness id, as usage.mjs harnessOf names it. An older computer
+// keeps only the days and answers a report with no `harnesses`, so a phone shows no harness picker.
+const HARNESS_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+/** The harness of a usage call's options, or undefined for every harness. Anything but options is dropped, as before. */
+function usageHarness(options) {
+  if (options === null || typeof options !== "object" || Array.isArray(options)) return undefined;
+  if (!only(options, ["harness"]) || typeof options.harness !== "string" || !HARNESS_ID.test(options.harness)) refuse("Choose a harness.");
+  return options.harness;
+}
+
 /** The arguments of a call that stands in for a file or folder dialog, or null when `method` is not one. */
 function fileArgs(method, args) {
   const first = args[0];
@@ -277,9 +287,11 @@ function fileArgs(method, args) {
       if (options.timeZone !== undefined && options.timeZone !== null && (typeof options.timeZone !== "string" || !/^[A-Za-z0-9_+\-/]{1,64}$/.test(options.timeZone))) refuse("That time zone is unknown.");
       return [first, { format: options.format ?? "md", ...(typeof options.fork === "string" && { fork: options.fork }), ...(options.includeTools === true && { includeTools: true }), ...(typeof options.timeZone === "string" && { timeZone: options.timeZone }) }];
     }
-    case "exportUsageText":
+    case "exportUsageText": {
       if (!Number.isInteger(first) || first < 1 || first > MAX_DAYS) refuse("Choose a range to export.");
-      return [first];
+      const harness = usageHarness(args[1]);
+      return harness ? [first, { harness }] : [first];
+    }
     case "exportWikiFile": {
       if (!WIKI_FORMATS.includes(object.format)) refuse("Choose a format to export.");
       const paths = Array.isArray(object.paths) ? object.paths : [];
@@ -569,6 +581,11 @@ export function remoteArgs(method, args, { deviceId, uploads } = {}) {
   if (method === "setMyAvatar") {
     if (args.length > 1) throw new Error("Choose one picture.");
     return [cleanAvatar(args[0])];
+  }
+  if (method === "usage") {
+    if (args.length < 1 || args.length > 2 || !Number.isInteger(args[0])) throw new Error("Choose 7, 30 or 90 days.");
+    const harness = usageHarness(args[1]);
+    return harness ? [args[0], { harness }] : [args[0]];
   }
   if (method === "stopHelper" && (args.length !== 2 || !clean(args[0]) || !clean(args[1]))) throw new Error("Choose the helper or command to stop.");
   if (method === "routineRuns") {

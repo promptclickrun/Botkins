@@ -228,15 +228,25 @@ const daysOf = (context) => {
   if (![7, 30, 90].includes(days)) throw usage("--days is 7, 30 or 90.");
   return days;
 };
+const HARNESS = { harness: { type: "string", value: "id", about: "Count only the turns of one harness, by its id (botkins, copilot, pi, omp, claude, codex, opencode, unknown)" } };
+/** The arguments of a usage call: the days, then the harness when one is named. */
+const usageArgs = (context) => {
+  const days = daysOf(context);
+  const harness = context.options.harness;
+  if (harness === undefined) return days === undefined ? [] : [days];
+  if (typeof harness !== "string" || !harness.trim()) throw usage("--harness names a harness, such as botkins or claude.");
+  return [days ?? 30, harness.trim().toLowerCase()];
+};
 const money = (value) => "$" + (value >= 100 ? value.toFixed(0) : value.toFixed(2));
 const cost = (row) => (row.priced ? money(row.cost) : "-");
 /** A cache hit rate as a whole percent, "-" when no turn counted one (or the computer is older). */
 const cached = (row) => (typeof row.cacheHitRate !== "number" ? "-" : row.cacheHitRate > 0 && row.cacheHitRate < 0.01 ? "<1%" : Math.round(row.cacheHitRate * 100) + "%");
 const usageText = (report) =>
   [
-    "The last " + report.days + " days: " + count(report.totals.turns, "turn", "turns") + ".",
+    "The last " + report.days + " days" + (report.harness ? ", " + (report.harnesses?.find((item) => item.id === report.harness)?.label ?? safe(report.harness)) + " only" : "") + ": " + count(report.totals.turns, "turn", "turns") + ".",
     "Tokens in " + number(report.totals.input) + ", out " + number(report.totals.output) + ", read from the cache " + number(report.totals.cacheRead) + (report.totals.cacheWrite ? ", written to the cache " + number(report.totals.cacheWrite) : "") + ". Cache hit rate " + cached(report.totals) + ". Cost " + cost(report.totals) + (report.totals.priced && report.totals.priced < report.totals.turns ? " (priced for " + report.totals.priced + " of the " + report.totals.turns + " turns)" : "") + ".",
     ...(report.byModel.length ? ["", "By model:", table(["MODEL", "PROVIDER", "TURNS", "IN", "OUT", "CACHED", "COST"], report.byModel.map((row) => [safe(row.model), safe(row.provider ?? ""), row.turns, number(row.input), number(row.output), cached(row), cost(row)]))] : []),
+    ...(report.byHarness?.length ? ["", "By harness:", table(["HARNESS", "TURNS", "IN", "OUT", "CACHED", "COST"], report.byHarness.map((row) => [safe(row.label), row.turns, number(row.input), number(row.output), cached(row), cost(row)]))] : []),
     ...(report.byBot.length ? ["", "By bot:", table(["BOT", "TURNS", "IN", "OUT", "CACHED", "COST"], report.byBot.map((row) => [safe(row.name), row.turns, number(row.input), number(row.output), cached(row), cost(row)]))] : []),
   ].join("\n");
 
@@ -244,23 +254,21 @@ const usageGroup = {
   summary: "Show what the bots used, and export it as a CSV file",
   commands: {
     show: {
-      summary: "Turns, tokens and cost over 7, 30 or 90 days, by model and by bot",
-      usage: "botkins usage show [--days <7|30|90>]",
-      options: DAYS,
+      summary: "Turns, tokens and cost over 7, 30 or 90 days, by model, bot and harness",
+      usage: "botkins usage show [--days <7|30|90>] [--harness <id>]",
+      options: { ...DAYS, ...HARNESS },
       details: "`--json` adds the numbers for each day. The plans and limits of the model providers are `botkins providers`.",
       async run(context) {
-        const days = daysOf(context);
-        context.print(await context.client.call("usage.report", ...(days === undefined ? [] : [days])), usageText);
+        context.print(await context.client.call("usage.report", ...usageArgs(context)), usageText);
       },
     },
     export: {
       summary: "Export one row for each turn as CSV, to standard output or to a file",
-      usage: "botkins usage export [--days <7|30|90>] [--output <path>] [--yes]",
-      options: { ...DAYS, output: { type: "string", value: "path", about: "Write the CSV to this file. Without it the CSV goes to standard output" }, ...YES },
-      details: "The rows hold the time, bot, chat, title, model, tokens and cost of each turn. With --json and no --output the answer is { name, days, text }. A file that is there already is overwritten only after a yes (--yes when there is no terminal). A new file can be read by you only.",
+      usage: "botkins usage export [--days <7|30|90>] [--harness <id>] [--output <path>] [--yes]",
+      options: { ...DAYS, ...HARNESS, output: { type: "string", value: "path", about: "Write the CSV to this file. Without it the CSV goes to standard output" }, ...YES },
+      details: "The rows hold the time, bot, chat, title, model, tokens, cost and harness of each turn. With --json and no --output the answer is { name, days, text }. A file that is there already is overwritten only after a yes (--yes when there is no terminal). A new file can be read by you only.",
       async run(context) {
-        const days = daysOf(context);
-        const file = await context.client.call("usage.export", ...(days === undefined ? [] : [days]));
+        const file = await context.client.call("usage.export", ...usageArgs(context));
         const path = context.options.output;
         if (path === undefined) {
           if (context.json) return void context.print(file);

@@ -2883,7 +2883,8 @@ export class Workspace {
     );
     if (task && !chat.helper) {
       task.gateway = hosted ? this.harness.gateway.server : null;
-      task.route = { choice, hosted: !!hosted, via: hosted ? via : null };
+      // `runner` is the program the turn goes through, for Work and Usage (usage.mjs harnessOf).
+      task.route = { choice, hosted: !!hosted, via: hosted ? via : null, runner: provider.id };
     }
     // An ACP model can summarize a Main chat in a disposable session. It gets only the
     // active transcript, with the same empty folder and tool isolation as a proactive check.
@@ -4519,10 +4520,13 @@ export class Workspace {
       // The run remembers the model it really ran on and whose it is, for Work and Usage. A plan's
       // model that the Copilot runtime ran is still that plan's model.
       const chosen = task.route.choice;
+      // Every run also names the harness it ran in (usage.mjs harnessOf): the hosting harness, or
+      // the provider's own program. A route saved before routes named it falls back to the chat's.
       if (task.route.hosted) run.model = { model: chosen.model, provider: this.providers.for(chosen).id, ...(current?.reasoningEffort && { reasoningEffort: current.reasoningEffort }), harness: task.route.via ?? "copilot" };
       else if (current) {
         const provider = check || task.summarizing ? this.providers.for(chosen).id : chat.sessionProvider;
-        run.model = { ...current, ...(provider && { provider }) };
+        const harness = task.route.runner ?? provider;
+        run.model = { ...current, ...(provider && { provider }), ...(harness && { harness }) };
       }
       if (task.summarizing) {
         const at = chat.messages.findIndex(m => m.role === "user" && m.runId === run.id);
