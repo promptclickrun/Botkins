@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { Workspace } from "../desktop/workspace.mjs";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
@@ -296,7 +296,7 @@ test("bash runs in workdir, takes a description, and the prompt steers off cd pr
   const events = [];
   session.on(e => events.push(e));
   await session.send({ prompt: "Go" });
-  assert.equal(readFileSync(join(spec.folder, "sub", "here"), "utf8").trim(), join(spec.folder, "sub"));
+  assert.equal(readFileSync(join(spec.folder, "sub", "here"), "utf8").trim(), realpathSync(join(spec.folder, "sub")));
   const done = events.filter(e => e.type === "tool.execution_complete");
   assert.deepEqual(done.map(e => e.data.success), [true, false]);
   for (const tool of ["grep", "find", "ls", "read"]) assert.match(prompt, new RegExp("^- " + tool + ":", "m"));
