@@ -76,6 +76,7 @@ import { pullRequestUrl } from "../../../link-host/pr-url.mjs";
 import { usePane } from "../pane/usePane";
 import { ScreenCard } from "../pane/ScreenCard";
 import { RequestPanel } from "./RequestPanel";
+import { readAloudText } from "./readAloudText";
 
 const EMPTY_CHAT: ChatView = { from: 0, total: 0, messages: [], runs: {} };
 const STARTERS = ["What can you do?", "Plan my day", "Summarize my week"];
@@ -1202,7 +1203,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     if (before === null || before === lastKey) return;
     // A talk by turns reads its replies itself (voice/talk.ts), so they aren't read twice.
     if (useTalk.getState().chatId === chatId) return;
-    if (readAloud && lastMessage?.role === "assistant" && lastMessage.text) speakText(chatId + ":" + lastKey, lastMessage.text, { queue: true, quiet: true, botId: lastMessage.botId ?? chat?.botId });
+    if (readAloud && lastMessage?.role === "assistant" && lastMessage.text) speakText(chatId + ":" + lastKey, readAloudText(lastMessage), { queue: true, quiet: true, botId: lastMessage.botId ?? chat?.botId });
   }, [view, lastKey, lastMessage, readAloud, chatId, chat?.botId]);
   // Leaving the chat ends what is being read, and a talk in this chat.
   useEffect(

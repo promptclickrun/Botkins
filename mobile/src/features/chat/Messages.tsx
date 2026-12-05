@@ -28,6 +28,7 @@ import { ConnectCard } from "./ConnectCard";
 import { McpAppCard } from "./McpAppCard";
 import { WorkflowActionCard } from "./WorkflowActionCard";
 import { A2uiSurface } from "./A2uiSurface";
+import { readAloudText } from "./readAloudText";
 import { IncomingAgentRail } from "./AgentMessageRail";
 import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import { useChatPeople } from "./ChatPeopleLook";
@@ -159,6 +160,7 @@ function CardHold({
   activity,
   copyContent,
   title,
+  speech,
   children,
 }: {
   message: Message;
@@ -167,10 +169,14 @@ function CardHold({
   activity?: MessageMenuActions["activity"];
   copyContent: string;
   title: string;
+  /** A card-only reply is read aloud from its card's hold too: the same id and voice as its footer. */
+  speech?: { id: string; botId?: string };
   children: ReactNode;
 }) {
   const { colors } = useTheme();
   const cardRef = useRef<ComponentRef<typeof View>>(null);
+  const reading = useSpeakingNow((state) => !!speech && state.id === speech.id);
+  const words = speech ? readAloudText(message) : "";
   return (
     <MessageHold
       onHold={() =>
@@ -179,7 +185,8 @@ function CardHold({
           copyFormat: copyContent ? copyInFormat(copyContent, title) : undefined,
           saveCardImage: () => void saveCardViewToPhotos(cardRef, colors.surface),
           activity,
-        })
+          ...(speech && words && { read: () => speakText(speech.id, words, { botId: speech.botId }), stop: stopSpeech }),
+        }, reading)
       }
     >
       <View ref={cardRef} collapsable={false}>
@@ -651,7 +658,7 @@ function Reply({ message, index, id, botId, bot, title, markdown, actions, activ
           copyFormat: copyInFormat(message.text, title || "Message"),
           activity,
           select: () => select(id),
-          read: () => speakText(id, message.text, { botId }),
+          read: () => speakText(id, readAloudText(message), { botId }),
           stop: stopSpeech,
           share: () => void Share.share({ message: message.text }).catch(() => {}),
           link: link ? linkChoices(link, open) : undefined,
@@ -711,7 +718,8 @@ function ReplyFooter({
   holdFold?: FoldHold;
 }) {
   const { colors } = useTheme();
-  const showReadAloud = !message.actionCard && !!message.text.trim();
+  const spoken = message.actionCard ? "" : readAloudText(message);
+  const showReadAloud = !!spoken;
   const showStamp = timestamps && !!message.time;
   const foldKey = fold ? chatId + ":" + fold.run.id + (fold.island ? ":done" : "") : "";
   const openIsland = useOpenIslands((state) => !!(fold?.island && state[foldKey]));
@@ -748,7 +756,7 @@ function ReplyFooter({
   return (
     <View ref={wholeRef} collapsable={false}>
       <View ref={lineRef} collapsable={false} style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 28 }}>
-        {showReadAloud && <ReadAloud id={chatId + ":" + itemKey} text={message.text} botId={speaker} />}
+        {showReadAloud && <ReadAloud id={chatId + ":" + itemKey} text={spoken} botId={speaker} />}
         {showStamp && <Stamp time={message.time} align="flex-start" />}
         {fold && inline && (
           <>
@@ -873,7 +881,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
       )}
       {!!message.a2uiSurfaces?.length &&
         message.a2uiSurfaces.map((surface) => (
-          <CardHold key={surface.surfaceId} message={message} index={item.index} actions={actions} activity={activityAction} copyContent={message.text || ""} title={exportTitle}>
+          <CardHold key={surface.surfaceId} message={message} index={item.index} actions={actions} activity={activityAction} copyContent={message.text || ""} title={exportTitle} speech={message.textFromCards ? { id: chatId + ":" + item.key, botId: speaker } : undefined}>
             <A2uiSurface
               chatId={chatId}
               surface={surface}
