@@ -8,8 +8,10 @@
 //   transport             "http" (a web address) or "stdio" (a program this computer starts)
 //   url                   http: the server's address
 //   package, version      stdio: the npm package and the exact version that runs (`npx -y <package>@<version>`)
-//   auth                  "none", "oauth" (the browser sign-in of desktop/oauth.mjs: discovery and
-//                         dynamic client registration) or "key" (a key the person types once, kept in the vault)
+//   auth                  "none", "oauth" (the sign-in of desktop/oauth.mjs: discovery, then either dynamic
+//                         client registration, or for a server behind Microsoft Entra the app its 401 challenge
+//                         names in `client_id`, signed in with a code on Microsoft's page) or "key" (a key the
+//                         person types once, kept in the vault)
 //   keys                  key and stdio: the fields asked for, by label only. Where each goes (a header or
 //                         an environment value) is the computer's own and is shown only as its name.
 //   docs                  the vendor's page about the server
@@ -17,7 +19,8 @@
 //
 // Every web address here was checked on 2026-11-24 with requests that carry nothing of a person's
 // (`verdict`): an MCP initialize that answers for "none", a 401 with protected-resource metadata
-// and a registration endpoint for "oauth", and a 401 without either for "key". Each npm version is
+// and a registration endpoint for "oauth" (or, behind Entra, a `client_id` in the challenge and a
+// device-code endpoint), and a 401 without either for "key". An entry checked on another day says so in `checked`. Each npm version is
 // published, older than two weeks on that day, and its license is recorded. test/mcp-catalog.test.mjs
 // checks the shape of the table.
 //
@@ -61,6 +64,7 @@ export const CATALOG = Object.freeze(
 
     // ── Sign in with your browser ──
     { id: "notion", name: "Notion", category: "notes", description: "Read, search and update pages and databases in your workspace.", transport: "http", url: "https://mcp.notion.com/mcp", auth: "oauth", docs: "https://developers.notion.com/guides/mcp/overview", verdict: "401, metadata, registration" },
+    { id: "workiq", name: "Work IQ", category: "work", description: "Ask Microsoft 365 Copilot about your mail, meetings, chats and files.", transport: "http", url: "https://workiq.svc.cloud.microsoft/mcp", auth: "oauth", docs: "https://github.com/microsoft/work-iq", checked: "2026-12-05", verdict: "401, metadata, Entra (client_id hint, device code; no registration)" },
     { id: "linear", name: "Linear", category: "work", description: "Find, file and update issues and projects.", transport: "http", url: "https://mcp.linear.app/mcp", auth: "oauth", docs: "https://linear.app/docs/mcp", verdict: "401, metadata, registration" },
     { id: "atlassian", name: "Atlassian", category: "work", description: "Jira issues and Confluence pages in one place.", transport: "http", url: "https://mcp.atlassian.com/v2/mcp", auth: "oauth", docs: "https://support.atlassian.com/atlassian-ai-gateway/docs/get-started-with-the-atlassian-remote-mcp-server/", verdict: "401, metadata, registration" },
     { id: "todoist", name: "Todoist", category: "work", description: "See today's tasks, add new ones and check them off.", transport: "http", url: "https://ai.todoist.net/mcp", auth: "oauth", docs: "https://github.com/todoist/todoist-mcp", verdict: "401, metadata, registration" },
@@ -107,7 +111,7 @@ export const CATALOG = Object.freeze(
     { id: "airtable", name: "Airtable", category: "data", description: "Read and update the bases and tables you keep in Airtable.", transport: "stdio", package: "airtable-mcp-server", version: "1.14.0", license: "MIT", auth: "key", keys: [{ id: "key", label: "Personal access token", env: "AIRTABLE_API_KEY" }], docs: "https://github.com/domdomegg/airtable-mcp-server", verdict: "published 2026-07-27" },
     { id: "resend", name: "Resend", category: "mail", description: "Send email from your own domain, after you approve each one.", transport: "stdio", package: "resend-mcp", version: "2.28.0", license: "MIT", auth: "key", keys: apiKey({ env: "RESEND_API_KEY" }), docs: "https://github.com/resend/resend-mcp", verdict: "published 2026-11-03" },
     { id: "hubspot", name: "HubSpot", category: "work", description: "Contacts, companies and deals in your HubSpot CRM.", transport: "stdio", package: "@hubspot/mcp-server", version: "0.4.0", license: "MIT", auth: "key", keys: [{ id: "key", label: "Private app access token", env: "PRIVATE_APP_ACCESS_TOKEN" }], docs: "https://developers.hubspot.com/ai-tools/mcp", verdict: "published 2025-06-18" },
-  ].map((entry) => Object.freeze({ ...entry, checked: WHEN })),
+  ].map((entry) => Object.freeze({ checked: WHEN, ...entry })),
 );
 
 const byId = new Map(CATALOG.map((entry) => [entry.id, entry]));
