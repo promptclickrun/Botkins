@@ -203,6 +203,36 @@ test("async subagent_run supports status, wait, and stop", async (t) => {
   assert.equal(run.agents.find((a) => a.name === "Slow").status, "Stopped");
 });
 
+test("subagent_wait and subagent_status take id or ids and seconds or milliseconds, and name what they accept", async (t) => {
+  const gate = Promise.withResolvers();
+  const { ws } = setup(t, async (id, options, session) => {
+    if (id.includes("-sub-")) return { data: { content: options.prompt.includes("slow") ? await gate.promise : "quick" } };
+    const quick = JSON.parse(await session.tool("subagent_run", { task: "quick", async: true }));
+    const slow = JSON.parse(await session.tool("subagent_run", { task: "slow", async: true }));
+    await tick(10);
+    assert.equal(JSON.parse(await session.tool("subagent_status", { ids: quick.id })).subagents[0].status, "Done");
+    assert.equal(JSON.parse(await session.tool("subagent_status", { ids: [quick.id, slow.id] })).subagents.length, 2);
+    // The wait is capped below any transport limit, and the slow child keeps running past it.
+    const started = Date.now();
+    const waited = JSON.parse(await session.tool("subagent_wait", { ids: [slow.id], timeoutSeconds: 3600 }));
+    assert.ok(Date.now() - started < 1000);
+    assert.equal(waited.timedOut, true);
+    assert.match(waited.subagents[0].message, /come back to this chat|in this chat/);
+    assert.equal(JSON.parse(await session.tool("subagent_wait", { id: slow.id, timeoutMs: 1 })).status, "Running");
+    for (const args of [{ subagentId: slow.id }, { timeout: 5 }])
+      await assert.rejects(async () => session.tool("subagent_wait", args), /It accepts: id, ids, timeoutMs, timeoutSeconds/);
+    await assert.rejects(async () => session.tool("subagent_status", { agent: slow.id }), /It accepts: id, ids/);
+    await assert.rejects(async () => session.tool("subagent_wait", { timeoutMs: 1, timeoutSeconds: 1 }), /not both/);
+    return { data: { content: "checked" } };
+  });
+  ws.childWork.waitMs = 50;
+  const chatId = ws.createChat("pip");
+  await ws.send(chatId, "Args");
+  assert.equal(ws.chat(chatId).messages.at(-1).text, "checked");
+  assert.equal(ws.state.runs[0].agents.find((a) => a.status === "Running")?.stoppable, true);
+  gate.resolve("slow finding");
+});
+
 test("subagent_run validates cwd override, unknown models, and parallel/total limits", async (t) => {
   const { dir, ws, log } = setup(t, async (id, options, session) => {
     if (id.includes("-sub-")) return { data: { content: "cwd-ok" } };

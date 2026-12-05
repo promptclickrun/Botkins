@@ -179,6 +179,15 @@ test("Pi keeps the Botkins tool call open for the full secure prompt", async () 
   assert.equal(servers.files.timeout, undefined);
 });
 
+test("OMP keeps the Botkins tool call open past a detached question, in milliseconds", async () => {
+  const provider = new PiProvider({ dataDir: join(root, "omp-timeout"), binary, runtime: "omp" });
+  const session = await provider.openSession(spec());
+  session.bridge = { url: "http://127.0.0.1:1/mcp/fixture", headers: {} };
+  const { servers } = await session.describe();
+  // OMP's own tools/call default is 600000 ms, the same moment a question detaches.
+  assert.ok(servers.botkins.timeout > 10 * 60 * 1000, "OMP's timeout in milliseconds must outlast a detached question");
+});
+
 test("a Pi turn that is quiet for hours is not given up on, and a caller's own limit still applies", { skip }, async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { provider } = setup();

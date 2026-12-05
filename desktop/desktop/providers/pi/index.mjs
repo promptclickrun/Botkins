@@ -537,8 +537,9 @@ class PiSession extends ProviderSession {
     const specTools = spec.tools ?? [];
     if (this.bridge && (!spec.sourcesOnly || specTools.length > 0)) {
       const entry = this.provider.serverRecord({ type: "http", url: this.bridge.url, headers: this.bridge.headers });
-      // Pi defaults to 60 seconds per MCP call. A person has five minutes to answer a secure prompt.
-      if (entry) servers[BRIDGE] = this.provider.runtime === PI_ID ? { ...entry, timeout: BRIDGE_CALL_TIMEOUT_S } : entry;
+      // Pi defaults to 60 seconds per MCP call and OMP to 10 minutes. A question waits up to 10
+      // minutes before it detaches, so both get the same longer limit. Pi takes seconds, OMP milliseconds.
+      if (entry) servers[BRIDGE] = { ...entry, timeout: this.provider.runtime === PI_ID ? BRIDGE_CALL_TIMEOUT_S : BRIDGE_CALL_TIMEOUT_S * 1000 };
     }
     return {
       providers: (spec.inference?.providers ?? []).map(({ name, config }) => ({ name, config })),

@@ -15,6 +15,7 @@ import { isAbsolute, resolve } from "node:path";
 import { defineTool } from "./providers/provider.mjs";
 import { recordActivity } from "./activity.mjs";
 import { recordCanvas } from "./canvas.mjs";
+import { bounded } from "./child-work.mjs";
 import { validateSelection } from "./preferences.mjs";
 
 /** What a subagent_run child is called to a plugin hook (`agentType`, `agentName`); a Copilot `task` child says its agent type. */
@@ -24,10 +25,14 @@ export const MAX_PARALLEL = 8;
 const TASK_MAX = 16000;
 const RESULT_MAX = 32000;
 const LABEL_MAX = 80;
-import { bounded } from "./child-work.mjs";
-const STEP_WAIT_MAX_MS = 240_000;
 const idsSchema = { type: "array", items: { type: "string" }, description: "Select these subagent IDs instead of one id." };
+/** Refuses a field the tool doesn't take, and names the ones it does, so a model can call again correctly. */
+function only(tool, args, fields) {
+  const extra = Object.keys(args ?? {}).filter((key) => !fields.includes(key));
+  if (extra.length) throw new Error(`${tool} doesn't take ${extra.join(", ")}. It accepts: ${fields.join(", ")}.`);
+}
 function select(bucket, id, ids) {
+  if (typeof ids === "string") ids = [ids];
   if (ids === undefined && id === undefined) return [...(bucket?.values() ?? [])];
   if (ids !== undefined && (!Array.isArray(ids) || id !== undefined)) throw new Error("Provide one id or an array of ids.");
   return (ids ?? [id]).map((key) => { const rec = bucket?.get(key); if (!rec) throw new Error(`Unknown subagent \"${key}\".`); return rec; });
@@ -181,7 +186,7 @@ export class Subagents {
             id: { type: "string", description: "Optional subagent ID to wait for; omit to wait for all active subagents in this turn." },
             ids: idsSchema,
             timeoutSeconds: { type: "number", description: "Wait limit in seconds instead of timeoutMs." },
-            timeoutMs: { type: "number", description: "Maximum wait time in milliseconds (default and max 240000)." },
+            timeoutMs: { type: "number", description: "Wait limit in milliseconds (default and max 240000, four minutes)." },
           },
           additionalProperties: false,
         },
@@ -484,17 +489,24 @@ export class Subagents {
     return { ...this._summary(rec), ...(rec.status === "Running" && { message: "Still running. You'll get the result in this chat when it finishes." }) };
   }
 
-  statusTool(run, { id, ids } = {}) {
+  statusTool(run, args = {}) {
+    only("subagent_status", args, ["id", "ids"]);
+    const { id, ids } = args;
     const results = select(this.runs.get(run?.id), id, ids).map((rec) => this.report(run, rec));
     return JSON.stringify(id ? results[0] : { subagents: results });
   }
 
-  async waitTool(run, task, { id, ids, timeoutMs, timeoutSeconds } = {}) {
+  async waitTool(run, task, args = {}) {
+    only("subagent_wait", args, ["id", "ids", "timeoutMs", "timeoutSeconds"]);
+    let { id, ids, timeoutMs, timeoutSeconds } = args;
+    if (timeoutMs != null && timeoutSeconds != null) throw new Error("Give timeoutMs or timeoutSeconds, not both.");
     const targets = select(this.runs.get(run?.id), id, ids);
-    timeoutMs ??= timeoutSeconds == null ? this.ws.childWork.waitMs : timeoutSeconds * 1000;
+    // The wait is always bounded below any transport limit. A child that outlasts it keeps working.
+    const cap = this.ws.childWork.waitMs;
+    timeoutMs = timeoutMs != null ? Number(timeoutMs) : timeoutSeconds != null ? Number(timeoutSeconds) * 1000 : cap;
     const pending = targets.filter((r) => r.status === "Running");
     if (pending.length) {
-      const ms = Number.isFinite(timeoutMs) ? Math.max(1000, Math.min(timeoutMs, STEP_WAIT_MAX_MS)) : STEP_WAIT_MAX_MS;
+      const ms = Number.isFinite(timeoutMs) ? Math.max(0, Math.min(timeoutMs, cap)) : cap;
       let timer;
       try {
         await Promise.race([

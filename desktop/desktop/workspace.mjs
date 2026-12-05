@@ -5180,7 +5180,7 @@ export function deliveryGuidance(folder, ownerChat = true) {
  * pieced this together from long tool descriptions, smaller Pi and OMP models didn't.
  */
 export const COMPUTER_USE_GUIDANCE =
-  "\n\n## Websites and computers\nUse the first of these that is offered and fits. Use the exact offered tool name, including its harness prefix. For example, Pi exposes browser_click as mcp__botkins__browser_click. A subagent or teammate can finish after your turn. Its result returns as data in this chat. Reply only when useful." +
+  "\n\n## Websites and computers\nUse the first of these that is offered and fits. Call a tool by the exact name your tool list shows. Pi, for example, lists browser_click as mcp__botkins__browser_click." +
   "\n1. An API, a first-party tool or a Composio app for the service." +
   "\n2. The person's browser (browser_*): browser_snapshot, then browser_click and browser_type by ref. Snapshot again after the page changes. browser_screenshot only to check what a snapshot can't show; browser_eval only when nothing else works." +
   "\n3. Apps on this computer (computer_*): computer_apps for the pid, computer_observe for element_token handles, then computer_act by token. Background delivery leaves the person's pointer alone; ask for a screenshot only to check layout." +
