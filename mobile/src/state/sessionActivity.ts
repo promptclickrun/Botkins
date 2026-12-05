@@ -1,6 +1,7 @@
 import type { PhoneParts, QuietLive } from "./store";
 import type { BotkinState } from "@/data/botkinMotion";
 import type { ChatSummary } from "@/link/types";
+import { byId } from "./byId";
 import { activeEmoteState, busyStateFromIntent, requestAvatarState } from "../../link-host/avatar-activity.mjs";
 
 /**
@@ -23,21 +24,8 @@ export function chatActivity(live: QuietLive | undefined, chatId: string): Avata
   }
   return live.streams[chatId] ? "talking" : (busyStateFromIntent(live.intents[chatId]) as AvatarState);
 }
-// Chats by id, built once per chats array: every bot row and the widgets ask about the same array.
-// A short list is searched instead, which is cheaper than building the index.
-const INDEX_FROM = 64;
-const chatIndexes = new WeakMap<ChatSummary[], Map<string, ChatSummary>>();
-function chatById(chats: ChatSummary[], id: string) {
-  if (chats.length < INDEX_FROM) return chats.find((chat) => chat.id === id);
-  let index = chatIndexes.get(chats);
-  if (!index) {
-    index = new Map();
-    // The first chat with an id wins, as `chats.find` does.
-    for (let i = 0; i < chats.length; i++) if (!index.has(chats[i].id)) index.set(chats[i].id, chats[i]);
-    chatIndexes.set(chats, index);
-  }
-  return index.get(id);
-}
+// Every bot row and the widgets ask about the same chats array (byId.ts).
+const chatById = (chats: ChatSummary[], id: string) => byId(chats, id);
 
 /** The same across all of a bot's chats. */
 export function botActivity(live: QuietLive | undefined, chats: ChatSummary[], botId: string): AvatarState {
