@@ -3,7 +3,7 @@
 // is busy rendering deferred content. Shown only after `delay` ms (default 120ms) so fast switches
 // never flash a loader.
 import { useEffect, useState } from "react";
-import { AccessibilityInfo, type StyleProp, View, type ViewStyle } from "react-native";
+import { type StyleProp, View, type ViewStyle } from "react-native";
 import Animated, {
   cancelAnimation,
   Easing,
@@ -15,6 +15,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { usePrefs } from "@/state/prefs";
 import { tint, useTheme } from "./theme";
+import { useLoopLedger, useMotion } from "./useMotion";
 
 /** Wait this long before revealing the grid so fast switches stay flicker-free. */
 export const LOADING_GRID_DELAY_MS = 120;
@@ -65,27 +66,6 @@ const TILES: readonly BotTileSpec[] = [
   // 8: Bottom-right — looks up-left, sleepy/cozy breathe
   { key: 8, eyeKind: "sleepy", motion: "cozy", motionPeriod: 3.0, motionPhase: 0.4, lookX: -0.07, lookY: -0.06, lookMode: "point", lookPeriod: 3.75, lookPhase: 0.8, blink: "none", blinkPeriod: 4.0, blinkPhase: 0.0 },
 ];
-
-let reducedKnown: boolean | undefined;
-function useReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(reducedKnown ?? false);
-  useEffect(() => {
-    let active = true;
-    const sub = AccessibilityInfo.addEventListener("reduceMotionChanged", (value) => {
-      reducedKnown = value;
-      if (active) setReduced(value);
-    });
-    void AccessibilityInfo.isReduceMotionEnabled().then((value) => {
-      reducedKnown = value;
-      if (active) setReduced(value);
-    }, () => {});
-    return () => {
-      active = false;
-      sub.remove();
-    };
-  }, []);
-  return reduced;
-}
 
 /** Smooth 0..1..0 pulse for a given window `[start, end]` inside a 0..1 normalized cycle. */
 function pulseWindow(p: number, start: number, end: number): number {
@@ -297,7 +277,9 @@ export function LoadingGrid({
   const [shown, setShown] = useState(delay <= 0);
   const { colors, dark } = useTheme();
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
-  const reduced = useReducedMotion();
+  // Still while hidden, with the app in the back, with Reduce Motion or with Animations off.
+  const reduced = !useMotion(shown);
+  useLoopLedger("LoadingGrid", !reduced);
   const clock = useSharedValue(0);
 
   useEffect(() => {

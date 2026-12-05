@@ -1,88 +1,27 @@
-import { Ban, Circle, CircleCheck, CircleX, LoaderCircle } from "lucide-react-native";
-import { useEffect, useState } from "react";
-import { AccessibilityInfo, View } from "react-native";
-import Animated, {
-  cancelAnimation,
-  Easing,
-  useAnimatedStyle,
-  useReducedMotion as useReanimatedReducedMotion,
-  useSharedValue,
-  withRepeat,
-  withTiming,
-} from "react-native-reanimated";
+import { Ban, Circle, CircleCheck, CircleDot, CircleX } from "lucide-react-native";
+import { View } from "react-native";
 import type { Todo } from "@/link/types";
 import { usePrefs } from "@/state/prefs";
 import { Group, radius, space, T, tint, useTheme } from "@/ui";
 import { summarizeTodos } from "./activityModel";
 
-const SPIN_DURATION_MS = 1000;
-
 /**
- * Starts from Reanimated's synchronous Reduce Motion value (no initial flash of motion when
- * Reduce Motion is already on) and subscribes to AccessibilityInfo so toggling Reduce Motion
- * while mounted stops or resumes the spinner immediately.
+ * The todo under way: a still ring with a dot. It used to spin for as long as the todo ran, a frame
+ * loop at up to 120 Hz; the NOW pill beside it already says which one is under way (battery review,
+ * 2026-12-05).
  */
-function useReducedMotion(): boolean {
-  const initialReduced = useReanimatedReducedMotion();
-  const [reduced, setReduced] = useState(initialReduced);
-  useEffect(() => {
-    let active = true;
-    const sub = AccessibilityInfo.addEventListener?.("reduceMotionChanged", (value) => {
-      if (active) setReduced(value);
-    });
-    void AccessibilityInfo.isReduceMotionEnabled?.().then(
-      (value) => {
-        if (active) setReduced(value);
-      },
-      () => {},
-    );
-    return () => {
-      active = false;
-      sub?.remove?.();
-    };
-  }, []);
-  return reduced;
-}
-
-function SpinningTodoMark({ color }: { color: string }) {
-  const reduced = useReducedMotion();
-  const rotation = useSharedValue(0);
-
-  useEffect(() => {
-    if (reduced) {
-      cancelAnimation(rotation);
-      rotation.value = 0;
-      return;
-    }
-    rotation.value = 0;
-    rotation.value = withRepeat(
-      withTiming(360, { duration: SPIN_DURATION_MS, easing: Easing.linear }),
-      -1,
-      false,
-    );
-    return () => cancelAnimation(rotation);
-  }, [reduced, rotation]);
-
-  const animStyle = useAnimatedStyle(() => ({
-    transform: [{ rotate: `${reduced ? 0 : rotation.value}deg` }],
-  }), [reduced]);
-
+function InProgressTodoMark({ color }: { color: string }) {
   return (
-    <Animated.View
-      accessible={false}
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      style={[{ width: 20, height: 20, alignItems: "center", justifyContent: "center" }, animStyle]}
-    >
-      <LoaderCircle size={20} color={color} strokeWidth={2.2} />
-    </Animated.View>
+    <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: 20, height: 20, alignItems: "center", justifyContent: "center" }}>
+      <CircleDot size={20} color={color} strokeWidth={2.2} />
+    </View>
   );
 }
 
 function TodoMark({ status }: { status: Todo["status"] }) {
   const { colors } = useTheme();
   if (status === "done") return <CircleCheck size={20} color={colors.success} strokeWidth={2.2} />;
-  if (status === "in_progress") return <SpinningTodoMark color={colors.accent} />;
+  if (status === "in_progress") return <InProgressTodoMark color={colors.accent} />;
   if (status === "failed") return <CircleX size={20} color={colors.danger} strokeWidth={2.2} />;
   if (status === "blocked") return <CircleX size={20} color={colors.warning} strokeWidth={2.2} />;
   if (status === "cancelled") return <Ban size={20} color={colors.faint} strokeWidth={2.2} />;

@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { AGENT_BUBBLE_SWATCHES, contrastInk, isValidHexColor, resolveAgentBubble } from "@/features/chat/agentBubble";
 import { useMember, useSettings } from "@/state/hooks";
-import { AVATAR_ANIMATIONS_WARNING } from "@/state/avatarPrefs";
+import { ANIMATIONS_TITLE, animationsSubtitle } from "@/state/avatarPrefs";
 import { type Prefs, setPrefs, usePrefs } from "@/state/prefs";
 import { BACKDROPS, type BackdropDef, BackdropLayer, BotAvatar, brand, Button, type Colors, DEFAULT_FONT, Field, type FontId, fontsFor, Glass, Group, IconTile, Label, Page, radius, Row, Segmented, Slider, space, T, Tap, TEXT_SIZES, THEMES, type ThemeDef, themeById, tint, useTheme } from "@/ui";
 
@@ -581,8 +581,8 @@ export default function Appearance() {
 
       <Group>
         <Row
-          title="Avatar animations"
-          subtitle={avatarAnimations ? AVATAR_ANIMATIONS_WARNING : undefined}
+          title={ANIMATIONS_TITLE}
+          subtitle={animationsSubtitle(avatarAnimations)}
           toggled={avatarAnimations}
           onToggle={(next) => setPrefs({ avatarAnimations: next })}
         />

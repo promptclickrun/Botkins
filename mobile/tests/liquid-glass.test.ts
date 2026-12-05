@@ -86,7 +86,7 @@ test("LiquidOrbLoader hides before 120ms, reveals after delay, and cancels anima
     "react-native-reanimated": reanim.mock,
     "../Text": { T: (p: { children?: unknown }) => el("T", p, p.children as never) },
     "../theme": { tint: (c: string) => c, useTheme: () => mockTheme },
-    "./useReducedMotion": { useReducedMotion: () => false },
+    "../useMotion": { useMotion: (enabled = true) => enabled, useLoopLedger: () => {} },
   });
 
   const screen = await mount(el(LiquidOrbLoader, { caption: "Thinking" }));
@@ -124,7 +124,7 @@ test("LiquidButton renders inline LiquidPulseDots while loading and blocks press
     "react-native-reanimated": reanim.mock,
     "../Text": { T: (p: { children?: unknown }) => el("T", p, p.children as never) },
     "../theme": { tint: (c: string) => c, useTheme: () => mockTheme },
-    "./useReducedMotion": { useReducedMotion: () => false },
+    "../useMotion": { useMotion: (enabled = true) => enabled, useLoopLedger: () => {} },
   });
 
   let taps = 0;

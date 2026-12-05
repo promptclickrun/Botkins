@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { test } from "node:test";
-import { AVATAR_ANIMATIONS_WARNING, readAvatarAnimations } from "../src/state/avatarPrefs";
+import { ANIMATIONS_OFF, ANIMATIONS_ON, ANIMATIONS_TITLE, animationsSubtitle, readAvatarAnimations } from "../src/state/avatarPrefs";
 import {
   avatarBeat,
   avatarCanMove,
@@ -29,8 +29,10 @@ test("phone avatar animation is off unless the person enables it", () => {
   assert.equal(readAvatarAnimations("yes"), true, "an invalid saved value falls back to the default");
   assert.equal(readAvatarAnimations(true), true);
   assert.equal(readAvatarAnimations(false), false);
-  assert.equal(AVATAR_ANIMATIONS_WARNING, "May consume battery faster on this phone");
-  assert.ok(AVATAR_ANIMATIONS_WARNING.split(" ").length >= 5 && AVATAR_ANIMATIONS_WARNING.split(" ").length <= 8);
+  assert.equal(ANIMATIONS_TITLE, "Animations", "the row covers more than avatars");
+  assert.equal(animationsSubtitle(true), ANIMATIONS_ON);
+  assert.equal(animationsSubtitle(false), ANIMATIONS_OFF);
+  assert.match(ANIMATIONS_ON, /battery/);
   assert.equal(avatarCanMove(false, false, true), false, "the preference wins");
   assert.equal(avatarCanMove(true, true, true), false, "Reduce Motion wins");
   assert.equal(avatarCanMove(true, false, false), false, "the screen may hold still");
