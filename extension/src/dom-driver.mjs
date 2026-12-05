@@ -1715,12 +1715,37 @@ export function createDomDriver(win = globalThis) {
   }
 
   /** The method a submission would use: the submitter's formmethod, else the form's method. Unknown values mean GET. */
-  function secureMethodOf(form, submitter) {
-    const raw = submitter && secureHasAttr(submitter, "formmethod")
-      ? secureGetAttr(submitter, "formmethod")
-      : secureGetAttr(form, "method");
-    const m = String(raw ?? "").trim().toLowerCase();
+  /** The browser's own getter for `prop` on `el`, read from this isolated world's prototype (a page can't replace it). */
+  function nativeReflected(el, ctorName, prop) {
+    for (const scope of [globalThis, getWin(el, win)]) {
+      try {
+        const getter = Object.getOwnPropertyDescriptor(scope?.[ctorName]?.prototype ?? {}, prop)?.get;
+        if (getter) return { ok: true, value: getter.call(el) };
+      } catch {}
+    }
+    return { ok: false, value: "" };
+  }
+
+  /** An enumerated method value as the HTML spec reads it: ASCII case-insensitive, with no trimming. Anything else is GET. */
+  function specMethod(raw) {
+    const m = String(raw ?? "").replace(/[A-Z]/g, (c) => c.toLowerCase());
     return m === "post" ? "post" : m === "dialog" ? "dialog" : "get";
+  }
+
+  /**
+   * The method a native submission would use: the submitter's formmethod when it has that attribute, else the
+   * form's method. Read through the browser's reflecting getters (`formMethod`, `method`), so a padded or odd
+   * value (" post ", "POST\t") counts as the browser counts it, as GET. Only if no getter is reachable is the
+   * attribute matched by the spec's rule.
+   */
+  function secureMethodOf(form, submitter) {
+    if (submitter && secureHasAttr(submitter, "formmethod")) {
+      const ctor = secureTagOf(submitter) === "button" ? "HTMLButtonElement" : "HTMLInputElement";
+      const own = nativeReflected(submitter, ctor, "formMethod");
+      return specMethod(own.ok ? own.value : secureGetAttr(submitter, "formmethod"));
+    }
+    const own = nativeReflected(form, "HTMLFormElement", "method");
+    return specMethod(own.ok ? own.value : secureGetAttr(form, "method"));
   }
 
   const forcedPostForms = new WeakSet();

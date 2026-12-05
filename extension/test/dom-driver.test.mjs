@@ -1237,6 +1237,12 @@ test(
       "/app/get-omitted": getPage(""),
       "/app/get-explicit": getPage("get"),
       "/app/get-submitter": getPage("post", "get"),
+      // Values the browser treats as GET though they look like POST once trimmed or are simply invalid.
+      "/app/padded-form": getPage(" post "),
+      "/app/tab-form": getPage("POST&#9;"),
+      "/app/invalid-form": getPage("pots"),
+      "/app/padded-submitter": getPage("post", " post "),
+      "/app/invalid-submitter": getPage("post", "bogus"),
       "/app/post-ok": getPage("post"),
       "/app/flip-to-get": getPage("post").replace("</body>", `<script>
         document.getElementById("f").addEventListener("submit", () => document.getElementById("f").setAttribute("method", "get"));
@@ -1296,14 +1302,24 @@ test(
       }
 
       // GET forms (method omitted, method=get, submitter formmethod=get): delivered, but by POST, never with the secret in a URL.
-      for (const path of ["/app/get-omitted", "/app/get-explicit", "/app/get-submitter"]) {
+      for (const path of [
+        "/app/get-omitted",
+        "/app/get-explicit",
+        "/app/get-submitter",
+        "/app/padded-form",
+        "/app/tab-form",
+        "/app/invalid-form",
+        "/app/padded-submitter",
+        "/app/invalid-submitter",
+      ]) {
         const r = await fillOn(path);
         assert.equal(r.res.ok, true, `${path}: ${JSON.stringify(r.res)}`);
         assert.equal(r.res.submitted, true, path);
         const delivered = r.sent.filter((q) => q.url.startsWith("/app/session"));
         assert.equal(delivered.length, 1, `${path} delivered once`);
         assert.equal(delivered[0].method, "POST", path);
-        assert.ok(!r.sent.some((q) => q.url.includes(secret)), `${path}: the secret is never in a URL`);
+        assert.ok(delivered[0].body.includes(encodeURIComponent(secret)) || delivered[0].body.includes(secret), `${path}: the authorized POST receives the value in its body`);
+        assert.ok(!r.sent.some((q) => q.url.includes(secret) || q.url.includes(encodeURIComponent(secret))), `${path}: the secret is never in a URL`);
         const history = await browser.cdp.evalInContext("location.href");
         assert.ok(!String(history).includes(secret), `${path}: the secret is not in the address bar`);
       }
