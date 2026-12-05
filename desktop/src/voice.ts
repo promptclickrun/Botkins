@@ -7,6 +7,7 @@ import { liveInputMode, MicGate, RELEASE_TAIL_MS, type InputMode } from "./liveI
 import { formatGeminiCloseError, GeminiLiveSession, openAiManualTurn, usesOpenAiRealtimeClientEvents } from "./liveProtocol";
 import { botDeviceVoices } from "./botVoice";
 import type { WorkingLevel } from "./shared/workingSound";
+import { ResponseQueue } from "./shared/realtimeResponses";
 import { workingLevel, workingSound } from "./workingSound";
 import { encodeWav, STT_RATE } from "../desktop/link/wav.mjs";
 import { stripCitationLinks } from "./shared/voiceCitations";
@@ -756,6 +757,9 @@ class LiveCall {
   private lastElevenFinal?: number;
   private elevenReplies = 0;
   private lastElevenReply?: string;
+  /** OpenAI: the voice is asked to answer a tool's output or a later message only once it is quiet. */
+  private responses: ResponseQueue | null = null;
+  private offWorking: (() => void) | null = null;
 
   /** The bot's own working sound level; the shared one is read when it has none. */
   private readonly working?: WorkingLevel;
@@ -764,7 +768,18 @@ class LiveCall {
     this.working = working;
     this.state = { chatId, provider, status: "connecting", speaking: null, working: false, muted: false, speaker: true, level: 0, error: "", inputMode: this.inputMode };
     this.gate = new MicGate(this.inputMode, Date.now, provider === "elevenlabs" ? "silence" : "drop");
+    // The working sound plays while the microphone is live: it is kept from the provider like the
+    // voice's own sound, so its voice detection never takes a chime or a tick for the person.
+    this.offWorking = workingSound.onSound((ms) => {
+      if (call !== this || this.ended) return;
+      this.gate.hold(ms);
+      this.applyMic();
+    });
     live.set(this.state);
+  }
+  /** The queue for an OpenAI session, made on its first event. `send` is the way to the provider. */
+  private responsesFor(send: (event: Record<string, unknown>) => void) {
+    return (this.responses ??= new ResponseQueue(send, () => !!this.player?.playing));
   }
   update(patch: Partial<LiveState>) {
     if (call !== this) return;
@@ -895,6 +910,9 @@ class LiveCall {
       return;
     }
     const codex = this.state.provider === "codex";
+    // Codex runs its own tool calls and later messages: only the page's OpenAI sessions queue here.
+    const responses = codex ? null : this.responsesFor(send);
+    responses?.event(event);
     switch (event.type) {
       case "session.created":
       case "session.started":
@@ -905,6 +923,7 @@ class LiveCall {
         if (!codex && event.item_id) this.heard("user", "", false, { item: event.item_id, started: true });
         // The person talks over the voice: it stops at once.
         this.player?.flush();
+        responses?.cut();
         return;
       case "input_audio_buffer.committed":
         if (!codex && event.item_id) this.heard("user", "", false, { item: event.item_id, started: true });
@@ -918,6 +937,10 @@ class LiveCall {
       case "output_audio_buffer.cleared":
         this.gate.playing(false);
         this.applyMic();
+        return;
+      case "response.done":
+        // A WebSocket session plays the sound here: the voice is quiet only once that has played.
+        if (this.player?.playing) this.untilQuiet();
         return;
       case "response.output_audio.delta":
       case "response.audio.delta":
@@ -945,10 +968,11 @@ class LiveCall {
         // Codex answers its own tool calls; with a key, the page does.
         if (codex || typeof event.call_id !== "string" || this.answeredCalls.has(event.call_id)) return;
         this.answeredCalls.add(event.call_id);
+        // The bot works while the voice goes on talking ("checking that now"). Its answer goes into
+        // the conversation when it comes, and the voice says it once it has finished what it was saying.
         void this.tool(String(event.name), event.arguments).then(({ text }) => {
           if (this.ended) return;
-          send({ type: "conversation.item.create", item: { type: "function_call_output", call_id: event.call_id, output: text } });
-          send({ type: "response.create" });
+          this.responsesFor(send).respond([{ type: "conversation.item.create", item: { type: "function_call_output", call_id: event.call_id, output: text } }]);
         });
         return;
       }
@@ -972,8 +996,8 @@ class LiveCall {
     if (this.ended || !this.session) return;
     const kind = this.session.kind;
     if (kind === "webrtc" || kind === "openai-ws") {
-      send({ type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text }] } });
-      send({ type: "response.create" });
+      // Never over the voice: it says this once it has finished what it is saying.
+      this.responsesFor(send).respond([{ type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text }] } }]);
     } else if (kind === "gemini-ws") send({ clientContent: { turns: [{ role: "user", parts: [{ text }] }], turnComplete: true } });
     else if (kind === "elevenlabs-ws") send({ type: "user_message", text });
   }
@@ -1202,11 +1226,25 @@ class LiveCall {
     if (this.channel?.readyState === "open") this.channel.send(JSON.stringify(message));
     else if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(message));
   }
+  /** A WebSocket session's player still plays after `response.done`: what waits goes once it is quiet. */
+  private quietTimer: number | null = null;
+  private untilQuiet() {
+    if (this.quietTimer !== null) return;
+    const check = () => {
+      this.quietTimer = null;
+      if (this.ended) return;
+      if (this.player?.playing) this.quietTimer = window.setTimeout(check, 100);
+      else this.responses?.poll();
+    };
+    this.quietTimer = window.setTimeout(check, 100);
+  }
   interrupt() {
     if (this.ended) return;
     if (speaksOpenAi(this.state.provider)) {
       this.sendOpenAiControl({ type: "response.cancel" });
       this.sendOpenAiControl({ type: "output_audio_buffer.clear" });
+      this.player?.flush();
+      this.responses?.cut();
     } else if (this.state.provider === "gemini") this.player?.flush();
     else if (this.state.provider === "elevenlabs") this.player?.flush();
     this.gate.cut();
@@ -1264,6 +1302,9 @@ class LiveCall {
     this.geminiSession?.reset();
     this.geminiSession = null;
     window.clearInterval(this.timer);
+    if (this.quietTimer !== null) window.clearTimeout(this.quietTimer);
+    this.offWorking?.();
+    this.offWorking = null;
     if (call === this) void workingSound.stop();
     if (this.releaseTimer !== null) window.clearTimeout(this.releaseTimer);
     this.off?.();

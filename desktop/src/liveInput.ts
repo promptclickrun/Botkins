@@ -33,6 +33,8 @@ export class MicGate {
   private releasedAt = -Infinity;
   private echo = 0;
   private loud: string[] = [];
+  /** Until when a sound of the app's own (the working sound) plays: nothing is sent, and it is never a barge-in. */
+  private heldUntil = -Infinity;
 
   constructor(
     mode: InputMode,
@@ -48,6 +50,17 @@ export class MicGate {
     if (!(ms > 0)) return;
     const now = this.now();
     this.until = Math.max(this.until, now) + ms;
+  }
+
+  /** The app plays `ms` of a sound of its own now. Only the person's voice may interrupt the bot, and this isn't it. */
+  hold(ms: number) {
+    if (!(ms > 0)) return;
+    this.heldUntil = Math.max(this.heldUntil, this.now() + ms);
+    this.loud = [];
+  }
+
+  private ownSound() {
+    return this.now() < this.heldUntil + ECHO_TAIL_MS;
   }
 
   level(value: number) {
@@ -91,14 +104,15 @@ export class MicGate {
 
   open() {
     if (this.mode === "push") return this.held || this.now() < this.releasedAt + RELEASE_TAIL_MS;
-    return !this.botSounding();
+    return !this.botSounding() && !this.ownSound();
   }
 
   wait(): number | null {
     const now = this.now();
     if (this.mode === "push") return !this.held && now < this.releasedAt + RELEASE_TAIL_MS ? this.releasedAt + RELEASE_TAIL_MS - now : null;
     if (this.sounding) return null;
-    return now < this.until + ECHO_TAIL_MS ? this.until + ECHO_TAIL_MS - now : null;
+    const end = Math.max(this.until, this.heldUntil) + ECHO_TAIL_MS;
+    return now < end ? end - now : null;
   }
 
   frame(data: string, level: number): FrameDecision {
@@ -108,6 +122,10 @@ export class MicGate {
       return { send: send.filter(Boolean), barge: false };
     }
     if (this.mode === "push") return { send: this.quietOf(data), barge: false };
+    if (this.ownSound()) {
+      this.loud = [];
+      return { send: this.quietOf(data), barge: false };
+    }
     if (level >= Math.max(BARGE_IN.min, this.echo * BARGE_IN.ratio)) {
       this.loud.push(data);
       if (this.loud.length < BARGE_IN.frames) return { send: [], barge: false };
