@@ -47,7 +47,15 @@ export function Frame({ children, actions, room }: { children: ReactNode; action
   const flashed = useRef(false);
   const [overflow, setOverflow] = useState(false);
   const [actionsHeight, setActionsHeight] = useState(0);
-  const tight = actionsHeight > room * 0.45;
+  // The room at which the buttons last went into the scroll. Moving them remounts them, and a Pair
+  // remounts side by side until it measures, which is shorter: without this latch a card on the
+  // edge moved its buttons in and out on every layout, flickering too fast to press.
+  const [tightAt, setTightAt] = useState<number>();
+  const over = actionsHeight > room * 0.45;
+  const tight = over || tightAt === room;
+  useEffect(() => {
+    if (over) setTightAt(room);
+  }, [over, room]);
 
   const reveal = () => {
     const target = focused.current;
