@@ -345,6 +345,8 @@ export type MessageFrom = {
   via: "teamwork" | "task" | "remote";
 };
 export type Message = {
+  /** In a project chat: the agent (and model) the person handed this message to ("project-chat-v1"). */
+  agent?: { botId: string; model?: ModelChoice };
   reactions?: { actor: string; emoji: string }[];
   clientMessageId?: string;
   /** One utterance in live voice, identified across partials and the final transcript. */
@@ -816,6 +818,10 @@ export type ChatSummary = {
   panes?: number;
   /** Set on a group chat: its 2 to 6 members, in answer order. */
   botIds?: string[];
+  /** A project's own chat ("project-chat-v1"): the person picks the agent, and its model, per message. */
+  projectChat?: true;
+  /** In a project chat: the agent of the last message, who answers the next by default. */
+  lastAgent?: string;
   /** The member who created it. Missing on an owner chat. */
   createdBy?: string;
   /** The people invited to it ("team-people-v1"): "owner" or a member's id. The owner and the chat's people get it. */
@@ -1890,6 +1896,7 @@ export type UsageExportRequest = { days: number; harness?: string; tab: "overvie
  * "project-clone-v1" (clone from GitHub on the computer),
  * "project-jobs-v1" (a project's jobs: a prompt per bot, each in its own chat and git worktree; `ChatSummary.job` and eight calls),
  * "project-artifacts-v1" (artifacts attached to a project: `Project.artifacts` and three calls).
+ * "project-chat-v1" (a project's own chat: `projectChat`, `ChatSummary.projectChat` and `lastAgent`, and `send`'s `agent`: the agent, and its model, per message).
  * "sync-push-v1" (sealed sync updates on an open relay request),
  * "stream-appends-v1" (boolean indicators and cursor-based text), "text-chunks-v1" (word chunks), and
  * "text-watch-v1" (restrict text to the conversations that display replies).
@@ -3107,6 +3114,8 @@ export type Calls = {
   forkChat(chatId: string, messageIndex: number): string;
   warmChat(chatId: string): void;
   startProjectChat(botIds: string[], projectId: string, mode?: ChatMode, folder?: string | null): string;
+  /** A project's own chat, made the first time ("project-chat-v1"). Returns its id. */
+  projectChat(projectId: string, botId?: string): string;
   /** Jobs ("project-jobs-v1", owner only; docs/link-contract.md). */
   projectJobSetup(projectId: string, folder?: string): JobSetup;
   /** The person saw the setup commands and said yes: `hash` is from projectJobSetup. */
@@ -3120,7 +3129,7 @@ export type Calls = {
   startJobTurn(chatId: string): void;
   /** While the chat works, `delivery: "steer"` hands the message to the turn under way where the provider can take it (the desktop app's default), and "queue" keeps it for after. */
   recordVoiceLine(chatId: string, id: string, text: string, final: boolean, options?: { role: "assistant"; sessionId: string; afterVoiceId?: string }): void;
-  send(chatId: string, text: string, options?: { clientMessageId?: string; voiceId?: string; notify?: false; quote?: string; mentions?: MentionInput[]; attachments?: { name: string; path: string }[]; delivery?: "steer" | "queue" }): void;
+  send(chatId: string, text: string, options?: { clientMessageId?: string; voiceId?: string; notify?: false; quote?: string; mentions?: MentionInput[]; attachments?: { name: string; path: string }[]; delivery?: "steer" | "queue"; agent?: { botId: string; model?: ModelChoice } }): void;
   mentionables(chatId: string | undefined, botId?: string): Mentionables;
   /** Sets or clears ("people-avatars-v1") the caller's own picture: a 256 × 256 JPEG data URL, or null. Answers what is kept. */
   setMyAvatar(image: string | null): { avatar?: string };

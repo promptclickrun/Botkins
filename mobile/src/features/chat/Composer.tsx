@@ -284,6 +284,9 @@ export function Composer({
   working,
   placeholder,
   model,
+  agent,
+  onModel,
+  textOnly,
   inputRef,
   keyboardProgress,
 }: {
@@ -307,6 +310,12 @@ export function Composer({
   working: boolean;
   placeholder: string;
   model: ModelPill;
+  /** In a project chat: who the next message goes to, drawn before the model ("project-chat-v1"). */
+  agent?: ReactNode;
+  /** In a project chat: the model is picked for the next message, not saved on the chat. */
+  onModel?: () => void;
+  /** Why files can't be sent here, when the chat takes text only. */
+  textOnly?: string;
   inputRef: RefObject<ComponentRef<typeof TextInput> | null>;
   keyboardProgress: SharedValue<number>;
 }) {
@@ -498,7 +507,8 @@ export function Composer({
       const next = stripTrigger(value, trigger.start, trigger.end);
       replace(next.text, next.caret);
       if (option.action === "model") {
-        if (canManage && mine) router.push({ pathname: "/chat/model", params: { scope: "chat", id: chatId } });
+        if (onModel) onModel();
+        else if (canManage && mine) router.push({ pathname: "/chat/model", params: { scope: "chat", id: chatId } });
       } else void attempt(api.compact(chatId), "Compacting");
       return;
     }
@@ -606,7 +616,7 @@ export function Composer({
     const run = id === "library" ? pickPhotos : id === "camera" ? takePhoto : pickFiles;
     run().catch((error: unknown) => showToast(error instanceof Error ? error.message : "Couldn't open that.", "error"));
   };
-  const attachBlocked = group ? "Group chats take text only." : !canUpload ? "Your computer can't take files yet. Update Botkins there." : null;
+  const attachBlocked = textOnly ? textOnly : group ? "Group chats take text only." : !canUpload ? "Your computer can't take files yet. Update Botkins there." : null;
 
   // --- Send
   const uploading = files.some((file) => file.status === "uploading");
@@ -779,15 +789,16 @@ export function Composer({
             />
           </View>
           {/* The model: only its provider's mark, beside the main button. The chat's header names the model. */}
+          {agent}
           <Tap
-            onPress={canManage && mine ? () => router.push({ pathname: "/chat/model", params: { scope: "chat", id: chatId } }) : undefined}
-            disabled={!canManage}
+            onPress={onModel ?? (canManage && mine ? () => router.push({ pathname: "/chat/model", params: { scope: "chat", id: chatId } }) : undefined)}
+            disabled={!onModel && !canManage}
             feel="select"
             sink={0.9}
             hitSlop={MODEL_HIT_SLOP}
             testID="composer-model"
             accessibilityLabel={"Model, " + model.name + (model.effort ? ", " + model.effort : "")}
-            accessibilityHint="Changes the model"
+            accessibilityHint={onModel ? "Changes the model for this message" : "Changes the model"}
             style={{ width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" }}
           >
             {model.provider ? <ProviderIcon provider={model.provider} size={17} /> : <Sparkles size={17} color={colors.ink2} strokeWidth={2.2} />}

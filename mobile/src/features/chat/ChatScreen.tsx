@@ -18,6 +18,8 @@ import { type AvatarState, useBot, useBots, useCan, useCapability, useChat, useC
 import { api, attempt, loadEarlier, reactToMessage } from "@/state/link";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { effectiveModel, effortLabel, findModel, modelName } from "@/state/models";
+import { AgentChip } from "@/features/projects/AgentChip";
+import { agentFor, holdMessageModel, messageAgent, projectAgents, projectChatStatus, useAgentPicks } from "@/features/projects/projectChat";
 import { type ChatView, chatContext, pendingSends, showToast, useApp } from "@/state/store";
 import { usePrefs } from "@/state/prefs";
 import { useTurnMarks } from "@/state/turnMarks";
@@ -132,8 +134,9 @@ function TypingRow({ label }: { label: string }) {
 function ChatTitle({ chat, bot, bots, state, model, room, docked }: { chat: ChatSummary; bot?: Bot; bots: Map<string, Bot>; state: AvatarState; model: string; room: number; /** The bot is on the voice dock: the title leaves its face out, so it shows once. */ docked?: boolean }) {
   const { width } = useWindowDimensions();
   const group = !!chat.botIds && chat.botIds.length > 1;
-  const name = group ? chat.title || "Group chat" : (bot?.name ?? chat.title);
-  const status = [chat.main && "Main chat", model].filter(Boolean).join(" · ");
+  // A project's own chat is named for its project, whoever answers ("project-chat-v1").
+  const name = group || chat.projectChat ? chat.title || "Group chat" : (bot?.name ?? chat.title);
+  const status = chat.projectChat ? projectChatStatus(chat, [...bots.values()]) : [chat.main && "Main chat", model].filter(Boolean).join(" · ");
   const body = (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, maxWidth: width - room }}>
       {/* The face of the agent you're with moves (avatarMotion.tsx); the rest of the chat holds still. */}
@@ -1002,7 +1005,15 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   // Marked unread from a message's drawer: kept so until the chat is left.
   useEffect(() => () => void keptUnread.delete(chatId), [chatId]);
 
-  const choice = effectiveModel(settings, bot, chat);
+  // A project's own chat ("project-chat-v1"): the person picks the agent, and its model, for each message.
+  const projectChat = !!chat?.projectChat;
+  const chatProject = projectChat ? projects?.find((item) => item.id === chat?.projectId) : undefined;
+  const agents = useMemo(() => projectAgents(allBots, settings, chatProject), [allBots, settings, chatProject]);
+  const agentPick = useAgentPicks((state) => state.picks[chatId]);
+  const pickAgent = useAgentPicks((state) => state.pick);
+  const agentBot = projectChat && chat ? agentFor(chat, agents, agentPick?.botId) : undefined;
+  const nextAgent = projectChat ? messageAgent(agentBot?.id, agentPick) : undefined;
+  const choice = projectChat ? (nextAgent?.model ?? effectiveModel(settings, agentBot)) : effectiveModel(settings, bot, chat);
   const info = models ? findModel(models, choice) : undefined;
   const model: ModelPill = {
     provider: choice?.provider ?? info?.provider,
@@ -1085,13 +1096,14 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     const clientMessageId = randomUUID();
     const withIds = meta?.capabilities.includes("client-message-id-v1");
     const before = { length: view?.total ?? chat?.count ?? 0, waiting: waitingCopies(message, queued), clientMessageId: withIds ? clientMessageId : undefined };
-    const bubble = { role: "user" as const, text: message, clientMessageId, time: Date.now(), attachments: sent?.attachments, quote: quoted,
+    const agent = projectChat ? messageAgent(agentBot?.id, agentPick) : undefined;
+    const bubble = { role: "user" as const, text: message, clientMessageId, time: Date.now(), attachments: sent?.attachments, quote: quoted, ...(agent && { agent }),
       mentions: card && boardMentions ? [{ kind: "board" as const, id: card.id, label: card.title, body: card.body, board: card.kind }, ...mentions].slice(0, MAX_MENTIONS) : mentions };
     const legacy = withIds ? undefined : { from: before.length, queued: new Set(queued?.map(q => q.id)) };
     // Always send with delivery: "steer" as on the desktop app, so the host steers if a turn is
     // active even when the phone hasn't received the first live state frame yet.
     return pendingSends.send(chatId, bubble, () => api.send(chatId, message, {
-      ...sent, ...(withIds && { clientMessageId }), delivery: "steer",
+      ...sent, ...(withIds && { clientMessageId }), delivery: "steer", ...(agent && { agent }),
     }), legacy).then(
       () => true,
       (error: unknown) => {
@@ -1385,7 +1397,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                 {!docked && <Composer
                   chatId={chatId}
                   botId={chat.botId}
-                  group={group}
+                  group={group || projectChat}
                   members={chat.botIds}
                   bots={bots}
                   pinned={pinned}
@@ -1397,8 +1409,14 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                   onSend={(options, mentions) => send(text, options, true, mentions)}
                   onStop={() => void attempt(api.stop(chatId))}
                   working={working}
-                  placeholder={"Message " + (group ? chat.title || "the group" : (bot?.name ?? "your bot"))}
+                  placeholder={projectChat ? "Message the project…" : "Message " + (group ? chat.title || "the group" : (bot?.name ?? "your bot"))}
                   model={model}
+                  agent={projectChat ? <AgentChip agents={agents} value={agentBot} pick={(botId) => pickAgent(chatId, { botId, model: undefined })} /> : undefined}
+                  onModel={projectChat && agentBot ? () => {
+                    holdMessageModel(nextAgent?.model ?? null, (picked) => pickAgent(chatId, { botId: agentBot.id, model: picked ?? undefined }));
+                    router.push({ pathname: "/chat/model", params: { scope: "message", id: agentBot.id } });
+                  } : undefined}
+                  textOnly={projectChat ? "The project chat takes text only. Send files in a thread." : undefined}
                   inputRef={input}
                   keyboardProgress={keyboard.progress}
                 />}
