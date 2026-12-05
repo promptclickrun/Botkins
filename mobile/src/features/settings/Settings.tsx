@@ -263,7 +263,7 @@ export default function Settings() {
           ? [row("experimental", "Experimental", <Row leading={<IconTile icon={FlaskConical} color={colors.ink2} />} title="Experimental" value={settings?.proactive?.enabled ? "Proactive agent on" : undefined} chevron onPress={go("/settings/experimental")} />, { words: "proactive beta" })]
           : []),
         row("feedback", "Send feedback", <Row leading={<IconTile icon={Bug} color={colors.ink2} />} title="Send feedback" subtitle="Report a bug or ask for a feature" chevron onPress={go("/settings/feedback")} />, { subtitle: "Report a bug or ask for a feature", words: "bug issue" }),
-        row("about", "About", <Row leading={<IconTile icon={Info} color={colors.ink2} />} title="About" chevron onPress={go("/settings/about")} />, { words: "version update" }),
+        row("about", "About", <Row leading={<IconTile icon={Info} color={colors.ink2} />} title="About" chevron onPress={go("/settings/about")} />, { words: "version update energy battery diagnostics" }),
       ],
     },
   ];
