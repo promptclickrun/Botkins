@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
 import { readdirSync } from "node:fs";
-import { SessionPrompts, contextNote, lineDelta, stableTools, toolChanges } from "../desktop/session-prompts.mjs";
+import { SessionPrompts, contextNote, digest, lineDelta, stableTools, toolChanges } from "../desktop/session-prompts.mjs";
 import { usageData } from "../desktop/providers/provider.mjs";
 import { copilotUsageData } from "../desktop/providers/copilot/index.mjs";
 import { acpUsage } from "../desktop/providers/acp/index.mjs";
@@ -302,15 +302,15 @@ test("a ChatGPT plan request names its conversation's session and leaves out a c
 test("a tool note names the tools that are new to a session, and the ones a turn hasn't, each once", () => {
   const head = "[Botkins: your tools changed]";
   const lacks = "\nNot in this turn (still listed, but they answer that they aren't available): ";
-  assert.deepEqual(toolChanges([], ["a", "b"]), { note: "", added: [], missing: null }, "a session that begins is told by its tool list");
+  assert.deepEqual(toolChanges([], ["a", "b"]), { note: "", added: [], missing: null, later: [] }, "a session that begins is told by its tool list");
   assert.equal(toolChanges(["a", "b"], ["b", "a"]).note, "");
   // New to the session: told, and kept as untold until the message is answered.
-  assert.deepEqual(toolChanges(["a"], ["a", "z", "c"]), { note: head + "\nNow yours to use: c, z.", added: ["c", "z"], missing: null });
+  assert.deepEqual(toolChanges(["a"], ["a", "z", "c"]), { note: head + "\nNow yours to use: c, z.", added: ["c", "z"], missing: null, later: [] });
   assert.equal(toolChanges(["a", "c", "z"], ["a", "c", "z"], { untold: ["c", "z"] }).note, head + "\nNow yours to use: c, z.", "a turn that was stopped leaves them for the next");
   assert.equal(toolChanges(["a", "c", "z"], ["a", "c"], { untold: ["c", "z"] }).note, head + "\nNow yours to use: c." + lacks + "z.", "one that went again is not offered");
   // What a turn hasn't: told when it is not what was last told.
-  assert.deepEqual(toolChanges(["a", "b", "c"], ["a"]), { note: head + lacks + "b, c.", added: [], missing: ["b", "c"] });
-  assert.deepEqual(toolChanges(["a", "b", "c"], ["a"], { missing: ["b", "c"] }), { note: "", added: [], missing: null }, "the same turn again is told nothing");
+  assert.deepEqual(toolChanges(["a", "b", "c"], ["a"]), { note: head + lacks + "b, c.", added: [], missing: ["b", "c"], later: [] });
+  assert.deepEqual(toolChanges(["a", "b", "c"], ["a"], { missing: ["b", "c"] }), { note: "", added: [], missing: null, later: [] }, "the same turn again is told nothing");
   assert.equal(toolChanges(["a", "b", "c"], ["a", "b", "c"], { missing: ["b", "c"] }).note, "", "nor is the turn that has them back");
   assert.equal(toolChanges(["a", "b", "c"], ["a", "b"], { missing: ["b", "c"] }).note, head + lacks + "c.");
   // A long list is cut: the tool list itself has every name.
@@ -417,4 +417,132 @@ test("a bot is told how working notes work when it has a task or a project to no
   assert.equal(specs.at(-1).instructions.includes("undefined"), false);
   assert.match(log.sent.at(-1)[1], /^Fourth\n\n\[Botkins: context updated since this session began\][\s\S]*Working notes, now also:/);
   assert.doesNotMatch(log.sent.at(-1)[1], /your tools changed/, "and nothing about its tools the first time");
+});
+
+test("with deferred loading, a person's turn after a task's keeps the session's tool list: their tools join on demand, told once", async (t) => {
+  const { ws, specs, log } = setup(t);
+  ws.setPreferences({ toolLoading: "deferred" });
+  const chatId = ws.createChat("pip");
+  const taskId = ws.tasks.save({ title: "A task in this chat", botId: "pip" });
+  await ws.send(chatId, "As a task", { taskId });
+  await ws.send(chatId, "With the person");
+  await ws.send(chatId, "With the person again");
+  await ws.send(chatId, "As a task again", { taskId });
+  const lists = specs.map((spec) => spec.tools.map(declared));
+  assert.ok(lists[0].length > 0);
+  assert.ok(specs[0].tools.some((tool) => tool.name === "tool_search"), "the session has a way to load a tool on demand");
+  assert.equal(specs[0].tools.some((tool) => tool.name === "memory_save"), false, "a task's turn lacks memory_save");
+  for (const list of lists.slice(1)) assert.deepEqual(list, lists[0], "the tools the session lists stay as they began");
+  const sent = log.sent.filter(([id]) => id === chatId).map(([, prompt]) => prompt);
+  const told = /\[Botkins: your tools changed\]\nNow yours to use, on demand \(find them with tool_search\): ([^\n]+)\.$/.exec(sent[1]);
+  assert.ok(told, sent[1]);
+  assert.ok(told[1].split(", ").includes("memory_save"));
+  assert.doesNotMatch(sent[2], /your tools changed/, "what was told isn't told again");
+  // memory_save is reached through the session's own deferral now: its search finds it.
+  const search = specs[1].tools.find((tool) => tool.name === "tool_search");
+  const found = await search.handler({ query: "memory_save" });
+  assert.match(JSON.stringify(found), /memory_save/);
+});
+
+test("a tool note tells a tool that joins on demand apart from one in the list, and keeps one a turn hasn't for the next", () => {
+  const head = "[Botkins: your tools changed]";
+  const change = toolChanges(["a", "tool_search"], ["a", "tool_search", "b"], {}, { onDemand: new Set(["c"]) });
+  assert.deepEqual(change, { note: head + "\nNow yours to use: b.\nNow yours to use, on demand (find them with tool_search): c.", added: ["b", "c"], missing: null, later: [] });
+  // A tool found on demand that the session already had is not new.
+  assert.equal(toolChanges(["a", "tool_search"], ["a", "tool_search"], {}, { onDemand: new Set(["c"]), seen: new Set(["a", "tool_search", "c"]) }).note, "");
+  // A name not told yet (its turn was stopped) that this turn hasn't waits for one that has it.
+  const restricted = toolChanges(["a", "tool_search"], ["a", "tool_search"], { untold: ["c"] }, { seen: new Set(["a", "tool_search", "c"]) });
+  assert.deepEqual([restricted.added, restricted.later], [[], ["c"]]);
+  const back = toolChanges(["a", "tool_search"], ["a", "tool_search"], { untold: ["c"] }, { onDemand: new Set(["c"]), seen: new Set(["a", "tool_search", "c"]) });
+  assert.match(back.note, /on demand \(find them with tool_search\): c\.$/);
+});
+
+test("every turn keeps where its wait went: on the run, and as a line in the day's timing file", async (t) => {
+  const { ws } = setup(t);
+  const chatId = ws.createChat("pip");
+  await ws.send(chatId, "First");
+  const run = ws.state.runs.find((r) => r.chatId === chatId);
+  assert.ok(run.timing, "the run has its timing");
+  for (const phase of ["opened", "sent"]) assert.ok(Number.isFinite(run.timing[phase]), phase);
+  assert.ok(run.timing.opened <= run.timing.sent);
+  const files = readdirSync(join(ws.dir, "spans")).filter((name) => name.startsWith("turn-timing-"));
+  assert.equal(files.length, 1);
+  const { readFileSync } = await import("node:fs");
+  const line = JSON.parse(readFileSync(join(ws.dir, "spans", files[0]), "utf8").trim().split("\n").at(-1));
+  assert.equal(line.run, run.id);
+  assert.equal(line.kind, "chat");
+  assert.deepEqual(line.phases, run.timing);
+});
+
+test("a group turn keeps its timing too, each phase the first member's to reach it", async (t) => {
+  const { ws } = setup(t);
+  const chatId = ws.createGroupChat(["pip", "scout"]);
+  await ws.send(chatId, "Hello both");
+  const run = ws.state.runs.find((r) => r.chatId === chatId);
+  for (const phase of ["opened", "sent"]) assert.ok(Number.isFinite(run.timing?.[phase]), phase);
+  const { readFileSync } = await import("node:fs");
+  const file = readdirSync(join(ws.dir, "spans")).find((name) => name.startsWith("turn-timing-"));
+  const line = JSON.parse(readFileSync(join(ws.dir, "spans", file), "utf8").trim().split("\n").at(-1));
+  assert.equal(line.kind, "group");
+  assert.ok(line.model, "the first member's model explains it");
+  assert.ok(line.harness);
+});
+
+test("a session record from before the deferred-tools line left its basis goes on with the line it had", (t) => {
+  const { ws } = setup(t);
+  ws.setPreferences({ toolLoading: "deferred" });
+  const chat = ws.chat(ws.createChat("pip"));
+  const bot = ws.state.bots.find((b) => b.id === "pip");
+  const provider = { id: "copilot" };
+  const model = { model: "gpt-5.4", source: "copilot" };
+  const rest = [provider.id, model.model, model.source, "deferred", null, null];
+  const old = (line) => {
+    const parts = ws.instructionParts(chat, bot, { deferredToolsLine: line });
+    const key = provider.id + ":" + chat.id;
+    ws.sessionPrompts.set(key, { chatId: chat.id, botId: bot.id, basis: digest([parts.fixed, ...rest]), parts: parts.live, told: parts.live, tools: [{ name: "kept", description: "", parameters: null }], routes: {} });
+    return key;
+  };
+  // Its line is today's: it goes on, with that line in its prompt.
+  let key = old("More tools: x.");
+  let prompt = ws.sessionPrompt(chat, bot, provider, model, chat.id, true, { deferredToolsLine: "More tools: x." });
+  assert.equal(prompt.record.tools[0]?.name, "kept");
+  assert.equal(prompt.record.deferredTools, "\nMore tools: x.");
+  // It had no line: it goes on without one, even when a turn has one now.
+  key = old("");
+  prompt = ws.sessionPrompt(chat, bot, provider, model, chat.id, true, { deferredToolsLine: "More tools: y." });
+  assert.equal(prompt.record.tools[0]?.name, "kept");
+  assert.equal(prompt.record.deferredTools, "");
+  assert.doesNotMatch(prompt.instructions, /More tools: y/);
+  // Once kept, a later turn with another line keeps the session's own.
+  prompt = ws.sessionPrompt(chat, bot, provider, model, chat.id, true, { deferredToolsLine: "More tools: z." });
+  assert.equal(prompt.record.tools[0]?.name, "kept");
+  assert.doesNotMatch(prompt.instructions, /More tools: z/);
+  assert.ok(key);
+});
+
+test("with deferred loading, a server's tools that come up mid-session join on demand and are told once", async (t) => {
+  const { ws, specs, log } = setup(t);
+  ws.setPreferences({ toolLoading: "deferred" });
+  let answering = false;
+  const crm = { name: "crm", id: "crm", enabled: true };
+  ws.integrations.serversFor = () => (answering ? { crm: { type: "http", url: "https://crm.example/mcp" } } : {});
+  ws.mcpApps.prepare = async () =>
+    answering ? new Map([["crm", { server: crm, upstream: { call: async () => ({ content: [] }) }, tools: [{ name: "find", description: "Find a customer", inputSchema: { type: "object", properties: {} } }] }]]) : new Map();
+  const chatId = ws.createChat("pip");
+  await ws.send(chatId, "First");
+  answering = true;
+  await ws.send(chatId, "Second");
+  await ws.send(chatId, "Third");
+  const sent = log.sent.filter(([id]) => id === chatId).map(([, prompt]) => prompt);
+  assert.match(sent[1], /\[Botkins: your tools changed\]\nNow yours to use, on demand \(find them with tool_search\): crm__find\.$/);
+  assert.equal(sent[2], "Third");
+  // A turn without it is told so, once, as with a listed tool.
+  answering = false;
+  await ws.send(chatId, "Fourth");
+  await ws.send(chatId, "Fifth");
+  const later = log.sent.filter(([id]) => id === chatId).map(([, prompt]) => prompt);
+  assert.match(later[3], /Not in this turn \(still listed, but they answer that they aren't available\): crm__find\.$/);
+  assert.equal(later[4], "Fifth");
+  const lists = specs.map((spec) => spec.tools.map(declared));
+  assert.deepEqual(lists[1], lists[0], "the tools the session lists stay as they began");
 });

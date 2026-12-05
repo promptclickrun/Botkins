@@ -162,7 +162,7 @@ test("ClaudeDeferralRegistry classifies core vs deferred tools, sorts canonicall
   assert.deepEqual(names, [...names].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
 });
 
-test("mid-chat tool disable/enable uses stable superset: 0 busts for deferred toggles, 1 predictable bust for always-tool disable, strict search filtering", () => {
+test("mid-chat tool disable/enable uses stable superset: 0 busts for any toggle, strict search filtering", () => {
   const registry = new ClaudeDeferralRegistry();
   const baseTools = [
     makeTool("bash", "Run bash"),
@@ -237,7 +237,8 @@ test("mid-chat tool disable/enable uses stable superset: 0 busts for deferred to
   assert.equal(call4.body.tools.find((t) => t.name === "phone_health_summary")?.defer_loading, true);
   assert.equal(registry.search("s-toggle", { query: "health" }).tool_references.includes("phone_health_summary"), true);
 
-  // Turn 5: disable an always-loaded tool (`memory_read`) -> transitions once to defer_loading: true, then stable forever
+  // Turn 5: disable an always-loaded tool (`memory_read`), as a routine's turn lacks one: it keeps
+  // the way it was sent, so the tools array is byte-identical (0 cache bust), and it can't be found.
   registry.setPolicy("s-toggle", {
     enabled: true,
     alwaysTools: ["bash", "tool_search"],
@@ -246,7 +247,8 @@ test("mid-chat tool disable/enable uses stable superset: 0 busts for deferred to
   });
   const call5 = registry.prepareRequest("s-toggle", { tools: [...baseTools, newTool] });
   const call6 = registry.prepareRequest("s-toggle", { tools: [...baseTools, newTool] });
-  assert.equal(call5.body.tools.find((t) => t.name === "memory_read")?.defer_loading, true);
+  assert.equal(call5.body.tools.find((t) => t.name === "memory_read")?.defer_loading, undefined);
+  assert.equal(JSON.stringify(call5.body.tools), JSON.stringify(call4.body.tools), "disabling an always-loaded tool keeps out.tools byte-identical");
   assert.equal(JSON.stringify(call5.body.tools), JSON.stringify(call6.body.tools), "no flapping after always-tool toggle");
   assert.deepEqual(registry.search("s-toggle", { query: "memory" }).tool_references, []);
 });
@@ -1050,3 +1052,93 @@ test("switching Deferred to Always mid-session strips defer_loading and never em
   assert.equal(typeof sanitized[1].message.content[0].content, "string", "tool_search JSON stays plain text when deferral is off");
 });
 
+
+test("Workspace.sessionLoading: a Claude session keeps how it first sent each tool, and a later tool joins on demand", async (t) => {
+  const ws = makeWorkspace(t);
+  ws.setPreferences({ toolLoading: "deferred" });
+  const bot = ws.state.bots[0];
+  const chat = ws.chat(ws.createChat(bot.id));
+  const model = { model: "claude-opus-4-7", source: "claude" };
+  const provider = { id: "botkins" };
+  const taskRun = { id: "r-task", chatId: chat.id, botId: bot.id, status: "Working", steps: [], taskId: "t1" };
+  const personRun = { id: "r-person", chatId: chat.id, botId: bot.id, status: "Working", steps: [] };
+  const task = { author: null };
+  const turn = (run, t, loading) => ws.prepareTurnTools(bot, chat, run, t, { provider, model, claudeSessionKey: chat.id, loading });
+
+  // The session begins with a task's turn and keeps how it sent each tool.
+  const first = turn(taskRun, task);
+  assert.equal(first.mode, "claude-gateway");
+  const prompt = ws.sessionPrompt(chat, bot, provider, model, chat.id, false, { deferredToolsLine: first.deferredPromptLine });
+  const began = ws.sessionLoading(prompt.record, first);
+  assert.equal(began.changed, false, "a session that begins takes the turn's own choice");
+  ws.keepLoading(prompt, began.loading);
+  ws.stableTools(prompt, first.exposed, true);
+  assert.equal(prompt.record.tools.some((tool) => tool.name === "memory_save"), false, "a task's turn lacks memory_save");
+
+  // The person's turn would load memory_save up front: it joins on demand instead.
+  const natural = turn(personRun, null);
+  assert.ok(natural.alwaysTools.some((tool) => tool.name === "memory_save"));
+  const second = ws.sessionLoading(prompt.record, natural);
+  assert.equal(second.changed, true);
+  assert.equal(second.loading.get("memory_save"), "deferred");
+  const prepared = turn(personRun, null, second.loading);
+  assert.ok(prepared.deferredTools.some((tool) => tool.name === "memory_save"));
+  ws.keepLoading(prompt, second.loading);
+  assert.equal(prompt.record.loading.memory_save, "deferred", "and stays so");
+
+  // A tool the session first sent on demand stays so even when a turn would pin it (a routine's recent tools).
+  const deferredAtStart = first.deferredTools[0].name;
+  const pinned = { ...natural, alwaysTools: [...natural.alwaysTools, first.deferredTools[0]], deferredTools: natural.deferredTools.filter((tool) => tool.name !== deferredAtStart) };
+  assert.equal(ws.sessionLoading(prompt.record, pinned).loading.get(deferredAtStart), "deferred");
+
+  // A Claude record from before `loading` keeps the turn's own choice and counts its listed tools as had.
+  const legacy = { tools: prompt.record.tools };
+  const old = ws.sessionLoading(legacy, natural);
+  assert.equal(old.changed, false);
+  assert.ok(old.seen.has("tool_search"));
+
+  // A turn with nothing to find on demand keeps the session's deferral (its search stays live).
+  const bare = { mode: "all", alwaysTools: natural.alwaysTools, deferredTools: [], exposed: [] };
+  const keep = ws.sessionLoading(prompt.record, bare);
+  assert.equal(keep.keepDeferral, true);
+  assert.equal(keep.changed, true);
+  const kept = ws.prepareTurnTools(bot, chat, personRun, null, { provider, model, claudeSessionKey: chat.id, loading: keep.loading, keepDeferral: true });
+  assert.equal(kept.mode, "claude-gateway");
+});
+
+test("Workspace.sessionLoading recovers a bridge session's record from before: listed tools in full, the rest on demand", () => {
+  const ws = { sessionLoading: Workspace.prototype.sessionLoading };
+  const record = { tools: [{ name: "note_add" }, { name: "tool_search" }, { name: "tool_get" }, { name: "tool_call" }] };
+  const prepared = { mode: "bridge", alwaysTools: [{ name: "note_add" }, { name: "routine_list" }], deferredTools: [{ name: "memory_save" }] };
+  const { loading, changed } = ws.sessionLoading(record, prepared);
+  assert.equal(loading.get("note_add"), "always");
+  assert.equal(loading.get("routine_list"), "deferred", "a tool the session found on demand stays so, even when a turn pins it");
+  assert.equal(loading.get("memory_save"), "deferred");
+  assert.equal(changed, true);
+});
+
+test("ClaudeDeferralRegistry: a tool first seen mid-session joins with defer_loading and leaves earlier tools byte-identical", () => {
+  const registry = new ClaudeDeferralRegistry();
+  const base = [makeTool("bash", "Run bash"), makeTool("note_add", "Add a note"), makeTool("tool_search", "Search tools")];
+  registry.setPolicy("s-late", { enabled: true, alwaysTools: ["bash", "note_add", "tool_search"], deferredTools: [], disabledTools: [] });
+  const call1 = registry.prepareRequest("s-late", { tools: base });
+  registry.setPolicy("s-late", { enabled: true, alwaysTools: ["bash", "note_add", "tool_search"], deferredTools: ["memory_save"], disabledTools: [] });
+  const call2 = registry.prepareRequest("s-late", { tools: [...base, makeTool("memory_save", "Save a memory")] });
+  assert.equal(call2.body.tools.find((tool) => tool.name === "memory_save")?.defer_loading, true);
+  const without = call2.body.tools.filter((tool) => tool.name !== "memory_save");
+  assert.equal(JSON.stringify(without), JSON.stringify(call1.body.tools), "the tools sent before are unchanged");
+});
+
+test("ClaudeDeferralRegistry: an always-loaded tool a turn lacks stays as sent, also after a restart, when policy names it", () => {
+  const tools = [makeTool("bash", "Run bash"), makeTool("memory_save", "Save"), makeTool("tool_search", "Search tools")];
+  const policy = { enabled: true, alwaysTools: ["bash", "memory_save", "tool_search"], deferredTools: [], disabledTools: [] };
+  const before = new ClaudeDeferralRegistry();
+  before.setPolicy("s", policy);
+  const sent = before.prepareRequest("s", { tools });
+  // A new registry (Botkins restarted) and a turn without memory_save: the workspace names it in alwaysTools.
+  const after = new ClaudeDeferralRegistry();
+  after.setPolicy("s", { ...policy, disabledTools: ["memory_save"] });
+  const again = after.prepareRequest("s", { tools });
+  assert.equal(JSON.stringify(again.body.tools), JSON.stringify(sent.body.tools));
+  assert.deepEqual(after.search("s", { query: "save" }).tool_references, [], "but it can't be found or used");
+});

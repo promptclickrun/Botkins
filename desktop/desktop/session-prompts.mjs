@@ -96,24 +96,35 @@ const NAMED = 40; // tool names in one line of that note
  *   current  the names this turn has
  *   told     { untold?, missing? } of the session's record: the new names it was not told yet (a
  *            turn that was stopped before its message was sent), and the missing ones last told
- * Returns { note, added, missing }: `added` are the names to keep as untold until the message is
- * answered, `missing` the ones to keep as told then (null when nothing was said of them).
+ *   onDemand the names this turn has on demand only, not in the session's list
+ *            (Workspace.sessionLoading): one new to the session is told with the tool that finds it
+ *   seen     the names the session had before this turn, listed or on demand (record.loading);
+ *            null for a record from before, which counts its listed names
+ * Returns { note, added, missing, later }: `added` are the names told now, to keep as untold until
+ * the message is answered; `later` the untold names this turn hasn't, kept for one that has them;
+ * `missing` the ones to keep as told then (null when nothing was said of them).
  */
-export function toolChanges(known, current, { untold = [], missing: told = [] } = {}) {
-  if (!known.length) return { note: "", added: [], missing: null };
-  const before = new Set(known);
-  const now = new Set(current);
-  const added = [...new Set([...untold, ...current.filter((name) => !before.has(name))])].filter((name) => now.has(name)).sort();
+export function toolChanges(known, current, { untold = [], missing: lacking = [] } = {}, { onDemand = new Set(), seen = null } = {}) {
+  if (!known.length) return { note: "", added: [], missing: null, later: [] };
+  const before = seen ?? new Set(known);
+  const now = new Set([...current, ...onDemand]);
+  const fresh = [...now].filter((name) => !before.has(name));
+  const pending = [...new Set([...untold, ...fresh])];
+  const added = pending.filter((name) => now.has(name)).sort();
+  const later = pending.filter((name) => !now.has(name)).sort();
+  const listed = added.filter((name) => !onDemand.has(name));
+  const found = added.filter((name) => onDemand.has(name));
   const gone = [...new Set(known)].filter((name) => !now.has(name)).sort();
-  const said = gone.length > 0 && (gone.length !== told.length || gone.some((name, index) => name !== told[index]));
+  const said = gone.length > 0 && (gone.length !== lacking.length || gone.some((name, index) => name !== lacking[index]));
   const names = (list) => list.slice(0, NAMED).join(", ") + (list.length > NAMED ? " and " + (list.length - NAMED) + " more" : "");
   const note =
     added.length || said
       ? TOOLS_HEAD +
-        (added.length ? "\nNow yours to use: " + names(added) + "." : "") +
+        (listed.length ? "\nNow yours to use: " + names(listed) + "." : "") +
+        (found.length ? "\nNow yours to use, on demand (find them with tool_search): " + names(found) + "." : "") +
         (said ? "\nNot in this turn (still listed, but they answer that they aren't available): " + names(gone) + "." : "")
       : "";
-  return { note, added, missing: said ? gone : null };
+  return { note, added, missing: said ? gone : null, later };
 }
 
 /** A digest of anything, for comparing what a session began with to what it would begin with now. */
@@ -186,6 +197,8 @@ export const RECORD_DAYS = 30;
  *   tools   the tools the session lists, without handlers
  *   untold  the names of tools that are new to the session and that it was not told of yet (toolChanges)
  *   missing the names of the tools that the session was last told a turn hadn't
+ *   loading how the session first sent each tool it had: { [name]: "always" | "deferred" } (Workspace.sessionLoading)
+ *   deferredTools the line naming the families found on demand that the system prompt began with
  *   routes  { [server name]: "botkins" | "harness" }
  *   stale   set after a compaction: the next turn starts a new record
  */
