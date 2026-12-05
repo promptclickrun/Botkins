@@ -5,6 +5,7 @@ import { View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { T } from "./Text";
 import { useTheme } from "./theme";
+import { MARKS as SHARED_MARKS } from "../../../desktop/src/shared/providerMarks";
 
 type Mark = {
   viewBox: string;
@@ -108,7 +109,8 @@ export type ProviderIconProps = {
 export function ProviderIcon({ provider, name, size = 20, tile }: ProviderIconProps) {
   const { colors, dark } = useTheme();
   const id = provider ? (ALIASES[provider] ?? provider) : "";
-  const mark = MARKS[id];
+  // Botkins' own mark (and any the computer's app has that the phone hasn't drawn) comes from the shared marks.
+  const mark: Mark | undefined = MARKS[id] ?? SHARED_MARKS[id];
   const glyph = tile ? Math.round(size * 0.58) : size;
   const pick = (fill: string | [string, string] | undefined) => (Array.isArray(fill) ? fill[dark ? 1 : 0] : fill);
 

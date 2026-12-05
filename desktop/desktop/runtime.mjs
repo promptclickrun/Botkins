@@ -24,6 +24,8 @@ import { ToolBridge } from "./providers/toolbridge.mjs";
 import { tickChatSchedules } from "./schedules.mjs";
 import { Notifier } from "./notify.mjs";
 import { usageCsv, usageReport } from "./usage.mjs";
+import { USAGE_EXPORT, usageExportFile } from "./usage-export.mjs";
+import { friendlyName as modelFriendlyName } from "./modelnames.mjs";
 /** The harness a usage call is narrowed to, from its options: undefined for every harness. */
 const usageHarness = (options) => (options && typeof options === "object" && typeof options.harness === "string" ? options.harness : undefined);
 import { PROVIDER_USAGE, ProviderUsage } from "./providerusage.mjs";
@@ -177,13 +179,13 @@ export const TOOL_POLICY = "tool-policy-v1";
 export const PAYMENTS = "payments-v1";
 /** Live iOS Simulator & Android Emulator host/node viewer and control (`simulators-v1`). */
 export const SIMULATORS_CAPABILITY = "simulators-v1";
-export const CAPABILITIES = ["main-chat-v1", "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "models-v2", "fast-mode-v1", LOOKS_CAPABILITY, ...headCapabilities, SYNC_SETTINGS_CAP, BOT_VOICE, WORKING_SOUND, ROUTINE_DELIVERY, "routine-no-output-v1", ROUTINE_OWNER, ROUTINE_SCRIPTS, ROUTINE_MODELS, ROUTINE_SILENT, ROUTINE_NOTIFY_TARGETS, ROUTINE_SELF_DESTRUCT, ROUTINE_RUNS, SUBAGENT_MODELS, WORKFLOWS, CHANNELS, CHANNEL_NOTIFY, A2UI_CAPABILITY, A2UI_CATALOG_CAPABILITY, RECIPE_MARKET_CAPABILITY, WORKSPACE_PRUNE, TOOL_POLICY, PAYMENTS, SIMULATORS_CAPABILITY, PROACTIVE, PROACTIVE_LEARNING, PROACTIVE_TEAM, SELF_IMPROVEMENT, BOARD_MENTIONS, PROVIDER_USAGE, SIDE_PANE, REMOTE_HOSTS, FILES, FOLDERS, ARTIFACTS, PROJECT_ARTIFACTS, "project-folders-v1", "project-mode-v1", "project-clone-v1", PROJECT_JOBS, "secure-input-v1", "native-browser-v1", "turn-timeline-v1", PLUGINS, PLUGIN_STARTS, PROVIDER_SIGNIN, SPACES, AGENT_TEMPLATES, "agent-template-bundles-v1", COMPOSIO_APPS, MARKET_REFRESH, MCP_APPS, "pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", MARKETPLACE_V2, SCRIPT_COMMANDS_CAPABILITY, MCP_CATALOG_CAPABILITY, CHAT_TITLE_REGENERATION, CHAT_EXPORT, MARK_CHATS_READ, STOP_HELPER, CHILD_WORK, KEYED_PROVIDERS, CLAUDE_ARTIFACTS_CAPABILITY];
+export const CAPABILITIES = ["main-chat-v1", "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "models-v2", "fast-mode-v1", LOOKS_CAPABILITY, ...headCapabilities, SYNC_SETTINGS_CAP, BOT_VOICE, WORKING_SOUND, ROUTINE_DELIVERY, "routine-no-output-v1", ROUTINE_OWNER, ROUTINE_SCRIPTS, ROUTINE_MODELS, ROUTINE_SILENT, ROUTINE_NOTIFY_TARGETS, ROUTINE_SELF_DESTRUCT, ROUTINE_RUNS, SUBAGENT_MODELS, WORKFLOWS, CHANNELS, CHANNEL_NOTIFY, A2UI_CAPABILITY, A2UI_CATALOG_CAPABILITY, RECIPE_MARKET_CAPABILITY, WORKSPACE_PRUNE, TOOL_POLICY, PAYMENTS, SIMULATORS_CAPABILITY, PROACTIVE, PROACTIVE_LEARNING, PROACTIVE_TEAM, SELF_IMPROVEMENT, BOARD_MENTIONS, PROVIDER_USAGE, SIDE_PANE, REMOTE_HOSTS, FILES, FOLDERS, ARTIFACTS, PROJECT_ARTIFACTS, "project-folders-v1", "project-mode-v1", "project-clone-v1", PROJECT_JOBS, "secure-input-v1", "native-browser-v1", "turn-timeline-v1", PLUGINS, PLUGIN_STARTS, PROVIDER_SIGNIN, SPACES, AGENT_TEMPLATES, "agent-template-bundles-v1", COMPOSIO_APPS, MARKET_REFRESH, MCP_APPS, "pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", MARKETPLACE_V2, SCRIPT_COMMANDS_CAPABILITY, MCP_CATALOG_CAPABILITY, CHAT_TITLE_REGENERATION, CHAT_EXPORT, MARK_CHATS_READ, STOP_HELPER, CHILD_WORK, KEYED_PROVIDERS, CLAUDE_ARTIFACTS_CAPABILITY, USAGE_EXPORT];
 /**
  * What a paired device is told this app supports. A feature whose calls the link does not carry
  * (desktop/link/methods.mjs) is left out, so a device never asks for what it cannot reach.
  */
 export const linkCapabilities = (methods = REMOTE_METHODS) =>
-  CAPABILITIES.filter((name) => (name !== "agent-template-bundles-v1" || (methods.has("addBot") && methods.has("agents.template"))) && (name !== "message-reactions-v1" || methods.has("reactToMessage")) && (!["voice-history-v1", "voice-turns-v1"].includes(name) || methods.has("recordVoiceLine")) && (name !== "project-folders-v1" || (methods.has("editProjectFolder") && methods.has("setChatFolder") && methods.has("chatProjectFolder"))) && (name !== "project-clone-v1" || methods.has("cloneProjectRepository")) && (name !== PROJECT_JOBS || JOB_CALLS.every((call) => methods.has(call))) && (name !== "project-mode-v1" || methods.has("updateProject")) && (name !== PROJECT_ARTIFACTS || PROJECT_ARTIFACT_CALLS.every((call) => methods.has(call))) && (name !== SPACES || SPACE_CALLS.every((call) => methods.has(call))) && (name !== MARKET_REFRESH || methods.has("plugins.refresh")) && (name !== "pi-packages-v1" || PI_PACKAGE_METHODS.every((call) => methods.has(call))) && (name !== "pi-packages-remove-v1" || methods.has("piPackages.remove")) && (name !== "skill-upload-v1" || methods.has("skills.upload")) && (name !== "skills-catalog-v1" || ["search", "preview", "install"].every(key => methods.has("skillsCatalog." + key))) && (name !== "skills-featured-v1" || methods.has("skillsCatalog.featured")) && (name !== MARKETPLACE_V2 || MARKET_V2_METHODS.every((call) => methods.has(call))) && (name !== RECIPE_MARKET_CAPABILITY || RECIPE_MARKET_METHODS.every((call) => methods.has(call))) && (name !== SCRIPT_COMMANDS_CAPABILITY || ["skills.saveScript", "skills.readScript"].every((call) => methods.has(call))) && (name !== MCP_CATALOG_CAPABILITY || MCP_CATALOG_METHODS.every((call) => methods.has(call))) && (name !== MCP_APPS || MCP_APP_METHODS.every((call) => methods.has(call))) && (name !== CLAUDE_ARTIFACTS_CAPABILITY || CLAUDE_ARTIFACT_METHODS.every((call) => methods.has(call))) && (name !== CHAT_TITLE_REGENERATION || methods.has("regenerateChatTitle")) && (name !== CHAT_EXPORT || methods.has("exportChatText")) && (name !== MARK_CHATS_READ || methods.has("markChatsRead")) && (name !== STOP_HELPER || methods.has("stopHelper")) && (name !== CHILD_WORK || (methods.has("stopHelper") && methods.has("childWorkDetail"))) && (name !== ROUTINE_RUNS || (methods.has("routineRuns") && methods.has("routineRunDetail"))) && (name !== WORKFLOWS || WORKFLOW_METHODS.every((call) => methods.has(call))) && (name !== CHANNELS || CHANNEL_METHODS.every((call) => methods.has(call))) && (name !== WORKSPACE_PRUNE || (methods.has("workspaceStats") && methods.has("workspacePrune"))) && (name !== TOOL_POLICY || (methods.has("botTools") && methods.has("setBotToolPolicy"))) && (name !== PAYMENTS || PAYMENT_METHODS.every((call) => methods.has(call))) && (name !== SIMULATORS_CAPABILITY || SIMULATOR_METHODS.every((call) => methods.has(call))));
+  CAPABILITIES.filter((name) => (name !== "agent-template-bundles-v1" || (methods.has("addBot") && methods.has("agents.template"))) && (name !== "message-reactions-v1" || methods.has("reactToMessage")) && (!["voice-history-v1", "voice-turns-v1"].includes(name) || methods.has("recordVoiceLine")) && (name !== "project-folders-v1" || (methods.has("editProjectFolder") && methods.has("setChatFolder") && methods.has("chatProjectFolder"))) && (name !== "project-clone-v1" || methods.has("cloneProjectRepository")) && (name !== PROJECT_JOBS || JOB_CALLS.every((call) => methods.has(call))) && (name !== "project-mode-v1" || methods.has("updateProject")) && (name !== PROJECT_ARTIFACTS || PROJECT_ARTIFACT_CALLS.every((call) => methods.has(call))) && (name !== SPACES || SPACE_CALLS.every((call) => methods.has(call))) && (name !== MARKET_REFRESH || methods.has("plugins.refresh")) && (name !== "pi-packages-v1" || PI_PACKAGE_METHODS.every((call) => methods.has(call))) && (name !== "pi-packages-remove-v1" || methods.has("piPackages.remove")) && (name !== "skill-upload-v1" || methods.has("skills.upload")) && (name !== "skills-catalog-v1" || ["search", "preview", "install"].every(key => methods.has("skillsCatalog." + key))) && (name !== "skills-featured-v1" || methods.has("skillsCatalog.featured")) && (name !== MARKETPLACE_V2 || MARKET_V2_METHODS.every((call) => methods.has(call))) && (name !== RECIPE_MARKET_CAPABILITY || RECIPE_MARKET_METHODS.every((call) => methods.has(call))) && (name !== SCRIPT_COMMANDS_CAPABILITY || ["skills.saveScript", "skills.readScript"].every((call) => methods.has(call))) && (name !== MCP_CATALOG_CAPABILITY || MCP_CATALOG_METHODS.every((call) => methods.has(call))) && (name !== MCP_APPS || MCP_APP_METHODS.every((call) => methods.has(call))) && (name !== CLAUDE_ARTIFACTS_CAPABILITY || CLAUDE_ARTIFACT_METHODS.every((call) => methods.has(call))) && (name !== CHAT_TITLE_REGENERATION || methods.has("regenerateChatTitle")) && (name !== CHAT_EXPORT || methods.has("exportChatText")) && (name !== USAGE_EXPORT || methods.has("exportUsageFile")) && (name !== MARK_CHATS_READ || methods.has("markChatsRead")) && (name !== STOP_HELPER || methods.has("stopHelper")) && (name !== CHILD_WORK || (methods.has("stopHelper") && methods.has("childWorkDetail"))) && (name !== ROUTINE_RUNS || (methods.has("routineRuns") && methods.has("routineRunDetail"))) && (name !== WORKFLOWS || WORKFLOW_METHODS.every((call) => methods.has(call))) && (name !== CHANNELS || CHANNEL_METHODS.every((call) => methods.has(call))) && (name !== WORKSPACE_PRUNE || (methods.has("workspaceStats") && methods.has("workspacePrune"))) && (name !== TOOL_POLICY || (methods.has("botTools") && methods.has("setBotToolPolicy"))) && (name !== PAYMENTS || PAYMENT_METHODS.every((call) => methods.has(call))) && (name !== SIMULATORS_CAPABILITY || SIMULATOR_METHODS.every((call) => methods.has(call))));
 /** The calls of spaces (docs/spaces.md). The capability is named to a device only when the link carries them all. */
 export const SPACE_CALLS = ["read", "create", "rename", "remove", "setProject", "setPanelProject", "newPanel", "ask", "movePanel", "patchState", "note", "removeNote"].map((name) => "spaces." + name);
 
@@ -281,6 +283,16 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     return filePath;
   }
 
+  // What the usage export reads: the runs, the plans and limits, and how to draw a picture of a page.
+  function usageExportTools() {
+    return {
+      state: workspace.state,
+      timeZone: zone(),
+      limits: () => providerUsage.list(),
+      snapshot: (html, options) => host.snapshot(html, options),
+      modelName: (id) => modelFriendlyName(undefined, id),
+    };
+  }
   function recordExport(path, owner) {
     const chat = workspace.state.chats.find((item) => item.id === host.window.viewing());
     const botId = owner || chat?.botId || workspace.state.bots[0]?.id;
@@ -648,6 +660,24 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     // Plans and limits, for the Usage page, the model picker and a paired phone (docs/PROVIDER_USAGE.md).
     providerUsage: (options) => providerUsage.list({ refresh: options?.refresh === true }),
     exportUsageText: (days, options) => workspace.artifacts.exported(usageFile(days, (range) => usageCsv(workspace.state, { days: range, timeZone: zone(), harness: usageHarness(options) }))),
+    // The Usage screen's export ("usage-export-v1", desktop/usage-export.mjs): CSV, PNG or HTML of
+    // the open view or the full report. A phone and another computer get the file; the window saves it.
+    exportUsageFile: async (request) => workspace.artifacts.exported(await usageExportFile(request, usageExportTools())),
+    // The same file for the command line, kept nowhere (the export above is kept as a file of the first bot).
+    usageExportHere: (request) => usageExportFile(request, { ...usageExportTools(), maxBytes: Infinity }),
+    saveUsageExport: async (request) => {
+      const file = await usageExportFile(request, { ...usageExportTools(), maxBytes: Infinity });
+      const ext = file.name.split(".").pop();
+      const filePath = await host.dialogs.save({
+        title: "Export usage",
+        defaultPath: join(host.paths.documents(), file.name),
+        filters: [{ name: { csv: "CSV", png: "PNG Image", html: "Web page" }[ext] ?? ext, extensions: [ext] }],
+      });
+      if (!filePath) return false;
+      await writeFile(filePath, typeof file.text === "string" ? Buffer.from(file.text, "utf8") : Buffer.from(file.base64, "base64"));
+      recordExport(filePath);
+      return true;
+    },
     exportUsage: async (days, options) => {
       const csv = usageCsv(workspace.state, { days, timeZone: zone(), harness: usageHarness(options) });
       const filePath = await host.dialogs.save({

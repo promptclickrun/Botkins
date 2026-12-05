@@ -32,6 +32,7 @@
 //                      ask(options) → index of the button chosen, error(title, text) }
 //   paths            { documents() }
 //   pdf(html)        → Promise of the document as a PDF
+//   snapshot(html, { width }) → Promise of a PNG of the whole page at that CSS width (2x), or a refusal
 //   cache            { size() → bytes, clear() }: the window's own cache
 //   theme            { set("light" | "dark" | "system") }
 //   background       { apply(settings.background), refresh() }: what starts with the computer, and the tray icon
@@ -90,6 +91,7 @@ export const HOST_MEMBERS = {
   "dialogs.error": "function",
   "paths.documents": "function",
   pdf: "function",
+  snapshot: "function",
   "cache.size": "function",
   "cache.clear": "function",
   "theme.set": "function",

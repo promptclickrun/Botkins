@@ -315,6 +315,16 @@ test("usage: the report as text and JSON, and the export to standard output or a
   assert.deepEqual(narrowedCsv.out.trim().split("\n").slice(1).map((line) => line.split(",").at(-1)), ["claude"]);
   assert.equal((await botkins(["usage", "show", "--harness", "Not A Harness"])).exit === 0, false);
   workspace.state.runs.pop();
+  // The Usage screen's export from the command line: a tab as CSV or HTML, or the full report.
+  const tabCsv = await botkins(["usage", "export", "--days", "7", "--tab", "harnesses"]);
+  assert.equal(tabCsv.exit, 0, tabCsv.err);
+  assert.match(tabCsv.out, /^harness,label,turns,/);
+  const page = await botkins(["usage", "export", "--format", "html", "--scope", "full", "--orientation", "portrait"]);
+  assert.equal(page.exit, 0, page.err);
+  assert.match(page.out, /^<!doctype html>[\s\S]*width:390px[\s\S]*<h2>Activity<\/h2>/);
+  assert.equal((await botkins(["usage", "export", "--format", "png"])).exit, 2, "a picture needs --output");
+  assert.equal((await botkins(["usage", "export", "--format", "pdf"])).exit, 2);
+  assert.equal((await botkins(["usage", "export", "--tab", "nope"])).exit, 2);
   // A period that is not offered is refused, by the command and by the service.
   const refused = await botkins(["usage", "show", "--days", "10"]);
   assert.equal(refused.exit, 2);

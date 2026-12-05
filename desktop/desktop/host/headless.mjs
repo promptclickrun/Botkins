@@ -14,6 +14,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { checkHost, unavailable } from "./index.mjs";
 import { x11Screen } from "./x11screen.mjs";
+import { chromiumSnapshot } from "./chromium-snapshot.mjs";
 
 /** What stays desktop-only, by the name `botkins doctor` and the docs give it. */
 export const DESKTOP_ONLY = [
@@ -80,6 +81,8 @@ export function headlessHost({ version, packaged = false, keys = async () => nul
     },
     paths: { documents: () => join(homedir(), "Documents") },
     pdf: refuseLater("Exporting a PDF"),
+    // A picture of a page (the usage export) is made by the computer's Chromium, when it has one.
+    snapshot: (html, options) => chromiumSnapshot(html, { ...options, env, platform }),
     // The cache is the window's own; a host without one has nothing to count or clear.
     cache: { size: async () => 0, clear: async () => {} },
     // How the app looks and what starts with the computer are the service manager's and nobody's: saved, and nothing to apply.
