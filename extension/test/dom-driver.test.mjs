@@ -1244,6 +1244,13 @@ test(
       "/app/padded-submitter": getPage("post", " post "),
       "/app/invalid-submitter": getPage("post", "bogus"),
       "/app/post-ok": getPage("post"),
+      // A dialog form submits locally: it closes the dialog and sends nothing.
+      "/app/dialog-form": `<!doctype html><html><body><dialog id="d" open>
+        <form id="f" method="dialog" action="/app/session"><input id="pw" name="password" type="password"><button type="submit" value="ok">OK</button></form>
+      </dialog><script>document.getElementById("d").addEventListener("close", () => { window.__closed = document.getElementById("d").returnValue || "closed"; });</script></body></html>`,
+      "/app/dialog-submitter": `<!doctype html><html><body><dialog id="d" open>
+        <form id="f" method="post" action="/app/session"><input id="pw" name="password" type="password"><button type="submit" formmethod="dialog" value="ok">OK</button></form>
+      </dialog><script>document.getElementById("d").addEventListener("close", () => { window.__closed = document.getElementById("d").returnValue || "closed"; });</script></body></html>`,
       "/app/flip-to-get": getPage("post").replace("</body>", `<script>
         document.getElementById("f").addEventListener("submit", () => document.getElementById("f").setAttribute("method", "get"));
       </script></body>`),
@@ -1253,7 +1260,8 @@ test(
       let body = "";
       req.on("data", (c) => (body += c));
       req.on("end", () => {
-        requests.push({ method: req.method, url: req.url || "/", body });
+        // The browser's own favicon fetch is not a form submission.
+        if (!(req.url || "").startsWith("/favicon.ico")) requests.push({ method: req.method, url: req.url || "/", body });
         const path = (req.url || "/").split("?")[0];
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
         res.end(Object.hasOwn(pages, path) ? pages[path] : "<!doctype html><p>done</p>");
@@ -1329,6 +1337,19 @@ test(
       assert.equal(flip.res.submitted, true);
       assert.ok(!flip.sent.some((q) => q.url.includes(secret) || q.body.includes(secret)), "the flipped GET never carries the secret");
       assert.ok(!String(await browser.cdp.evalInContext("location.href")).includes(secret));
+
+      // Dialog forms (method=dialog, or a formmethod=dialog submitter on a POST form) stay local: the dialog closes
+      // and no request is made at all, so the filled value never leaves the page.
+      for (const path of ["/app/dialog-form", "/app/dialog-submitter"]) {
+        const r = await fillOn(path);
+        assert.equal(r.res.ok, true, `${path}: ${JSON.stringify(r.res)}`);
+        assert.equal(r.res.submitted, true, path);
+        assert.equal(r.sent.length, 0, `${path}: no network submission (got ${JSON.stringify(r.sent.map((q) => q.method + " " + q.url))})`);
+        assert.equal(await browser.cdp.evalInContext("window.__closed"), "ok", `${path}: the dialog closed with the button's value`);
+        assert.equal(await browser.cdp.evalInContext('document.getElementById("d").open'), false, path);
+        assert.equal(await browser.cdp.evalInContext('document.getElementById("f").getAttribute("method")'), path === "/app/dialog-form" ? "dialog" : "post");
+        assert.ok(!String(await browser.cdp.evalInContext("location.href")).includes(secret));
+      }
 
       // An ordinary POST login still works as before.
       const post = await fillOn("/app/post-ok");

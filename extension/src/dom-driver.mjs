@@ -1761,16 +1761,18 @@ export function createDomDriver(win = globalThis) {
   /**
    * A scoped credential's field must never travel in a URL. A native GET submission (a form with no method, method=get,
    * or a submitter's formmethod=get) would put every named field, the secret too, in the address, history and server
-   * logs. So the form and its submitters are set to POST, and a capture listener sets any submitter added later to
-   * POST before the browser reads the method (the method is read after the submit event). A login done in JavaScript
-   * (fetch with FormData) and an ordinary POST form work as before.
+   * logs. So only an effective GET (on the form or a submitter) is set to POST, and a capture listener does the same
+   * for any submitter added later before the browser reads the method (the method is read after the submit event).
+   * method=dialog and formmethod=dialog are left alone: a dialog submission closes the dialog and sends nothing, and
+   * turning it into POST would create a network send the page never asked for. A login done in JavaScript (fetch
+   * with FormData) and an ordinary POST form work as before.
    */
   function secureForcePost(el, elDoc, elWin) {
     const form = secureFormOf(el, elDoc, elWin);
     if (!form) return;
-    if (secureMethodOf(form, null) !== "post") secureSetAttr(form, "method", "post");
+    if (secureMethodOf(form, null) === "get") secureSetAttr(form, "method", "post");
     for (const ctrl of secureSubmittersOf(form, elDoc, elWin)) {
-      if (secureHasAttr(ctrl, "formmethod") && secureMethodOf(form, ctrl) !== "post") secureSetAttr(ctrl, "formmethod", "post");
+      if (secureHasAttr(ctrl, "formmethod") && secureMethodOf(form, ctrl) === "get") secureSetAttr(ctrl, "formmethod", "post");
     }
     if (forcedPostForms.has(form)) return;
     forcedPostForms.add(form);
@@ -1778,12 +1780,12 @@ export function createDomDriver(win = globalThis) {
       form.addEventListener(
         "submit",
         (event) => {
-          if (secureMethodOf(form, null) !== "post") secureSetAttr(form, "method", "post");
+          if (secureMethodOf(form, null) === "get") secureSetAttr(form, "method", "post");
           const submitter = event?.submitter;
           try {
             Object.defineProperty(form, "__botkinsLastSubmitter", { value: submitter || null, configurable: true });
           } catch {}
-          if (submitter && secureHasAttr(submitter, "formmethod") && secureMethodOf(form, submitter) !== "post") {
+          if (submitter && secureHasAttr(submitter, "formmethod") && secureMethodOf(form, submitter) === "get") {
             secureSetAttr(submitter, "formmethod", "post");
           }
         },
