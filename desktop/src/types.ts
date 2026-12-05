@@ -1,3 +1,4 @@
+import type { ChildWorkRow, ChildWorkStepView } from "./shared/childWork";
 import type { AskLink, AskOption, AskQuestion, AskSection, Risk } from "./shared/askCard";
 import type { Calls, ScreenFrame, ScreenInfo, ScreenInput } from "../desktop/remote/client/types";
 import type { CallToolResult, ReadResourceResult } from "@modelcontextprotocol/client";
@@ -1189,37 +1190,11 @@ export type TeamPerson = {
 /**
  * A subagent or teammate worker that runs now or ended lately ("child-work-v1"): one row in Activity,
  * and a child of its parent chat in Threads. `chatId` is the chat that started it. Stop it with
- * `stopHelper(chatId, id)` while `stoppable`; open it with `childWorkDetail(chatId, id)`.
+ * `stopHelper(chatId, id)` while `stoppable`; open it with `childWorkDetail(chatId, id)`. The shape
+ * is written once, in desktop/src/shared/childWork.ts.
  */
-export type ChildWork = {
-  id: string;
-  kind: "subagent" | "teammate" | "helper";
-  label: string;
-  chatId: string;
-  runId: string;
-  forkId?: string;
-  taskId?: string;
-  /** The bot of the parent chat. */
-  botId?: string;
-  /** A teammate worker's own bot. */
-  workerBotId?: string;
-  /** A teammate on another computer: that computer's name. */
-  host?: string;
-  /** "provider/model", when the computer knows it. */
-  model?: string;
-  /** `waiting` means it waits on a request the person has to answer. */
-  status: "running" | "waiting" | "done" | "failed" | "stopped";
-  started: number;
-  finished?: number;
-  intent?: string;
-  latest?: ChildWorkStep;
-  /** How many steps it took. */
-  steps: number;
-  /** Why it failed or stopped. */
-  detail?: string;
-  stoppable?: boolean;
-};
-export type ChildWorkStep = { id: string; label: string; status?: string; started?: number; finished?: number };
+export type ChildWork = ChildWorkRow;
+export type ChildWorkStep = ChildWorkStepView;
 /** One worker in full, for its Open view. A step's tool text comes from `stepDetail` with the row's `runId`. */
 export type ChildWorkDetail = ChildWork & { prompt?: string; result?: string; log: ChildWorkStep[] };
 

@@ -1,0 +1,232 @@
+/* Subagents and teammate workers ("child-work-v1"): src/ChildWork.tsx. Nothing here animates. */
+
+.cw-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border: 1.5px solid var(--ink-2);
+  border-radius: 30%;
+  color: var(--ink-2);
+  font-size: calc(10px * var(--text-scale));
+  font-weight: 700;
+  line-height: 1;
+}
+.cw-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  display: inline-block;
+  background: var(--faint);
+}
+.cw-dot.running { background: var(--info); }
+.cw-dot.waiting { background: var(--warning); }
+.cw-dot.done { background: var(--success); }
+.cw-dot.failed { background: var(--danger); }
+.cw-badge { padding: 2px 8px; white-space: nowrap; }
+/* Running reads in the info color, as its dot does: Ink's accent is grey. */
+.cw-badge.running { background: var(--info-soft); color: var(--info); }
+.cw-error { color: var(--danger); font-size: calc(13px * var(--text-scale)); margin: 6px 0; }
+.cw-empty { color: var(--muted); margin: 18px 0; }
+
+/* Threads: a chat's workers, one indent under it. */
+.cw-thread-kids {
+  list-style: none;
+  margin: -2px 0 4px;
+  padding: 0;
+}
+.cw-kid {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 12px 4px 42px;
+  border-radius: var(--radius-sm);
+  font-size: calc(13px * var(--text-scale));
+  color: var(--ink-2);
+  text-align: left;
+  position: relative;
+}
+.cw-kid::before {
+  content: "";
+  position: absolute;
+  left: 26px;
+  top: 0;
+  height: 50%;
+  width: 10px;
+  border-left: 1.5px solid var(--line-strong);
+  border-bottom: 1.5px solid var(--line-strong);
+  border-bottom-left-radius: 6px;
+}
+.cw-kid:hover,
+.cw-kid:focus-visible { background: var(--accent-soft); }
+.cw-kid.selected { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
+.cw-kid-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cw-kid-time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.cw-more { color: var(--muted); font-weight: 600; }
+.cw-more::before { display: none; }
+
+/* The strip above a chat's message box. */
+.cw-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.cw-strip-label {
+  font-size: calc(11px * var(--text-scale));
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-right: 2px;
+}
+.cw-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px 0 5px;
+  border-radius: 999px;
+  background: var(--sunken);
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 600;
+  color: var(--ink-2);
+  max-width: 260px;
+}
+.cw-pill:hover,
+.cw-pill:focus-visible { box-shadow: 0 0 0 1px var(--line-strong); }
+.cw-pill.waiting { background: var(--warning-soft); color: var(--warning); }
+.cw-pill-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.cw-pill-time { color: inherit; opacity: 0.8; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cw-strip-more { margin-left: auto; color: var(--muted); font-size: calc(12px * var(--text-scale)); }
+
+/* A worker's thread, in the chat pane. */
+.cw-thread {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas);
+}
+.cw-thread-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 22px;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+.cw-thread-title { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
+.cw-thread-title h2 { font-family: var(--font-display); font-size: calc(20px * var(--text-scale)); margin: 2px 0 0; }
+.cw-thread-sub { margin: 2px 0 0; color: var(--muted); font-size: calc(13px * var(--text-scale)); }
+.cw-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 600;
+  color: var(--accent-text);
+  padding: 0;
+}
+.cw-log {
+  list-style: none;
+  margin: 0;
+  padding: 16px 22px;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 860px;
+  width: 100%;
+}
+.cw-ev {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--surface);
+  border-radius: var(--radius-md);
+  padding: 9px 12px;
+  font-size: calc(13px * var(--text-scale));
+  line-height: 1.45;
+}
+.cw-ev .ok { color: var(--success); }
+.cw-ev .bad { color: var(--danger); }
+.cw-ev-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cw-ev time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.cw-ev.task,
+.cw-ev.result { flex-direction: column; align-items: stretch; gap: 4px; }
+.cw-ev.task { background: var(--sunken); }
+.cw-ev.result { background: var(--success-soft); }
+.cw-ev.ended { background: var(--danger-soft); color: var(--danger); }
+.cw-ev.request { background: none; padding: 0; display: block; }
+.cw-ev.muted { background: none; color: var(--muted); }
+.cw-ev p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cw-ev-label {
+  font-size: calc(11px * var(--text-scale));
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.cw-thread-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 22px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: calc(13px * var(--text-scale));
+}
+.cw-thread-foot span { flex: 1; }
+
+/* Activity's Workers table. */
+.cw-views { margin: 4px 0 10px; }
+.cw-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: calc(13px * var(--text-scale)); }
+.cw-table col.who { width: 25%; }
+.cw-table col.model { width: 19%; }
+.cw-table col.status { width: 15%; }
+.cw-table col.acts { width: 132px; }
+.cw-table th[scope="col"] {
+  text-align: left;
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 600;
+  color: var(--muted);
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.cw-table td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.cw-botline th { background: var(--surface); padding: 7px 8px; text-align: left; font-weight: 600; }
+.cw-botname { display: inline-flex; align-items: center; gap: 8px; }
+.cw-bot-count { color: var(--muted); font-weight: 400; }
+.cw-who { display: flex; align-items: center; gap: 8px; padding-left: 14px; }
+.cw-who > span { min-width: 0; }
+.cw-name,
+.cw-sub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cw-name { font-weight: 600; }
+.cw-sub { color: var(--muted); font-size: calc(12px * var(--text-scale)); }
+.cw-model { font-family: var(--font-mono); font-size: calc(12px * var(--text-scale)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cw-model.none { font-family: var(--font-body); color: var(--muted); }
+.cw-time { display: block; margin-top: 3px; color: var(--muted); font-size: calc(12px * var(--text-scale)); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cw-latest { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.cw-acts { white-space: nowrap; text-align: right; }
+.cw-acts button + button { margin-left: 6px; }
+.cw-row.failed .cw-latest { color: var(--danger); }
+.cw-table .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

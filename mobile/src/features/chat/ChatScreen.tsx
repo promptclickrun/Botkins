@@ -1,3 +1,4 @@
+import { WorkerStrip } from "./workers";
 import { randomUUID } from "expo-crypto";
 import { MenuView } from "@react-native-menu/menu";
 import { type Href, router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
@@ -1369,6 +1370,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
               working && <View style={{ paddingHorizontal: space.md }}><Button title="Stop request" variant="secondary" onPress={() => void attempt(api.stop(chatId))} /></View>
             ) : canChat ? (
               <View hitSlop={{ bottom: 12 }} style={{ paddingHorizontal: space.md, gap: space.sm }}>
+                <WorkerStrip chatId={chatId} bots={allBots} />
                 <TalkBar chatId={chatId} />
                 <VoiceDock chatId={chatId} hero={!!bar} />
                 {!docked && !!typingLabel && <TypingRow label={typingLabel} />}

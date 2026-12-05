@@ -140,6 +140,8 @@ export default function RootLayout() {
               <Stack.Screen name="node-approval" options={tall} />
               <Stack.Screen name="chat/activity" options={tall} />
               <Stack.Screen name="chat/helper" options={tall} />
+              {/* A subagent or teammate worker as a read-only thread ("child-work-v1"): src/features/chat/WorkerThread.tsx. */}
+              <Stack.Screen name="chat/worker" />
               <Stack.Screen name="chat/command" options={tall} />
               <Stack.Screen name="chat/context" options={tall} />
               <Stack.Screen name="chat/people" options={half} />

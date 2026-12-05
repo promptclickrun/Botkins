@@ -1,3 +1,5 @@
+import { showsWorkers, WorkerStrip, WorkerThread } from "./ChildWork";
+import { workersOf, type ChildWorkRow } from "./shared/childWork";
 import { getFaces, setFaces } from "./downloadedFaces";
 import { resolveAccessibleSpace } from "../desktop/link/a2ui.mjs";
 import { missingDownloadedFaceIds } from "../desktop/link/settings-sync.mjs";
@@ -339,6 +341,8 @@ function App() {
   const [filter, setFilter] = useState("All");
   /** The run open beside Activity's list, still open after a visit to its chat. */
   const [activityRun, setActivityRun] = useState<string>();
+  // A subagent or teammate worker open as a read-only thread in the chat pane ("child-work-v1"): its id and its parent chat.
+  const [worker, setWorker] = useState<{ id: string; chatId: string }>();
   /** The tab Work shows when it is opened from the side menu: the one last looked at. */
   const [workTab, setWorkTab] = useState<WorkTab>("Routines");
   useEffect(() => {
@@ -512,8 +516,18 @@ function App() {
    * Opens a chat. `place` is where it shows: "Chats" is Threads, beside the list of threads; "Home"
    * is Main, beside the person's bots (a bot was picked, and this is its chat).
    */
+  /** Opens a worker as its own thread, beside Threads with its parent chat selected. */
+  function openWorker(row: ChildWorkRow) {
+    leave(() => {
+      nav("Chats");
+      setChatId(row.chatId);
+      setWorker({ id: row.id, chatId: row.chatId });
+      setModal("");
+    });
+  }
   function open(id: string, messageIndex?: number, place: "Chats" | "Home" = "Chats") {
     leave(() => {
+      setWorker(undefined);
       nav(place);
       pendingVisit.current = { host, id };
       setChatId(id);
@@ -895,7 +909,11 @@ function App() {
       ? chat!.botIds!.map((id) => state!.bots.find((b) => b.id === id)!).filter(Boolean)
       : undefined;
     const chatTeammates = !isGroupChat ? teammatesForBot(state!.bots, target.id, state!.settings.teamwork) : undefined;
+    // Who is still out working for this chat ("child-work-v1"), just above its message box.
+    const strip = key !== "home" && showsWorkers(state!) ? workersOf(state!.childWork, key) : [];
     return (
+      <>
+      {strip.length > 0 && <WorkerStrip rows={strip} bots={state!.bots} open={openWorker} />}
       <Composer
         key={key}
         botId={target.id}
@@ -932,6 +950,7 @@ function App() {
         people={chatPeople.length ? chatPeople : undefined}
         onTyping={canTyping ? (active) => void api["link.chat.typing"](key, active).catch(() => {}) : undefined}
       />
+      </>
     );
   }
   // The welcome shows on first launch and whenever no model provider that is on is connected. A workspace
@@ -1130,6 +1149,8 @@ function App() {
     : menuRows.includes(page as Place) ? (page as Place)
     : WORK_PAGES.includes(page) && menuRows.includes("Work") ? "Work"
     : "";
+  // The worker open in the chat pane, while it is still in the list and its chat is the one open.
+  const openWorkerRow = worker && state && page === "Chats" && worker.chatId === chatId && showsWorkers(state) ? state.childWork?.find((row) => row.id === worker.id && row.chatId === worker.chatId) : undefined;
   const foldSide = () => toggleSidebarRef.current();
   const mainLens = page === "Home";
   // The column between the menu and the page: what it lists follows the place (src/SideColumn.tsx).
@@ -1149,7 +1170,7 @@ function App() {
           />
         ),
       }
-    : chat && bot ? { label: "Threads", what: "threads", node: <ChatListColumn state={state} actions={actions} selectedChatId={chat.id} fold={<FoldSide fold={foldSide} what="threads" />} /> }
+    : chat && bot ? { label: "Threads", what: "threads", node: <ChatListColumn state={state} actions={actions} selectedChatId={openWorkerRow ? undefined : chat.id} workers={{ open: openWorker, selected: openWorkerRow?.id }} fold={<FoldSide fold={foldSide} what="threads" />} /> }
     : workAt ? {
         label: "Work",
         what: "Work's list",
@@ -1330,6 +1351,10 @@ function App() {
           <div className="content">
             <LoadingGrid label="Loading" />
           </div>
+        ) : deferredChat && deferredBot && openWorkerRow?.chatId === deferredChat.id ? (
+          <div className="chat-with-list">
+            <WorkerThread key={openWorkerRow.id} state={state} row={openWorkerRow} back={() => open(openWorkerRow.chatId)} />
+          </div>
         ) : deferredChat && deferredBot ? (
           <div className="chat-with-list">
           <ChatView
@@ -1454,10 +1479,11 @@ function App() {
                 actions={actions}
                 query={query}
                 setQuery={setQuery}
+                workers={{ open: openWorker }}
               />
             )}
             {deferredPage === "Activity" && (
-              <ActivityPage state={state} actions={actions} filter={filter} setFilter={setFilter} routines={routines} back={openWork} side={work.side} selected={activityRun} select={setActivityRun} />
+              <ActivityPage state={state} actions={actions} filter={filter} setFilter={setFilter} routines={routines} back={openWork} side={work.side} selected={activityRun} select={setActivityRun} openWorker={openWorker} />
             )}
             {deferredPage === "Home" && state.bots.length === 0 && (
               <div className="empty">

@@ -112,8 +112,8 @@ function childRow(ws, run, agent) {
   const ask = run.teamwork?.find((entry) => entry.id === agent.id);
   const steps = ask ? ask.steps ?? [] : (run.steps ?? []).filter((step) => step.agentId === agent.id);
   const live = ws.childWork.live.get(agent.id);
-  const waiting = live && ws.interactions.openFor(live.task).length > 0;
-  const status = waiting ? "waiting" : STATUS[agent.status] ?? "running";
+  const open = live ? ws.interactions.openFor(live.task) : [];
+  const status = open.length ? "waiting" : STATUS[agent.status] ?? "running";
   const last = steps.at(-1);
   const detail = status === "failed" || status === "stopped" ? clip(agent.detail ?? ask?.error, 300) : undefined;
   return {
@@ -136,6 +136,8 @@ function childRow(ws, run, agent) {
     steps: steps.length,
     ...(detail && { detail }),
     ...(agent.stoppable && { stoppable: true }),
+    // The requests it waits on, by id: the worker's view shows them where it answers them.
+    ...(open.length && { requests: open.map((view) => view.id) }),
   };
 }
 

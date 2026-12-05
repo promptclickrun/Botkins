@@ -1,7 +1,7 @@
 // What the bots ran lately: Work's Activity page (the icon left of the plus), and the whole of Work
 // for a team member whose role has no routines.
 import { openChat } from "@/features/chat/navigate";
-import { memo, useMemo } from "react";
+import { memo, useMemo, useState } from "react";
 import { View } from "react-native";
 import type { Bot, RunSummary } from "@/link/types";
 import { IconStack, ShimmerLabel } from "@/features/chat/ActivityWidgets";
@@ -10,7 +10,11 @@ import { useBots, useChats, usePart, useSettings } from "@/state/hooks";
 import { useApp } from "@/state/store";
 import { ago } from "@/state/time";
 import { useAppActive } from "@/state/useAppActive";
-import { Group, Loading, Page, space, T, Tap, useOnShow, useTheme } from "@/ui";
+import { BotAvatar, Button, Chip, Group, Label, Loading, Page, Segmented, space, T, Tap, useOnShow, useTheme } from "@/ui";
+import { childWorkGroups, elapsedWords, isWorking, latestWords, modelWords, statusWords, workingCount, type ChildWorkFilter, type ChildWorkRow } from "@/features/chat/childWork";
+import { confirmStop } from "@/features/chat/CrewCard";
+import { useElapsedClock } from "@/features/chat/useElapsedClock";
+import { openWorker, useChildWork, WorkerMark } from "@/features/chat/workers";
 import { RunIcon } from "./bits";
 import { buildNotifyTargetView, runNotifyChip } from "./notifyTargets";
 
@@ -98,7 +102,69 @@ export function ActivityList() {
   );
 }
 
+/** Activity's Workers view ("child-work-v1"): each bot, then its subagents and teammates, with Stop and a tap to open one. */
+export function WorkersList({ list }: { list: ChildWorkRow[] }) {
+  const [filter, setFilter] = useState<ChildWorkFilter>("working");
+  const allBots = useBots();
+  const chats = useChats();
+  const onShow = useOnShow();
+  const now = useElapsedClock(onShow && workingCount(list) > 0);
+  const groups = childWorkGroups(list, filter);
+  const title = (id: string) => chats.find((chat) => chat.id === id)?.title || "Chat";
+  return (
+    <View style={{ gap: space.md }}>
+      <View style={{ flexDirection: "row", gap: space.sm }}>
+        <Chip label={"Running · " + workingCount(list)} selected={filter === "working"} onPress={() => setFilter("working")} />
+        <Chip label={"Last day · " + list.length} selected={filter === "recent"} onPress={() => setFilter("recent")} />
+      </View>
+      {groups.length === 0 ? (
+        <T variant="callout" color="muted" center style={{ paddingVertical: space.huge }}>
+          {filter === "working" ? "No subagent or teammate is working now." : "No subagent or teammate worked in the last day."}
+        </T>
+      ) : (
+        groups.map((group) => {
+          const bot = allBots.find((one) => one.id === group.botId);
+          return (
+            <View key={group.botId || "none"}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.xs, paddingBottom: space.xs }}>
+                {bot && <BotAvatar bot={bot} size={20} animated={false} />}
+                <Label style={{ paddingHorizontal: 0 }}>{bot?.name ?? "A bot that is gone"}</Label>
+              </View>
+              <Group>
+                {group.rows.map((row) => (
+                  <Tap key={row.id} onPress={() => openWorker(row)} sink={1} feel="select" hitSlop={0} accessibilityLabel={[row.label, statusWords[row.status], modelWords(row), latestWords(row)].join(", ")}
+                    style={{ paddingHorizontal: space.lg, paddingVertical: 11, flexDirection: "row", alignItems: "center", gap: space.md }}>
+                    <WorkerMark row={row} bots={allBots} size={24} />
+                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                      <T variant="callout" weight="600" numberOfLines={1}>{row.label}</T>
+                      <T variant="footnote" color={row.status === "waiting" ? "warning" : row.status === "failed" ? "danger" : "muted"} numberOfLines={1}>
+                        {statusWords[row.status] + " · " + elapsedWords(row, now) + " · " + modelWords(row)}
+                      </T>
+                      <T variant="footnote" color="muted" numberOfLines={1}>{latestWords(row) + " · " + title(row.chatId)}</T>
+                    </View>
+                    {row.stoppable && isWorking(row) && <Button title="Stop" size="sm" variant="secondary" onPress={() => confirmStop(row.chatId, row.id, row.label, "helper")} />}
+                  </Tap>
+                ))}
+              </Group>
+            </View>
+          );
+        })
+      )}
+    </View>
+  );
+}
+
 export default function Activity() {
   const synced = useApp((state) => state.synced);
-  return <Page title="Activity">{synced ? <ActivityList /> : <Loading />}</Page>;
+  const workers = useChildWork();
+  const [view, setView] = useState<"runs" | "workers">("runs");
+  if (!synced) return <Page title="Activity"><Loading /></Page>;
+  return (
+    <Page title="Activity">
+      {workers && (
+        <Segmented options={[{ value: "runs", label: "Requests" }, { value: "workers", label: workingCount(workers) ? "Workers · " + workingCount(workers) : "Workers" }]} value={view} onChange={setView} />
+      )}
+      {workers && view === "workers" ? <WorkersList list={workers} /> : <ActivityList />}
+    </Page>
+  );
 }
