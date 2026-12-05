@@ -185,15 +185,50 @@ test("word-boundary secret hold withholds incomplete trailing words while stream
   assert.equal(wordBoundary(partial, true), partial);
   assert.equal(safeStreamingText(partial, true), "Use token [redacted]");
 
-  // Also redacts GitHub PATs, JWTs, bearer tokens, and URL credentials.
+  // Also redacts vendor prefixes with real separators/shapes, JWTs, Authorization headers, explicit assignments, and URL credentials.
   assert.equal(redactStreamingSecrets("Authorization: Bearer supersecretvalue123"), "Authorization: Bearer [redacted]");
+  assert.equal(redactStreamingSecrets("Authorization: Basic dXNlcjpwYXNzMTIz"), "Authorization: Basic [redacted]");
+  assert.equal(redactStreamingSecrets("Authorization: Token abcdef123456"), "Authorization: Token [redacted]");
   assert.equal(redactStreamingSecrets("https://alice:hunter2@example.com/repo"), "https://[redacted]@example.com/repo");
+  assert.equal(redactStreamingSecrets("ghp_1234567890abcdef1234"), "[redacted]");
+  assert.equal(redactStreamingSecrets("github_pat_1234567890abcdef"), "[redacted]");
+  assert.equal(redactStreamingSecrets("glpat-1234567890abcdef"), "[redacted]");
+  assert.equal(redactStreamingSecrets("xoxb-1234567890abcdef"), "[redacted]");
+  assert.equal(redactStreamingSecrets("AKIAIOSFODNN7EXAMPLE"), "[redacted]");
+  assert.equal(redactStreamingSecrets("AIzaSyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe"), "[redacted]");
+  assert.equal(redactStreamingSecrets("npm_1234567890abcdef"), "[redacted]");
+  assert.equal(redactStreamingSecrets("hf_1234567890abcdef"), "[redacted]");
+  assert.equal(redactStreamingSecrets("sk_live_1234567890abcdef"), "[redacted]");
 
-  // Secret keyword followed by punctuation-terminated value still stays held until whitespace/done.
+  // Explicit [: =] assignment holds trailing punctuated value until whitespace/done, then redacts preserving separator.
   assert.equal(safeStreamingText("password: mysecret.", false), "password: ");
-  assert.equal(safeStreamingText("password: mysecret.", true), "password [redacted]");
+  assert.equal(safeStreamingText("password: mysecret.", true), "password: [redacted]");
+  assert.equal(safeStreamingText("api_key=supersecret123", true), "api_key=[redacted]");
   // Normal prose ending with sentence punctuation releases cleanly while streaming.
   assert.equal(safeStreamingText("The last observation.", false), "The last observation.");
+  // Bare whitespace after a keyword does NOT hold a normal sentence-ending word.
+  assert.equal(wordBoundary("the password is long.", false), "the password is long.");
+  assert.equal(safeStreamingText("the password is long.", false), "the password is long.");
+});
+
+test("secret redaction leaves ordinary prose unchanged while streaming and when done", () => {
+  const safeProse = [
+    "Use a password manager for this.",
+    "The token budget is large.",
+    "The secret ingredient is love.",
+    "skeletonization of the image",
+    "skeleton",
+    "hfield",
+    "pkg",
+    "npm install works fine, and hf models run locally, while rk4 and pkcs12 are algorithms.",
+    "The password is long.",
+  ];
+  for (const sentence of safeProse) {
+    assert.equal(redactStreamingSecrets(sentence), sentence, `redactStreamingSecrets mangled: ${sentence}`);
+    assert.equal(safeStreamingText(sentence, true), sentence, `safeStreamingText(done=true) mangled: ${sentence}`);
+    // Streaming with a trailing space must match the final text prefix identically (no flash on commit).
+    assert.equal(safeStreamingText(sentence + " ", false), sentence + " ", `safeStreamingText(streaming) mangled: ${sentence}`);
+  }
 });
 
 test("grapheme-safe burst pacer paces > 96 chars at >= 140 ch/s, never splits combining marks, ZWJ, or surrogates, and flushes on stale/hidden/reduced", () => {

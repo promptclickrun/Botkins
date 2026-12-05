@@ -303,9 +303,13 @@ export const PACE_STALE_FRAME_MS = 250;
  * cannot slip past secret redaction before the whole token is available.
  * Words that terminate with sentence punctuation (`.`, `!`, `?`, `,`, `;`, `:`, `)`, `]`, `}`, `"`, `'`)
  * are also complete unless they look like an in-progress token/secret prefix (e.g. `sk-...`, `eyJ...`,
- * `ghp_...`, `https://user:pass@`, or a hyphen/underscore-joined identifier).
+ * `ghp_...`, `https://user:pass@`, or a value following an explicit `keyword[:=]` assignment).
  */
-const SECRET_PREFIX_TAIL = /(?:sk|pk|rk|ghp|gho|ghu|ghs|ghr|github_pat|glpat|xox[abprs]|akia|asia|aiza|ya29|npm|hf|shpat|whsec|eyj|https?:\/\/|-----begin)/i;
+const SECRET_PREFIX_TAIL =
+  /^(?:(?:sk[-_]|pk[-_]|rk[-_]|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|npm_|hf_|shpat_|whsec_|ya29\.)|(?:AKIA|ASIA)[A-Z0-9]{4,}|AIza[0-9A-Za-z_-]{4,}|eyJ[A-Za-z0-9_-]{4,}|https?:\/\/|-----BEGIN)/;
+
+const KEYWORD_ASSIGNMENT_TAIL =
+  /\b(?:(?:authorization\s*[:=]\s*(?:bearer|basic|token)\s+)|(?:bearer|token|password|passwd|pwd|secret|api[_-]?key|access[_-]?key|client[_-]?secret|authorization)\s*[:=]\s*)$/i;
 
 export function wordBoundary(text: string, done: boolean): string {
   if (done || !text) return text;
@@ -317,11 +321,11 @@ export function wordBoundary(text: string, done: boolean): string {
   );
   const tail = idx < 0 ? text : text.slice(idx + 1);
   if (!tail) return text;
-  // Hold trailing words when the preceding token is a secret keyword (e.g. "password: foo.")
-  // or when the tail itself resembles a secret/JWT/URL prefix.
-  const before = idx >= 0 ? text.slice(Math.max(0, idx - 32), idx + 1) : "";
-  const afterSecretKeyword = /\b(?:bearer|token|password|passwd|pwd|secret|api[_-]?key|access[_-]?key|client[_-]?secret|authorization)(?:\s*[:=]\s*|\s+)$/i.test(before);
-  if (!afterSecretKeyword && /^[A-Za-z][A-Za-z0-9']*[.!?,;:)\]}]+$/.test(tail) && !SECRET_PREFIX_TAIL.test(tail)) {
+  // Hold trailing words when preceded by an explicit secret assignment (`password: `,
+  // `api_key=`, `Authorization: Bearer `) or when the tail itself resembles a real vendor/JWT/URL token.
+  const before = idx >= 0 ? text.slice(Math.max(0, idx - 48), idx + 1) : "";
+  const afterSecretAssignment = KEYWORD_ASSIGNMENT_TAIL.test(before);
+  if (!afterSecretAssignment && /^[A-Za-z][A-Za-z0-9']*[.!?,;:)\]}]+$/.test(tail) && !SECRET_PREFIX_TAIL.test(tail)) {
     return text;
   }
   return idx < 0 ? "" : text.slice(0, idx + 1);
@@ -329,17 +333,25 @@ export function wordBoundary(text: string, done: boolean): string {
 
 /**
  * Redacts obvious credentials/tokens in streamed text so secret-like values do not
- * flash in the viewport mid-stream. Always run after `wordBoundary(text, done)` while streaming.
+ * flash in the viewport mid-stream. Requires real vendor separators/shapes and explicit
+ * `[:=]` assignment separators (plus `Authorization: Bearer|Basic|Token <value>`) so
+ * ordinary prose is never mangled and matches the final rendered message.
  */
+const VENDOR_SECRET_PATTERN =
+  /\b(?:(?:sk[-_]|pk[-_]|rk[-_]|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|npm_|hf_|shpat_|whsec_|ya29\.)[-_A-Za-z0-9.]{12,}|(?:AKIA|ASIA)[A-Z0-9]{16}\b|AIza[0-9A-Za-z_-]{35}\b)/g;
+
 export function redactStreamingSecrets(text: string): string {
   if (!text) return text;
   return text
-    .replace(/\b(sk|pk|rk|ghp|gho|ghu|ghs|ghr|github_pat|glpat|xox[abprs]|AKIA|ASIA|AIza|ya29|npm|hf|shpat|whsec)[-_A-Za-z0-9.]{12,}/g, "[redacted]")
+    .replace(VENDOR_SECRET_PATTERN, "[redacted]")
     .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, "[redacted]")
     .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, "[redacted]")
     .replace(/\b(https?:\/\/)[^\s/:@]+:[^\s/@]+@/gi, "$1[redacted]@")
     .replace(/\b(authorization\s*[:=]\s*(?:bearer|basic|token)\s+)["']?(?!\[redacted\])[^\s"']{6,}/gi, "$1[redacted]")
-    .replace(/\b(bearer|token|password|passwd|pwd|secret|api[_-]?key|access[_-]?key|client[_-]?secret|authorization)(\s*[:=]\s*|\s+)["']?(?!\[redacted\]|(?:bearer|basic|token)\s+\[redacted\])[^\s"']{6,}/gi, "$1 [redacted]");
+    .replace(
+      /\b(bearer|token|password|passwd|pwd|secret|api[_-]?key|access[_-]?key|client[_-]?secret|authorization)(\s*[:=]\s*)["']?(?!\[redacted\]|(?:bearer|basic|token)\s+\[redacted\])[^\s"']{6,}/gi,
+      "$1$2[redacted]",
+    );
 }
 
 /**
