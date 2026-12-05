@@ -176,7 +176,7 @@ export default function GithubSettings({ state }: { state: State }) {
 
       <Group
         title="Installations"
-        footer="Re-authorize every 7 days, and after you add repos."
+        footer="Set up again after you add repos."
       >
         {!hasInstallations ? (
           <ValueRow
@@ -188,25 +188,11 @@ export default function GithubSettings({ state }: { state: State }) {
           status!.installations.map((inst) => (
             <Row
               key={inst.installationId}
-              label={`${inst.accountLogin || `Installation #${inst.installationId}`} (${inst.accountType})${inst.expired ? " · Re-authorize required" : ""}`}
-              help={
-                inst.expired
-                  ? `Installation #${inst.installationId} · binding expired${inst.installerLogin ? ` (@${inst.installerLogin})` : ""}. Re-authorize to resume events and tokens.`
-                  : `Installation #${inst.installationId} · ${inst.repos.length} verified ${inst.repos.length === 1 ? "repository" : "repositories"}${inst.installerLogin ? ` · verified as @${inst.installerLogin}` : ""}${inst.expiresAt ? ` · expires ${formatTime(new Date(inst.expiresAt).toISOString())}` : ""}`
-              }
+              label={`${inst.accountLogin || `Installation #${inst.installationId}`} (${inst.accountType})${inst.suspended ? " · Suspended" : ""}`}
+              help={`Installation #${inst.installationId} · ${inst.repos.length} verified ${inst.repos.length === 1 ? "repository" : "repositories"}${inst.installerLogin ? ` · verified as @${inst.installerLogin}` : ""}`}
             >
               {(id) => (
                 <div id={id} className="set-buttons">
-                  {inst.expired && (
-                    <button
-                      type="button"
-                      className="set-button primary"
-                      disabled={busy}
-                      onClick={() => void handleInstall()}
-                    >
-                      Re-authorize
-                    </button>
-                  )}
                   <button
                     type="button"
                     className="set-button"

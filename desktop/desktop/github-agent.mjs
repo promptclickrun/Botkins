@@ -299,10 +299,11 @@ export class GithubAgentManager {
     const ga = this.state;
     if (typeof appSlug === "string" && appSlug.trim()) ga.appSlug = appSlug.trim().toLowerCase();
     if (Array.isArray(installations)) {
+      const before = ga.installations;
+      // Bindings no longer expire by age (the relay keeps them until GitHub ends them), so an `expiresAt`
+      // or `expired` from an older relay is ignored here: only suspension or removal ends one.
       ga.installations = installations.map((inst) => {
         const boundAt = Number(inst.boundAt) || 0;
-        const expiresAt = Number(inst.expiresAt) || 0;
-        const expired = Boolean(inst.expired) || (expiresAt > 0 && expiresAt <= Date.now());
         const repoPermissions = Array.isArray(inst.repoPermissions)
           ? inst.repoPermissions
               .filter((rp) => rp && typeof rp.fullName === "string" && REPO_RE.test(rp.fullName.trim()))
@@ -314,11 +315,19 @@ export class GithubAgentManager {
               }))
               .sort((a, b) => a.fullName.localeCompare(b.fullName))
           : [];
-        const repos = repoPermissions.length
+        let repos = repoPermissions.length
           ? repoPermissions.map((rp) => rp.fullName)
           : Array.isArray(inst.repos)
             ? inst.repos.map((r) => String(r).toLowerCase()).sort()
             : [];
+        // A relay from before bindings stopped expiring answers an aged binding as expired with no repos.
+        // Keep the list it last gave, so `botkins github refresh` never empties it.
+        const prev = before.find((p) => p.installationId === Number(inst.installationId));
+        let keptPermissions = repoPermissions;
+        if (!repos.length && inst.expired === true && prev?.repos?.length) {
+          repos = [...prev.repos];
+          keptPermissions = Array.isArray(prev.repoPermissions) ? prev.repoPermissions : [];
+        }
         return {
           installationId: Number(inst.installationId),
           accountLogin: String(inst.accountLogin || ""),
@@ -326,14 +335,13 @@ export class GithubAgentManager {
           installerLogin: String(inst.installerLogin || ""),
           repositorySelection: inst.repositorySelection === "all" ? "all" : "selected",
           repos,
-          repoPermissions,
+          repoPermissions: keptPermissions,
           suspended: Boolean(inst.suspended),
           updatedAt: Number(inst.updatedAt) || Date.now(),
           boundAt,
-          expiresAt,
-          expired,
         };
       });
+      this.noteRevoked(before, ga.installations);
     }
     this.ws.save();
     this.onReposChanged?.();
@@ -344,18 +352,12 @@ export class GithubAgentManager {
   status(now = Date.now()) {
     const ga = this.state;
     const repoMap = new Map();
-    const installations = ga.installations.map((i) => {
-      const expiresAt = Number(i.expiresAt) || 0;
-      const expired = Boolean(i.expired) || (expiresAt > 0 && expiresAt <= now);
-      return {
-        ...i,
-        expiresAt,
-        expired,
-        manageUrl: `https://github.com/settings/installations/${i.installationId}`,
-      };
-    });
+    const installations = ga.installations.map(({ expiresAt: _expiresAt, expired: _expired, ...i }) => ({
+      ...i,
+      manageUrl: `https://github.com/settings/installations/${i.installationId}`,
+    }));
     for (const inst of installations) {
-      if (inst.suspended || inst.expired) continue;
+      if (inst.suspended) continue;
       const permByRepo = new Map(
         (Array.isArray(inst.repoPermissions) ? inst.repoPermissions : []).map((rp) => [rp.fullName.toLowerCase(), rp]),
       );
@@ -378,7 +380,7 @@ export class GithubAgentManager {
     for (const [repo, rawCfg] of Object.entries(ga.repos || {})) {
       const lower = repo.toLowerCase();
       if (!repoMap.has(lower) && REPO_RE.test(lower)) {
-        const inst = this.findInstallationForRepo(lower, null, now);
+        const inst = this.findInstallationForRepo(lower, null);
         repoMap.set(lower, {
           fullName: lower,
           installationId: inst?.installationId ?? null,
@@ -389,7 +391,9 @@ export class GithubAgentManager {
     }
     const repos = [...repoMap.values()].sort((a, b) => a.fullName.localeCompare(b.fullName));
     const eventsOn = repos.some((r) => r.answerMentions) || (this.ws.workflows?.subscribedGithubRepos?.().length ?? 0) > 0;
-    const hasExpiredBindings = installations.some((i) => !i.suspended && i.expired);
+    // Only a real ending counts: a suspended installation, or one GitHub removed that GitHub workflows still need.
+    const revoked = Array.isArray(ga.revoked) ? ga.revoked : [];
+    const hasExpiredBindings = installations.some((i) => i.suspended) || revoked.length > 0;
     const slug = this.appSlug;
     return {
       appSlug: slug,
@@ -397,6 +401,7 @@ export class GithubAgentManager {
       relayConnected: Boolean(this.isRelayConnected()),
       eventsOn,
       hasExpiredBindings,
+      revoked: revoked.map((r) => ({ ...r })),
       relayUserTokenFallback: ga.relayUserTokenFallback === true,
       installations,
       repos,
@@ -433,7 +438,8 @@ export class GithubAgentManager {
   async refresh() {
     if (!this.refreshInstallationsFn) return this.status();
     const res = await this.refreshInstallationsFn();
-    if (res?.ok) return this.syncInstallations(res);
+    // An answer that isn't one (relay down, a failed call) keeps the list as it was.
+    if (res?.ok && Array.isArray(res.installations)) return this.syncInstallations(res);
     return this.status();
   }
 
@@ -441,6 +447,8 @@ export class GithubAgentManager {
   async unbind(installationId) {
     const id = Number(installationId);
     if (!Number.isSafeInteger(id) || id <= 0) throw new Error("Choose a GitHub installation to disconnect.");
+    // The owner's own choice: not a revocation to warn about.
+    this.ownUnbind = id;
     if (this.unbindInstallationFn) {
       const res = await this.unbindInstallationFn(id);
       if (res?.ok) return this.syncInstallations({ installations: res.installations });
@@ -450,6 +458,47 @@ export class GithubAgentManager {
     this.ws.save();
     this.onReposChanged?.();
     return this.status();
+  }
+
+  /**
+   * GitHub ended a binding this host had (uninstall, suspension, the member's removal; found by a webhook or
+   * when a token was refused): tell the owner once, through the reminders' notice, and keep a record so
+   * Settings and each GitHub-triggered workflow's card can say so. The owner's own Disconnect is not this.
+   * A record goes when the installation is bound again.
+   */
+  noteRevoked(before, after) {
+    const ga = this.state;
+    const live = new Map(after.map((i) => [i.installationId, i]));
+    const own = this.ownUnbind;
+    this.ownUnbind = null;
+    let revoked = (Array.isArray(ga.revoked) ? ga.revoked : []).filter((r) => !live.has(r.installationId) || live.get(r.installationId).suspended);
+    const ended = [];
+    for (const prev of Array.isArray(before) ? before : []) {
+      const now = live.get(prev.installationId);
+      const gone = !now || (now.suspended && !prev.suspended);
+      if (!gone || prev.installationId === own || revoked.some((r) => r.installationId === prev.installationId)) continue;
+      const record = {
+        installationId: prev.installationId,
+        accountLogin: prev.accountLogin || "",
+        reason: now ? "suspended" : "removed",
+        repos: [...(prev.repos || [])],
+        at: Date.now(),
+      };
+      revoked.push(record);
+      ended.push(record);
+    }
+    ga.revoked = revoked;
+    for (const r of ended) {
+      const who = r.accountLogin || `installation #${r.installationId}`;
+      try {
+        this.ws.reminders?.notice({
+          key: `github-revoked:${r.installationId}:${r.at}`,
+          title: "GitHub connection ended",
+          body: `GitHub ${r.reason === "suspended" ? "suspended" : "removed"} Botkins Agent on ${who}. @mentions and GitHub workflows there have stopped. Install it again from Settings › GitHub.`,
+        });
+      } catch {}
+    }
+    return ended;
   }
 
   /** Updates per-repo mention settings (`answerMentions`, `defaultBotId`, `allowlist`). */
@@ -474,9 +523,9 @@ export class GithubAgentManager {
     return this.status();
   }
 
-  findInstallationForRepo(repoLower, installationId = null, now = Date.now()) {
+  findInstallationForRepo(repoLower, installationId = null) {
     const ga = this.state;
-    const active = (i) => !i.suspended && !i.expired && !(Number(i.expiresAt) > 0 && Number(i.expiresAt) <= now);
+    const active = (i) => !i.suspended;
     if (installationId) {
       const byId = ga.installations.find((i) => i.installationId === installationId && active(i) && i.repos.includes(repoLower));
       if (byId) return byId;
@@ -844,4 +893,25 @@ export class GithubAgentManager {
       commentUrl: posted?.html_url || "",
     };
   }
+}
+
+/**
+ * Whether a GitHub-triggered workflow rides on a binding GitHub ended: `{ installationId, accountLogin, reason }`
+ * for the first of its repos that only a revoked binding covered, else null. `status` is `GithubAgentManager.status()`.
+ */
+export function workflowGithubRevoked(workflow, status) {
+  const revoked = Array.isArray(status?.revoked) ? status.revoked : [];
+  if (!revoked.length || !workflow?.enabled) return null;
+  const live = new Set((status?.installations ?? []).filter((i) => !i.suspended).flatMap((i) => i.repos || []));
+  for (const node of Array.isArray(workflow.nodes) ? workflow.nodes : []) {
+    if (node?.kind !== "trigger" || node.triggerKind !== "github") continue;
+    const cfg = node.config ?? {};
+    for (const raw of [...(Array.isArray(cfg.repos) ? cfg.repos : []), cfg.repo]) {
+      const repo = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+      if (!repo || live.has(repo)) continue;
+      const hit = revoked.find((r) => (r.repos || []).includes(repo));
+      if (hit) return { installationId: hit.installationId, accountLogin: hit.accountLogin, reason: hit.reason };
+    }
+  }
+  return null;
 }

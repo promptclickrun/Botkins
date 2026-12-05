@@ -814,3 +814,9 @@ export function resolveOutputTargetRepos(
   }
   return out;
 }
+
+/** The line a GitHub-triggered workflow's card shows in place of its status when GitHub ended its connection. */
+export function workflowGithubRevokedLabel(revoked: { reason: "removed" | "suspended" } | null | undefined): string | null {
+  if (!revoked) return null;
+  return revoked.reason === "suspended" ? "GitHub connection suspended" : "GitHub connection ended";
+}
