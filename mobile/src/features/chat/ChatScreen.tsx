@@ -52,8 +52,8 @@ import { Composer, type ModelPill, type SendOptions } from "./Composer";
 import { ChangesView } from "./Changes";
 import { ContextMeter } from "./ContextMeter";
 import { drafts, keepDraft, useChatSplit } from "./split";
-import { closed, sessionTodos, todoLabel, TRANSFER_TODOS } from "../../../link-host/session-todos";
-import { TodoList } from "./TodoList";
+import { sessionTodos, todoLabel } from "../../../link-host/session-todos";
+import { openTodoSheet } from "./todoSheetOpen";
 import { latestTurn } from "./helpers";
 import { AgentMessageRail } from "./AgentMessageRail";
 import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
@@ -996,12 +996,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const newest = runPart ?? (view && latestTurn(undefined, view.messages, view.runs));
 
   const todos = sessionTodos(newest?.todos, view?.todos);
-  const [todoDrawerChat, setTodoDrawerChat] = useState<string>();
   const hasTodos = !!todos?.length;
-  const todoOpen = hasTodos && todoDrawerChat === chatId;
-  useEffect(() => {
-    if (!hasTodos || todoDrawerChat !== chatId) setTodoDrawerChat(undefined);
-  }, [chatId, hasTodos, todoDrawerChat]);
 
   const clearSentDraft = (fromComposer: boolean) => {
     setText("");
@@ -1343,17 +1338,11 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
         <Frost edge="bottom" {...frostUnder(!canChat || !chat.hostDispatch || working || showCapsule ? frostDock : 0)} duration={180} />
         {canChat && hasTodos && (
           <View pointerEvents="box-none" style={{ position: "absolute", left: space.sm, right: space.sm, bottom: dock + space.sm, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm }}>
-            <Chip label={todoLabel(todos)} selected={todoOpen} onPress={() => setTodoDrawerChat(todoOpen ? undefined : chatId)} />
+            <Chip label={todoLabel(todos)} onPress={() => openTodoSheet({ chatId, send: sendText })} />
           </View>
         )}
         {/* A touch on the message box or anything beside it ends a text selection in the chat. */}
         <View onLayout={(event) => setDock(Math.round(event.nativeEvent.layout.height))} style={{ position: "absolute", left: 0, right: 0, bottom: 0, paddingTop: space.xs, gap: space.xs }} onTouchStart={endSelecting}>
-          {canChat && todoOpen && (
-            <ScrollView style={{ maxHeight: Math.min(240, requestRoom / 2), marginHorizontal: space.md }} keyboardShouldPersistTaps="handled">
-              <TodoList todos={todos} showSummary />
-              {!working && todos.some(todo => !closed(todo)) && <Chip label="Transfer and continue todos" onPress={() => sendText(TRANSFER_TODOS)} />}
-            </ScrollView>
-          )}
           {canChat && requests.length > 0 && (
             <View style={{ paddingHorizontal: space.md }}>
               <RequestPanel key={requests[0].id} request={requests[0]} bot={bots.get(requests[0].botId) ?? bot} maxHeight={requestRoom} count={requests.length} />

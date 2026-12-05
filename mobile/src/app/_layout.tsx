@@ -151,6 +151,8 @@ export default function RootLayout() {
               <Stack.Screen name="chat/model-info" options={tall} />
               {/* A held message's drawer (src/features/chat/MessageSheet.tsx): reactions and the message's choices. */}
               <Stack.Screen name="chat/message" options={{ ...sheet, sheetAllowedDetents: [0.62, 1] }} />
+              {/* A chat's todos (src/features/chat/TodoSheet.tsx): half height, drags up to see the whole list. */}
+              <Stack.Screen name="chat/todos" options={half} />
               <Stack.Screen name="bot/new" options={tall} />
               <Stack.Screen name="bot/agents" options={tall} />
               <Stack.Screen name="bot/[id]/index" />
