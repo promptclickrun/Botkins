@@ -223,7 +223,8 @@ function Editor({ server }: { server: McpServer | undefined }) {
     if (draft.clientSecret) set({ clientSecret: "" });
     setSaving(false);
     if (!id) return;
-    if (isNew && draft.signIn === "browser") {
+    // (Only a tool on the web signs in with a browser: a command on the computer keeps its keys in its environment.)
+    if (isNew && draft.where === "web" && draft.signIn === "browser") {
       Alert.alert("Sign in to " + draft.name.trim() + "?", "You finish on its sign-in page.", [
         { text: "Later", style: "cancel", onPress: () => router.back() },
         {
