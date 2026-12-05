@@ -1459,7 +1459,8 @@ export class Workspace {
     const time = Date.now();
     // It notifies only once it replies (revealReaction): an unseen turn that fails is nobody's to fix.
     const run = { id: randomUUID(), chatId, ...(chat.main && { forkId: chat.activeFork }), title: "Reaction" + (emoji ? " " + emoji : ""), time, status: "Working", detail: "", reaction: true, notify: false };
-    if (child) Object.assign(run, { title: child.kind + " result", taskId: child.taskId, panelId: child.panelId, scheduleId: child.scheduleId });
+    // `childOf`: the run that started the child. A live voice that asked for that run says this reply too (desktop/voicedesk.mjs).
+    if (child) Object.assign(run, { title: child.kind + " result", taskId: child.taskId, panelId: child.panelId, scheduleId: child.scheduleId, ...(child.runId && { childOf: child.runId }) });
     this.state.runs.unshift(run);
     return this.startTurn(chat, bot, { role: "user", text: prompt, runId: run.id, time, author: child?.author, also: child?.also }, run, false);
   }

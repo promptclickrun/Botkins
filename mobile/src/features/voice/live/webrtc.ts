@@ -84,6 +84,10 @@ export class WebRTCTransport extends LiveBase {
   }
 
   /** Turns the microphone track on or off for what the gate says now, and again when that changes by itself. */
+  protected micChanged() {
+    this.apply();
+  }
+
   private apply() {
     if (this.reopen) clearTimeout(this.reopen);
     this.reopen = null;
@@ -196,6 +200,7 @@ export class WebRTCTransport extends LiveBase {
     }
     this.responding = false;
     this.sounding = false;
+    this.protocol.cut();
     this.gate.cut();
     this.apply();
     this.setStatus("listening");

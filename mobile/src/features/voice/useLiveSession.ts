@@ -114,6 +114,10 @@ export function useLiveSession({ chatId, botId, computer }: { chatId: string; bo
     let old = display(INITIAL);
     // The working sound replaces the silence while the bot thinks or runs a tool, and stops as soon as its voice is heard.
     const workingLevel = phoneWorkingLevel(botId);
+    // The working sound is not the person: the provider never hears it as them talking over the bot.
+    const offSound = liveWorkingSound.onSound((ms) => {
+      if (controller.current === next) next.holdMic(ms);
+    });
     const off = next.subscribe((value) => {
       if (value.status === "thinking" && !value.botSound) liveWorkingSound.start(workingLevel);
       else void liveWorkingSound.stop();
@@ -139,6 +143,7 @@ export function useLiveSession({ chatId, botId, computer }: { chatId: string; bo
       pip.stop();
       micHandle.release();
       off();
+      offSound();
       void liveWorkingSound.stop();
       controller.current = null;
       next.end();

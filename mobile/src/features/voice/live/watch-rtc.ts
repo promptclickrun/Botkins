@@ -60,6 +60,10 @@ export class WatchRTCTransport extends LiveBase {
     }
   }
 
+  protected micChanged() {
+    this.apply();
+  }
+
   private apply() {
     if (this.reopen) clearTimeout(this.reopen);
     this.reopen = null;
@@ -125,6 +129,7 @@ export class WatchRTCTransport extends LiveBase {
     this.rtc.flush();
     this.responding = false;
     this.sounding = false;
+    this.protocol.cut();
     this.gate.cut();
     this.apply();
     this.setStatus("listening");

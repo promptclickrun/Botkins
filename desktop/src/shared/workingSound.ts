@@ -14,6 +14,8 @@ export const WORKING_SOUND_CAPABILITY = "voice-working-sound-v1";
 export const GRACE_MS = 1500;
 /** The stop fades this long, so it never clicks and is gone before the first word. */
 export const FADE_MS = 80;
+/** How long each sound lasts (the files in sounds/). A live call keeps its microphone closed for it. */
+export const SOUND_MS: Record<"chime" | "tick", number> = { chime: 700, tick: 120 };
 
 export type WorkingProfile = { volume: number; tickEveryMs: number };
 /** The files are mastered well under a reply; these scale them further. */
@@ -57,11 +59,26 @@ export class WorkingSound {
   private stopping: Promise<void> | null = null;
   private readonly player: WorkingPlayer;
   private readonly clock: WorkingClock;
+  private readonly listeners = new Set<(ms: number) => void>();
 
   // Plain fields, not parameter properties: Node's type stripping runs this file in the tests.
   constructor(player: WorkingPlayer, clock: WorkingClock = realClock) {
     this.player = player;
     this.clock = clock;
+  }
+
+  /**
+   * Called with a sound's length each time one plays. A live call closes its microphone for that
+   * long, so the provider's voice detection never takes the chime or a tick for the person talking.
+   */
+  onSound(listener: (ms: number) => void) {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  }
+
+  private sound(sound: "chime" | "tick", volume: number) {
+    for (const listener of this.listeners) listener(SOUND_MS[sound]);
+    this.player.play(sound, volume);
   }
 
   /** True from the chime until the fade ends: a reply that starts now should wait FADE_MS. */
@@ -94,10 +111,10 @@ export class WorkingSound {
     }
     if (mine !== this.run) return;
     this.sounded = true;
-    this.player.play("chime", profile.volume);
+    this.sound("chime", profile.volume);
     const tick = () => {
       if (mine !== this.run) return;
-      this.player.play("tick", profile.volume);
+      this.sound("tick", profile.volume);
       this.timer = this.clock.setTimeout(tick, profile.tickEveryMs);
     };
     this.timer = this.clock.setTimeout(tick, profile.tickEveryMs);

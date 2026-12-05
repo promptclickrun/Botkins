@@ -1338,3 +1338,78 @@ test("ask_bot reads the reply when the spoken message already occupies its chat 
   chat.push({ role: "user", text: "Thanks", voiceId: "call:u2" });
   assert.equal(await answer, "It is noon.");
 });
+
+// ---- The voice is never cut off by the bot's own work
+
+test("WebRTC: a tool's answer that comes while the voice talks waits for it, and is never sent over it", async () => {
+  let finish!: (text: string) => void;
+  const rtc = fakeWebRTC();
+  const transport = new WebRTCTransport(rtc.webrtc, rtc.negotiate, () => new Promise<string>((resolve) => (finish = resolve)), async () => {});
+  await transport.start();
+  const channel = rtc.channels[0]!;
+  channel.open();
+  const call = { type: "function_call", call_id: "call_1", name: "ask_bot", arguments: JSON.stringify({ message: "When were the roses watered?" }) };
+  // The voice says "checking that now" and calls ask_bot in one response.
+  channel.receive({ type: "response.created", response: { id: "r1" } });
+  channel.receive({ type: "output_audio_buffer.started", response_id: "r1" });
+  channel.receive({ type: "response.done", response: { status: "completed", output: [call] } });
+  // The voice is still speaking; the bot already answers.
+  finish("Tuesday.");
+  await tick(1);
+  assert.deepEqual(channel.types().slice(-1), ["conversation.item.create"], "the answer goes in, but nothing cuts the voice");
+  assert.ok(!channel.types().includes("response.cancel"));
+  assert.ok(!channel.types().includes("response.create"));
+  channel.receive({ type: "output_audio_buffer.stopped", response_id: "r1" });
+  assert.deepEqual(channel.types().slice(-2), ["conversation.item.create", "response.create"], "said once the voice is quiet");
+  transport.end();
+});
+
+test("OpenAI socket: a tool's answer waits for the phone to finish playing the voice", async () => {
+  const h = harness();
+  const c = clock();
+  const transport = new OpenAISocketTransport({ url: "wss://x", token: "ek_1", session: { type: "session.update", session: {} } }, h.audio, h.connect, h.tools, c.now);
+  const started = transport.start();
+  const socket = h.sockets[0]!;
+  socket.open();
+  await started;
+  const call = { type: "function_call", call_id: "call_1", name: "ask_bot", arguments: JSON.stringify({ message: "hi" }) };
+  socket.receive({ type: "response.created", response: { id: "r1" } });
+  socket.receive({ type: "response.output_audio.delta", item_id: "b1", delta: sound(2000) });
+  socket.receive({ type: "response.done", response: { status: "completed", output: [call] } });
+  await tick(20);
+  const types = () => socket.sent.map((event) => event.type);
+  assert.equal(types().at(-1), "conversation.item.create", "the answer is in, the phone still plays the voice");
+  assert.ok(!types().includes("response.create"));
+  c.advance(2000 + ECHO_TAIL_MS + 10);
+  h.audio.frame("MINE", 0.01);
+  assert.ok(types().includes("response.create"), "asked once the voice and its echo are done");
+  transport.end();
+});
+
+test("the working sound is not the person: it never barges in or reaches the provider", () => {
+  const c = clock();
+  const gate = new MicGate("conversation", c.now);
+  gate.hold(700);
+  for (let i = 0; i < BARGE_IN.frames * 3; i++) {
+    const decision = gate.frame("CHIME", 0.9);
+    assert.equal(decision.barge, false);
+    assert.deepEqual(decision.send, []);
+    c.advance(40);
+  }
+  c.advance(700 + ECHO_TAIL_MS);
+  assert.ok(gate.open());
+  assert.deepEqual(gate.frame("HELLO", 0.3).send, ["HELLO"]);
+});
+
+test("WebRTC: the working sound turns the microphone track off while it plays", async () => {
+  const rtc = fakeWebRTC();
+  const transport = new WebRTCTransport(rtc.webrtc, rtc.negotiate, harness().tools, async () => {});
+  await transport.start();
+  rtc.channels[0]!.open();
+  assert.ok(rtc.track.enabled);
+  transport.holdMic(120);
+  assert.ok(!rtc.track.enabled, "the tick is not sent for the provider to hear");
+  await tick(120 + ECHO_TAIL_MS + 50);
+  assert.ok(rtc.track.enabled);
+  transport.end();
+});
