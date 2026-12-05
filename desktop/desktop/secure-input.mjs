@@ -10,6 +10,7 @@ import { generateTotp } from "./link/totp.mjs";
 import { ASK_ONLY_OPERATIONS, normalizeDestination, OPERATION_LABELS } from "./credential-grants.mjs";
 import { runAppFill, isAppFillEnabled } from "./secure-app-fill.mjs";
 import { BLOCKED_SHELLS, resolveTrustedExecutable } from "./trusted-executable.mjs";
+import { turnLive } from "./child-work.mjs";
 
 export { BLOCKED_SHELLS, resolveTrustedExecutable };
 
@@ -1108,7 +1109,7 @@ export class SecureInputs {
       return [];
     }
     const active = () => {
-      if (task.stopped || task.ended || this.ws.closing || this.ws.active.get(chat.id) !== task) throw new Error("This turn has ended.");
+      if (task.stopped || task.ended || this.ws.closing || !turnLive(this.ws, chat, task)) throw new Error("This turn has ended.");
     };
     const privateChat = () => {
       if (this.ws.accessForTurn(chat, task).member) return false;

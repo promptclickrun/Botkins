@@ -64,6 +64,79 @@ test("top-level turns expose subagent_* tools and guidance, while subagent child
   assert.ok(run.agents[0].finished >= run.agents[0].started);
 });
 
+test("a child survives its parent and returns behind a busy chat", async (t) => {
+  const child = Promise.withResolvers(), busy = Promise.withResolvers(), delivered = Promise.withResolvers();
+  let turns = 0;
+  const { ws } = setup(t, async (id, options, session) => {
+    if (id.includes("-sub-")) return { data: { content: await child.promise } };
+    if (++turns === 1) await session.tool("subagent_run", { task: "Inspect", async: true });
+    else if (turns === 2) await busy.promise;
+    else delivered.resolve(options.prompt);
+    return { data: { content: "Answer" } };
+  });
+  const id = ws.createChat("pip");
+  await ws.send(id, "Start");
+  const agent = ws.state.runs[0].agents[0];
+  assert.equal(agent.status, "Running");
+  assert.equal(agent.stoppable, true);
+  const next = ws.send(id, "Independent question");
+  child.resolve("child finding");
+  await tick();
+  assert.equal(turns, 2);
+  busy.resolve();
+  await next;
+  assert.match(await delivered.promise, /child finding/);
+});
+
+test("stopping the parent turn leaves a subagent working, and only its own Stop ends it without a new turn", async (t) => {
+  const started = Promise.withResolvers();
+  let turns = 0;
+  const { ws, log } = setup(t, async (id, _options, session) => {
+    if (id.includes("-sub-")) {
+      started.resolve();
+      await new Promise((resolve) => { session.onAbort = resolve; });
+      return { data: { content: "late" } };
+    }
+    turns++;
+    await session.tool("subagent_run", { task: "Long job", async: true });
+    await new Promise((resolve) => { session.onAbort = resolve; });
+    return { data: { content: "" } };
+  });
+  const id = ws.createChat("pip");
+  const turn = ws.send(id, "Start");
+  await started.promise;
+  await ws.stop(id);
+  await turn;
+  const agent = ws.state.runs[0].agents[0];
+  assert.equal(agent.status, "Running", "Stop on the turn is not Stop on the child");
+  assert.ok(!log.aborted.some((sid) => sid.includes("-sub-")));
+  await ws.stopHelper(id, agent.id);
+  await tick(10);
+  assert.equal(agent.status, "Stopped");
+  assert.equal(ws.chat(id).childWork, undefined, "a stopped child leaves nothing to deliver");
+  assert.equal(turns, 1, "and starts no turn");
+});
+
+test("workspace restart delivers a saved child result with its unattended tool restrictions", async (t) => {
+  const { dir, ws } = setup(t);
+  const id = ws.createChat("pip");
+  const chat = ws.chat(id);
+  chat.childWork = [{ id: "saved", kind: "Subagent", botId: "pip", label: "Check", taskId: "task", result: "saved finding" }];
+  ws.save();
+  ws.close();
+  const seen = Promise.withResolvers();
+  const fake = fakeClient(async (_id, options, session) => {
+    seen.resolve({ prompt: options.prompt, tools: session.toolNames() });
+    return { data: { content: "[SILENT]" } };
+  });
+  const restored = new Workspace(join(dir, "data"), fake.client, () => {});
+  restored.resumeActive();
+  const result = await seen.promise;
+  assert.match(result.prompt, /saved finding/);
+  assert.ok(!result.tools.includes("memory_save"));
+  assert.ok(!result.tools.includes("wiki_write"));
+});
+
 test("parallel subagent_run fans out multiple children concurrently and collects all results", async (t) => {
   const seen = [];
   const { ws } = setup(t, async (id, options, session) => {
@@ -156,7 +229,37 @@ test("async subagent_run supports status, wait, and stop", async (t) => {
   const run = ws.state.runs[0];
   assert.equal(run.agents.length, 2);
   assert.equal(run.agents.find((a) => a.name === "Fast").status, "Done");
-  assert.equal(run.agents.find((a) => a.name === "Slow").detail, "Cancelled");
+  assert.equal(run.agents.find((a) => a.name === "Slow").status, "Stopped");
+});
+
+test("subagent_wait and subagent_status take id or ids and seconds or milliseconds, and name what they accept", async (t) => {
+  const gate = Promise.withResolvers();
+  const { ws } = setup(t, async (id, options, session) => {
+    if (id.includes("-sub-")) return { data: { content: options.prompt.includes("slow") ? await gate.promise : "quick" } };
+    const quick = JSON.parse(await session.tool("subagent_run", { task: "quick", async: true }));
+    const slow = JSON.parse(await session.tool("subagent_run", { task: "slow", async: true }));
+    await tick(10);
+    assert.equal(JSON.parse(await session.tool("subagent_status", { ids: quick.id })).subagents[0].status, "Done");
+    assert.equal(JSON.parse(await session.tool("subagent_status", { ids: [quick.id, slow.id] })).subagents.length, 2);
+    // The wait is capped below any transport limit, and the slow child keeps running past it.
+    const started = Date.now();
+    const waited = JSON.parse(await session.tool("subagent_wait", { ids: [slow.id], timeoutSeconds: 3600 }));
+    assert.ok(Date.now() - started < 1000);
+    assert.equal(waited.timedOut, true);
+    assert.match(waited.subagents[0].message, /come back to this chat|in this chat/);
+    assert.equal(JSON.parse(await session.tool("subagent_wait", { id: slow.id, timeoutMs: 1 })).status, "Running");
+    for (const args of [{ subagentId: slow.id }, { timeout: 5 }])
+      await assert.rejects(async () => session.tool("subagent_wait", args), /It accepts: id, ids, timeoutMs, timeoutSeconds/);
+    await assert.rejects(async () => session.tool("subagent_status", { agent: slow.id }), /It accepts: id, ids/);
+    await assert.rejects(async () => session.tool("subagent_wait", { timeoutMs: 1, timeoutSeconds: 1 }), /not both/);
+    return { data: { content: "checked" } };
+  });
+  ws.childWork.waitMs = 50;
+  const chatId = ws.createChat("pip");
+  await ws.send(chatId, "Args");
+  assert.equal(ws.chat(chatId).messages.at(-1).text, "checked");
+  assert.equal(ws.state.runs[0].agents.find((a) => a.status === "Running")?.stoppable, true);
+  gate.resolve("slow finding");
 });
 
 test("subagent_run validates cwd override, unknown models, and parallel/total limits", async (t) => {

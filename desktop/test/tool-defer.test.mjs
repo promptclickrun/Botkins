@@ -395,6 +395,11 @@ test("tool_call supports single calls and batches up to 10 (rejecting >10) and f
   assert.equal(emitted[1].type, "tool.execution_complete");
   assert.equal(emitted[1].data.toolCallId, emitted[0].data.toolCallId);
 
+  // A harness-prefixed name is the same offered tool, under the same checks.
+  for (const name of ["mcp__botkins__phone_calendar_events", "mcp__botkins_phone_calendar_events", "botkins-phone_calendar_events"])
+    assert.deepEqual(await callTool.handler({ name, args: { x: 2 } }), { tool: "phone_calendar_events", ok: true, x: 2 });
+  await assert.rejects(callTool.handler({ name: "mcp__botkins__memory_save", args: {} }), /not available|not allowed/);
+
   // Batched call (4 calls)
   emitted.length = 0;
   const batch = await callTool.handler({

@@ -38,6 +38,7 @@ import { updateTools } from "./updates.mjs";
 import { profileContext } from "./bot-profile-files.mjs";
 import { Memory } from "./memory.mjs";
 import { Teamwork, helperSessionId } from "./teamwork.mjs";
+import { ChildWork } from "./child-work.mjs";
 import { SUBAGENT_TYPE, Subagents } from "./subagents.mjs";
 import { Mentions } from "./mentions.mjs";
 import { Summaries } from "./summaries.mjs";
@@ -516,6 +517,7 @@ export class Workspace {
     this.memory = new Memory(this);
     this.teamwork = new Teamwork(this);
     this.subagents = new Subagents(this);
+    this.childWork = new ChildWork(this);
     this.mentions = new Mentions(this);
     // Auto-summarize: a chat is named from its first message, then again every few turns (desktop/summaries.mjs).
     this.summaries = new Summaries(this);
@@ -648,6 +650,7 @@ export class Workspace {
     for (const chatId of this.queues.keys()) {
       if (!this.active.has(chatId)) this.drain(chatId);
     }
+    this.childWork.recover();
     return turns;
   }
 
@@ -684,6 +687,7 @@ export class Workspace {
       clearInterval(this.watchdogTimer);
       this.watchdogTimer = null;
     }
+    for (const [id, { chat }] of this.childWork.live) this.childWork.stop(chat.id, id);
     for (const task of this.active.values()) clearTimeout(task.forceStopTimer);
     for (const entry of this.emotes.values()) clearTimeout(entry.timer);
     this.emotes.clear();
@@ -1426,7 +1430,7 @@ export class Workspace {
    * message from the person is added: the prompt is for the bot only. The turn stays hidden from
    * the apps until it really replies, and a [SILENT] answer leaves nothing at all.
    */
-  reactionTurn(chatId, prompt, { emoji } = {}) {
+  reactionTurn(chatId, prompt, { emoji, child } = {}) {
     if (this.closing) throw new Error("Botkins is closing");
     const chat = this.state.chats.find((c) => c.id === chatId);
     if (!chat || this.active.has(chatId)) throw new Error("Chat unavailable or already working");
@@ -1435,8 +1439,9 @@ export class Workspace {
     const time = Date.now();
     // It notifies only once it replies (revealReaction): an unseen turn that fails is nobody's to fix.
     const run = { id: randomUUID(), chatId, ...(chat.main && { forkId: chat.activeFork }), title: "Reaction" + (emoji ? " " + emoji : ""), time, status: "Working", detail: "", reaction: true, notify: false };
+    if (child) Object.assign(run, { title: child.kind + " result", taskId: child.taskId, panelId: child.panelId, scheduleId: child.scheduleId });
     this.state.runs.unshift(run);
-    return this.startTurn(chat, bot, { role: "user", text: prompt, runId: run.id, time }, run, false);
+    return this.startTurn(chat, bot, { role: "user", text: prompt, runId: run.id, time, author: child?.author, also: child?.also }, run, false);
   }
 
   startTurn(chat, bot, message, run, recovering) {
@@ -1631,7 +1636,7 @@ export class Workspace {
     // Messages from one person that wait together are read in one turn; someone else's keeps its own turn, in order.
     const ready = list?.filter(item => !item.heldAfterStop);
     const { first: next, rest } = ready ? takeBatch(ready, (item) => this.canSend(chat, item)) : {};
-    if (!next) return;
+    if (!next) return this.childWork.deliver(chat);
     const consumed = new Set([next, ...rest]);
     const remaining = list.filter(item => !consumed.has(item));
     if (remaining.length) this.queues.set(chatId, remaining);
@@ -4007,7 +4012,7 @@ export class Workspace {
       for (const item of this.queues.get(chat.id) ?? []) delete item.steerFailed;
       this.events.emit("turn", { chat, run });
       this.save();
-      if (this.queues.has(chat.id)) setImmediate(() => this.drain(chat.id));
+      if (this.queues.has(chat.id) || chat.childWork?.length) setImmediate(() => this.drain(chat.id));
     }
   }
   async readSessionTodos(session, chat, run, task) {
@@ -4707,7 +4712,7 @@ export class Workspace {
         this.save();
       }
       // Messages sent while this turn ran go next, in order.
-      if (this.queues.has(chat.id)) setImmediate(() => this.drain(chat.id));
+      if (this.queues.has(chat.id) || chat.childWork?.length) setImmediate(() => this.drain(chat.id));
     }
   }
   /**
@@ -4738,7 +4743,7 @@ export class Workspace {
    */
   syncStoppable(run, session, event) {
     if (typeof session?.canStopHelper !== "function" || !/^(subagent\.|tool\.(execution_(start|complete)|backgrounded)|task\.)/.test(event?.type ?? "")) return;
-    const can = (item) => item.status === "Running" && !!session.canStopHelper(item.id);
+    const can = (item) => item.status === "Running" && (this.childWork.live.has(item.id) || !!session.canStopHelper(item.id));
     let helpers = false;
     for (const agent of run.agents ?? []) {
       if (!!agent.stoppable === can(agent)) continue;
@@ -4761,6 +4766,7 @@ export class Workspace {
    */
   async stopHelper(chatId, id) {
     if (typeof id !== "string" || !id) throw new Error("Choose a helper or a command to stop.");
+    if (this.childWork.stop(chatId, id)) return;
     const task = this.active.get(chatId);
     const run = task?.run;
     if (!task || task.stopped || !run || run.status !== "Working") throw new Error("This chat isn't working on a turn right now.");
@@ -4847,8 +4853,9 @@ export class Workspace {
         step.finished = now;
       }
     }
-    for (const agent of run.agents ?? []) delete agent.stoppable;
+    for (const agent of run.agents ?? []) if (!this.childWork.live.has(agent.id)) delete agent.stoppable;
     for (const ask of run.teamwork ?? []) {
+      if (this.childWork.live.has(ask.id)) continue;
       if (ask.status === "waiting" || ask.status === "working") ask.status = "stopped";
       delete ask.intent;
       for (const step of ask.steps ?? []) if (step.status === "Running") step.status = "Interrupted";
@@ -4871,7 +4878,7 @@ export class Workspace {
     this.catalogs.delete(chatId);
     if (chat) this.events.emit("turn", { chat, run });
     this.save();
-    if (this.queues.has(chatId)) setImmediate(() => this.drain(chatId));
+    if (this.queues.has(chatId) || chat.childWork?.length) setImmediate(() => this.drain(chatId));
     return true;
   }
 
@@ -5173,7 +5180,7 @@ export function deliveryGuidance(folder, ownerChat = true) {
  * pieced this together from long tool descriptions, smaller Pi and OMP models didn't.
  */
 export const COMPUTER_USE_GUIDANCE =
-  "\n\n## Websites and computers\nUse the first of these that is offered and fits. Your harness may prefix tool names (mcp__botkins__browser_click is browser_click)." +
+  "\n\n## Websites and computers\nUse the first of these that is offered and fits. Call a tool by the exact name your tool list shows. Pi, for example, lists browser_click as mcp__botkins__browser_click." +
   "\n1. An API, a first-party tool or a Composio app for the service." +
   "\n2. The person's browser (browser_*): browser_snapshot, then browser_click and browser_type by ref. Snapshot again after the page changes. browser_screenshot only to check what a snapshot can't show; browser_eval only when nothing else works." +
   "\n3. Apps on this computer (computer_*): computer_apps for the pid, computer_observe for element_token handles, then computer_act by token. Background delivery leaves the person's pointer alone; ask for a screenshot only to check layout." +

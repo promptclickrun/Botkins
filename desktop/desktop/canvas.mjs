@@ -136,6 +136,7 @@ export function finishCanvas(run) {
   for (const step of run.steps ?? []) delete step.stoppable;
   // A helper still running here was cut off by the end of the reply. Nothing says it failed.
   for (const a of run.agents ?? []) {
+    if (a.childWork && a.status === "Running") continue;
     delete a.stoppable;
     if (a.status === "Running") {
       a.status = "Stopped";

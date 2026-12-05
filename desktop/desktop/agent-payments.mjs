@@ -33,6 +33,7 @@ import {
   validateLinkExternalUrl,
   validateSpendRequestInput,
 } from "./link-wallet.mjs";
+import { turnLive } from "./child-work.mjs";
 
 const HANDLE_TTL_MS = 35 * 60_000;
 const DEFAULT_POLL_INTERVAL_MS = 2000;
@@ -639,7 +640,7 @@ export class AgentPayments {
     }
 
     const active = () => {
-      if (task.stopped || task.ended || this.ws.closing || this.ws.active.get(chat.id) !== task) {
+      if (task.stopped || task.ended || this.ws.closing || !turnLive(this.ws, chat, task)) {
         throw new Error("This turn has ended.");
       }
     };

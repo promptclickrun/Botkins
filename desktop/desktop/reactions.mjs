@@ -1,5 +1,6 @@
 import { defineTool } from "./providers/index.mjs";
 import { AVATAR_EXPRESSIONS, normalizeAvatarState } from "./link/avatar-activity.mjs";
+import { turnLive } from "./child-work.mjs";
 
 const EMOTE_ENUM = AVATAR_EXPRESSIONS.filter((s) => s !== "idle");
 
@@ -15,7 +16,7 @@ export function reactionTool(ws, bot, chat, run, task) {
       skipPermission: true,
       defer: "never",
       handler: async ({ emoji }) => {
-        if (ws.closing || task.stopped || task.ended || ws.active.get(chat.id) !== task || (task.speaker && task.speaker !== bot.id))
+        if (ws.closing || task.stopped || task.ended || !turnLive(ws, chat, task) || (task.speaker && task.speaker !== bot.id))
           throw new Error("This turn is no longer active.");
         // A reaction's turn has no message of its own: the person's latest message is the one answered.
         const index = run.reaction
@@ -46,7 +47,7 @@ export function reactionTool(ws, bot, chat, run, task) {
       skipPermission: true,
       defer: "never",
       handler: async ({ expression }) => {
-        if (ws.closing || task.stopped || task.ended || ws.active.get(chat.id) !== task || (task.speaker && task.speaker !== bot.id))
+        if (ws.closing || task.stopped || task.ended || !turnLive(ws, chat, task) || (task.speaker && task.speaker !== bot.id))
           throw new Error("This turn is no longer active.");
         const state = normalizeAvatarState(expression);
         if (!state) throw new Error(`Unknown avatar expression "${expression}".`);

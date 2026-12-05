@@ -430,6 +430,30 @@ test("Copilot-shaped request (multi-block user, harness cache_control, string an
   assert.equal(breakpoints(sent3), 4);
 });
 
+test("a Pi-qualified tool has one Claude gateway prefix and returns to Pi by its offered name", () => {
+  const name = "mcp__botkins__ask_person";
+  const names = toolNames([{ name }]);
+  assert.equal(names.native(name), name);
+  assert.equal(names.original(names.native(name)), name);
+});
+
+test("every name a model may write for a Pi tool comes back to Pi as the offered name", () => {
+  const name = "mcp__botkins__ask_person";
+  const names = toolNames([{ name }, { name: "bash" }]);
+  for (const written of [name, "ask_person", "mcp__botkins__mcp__botkins__ask_person"]) assert.equal(names.called(written), name, written);
+  assert.equal(names.called("bash"), "bash");
+  assert.equal(names.called("mcp__botkins__bash"), "bash");
+  // A name that is not offered is left as written, so the harness reports it as unknown.
+  assert.equal(names.called("mcp__botkins__nope"), "mcp__botkins__nope");
+});
+
+test("a caller that offers both the bare and the prefixed name keeps each distinct", () => {
+  const names = toolNames([{ name: "ask_person" }, { name: "mcp__botkins__ask_person" }]);
+  assert.notEqual(names.native("ask_person"), names.native("mcp__botkins__ask_person"));
+  assert.equal(names.called(names.native("mcp__botkins__ask_person")), "mcp__botkins__ask_person");
+  assert.equal(names.called(names.native("ask_person")), "ask_person");
+});
+
 test("Pi/OMP-shaped request (string vs block content, harness cache_control, is_error and nested tool_result, trailing date, email reminder)", () => {
   const piSystem = [{ type: "text", text: "Pi system prompt", cache_control: { type: "ephemeral" } }];
   const piTools = [

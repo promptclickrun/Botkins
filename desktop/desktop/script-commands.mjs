@@ -32,6 +32,7 @@ import { cleanCommandOptions, cleanHint } from "./link/skill-format.mjs";
 import { defineTool } from "./providers/provider.mjs";
 import { SCRIPT_LENGTH, SCRIPT_OUTPUT, runScript } from "./routine-script.mjs";
 import { shownText } from "./shown-text.mjs";
+import { turnLive } from "./child-work.mjs";
 
 /** The script's file in the command's folder. */
 export const SCRIPT_FILE = "run";
@@ -277,7 +278,7 @@ export function cleanScriptCommand({ name, description, script, hint, options })
 export function scriptCommandTools(ws, bot, chat, run, task) {
   if (!task || !run || chat.helper || run.scheduleId != null || run.panelId || run.taskId || run.reaction || run.recovery?.proactiveCheck) return [];
   const active = () => {
-    if (task.ended || task.stopped || ws.closing || ws.active.get(chat.id) !== task) throw new Error("This turn has ended.");
+    if (task.ended || task.stopped || ws.closing || !turnLive(ws, chat, task)) throw new Error("This turn has ended.");
   };
   const string = { type: "string" };
   return [

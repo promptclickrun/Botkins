@@ -32,6 +32,7 @@ import { defineTool } from "./providers/provider.mjs";
 import { DROPPED as CLAUDE_DROPPED, QUIET as CLAUDE_QUIET } from "./harness/claude.mjs";
 import { scrub } from "./link/credentials.mjs";
 import { safeName } from "./link/uploads.mjs";
+import { turnLive } from "./child-work.mjs";
 
 export const CLAUDE_ARTIFACTS_CAPABILITY = "claude-artifacts-v1";
 export const CLAUDE_ARTIFACT_METHODS = [
@@ -1171,7 +1172,7 @@ export class ClaudeArtifacts {
 
   /** Handles `claude_artifact` tool calls. */
   async call(args, { bot, chat, run, task }) {
-    if (task.stopped || this.ws.closing || this.ws.active.get(chat.id) !== task) {
+    if (task.stopped || this.ws.closing || !turnLive(this.ws, chat, task)) {
       throw new Error("This turn is no longer active.");
     }
     const action = typeof args?.action === "string" ? args.action.trim().toLowerCase() : "publish";

@@ -26,6 +26,7 @@ import { defineTool } from "./providers/provider.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
 import { isGroup } from "./groups.mjs";
 import { readProfile, writeProfile } from "./bot-profile-files.mjs";
+import { turnLive } from "./child-work.mjs";
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -706,7 +707,7 @@ export class HillClimber {
     }
     const botId = bot.id;
     const job = retro?.job;
-    const active = () => (retro ? live() : !task.stopped && !this.ws.closing && this.ws.active.get(chat.id) === task);
+    const active = () => (retro ? live() : !task.stopped && !this.ws.closing && turnLive(this.ws, chat, task));
     const tool = (name, description, properties, required, handler) =>
       defineTool(name, {
         description,

@@ -439,6 +439,10 @@ export function createDeferralBridge({
     if (BRIDGE_TOOL_NAMES.has(toolName)) {
       return { ok: false, error: `${toolName} cannot be invoked recursively through tool_call.` };
     }
+    // A model may pass the name a harness showed it (mcp__botkins__x, mcp__botkins_x, botkins-x).
+    // The bare name is used only when it is the one offered tool it can mean.
+    const bare = /^(?:mcp__botkins__|mcp__botkins_|botkins-)(.+)$/.exec(toolName)?.[1];
+    if (!turnMap.has(toolName) && bare && turnMap.has(bare)) return authorize(bare);
     const candidate = turnMap.get(toolName) ?? null;
     const decision = ws.policyFor(bot, chat, run, task, toolName, {
       ...(candidate ? { tool: candidate, family: candidate.family } : {}),

@@ -111,10 +111,15 @@ const blocks = (content) => (typeof content === "string" ? (content ? [{ type: "
 export function toolNames(tools) {
   const forward = new Map();
   const back = new Map();
-  for (const tool of Array.isArray(tools) ? tools : []) {
+  const list = Array.isArray(tools) ? tools : [];
+  const offered = new Set(list.map((tool) => tool?.name));
+  for (const tool of list) {
     const name = tool?.name;
     if (typeof name !== "string" || !name || forward.has(name)) continue;
-    const native = name.length <= 50 ? name : name.slice(0, 41) + "_" + createHash("sha256").update(name).digest("hex").slice(0, 8);
+    // Pi already names a bridge tool mcp__botkins__<tool>. Claude Code adds the same prefix, so it
+    // is taken off once here. A caller that also offers the bare name keeps the long one.
+    const bare = name.startsWith(PREFIX) && !offered.has(name.slice(PREFIX.length)) ? name.slice(PREFIX.length) : name;
+    const native = bare.length <= 50 ? bare : bare.slice(0, 41) + "_" + createHash("sha256").update(name).digest("hex").slice(0, 8);
     if (back.has(native)) throw new PlanError(400, "invalid_request_error", "Two tools would have the same name for Claude Code: " + name + " and " + back.get(native) + ".");
     forward.set(name, native);
     back.set(native, name);
@@ -123,6 +128,18 @@ export function toolNames(tools) {
     // A tool the conversation mentions that isn't offered now (a turn from before a tool was removed) keeps its name.
     native: (name) => PREFIX + (forward.get(name) ?? name),
     original: (name) => (typeof name === "string" && name.startsWith(PREFIX) ? (back.get(name.slice(PREFIX.length)) ?? name.slice(PREFIX.length)) : name),
+    // A name the model wrote back. It can be Claude Code's name, the caller's name, the bare tool
+    // name from the instructions or a doubled prefix. Each one that names one offered tool is that tool.
+    called: (name) => {
+      if (typeof name !== "string") return name;
+      // Claude Code's own name for an offered tool comes first.
+      if (name.startsWith(PREFIX) && back.has(name.slice(PREFIX.length))) return back.get(name.slice(PREFIX.length));
+      if (forward.has(name)) return name;
+      while (name.startsWith(PREFIX + PREFIX)) name = name.slice(PREFIX.length);
+      if (forward.has(name)) return name;
+      if (back.has(name)) return back.get(name);
+      return forward.has(PREFIX + name) ? PREFIX + name : name;
+    },
     of: (name) => forward.get(name) ?? name,
   };
 }
@@ -1064,8 +1081,8 @@ export async function claudeTurn(body, { file, fastMode, env, cwd, bridge, emit,
         const native = event.event;
         // Only the first model turn is the reply. Nothing after it is passed on.
         if (stopped) continue;
-        if (native.type === "content_block_start" && native.content_block?.type === "tool_use" && native.content_block.name?.startsWith(PREFIX))
-          native.content_block = { ...native.content_block, name: names.original(native.content_block.name) };
+        if (native.type === "content_block_start" && native.content_block?.type === "tool_use" && typeof native.content_block.name === "string")
+          native.content_block = { ...native.content_block, name: names.called(native.content_block.name) };
         began = true;
         emit(native);
         if (native.type === "content_block_start" && native.content_block?.type === "tool_use") {

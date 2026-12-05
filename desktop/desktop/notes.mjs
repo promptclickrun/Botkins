@@ -23,6 +23,7 @@
 import { randomUUID } from "node:crypto";
 import { defineTool } from "./providers/provider.mjs";
 import { canUseProject } from "./access.mjs";
+import { turnLive } from "./child-work.mjs";
 
 export const NOTE_KINDS = ["finding", "decision", "blocker", "handoff"];
 export const NOTE_MAX = 600; // characters in one note
@@ -357,7 +358,7 @@ export class Notes {
         description,
         parameters: { type: "object", properties, required, additionalProperties: false },
         handler: (args) => {
-          if (task.stopped || this.ws.closing || !run || this.ws.active.get(chat.id) !== task) throw new Error("This turn is no longer active");
+          if (task.stopped || this.ws.closing || !run || !turnLive(this.ws, chat, task)) throw new Error("This turn is no longer active");
           return JSON.stringify(handler(args ?? {}));
         },
       });

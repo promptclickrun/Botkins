@@ -751,6 +751,7 @@ export class ClaudeProvider extends ModelProvider {
       // Botkins supplies a bot's MCP servers itself. The connectors of the person's claude.ai
       // account and a running editor are left alone: waiting for them made every turn start slowly.
       ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+      MCP_TOOL_TIMEOUT: "900000",
       CLAUDE_CODE_AUTO_CONNECT_IDE: "0",
       CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL: "1",
     });

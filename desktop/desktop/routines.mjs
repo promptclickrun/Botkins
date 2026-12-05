@@ -28,6 +28,7 @@ import {
   summarizeNotifyTargets,
   validateNotifyTargets,
 } from "./link/notify-targets.mjs";
+import { turnLive } from "./child-work.mjs";
 
 export { ROUTINE_NOTIFY_TARGETS };
 
@@ -901,7 +902,7 @@ export class Routines {
         defer: "never",
         ...extra,
         handler: async (args) => {
-          if (task.stopped || ws.closing || !run || ws.active.get(chat.id) !== task)
+          if (task.stopped || ws.closing || !run || !turnLive(ws, chat, task))
             throw new Error("This turn is no longer active");
           const result = await handler(args);
           // A plain sentence (the person declined) goes as it is.
@@ -974,7 +975,7 @@ export class Routines {
     const actor = personOf(maker);
     const here = (deliver) => (deliver?.to === "chat" && deliver.chatId === undefined && !chatProblem(chat, bot.id, ws, actor) ? { ...deliver, chatId: chat.id } : deliver);
     const stillActive = () => {
-      if (task.stopped || task.ended || ws.closing || ws.active.get(chat.id) !== task) throw new Error("This turn has ended.");
+      if (task.stopped || task.ended || ws.closing || !turnLive(ws, chat, task)) throw new Error("This turn has ended.");
     };
     /** A routine that invokes a script command: a card read in the app, and a yes (desktop/script-commands.mjs). Throws when nobody is there. */
     const approved = async (invocation, about) => {
