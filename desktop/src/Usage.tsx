@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { BarChart3, Download } from "lucide-react";
-import type { UsageReport, UsageTotals } from "./types";
+import type { UsageFilter, UsageReport, UsageTotals } from "./types";
 import ProviderIcon from "./ProviderIcon";
 import { useModelCatalog, friendlyModel } from "./providers";
 import ProviderLimits from "./ProviderLimits";
@@ -23,6 +23,13 @@ const credits = (n: number) => {
 /** A cache hit rate as a whole percent, under 1% shown as "<1%". */
 const percent = (rate: number) => (rate > 0 && rate < 0.01 ? "<1%" : Math.round(rate * 100) + "%");
 const hasRate = (t: UsageTotals): t is UsageTotals & { cacheHitRate: number } => typeof t.cacheHitRate === "number";
+/** The harness picked on Usage, kept while the app is open. */
+let pickedHarness = "";
+/** The harnesses to offer: the report's, plus the one picked when this range has none of its turns. */
+const harnessOptions = (report: UsageReport | undefined, picked: string) => {
+  const list = report?.harnesses ?? [];
+  return picked && !list.some((h) => h.id === picked) ? [...list, { id: picked, label: report?.byHarness?.find((h) => h.harness === picked)?.label ?? picked }] : list;
+};
 const dayLabel = (date: string, opts: Intl.DateTimeFormatOptions) => new Date(date + "T12:00").toLocaleDateString(undefined, opts);
 
 function Breakdown<Row extends UsageTotals & { key: string }>({ title, rows, label }: { title: string; rows: Row[]; label: (r: Row) => ReactNode }) {
@@ -73,22 +80,37 @@ function UsageModel({ id, provider }: { id: string; provider?: string }) {
   );
 }
 
-/** Each provider's plan and limits, then turns, tokens and cost over 7, 30 or 90 days, by day, model and bot. */
+/**
+ * Each provider's plan and limits, then turns, tokens and cost over 7, 30 or 90 days, by day,
+ * model, bot and harness. A harness picked beside the range narrows all of it, and the export.
+ */
 export default function Usage({ runCount }: { runCount: number }) {
   const [days, setDays] = useState(30);
+  const [harness, setHarness] = useState(pickedHarness);
+  const filter: UsageFilter | undefined = harness ? { harness } : undefined;
+  const pick = (id: string) => {
+    pickedHarness = id;
+    setHarness(id);
+  };
   const [report, setReport] = useState<UsageReport>();
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   useEffect(() => {
     let live = true;
     api
-      .usage(days)
-      .then((r) => live && setReport(r))
+      .usage(days, filter)
+      .then((r) => {
+        if (!live) return;
+        // A computer from before the harness filter answers for every harness: the choice goes.
+        if (harness && !r.harnesses) pick("");
+        setReport(r);
+      })
       .catch((e) => live && setError(String(e)));
     return () => {
       live = false;
     };
-  }, [days, runCount]);
+  }, [days, harness, runCount]);
+  const harnesses = harnessOptions(report, harness);
   const t = report?.totals;
   const peak = Math.max(1, ...(report?.byDay ?? []).map((d) => d.input + d.output));
   const hasTokens = !!t && t.input + t.output > 0;
@@ -96,12 +118,24 @@ export default function Usage({ runCount }: { runCount: number }) {
     <div className="usage">
       <ProviderLimits />
       <div className="usage-top">
-        <div className="chip-row usage-range" role="group" aria-label="Range">
-          {RANGES.map((d) => (
-            <button type="button" className="chip" key={d} aria-pressed={days === d} onClick={() => setDays(d)}>
-              {d} days
-            </button>
-          ))}
+        <div className="usage-filters">
+          <div className="chip-row usage-range" role="group" aria-label="Range">
+            {RANGES.map((d) => (
+              <button type="button" className="chip" key={d} aria-pressed={days === d} onClick={() => setDays(d)}>
+                {d} days
+              </button>
+            ))}
+          </div>
+          {report?.harnesses && (
+            <select className="usage-harness" aria-label="Harness" value={harness} onChange={(e) => pick(e.target.value)}>
+              <option value="">All harnesses</option>
+              {harnesses.map((h) => (
+                <option key={h.id} value={h.id}>
+                  {h.label}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
         <button
           type="button"
@@ -109,7 +143,7 @@ export default function Usage({ runCount }: { runCount: number }) {
           disabled={!t?.turns}
           onClick={() =>
             api
-              .exportUsage(days)
+              .exportUsage(days, filter)
               .then((saved) => setNote(saved ? "Exported." : ""))
               .catch((e) => setError(String(e)))
           }
@@ -202,6 +236,9 @@ export default function Usage({ runCount }: { runCount: number }) {
               rows={report!.byBot.map((b) => ({ ...b, key: b.botId }))}
               label={(r) => report!.byBot.find((b) => b.botId === r.key)?.name ?? ""}
             />
+            {report!.byHarness && (
+              <Breakdown title="By harness" rows={report!.byHarness.map((h) => ({ ...h, key: h.harness }))} label={(r) => r.label} />
+            )}
           </div>
         </>
       )}

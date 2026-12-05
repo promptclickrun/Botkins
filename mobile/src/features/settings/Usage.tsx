@@ -1,15 +1,15 @@
 import { ChartColumn, Download } from "lucide-react-native";
 import { useEffect, useState } from "react";
-import { View } from "react-native";
+import { ScrollView, View } from "react-native";
 import type { UsageReport } from "@/link/types";
 import { shareFrom } from "@/state/files";
 import { useBots, useCapability, useOnline } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { compactNumber } from "@/state/time";
-import { BotAvatar, Button, EmptyState, Group, Label, Loading, Page, Row, Segmented, space, T, useTheme } from "@/ui";
+import { BotAvatar, Button, Chip, EmptyState, Group, Label, Loading, Page, Row, Segmented, space, T, useTheme } from "@/ui";
 import { useProviderUsage } from "@/state/providerUsage";
 import { Limits } from "./Limits";
-import { cachePercent, costNote, formatMoney, shareLine, tokens, type UsageDay, usageDays } from "./computer";
+import { cachePercent, costNote, formatMoney, harnessChips, shareLine, tokens, type UsageDay, usageDays } from "./computer";
 import { Card } from "./shared";
 
 type Range = "7" | "30" | "90";
@@ -18,6 +18,9 @@ const RANGES: { value: Range; label: string }[] = [
   { value: "30", label: "30 days" },
   { value: "90", label: "90 days" },
 ];
+
+/** The harness picked on Usage, kept while the app is open. */
+let pickedHarness = "";
 
 const shortDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
 const localToday = () => {
@@ -99,16 +102,23 @@ function Chart({ report, days, measure }: { report: UsageReport; days: number; m
   );
 }
 
-/** How much the bots did: turns, tokens and cost over a range, by day, model and bot. */
+/** How much the bots did: turns, tokens and cost over a range, by day, model, bot and harness, of every harness or one. */
 export default function Usage() {
   const online = useOnline();
   const bots = useBots();
   const [range, setRange] = useState<Range>("7");
   const [measure, setMeasure] = useState<Measure>("turns");
+  const [harness, setHarness] = useState(pickedHarness);
+  const pick = (id: string) => {
+    pickedHarness = id;
+    setHarness(id);
+  };
+  const filter = harness ? { harness } : undefined;
   const [tries, setTries] = useState(0);
   const [result, setResult] = useState<{ key: string; report?: UsageReport }>();
+  const [last, setLast] = useState<UsageReport>();
   const days = Number(range);
-  const key = range + ":" + tries;
+  const key = range + ":" + harness + ":" + tries;
   const limits = useProviderUsage();
   const [pulling, setPulling] = useState(false);
   // "Export CSV": the computer hands the table over and the phone's share sheet saves or sends it.
@@ -116,7 +126,7 @@ export default function Usage() {
   const [exporting, setExporting] = useState(false);
   const exportCsv = async () => {
     setExporting(true);
-    await shareFrom(api.exportUsageText(days), "Exported.");
+    await shareFrom(filter ? api.exportUsageText(days, filter) : api.exportUsageText(days), "Exported.");
     setExporting(false);
   };
   // Pulling down reads both again: the providers' limits and the report.
@@ -130,7 +140,14 @@ export default function Usage() {
   useEffect(() => {
     if (!online) return;
     let live = true;
-    void attempt(api.usage(days)).then((report) => live && setResult({ key, report }));
+    // An older computer takes only the days, so the filter is sent only when one is picked.
+    void attempt(filter ? api.usage(days, filter) : api.usage(days)).then((report) => {
+      if (!live) return;
+      // A computer from before the harness filter answers for every harness: the choice goes.
+      if (harness && report && !report.harnesses) pick("");
+      setResult({ key, report });
+      if (report) setLast(report);
+    });
     return () => {
       live = false;
     };
@@ -139,11 +156,20 @@ export default function Usage() {
   const loaded = result?.key === key ? result : undefined;
   const report = loaded?.report;
   const totals = report?.totals;
+  // The last report's harnesses stay while the next one loads, so the chips don't jump.
+  const chips = harnessChips(report ?? last, harness);
 
   return (
     <Page title="Usage" onRefresh={online ? pull : undefined} refreshing={pulling}>
       <Limits view={limits} />
       <Segmented options={RANGES} value={range} onChange={setRange} />
+      {chips.length > 0 && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityLabel="Harness" contentContainerStyle={{ gap: space.sm }}>
+          {chips.map((chip) => (
+            <Chip key={chip.id || "all"} label={chip.label} selected={chip.id === harness} onPress={() => pick(chip.id)} />
+          ))}
+        </ScrollView>
+      )}
       {!loaded ? (
         <Loading />
       ) : !report || !totals ? (
@@ -176,6 +202,17 @@ export default function Usage() {
               <Group>
                 {report.byModel.map((item) => (
                   <Row key={item.model} title={item.model} subtitle={shareLine(item)} value={item.priced > 0 ? formatMoney(item.cost) : undefined} />
+                ))}
+              </Group>
+            </View>
+          )}
+
+          {!!report.byHarness?.length && (
+            <View>
+              <Label>By harness</Label>
+              <Group>
+                {report.byHarness.map((item) => (
+                  <Row key={item.harness} title={item.label} subtitle={shareLine(item)} value={item.priced > 0 ? formatMoney(item.cost) : undefined} />
                 ))}
               </Group>
             </View>

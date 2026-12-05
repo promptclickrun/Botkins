@@ -196,6 +196,17 @@ export const cachePercent = (rate: number | null | undefined) => (typeof rate !=
 export const shareLine = (totals: UsageTotals) =>
   totals.turns + (totals.turns === 1 ? " turn" : " turns") + " · " + tokens(totals.input) + " in · " + tokens(totals.output) + " out" + (cachePercent(totals.cacheHitRate) ? " · " + cachePercent(totals.cacheHitRate) + " cached" : "");
 
+/**
+ * The chips of Usage's harness picker: "All harnesses" first, then each harness of the report, and
+ * the one picked when this range has none of its turns. None when the computer can't filter.
+ */
+export function harnessChips(report: Pick<UsageReport, "harnesses" | "byHarness"> | undefined, picked: string): { id: string; label: string }[] {
+  if (!report?.harnesses) return [];
+  const list = [...report.harnesses];
+  if (picked && !list.some((item) => item.id === picked)) list.push({ id: picked, label: report.byHarness?.find((item) => item.harness === picked)?.label ?? picked });
+  return [{ id: "", label: "All harnesses" }, ...list];
+}
+
 const DAY = 86_400_000;
 const keyOf = (time: number) => new Date(time).toISOString().slice(0, 10);
 const timeOf = (key: string) => Date.parse(key + "T00:00:00Z");

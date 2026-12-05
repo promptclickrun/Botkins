@@ -1798,7 +1798,15 @@ export type UsageReport = {
   /** `provider` is the model's provider id, for turns made since a run records it. */
   byModel: (UsageTotals & { model: string; provider?: string })[];
   byBot: (UsageTotals & { botId: string; name: string })[];
+  /** Turns by the harness they ran in (`harness` is its id, "unknown" when a turn didn't record it). An older computer leaves it out. */
+  byHarness?: (UsageTotals & { harness: string; label: string })[];
+  /** Every harness with turns in the range, whatever the filter, for the picker. An older computer leaves it out. */
+  harnesses?: { id: string; label: string }[];
+  /** The harness the report was narrowed to, when one was. */
+  harness?: string;
 };
+/** What a usage report or its export is narrowed to. */
+export type UsageFilter = { harness?: string };
 /** One limit of a provider's plan, as the provider stated it (docs/PROVIDER_USAGE.md). */
 export type ProviderLimit = {
   /** Stable: "weekly", "session", "premium", "weekly-fable", … */
@@ -2676,7 +2684,7 @@ declare global {
       testNotification(): Promise<void>;
       /** Says which chat is open in the window (null for none), so a phone isn't pinged for it. */
       viewing(chatId: string | null): Promise<void>;
-      usage(days: number): Promise<UsageReport>;
+      usage(days: number, filter?: UsageFilter): Promise<UsageReport>;
       /** What the person did with a chat's side pane (docs/SIDE_PANE.md): chose a tab (null: Details), closed or pinned a panel, closed or opened the pane. */
       sidePane(chatId: string, action: "select" | "remove" | "pin" | "unpin" | "closed" | "opened", panelId?: string | null): Promise<void>;
       /** The computers this app is paired to, and the one in use. */
@@ -2775,7 +2783,7 @@ declare global {
       providerUsage(options?: { refresh?: boolean }): Promise<ProviderUsage[]>;
       /** A read that nobody waited for has come in: ask again. */
       onProviderUsage(fn: () => void): () => void;
-      exportUsage(days: number): Promise<boolean>;
+      exportUsage(days: number, filter?: UsageFilter): Promise<boolean>;
       "claudeArtifacts.status"(refresh?: boolean): Promise<ClaudeArtifactsStatus>;
       "claudeArtifacts.setModel"(model: "haiku" | "sonnet" | "opus"): Promise<ClaudeArtifactsStatus>;
       "claudeArtifacts.setBotApproval"(botId: string, allowed: boolean): Promise<ClaudeArtifactsStatus>;

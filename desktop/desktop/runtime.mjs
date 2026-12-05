@@ -24,6 +24,8 @@ import { ToolBridge } from "./providers/toolbridge.mjs";
 import { tickChatSchedules } from "./schedules.mjs";
 import { Notifier } from "./notify.mjs";
 import { usageCsv, usageReport } from "./usage.mjs";
+/** The harness a usage call is narrowed to, from its options: undefined for every harness. */
+const usageHarness = (options) => (options && typeof options === "object" && typeof options.harness === "string" ? options.harness : undefined);
 import { PROVIDER_USAGE, ProviderUsage } from "./providerusage.mjs";
 import { ARTIFACTS, SIDE_PANE } from "./sidepane.mjs";
 import { cloneProjectRepository } from "./project-clone.mjs";
@@ -621,7 +623,8 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
         ? routines.removeSchedule(chatId, id)
         : void routines.setEnabled(chatId, id, action === "resume"),
     testNotification: () => notifier.test(),
-    usage: (days) => usageReport(workspace.state, { days, timeZone: zone() }),
+    // `options.harness` narrows the report to one harness's turns; an older window or phone sends none.
+    usage: (days, options) => usageReport(workspace.state, { days, timeZone: zone(), harness: usageHarness(options) }),
     // What the person did with a chat's side pane: chose a tab, closed or pinned a panel, closed or opened the pane (docs/SIDE_PANE.md).
     sidePane: (chatId, action, panelId) => workspace.sidepane.act(String(chatId), String(action), panelId == null ? null : String(panelId)),
     "artifacts.list": (query) => workspace.artifacts.list(query),
@@ -644,9 +647,9 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     },
     // Plans and limits, for the Usage page, the model picker and a paired phone (docs/PROVIDER_USAGE.md).
     providerUsage: (options) => providerUsage.list({ refresh: options?.refresh === true }),
-    exportUsageText: (days) => workspace.artifacts.exported(usageFile(days, (range) => usageCsv(workspace.state, { days: range, timeZone: zone() }))),
-    exportUsage: async (days) => {
-      const csv = usageCsv(workspace.state, { days, timeZone: zone() });
+    exportUsageText: (days, options) => workspace.artifacts.exported(usageFile(days, (range) => usageCsv(workspace.state, { days: range, timeZone: zone(), harness: usageHarness(options) }))),
+    exportUsage: async (days, options) => {
+      const csv = usageCsv(workspace.state, { days, timeZone: zone(), harness: usageHarness(options) });
       const filePath = await host.dialogs.save({
         title: "Export usage",
         defaultPath: "botkins-usage-" + days + "d.csv",
