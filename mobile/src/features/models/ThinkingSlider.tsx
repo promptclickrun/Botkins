@@ -7,10 +7,11 @@ import { useEffect, useMemo, useState } from "react";
 import { type LayoutChangeEvent, View } from "react-native";
 import { GestureDetector, useCompetingGestures, usePanGesture, useTapGesture } from "react-native-gesture-handler";
 import { Zap } from "lucide-react-native";
-import Animated, { Easing, type SharedValue, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withSpring, withTiming } from "react-native-reanimated";
+import Animated, { cancelAnimation, Easing, type SharedValue, useAnimatedStyle, useSharedValue, withRepeat, withSpring, withTiming } from "react-native-reanimated";
 import type { Bot } from "@/link/types";
 import { effortLabel } from "@/state/models";
 import { BotAvatar, Glass, haptic, space, T, Tap, useTheme } from "@/ui";
+import { useLoopLedger, useMotion } from "@/ui/useMotion";
 import { type Bubble, bubbles, bubbleShows, heatOf, isOff, moodAt, shortEffort, SLIDER, stopAt, stopX } from "./thinking";
 
 const SPRING = { damping: 18, stiffness: 240, mass: 0.9 };
@@ -51,7 +52,9 @@ export type ThinkingSliderProps = {
 
 export function ThinkingSlider({ levels, value, usual, onChange, bot }: ThinkingSliderProps) {
   const { colors } = useTheme();
-  const still = useReducedMotion();
+  // The bubbles drift only while Animations is on, Reduce Motion is off and the slider can be seen.
+  const still = !useMotion();
+  useLoopLedger("ThinkingSlider:drift", !still);
   const [width, setWidth] = useState(0);
   const count = levels.length;
   const index = Math.max(0, levels.indexOf(value));
@@ -70,10 +73,13 @@ export function ThinkingSlider({ levels, value, usual, onChange, bot }: Thinking
   }, [knobX, width, x, placed]);
   const lift = useSharedValue(1);
   const knob = useAnimatedStyle(() => ({ opacity: placed.value, transform: [{ translateX: x.value - SLIDER.knob / 2 }, { scale: lift.value }] }));
-  // One slow turn that every bubble drifts on. Still with Reduce Motion.
+  // One slow turn that every bubble drifts on. Still whenever useMotion says no.
   const drift = useSharedValue(0);
   useEffect(() => {
-    if (still) return;
+    if (still) {
+      cancelAnimation(drift);
+      return;
+    }
     drift.value = withRepeat(withTiming(1, { duration: DRIFT_MS, easing: Easing.linear }), -1, false);
     return () => {
       drift.value = 0;

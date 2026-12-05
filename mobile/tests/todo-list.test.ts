@@ -1,12 +1,11 @@
 // Mobile TodoList and summarizeTodos tests:
 // - pure summary helper covering every status branch (single running, parallel running,
 //   single/multiple blocked or failed, mixed blocked+failed, all done, pending-only, empty)
-// - rendered TodoList rows: tint, bold text, NOW/BLOCKED/FAILED pills, spinning LoaderCircle
-//   for in_progress (independent per row, hidden from a11y, cancelled on unmount and when
-//   Reduce Motion turns on), glass-backdrop tinting, and accessibility state/labels
+// - rendered TodoList rows: tint, bold text, NOW/BLOCKED/FAILED pills, a still CircleDot for
+//   in_progress (hidden from a11y, no animation), glass-backdrop tinting, and accessibility state/labels
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act, createElement as el, useRef } from "react";
+import { createElement as el } from "react";
 import { summarizeTodos } from "../src/features/chat/activityModel";
 import type { Todo } from "../src/link/types";
 import { mount, phoneModule } from "./render-phone";
@@ -144,55 +143,15 @@ const TEST_COLORS = {
   dangerSoft: "#F5D8D0",
 };
 
-function loadTodoList(opts: { backdrop?: () => string; reduceMotion?: boolean } = {}) {
-  let reduced = opts.reduceMotion ?? false;
-  const listeners = new Set<(value: boolean) => void>();
-  const sharedValues: { value: number }[] = [];
-  const timings: { toValue: number; config: { duration: number; easing: unknown } }[] = [];
-  const repeats: { numberOfReps: number; reverse: boolean }[] = [];
-  const cancelled: { value: number }[] = [];
-
+function loadTodoList(opts: { backdrop?: () => string } = {}) {
   const mod = phoneModule("../src/features/chat/TodoList", {
-    "react-native": {
-      View: "View",
-      AccessibilityInfo: {
-        isReduceMotionEnabled: () => Promise.resolve(reduced),
-        addEventListener: (_event: string, cb: (value: boolean) => void) => {
-          listeners.add(cb);
-          return { remove: () => { listeners.delete(cb); } };
-        },
-      },
-    },
-    "react-native-reanimated": {
-      __esModule: true,
-      default: { View: "AnimatedView" },
-      Easing: { linear: "linear" },
-      cancelAnimation: (sv: { value: number }) => { cancelled.push(sv); },
-      useAnimatedStyle: (fn: () => unknown) => fn(),
-      useReducedMotion: () => reduced,
-      useSharedValue: (initial: number) => {
-        const ref = useRef<{ value: number } | null>(null);
-        if (!ref.current) {
-          ref.current = { value: initial };
-          sharedValues.push(ref.current);
-        }
-        return ref.current;
-      },
-      withTiming: (toValue: number, config: { duration: number; easing: unknown }) => {
-        timings.push({ toValue, config });
-        return toValue;
-      },
-      withRepeat: (animation: number, numberOfReps: number, reverse: boolean) => {
-        repeats.push({ numberOfReps, reverse });
-        return animation;
-      },
-    },
+    "react-native": { View: "View" },
     "lucide-react-native": {
       Ban: "Ban",
       Circle: "Circle",
       CircleCheck: "CircleCheck",
+      CircleDot: "CircleDot",
       CircleX: "CircleX",
-      LoaderCircle: "LoaderCircle",
     },
     "@/state/prefs": {
       usePrefs: (sel: (s: { backdrop: string }) => unknown) => sel({ backdrop: opts.backdrop ? opts.backdrop() : "clean" }),
@@ -208,19 +167,7 @@ function loadTodoList(opts: { backdrop?: () => string; reduceMotion?: boolean } 
     "./activityModel": { summarizeTodos },
   });
 
-  return {
-    TodoList: mod.TodoList,
-    sharedValues,
-    timings,
-    repeats,
-    cancelled,
-    emitReduceMotion: async (value: boolean) => {
-      reduced = value;
-      await act(async () => {
-        for (const cb of listeners) cb(value);
-      });
-    },
-  };
+  return { TodoList: mod.TodoList };
 }
 
 test("mobile TodoList renders highlight tint, bold text, status pills, and accessibility states for single and multi-running tasks", async (t) => {
@@ -287,8 +234,8 @@ test("mobile TodoList renders highlight tint, bold text, status pills, and acces
   assert.equal(singleRows[0].props.style.backgroundColor, `${colors.accentSoft}@0.9`);
 });
 
-test("mobile TodoList spins an accent LoaderCircle for each in_progress row and cancels on unmount", async () => {
-  const { TodoList, sharedValues, timings, repeats, cancelled } = loadTodoList({ reduceMotion: false });
+test("mobile TodoList marks each in_progress row with a still accent ring, with no animation at all", async () => {
+  const { TodoList } = loadTodoList();
 
   const tree = await mount(
     el(TodoList, {
@@ -301,81 +248,18 @@ test("mobile TodoList spins an accent LoaderCircle for each in_progress row and 
     }),
   );
 
-  // Two independent LoaderCircle icons (size 20, accent color), each wrapped in an a11y-hidden AnimatedView.
-  const icons = tree.root.root.findAllByType("LoaderCircle" as never);
+  // Two still CircleDot icons (size 20, accent), each in an a11y-hidden View: no spinner, no frame loop
+  // (battery review, 2026-12-05; the NOW pill already says which one is under way).
+  const icons = tree.root.root.findAllByType("CircleDot" as never);
   assert.equal(icons.length, 2);
   for (const icon of icons) {
     assert.equal(icon.props.size, 20);
     assert.equal(icon.props.color, TEST_COLORS.accent);
-  }
-
-  const wrappers = tree.root.root.findAllByType("AnimatedView" as never);
-  assert.equal(wrappers.length, 2);
-  for (const wrapper of wrappers) {
+    const wrapper = icon.parent!;
+    assert.equal(wrapper.type, "View");
     assert.equal(wrapper.props.accessible, false);
     assert.equal(wrapper.props.accessibilityElementsHidden, true);
     assert.equal(wrapper.props.importantForAccessibility, "no-hide-descendants");
   }
-
-  // Each row drives its own shared value with a linear 360deg infinite repeat.
-  assert.equal(sharedValues.length, 2);
-  assert.equal(timings.length, 2);
-  assert.equal(repeats.length, 2);
-  for (const timing of timings) {
-    assert.equal(timing.toValue, 360);
-    assert.equal(timing.config.easing, "linear");
-    assert.ok(timing.config.duration >= 800 && timing.config.duration <= 1500);
-  }
-  for (const repeat of repeats) {
-    assert.equal(repeat.numberOfReps, -1);
-    assert.equal(repeat.reverse, false);
-  }
-
-  // Unmounting cancels both animations.
-  const cancelledBeforeUnmount = cancelled.length;
   await tree.unmount();
-  assert.equal(cancelled.length - cancelledBeforeUnmount, 2);
-});
-
-test("mobile TodoList renders a static LoaderCircle without animating when Reduce Motion is enabled or turns on", async (t) => {
-  // Case 1: Reduce Motion already enabled on mount — static ring, no animation started.
-  const initiallyReduced = loadTodoList({ reduceMotion: true });
-  const reducedTree = await mount(
-    el(initiallyReduced.TodoList, {
-      todos: [todo("1", "Running step", "in_progress")],
-    }),
-  );
-  t.after(reducedTree.unmount);
-
-  const reducedIcons = reducedTree.root.root.findAllByType("LoaderCircle" as never);
-  assert.equal(reducedIcons.length, 1);
-  assert.equal(reducedIcons[0].props.size, 20);
-  assert.equal(reducedIcons[0].props.color, TEST_COLORS.accent);
-  assert.equal(initiallyReduced.repeats.length, 0);
-  assert.equal(initiallyReduced.timings.length, 0);
-  assert.equal(initiallyReduced.sharedValues[0].value, 0);
-
-  // Case 2: Reduce Motion turns on mid-flight — active animation is cancelled and reset to 0deg.
-  const live = loadTodoList({ reduceMotion: false });
-  const liveTree = await mount(
-    el(live.TodoList, {
-      todos: [todo("1", "Running step", "in_progress")],
-    }),
-  );
-  t.after(liveTree.unmount);
-
-  assert.equal(live.repeats.length, 1);
-  const cancelledBefore = live.cancelled.length;
-  await live.emitReduceMotion(true);
-
-  assert.ok(live.cancelled.length > cancelledBefore, "expected active animation to be cancelled when Reduce Motion turns on");
-  assert.equal(live.sharedValues[0].value, 0);
-  assert.equal(live.repeats.length, 1, "should not restart animation after Reduce Motion turns on");
-
-  const wrapper = liveTree.root.root.findByType("AnimatedView" as never);
-  const styles = Array.isArray(wrapper.props.style) ? wrapper.props.style : [wrapper.props.style];
-  assert.ok(
-    styles.some((s: { transform?: { rotate?: string }[] }) => s?.transform?.[0]?.rotate === "0deg"),
-    "expected static 0deg transform when Reduce Motion is active",
-  );
 });
