@@ -32,6 +32,7 @@ import BotAccess from "./BotAccess";
 import BotProactive, { showsProactive } from "./BotProactive";
 import BotLearning, { hasLearning } from "./BotLearning";
 import BotVoiceCard from "./BotVoiceCard";
+import BotCredentials from "./BotCredentials";
 import { memberTeam, teamCan } from "./teamAccess";
 import { openBotViewNext } from "./Settings";
 import "./integrations.css";
@@ -525,6 +526,8 @@ export default function BotProfile({
           <MemoryCard state={state} bot={bot} actions={actions} />
           {/* What the bot learned is the owner's, as its memory is. */}
           {hasLearning(state) && !memberTeam(state) && <BotLearning state={state} bot={bot} />}
+          {/* The vault is the owner's, as in Settings › Credentials. */}
+          {!memberTeam(state) && !state.remote?.using?.member && <BotCredentials bot={bot} />}
           <section className="profile-card">
             <h2>Today</h2>
             <p className="muted profile-stat">

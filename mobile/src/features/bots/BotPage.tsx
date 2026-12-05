@@ -1,6 +1,6 @@
 import { MenuView } from "@react-native-menu/menu";
 import { type Href, router, Stack, useLocalSearchParams } from "expo-router";
-import { AudioLines, Bell, BellOff, BookmarkPlus, Brain, Copy, Download, Eye, EyeOff, Folder, FolderKanban, MessageCircle, Palette, Pin, Plus, Repeat, ScreenShare, ScrollText, SlidersHorizontal, Sparkles, SquarePen, Star, Trash2, TrendingUp, Users, Wrench } from "lucide-react-native";
+import { AudioLines, Bell, BellOff, BookmarkPlus, Brain, Copy, Download, Eye, EyeOff, Folder, FolderKanban, KeyRound, MessageCircle, Palette, Pin, Plus, Repeat, ScreenShare, ScrollText, SlidersHorizontal, Sparkles, SquarePen, Star, Trash2, TrendingUp, Users, Wrench } from "lucide-react-native";
 import { Children, isValidElement, type ReactNode, useMemo, useState } from "react";
 import { Alert, StyleSheet, View } from "react-native";
 import { bubbleLabelFor, isValidHexColor } from "@/features/chat/agentBubble";
@@ -22,6 +22,7 @@ import { usePhoneVoice } from "@/features/voice/prefs";
 import { botVoiceSummary } from "@/features/voice/settings/summary";
 import { useBotVoiceSupported, useVoiceSettings } from "@/features/voice/state";
 import { grantSummary } from "./projectAccess";
+import { useSupported as useCredentialVault } from "@/features/credentials/shared";
 import { botSkills } from "@/features/skills/shared";
 import { myself } from "@/features/chat/people";
 import { peopleOf, PROACTIVE_CAPABILITY, proactiveStanding } from "./proactive";
@@ -91,6 +92,7 @@ function BotDetail({ bot }: { bot: Bot }) {
   const proactiveSupported = useCapability(PROACTIVE_CAPABILITY);
   const learningSupported = useCapability(SELF_IMPROVEMENT);
   const toolPolicySupported = useCapability(TOOL_POLICY_CAPABILITY);
+  const credentialVault = useCredentialVault();
   const proactivePart = usePart("proactive");
   const me = myself(usePart("meta"));
   const online = useOnline();
@@ -179,6 +181,8 @@ function BotDetail({ bot }: { bot: Bot }) {
         {!member && <Row leading={<IconTile icon={Brain} color={colors.warning} />} title="Memory" chevron onPress={() => router.push({ pathname: "/bot/[id]/memory", params: { id: bot.id } })} />}
         {/* What the bot learned is the owner's, as its memory is (desktop/src/BotLearning.tsx). The route is new: typed routes learn it the next time Metro starts. */}
         {!member && learningSupported && <Row leading={<IconTile icon={TrendingUp} color={colors.success} />} title="Self-improvement" value={settings?.selfImprovement === false ? "Off on computer" : bot.learning?.on === false ? "Off" : "On"} chevron onPress={() => router.push(("/bot/" + encodeURIComponent(bot.id) + "/learning") as Href)} />}
+        {/* The vault is the owner's. The route is new: typed routes learn it the next time Metro starts. */}
+        {!member && credentialVault && <Row leading={<IconTile icon={KeyRound} color={brand.clay} />} title="Credential Vault" subtitle="Grants and recent use" chevron onPress={() => router.push(("/bot/" + encodeURIComponent(bot.id) + "/credentials") as Href)} />}
       </Section>
 
       <Section label="Abilities">
