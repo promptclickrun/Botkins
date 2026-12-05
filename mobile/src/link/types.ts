@@ -1,5 +1,6 @@
 // The desktop's data, as the phone sees it. These mirror the desktop app's own types
 // (desktop/src/types.ts); a chat arrives as a summary and its messages come separately.
+import type { ChildWorkRow, ChildWorkStepView } from "../../../desktop/src/shared/childWork";
 import type { ProtonCalls, ProtonStatusFields } from "./proton-pass";
 type LinkProtonCall<K extends keyof ProtonCalls> = (...args: Parameters<ProtonCalls[K]>) => Awaited<ReturnType<ProtonCalls[K]>>;
 import type { AskLink, AskOption, AskQuestion, AskSection, Risk } from "../../../desktop/src/shared/askCard";
@@ -2343,6 +2344,17 @@ export type WorkflowRun = {
   pendingApproval?: { nodeId: string; label: string; message: string; noteField?: string | null } | null;
 };
 
+/**
+ * A subagent or teammate worker that runs now or ended lately ("child-work-v1"): one row in Activity,
+ * and a child of its parent chat in Threads. `chatId` is the chat that started it. Stop it with
+ * `stopHelper(chatId, id)` while `stoppable`; open it with `childWorkDetail(chatId, id)`. The shape
+ * is written once, in desktop/src/shared/childWork.ts.
+ */
+export type ChildWork = ChildWorkRow;
+export type ChildWorkStep = ChildWorkStepView;
+/** One worker in full, for its Open view. A step's tool text comes from `stepDetail` with the row's `runId`. */
+export type ChildWorkDetail = ChildWork & { prompt?: string; result?: string; log: ChildWorkStep[] };
+
 export type Parts = {
   meta: Meta;
   settings: Preferences;
@@ -2353,6 +2365,8 @@ export type Parts = {
   chats: ChatSummary[];
   live: Live;
   runs: RunSummary[];
+  /** Subagents and teammate workers that run now or ended lately ("child-work-v1"). A computer without the list sends none. */
+  childWork?: ChildWork[];
   panels: Panel[];
   /** Owner devices, "spaces-v1": every panel that has a project, in whichever space it is. A project's "Spaces and panels" is drawn from it. */
   projectPanels?: PanelView[];
@@ -3078,6 +3092,8 @@ export type Calls = {
   stop(chatId: string): void;
   /** Stops one helper or background command of the chat's turn, by its id (a helper's id is the id of the step that started it). "stop-helper-v1". */
   stopHelper(chatId: string, id: string): void;
+  /** One subagent or teammate worker in full, or null when it is gone ("child-work-v1"). */
+  childWorkDetail(chatId: string, id: string): ChildWorkDetail | null;
   unqueue(chatId: string, itemId: string): void;
   sendNow(chatId: string, itemId: string): void;
   retry(runId: string): void;

@@ -78,6 +78,84 @@ export class ChildWork {
   }
 }
 
+/** How long a finished child stays in the list, and how many finished ones it keeps at most. */
+export const CHILD_WORK_KEEP_MS = 24 * 60 * 60 * 1000;
+export const CHILD_WORK_KEEP = 40;
+const STATUS = { Running: "running", Done: "done", Failed: "failed", Stopped: "stopped", Interrupted: "failed" };
+const clip = (text, max) => (typeof text === "string" && text ? (text.length > max ? text.slice(0, max - 1) + "\u2026" : text) : undefined);
+const stepView = (step) => ({ id: step.id, label: clip(step.label ?? step.name, 200) ?? "Step", status: step.status, ...(step.started && { started: step.started }), ...(step.finished && { finished: step.finished }) });
+
+/**
+ * Every subagent and teammate worker that runs now or ended lately, newest first, for Activity and
+ * Threads ("child-work-v1"). It is read from the runs, so nothing new is saved: a child is the
+ * run's `agents` entry, and a teammate's steps are its `teamwork` ask. A finished child stays for
+ * CHILD_WORK_KEEP_MS, and at most CHILD_WORK_KEEP of them are kept.
+ */
+export function childWorkList(ws, now = Date.now()) {
+  const liveRuns = new Set([...ws.childWork.live.values()].map(({ task }) => task.run?.id));
+  const running = [], finished = [];
+  for (const run of ws.state.runs) {
+    if (!run.agents?.length) continue;
+    if ((run.finished ?? run.time) < now - CHILD_WORK_KEEP_MS && run.status !== "Working" && !liveRuns.has(run.id)) continue;
+    for (const agent of run.agents) {
+      const row = childRow(ws, run, agent);
+      if (row.status === "running" || row.status === "waiting") running.push(row);
+      else if ((row.finished ?? row.started) >= now - CHILD_WORK_KEEP_MS) finished.push(row);
+    }
+  }
+  const newest = (a, b) => (b.finished ?? b.started) - (a.finished ?? a.started);
+  return [...running.sort((a, b) => b.started - a.started), ...finished.sort(newest).slice(0, CHILD_WORK_KEEP)];
+}
+
+/** One child as the list shows it. `waiting` means it waits on a request the person has to answer. */
+function childRow(ws, run, agent) {
+  const ask = run.teamwork?.find((entry) => entry.id === agent.id);
+  const steps = ask ? ask.steps ?? [] : (run.steps ?? []).filter((step) => step.agentId === agent.id);
+  const live = ws.childWork.live.get(agent.id);
+  const open = live ? ws.interactions.openFor(live.task) : [];
+  const status = open.length ? "waiting" : STATUS[agent.status] ?? "running";
+  const last = steps.at(-1);
+  const detail = status === "failed" || status === "stopped" ? clip(agent.detail ?? ask?.error, 300) : undefined;
+  return {
+    id: agent.id,
+    kind: ask ? "teammate" : agent.childWork ? "subagent" : "helper",
+    label: clip(agent.name, 80) ?? "Helper",
+    chatId: run.chatId,
+    runId: run.id,
+    ...(run.forkId && { forkId: run.forkId }),
+    ...(run.taskId && { taskId: run.taskId }),
+    botId: ws.state.chats.find((chat) => chat.id === run.chatId)?.botId,
+    ...(ask && { workerBotId: ask.botId }),
+    ...(ask?.remote && { host: ask.remote.hostName }),
+    ...(agent.model && { model: agent.model }),
+    status,
+    started: agent.started,
+    ...(agent.finished && { finished: agent.finished }),
+    ...(clip(agent.intent ?? ask?.intent, 200) && { intent: clip(agent.intent ?? ask?.intent, 200) }),
+    ...(last && { latest: stepView(last) }),
+    steps: steps.length,
+    ...(detail && { detail }),
+    ...(agent.stoppable && { stoppable: true }),
+    // The requests it waits on, by id: the worker's view shows them where it answers them.
+    ...(open.length && { requests: open.map((view) => view.id) }),
+  };
+}
+
+/** One child in full, for its Open view: the task it was given, every step (without tool text: `stepDetail` reads that) and its result. */
+export function childWorkDetail(ws, chatId, id) {
+  const run = ws.state.runs.find((entry) => entry.chatId === chatId && entry.agents?.some((agent) => agent.id === id));
+  if (!run) return null;
+  const agent = run.agents.find((entry) => entry.id === id);
+  const ask = run.teamwork?.find((entry) => entry.id === id);
+  const steps = ask ? ask.steps ?? [] : (run.steps ?? []).filter((step) => step.agentId === id);
+  return {
+    ...childRow(ws, run, agent),
+    ...((ask?.message ?? agent.prompt) && { prompt: ask?.message ?? agent.prompt }),
+    ...((ask?.reply ?? agent.result) && { result: ask?.reply ?? agent.result }),
+    log: steps.map(stepView),
+  };
+}
+
 export async function bounded(promise, ms, pending) {
   let timer;
   try { return await Promise.race([promise, new Promise((resolve) => { timer = setTimeout(() => resolve(pending()), ms); })]); }

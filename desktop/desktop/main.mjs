@@ -931,6 +931,12 @@ else
         await openChatPath(host.shell, target, "reveal");
         return { shared: true, method: "reveal", path: target };
       },
+      childWorkDetail: (chatId, id) => {
+        if (remote.inUse()) return remote.call("childWorkDetail", [String(chatId), String(id)]);
+        const parsed = remote.isUnified() ? parseScopedId(String(chatId)) : null;
+        if (parsed) return remote.callHost(parsed.hostId, "childWorkDetail", [parsed.rawId, String(id)]);
+        return runtime.handlers.childWorkDetail(chatId, id);
+      },
       stepDetail: (chatId, runId, stepId) => {
         if (remote.inUse()) return remote.call("link.step", [String(chatId), String(runId), String(stepId)]);
         // Unified mode: a remote host's chat and run carry scoped IDs. Ask the host that owns them.

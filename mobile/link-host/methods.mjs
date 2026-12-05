@@ -143,7 +143,7 @@ export const REMOTE_METHODS = new Set([
   // Chats
   "mainChat", "changeMainFork", "setProactiveChatMode", "createChat", "createGroupChat", "setChatFlags", "markChatsRead", "renameChat", "regenerateChatTitle", "exportChatText", "deleteChat", "forkChat", "reactToMessage", "chat.cardAction", "chat.a2uiAction", "chat.a2uiFunction", "chat.a2uiPatchData", "warmChat",
   "setChatProject", "startProjectChat", "recordVoiceLine",
-  "send", "stop", "stopHelper", "unqueue", "sendNow", "retry", "compact", "sideQuestion", "respond", "clearApprovals",
+  "send", "stop", "stopHelper", "childWorkDetail", "unqueue", "sendNow", "retry", "compact", "sideQuestion", "respond", "clearApprovals",
   "mentionables", "catalog", "linkPreview",
   // Models and providers
   "models", "setModel", "providers", "harnesses", "setProviderEnabled", "providerConfigure", "auth", "signIn", "cancelSignIn", "signOut",
@@ -571,6 +571,7 @@ export function remoteArgs(method, args, { deviceId, uploads } = {}) {
     return [cleanAvatar(args[0])];
   }
   if (method === "stopHelper" && (args.length !== 2 || !clean(args[0]) || !clean(args[1]))) throw new Error("Choose the helper or command to stop.");
+  if (method === "childWorkDetail" && (args.length !== 2 || !clean(args[0]) || !clean(args[1]))) throw new Error("Choose the subagent or teammate to open.");
   if (method === "mainChat" && (args.length !== 1 || !clean(args[0]))) throw new Error("Choose a bot.");
   if (method === "botTools") {
     if (args.length !== 1 || !clean(args[0])) throw new Error("Choose a bot.");

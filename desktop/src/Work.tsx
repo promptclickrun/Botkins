@@ -7,6 +7,8 @@ import { dateLabel, shortTime, type PageActions } from "./Pages";
 import { scheduleSummary, upcomingRuns, whenLabel } from "./Routines";
 import type { Run, State } from "./types";
 import { Folded, WorkBack } from "./WorkBar";
+import { ActivityViews, showsWorkers, WorkersTable } from "./ChildWork";
+import { workingCount, type ChildWorkRow } from "./shared/childWork";
 import "./activity.css";
 import "./routines.css";
 
@@ -35,6 +37,7 @@ export function ActivityPage({
   side,
   selected,
   select,
+  openWorker,
 }: {
   state: State;
   actions: PageActions;
@@ -49,7 +52,11 @@ export function ActivityPage({
   /** The run open beside the list, kept by the app so it is still open after a visit to its chat. */
   selected?: string;
   select?: (runId: string | undefined) => void;
+  /** Opens a subagent or teammate worker as its own thread ("child-work-v1"). Without it there is no Workers view. */
+  openWorker?: (row: ChildWorkRow) => void;
 }) {
+  const [view, setView] = useState<"runs" | "workers">("runs");
+  const workers = !!openWorker && showsWorkers(state);
   const [ownSelected, setOwnSelected] = useState<string>();
   const selectedId = select ? selected : ownSelected;
   const setSelected = select ?? setOwnSelected;
@@ -147,6 +154,11 @@ export function ActivityPage({
           <p className="page-sub">What your bots were asked, newest first, and what's scheduled.</p>
         </div>
       </header>
+      {workers && <ActivityViews value={view} set={setView} workers={workingCount(state.childWork)} />}
+      {workers && view === "workers" ? (
+        <WorkersTable state={state} open={openWorker!} />
+      ) : (
+      <>
       <div className="chip-row" role="group" aria-label="Filter">
         {FILTERS.map((f) => (
           <button type="button" className="chip" key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>
@@ -244,8 +256,10 @@ export function ActivityPage({
           </div>
         </section>
       )}
+      </>
+      )}
     </section>
-    {run && (
+    {run && view === "runs" && (
       <aside ref={runPane} className="activity-run" aria-label={"Run: " + run.title} onKeyDown={onRunKey}>
         <RunDetail
           run={run}

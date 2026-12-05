@@ -16,6 +16,8 @@ test("one run changing draws one Activity row and hidden working rows stop pulsi
     "react-native": { View: "View" }, "./bits": { RunIcon: "RunIcon" },
     "@/features/chat/navigate": {},
     "@/features/chat/ActivityWidgets": { ShimmerLabel: "Pulse", IconStack: "Icons" },
+    "@/features/chat/CrewCard": {}, "@/features/chat/useElapsedClock": {},
+    "@/features/chat/workers": { useChildWork: () => undefined },
     "@/state/hooks": {
       useBots: () => [], useChats: () => [], useSettings: () => undefined,
       usePart: (name) => useApp((state) => state.parts[name]),

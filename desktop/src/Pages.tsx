@@ -1,3 +1,5 @@
+import { showsWorkers, ThreadWorkers } from "./ChildWork";
+import { workersByChat, type ChildWorkRow } from "./shared/childWork";
 import { storageKey } from "./storage";
 import { HostChip } from "./RemoteHosts";
 import { useBotDrag } from "./useBotDrag";
@@ -98,6 +100,9 @@ const previewOf = (text: string) =>
     .slice(0, 200);
 
 /** Actions the list pages ask the shell to perform. */
+/** How Threads opens a worker, and which one is open. */
+export type WorkerLinks = { open: (row: ChildWorkRow) => void; selected?: string };
+
 export type PageActions = {
   open: (chatId: string) => void;
   botChat: (bot: Bot) => void;
@@ -1696,14 +1701,18 @@ const ChatList = memo(function ChatList({
   query,
   filter,
   selectedChatId,
+  workers,
 }: {
   state: State;
   actions: PageActions;
   query: string;
   filter: ChatFilterName;
   selectedChatId?: string;
+  workers?: WorkerLinks;
 }) {
   const [folded, setFolded] = useState(() => new Set(foldedChatSections));
+  // Subagents and teammates under their chat ("child-work-v1"), looked up once for the list.
+  const byChat = useMemo(() => (workers && showsWorkers(state) ? workersByChat(state.childWork) : undefined), [workers, state]);
   const menu = useMenu();
   const dialogs = useAsk();
   const drag = useChatDrag(state.chats, (e) => runSection(actions, Promise.reject(e)));
@@ -1778,7 +1787,10 @@ const ChatList = memo(function ChatList({
           pick={pick}
           picked={picked.has(c.id) ? { skip: skipReason(c, busy) } : undefined}
         />
-      ))}
+      )).flatMap((row, i) => {
+        const kids = byChat?.get(list[i].id);
+        return kids && workers ? [row, <ThreadWorkers key={list[i].id + ":workers"} rows={kids} bots={state.bots} selected={workers.selected} open={workers.open} />] : [row];
+      })}
     </div>
   );
   const plain = (group: ChatGroup) => (
@@ -1891,11 +1903,14 @@ export function ChatsPage({
   actions,
   query,
   setQuery,
+  workers,
 }: {
   state: State;
   actions: PageActions;
   query: string;
   setQuery: (q: string) => void;
+  /** Subagents and teammates show under their chat and open as threads ("child-work-v1"). */
+  workers?: WorkerLinks;
 }) {
   const [filter, setFilter] = useState<ChatFilterName>("All");
   const deferredFilter = useDeferredValue(filter);
@@ -1946,7 +1961,7 @@ export function ChatsPage({
       {pending ? (
         <Skeleton rows={8} label="Loading" />
       ) : (
-        <ChatList state={state} actions={actions} query={deferredQuery} filter={deferredFilter} />
+        <ChatList state={state} actions={actions} query={deferredQuery} filter={deferredFilter} workers={workers} />
       )}
       {dialogs.node}
     </div>
@@ -1963,11 +1978,14 @@ export function ChatListColumn({
   actions,
   selectedChatId,
   fold,
+  workers,
 }: {
   state: State;
   actions: PageActions;
   /** The chat open beside the list. */
   selectedChatId?: string;
+  /** Subagents and teammates show under their chat and open as threads ("child-work-v1"). */
+  workers?: WorkerLinks;
   /** The side column's fold button, when the list is the side column. */
   fold?: ReactNode;
 }) {
@@ -2015,7 +2033,7 @@ export function ChatListColumn({
         {pending ? (
           <Skeleton rows={8} label="Loading" />
         ) : (
-          <ChatList state={state} actions={actions} query={deferredQuery} filter={deferredFilter} selectedChatId={selectedChatId} />
+          <ChatList state={state} actions={actions} query={deferredQuery} filter={deferredFilter} selectedChatId={selectedChatId} workers={workers} />
         )}
       </div>
       {dialogs.node}

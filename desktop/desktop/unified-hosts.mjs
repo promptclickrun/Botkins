@@ -163,6 +163,7 @@ export function tagLocalSnapshot(snap, { hostName = "This computer", hostId = LO
     chats: addTag(snap.chats ?? []),
     runs: addTag(snap.runs ?? []),
     requests: addTag(snap.requests ?? []),
+    ...(Array.isArray(snap.childWork) && { childWork: addTag(snap.childWork) }),
     tasks: addTag(snap.tasks ?? []),
     ...(Array.isArray(snap.workflows) && { workflows: addTag(snap.workflows) }),
     ...(Array.isArray(snap.workflowRuns) && { workflowRuns: addTag(snap.workflowRuns) }),
@@ -249,6 +250,10 @@ export function scopeRemoteSnapshot(snap, { hostId, hostName, member = false, te
     ...meta,
   }));
 
+  // A child keeps its own id: stopHelper and childWorkDetail scope it by its chat.
+  const childWork = Array.isArray(snap.childWork)
+    ? snap.childWork.map((child) => ({ ...child, chatId: s(child.chatId), runId: s(child.runId), ...(hasText(child.botId) && { botId: s(child.botId) }), ...(hasText(child.workerBotId) && { workerBotId: s(child.workerBotId) }), ...meta }))
+    : undefined;
   const tasks = (Array.isArray(snap.tasks) ? snap.tasks : []).map((task) => ({
     ...task,
     id: s(task.id),
@@ -335,6 +340,7 @@ export function scopeRemoteSnapshot(snap, { hostId, hostName, member = false, te
     chats,
     runs,
     requests,
+    ...(childWork && { childWork }),
     streams: mapKeys(snap.streams, s),
     thinking: mapKeys(snap.thinking, s),
     intents: mapKeys(snap.intents, s),
@@ -377,6 +383,7 @@ export function composeUnifiedDesktopState(localSnap, { localName = "This comput
   const chats = [...(local.chats ?? [])];
   const runs = [...(local.runs ?? [])];
   const requests = [...(local.requests ?? [])];
+  let childWork = Array.isArray(local.childWork) ? [...local.childWork] : undefined;
   const streams = { ...(local.streams ?? {}) };
   const thinking = { ...(local.thinking ?? {}) };
   const intents = { ...(local.intents ?? {}) };
@@ -424,6 +431,7 @@ export function composeUnifiedDesktopState(localSnap, { localName = "This comput
     chats.push(...(remote.chats ?? []));
     runs.push(...(remote.runs ?? []));
     requests.push(...(remote.requests ?? []));
+    if (Array.isArray(remote.childWork)) childWork = [...(childWork ?? []), ...remote.childWork];
     Object.assign(streams, remote.streams ?? {});
     Object.assign(thinking, remote.thinking ?? {});
     Object.assign(intents, remote.intents ?? {});
@@ -468,6 +476,7 @@ export function composeUnifiedDesktopState(localSnap, { localName = "This comput
     chats,
     runs,
     requests,
+    ...(childWork && { childWork }),
     streams,
     thinking,
     intents,

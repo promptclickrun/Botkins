@@ -3,6 +3,8 @@
 // edge. Dropped on a section it goes there; on a day's group it leaves its section; on Pinned it is
 // pinned. Hold still and the chat's menu opens, as before. The hold-then-move rule and its numbers
 // are Home's (src/features/home/BotBoard.tsx, DRAG in drag.ts); where a drop lands is in sections.ts.
+import { workersByChat } from "./childWork";
+import { ThreadWorkers, useChildWork } from "./workers";
 import { MenuView } from "@react-native-menu/menu";
 import { router } from "expo-router";
 import { ChevronDown, ChevronRight, Ellipsis, Mail, MailOpen } from "lucide-react-native";
@@ -608,6 +610,10 @@ export const ChatBoard = memo(function ChatBoard({ chats, archived, sections, bo
   const canExportChats = useCapability("chat-export-v1");
   const unified = useApp((s) => s.unified);
   const me = myself(usePart("meta"));
+  // Subagents and teammates under their chat ("child-work-v1"), looked up once for the list.
+  const childWork = useChildWork();
+  const workers = useMemo(() => (childWork ? workersByChat(childWork) : undefined), [childWork]);
+  const allBots = useMemo(() => [...bots.values()], [bots]);
   const prompt = useTextPrompt();
   const [dragging, setDragging] = useState<string | null>(null);
   // Sections fold while the app is open, as on Home.
@@ -852,6 +858,7 @@ export const ChatBoard = memo(function ChatBoard({ chats, archived, sections, bo
                   onAsk={stableAsk}
                 />
               </DragHandle>
+              {!!workers?.get(chat.id) && <ThreadWorkers rows={workers.get(chat.id)!} bots={allBots} />}
             </Cell>
           );
         })}

@@ -94,6 +94,7 @@ const POLICY = {
   recordVoiceLine: ["agents", "chat"],
   stop: ["agents", "chat"],
   stopHelper: ["agents", "chat"],
+  childWorkDetail: ["agents", "chat"],
   unqueue: ["agents", "chat"],
   sendNow: ["agents", "chat"],
   retry: ["agents", "chat"],
@@ -601,7 +602,7 @@ const SELF_METHODS = new Set([
   "link.feedback.send",
 ]);
 const BOT_METHODS = new Set(["updateBot", "setBotProactive", "proactiveAct", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "botMemory", "setBotMemory", "botLearning", "setBotLearning", "saveTemplate", "exportTemplateText", "link.setLook"]);
-const CHAT_METHODS = new Set(["changeMainFork", "setChatFlags", "renameChat", "regenerateChatTitle", "exportChatText", "deleteChat", "forkChat", "reactToMessage", "chat.a2uiAction", "chat.a2uiFunction", "chat.a2uiPatchData", "warmChat", "setChatProject", "recordVoiceLine", "send", "stop", "stopHelper", "unqueue", "sendNow", "compact", "sideQuestion", "clearApprovals", "mentionables", "link.messages", "link.step", "sidePane", "changeSchedule", "link.voice.live", "link.voice.endLive", "link.team.inviteToChat", "link.team.removeFromChat", "link.chats.setSection", "link.chats.setMessagePin", "mcpApps.view", "mcpApps.callTool", "mcpApps.readResource"]);
+const CHAT_METHODS = new Set(["changeMainFork", "setChatFlags", "renameChat", "regenerateChatTitle", "exportChatText", "deleteChat", "forkChat", "reactToMessage", "chat.a2uiAction", "chat.a2uiFunction", "chat.a2uiPatchData", "warmChat", "setChatProject", "recordVoiceLine", "send", "stop", "stopHelper", "childWorkDetail", "unqueue", "sendNow", "compact", "sideQuestion", "clearApprovals", "mentionables", "link.messages", "link.step", "sidePane", "changeSchedule", "link.voice.live", "link.voice.endLive", "link.team.inviteToChat", "link.team.removeFromChat", "link.chats.setSection", "link.chats.setMessagePin", "mcpApps.view", "mcpApps.callTool", "mcpApps.readResource"]);
 /** What only the person who started a chat (or the owner) may do to it; someone invited may not. */
 const CREATOR_METHODS = new Set(["changeMainFork", "renameChat", "regenerateChatTitle", "deleteChat", "setChatProject", "changeSchedule", "setModel", "clearApprovals", "compact", "link.team.inviteToChat"]);
 /** A routine is its chat: these take the routine's (chat's) id first ("routine-owner-v1"). */
@@ -1053,6 +1054,7 @@ export function ownerParts(parts, team, extra = {}) {
     };
   }
   out.runs = (parts.runs ?? []).filter((run) => ids.has(run.chatId));
+  if (Array.isArray(parts.childWork)) out.childWork = parts.childWork.filter((child) => ids.has(child.chatId));
   for (const name of Object.keys(parts)) {
     const about = /^(?:chat|run):(.+)$/.exec(name);
     if (about && !ids.has(about[1])) out[name] = null;
@@ -1561,6 +1563,8 @@ export function filterParts(parts, principal, team, extra = {}) {
     active: (live.active ?? []).filter((id) => ownChats.has(id)),
   };
   out.runs = (parts.runs ?? []).filter((run) => ownChats.has(run.chatId));
+  // Subagents and teammate workers ("child-work-v1") go with their parent chat.
+  if (Array.isArray(parts.childWork)) out.childWork = parts.childWork.filter((child) => ownChats.has(child.chatId));
   for (const name of Object.keys(parts)) {
     const chat = /^chat:(.+)$/.exec(name);
     const run = /^run:(.+)$/.exec(name);

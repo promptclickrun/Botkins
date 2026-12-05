@@ -38,7 +38,7 @@ import { updateTools } from "./updates.mjs";
 import { profileContext } from "./bot-profile-files.mjs";
 import { Memory } from "./memory.mjs";
 import { Teamwork, helperSessionId } from "./teamwork.mjs";
-import { ChildWork } from "./child-work.mjs";
+import { ChildWork, childWorkDetail, childWorkList } from "./child-work.mjs";
 import { SUBAGENT_TYPE, Subagents } from "./subagents.mjs";
 import { Mentions } from "./mentions.mjs";
 import { Summaries } from "./summaries.mjs";
@@ -795,6 +795,10 @@ export class Workspace {
       ...(output && { output: clipText(output) }),
     };
   }
+  /** One subagent or teammate worker in full: its task, its steps and its result (`childWorkList` lists them). */
+  childWorkDetail(chatId, id) {
+    return childWorkDetail(this, String(chatId), String(id));
+  }
   save(announce = true) {
     if (this.batchingSave) return;
     this.fullSavePending = false;
@@ -859,6 +863,8 @@ export class Workspace {
       // Whether iMessage and Mail tools exist here at all (they need a Mac); the choice is in settings.macTools.
       macTools: this.mac.summary(),
       requests: this.interactions.snapshot(),
+      // Subagents and teammate workers that run now or ended lately, for Activity and Threads ("child-work-v1").
+      childWork: childWorkList(this),
       intents: Object.fromEntries(
         this.shownTurns().map(([id, task]) => [id, this.turnIntent(task)]),
       ),
