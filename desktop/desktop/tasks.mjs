@@ -18,6 +18,7 @@ import { askToSchedule, scriptInvocation } from "./script-commands.mjs";
 import { shownText } from "./shown-text.mjs";
 import { taskLimits } from "./task-limits.mjs";
 import { canUseProject, projectRefusal } from "./access.mjs";
+import { turnLive } from "./child-work.mjs";
 
 export const LANES = ["later", "ready", "working", "review", "blocked", "done"];
 export const PRIORITIES = ["low", "normal", "high", "urgent"];
@@ -932,7 +933,7 @@ export class Tasks {
         skipPermission: true,
         defer: "never",
         handler: async (args, invocation) => {
-          if (task.stopped || this.ws.closing || !run || this.ws.active.get(chat.id) !== task)
+          if (task.stopped || this.ws.closing || !run || !turnLive(this.ws, chat, task))
             throw new Error("This turn is no longer active");
           const result = await handler(args, invocation);
           // A plain sentence (the person declined) goes as it is.
@@ -940,7 +941,7 @@ export class Tasks {
         },
       });
     const stillActive = () => {
-      if (task.stopped || task.ended || this.ws.closing || this.ws.active.get(chat.id) !== task) throw new Error("This turn has ended.");
+      if (task.stopped || task.ended || this.ws.closing || !turnLive(this.ws, chat, task)) throw new Error("This turn has ended.");
     };
     /** A task that invokes a script command is not saved on a bot's word: the person sees the command, its words and the task, and decides. */
     const approved = async (invocation, about) => {

@@ -20,6 +20,7 @@ import { LIST_FILES_OPERATION } from "./node-host.mjs";
 import { canUseProject } from "./access.mjs";
 import { bindRailStep, recordActivity } from "./activity.mjs";
 import { recordCanvas } from "./canvas.mjs";
+import { turnLive } from "./child-work.mjs";
 
 export const MAX_TEAM = 16;
 export const MAX_ASKS = 8;
@@ -406,7 +407,7 @@ export class Teamwork {
   }
   async ask(chat, bot, run, task, rawArgs, invocation) {
     const { host, teammate, message, expecting, constraints } = rawArgs;
-    if (!run || task.stopped || this.ws.closing || this.ws.active.get(chat.id) !== task)
+    if (!run || task.stopped || this.ws.closing || !turnLive(this.ws, chat, task))
       throw new Error("This turn is no longer active");
     const team = this.roster(bot, chat);
     const hostId = normalizeHostId(host);
@@ -498,7 +499,7 @@ export class Teamwork {
   }
   async listNodeFiles(chat, bot, run, task, rawArgs, invocation) {
     const { host, project, path: relPath = "" } = rawArgs;
-    if (!run || task.stopped || this.ws.closing || this.ws.active.get(chat.id) !== task)
+    if (!run || task.stopped || this.ws.closing || !turnLive(this.ws, chat, task))
       throw new Error("This turn is no longer active");
     requireRemoteTurn(this.ws, bot, chat, run, task);
     const hostId = typeof host === "string" ? host.trim() : "";
@@ -560,7 +561,7 @@ export class Teamwork {
     }
   }
   async runNodeOperation(chat, bot, run, task, operation, args = {}, invocation, toolName) {
-    if (!run || task.stopped || this.ws.closing || this.ws.active.get(chat.id) !== task)
+    if (!run || task.stopped || this.ws.closing || !turnLive(this.ws, chat, task))
       throw new Error("This turn is no longer active");
     requireRemoteTurn(this.ws, bot, chat, run, task);
     const { host, ...rest } = args;

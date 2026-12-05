@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import { globalAccess } from "./access.mjs";
 import { isGroup } from "./groups.mjs";
+import { turnLive } from "./child-work.mjs";
 
 export function remoteTeamworkAllowed(ws, bot, chat, run, task) {
   if (!ws.teamworkPeers?.available()) return false;
@@ -18,8 +19,7 @@ export function remoteTeamworkAllowed(ws, bot, chat, run, task) {
 }
 
 export function requireRemoteTurn(ws, bot, chat, run, task) {
-  const activeChild = ws.childWork?.live.get(task?.childId);
-  if (!run || task.stopped || task.ended || ws.closing || (ws.active.get(chat.id) !== task && !(activeChild?.task === task && activeChild?.chat === chat)))
+  if (!run || task.stopped || task.ended || ws.closing || !turnLive(ws, chat, task))
     throw new Error("This turn is no longer active.");
   if (!remoteTeamworkAllowed(ws, bot, chat, run, task))
     throw new Error("Cross-host Teamwork is available in a private owner chat with Teamwork and access enabled.");

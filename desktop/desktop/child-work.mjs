@@ -23,9 +23,13 @@ export class ChildWork {
   }
 
   finish(chat, id, result) {
+    const live = this.live.get(id);
+    if (live) live.task.ended = true;
     this.live.delete(id);
     const item = chat.childWork?.find((row) => row.id === id);
     if (!item || this.ws.closing || !this.ws.state.chats.includes(chat)) return;
+    // The person stopped it. Activity shows that, and it does not start a turn of its own.
+    if (live?.task.stopped) return this.acknowledge(chat, id, true);
     item.result = result;
     this.ws.save();
     setImmediate(() => this.ws.drain(chat.id));
@@ -35,8 +39,8 @@ export class ChildWork {
     onToolResponse(() => this.acknowledge(chat, id));
   }
 
-  acknowledge(chat, id) {
-    const index = chat.childWork?.findIndex((row) => row.id === id && row.result != null);
+  acknowledge(chat, id, any = false) {
+    const index = chat.childWork?.findIndex((row) => row.id === id && (any || row.result != null));
     if (!(index >= 0)) return;
     chat.childWork.splice(index, 1);
     if (!chat.childWork.length) delete chat.childWork;
@@ -78,4 +82,16 @@ export async function bounded(promise, ms, pending) {
   let timer;
   try { return await Promise.race([promise, new Promise((resolve) => { timer = setTimeout(() => resolve(pending()), ms); })]); }
   finally { clearTimeout(timer); }
+}
+
+/**
+ * Whether a tool call made for `task` in `chat` may still act: the chat's running turn, or a
+ * subagent or teammate ask still working for the chat after its parent turn ended. Every tool's
+ * turn guard asks this, so a child keeps the tools its parent turn gave it and nothing more.
+ */
+export function turnLive(ws, chat, task) {
+  if (!task || !chat) return false;
+  if (ws.active?.get(chat.id) === task) return true;
+  const child = task.childId && ws.childWork?.live.get(task.childId);
+  return !!child && child.task === task && child.chat.id === chat.id && !task.stopped && !task.ended;
 }

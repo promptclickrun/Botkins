@@ -37,6 +37,7 @@ import { searchPath } from "./providers/cli.mjs";
 import { composioServer, connectionResults, payloadOf } from "./composio.mjs";
 import { mcpServerFamilyId } from "./tool-policy.mjs";
 import { createSpanWriter, serverTimingMs } from "./mcp-spans.mjs";
+import { turnLive } from "./child-work.mjs";
 
 /** The capability a window or a phone checks before it asks for a view. */
 export const MCP_APPS = "mcp-apps-v1";
@@ -599,7 +600,7 @@ export class McpApps {
             // Botkins asks itself (in `invoke`), the same way on every harness: some never ask for a Botkins tool.
             skipPermission: true,
             handler: async (args = {}) => {
-              if (task?.stopped || this.ws.closing || (chat && task && this.ws.active.get(chat.id) !== task)) throw new Error("This turn is no longer active");
+              if (task?.stopped || this.ws.closing || (chat && task && !turnLive(this.ws, chat, task))) throw new Error("This turn is no longer active");
               if (run?.proactive && (!server.enabled || bot.mcpOff?.includes(server.id) || !this.ws.integrations.servers.includes(server))) throw new Error("This proactive source is no longer enabled.");
               return this.invoke({ bot, chat, run, task }, server, upstream, tool, args);
             },

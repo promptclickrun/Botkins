@@ -27,6 +27,7 @@ import { dirname, join, posix, relative, sep } from "node:path";
 import { defineTool } from "./providers/provider.mjs";
 import { botAccess, canUseProject, globalAccess } from "./access.mjs";
 import { slug } from "./integrations.mjs";
+import { turnLive } from "./child-work.mjs";
 
 export const GUIDE = "WIKI.md";
 export const INDEX = "index.md";
@@ -1066,7 +1067,7 @@ export class Wiki {
         description,
         parameters: { type: "object", properties, required, additionalProperties: false },
         handler: (args) => {
-          if (task.stopped || this.ws.closing || !run || this.ws.active.get(chat.id) !== task)
+          if (task.stopped || this.ws.closing || !run || !turnLive(this.ws, chat, task))
             throw new Error("This turn is no longer active");
           return JSON.stringify(handler(args ?? {}));
         },

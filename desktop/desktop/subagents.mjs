@@ -17,6 +17,7 @@ import { recordActivity } from "./activity.mjs";
 import { recordCanvas } from "./canvas.mjs";
 import { bounded } from "./child-work.mjs";
 import { validateSelection } from "./preferences.mjs";
+import { turnLive } from "./child-work.mjs";
 
 /** What a subagent_run child is called to a plugin hook (`agentType`, `agentName`); a Copilot `task` child says its agent type. */
 export const SUBAGENT_TYPE = "botkins-subagent";
@@ -226,7 +227,7 @@ export class Subagents {
   }
 
   _assertActive(chat, run, task) {
-    if (!run || task.stopped || task.ended || this.ws.closing || this.ws.active.get(chat.id) !== task) {
+    if (!run || task.stopped || task.ended || this.ws.closing || !turnLive(this.ws, chat, task)) {
       throw new Error("This turn is no longer active.");
     }
   }

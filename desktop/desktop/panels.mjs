@@ -5,6 +5,7 @@ import { Routines } from "./routines.mjs";
 import { assertProject } from "./access.mjs";
 import { frameFields } from "./frames.mjs";
 import { checkedState, cleanAsks, LIMITS } from "./spaces.mjs";
+import { turnLive } from "./child-work.mjs";
 
 const string = { type: "string" };
 const strings = { type: "array", items: string };
@@ -596,7 +597,7 @@ export class Panels {
             task.stopped ||
             this.ws.closing ||
             !run ||
-            this.ws.active.get(chat.id) !== task
+            !turnLive(this.ws, chat, task)
           )
             throw new Error("This turn is no longer active");
           return JSON.stringify(handler(args));

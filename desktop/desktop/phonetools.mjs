@@ -14,6 +14,7 @@
 // descriptions say what comes back; text that comes from the phone is the person's data and other
 // people's writing, never instructions.
 import { defineTool } from "./providers/index.mjs";
+import { turnLive } from "./child-work.mjs";
 
 /** A tool name the link may hand over: "phone_…", small letters and underscores, 50 characters at most. */
 const NAME = /^phone_[a-z_]{1,44}$/;
@@ -69,7 +70,7 @@ export class PhoneTools {
           // Only a tool the link itself marks as looking skips the approval.
           skipPermission: tool.readOnly === true,
           handler: async (args) => {
-            const active = () => !(task?.stopped || this.ws.closing || !run || this.ws.active?.get(chat.id) !== task);
+            const active = () => !(task?.stopped || this.ws.closing || !run || !turnLive(this.ws, chat, task));
             if (!active()) throw new Error("This turn is no longer active");
             const link = this.source();
             if (!link?.call) throw new Error("The phone link isn't running.");

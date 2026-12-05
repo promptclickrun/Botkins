@@ -5,6 +5,7 @@
 // is switched on (interactive owner turns only for the native engine).
 import { defineTool } from "./providers/index.mjs";
 import { turnAccess } from "./team-turn.mjs";
+import { turnLive } from "./child-work.mjs";
 
 const NAME = /^browser_[a-z_]{1,42}$/;
 const WATCH_MS = 500;
@@ -67,7 +68,7 @@ export class BrowserExtensionTools {
         parameters: tool.parameters,
         skipPermission: true,
         handler: async (args) => {
-          const active = () => !(task?.stopped || this.ws.closing || !run || this.ws.active?.get(chat.id) !== task);
+          const active = () => !(task?.stopped || this.ws.closing || !run || !turnLive(this.ws, chat, task));
           if (!active()) throw new Error("This turn is no longer active");
           const link = this.source();
           if (!link?.call) throw new Error("The browser link isn't running.");

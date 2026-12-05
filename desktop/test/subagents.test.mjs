@@ -88,6 +88,35 @@ test("a child survives its parent and returns behind a busy chat", async (t) => 
   assert.match(await delivered.promise, /child finding/);
 });
 
+test("stopping the parent turn leaves a subagent working, and only its own Stop ends it without a new turn", async (t) => {
+  const started = Promise.withResolvers();
+  let turns = 0;
+  const { ws, log } = setup(t, async (id, _options, session) => {
+    if (id.includes("-sub-")) {
+      started.resolve();
+      await new Promise((resolve) => { session.onAbort = resolve; });
+      return { data: { content: "late" } };
+    }
+    turns++;
+    await session.tool("subagent_run", { task: "Long job", async: true });
+    await new Promise((resolve) => { session.onAbort = resolve; });
+    return { data: { content: "" } };
+  });
+  const id = ws.createChat("pip");
+  const turn = ws.send(id, "Start");
+  await started.promise;
+  await ws.stop(id);
+  await turn;
+  const agent = ws.state.runs[0].agents[0];
+  assert.equal(agent.status, "Running", "Stop on the turn is not Stop on the child");
+  assert.ok(!log.aborted.some((sid) => sid.includes("-sub-")));
+  await ws.stopHelper(id, agent.id);
+  await tick(10);
+  assert.equal(agent.status, "Stopped");
+  assert.equal(ws.chat(id).childWork, undefined, "a stopped child leaves nothing to deliver");
+  assert.equal(turns, 1, "and starts no turn");
+});
+
 test("workspace restart delivers a saved child result with its unattended tool restrictions", async (t) => {
   const { dir, ws } = setup(t);
   const id = ws.createChat("pip");
