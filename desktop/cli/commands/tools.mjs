@@ -258,6 +258,26 @@ export async function signInCommand(context, { calls, target, next }) {
   for (let after = 0; ; ) {
     const view = await client.call("tools.signIn.read", started.session, after);
     after = view.next;
+    // A sign-in with a code (Microsoft Entra) has no second step: the person types the code on the page, and Botkins finishes by itself.
+    const coded = view.events.find((event) => event.type === "code");
+    if (coded) {
+      const { session: _session, ...about } = started;
+      return void context.print({ ...about, open: coded.url, code: coded.code, host: coded.host }, () =>
+        [
+          "Sign in to " + safe(started.name) + onHost(coded.host) + ".",
+          "",
+          "Open this page on any device:",
+          "",
+          "    " + safe(coded.url),
+          "",
+          "and enter the code:",
+          "",
+          "    " + safe(coded.code),
+          "",
+          "There is no second step: Botkins finishes the sign-in by itself once you are signed in there. Look at it with `botkins " + (calls.startsWith("plugins") ? "plugins" : "tools") + " list`.",
+        ].join("\n"),
+      );
+    }
     const page = view.events.find((event) => event.type === "open");
     if (page) {
       const command = next(started);
