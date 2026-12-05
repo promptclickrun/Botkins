@@ -1129,6 +1129,240 @@ test(
 );
 
 test(
+  "secureFill with a workflow step's destinations fills only on a listed page whose form targets are all listed, and writes nothing otherwise",
+  { skip: !chromeBin ? "No Chromium/Chrome binary available on this host" : false },
+  async () => {
+    const driverCode = readFileSync(driverBundlePath, "utf8");
+    const page = (action) => `<!doctype html><html><body>
+      <form id="f" method="post"${action === null ? "" : ` action="${action}"`}>
+        <input id="pw" name="password" type="password" value="">
+        <button id="go" type="submit">Sign In</button>
+      </form>
+      <script>
+        window.__submits = 0;
+        document.getElementById("f").addEventListener("submit", (e) => { e.preventDefault(); window.__submits++; });
+      </script>
+    </body></html>`;
+    const pages = {
+      "/app/login": page(null),
+      "/app/login-to-session": page("/app/session"),
+      "/app/login-to-sibling": page("/other/collect"),
+      "/other/login": page(null),
+    };
+    const server = http.createServer((req, res) => {
+      const path = (req.url || "/").split("?")[0];
+      if (!Object.hasOwn(pages, path)) {
+        res.writeHead(404);
+        res.end("Not found");
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(pages[path]);
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const destinations = [`${origin}/app/`];
+    const browser = await launchChromium(chromeBin);
+    const dummySecret = "dummy-test-pass-002";
+
+    async function fillOn(path, submit) {
+      await browser.navigate(`${origin}${path}`);
+      const frameTree = await browser.cdp.send("Page.getFrameTree");
+      const isolated = await browser.cdp.send("Page.createIsolatedWorld", {
+        frameId: frameTree.frameTree.frame.id,
+        worldName: `botkins-scoped-${path}`,
+      });
+      const contextId = isolated.executionContextId;
+      await browser.cdp.evalInContext(driverCode, { contextId });
+      const payload = { origin, allowLocalHttp: true, submit, destinations, fields: [{ key: "password", kind: "password", value: dummySecret }] };
+      const res = await browser.cdp.evalInContext(`window.__botkinsDomDriver.dispatch("secureFill", ${JSON.stringify(payload)})`, { contextId });
+      const pw = await browser.cdp.evalInContext(`document.getElementById("pw").value`);
+      const submits = await browser.cdp.evalInContext(`window.__submits`);
+      return { res, pw, submits };
+    }
+
+    try {
+      for (const path of ["/app/login", "/app/login-to-session"]) {
+        const ok = await fillOn(path, true);
+        assert.equal(ok.res.ok, true, path);
+        assert.deepEqual(ok.res.filled, ["password"]);
+        assert.equal(ok.res.submitted, true, path);
+        assert.equal(ok.submits, 1);
+        assert.equal(ok.pw, dummySecret);
+      }
+      // A same-origin page outside the list, and a listed page whose form posts outside the list: nothing is written.
+      for (const path of ["/other/login", "/app/login-to-sibling"]) {
+        const refused = await fillOn(path, true);
+        assert.equal(refused.res.ok, false, path);
+        assert.equal(refused.res.code, "destination_not_allowed", path);
+        assert.equal(refused.pw, "", `${path} must not receive the secret`);
+        assert.equal(refused.submits, 0);
+        assert.ok(!JSON.stringify(refused.res).includes(dummySecret));
+      }
+      // Without destinations (an owner's attachment) the same-origin page fills as before.
+      await browser.navigate(`${origin}/other/login`);
+    } finally {
+      await browser.close();
+      server.close();
+    }
+  },
+);
+
+test(
+  "scoped secureFill: shadow-root submitters with an off-list formaction are refused before writing; GET forms are sent as POST and the secret never reaches a URL",
+  { skip: !chromeBin ? "No Chromium/Chrome binary available on this host" : false },
+  async () => {
+    const driverCode = readFileSync(driverBundlePath, "utf8");
+    // Pages deliver for real (no preventDefault): the server records each request's URL and body.
+    const shadowPage = (formaction, extraImage = "") => `<!doctype html><html><body><div id="host"></div><script>
+      const root = document.getElementById("host").attachShadow({ mode: "open" });
+      root.innerHTML = '<form id="f" method="post" action="/app/session"><input id="pw" name="password" type="password">' +
+        '<button type="submit"${formaction ? ` formaction="${formaction}"` : ""}>Sign In</button>${extraImage}</form>';
+    </script></body></html>`;
+    const getPage = (method, submitterMethod = "") => `<!doctype html><html><body>
+      <form id="f"${method ? ` method="${method}"` : ""} action="/app/session">
+        <input id="user" name="user" value="someone">
+        <input id="pw" name="password" type="password">
+        <button id="go" type="submit"${submitterMethod ? ` formmethod="${submitterMethod}"` : ""}>Sign In</button>
+      </form></body></html>`;
+    const externalPage = `<!doctype html><html><body>
+      <form id="f" method="post" action="/app/session"><input id="pw" name="password" type="password"><button type="submit">Sign In</button></form>
+      <input type="image" form="f" formaction="/other/collect" alt="x">
+    </body></html>`;
+    const pages = {
+      "/app/shadow-ok": shadowPage(""),
+      "/app/shadow-offlist": shadowPage("/other/collect"),
+      "/app/shadow-image-offlist": shadowPage("", '<input type="image" alt="x" formaction="/other/collect">'),
+      "/app/external-image": externalPage,
+      "/app/get-omitted": getPage(""),
+      "/app/get-explicit": getPage("get"),
+      "/app/get-submitter": getPage("post", "get"),
+      // Values the browser treats as GET though they look like POST once trimmed or are simply invalid.
+      "/app/padded-form": getPage(" post "),
+      "/app/tab-form": getPage("POST&#9;"),
+      "/app/invalid-form": getPage("pots"),
+      "/app/padded-submitter": getPage("post", " post "),
+      "/app/invalid-submitter": getPage("post", "bogus"),
+      "/app/post-ok": getPage("post"),
+      // A dialog form submits locally: it closes the dialog and sends nothing.
+      "/app/dialog-form": `<!doctype html><html><body><dialog id="d" open>
+        <form id="f" method="dialog" action="/app/session"><input id="pw" name="password" type="password"><button type="submit" value="ok">OK</button></form>
+      </dialog><script>document.getElementById("d").addEventListener("close", () => { window.__closed = document.getElementById("d").returnValue || "closed"; });</script></body></html>`,
+      "/app/dialog-submitter": `<!doctype html><html><body><dialog id="d" open>
+        <form id="f" method="post" action="/app/session"><input id="pw" name="password" type="password"><button type="submit" formmethod="dialog" value="ok">OK</button></form>
+      </dialog><script>document.getElementById("d").addEventListener("close", () => { window.__closed = document.getElementById("d").returnValue || "closed"; });</script></body></html>`,
+      "/app/flip-to-get": getPage("post").replace("</body>", `<script>
+        document.getElementById("f").addEventListener("submit", () => document.getElementById("f").setAttribute("method", "get"));
+      </script></body>`),
+    };
+    const requests = [];
+    const server = http.createServer((req, res) => {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        // The browser's own favicon fetch is not a form submission.
+        if (!(req.url || "").startsWith("/favicon.ico")) requests.push({ method: req.method, url: req.url || "/", body });
+        const path = (req.url || "/").split("?")[0];
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        res.end(Object.hasOwn(pages, path) ? pages[path] : "<!doctype html><p>done</p>");
+      });
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const destinations = [`${origin}/app/`];
+    const browser = await launchChromium(chromeBin);
+    const secret = "dummy-test-pass-003";
+
+    async function fillOn(path, { submit = true, fieldKey = "password" } = {}) {
+      requests.length = 0;
+      await browser.navigate(`${origin}${path}`);
+      const frameTree = await browser.cdp.send("Page.getFrameTree");
+      const isolated = await browser.cdp.send("Page.createIsolatedWorld", {
+        frameId: frameTree.frameTree.frame.id,
+        worldName: `botkins-r3-${path}`,
+      });
+      const contextId = isolated.executionContextId;
+      await browser.cdp.evalInContext(driverCode, { contextId });
+      requests.length = 0;
+      const payload = { origin, allowLocalHttp: true, submit, destinations, fields: [{ key: fieldKey, kind: "password", value: secret }] };
+      const res = await browser.cdp.evalInContext(`window.__botkinsDomDriver.dispatch("secureFill", ${JSON.stringify(payload)})`, { contextId });
+      await new Promise((r) => setTimeout(r, 600));
+      return { res, sent: [...requests] };
+    }
+
+    try {
+      // Positive: an authorized shadow-root form fills and is delivered by POST to the listed path.
+      const ok = await fillOn("/app/shadow-ok");
+      assert.equal(ok.res.ok, true, JSON.stringify(ok.res));
+      assert.equal(ok.res.submitted, true);
+      const okPost = ok.sent.find((r) => r.url.startsWith("/app/session"));
+      assert.ok(okPost, "the shadow form was delivered");
+      assert.equal(okPost.method, "POST");
+      assert.ok(okPost.body.includes(secret));
+
+      // A shadow-root submitter (button or image) or an external form= image with an off-list formaction: nothing written or sent.
+      for (const path of ["/app/shadow-offlist", "/app/shadow-image-offlist", "/app/external-image"]) {
+        const refused = await fillOn(path);
+        assert.equal(refused.res.ok, false, path);
+        assert.equal(refused.res.code, "destination_not_allowed", path);
+        assert.ok(!refused.sent.some((r) => r.url.includes(secret) || r.body.includes(secret)), `${path}: no request carries the secret`);
+        assert.ok(!refused.sent.some((r) => r.url.startsWith("/other")), `${path}: nothing went off the list`);
+      }
+
+      // GET forms (method omitted, method=get, submitter formmethod=get): delivered, but by POST, never with the secret in a URL.
+      for (const path of [
+        "/app/get-omitted",
+        "/app/get-explicit",
+        "/app/get-submitter",
+        "/app/padded-form",
+        "/app/tab-form",
+        "/app/invalid-form",
+        "/app/padded-submitter",
+        "/app/invalid-submitter",
+      ]) {
+        const r = await fillOn(path);
+        assert.equal(r.res.ok, true, `${path}: ${JSON.stringify(r.res)}`);
+        assert.equal(r.res.submitted, true, path);
+        const delivered = r.sent.filter((q) => q.url.startsWith("/app/session"));
+        assert.equal(delivered.length, 1, `${path} delivered once`);
+        assert.equal(delivered[0].method, "POST", path);
+        assert.ok(delivered[0].body.includes(encodeURIComponent(secret)) || delivered[0].body.includes(secret), `${path}: the authorized POST receives the value in its body`);
+        assert.ok(!r.sent.some((q) => q.url.includes(secret) || q.url.includes(encodeURIComponent(secret))), `${path}: the secret is never in a URL`);
+        const history = await browser.cdp.evalInContext("location.href");
+        assert.ok(!String(history).includes(secret), `${path}: the secret is not in the address bar`);
+      }
+
+      // A page script that flips the form back to GET during submit: the secret is taken out of the entry list.
+      const flip = await fillOn("/app/flip-to-get");
+      assert.equal(flip.res.submitted, true);
+      assert.ok(!flip.sent.some((q) => q.url.includes(secret) || q.body.includes(secret)), "the flipped GET never carries the secret");
+      assert.ok(!String(await browser.cdp.evalInContext("location.href")).includes(secret));
+
+      // Dialog forms (method=dialog, or a formmethod=dialog submitter on a POST form) stay local: the dialog closes
+      // and no request is made at all, so the filled value never leaves the page.
+      for (const path of ["/app/dialog-form", "/app/dialog-submitter"]) {
+        const r = await fillOn(path);
+        assert.equal(r.res.ok, true, `${path}: ${JSON.stringify(r.res)}`);
+        assert.equal(r.res.submitted, true, path);
+        assert.equal(r.sent.length, 0, `${path}: no network submission (got ${JSON.stringify(r.sent.map((q) => q.method + " " + q.url))})`);
+        assert.equal(await browser.cdp.evalInContext("window.__closed"), "ok", `${path}: the dialog closed with the button's value`);
+        assert.equal(await browser.cdp.evalInContext('document.getElementById("d").open'), false, path);
+        assert.equal(await browser.cdp.evalInContext('document.getElementById("f").getAttribute("method")'), path === "/app/dialog-form" ? "dialog" : "post");
+        assert.ok(!String(await browser.cdp.evalInContext("location.href")).includes(secret));
+      }
+
+      // An ordinary POST login still works as before.
+      const post = await fillOn("/app/post-ok");
+      assert.equal(post.res.submitted, true);
+      assert.equal(post.sent.find((q) => q.url.startsWith("/app/session"))?.method, "POST");
+    } finally {
+      await browser.close();
+      server.close();
+    }
+  },
+);
+
+test(
   "secureFill fills payment-card & id-card inputs (including <select> expiry/state and <input type=date>) and redacts card/ID numbers in snapshots",
   { skip: !chromeBin ? "No Chromium/Chrome binary available on this host" : false },
   async () => {

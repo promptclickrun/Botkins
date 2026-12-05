@@ -76,3 +76,41 @@ export function isSameSite(url, pageOrigin) {
   const siteA = registrableHost(a.hostname);
   return Boolean(siteA) && siteA === registrableHost(b.hostname);
 }
+
+/**
+ * True when `url` is allowed by `destinations`: exact hosts ("login.example.com", HTTPS default port, no
+ * subdomains) or "https://host/path" prefixes (same origin, the path itself or under it). A missing list
+ * allows any URL (an owner-attached credential); an empty list allows none. Mirrors
+ * desktop/desktop/workflow-credential-destinations.mjs `credentialDestinationAllowed` (site.test.mjs).
+ */
+export function destinationAllowed(url, destinations, { allowLocalHttp = false } = {}) {
+  if (destinations == null) return true;
+  if (!Array.isArray(destinations)) return false;
+  let u;
+  try {
+    u = url instanceof URL ? url : new URL(String(url));
+  } catch {
+    return false;
+  }
+  const loopback = allowLocalHttp && u.protocol === "http:" && (u.hostname === "127.0.0.1" || u.hostname === "localhost");
+  if ((u.protocol !== "https:" && !loopback) || u.username || u.password) return false;
+  const host = u.hostname.toLowerCase();
+  for (const entry of destinations) {
+    if (typeof entry !== "string" || !entry) continue;
+    if (!entry.startsWith("https://") && !(loopback && entry.startsWith("http://"))) {
+      if (host === entry && !u.port) return true;
+      continue;
+    }
+    let pin;
+    try {
+      pin = new URL(entry);
+    } catch {
+      continue;
+    }
+    if (pin.origin !== u.origin) continue;
+    const prefix = pin.pathname;
+    if (prefix === "/" || u.pathname === prefix) return true;
+    if (u.pathname.startsWith(prefix.endsWith("/") ? prefix : prefix + "/")) return true;
+  }
+  return false;
+}

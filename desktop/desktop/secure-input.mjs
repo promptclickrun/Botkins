@@ -11,6 +11,7 @@ import { ASK_ONLY_OPERATIONS, normalizeDestination, OPERATION_LABELS } from "./c
 import { runAppFill, isAppFillEnabled } from "./secure-app-fill.mjs";
 import { BLOCKED_SHELLS, resolveTrustedExecutable } from "./trusted-executable.mjs";
 import { turnLive } from "./child-work.mjs";
+import { credentialDestinationAllowed } from "./workflow-credential-destinations.mjs";
 
 export { BLOCKED_SHELLS, resolveTrustedExecutable };
 
@@ -1031,6 +1032,7 @@ export class SecureInputs {
         {
           tabId: p.extension.tabId,
           origin: p.extension.origin,
+          ...(Array.isArray(p.destinations) && { destinations: p.destinations }),
           ...(isNative && p.extension.docToken && { docToken: p.extension.docToken }),
           ...(p.autoMap === true && { autoMap: true }),
           fields,
@@ -1501,6 +1503,43 @@ export class SecureInputs {
                 throw new Error("Blocked: that credential is not attached to this workflow step.");
               }
 
+              // 0b. An attachment with `destinations` (every one a bot proposed) goes only to a listed HTTPS host or path,
+              // by a direct HTTPS request or a page fill. For a page fill the list also rides to the browser, which
+              // checks the live page, every field's document and every form target against it before it writes
+              // a value (extension/src/dom-driver.mjs, browser/secure-fill-dom.mjs); a browser that can't is refused.
+              // This runs before any credential metadata or value is read.
+              const attachedForStep = isWorkflowCredTurn ? workflowCreds.find((c) => String(c?.id ?? "").trim() === credentialId) : null;
+              const scopedDestinations = Array.isArray(attachedForStep?.destinations) ? attachedForStep.destinations : null;
+              if (isWorkflowCredTurn) {
+                const attached = attachedForStep;
+                const pinned = scopedDestinations;
+                if (pinned) {
+                  const scopedOp = ["https_form", "bearer_get", "https_header", "page_fill", "page_fill_submit", "extension_fill"].includes(operation);
+                  const reason = !scopedOp
+                    ? `This step may use the credential only for HTTPS requests and browser page fills, not ${operation}.`
+                    : !credentialDestinationAllowed(destination, pinned)
+                      ? `Destination is not one of this step's allowed destinations (${pinned.join(", ") || "none"}).`
+                      : "";
+                  if (reason) {
+                    grants?.recordRateFailure(bot.id);
+                    grants?.recordAudit({
+                      botId: bot.id,
+                      botName,
+                      credentialId,
+                      credentialName: String(attached?.name || credentialId),
+                      source: String(attached?.source || "vault"),
+                      destination,
+                      operation,
+                      outcome: "denied",
+                      grantLevel: "workflow",
+                      reason,
+                      ...wfAuditMeta,
+                    });
+                    throw new Error("Blocked: " + reason);
+                  }
+                }
+              }
+
               // 1. Refuse immediately when the vault is locked (clear message + audit).
               if (store.locked) {
                 grants?.recordRateFailure(bot.id);
@@ -1665,6 +1704,11 @@ export class SecureInputs {
                     } else if (this.pageUnavailable) {
                       throw new Error(this.pageUnavailable);
                     }
+                  }
+                  // A scoped credential is filled only through a paired extension, which checks the step's list in
+                  // the page itself; never the side pane fallback or another path that only checks the origin.
+                  if (scopedDestinations && (!extensionTarget || extensionTarget.kind !== "extension")) {
+                    throw new Error("Open the page in a browser with the Botkins extension connected. This step's credential is filled only there.");
                   }
                 } else if (operation === "https_header") {
                   httpSpec = validateHttpsHeader({
@@ -2042,6 +2086,7 @@ export class SecureInputs {
                   http: httpSpec ?? undefined,
                   exec: execSpec ?? undefined,
                   extension: extensionTarget ?? undefined,
+                  ...(scopedDestinations && { destinations: scopedDestinations }),
                   allowLocalHttp: this.allowLocalHttp,
                   chatId: chat.id,
                   botId: bot.id,

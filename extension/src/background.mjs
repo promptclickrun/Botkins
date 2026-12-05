@@ -46,6 +46,8 @@ function makeBrowserState(settings) {
     browser: detectBrowserName(),
     profile: String(settings.profileLabel || "").trim(),
     version: chrome.runtime?.getManifest?.().version || "0.2.0",
+    // This build enforces a workflow step's credential destinations inside the page (src/dom-driver.mjs).
+    pinnedFill: true,
   };
 }
 

@@ -202,6 +202,11 @@ export function CredentialsSection({
                   {credentialSourceLabel(cred.source)}
                 </T>
               </View>
+              {cred.destinations && (
+                <T variant="caption" color="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
+                  {cred.destinations.join(", ") || "no destination"}
+                </T>
+              )}
               {isOwner && (
                 <Tap
                   onPress={() => removeCredential(cred.id)}
