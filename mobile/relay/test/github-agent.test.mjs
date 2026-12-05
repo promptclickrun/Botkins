@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHmac, generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import net from "node:net";
 import { tmpdir } from "node:os";
@@ -233,6 +233,17 @@ async function startFakeGitHubAppServer({ appId, clientId, clientSecret, codes, 
           res.end(JSON.stringify({ message: "Bad JWT" }));
           return;
         }
+        // GitHub answers an uninstalled installation with 404, a suspended one with 403 naming the suspension.
+        if (inst.mint === "gone") {
+          res.writeHead(404, { "content-type": "application/json" });
+          res.end(JSON.stringify({ message: "Not Found" }));
+          return;
+        }
+        if (inst.mint === "suspended") {
+          res.writeHead(403, { "content-type": "application/json" });
+          res.end(JSON.stringify({ message: "This installation has been suspended" }));
+          return;
+        }
         const body = JSON.parse(rawBody || "{}");
         mintedRequests.push({ installationId: id, body });
         const tok = `ghs_SECRET_MINTED_${id}_${(body.repositories || ["all"]).join("_")}`;
@@ -281,6 +292,16 @@ const CLIENT_SECRET = "gh_secret_client_value";
 const WEBHOOK_SECRET = "whsec_agent_product_test";
 
 const FAKE_CODES = {
+  code_dora_inst4: {
+    userToken: "ghu_DORA",
+    login: "dora",
+    installationIds: [4004, 5005, 6006],
+    reposByInstallation: {
+      4004: [{ full_name: "gone/app", permissions: { pull: true, push: true, admin: true } }],
+      5005: [{ full_name: "paused/app", permissions: { pull: true, push: true, admin: true } }],
+      6006: [{ full_name: "hook/app", permissions: { pull: true, push: true, admin: true } }],
+    },
+  },
   code_alice_inst1: {
     userToken: "ghu_ALICE_SECRET_ONCE",
     login: "alice",
@@ -368,6 +389,9 @@ const FAKE_CODES = {
 };
 
 const FAKE_INSTALLATIONS = {
+  4004: { id: 4004, accountLogin: "gone", accountType: "Organization", repositorySelection: "selected", repos: ["gone/app"] },
+  5005: { id: 5005, accountLogin: "paused", accountType: "Organization", repositorySelection: "selected", repos: ["paused/app"] },
+  6006: { id: 6006, accountLogin: "hook", accountType: "Organization", repositorySelection: "selected", repos: ["hook/app"] },
   1001: { id: 1001, accountLogin: "acme", accountType: "Organization", repositorySelection: "selected", repos: ["acme/app", "acme/docs"] },
   2002: { id: 2002, accountLogin: "beta", accountType: "Organization", repositorySelection: "selected", repos: ["beta/secret"] },
   3001: { id: 3001, accountLogin: "orgsel", accountType: "Organization", repositorySelection: "selected", repos: ["orgsel/public-one", "orgsel/private-secret"] },
@@ -825,7 +849,7 @@ function runRelayProductSuite(name, getTarget) {
         connReaderSel.ws.send(readerSel.subscribeFrame(["orgsel/newly-added"]));
         assert.deepEqual((await connReaderSel.nextMessage()).allowed, []);
 
-        // 7. organization.member_removed expires ONLY the removed member's room binding (readerSel), leaving adminSel active
+        // 7. organization.member_removed unbinds ONLY the removed member's room binding (readerSel), leaving adminSel active
         const memberRemovedBody = JSON.stringify({
           action: "member_removed",
           installation: { id: 3001, account: { login: "orgsel", type: "Organization" } },
@@ -843,10 +867,9 @@ function runRelayProductSuite(name, getTarget) {
           body: memberRemovedBody,
         });
         assert.equal(remRes.status, 202);
-        const readerExpiredPush = await connReaderSel.nextMessage();
-        assert.equal(readerExpiredPush.type, "github-installations");
-        assert.equal(readerExpiredPush.installations[0].expired, true);
-        assert.deepEqual(readerExpiredPush.installations[0].repos, []);
+        const readerRemovedPush = await connReaderSel.nextMessage();
+        assert.equal(readerRemovedPush.type, "github-installations");
+        assert.deepEqual(readerRemovedPush.installations, []);
 
         // Removed member can no longer mint tokens or receive events
         connReaderSel.ws.send(readerSel.tokenFrame("orgsel/public-one"));
@@ -961,76 +984,60 @@ function runRelayProductSuite(name, getTarget) {
   });
 }
 
-/** Runs binding-expiry tests against a short-TTL instance (both Cloudflare Worker and Node relay). */
-function runExpirySuite(name, getShortTtlTarget) {
-  describe(`GitHub binding expiry on ${name}`, () => {
-    it("stops events and token minting once a per-room binding expires, and resumes after re-authorization", async () => {
-      const { base } = getShortTtlTarget();
+/** Bindings last until GitHub ends them: a webhook, or GitHub refusing a token for a gone or suspended installation. */
+function runRevocationSuite(name, getTarget) {
+  describe(`GitHub binding revocation on ${name}`, () => {
+    it("unbinds on a 404 or a suspension at token mint, and on a suspend webhook, and tells the host each time", async () => {
+      const { base } = getTarget();
       const host = await makeHostIdentity();
       const conn = await openHostSocket(base, host);
       try {
-        // Bind installation 1001 with short TTL (~400ms)
-        const bindRes = await fetch(
-          `${base}${GITHUB_SETUP_PATH}?installation_id=1001&code=code_alice_inst1&state=${encodeURIComponent(host.setupState())}`,
-        );
-        assert.equal(bindRes.status, 200);
-        const push1 = await conn.nextMessage();
-        assert.equal(push1.installations[0].expired, false);
-        assert.ok(push1.installations[0].expiresAt > Date.now());
+        assert.equal((await fetch(`${base}${GITHUB_SETUP_PATH}?installation_id=4004&code=code_dora_inst4&state=${encodeURIComponent(host.setupState())}`)).status, 200);
+        await conn.nextMessage();
+        assert.equal((await fetch(`${base}${GITHUB_SETUP_PATH}?installation_id=5005&code=code_dora_inst4&state=${encodeURIComponent(host.setupState())}`)).status, 200);
+        await conn.nextMessage();
+        assert.equal((await fetch(`${base}${GITHUB_SETUP_PATH}?installation_id=6006&code=code_dora_inst4&state=${encodeURIComponent(host.setupState())}`)).status, 200);
+        const bound = await conn.nextMessage();
+        assert.deepEqual(bound.installations.map((i) => i.installationId), [4004, 5005, 6006]);
+        assert.equal("expiresAt" in bound.installations[0], false, "bindings carry no expiry");
 
-        // Subscribe and verify token works before expiry
-        conn.ws.send(host.subscribeFrame(["acme/app"]));
-        assert.deepEqual((await conn.nextMessage()).allowed, ["acme/app"]);
-        conn.ws.send(host.tokenFrame("acme/app"));
-        assert.equal((await conn.nextMessage()).ok, true);
+        // Uninstalled on GitHub with the webhook missed: the mint answers 404, and the binding goes.
+        FAKE_INSTALLATIONS[4004].mint = "gone";
+        conn.ws.send(host.tokenFrame("gone/app"));
+        const gone = await conn.nextMessage();
+        assert.equal(gone.ok, false);
+        assert.equal(gone.error, "installation_gone");
+        const afterGone = await conn.nextMessage();
+        assert.equal(afterGone.type, "github-installations");
+        assert.deepEqual(afterGone.installations.map((i) => i.installationId), [5005, 6006]);
+        conn.ws.send(host.tokenFrame("gone/app"));
+        assert.equal((await conn.nextMessage()).error, "not_bound");
 
-        // Wait for binding to expire
-        await sleep(550);
+        // Suspended on GitHub: the mint answers 403 "suspended", and the binding goes.
+        FAKE_INSTALLATIONS[5005].mint = "suspended";
+        conn.ws.send(host.tokenFrame("paused/app"));
+        assert.equal((await conn.nextMessage()).error, "installation_suspended");
+        assert.deepEqual((await conn.nextMessage()).installations.map((i) => i.installationId), [6006]);
 
-        // Expired binding stops webhook deliveries even though the 300s repo subscription has not expired yet
-        const expiredEvBody = issuePayload("acme/app", 1001, 501);
-        const expiredEvRes = await fetch(`${base}${GITHUB_EVENTS_PATH}`, {
+        // A suspend webhook unbinds too.
+        const suspendBody = JSON.stringify({ action: "suspend", installation: { id: 6006, account: { login: "hook", type: "Organization" } } });
+        const res = await fetch(`${base}${GITHUB_EVENTS_PATH}`, {
           method: "POST",
           headers: {
             "content-type": "application/json",
-            "x-github-event": "issue_comment",
-            "x-github-delivery": "del-after-expiry-1",
-            "x-hub-signature-256": hmacHeader(WEBHOOK_SECRET, expiredEvBody),
+            "x-github-event": "installation",
+            "x-github-delivery": `suspend-6006-${name.length}`,
+            "x-hub-signature-256": hmacHeader(WEBHOOK_SECRET, suspendBody),
           },
-          body: expiredEvBody,
+          body: suspendBody,
         });
-        assert.equal(expiredEvRes.status, 204);
-        await sleep(80);
-        assert.equal(conn.messages.length, 0, "expired binding must stop events");
-
-        // Expired binding denies token minting
-        conn.ws.send(host.tokenFrame("acme/app"));
-        const expTok = await conn.nextMessage();
-        assert.equal(expTok.ok, false);
-        assert.equal(expTok.error, "not_bound");
-
-        // Expired binding denies new subscriptions
-        conn.ws.send(host.subscribeFrame(["acme/app"]));
-        assert.deepEqual((await conn.nextMessage()).allowed, []);
-
-        // Listing installations reports expired: true so host UI prompts re-authorization
-        conn.ws.send(host.listInstallationsFrame());
-        const listed = await conn.nextMessage();
-        assert.equal(listed.installations[0].expired, true);
-        assert.deepEqual(listed.installations[0].repos, []);
-
-        // Re-authorizing restores events and tokens
-        const rebindRes = await fetch(
-          `${base}${GITHUB_SETUP_PATH}?installation_id=1001&code=code_alice_inst1&state=${encodeURIComponent(host.setupState())}`,
-        );
-        assert.equal(rebindRes.status, 200);
-        const push2 = await conn.nextMessage();
-        assert.equal(push2.installations[0].expired, false);
-        assert.deepEqual(push2.installations[0].repos, ["acme/app", "acme/docs"]);
-
-        conn.ws.send(host.tokenFrame("acme/app"));
-        assert.equal((await conn.nextMessage()).ok, true);
+        assert.equal(res.status, 202);
+        assert.deepEqual((await conn.nextMessage()).installations, []);
+        conn.ws.send(host.tokenFrame("hook/app"));
+        assert.equal((await conn.nextMessage()).error, "not_bound");
       } finally {
+        delete FAKE_INSTALLATIONS[4004].mint;
+        delete FAKE_INSTALLATIONS[5005].mint;
         await conn.close();
       }
     });
@@ -1092,7 +1099,6 @@ async function startDev(vars) {
 
 let workerFakeGh;
 let workerDev;
-let workerShortTtlDev;
 
 before(async () => {
   workerFakeGh = await startFakeGitHubAppServer({
@@ -1113,18 +1119,6 @@ before(async () => {
     GITHUB_API_BASE: workerFakeGh.base,
     GITHUB_WEB_BASE: workerFakeGh.base,
   });
-  workerShortTtlDev = await startDev({
-    RATE_LIMITS: "off",
-    GITHUB_WEBHOOK_SECRET: WEBHOOK_SECRET,
-    GITHUB_AGENT_APP_ID: APP_ID,
-    GITHUB_AGENT_APP_SLUG: "botkins-agent",
-    GITHUB_AGENT_APP_KEY: APP_PEM,
-    GITHUB_AGENT_CLIENT_ID: CLIENT_ID,
-    GITHUB_AGENT_CLIENT_SECRET: CLIENT_SECRET,
-    GITHUB_API_BASE: workerFakeGh.base,
-    GITHUB_WEB_BASE: workerFakeGh.base,
-    GITHUB_BINDING_TTL_MS: "400",
-  });
 });
 
 after(() => {
@@ -1138,26 +1132,37 @@ runRelayProductSuite("Cloudflare Worker (wrangler dev)", () => ({
   getLogs: () => workerDev.output,
 }));
 
-runExpirySuite("Cloudflare Worker (wrangler dev)", () => ({
-  base: workerShortTtlDev.base,
-}));
+runRevocationSuite("Cloudflare Worker (wrangler dev)", () => ({ base: workerDev.base }));
 
 // ---- Self-hosted Node relay target -------------------------------------------------------------
 
 let nodeFakeGh;
 let nodeServer;
 let nodeBase;
-let nodeShortServer;
-let nodeShortBase;
+let nodeOldServer;
+let nodeOldBase;
 let nodeDir;
-let nodeShortDir;
+let nodeOldDir;
+/** A host whose binding was saved 30 days ago with a 7-day `expiresAt` (the old format). */
+let oldHost;
 let nodeLogs = "";
 const origLog = console.log;
 
 describe("Node relay setup & teardown", () => {
   before(async () => {
     nodeDir = mkdtempSync(path.join(tmpdir(), "botkins-node-gh-agent-"));
-    nodeShortDir = mkdtempSync(path.join(tmpdir(), "botkins-node-gh-agent-ttl-"));
+    nodeOldDir = mkdtempSync(path.join(tmpdir(), "botkins-node-gh-agent-old-"));
+    oldHost = await makeHostIdentity();
+    const day = 24 * 60 * 60 * 1000;
+    writeFileSync(
+      path.join(nodeOldDir, "github-bindings.json"),
+      JSON.stringify({
+        installations: [{ installationId: 1001, accountLogin: "acme", accountType: "Organization", installerLogin: "alice", repositorySelection: "selected", repos: ["acme/app"], suspended: false, updatedAt: Date.now() - 30 * day }],
+        roomBindings: {
+          [oldHost.room]: [{ installationId: 1001, installerLogin: "alice", boundAt: Date.now() - 30 * day, expiresAt: Date.now() - 23 * day, repoPermissions: [{ fullName: "acme/app", pull: true, push: true, admin: false }] }],
+        },
+      }),
+    );
     nodeFakeGh = await startFakeGitHubAppServer({
       appId: APP_ID,
       clientId: CLIENT_ID,
@@ -1184,8 +1189,8 @@ describe("Node relay setup & teardown", () => {
     await new Promise((res) => nodeServer.listen(0, "127.0.0.1", res));
     nodeBase = `http://127.0.0.1:${nodeServer.address().port}`;
 
-    nodeShortServer = createRelay({
-      dataDir: nodeShortDir,
+    nodeOldServer = createRelay({
+      dataDir: nodeOldDir,
       limits: false,
       githubWebhookSecret: WEBHOOK_SECRET,
       githubAgentAppId: APP_ID,
@@ -1195,21 +1200,20 @@ describe("Node relay setup & teardown", () => {
       githubAgentClientSecret: CLIENT_SECRET,
       githubApiBase: nodeFakeGh.base,
       githubWebBase: nodeFakeGh.base,
-      githubBindingTtlMs: 400,
     });
-    await new Promise((res) => nodeShortServer.listen(0, "127.0.0.1", res));
-    nodeShortBase = `http://127.0.0.1:${nodeShortServer.address().port}`;
+    await new Promise((res) => nodeOldServer.listen(0, "127.0.0.1", res));
+    nodeOldBase = `http://127.0.0.1:${nodeOldServer.address().port}`;
   });
 
   after(() => {
     console.log = origLog;
     nodeServer?.closeAllConnections?.();
     nodeServer?.close();
-    nodeShortServer?.closeAllConnections?.();
-    nodeShortServer?.close();
+    nodeOldServer?.closeAllConnections?.();
+    nodeOldServer?.close();
     nodeFakeGh?.close();
     rmSync(nodeDir, { recursive: true, force: true });
-    rmSync(nodeShortDir, { recursive: true, force: true });
+    rmSync(nodeOldDir, { recursive: true, force: true });
   });
 
   runRelayProductSuite("Self-hosted Node relay (node/server.mjs)", () => ({
@@ -1218,7 +1222,33 @@ describe("Node relay setup & teardown", () => {
     getLogs: () => nodeLogs,
   }));
 
-  runExpirySuite("Self-hosted Node relay (node/server.mjs)", () => ({
-    base: nodeShortBase,
-  }));
+  runRevocationSuite("Self-hosted Node relay (node/server.mjs)", () => ({ base: nodeBase }));
+
+  describe("A binding older than 7 days on Self-hosted Node relay (node/server.mjs)", () => {
+    it("saved with a past expiresAt, it lists, subscribes, mints and delivers with no reinstall", async () => {
+      const conn = await openHostSocket(nodeOldBase, oldHost);
+      try {
+        conn.ws.send(oldHost.listInstallationsFrame());
+        const listed = await conn.nextMessage();
+        assert.deepEqual(listed.installations.map((i) => [i.installationId, i.repos]), [[1001, ["acme/app"]]]);
+        assert.equal(listed.installations[0].expired, undefined);
+        conn.ws.send(oldHost.subscribeFrame(["acme/app"]));
+        assert.deepEqual((await conn.nextMessage()).allowed, ["acme/app"]);
+        conn.ws.send(oldHost.tokenFrame("acme/app"));
+        assert.equal((await conn.nextMessage()).ok, true);
+        const body = issuePayload("acme/app", 1001, 701);
+        const res = await fetch(`${nodeOldBase}${GITHUB_EVENTS_PATH}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-github-event": "issue_comment", "x-github-delivery": "old-binding-701", "x-hub-signature-256": hmacHeader(WEBHOOK_SECRET, body) },
+          body,
+        });
+        assert.equal(res.status, 202);
+        const frame = await conn.nextMessage();
+        assert.equal(frame.type, "github-delivery");
+        assert.equal(frame.repository, "acme/app");
+      } finally {
+        await conn.close();
+      }
+    });
+  });
 });

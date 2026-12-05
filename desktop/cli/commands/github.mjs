@@ -34,7 +34,7 @@ export const githubCommands = {
                     i.accountType || "-",
                     String(i.repos?.length ?? 0),
                     i.installerLogin || "-",
-                    i.expired ? "expired (run `botkins github install`)" : i.expiresAt ? `expires ${new Date(i.expiresAt).toISOString().slice(0, 10)}` : "active",
+                    i.suspended ? "suspended" : "active",
                   ]),
                 ),
               );

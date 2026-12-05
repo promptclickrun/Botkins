@@ -673,15 +673,9 @@ export class RelayHost {
     this.githubInstallations = installations;
   }
 
-  /** Whether this host currently holds at least one live (non-suspended, non-expired) Botkins Agent binding. */
-  hasLiveGithubBinding(now = this.timers.now()) {
-    return Array.isArray(this.githubInstallations) && this.githubInstallations.some((inst) => {
-      if (!inst || inst.suspended) return false;
-      if (inst.expired === true) return false;
-      const exp = Number(inst.expiresAt) || 0;
-      if (exp > 0 && exp <= now) return false;
-      return true;
-    });
+  /** Whether this host currently holds at least one live (non-suspended) Botkins Agent binding. Bindings don't expire by age. */
+  hasLiveGithubBinding() {
+    return Array.isArray(this.githubInstallations) && this.githubInstallations.some((inst) => inst && !inst.suspended);
   }
 
   async sendGithubSubscribe(socket = this.socket) {

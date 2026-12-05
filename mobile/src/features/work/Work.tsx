@@ -19,6 +19,7 @@ import { ago, clockTime, upcoming } from "@/state/time";
 import { BotAvatar, Button, Chip, Dot, EmptyState, Glass, Group, haptic, HoldMenu, IconButton, IconTile, Label, LiquidSegmented, Loading, Mascot, Page, radius, Row, Skeleton, space, switchColors, T, Tap, tint, useFrozenWhenHidden, useTabReady, useTheme } from "@/ui";
 import { isFinished, routineName, routineSubtitle, SplitRow, taskSubtitle } from "./bits";
 import { buildNotifyTargetView } from "./notifyTargets";
+import { workflowGithubRevokedLabel } from "@/features/workflows/github";
 import { cronLabel, scheduleLabel } from "./cron";
 import { dayWord, projectProgress, taskCounts, tasksIn, type TaskView, upNext } from "./overview";
 
@@ -125,7 +126,9 @@ function WorkflowRow({ workflow, latestRun }: { workflow: Workflow; latestRun?: 
   const canUse = useCan("today", "use");
   const canManage = useCan("today", "manage");
   const triggers = workflow.nodes.filter((n) => n.kind === "trigger").map((n) => n.triggerKind || "trigger");
-  const sub = [
+  // GitHub ended the connection this workflow listens on: say so instead of looking healthy.
+  const revokedLabel = workflowGithubRevokedLabel(workflow.githubRevoked);
+  const sub = revokedLabel ? revokedLabel + " · install again in Settings › GitHub" : [
     workflow.enabled ? `${workflow.nodes.length} steps` : "Paused",
     triggers.length ? triggers.join(", ") : undefined,
     latestRun ? `Last run: ${latestRun.status.replace("_", " ")}` : undefined,

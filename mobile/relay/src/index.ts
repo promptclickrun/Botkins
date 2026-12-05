@@ -11,7 +11,6 @@ import { HOST_GROUP_LENGTH, HOST_PROTOCOL, HOST_PROTOCOL_V3, PHONE_PROTOCOL, hex
 import { handleFeedback } from "./feedback.ts";
 import {
   GITHUB_AGENT_SLUG_DEFAULT,
-  GITHUB_BINDING_TTL_MS,
   GITHUB_CLAIM_MAX,
   GITHUB_CLAIM_TTL_MS,
   GITHUB_DELIVERY_DEDUPE_MAX,
@@ -23,7 +22,6 @@ import {
   agentAppOf,
   allowsLegacyUserTokenAuth,
   authorizeSubscribedRepos,
-  bindingTtlMsOf,
   checkGitHubWebhookRequest,
   clampPermissionsForRepoAccess,
   fetchInstallationRepos,
@@ -310,12 +308,11 @@ async function handleGitHubSetup(request: Request, env: Env, limited: boolean, n
     });
   }
 
-  const bindingTtlMs = bindingTtlMsOf(env);
   const bindRes = await router.fetch(
     new Request("https://github-router.internal/bind", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ room: verifiedState.room, installation: oauth.installation, ttlMs: bindingTtlMs }),
+      body: JSON.stringify({ room: verifiedState.room, installation: oauth.installation }),
     }),
   );
   if (!bindRes.ok) {
@@ -355,6 +352,52 @@ async function handleGitHubSetup(request: Request, env: Env, limited: boolean, n
     accountLogin: oauth.installation.accountLogin,
     repoCount: oauth.installation.repos.length,
   });
+}
+
+/** Sends each affected room its installations as they are now, so its host sees a revocation at once. */
+async function pushRoomInstallations(env: Env, rooms: readonly string[]): Promise<void> {
+  const router = env.GITHUB_ROUTER.getByName("all");
+  const appSlug = agentAppOf(env)?.appSlug || env.GITHUB_AGENT_APP_SLUG || GITHUB_AGENT_SLUG_DEFAULT;
+  for (const room of rooms) {
+    try {
+      const listRes = await router.fetch(
+        new Request("https://github-router.internal/room-installations", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ room }),
+        }),
+      );
+      if (!listRes.ok) continue;
+      const data = (await listRes.json()) as { installations?: unknown[] };
+      await env.ROOM.getByName(room).fetch(
+        new Request("https://room.internal/github-deliver", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ type: "github-installations", version: 1, appSlug, installations: data.installations ?? [] }),
+        }),
+      );
+    } catch {}
+  }
+}
+
+/**
+ * Unbinds an installation GitHub no longer serves (found lazily, when minting a token answers 404 or
+ * "suspended"), exactly as an `installation` deleted/suspend webhook would, and tells the bound hosts.
+ */
+async function revokeInstallation(env: Env, installationId: number, action: "deleted" | "suspend"): Promise<void> {
+  try {
+    const res = await env.GITHUB_ROUTER.getByName("all").fetch(
+      new Request("https://github-router.internal/installation-event", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ deliveryId: `mint-${action}-${installationId}-${Date.now()}`, event: "installation", action, installationId }),
+      }),
+    );
+    if (!res.ok) return;
+    const result = (await res.json()) as { affectedRooms?: string[] };
+    log("github_installation_revoked", { action, rooms: (result.affectedRooms ?? []).length });
+    await pushRoomInstallations(env, result.affectedRooms ?? []);
+  } catch {}
 }
 
 async function handleGitHubWebhook(request: Request, env: Env, limited: boolean, network: string): Promise<Response> {
@@ -803,11 +846,11 @@ export class GitHubRouter extends DurableObject<Env> {
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS delivery_claims (delivery_id TEXT PRIMARY KEY, room TEXT NOT NULL, until INTEGER NOT NULL)");
   }
 
-  private roomInstallations(room: string, now = Date.now()) {
+  private roomInstallations(room: string) {
     const sql = this.ctx.storage.sql;
     const rows = sql
       .exec(
-        "SELECT i.installation_id, i.account_login, i.account_type, ri.installer_login AS room_installer_login, i.installer_login AS inst_installer_login, i.repo_selection, i.suspended, i.updated_at, ri.bound_at, ri.expires_at " +
+        "SELECT i.installation_id, i.account_login, i.account_type, ri.installer_login AS room_installer_login, i.installer_login AS inst_installer_login, i.repo_selection, i.suspended, i.updated_at, ri.bound_at " +
           "FROM room_installations ri JOIN installations i ON i.installation_id = ri.installation_id " +
           "WHERE ri.room = ? AND i.suspended = 0 ORDER BY i.installation_id ASC",
         room,
@@ -816,17 +859,15 @@ export class GitHubRouter extends DurableObject<Env> {
     return rows.map((r) => {
       const id = Number(r.installation_id);
       const boundAt = Number(r.bound_at) || 0;
-      const expiresAt = Number(r.expires_at) || (boundAt ? boundAt + GITHUB_BINDING_TTL_MS : 0);
-      const expired = expiresAt <= now;
-      const repoRows = expired
-        ? []
-        : sql
-            .exec(
-              "SELECT repo, can_pull, can_push, can_admin FROM room_installation_repos WHERE room = ? AND installation_id = ? AND can_pull != 0 ORDER BY repo ASC",
-              room,
-              id,
-            )
-            .toArray();
+      // A binding lasts until GitHub says it ended (uninstall, suspension, repo or member removal). The old
+      // `expires_at` column is no longer read: rows stored with a past expiry work again with no reinstall.
+      const repoRows = sql
+        .exec(
+          "SELECT repo, can_pull, can_push, can_admin FROM room_installation_repos WHERE room = ? AND installation_id = ? AND can_pull != 0 ORDER BY repo ASC",
+          room,
+          id,
+        )
+        .toArray();
       const repoPermissions = repoRows.map((rr) => ({
         fullName: String(rr.repo),
         pull: Number(rr.can_pull) !== 0,
@@ -845,17 +886,15 @@ export class GitHubRouter extends DurableObject<Env> {
         suspended: Number(r.suspended) !== 0,
         updatedAt: Number(r.updated_at) || 0,
         boundAt,
-        expiresAt,
-        expired,
       };
     });
   }
 
   /**
-   * Resolves the active, non-expired room binding for `(room, repoLower)` strictly from `room_installation_repos`
+   * Resolves the active room binding for `(room, repoLower)` strictly from `room_installation_repos`
    * (never from `installation_repos` or `repo_selection = 'all'`). Returns `{ installationId, canWrite }` or `null`.
    */
-  private roomBoundAccessForRepo(room: string, repoLower: string, now = Date.now()): { installationId: number; canWrite: boolean } | null {
+  private roomBoundAccessForRepo(room: string, repoLower: string): { installationId: number; canWrite: boolean } | null {
     const sql = this.ctx.storage.sql;
     const rows = sql
       .exec(
@@ -863,11 +902,10 @@ export class GitHubRouter extends DurableObject<Env> {
           "FROM room_installations ri " +
           "JOIN installations i ON i.installation_id = ri.installation_id " +
           "JOIN room_installation_repos rir ON rir.room = ri.room AND rir.installation_id = ri.installation_id AND rir.repo = ? " +
-          "WHERE ri.room = ? AND i.suspended = 0 AND ri.expires_at > ? AND rir.can_pull != 0 " +
+          "WHERE ri.room = ? AND i.suspended = 0 AND rir.can_pull != 0 " +
           "ORDER BY (CASE WHEN rir.can_push != 0 OR rir.can_admin != 0 THEN 0 ELSE 1 END), ri.installation_id ASC",
         repoLower,
         room,
-        now,
       )
       .toArray();
     if (!rows.length) return null;
@@ -878,11 +916,11 @@ export class GitHubRouter extends DurableObject<Env> {
     };
   }
 
-  private pruneRoomSubscriptions(room: string, now = Date.now()): void {
+  private pruneRoomSubscriptions(room: string, _now = Date.now()): void {
     const sql = this.ctx.storage.sql;
     const subRows = sql.exec("SELECT repo FROM subs WHERE room = ?", room).toArray();
     for (const sr of subRows) {
-      if (this.roomBoundAccessForRepo(room, String(sr.repo), now) === null) {
+      if (this.roomBoundAccessForRepo(room, String(sr.repo)) === null) {
         sql.exec("DELETE FROM subs WHERE room = ? AND repo = ?", room, String(sr.repo));
       }
     }
@@ -916,7 +954,6 @@ export class GitHubRouter extends DurableObject<Env> {
     if (url.pathname === "/bind" && request.method === "POST") {
       const body = (await request.json()) as {
         room?: string;
-        ttlMs?: number;
         installation?: {
           installationId: number;
           accountLogin?: string;
@@ -939,10 +976,6 @@ export class GitHubRouter extends DurableObject<Env> {
       const repoSelection = inst?.repositorySelection === "all" ? "all" : "selected";
       const suspended = inst?.suspended ? 1 : 0;
       const updatedAt = Number(inst?.updatedAt) || now;
-      const ttlMs = typeof body.ttlMs === "number" && Number.isSafeInteger(body.ttlMs) && body.ttlMs > 0
-        ? body.ttlMs
-        : GITHUB_BINDING_TTL_MS;
-      const expiresAt = now + ttlMs;
 
       // Upsert installation-level metadata without ever wiping installation_repos from one user's narrower view.
       sql.exec(
@@ -966,14 +999,14 @@ export class GitHubRouter extends DurableObject<Env> {
             (Array.isArray(inst?.repos) ? inst!.repos : []).map((r) => ({ fullName: r, pull: true, push: false, admin: false })),
           );
 
-      // Store per-room binding metadata (installer login + expiry) and replace ONLY this room's repo set.
+      // Store per-room binding metadata (installer login) and replace ONLY this room's repo set.
+      // `expires_at` is kept as a column only for old rows; it is no longer written or read.
       sql.exec(
-        "INSERT OR REPLACE INTO room_installations (room, installation_id, installer_login, bound_at, expires_at) VALUES (?, ?, ?, ?, ?)",
+        "INSERT OR REPLACE INTO room_installations (room, installation_id, installer_login, bound_at, expires_at) VALUES (?, ?, ?, ?, 0)",
         room,
         installationId,
         installerLogin,
         now,
-        expiresAt,
       );
       sql.exec("DELETE FROM room_installation_repos WHERE room = ? AND installation_id = ?", room, installationId);
       for (const entry of normalizedPerms) {
@@ -993,7 +1026,7 @@ export class GitHubRouter extends DurableObject<Env> {
       // Drop any existing subscriptions for this room that are no longer in this room's verified repo set.
       this.pruneRoomSubscriptions(room, now);
       await this.armAlarm();
-      return Response.json({ ok: true, expiresAt });
+      return Response.json({ ok: true });
     }
 
     if (url.pathname === "/unbind" && request.method === "POST") {
@@ -1009,14 +1042,14 @@ export class GitHubRouter extends DurableObject<Env> {
         sql.exec("DELETE FROM installation_repos WHERE installation_id = ?", installationId);
         sql.exec("DELETE FROM installations WHERE installation_id = ?", installationId);
       }
-      return Response.json({ ok: true, installations: this.roomInstallations(room, now) });
+      return Response.json({ ok: true, installations: this.roomInstallations(room) });
     }
 
     if (url.pathname === "/room-installations" && request.method === "POST") {
       const body = (await request.json()) as { room?: string };
       const room = typeof body.room === "string" && ROOM_NAME.test(body.room) ? body.room : "";
       if (!room) return plain("Bad request", 400);
-      return Response.json({ installations: this.roomInstallations(room, now) });
+      return Response.json({ installations: this.roomInstallations(room) });
     }
 
     if (url.pathname === "/resolve-installation" && request.method === "POST") {
@@ -1024,7 +1057,7 @@ export class GitHubRouter extends DurableObject<Env> {
       const room = typeof body.room === "string" && ROOM_NAME.test(body.room) ? body.room : "";
       const repo = typeof body.repo === "string" ? body.repo.trim().toLowerCase() : "";
       if (!room || !repo) return plain("Bad request", 400);
-      const access = this.roomBoundAccessForRepo(room, repo, now);
+      const access = this.roomBoundAccessForRepo(room, repo);
       return Response.json({
         installationId: access?.installationId ?? null,
         canWrite: access?.canWrite ?? false,
@@ -1106,7 +1139,7 @@ export class GitHubRouter extends DurableObject<Env> {
             sql.exec("DELETE FROM installation_repos WHERE installation_id = ? AND repo = ?", installationId, lower);
             sql.exec("DELETE FROM room_installation_repos WHERE installation_id = ? AND repo = ?", installationId, lower);
             for (const room of affectedRooms) {
-              if (this.roomBoundAccessForRepo(room, lower, now) === null) {
+              if (this.roomBoundAccessForRepo(room, lower) === null) {
                 sql.exec("DELETE FROM subs WHERE room = ? AND repo = ?", room, lower);
               }
             }
@@ -1151,7 +1184,7 @@ export class GitHubRouter extends DurableObject<Env> {
         return Response.json({ duplicate: false, affectedRooms: [] });
       }
 
-      // Expire matching room bindings for the removed member (forcing re-auth if they still have other access).
+      // Unbind matching room bindings for the removed member (they set up again if they still have other access).
       const matchingRows = installationId !== null
         ? sql
             .exec(
@@ -1179,7 +1212,7 @@ export class GitHubRouter extends DurableObject<Env> {
         const instId = Number(row.installation_id);
         affectedSet.add(room);
         sql.exec("DELETE FROM room_installation_repos WHERE room = ? AND installation_id = ?", room, instId);
-        sql.exec("UPDATE room_installations SET expires_at = ? WHERE room = ? AND installation_id = ?", now - 1, room, instId);
+        sql.exec("DELETE FROM room_installations WHERE room = ? AND installation_id = ?", room, instId);
         this.pruneRoomSubscriptions(room, now);
       }
 
@@ -1218,7 +1251,7 @@ export class GitHubRouter extends DurableObject<Env> {
       const denied: string[] = [];
       for (const repo of repos) {
         const lower = repo.toLowerCase();
-        if (this.roomBoundAccessForRepo(room, lower, now) !== null) allowed.push(lower);
+        if (this.roomBoundAccessForRepo(room, lower) !== null) allowed.push(lower);
         else denied.push(lower);
       }
       allowed.sort();
@@ -1287,17 +1320,16 @@ export class GitHubRouter extends DurableObject<Env> {
       sql.exec("DELETE FROM subs WHERE until <= ?", now);
       let rows: Array<Record<string, unknown>> = [];
       if (installationId !== null) {
-        // Strict per-room installation routing: ONLY rooms whose active, non-expired binding for
+        // Strict per-room installation routing: ONLY rooms whose active binding for
         // `payload.installation.id` explicitly includes `repo` (from their own OAuth verification) AND subscribed.
         rows = sql
           .exec(
             "SELECT DISTINCT s.room FROM subs s " +
-              "JOIN room_installations ri ON ri.room = s.room AND ri.installation_id = ? AND ri.expires_at > ? " +
+              "JOIN room_installations ri ON ri.room = s.room AND ri.installation_id = ? " +
               "JOIN installations i ON i.installation_id = ri.installation_id AND i.suspended = 0 " +
               "JOIN room_installation_repos rir ON rir.room = s.room AND rir.installation_id = ri.installation_id AND rir.repo = s.repo AND rir.can_pull != 0 " +
               "WHERE s.repo = ? AND s.until > ?",
             installationId,
-            now,
             repo,
             now,
           )
@@ -1606,6 +1638,11 @@ export class Room extends DurableObject<Env> {
       if (!minted.ok) {
         log("github_token", { status: minted.status, error: minted.error });
         sendText(ws, JSON.stringify({ type: "github-token-result", requestId: checked.requestId, ok: false, error: minted.error }));
+        // GitHub says the installation is gone or suspended (a webhook may have been missed): unbind it
+        // everywhere, as the webhook would have, and tell every bound host.
+        if (minted.error === "installation_gone" || minted.error === "installation_suspended") {
+          await revokeInstallation(this.env, installationId, minted.error === "installation_gone" ? "deleted" : "suspend");
+        }
         return;
       }
       log("github_token", { status: 201 });

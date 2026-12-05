@@ -2211,8 +2211,6 @@ export type GithubAgentInstallation = {
   suspended: boolean;
   updatedAt: number;
   boundAt?: number;
-  expiresAt?: number;
-  expired?: boolean;
   manageUrl?: string;
 };
 
@@ -2231,7 +2229,10 @@ export type GithubAgentStatus = {
   mentionHandle: string;
   relayConnected: boolean;
   eventsOn: boolean;
+  /** True only when an installation is suspended or GitHub ended a binding ("revoked"). Bindings don't expire by age. */
   hasExpiredBindings?: boolean;
+  /** Bindings GitHub ended (uninstall, suspension, member removal), until the installation is bound again. */
+  revoked?: GithubAgentRevoked[];
   relayUserTokenFallback?: boolean;
   installations: GithubAgentInstallation[];
   repos: GithubAgentRepoConfig[];
@@ -2243,6 +2244,14 @@ export type GithubAgentStatus = {
     receivedAt: string;
   } | null;
   manageAppUrl: string;
+};
+
+export type GithubAgentRevoked = {
+  installationId: number;
+  accountLogin: string;
+  reason: "removed" | "suspended";
+  repos: string[];
+  at: number;
 };
 
 export type GithubAgentInstallUrl = {
@@ -2281,6 +2290,8 @@ export type Workflow = {
   createdAt: number;
   updatedAt: number;
   lastRunAt?: number | null;
+  /** Set when GitHub ended the binding this workflow's GitHub trigger rides on. */
+  githubRevoked?: { installationId: number; accountLogin: string; reason: "removed" | "suspended" };
 };
 export type WorkflowGithubUncertainInfo = {
   nodeId?: string;
