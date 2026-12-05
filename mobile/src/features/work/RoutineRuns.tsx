@@ -28,7 +28,7 @@ import {
   type RoutineRunRow,
   type RunFilter,
   type RunTone,
-} from "./routineRuns";
+} from "./runsModel";
 
 const DOT_TONE: Record<RunTone, Tone> = { working: "info", ok: "success", quiet: "neutral", warning: "warning", failed: "danger" };
 
