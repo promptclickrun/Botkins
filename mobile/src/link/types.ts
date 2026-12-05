@@ -3512,7 +3512,7 @@ export type Calls = {
   /** Revokes one standing credential grant. */
   "link.credentials.revokeGrant"(id: string): boolean;
   /** Lists recent credential use audit entries (never values). */
-  "link.credentials.audit"(options?: { limit?: number }): CredentialAuditEntry[];
+  "link.credentials.audit"(options?: { limit?: number; botId?: string; credentialId?: string }): CredentialAuditEntry[];
   /** Stripe Link Agent Wallet connection status, spend limits, and verification status (never tokens). */
   linkWalletStatus(options?: { refresh?: boolean }): LinkWalletStatus;
   /** Start Link OAuth device-flow sign-in (returns public URL + user_code only). */
