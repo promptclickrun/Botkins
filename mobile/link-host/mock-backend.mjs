@@ -1533,7 +1533,7 @@ export class MockBackend {
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
     this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "self-improvement-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
-    this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1");
+    this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1");
     // "project-jobs-v1": BOTKINS_DEV_JOBS=off is a computer from before jobs.
     if (process.env.BOTKINS_DEV_JOBS !== "off") this.capabilities.push("project-jobs-v1");
     if (this.timeline) this.capabilities.push("turn-timeline-v1");
@@ -1809,7 +1809,24 @@ export class MockBackend {
         ],
       }));
     }
+    // Subagents and teammate workers of the last day ("child-work-v1"), from the runs' helpers as the computer makes it.
+    this.state.childWork = this.childWorkRows();
     return this.state.chats.some(c => c.savedForks) ? { ...this.state, chats: this.state.chats.map(visibleChat) } : this.state;
+  }
+  childWorkRows() {
+    const status = { Running: "running", Done: "done", Failed: "failed", Stopped: "stopped" };
+    return this.state.runs.flatMap((run) => (run.agents ?? []).map((agent) => {
+      const steps = (run.steps ?? []).filter((step) => step.agentId === agent.id);
+      const last = steps.at(-1);
+      return { id: agent.id, kind: "subagent", label: agent.name, chatId: run.chatId, runId: run.id, botId: this.state.chats.find((chat) => chat.id === run.chatId)?.botId, status: status[agent.status] ?? "running", started: agent.started, ...(agent.finished && { finished: agent.finished }), ...(last && { latest: { id: last.id, label: last.label ?? last.name, status: last.status } }), steps: steps.length, ...(agent.stoppable && { stoppable: true }) };
+    })).filter((row) => row.status === "running" || (row.finished ?? row.started) > now() - 86_400_000);
+  }
+  childWorkDetail(chatId, id) {
+    const run = this.state.runs.find((one) => one.chatId === chatId && one.agents?.some((agent) => agent.id === id));
+    const row = this.childWorkRows().find((one) => one.id === id && one.chatId === chatId);
+    if (!run || !row) return null;
+    const agent = run.agents.find((one) => one.id === id);
+    return { ...row, ...(agent.prompt && { prompt: agent.prompt }), ...(agent.result && { result: agent.result }), log: (run.steps ?? []).filter((step) => step.agentId === id).map((step) => ({ id: step.id, label: step.label ?? step.name, status: step.status })) };
   }
   /**
    * What a live voice may know of the bot and the person (server.mjs `liveNotes`): the person's
@@ -3332,6 +3349,10 @@ export class MockBackend {
         this.state.panels.push({ ...(spaceId && { spaceId }), ...(chat.createdBy && { createdBy: chat.createdBy }), id: "panel-" + randomUUID().slice(0, 8), key: randomUUID().slice(0, 8), botId: chat.botId, chatId: id, title: clip(what.split("\n")[0], 40), hidden: false, size: "small", revision: 1, updatedAt: now(), routine: null, blocks: [{ type: "markdown", text: "A made-up panel for: " + what }], asks: ["Add last week's numbers", "Make it a chart"] });
       }
       this.turn(chat, run, prompt).catch((error) => console.error(error));
+    },
+    // One subagent or teammate worker in full ("child-work-v1").
+    childWorkDetail(chatId, id) {
+      return this.childWorkDetail(chatId, id);
     },
     // One helper or background command of the chat's turn ("stop-helper-v1"): a helper's id is the
     // id of the step that started it. It ends Stopped and can't be stopped again.

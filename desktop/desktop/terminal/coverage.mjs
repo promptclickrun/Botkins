@@ -89,6 +89,8 @@ export const WORKSPACE = {
   ...each("createChat send stop respond", cmd("chat")),
   // One helper or background command of a turn, stopped alone: `chats stop-helper` lists them and stops one.
   stopHelper: cmd("chats stop-helper"),
+  // A subagent or teammate worker in full ("child-work-v1"). `workers stop` stops one through stopHelper.
+  childWorkDetail: cmd("workers show"),
   // (A side question is a person's act in a chat, which the phone has as /btw: it gets a command with the chat commands.)
   mainChat: cmd("chat"),
   changeMainFork: cmd("chats switch-fork"),
@@ -663,6 +665,7 @@ export const CHANGES = {
   "chats.unqueue": (args, value) => value?.id,
   "chats.sendNow": (args, value) => value?.id,
   "chats.stopHelper": (args, value) => value?.id,
+  "workers.stop": (args, value) => value?.id,
   "chats.sections.add": (args, value) => value?.name,
   "chats.sections.rename": (args, value) => value?.id,
   "chats.sections.delete": (args, value) => value?.id,
@@ -904,7 +907,7 @@ export const READS = ["interactions.list", "skills.review", "chat.scriptCommand"
 // The reads of the rest of the workspace, one line for each area (each area's builder writes only its own line).
 export const MORE_READS = {
   bots: ["bots.flags", "bots.proactive", "bots.memory", "bots.learning", "bots.sections", "bots.sections.get", "bots.importable", "bots.import.preview", "bots.export", "bots.importFile.preview", "templates.list", "templates.get", "templates.import.preview", "templates.browse", "templates.market"],
-  chats: ["chats.list", "chats.get", "chats.search", "chats.queue", "chats.helpers", "chats.mentions", "chats.aside", "chats.sections", "chats.projectLook", "chats.messages", "chats.export"], // (`chats.aside` asks the chat's model a question that the chat does not keep.)
+  chats: ["chats.list", "chats.get", "chats.search", "chats.queue", "chats.helpers", "chats.mentions", "chats.aside", "chats.sections", "chats.projectLook", "chats.messages", "chats.export", "workers.list", "workers.show"], // (`chats.aside` asks the chat's model a question that the chat does not keep.)
   routines: ["routines.get", "routines.runs", "routines.review", "routines.when", "routines.schedules", "workflows.list", "workflows.export", "workflows.deliveries", "github.status", "github.installUrl"],
   projects: ["projects.list", "projects.get", "projects.artifacts", "projects.changes", "projects.diff", "jobs.list", "jobs.setup", "jobs.status", "todos.list", "todos.get", "tasks.list", "tasks.get", "notes.list", "notes.get", "artifacts.list", "artifacts.read", "artifacts.resolve"],
   wiki: ["wiki.tree", "wiki.find", "wiki.page", "wiki.search", "wiki.history", "wiki.version", "wiki.exportPlan"],

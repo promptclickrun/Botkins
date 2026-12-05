@@ -26,6 +26,7 @@ export const MAX_PARALLEL = 8;
 const TASK_MAX = 16000;
 const RESULT_MAX = 32000;
 const LABEL_MAX = 80;
+const modelName = (model) => (model?.model ? (model.provider ? model.provider + "/" : "") + model.model : undefined);
 const idsSchema = { type: "array", items: { type: "string" }, description: "Select these subagent IDs instead of one id." };
 /** Refuses a field the tool doesn't take, and names the ones it does, so a model can call again correctly. */
 function only(tool, args, fields) {
@@ -319,7 +320,7 @@ export class Subagents {
       },
     });
     const agent = run.agents.find((a) => a.id === id);
-    Object.assign(agent, { childWork: true, stoppable: true });
+    Object.assign(agent, { childWork: true, stoppable: true, model: record.model ?? modelName(this.ws.effectiveModel(chat)) });
     task = this.ws.childWork.begin(chat, run, task, id, "Subagent", spec.label);
     this.ws.notify();
 

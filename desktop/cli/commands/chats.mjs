@@ -123,7 +123,63 @@ const sections = {
   },
 };
 
+const WORKER = "Name the worker by its id, or the start of it (`botkins workers list` shows them).";
+const workerState = { running: "running", waiting: "waiting on you", done: "done", failed: "failed", stopped: "stopped" };
+const elapsed = (child) => {
+  const seconds = Math.max(0, Math.round(((child.finished ?? Date.now()) - child.started) / 1000));
+  return seconds < 60 ? seconds + "s" : seconds < 3600 ? Math.floor(seconds / 60) + "m " + (seconds % 60) + "s" : Math.floor(seconds / 3600) + "h " + Math.floor((seconds % 3600) / 60) + "m";
+};
+/** One worker in full, as a few lines and then its steps and its result. */
+const workerText = (child) =>
+  [
+    safe(child.label) + "   " + child.id,
+    "Kind: " + child.kind + (child.host ? " on " + safe(child.host) : ""),
+    "Status: " + (workerState[child.status] ?? child.status) + " (" + elapsed(child) + ")",
+    child.model ? "Model: " + safe(child.model) : null,
+    "Chat: " + child.chatId,
+    child.detail ? "Detail: " + safe(child.detail) : null,
+    child.prompt ? "\nTask:\n" + safe(child.prompt) : null,
+    child.log?.length ? "\nSteps:\n" + child.log.map((step) => "  " + safe(step.status ?? "") + "  " + safe(step.label)).join("\n") : null,
+    child.result ? "\nResult:\n" + safe(child.result) : null,
+  ]
+    .filter((line) => line !== null)
+    .join("\n");
+
+const workers = {
+  summary: "See and stop subagents and teammate workers",
+  details: "A bot's subagents (subagent_run) and the teammates it asks (ask_teammate) can keep working after the bot's reply. These commands list the ones that run now or ended in the last day, show one in full, and stop one.",
+  commands: {
+    list: {
+      summary: "List the workers that run now or ended lately",
+      usage: "botkins workers list [--chat <chat>]",
+      options: { chat: { type: "string", value: "chat", about: "Only the workers of this chat" } },
+      async run(context) {
+        if (context.args.length) throw usage("Give no words. Use --chat to see one chat's workers.");
+        context.print(await context.client.call("workers.list", context.options.chat ?? null), (list) =>
+          list.length ? table(["ID", "KIND", "STATUS", "TIME", "LABEL", "LATEST"], list.map((child) => [child.id, child.kind, workerState[child.status] ?? child.status, elapsed(child), safe(child.label), safe(child.latest?.label ?? child.intent ?? "")])) : "No subagent or teammate worker ran lately.",
+        );
+      },
+    },
+    show: {
+      summary: "Show one worker: its task, its steps and its result",
+      usage: "botkins workers show <id>",
+      async run(context) {
+        context.print(await context.client.call("workers.show", one(context, WORKER)), workerText);
+      },
+    },
+    stop: {
+      summary: "Stop a worker that runs",
+      usage: "botkins workers stop <id>",
+      details: "Only that worker stops. The chat that started it goes on, and the bot hears that it was stopped.",
+      async run(context) {
+        context.print(await context.client.call("workers.stop", one(context, WORKER)), (done) => "Stopped " + safe(done.label) + " (" + done.id + ").");
+      },
+    },
+  },
+};
+
 export const chatsCommands = {
+  workers,
   chats: {
     summary: "Manage chats: rename, fork, delete, group chats, waiting messages and sections",
     details: "To talk to a bot, use `botkins chat`. A chat is named by its id, or by its title: all of it, or the start of it when only one chat starts so. `botkins chats list` shows both.",

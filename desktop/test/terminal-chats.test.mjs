@@ -395,6 +395,34 @@ test("one helper of a turn is listed and stopped alone, and the log has the chat
   assert.equal(typeof handlers.stopHelper, "function");
 });
 
+test("workers: list, show and stop a subagent or teammate worker; the log has the worker's id", { skip }, async (t) => {
+  const { botkins, client, chatWith, workspace } = await service(t);
+  await client.call("bots.add", { name: "Nova" });
+  const chat = await chatWith("Nova", "Plan", ["ask", "answer"]);
+  assert.match((await botkins(["workers", "list"])).out, /No subagent or teammate worker ran lately\./);
+  const now = Date.now();
+  workspace.state.runs.unshift({ id: "run-w", chatId: chat, time: now, status: "Done", agents: [{ id: "sub-abc", name: "Repo scan\u202e", status: "Running", started: now - 5000, stoppable: true, childWork: true, prompt: "Scan it" }, { id: "sub-old", name: "Old", status: "Done", started: now - 9000, finished: now - 8000, result: "Fine" }], steps: [{ id: "s1", agentId: "sub-abc", label: "Read README.md", status: "Running" }] });
+  const listed = (await botkins(["workers", "list", "--json"])).json();
+  assert.deepEqual(listed.map((row) => [row.id, row.status]), [["sub-abc", "running"], ["sub-old", "done"]]);
+  assert.match((await botkins(["workers", "list"])).out, /^ID +KIND +STATUS +TIME +LABEL +LATEST\nsub-abc +subagent +running +\d+s +Repo scan\\u\{202e\} +Read README\.md\n/, "a label is made safe");
+  assert.equal((await botkins(["workers", "list", "--chat", "Plan", "--json"])).json().length, 2);
+  const shown = await botkins(["workers", "show", "sub-o"]);
+  assert.match(shown.out, /^Old   sub-old\n/);
+  assert.match(shown.out, /\nResult:\nFine/);
+  assert.equal((await botkins(["workers", "show", "sub-"])).exit, 1, "two ids start so");
+  const stopped = [];
+  workspace.stopHelper = async (id, helper) => void stopped.push([id, helper]);
+  assert.match((await botkins(["workers", "stop", "sub-abc"])).out, /^Stopped Repo scan/);
+  assert.deepEqual(stopped, [[chat, "sub-abc"]]);
+  const ended = await botkins(["workers", "stop", "sub-old"]);
+  assert.equal(ended.exit, 1);
+  assert.match(ended.err, /already ended/);
+  assert.equal((await botkins(["workers", "stop"])).exit, 2);
+  const lines = (await client.call("logs.read", { tail: 400 })).entries.map((entry) => entry.text).filter((text) => text.includes("Changed from the command line: workers."));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /workers\.stop sub-abc$/);
+});
+
 test("sections: add, rename, order, set a chat, delete; read through the window's own calls", { skip }, async (t) => {
   const { botkins, client, chatWith, changes, everything } = await service(t);
   await client.call("bots.add", { name: "Nova" });

@@ -152,6 +152,8 @@ export function baseParts(state, info, looks = {}, link = {}) {
       ...(link.typing && typeof link.typing === "object" && Object.keys(link.typing).length > 0 && { typing: link.typing }),
     },
     runs: (state.runs ?? []).slice(0, RUN_LIST).map(runSummary),
+    // Subagents and teammate workers that run now or ended lately ("child-work-v1"). An app without the list sends none.
+    ...(Array.isArray(state.childWork) && { childWork: state.childWork }),
     panels: state.panels ?? [],
     board: state.board ?? [],
     tasks: state.tasks ?? [],

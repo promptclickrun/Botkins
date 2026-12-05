@@ -193,6 +193,8 @@ export function snapshotOf(parts, own = {}) {
     typing: live.typing ?? {},
     queued: live.queued ?? {},
     requests: live.requests ?? [],
+    // Subagents and teammate workers ("child-work-v1"). A host without the list sends none.
+    ...(Array.isArray(parts.childWork) && { childWork: parts.childWork }),
     panels: parts.panels ?? [],
     board: parts.board ?? [],
     // The spaces the paired person can open, in their order ("spaces-v1"). A host without Spaces

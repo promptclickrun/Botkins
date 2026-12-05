@@ -2343,6 +2343,43 @@ export type WorkflowRun = {
   pendingApproval?: { nodeId: string; label: string; message: string; noteField?: string | null } | null;
 };
 
+/**
+ * A subagent or teammate worker that runs now or ended lately ("child-work-v1"): one row in Activity,
+ * and a child of its parent chat in Threads. `chatId` is the chat that started it. Stop it with
+ * `stopHelper(chatId, id)` while `stoppable`; open it with `childWorkDetail(chatId, id)`.
+ */
+export type ChildWork = {
+  id: string;
+  kind: "subagent" | "teammate" | "helper";
+  label: string;
+  chatId: string;
+  runId: string;
+  forkId?: string;
+  taskId?: string;
+  /** The bot of the parent chat. */
+  botId?: string;
+  /** A teammate worker's own bot. */
+  workerBotId?: string;
+  /** A teammate on another computer: that computer's name. */
+  host?: string;
+  /** "provider/model", when the computer knows it. */
+  model?: string;
+  /** `waiting` means it waits on a request the person has to answer. */
+  status: "running" | "waiting" | "done" | "failed" | "stopped";
+  started: number;
+  finished?: number;
+  intent?: string;
+  latest?: ChildWorkStep;
+  /** How many steps it took. */
+  steps: number;
+  /** Why it failed or stopped. */
+  detail?: string;
+  stoppable?: boolean;
+};
+export type ChildWorkStep = { id: string; label: string; status?: string; started?: number; finished?: number };
+/** One worker in full, for its Open view. A step's tool text comes from `stepDetail` with the row's `runId`. */
+export type ChildWorkDetail = ChildWork & { prompt?: string; result?: string; log: ChildWorkStep[] };
+
 export type Parts = {
   meta: Meta;
   settings: Preferences;
@@ -2353,6 +2390,8 @@ export type Parts = {
   chats: ChatSummary[];
   live: Live;
   runs: RunSummary[];
+  /** Subagents and teammate workers that run now or ended lately ("child-work-v1"). A computer without the list sends none. */
+  childWork?: ChildWork[];
   panels: Panel[];
   /** Owner devices, "spaces-v1": every panel that has a project, in whichever space it is. A project's "Spaces and panels" is drawn from it. */
   projectPanels?: PanelView[];
@@ -3078,6 +3117,8 @@ export type Calls = {
   stop(chatId: string): void;
   /** Stops one helper or background command of the chat's turn, by its id (a helper's id is the id of the step that started it). "stop-helper-v1". */
   stopHelper(chatId: string, id: string): void;
+  /** One subagent or teammate worker in full, or null when it is gone ("child-work-v1"). */
+  childWorkDetail(chatId: string, id: string): ChildWorkDetail | null;
   unqueue(chatId: string, itemId: string): void;
   sendNow(chatId: string, itemId: string): void;
   retry(runId: string): void;

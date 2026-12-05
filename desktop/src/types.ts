@@ -1186,6 +1186,43 @@ export type TeamPerson = {
   /** Their own picture ("people-avatars-v1"): a data URL of a square JPEG or PNG, set by them alone. */
   avatar?: string;
 };
+/**
+ * A subagent or teammate worker that runs now or ended lately ("child-work-v1"): one row in Activity,
+ * and a child of its parent chat in Threads. `chatId` is the chat that started it. Stop it with
+ * `stopHelper(chatId, id)` while `stoppable`; open it with `childWorkDetail(chatId, id)`.
+ */
+export type ChildWork = {
+  id: string;
+  kind: "subagent" | "teammate" | "helper";
+  label: string;
+  chatId: string;
+  runId: string;
+  forkId?: string;
+  taskId?: string;
+  /** The bot of the parent chat. */
+  botId?: string;
+  /** A teammate worker's own bot. */
+  workerBotId?: string;
+  /** A teammate on another computer: that computer's name. */
+  host?: string;
+  /** "provider/model", when the computer knows it. */
+  model?: string;
+  /** `waiting` means it waits on a request the person has to answer. */
+  status: "running" | "waiting" | "done" | "failed" | "stopped";
+  started: number;
+  finished?: number;
+  intent?: string;
+  latest?: ChildWorkStep;
+  /** How many steps it took. */
+  steps: number;
+  /** Why it failed or stopped. */
+  detail?: string;
+  stoppable?: boolean;
+};
+export type ChildWorkStep = { id: string; label: string; status?: string; started?: number; finished?: number };
+/** One worker in full, for its Open view. A step's tool text comes from `stepDetail` with the row's `runId`. */
+export type ChildWorkDetail = ChildWork & { prompt?: string; result?: string; log: ChildWorkStep[] };
+
 export type OwnerTeam = { name: string; roles: TeamRole[]; groups: TeamGroup[]; members: TeamMember[]; invites: TeamInvite[]; requests: TeamRequest[]; /** With "team-people-v1": the owner first, then each member. */ people?: TeamPerson[]; /** With "spaces-v1": members may share spaces by link. */ linkSharing?: boolean };
 export type MemberTeam = {
   me: {
@@ -1610,6 +1647,8 @@ export type State = {
   remotePhones?: Array<{ id: string; name: string; kind?: string; platform?: string; canNotify?: boolean }>;
   chats: Chat[];
   runs: Run[];
+  /** Subagents and teammate workers that run now or ended lately ("child-work-v1"). A computer without the list sends none. */
+  childWork?: ChildWork[];
   panels: Panel[];
   streams: Record<string, string>;
   intents: Record<string, string>;
@@ -2504,6 +2543,8 @@ declare global {
       stop(id: string): Promise<void>;
       /** Stops one helper or background command of the chat's turn, by its id (a helper's id is the id of the step that started it). "stop-helper-v1". */
       stopHelper(chatId: string, id: string): Promise<void>;
+      /** One subagent or teammate worker in full, or null when it is gone ("child-work-v1"). */
+      childWorkDetail?(chatId: string, id: string): Promise<ChildWorkDetail | null>;
       /** On-demand step input/output when loaded lazily from the SQLite store. */
       stepDetail?(chatId: string, runId: string, stepId: string): Promise<{ input?: string; output?: string } | null>;
       /** The account behind one model provider. Without an id, the default provider (GitHub Copilot). */

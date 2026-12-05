@@ -450,6 +450,7 @@ for (const name of [
   "send",
   "stop",
   "stopHelper",
+  "childWorkDetail",
   "stepDetail",
   "warmChat",
   "recordVoiceLine",

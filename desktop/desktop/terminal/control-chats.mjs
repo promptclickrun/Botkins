@@ -53,6 +53,15 @@ export function chatsApi({ workspace, handlers, bot }) {
     return byId ?? pick(state().chats.filter((entry) => !entry.temporary), ref, { what: "chat", see: "botkins chats list", name: (entry) => entry.title });
   };
   const lookup = (ref) => pick(state().projects ?? [], ref, { what: "project" });
+  /** A worker by its id, or the start of it when only one id starts so (`botkins workers list` shows them). */
+  const worker = (ref) => {
+    const wanted = typeof ref === "string" ? ref.trim() : "";
+    const list = workspace.snapshot().childWork ?? [];
+    const found = list.filter((child) => child.id === wanted);
+    const matches = found.length ? found : wanted ? list.filter((child) => child.id.startsWith(wanted)) : [];
+    if (matches.length === 1) return matches[0];
+    throw new ControlError(matches.length ? "More than one worker starts with " + JSON.stringify(wanted) + ". Give more of its id." : "No subagent or teammate worker has that id. `botkins workers list` shows them.", "NOT_FOUND");
+  };
   /** The project and the mode that a `chats.project` call asks for, checked: `{ project, mode }`. */
   const aimOf = (found, options) => {
     const { project: to, none, mode } = options && typeof options === "object" && !Array.isArray(options) ? options : {};
@@ -354,6 +363,23 @@ export function chatsApi({ workspace, handlers, bot }) {
       const item = text(id, 1024, "the id of a helper or command (`botkins chats stop-helper " + found.id + "` lists them)");
       await handlers.stopHelper(found.id, item);
       return { id: found.id, title: found.title, item, stopped: true };
+    },
+    /** Every subagent and teammate worker that runs now or ended lately ("child-work-v1"), newest first. `chat` keeps one chat's. */
+    "workers.list"([ref] = []) {
+      const list = workspace.snapshot().childWork ?? [];
+      return ref === undefined || ref === null ? list : list.filter((child) => child.chatId === chat(ref).id);
+    },
+    /** One worker in full: its task, its steps and its result. */
+    "workers.show"([id]) {
+      const found = worker(id);
+      return handlers.childWorkDetail(found.chatId, found.id);
+    },
+    /** Stops one worker that runs. The chat it came from goes on. */
+    async "workers.stop"([id]) {
+      const found = worker(id);
+      if (found.status !== "running" && found.status !== "waiting") throw new ControlError("That worker has already ended.", "BAD_ARGUMENT");
+      await handlers.stopHelper(found.chatId, found.id);
+      return { id: found.id, label: found.label, chatId: found.chatId, stopped: true };
     },
     /** Moves a waiting message to the front and sends it now: into the turn that works, when the model takes it, or as the next turn. */
     async "chats.sendNow"([ref, item]) {
