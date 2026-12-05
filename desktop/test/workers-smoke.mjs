@@ -100,7 +100,23 @@ try {
   await page.locator(".cw-thread h2", { hasText: "Changelog draft" }).waitFor();
   await page.locator(".cw-ev", { hasText: "Draft the changelog" }).waitFor();
   await page.locator(".cw-ev", { hasText: "Read CHANGELOG.md" }).waitFor();
+  // The breadcrumb, title and line under it sit inside the head at any text size and width.
+  const inside = () => page.evaluate(() => {
+    const head = document.querySelector(".cw-thread-head").getBoundingClientRect();
+    return [".cw-crumb", ".cw-thread-title h2", ".cw-thread-sub"].every((sel) => {
+      const r = document.querySelector(sel).getBoundingClientRect();
+      return r.height > 0 && r.top >= head.top && r.bottom <= head.bottom;
+    });
+  });
+  assert.ok(await inside(), "the worker's head holds its breadcrumb at text scale 1");
   await shot("2-worker-thread");
+  await page.evaluate(() => document.documentElement.style.setProperty("--text-scale", "1.3"));
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 820));
+  await page.waitForTimeout(300);
+  assert.ok(await inside(), "the worker's head holds its breadcrumb at text scale 1.3 and 900px");
+  await shot("2b-worker-thread-text-1.3");
+  await page.evaluate(() => document.documentElement.style.removeProperty("--text-scale"));
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 820));
   await page.locator(".cw-kid", { hasText: "Ledger" }).click();
   await page.locator(".cw-thread-sub", { hasText: "Runs on Mac Studio" }).waitFor();
   await shot("3-remote-teammate");

@@ -169,7 +169,7 @@ export function WorkerThread({ state, row, back }: { state: State; row: ChildWor
   const parentName = parentBot?.name ?? "The bot";
   return (
     <section className="cw-thread" aria-label={row.label}>
-      <header className="cw-thread-head">
+      <div className="cw-thread-head" role="group" aria-label="Worker">
         <WorkerMark row={row} bots={state.bots} size={36} />
         <div className="cw-thread-title">
           <button type="button" className="cw-crumb" onClick={back}>
@@ -189,7 +189,7 @@ export function WorkerThread({ state, row, back }: { state: State; row: ChildWor
             {stopping === row.id ? "Stopping…" : "Stop"}
           </button>
         )}
-      </header>
+      </div>
       {error && <p role="alert" className="cw-error">{error}</p>}
       <ol className="cw-log">
         {detail?.prompt && (

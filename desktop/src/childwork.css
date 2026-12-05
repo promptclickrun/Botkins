@@ -122,9 +122,9 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  /* The app's top bar rule gives every <header> 52px; this one grows with its breadcrumb. */
-  height: auto;
-  justify-content: flex-start;
+  /* A div, not a <header>: the app gives every <header> a fixed 52px top bar (style.css). This one
+     grows with its breadcrumb, its title and the text size. */
+  min-height: 72px;
   padding: 14px 22px;
   border-bottom: 1px solid var(--line);
   flex: none;
