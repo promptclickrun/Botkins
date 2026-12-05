@@ -1192,8 +1192,9 @@ export type Preferences = {
   providers?: Record<string, { enabled: boolean }>;
   /**
    * What runs a bot's turn around the model. "copilot": one harness (the Copilot SDK) for every plan.
-   * "provider": each provider's own tool (Codex for ChatGPT, Claude Code for Claude). "pi" and "omp"
-   * run ChatGPT and Claude plans (harnesses() says whether each is installed). Missing on an older computer.
+   * "provider": each provider's own tool (Codex for ChatGPT, Claude Code for Claude). "botkins":
+   * built into Botkins, running every model and plan with no extra program. "pi" and "omp" run
+   * ChatGPT and Claude plans (harnesses() says whether each is installed). Missing on an older computer.
    */
   harness?: "botkins" | "copilot" | "provider" | "pi" | "omp";
   /** Keep prompt cache longer: on (the default), a chat's prompt cache is kept for about an hour instead of five minutes where the provider supports it. Missing on an older computer. */
