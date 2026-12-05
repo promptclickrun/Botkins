@@ -560,7 +560,7 @@ export const workspace = {
   },
   models: {
     summary: "List the models the signed-in providers offer",
-    usage: "botkins models [--default <provider/model>] [--routines <provider/model|none>] [--subagents <provider/model|none>] [--effort <level>] [--speed <off|fast|ultrafast|inherit> [--bot <bot> | --chat <id>]] [--chat <id> --model <provider/model|inherit>]",
+    usage: "botkins models [--default <provider/model>] [--routines <provider/model|none>] [--subagents <provider/model|none>] [--compaction <provider/model|none>] [--effort <level>] [--speed <off|fast|ultrafast|inherit> [--bot <bot> | --chat <id>]] [--chat <id> --model <provider/model|inherit>]",
     options: {
       model: { type: "string", value: "provider/model|inherit", about: "Set the model of the chat named by --chat" },
       speed: { type: "string", value: "mode", about: "Set fast mode. Fast and Ultrafast use your plan allowance much faster" },
