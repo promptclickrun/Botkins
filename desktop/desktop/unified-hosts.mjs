@@ -10,6 +10,15 @@
 
 export const LOCAL_HOST_ID = "local";
 export const SCOPED_PREFIX = "rh~";
+
+/**
+ * The computer Settings applies to in the unified view: the chosen remote while it is still in the view
+ * (`remotes` are `unifiedEntries()` rows, each `{ host: { id }, snapshot }`), else this computer.
+ */
+export function activeSettingsHostId(chosen, remotes = []) {
+  if (typeof chosen !== "string" || !chosen || chosen === LOCAL_HOST_ID) return LOCAL_HOST_ID;
+  return remotes.some((entry) => entry?.host?.id === chosen) ? chosen : LOCAL_HOST_ID;
+}
 export const MERGED_BUILTIN_PREFIX = "unified~builtin~";
 const MERGEABLE_BUILTINS = new Set(["today", "feed", "ideas", "goals"]);
 
