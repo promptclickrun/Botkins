@@ -357,6 +357,17 @@ button.lg-button.send-glass.stop-quiet {
   height: 32px;
 }
 
+.press-down-menu-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+
+.press-down-menu-wrap .lg-menu-card[data-phase="leaving"] {
+  opacity: 0 !important;
+  transition-duration: 0ms !important;
+  pointer-events: none;
+}
+
 /* Floating scroll-to-latest button as liquid glass */
 button.lg-button.to-latest {
   position: absolute;

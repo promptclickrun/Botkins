@@ -93,6 +93,7 @@ const taskText = (t) =>
     t.subtasks?.length ? "Parts: " + t.subtasks.map((other) => safe(other.title) + " (" + other.status + ")").join(", ") : null,
     t.problem ? "Problem: " + safeLines(t.problem) : null,
     t.details ? "Details: " + safeLines(t.details) : null,
+    t.attachments?.length ? "Attachments: " + t.attachments.map((file) => safe(file.name) + " (" + safe(file.path) + ")").join(", ") : null,
     t.result ? "Result: " + safeLines(t.result) : null,
     t.chatId ? "Chat: " + t.chatId : null,
     t.orchestrationChatId ? "Orchestration chat: " + t.orchestrationChatId : null,
@@ -502,13 +503,14 @@ export const projectsCommands = {
       },
       add: {
         summary: "Add a task or epic",
-        usage: "botkins tasks add <title>… [--kind <task|epic>] [--details <text>] [--details-file <path>] [--bot <bot>] [--orchestrator <bot>] [--review <mode>] [--priority <priority>] [--status <lane>] [--project <project>] [--parent <task>] [--after <task>]… [--yes]",
+        usage: "botkins tasks add <title>… [--kind <task|epic>] [--details <text>] [--details-file <path>] [--attach <path>]… [--bot <bot>] [--orchestrator <bot>] [--review <mode>] [--priority <priority>] [--status <lane>] [--project <project>] [--parent <task>] [--after <task>]… [--yes]",
         options: {
           ...YES,
           ...TIES,
           kind: { type: "string", value: "kind", about: "task (the default) or epic" },
-          details: { type: "string", value: "text", about: "What the task is, in more words (8000 characters at most)" },
+          details: { type: "string", value: "text", about: "What the task is, in more words (up to 100,000 characters)" },
           "details-file": { type: "string", value: "path", about: "The details from a file (\"-\" reads standard input)" },
+          attach: { type: "string", value: "path", multiple: true, about: "Attach a file (such as a plan or spec) to the task or epic (repeat for several)" },
           bot: { type: "string", value: "bot", about: "The bot that does it" },
           orchestrator: { type: "string", value: "bot", about: "The bot that orchestrates or reviews it in a dedicated chat" },
           review: { type: "string", value: "mode", about: "person, creator, bot, or auto" },
@@ -526,6 +528,7 @@ export const projectsCommands = {
             title,
             ...(o.kind !== undefined && { kind: o.kind }),
             ...(details !== undefined && { details }),
+            ...(o.attach !== undefined && { attachments: o.attach.map((file) => resolve(file)) }),
             ...(o.bot !== undefined && { bot: o.bot }),
             ...(o.orchestrator !== undefined && { orchestrator: o.orchestrator }),
             ...(o.review !== undefined && { review: o.review }),
@@ -542,7 +545,7 @@ export const projectsCommands = {
       },
       edit: {
         summary: "Change a task or epic's title, kind, details, bot, orchestrator, priority, or links",
-        usage: "botkins tasks edit <task> [--kind <task|epic>] [--title <text>] [--details <text>] [--details-file <path>] [--bot <bot>] [--no-bot] [--orchestrator <bot>] [--no-orchestrator] [--review <mode>] [--priority <priority>] [--project <project>] [--no-project] [--parent <task>] [--no-parent] [--after <task>]… [--no-after] [--yes]",
+        usage: "botkins tasks edit <task> [--kind <task|epic>] [--title <text>] [--details <text>] [--details-file <path>] [--attach <path>]… [--no-attach] [--bot <bot>] [--no-bot] [--orchestrator <bot>] [--no-orchestrator] [--review <mode>] [--priority <priority>] [--project <project>] [--no-project] [--parent <task>] [--no-parent] [--after <task>]… [--no-after] [--yes]",
         options: {
           ...YES,
           ...TIES,
@@ -553,6 +556,8 @@ export const projectsCommands = {
           title: { type: "string", value: "text", about: "A new title" },
           details: { type: "string", value: "text", about: "New details" },
           "details-file": { type: "string", value: "path", about: "New details from a file (\"-\" reads standard input)" },
+          attach: { type: "string", value: "path", multiple: true, about: "Replace attached files with these paths (repeat for several)" },
+          "no-attach": { type: "boolean", about: "Remove all attached files" },
           bot: { type: "string", value: "bot", about: "The bot that does it" },
           "no-bot": { type: "boolean", about: "Give the task to no bot" },
           orchestrator: { type: "string", value: "bot", about: "The bot that orchestrates or reviews it" },
@@ -567,11 +572,14 @@ export const projectsCommands = {
           if (o.bot !== undefined && o["no-bot"]) throw usage("Give --bot or --no-bot, not both.");
           if (o.orchestrator !== undefined && o["no-orchestrator"]) throw usage("Give --orchestrator or --no-orchestrator, not both.");
           for (const name of ["project", "parent", "after"]) if (o[name] !== undefined && o["no-" + name]) throw usage("Give --" + name + " or --no-" + name + ", not both.");
+          if (o.attach !== undefined && o["no-attach"]) throw usage("Give --attach or --no-attach, not both.");
           const details = await longText(context, "details", "details");
           const patch = {
             ...(o.kind !== undefined && { kind: o.kind }),
             ...(o.title !== undefined && { title: o.title }),
             ...(details !== undefined && { details }),
+            ...(o.attach !== undefined && { attachments: o.attach.map((file) => resolve(file)) }),
+            ...(o["no-attach"] && { attachments: [] }),
             ...(o.bot !== undefined && { bot: o.bot }),
             ...(o["no-bot"] && { bot: null }),
             ...(o.orchestrator !== undefined && { orchestrator: o.orchestrator }),
@@ -585,7 +593,7 @@ export const projectsCommands = {
             ...(o.after !== undefined && { after: o.after }),
             ...(o["no-after"] && { after: [] }),
           };
-          if (!Object.keys(patch).length) throw usage("Give what to change: --kind, --title, --details, --bot, --no-bot, --orchestrator, --no-orchestrator, --review, --priority, --project, --parent or --after.");
+          if (!Object.keys(patch).length) throw usage("Give what to change: --kind, --title, --details, --attach, --no-attach, --bot, --no-bot, --orchestrator, --no-orchestrator, --review, --priority, --project, --parent or --after.");
           const changed = await withScriptYes(context, (marks) => context.client.call("tasks.edit", ref, patch, ...marks));
           if (changed === undefined) return EXIT.failed;
           context.print(changed, (t) => "Changed the " + (t.kind === "epic" ? "epic " : "task ") + safe(t.title) + "." + (t.kind !== "epic" && t.status === "ready" && t.bot && t.waitingOn?.length ? waits(t) : t.kind !== "epic" && t.status === "ready" && t.bot ? " It is Ready, so it starts by itself when " + safe(t.bot) + " is free." : ""));

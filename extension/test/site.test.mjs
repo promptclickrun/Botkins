@@ -26,3 +26,19 @@ test("the extension's public-suffix list matches the desktop's registrableDomain
   const desktopSuffixes = [...block.matchAll(/"([a-z0-9.-]+)"/g)].map((m) => m[1]).sort();
   assert.deepEqual([...MULTI_LABEL_SUFFIXES].sort(), desktopSuffixes);
 });
+
+test("destinationAllowed matches exact hosts and https path prefixes like the host's credentialDestinationAllowed", async () => {
+  const { destinationAllowed } = await import("../src/site.mjs");
+  const list = ["api.example.com", "https://login.example.com/app"];
+  assert.equal(destinationAllowed("https://api.example.com/v1", list), true);
+  assert.equal(destinationAllowed("https://login.example.com/app", list), true);
+  assert.equal(destinationAllowed("https://login.example.com/app/sign-in", list), true);
+  assert.equal(destinationAllowed("https://login.example.com/apple", list), false);
+  assert.equal(destinationAllowed("https://login.example.com/", list), false);
+  assert.equal(destinationAllowed("https://x.api.example.com/", list), false);
+  assert.equal(destinationAllowed("https://api.example.com:8443/", list), false);
+  assert.equal(destinationAllowed("http://api.example.com/", list), false);
+  assert.equal(destinationAllowed("https://u:p@api.example.com/", list), false);
+  assert.equal(destinationAllowed("https://anything.example/", undefined), true);
+  assert.equal(destinationAllowed("https://api.example.com/", []), false);
+});

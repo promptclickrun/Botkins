@@ -1534,6 +1534,7 @@ export type BotTask = {
   projectId?: string;
   parentId?: string;
   dependsOn?: string[];
+  attachments?: { name: string; path: string; kind?: "file" | "directory" }[];
   createdAt: number;
   updatedAt: number;
   chatId?: string;
@@ -1558,6 +1559,7 @@ export type TaskInput = {
   priority?: TaskPriority;
   status?: "later" | "ready";
   review?: TaskReviewMode;
+  attachments?: { name: string; path: string; kind?: "file" | "directory" }[];
 };
 export type ProjectTodo = { id: string; text: string; done: boolean; createdAt: number; doneAt?: number };
 export type ProjectColor = "coral" | "amber" | "green" | "teal" | "blue" | "violet" | "pink" | "gray";
@@ -1892,6 +1894,8 @@ export type UsageExportRequest = { days: number; harness?: string; tab: "overvie
  * "stream-appends-v1" (boolean indicators and cursor-based text), "text-chunks-v1" (word chunks), and
  * "text-watch-v1" (restrict text to the conversations that display replies).
  * "run-summary-deltas-v1" (incremental visible run summaries with runSummaries: "delta").
+ * "chat-summary-deltas-v1" (only the changed chat rows with chatSummaries: "delta", rows without `context`,
+ * and a watched chat's context window alone in "context:<chatId>").
  * "run-step-deltas-v1" (incremental working-run steps for a client that requests light steps and runSteps: "delta").
  * "step-details-v1" (steps without their long input and output for a client that asks; `link.step` reads one).
  * "turn-timeline-v1" (a turn in the order it happened: text before a step, a steer or a request
@@ -2300,6 +2304,8 @@ export type WorkflowCredentialAttachment = {
   name: string;
   source: string;
   kind?: string;
+  /** Hosts or https:// prefixes this step may send the credential to. Absent: anywhere the prompt names. */
+  destinations?: string[];
 };
 export type WorkflowCredentialChoice = {
   id: string;
@@ -3629,9 +3635,13 @@ export type Calls = {
   /** Hands the desktop a sign-in the phone finished, for an MCP server that signs in with OAuth. */
   "link.adoptMcpSignIn"(serverId: string, grant: { clientId: string; accessToken: string; refreshToken?: string; expiresIn?: number; scope?: string; redirectUri: string }): { status: string; tools: string[] };
   /** Starts a tool's OAuth sign-in for the phone's own browser (capability "startMcpSignIn"): the page to open and the app address it comes back to. */
-  "link.startMcpSignIn"(serverId: string): { url: string; redirect: string };
-  /** The address the phone's browser came back to. Answers the tool's sign-in state once the computer keeps the tokens. */
-  "link.finishMcpSignIn"(serverId: string, address: string): McpAuth | undefined;
+  "link.startMcpSignIn"(serverId: string): { url: string; redirect: string; code?: string; expiresIn?: number };
+  /**
+   * The address the phone's browser came back to. Answers the tool's sign-in state once the computer keeps the tokens.
+   * After a start that gave a `code` (Microsoft Entra), the address is "" and this waits a short while for the computer to see the
+   * sign-in done: `{ pending: true }` means it hasn't yet, so ask again.
+   */
+  "link.finishMcpSignIn"(serverId: string, address: string): McpAuth | { pending: true } | undefined;
   // ---- The wiki. Paths are relative to the wiki and use "/". Every change bumps revs.wiki.
   wikiTree(): WikiTree;
   /** What an export of the whole wiki, or of one page and the pages around it, would hold. Needs "files-v1". */

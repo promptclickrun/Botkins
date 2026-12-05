@@ -5,6 +5,7 @@
 import { VoiceTurns } from "./link/voice-history.mjs";
 import { Failure } from "./link/tools.mjs";
 import { ackFirstRule, ASK_BOT_DESCRIPTION, cleanBotVoice, effectiveTts, liveInstructions as sharedLiveInstructions, MAX_AUDIO, MAX_SPEAK } from "./link/voice.mjs";
+import { stripCitationLinks } from "./link/voice-citations.mjs";
 
 /** The one tool a live voice has. The voice only talks; the bot does the work, as a normal turn in the chat. */
 export const ASK_BOT = {
@@ -25,17 +26,22 @@ const NOT_READY = "Voice isn't ready yet. Try again in a moment.";
 const MAX_WAITS = 5;
 const LIVE_CONTEXT_WAIT = 2000;
 
-/** Plain text for speaking: Markdown marks, code blocks and link addresses left out. */
+/** Plain text for speaking: Markdown marks, code blocks, citation links and link addresses left out. */
 export function speakable(text) {
-  return String(text ?? "")
-    .replace(/```[\s\S]*?```/g, " (The code is in the chat.) ")
+  return stripCitationLinks(
+    String(text ?? "").replace(/```[\s\S]*?```/g, " (The code is in the chat.) "),
+  )
     .replace(/`([^`]*)`/g, "$1")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\[[^\]]*\]/g, "$1")
+    .replace(/^[ \t]*\[[^\]]+\]:[ \t]*\S+.*$/gm, "")
+    .replace(/\[\^[^\]]+\]/g, "")
     .replace(/<?https?:\/\/[^\s>]+>?/g, "a link")
     .replace(/^\s{0,3}#{1,6}\s+/gm, "")
     .replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, "")
     .replace(/[*_~>|#]/g, "")
+    .replace(/[ \t]+([,.;:!?])/g, "$1")
     .replace(/[ \t]+/g, " ")
     .replace(/\s*\n\s*/g, "\n")
     .trim();
@@ -86,7 +92,7 @@ export function liveInstructions(bot, profile = "") {
   const name = String(bot?.name ?? "the bot").slice(0, 80);
   const about = [bot?.role, bot?.instructions].filter(Boolean).join("\n\n");
   const defaults = [
-    "You are the voice of " + name + ", a bot the person works with. Speak as " + name + ", in the first person, warmly and briefly: this is a spoken conversation, so no lists, no Markdown, and one or two sentences unless asked for more. Never say that you are ChatGPT, Gemini or another assistant.",
+    "You are the voice of " + name + ", a bot the person works with. Speak as " + name + ", in the first person, warmly and briefly: this is a spoken conversation, so no lists, no Markdown, no citations, and one or two sentences unless asked for more. Never say that you are ChatGPT, Gemini or another assistant.",
     "You only do the talking. For anything beyond small talk (a question about their work, anything to look up, do, remember or change, or anything that needs " +
       name +
       "'s memory, tools or files), call the ask_bot tool once with the request in the person's own words, wait for the result, and then tell them what it answered in your own words. Never make up what the bot would say.",
@@ -344,6 +350,7 @@ export class VoiceDesk {
   forget(sessionId) {
     const id = String(sessionId ?? "");
     const session = this.sessions.get(id);
+    session?.offChildren?.();
     for (const role of ["user", "assistant"]) {
       for (const { text, item } of session?.[role]?.partial.values() ?? []) this.heard(id, text, true, { role, item });
     }
@@ -419,15 +426,45 @@ export class VoiceDesk {
       }
     }
     const reply = () => {
-      const said = chat.messages.slice(before).findLast((m) => m.role === "assistant" && !m.interim && m.text && (!requestRunId || m.runId === requestRunId));
+      const run = (workspace.state.runs ?? []).find((r) => r.chatId === chatId && r.id === requestRunId);
+      // A turn that failed or stopped says why, not the update it gave on its way.
+      const said = lastReply(chat.messages.slice(before), requestRunId, { updates: !run || run.status === "Completed" });
       if (said) return cutForSpeech(speakable(said.text), SPOKEN_REPLY);
       // No reply: the run says why, when it knows.
-      const run = (workspace.state.runs ?? []).find((r) => r.chatId === chatId && r.id === requestRunId);
       const why = run && run.status !== "Completed" && run.detail ? cutForSpeech(speakable(run.detail), 300) : "";
       return why ? botName + " couldn't finish that: " + why : "The bot didn't answer that. Its reply, if any, is in the chat.";
     };
     entry.turn = { done: done.then(reply, (error) => botName + " couldn't do that: " + cutForSpeech(speakable(error?.message ?? "something went wrong"), 300)), reply: undefined, following: false };
+    if (requestRunId) this.followChildren(id, entry, chatId, requestRunId, botName);
     return this.follow(id, entry, botName);
+  }
+  /**
+   * A subagent or a teammate the bot started for this request can finish after the turn, and the bot
+   * then answers in a turn of its own (desktop/child-work.mjs). That answer is for the voice too: it
+   * is said when that turn ends, for as long as the session lasts.
+   */
+  followChildren(id, entry, chatId, requestRunId, botName) {
+    const events = this.workspaceOf().events;
+    if (typeof events?.on !== "function") return;
+    entry.children ??= new Set();
+    entry.children.add(requestRunId);
+    if (entry.offChildren) return;
+    const heard = ({ chat, run } = {}) => {
+      if (this.sessions.get(id) !== entry) return stop();
+      if (chat?.id !== chatId || !run?.childOf || !entry.children.has(run.childOf)) return;
+      // A result that the bot answered with [SILENT], or with nothing to show, is not said.
+      if (run.noOutput || run.silent || run.status !== "Completed") return;
+      const said = lastReply(chat.messages, run.id);
+      if (!said) return;
+      const text = cutForSpeech(speakable(said.text), SPOKEN_REPLY);
+      void Promise.resolve(this.say?.(id, botName + " has more on your earlier request: work it started has finished. Tell the person this, as " + botName + ": " + text)).catch(() => false);
+    };
+    const stop = () => {
+      events.off?.("turn", heard);
+      delete entry.offChildren;
+    };
+    events.on("turn", heard);
+    entry.offChildren = stop;
   }
   /** A request for the person that is waiting in a chat right now, or null. */
   waitingOn(chatId) {
@@ -488,6 +525,17 @@ export class VoiceDesk {
   close() {
     for (const id of [...this.sessions.keys()]) this.endLive(id);
   }
+}
+
+/**
+ * The bot's reply to a request, among `messages`: its last final message in the request's run. A
+ * harness that left the reply marked as an update (no final message came after it) still has it
+ * said: the last thing the bot wrote in that run, rather than nothing.
+ */
+export function lastReply(messages, runId, { updates = true } = {}) {
+  // A voice's own transcript line has no run: it is never taken for the bot's written reply.
+  const ofRun = (m) => m.role === "assistant" && typeof m.text === "string" && m.text.trim() && (runId ? m.runId === runId : !m.voiceId);
+  return messages.findLast((m) => ofRun(m) && !m.interim) ?? (updates ? messages.findLast(ofRun) : null) ?? null;
 }
 
 /** The settings' shape before the link is made, so the page always has something to draw. */

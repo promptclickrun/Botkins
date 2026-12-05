@@ -215,6 +215,8 @@ test("a model error with no reply fails the turn with the plan's words", { skip 
   const { provider } = setup();
   const session = await provider.openSession(spec());
   await assert.rejects(session.send({ prompt: "fail please" }), /The plan said no\./);
+  // A content filter after some text: the cut-off reply is not kept as a finished one.
+  await assert.rejects(session.send({ prompt: "filtered please" }), (error) => error.code === "BOTKINS_CONTENT_FILTER" && /content_filter/.test(error.message));
   await provider.stop();
 });
 

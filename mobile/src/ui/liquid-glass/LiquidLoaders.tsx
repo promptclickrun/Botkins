@@ -22,7 +22,7 @@ import {
   type LiquidSkeletonProps,
   type LiquidTone,
 } from "./types";
-import { useReducedMotion } from "./useReducedMotion";
+import { useLoopLedger, useMotion } from "../useMotion";
 
 function useDelayedVisibility(delay: number): boolean {
   const [shown, setShown] = useState(delay <= 0);
@@ -68,7 +68,9 @@ export function LiquidOrbLoader({
 }: NativeLiquidOrbLoaderProps) {
   const shown = useDelayedVisibility(delay);
   const { colors, dark } = useTheme();
-  const reduced = useReducedMotion();
+  // Still while hidden, with the app in the back, with Reduce Motion or with Animations off.
+  const reduced = !useMotion(shown);
+  useLoopLedger("LiquidOrbLoader", !reduced);
   const spin = useSharedValue(0);
   const pulse = useSharedValue(0);
 
@@ -225,7 +227,8 @@ export function LiquidPulseDots({
 }: NativeLiquidPulseDotsProps) {
   const shown = useDelayedVisibility(delay);
   const { colors } = useTheme();
-  const reduced = useReducedMotion();
+  const reduced = !useMotion(shown);
+  useLoopLedger("LiquidPulseDots", !reduced);
   const clock = useSharedValue(0);
 
   useEffect(() => {
@@ -276,7 +279,8 @@ export function LiquidProgressBar({
   style,
 }: NativeLiquidProgressBarProps) {
   const { colors, dark } = useTheme();
-  const reduced = useReducedMotion();
+  const reduced = !useMotion();
+  useLoopLedger("LiquidProgressBar", !reduced);
   const pct = clampProgress(value);
   const [trackWidth, setTrackWidth] = useState(0);
   const fillProgress = useSharedValue(pct / 100);
@@ -405,7 +409,8 @@ export function LiquidSkeleton({
   style,
 }: NativeLiquidSkeletonProps) {
   const { dark } = useTheme();
-  const reduced = useReducedMotion();
+  const reduced = !useMotion();
+  useLoopLedger("LiquidSkeleton", !reduced);
   const [boxWidth, setBoxWidth] = useState(240);
   const sweep = useSharedValue(0);
 

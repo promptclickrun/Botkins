@@ -1774,9 +1774,9 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
   const linkPort = validPort(linkOptions.port, 0) ? linkOptions.port : validPort(Number(env("LINK_PORT")), 1) ? Number(env("LINK_PORT")) : undefined;
   link = new LinkHost({
     dir: join(dataDir, "link"),
-    // Old phone uploads are removed only when no chat still names them (upload-references.mjs).
+    // Old phone uploads are removed only when no chat or task/epic still names them (upload-references.mjs).
     uploadReferences: (paths) =>
-      workspace?.state ? uploadReferences(paths, { dbFile: workspace.sqlite ? workspace.dbFile : null, chats: () => workspace.state.chats }) : Promise.reject(new Error("the workspace isn't open")),
+      workspace?.state ? uploadReferences(paths, { dbFile: workspace.sqlite ? workspace.dbFile : null, chats: () => workspace.state.chats, tasks: () => workspace.state.tasks }) : Promise.reject(new Error("the workspace isn't open")),
     botkins: botkinRenderer(undefined, downloadedFaces(dataDir).source),
     credentialGrants,
     // A trial run finds the password managers' tools only in the folders BOTKINS_TOOL_PATH names

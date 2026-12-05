@@ -456,6 +456,8 @@ export function scopePartsForHost(
     } else if (name.startsWith("reasoning:")) {
       const cid = s(name.slice(10));
       out["reasoning:" + cid] = value ? scopeReasoningView(value as ReasoningView, hostId, primaryId) : value;
+    } else if (name.startsWith("context:")) {
+      out["context:" + s(name.slice(8))] = value;
     } else if (name.startsWith("text:")) {
       const cid = s(name.slice(5));
       out["text:" + cid] = value;

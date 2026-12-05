@@ -6,6 +6,7 @@ import { botActivity, chatActivity, type AvatarState } from "./sessionActivity";
 import { isWorkingState, STATE_META } from "@/ui/avatarEngine";
 import { IDLE_SLEEP_MS } from "../../link-host/avatar-activity.mjs";
 import type { Bot, ChatSchedule, ChatSummary, ModelInfo, ProviderStatus, Scope, SkillInfo, Workflow, WorkflowRun } from "@/link/types";
+import { byId } from "./byId";
 import { api, watchChat } from "./link";
 import { type ChatView, type PhoneParts, useApp } from "./store";
 import { can } from "./team";
@@ -21,9 +22,10 @@ export const useWorkflowRuns = (workflowId?: string): WorkflowRun[] => {
   const runs = usePart("workflowRuns") ?? NONE;
   return useMemo(() => (workflowId ? runs.filter((r) => r.workflowId === workflowId) : runs), [runs, workflowId]);
 };
-export const useBot = (id: string | undefined) => useApp((state) => state.parts.bots?.find((bot) => bot.id === id));
+// By id index, rebuilt only when the list is resent: each message row and the Composer ask on every commit.
+export const useBot = (id: string | undefined) => useApp((state) => byId(state.parts.bots, id));
 export const useChats = (): ChatSummary[] => usePart("chats") ?? NONE;
-export const useChat = (id: string | undefined) => useApp((state) => state.parts.chats?.find((chat) => chat.id === id));
+export const useChat = (id: string | undefined) => useApp((state) => byId(state.parts.chats, id));
 export const useSettings = () => usePart("settings");
 export const useOnline = () => useApp((state) => state.link === "online");
 export const useCan = (scope: Scope, action: string) => useApp((state) => can(state.parts, scope, action));

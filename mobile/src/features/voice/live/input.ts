@@ -81,6 +81,8 @@ export class MicGate {
   private echo = 0;
   /** Loud pieces in a row while the bot plays, held until they make a barge-in or stop. */
   private loud: string[] = [];
+  /** Until when a sound of the app's own (the working sound) plays: nothing is sent, and it is never a barge-in. */
+  private heldUntil = -Infinity;
 
   /**
    * `quiet`: what a closed microphone sends. "drop" sends nothing; "silence" sends silence of the
@@ -111,6 +113,17 @@ export class MicGate {
     if (!(ms > 0)) return;
     const now = this.now();
     this.until = Math.max(this.until, now) + ms;
+  }
+
+  /** The app plays `ms` of a sound of its own now. Only the person's voice may interrupt the bot, and this isn't it. */
+  hold(ms: number) {
+    if (!(ms > 0)) return;
+    this.heldUntil = Math.max(this.heldUntil, this.now() + ms);
+    this.loud = [];
+  }
+
+  private holdingOwn(): boolean {
+    return this.now() < this.heldUntil + this.echoTailMs;
   }
 
   /** How loud what plays is now (0 to 1): sound that plays longer than was counted keeps it closed. */
@@ -161,7 +174,7 @@ export class MicGate {
   /** Whether the microphone is sent now. */
   open(): boolean {
     if (this.mode === "push") return this.held || this.now() < this.releasedAt + RELEASE_TAIL_MS;
-    return !this.botSounding();
+    return !this.botSounding() && !this.holdingOwn();
   }
 
   /** In how many ms `open()` may change by itself; null when only an event changes it. */
@@ -169,7 +182,8 @@ export class MicGate {
     const now = this.now();
     if (this.mode === "push") return !this.held && now < this.releasedAt + RELEASE_TAIL_MS ? this.releasedAt + RELEASE_TAIL_MS - now : null;
     if (this.sounding) return null;
-    return now < this.until + this.echoTailMs ? this.until + this.echoTailMs - now : null;
+    const end = Math.max(this.until, this.heldUntil) + this.echoTailMs;
+    return now < end ? end - now : null;
   }
 
   /** One piece of the microphone and its level: what to send now. */
@@ -179,7 +193,7 @@ export class MicGate {
       this.loud = [];
       return { send: send.filter((piece) => piece !== ""), barge: false };
     }
-    if (this.mode === "push" || !this.allowBargeIn) {
+    if (this.mode === "push" || !this.allowBargeIn || this.holdingOwn()) {
       this.loud = [];
       return { send: this.quietOf(data), barge: false };
     }

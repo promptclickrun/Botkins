@@ -902,6 +902,8 @@ export interface WorkflowCredentialAttachment {
   name: string;
   source: string;
   kind?: string;
+  /** Hosts or https:// prefixes this step may send the credential to. Absent: anywhere the prompt names. */
+  destinations?: string[];
 }
 
 export interface WorkflowCredentialChoice {
@@ -4167,6 +4169,7 @@ export type BotTask = {
   projectId?: string;
   parentId?: string;
   dependsOn?: string[];
+  attachments?: Attachment[];
   createdAt: number;
   updatedAt: number;
   chatId?: string;
@@ -4192,6 +4195,7 @@ export type TaskInput = {
   priority?: TaskPriority;
   status?: "later" | "ready";
   review?: TaskReviewMode;
+  attachments?: Attachment[];
 };
 
 export type LinkPreview = { url: string; title: string; description: string; site: string; image?: string };

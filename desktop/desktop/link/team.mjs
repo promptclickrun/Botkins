@@ -1059,7 +1059,7 @@ export function ownerParts(parts, team, extra = {}) {
   out.runs = (parts.runs ?? []).filter((run) => ids.has(run.chatId));
   if (Array.isArray(parts.childWork)) out.childWork = parts.childWork.filter((child) => ids.has(child.chatId));
   for (const name of Object.keys(parts)) {
-    const about = /^(?:chat|run):(.+)$/.exec(name);
+    const about = /^(?:chat|run|context):(.+)$/.exec(name);
     if (about && !ids.has(about[1])) out[name] = null;
     else if (about && name.startsWith("chat:") && limited.has(about[1])) out[name] = withoutProactiveAlerts(parts[name], limited.get(about[1]));
   }
@@ -1573,6 +1573,8 @@ export function filterParts(parts, principal, team, extra = {}) {
     const run = /^run:(.+)$/.exec(name);
     if (chat && !ownChats.has(chat[1])) out[name] = null;
     if (run && !ownChats.has(run[1])) out[name] = null;
+    const context = /^context:(.+)$/.exec(name);
+    if (context && !ownChats.has(context[1])) out[name] = null;
   }
   // Today's panels and board items name a bot (and a chat): only those of bots the role may see.
   // Spaces ("spaces-v1"): `extra.spaces` is the app's own list, which is never sent. A member gets

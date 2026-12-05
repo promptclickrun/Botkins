@@ -1,7 +1,11 @@
-// Dev-only resource ledger for diagnosing battery and wakeups on a real phone.
+// Resource ledger for diagnosing battery and wakeups on a real phone.
 // Tracks active and recently stopped app-owned animation loops, timers, polls, sockets,
-// screen feeds, keep-awake locks, and mic sessions. Never stores message content or tokens.
-// Release builds pay nothing: when disabled, trackResource() returns a shared frozen no-op.
+// screen feeds, keep-awake locks, and mic sessions, and counts what the link and the native
+// surfaces cost (messages, bytes, decrypt and parse time, store commits, Live Activity updates,
+// Watch snapshots, widget reloads). Never stores message content or tokens.
+// On in development, and in any build when the person turns on Settings › About › Energy readout
+// (src/state/energy.ts wires that switch here). Off pays nothing: trackResource() returns a shared
+// frozen no-op, and count() and measure() return at once.
 
 export type ResourceKind = "animation" | "timer" | "poll" | "socket" | "feed" | "keep-awake" | "mic";
 
@@ -28,6 +32,9 @@ export type LedgerSnapshot = {
   totalActive: number;
   activeByKind: Record<ResourceKind, number>;
   counters: Record<ResourceKind, number>;
+  /** Counts and times (ms) since `since`. */
+  metrics: Record<LedgerMetric, number>;
+  since: number;
   active: ResourceEntry[];
   recentStopped: ResourceEntry[];
 };
@@ -41,7 +48,30 @@ const NOOP: ResourceHandle = Object.freeze({
   release() {},
 });
 
+/** What the ledger counts that isn't a resource with a start and a stop. Times are milliseconds. */
+export type LedgerMetric =
+  | "linkMessages"
+  | "linkBytes"
+  | "decryptMs"
+  | "parseMs"
+  | "storeCommits"
+  | "liveActivityUpdates"
+  | "watchSnapshots"
+  | "widgetReloads";
+
+export const LEDGER_METRICS: readonly LedgerMetric[] = ["linkMessages", "linkBytes", "decryptMs", "parseMs", "storeCommits", "liveActivityUpdates", "watchSnapshots", "widgetReloads"];
+
 let overrideEnabled: boolean | undefined;
+/** The person's switch (Settings › About › Energy readout). */
+let switchOn = false;
+/** When counting began: the switch turned on, or the last reset. */
+let since = Date.now();
+const metrics: Record<LedgerMetric, number> = emptyMetrics();
+const clock: () => number = typeof performance !== "undefined" && typeof performance.now === "function" ? () => performance.now() : () => Date.now();
+
+function emptyMetrics(): Record<LedgerMetric, number> {
+  return { linkMessages: 0, linkBytes: 0, decryptMs: 0, parseMs: 0, storeCommits: 0, liveActivityUpdates: 0, watchSnapshots: 0, widgetReloads: 0 };
+}
 let nextId = 1;
 const activeMap = new Map<number, ResourceEntry>();
 const recentStopped: ResourceEntry[] = [];
@@ -59,20 +89,53 @@ function emptyCounts(): Record<ResourceKind, number> {
   };
 }
 
-/** Enabled in dev builds or when explicitly flipped on for tests/diagnostics. Release pays nothing. */
+const isDev = () => typeof __DEV__ !== "undefined" && Boolean(__DEV__);
+
+/** Enabled in dev builds, when the person's switch is on, or when flipped for tests. Off pays nothing. */
 export function isLedgerEnabled(): boolean {
   if (overrideEnabled !== undefined) return overrideEnabled;
-  return typeof __DEV__ !== "undefined" && Boolean(__DEV__);
+  return switchOn || isDev();
 }
 
+/** For tests: forces the ledger on or off; undefined goes back to the switch and __DEV__. */
 export function setLedgerEnabled(enabled: boolean | undefined): void {
   overrideEnabled = enabled;
+}
+
+/** The person's switch. Turning it on starts a fresh count; turning it off drops what was kept. */
+export function setLedgerSwitch(on: boolean): void {
+  if (on === switchOn) return;
+  switchOn = on;
+  if (!isDev()) resetLedger();
+}
+
+export function ledgerSwitch(): boolean {
+  return switchOn;
+}
+
+/** Adds to a count (or a time in ms). Nothing when the ledger is off. */
+export function count(metric: LedgerMetric, amount = 1): void {
+  if (!isLedgerEnabled()) return;
+  metrics[metric] += amount;
+}
+
+/** Runs `work` and adds the time it took to `metric`. When the ledger is off it only runs `work`. */
+export function measure<T>(metric: "decryptMs" | "parseMs", work: () => T): T {
+  if (!isLedgerEnabled()) return work();
+  const start = clock();
+  try {
+    return work();
+  } finally {
+    metrics[metric] += clock() - start;
+  }
 }
 
 export function resetLedger(): void {
   activeMap.clear();
   recentStopped.length = 0;
   for (const kind of ALL_KINDS) counters[kind] = 0;
+  for (const metric of LEDGER_METRICS) metrics[metric] = 0;
+  since = Date.now();
   nextId = 1;
 }
 
@@ -129,6 +192,8 @@ export function ledgerSnapshot(): LedgerSnapshot {
     totalActive: active.length,
     activeByKind,
     counters: { ...counters },
+    metrics: { ...metrics },
+    since,
     active,
     recentStopped: recentStopped.map((entry) => ({ ...entry })),
   };

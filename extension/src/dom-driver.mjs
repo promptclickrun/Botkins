@@ -3,10 +3,10 @@
 // containing other extensions' iframes (Proton Pass, 1Password, Bitwarden, Grammarly, etc.)
 // work normally.
 
-import { isSameSite } from "./site.mjs";
+import { destinationAllowed, isSameSite } from "./site.mjs";
 import { evaluateCardFillFrameUrl, isAllowedPaymentIframeHost } from "./payment-allowlist.mjs";
 
-export const DRIVER_VERSION = "0.5.0";
+export const DRIVER_VERSION = "0.6.0";
 
 const BLOCKED_IFRAME_SCHEMES = [
   "chrome-extension:",
@@ -1610,12 +1610,18 @@ export function createDomDriver(win = globalThis) {
     return String(el.tagName || "").toLowerCase();
   };
 
+  // A workflow credential a bot attached carries `destinations` (desktop/workflow-credential-destinations.mjs):
+  // for the length of one secureFill, every page it is filled on and every form target must be on that list.
+  let scopedDestinations = null;
+  let scopedLocalHttp = false;
+
   function isSameSiteSubmitDestination(rawAttr, targetDoc, expectedOrigin) {
     try {
       const trimmed = rawAttr === null || rawAttr === undefined ? "" : String(rawAttr).trim();
       const docUrl = targetDoc?.URL || "";
       // Per HTML, a missing or empty action/formaction submits to the document URL (not <base href>).
       const resolvedUrl = trimmed ? new URL(trimmed, targetDoc?.baseURI || docUrl) : new URL(docUrl);
+      if (scopedDestinations && !destinationAllowed(resolvedUrl, scopedDestinations, { allowLocalHttp: scopedLocalHttp })) return false;
       return isSameSite(resolvedUrl, expectedOrigin);
     } catch {
       return false;
@@ -1627,7 +1633,9 @@ export function createDomDriver(win = globalThis) {
     if (secureHasAttr(el, "form")) {
       const formId = secureGetAttr(el, "form");
       if (!formId) return null;
-      const byId = targetDoc?.getElementById?.(formId);
+      // A form= reference resolves in the control's own tree scope (its shadow root or the document).
+      const scope = secureRootOf(el) || targetDoc;
+      const byId = scope?.getElementById?.(formId) ?? targetDoc?.getElementById?.(formId);
       return byId && secureTagOf(byId) === "form" ? byId : null;
     }
     const tag = secureTagOf(el);
@@ -1659,14 +1667,168 @@ export function createDomDriver(win = globalThis) {
     return false;
   }
 
-  // The form's submitters, including external `form=` ones, in document order.
-  function secureSubmittersOf(form, elDoc, elWin) {
-    const controls = elDoc?.querySelectorAll ? elDoc.querySelectorAll("button, input") : [];
-    const out = [];
-    for (const ctrl of controls) {
-      if (isSecureSubmitControl(ctrl) && secureFormOf(ctrl, elDoc, elWin) === form) out.push(ctrl);
+  /** The tree a node lives in: its shadow root, or its document. Read through the prototype so a page can't override it. */
+  function secureRootOf(el) {
+    try {
+      const getRoot = win?.Node?.prototype?.getRootNode ?? (typeof Node !== "undefined" ? Node.prototype.getRootNode : null);
+      if (getRoot) return getRoot.call(el);
+    } catch {}
+    try {
+      return el?.getRootNode?.() ?? el?.ownerDocument ?? null;
+    } catch {
+      return el?.ownerDocument ?? null;
+    }
+  }
+
+  /** Every `button` and `input` in a tree scope, including those in nested shadow roots below it. */
+  function secureControlsIn(root, out = [], depth = 0) {
+    if (!root || depth > 32) return out;
+    let all = [];
+    try {
+      all = root.querySelectorAll ? root.querySelectorAll("*") : [];
+    } catch {}
+    for (const el of all) {
+      const tag = secureTagOf(el);
+      if (tag === "button" || tag === "input") out.push(el);
+      if (el.shadowRoot) secureControlsIn(el.shadowRoot, out, depth + 1);
     }
     return out;
+  }
+
+  // The form's submitters (button, input type=submit and type=image), including external `form=` ones, found in the
+  // form's own tree scope (a shadow root or the document) and the shadow roots below it, plus the document itself.
+  function secureSubmittersOf(form, elDoc, elWin) {
+    const scopes = new Set();
+    const formRoot = secureRootOf(form);
+    if (formRoot) scopes.add(formRoot);
+    if (elDoc) scopes.add(elDoc);
+    const seen = new Set();
+    const out = [];
+    for (const scope of scopes) {
+      for (const ctrl of secureControlsIn(scope)) {
+        if (seen.has(ctrl)) continue;
+        seen.add(ctrl);
+        if (isSecureSubmitControl(ctrl) && secureFormOf(ctrl, ctrl.ownerDocument || elDoc, elWin) === form) out.push(ctrl);
+      }
+    }
+    return out;
+  }
+
+  /** The method a submission would use: the submitter's formmethod, else the form's method. Unknown values mean GET. */
+  /** The browser's own getter for `prop` on `el`, read from this isolated world's prototype (a page can't replace it). */
+  function nativeReflected(el, ctorName, prop) {
+    for (const scope of [globalThis, getWin(el, win)]) {
+      try {
+        const getter = Object.getOwnPropertyDescriptor(scope?.[ctorName]?.prototype ?? {}, prop)?.get;
+        if (getter) return { ok: true, value: getter.call(el) };
+      } catch {}
+    }
+    return { ok: false, value: "" };
+  }
+
+  /** An enumerated method value as the HTML spec reads it: ASCII case-insensitive, with no trimming. Anything else is GET. */
+  function specMethod(raw) {
+    const m = String(raw ?? "").replace(/[A-Z]/g, (c) => c.toLowerCase());
+    return m === "post" ? "post" : m === "dialog" ? "dialog" : "get";
+  }
+
+  /**
+   * The method a native submission would use: the submitter's formmethod when it has that attribute, else the
+   * form's method. Read through the browser's reflecting getters (`formMethod`, `method`), so a padded or odd
+   * value (" post ", "POST\t") counts as the browser counts it, as GET. Only if no getter is reachable is the
+   * attribute matched by the spec's rule.
+   */
+  function secureMethodOf(form, submitter) {
+    if (submitter && secureHasAttr(submitter, "formmethod")) {
+      const ctor = secureTagOf(submitter) === "button" ? "HTMLButtonElement" : "HTMLInputElement";
+      const own = nativeReflected(submitter, ctor, "formMethod");
+      return specMethod(own.ok ? own.value : secureGetAttr(submitter, "formmethod"));
+    }
+    const own = nativeReflected(form, "HTMLFormElement", "method");
+    return specMethod(own.ok ? own.value : secureGetAttr(form, "method"));
+  }
+
+  const forcedPostForms = new WeakSet();
+  const secureSetAttr = (el, name, value) => {
+    try {
+      if (elementProto && typeof elementProto.setAttribute === "function") return elementProto.setAttribute.call(el, name, value);
+    } catch {}
+    try {
+      el.setAttribute(name, value);
+    } catch {}
+  };
+
+  /**
+   * A scoped credential's field must never travel in a URL. A native GET submission (a form with no method, method=get,
+   * or a submitter's formmethod=get) would put every named field, the secret too, in the address, history and server
+   * logs. So only an effective GET (on the form or a submitter) is set to POST, and a capture listener does the same
+   * for any submitter added later before the browser reads the method (the method is read after the submit event).
+   * method=dialog and formmethod=dialog are left alone: a dialog submission closes the dialog and sends nothing, and
+   * turning it into POST would create a network send the page never asked for. A login done in JavaScript (fetch
+   * with FormData) and an ordinary POST form work as before.
+   */
+  function secureForcePost(el, elDoc, elWin) {
+    const form = secureFormOf(el, elDoc, elWin);
+    if (!form) return;
+    if (secureMethodOf(form, null) === "get") secureSetAttr(form, "method", "post");
+    for (const ctrl of secureSubmittersOf(form, elDoc, elWin)) {
+      if (secureHasAttr(ctrl, "formmethod") && secureMethodOf(form, ctrl) === "get") secureSetAttr(ctrl, "formmethod", "post");
+    }
+    if (forcedPostForms.has(form)) return;
+    forcedPostForms.add(form);
+    try {
+      form.addEventListener(
+        "submit",
+        (event) => {
+          if (secureMethodOf(form, null) === "get") secureSetAttr(form, "method", "post");
+          const submitter = event?.submitter;
+          try {
+            Object.defineProperty(form, "__botkinsLastSubmitter", { value: submitter || null, configurable: true });
+          } catch {}
+          if (submitter && secureHasAttr(submitter, "formmethod") && secureMethodOf(form, submitter) === "get") {
+            secureSetAttr(submitter, "formmethod", "post");
+          }
+        },
+        true,
+      );
+      // Backstop: the entry list is built after the method is read. If a page script switched the form or its
+      // submitter back to GET after the listener above, take the filled fields' values out of that list, so they
+      // never reach the URL. A POST submission keeps them.
+      form.addEventListener(
+        "formdata",
+        (event) => {
+          const submitter = form.__botkinsLastSubmitter || null;
+          const anyGet = secureMethodOf(form, null) === "get" ||
+            secureSubmittersOf(form, form.ownerDocument, getWin(form, win)).some((c) => secureMethodOf(form, c) === "get") ||
+            (submitter && secureMethodOf(form, submitter) === "get");
+          if (!anyGet) return;
+          for (const [filledEl] of secretEntries) {
+            let owned = false;
+            try {
+              owned = secureFormOf(filledEl, filledEl.ownerDocument, getWin(filledEl, win)) === form;
+            } catch {}
+            const name = owned ? secureGetAttr(filledEl, "name") : null;
+            if (name) {
+              try {
+                event.formData.delete(name);
+              } catch {}
+            }
+          }
+        },
+        true,
+      );
+    } catch {}
+  }
+
+  /** True when no native submission of `el`'s form would use GET. */
+  function secureNoQueryLeak(el, elDoc, elWin) {
+    const form = secureFormOf(el, elDoc, elWin);
+    if (!form) return true;
+    if (secureMethodOf(form, null) === "get") return false;
+    for (const ctrl of secureSubmittersOf(form, elDoc, elWin)) {
+      if (secureMethodOf(form, ctrl) === "get") return false;
+    }
+    return true;
   }
 
   // Where submitting the filled field would send it must be on the approved page's site
@@ -1744,6 +1906,19 @@ export function createDomDriver(win = globalThis) {
     const expectedOrigin = String(opts.origin || "").trim();
     const allowLocalHttp = opts.allowLocalHttp === true;
     const resolved = [];
+    scopedDestinations = Array.isArray(opts.destinations) ? opts.destinations.filter((d) => typeof d === "string") : null;
+    scopedLocalHttp = allowLocalHttp;
+    // The live page (and the top page) must be on the step's list, not only on the approved origin.
+    const scopedPageOk = () => {
+      if (!scopedDestinations) return true;
+      try {
+        if (!destinationAllowed(String(win.location.href), scopedDestinations, { allowLocalHttp })) return false;
+        if (win !== win.top && !destinationAllowed(String(win.top.location.href), scopedDestinations, { allowLocalHttp })) return false;
+        return true;
+      } catch {
+        return false;
+      }
+    };
     try {
       if (!expectedOrigin || !secureFrameOriginOk(expectedOrigin, allowLocalHttp)) {
         return {
@@ -1751,6 +1926,9 @@ export function createDomDriver(win = globalThis) {
           code: "origin_mismatch",
           error: "Tab origin does not match the approved origin.",
         };
+      }
+      if (!scopedPageOk()) {
+        return { ok: false, code: "destination_not_allowed", error: "This page is not one of the step's allowed destinations." };
       }
 
       const doc = win.document;
@@ -2030,6 +2208,27 @@ export function createDomDriver(win = globalThis) {
           error: "Tab origin changed before filling.",
         };
       }
+      // A scoped credential: the page, each field's own document and each field's form target must all be on
+      // the step's list before any value is written, so nothing is typed into a page that could post it elsewhere.
+      if (scopedDestinations) {
+        if (!scopedPageOk()) {
+          return { ok: false, code: "destination_not_allowed", error: "This page is not one of the step's allowed destinations." };
+        }
+        for (const item of resolved) {
+          let docUrl = "";
+          try {
+            docUrl = String(item.ownerDoc?.URL || "");
+          } catch {}
+          const blankChild = docUrl === "about:blank" || docUrl === "about:srcdoc";
+          if ((!blankChild && !destinationAllowed(docUrl, scopedDestinations, { allowLocalHttp })) || !secureSubmitDestinationOk(item.el, expectedOrigin)) {
+            return { ok: false, code: "destination_not_allowed", error: "A field's page or form target is not one of the step's allowed destinations." };
+          }
+          secureForcePost(item.el, item.el.ownerDocument, getWin(item.el, win));
+          if (!secureNoQueryLeak(item.el, item.el.ownerDocument, getWin(item.el, win))) {
+            return { ok: false, code: "get_submission", error: "The form would put this field in the page address (method GET), so it was not filled." };
+          }
+        }
+      }
 
       const filled = [];
       for (const item of resolved) {
@@ -2086,10 +2285,15 @@ export function createDomDriver(win = globalThis) {
       let submitRefused = "";
       if (opts.submit === true && resolved.length > 0) {
         const lastEl = resolved[resolved.length - 1].el;
-        if (!secureFrameOriginOk(expectedOrigin, allowLocalHttp)) {
+        if (!secureFrameOriginOk(expectedOrigin, allowLocalHttp) || !scopedPageOk()) {
           submitRefused = "origin_changed";
         } else if (!resolved.every((item) => secureSubmitDestinationOk(item.el, expectedOrigin))) {
           submitRefused = "cross_site_action";
+        } else if (
+          scopedDestinations &&
+          !resolved.every((item) => (secureForcePost(item.el, item.el.ownerDocument, getWin(item.el, win)), secureNoQueryLeak(item.el, item.el.ownerDocument, getWin(item.el, win))))
+        ) {
+          submitRefused = "get_submission";
         } else {
           secureSubmit(lastEl, expectedOrigin);
           submitted = true;
@@ -2108,6 +2312,8 @@ export function createDomDriver(win = globalThis) {
         ...(stepHint && { stepHint }),
       };
     } finally {
+      scopedDestinations = null;
+      scopedLocalHttp = false;
       for (const item of resolved) {
         item.value = "";
         item.el = null;

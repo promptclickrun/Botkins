@@ -13,7 +13,7 @@ function standIn(path: string, exports: unknown) {
   load.cache[id] = replacement;
 }
 
-test("Watch ignores other chats, paces its selected stream by reachability, and publishes attention changes immediately", async (t) => {
+test("Watch outside a voice session ignores stream ticks, paces other changes at 15 s, and publishes attention and new messages immediately", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const updates: any[] = [];
   const progress: number[] = [];
@@ -58,21 +58,31 @@ test("Watch ignores other chats, paces its selected stream by reachability, and 
   publishText("other", "other thread");
   t.mock.timers.tick(20_000);
   assert.equal(updates.length, 1);
+  // Without a voice session, streamed text is not sent to the Watch: it gets the finished message.
   for (let i = 0; i < 100; i++) publishText("c", String(i));
-  t.mock.timers.tick(999);
+  t.mock.timers.tick(20_000);
+  assert.equal(updates.length, 1, "no snapshot for stream ticks outside a voice session");
+  // Other changes to the selected chat are paced at 15 s, reachable or not.
+  const touch = () => useApp.setState((s: any) => ({ chats: { ...s.chats, c: { ...s.chats.c, runs: { ...s.chats.c.runs } } } }));
+  touch();
+  t.mock.timers.tick(14_999);
+  assert.equal(updates.length, 1);
+  reach({ paired: true, installed: true, reachable: false });
+  touch();
+  t.mock.timers.tick(14_999);
   assert.equal(updates.length, 1);
   t.mock.timers.tick(1);
-  assert.equal(updates.length, 2);
-  assert.equal(updates.at(-1).chat.messages.at(-1).text, "99");
-  reach({ paired: true, installed: true, reachable: false });
-  publishText("c", "Latest part");
-  t.mock.timers.tick(14_999);
-  assert.equal(updates.length, 2);
-  t.mock.timers.tick(1);
-  assert.equal(updates.length, 3);
+  // The chat's view changed only by identity, so the snapshot is the same and nothing is sent.
+  assert.equal(updates.length, 1);
   useApp.setState((s: any) => ({ parts: { ...s.parts, live: { ...live, requests: [{chatId:"c"}] } } }));
+  assert.equal(updates.length, 2, "attention goes at once");
   assert.equal(updates.at(-1).chat.activity, "Needs you");
-  assert.deepEqual(progress, [2, 3], "initial state and attention use the durable bridge");
+  // A new message goes at once too.
+  useApp.setState((s: any) => ({ parts: { ...s.parts, chats: [{ ...chat, count: 1, last: { role: "assistant", text: "Done", time: 2 } }] },
+    chats: { c: { from: 0, total: 1, messages: [{ role: "assistant", text: "Done", time: 2 }], runs: {} } } }));
+  assert.equal(updates.length, 3);
+  assert.equal(updates.at(-1).chat.messages.at(-1).text, "Done");
+  assert.deepEqual(progress, [], "milestones use the durable bridge");
   assert.equal(reads, 0, "the complete local page needs no Watch-only RPC");
 });
 

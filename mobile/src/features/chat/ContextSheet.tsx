@@ -10,7 +10,7 @@ import { useBot, useChat, useModels, usePart, useProviders, useSettings, useWatc
 import { myPlace, myself } from "./people";
 import { api, attempt } from "@/state/link";
 import { effectiveModel, findModel, modelName } from "@/state/models";
-import { useApp } from "@/state/store";
+import { chatContext, useApp } from "@/state/store";
 import { ago } from "@/state/time";
 import { Button, EmptyState, Group, Label, Loading, ProviderIcon, radius, Row, Sheet, space, T, useTheme } from "@/ui";
 import { defaultProviderOf } from "../models/shared";
@@ -42,6 +42,7 @@ export default function ContextSheet() {
   const { id: chatId = "" } = useLocalSearchParams<{ id: string }>();
   const { colors } = useTheme();
   const chat = useChat(chatId);
+  const held = useApp((state) => chatContext(state, chat));
   const meta = usePart("meta");
   const bot = useBot(chat?.botId);
   const view = useWatchedChat(chatId);
@@ -63,7 +64,7 @@ export default function ContextSheet() {
     );
 
   const working = running || (!!live && chatId in live.streams);
-  const context = chat.context && chat.context.limit > 0 ? chat.context : undefined;
+  const context = held && held.limit > 0 ? held : undefined;
   const choice = effectiveModel(settings, bot, chat);
   const model = models ? findModel(models, choice, defaultProviderOf(providers)) : undefined;
   const runs = chatRuns(chatId, recent, view?.runs);

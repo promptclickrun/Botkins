@@ -457,9 +457,11 @@ export class SignIns {
     let outcome = null;
     try {
       await how.signIn({
-        open: async (url, { redirect } = {}) => {
+        open: async (url, { redirect, code } = {}) => {
           // The page's host, from the address the service made: it is the one thing in the page that the person can check.
           host = hostOf(url);
+          // A sign-in with a code (Microsoft Entra) takes no address: the person types the code on the page, and that is all.
+          if (code) return void session.emit({ type: "code", url: String(url), code: String(code), host });
           session.emit({ type: "open", url: String(url), back: redirect, host });
           void paste(redirect);
         },

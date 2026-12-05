@@ -1,7 +1,16 @@
 // On, as the desktop app is: only the agent you are with moves (its page, its chat, live voice), and
-// only while that screen is shown and the app is in front (owner, 2026-11-24).
+// only while that screen is shown and the app is in front (owner, 2026-11-24). Since the battery
+// review (2026-12-05) the same switch holds every continuous animation on the phone (src/ui/useMotion.ts):
+// faces, loaders and decorations. Status marks while a bot works are still either way.
 export const DEFAULT_AVATAR_ANIMATIONS = true;
-export const AVATAR_ANIMATIONS_WARNING = "May consume battery faster on this phone";
+export const ANIMATIONS_TITLE = "Animations";
+export const ANIMATIONS_ON = "Avatars and loaders move. May use more battery.";
+export const ANIMATIONS_OFF = "Avatars and loaders hold still.";
+
+/** The Appearance row's subtitle for the switch's state. */
+export function animationsSubtitle(on: boolean): string {
+  return on ? ANIMATIONS_ON : ANIMATIONS_OFF;
+}
 
 /** A saved choice is kept; a phone that never chose gets the default. */
 export function readAvatarAnimations(value: unknown): boolean {

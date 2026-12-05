@@ -1,13 +1,12 @@
-// Progressive glass frost under floating header and footer chrome: content blurs smoothly as it
-// approaches the screen edge, with blur radius increasing from imperceptible at `end` to deep
-// frosted glass at the edge. On iOS (when Reduce Transparency is off), overlapping unmasked
-// sibling BlurViews compound real live UIVisualEffectView backdrop blur without a CALayer.mask
-// (which would disable UIVisualEffectView compositing). A light eased canvas mist keeps the
-// status bar and floating controls crisp on every theme and backdrop without washing out the blur.
+// Glass frost under floating header and footer chrome: content softens as it approaches the
+// screen edge. On iOS with Reduce Transparency off and a backdrop other than Clean, one live
+// systemUltraThinMaterial BlurView per edge sits under an eased canvas veil that feathers its
+// inner edge and keeps the status bar and floating controls crisp. On the Clean backdrop (a solid
+// surface) and everywhere live blur is off, the veil alone does the work and no blur view mounts,
+// so a chat no longer re-blurs a streaming list through stacked UIVisualEffectViews.
 //
-// Band slots stay mounted with stable keys and fixed intensities while `(whole, end)` transition
-// smoothly on the UI thread, so adapting between expanded/collapsed chrome never flickers,
-// remounts native UIVisualEffectViews, or pushes inner status-bar blur bands off-screen.
+// The blur stays mounted while `(whole, end)` transition on the UI thread, so adapting between
+// expanded and collapsed chrome never flickers or remounts the native view.
 import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
 import { useEffect, useMemo, useRef } from "react";
@@ -15,7 +14,7 @@ import { Platform, StyleSheet } from "react-native";
 import Animated, { Easing, type SharedValue, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import { usePrefs } from "@/state/prefs";
 import { backdropBaseColor } from "./backdrops";
-import { buildFrostVeil, FROST_INTENSITIES, frostBandHeight } from "./frostBands";
+import { buildFrostVeil, FROST_INTENSITY, frostBlurCount, frostBlurHeight } from "./frostBands";
 import { useReduceTransparency } from "./Glass";
 import { tint, useTheme } from "./theme";
 
@@ -31,29 +30,25 @@ export type FrostProps = {
 
 type BlurTint = "systemUltraThinMaterialDark" | "systemUltraThinMaterialLight";
 
-function FrostBandSlice({
-  index,
-  intensity,
+function FrostBlur({
   top,
   blurTint,
   wholeVal,
   endVal,
 }: {
-  index: number;
-  intensity: number;
   top: boolean;
   blurTint: BlurTint;
   wholeVal: SharedValue<number>;
   endVal: SharedValue<number>;
 }) {
   const style = useAnimatedStyle(() => ({
-    height: frostBandHeight(index, wholeVal.value, endVal.value),
+    height: frostBlurHeight(wholeVal.value, endVal.value),
   }));
   return (
     <Animated.View
       style={[{ position: "absolute", left: 0, right: 0, overflow: "hidden", ...(top ? { top: 0 } : { bottom: 0 }) }, style]}
     >
-      <BlurView tint={blurTint} intensity={intensity} style={StyleSheet.absoluteFill} />
+      <BlurView tint={blurTint} intensity={FROST_INTENSITY} style={StyleSheet.absoluteFill} />
     </Animated.View>
   );
 }
@@ -85,7 +80,7 @@ export function Frost({ edge, whole, end, duration = 180 }: FrostProps) {
   }, [safeWhole, safeEnd, duration, reducedMotion, wholeVal, endVal]);
 
   const top = edge === "top";
-  const liveBlur = Platform.OS === "ios" && !reduceTransparency;
+  const liveBlur = frostBlurCount({ ios: Platform.OS === "ios", reduceTransparency, backdrop }) > 0;
   const veil = useMemo(() => buildFrostVeil(edge, dark, liveBlur), [edge, dark, liveBlur]);
   const containerStyle = useAnimatedStyle(() => ({ height: Math.max(0, endVal.value) }));
 
@@ -98,18 +93,7 @@ export function Frost({ edge, whole, end, duration = 180 }: FrostProps) {
 
   return (
     <Animated.View pointerEvents="none" style={[{ position: "absolute", left: 0, right: 0, overflow: "hidden", ...(top ? { top: 0 } : { bottom: 0 }) }, containerStyle]}>
-      {liveBlur &&
-        FROST_INTENSITIES.map((intensity, index) => (
-          <FrostBandSlice
-            key={index}
-            index={index}
-            intensity={intensity}
-            top={top}
-            blurTint={blurTint}
-            wholeVal={wholeVal}
-            endVal={endVal}
-          />
-        ))}
+      {liveBlur && <FrostBlur top={top} blurTint={blurTint} wholeVal={wholeVal} endVal={endVal} />}
       <LinearGradient colors={veilColors} locations={veilLocations} style={StyleSheet.absoluteFill} />
     </Animated.View>
   );

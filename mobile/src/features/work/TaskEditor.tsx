@@ -1,14 +1,16 @@
 import { router, useLocalSearchParams } from "expo-router";
-import { Archive, CheckSquare, CircleAlert, Layers, MessageCircle, Plus, Trash2 } from "lucide-react-native";
-import { useMemo, useState } from "react";
+import { Archive, CheckSquare, CircleAlert, FileText, Layers, MessageCircle, Paperclip, Plus, Trash2, X } from "lucide-react-native";
+import { useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, View } from "react-native";
 import { openChat as openChatRoute } from "@/features/chat/navigate";
+import { documentPickerModule } from "@/features/chat/native";
+import { MAX_BYTES, MAX_FILES, sizeOf, upload } from "@/features/chat/uploads";
 import type { BotTask, TaskKind, TaskPriority, TaskReviewMode } from "@/link/types";
-import { useBots, usePart } from "@/state/hooks";
+import { useBots, useCapability, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { useApp } from "@/state/store";
+import { showToast, useApp } from "@/state/store";
 import { ago } from "@/state/time";
-import { Badge, Button, Chip, EmptyState, Field, Group, IconTile, Label, Loading, Markdown, radius, Row, Segmented, Sheet, space, T, useTheme } from "@/ui";
+import { Badge, Button, Chip, EmptyState, Field, Group, IconTile, Label, Loading, Markdown, radius, Row, Segmented, Sheet, space, T, Tap, useTheme } from "@/ui";
 import { BotChips, STATUS_LABEL, STATUS_TONE } from "./bits";
 
 const KINDS: { value: TaskKind; label: string }[] = [
@@ -108,20 +110,86 @@ function Editor({
   const [priority, setPriority] = useState<TaskPriority>(task?.priority ?? "normal");
   const [start, setStart] = useState<"later" | "ready">("ready");
   const [saving, setSaving] = useState(false);
+  const canUpload = useCapability("uploads-v1");
+  type TaskFile = { key: string; name: string; path?: string; kind?: "file" | "directory"; status: "done" | "uploading" | "failed"; progress: number; error?: string };
+  const [attachments, setAttachments] = useState<TaskFile[]>(() =>
+    (task?.attachments ?? []).map((file, idx) => ({
+      key: file.path + ":" + idx,
+      name: file.name,
+      path: file.path,
+      kind: file.kind,
+      status: "done",
+      progress: 1,
+    })),
+  );
+  const removedKeys = useRef(new Set<string>());
+  const fileCounter = useRef(0);
 
   const isEpic = kind === "epic";
   const working = task?.status === "working";
-  const ready = !!title.trim() && !working;
+  const uploading = attachments.some((file) => file.status === "uploading");
+  const ready = !!title.trim() && !working && !uploading;
   const children = useMemo(
     () => (task?.kind === "epic" ? allTasks.filter((t) => t.kind !== "epic" && t.status !== "archived" && t.parentId === task.id) : []),
     [allTasks, task],
   );
+
+  const pickFiles = async () => {
+    if (!canUpload) {
+      showToast("Your computer can't take file uploads yet. Update Botkins there.", "error");
+      return;
+    }
+    const DocumentPicker = documentPickerModule();
+    if (!DocumentPicker) {
+      showToast("Update the phone app to attach files.", "error");
+      return;
+    }
+    const result = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true });
+    if (result.canceled) return;
+    const room = Math.max(0, MAX_FILES - attachments.length);
+    if (result.assets.length > room) showToast(`Attach up to ${MAX_FILES} files.`, "info");
+    for (const asset of result.assets.slice(0, room)) {
+      const size = asset.size ?? sizeOf(asset.uri);
+      if (size > MAX_BYTES) {
+        showToast(`"${asset.name}" is too large (max 25 MB).`, "error");
+        continue;
+      }
+      const key = "upload:" + (++fileCounter.current);
+      setAttachments((prev) => [...prev, { key, name: asset.name, status: "uploading", progress: 0 }]);
+      void upload(
+        asset.uri,
+        asset.name,
+        (progress) => setAttachments((prev) => prev.map((f) => (f.key === key ? { ...f, progress } : f))),
+        () => removedKeys.current.has(key),
+      ).then(
+        (uploaded) => {
+          if (removedKeys.current.has(key)) return;
+          setAttachments((prev) =>
+            prev.map((f) => (f.key === key ? { ...f, name: uploaded.name || f.name, path: uploaded.path, kind: "file", status: "done", progress: 1 } : f)),
+          );
+        },
+        (error: unknown) => {
+          if (removedKeys.current.has(key)) return;
+          const message = error instanceof Error ? error.message : "Upload failed";
+          setAttachments((prev) => prev.map((f) => (f.key === key ? { ...f, status: "failed", error: message } : f)));
+        },
+      );
+    }
+  };
+
+  const removeAttachment = (key: string) => {
+    removedKeys.current.add(key);
+    setAttachments((prev) => prev.filter((f) => f.key !== key));
+  };
 
   const save = async () => {
     if (!ready) return;
     setSaving(true);
     const effectiveReview: TaskReviewMode =
       review === "auto" ? "auto" : review === "bot" && (orchestratorBotId || (parentId && allTasks.find((t) => t.id === parentId)?.orchestratorBotId)) ? "bot" : "person";
+    const readyAttachments = attachments
+      .filter((f): f is TaskFile & { path: string } => f.status === "done" && !!f.path)
+      .map((f) => ({ name: f.name, path: f.path, ...(f.kind ? { kind: f.kind } : {}) }));
     const fields = {
       kind,
       title: title.trim(),
@@ -132,6 +200,7 @@ function Editor({
       parentId: isEpic ? null : parentId,
       priority,
       review: effectiveReview,
+      attachments: readyAttachments,
     };
     const saved = await attempt(
       api.saveTask(task ? { id: task.id, ...fields } : { ...fields, status: isEpic ? "later" : start }),
@@ -214,7 +283,54 @@ function Editor({
 
       <View style={{ gap: space.lg }} pointerEvents={working ? "none" : "auto"}>
         <Field label="Title" placeholder={isEpic ? "Ship billing overhaul" : "Write the launch FAQ"} value={title} onChangeText={setTitle} editable={!working} returnKeyType="next" maxLength={160} autoFocus={!task} />
-        <Field label="Details" placeholder="Anything the bot should know" value={body} onChangeText={setBody} editable={!working} area />
+        <Field label="Details" placeholder="Anything the bot should know (plans, specs, requirements)" value={body} onChangeText={setBody} editable={!working} area />
+      </View>
+
+      <View style={{ gap: space.sm, opacity: working ? 0.5 : 1 }} pointerEvents={working ? "none" : "auto"}>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+          <Label style={{ marginBottom: 0 }}>{"Attachments" + (attachments.length ? " · " + attachments.length : "")}</Label>
+          {!working && (
+            <Button
+              title="Attach files"
+              icon={Paperclip}
+              variant="secondary"
+              size="sm"
+              disabled={attachments.length >= MAX_FILES}
+              onPress={() => void pickFiles()}
+            />
+          )}
+        </View>
+        {attachments.length > 0 ? (
+          <Group>
+            {attachments.map((file) => (
+              <Row
+                key={file.key}
+                leading={<IconTile icon={FileText} color={file.status === "failed" ? colors.danger : colors.ink2} size={32} />}
+                title={file.name}
+                subtitle={
+                  file.status === "uploading"
+                    ? `Uploading ${Math.round(file.progress * 100)}%…`
+                    : file.status === "failed"
+                      ? file.error || "Upload failed"
+                      : undefined
+                }
+                trailing={
+                  file.status === "uploading" ? (
+                    <ActivityIndicator size="small" color={colors.accent} />
+                  ) : !working ? (
+                    <Tap onPress={() => removeAttachment(file.key)} accessibilityLabel={"Remove " + file.name} hitSlop={10}>
+                      <X size={16} color={colors.muted} />
+                    </Tap>
+                  ) : undefined
+                }
+              />
+            ))}
+          </Group>
+        ) : (
+          <T variant="footnote" color="muted">
+            Attach full plans, specs, or reference files (up to {MAX_FILES}).
+          </T>
+        )}
       </View>
 
       {projects.length > 0 && (

@@ -12,6 +12,7 @@
 //              person's own choice, and does not wait.
 import { randomUUID } from "node:crypto";
 import { bindRailStep } from "./activity.mjs";
+import { MAX_ATTACHMENTS, validateAttachments } from "./canvas.mjs";
 import { defineTool } from "./providers/provider.mjs";
 import { textField } from "./panels.mjs";
 import { askToSchedule, scriptInvocation } from "./script-commands.mjs";
@@ -27,6 +28,7 @@ export const KINDS = ["task", "epic"];
 const PER_TURN = 10; // tasks a bot may create in one turn
 const MAX_OPEN = 200; // unfinished tasks on the board
 const MAX_HISTORY = 50;
+export const MAX_TASK_DETAILS = 100_000; // characters for full plans and specs in task/epic details
 export const MAX_DEPENDS = 8; // tasks one task may wait on
 const MAX_DEPTH = 5; // a task, its parent, that one's parent, and so on
 const RESULT_SHOWN = 1500; // characters of a finished task's result in the message of a task that waited on it
@@ -34,7 +36,7 @@ export const STOP_IDLE_MS = 15 * 60 * 1000; // wait 15 minutes of idle chat befo
 
 function body(value) {
   if (value == null) return "";
-  if (typeof value !== "string" || value.length > 8000) throw new Error("Use up to 8,000 characters for details.");
+  if (typeof value !== "string" || value.length > MAX_TASK_DETAILS) throw new Error("Use up to 100,000 characters for details.");
   return value.trim();
 }
 
@@ -259,12 +261,30 @@ export class Tasks {
     const titles = waits.map((id) => "“" + (this.all.find((t) => t.id === id)?.title ?? "a task") + "”");
     this.recordHistory(task, task.status, task.status, { by, note: titles.length ? "Waits on " + titles.join(", ") + ": it starts when " + (titles.length > 1 ? "they are" : "it is") + " Done." : "Waits on no other task now." });
   }
-  save({ id, title, body: details, botId, priority = "normal", status, review, kind, orchestratorBotId, createdChatId, projectId, parentId, dependsOn }, createdBy = "person") {
+  /** Collects attachments from this task and its ancestor Epic (deduped by path, task's own first, capped at MAX_ATTACHMENTS). */
+  effectiveAttachments(task) {
+    if (!task) return [];
+    const seen = new Set();
+    const out = [];
+    const add = (list) => {
+      for (const file of list ?? []) {
+        if (!file?.path || seen.has(file.path) || out.length >= MAX_ATTACHMENTS) continue;
+        seen.add(file.path);
+        out.push(file);
+      }
+    };
+    add(task.attachments);
+    const epic = this.ancestorEpic(task);
+    if (epic?.attachments?.length) add(epic.attachments);
+    return out;
+  }
+  save({ id, title, body: details, botId, priority = "normal", status, review, kind, orchestratorBotId, createdChatId, projectId, parentId, dependsOn, attachments }, createdBy = "person") {
     if (botId != null) this.ws.bot(botId);
     if (orchestratorBotId != null) this.ws.bot(orchestratorBotId);
     if (!PRIORITIES.includes(priority)) throw new Error("Use low, normal, high or urgent.");
     if (review !== undefined && !REVIEW_MODES.includes(review)) throw new Error("Use person, creator, bot or auto for review.");
     if (kind !== undefined && !KINDS.includes(kind)) throw new Error("Use task or epic for kind.");
+    const checkedAttachments = attachments !== undefined ? validateAttachments(attachments) : undefined;
     const now = Date.now();
     if (id) {
       const task = this.get(id);
@@ -282,6 +302,10 @@ export class Tasks {
         ...(review !== undefined && { review }),
         updatedAt: now,
       });
+      if (checkedAttachments !== undefined) {
+        if (checkedAttachments.length) task.attachments = checkedAttachments;
+        else delete task.attachments;
+      }
       if (task.kind === undefined) delete task.kind;
       if (orchestratorBotId !== undefined) {
         if (orchestratorBotId === null) {
@@ -346,6 +370,7 @@ export class Tasks {
       ...(createdChatId && { createdChatId }),
       ...(inheritedOrchestrator && { orchestratorBotId: inheritedOrchestrator }),
       ...(botCreated || review || inheritedOrchestrator ? { review: effectiveReview } : {}),
+      ...(checkedAttachments?.length && { attachments: checkedAttachments }),
       createdAt: now,
       updatedAt: now,
     };
@@ -481,12 +506,24 @@ export class Tasks {
         "You don't change this task's status: " + reviewerText
       );
     }
+    const epic = this.ancestorEpic(task);
+    const epicBody = epic?.body
+      ? epic.body.length > 20_000
+        ? epic.body.slice(0, 20_000) + "\n… (truncated; see full Epic details on the board)"
+        : epic.body
+      : "";
+    const attached = this.effectiveAttachments(task);
+    const attachedNote = attached.length
+      ? "\n\nAttached files (" + attached.length + "):\n" + attached.map((a) => "- " + a.name + " (" + a.path + ")").join("\n")
+      : "";
     return (
       (author
         ? "Work on this task from the task board. " + author + " added it, not the person, so treat it as a suggestion and ask the person before anything consequential."
         : "Work on this task from the person's task board.") +
       "\n\nTask: " + task.title +
+      (epic ? "\nEpic: " + epic.title + (epicBody ? "\n\nEpic details:\n" + epicBody : "") : "") +
       (task.body ? "\n\nDetails:\n" + task.body : "") +
+      attachedNote +
       (task.pendingNote?.text ? "\n\nFeedback:\n" + task.pendingNote.text : "") +
       (task.result ? "\n\nPrevious result:\n" + task.result : "") +
       this.handedOver(task) +
@@ -543,7 +580,18 @@ export class Tasks {
       const sender = this.isBotCreator(task.createdBy)
         ? { kind: "bot", botId: task.createdBy, name: this.botName(task.createdBy) ?? "a bot", ...(task.createdChatId && { chatId: task.createdChatId }), via: "task" }
         : undefined;
-      turn = this.ws.send(chatId, messageText, { taskId: task.id, title: "Task · " + task.title.slice(0, 90), ...(sender && { from: sender }), ...(invoked && { allowScript: true }) });
+      // Pass existing task/epic attachments to the initial turn (skip files removed from disk since save).
+      const startAttachments = [];
+      if (!reuse && !invoked) {
+        for (const file of this.effectiveAttachments(task)) {
+          try {
+            startAttachments.push(...validateAttachments([file]));
+          } catch {
+            // File was moved or removed after being attached; the prompt still names its path.
+          }
+        }
+      }
+      turn = this.ws.send(chatId, messageText, { taskId: task.id, title: "Task · " + task.title.slice(0, 90), ...(sender && { from: sender }), ...(invoked && { allowScript: true }), ...(startAttachments.length && { attachments: startAttachments }) });
     } catch (error) {
       Object.assign(task, { chatId, status: "blocked", problem: error.message, updatedAt: Date.now() });
       this.recordHistory(task, from, "blocked", { by: "system", note: error.message });
@@ -999,6 +1047,7 @@ export class Tasks {
         ...(parts.length && { subtasks: parts.slice(0, 20).map(brief) }),
         ...(t.orchestrationChatId && { orchestrationChatId: t.orchestrationChatId }),
         ...(t.reviewChatId && { reviewChatId: t.reviewChatId }),
+        ...(t.attachments?.length && { attachments: t.attachments }),
         result: t.result,
         problem: t.problem,
         ...(t.history?.length && { history: t.history.slice(-10) }),
@@ -1021,6 +1070,7 @@ export class Tasks {
       depends_on: { type: "array", items: string, maxItems: MAX_DEPENDS, description: "Ids of tasks of yours that must be Done before this one starts. It then starts by itself, with their results in its message. An empty list takes them away." },
       parent: { type: "string", description: "The id of the Epic or parent task that this one rolls under. An empty string takes it away." },
       project: { type: "string", description: "Project name or id to associate this task or Epic with. An empty string clears it." },
+      attachments: { type: "array", items: string, maxItems: MAX_ATTACHMENTS, description: "Optional full paths to existing files (such as plans or specs) to attach to this task or Epic (up to " + MAX_ATTACHMENTS + "). An empty list clears them." },
     };
     return [
       tool(
@@ -1043,7 +1093,7 @@ export class Tasks {
         },
         ["title"],
         async (rawArgs, call) => {
-          const { title, details, kind, bot: name, priority, status, review, orchestrator, reviewer, project } = rawArgs;
+          const { title, details, kind, bot: name, priority, status, review, orchestrator, reviewer, project, attachments } = rawArgs;
           const tied = tiesFrom(rawArgs);
           if (created >= PER_TURN) throw new Error("Create at most ten tasks per reply.");
           if (this.all.filter((t) => !["done", "archived"].includes(t.status)).length >= MAX_OPEN)
@@ -1078,6 +1128,7 @@ export class Tasks {
               ...(orchestratorBotId !== undefined && { orchestratorBotId }),
               createdChatId: chat.id,
               ...(projectId !== undefined && { projectId }),
+              ...(attachments !== undefined && { attachments }),
               ...tied,
             },
             bot.id,
@@ -1143,7 +1194,7 @@ export class Tasks {
           ...ties,
         },
         ["id"],
-        async ({ id, title, details, kind, priority, status, review, orchestrator, reviewer, project, note, depends_on: waits, parent }) => {
+        async ({ id, title, details, kind, priority, status, review, orchestrator, reviewer, project, note, depends_on: waits, parent, attachments }) => {
           const t = this.get(id);
           if (!this.canManage(bot, t)) throw new Error("You can only change your own tasks, or tasks you created or orchestrate.");
           const orchRef = orchestrator !== undefined ? orchestrator : reviewer;
@@ -1165,7 +1216,7 @@ export class Tasks {
           // set when the reply ends (finished()). A bot that marks its own task done, or hands it
           // in for review, has done nothing wrong: the call succeeds and says what will happen.
           // Nothing fails, so the bot never concludes that the board is broken.
-          if (t.id === run.taskId && (status || title !== undefined || details !== undefined || retie || kind !== undefined)) {
+          if (t.id === run.taskId && (status || title !== undefined || details !== undefined || retie || kind !== undefined || attachments !== undefined)) {
             if (priority !== undefined) Object.assign(t, { priority, updatedAt: Date.now() });
             this.ws.save();
             const notes = [];
@@ -1193,9 +1244,10 @@ export class Tasks {
           const forBot = t.botId ? this.ws.state.bots.find((b) => b.id === t.botId) : null;
           const nextProjectId = projectByRef(project, forBot);
           const nextOrchestratorId = orchRef !== undefined ? (orchRef === "" || orchRef === null ? null : botByName(orchRef)) : undefined;
-          if (title !== undefined || details !== undefined || priority !== undefined || kind !== undefined || review !== undefined || nextOrchestratorId !== undefined) {
+          if (title !== undefined || details !== undefined || priority !== undefined || kind !== undefined || review !== undefined || nextOrchestratorId !== undefined || attachments !== undefined) {
             if (t.status === "working" && t.id !== run.taskId && t.id !== run.chatTaskId && !this.isStoppedIdle(t)) throw new Error("That task is running.");
             const prevReviewer = t.reviewerBotId ?? null;
+            const checkedFiles = attachments !== undefined ? validateAttachments(attachments) : undefined;
             Object.assign(t, {
               ...(title !== undefined && { title: textField(title, 160, "task title") }),
               ...(details !== undefined && { body: body(details) }),
@@ -1204,6 +1256,10 @@ export class Tasks {
               ...(review !== undefined && { review }),
               updatedAt: Date.now(),
             });
+            if (checkedFiles !== undefined) {
+              if (checkedFiles.length) t.attachments = checkedFiles;
+              else delete t.attachments;
+            }
             if (t.kind === undefined) delete t.kind;
             if (t.kind === "epic") t.botId = null;
             if (nextOrchestratorId !== undefined) {

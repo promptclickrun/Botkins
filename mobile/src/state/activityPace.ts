@@ -29,6 +29,20 @@ export const WIDGET_MIN_INTERVAL_MS = 15_000;
 export const ACTIVITY_QUIET_MS = 250;
 export const ACTIVITY_MIN_INTERVAL_MS = 2000;
 
+/**
+ * Whether a Live Activity must change now while the app is in front. iOS hides the Lock Screen card
+ * and the Dynamic Island then, so only a milestone goes (a new phase: working, needs you, done,
+ * failed). Everything else waits for the full update when the app leaves the foreground.
+ */
+export function activityMilestone(shown: { phase: string } | null | undefined, next: { phase: string }): boolean {
+  return !shown || shown.phase !== next.phase;
+}
+
+/** The milestones a card for several chats shows: which chats it has, in which phase, and how many more. */
+export function cardMarks(state: { chats: { id: string; phase: string }[]; more?: number }): string {
+  return state.chats.map((chat) => chat.id + ":" + chat.phase).join(",") + "+" + (state.more ?? 0);
+}
+
 export function createCoalescedPacer({ quietMs, minIntervalMs, run, now = Date.now, leading = false }: PacerOptions): CoalescedPacer {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let lastRun = -Infinity;

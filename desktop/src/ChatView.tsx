@@ -3,6 +3,7 @@ import WorkflowActionCard from "./WorkflowActionCard";
 import A2uiSurface from "./A2uiSurface";
 import {
   Fragment,
+  startTransition,
   useCallback,
   useSyncExternalStore,
   useEffect,
@@ -110,6 +111,22 @@ import { CONTINUE_OPEN_STEPS, keptLine, openLine } from "./keep";
 import { chatDisplayEntries, isVoiceTranscriptInterim, messageTimelineOwner, orderedRunEvents, type RunTimelineEvent } from "./chatTimeline";
 import { teamCan } from "./teamAccess";
 import { regenerateTitleItem, useMenu } from "./Pages";
+import {
+  afterPaint,
+  captureRowAnchor,
+  computeTranscriptWindow,
+  createScrollChaser,
+  holdRowAnchor,
+  isAtScrollEnd,
+  isPrimaryPointerPress,
+  SWITCH_HOLD_MS,
+  TRANSCRIPT_WINDOW_MAX,
+  TRANSCRIPT_WINDOW_MIN,
+  TRANSCRIPT_WINDOW_SELECTION_MAX,
+  transitionFollow,
+  type RowAnchor,
+  type TranscriptFollow,
+} from "./transcriptViewport";
 import "./canvas.css";
 import "./projects.css";
 import "./groups.css";
@@ -241,7 +258,21 @@ function ChatOptions({
   if (items.length && more.length) items.push("separator");
   items.push(...more);
   if (!items.length) return null;
-  return <GlisseMenu className="chathead-menu" aria-label="Chat options" align="end" icon={<Ellipsis size={17} />} items={items} />;
+  // Open pointer menus immediately on pointerdown while preserving click/keyboard activation.
+  return (
+    <span
+      className="press-down-menu-wrap"
+      onPointerDownCapture={(e) => {
+        if (!isPrimaryPointerPress(e)) return;
+        const trigger = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>("button.lg-button[aria-haspopup='menu']");
+        if (!trigger) return;
+        e.preventDefault();
+        trigger.click();
+      }}
+    >
+      <GlisseMenu className="chathead-menu" aria-label="Chat options" align="end" icon={<Ellipsis size={17} />} items={items} />
+    </span>
+  );
 }
 
 /** The header's context use: a small ring filled to the percent used, warning past 80%. */
@@ -260,8 +291,8 @@ function ContextRing({ percent }: { percent: number }) {
 function LiveReply({ updates, files, follow }: { updates: WindowState; files: ChatFiles; follow: () => void }) {
   const subscribe = useCallback((fn: () => void) => updates.subscribeText(files.chatId, fn), [updates, files.chatId]);
   const text = useSyncExternalStore(subscribe, () => updates.text(files.hostId ?? "local", files.chatId));
-  useLayoutEffect(follow, [follow, text]);
-  return <StreamingText text={text} files={files} />;
+  const done = !updates.streaming(files.hostId ?? "local", files.chatId);
+  return <StreamingText text={text} files={files} done={done} onReveal={follow} />;
 }
 
 /** One conversation: header, transcript, pending requests and the composer slot. */
@@ -335,10 +366,20 @@ function ChatViewBody({
   row?: ReactNode;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
-  const stick = useRef(true);
-  const gliding = useRef(false);
+  // Two-state follow FSM: content growth never releases follow; only explicit user scroll/wheel/touch/key intent does.
+  const followState = useRef<TranscriptFollow>({ mode: "following" });
+  const userIntentUntil = useRef(0);
   const readingBeginning = useRef(false);
   const [away, setAway] = useState(false);
+  // Staged first-frame paint (newest 20 rows on thread open) + selection-safe windowing (120..240, up to 480 with selection).
+  const [stagedChatId, setStagedChatId] = useState(chat.id);
+  const [stagedFirstFrame, setStagedFirstFrame] = useState(true);
+  const [windowSize, setWindowSize] = useState(TRANSCRIPT_WINDOW_MIN);
+  const [selectionActive, setSelectionActive] = useState(false);
+  const [selectionRange, setSelectionRange] = useState<{ start: number; end: number } | null>(null);
+  const [pinnedEntryIndex, setPinnedEntryIndex] = useState<number | null>(null);
+  const pendingAnchor = useRef<RowAnchor | null>(null);
+  const windowSentinelRef = useRef<HTMLDivElement>(null);
   const [quotes, setQuotes] = useState<Record<string, string>>({});
   const [drawer, setDrawer] = useState<"" | "tasks">("");
   const screenMenu = useMenu();
@@ -552,40 +593,84 @@ function ChatViewBody({
   usePaneAsk(state, chat, (close) => showPane(!close));
   const unseen = !paneShown && panels.some((p) => p.unseen);
   const sentCount = chat.messages.filter((m) => m.role === "user").length + queued.length + pending.length;
+  const loadedFrom = chat.loaded?.from ?? 0;
+  const timelineBusy = latest?.status === "Working";
+  const displayEntries = useMemo(
+    () => chatDisplayEntries(chat.messages, runs, timelineBusy ? latest : undefined),
+    [chat.messages, runs, timelineBusy, latest],
+  );
+  // Staged first-frame paint (newest 20 rows on thread open) + selection-safe windowing (120..240, up to 480 with selection).
+  const isStagedFirstFrame = stagedChatId !== chat.id || stagedFirstFrame;
+  const targetPinnedEntry = useMemo(() => {
+    if (!messageTarget || messageTarget.index < loadedFrom) return pinnedEntryIndex;
+    const idx = displayEntries.findIndex(
+      (entry) =>
+        (entry.kind === "message" && loadedFrom + entry.index === messageTarget.index) ||
+        (entry.kind === "timeline" &&
+          chat.messages.some(
+            (m, i) => loadedFrom + i === messageTarget.index && messageTimelineOwner(m) === entry.run.id,
+          )),
+    );
+    return idx >= 0 ? idx : pinnedEntryIndex;
+  }, [messageTarget, loadedFrom, displayEntries, chat.messages, pinnedEntryIndex]);
+  const transcriptWindow = useMemo(
+    () =>
+      computeTranscriptWindow({
+        totalRows: displayEntries.length,
+        stagedFirstFrame: isStagedFirstFrame,
+        requestedWindowSize: windowSize,
+        selectionActive,
+        pinnedEntryIndex: targetPinnedEntry,
+        selectionRange,
+      }),
+    [displayEntries.length, isStagedFirstFrame, windowSize, selectionActive, targetPinnedEntry, selectionRange],
+  );
 
-  // Within this much of the end counts as at the bottom, so the button doesn't flicker there.
-  const atBottom = () => {
+  // Two-state follow FSM + interruptible rAF exponential chase (src/transcriptViewport.ts).
+  const isAtEnd = () => {
     const el = scroller.current;
-    return !el || el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+    return !el || isAtScrollEnd(el.scrollHeight, el.scrollTop, el.clientHeight);
   };
+  const chaser = useMemo(
+    () =>
+      createScrollChaser({
+        onInterrupt: () => {
+          const el = scroller.current;
+          const end = el ? isAtScrollEnd(el.scrollHeight, el.scrollTop, el.clientHeight) : false;
+          followState.current = transitionFollow(followState.current, { type: "user-scroll", atEnd: end });
+          setAway(followState.current.mode !== "following");
+        },
+      }),
+    [],
+  );
+  useEffect(() => () => chaser.cancel(), [chaser]);
+  const setFollowState = useCallback((next: TranscriptFollow) => {
+    followState.current = next;
+    setAway(next.mode !== "following");
+  }, []);
   const clearBeginning = () => {
     readingBeginning.current = false;
     scroller.current?.style.removeProperty("--reply-scroll-room");
   };
-  const toBottom = () => {
+  const toBottom = useCallback(() => {
     clearBeginning();
     const el = scroller.current;
-    if (el) el.scrollTop = el.scrollHeight;
-    gliding.current = false;
-    stick.current = true;
-    setAway(false);
-  };
-  // Scroll to latest message: glides down, and follows the reply again from there. While it
-  // glides the view counts as at the bottom; the person scrolling themselves stops it.
+    setFollowState(transitionFollow(followState.current, { type: "reset-to-bottom" }));
+    if (el) chaser.snap(el);
+  }, [chaser, setFollowState]);
+  // Scroll to latest message: chases down smoothly and re-locks follow. User scroll cancels on frame 1.
   const glideToBottom = () => {
     const el = scroller.current;
     if (!el) return;
     clearBeginning();
-    stick.current = true;
-    setAway(false);
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return toBottom();
-    gliding.current = true;
-    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    setFollowState(transitionFollow(followState.current, { type: "jump-to-latest" }));
+    chaser.chase(el);
   };
-  const stopGlide = () => {
-    gliding.current = false;
+  const noteUserScrollIntent = useCallback(() => {
+    userIntentUntil.current = Date.now() + 250;
+    chaser.cancel();
     readingBeginning.current = false;
-  };
+  }, [chaser]);
   const highlightTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const highlightedRow = useRef<HTMLElement | null>(null);
   useEffect(() => () => {
@@ -596,32 +681,53 @@ function ChatViewBody({
   const jumpToTimelineAnchor = useCallback(
     (anchor: TimelineAnchor, options: { highlight: boolean; instant?: boolean }) => {
       const el = scroller.current;
+      if (!el) return;
+      const scrollToRow = (row: HTMLElement) => {
+        chaser.cancel();
+        readingBeginning.current = false;
+        const targetTop = Math.max(
+          0,
+          el.scrollTop + row.getBoundingClientRect().top - el.getBoundingClientRect().top - Math.min(el.clientHeight * 0.24, 140),
+        );
+        const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+        el.scrollTo({ top: targetTop, behavior: options.instant || reduced ? "instant" : "smooth" });
+        const end = isAtScrollEnd(el.scrollHeight, targetTop, el.clientHeight);
+        setFollowState(end ? { mode: "following" } : { mode: "released", atEnd: false });
+        if (options.highlight) {
+          clearTimeout(highlightTimer.current);
+          highlightedRow.current?.classList.remove("timeline-jump-highlight");
+          void row.offsetWidth;
+          row.classList.add("timeline-jump-highlight");
+          highlightedRow.current = row;
+          highlightTimer.current = setTimeout(() => {
+            row.classList.remove("timeline-jump-highlight");
+            if (highlightedRow.current === row) highlightedRow.current = null;
+          }, 1650);
+        }
+      };
       const row = document.getElementById(`message-${chat.id}-${anchor.messageIndex}`);
-      if (!el || !row || !el.contains(row)) return;
-      gliding.current = false;
-      readingBeginning.current = false;
-      const targetTop = Math.max(
-        0,
-        el.scrollTop + row.getBoundingClientRect().top - el.getBoundingClientRect().top - Math.min(el.clientHeight * 0.24, 140),
+      if (row && el.contains(row)) {
+        scrollToRow(row);
+        return;
+      }
+      // Target sits above the current DOM window: pin its entry index and scroll once mounted.
+      const entryIdx = displayEntries.findIndex(
+        (entry) =>
+          (entry.kind === "message" && loadedFrom + entry.index === anchor.messageIndex) ||
+          (entry.kind === "timeline" &&
+            chat.messages.some(
+              (m, idx) => loadedFrom + idx === anchor.messageIndex && messageTimelineOwner(m) === entry.run.id,
+            )),
       );
-      const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-      el.scrollTo({ top: targetTop, behavior: options.instant || reduced ? "instant" : "smooth" });
-      const nearBottom = el.scrollHeight - targetTop - el.clientHeight <= 40;
-      stick.current = nearBottom;
-      setAway(!nearBottom);
-      if (options.highlight) {
-        clearTimeout(highlightTimer.current);
-        highlightedRow.current?.classList.remove("timeline-jump-highlight");
-        void row.offsetWidth;
-        row.classList.add("timeline-jump-highlight");
-        highlightedRow.current = row;
-        highlightTimer.current = setTimeout(() => {
-          row.classList.remove("timeline-jump-highlight");
-          if (highlightedRow.current === row) highlightedRow.current = null;
-        }, 1650);
+      if (entryIdx >= 0) {
+        setPinnedEntryIndex(entryIdx);
+        requestAnimationFrame(() => {
+          const mounted = document.getElementById(`message-${chat.id}-${anchor.messageIndex}`);
+          if (mounted && el.contains(mounted)) scrollToRow(mounted);
+        });
       }
     },
-    [chat.id],
+    [chat.id, chat.messages, chaser, displayEntries, loadedFrom, setFollowState],
   );
   // The composer floats over the bottom of the messages. Its height, kept in --compose-room on the
   // middle column, is the room the messages leave at their end, so the newest rests just above it.
@@ -638,30 +744,119 @@ function ChatViewBody({
     sizes.observe(area);
     return () => sizes.disconnect();
   }, []);
+  // Staged first-frame paint: render newest 20 rows synchronously on thread open, then backfill
+  // via afterPaint + startTransition while anchoring visible [data-mid] rows.
+  useEffect(() => {
+    setStagedChatId(chat.id);
+    setStagedFirstFrame(true);
+    setWindowSize(TRANSCRIPT_WINDOW_MIN);
+    setPinnedEntryIndex(null);
+    pendingAnchor.current = null;
+    const cancel = afterPaint(() => {
+      const el = scroller.current;
+      if (el && followState.current.mode !== "following") {
+        pendingAnchor.current = captureRowAnchor(el);
+      }
+      startTransition(() => {
+        setStagedFirstFrame(false);
+      });
+    });
+    return cancel;
+  }, [chat.id]);
+  // Preserve viewport position across staged backfill or top-of-window expansion using [data-mid] anchors.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    if (pendingAnchor.current) {
+      const anchor = pendingAnchor.current;
+      pendingAnchor.current = null;
+      holdRowAnchor(el, anchor);
+    } else if (followState.current.mode === "following") {
+      chaser.snap(el);
+    }
+  }, [transcriptWindow.start, isStagedFirstFrame, chaser]);
+  // Expand the active DOM window upward (120 -> 240, or up to 480 with active selection) as the
+  // reader nears the top sentinel (1.5x viewport lookahead).
+  useEffect(() => {
+    const el = scroller.current;
+    const sentinel = windowSentinelRef.current;
+    if (!el || !sentinel || !transcriptWindow.hasOlder || isStagedFirstFrame || typeof IntersectionObserver === "undefined") {
+      return;
+    }
+    const maxCap = selectionActive ? TRANSCRIPT_WINDOW_SELECTION_MAX : TRANSCRIPT_WINDOW_MAX;
+    if (windowSize >= maxCap) return;
+    const margin = Math.max(240, Math.round(el.clientHeight * 1.5));
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        pendingAnchor.current = captureRowAnchor(el);
+        setWindowSize((prev) => Math.min(maxCap, prev + 60));
+      },
+      { root: el, rootMargin: `${margin}px 0px 0px 0px` },
+    );
+    io.observe(sentinel);
+    return () => io.disconnect();
+  }, [transcriptWindow.hasOlder, isStagedFirstFrame, selectionActive, windowSize, chat.id]);
+  // Selection-safe windowing: monitor active text selection inside the transcript and widen cap up to 480 rows.
+  useEffect(() => {
+    const onSelectionChange = () => {
+      const el = scroller.current;
+      const sel = window.getSelection();
+      if (!el || !sel || sel.isCollapsed || !sel.rangeCount) {
+        setSelectionActive((prev) => (prev ? false : prev));
+        setSelectionRange((prev) => (prev ? null : prev));
+        return;
+      }
+      const range = sel.getRangeAt(0);
+      if (!el.contains(range.startContainer) && !el.contains(range.endContainer)) {
+        setSelectionActive((prev) => (prev ? false : prev));
+        setSelectionRange((prev) => (prev ? null : prev));
+        return;
+      }
+      const entryIndexOf = (node: Node): number | null => {
+        const elem = node instanceof Element ? node : node.parentElement;
+        const row = elem?.closest<HTMLElement>("[data-entry-index]");
+        if (!row) return null;
+        const parsed = Number(row.getAttribute("data-entry-index"));
+        return Number.isFinite(parsed) ? parsed : null;
+      };
+      const startIdx = entryIndexOf(range.startContainer);
+      const endIdx = entryIndexOf(range.endContainer);
+      setSelectionActive(true);
+      if (startIdx !== null || endIdx !== null) {
+        const lo = Math.min(startIdx ?? endIdx!, endIdx ?? startIdx!);
+        const hi = Math.max(startIdx ?? endIdx!, endIdx ?? startIdx!);
+        setSelectionRange((prev) => (prev && prev.start === lo && prev.end === hi ? prev : { start: lo, end: hi }));
+      }
+    };
+    document.addEventListener("selectionchange", onSelectionChange);
+    return () => document.removeEventListener("selectionchange", onSelectionChange);
+  }, [chat.id]);
   // A new chat, or a message the person sent, jumps to the latest.
-  useLayoutEffect(toBottom, [completions, chat.id]);
+  useLayoutEffect(toBottom, [completions, chat.id, toBottom]);
   useLayoutEffect(() => {
     if (pending.length || !readingBeginning.current || busy) toBottom();
-  }, [sentCount]);
+  }, [sentCount, toBottom]);
   const workingRunId = latest?.status === "Working" ? latest.id : undefined;
   useLayoutEffect(() => {
     if (workingRunId && readingBeginning.current) toBottom();
-  }, [workingRunId]);
-  // New output follows only while the person is at the bottom.
+  }, [workingRunId, toBottom]);
+  // New output chases smoothly via rAF only while follow FSM is in "following" mode.
   const liveSteps =
     latest?.status === "Working"
       ? (latest.steps?.length ?? 0) + (showThinking ? (latest.reasoning?.length ?? 0) : 0)
       : 0;
   const follow = useCallback(() => {
     const el = scroller.current;
-    if (stick.current && el) el.scrollTop = el.scrollHeight;
-  }, []);
+    followState.current = transitionFollow(followState.current, { type: "content-growth" });
+    if (followState.current.mode === "following" && el) chaser.chase(el);
+  }, [chaser]);
   useLayoutEffect(() => {
     follow();
     // A turn that ends, and a teammate row that appears, add rows below the last message too.
   }, [follow, chat.messages.length, hasText, liveStream, liveThinking, liveSteps, requests.length, side?.answer, latest?.status, latest?.teamwork?.length, latest?.taskHandoffs?.length]);
   // Rows also change size without any of the above changing: a card loads, a row or the task
-  // list is opened. While the view follows the latest, growth is followed too, except just after
+  // list is opened. While the view follows the latest, growth is chased smoothly, except just after
   // the person opened something: that stays where it is, and Scroll to latest message shows if the end
   // moved out of view.
   const opened = useRef(0);
@@ -669,11 +864,13 @@ function ChatViewBody({
     const el = scroller.current;
     if (!el) return;
     const settle = () => {
-      if (!stick.current || atBottom()) return;
+      if (followState.current.mode !== "following" || isAtEnd()) return;
       if (Date.now() - opened.current < 800) {
-        stick.current = false;
-        setAway(true);
-      } else el.scrollTop = el.scrollHeight;
+        chaser.cancel();
+        setFollowState({ mode: "released", atEnd: false });
+      } else {
+        chaser.chase(el);
+      }
     };
     const mutations = new MutationObserver(settle);
     mutations.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "hidden", "aria-expanded"] });
@@ -691,12 +888,12 @@ function ChatViewBody({
       document.removeEventListener("pointerdown", mark, true);
       document.removeEventListener("keydown", mark, true);
     };
-  }, [chat.id]);
+  }, [chat.id, chaser, setFollowState]);
   const pendingRun = completions.pending(chat.id);
   const replyIndex = pendingRun ? finalReplyIndex(chat, pendingRun) : undefined;
   useLayoutEffect(() => {
     if (!pendingRun || replyIndex === undefined || busy || !onScreen || state.settings.completionPosition !== "beginning") return;
-    if (!stick.current) {
+    if (followState.current.mode !== "following") {
       completions.readerMoved(chat.id, pendingRun);
       return;
     }
@@ -705,10 +902,9 @@ function ChatViewBody({
       const row = document.getElementById(`message-${chat.id}-${replyIndex}`);
       if (!el || !row || !el.contains(row)) return;
       if (!completions.take(chat.id, { visible: !document.hidden && document.hasFocus(), rendered: pendingRun })) return;
-      gliding.current = false;
-      stick.current = false;
+      chaser.cancel();
+      setFollowState({ mode: "released", atEnd: false });
       readingBeginning.current = true;
-      setAway(true);
       // The reply rests below the faded top edge, where the first message rests.
       const top = el.scrollTop + row.getBoundingClientRect().top - el.getBoundingClientRect().top - parseFloat(getComputedStyle(el).paddingTop);
       // Even a one-line reply needs enough space below it to align with the top edge.
@@ -724,10 +920,9 @@ function ChatViewBody({
       window.removeEventListener("focus", showBeginning);
       document.removeEventListener("visibilitychange", showBeginning);
     };
-  }, [completions, chat.id, pendingRun, replyIndex, busy, onScreen, state.settings.completionPosition]);
+  }, [completions, chat.id, pendingRun, replyIndex, busy, onScreen, state.settings.completionPosition, chaser, setFollowState]);
 
   const [earlier, setEarlier] = useState<{ target: typeof messageTarget; fork?: string; from: number; messages: Message[] }>();
-  const loadedFrom = chat.loaded?.from ?? 0;
   useEffect(() => {
     if (!messageTarget || messageTarget.index >= loadedFrom) return;
     let current = true;
@@ -742,18 +937,22 @@ function ChatViewBody({
     const frame = requestAnimationFrame(() => {
       const row = document.getElementById(`message-${chat.id}-${messageTarget.index}`);
       if (row) {
-        stick.current = false;
+        chaser.cancel();
+        setFollowState({ mode: "released", atEnd: false });
         row.scrollIntoView({ block: "center" });
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [chat.id, messageTarget, historic, loadedFrom]);
+  }, [chat.id, messageTarget, historic, loadedFrom, chaser, setFollowState]);
   // Opening a row never scrolls; it only decides whether the view still follows.
   const disclosed = () =>
     requestAnimationFrame(() => {
       if (readingBeginning.current) return;
-      stick.current = atBottom();
-      setAway(!stick.current);
+      const end = isAtEnd();
+      if (!end) {
+        chaser.cancel();
+        setFollowState({ mode: "released", atEnd: false });
+      }
     });
   // The drawer belongs to the chat it was opened in.
   useEffect(() => setMenu(undefined), [chat.id]);
@@ -1037,7 +1236,6 @@ function ChatViewBody({
     );
   }
 
-  const timelineBusy = latest?.status === "Working";
   function cardCaptureFromEvent(e: React.MouseEvent) {
     const el = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-card-capture]");
     if (!el) return undefined;
@@ -1073,7 +1271,7 @@ function ChatViewBody({
     </div>
   );
 
-  const timelineMessage = (m: Message, index: number, footer?: ReactNode) =>
+  const timelineMessage = (m: Message, index: number, footer?: ReactNode, entryIndex?: number) =>
     isAgentMessage(m) ? (
       <IncomingAgentRail
         key={`timeline-message-${index}`}
@@ -1088,6 +1286,8 @@ function ChatViewBody({
       <div
         key={`timeline-message-${index}`}
         id={`message-${chat.id}-${loadedFrom + index}`}
+        data-mid={`${chat.id}-${loadedFrom + index}`}
+        data-entry-index={entryIndex}
         className="answer-receipt"
         role="note"
       >
@@ -1096,6 +1296,8 @@ function ChatViewBody({
     ) : (
     <article
       id={`message-${chat.id}-${loadedFrom + index}`}
+      data-mid={`${chat.id}-${loadedFrom + index}`}
+      data-entry-index={entryIndex}
       className={messageClass(m, chat.messages, index)}
       key={`timeline-message-${index}`}
       onContextMenu={e => messageMenu(e, m, loadedFrom + index)}
@@ -1166,7 +1368,7 @@ function ChatViewBody({
     </article>
   );
 
-  const renderTimeline = (run: NonNullable<typeof latest>) => {
+  const renderTimeline = (run: NonNullable<typeof latest>, entryIndex?: number) => {
     const live = run.status === "Working";
     const related = chat.messages
       .map((message, index) => ({ message, index }))
@@ -1221,7 +1423,7 @@ function ChatViewBody({
               actionCard: payload.actionCard,
               textFromCards: !payload.mediaText && payload.a2uiSurfaces.length > 0 ? true : undefined,
             };
-            const body = timelineMessage(surfaced, event.index);
+            const body = timelineMessage(surfaced, event.index, undefined, entryIndex);
             events.push({
               kind: "interim-canvas",
               at: event.at,
@@ -1234,11 +1436,11 @@ function ChatViewBody({
           }
         }
       } else if (event.kind === "reply") {
-        const body = timelineMessage(event.value, event.index);
+        const body = timelineMessage(event.value, event.index, undefined, entryIndex);
         events.push({ kind: event.kind, at: event.at, order: event.order, key: event.key, body, fold: null, details: body, reply: { message: event.value, index: event.index } });
       } else if (event.kind === "person" || event.kind === "command") {
         const marker = <div className="timeline-person">↳ {event.value.answer?.title ? event.value.answer.title + ": " : ""}{event.value.text}</div>;
-        events.push({ kind: event.kind, at: event.at, order: event.order, key: event.key, body: timelineMessage(event.value, event.index), fold: marker, details: marker });
+        events.push({ kind: event.kind, at: event.at, order: event.order, key: event.key, body: timelineMessage(event.value, event.index, undefined, entryIndex), fold: marker, details: marker });
       } else {
         if (isStepCoveredByRail(event.value, run)) continue;
         const body = <WorkSteps steps={[event.value]} live={onIt} onOpen={(step) => routeNow.current(run.id, "step-" + step.id)} />;
@@ -1370,7 +1572,7 @@ function ChatViewBody({
           const visible = event.kind === "reply" || live || !folded || event.kind === "person" || event.kind === "command" || event.kind === "interim-canvas";
           if (!visible) return <Fragment key={event.key}>{null}</Fragment>;
           if (event.kind === "reply" && event.reply) {
-            return <Fragment key={event.key}>{timelineMessage(event.reply.message, event.reply.index, replyFooterFor(event.reply.message, event.reply.index))}</Fragment>;
+            return <Fragment key={event.key}>{timelineMessage(event.reply.message, event.reply.index, replyFooterFor(event.reply.message, event.reply.index), entryIndex)}</Fragment>;
           }
           return <Fragment key={event.key}>{event.body}</Fragment>;
         })
@@ -1384,7 +1586,7 @@ function ChatViewBody({
         {!group && !live && !islandMode && crewRunning && crewCard}
         {/* Botkins gave the bot more turns in this run by itself: said just before the reply it kept going for. */}
         {!group && keptLine(run) && <div className="timeline-kept">{keptLine(run)}</div>}
-        {!group && reply.map(({ message, index }) => timelineMessage(message, index, replyFooterFor(message, index)))}
+        {!group && reply.map(({ message, index }) => timelineMessage(message, index, replyFooterFor(message, index), entryIndex))}
         {live && hasText && showUpdates && (
           <article className="assistant live">
             {group && currentBot && (
@@ -1606,34 +1808,29 @@ function ChatViewBody({
           chatId={chat.id}
           onScreen={onScreen}
           reveal={() => {
-            gliding.current = false;
+            chaser.cancel();
             readingBeginning.current = false;
-            stick.current = false;
-            setAway(true);
+            setFollowState({ mode: "released", atEnd: false });
           }}
         />
         <div
           className="messages"
           ref={scroller}
           onScroll={() => {
-            if (readingBeginning.current) return;
-            const bottom = atBottom();
-            if (gliding.current) {
-              if (bottom) gliding.current = false;
-              return;
-            }
-            stick.current = bottom;
-            if (!bottom && busy && latest && onScreen) completions.readerMoved(chat.id, latest.id);
-            if (bottom === away) setAway(!bottom);
+            const el = scroller.current;
+            if (!el || readingBeginning.current || chaser.isProgrammaticScroll(el.scrollTop)) return;
+            const end = isAtEnd();
+            const userDriven = Date.now() <= userIntentUntil.current || !chaser.isActive();
+            if (!userDriven) return;
+            const prev = followState.current;
+            const next = transitionFollow(prev, { type: "user-scroll", atEnd: end });
+            if (next !== prev) setFollowState(next);
+            if (!end && busy && latest && onScreen) completions.readerMoved(chat.id, latest.id);
           }}
-          onScrollEnd={() => {
-            // A glide that ended short of the end (the reply grew meanwhile) finishes at once.
-            if (gliding.current && !atBottom()) toBottom();
-            gliding.current = false;
-          }}
-          onWheel={stopGlide}
-          onPointerDown={stopGlide}
-          onKeyDown={stopGlide}
+          onWheel={noteUserScrollIntent}
+          onPointerDown={noteUserScrollIntent}
+          onTouchStart={noteUserScrollIntent}
+          onKeyDown={noteUserScrollIntent}
         >
           <div className="chat-column">
           {chat.messages.length === 0 && !timelineBusy && !pending.length && group && (
@@ -1775,10 +1972,15 @@ function ChatViewBody({
               );
             });
           })()}
+          {transcriptWindow.hasOlder && (
+            <div ref={windowSentinelRef} className="transcript-window-sentinel" aria-hidden="true" />
+          )}
           {(() => {
             const seenStandalone = collectReplyMediaAndSurfaces(chat.messages);
-            return chatDisplayEntries(chat.messages, runs, timelineBusy ? latest : undefined).map((entry) => {
-            if (entry.kind === "timeline") return renderTimeline(entry.run);
+            const windowedEntries = displayEntries.slice(transcriptWindow.start, transcriptWindow.end);
+            return windowedEntries.map((entry, offset) => {
+            const entryIndex = transcriptWindow.start + offset;
+            if (entry.kind === "timeline") return renderTimeline(entry.run, entryIndex);
             const { message: rawM, index: i } = entry;
             if (isSilentMessage(rawM)) return null;
             const rawInterim = !!rawM.interim && !isVoiceTranscriptInterim(rawM);
@@ -1819,6 +2021,8 @@ function ChatViewBody({
                   ) : isAnswerReceipt(m, chat.messages[i - 1]) ? (
                     <div
                       id={`message-${chat.id}-${loadedFrom + i}`}
+                      data-mid={`${chat.id}-${loadedFrom + i}`}
+                      data-entry-index={entryIndex}
                       className="answer-receipt"
                       role="note"
                     >
@@ -1827,6 +2031,8 @@ function ChatViewBody({
                   ) : (
                   <article
                     id={`message-${chat.id}-${loadedFrom + i}`}
+                    data-mid={`${chat.id}-${loadedFrom + i}`}
+                    data-entry-index={entryIndex}
                     className={messageClass(m, chat.messages, i)}
                     onContextMenu={e => messageMenu(e, m, loadedFrom + i)}
                   >

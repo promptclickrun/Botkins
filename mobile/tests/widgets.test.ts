@@ -115,7 +115,9 @@ test("one part for each paired computer; usage and model names stay when a look 
   assert.equal(again.computers.mac.usage![0].provider, "claude", "the last usage is kept");
   assert.equal(again.computers.mac.models["claude-fable-5-2"], "Fable 5.2", "and the model names");
   assert.ok(sameSnapshot(again, { ...again, at: again.at + 50 }));
-  assert.ok(!sameSnapshot(first, again));
+  // The same content written in another key order is the same snapshot; a computer added is not.
+  assert.ok(sameSnapshot(first, again));
+  assert.ok(!sameSnapshot(first, box));
 });
 
 test("a panel's widget says the one thing the panel says: its number and a line, never something made up", () => {
@@ -203,4 +205,23 @@ test("custom four-color palettes and downloaded faces are preserved on bot and p
   );
   const snapB = withComputer(undefined, "mac", altered, ["mac"], NOW);
   assert.equal(sameSnapshot(snapA, snapB), false);
+});
+
+test("only the widget kinds whose data changed are reloaded, and nothing is written in front when none is installed", async () => {
+  const { changedKinds, widgetPrints, widgetWrite } = await import("../src/state/widgetData");
+  const usage = { items: [{ provider: "claude", limits: [{ id: "weekly", label: "Weekly", percentRemaining: 7 }] }], fetchedAt: NOW - 60_000 };
+  const a = withComputer(undefined, "mac", computerPart(input({ usage })), ["mac"], NOW);
+  const later = withComputer(undefined, "mac", computerPart(input({ usage })), ["mac"], NOW + 5000);
+  assert.deepEqual(changedKinds(widgetPrints(a), widgetPrints(later)), [], "the time written alone changes nothing");
+  const lessUsage = withComputer(undefined, "mac", computerPart(input({ usage: { ...usage, fetchedAt: NOW } })), ["mac"], NOW);
+  assert.deepEqual(changedKinds(widgetPrints(a), widgetPrints(lessUsage)), ["BotkinsBot", "BotkinsUsage"]);
+  const quiet = withComputer(undefined, "mac", computerPart(input({ usage, live: live() })), ["mac"], NOW);
+  assert.deepEqual(changedKinds(widgetPrints(a), widgetPrints(quiet)), ["BotkinsBot", "BotkinsCrew"]);
+  assert.deepEqual(changedKinds(undefined, widgetPrints(a)).length, 4, "a first write reloads every kind");
+  // Planning a write.
+  assert.deepEqual(widgetWrite([], ["BotkinsCrew"], true), { write: false });
+  assert.deepEqual(widgetWrite(["BotkinsBot", "BotkinsCrew"], ["BotkinsCrew"], true), { write: true, reload: ["BotkinsCrew"] });
+  assert.deepEqual(widgetWrite(["BotkinsBot"], [], true), { write: false }, "no widget on show: nothing written while in front");
+  assert.deepEqual(widgetWrite(["BotkinsBot"], [], false), { write: true, reload: [] }, "in the background the file is still kept for the Share sheet and Live Activities");
+  assert.deepEqual(widgetWrite(["BotkinsBot"], null, true), { write: true, reload: ["BotkinsBot"] }, "unknown: as before");
 });

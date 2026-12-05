@@ -12,7 +12,7 @@
 //   setPushKey(base64 | null)          keeps the key where the notification extension can read it
 //   setPushKeys([{ host, key }])       keeps one key for each paired computer, in place of all kept before
 //   takeAnswers() -> [answer], answered(id, ok)   answers given on a card, the island or a notification
-//   setWidgetData(json), getWidgetData() -> json?, installedWidgets() -> [kind]
+//   setWidgetData(json), setWidgetDataFor(json, [kind]), getWidgetData() -> json?, installedWidgets() -> [kind]
 //   events: token { chatId, token }    Apple's address for one activity's updates (chatId is the card's key)
 //           startToken { token }       the address that can start an activity from afar (iOS 17.2)
 //           ended { chatId }
@@ -223,6 +223,14 @@ public final class BotkinsActivityModule: Module {
       guard let url = widgetFile() else { return }
       try Data(json.utf8).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
       WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    // Saves the snapshot like setWidgetData, and asks iOS to draw again only the widget kinds named
+    // (none: just the file, for the Share sheet and Live Activities that read it).
+    AsyncFunction("setWidgetDataFor") { (json: String, kinds: [String]) in
+      guard let url = widgetFile() else { return }
+      try Data(json.utf8).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      for kind in Set(kinds) { WidgetCenter.shared.reloadTimelines(ofKind: kind) }
     }
 
     AsyncFunction("syncWidgetFaces") {

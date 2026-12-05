@@ -154,6 +154,12 @@ A client may independently send `runSummaries: "delta"` on sync or follow. After
 
 On a waiting sync or relay follow, progress on existing working runs can be coalesced for up to one second. A start, completion, removal or other structural change uses the ordinary pump. A sync with `wait: 0` checks immediately.
 
+### Incremental chat list (`chat-summary-deltas-v1`)
+
+A client may send `chatSummaries: "delta"` on sync or follow. Its `chats` rows then come without `context`. After the first complete list, the host may send `{ patch: "chats", base, set?, remove?, order? }` in that part, with the same rules as run summaries: remove the IDs in `remove`, apply the upserts in `set` by chat ID (new IDs append), then use `order`, when present, as the complete list of IDs. `base` must equal the client's acknowledged `chats` version; on any mismatch the client omits its acknowledgement and fetches a complete list. A complete array always replaces every row. The host diffs the rows this device may see after its role and team cut, so a change to a chat it can't see is no change to it. When only `context` changed, the host sends no `chats` part but still moves its version: the client keeps its rows as the rows of the new version.
+
+A watched chat's context window comes in its own part `context:<chatId>` (the `ChatContext` object, or null). Only a client that sent `chatSummaries: "delta"` to a host with this capability is sent it, and it is the same as what an older client finds in the row. Clients and hosts without the option keep whole rows with `context`.
+
 ### Light steps (`step-details-v1`)
 
 Most of a long turn's bytes are the inputs and outputs of its steps, and a chat shows them only when a step is opened. A client that sends `steps: "light"` in the `link.sync` argument gets `chat:<id>` and `run:<id>` with light steps: a step keeps its `input` and `output` only when each is at most 400 characters, when the step is a question the bot asked (`ask_user`, `ask`), or when it started a helper. Any other step comes without them and says `more: true`. `link.messages` answers in the form the session follows in.

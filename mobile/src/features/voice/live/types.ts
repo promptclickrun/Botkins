@@ -72,6 +72,8 @@ export interface LiveTransport {
   /** Push to talk: the talk button went down (the bot stops first) and came up (the turn is sent). */
   press(): void;
   release(): void;
+  /** The app plays `ms` of a sound of its own (the working sound): the microphone is closed for it, never a barge-in. */
+  holdMic?(ms: number): void;
   /** Ends at once. Safe to call more than once. */
   end(): void;
   on<K extends keyof Events>(event: K, listener: (value: Events[K]) => void): () => void;
@@ -160,6 +162,14 @@ export abstract class LiveBase implements LiveTransport {
   setInput(mode: InputMode) {
     this.gate = this.gate.withMode(mode);
   }
+
+  holdMic(ms: number) {
+    if (this.ended) return;
+    this.gate.hold(ms);
+    this.micChanged();
+  }
+  /** The gate changed without a sound event: a transport that switches its microphone track does it now. */
+  protected micChanged() {}
   get input(): InputMode {
     return this.gate.mode;
   }
