@@ -3054,7 +3054,7 @@ export type Calls = {
   /** Makes a template from a shared file's text and answers its id. Needs "files-v1". */
   importTemplateText(file: { name?: string; text: string }): string;
   mainChat(botId: string): string;
-  changeMainFork(id: string, action: "reset" | "fork" | "switch", value?: number | string, expected?: string): string;
+  changeMainFork(id: string, action: "reset" | "switch", value?: number | string, expected?: string): string;
   setProactiveChatMode(mode: "main" | "new"): void;
   createChat(botId: string): string;
   createGroupChat(botIds: string[], title?: string): string;

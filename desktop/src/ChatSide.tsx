@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { AudioLines, ChevronRight, CirclePause, Clock, ChevronsUpDown, FileText, Monitor, Plus, Smartphone } from "lucide-react";
+import { AudioLines, ChevronRight, CirclePause, Clock, FileText, Monitor, Plus, Smartphone } from "lucide-react";
 import { BotAvatar, type AvatarState } from "./Avatar";
 import { activityLabel } from "./botkins";
 import { cadenceSummary, routineItems, whenLabel } from "./Routines";
@@ -20,10 +20,6 @@ export type ChatDetails = {
   busy: boolean;
   compact?: () => void;
   reset?: () => void;
-  /** The main chat's threads (forks); one is active. */
-  forks?: { id: string; name: string }[];
-  activeFork?: string;
-  switchFork?: (id: string) => void;
   todos: Todo[];
   people?: { summary: string; invite?: () => void };
   botSettings?: () => void;
@@ -97,7 +93,7 @@ export default function ChatSide({
   const items = routineItems(state, bot.id).sort((a, b) => (a.entry.nextAt ?? Infinity) - (b.entry.nextAt ?? Infinity));
   const d = details;
   const done = d?.todos.filter((t) => t.status === "done").length ?? 0;
-  const showChat = d && (d.model || d.context || d.compact || d.reset || (d.forks && d.switchFork));
+  const showChat = d && (d.model || d.context || d.compact || d.reset);
   const made = useMade(bot.id, chatId ?? "", state.artifacts?.revision ?? 0);
   const doing = activityLabel(face);
   return (
@@ -207,30 +203,6 @@ export default function ChatSide({
                   </div>
                 )}
               </div>
-            )}
-            {d.forks && d.switchFork && (
-              <label className="group-row chat-side-thread">
-                <span className="row-main"><span className="row-title">Thread</span></span>
-                <select
-                  aria-label="Main chat context"
-                  title="Main chat context"
-                  disabled={d.busy}
-                  value={d.activeFork}
-                  onChange={(e) => {
-                    const id = e.target.value;
-                    if (id === "reset") d.reset?.();
-                    else d.switchFork!(id);
-                  }}
-                >
-                  {d.forks.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.name}
-                    </option>
-                  ))}
-                  {d.reset && <option value="reset">Reset context</option>}
-                </select>
-                <ChevronsUpDown size={14} className="row-chevron" aria-hidden="true" />
-              </label>
             )}
           </div>
         </section>

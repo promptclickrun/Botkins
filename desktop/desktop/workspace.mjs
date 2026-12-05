@@ -1983,7 +1983,7 @@ export class Workspace {
     // Prewarming and side questions also open a session. Never park one while it is opening.
     return this.locked(chatId, () => {
       idle();
-      changeMainContext(chat, action, value, messages => mainTranscript(chat, this.bot(chat.botId).name, messages.length));
+      changeMainContext(chat, action, value);
       this.reactionTurns.forget(chatId);
       this.clearCatalogs();
       this.save();

@@ -27,10 +27,10 @@ test("a bot's reply: the chat's group, then the words' group", () => {
   assert.deepEqual(ids(all, { reading: true })[1], ["copy", "stop", "select", "share"]);
 });
 
-test("the person's own Main chat forks two ways, and a turn under way holds both", () => {
-  const main: MessageMenuActions = { reply: nothing, fork: nothing, mainFork: nothing, busy: true, copy: nothing };
+test("a fork is one choice, a new chat, and a turn under way holds it", () => {
+  const main: MessageMenuActions = { reply: nothing, fork: nothing, busy: true, copy: nothing };
   const items = messageMenuGroups({ actions: main }).flat();
-  assert.deepEqual(items.map((item) => [item.label, !!item.disabled]), [["Reply", false], ["Fork in Main chat", true], ["Fork as new chat", true], ["Copy message", false]]);
+  assert.deepEqual(items.map((item) => [item.label, !!item.disabled]), [["Reply", false], ["Fork from here", true], ["Copy message", false]]);
 });
 
 test("a hold on a link puts the link's choices first; one that can't be opened has no Open link", () => {

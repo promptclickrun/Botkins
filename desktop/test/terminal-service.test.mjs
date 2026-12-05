@@ -438,10 +438,9 @@ test("the installed CLI continues Main chat on an ACP model, compacts it and can
   const result = await command("chat", "Nova", "-m", "/compact");
   assert.equal(result.chatId, chatId);
   assert.equal(result.status, "Completed");
-  const fork = await command("chats", "fork", chatId, "--in-main", "--at", "1");
-  assert.equal(fork.id, chatId);
-  assert.notEqual(fork.activeFork, "original");
-  assert.equal((await command("chats", "switch-fork", chatId, "original")).activeFork, "original");
+  const fork = await command("chats", "fork", chatId, "--at", "1");
+  assert.notEqual(fork.id, chatId, "a fork is a new chat");
+  assert.ok(!fork.main);
   const model = await command("models", "--chat", chatId, "--model", "grok/standin-1");
   assert.equal(model.model, "standin-1");
   assert.equal((await command("chat", "Nova", "-m", "Continue our plan.")).chatId, chatId);

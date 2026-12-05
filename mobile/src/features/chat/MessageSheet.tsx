@@ -22,7 +22,7 @@ const ICONS: Record<string, LucideIcon> = {
   "link-open": ExternalLink, "link-copy": Copy, "link-share": Link,
   "save-card-image": ImageDown,
   activity: Activity,
-  reply: Reply, remind: Bell, fork: GitFork, "main-fork": GitFork, unread: MailPlus,
+  reply: Reply, remind: Bell, fork: GitFork, unread: MailPlus,
   copy: Copy, read: Volume2, stop: Square, select: TextCursor, share: Share,
 };
 

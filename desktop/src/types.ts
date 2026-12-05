@@ -2505,7 +2505,7 @@ declare global {
       workspaceStats(): Promise<WorkspaceStats>;
       workspacePrune(options?: WorkspacePruneOptions): Promise<WorkspacePruneResult>;
       mainChat(botId: string): Promise<string>;
-      changeMainFork(id: string, action: "reset" | "fork" | "switch", value?: number | string, expected?: string): Promise<string>;
+      changeMainFork(id: string, action: "reset" | "switch", value?: number | string, expected?: string): Promise<string>;
       setProactiveChatMode(mode: "main" | "new"): Promise<void>;
       createChat(id: string): Promise<string>;
       /** A chat with 2 to 6 bots. Returns its id. */

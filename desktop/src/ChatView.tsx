@@ -804,7 +804,7 @@ function ChatViewBody({
       setNotice(cursor > 0 ? "Exported the loaded part of the chat" : "Exported Markdown");
     })().catch((e) => setNotice(e instanceof Error ? e.message : String(e)));
   const forkThread = (index: number) => window.botkins.forkChat(chat.id, index).then(id => openChat?.(id));
-  const forkLabel = ownMain ? "Fork in Main chat" : "Fork from here";
+  const forkLabel = "Fork from here";
   const act = {
     copy: (m: Message) =>
       void window.botkins
@@ -847,10 +847,7 @@ function ChatViewBody({
       setQuote(m.text.trim().slice(0, 1200));
       focusComposer();
     },
-    fork: (i: number) => void (ownMain
-      ? window.botkins.changeMainFork(chat.id, "fork", i, chat.activeFork)
-      : forkThread(i)
-    ).catch(e => setNotice(e.message)),
+    fork: (i: number) => void forkThread(i).catch(e => setNotice(e.message)),
   };
   const saveCard = async (capture: { el: HTMLElement; rect: { x: number; y: number; width: number; height: number }; title?: string }) => {
     // Wait two frames so the drawer scrim unmounts before Electron captures the page region.
@@ -921,7 +918,6 @@ function ChatViewBody({
             : undefined,
         fork: index >= 0 && !group ? () => act.fork(index) : undefined,
         forkLabel,
-        newChatFork: index >= 0 && ownMain ? () => void forkThread(index).catch((e) => setNotice(e.message)) : undefined,
         busy,
         // The chat stays unread while it is open (it would be read again at once); opening another chat ends that.
         markUnread: () => {
@@ -975,7 +971,6 @@ function ChatViewBody({
   // The context actions the header used to carry; now in the context popover and in Details.
   const compactNow = () => void window.botkins.compact(chat.id).catch((e) => setNotice(e.message));
   const resetContext = () => void window.botkins.changeMainFork(chat.id, "reset", undefined, chat.activeFork).catch((e) => setNotice(e.message));
-  const switchFork = (id: string) => void window.botkins.changeMainFork(chat.id, "switch", id, chat.activeFork).catch((e) => setNotice(e.message));
   // What Details in the side pane offers for this chat (ChatSide.tsx).
   const chatDetails: ChatDetails = {
     model: !group && canManageAgents ? { label: modelLabel(model, models, defaultProvider), badge: <ModelBadge choice={model} models={models} />, change: pickModel } : undefined,
@@ -983,9 +978,6 @@ function ChatViewBody({
     busy,
     compact: (context && context.limit > 0) || ownMain ? compactNow : undefined,
     reset: ownMain ? resetContext : undefined,
-    forks: ownMain ? chat.forks : undefined,
-    activeFork: chat.activeFork,
-    switchFork: ownMain ? switchFork : undefined,
     todos,
     people: peopleView
       ? {
@@ -1577,7 +1569,6 @@ function ChatViewBody({
                     setContextOpen(false);
                     resetContext();
                   } : undefined}
-                  switchFork={ownMain ? switchFork : undefined}
                 />
               )}
             </div>

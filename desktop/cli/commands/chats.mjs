@@ -374,17 +374,17 @@ export const chatsCommands = {
       },
       fork: {
         summary: "Make a new chat that holds this one up to a message",
-        usage: "botkins chats fork <chat> [--at <number>] [--in-main]",
-        options: { "in-main": { type: "boolean", about: "Make this the active fork in the same Main chat" }, at: { type: "string", value: "number", about: "The message to fork from, counted from 0 as `botkins chat` read counts them. Without it, the last message" } },
+        usage: "botkins chats fork <chat> [--at <number>]",
+        options: { at: { type: "string", value: "number", about: "The message to fork from, counted from 0 as `botkins chat` read counts them. Without it, the last message" } },
         details: "The new chat is of the same bot and starts with the conversation up to that message. A group chat cannot be forked, and a chat that is working must finish first.",
         async run(context) {
           const at = context.options.at;
           if (at !== undefined && !/^\d+$/.test(at)) throw usage("--at is a message's number, from 0.");
-          context.print(await context.client.call("chats.fork", one(context, CHAT), at === undefined ? null : Number(at), context.options["in-main"] === true), (chat) => chat.main ? "Switched Main chat to fork " + chat.activeFork + "." : "Made the chat " + named(chat) + " from message " + chat.at + " of " + safe(chat.from) + ".");
+          context.print(await context.client.call("chats.fork", one(context, CHAT), at === undefined ? null : Number(at)), (chat) => "Made the chat " + named(chat) + " from message " + chat.at + " of " + safe(chat.from) + ".");
         },
       },
       reset: {
-        summary: "Start Main chat with fresh context and keep the previous fork",
+        summary: "Clear a Main chat's context in place; its messages stay on screen",
         usage: "botkins chats reset <chat>",
         async run(context) {
           context.print(await context.client.call("chats.reset", one(context, CHAT)), c => "Reset Main chat context (" + c.id + ").");

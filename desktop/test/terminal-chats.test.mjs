@@ -528,7 +528,7 @@ test("help --json lists the chats commands with usage and options, and a command
   assert.equal(by("delete").asks, "--yes");
   assert.equal(by("sections delete").asks, "--yes");
   assert.equal(by("project").asks, "--yes");
-  assert.deepEqual(by("fork").options.map((option) => option.name).sort(), ["--at", "--in-main"].sort());
+  assert.deepEqual(by("fork").options.map((option) => option.name), ["--at"]);
   assert.deepEqual(by("aside").arguments.map((argument) => argument.name), ["chat", "question"]);
   for (const command of area.commands) assert.match(command.usage, /^botkins chats /);
 });

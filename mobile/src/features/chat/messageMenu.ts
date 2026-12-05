@@ -25,9 +25,8 @@ export type MessageMenuActions = {
     autoDelete?: boolean;
     schedule: (when: ReminderWhen) => Promise<void> | void;
   };
-  /** Fork the chat from here: one choice, or two in the person's own Main chat. */
+  /** Fork the chat from here, into a new chat. */
   fork?: () => void;
-  mainFork?: () => void;
   /** A turn is under way, so forking waits. */
   busy?: boolean;
   markUnread?: () => void;
@@ -85,8 +84,7 @@ export function messageMenuGroups(target: MessageMenuTarget): MenuItem[][] {
   const chat: MenuItem[] = [];
   if (a.reply) chat.push({ id: "reply", label: "Reply", run: a.reply });
   if (a.remind) chat.push({ id: "remind", label: "Remind me", run: () => {} });
-  if (a.mainFork) chat.push({ id: "main-fork", label: "Fork in Main chat", disabled: a.busy, run: a.mainFork });
-  if (a.fork) chat.push({ id: "fork", label: a.mainFork ? "Fork as new chat" : "Fork from here", disabled: a.busy, run: a.fork });
+  if (a.fork) chat.push({ id: "fork", label: "Fork from here", disabled: a.busy, run: a.fork });
   if (a.markUnread) chat.push({ id: "unread", label: "Mark unread", run: a.markUnread });
   if (a.pin) chat.push({ id: "pin", label: target.pinned ? "Unpin message" : "Pin message", run: a.pin });
   if (chat.length) groups.push(chat);

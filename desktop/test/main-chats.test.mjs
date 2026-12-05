@@ -38,7 +38,7 @@ test("migration gives each bot's creator a private Main chat and preserves every
   assert.equal(reopened.state.chats.length, ws.state.chats.length);
 });
 
-test("Main chat keeps its address through compact, provider changes, fork switches, reset and restart", async t => {
+test("Main chat keeps its address through compact, provider changes, a fork, reset and restart", async t => {
   const dir = folder(t);
   const opened = [], compacted = [], prompts = [];
   const registry = new Providers(["copilot", "codex"].map(id => new class extends ModelProvider {
@@ -71,25 +71,26 @@ test("Main chat keeps its address through compact, provider changes, fork switch
   assert.deepEqual(chat.posted, [delivery], "native compaction did not consume a delivered signal");
   assert.equal(ws.state.runs[0].chatId, id);
   assert.deepEqual(compacted, [id]);
-  const original = chat.activeFork;
-  await ws.changeMainFork(id, "fork", 1);
-  const fork = chat.activeFork;
-  assert.notEqual(fork, original);
-  await assert.rejects(ws.changeMainFork(id, "reset", undefined, original), /active fork changed/);
-  assert.deepEqual(chat.messages.map(m => m.text), ["original only", "reply to original only"]);
-  await ws.send(id, "fork only");
-  const forkSession = opened.at(-1).spec.sessionId;
-  await ws.setModel("chat", id, { provider: "codex", model: "model" });
-  await ws.send(id, "continue");
+  // A fork is a new chat holding the Main chat up to that message. The Main chat keeps no forks.
+  assert.equal(chat.forks, undefined);
+  await assert.rejects(ws.changeMainFork(id, "fork", 1), /new chat/);
+  const forked = await ws.forkChat(id, 1);
+  assert.notEqual(forked, id);
+  assert.ok(!ws.chat(forked).main);
+  assert.deepEqual(ws.chat(forked).messages.map(m => m.text), ["original only", "reply to original only"]);
+  assert.deepEqual(ws.chat(forked).forkedFrom, { chatId: id, messageIndex: 1 });
+  assert.equal(chat.forks, undefined, "forking leaves the Main chat as it was");
+  await ws.send(forked, "fork only");
+  await ws.setModel("chat", forked, { provider: "codex", model: "model" });
+  await ws.send(forked, "continue");
   assert.equal(opened.at(-1).provider, "codex");
   // The fork's conversation comes with the new session's first message, never in its system prompt.
   assert.doesNotMatch(opened.at(-1).spec.instructions, /earlier-conversation|fork only/);
   assert.match(prompts.at(-1), /<earlier-conversation>[\s\S]*fork only[\s\S]*<\/earlier-conversation>\n\ncontinue$/);
-  // Reset clears the bot's context and keeps the conversation on screen, in the same fork.
-  const forks = chat.forks.length;
+  await ws.send(id, "fork only");
+  // Reset clears the bot's context and keeps the conversation on screen.
   await ws.changeMainFork(id, "reset");
-  assert.equal(chat.activeFork, fork);
-  assert.equal(chat.forks.length, forks, "reset adds no fork");
+  assert.equal(chat.forks, undefined, "reset adds no fork");
   assert.ok(chat.messages.some(m => m.text === "fork only"), "earlier messages stay visible");
   assert.equal(chat.messages.at(-1).role, "command");
   await ws.send(id, "after reset");
@@ -100,17 +101,22 @@ test("Main chat keeps its address through compact, provider changes, fork switch
   assert.equal(chatPart(ws.snapshot(), id).messages.at(-1).text, "reply to after reset");
   await ws.send(id, "still on fork");
   assert.doesNotMatch(prompts.at(-1), /fork only/, "the cleared context stays cleared after a restart");
-  await ws.changeMainFork(id, "switch", original);
-  assert.ok(!JSON.stringify(ws.snapshot().chats.find(c => c.id === id)).includes("fork only"), "inactive histories are kept off the wire");
+  ws.chat(id).posted = [delivery];
   await ws.send(id, "Answer that signal");
   assert.match(prompts.at(-1), /Since your last turn[\s\S]*Signal waiting for a reply/);
   assert.equal(ws.chat(id).posted, undefined);
   assert.ok(ws.chat(id).messages.some(m => m.text === "/compact"));
-  assert.ok(!ws.chat(id).messages.some(m => m.text === "fork only"));
-  assert.equal(ws.state.chats.filter(c => c.botId === "pip").length, 1);
-  const ordinary = await ws.forkChat(id, 1);
-  assert.notEqual(ordinary, id);
-  assert.ok(!ws.chat(ordinary).main);
+  assert.equal(ws.state.chats.filter(c => c.main && c.botId === "pip").length, 1, "the fork never made a second Main chat");
+});
+
+test("a Main chat that kept forks from before can still switch back to one", async t => {
+  const dir = folder(t);
+  const ws = new Workspace(dir, async () => ({}), () => {});
+  const chat = ws.chat(ws.mainChat("pip"));
+  Object.assign(chat, { activeFork: "b", forks: [{ id: "a", name: "Original" }, { id: "b", name: "Fork 2" }], messages: [{ role: "user", text: "fork b" }], savedForks: { a: { messages: [{ role: "user", text: "fork a" }] } } });
+  await ws.changeMainFork(chat.id, "switch", "a");
+  assert.equal(chat.activeFork, "a");
+  assert.deepEqual(chat.messages.map(m => m.text), ["fork a"]);
 });
 
 test("a Main chat is only replaced when its person archives or deletes it; /new and /clear clear its context in place", async t => {
@@ -137,7 +143,7 @@ test("a Main chat is only replaced when its person archives or deletes it; /new 
     await ws.submit(id, typed);
     assert.equal(ws.mainChat("pip"), id, typed + " keeps the same Main chat");
     assert.ok(ws.chat(id).messages.some(m => m.text === "remember the plan"), typed + " keeps the messages on screen");
-    assert.equal(ws.chat(id).forks.length, 1, typed + " adds no fork");
+    assert.equal(ws.chat(id).forks, undefined, typed + " adds no fork");
   }
   await ws.send(id, "what plan?");
   assert.doesNotMatch(prompts.at(-1), /remember the plan/, "the bot starts fresh after /new");

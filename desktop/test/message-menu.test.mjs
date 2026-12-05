@@ -19,8 +19,8 @@ test("a bot's reply: the chat's group, then the words' group", () => {
 });
 
 test("the person's own Main chat forks two ways, and a turn under way holds both", () => {
-  const items = messageMenuGroups({ actions: { reply: nothing, fork: nothing, forkLabel: "Fork in Main chat", newChatFork: nothing, busy: true, copy: nothing } }).flat();
-  assert.deepEqual(items.map((item) => [item.label, !!item.disabled]), [["Reply", false], ["Fork in Main chat", true], ["Fork as new chat", true], ["Copy message", false]]);
+  const items = messageMenuGroups({ actions: { reply: nothing, fork: nothing, busy: true, copy: nothing } }).flat();
+  assert.deepEqual(items.map((item) => [item.label, !!item.disabled]), [["Reply", false], ["Fork from here", true], ["Copy message", false]]);
 });
 
 test("a right-click on a card puts Save card as image first in its own group", () => {
