@@ -18,6 +18,7 @@ import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { defineTool } from "./providers/provider.mjs";
+import { turnLive } from "./child-work.mjs";
 
 export const SIMULATOR_TOOL_VERSIONS = Object.freeze({
   "expo-device-hub": "0.26.1",
@@ -1666,7 +1667,7 @@ export class DeviceSimulators {
     if (!catalog && (chat?.helper || run?.panelId || run?.scheduleId || run?.taskId)) return [];
 
     const assertActive = () => {
-      if (task?.stopped || this.ws.closing || !run || this.ws.active.get(chat.id) !== task) {
+      if (task?.stopped || this.ws.closing || !run || !turnLive(this.ws, chat, task)) {
         throw new Error("This turn is no longer active");
       }
       if (!this.agentControlEnabled()) {

@@ -12,6 +12,7 @@
 import { randomUUID } from "node:crypto";
 import { defineTool } from "./providers/provider.mjs";
 import { ComposioError, composioServer } from "./composio.mjs";
+import { turnLive } from "./child-work.mjs";
 
 const SLUG = /^[a-z0-9_]{1,64}$/;
 const MAX_CARDS = 4;
@@ -87,7 +88,7 @@ export class Connects {
         skipPermission: true,
         defer: "never",
         handler: async ({ app } = {}) => {
-          if (task.stopped || this.ws.closing || this.ws.active.get(chat.id) !== task) throw new Error("This turn is no longer active");
+          if (task.stopped || this.ws.closing || !turnLive(this.ws, chat, task)) throw new Error("This turn is no longer active");
           return JSON.stringify(await this.request(bot, chat, run, app));
         },
       }),

@@ -12,6 +12,7 @@ import { proactiveChats, proactivePatch, proactiveStart } from "./link/proactive
 
 import { fact, personalEvidence } from "./proactive-context.mjs";
 import { digest, learningView, METHODS, rateSuggestion, rememberSuggestion, reviewFrom, selectSuggestion, skillCatalog, SKILL_STEPS } from "./proactive-learning.mjs";
+import { turnLive } from "./child-work.mjs";
 
 export * from "./proactive-settings.mjs";
 /** Says that this computer has the Proactive agent, for a window or phone to check before it shows it. */
@@ -513,7 +514,7 @@ export class Proactive {
     const routed = await this.ws.mcpApps.prepare(bot, { readOnly: true });
     const tools = [...this.ws.mac.tools(bot, chat, run, task), ...this.ws.phone.tools(bot, chat, run, task), ...this.ws.mcpApps.tools(bot, chat, run, task, routed)];
     return tools.map((tool) => ({ ...tool, handler: async (...args) => {
-      const permitted = () => this.current(chat, OWNER) && this.config(bot.id).sweepHours > 0 && this.ws.active.get(chat.id) === task && !task.stopped && !task.ended && !this.ws.closing;
+      const permitted = () => this.current(chat, OWNER) && this.config(bot.id).sweepHours > 0 && turnLive(this.ws, chat, task) && !task.stopped && !task.ended && !this.ws.closing;
       if (!permitted()) throw new Error("This proactive check has ended.");
       const result = await tool.handler(...args);
       if (!permitted()) throw new Error("This proactive check has ended.");

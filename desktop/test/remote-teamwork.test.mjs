@@ -106,7 +106,7 @@ test("cross-host tools are available only in eligible owner turns and check elig
   await assert.rejects(ask.handler({ host: host.serverId, teammate: "scout", message: "Disabled" }), /Teamwork|available/i);
 });
 
-test("stopping the source turn cancels the exact pending request on the target", async (t) => {
+test("stopping the child cancels the exact pending request on the target", async (t) => {
   const submitted = Promise.withResolvers();
   const cancelled = Promise.withResolvers();
   const ws = setup(t, async (_id, _options, session) => {
@@ -121,7 +121,7 @@ test("stopping the source turn cancels the exact pending request on the target",
   const turn = ws.send(id, "Ask Studio");
   // A turn that finished without submitting is a test failure, not an indefinite wait.
   const requestId = await Promise.race([submitted.promise, turn.then(() => { throw new Error("The turn never dispatched"); })]);
-  await ws.stop(id);
+  await ws.stopHelper(id, requestId);
   await turn;
   assert.equal(await cancelled.promise, requestId);
   assert.equal(ws.state.runs[0].teamwork[0].status, "stopped");
@@ -141,7 +141,7 @@ test("a restarted source withdraws a request even if its original Stop could not
   const chatId = ws.createChat("pip");
   const turn = ws.send(chatId, "Ask Studio");
   const id = await submitted.promise;
-  await ws.stop(chatId);
+  await ws.stopHelper(chatId, id);
   await turn;
   const cancellations = [];
   const restored = setup(t, undefined, (op, payload) => {

@@ -102,7 +102,7 @@ const level = (effort) => (effort === "none" ? "off" : LEVELS.has(effort) ? effo
 /** A conversation lets go of its Pi after this long unused; the next turn starts it again on the same session. */
 const IDLE_MS = 15 * 60 * 1000;
 /** How long Pi lets one call to Botkins' tool server take. A call can wait for the person (a secure prompt), so it is longer than Pi's 60 seconds. */
-const BRIDGE_CALL_TIMEOUT_S = 10 * 60;
+const BRIDGE_CALL_TIMEOUT_S = 15 * 60;
 /**
  * How long OMP waits for initial MCP discovery before answering `get_state`. Local Botkins bridge
  * discovery finishes in milliseconds, so this keeps cold and prewarmed sessions populated while
@@ -537,8 +537,9 @@ class PiSession extends ProviderSession {
     const specTools = spec.tools ?? [];
     if (this.bridge && (!spec.sourcesOnly || specTools.length > 0)) {
       const entry = this.provider.serverRecord({ type: "http", url: this.bridge.url, headers: this.bridge.headers });
-      // Pi defaults to 60 seconds per MCP call. A person has five minutes to answer a secure prompt.
-      if (entry) servers[BRIDGE] = this.provider.runtime === PI_ID ? { ...entry, timeout: BRIDGE_CALL_TIMEOUT_S } : entry;
+      // Pi defaults to 60 seconds per MCP call and OMP to 10 minutes. A question waits up to 10
+      // minutes before it detaches, so both get the same longer limit. Pi takes seconds, OMP milliseconds.
+      if (entry) servers[BRIDGE] = { ...entry, timeout: this.provider.runtime === PI_ID ? BRIDGE_CALL_TIMEOUT_S : BRIDGE_CALL_TIMEOUT_S * 1000 };
     }
     return {
       providers: (spec.inference?.providers ?? []).map(({ name, config }) => ({ name, config })),

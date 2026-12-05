@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { defineTool } from "./providers/provider.mjs";
 import { textField } from "./panels.mjs";
+import { turnLive } from "./child-work.mjs";
 
 export const BOARD_KINDS = ["feed", "idea", "goal"];
 export const GOAL_CATEGORIES = ["health", "relationships", "finance", "career", "interests", "productivity", "other"];
@@ -213,7 +214,7 @@ export class Board {
         skipPermission: true,
         defer: "never",
         handler: (args) => {
-          if (task.stopped || this.ws.closing || !run || this.ws.active.get(chat.id) !== task)
+          if (task.stopped || this.ws.closing || !run || !turnLive(this.ws, chat, task))
             throw new Error("This turn is no longer active");
           return JSON.stringify(handler(args));
         },

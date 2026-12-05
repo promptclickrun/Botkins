@@ -6,6 +6,7 @@
 // session was given; a turn's tools are swapped in when it starts and taken out when it ends.
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
+import { withToolResponse } from "../tool-delivery.mjs";
 import { typedSchema } from "./provider.mjs";
 
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -34,7 +35,8 @@ function content(value) {
 }
 
 export class ToolBridge {
-  constructor({ name = "botkins", version = "1" } = {}) {
+  constructor({ name = "botkins", version = "1", heartbeatMs = 15000 } = {}) {
+    this.heartbeatMs = heartbeatMs;
     this.info = { name, version };
     this.endpoints = new Map();
     // Addresses that stay with a conversation: key → endpoint id.
@@ -178,7 +180,32 @@ export class ToolBridge {
         return send(400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
       }
       const batch = Array.isArray(message);
-      const replies = (await Promise.all((batch ? message : [message]).map((m) => this.dispatch(endpoint, m)))).filter(Boolean);
+      const messages = batch ? message : [message];
+      const waiting = messages.some((m) => m?.method === "tools/call" && m.id != null);
+      const stream = waiting && !batch && /\btext\/event-stream\b/i.test(request.headers.accept ?? "");
+      const event = (value) => `event: message\ndata: ${JSON.stringify(value)}\n\n`;
+      const progressToken = message?.params?._meta?.progressToken;
+      let progress = 0;
+      if (waiting) {
+        response.writeHead(200, { "content-type": stream ? "text/event-stream" : "application/json", "cache-control": "no-store" });
+        response.write(stream ? ": open\n\n" : "\n");
+      }
+      const pulse = waiting && setInterval(() => {
+        if (!stream) response.write("\n");
+        else if (progressToken == null) response.write(": waiting\n\n");
+        else response.write(event({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken, progress: ++progress } }));
+      }, this.heartbeatMs);
+      const stopPulse = () => clearInterval(pulse);
+      response.once("close", stopPulse);
+      let replies;
+      try {
+        replies = (await withToolResponse(response, () => Promise.all(messages.map((m) => this.dispatch(endpoint, m))))).filter(Boolean);
+      } finally {
+        stopPulse();
+      }
+      if (response.destroyed) return;
+      if (stream) return response.end(event(replies[0]));
+      if (response.headersSent) return response.end(JSON.stringify(batch ? replies : replies[0]));
       // Notifications and responses get no reply.
       if (!replies.length) return send(202);
       send(200, batch ? replies : replies[0]);

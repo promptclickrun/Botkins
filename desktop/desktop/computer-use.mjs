@@ -18,6 +18,7 @@ import { execFile, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { defineTool } from "./providers/provider.mjs";
 import { CUA_DRIVER_LICENSE, resolveBundledCuaDriver } from "./cua-driver-bundle.mjs";
+import { turnLive } from "./child-work.mjs";
 
 /** How Botkins runs the bundled driver: it owns the runtime itself and never hands calls to another copy. */
 export const CUA_DRIVER_MCP_ARGS = Object.freeze(["mcp", "--direct"]);
@@ -1288,7 +1289,7 @@ export class ComputerUse {
       if (this.ws.accessForTurn(chat, task).member) return [];
     }
     const isActive = () =>
-      !(task?.stopped || task?.ended || this.ws.closing || (run && this.ws.active?.get(chat.id) !== task));
+      !(task?.stopped || task?.ended || this.ws.closing || (run && !turnLive(this.ws, chat, task)));
     const checkActive = () => {
       if (!isActive()) throw new Error("This turn is no longer active.");
       if (!this.enabled()) throw new Error("Computer use was turned off in Settings.");

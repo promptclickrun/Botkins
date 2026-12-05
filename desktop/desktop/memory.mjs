@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { defineTool } from "./providers/provider.mjs";
 
 import { profileFiles, readProfile, writeProfile } from "./bot-profile-files.mjs";
+import { turnLive } from "./child-work.mjs";
 
 export const MEMORY_MAX = 24000; // characters kept in the file
 const PROMPT_MAX = 6000; // characters placed in a conversation's instructions
@@ -134,7 +135,7 @@ export class Memory {
         description,
         parameters: { type: "object", properties, required, additionalProperties: false },
         handler: (args) => {
-          if (task.stopped || this.ws.closing || !run || this.ws.active.get(chat.id) !== task)
+          if (task.stopped || this.ws.closing || !run || !turnLive(this.ws, chat, task))
             throw new Error("This turn is no longer active");
           return JSON.stringify(handler(args ?? {}));
         },

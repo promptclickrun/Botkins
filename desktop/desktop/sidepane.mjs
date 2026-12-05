@@ -30,6 +30,7 @@ import { isIP } from "node:net";
 import { defineTool } from "./providers/index.mjs";
 import { frameFields } from "./frames.mjs";
 import { isPrivateAddress } from "./linkpreview.mjs";
+import { turnLive } from "./child-work.mjs";
 
 /** What a phone or another computer asks about before it shows a bot's panels. */
 export const SIDE_PANE = "side-pane-v1";
@@ -223,7 +224,7 @@ export class SidePane {
         skipPermission,
         defer: "never",
         handler: async (args) => {
-          if (task.stopped || this.ws.closing || !run || this.ws.active.get(chat.id) !== task) throw new Error("This turn is no longer active");
+          if (task.stopped || this.ws.closing || !run || !turnLive(this.ws, chat, task)) throw new Error("This turn is no longer active");
           return JSON.stringify(await handler(args ?? {}));
         },
       });

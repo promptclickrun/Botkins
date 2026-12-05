@@ -12,6 +12,7 @@ import { defineTool } from "./providers/provider.mjs";
 import { assertProject, canUseProject } from "./access.mjs";
 
 import { changedFolders, folderFor, MAX_PROJECT_FOLDERS } from "./link/project-folders.mjs";
+import { turnLive } from "./child-work.mjs";
 
 const run = promisify(execFile);
 export const MODES = ["default", "plan", "yolo"];
@@ -479,7 +480,7 @@ export class Projects {
         skipPermission: true,
         defer: "never",
         handler: (args) => {
-          if (task.stopped || this.ws.closing || !run || this.ws.active.get(chat.id) !== task)
+          if (task.stopped || this.ws.closing || !run || !turnLive(this.ws, chat, task))
             throw new Error("This turn is no longer active");
           return JSON.stringify(handler(current(), args));
         },

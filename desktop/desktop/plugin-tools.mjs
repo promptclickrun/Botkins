@@ -2,6 +2,7 @@
 // approve-all chats. Values from a secure settings prompt go from Interactions to the vault.
 import { defineTool } from "./providers/provider.mjs";
 import { pluginCard, shownCut } from "./plugin-card.mjs";
+import { turnLive } from "./child-work.mjs";
 
 // A plugin that the card cannot show whole is not asked about in a chat: a yes must be for all of
 // it. One sentence works for every action.
@@ -11,7 +12,7 @@ const TOO_LARGE =
 export function pluginTools(ws, bot, chat, run, task) {
   if (!task || !run || chat.helper || run.scheduleId != null || run.panelId || run.taskId || run.workflowRunId) return [];
   const active = () => {
-    if (task.ended || task.stopped || ws.closing || ws.active.get(chat.id) !== task) throw new Error("This turn has ended.");
+    if (task.ended || task.stopped || ws.closing || !turnLive(ws, chat, task)) throw new Error("This turn has ended.");
   };
   const string = { type: "string" };
   return [

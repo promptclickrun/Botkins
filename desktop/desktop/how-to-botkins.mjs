@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineTool } from "./providers/provider.mjs";
+import { turnLive } from "./child-work.mjs";
 
 export const FAQ_URL = "https://botkins.app/faq.json";
 export const FAQ_PAGE = "https://botkins.app/faq";
@@ -203,7 +204,7 @@ export class HowToBotkins {
           additionalProperties: false,
         },
         handler: async (args) => {
-          if (task?.stopped || this.ws.closing || (run && this.ws.active.get(chat.id) !== task)) throw new Error("This turn is no longer active");
+          if (task?.stopped || this.ws.closing || (run && !turnLive(this.ws, chat, task))) throw new Error("This turn is no longer active");
           return JSON.stringify(await this.answer(args ?? {}));
         },
       }),

@@ -294,7 +294,7 @@ test("asking a teammate never widens which projects a bot can use", async (t) =>
   assert.equal(got.error, undefined, "the teammate never ran");
 });
 
-test("when the asking turn fails, its teammate is stopped and nothing more is approved for it", async (t) => {
+test("when the asking turn fails, its teammate keeps working until stopped, and nothing more is approved for it after", async (t) => {
   let ws, helper, release;
   const ctx = setup(t, async (id, _options, session) => {
     if (id.includes("-team-")) {
@@ -317,7 +317,12 @@ test("when the asking turn fails, its teammate is stopped and nothing more is ap
   await tick(5);
   const run = ws.state.runs[0];
   assert.equal(run.status, "Needs you");
-  assert.ok(ctx.log.aborted.includes(helperSessionId(ws.chat(id), "scout")), "the teammate's session is aborted");
+  // Only an explicit stop ends a teammate's work. The failed turn leaves it running.
+  assert.ok(!ctx.log.aborted.includes(helperSessionId(ws.chat(id), "scout")), "the teammate is not aborted by the failed turn");
+  assert.equal(run.teamwork[0].status, "working");
+  await ws.stopHelper(id, run.teamwork[0].id);
+  await tick(5);
+  assert.ok(ctx.log.aborted.includes(helperSessionId(ws.chat(id), "scout")), "Stop on the teammate aborts its session");
   assert.equal(run.teamwork[0].status, "stopped");
   // Even with approve-all, a request from the ended turn's teammate is refused.
   const answer = await decide(helper.config().permissions.onRequest, { kind: "shell", fullCommandText: "rm -rf x" });

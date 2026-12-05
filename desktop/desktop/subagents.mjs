@@ -15,7 +15,9 @@ import { isAbsolute, resolve } from "node:path";
 import { defineTool } from "./providers/provider.mjs";
 import { recordActivity } from "./activity.mjs";
 import { recordCanvas } from "./canvas.mjs";
+import { bounded } from "./child-work.mjs";
 import { validateSelection } from "./preferences.mjs";
+import { turnLive } from "./child-work.mjs";
 
 /** What a subagent_run child is called to a plugin hook (`agentType`, `agentName`); a Copilot `task` child says its agent type. */
 export const SUBAGENT_TYPE = "botkins-subagent";
@@ -24,8 +26,18 @@ export const MAX_PARALLEL = 8;
 const TASK_MAX = 16000;
 const RESULT_MAX = 32000;
 const LABEL_MAX = 80;
-const STEP_WAIT_DEFAULT_MS = 300_000;
-const STEP_WAIT_MAX_MS = 1_800_000;
+const idsSchema = { type: "array", items: { type: "string" }, description: "Select these subagent IDs instead of one id." };
+/** Refuses a field the tool doesn't take, and names the ones it does, so a model can call again correctly. */
+function only(tool, args, fields) {
+  const extra = Object.keys(args ?? {}).filter((key) => !fields.includes(key));
+  if (extra.length) throw new Error(`${tool} doesn't take ${extra.join(", ")}. It accepts: ${fields.join(", ")}.`);
+}
+function select(bucket, id, ids) {
+  if (typeof ids === "string") ids = [ids];
+  if (ids === undefined && id === undefined) return [...(bucket?.values() ?? [])];
+  if (ids !== undefined && (!Array.isArray(ids) || id !== undefined)) throw new Error("Provide one id or an array of ids.");
+  return (ids ?? [id]).map((key) => { const rec = bucket?.get(key); if (!rec) throw new Error(`Unknown subagent \"${key}\".`); return rec; });
+}
 
 const cleanLine = (value, max) =>
   typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max) : "";
@@ -80,7 +92,7 @@ export class Subagents {
     return (
       "\n\n## Subagents\n" +
       "subagent_run hands a focused task to an isolated worker on your model (`tasks` runs up to 8 in parallel; `async: true` runs it in the background for subagent_status, subagent_wait and subagent_stop). " +
-      "Prefer these over your harness's own subagent tools."
+      "You can finish this turn before the worker. Any result you have not collected will come back to this chat. Prefer these over your harness's own subagent tools."
     );
   }
 
@@ -118,7 +130,7 @@ export class Subagents {
         description:
           "Run one or more isolated Botkins subagents using Botkins' configured providers and models. " +
           "Pass `task` for a single child, or `tasks` (up to 8) to run independent children in parallel. " +
-          "By default waits for completion and returns results; pass `async: true` to return immediately with IDs for subagent_status/subagent_wait.",
+          "A child keeps working after this turn. Its undelivered result comes back to this chat. By default waits up to four minutes; pass `async: true` to return immediately with IDs for subagent_status/subagent_wait.",
         parameters: {
           type: "object",
           properties: {
@@ -155,11 +167,12 @@ export class Subagents {
       }),
       defineTool("subagent_status", {
         family: "subagents",
-        description: "Check the status and latest output of one or all Botkins subagents spawned in this turn.",
+        description: "Check subagents started in this turn. A result you do not collect returns to this chat later.",
         parameters: {
           type: "object",
           properties: {
             id: { type: "string", description: "Optional subagent ID to inspect; omit to list all subagents in this turn." },
+            ids: idsSchema,
           },
           additionalProperties: false,
         },
@@ -167,12 +180,14 @@ export class Subagents {
       }),
       defineTool("subagent_wait", {
         family: "subagents",
-        description: "Wait for one or all running Botkins subagents in this turn to finish and return their results.",
+        description: "Wait for subagents started in this turn. If the wait expires, they keep working and the results return to this chat.",
         parameters: {
           type: "object",
           properties: {
             id: { type: "string", description: "Optional subagent ID to wait for; omit to wait for all active subagents in this turn." },
-            timeoutMs: { type: "number", description: "Maximum wait time in milliseconds (default 300000, max 1800000)." },
+            ids: idsSchema,
+            timeoutSeconds: { type: "number", description: "Wait limit in seconds instead of timeoutMs." },
+            timeoutMs: { type: "number", description: "Wait limit in milliseconds (default and max 240000, four minutes)." },
           },
           additionalProperties: false,
         },
@@ -199,9 +214,6 @@ export class Subagents {
     if (!runId) return;
     const map = this.runs.get(runId);
     if (!map) return;
-    for (const rec of map.values()) {
-      if (rec.status === "Running") rec.abort().catch(() => {});
-    }
     this.runs.delete(runId);
   }
 
@@ -215,7 +227,7 @@ export class Subagents {
   }
 
   _assertActive(chat, run, task) {
-    if (!run || task.stopped || task.ended || this.ws.closing || this.ws.active.get(chat.id) !== task) {
+    if (!run || task.stopped || task.ended || this.ws.closing || !turnLive(this.ws, chat, task)) {
       throw new Error("This turn is no longer active.");
     }
   }
@@ -266,7 +278,8 @@ export class Subagents {
       return JSON.stringify(isBatch ? { async: true, subagents: launched } : { async: true, ...launched[0] });
     }
 
-    const results = await Promise.all(handles.map((h) => h.promise));
+    await bounded(Promise.all(handles.map((h) => h.promise)), this.ws.childWork.waitMs, () => null);
+    const results = handles.map((h) => this.report(run, h));
     return JSON.stringify(isBatch ? { results } : results[0]);
   }
 
@@ -305,6 +318,9 @@ export class Subagents {
         prompt: spec.body,
       },
     });
+    const agent = run.agents.find((a) => a.id === id);
+    Object.assign(agent, { childWork: true, stoppable: true });
+    task = this.ws.childWork.begin(chat, run, task, id, "Subagent", spec.label);
     this.ws.notify();
 
     const execute = async () => {
@@ -411,7 +427,7 @@ export class Subagents {
         if (cancelled) {
           recordCanvas(run, chat, task, {
             type: "subagent.completed",
-            data: { toolCallId: id, cancelled: true },
+            data: { toolCallId: id, stopped: true },
           });
         } else {
           recordCanvas(run, chat, task, {
@@ -431,7 +447,10 @@ export class Subagents {
       }
     };
 
-    record.promise = execute();
+    record.promise = execute().then((result) => {
+      this.ws.childWork.finish(chat, id, result);
+      return result;
+    });
     return record;
   }
 
@@ -465,25 +484,30 @@ export class Subagents {
     };
   }
 
-  statusTool(run, { id } = {}) {
-    const bucket = run ? this.runs.get(run.id) : null;
-    if (!bucket || bucket.size === 0) return JSON.stringify(id ? { error: `Unknown subagent "${id}".` } : { subagents: [] });
-    if (id) {
-      const rec = bucket.get(id);
-      if (!rec) throw new Error(`Unknown subagent "${id}".`);
-      return JSON.stringify(this._summary(rec));
-    }
-    return JSON.stringify({ subagents: [...bucket.values()].map((r) => this._summary(r)) });
+  report(run, rec) {
+    const chat = this.ws.state.chats.find((c) => c.id === run.chatId);
+    if (rec.status !== "Running" && chat && this.ws.active.get(chat.id)?.run === run && !this.ws.active.get(chat.id).ended) this.ws.childWork.received(chat, rec.id);
+    return { ...this._summary(rec), ...(rec.status === "Running" && { message: "Still running. You'll get the result in this chat when it finishes." }) };
   }
 
-  async waitTool(run, task, { id, timeoutMs } = {}) {
-    const bucket = run ? this.runs.get(run.id) : null;
-    if (!bucket || bucket.size === 0) return JSON.stringify({ subagents: [] });
-    const targets = id ? [bucket.get(id)].filter(Boolean) : [...bucket.values()];
-    if (id && !targets.length) throw new Error(`Unknown subagent "${id}".`);
+  statusTool(run, args = {}) {
+    only("subagent_status", args, ["id", "ids"]);
+    const { id, ids } = args;
+    const results = select(this.runs.get(run?.id), id, ids).map((rec) => this.report(run, rec));
+    return JSON.stringify(id ? results[0] : { subagents: results });
+  }
+
+  async waitTool(run, task, args = {}) {
+    only("subagent_wait", args, ["id", "ids", "timeoutMs", "timeoutSeconds"]);
+    let { id, ids, timeoutMs, timeoutSeconds } = args;
+    if (timeoutMs != null && timeoutSeconds != null) throw new Error("Give timeoutMs or timeoutSeconds, not both.");
+    const targets = select(this.runs.get(run?.id), id, ids);
+    // The wait is always bounded below any transport limit. A child that outlasts it keeps working.
+    const cap = this.ws.childWork.waitMs;
+    timeoutMs = timeoutMs != null ? Number(timeoutMs) : timeoutSeconds != null ? Number(timeoutSeconds) * 1000 : cap;
     const pending = targets.filter((r) => r.status === "Running");
     if (pending.length) {
-      const ms = Number.isFinite(timeoutMs) ? Math.max(1000, Math.min(timeoutMs, STEP_WAIT_MAX_MS)) : STEP_WAIT_DEFAULT_MS;
+      const ms = Number.isFinite(timeoutMs) ? Math.max(0, Math.min(timeoutMs, cap)) : cap;
       let timer;
       try {
         await Promise.race([
@@ -496,7 +520,7 @@ export class Subagents {
         clearTimeout(timer);
       }
     }
-    const summaries = targets.map((r) => this._summary(r));
+    const summaries = targets.map((r) => this.report(run, r));
     return JSON.stringify(id ? summaries[0] : { subagents: summaries, timedOut: targets.some((r) => r.status === "Running") });
   }
 
@@ -507,6 +531,6 @@ export class Subagents {
     if (rec.status !== "Running") return JSON.stringify(this._summary(rec));
     await rec.abort();
     await rec.promise.catch(() => {});
-    return JSON.stringify(this._summary(rec));
+    return JSON.stringify(this.report(run, rec));
   }
 }

@@ -12,6 +12,7 @@
 // Two or more `questions` make a stepper; the answer is then `answers`, keyed by each question's id.
 
 import { defineTool } from "./providers/provider.mjs";
+import { turnLive } from "./child-work.mjs";
 
 const LIMIT = { title: 2000, text: 4000, label: 200, description: 1000, cell: 300, options: 12, questions: 12, sections: 12, rows: 50, columns: 8, links: 8, answer: 32000 };
 const SECRET = /\b(password|passwd|passcode|passphrase|secret|token|api ?key|access ?key|private ?key|pin|otp|2fa|mfa|one ?time ?code|verification ?code)s?\b/i;
@@ -282,7 +283,7 @@ export function askPersonTool(ws, bot, chat, run, task, ask) {
         additionalProperties: false,
       },
       handler: async (args, invocation) => {
-        if (ws.closing || task?.stopped || task?.ended || ws.active?.get(chat.id) !== task) throw new Error("This turn is no longer active.");
+        if (ws.closing || task?.stopped || task?.ended || !turnLive(ws, chat, task)) throw new Error("This turn is no longer active.");
         const req = { ...(args ?? {}), allowFreeform: args?.allowCustom !== false, signal: invocation?.signal };
         if (!str(req.question, LIMIT.title) && !(Array.isArray(req.questions) && req.questions.length > 1)) throw new Error("Give a question, or two or more questions.");
         const reply = await ask(req);

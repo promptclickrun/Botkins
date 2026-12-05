@@ -235,6 +235,7 @@ export function protectedRunIds(ws) {
   const runs = Array.isArray(state.runs) ? state.runs : [];
   const protectedIds = new Set();
   const activeChatIds = new Set();
+  for (const chat of state.chats ?? []) for (const child of chat.childWork ?? []) protectedIds.add(child.runId);
 
   if (ws.active instanceof Map) {
     for (const [chatId, task] of ws.active) {

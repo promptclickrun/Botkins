@@ -153,7 +153,7 @@ export class Interactions {
     this.ws.agentPayments?.cancel(chatId);
     let dropped = false;
     for (const [id, entry] of [...this.entries])
-      if ((!chatId || entry.view.chatId === chatId) && (detached || !entry.detached) && !(keep && entry.detached)) {
+      if ((!chatId || entry.view.chatId === chatId) && (detached || (!entry.task?.childId && !entry.detached)) && !(keep && entry.detached)) {
         clearTimeout(entry.detachTimer);
         if (entry.detached) {
           this.entries.delete(id);

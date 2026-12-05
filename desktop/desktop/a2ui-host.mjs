@@ -36,6 +36,7 @@ import {
   saveLocalRecipe,
 } from "./a2ui-recipes.mjs";
 import { RecipeMarketHost } from "./recipe-market-host.mjs";
+import { turnLive } from "./child-work.mjs";
 
 const BUILTIN_ACTIONS = new Set(["dispatch", "dismiss"]);
 const MEMBER_RATE_WINDOW_MS = 60_000;
@@ -1510,7 +1511,7 @@ export function a2uiTools(ws, bot, chat, run, task) {
       skipPermission: true,
       defer: "never",
       handler: (args) => {
-        if (task.stopped || ws.closing || !run || ws.active.get(chat.id) !== task) {
+        if (task.stopped || ws.closing || !run || !turnLive(ws, chat, task)) {
           throw new Error("This turn is no longer active");
         }
         const hasMessages = args?.messages !== undefined;
@@ -1562,7 +1563,7 @@ export function a2uiTools(ws, bot, chat, run, task) {
       skipPermission: true,
       defer: "never",
       handler: (args) => {
-        if (task.stopped || ws.closing || !run || ws.active.get(chat.id) !== task) {
+        if (task.stopped || ws.closing || !run || !turnLive(ws, chat, task)) {
           throw new Error("This turn is no longer active");
         }
         return JSON.stringify(settleAgentFunctionResponse(ws, chat.id, args));
@@ -1617,7 +1618,7 @@ export function a2uiTools(ws, bot, chat, run, task) {
       skipPermission: true,
       defer: "never",
       handler: async (args) => {
-        if (task.stopped || ws.closing || !run || ws.active.get(chat.id) !== task) {
+        if (task.stopped || ws.closing || !run || !turnLive(ws, chat, task)) {
           throw new Error("This turn is no longer active");
         }
         const op = typeof args?.op === "string" ? args.op.trim() : "";

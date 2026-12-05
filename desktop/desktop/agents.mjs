@@ -338,6 +338,7 @@ export class Agents {
     this.assertIdle([chat], "chat");
     // Not while a job's setup, bring-in or removal is under way (desktop/jobs.mjs).
     if (chat.job) this.ws.jobs?.idle(chat);
+    for (const item of chat.childWork ?? []) this.ws.childWork.stop(chat.id, item.id);
     this.state.chats = this.state.chats.filter((c) => c !== chat);
     // A job's worktree goes with it; its branch stays (desktop/jobs.mjs).
     this.ws.jobs?.forget(chat);

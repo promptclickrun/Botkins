@@ -14,6 +14,7 @@
 import { defineTool } from "./providers/provider.mjs";
 import { canUseProject } from "./access.mjs";
 import { conversations } from "./link/main-chat.mjs";
+import { turnLive } from "./child-work.mjs";
 
 const LIMIT = 10;
 const LIMIT_MAX = 30;
@@ -210,7 +211,7 @@ export class SessionSearch {
         description,
         parameters: { type: "object", properties, required, additionalProperties: false },
         handler: (args) => {
-          if (task.stopped || this.ws.closing || !run || this.ws.active.get(chat.id) !== task) throw new Error("This turn is no longer active");
+          if (task.stopped || this.ws.closing || !run || !turnLive(this.ws, chat, task)) throw new Error("This turn is no longer active");
           return JSON.stringify(handler(args ?? {}));
         },
       });

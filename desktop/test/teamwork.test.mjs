@@ -197,7 +197,29 @@ test("a teammate's tool use, approvals and questions stay tied to the chat that 
   assert.deepEqual([run.usage.input, run.usage.output, run.usage.model], [600, 30, "asker-model"], "its tokens count toward the turn, under the asker's model");
 });
 
-test("asks are limited, never repeated, fail clearly, and stop with the turn", async (t) => {
+test("an expired teammate wait returns pending once and delivers the answer in the same chat", async (t) => {
+  const gate = Promise.withResolvers(), seen = Promise.withResolvers();
+  let asks = 0, turns = 0;
+  const { ws } = setup(t, async (id, options, session) => {
+    if (id.includes("-team-")) { asks++; return { data: { content: await gate.promise } }; }
+    if (++turns === 1) {
+      const args = { teammate: "Scout", message: "Inspect" };
+      const pending = await session.tool("ask_teammate", args);
+      assert.match(pending, /still working/i);
+      assert.equal(await session.tool("ask_teammate", args), pending);
+    } else seen.resolve(options.prompt);
+    return { data: { content: "Acknowledged" } };
+  });
+  ws.childWork.waitMs = 20;
+  const id = ws.createChat("pip");
+  await ws.send(id, "Ask Scout");
+  assert.equal(ws.state.runs[0].agents[0].status, "Running");
+  gate.resolve("Scout's finding");
+  assert.match(await seen.promise, /Scout's finding/);
+  assert.equal(asks, 1);
+});
+
+test("asks are limited, deduplicated, and independently stoppable", async (t) => {
   let ws, mode;
   const errors = [];
   const ctx = setup(t, async (id, options, session) => {
@@ -216,8 +238,8 @@ test("asks are limited, never repeated, fail clearly, and stop with the turn", a
     if (mode === "limits") {
       await ask({ teammate: "Nobody", message: "x" });
       await ask({ teammate: "Scout", message: "  " });
-      await ask({ teammate: "Scout", message: "Same" });
-      await ask({ teammate: "Scout", message: "Same" });
+      const first = await ask({ teammate: "Scout", message: "Same" });
+      assert.equal(await ask({ teammate: "Scout", message: "Same" }), first);
       for (let i = 0; i < MAX_ASKS; i++) await ask({ teammate: "Patch", message: "Part " + i });
     } else await ask({ teammate: "Scout", message: "Help" });
     return { data: { content: "Answer" } };
@@ -228,9 +250,8 @@ test("asks are limited, never repeated, fail clearly, and stop with the turn", a
   await ws.send(id, "Go");
   assert.match(errors[0], /No teammate is named “Nobody”\. Your teammates: Scout, Patch\./);
   assert.match(errors[1], /Write the message for Scout/);
-  assert.match(errors[2], /already sent Scout this exact message/);
-  assert.match(errors[3], /up to 8 times in one reply/);
-  assert.equal(errors.length, 4);
+  assert.match(errors[2], /up to 8 times in one reply/);
+  assert.equal(errors.length, 3);
   assert.equal(ws.state.runs[0].teamwork.length, MAX_ASKS);
   // A teammate that fails or says nothing is reported to the asker, and the turn goes on.
   for (const [kind, pattern] of [["fail", /Scout couldn't answer: model overloaded/], ["empty", /Scout couldn't answer: no reply came back/]]) {
@@ -241,17 +262,17 @@ test("asks are limited, never repeated, fail clearly, and stop with the turn", a
     assert.equal(ws.state.runs[0].teamwork[0].status, "failed");
     assert.equal(ws.state.runs[0].status, "Completed");
   }
-  // Stopping the turn stops the teammate.
+  // The person can stop the teammate independently.
   mode = "hang";
   errors.length = 0;
   const turn = ws.send(id, "Slow one");
   await tick(10);
   assert.equal(ws.state.runs[0].teamwork[0].status, "working");
-  await ws.stop(id);
+  await ws.stopHelper(id, ws.state.runs[0].teamwork[0].id);
   await turn;
   assert.ok(ctx.log.aborted.includes(helperSessionId(ws.chat(id), "scout")));
   assert.equal(ws.state.runs[0].teamwork[0].status, "stopped");
-  assert.equal(ws.state.runs[0].status, "Stopped");
+  assert.equal(ws.state.runs[0].status, "Completed");
   // Outside a live turn the tool refuses.
   const stale = ws.teamwork.tools(ws.bot("pip"), ws.chat(id), { id: "r" }, { stopped: false })[0];
   await assert.rejects(stale.handler({ teammate: "Scout", message: "x" }), /no longer active/);
