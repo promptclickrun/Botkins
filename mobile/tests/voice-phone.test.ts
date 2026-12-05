@@ -36,6 +36,28 @@ test("addresses are not spelled out, links keep their words", () => {
   assert.ok(!speakable("Read <https://example.com/x> first").includes("https"));
 });
 
+test("citation links are skipped when speaking while inline links stay", () => {
+  const sample = [
+    "It's in **theaters only**. Violent Night 2 opened Friday, Dec 4, and isn't streaming or available to rent yet ([CableTV](https://cabletv.com/vn2), [Yahoo](https://yahoo.com/vn2)). Regal, Cinemark, B&B and Marcus all have showings ([JustWatch](https://justwatch.com/vn2)).",
+    "- **Streaming:** it should land on Peacock about 3 to 4 months after opening, so around March or April ([ComingSoon](https://comingsoon.net/vn2)).",
+  ].join("\n\n");
+  const spoken = speakable(sample);
+  assert.ok(!/CableTV|Yahoo|JustWatch|ComingSoon/.test(spoken), "got: " + spoken);
+  assert.equal(
+    spoken,
+    "It's in theaters only. Violent Night 2 opened Friday, Dec 4, and isn't streaming or available to rent yet. Regal, Cinemark, B&B and Marcus all have showings. Streaming: it should land on Peacock about 3 to 4 months after opening, so around March or April.",
+  );
+  // Bracketed footnotes, numeric citations, via/source citations, and trailing links after punctuation are dropped.
+  assert.equal(speakable("Rain starts at 5 PM [[1]](https://weather.example/1)."), "Rain starts at 5 PM.");
+  assert.equal(speakable("Rain starts at 5 PM [1](https://weather.example/1) [2, 3]."), "Rain starts at 5 PM.");
+  assert.equal(speakable("Stores open at 9 AM (via [Target](https://target.com/hours))."), "Stores open at 9 AM.");
+  assert.equal(speakable("Doors open at 7 PM. [Ticketmaster](https://ticketmaster.com/show)"), "Doors open at 7 PM.");
+  assert.equal(speakable("Check [the official schedule](https://example.com/s) (updated daily) first."), "Check the official schedule (updated daily) first.");
+  assert.equal(speakable("Open [the docs](https://example.com/d) to see the steps."), "Open the docs to see the steps.");
+  assert.equal(speakable("Done. [Open the doc](https://example.com/d) to review."), "Done. Open the doc to review.");
+  assert.equal(speakable("See the table (also in [the appendix](https://example.com/a)) for totals."), "See the table (also in the appendix) for totals.");
+});
+
 test("lists, headings and tables become sentences", () => {
   assert.equal(speakable("# Plan\n\n- Buy milk\n- Call Sam\n1. First step\n2. Second step"), "Plan. Buy milk. Call Sam. First step. Second step.");
   assert.equal(speakable("| Name | Size |\n| --- | --- |\n| a.txt | 2 KB |"), "Name, Size. a.txt, 2 KB.");
@@ -1266,6 +1288,11 @@ test("ask_bot gives up after its limit, and a long reply is cut with a note", as
   assert.ok(cut.endsWith(CUT_NOTE));
   // Replies after the person's last message are joined; earlier ones are left out.
   assert.equal(replyText([{ role: "assistant", text: "old" }, { role: "user", text: "q" }, { role: "assistant", text: "one" }, { role: "assistant", text: "two" }]), "one\n\ntwo");
+  // Citation links are stripped before live voice receives the bot's reply.
+  assert.equal(
+    replyText([{ role: "user", text: "q" }, { role: "assistant", text: "Regal has showings ([JustWatch](https://justwatch.com/vn2)). See [the trailer](https://example.com/t)." }]),
+    "Regal has showings. See [the trailer](https://example.com/t).",
+  );
 });
 
 // ---- Settings lines

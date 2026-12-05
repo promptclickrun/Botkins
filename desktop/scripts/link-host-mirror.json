@@ -91,6 +91,8 @@
     "typing.mjs",
     "uploads.mjs",
     "video.mjs",
+    "voice-citations.d.mts",
+    "voice-citations.mjs",
     "voice-history.mjs",
     "voice.mjs",
     "wav.d.mts",

@@ -9,6 +9,7 @@ import { botDeviceVoices } from "./botVoice";
 import type { WorkingLevel } from "./shared/workingSound";
 import { workingLevel, workingSound } from "./workingSound";
 import { encodeWav, STT_RATE } from "../desktop/link/wav.mjs";
+import { stripCitationLinks } from "../desktop/link/voice-citations.mjs";
 
 const api = window.botkins;
 
@@ -38,17 +39,22 @@ function store<T>(initial: T) {
 
 // ── Text for speaking ───────────────────────────────────────────────────────────────────────────
 
-/** Plain text for speech: Markdown marks, code blocks and link addresses left out. */
+/** Plain text for speech: Markdown marks, code blocks, citation links and link addresses left out. */
 export function speakable(text: string) {
-  return String(text ?? "")
-    .replace(/```[\s\S]*?```/g, " (The code is in the chat.) ")
+  return stripCitationLinks(
+    String(text ?? "").replace(/```[\s\S]*?```/g, " (The code is in the chat.) "),
+  )
     .replace(/`([^`]*)`/g, "$1")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\[[^\]]*\]/g, "$1")
+    .replace(/^[ \t]*\[[^\]]+\]:[ \t]*\S+.*$/gm, "")
+    .replace(/\[\^[^\]]+\]/g, "")
     .replace(/<?https?:\/\/[^\s>]+>?/g, "a link")
     .replace(/^\s{0,3}#{1,6}\s+/gm, "")
     .replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, "")
     .replace(/[*_~>|#]/g, "")
+    .replace(/[ \t]+([,.;:!?])/g, "$1")
     .replace(/[ \t]+/g, " ")
     .replace(/\s*\n\s*/g, "\n")
     .trim();

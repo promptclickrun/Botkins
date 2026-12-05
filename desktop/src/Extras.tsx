@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { LinkPreview, WorkingLevel } from "./types";
 import { liveOn, readAloud, stopReading } from "./voice";
+import { stripCitationLinks } from "../desktop/link/voice-citations.mjs";
 import { workingLevel, workingSound } from "./workingSound";
 import "./extras.css";
 
@@ -45,16 +46,19 @@ export function LinkPreviewCard({ text, enabled }: { text: string; enabled: bool
   );
 }
 
-/** Plain text for speech: Markdown marks, code and links removed. */
+/** Plain text for speech: Markdown marks, code, citations and links removed. */
 export function speakable(text: string) {
-  return text
-    .replace(/```[\s\S]*?```/g, " (code) ")
+  return stripCitationLinks(text.replace(/```[\s\S]*?```/g, " (code) "))
     .replace(/`([^`]*)`/g, "$1")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\[[^\]]*\]/g, "$1")
+    .replace(/^[ \t]*\[[^\]]+\]:[ \t]*\S+.*$/gm, "")
+    .replace(/\[\^[^\]]+\]/g, "")
     .replace(/https?:\/\/\S+/g, "a link")
     .replace(/^#{1,6}\s+/gm, "")
     .replace(/[*_~>|#]/g, "")
+    .replace(/\s+([,.;:!?])/g, "$1")
     .replace(/\s+/g, " ")
     .trim();
 }
