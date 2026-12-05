@@ -4,6 +4,7 @@
 // 3. Appearance mapping between desktop `settings.appearance` and mobile `Prefs`
 // 4. Chat display mapping between host `settings.chatDisplay` and desktop/mobile chat display preferences
 // 5. Carousel order normalization (including unified cross-host canonical bot refs)
+// 6. Threads chip order (`settings.chatChipOrder`: the chips over the chat list and the default view)
 //
 // No Node-only or React Native imports so both desktop and mobile (and tests) can import this directly.
 
@@ -132,6 +133,46 @@ export function cleanCarouselOrder(value) {
       out.push(item);
       if (out.length >= MAX_CAROUSEL_ENTRIES) break;
     }
+  }
+  return out;
+}
+
+// ── Threads chip order ──────────────────────────────────────────────────────────────────────────
+
+const MAX_CHIP_ENTRIES = 120;
+const MAX_CHIP_LEN = 400;
+
+/**
+ * Validates the Threads chip order (`settings.chatChipOrder`): the person's order of the chips over
+ * the chat list, leftmost first, which is also the view Threads opens on. Values are "all",
+ * "unread", "running", "archived" or "section:<id>". Duplicates are dropped; a chip the list no
+ * longer has (a deleted section) is ignored where it is read, so it never breaks the default view.
+ */
+export function chatChipOrderField(value) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length > MAX_CHIP_ENTRIES) throw new Error("Invalid chip order");
+  const seen = new Set();
+  const out = [];
+  for (const item of value) {
+    if (typeof item !== "string" || !item || item.length > MAX_CHIP_LEN || /[\u0000-\u001f\u007f]/.test(item)) throw new Error("Invalid chip in chip order");
+    if (!seen.has(item)) {
+      seen.add(item);
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+/** The chip order as read from anywhere: never throws, drops what isn't a chip value. */
+export function cleanChatChipOrder(value) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of value) {
+    if (typeof item !== "string" || !item || item.length > MAX_CHIP_LEN || /[\u0000-\u001f\u007f]/.test(item) || seen.has(item)) continue;
+    seen.add(item);
+    out.push(item);
+    if (out.length >= MAX_CHIP_ENTRIES) break;
   }
   return out;
 }

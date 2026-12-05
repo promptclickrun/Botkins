@@ -424,3 +424,78 @@
 .bot-drop-zones { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px; }
 .bot-drop-zones > div { padding: 6px 10px; border: 1px dashed currentColor; border-radius: 6px; font-size: .85em; }
 [data-drag-over="true"] { outline: 2px solid var(--accent, currentColor); outline-offset: -2px; }
+
+/* ------------------------------------------------- Threads chips and sections */
+/* The chips over a chat list are dragged into the person's order; the leftmost is the default view. */
+.chat-chip[draggable="true"] {
+  cursor: grab;
+}
+.chat-chip.dragging {
+  opacity: 0.45;
+  cursor: grabbing;
+}
+.chat-chip.drop-target {
+  box-shadow: -3px 0 0 0 var(--accent);
+}
+.chat-chip-default {
+  flex: none;
+  margin-right: -2px;
+}
+.chat-chips-said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* The section form: name, keywords and agents (desktop/src/ChatSectionEditor.tsx). */
+.section-dialog {
+  width: min(440px, 92vw);
+}
+.section-keywords {
+  width: 100%;
+  min-height: 72px;
+  resize: vertical;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--canvas);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 400;
+}
+.section-hint {
+  color: var(--ink-2);
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 400;
+}
+.section-hint.bad {
+  color: var(--danger);
+}
+.section-agents {
+  display: grid;
+  gap: 2px;
+  max-height: 200px;
+  overflow: auto;
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.section-agents legend {
+  padding: 0 4px;
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 600;
+}
+dialog form label.section-agent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 5px 2px;
+  font-weight: 400;
+}
+.section-dialog .ask-actions .spacer {
+  flex: 1;
+}

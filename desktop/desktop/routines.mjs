@@ -1371,6 +1371,7 @@ function runScriptRoutine(ws, chat, entry, trigger) {
     delete run.stopRequested;
     run.finished = Date.now();
     chat.time = run.finished;
+    chat.completedAt = run.finished;
     if (run.status !== "Stopped" && !isRoutineChat(chat)) chat.unread = true;
     ws.events.emit("turn", { chat, run });
     ws.save();

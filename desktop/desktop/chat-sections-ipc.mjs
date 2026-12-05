@@ -6,6 +6,13 @@
 const OPENING = "Phone access is still opening. Try again.";
 const OLDER = "Sections need a newer phone link than this copy of Botkins has.";
 
+/** The arguments up to the last one given, so `undefined` tails are left off. */
+function trailing(...args) {
+  let end = args.length;
+  while (end > 0 && args[end - 1] === undefined) end--;
+  return args.slice(0, end);
+}
+
 /** The window's calls for chat sections, each made on the link as the owner. */
 export function chatSectionHandlers(link) {
   const call = (method, ...args) => {
@@ -15,8 +22,10 @@ export function chatSectionHandlers(link) {
     return host[method]("owner", ...args);
   };
   return {
-    "link.chats.addSection": (name) => call("addChatSection", name),
-    "link.chats.renameSection": (id, name) => call("renameChatSection", id, name),
+    // `filters` ({ keywords?, botIds? }, "chat-section-filters-v1") and `chatId` are optional, as on the link.
+    // Only what was given goes on, so a link from before filters gets the call it knows.
+    "link.chats.addSection": (name, filters, chatId) => call("addChatSection", name, ...trailing(filters, chatId)),
+    "link.chats.renameSection": (id, name, filters) => call("renameChatSection", id, name, ...trailing(filters)),
     "link.chats.deleteSection": (id) => call("deleteChatSection", id),
     "link.chats.orderSections": (ids) => call("orderChatSections", ids),
     "link.chats.setSection": (chatId, sectionId) => call("setChatSection", chatId, sectionId ?? null),
@@ -37,13 +46,24 @@ export function withOwnerChatSections(state, host) {
     console.error("Chat sections:", error.message);
     return state;
   }
-  const list = Array.isArray(held?.list) ? held.list.map((section) => ({ id: section.id, name: section.name })) : [];
+  const list = Array.isArray(held?.list) ? held.list.map((section) => ({ id: section.id, name: section.name, ...(section.filters && { filters: section.filters }) })) : [];
   const of = held?.of && typeof held.of === "object" ? held.of : {};
+  // The sections whose rules match each chat ("chat-section-filters-v1"), as a phone gets them.
+  let matched = {};
+  if (typeof host.chatSectionMatchesFor === "function") {
+    try {
+      matched = host.chatSectionMatchesFor("owner", state.chats ?? []) ?? {};
+    } catch (error) {
+      console.error("Chat section rules:", error.message);
+    }
+  }
   const chats = (state.chats ?? []).map((chat) => {
+    const filed = Object.hasOwn(of, chat.id);
+    const matches = Array.isArray(matched[chat.id]) && matched[chat.id].length ? matched[chat.id] : undefined;
     // A chat in no section goes on as it is, the same object: nothing about it is changed here.
-    if (!Object.hasOwn(chat, "sectionId") && !Object.hasOwn(of, chat.id)) return chat;
-    const { sectionId: _old, ...rest } = chat;
-    return Object.hasOwn(of, chat.id) ? { ...rest, sectionId: of[chat.id] } : rest;
+    if (!Object.hasOwn(chat, "sectionId") && !Object.hasOwn(chat, "matchedSectionIds") && !filed && !matches) return chat;
+    const { sectionId: _old, matchedSectionIds: _oldMatches, ...rest } = chat;
+    return { ...rest, ...(filed && { sectionId: of[chat.id] }), ...(matches && { matchedSectionIds: [...matches] }) };
   });
   return { ...state, chatSections: list, chats };
 }
