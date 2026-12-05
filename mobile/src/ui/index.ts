@@ -38,5 +38,6 @@ export { type Colors, THEMES, type ThemeDef, themeById } from "./themes";
 export { ToastHost } from "./Toast";
 export { useOnShow } from "./useOnShow";
 export { useLoopLedger, useMotion } from "./useMotion";
+export { BreathDot, TurningRing } from "./WorkMarks";
 export { useFrozenWhenHidden, useTabReady } from "./useTabReady";
 export * from "./liquid-glass";
