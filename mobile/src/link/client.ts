@@ -88,8 +88,8 @@ async function timed<T>(ms: number, outer: AbortSignal | undefined, run: (signal
   }
 }
 
-async function hello(fetcher: FetchLike, host: string, timeout: number): Promise<Hello> {
-  return timed(timeout, undefined, async (signal) => {
+async function hello(fetcher: FetchLike, host: string, timeout: number, outer?: AbortSignal): Promise<Hello> {
+  return timed(timeout, outer, async (signal) => {
     const response = await fetcher("http://" + host + PREFIX + "hello", { signal });
     const body = (await response.json()) as Hello;
     if (!response.ok || typeof body?.serverId !== "string" || typeof body.publicKey !== "string") throw new Error("Not a Botkins computer");
@@ -97,11 +97,17 @@ async function hello(fetcher: FetchLike, host: string, timeout: number): Promise
   });
 }
 
+/** How long the direct addresses get on their own before the relay is asked as well. */
+export const RELAY_HEAD_START_MS = 250;
+
 /**
  * Finds the computer: asks the direct addresses at once and takes the first that answers as the
- * computer we expect. A relay entry is tried only when none of them did (they get `timeout`, 1.5 s
- * when there is a relay entry to fall back on and 4 s when there is not; the relay gets `relayTimeout`).
- * An answer from the wrong computer does not stop the relay from being tried.
+ * computer we expect. The relay entries join the race after `RELAY_HEAD_START_MS`, or at once when
+ * every direct address has already failed or when the list starts with a relay entry (the last route
+ * that worked). The first right answer wins, so a direct answer inside the head start always beats
+ * the relay, and the requests that lost are aborted. The direct addresses get `timeout` (1.5 s when
+ * there is a relay entry and 4 s when there is not); the relay gets `relayTimeout`. An answer from
+ * the wrong computer counts as a failure, so it does not hold the relay back.
  */
 export async function findHost(
   fetcher: FetchLike,
@@ -114,10 +120,12 @@ export async function findHost(
   const direct = hosts.filter((host) => !isRelayHost(host));
   const relays = hosts.filter(isRelayHost);
   let wrong = false;
+  // Aborted once there is a winner (or none), so no losing request stays open.
+  const done = new AbortController();
   const race = (list: string[], ms: number) =>
     Promise.any(
       list.map(async (host) => {
-        const found = await hello(fetcher, host, ms);
+        const found = await hello(fetcher, host, ms, done.signal);
         if ((expect?.serverKey && found.publicKey !== expect.serverKey) || (expect?.serverId && found.serverId !== expect.serverId)) {
           wrong = true;
           throw new Error("A different computer answered");
@@ -126,16 +134,35 @@ export async function findHost(
       }),
     );
   try {
-    if (direct.length) {
-      try {
-        return await race(direct, timeout ?? (relays.length ? 1500 : 4000));
-      } catch (error) {
-        if (!relays.length) throw error;
+    if (!direct.length) return await race(relays, relayTimeout);
+    const directTry = race(direct, timeout ?? (relays.length ? 1500 : 4000));
+    if (!relays.length) return await directTry;
+    const headStart = isRelayHost(hosts[0]) ? 0 : RELAY_HEAD_START_MS;
+    const relayTry = new Promise<{ host: string; hello: Hello }>((resolve, reject) => {
+      let started = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const go = () => {
+        if (started) return;
+        started = true;
+        clearTimeout(timer);
+        if (done.signal.aborted) return reject(new Error("Found already"));
+        race(relays, relayTimeout).then(resolve, reject);
+      };
+      done.signal.addEventListener("abort", () => {
+        clearTimeout(timer);
+        if (!started) reject(new Error("Found already"));
+      }, { once: true });
+      if (headStart <= 0) go();
+      else {
+        timer = setTimeout(go, headStart);
+        directTry.catch(go);
       }
-    }
-    return await race(relays, relayTimeout);
+    });
+    return await Promise.any([directTry, relayTry]);
   } catch {
     throw new LinkError("not-found", wrong ? "A different computer answered at that address." : "Your computer didn't answer. Check that it is on and on the same network.");
+  } finally {
+    done.abort();
   }
 }
 
@@ -793,7 +820,10 @@ export class LinkClient {
       const expect = { serverId: pairing.serverId, serverKey: pairing.serverKey };
       const relays = pairing.hosts.filter(isRelayHost);
       // With a relay to fall back on, an address that let the phone down a moment ago is left out.
-      const hosts = relays.length ? [...this.trusted(pairing.hosts.filter((entry) => !isRelayHost(entry))), ...relays] : pairing.hosts;
+      // When the relay was the last route that worked (it is saved first), it goes first here too,
+      // so findHost asks it at once while the direct addresses still race.
+      const directHosts = this.trusted(pairing.hosts.filter((entry) => !isRelayHost(entry)));
+      const hosts = !relays.length ? pairing.hosts : isRelayHost(pairing.hosts[0]) ? [...relays, ...directHosts] : [...directHosts, ...relays];
       const { host } = await findHost(this.options.fetch, hosts, expect);
       try {
         // A direct address gets little time when the relay is there to take over.
