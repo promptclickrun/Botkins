@@ -3,7 +3,7 @@
 // state by polling or receiving sealed relay updates. Nothing here depends on React Native, so the same
 // code runs in the tests.
 import { count, measure, type ResourceHandle, trackResource } from "../state/ledger";
-import { agree, b64u, box, cleanCode, concat, fromUtf8, hkdf, INFO, newKeyPair, open, randomBytes, seal, pushNonce, seqBytes, seqNonce, unb64u, unbox, utf8 } from "./crypto";
+import { agree, b64u, box, cleanCode, concat, hkdf, INFO, newKeyPair, openText, randomBytes, seal, pushNonce, seqBytes, seqNonce, unb64u, unbox, utf8 } from "./crypto";
 import type { PairTarget } from "./pairing";
 import type { ProfileHost } from "./profile";
 import { normalizeCode } from "./pairing";
@@ -427,7 +427,7 @@ export async function findInvite(
   try {
     const sealed = unb64u(body.card);
     if (sealed.length > 4096 || sealed.length < 28) throw new Error("card");
-    card = JSON.parse(fromUtf8(open(cardKey, sealed.subarray(0, 12), sealed.subarray(12), ""))) as InviteCard;
+    card = JSON.parse(openText(cardKey, sealed.subarray(0, 12), sealed.subarray(12), "")) as InviteCard;
   } catch {
     throw new LinkError("join_closed", "That invite code couldn't be opened.");
   }
@@ -936,8 +936,8 @@ export class LinkClient {
           try {
             count("linkMessages");
             count("linkBytes", part.length);
-            const plain = measure("decryptMs", () => open(session.toPhone, pushNonce(counter), part.subarray(8), aad));
-            news = measure("parseMs", () => JSON.parse(fromUtf8(plain)));
+            const plain = measure("decryptMs", () => openText(session.toPhone, pushNonce(counter), part.subarray(8), aad));
+            news = measure("parseMs", () => JSON.parse(plain));
           } catch {
             throw new Retry();
           }
@@ -963,8 +963,8 @@ export class LinkClient {
     const bytes = new Uint8Array(body);
     count("linkMessages");
     count("linkBytes", bytes.length);
-    const plain = measure("decryptMs", () => open(session.toPhone, seqNonce(seq), bytes, "ok:" + session.id));
-    const answer = measure("parseMs", () => JSON.parse(fromUtf8(plain))) as { r?: T; e?: { message: string } };
+    const plain = measure("decryptMs", () => openText(session.toPhone, seqNonce(seq), bytes, "ok:" + session.id));
+    const answer = measure("parseMs", () => JSON.parse(plain)) as { r?: T; e?: { message: string } };
     if (answer.e) throw new LinkError("remote", answer.e.message);
     return answer.r as T;
   }

@@ -25,6 +25,7 @@ standIn("expo-crypto", { getRandomBytes: (n: number) => new Uint8Array(n) });
 standIn("expo/fetch", { fetch: async () => { throw new Error("unexpected network call"); } });
 standIn("../src/state/nearby", {});
 standIn("../src/state/presence", {});
+standIn("../modules/botkins-cipher", { nativeCipher: null });
 const prefs = { primaryHost: null, unifiedHosts: true, excludedUnifiedHosts: [], settingsHost: null };
 standIn("../src/state/prefs", { usePrefs: { getState: () => prefs }, loadPrefs: async () => {}, setPrefs() {} });
 standIn("../src/state/chatPrefs", { useChatPrefs: { subscribe() {}, getState: () => ({ textStreaming: true }) }, textMode: () => "chunks" });
