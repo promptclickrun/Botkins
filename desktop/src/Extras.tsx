@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { LinkPreview, WorkingLevel } from "./types";
 import { liveOn, readAloud, stopReading } from "./voice";
-import { stripCitationLinks } from "../desktop/link/voice-citations.mjs";
+import { stripCitationLinks } from "./shared/voiceCitations";
 import { workingLevel, workingSound } from "./workingSound";
 import "./extras.css";
 

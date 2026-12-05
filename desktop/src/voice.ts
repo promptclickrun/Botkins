@@ -9,7 +9,7 @@ import { botDeviceVoices } from "./botVoice";
 import type { WorkingLevel } from "./shared/workingSound";
 import { workingLevel, workingSound } from "./workingSound";
 import { encodeWav, STT_RATE } from "../desktop/link/wav.mjs";
-import { stripCitationLinks } from "../desktop/link/voice-citations.mjs";
+import { stripCitationLinks } from "./shared/voiceCitations";
 
 const api = window.botkins;
 
