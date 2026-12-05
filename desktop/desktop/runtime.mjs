@@ -17,6 +17,7 @@ import { OpenCodeProvider } from "./providers/opencode/index.mjs";
 import { AcpProvider } from "./providers/acp/index.mjs";
 import { PiProvider } from "./providers/pi/index.mjs";
 import { OmpProvider } from "./providers/omp/index.mjs";
+import { BotkinsHarnessProvider } from "./providers/botkins/index.mjs";
 import { keyedProviders } from "./providers/keyed/index.mjs";
 import { ACP_AGENTS } from "./providers/acp/agents.mjs";
 import { ToolBridge } from "./providers/toolbridge.mjs";
@@ -316,6 +317,8 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     ...keyedProviders({ dataDir: join(dataDir, "keyed"), vault: () => workspace?.vault }),
     // Pi-compatible harnesses for the other providers' models (desktop/harness), not model providers.
     pi,
+    // The Botkins harness: Pi's libraries in one harness host process, with Pi's reviewed packages (desktop/providers/botkins).
+    new BotkinsHarnessProvider({ dataDir: join(dataDir, "botkins-harness"), packages: pi.packages }),
     new OmpProvider({ dataDir: join(dataDir, "omp"), bridge, packages: pi.packages }),
   ];
   // BOTKINS_PROVIDERS=copilot,claude keeps only those (in that list's order here), for tests

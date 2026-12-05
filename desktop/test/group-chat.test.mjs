@@ -351,3 +351,19 @@ test("in a group chat, a trailing [SILENT] after a committed interim promotes on
   );
 });
 
+
+test("a run records how long its first token took, from the first send, once", async (t) => {
+  const { ws } = setup(t, async (_id, _options, session) => {
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    session.emit({ type: "assistant.reasoning_delta", data: { reasoningId: "r", deltaContent: "Hmm" } });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    session.emit({ type: "assistant.message_delta", data: { deltaContent: "Hello" } });
+    return { data: { content: "Hello" } };
+  });
+  const id = ws.createChat("pip");
+  await ws.send(id, "Hi");
+  const run = ws.state.runs.find((r) => r.chatId === id);
+  assert.equal(run.status, "Completed");
+  // The first thought counts: it is what a person sees first.
+  assert.ok(run.firstTokenMs >= 25 && run.firstTokenMs < 1000, "firstTokenMs " + run.firstTokenMs);
+});

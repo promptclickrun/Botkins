@@ -31,7 +31,7 @@ function fakeRelay({ apis = new Map(), lent = { url: "http://127.0.0.1:9/respons
   relay.forget = () => void relay.forgot++;
   return relay;
 }
-const IDS = ["copilot", "codex", "claude", "opencode", ...KEYED_IDS, "pi", "omp", "grok"];
+const IDS = ["copilot", "codex", "claude", "opencode", ...KEYED_IDS, "pi", "botkins", "omp", "grok"];
 function registry({ ids = IDS, relay = fakeRelay(), models = async () => [] } = {}) {
   const byId = new Map(ids.map((id) => [id, id === "copilot" && relay ? { id, relay: () => relay } : { id }]));
   return { byId, for: (selection) => byId.get(selection.provider), models };
@@ -42,6 +42,7 @@ const harness = (providers, choice, gateway = standIn()) => new Harness({ provid
 // What runs each selection, by harness: the via() route (null: the model's own provider runs it).
 const MATRIX = {
   pi: { codex: "pi", claude: "pi", copilot: "pi", "copilot:auto": null, opencode: "pi", openrouter: "pi", foundry: "pi", "openai-api": "pi", grok: null },
+  botkins: { codex: "botkins", claude: "botkins", copilot: "botkins", "copilot:auto": null, opencode: "botkins", openrouter: "botkins", foundry: "botkins", "openai-api": "botkins", grok: null },
   omp: { codex: "omp", claude: "omp", copilot: "omp", "copilot:auto": null, opencode: "omp", openrouter: "omp", foundry: "omp", "openai-api": "omp", grok: null },
   copilot: { codex: "copilot", claude: "copilot", copilot: null, "copilot:auto": null, opencode: "copilot", openrouter: "copilot", foundry: "copilot", "openai-api": "copilot", grok: null },
   // Each provider's own program; the key providers have none, so Pi runs theirs.

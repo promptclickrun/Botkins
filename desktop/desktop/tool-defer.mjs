@@ -356,7 +356,7 @@ export function resolveDeferralMode({ providerId = "", model = null, settings = 
 
   const source = typeof model === "object" && model ? String(model.source ?? "") : "";
   const isClaudeGateway =
-    (providerId === "copilot" || providerId === "pi" || providerId === "omp") &&
+    ["copilot", "pi", "botkins", "omp"].includes(providerId) &&
     (source === "claude" || source === "botkins-claude");
   if (isClaudeGateway) return "claude-gateway";
 

@@ -120,7 +120,7 @@ export async function toolRemoval(harness) {
   });
 }
 
-export async function harnessSwitch(harness, next = { copilot: "pi", pi: "omp", omp: "copilot" }[harness]) {
+export async function harnessSwitch(harness, next = { copilot: "pi", pi: "omp", omp: "copilot", botkins: "pi" }[harness]) {
   assert.notEqual(next, harness, "Switch needs two different real harnesses");
   return withRuntime(harness, async ctx => {
     const first = "First reply " + randomUUID(), second = "Second reply " + randomUUID();

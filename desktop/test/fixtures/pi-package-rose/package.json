@@ -1,0 +1,6 @@
+{
+  "name": "@garden/pi-rose",
+  "version": "1.2.3",
+  "type": "module",
+  "pi": { "extensions": ["./extension.mjs"], "prompts": ["./prompts"] }
+}

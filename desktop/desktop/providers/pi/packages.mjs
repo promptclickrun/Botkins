@@ -101,9 +101,13 @@ export class PiPackages {
       .sort((a, b) => a.name.localeCompare(b.name));
   }
   activePaths() {
+    return this.active().map(({ path }) => path);
+  }
+  /** The reviewed packages that are switched on, with the identity a warm session is keyed by. */
+  active() {
     return this.list()
       .filter((item) => item.enabled)
-      .map(({ name }) => join(this.dir, folderId(name), "npm", "node_modules", name));
+      .map(({ name, version }) => ({ name, version, path: join(this.dir, folderId(name), "npm", "node_modules", name) }));
   }
   async install(name, version) {
     requireName(name);

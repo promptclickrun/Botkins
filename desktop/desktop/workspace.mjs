@@ -216,7 +216,9 @@ export function appendStream(task, data) {
 /** How long the turn's hot path waits to write the state (Workspace.saveSoon). */
 const SAVE_SOON_MS = 750;
 /** The harnesses Botkins hands a plugin's MCP servers and hooks to. The others get its skills only. */
-const PLUGIN_RUNTIMES = new Set(["copilot", "pi", "omp"]);
+const PLUGIN_RUNTIMES = new Set(["copilot", "pi", "botkins", "omp"]);
+/** The Pi-compatible harnesses: their MCP sign-ins renew while a session runs (liveOAuth). */
+const PI_RUNTIMES = new Set(["pi", "botkins", "omp"]);
 /** Hook events a child doesn't run itself. A Copilot `task` child runs neither (test/subagent-hooks-probe-live.mjs). */
 const PARENT_ONLY_HOOKS = new Set(["onSessionStart", "onSessionEnd", "onSubagentStart", "onSubagentStop"]);
 /**
@@ -430,7 +432,8 @@ export class Workspace {
     if (isNew) this.state.settings.modelUnset = true;
     // The harness: one the person chose stays. One saved without `harnessPicked` was the default of
     // its time, not a choice: "copilot" was the only default before Pi (2026-11-23), so any other
-    // saved one was chosen. One not chosen follows the default (desktop/harness).
+    // saved one was chosen. One not chosen follows the default (desktop/harness), which is how
+    // workspaces that were on Pi by default move to the Botkins harness (2026-12-04).
     if (typeof this.state.settings.harnessPicked !== "boolean")
       this.state.settings.harnessPicked = HARNESSES.includes(savedHarness) && savedHarness !== "copilot";
     this.state.settings.harness = this.state.settings.harnessPicked ? harnessField(savedHarness) : DEFAULT_HARNESS;
@@ -2591,7 +2594,7 @@ export class Workspace {
 
     const modelSource = typeof model === "object" && model ? String(model.source ?? "") : "";
     const isClaudeGateway =
-      (provider?.id === "copilot" || provider?.id === "pi" || provider?.id === "omp") &&
+      (provider?.id === "copilot" || PI_RUNTIMES.has(provider?.id)) &&
       (modelSource === "claude" || modelSource === "botkins-claude");
     const hasActiveGatewayDeferral =
       isClaudeGateway && !!claudeSessionKey && !!this.harness?.gateway?.claudeDeferral?.sessions?.has?.(claudeSessionKey);
@@ -3000,10 +3003,11 @@ export class Workspace {
     const allowMcp = access.mcp && !channelRestricted;
     const allowPlugins = access.plugins && !channelRestricted;
     const allowSkills = access.skills && !channelRestricted;
-    // The harnesses that take a plugin's MCP servers and hooks from Botkins (Pi and OMP run the
-    // hooks in Botkins' approval step: providers/pi/index.mjs). The others get its skills only.
+    // The harnesses that take a plugin's MCP servers and hooks from Botkins (Pi, OMP and the
+    // Botkins harness run the hooks in Botkins' approval step: providers/pi/index.mjs,
+    // providers/botkins/gate.mjs). The others get its skills only.
     const fullPlugins = PLUGIN_RUNTIMES.has(provider.id);
-    const liveOAuth = provider.id === "pi" || provider.id === "omp";
+    const liveOAuth = PI_RUNTIMES.has(provider.id);
     const pluginSpec = allowPlugins
       ? await this.plugins.session(bot, chat, { skillsOnly: !fullPlugins, liveOAuth })
       : { directories: [], mcpServers: {}, hooks: undefined };
@@ -3890,6 +3894,8 @@ export class Workspace {
     // Botkins' own note (a continuation) is not from the person, so no speaker is put in front of it.
     const { note, ...sent } = input;
     const prompt = note ? input.prompt : this.speakerPrompt(input.prompt, chat, run, task, { labelled: isGroup(chat) });
+    // Time to first token is measured from here, the same way on every harness (streamDelta).
+    task.sentAt ??= Date.now();
     // No time limit: the person stops a turn that runs too long, and a turn whose harness is gone ends by itself.
     return session.send({ ...sent, ...(prompt !== input.prompt && { prompt }) }, undefined, onReady);
   }
@@ -4442,6 +4448,10 @@ export class Workspace {
           }
         }
         this.artifactEvents.tool(chat, bot.id, run, event);
+        if ((event.type === "assistant.message_delta" || event.type === "assistant.reasoning_delta") && !event.agentId && task.sentAt && run.firstTokenMs === undefined) {
+          // The first text or thought of the run's first send: what a person waits for.
+          run.firstTokenMs = Date.now() - task.sentAt;
+        }
         if (event.type === "assistant.message_delta") {
           if (event.agentId) return;
           this.streamDelta(run, task, event.data);

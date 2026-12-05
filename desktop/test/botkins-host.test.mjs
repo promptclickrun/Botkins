@@ -1,0 +1,114 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {PassThrough} from 'node:stream';
+import {connect} from '../desktop/providers/botkins/ipc.mjs';
+import {BotkinsHarnessProvider} from '../desktop/providers/botkins/index.mjs';
+
+function fixture(t) {
+  const folder=mkdtempSync(join(tmpdir(),'bk-host-'));
+  const provider=new BotkinsHarnessProvider({dataDir:folder,testFaux:true});
+  t.after(async()=>{await provider.stop();rmSync(folder,{recursive:true,force:true});});
+  const spec={folder,sessionId:'chat',sourcesOnly:true,model:{source:'alpha',model:'one'},inference:{providers:['alpha','beta'].map(name=>({name,config:{baseUrl:'https://invalid.invalid',apiKey:'test'}}))}};
+  return {provider,spec};
+}
+
+test('same model id switches connections and a stale claim cannot stop the reopened turn',async t=>{
+  const {provider,spec}=fixture(t);
+  const a=await provider.openSession(spec); await a.warm(); const pid=provider.child.pid;
+  await a.switchModel({source:'beta',model:'one'});
+  assert.equal(JSON.parse((await a.send({prompt:'hi'})).text).provider,'beta');
+  await a.close();const b=await provider.openSession(spec);
+  await a.abort(); await a.close({discard:true});assert.throws(()=>a.send({prompt:'no'}),/no longer open/);
+  assert.equal(JSON.parse((await b.send({prompt:'hi'})).text).provider,'alpha');
+  assert.equal(provider.child.pid,pid);
+});
+
+test('host crash rejects the active send and the restarted host resumes disk history',async t=>{
+  const {provider,spec}=fixture(t);const a=await provider.openSession(spec);
+  const previous=JSON.parse((await a.send({prompt:'save this turn'})).text);
+  const pid=provider.child.pid;
+  spec.pluginHooks={handlers:{onUserPromptSubmitted:()=>{provider.child.kill('SIGKILL');}}};
+  await a.close();const crash=await provider.openSession(spec);
+  await assert.rejects(crash.send({prompt:'interrupted'}),{code:'BOTKINS_SESSION_LOST'});
+  const b=await provider.openSession({...spec,pluginHooks:undefined});
+  const resumed=JSON.parse((await b.send({prompt:'continue'})).text);
+  assert.notEqual(provider.child.pid,pid);assert.ok(resumed.history>previous.history);
+});
+
+test('main refuses a tool outside the turn even with the current lease',async t=>{
+  const {provider,spec}=fixture(t);let checked=false;
+  spec.pluginHooks={handlers:{onUserPromptSubmitted:async()=>{
+    const s=provider.live.get(spec.sessionId);
+    await assert.rejects(provider.receive(provider.peer,'call',{id:s.id,lease:s.lease,turn:s.turn.lease,args:{toolName:'bogus'}},new AbortController().signal),/unavailable/);checked=true;
+  }}};
+  const a=await provider.openSession(spec);await a.send({prompt:'hi'});assert.ok(checked);
+});
+
+test('malformed and unknown IPC frames disconnect and reject pending requests',async()=>{
+  for(const raw of ['{bad json','{"kind":"request","id":4,"method":"unknown","params":{}}']) {
+    const input=new PassThrough(),output=new PassThrough();const peer=connect(input,output,'main',()=>assert.fail('unexpected dispatch'));
+    const pending=peer.request('warm',{});input.write(raw+'\n');await assert.rejects(pending,{code:'BOTKINS_SESSION_LOST'});
+  }
+});
+
+test('cold plan reads check the folder',async t=>{
+  const {provider,spec}=fixture(t);provider.sessions.set('chat',{folder:'other',plan:{rows:[{id:'private'}]}});
+  assert.equal(await (await provider.openSession(spec)).todos(),null);
+});
+
+test('the turn shows main\'s scrubbed display error, not the host\'s own text',async t=>{
+  const {provider,spec}=fixture(t);
+  spec.pluginHooks={handlers:{onErrorOccurred:()=>{}}};
+  const a=await provider.openSession(spec);
+  const s=provider.live.get(spec.sessionId);
+  s.gate.errorOccurred=async()=>'Shown to the person';
+  // The faux model has no error path, so drive main's handler through the router as the host does.
+  let shown;
+  spec.pluginHooks.handlers.onUserPromptSubmitted=async()=>{shown=await provider.receive(provider.peer,'gate.errorOccurred',{id:s.id,lease:s.lease,turn:s.turn.lease,args:{message:'raw'}},new AbortController().signal);};
+  await a.send({prompt:'hi'});
+  assert.equal(shown,'Shown to the person');
+});
+
+test('mcp.auth answers only yes or no, for a configured server of this turn',async t=>{
+  const {provider,spec}=fixture(t);
+  const asked=[];let checked=false;
+  Object.assign(spec,{sourcesOnly:false,coding:false,mcpServers:{notes:{type:'http',url:'https://notes.invalid/mcp'}},
+    mcpAuth:async request=>(asked.push(request),{accessToken:'secret-token'})});
+  spec.pluginHooks={handlers:{onUserPromptSubmitted:async()=>{
+    const s=provider.live.get(spec.sessionId),call=args=>provider.receive(provider.peer,'mcp.auth',{id:s.id,lease:s.lease,turn:s.turn.lease,args},new AbortController().signal);
+    assert.deepEqual(await call({server:'notes',url:'https://notes.invalid/mcp'}),{authorized:true});
+    assert.deepEqual(await call({server:'notes',url:'https://elsewhere.invalid/mcp'}),{authorized:false});
+    assert.deepEqual(await call({server:'other',url:'https://notes.invalid/mcp'}),{authorized:false});
+    assert.ok(s.mcpSecrets.has('secret-token'));checked=true;
+  }}};
+  const a=await provider.openSession(spec);await a.send({prompt:'hi'});
+  assert.ok(checked);
+  assert.ok(asked.every(r=>r.server==='notes'&&r.url==='https://notes.invalid/mcp'));
+});
+
+test('a steer offered as the host dies is not admitted and is never replayed',async t=>{
+  const {provider,spec}=fixture(t);
+  const a=await provider.openSession({...spec,sourcesOnly:false,coding:true});
+  let deliver;const ready=Promise.withResolvers();
+  const running=a.send({prompt:'first'},0,fn=>{deliver=fn;ready.resolve();});
+  await ready.promise;
+  provider.child.kill('SIGKILL');
+  const admitted=await deliver({prompt:'must not run twice'}).catch(()=>false);
+  assert.equal(admitted,false);
+  await running.catch(e=>assert.equal(e.code,'BOTKINS_SESSION_LOST'));
+  const b=await provider.openSession({...spec,sourcesOnly:false,coding:true});
+  const reply=JSON.parse((await b.send({prompt:'next'})).text);
+  assert.equal(reply.prompt,'next');
+});
+
+test('a request from a dead host is refused after the restart',async t=>{
+  const {provider,spec}=fixture(t);
+  const a=await provider.openSession(spec);await a.send({prompt:'hi'});
+  const old=provider.peer,s=provider.live.get(spec.sessionId);
+  provider.child.kill('SIGKILL');
+  await new Promise(r=>setTimeout(r,200));
+  await assert.rejects(provider.receive(old,'dialog',{id:s.id,lease:s.lease,turn:'x',args:{method:'input',title:'Ask'}},new AbortController().signal),/Expired/);
+});

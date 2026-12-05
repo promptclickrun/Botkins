@@ -3717,10 +3717,11 @@ export type Preferences = {
   /**
    * What runs a turn around the model (desktop/harness). "copilot": one harness, the Copilot
    * runtime, runs every chat it can, and the model's own plan answers (GitHub Copilot, ChatGPT,
-   * Claude). "provider": each provider's own tool runs its chats. "pi" and "omp" run ChatGPT and
-   * Claude plan chats, and the Copilot runtime GitHub Copilot's.
+   * Claude). "provider": each provider's own tool runs its chats. "botkins": built into Botkins,
+   * running every model and plan with no extra program. "pi" and "omp" run ChatGPT and Claude plan
+   * chats, and the Copilot runtime GitHub Copilot's.
    */
-  harness?: "copilot" | "provider" | "pi" | "omp";
+  harness?: "copilot" | "provider" | "pi" | "botkins" | "omp";
   /**
    * Staying on (desktop/startup.mjs). keepRunning: closing the window leaves Botkins running, with
    * its icon in the menu bar or the taskbar's notification area. runAtStartup: Botkins starts,

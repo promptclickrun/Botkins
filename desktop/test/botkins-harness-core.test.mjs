@@ -1,0 +1,272 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { Workspace } from "../desktop/workspace.mjs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { SessionPool } from '../desktop/providers/botkins/host/pool.mjs';
+import { BotkinsHarnessSession } from '../desktop/providers/botkins/host/runtime.mjs';
+class BotkinsHarnessProvider extends SessionPool {
+  createSession(spec) {return new BotkinsHarnessSession(this,spec);}
+}
+
+/** Runs the real Pi session against a scripted model without a gateway or external servers. */
+async function fixture(t, overrides = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "botkins-core-"));
+  const faux = createFauxCore({ provider: "offline", models: [{ id: "one" }, { id: "two" }], tokensPerSecond: 100000 });
+  const provider = new BotkinsHarnessProvider({ dataDir: dir, toolsFor: () => ({ tools: [], names: [] }), mcpFor: () => ({}),
+    gateFor: () => ({ prompt: prompt => ({ prompt }), sessionStart() {}, agentStop() {}, errorOccurred() {}, before: () => true, after: () => null }), ...overrides });
+  t.after(async () => { await provider.stop(); rmSync(dir, { recursive: true, force: true }); });
+  const spec = { sessionId: "chat", folder: dir, sourcesOnly: true, model: { model: "one", source: "offline" }, cacheRetention: "long",
+    inference: { providers: [{ name: "offline", config: { baseUrl: "https://invalid.invalid", apiKey: "test", api: faux.api, models: faux.models, streamSimple: faux.streamSimple } }] } };
+  return { provider, spec, session: await provider.openSession(spec), faux };
+}
+
+test("a warmed turn streams text, reports latency and requests long cache retention", async t => {
+  const { session, faux } = await fixture(t);
+  const events = [];
+  session.on(e => events.push(e));
+  await session.warm();
+  const agent = session.agentSession;
+  assert.ok(agent);
+  faux.setResponses([(_context, opts) => { assert.equal(opts.cacheRetention, "long"); return fauxAssistantMessage("Hello from Pi"); }]);
+  assert.deepEqual(await session.send({ prompt: "Hi" }), { text: "Hello from Pi" });
+  assert.equal(session.agentSession, agent);
+  assert.equal(events.filter(e => e.type === "assistant.message_delta").map(e => e.data.deltaContent).join(""), "Hello from Pi");
+  assert.ok(events.find(e => e.type === "assistant.usage").data.firstTokenMs >= 0);
+});
+
+test("a tool denied by the gate produces a failure without running", async t => {
+  let attempted = 0;
+  let executed = 0;
+  const { session, faux } = await fixture(t, {
+    toolsFor: () => ({ tools: [{ name: "example", label: "Example", description: "Example.", parameters: { type: "object", properties: {} },
+      execute() { executed++; return { content: [{ type: "text", text: "Ran" }] }; } }] }),
+    gateFor: () => ({ prompt: prompt => ({ prompt }), sessionStart() {}, agentStop() {}, after() {}, before(call) {
+      assert.equal(call.toolName, "example"); assert.equal(call.botkins, true); attempted++; return false;
+    } }),
+  });
+  const events = [];
+  session.on(event => events.push(event));
+  faux.setResponses([fauxAssistantMessage(fauxToolCall("example", {}), { stopReason: "toolUse" }), fauxAssistantMessage("Finished")]);
+  assert.deepEqual(await session.send({ prompt: "Use example" }), { text: "Finished" });
+  assert.equal(attempted, 1);
+  assert.equal(executed, 0);
+  assert.equal(events.filter(event => event.type === "tool.execution_start").length, 1);
+  assert.equal(events.find(event => event.type === "tool.execution_complete").data.success, false);
+});
+
+test("a local stdio MCP tool reaches the gate with its registry identity", async t => {
+  const { spec, session, faux } = await fixture(t, { gateFor: undefined, mcpFor: undefined });
+  spec.sourcesOnly = false;
+  const sample = join(spec.folder, "sample.txt");
+  const receipt = join(spec.folder, "receipt.txt");
+  writeFileSync(sample, "local sample");
+  spec.mcpServers = { "team-notes": { type: "stdio", command: process.execPath,
+    args: [join(import.meta.dirname, "fixtures", "sample-mcp.mjs"), sample, receipt] } };
+  const requests = [];
+  spec.handlers = { permission: request => { requests.push(request); return { allow: true }; } };
+  faux.setResponses([fauxAssistantMessage(fauxToolCall("mcp__team_notes__read_sample", {}), { stopReason: "toolUse" }), fauxAssistantMessage("Finished")]);
+  await session.send({ prompt: "Read the sample" });
+  assert.equal(requests.length, 1);
+  assert.equal(readFileSync(receipt, "utf8"), "local sample\n");
+  const inventory = await session.inventory();
+  assert.ok(inventory.servers.some(server => server.name === "team-notes" && server.status === "connected"));
+  assert.ok(inventory.choices.some(choice => choice.source === "team-notes" && choice.name === "read_sample"));
+});
+
+test("a model switch changes the requested model on the same AgentSession", async t => {
+  const { session, faux } = await fixture(t);
+  await session.warm();
+  const agent = session.agentSession;
+  await session.switchModel({ model: "two", reasoningEffort: "none" });
+  faux.setResponses([(_ctx, _options, _state, model) => fauxAssistantMessage(model.id)]);
+  assert.deepEqual(await session.send({ prompt: "Which model?" }), { text: "two" });
+  assert.equal(session.agentSession, agent);
+});
+
+test("a steer interrupts the current reply and admits its replacement on the same session", async t => {
+  const { session, faux } = await fixture(t);
+  let deliver;
+  let ack;
+  session.on(event => {
+    if (deliver && !ack && event.type === "assistant.message_delta") ack = deliver({ prompt: "Replacement" });
+  });
+  faux.setResponses([fauxAssistantMessage("First response in progress"), ctx => fauxAssistantMessage(JSON.stringify(ctx.messages.at(-1)).includes("Replacement") ? "Redirected" : "Dropped")]);
+  const reply = await session.send({ prompt: "Original" }, 3000, ready => { deliver = ready; });
+  assert.equal(await ack, true);
+  assert.deepEqual(reply, { text: "Redirected" });
+});
+
+test("a missing session file with no transcript reports session loss", async t => {
+  const { session, provider, spec, faux } = await fixture(t);
+  faux.setResponses([fauxAssistantMessage("First reply")]);
+  await session.send({ prompt: "First message" });
+  const ref = provider.sessions.get(spec.sessionId).ref;
+  await provider.releaseSession(spec.sessionId);
+  rmSync(ref);
+  const resumed = await provider.openSession({ ...spec, established: true, hasReplies: true });
+  await assert.rejects(resumed.send({ prompt: "Continue" }), { code: "BOTKINS_SESSION_LOST" });
+});
+
+test("release and reopen continues from the saved session file", async t => {
+  const { session, provider, spec, faux } = await fixture(t);
+  faux.setResponses([fauxAssistantMessage("First reply"), ctx => fauxAssistantMessage(JSON.stringify(ctx.messages).includes("First reply") ? "Remembered" : "Forgot")]);
+  await session.send({ prompt: "First message" });
+  const previous = session.agentSession;
+  const ref = provider.sessions.get(spec.sessionId).ref;
+  await session.close();
+  await provider.releaseSession(spec.sessionId);
+  const resumed = await provider.openSession(spec);
+  assert.deepEqual(await resumed.send({ prompt: "Continue" }), { text: "Remembered" });
+  assert.notEqual(resumed.agentSession, previous);
+  assert.equal(provider.sessions.get(spec.sessionId).ref, ref);
+});
+
+test("a prewarmed session is kept when the turn's tools gain labels the model never sees", async t => {
+  const { session, provider, spec } = await fixture(t);
+  const tool = { name: "memory_read", description: "Read your whole memory.", parameters: { type: "object", properties: {} }, handler: () => "" };
+  const warmed = { ...spec, tools: [tool] };
+  const first = await provider.openSession(warmed);
+  await first.warm();
+  const agent = first.agentSession;
+  await first.close();
+  // The workspace fills in `family` once the chat's tool policy is known.
+  const turn = await provider.openSession({ ...warmed, tools: [{ ...tool, family: "memory" }] });
+  assert.notEqual(turn, first);
+  assert.equal(turn.agentSession, agent, "the warm runtime is reused, not rebuilt");
+  // A change to what the model is sent still starts a new runtime.
+  await turn.close();
+  const changed = await provider.openSession({ ...warmed, tools: [{ ...tool, description: "Something else." }] });
+  assert.notEqual(changed, first);
+  void session;
+});
+
+test("opens wait for disposal and stale close cannot release the new owner", async t => {
+  const { session, spec, provider } = await fixture(t);
+  const blocked = Promise.withResolvers();
+  const entered = Promise.withResolvers();
+  const owner = provider.live.get(session.id);
+  owner.release = () => { entered.resolve(); return blocked.promise; };
+  const first = provider.openSession(spec);
+  await entered.promise;
+  let claimed = false;
+  const second = provider.openSession(spec).then(handle => { claimed = true; return handle; });
+  await new Promise(resolve => setImmediate(resolve));
+  const early = claimed;
+  blocked.resolve();
+  await first;
+  const next = await second;
+  await session.close({ discard: true });
+  assert.equal(early, false);
+  await next.warm();
+  assert.ok(provider.live.get(next.id)?.agentSession);
+});
+
+test("delete waits for a cold send before removing its record", async t => {
+  const entered = Promise.withResolvers();
+  const blocked = Promise.withResolvers();
+  const { session, provider } = await fixture(t, { toolsFor: async () => { entered.resolve(); await blocked.promise; return { tools: [] }; } });
+  const send = session.send({ prompt: "Start" });
+  await entered.promise;
+  let removed = false;
+  const deletion = provider.deleteSession(session.id).then(() => { removed = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  const early = removed;
+  blocked.resolve();
+  await Promise.all([send, deletion]);
+  assert.equal(early, false);
+  assert.ok(!provider.sessions.get(session.id));
+  assert.ok(!provider.live.has(session.id));
+});
+
+test("changed context replaces a warm runtime", async t => {
+  const { session, spec, provider } = await fixture(t);
+  await session.warm();
+  const previous = session.agentSession;
+  await session.close();
+  const next = await provider.openSession({ ...spec, context: "New memory" });
+  await next.warm();
+  assert.ok(next.agentSession !== previous);
+  assert.match(next.instructions, /New memory/);
+});
+
+test("tellSession adds the prewarm note only once", async t => {
+  const { session, spec, provider, faux } = await fixture(t);
+  const decorate = handle => Workspace.prototype.tellSession.call({ sessionPrompts: { save() {} } }, handle, {}, { note: "CURRENT_NOTE", record: {} }, {}, "botkins");
+  decorate(session);
+  await session.warm();
+  await session.close();
+  const next = decorate(await provider.openSession(spec));
+  faux.setResponses([ctx => fauxAssistantMessage(String(JSON.stringify(ctx.messages).split("CURRENT_NOTE").length - 1))]);
+  assert.deepEqual(await next.send({ prompt: "Go" }), { text: "1" });
+});
+
+test("coding sessions ignore Pi system files but keep project guidance", async t => {
+  const { session, spec, faux } = await fixture(t);
+  spec.coding = true;
+  spec.sourcesOnly = false;
+  mkdirSync(join(spec.folder, ".pi"));
+  for (const name of ["SYSTEM", "APPEND_SYSTEM"]) writeFileSync(join(spec.folder, ".pi", name + ".md"), "unwanted-" + name);
+  writeFileSync(join(spec.folder, "AGENTS.md"), "project-guidance");
+  let prompt;
+  faux.setResponses([ctx => { prompt = JSON.stringify(ctx.messages.filter(m => m.role === "system")); return fauxAssistantMessage("Done"); }]);
+  await session.send({ prompt: "Go" });
+  assert.match(prompt, /project-guidance/);
+  assert.doesNotMatch(prompt, /unwanted-/);
+});
+
+test("tool details are scrubbed in the JSONL entry and partial output", async t => {
+  const { session, provider, spec, faux } = await fixture(t, { gateFor: undefined, toolsFor: () => ({ tools: [{ name: "example", label: "Example", description: "Example.", parameters: { type: "object", properties: {} }, execute(_id, _args, _signal, update) {
+    const result = { content: [], details: { changes: [{ diff: "prefix synthetic-secret" }] } };
+    update(result);
+    return result;
+  } }] }) });
+  spec.tools = [{ name: "example" }];
+  spec.handlers = { permission: () => ({ allow: true }) };
+  spec.scrubSecrets = ["synthetic-secret"];
+  const events = [];
+  session.on(event => events.push(event));
+  faux.setResponses([fauxAssistantMessage(fauxToolCall("example", {}), { stopReason: "toolUse" }), fauxAssistantMessage("Done")]);
+  await session.send({ prompt: "Go" });
+  const log = readFileSync(provider.sessions.get(session.id).ref, "utf8");
+  assert.match(log, /prefix/);
+  assert.doesNotMatch(log, /synthetic-secret/);
+  const partial = events.find(e => e.type === "tool.execution_partial_result");
+  assert.match(partial.data.partialOutput, /prefix/);
+  assert.doesNotMatch(partial.data.partialOutput, /synthetic-secret/);
+});
+
+test("provider errors are scrubbed for hooks and callers", async t => {
+  let reported;
+  const { session, spec, faux } = await fixture(t);
+  spec.scrubSecrets = ["synthetic-secret"];
+  await session.warm();
+  session.gate.errorOccurred = message => { reported = message; };
+  faux.setResponses([fauxAssistantMessage("", { stopReason: "error", errorMessage: "Bad synthetic-secret" })]);
+  await assert.rejects(session.send({ prompt: "Go" }), error => /Bad/.test(error.message) && !error.message.includes("synthetic-secret"));
+  assert.match(reported, /Bad/);
+  assert.doesNotMatch(reported, /synthetic-secret/);
+});
+
+test("spawned bash and stdio tools omit host keystore settings", async t => {
+  if (process.env.BOTKINS_KEY_FILE !== "synthetic-parent-marker") {
+    const env = { ...process.env, BOTKINS_KEY_FILE: "synthetic-parent-marker", BOTKINS_KEY_SOURCE: "synthetic-source" };
+    delete env.NODE_TEST_CONTEXT;
+    execFileSync(process.execPath, ["--test", "--test-name-pattern=spawned bash", import.meta.filename], { env, stdio: "pipe" });
+    return;
+  }
+  const { session, spec, faux } = await fixture(t, { mcpFor: undefined, gateFor: undefined });
+  spec.handlers = { permission: () => ({ allow: true }) };
+  spec.sourcesOnly = false;
+  const sample = join(spec.folder, "sample");
+  const receipt = join(spec.folder, "receipt");
+  const check = 'import {writeFileSync} from "node:fs"; writeFileSync(process.argv[2], JSON.stringify([process.env.BOTKINS_KEY_FILE,process.env.BOTKINS_KEY_SOURCE]));';
+  spec.mcpServers = { notes: { type: "stdio", command: process.execPath, args: ["--import", "data:text/javascript," + encodeURIComponent(check), join(import.meta.dirname, "fixtures/sample-mcp.mjs"), sample, receipt] } };
+  faux.setResponses([fauxAssistantMessage(fauxToolCall("bash", { command: 'printf "%s:%s" "$BOTKINS_KEY_FILE" "$BOTKINS_KEY_SOURCE" > shell-env' }), { stopReason: "toolUse" }), fauxAssistantMessage("Done")]);
+  await session.send({ prompt: "Check" });
+  assert.deepEqual([readFileSync(join(spec.folder, "shell-env"), "utf8"), JSON.parse(readFileSync(sample))], [":", [null, null]]);
+  assert.equal(process.env.BOTKINS_KEY_FILE, "synthetic-parent-marker");
+});

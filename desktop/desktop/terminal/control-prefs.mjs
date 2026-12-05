@@ -85,7 +85,7 @@ export const PREFERENCES = {
   "notifications.bots.ids": { type: "ids", about: "Bot IDs to notify for when notifications.bots.mode is only, comma-separated or none" },
   "notifications.mutedBots": { type: "ids", about: "Bot IDs muted from reply/routine notifications, comma-separated or none" },
   "access.allBots": switches("Every bot can use every project"),
-  harness: choice(HARNESSES, "What runs a bot's turn: pi (Pi, the default), provider (each provider's own tool), copilot (one for every plan) or omp (OMP)"),
+  harness: choice(HARNESSES, "What runs a bot's turn: botkins (built into Botkins, the default), pi (Pi), provider (each provider's own tool), copilot (one for every plan) or omp (OMP)"),
   "background.keepRunning": switches("The desktop app keeps running when its window closes (for the app's window; this host runs as a service)"),
   "background.runAtStartup": switches("The desktop app starts with the computer (for the app's window; this host starts with `botkins service install`)"),
   "sidebar.order": { type: "list", values: SIDEBAR, about: "The order of the places on the side menu: " + SIDEBAR.join(", ") },
@@ -114,7 +114,8 @@ export const PREFERENCES = {
 export const HARNESS_ABOUT = {
   copilot: "One harness runs every chat, and each plan answers its own model requests",
   provider: "Each provider's own tool runs its chats",
-  pi: "The Pi program runs the chats of GitHub Copilot, ChatGPT, Claude, OpenCode and key-provider models (the default)",
+  botkins: "Botkins runs the chats itself, every model and plan, with nothing to install (the default)",
+  pi: "The Pi program runs the chats of GitHub Copilot, ChatGPT, Claude, OpenCode and key-provider models",
   omp: "The OMP program runs the chats of GitHub Copilot, ChatGPT, Claude, OpenCode and key-provider models with Pi-compatible tools and OMP improvements",
 };
 /** The levels of "approval", from the one that asks the most to the one that asks nothing: a later one is looser. */

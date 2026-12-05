@@ -1368,13 +1368,13 @@ const standIn = () => {
 };
 const harness = (providers, choice = () => "copilot", gate = standIn()) => new Harness({ providers, choice, dir: root, bridge: null, gateway: gate });
 
-test("Pi is the usual choice, and a saved value that is not a harness is that choice", () => {
-  assert.deepEqual(HARNESSES, ["pi", "provider", "copilot", "omp"]);
+test("Botkins is the usual choice, and a saved value that is not a harness is that choice", () => {
+  assert.deepEqual(HARNESSES, ["botkins", "pi", "provider", "copilot", "omp"]);
   assert.equal(harnessField("copilot"), "copilot");
   assert.equal(harnessField("provider"), "provider");
   assert.equal(harnessField("pi"), "pi");
   assert.equal(harnessField("omp"), "omp");
-  for (const value of ["opencode", "", "COPILOT", undefined, null, 3, {}]) assert.equal(harnessField(value), "pi", String(value));
+  for (const value of ["opencode", "", "COPILOT", undefined, null, 3, {}]) assert.equal(harnessField(value), "botkins", String(value));
 });
 
 test("the Copilot runtime hosts a ChatGPT or Claude selection when the choice is copilot", () => {
